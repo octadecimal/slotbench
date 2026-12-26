@@ -345,3 +345,141 @@ void test('invalid snapshot names are rejected locally and can be corrected', as
   assert.equal(controller.snapshotError, '');
   assert.equal(writes.length, 1);
 });
+
+void test('revision notifications skip already adopted bases and still reread unknown, reconnect, online and close pairs', async t => {
+  let saved = scene(true);
+  let reads = 0;
+  let notify: ((revisionId?: string) => void) | undefined;
+  const api = revisions(path => {
+    if (!path) reads++;
+    return promiseOf(() => Response.json({ scene: saved }));
+  });
+  const controller = new SceneController(saved, {
+    ownerId: 'owner', current: () => 'owner',
+    subscribe: listener => {
+      notify = listener;
+      return () => { notify = undefined; };
+    },
+    api: {
+      ...api,
+      async save(request) {
+        if (request.path !== '/commands') return api.save(request);
+        saved = applyEdit(saved, request.body.command, { actor: 'artist', revisionId: 'rev-saved' }).scene;
+        return saved;
+      },
+    },
+  }, () => true);
+  t.after(controller.connect());
+  await t.waitFor(() => assert.ok(controller.ready));
+  assert.equal(reads, 1);
+
+  // Known initial and saved bases do not reread or drop readiness.
+  notify!('v1');
+  assert.equal(controller.ready, true);
+  controller.edit(move);
+  await t.waitFor(() => assert.ok(controller.ready));
+  assert.equal(controller.scene.revisionId, 'rev-saved');
+  notify!('rev-saved');
+  assert.equal(controller.ready, true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads, 1);
+
+  // Unknown revision, reconnect and online all reread.
+  saved = { ...saved, revisionId: 'rev-remote-1' };
+  notify!('rev-remote-1');
+  assert.equal(controller.ready, false);
+  await t.waitFor(() => assert.equal(controller.scene.revisionId, 'rev-remote-1'));
+  assert.ok(controller.ready);
+  assert.equal(reads, 2);
+
+  notify!(undefined);
+  assert.equal(controller.ready, false);
+  await t.waitFor(() => assert.ok(controller.ready));
+  assert.equal(reads, 3);
+
+  controller.retry();
+  assert.equal(controller.ready, false);
+  await t.waitFor(() => assert.ok(controller.ready));
+  assert.equal(reads, 4);
+
+  // A known and an unknown revision arriving close together (either order) still reread.
+  saved = { ...saved, revisionId: 'rev-remote-2' };
+  notify!('rev-saved');
+  notify!('rev-remote-2');
+  assert.equal(controller.ready, false);
+  await t.waitFor(() => assert.equal(controller.scene.revisionId, 'rev-remote-2'));
+  assert.ok(controller.ready);
+  assert.equal(reads, 5);
+
+  saved = { ...saved, revisionId: 'rev-remote-3' };
+  notify!('rev-remote-3');
+  notify!('rev-remote-2');
+  assert.equal(controller.ready, false);
+  await t.waitFor(() => assert.equal(controller.scene.revisionId, 'rev-remote-3'));
+  assert.ok(controller.ready);
+  assert.equal(reads, 6);
+});
+
+void test('409 saved scenes behind queued edits or an open conflict are not treated as known bases', async t => {
+  let saved = scene(true);
+  let reads = 0;
+  let rejectNext = false;
+  let notify: ((revisionId?: string) => void) | undefined;
+  const snapshotGate = Promise.withResolvers<void>();
+  const api = revisions(async (path, body) => {
+    if (!path) {
+      reads++;
+      return Response.json({ scene: saved });
+    }
+    if (path === '/history') {
+      await snapshotGate.promise;
+      return Response.json({ code: 'conflict', saved: { ...saved, revisionId: 'rev-intervening' } }, { status: 409 });
+    }
+    if (path === '/commands') {
+      if (rejectNext) {
+        rejectNext = false;
+        return Response.json({ code: 'conflict', saved: { ...saved, revisionId: 'rev-conflict' } }, { status: 409 });
+      }
+      assert.ok(body && 'command' in body);
+      saved = applyEdit(saved, EditCommand.parse(body.command), { actor: 'artist', revisionId: 'rev-after-move' }).scene;
+      return Response.json({ scene: saved });
+    }
+    return Response.json({ scene: saved });
+  });
+  const controller = new SceneController(saved, {
+    ownerId: 'owner', current: () => 'owner',
+    subscribe: listener => {
+      notify = listener;
+      return () => { notify = undefined; };
+    },
+    api,
+  }, () => true);
+  t.after(controller.connect());
+  await t.waitFor(() => assert.ok(controller.ready));
+  assert.equal(reads, 1);
+
+  // 409 on a snapshot while an edit is queued leaves base unchanged and does not mark error.saved known.
+  controller.name('Dusk');
+  controller.edit(move);
+  snapshotGate.resolve();
+  await t.waitFor(() => assert.ok(controller.ready));
+  assert.equal(controller.scene.revisionId, 'rev-after-move');
+  notify!('rev-intervening');
+  assert.equal(controller.ready, false);
+  await t.waitFor(() => assert.ok(controller.ready));
+  assert.equal(reads, 2);
+
+  // 409 opening a conflict does not mark error.saved known before resolve adopts it.
+  rejectNext = true;
+  controller.edit(hide);
+  await t.waitFor(() => assert.equal(controller.conflict?.revisionId, 'rev-conflict'));
+  saved = { ...saved, revisionId: 'rev-resolved' };
+  controller.resolve(new Set());
+  await t.waitFor(() => assert.equal(controller.scene.revisionId, 'rev-resolved'));
+  assert.ok(controller.ready);
+  assert.equal(reads, 3);
+  notify!('rev-conflict');
+  assert.equal(controller.ready, false);
+  await t.waitFor(() => assert.ok(controller.ready));
+  assert.equal(reads, 4);
+});

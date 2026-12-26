@@ -8,7 +8,7 @@ export type Session = {
   ownerId: string;
   current: () => string | undefined;
   api: Revisions;
-  subscribe: (invalidate: () => void) => () => void;
+  subscribe: (invalidate: (revisionId?: string) => void) => () => void;
 };
 
 type Pending = { change: Change; id: string; override: boolean };
@@ -72,6 +72,7 @@ export class SceneController {
   private running = false;
   private refresh = false;
   private reading = false;
+  private acknowledged = new Set<string>();
   private listeners = new Set<() => void>();
   private version = 0;
   private mounted = false;
@@ -84,6 +85,7 @@ export class SceneController {
 
   constructor(scene: BuiltScene, session: Session, confirm: Confirm) {
     this.base = this.scene = scene;
+    this.acknowledged.add(scene.revisionId);
     this.session = session;
     this.confirm = confirm;
   }
@@ -128,7 +130,7 @@ export class SceneController {
 
   connect() {
     this.mounted = true;
-    const unsubscribe = this.session.subscribe(this.retry);
+    const unsubscribe = this.session.subscribe(revisionId => this.sync(revisionId));
     this.retry(); // Close the gap between opening and subscribing.
     return () => { this.mounted = false; unsubscribe(); };
   }
@@ -144,6 +146,10 @@ export class SceneController {
     this.emit();
     void this.drain();
   };
+  private sync(revisionId?: string) {
+    if (revisionId && !this.offline && this.acknowledged.has(revisionId)) return;
+    this.retry();
+  }
 
   edit(change: Change, direction?: Stack): true | undefined {
     if (!this.editable) return;
@@ -192,6 +198,7 @@ export class SceneController {
     try {
       const { scene, inverse } = await send();
       if (!this.owner || !this.mounted) return;
+      this.acknowledged.add(scene.revisionId);
       this.base = this.scene = scene;
       this.stacks.undo.push(inverse);
       this.stacks.redo = [];
@@ -289,12 +296,18 @@ export class SceneController {
         this.snapshotError = 'Snapshot was not saved. ' + error.message;
         // Keep the queued edits on their original base. The server must
         // decide whether each edit can safely cross the intervening changes.
-        if (!this.queue.length && error.saved) this.scene = this.base = error.saved;
+        if (!this.queue.length && error.saved) {
+          this.acknowledged.add(error.saved.revisionId);
+          this.scene = this.base = error.saved;
+        }
         return;
       }
       this.error = error.message;
       if (this.queue.length) this.conflict = error.saved ?? this.base;
-      else if (error.saved) this.scene = this.base = error.saved;
+      else if (error.saved) {
+        this.acknowledged.add(error.saved.revisionId);
+        this.scene = this.base = error.saved;
+      }
       return;
     }
     if (!this.owner || !this.mounted) return;
@@ -309,6 +322,7 @@ export class SceneController {
       this.localActions++;
     }
     if (saved) {
+      this.acknowledged.add(saved.revisionId);
       this.base = saved;
       if (!this.queue.length) this.scene = saved;
       else if (save.prediction && (rebased ||
@@ -354,7 +368,10 @@ export class SceneController {
           const current = await this.readCurrent();
           if (!this.owner || !this.mounted) break;
           if (this.error === AccessUnavailable.hint) this.error = '';
-          if (!this.dirty && previous === this.base) this.base = this.scene = current;
+          if (!this.dirty && previous === this.base) {
+            this.acknowledged.add(current.revisionId);
+            this.base = this.scene = current;
+          }
           this.emit();
           continue;
         }
