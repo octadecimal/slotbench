@@ -107,3 +107,57 @@ test("a long name wraps, and the error count is told apart from its button", asy
   ).toHaveCount(1);
   await expect(page.getByRole("status").getByRole("button")).toHaveCount(0);
 });
+
+test("a missing answer leads to the mode map, and a group to its board", async ({
+  page,
+}) => {
+  await page.route("**/game-file", async (route) => {
+    if (route.request().method() !== "GET") return route.abort();
+    const response = await route.fetch();
+    const body = z
+      .looseObject({
+        document: z.looseObject({
+          frontend: z.looseObject({
+            orchestrations: z.record(z.string(), z.unknown()),
+            children: z.looseObject({ reelSet: z.looseObject({}) }),
+          }),
+        }),
+      })
+      .parse(await response.json());
+    const { frontend } = body.document;
+    delete frontend.orchestrations["drawn"];
+    // It replaces an orchestration that the library does not have.
+    frontend.children.reelSet["orchestrations"] = {
+      broken: { title: "Broken", do: [{ block: "wait-for-time", ms: 1 }] },
+    };
+    await route.fulfill({ response, json: body });
+  });
+  await page.goto("/");
+  const inspector = page.getByRole("complementary", { name: "Inspector" });
+  const issues = inspector.getByRole("tab", { name: /^Issues/ });
+  const list = inspector.getByRole("tabpanel", { name: /^Issues/ });
+  const centre = page.getByRole("region", { name: "Centre" });
+
+  await issues.click();
+  await list
+    .getByRole("button", {
+      name: "Show on the mode map: Stop drawn has no orchestration",
+    })
+    .click();
+  await expect(centre.getByRole("tab", { name: /^Mode map/ })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  // The mode map calls the event by the same name.
+  await expect(centre.getByText("stop drawn").first()).toBeVisible();
+
+  await list
+    .getByRole("button", {
+      name: "Show the group: Broken · changes what the library does not have",
+    })
+    .click();
+  await expect(
+    centre.getByRole("tab", { name: "Board · Reel set" }),
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(inspector.getByRole("tab", { name: "Inspector" })).toBeFocused();
+});

@@ -169,7 +169,7 @@ const rows: Readonly<Record<string, Row>> = {
     target: { kind: "math" },
   },
   "rule-51-nothing-answers": {
-    title: "Drawn has no orchestration",
+    title: "Stop drawn has no orchestration",
     show: "Show on the mode map",
     target: { kind: "mode-map" },
     text: unanswered,
@@ -351,7 +351,7 @@ it("leads to an orchestration, to a scene and to the math", async () => {
     ["The game is made for another math", ["Show the math: math"]],
     // No view shows the fields of the game, so the row has no button.
     ["The game · reads what nothing declares", []],
-    ["Variable set has no orchestration", ["Show on the mode map: mode-map"]],
+    ["Variable-set has no orchestration", ["Show on the mode map: mode-map"]],
   ]);
   expect(issues.at(-1)?.text).toBe(
     "The math package records this event. The game cannot run until it is answered.",
@@ -405,6 +405,9 @@ it("counts one row more for a cleared root with its parts, until undo", async ()
       text: "Pick an element. 1 part takes its element from it.",
     }),
   );
+  // The panel counts it as the list does.
+  const { game, reading } = studio.document.read();
+  expect(checksOf(game, reading).references).toEqual({ unset: 1, lost: 0 });
   studio.document.undo();
   expect(list()).toHaveLength(before);
 });

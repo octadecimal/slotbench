@@ -1,8 +1,9 @@
 // Everything that is wrong or unfinished in a game, and the place of each thing.
-import { own } from "mechanaria-engine-core/document";
+import { isWhole } from "mechanaria-engine-core/game-check";
 import type { ResolvedGroup } from "mechanaria-engine-core/graph";
 import type { DocumentState, ModuleNode, Reading } from "../document/index.ts";
 import type { Game, Problem } from "../core/index.ts";
+import { eventWords } from "../round/index.ts";
 import type { Target } from "../selection/index.ts";
 import { oncePerReading, soundUses } from "../sound-uses/index.ts";
 
@@ -202,7 +203,7 @@ function listIssues(game: Game, reading: Reading): readonly Issue[] {
     return usual(
       problem,
       "error",
-      `${capital(kind.replaceAll("-", " "))} has no orchestration`,
+      `${capital(eventWords(kind).name)} has no orchestration`,
       `The math package records this event. The game cannot run until it is answered.${claimed}`,
     );
   };
@@ -215,7 +216,7 @@ function listIssues(game: Game, reading: Reading): readonly Issue[] {
     return usual(problem, "error");
   });
 
-  const unset = unsetReferences(nodes, reading.warnings, usual);
+  const unset = unsetRows(unsetReferences(nodes, reading.warnings), usual);
 
   const unused = [...soundUses(game, reading)].flatMap(([sound, uses]) => {
     if (uses.length > 0) return [];
@@ -308,14 +309,6 @@ function looksIn(top: ResolvedGroup): ReadonlyMap<string, Look> {
   );
 }
 
-/** Whether every link led somewhere, as the core's check asks of the events. */
-function isWhole({ group, children }: ResolvedGroup): boolean {
-  return Object.keys(group.children).every((name) => {
-    const child = own(children, name);
-    return child && (!("group" in child) || isWhole(child));
-  });
-}
-
 /**
  * Whether it is about a reference that points at something gone. Inside a library group
  * the core reports it at the link, and says where in its words.
@@ -329,26 +322,22 @@ function isLost({ rule, at, message }: Problem): boolean {
     : /\/references\/[^/]+(\/(element|scene|sound))?$/.test(at);
 }
 
-/** One row for each, but the parts that wait for one unset root share its row. */
+/**
+ * The references that are not set, as the list has rows for them. The parts that
+ * take their element from an unset root count with that root. One that no module
+ * of the tree has stands alone.
+ */
 function unsetReferences(
   nodes: ReadonlyMap<string, ModuleNode>,
   warnings: readonly Problem[],
-  usual: (
-    problem: Problem,
-    severity: "warning",
-    title?: string,
-    text?: string,
-    places?: ProblemPlace[],
-  ) => Issue,
-): Issue[] {
+) {
   const open = new Map(
     warnings
       .filter(({ rule }) => rule === isSet)
       .map((problem) => [problem.at, problem]),
   );
-  const rows: Issue[] = [];
-  for (const node of nodes.values()) {
-    if (node.kind !== "module") continue;
+  const owned = [...nodes.values()].flatMap((node) => {
+    if (node.kind !== "module") return [];
     const unset = node.references.flatMap((row) => {
       const at = referenceAt(row.at);
       const problem = open.get(at);
@@ -360,34 +349,46 @@ function unsetReferences(
     const parts = root
       ? unset.filter(({ row }) => "part" in row.reference)
       : [];
-    for (const one of unset) {
-      if (parts.includes(one)) continue;
-      const { row, problem } = one;
-      const pick =
-        row.reference.kind === "sound" ? "Pick a sound." : "Pick an element.";
-      const why = problem.message.replace(/^.*? is not set\./, "");
-      const theirs =
-        one === root && parts.length > 0
-          ? parts.length === 1
-            ? " 1 part takes its element from it."
-            : ` ${parts.length} parts take their elements from it.`
-          : "";
-      rows.push(
-        usual(
-          problem,
-          "warning",
-          `${node.title} · ${row.name} is not set`,
-          `${pick}${why}${theirs}`,
-          [modulePlace(node)],
-        ),
-      );
-    }
-  }
-  // One that no module of the tree has is listed all the same.
-  return [
-    ...rows,
-    ...[...open.values()].map((problem) => usual(problem, "warning")),
-  ];
+    return unset
+      .filter((one) => !parts.includes(one))
+      .map((one) => ({
+        node,
+        ...one,
+        parts: one === root ? parts.length : 0,
+      }));
+  });
+  return { owned, alone: [...open.values()] };
+}
+
+function unsetRows(
+  { owned, alone }: ReturnType<typeof unsetReferences>,
+  usual: (
+    problem: Problem,
+    severity: "warning",
+    title?: string,
+    text?: string,
+    places?: ProblemPlace[],
+  ) => Issue,
+): Issue[] {
+  const rows = owned.map(({ node, row, problem, parts }) => {
+    const pick =
+      row.reference.kind === "sound" ? "Pick a sound." : "Pick an element.";
+    const why = problem.message.replace(/^.*? is not set\./, "");
+    const theirs =
+      parts === 0
+        ? ""
+        : parts === 1
+          ? " 1 part takes its element from it."
+          : ` ${parts} parts take their elements from it.`;
+    return usual(
+      problem,
+      "warning",
+      `${node.title} · ${row.name} is not set`,
+      `${pick}${why}${theirs}`,
+      [modulePlace(node)],
+    );
+  });
+  return [...rows, ...alone.map((problem) => usual(problem, "warning"))];
 }
 
 /** What the whole game's panel says of each thing that is checked. */
@@ -406,6 +407,8 @@ export function checksOf(game: Game, reading: Reading): Checks {
   const { errors, warnings, math, top } = reading;
   const missing = errors.filter(({ rule }) => rule === isAnswered).length;
   const uses = soundUses(game, reading);
+  const nodes = nodesIn(top);
+  const { owned, alone } = unsetReferences(nodes, warnings);
   return {
     ...(isWhole(reading.graph) && {
       events: {
@@ -414,7 +417,7 @@ export function checksOf(game: Game, reading: Reading): Checks {
       },
     }),
     references: {
-      unset: warnings.filter(({ rule }) => rule === isSet).length,
+      unset: owned.length + alone.length,
       lost: errors.filter(isLost).length,
     },
     unused: Object.entries(game.sounds).flatMap(([id, { title }]) =>
@@ -422,7 +425,7 @@ export function checksOf(game: Game, reading: Reading): Checks {
     ),
     drawn: [
       ...new Set(
-        [...nodesIn(top).values()].flatMap((node) =>
+        [...nodes.values()].flatMap((node) =>
           node.drawnByCode.length > 0 ? [node.title] : [],
         ),
       ),

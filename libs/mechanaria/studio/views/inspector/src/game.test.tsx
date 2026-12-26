@@ -54,7 +54,7 @@ it("shows what is wrong and leads to the list", async () => {
   const events = check("Events answered");
   if (!events) throw new Error("There is no row.");
   expect(events).toHaveTextContent("0 of 2 recorded events");
-  expect(check("References")).toHaveTextContent("2 not set.");
+  expect(check("References")).toHaveTextContent("1 not set.");
   expect(check("Sounds")).toHaveTextContent(
     "Coin shower and Drum are not used.",
   );
