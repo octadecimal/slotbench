@@ -1,5 +1,5 @@
 import type { BuiltScene } from '../contracts/index.ts';
-import { applyEdit, SceneConflict, type Edit, type EditCommand } from '../scene/index.ts';
+import { applyEdit, SceneConflict, showSplit, shownSplit, type Edit, type EditCommand } from '../scene/index.ts';
 
 export type Change = Pick<EditCommand, 'target' | 'edit' | 'expected'>;
 
@@ -38,13 +38,14 @@ export function previousValue(scene: BuiltScene, { target, edit }: Change): Edit
       if ('variantId' in element) return { type, variantId: element.variantId };
       return;
     case 'SetLock': return { type, lock: element.lock ?? null };
+    case 'SwapSplit': return shownSplit(scene, edit.layers);
   }
 }
 
 // Only commands with disjoint effects may cross an intervening edit.
 // Check each intervening command, even when later edits cancelled it out.
 export function independent(scene: BuiltScene, a: Change, b: Change) {
-  const structural = (edit: Edit) => edit.type === 'SetLock' || edit.type === 'ReorderElement';
+  const structural = (edit: Edit) => edit.type === 'SetLock' || edit.type === 'ReorderElement' || edit.type === 'SwapSplit';
   if (structural(a.edit) || structural(b.edit)) return false;
   if (a.target === b.target) {
     if (a.edit.type === 'ResizeElement' && b.edit.type === 'ResizeElement') {
@@ -73,10 +74,22 @@ function incompatible(): never {
   throw new SceneConflict('This revision has a different scene structure');
 }
 
+/** The swap to the target's split and the scene after it, when the two scenes show different splits. */
+function splitChange(current: BuiltScene, target: BuiltScene) {
+  if (!current.grid.maskId || !target.grid.maskId || current.grid.maskId === target.grid.maskId) return;
+  const { frame, panel } = shownSplit(current, {})?.layers ?? {};
+  const edit = shownSplit(target, { frame, panel });
+  const scene = structuredClone(current);
+  if (!edit || !showSplit(scene, edit)) incompatible();
+  return { scene, change: { target: scene.hierarchy.elements.find(e => e.kind === 'reels')!.id, edit } };
+}
+
 // Comparison and restore preserve the artist's current locks. Only an
 // explicit SetLock command can change them. applyEdit checks each edit.
-export function changesBetween(current: BuiltScene, target: BuiltScene, equal: (a: unknown, b: unknown) => boolean): Change[] {
-  const changes: Change[] = [];
+export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: unknown, b: unknown) => boolean): Change[] {
+  const swap = splitChange(from, target);
+  const current = swap?.scene ?? from;
+  const changes: Change[] = swap ? [swap.change] : [];
   const before = current.layouts.landscape;
   const after = target.layouts.landscape;
   const { opening, ...grid } = current.grid;

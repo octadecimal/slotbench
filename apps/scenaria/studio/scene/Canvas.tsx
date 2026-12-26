@@ -6,7 +6,8 @@ import { drawScene, reelLength, ReelMaskError, transformPoint } from '../../../.
 import { Button, capturePointer, Divider, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
 import { tour } from '../tours/controls.ts';
 import type { Change } from './revisions.ts';
-import { heldOffset, restAfter, turnReels, type Turn } from './spin.ts';
+import type { Turn } from './spin.ts';
+import { useSpin } from './useSpin.ts';
 
 type Renderer = Awaited<ReturnType<typeof createSceneRenderer>>;
 // Capture and bubble share the native event, even across a synchronous render.
@@ -185,39 +186,7 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
     };
     paint.current();
   }, [renderer, display, isolate, before, split, artwork, inspection, still]);
-  const length = reelLength(scene.grid);
-  useEffect(() => {
-    if (still || (!spinning && !turn.current.offset)) return;
-    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-    let last: number | undefined;
-    // When the frame being drawn began, until the next callback shows how long it held up the page.
-    let drawing: number | undefined;
-    let ready = 0;
-    let frame = requestAnimationFrame(function step() {
-      const now = performance.now();
-      if (drawing !== undefined) ready = now + restAfter(now - drawing);
-      drawing = undefined;
-      if (now < ready) {
-        frame = requestAnimationFrame(step);
-        return;
-      }
-      // A hidden tab stops the frames. Don't jump ahead when they start again. Reels that are
-      // stopping follow the clock, so that slow frames can't keep them turning.
-      const passed = (now - (last ?? now)) / 1000;
-      const seconds = spinning ? Math.min(0.05, passed) : passed;
-      last = now;
-      const next = reduced.matches ? { offset: spinning ? heldOffset : 0 }
-        : turnReels(turn.current, seconds, spinning, length);
-      const moved = next.offset !== turn.current.offset;
-      turn.current = next;
-      if (moved) {
-        drawing = now;
-        paint.current?.();
-      }
-      if (spinning || next.offset) frame = requestAnimationFrame(step);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [spinning, still, length]);
+  useSpin({ turn, paint, spinning, still, length: reelLength(scene.grid) });
 
   function point(event: { clientX: number; clientY: number }) {
     const rect = host.current!.getBoundingClientRect();

@@ -1,4 +1,4 @@
-import { currentApproval } from '../../../libs/scenaria/concepts/index.ts';
+import { currentApproval, currentSplit } from '../../../libs/scenaria/concepts/index.ts';
 import { JobPayload, type ImageOperations } from '../../../libs/scenaria/contracts/index.ts';
 import type { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { createComfyProvider } from '../../../libs/scenaria/provider/index.ts';
@@ -22,10 +22,10 @@ export function creativeWorker(db: Database, root: string, {
   const splits = splitConcepts && localMaterialRouting;
   const concept = conceptHandler(db, root, splits);
   const build = buildHandler(db, root, currentApproval);
-  const split = splitHandler(db, root, currentApproval, splits);
+  const split = splitHandler(db, root, currentSplit, splits);
   const refine = refinementHandler(db, root, localRedesign, trial, localMaterialRouting);
   const resolveBuild = buildResolver(db, root, currentApproval);
-  const resolveSplit = splitResolver(db, root, currentApproval);
+  const resolveSplit = splitResolver(db, root, currentSplit);
   const resolveRefinement = refinementResolver(db, root);
 
   function handlerFor(job: Job) {
@@ -34,6 +34,7 @@ export function creativeWorker(db: Database, root: string, {
     switch (payload.kind) {
       case 'concept': return concept;
       case 'build': return payload.method ? split : build;
+      case 'splitAgain': return split;
       case 'refine':
       case 'retryElement': return refine;
     }
@@ -49,7 +50,8 @@ export function creativeWorker(db: Database, root: string, {
   };
   const resolve: JobLayerResolver = (job, operation, signal) => {
     const payload = JobPayload.parse(job.payload);
-    const resolver = payload.kind !== 'build' ? resolveRefinement : payload.method ? resolveSplit : resolveBuild;
+    const resolver = payload.kind === 'splitAgain' || (payload.kind === 'build' && payload.method) ? resolveSplit
+      : payload.kind === 'build' ? resolveBuild : resolveRefinement;
     return resolver(job, operation, signal);
   };
 

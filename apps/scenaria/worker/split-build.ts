@@ -2,11 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual as equal } from 'node:util';
 import sharp from 'sharp';
 import { Artwork, artworkStore, DamagedFile, UnknownFile } from '../../../libs/scenaria/artwork/index.ts';
-import { reservedApproval } from '../../../libs/scenaria/concepts/index.ts';
+import { reservedSplit } from '../../../libs/scenaria/concepts/index.ts';
 import { removalWords } from '../../../libs/scenaria/concept-layers/assembly.ts';
 import type { Picture } from '../../../libs/scenaria/concept-layers/index.ts';
 import {
-  BuiltScene, FrozenApproval, OperationInput, type ApprovedBreakdown, type Element, type OperationResult,
+  BuiltScene, FrozenApproval, OperationInput, SplitAgain, type ApprovedBreakdown, type Element, type OperationResult,
   type Placement, type VariantRef,
 } from '../../../libs/scenaria/contracts/index.ts';
 import { appendChat, publishResult, readJob, reportIssue } from '../../../libs/scenaria/jobs/index.ts';
@@ -17,7 +17,7 @@ import type { Decision, Job } from '../../../libs/scenaria/queue/index.ts';
 import { initialize, openScene } from '../../../libs/scenaria/revisions/index.ts';
 import { provisionalSymbols } from '../../../libs/scenaria/scene/index.ts';
 import {
-  addedLayers, isSplitPlan, pictureFiles, readState, saveSplit, saveState, SplitProgress, splitStageText, stagePictures, type SavedSplit,
+  addedLayers, isSplitPlan, pictureFiles, readState, saveSplit, saveState, splitMethodText, SplitProgress, splitStageText, stagePictures, type SavedSplit,
 } from '../../../libs/scenaria/splits/index.ts';
 import { applyStage, assembleLayers, nextStage, stageCount, startState } from '../../../libs/scenaria/splits/stages.ts';
 import { layerSeed, readImage } from './build-art.ts';
@@ -30,6 +30,9 @@ type Database = ReturnType<typeof openDatabase>;
 type Store = ReturnType<typeof artworkStore>;
 
 const assembly = { workflow: { id: 'concept-layers', version: 'v1' }, provider: 'local', model: 'none', prompt: '' };
+
+// The first build makes the scene. Splitting it again only saves a result for the artist to compare.
+const Task = FrozenApproval.or(SplitAgain);
 
 function canSplit(plan: ApprovedBreakdown) {
   const { source: { width, height }, grid: { opening, columns, rows, symbols } } = plan;
@@ -72,7 +75,7 @@ const damaged: Decision = { kind: 'blocked', reason: 'invalid_artwork' };
 export function splitResolver(db: Database, root: string, guard: Guard): JobLayerResolver {
   const store = artworkStore(db, root);
   return async (job, operation, signal) => {
-    const { approval } = FrozenApproval.parse(job.payload);
+    const { approval } = Task.parse(job.payload);
     const asked = request(job, approval, SplitProgress.parse(job.checkpoint));
     if (!asked || !equal(operation, asked.input.operation) || !db.read(tx => authorized(tx, job, guard))) {
       throw new ProviderError('failed', 'Stale or mismatched build input');
@@ -203,9 +206,12 @@ async function saveLayers(store: Store, job: Job, plan: ApprovedBreakdown, progr
   return { split, variants, publish: inserts };
 }
 
+const unchanged = 'The scene hasn’t changed.';
+const unseparated = (plan: ApprovedBreakdown) => ({ elementId: elementId(plan, 'background'), region: plan.grid.opening,
+  text: 'The frame couldn’t be separated, so it stays in the background. The reels still play inside it.' });
 const again = 'Try another way to split the picture, or edit the plan. Finished steps are saved.';
 
-/** Builds a scene by splitting the concept with the approved method. `allowed` is the local app's grant. */
+/** Splits the concept with the chosen method, for a first scene or again for a finished one. `allowed` is the local app's grant. */
 export function splitHandler(db: Database, root: string, guard: Guard, allowed: boolean): Handler {
   const store = artworkStore(db, root);
   const stop = (message?: string): { local(): Promise<Decision> } =>
@@ -216,6 +222,13 @@ export function splitHandler(db: Database, root: string, guard: Guard, allowed: 
     const saved = await savedPictures(() => saveLayers(store, job, plan, progress));
     if (!saved) return damaged;
     const { split, variants, publish } = saved;
+    if (Task.parse(job.payload).kind === 'splitAgain') return advance(progress, 1, (tx, { projectId, id }) => {
+      for (const insert of publish) insert(tx);
+      publishResult(tx, projectId, id, { kind: 'split', split });
+      if (!split.layers.frame) reportIssue(tx, projectId, id, unseparated(plan));
+      appendChat(tx, projectId, id, { kind: 'summary',
+        text: `Split again with ${splitMethodText[split.method].name}. ${unchanged} Compare the splits to use this one.` });
+    });
     return advance(progress, 0.9, (tx, { projectId, id }) => {
       for (const insert of publish) insert(tx);
       const { scene } = initialize(tx, scope(tx, projectId), plan, {
@@ -231,10 +244,7 @@ export function splitHandler(db: Database, root: string, guard: Guard, allowed: 
     if (!result || result.kind !== 'build' || !result.split) return { kind: 'blocked' };
     const whole = result.split.layers.frame !== undefined;
     return advance(progress, 1, (tx, { projectId, id }) => {
-      if (!whole) {
-        reportIssue(tx, projectId, id, { elementId: elementId(plan, 'background'), region: plan.grid.opening,
-          text: 'The frame couldn’t be separated, so it stays in the background. The reels still play inside it.' });
-      }
+      if (!whole) reportIssue(tx, projectId, id, unseparated(plan));
       appendChat(tx, projectId, id, { kind: 'summary',
         text: 'Scene ready for editing. Spin the reels and compare the layers with the approved concept.' });
     });
@@ -242,7 +252,7 @@ export function splitHandler(db: Database, root: string, guard: Guard, allowed: 
 
   return {
     input(job) {
-      const { approval, method } = FrozenApproval.parse(job.payload);
+      const { approval, method } = Task.parse(job.payload);
       if (!allowed) return stop('Splitting a concept works only in the local app, and this worker isn’t set up for it.');
       const checkpoint = SplitProgress.safeParse(job.checkpoint);
       if (!checkpoint.success || checkpoint.data.method !== method || !canSplit(approval)) return stop();
@@ -257,7 +267,7 @@ export function splitHandler(db: Database, root: string, guard: Guard, allowed: 
       return request(job, approval, progress)?.input ?? { local: () => assemble(job, approval, progress) };
     },
     async prepare(job, result) {
-      const { approval } = FrozenApproval.parse(job.payload);
+      const { approval } = Task.parse(job.payload);
       const progress = SplitProgress.parse(job.checkpoint);
       const asked = request(job, approval, progress);
       if (!asked || !db.read(tx => authorized(tx, job, guard))) return { kind: 'blocked' };
@@ -275,12 +285,12 @@ export function splitHandler(db: Database, root: string, guard: Guard, allowed: 
     },
     canPublish(tx, job) {
       if (!authorized(tx, job, guard)) return false;
-      return readJob(tx, job.projectId, job.id).result?.kind === 'build'
+      return Task.parse(job.payload).kind === 'splitAgain' || readJob(tx, job.projectId, job.id).result?.kind === 'build'
         || openScene(tx, scope(tx, job.projectId)).scene.state === 'unbuilt';
     },
     publish: publishStep,
     stopped(tx, job, now, reason, message) {
-      if (job.state === 'running' ? !authorized(tx, job, guard) : !reservedApproval(tx, job, now)) return;
+      if (job.state === 'running' ? !authorized(tx, job, guard) : !reservedSplit(tx, job, now)) return;
       const { result } = readJob(tx, job.projectId, job.id);
       const say = (text: string) => { appendChat(tx, job.projectId, job.id, { kind: 'summary', text }); };
       if (result?.kind === 'build') {
@@ -289,9 +299,11 @@ export function splitHandler(db: Database, root: string, guard: Guard, allowed: 
       }
       const where = result?.kind === 'splitStage' ? ` at “${splitStageText[result.stage]}”` : '';
       const why = message ?? (reason === 'invalid_artwork' ? 'A saved picture is missing or damaged.' : '');
-      say(`Build stopped${where}. ` + (why && why + ' ')
-        + (reason === 'missing_dependency' || reason === 'unknown_workflow'
-          ? 'Restore it, or choose another way to split the picture. Finished steps are saved.' : again));
+      const lost = reason === 'missing_dependency' || reason === 'unknown_workflow';
+      const rebuilding = Task.parse(job.payload).kind === 'splitAgain';
+      say(`${rebuilding ? 'Splitting again' : 'Build'} stopped${where}. ` + (why && why + ' ')
+        + (rebuilding ? `${lost ? 'Restore it, or choose another way to split the picture.' : 'Try again, or choose another way to split the picture.'} ${unchanged}`
+        : lost ? 'Restore it, or choose another way to split the picture. Finished steps are saved.' : again));
       return 'blocked';
     },
   };

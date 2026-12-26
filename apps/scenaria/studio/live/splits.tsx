@@ -1,0 +1,282 @@
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { JobView, type BuiltScene, type JobSnapshot } from '../../../../libs/scenaria/contracts/index.ts';
+import { JobHttpError } from '../../../../libs/scenaria/job-client/index.ts';
+import { createSceneRenderer, sceneView } from '../../../../libs/scenaria/renderer/index.ts';
+import { FinishedSplits, reelLength, shownSplit, showSplit, swapTo } from '../../../../libs/scenaria/scene/index.ts';
+import { splitMethodText, type SplitMethod } from '../../../../libs/scenaria/splits/saved.ts';
+import { Button, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
+import { SplitChoice, useSplitChoice, type Splits } from '../concept/SplitChoice.tsx';
+import { BuildRefused } from '../concept/plan.ts';
+import { denied } from '../home/http.ts';
+import type { Inspection } from '../scene/Canvas.tsx';
+import type { SceneController } from '../scene/controller.ts';
+import type { Turn } from '../scene/spin.ts';
+import { useSpin } from '../scene/useSpin.ts';
+import { WorkbenchIcon } from '../Workbench.tsx';
+import { endedWithoutResult } from './Blocked.tsx';
+import type { DocumentSession } from './session.ts';
+import '../concept/concept.css';
+
+type Renderer = Awaited<ReturnType<typeof createSceneRenderer>>;
+type Load = Splits['load'];
+
+function when(createdAt: string) {
+  return new Date(createdAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+/** Two scenes next to each other, with their reels turning together. */
+function Boards({ scenes, artwork, spinning }: {
+  scenes: readonly { label: string; scene: BuiltScene }[]; artwork: DocumentSession['artwork']; spinning: boolean;
+}) {
+  const hosts = useRef<(HTMLDivElement | null)[]>([]);
+  const [renderers, setRenderers] = useState<Renderer[]>();
+  const [error, fail] = useState('');
+  const turn = useRef<Turn>({ offset: 0 });
+  const paint = useRef<() => void>(undefined);
+  useEffect(() => {
+    let disposed = false;
+    const canvases = hosts.current.flatMap(host => host ? [host.appendChild(document.createElement('canvas'))] : []);
+    const made = canvases.map(canvas => createSceneRenderer(canvas));
+    Promise.all(made).then(found => { if (!disposed) setRenderers(found); },
+      () => { if (!disposed) fail('WebGL is unavailable. Check graphics support and reopen.'); });
+    return () => {
+      disposed = true;
+      paint.current = undefined;
+      // Each one that did start gives its canvas back, even if the other didn't.
+      for (const one of made) one.then(renderer => renderer.destroy(), () => {});
+      for (const canvas of canvases) canvas.remove();
+      setRenderers(undefined);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (!renderers) return;
+    paint.current = () => {
+      try {
+        for (const [i, renderer] of renderers.entries()) {
+          renderer.render(sceneView(scenes[i]!.scene, undefined, turn.current.offset), artwork());
+        }
+        fail('');
+      } catch {
+        fail('Artwork unavailable. Check the loaded scene.');
+      }
+    };
+    paint.current();
+  }, [renderers, scenes, artwork]);
+  useSpin({ turn, paint, spinning, length: reelLength(scenes[0]!.scene.grid) });
+  return <div className="split-boards">
+    {scenes.map(({ label }, i) => <figure key={i} aria-label={label}>
+      <figcaption>{label}</figcaption>
+      <div ref={host => { hosts.current[i] = host; }} />
+    </figure>)}
+    {error && <p role="alert">{error}</p>}
+  </div>;
+}
+
+function Ask({ load, inUse, start, cancel }: {
+  load: Load; inUse: SplitMethod | undefined; start: (method: SplitMethod) => Promise<string | undefined>; cancel: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const id = useId();
+  const splits = { load, again: inUse };
+  const choice = useSplitChoice(splits);
+  const [refused, refuse] = useState('');
+  const [busy, wait] = useState(false);
+  useEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    return () => element.close();
+  }, []);
+  return <dialog className="cr-confirm" ref={dialog} aria-labelledby={id} onCancel={cancel}>
+    <h2 id={id}>Split the picture again?</h2>
+    <p className="split-guide">The scene stays as it is while this runs, and you can keep editing. Then you compare the two and choose.</p>
+    <p className="split-guide">Every try is different, with the same way too. It can fix a layer that went wrong, or come out much the same.</p>
+    {refused && <FieldError id={id + '-refused'}>{refused}</FieldError>}
+    <SplitChoice splits={splits} choice={choice} />
+    <div className="cr-row">
+      <Button onClick={cancel}>Cancel</Button>
+      <Button tone="primary" disabled={!choice.ready || busy} onClick={() => {
+        const { method } = choice;
+        if (!method) return;
+        wait(true);
+        refuse('');
+        void start(method).then(problem => {
+          if (problem === undefined) return;
+          refuse(problem);
+          choice.check();
+          wait(false);
+        });
+      }}>Split again</Button>
+    </div>
+  </dialog>;
+}
+
+/** Splitting a finished scene's picture again, and comparing any finished split with the scene. */
+export function useSplits({ scene, controller, document, snapshot, entries, ready, load, open, show, close, signal, expire, refresh }: {
+  scene: BuiltScene; controller: SceneController; document: DocumentSession; snapshot: JobSnapshot;
+  entries: JobSnapshot['chat']['entries']; ready: boolean; load: Load | undefined;
+  open: boolean; show: () => void; close: () => void;
+  signal: AbortSignal; expire: () => void; refresh: () => Promise<void>;
+}) {
+  const [asking, ask] = useState(false);
+  const [started, follow] = useState<string>();
+  const [chosen, choose] = useState<string>();
+  const [hidden, hide] = useState<ReadonlySet<string>>(new Set());
+  const [spinning, spin] = useState(false);
+  const [found, find] = useState<FinishedSplits & { revision: string }>();
+  const [pictured, picture] = useState<string>();
+  const [failed, fail] = useState(false);
+  const [attempt, retry] = useState(0);
+  const request = useRef<{ method: SplitMethod; requestId: string }>(undefined);
+
+  const { size } = scene.layouts.landscape;
+  const { maskId } = scene.grid;
+  const offered = !!load && !!shownSplit(scene, {});
+  const saved = offered ? snapshot.jobs.flatMap(({ result }) => result && 'split' in result && result.split ? [result.split] : [])
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt)) : [];
+  const inUse = saved.find(split => split.input.reelMask === maskId);
+  const again = new Set(entries.flatMap(({ jobId, message }) => message.kind === 'action' && message.action.kind === 'splitAgain' ? [jobId] : []));
+  if (started) again.add(started);
+  const running = snapshot.jobs.some(job => again.has(job.id) && job.state !== 'completed' && !endedWithoutResult(job));
+  const comparing = open && offered;
+
+  // The scene can change while it is compared, here or in another tab.
+  const revision = comparing && !controller.dirty ? scene.revisionId : undefined;
+  useEffect(() => {
+    if (!revision) return;
+    let active = true;
+    fail(false);
+    document.read('/splits', FinishedSplits).then(result => { if (active) find({ ...result, revision }); }, (error: unknown) => {
+      if (!active || signal.aborted) return;
+      if (denied(error)) expire();
+      else fail(true);
+    });
+    return () => { active = false; };
+  }, [document, revision, saved.length, attempt, signal, expire]);
+  const offer = comparing ? found?.splits.find(split => split.id === chosen) : undefined;
+  const offerId = offer?.id;
+  useEffect(() => {
+    if (!offer) return;
+    let active = true;
+    Promise.all([...Object.values(offer.layers).map(document.variant), document.image(offer.maskId, size)])
+      .then(() => { if (active) picture(offer.id); }, () => { if (active && !signal.aborted) fail(true); });
+    return () => { active = false; };
+    // A split's pictures never change.
+  }, [document, offerId, attempt, signal]);
+
+  const last = found?.last;
+  const next = useMemo(() => {
+    if (!offer || !last || pictured !== offer.id) return;
+    const copy = structuredClone(scene);
+    if (showSplit(copy, swapTo(scene, offer, last))) return copy;
+  }, [scene, offer, last, pictured]);
+  const label = offer && `${splitMethodText[offer.method].name} · ${when(offer.createdAt)}`;
+  const scenes = useMemo(() => {
+    if (!next || !label) return;
+    const without = (shown: BuiltScene) => {
+      const copy = structuredClone(shown);
+      for (const id of hidden) {
+        const placement = copy.layouts.landscape.placements[id];
+        if (placement) placement.visible = false;
+      }
+      return copy;
+    };
+    return [{ label: 'Current scene', scene: without(scene) }, { label, scene: without(next) }];
+  }, [scene, next, label, hidden]);
+
+  function compare() {
+    choose((saved.findLast(split => split !== inUse) ?? inUse)?.id);
+    hide(new Set());
+    spin(false);
+    fail(false);
+    show();
+  }
+  async function start(method: SplitMethod) {
+    // A lost reply can be asked for again without starting a second split.
+    if (request.current?.method !== method) request.current = { method, requestId: crypto.randomUUID() };
+    try {
+      const job = JobView.parse(await document.send('/splits', request.current));
+      request.current = undefined;
+      follow(job.id);
+      ask(false);
+      return;
+    } catch (error) {
+      if (denied(error)) expire();
+      if (error instanceof BuildRefused || (error instanceof JobHttpError && [400, 409].includes(error.status))) request.current = undefined;
+      return error instanceof BuildRefused ? `The split didn’t start. ${error.message}`
+        : error instanceof JobHttpError && error.status === 409 ? 'The split didn’t start. Another one is still going. Check it in Chat.'
+        : 'The split wasn’t confirmed. Try again.';
+    } finally {
+      if (!signal.aborted) await refresh();
+    }
+  }
+  const current = !!found && found.revision === scene.revisionId;
+  function apply() {
+    const reels = scene.hierarchy.elements.find(e => e.kind === 'reels');
+    if (!offer || !last || !reels || !current) return;
+    void controller.applyReviewed(scene.revisionId, { target: reels.id, edit: swapTo(scene, offer, last) })
+      ?.then(done => { if (done && !signal.aborted) close(); });
+  }
+
+  const placements = scene.layouts.landscape.placements;
+  const layers = (['foreground', 'frame', 'reels', 'panel', 'background'] as const).flatMap(kind => {
+    const layer = [scene, ...next ? [next] : []].map(({ hierarchy: { elements } }) => elements.find(e => e.kind === kind)).find(e => e !== undefined);
+    return layer ? [layer] : [];
+  });
+  const changes = offer && (['frame', 'panel'] as const).flatMap(kind => {
+    const has = scene.hierarchy.elements.some(e => e.kind === kind), name = kind === 'frame' ? 'Frame' : 'Panel';
+    return has === !!offer.layers[kind] ? [] : has ? [`${name} leaves the scene, because this split has none.`] : [`${name} is added.`];
+  });
+  const inspection: Inspection | undefined = comparing ? {
+    label: 'Compare splits', view: sceneView(scene), crop: { x: 0, y: 0, ...size },
+    overlay: scenes ? <Boards scenes={scenes} artwork={document.artwork} spinning={spinning} />
+      : <div className="split-boards"><p role="status">{failed ? 'The splits couldn’t be loaded.' : 'Loading splits…'}</p></div>,
+  } : undefined;
+  const inspector = <>
+    <fieldset className="split-list">
+      <legend>Finished splits</legend>
+      {saved.map((split, i) => <label key={split.id} className="scene-choice">
+        <input type="radio" name="finished-split" checked={split.id === chosen} onChange={() => choose(split.id)} />
+        <span>{splitMethodText[split.method].name}<small>{when(split.createdAt)}{!i && ' · First build'}</small></span>
+        {split === inUse && <span className="conversation-chip live">In scene</span>}
+      </label>)}
+    </fieldset>
+    {failed && <Button onClick={() => { retry(attempt + 1); }}>Try again</Button>}
+    {changes?.map(text => <p key={text}>{text}</p>)}
+    <fieldset className="split-list">
+      <legend>Show in both</legend>
+      {layers.map(({ id, name }) => {
+        const off = placements[id]?.visible === false;
+        return <label key={id} className="scene-choice">
+          <input type="checkbox" checked={!off && !hidden.has(id)} disabled={off} onChange={event => {
+            const rest = new Set(hidden);
+            if (event.target.checked) rest.delete(id);
+            else rest.add(id);
+            hide(rest);
+          }} />
+          <span>{name}{off && <small>Hidden in the scene</small>}</span>
+        </label>;
+      })}
+    </fieldset>
+    <p>This only changes what you see here.</p>
+  </>;
+  const controls = <div className="comparison-controls">
+    <Button className={'spin-button' + (spinning ? ' spinning' : '')} aria-label={spinning ? 'Stop both' : 'Spin both'} disabled={!scenes}
+      onClick={() => spin(!spinning)}>
+      <WorkbenchIcon name={spinning ? 'stop' : 'spin'} small />
+      <span className="spin-label"><span>Spin both</span><span>Stop both</span></span></Button>
+    <div className="comparison-decision">
+      <Button tone="primary" disabled={!ready || !next || !current || offer?.maskId === maskId} onClick={apply}>Apply</Button>
+      <Button onClick={close}>Keep current scene</Button>
+    </div>
+  </div>;
+  return {
+    inspection, inspector, controls,
+    toolbar: offered && <>
+      <Button disabled={!ready || running} title={running ? 'A split is still going. Follow it in Chat.' : 'Split the approved concept into layers again'}
+        onClick={() => ask(true)}>Split again</Button>
+      {saved.length > 1 && <Button aria-pressed={comparing} disabled={comparing} onClick={compare}>Compare splits</Button>}
+    </>,
+    dialog: asking && load && <Ask load={load} inUse={inUse?.method} start={start} cancel={() => ask(false)} />,
+    note: load && !maskId && <p>This scene’s layers were painted from words, so its picture can’t be split again. A new project can use the new build.</p>,
+  };
+}

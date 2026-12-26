@@ -42,3 +42,17 @@
 .shape-check input { width: 16px; height: 16px; }
 .conversation-why { display: block; margin-top: 2px; }
 .workbench-grid .artboard-image:has(> .shape-step) { outline: 0; box-shadow: none; }
+.split-guide { max-width: 46ch; margin-top: 12px; }
+/* Two scenes share the canvas area: side by side where it is wide, one above the other on a phone. */
+.scene-board:has(> .split-boards) { position: static; }
+.workbench-grid:has(.split-boards) { position: relative; }
+.workbench-grid .artboard-image:has(> .split-boards) { outline: 0; box-shadow: none; }
+.split-boards { position: absolute; inset: 0; z-index: 1; padding: 12px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 12px; align-content: center; overflow: auto; background: var(--canvas); }
+.split-boards figure { min-width: 0; margin: 0; }
+.split-boards figcaption { margin-bottom: 6px; font-size: 13px; font-weight: 600; }
+.split-boards figure:last-of-type figcaption { color: var(--workbench-preview); }
+.split-boards p { margin: 0; text-align: center; }
+.split-list { margin: 0; padding: 0; border: 0; display: grid; gap: 8px; }
+.split-list legend { margin-bottom: 6px; padding: 0; font-weight: 600; }
+.split-list small { display: block; color: var(--muted); }
+.split-list .conversation-chip { margin-left: auto; }

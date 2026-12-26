@@ -1,0 +1,50 @@
+import { BadRequestException, ConflictException, Controller, Get, NotFoundException, Param, Post, Req } from '@nestjs/common';
+import type { FastifyRequest } from 'fastify';
+import { splitAgain, SplitRefused } from '../../../libs/scenaria/concepts/index.ts';
+import { Id, SubmitSplit } from '../../../libs/scenaria/contracts/index.ts';
+import type { openDatabase, Snapshot } from '../../../libs/scenaria/persistence/src/index.ts';
+import { ownedProject } from '../../../libs/scenaria/projects/index.ts';
+import { jobByRequest } from '../../../libs/scenaria/queue/index.ts';
+import { finishedSplits } from '../../../libs/scenaria/revisions/index.ts';
+import { checkMethod, type CheckModels } from '../../../libs/scenaria/splits/models.ts';
+import { command, parse } from './jobs.ts';
+
+/** Splits a finished scene's picture again, and lists every finished split. Applying one is an edit of the scene. */
+export function splitController(db: ReturnType<typeof openDatabase>,
+  requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string }, checkModels?: CheckModels) {
+  function project(tx: Snapshot, req: FastifyRequest, id: string) {
+    const ownerId = requireAccount(tx, req).id;
+    const found = Id.safeParse(id).success && ownedProject(tx, ownerId, id);
+    if (!found) throw new NotFoundException();
+    return { ...found, ownerId };
+  }
+
+  @Controller('projects/:project/splits')
+  class SplitsController {
+    @Get()
+    list(@Req() req: FastifyRequest, @Param('project') id: string) {
+      return db.read(tx => {
+        const { ownerId, projectId } = project(tx, req, id);
+        return finishedSplits(tx, { ownerId, projectId });
+      });
+    }
+
+    @Post()
+    async start(@Req() req: FastifyRequest, @Param('project') id: string) {
+      const { projectId } = db.read(tx => project(tx, req, id));
+      const input = parse(SubmitSplit, req.body);
+      // A repeated request starts nothing. It gets its first answer, even if a model has gone since.
+      if (checkModels && !db.read(tx => jobByRequest(tx, projectId, input.requestId))) {
+        const found = await checkMethod(input.method, checkModels);
+        if (found.status === 'missing') throw new ConflictException({ statusCode: 409, message: found.reason, missing: found.method });
+      }
+      try {
+        return command(() => db.write(tx => splitAgain(tx, project(tx, req, id), input, !!checkModels)));
+      } catch (error) {
+        if (error instanceof SplitRefused) throw new BadRequestException(error.message);
+        throw error;
+      }
+    }
+  }
+  return SplitsController;
+}

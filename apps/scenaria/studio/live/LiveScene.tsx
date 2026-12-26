@@ -17,23 +17,28 @@ import { useConversationChat } from './ConversationChat.tsx';
 import { projectConversation, type ComparisonMethod, type ConversationComparison } from './conversation.ts';
 import { Thumbnail, useThumbnails } from './Thumbnail.tsx';
 import type { Access, DocumentSession, SceneClient } from './session.ts';
+import type { Splits } from '../concept/SplitChoice.tsx';
+import { useSplits } from './splits.tsx';
 import { tour } from '../tours/controls.ts';
 import { shapeRoom } from '../../../../libs/scenaria/shapes/index.ts';
 import { cutoutIn } from './cutout.ts';
 import { drawingRoom, savedDrawing, SideBySide, useShapeStep, type ShapeRequest } from './shape.tsx';
 
-type Props = Pick<Access, 'project' | 'signal' | 'expire'> & {
+export type LiveSceneProps = Pick<Access, 'project' | 'signal' | 'expire'> & {
   account: Omit<Session, 'csrfToken'>; client: SceneClient;
   controller: SceneController; document: DocumentSession; snapshot: JobSnapshot;
   status: ReactNode; info: ReactNode; conceptId: string | undefined;
   offline: boolean; refresh: () => Promise<void>;
+  /** Asks which ways to split a picture can run now. Only the local app splits one. */
+  loadMethods?: Splits['load'] | undefined;
 };
+type Props = LiveSceneProps;
 type Mask = { kind: 'mask'; id: string; marks: Mark[]; drawing?: boolean; confirmed?: Set<Mark> };
 type Member = ComparisonReceipt['members'][number];
 type ComparisonTarget = { actionId: string; elementId: string; jobId?: string };
 type Redesign = { group: ComparisonReceipt; method: string };
 type Mode = { kind: 'concept'; id: string; region?: Region }
-  | { kind: 'candidate'; item: Candidate; redesign?: Redesign } | Mask;
+  | { kind: 'candidate'; item: Candidate; redesign?: Redesign } | { kind: 'splits' } | Mask;
 
 function methodName(member: Member) {
   return member.workflow.id === 'flux-control' ? 'Structure Control' : 'Kontext';
@@ -60,7 +65,7 @@ function cancelStroke(current: Mode | undefined): Mode | undefined {
 }
 
 export function LiveScene({ controller, document, project, snapshot, status, info, client, conceptId,
-  signal, account, expire, offline, refresh }: Props) {
+  signal, account, expire, offline, refresh, loadMethods }: Props) {
   useSyncExternalStore(controller.subscribe, controller.snapshot);
   const [selected, setSelected] = useState('');
   const [mode, review] = useState<Mode>();
@@ -97,7 +102,10 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const ready = controller.ready && !offline && !busy;
   const reader = useChatHistory(snapshot, client, expire);
   const { entries } = reader.history;
-  const issues = entries.flatMap(({ message, jobId }) => message.kind === 'issue'
+  // What a split said about its own layers doesn't describe another split's.
+  const elsewhere = new Set(snapshot.jobs.flatMap(({ id, result }) => result && 'split' in result && result.split
+    && result.split.input.reelMask !== scene.grid.maskId ? [id] : []));
+  const issues = entries.flatMap(({ message, jobId }) => message.kind === 'issue' && !elsewhere.has(jobId)
     ? [{ ...message, jobId }] : []);
   const flags = issues.filter(issue => issue.elementId === selected);
   const candidates = snapshot.jobs.flatMap(job => !job.comparisonId && job.state === 'completed' && job.result?.kind === 'candidate'
@@ -195,6 +203,12 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     cancel: useCallback(() => review(cancelStroke), []),
     commit: (mark: Mark) => paint(list => [...list, mark]),
   };
+  const splits = useSplits({ scene, controller, document, snapshot, entries, ready: ready && !account.generationDisabled, signal, expire, refresh,
+    load: loadMethods, open: mode?.kind === 'splits', close: () => select(scene.hierarchy.elements.some(e => e.id === selected) ? selected : ''),
+    show: () => {
+      select(selected);
+      review({ kind: 'splits' });
+    } });
   const whole = { x: 0, y: 0, ...scene.layouts.landscape.size };
   // A drawn result: its request, and both versions placed in the room it was painted in.
   const drawn = mode?.kind === 'candidate' && !mode.redesign ? mode.item.artwork.settings?.operation : undefined;
@@ -206,6 +220,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     result: cutoutIn(mode.item.artwork.variant, drawn.drawing.room, document.artwork()),
   } : undefined;
   const inspection: Inspection | undefined = shape.step ? { label: painting.has(shape.step.elementId) ? 'Painting' : 'Draw change', view: sceneView(scene), crop: whole, overlay: shape.overlay }
+    : mode?.kind === 'splits' ? splits.inspection
     : mode?.kind === 'mask'
     ? variant && mode.id === variant.id ? inspect(scene, selected, zoom, false, { kind: 'mask', variant, brush }) : undefined
     : pair?.original && pair.result && sideBySide ? { label: 'Original / Candidate', view: sceneView(scene), crop: whole,
@@ -711,8 +726,10 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   }
   const showArtwork = displayedPair && (!inspection || redesign);
   const inspector = shape.step ? <div className="scene-fields live-actions">{shape.inspector}</div>
+    : mode?.kind === 'splits' ? <div className="scene-fields live-actions">{splits.inspector}</div>
     : <div className="scene-fields live-actions">
     {pending && <p role="status">Loading preview…</p>}
+    {!element && !inspection && splits.note}
     {inspection && <>
       <div className="comparison-target"><h3>{element?.name ?? 'Whole scene'}</h3>
         {redesign && element && <span className="conversation-chip">{element.kind}</span>}
@@ -904,7 +921,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         ...inspection,
         sides: [originalActive ? 'Original' : 'Original · saved', redesign.method + (reviewMethod?.live ? ' · in scene' : ' · candidate')],
         previewStatus: `Previewing ${redesign.method} on ${element.name} · ${reviewMethod?.live ? 'in scene' : 'not applied'}`,
-      } : inspection, inspector, pending, reviewControls, onReviewControlsReady: focusReviewControls,
+      } : inspection, inspector, pending, reviewControls: mode?.kind === 'splits' ? splits.controls : reviewControls, onReviewControlsReady: focusReviewControls,
       exitInspection: shape.step ? shape.save : closeReview,
       exitLabel: shape.step ? 'Save for later' : redesign ? 'Keep original' : pair ? 'Discard' : 'Done reviewing',
       exitInspectionOnEscape: mode?.kind !== 'mask' && !shape.step, actionError: error,
@@ -912,7 +929,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         // A drag reselects its target even while the mask is suspended.
         if (id !== selected || mode?.kind !== 'mask') select(id);
       },
-      toolbar: <Button disabled={!concept} onClick={() => compare('')}>Compare concept</Button>,
+      toolbar: <><Button disabled={!concept} onClick={() => compare('')}>Compare concept</Button>{splits.toolbar}{splits.dialog}</>,
       flag: id => {
         const issue = issues.findLast(issue => issue.elementId === id);
         const name = scene.hierarchy.elements.find(e => e.id === id)?.name;

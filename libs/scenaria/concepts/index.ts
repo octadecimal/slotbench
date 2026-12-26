@@ -3,15 +3,15 @@ import { isDeepStrictEqual } from 'node:util';
 import type { z } from 'zod';
 import { getArtwork, hasFile } from '../artwork/index.ts';
 import {
-  ConceptDraft, frameOpeningFits, frameRailClearanceMessage, FrozenApproval, Workflow,
-  type ConceptApproval, type ConceptState, type ConfirmPlan, type SubmitJob,
+  ConceptDraft, frameOpeningFits, frameRailClearanceMessage, FrozenApproval, SplitAgain, Workflow,
+  type ConceptApproval, type ConceptState, type ConfirmPlan, type SubmitJob, type SubmitSplit,
 } from '../contracts/index.ts';
 import { MissingReference, publishResult, readJob, submitJob } from '../jobs/index.ts';
 import { appendEvent, type Migration, type Snapshot, type Transaction } from '../persistence/src/index.ts';
 import { createProject, type Project } from '../projects/index.ts';
 import { selectConceptWorkflow } from '../provider/workflows.ts';
 import { isSplitPlan, startProgress } from '../splits/index.ts';
-import { currentClaim, InvalidTransition, jobByRequest, type Job } from '../queue/index.ts';
+import { currentClaim, InvalidTransition, jobByRequest, projectJobs, type Job } from '../queue/index.ts';
 
 export const conceptMigrations: readonly Migration[] = [{
   id: 1400,
@@ -104,21 +104,43 @@ function matchingApproval(tx: Snapshot, job: Job, current: Job): FrozenApproval 
     && isDeepStrictEqual(row.frozen, job.payload)) return row.frozen;
 }
 
-// Use inside settle, in the same transaction as initialization or later publication.
-export function currentApproval(tx: Snapshot, job: Job): FrozenApproval | undefined {
+function runningJob(tx: Snapshot, job: Job) {
   if (!job.claim || job.state !== 'running') return;
   const running = currentClaim(tx, { ...job, claim: job.claim });
-  if (running?.state === 'running') return matchingApproval(tx, job, running);
+  if (running?.state === 'running') return running;
+}
+
+// Use inside settle, in the same transaction as initialization or later publication.
+export function currentApproval(tx: Snapshot, job: Job): FrozenApproval | undefined {
+  const running = runningJob(tx, job);
+  if (running) return matchingApproval(tx, job, running);
 }
 
 // A blocked preflight may explain the stop in Chat. It cannot publish artwork.
 export function reservedApproval(tx: Snapshot, job: Job, now: number): FrozenApproval | undefined {
+  const reserved = reservedJob(tx, job, now);
+  if (reserved) return matchingApproval(tx, job, reserved);
+}
+
+function reservedJob(tx: Snapshot, job: Job, now: number) {
   if (!job.claim || (job.state !== 'queued' && job.state !== 'waiting')) return;
   const reserved = currentClaim(tx, { ...job, claim: job.claim }, now);
-  if (reserved?.state === job.state && reserved.reservedUntil === job.reservedUntil && now < reserved.reservedUntil) {
-    return matchingApproval(tx, job, reserved);
-  }
+  if (reserved?.state === job.state && reserved.reservedUntil === job.reservedUntil && now < reserved.reservedUntil) return reserved;
 }
+
+function matchingSplit(tx: Snapshot, job: Job, current: Job | undefined): FrozenApproval | SplitAgain | undefined {
+  if (!current) return;
+  const again = SplitAgain.safeParse(current.payload).data;
+  if (!again) return matchingApproval(tx, job, current);
+  const approved = active(tx, job.projectId)?.frozen.approval;
+  if (approved && approved.projectId === job.projectId && isDeepStrictEqual(approved, again.approval) && built(tx, approved.sceneId)
+    && isDeepStrictEqual(again, job.payload)) return again;
+}
+
+/** What a running split works from: the approval of a first build, or a finished scene's own concept to split again. */
+export function currentSplit(tx: Snapshot, job: Job) { return matchingSplit(tx, job, runningJob(tx, job)); }
+/** The same before it starts, only to say in Chat why it can't. */
+export function reservedSplit(tx: Snapshot, job: Job, now: number) { return matchingSplit(tx, job, reservedJob(tx, job, now)); }
 
 export function concepts(tx: Snapshot, project: string): ConceptState {
   const directions = tx.all(`SELECT draft FROM concept_drafts d
@@ -203,6 +225,22 @@ export function confirm(tx: Transaction, project: Project, command: z.infer<type
   }
   changed(tx, plan);
   return approvalView(tx, projectId)!;
+}
+
+const ended = ['completed', 'failed', 'blocked', 'cancelled'];
+
+/** Queues another split of a finished scene's concept. One runs at a time, and the scene stays as it is. */
+export function splitAgain(tx: Transaction, { projectId, sceneId }: Project, { requestId, method }: z.infer<typeof SubmitSplit>, splits: boolean) {
+  if (!splits) throw new SplitRefused('This app can’t split a concept into layers.');
+  const frozen = active(tx, projectId)?.frozen;
+  if (!frozen?.method || !built(tx, sceneId)) {
+    throw new SplitRefused('This scene wasn’t made by splitting its concept. A new project can use the new build.');
+  }
+  const { approval } = frozen;
+  if (!jobByRequest(tx, projectId, requestId) && projectJobs(tx, projectId).some(job =>
+    SplitAgain.safeParse(job.payload).success && !ended.includes(job.state))) throw new InvalidTransition();
+  const { prompt } = getArtwork(tx, projectId, approval.conceptId);
+  return submitJob(tx, projectId, requestId, { kind: 'splitAgain', approval, method }, startProgress(method, prompt));
 }
 
 export function editPlan(tx: Transaction, project: Project, approvalId: string) {

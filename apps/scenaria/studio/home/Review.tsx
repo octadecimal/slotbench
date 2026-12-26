@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ConfirmPlan } from '../../../../libs/scenaria/contracts/index.ts';
-import { isSplitPlan, MethodStatuses, SplitMethod, type MethodStatus } from '../../../../libs/scenaria/splits/saved.ts';
+import { isSplitPlan, MethodStatuses, SplitMethod, splitStageText, type MethodStatus } from '../../../../libs/scenaria/splits/saved.ts';
 import { Button } from '../../../../libs/scenaria/ui/index.tsx';
 import { ConceptReview, type Direction } from '../concept/ConceptReview.tsx';
 import { BuildRefused, stillCurrent, validated, type Plan } from '../concept/plan.ts';
@@ -186,6 +186,8 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
       && (job.state !== 'completed' || index === snapshot.jobs.length - 1))
       .map(job => <JobStatus key={job.id} job={job} busy={busy || offline || !!session.generationDisabled}
         conceptProgress={liveProgress?.find(update => update.jobId === job.id && update.attempt === job.attempt)}
+        // The first build says its stage in its own heading.
+        stage={job.result?.kind === 'splitStage' && job.id !== current?.job?.id ? splitStageText[job.result.stage] : undefined}
         production={!!current?.job || snapshot.jobs.some(j => j.result?.kind === 'build')}
         control={(job, action) => { void run(() => controlJob(client, job, action)); }} />)}
   </div>;
@@ -193,7 +195,7 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
   if (current?.job || snapshot.jobs.some(job => job.result?.kind === 'build') ||
     (!directions.length && !snapshot.jobs.length)) {
     return <Live account={session} {...{ project, snapshot, sceneUpdates, current, client, signal, expire,
-      status, projectInfo, editPlan, chat, refresh, offline }} />;
+      status, projectInfo, editPlan, chat, refresh, offline }} loadMethods={session.splitMethods && loadMethods} />;
   }
 
   const info = projectInfo(editPlan);

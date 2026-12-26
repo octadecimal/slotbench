@@ -20,6 +20,7 @@ export function validateResult(tx: Snapshot, project: string, result: JobResult,
   }
   const links = result.kind === 'concept' ? [result.conceptId, result.thumbnailId]
     : result.kind === 'candidate' ? [result.variantId] : result.kind === 'splitStage' ? Object.values(result.pictures)
+    : result.kind === 'split' ? splitFiles(result.split)
     : result.kind === 'build' && result.split ? [...result.previews, ...splitFiles(result.split)] : result.previews;
   if (links.some(id => id && !hasFile(tx, project, id))) throw new RecoveryError('Missing job output');
 }
@@ -51,7 +52,7 @@ export function validateJournal(tx: Snapshot, projects: Index, revisions: Index)
     SELECT job FROM concept_requests
     UNION ALL SELECT job FROM concept_approvals WHERE job IS NOT NULL
     UNION ALL SELECT job FROM refinements
-    UNION ALL SELECT id FROM worker_jobs WHERE job ->> '$.payload.kind'='retryElement'
+    UNION ALL SELECT id FROM worker_jobs WHERE job ->> '$.payload.kind' IN ('retryElement','splitAgain')
   `).map(row => String(row.job)));
   const latest = new Map<string, string>();
   // project_chat references (project, sequence). Compare its original entry with
@@ -121,6 +122,7 @@ export function validateJournal(tx: Snapshot, projects: Index, revisions: Index)
           throw new RecoveryError('Chat action does not match its job');
         }
       }
+      if (action.kind === 'splitAgain' && !opening) throw new RecoveryError('Chat action does not match its job');
       if (action.kind === 'retryElement') {
         if (!opening) throw new RecoveryError('Invalid retry opening');
         // The journal records creation order. Queue turns change on every transition.

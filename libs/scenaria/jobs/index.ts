@@ -10,7 +10,7 @@ import {
 import {
   appendEvent, latestSequence, type Migration, type Snapshot, type Transaction,
 } from '../persistence/src/index.ts';
-import { splitFiles } from '../splits/saved.ts';
+import { splitFiles, type SavedSplit } from '../splits/saved.ts';
 import {
   controlJob, enqueue, getJob, InvalidTransition, jobByRequest, projectJobs, retryWarning, type Job,
 } from '../queue/index.ts';
@@ -102,6 +102,7 @@ export function publishResult(tx: Transaction, project: string, jobId: string, i
       projectRevision(tx, project, result.revisionId);
       checkFiles(tx, project, [...result.previews, ...result.split ? splitFiles(result.split) : []]);
       break;
+    case 'split': checkFiles(tx, project, splitFiles(result.split)); break;
     case 'candidate': checkFiles(tx, project, [result.variantId]); break;
   }
   tx.run(`INSERT INTO job_results(project, job, result) VALUES (?, ?, ?)
@@ -119,6 +120,15 @@ function view(tx: Snapshot, job: Job) {
 
 export function readJob(tx: Snapshot, project: string, jobId: string) {
   return view(tx, requireJob(tx, project, jobId));
+}
+
+/** Every finished split of a project, oldest first: the build's, then each one made again. */
+export function savedSplits(tx: Snapshot, project: string): SavedSplit[] {
+  return tx.all(`SELECT r.result FROM job_results r JOIN worker_jobs j ON j.project=r.project AND j.id=r.job
+    WHERE r.project=? AND r.result ->> '$.split.id' IS NOT NULL ORDER BY r.result ->> '$.split.createdAt', j.rowid`, project).flatMap(row => {
+    const result = JobResult.parse(JSON.parse(String(row.result)));
+    return 'split' in result && result.split ? [result.split] : [];
+  });
 }
 
 export function snapshot(tx: Snapshot, projectId: string) {
@@ -140,6 +150,7 @@ export function requestMessage(input: JobPayload, requestId: string): ChatMessag
   switch (input.kind) {
     case 'concept': return { kind: 'prompt', prompt: input.prompt };
     case 'build': return { kind: 'action', action: { kind: 'build', approvalId: input.approval.approvalId } };
+    case 'splitAgain': return { kind: 'action', action: { kind: 'splitAgain', method: input.method } };
     case 'refine': {
       const { change, ...target } = input;
       return change.kind === 'prompt'
@@ -163,7 +174,7 @@ export function submitJob(tx: Transaction, project: string, requestId: string, i
   }
   // Older retries and refinements could share a never-submitted approval's
   // request ID. Replay them above, but do not create new collisions.
-  if ((payload.kind === 'retryElement' || payload.kind === 'refine') && tx.get(
+  if ((payload.kind === 'retryElement' || payload.kind === 'refine' || payload.kind === 'splitAgain') && tx.get(
     'SELECT 1 FROM concept_approvals WHERE project=? AND request=?', project, requestId,
   )) throw new InvalidTransition();
   switch (payload.kind) {
@@ -178,10 +189,11 @@ export function submitJob(tx: Transaction, project: string, requestId: string, i
       break;
     }
     case 'build':
+    case 'splitAgain':
       if (payload.approval.projectId !== project || !tx.get(
         'SELECT 1 FROM scenes WHERE project_id = ? AND id = ?', project, payload.approval.sceneId,
       )) throw new MissingReference();
-      checkFiles(tx, project, [payload.approval.conceptId, ...payload.references]);
+      checkFiles(tx, project, [payload.approval.conceptId, ...payload.kind === 'build' ? payload.references : []]);
       break;
     case 'retryElement': {
       const source = requireJob(tx, project, payload.jobId);
@@ -192,7 +204,7 @@ export function submitJob(tx: Transaction, project: string, requestId: string, i
       if (!flag) throw new MissingReference();
       const terminal = ['completed', 'failed', 'blocked', 'cancelled'];
       const result = view(tx, source).result;
-      if (!terminal.includes(source.state) || !result || result.kind === 'buildPreview' || result.kind === 'splitStage') {
+      if (!terminal.includes(source.state) || !result || ['buildPreview', 'splitStage', 'split'].includes(result.kind)) {
         throw new InvalidTransition();
       }
       // BEGIN IMMEDIATE keeps this check and enqueue together. Interrupted

@@ -29,6 +29,10 @@ export const FrozenApproval = z.strictObject({
   method: SplitMethod.optional(),
 });
 export type FrozenApproval = z.infer<typeof FrozenApproval>;
+/** Splits the approved concept of a finished scene again. The scene changes only once the artist applies the result. */
+export const SplitAgain = z.strictObject({ kind: z.literal('splitAgain'), approval: ApprovedBreakdown, method: SplitMethod });
+export type SplitAgain = z.infer<typeof SplitAgain>;
+export const SubmitSplit = z.strictObject({ requestId, method: SplitMethod });
 export const Refinement = z.strictObject({
   kind: z.literal('refine'), ...target,
   change: z.discriminatedUnion('kind', [
@@ -75,7 +79,7 @@ export const RetryElement = z.strictObject({
   workflow: z.literal('latest').optional(),
 });
 export const JobPayload = z.discriminatedUnion('kind', [
-  ConceptRequest, FrozenApproval, Refinement, RetryElement,
+  ConceptRequest, FrozenApproval, SplitAgain, Refinement, RetryElement,
 ]);
 export type JobPayload = z.infer<typeof JobPayload>;
 export const JobControl = z.discriminatedUnion('kind', [
@@ -92,6 +96,8 @@ export const JobResult = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('buildPreview'), previews: z.array(Id).min(1) }),
   z.strictObject({ kind: z.literal('splitStage'), stage: SplitStage, pictures: StagePictures }),
   z.strictObject({ kind: z.literal('build'), revisionId: Id, previews: z.array(Id), split: SavedSplit.optional() }),
+  // One candidate for every layer and the reel mask at once.
+  z.strictObject({ kind: z.literal('split'), split: SavedSplit }),
   z.strictObject({ kind: z.literal('candidate'), elementId: Id, variantId: Id }),
 ]);
 export type JobResult = z.infer<typeof JobResult>;
@@ -112,6 +118,7 @@ export const ChatMessage = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('prompt'), prompt: text, elementId: Id.optional() }),
   z.strictObject({ kind: z.literal('action'), action: z.union([
     JobControl, z.strictObject({ kind: z.literal('build'), approvalId: Id }),
+    z.strictObject({ kind: z.literal('splitAgain'), method: SplitMethod }),
     z.strictObject({ kind: z.literal('refine'), ...target }),
     SelectCandidate.extend({ kind: z.literal('select') }),
   ]) }),

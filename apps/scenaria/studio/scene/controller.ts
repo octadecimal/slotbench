@@ -188,6 +188,31 @@ export class SceneController {
     void this.drain();
   }
 
+  /**
+   * Applies a change only to the version that was reviewed, never to a later one. Nothing if that version
+   * is gone or the artist keeps a lock. Otherwise whether the server took it, once that is known.
+   */
+  applyReviewed(revision: string, change: Change): Promise<boolean> | undefined {
+    if (!this.ready || this.base.revisionId !== revision) return;
+    const prepared = prepare(this.base, { change, id: crypto.randomUUID(), override: false }, this.confirm);
+    if (!prepared) return;
+    const { body, inverse } = prepared;
+    return new Promise(resolve => {
+      this.applyCandidate(revision, async () => {
+        try {
+          const scene = await this.session.api.save({ path: '/commands', body });
+          if (!scene) throw new Rejected('The scene could not be read. Check it and apply again.');
+          resolve(true);
+          return { scene, inverse };
+        } catch (error) {
+          if (!(error instanceof Rejected)) throw error;
+          resolve(false);
+          throw error.saved ? new Rejected('The scene changed, so nothing was applied. Check the latest version, then apply again.') : error;
+        }
+      });
+    });
+  }
+
   private async selectCandidate(send: () => Promise<{ scene: BuiltScene; inverse: Change }>) {
     try {
       const { scene, inverse } = await send();
