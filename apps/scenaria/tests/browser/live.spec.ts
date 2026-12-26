@@ -1466,22 +1466,92 @@ test('a retry candidate compares its own registered lighting without changing se
 });
 
 test('a delayed revision notification for an already saved edit does not reread the scene', async ({ page }) => {
+  await page.addInitScript(() => {
+    const Source = window.EventSource;
+    window.EventSource = class extends Source {
+      constructor(url: string | URL, options?: EventSourceInit) {
+        super(url, options);
+        const held: MessageEvent<string>[] = [];
+        this.addEventListener('open', () => { document.documentElement.dataset.projectStreamOpen = 'true'; });
+        this.addEventListener('message', (event: MessageEvent<string>) => {
+          if (document.documentElement.dataset.holdRevision !== 'true') return;
+          if (!held.length) {
+            const body: unknown = JSON.parse(event.data);
+            const change = body && typeof body === 'object' && 'event' in body ? body.event : undefined;
+            if (!change || typeof change !== 'object' || !('type' in change) || change.type !== 'revision') return;
+          }
+          event.stopImmediatePropagation();
+          held.push(event);
+          document.documentElement.dataset.heldRevision = 'true';
+        });
+        window.addEventListener('release-test-revision', () => {
+          delete document.documentElement.dataset.holdRevision;
+          for (const event of held.splice(0)) this.onmessage?.call(this, event);
+        });
+      }
+    };
+  });
   await withProject(page, async () => {
+    await expect(page.locator('html')).toHaveAttribute('data-project-stream-open', 'true');
+    await page.evaluate(() => { document.documentElement.dataset.holdRevision = 'true'; });
     await button(page, 'Left lantern').click();
     const writes = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/scene/commands'));
     await button(page, 'Hide').click();
     expect((await writes).ok()).toBe(true);
     await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    await expect(page.locator('html')).toHaveAttribute('data-held-revision', 'true');
     let rereads = 0;
     page.on('request', r => {
       if (r.method() === 'GET' && r.url().endsWith('/scene')) rereads++;
     });
     const jobsNotified = page.waitForResponse(r => r.request().method() === 'GET' && r.url().endsWith('/jobs'));
     await button(page, 'History').click();
+    await page.evaluate(() => window.dispatchEvent(new Event('release-test-revision')));
     await page.getByText('Prompt · Build').click();
     await expect(page.getByText('Snapshot / Current')).toBeVisible();
     await jobsNotified;
     expect(rereads).toBe(0);
+  });
+});
+
+test('a failed History list refresh after a scene change keeps the comparison error until the next click', async ({ page }) => {
+  await withProject(page, async server => {
+    await button(page, 'History').click();
+    const entry = page.getByRole('button', { name: /Prompt · Build/ });
+    await expect(entry).toBeEnabled();
+    const reading = Promise.withResolvers<void>();
+    const releaseRead = Promise.withResolvers<void>();
+    await page.route('**/scene', async route => {
+      if (route.request().method() !== 'GET') return route.continue();
+      reading.resolve();
+      await releaseRead.promise;
+      await route.continue();
+    }, { times: 1 });
+    let listFails = true;
+    await page.route('**/scene/history', async route => {
+      if (route.request().method() === 'GET' && listFails) {
+        listFails = false;
+        return route.fulfill({ status: 503 });
+      }
+      await route.continue();
+    });
+    try {
+      await entry.hover();
+      await page.mouse.down();
+      server.send('automatic');
+      await reading.promise;
+      await page.mouse.up();
+    } finally { releaseRead.resolve(); }
+    const changed = page.getByText('The scene changed. Review again.');
+    const loadFailed = page.getByText('Could not load history.');
+    await expect(changed).toBeVisible();
+    await expect(loadFailed).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect(loadFailed).toHaveCount(0);
+    await expect(changed).toBeVisible();
+    await entry.click();
+    await expect(changed).toHaveCount(0);
+    await expect(page.getByText('Snapshot / Current')).toBeVisible();
   });
 });
 

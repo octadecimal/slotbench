@@ -537,6 +537,7 @@ test('compare both in the editor, preserve the split and reopen with three saved
       response.url().endsWith('/scene/commands') && response.request().method() === 'POST' && response.ok());
     await button(page, 'Restore Original').click();
     await restored;
+    expect(scene(stack).hierarchy.elements.some(e => e.id === 'left' && e.kind === 'prop' && e.variantId === 'left-1')).toBe(true);
     await expect(compare('Structure Control')).toBeEnabled();
     await compare('Structure Control').click();
     const applyStructure = button(page, 'Apply Structure Control');
