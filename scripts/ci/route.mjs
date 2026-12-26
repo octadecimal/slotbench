@@ -14,6 +14,7 @@ import { promisify } from 'node:util';
 import { rulePath, versionState } from '../release/rule.ts';
 import { findPassingRun } from './passing-run.mjs';
 import { describeUndeployed } from './undeployed.mjs';
+import { workspaceLinkRoots } from './workspace-links.mjs';
 import {
   apiProject, deployPaths, documentPaths, emotiona, jobNames, jobPurposes, otherProjectsJob, productJobs, releasePaths,
   scenariaCompanionJobs, scenariaReleasePaths, sharedPaths, studioProject, undividedPart, workspaceParts, workspaceTasks,
@@ -23,6 +24,7 @@ const shaPattern = /^[0-9a-f]{40}$/;
 const maxBuffer = 64 * 1024 * 1024;
 // Each path outside the projects costs one Nx call. More of them than this run everything.
 const maxOutsidePaths = 20;
+const lockfile = 'pnpm-lock.yaml';
 
 function git(cwd, args, options = {}) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer, stdio: ['pipe', 'pipe', 'pipe'], ...options });
@@ -119,6 +121,9 @@ export function nxIn(cwd) {
     async affected(base, paths) {
       return JSON.parse(await run('show', 'projects', '--affected', `--base=${base}`, `--head=${commitOnly(cwd, base, paths)}`, '--json'));
     },
+    async affectedFiles(paths) {
+      return JSON.parse(await run('show', 'projects', '--affected', `--files=${paths.join(',')}`, '--json'));
+    },
   };
 }
 
@@ -133,13 +138,26 @@ const jobOf = (project) => productJobs[productOf(project)] ?? otherProjectsJob;
 // check. After an error there are no projects, and `error` holds its first line.
 export async function readAffected(cwd, { base, code, missingBase = false }, nx) {
   let projects;
+  let importerPaths = [];
   try {
     projects = (await nx.projects()).map((project) => ({ ...project, rust: existsSync(join(cwd, project.root, 'Cargo.toml')) }));
-    const everything = (reason) => ({ everything: reason, projects, affected: projects });
+    const everything = (reason) => ({ everything: reason, projects, affected: projects, importerPaths });
     for (const name of [studioProject, apiProject]) {
       if (!projects.some((project) => project.name === name)) return everything(`Nx has no project named ${name}`);
     }
     if (missingBase) return everything('the commit before this push is unknown');
+    if (code.includes(lockfile)) {
+      if (!git(cwd, ['diff', '--raw', '--no-renames', base, 'HEAD', '--', lockfile]).startsWith(':100644 100644 ')) {
+        return everything(`\`${lockfile}\` is missing or changed file type`);
+      }
+      const projectRoots = new Set(projects.map(({ root }) => root).filter((root) => root !== '.' && /^[\w@./-]+$/.test(root)));
+      const roots = workspaceLinkRoots(git(cwd, ['show', `${base}:${lockfile}`]), git(cwd, ['show', `HEAD:${lockfile}`]), projectRoots);
+      if (!roots) {
+        return everything(`\`${lockfile}\` changed beyond assignable workspace links`);
+      }
+      importerPaths = roots.map((root) => `${root}/package.json`);
+      code = code.filter((path) => path !== lockfile);
+    }
     const shared = code.find((path) => inList(path, sharedPaths));
     if (shared) return everything(`\`${shared}\` can change any check`);
 
@@ -152,12 +170,19 @@ export async function readAffected(cwd, { base, code, missingBase = false }, nx)
       const own = code.length === 1 ? names : await nx.affected(base, [path]);
       if (own.length === 0) return everything(`nothing says which checks \`${path}\` needs`);
     }
+    if (importerPaths.length) {
+      const linked = await nx.affectedFiles(importerPaths);
+      if (importerPaths.some((path) => !projects.some(({ name, root }) => path === `${root}/package.json` && linked.includes(name)))) {
+        return everything(`Nx could not assign every changed importer in \`${lockfile}\``);
+      }
+      names.push(...linked);
+    }
     const unknown = names.find((name) => !projects.some((project) => project.name === name));
     if (unknown) throw new Error(`Nx reported an unknown project ${unknown}.`);
-    return { projects, affected: projects.filter(({ name }) => names.includes(name)) };
+    return { projects, affected: projects.filter(({ name }) => names.includes(name)), importerPaths };
   } catch (error) {
     const [detail] = `${error.stderr || error.message}`.trim().split('\n');
-    return { everything: 'Nx could not say what this change affects', error: detail };
+    return { everything: 'CI could not say what this change affects', error: detail, importerPaths };
   }
 }
 
@@ -178,6 +203,7 @@ function assignTasks(route) {
 }
 
 const affects = (projects) => `Affects ${projects.map(({ name }) => `\`${name}\``).join(', ')}`;
+const shipsScenaria = (code, answer) => [...code, ...(answer.importerPaths ?? [])].some((path) => inList(path, scenariaReleasePaths));
 
 // Turns what a change affects into the route, with the reason for each job that runs.
 export function chooseRoute({ change, answer, rustReference = '', trusted = false }) {
@@ -245,7 +271,7 @@ export function chooseRoute({ change, answer, rustReference = '', trusted = fals
     projects: lists,
     // Whether this push ships Scenaria. A pull request always rehearses the package. Without a usable
     // base, an earlier commit of the push may have changed it. The server refuses an older release.
-    scenariaRelease: push && (change.missingBase || Boolean(changes(scenariaReleasePaths))),
+    scenariaRelease: push && (change.missingBase || shipsScenaria(code, answer)),
     // How the workspace job divides its projects and its own tests over runners.
     parts,
   };
@@ -357,7 +383,7 @@ export function describeRoute({ change, answer, notes, route, reasons }) {
   if (event !== 'push' && (route.jobs.release || route.jobs.release_studio_preview)) outcome += ' This run only rehearses a release.';
 
   // A pull request has no release of its own, so its paths say what merging it does.
-  const ships = event === 'push' ? route.scenariaRelease : code.some((path) => inList(path, scenariaReleasePaths));
+  const ships = event === 'push' ? route.scenariaRelease : shipsScenaria(code, answer);
   let scenaria = 'Nothing here ships it.';
   if (ships) {
     scenaria = event === 'push' ? 'This run builds its release and deploys it to www.scenaria.app.'

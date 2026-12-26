@@ -1,6 +1,7 @@
 # Optimizer indefinite GA until target threshold
 
 **Status:** complete
+**Area:** Emotiona
 
 Completed on Dec 17, 2026 across Slices 1–3 in #308 (`283c606`). Extends [Studio Genetic Optimization & Evolution Cockpit](studio-genetic-optimization.md) and [Real-game optimization extensions](optimize-real-games.md) (`lines-optimizer-v2`) to support an **Until target** mode that evolves continuously until a candidate is verified within editable RTP and hit-rate target thresholds (or until the user requests **Stop & verify** or a soft safety ceiling is reached).
 

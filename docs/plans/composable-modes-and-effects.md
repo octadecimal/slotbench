@@ -1,6 +1,7 @@
 # Per-mode overrides and composable Free Spins × Grid Effects
 
 **Status:** complete
+**Area:** Emotiona
 
 Establishes a unified composable round contract (`Evaluator 8`), per-mode Game authoring overrides (cyclic reel strips, independent weights, paytable, paylines, win rules, and grid effects with inherit/override/revert/detach semantics), and full **Free Spins × Grid Effects × Hold & Spin** composition across Studio, Generation, Playtest, Analyze, Export, and `lines-optimizer-v2`. Authorized by the owner on 2026-12-18 for best-judgment architecture (no backwards-compatibility constraints on Studio emission), Claude Opus reviews, and merge on green across all slices. All nine slices merged on 2026-12-18 (#329, #333, #338, #339, #341, #342, #343, #348, and #351).
 

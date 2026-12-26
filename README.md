@@ -9,6 +9,7 @@ Slotbench is a family of products for slot games. This repository holds:
 | [Slotbench landing page](#slotbench-landing-page) | One page with an early-access signup. | [`apps/site`](apps/site) |
 | [Shared interface library](#shared-interface-library) | Interface parts for the products, with a Storybook. | [`libs/shared/ui`](libs/shared/ui) |
 
+[Animatica](apps/animatica), the animation tool, is in development.
 Mechanaria, a slot game engine, is in development under its
 [plan](docs/plans/mechanaria-engine.md).
 

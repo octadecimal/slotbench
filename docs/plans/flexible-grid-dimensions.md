@@ -1,6 +1,7 @@
 # Flexible grid dimensions UI
 
 **Status:** complete
+**Area:** Emotiona
 
 Authorized by the owner on Dec 18, 2026 for best-judgment design (no backwards-compatibility constraints), Claude Opus (`claude-opus-5-5` via `antigravity`, `thought_level: "high"`) reviews when quota is available with fresh-context Gemini 4 Neon (`gemini-4-neon`) fallback if Antigravity Claude quota is exhausted, and merge on green across the plan and all slices.
 

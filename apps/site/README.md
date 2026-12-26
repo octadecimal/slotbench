@@ -48,8 +48,9 @@ difference images to `.preview/landing/build/`, which Git ignores.
 
 ## Deploying
 
-Merging does not deploy, and CI cannot: it has no Cloudflare credentials. The owner
-deploys from `apps/site` on an up-to-date `main`:
+Merging does not deploy, and CI has no Cloudflare credentials. The agent who
+delivered the change or the owner deploys from `apps/site` on an up-to-date
+`main`, using the machine's existing Cloudflare sign-in.
 
 ```sh
 corepack pnpm install --frozen-lockfile
@@ -61,3 +62,6 @@ If a change adds a migration, apply it before deploying:
 ```sh
 corepack pnpm exec cf d1 migrations apply 8817125c-5c1d-4049-b7f1-f6934050a73d
 ```
+
+After deploying, open [slotbench.com](https://slotbench.com/) and confirm it
+serves the new page. Leave the live signup form untouched.

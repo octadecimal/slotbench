@@ -1,6 +1,8 @@
 # CI performance
 
 **Status:** complete
+**Area:** Shared
+**Affects:** Emotiona
 
 This plan covers task caching, browser test sharding, and skipping CI work that a change can't affect. Slices 1–4 and 6–8 merged. The replay for Slice 5 fell short of its threshold, so CI keeps running the full browser suite.
 

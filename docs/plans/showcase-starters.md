@@ -1,6 +1,7 @@
 # Showcase starters for Ways, Clusters, Cascades & Hold & Spin
 
 **Status:** complete
+**Area:** Emotiona
 
 Authorized by the owner on Dec 18, 2026 for best-judgment design (no backwards-compatibility constraints), Gemini 4 Neon reviews (selected after Antigravity's third-party Claude quota limit), and merge on green across the plan and all slices. All three slices merged on Dec 18, 2026 (#367, #378, and #385).
 

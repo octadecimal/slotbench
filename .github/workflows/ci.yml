@@ -281,7 +281,8 @@ jobs:
       # The site pins its own Playwright, so it needs its own Chromium.
       - name: Install Chromium
         working-directory: apps/site
-        run: corepack pnpm exec playwright install --with-deps --only-shell chromium
+        timeout-minutes: 4
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/install-playwright.sh" --only-shell chromium
       - name: Run site checks
         run: corepack pnpm check:site
       - name: Test the signup journey
@@ -314,7 +315,8 @@ jobs:
         run: corepack pnpm check --projects="$PROJECTS"
       - name: Install Chromium for the client's browser tests
         working-directory: apps/mechanaria/client
-        run: corepack pnpm exec playwright install --with-deps --only-shell chromium
+        timeout-minutes: 4
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/install-playwright.sh" --only-shell chromium
       # One app at a time: some of these tests check timing, and two apps' browsers would share the processor.
       - name: Test the apps in a browser
         env:
@@ -433,7 +435,8 @@ jobs:
           path: ${{ runner.temp }}/scenaria-parts
       - name: Install Scenaria's Chromium
         working-directory: apps/scenaria
-        run: corepack pnpm exec playwright install --with-deps --only-shell chromium
+        timeout-minutes: 4
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/install-playwright.sh" --only-shell chromium
       - name: Run Scenaria browser shard
         working-directory: apps/scenaria
         env:
@@ -537,12 +540,17 @@ jobs:
         with:
           artifact-ids: ${{ needs.scenaria_build.outputs.artifact }}
           path: .
+      - name: Install Chromium for packaged recovery
+        working-directory: apps/scenaria
+        timeout-minutes: 4
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/scenaria-chromium
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/install-playwright.sh" chromium --no-shell
       - name: Run packaged recovery with Chromium
         working-directory: apps/scenaria
-        run: |
-          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/scenaria-chromium"
-          corepack pnpm exec playwright install --with-deps chromium --no-shell
-          bash tests/hosted-rehearsal.sh
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/scenaria-chromium
+        run: bash tests/hosted-rehearsal.sh
 
   # Every affected project whose product has no job of its own, and shared libraries.
   # scripts/ci/route-table.mjs says how to give a product its own job.
@@ -652,7 +660,8 @@ jobs:
       - run: chmod +x target/release/emotiona-api target/release/examples/inspect
       - name: Install Chromium
         working-directory: apps/emotiona/studio
-        run: corepack pnpm exec playwright install --with-deps --only-shell chromium
+        timeout-minutes: 4
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/install-playwright.sh" --only-shell chromium
       - name: Run Studio browser shard
         working-directory: apps/emotiona/studio
         env:

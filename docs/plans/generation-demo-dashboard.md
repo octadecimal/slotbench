@@ -1,6 +1,7 @@
 # Studio Generation live demo dashboard
 
 **Status:** complete
+**Area:** Emotiona
 
 Proposed on Dec 17, 2026 from a layout audit, UI/UX study, and adversarial architecture review of the Studio 1.x Generate stage on `main` (`2697e9e`, after `studio-visual-fidelity` completed in `#265`) combined with the live-demo telemetry and playback patterns prototyped on `dh/fix-generation-and-bucket-visualization`. All 4 slices merged (`#270`, `#272`, `#273`, `#276`).
 

@@ -1,6 +1,7 @@
 # Slotbench monorepo
 
 **Status:** complete
+**Area:** Shared
 
 Proposed on Dec 25, 2026 from a design discussion with the owner. Merging this plan authorizes its eight slices. None starts before slices 12, 24 and 26 of [Studio desktop UX](studio-desktop-ux.md) merge. They are the last Emotiona work in flight. No slice authorizes a production promotion, a repository or server setting, or a deploy of slotbench.com.
 

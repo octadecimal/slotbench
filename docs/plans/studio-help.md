@@ -1,6 +1,7 @@
 # Emotiona help page
 
 **Status:** complete
+**Area:** Emotiona
 
 The in-app guide has merged.
 

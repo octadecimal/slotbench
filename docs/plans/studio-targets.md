@@ -1,6 +1,7 @@
 # Studio payout targets
 
 **Status:** complete
+**Area:** Emotiona
 
 Part of the [Studio 1.x design](../emotiona/studio-design/README.md).
 

@@ -1,6 +1,8 @@
 # CI and test reliability
 
 **Status:** complete
+**Area:** Shared
+**Affects:** Emotiona
 
 Proposed on Dec 18, 2026 to make Studio Vitest and Playwright E2E suites faster, more deterministic, and less coupled to high-churn UI copy without introducing a branch-update rebase cascade on `main`.
 

@@ -1,6 +1,7 @@
 # Emotiona Studio
 
 **Status:** complete
+**Area:** Emotiona
 
 All 18 Studio slices have merged. The [saved games plan](saved-games.md) covers persistence added after the original in-memory workflow.
 

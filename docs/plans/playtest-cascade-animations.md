@@ -1,6 +1,7 @@
 # Playtest & /verify cascade drop animations
 
 **Status:** complete
+**Area:** Emotiona
 
 All three slices merged on Dec 19, 2026 (#444, #449, and #454), following merged Plan PR #439 (`f2f20923761f91c770fda4aef81eabb3997cd646`). Follow-up slice 4 (#596) later settled `collect` and `remove` effects on their resulting grid. The plan delivered the shared `apps/studio/src/grid-motion/` engine, animated single spins and forward replay on offline `/verify`, and Studio Playtest's 3-beat cascades, clipped column drops, grid effects, and ascending cascade cues. The motion study `cascade-motion@1` was proposed from design review on Dec 18, 2026.
 

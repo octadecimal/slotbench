@@ -1,6 +1,7 @@
 # UI Revision v2
 
 **Status:** complete
+**Area:** Scenaria
 
 On Dec 21, 2026 the owner chose Workbench in the pane layout study and
 directed the plan and all its slices to merge on green. This explicit

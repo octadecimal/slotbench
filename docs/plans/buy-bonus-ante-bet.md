@@ -1,6 +1,7 @@
 # Buy Bonus & Ante Bet (Alternate Wager Modes)
 
 **Status:** complete
+**Area:** Emotiona
 
 Completed on Dec 19, 2026. Built on the merged `Evaluator 8` (`emotiona-composed-math`) foundation to deliver Ante Bet and Buy Bonus alternate wager modes end-to-end across contract math, direct-entry execution, fast path, feasibility, generation, `lines-optimizer-v2` (including `wager_cost` price discovery), HTTP API, verified `.tar` archives, deterministic PAR sheets, Studio authoring/targets/generate/analyze/playtest/export, and desktop/phone Playwright verification. All seven slices merged (#410, #414, #412, #418, #422, #432, and #442).
 

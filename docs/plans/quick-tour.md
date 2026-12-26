@@ -1,6 +1,7 @@
 # Studio 1.x Quick Tour and Welcome Tour Prominence
 
 **Status:** complete
+**Area:** Emotiona
 
 Proposed on Dec 17, 2026 following the Quick Tour and Welcome Screen brainstorm. Builds directly on the completed [Studio 1.x interactive guided tour](studio-tour.md) engine and [Studio Generation live demo dashboard](generation-demo-dashboard.md). Slice 1 merged in `#284`.
 

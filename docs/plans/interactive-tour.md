@@ -1,6 +1,7 @@
 # Hands-on guided tour for 0.x
 
 **Status:** superseded
+**Area:** Emotiona
 
 Slice 1 merged in #154. Slices 2–5 were paused on December 15, 2026 and retired on December 17, 2026 after being superseded for Studio 1.x by [Studio 1.x interactive guided tour](studio-tour.md).
 
