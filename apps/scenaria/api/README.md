@@ -213,9 +213,11 @@ Without it the app offers no methods and `/confirm` refuses one with 400.
 
 GET `/concepts/methods` answers `MethodStatuses`: each method is `ready`,
 `missing` with a `reason` to show, or `unknown` because ComfyUI doesn't answer.
-Read it each time the choice opens. `/confirm` checks the chosen method again
-and returns 409 with the reason if a model is missing. A repeated confirmation
-of a started build isn't checked, so a lost reply can be recovered.
+Read it each time the choice opens. `/confirm` checks the chosen method again.
+If a model is missing it returns 409 with the reason in `message` and the method
+in `missing`, and the editor then asks again. A repeated confirmation that starts
+nothing isn't checked, so a lost reply can be recovered. One that names another
+method than the approval is refused with 409.
 
 Dispatch concept jobs to [conceptHandler](../worker/concepts.ts) with the
 trusted concept provider. Use the layer provider only for layer operations.

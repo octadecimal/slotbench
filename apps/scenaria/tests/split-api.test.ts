@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { ConceptApproval, ConceptState, FrozenApproval, StartedConcept, type WorkflowDependencies } from '../../../libs/scenaria/contracts/index.ts';
 import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { getJob } from '../../../libs/scenaria/queue/index.ts';
-import { MethodStatuses } from '../../../libs/scenaria/splits/index.ts';
+import { MethodStatuses, type SavedSplit } from '../../../libs/scenaria/splits/index.ts';
 import { backupPoint, restorePoint, validateInventory, type PrivateStore } from '../hosted/recovery.ts';
 import { creativeWorker } from '../worker/creative.ts';
 import { runTurn } from '../worker/runner.ts';
@@ -75,7 +75,7 @@ void test('a method whose models are missing says so and can’t be confirmed', 
     { method: 'step-by-step', status: 'ready' }]);
   const refused = await f.confirm('combined');
   assert.equal(refused.statusCode, 409);
-  assert.equal(bodyOf(refused, refusal).message, reason);
+  assert.deepEqual(refused.json(), { statusCode: 409, message: reason, missing: 'combined' });
   assert.equal(bodyOf(await f.request(f.path), ConceptState).current, null);
 
   for (const [id, file, name] of [['flux-reel-area', kontext, 'FLUX.1 Kontext'], ['flux-reel-area', 'flux1-dev-fp8.safetensors', 'FLUX.1 dev']] as const) {
@@ -112,8 +112,37 @@ void test('an approval saved while builds are off keeps its method until the pla
   assert.equal(frozen.method, 'one-pass');
   const restart = await f.disconnect();
   await restart(true);
-  assert.equal((await f.confirm('combined')).statusCode, 409);
+  for (const requestId of ['build', 'other']) assert.equal((await f.confirm('combined', requestId)).statusCode, 409);
   assert.ok(bodyOf(await f.confirm('one-pass'), ConceptApproval).job);
+});
+
+void test('a confirmation that competes with a started build is refused unless it asks for the same method', async t => {
+  const f = await setup(t);
+  const first = await f.confirm('one-pass');
+  assert.equal(first.statusCode, 201);
+  for (const requestId of ['build', 'other']) {
+    assert.deepEqual((await f.confirm('one-pass', requestId)).json(), first.json());
+    for (const method of ['combined', undefined]) assert.equal((await f.confirm(method, requestId)).statusCode, 409, String(method));
+  }
+  assert.equal(bodyOf(await f.request(f.path), ConceptState).current?.frozen.method, 'one-pass');
+});
+
+void test('while builds are off, a repeated confirmation gets its answer and another method doesn’t', async t => {
+  const f = await setup(t, { build: false });
+  const first = await f.confirm('one-pass');
+  assert.equal(first.statusCode, 201);
+  assert.equal((await f.confirm('combined')).statusCode, 409);
+  f.missing.set('flux-reel-area', [kontext]);
+  assert.deepEqual((await f.confirm('one-pass')).json(), first.json());
+  // Once builds are on, the same request starts one, so its models have to be there.
+  await (await f.disconnect())(true);
+  assert.equal((await f.confirm('one-pass')).statusCode, 409);
+});
+
+void test('the hosted app refuses a method even where an approval exists', async t => {
+  const f = await setup(t, { local: false });
+  assert.equal((await f.confirm()).statusCode, 201);
+  assert.equal((await f.confirm('combined')).statusCode, 400);
 });
 
 void test('in the local app, a plan with props from before the split still builds from words', async t => {
@@ -154,14 +183,17 @@ void test('backup and restore verify a split build and its saved split', async t
     const row = db.read(tx => tx.get('SELECT result FROM job_results WHERE job=?', f.view().id));
     assert.deepEqual(JSON.parse(String(row?.result)), result);
     // A split that names a picture the point doesn't hold can't be restored.
-    const damaged = structuredClone(result);
-    damaged.split!.input.panelFill = 'gone';
-    db.write(tx => {
-      tx.run('UPDATE job_results SET result=? WHERE job=?', JSON.stringify(damaged), f.view().id);
-      tx.run(`UPDATE event_journal SET payload=json_set(payload,'$.result',json(?))
-        WHERE payload ->> '$.type'='result' AND payload ->> '$.result.kind'='build'`, JSON.stringify(damaged));
-    });
-    assert.throws(() => validateInventory(db), /Missing job output/);
+    const damages: ((split: SavedSplit) => void)[] = [split => { split.input.panelFill = 'gone'; }, split => { split.conceptId = 'gone'; }];
+    for (const damage of damages) {
+      const damaged = structuredClone(result);
+      damage(damaged.split!);
+      db.write(tx => {
+        tx.run('UPDATE job_results SET result=? WHERE job=?', JSON.stringify(damaged), f.view().id);
+        tx.run(`UPDATE event_journal SET payload=json_set(payload,'$.result',json(?))
+          WHERE payload ->> '$.type'='result' AND payload ->> '$.result.kind'='build'`, JSON.stringify(damaged));
+      });
+      assert.throws(() => validateInventory(db), /Missing job output/);
+    }
   } finally {
     db.close();
   }

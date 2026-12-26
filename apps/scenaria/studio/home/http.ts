@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { ApprovedBreakdown, FrozenApproval, Id, JobView, SceneIdentity, SubmitJob } from '../../../../libs/scenaria/contracts/index.ts';
 import { JobHttpError } from '../../../../libs/scenaria/job-client/index.ts';
+import { SplitMethod } from '../../../../libs/scenaria/splits/saved.ts';
+import { BuildRefused } from '../concept/plan.ts';
 
 export const Session = z.strictObject({
   account: z.strictObject({ id: Id, username: z.string() }).nullable(),
@@ -31,6 +33,9 @@ export function conceptRequest(prompt: string, requestId: string) {
   } });
 }
 
+// Any other conflict means that this page is out of date.
+const MissingModel = z.object({ missing: SplitMethod, message: z.string() });
+
 export async function request(path: string, signal: AbortSignal, csrf?: string, body?: unknown) {
   const response = await fetch(path, {
     mode: 'same-origin', cache: 'no-store', signal,
@@ -41,7 +46,11 @@ export async function request(path: string, signal: AbortSignal, csrf?: string, 
       ...(body !== undefined && { body: JSON.stringify(body) }),
     }),
   });
-  if (!response.ok) throw new JobHttpError(response.status);
+  if (!response.ok) {
+    const missing = response.status === 409 && MissingModel.safeParse(await response.json().catch(() => undefined));
+    if (missing && missing.success) throw new BuildRefused(missing.data.message);
+    throw new JobHttpError(response.status);
+  }
   return response;
 }
 

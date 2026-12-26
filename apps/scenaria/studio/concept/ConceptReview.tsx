@@ -4,7 +4,7 @@ import { frameOpeningFits, frameRailClearanceMessage } from '../../../../libs/sc
 import { Button, Comparison, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
 import { isSplitPlan, type SplitMethod } from '../../../../libs/scenaria/splits/saved.ts';
 import { Workspace } from '../Workspace.tsx';
-import { setGrid, stillCurrent, validated, type Edit, type Plan } from './plan.ts';
+import { BuildRefused, setGrid, stillCurrent, validated, type Edit, type Plan } from './plan.ts';
 import { PlanInspector } from './PlanInspector.tsx';
 import { Regions } from './Regions.tsx';
 import { SplitChoice, useSplitChoice, type Splits } from './SplitChoice.tsx';
@@ -34,8 +34,8 @@ type Props = {
   confirming?: boolean;
 };
 
-function Confirmation({ plan, title, newBuild, splits, cancel, approve }: {
-  plan: Plan; title: string; newBuild: boolean; splits: Splits | undefined; cancel: () => void; approve: (method?: SplitMethod) => void;
+function Confirmation({ plan, title, newBuild, splits, refused, cancel, approve }: {
+  plan: Plan; title: string; newBuild: boolean; splits: Splits | undefined; refused: string | undefined; cancel: () => void; approve: (method?: SplitMethod) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const split = isSplitPlan(plan);
@@ -63,7 +63,9 @@ function Confirmation({ plan, title, newBuild, splits, cancel, approve }: {
     <p>{plan.source.width} × {plan.source.height} px · {plan.grid.columns} × {plan.grid.rows} reels</p>
     <p>{split ? '3 layers' : plan.elements.length + ' elements'} · Revision {plan.planRevision}</p>
     {newBuild && <p id="cr-build-guide">
-      {split ? 'The build splits this picture into layers, so the scene keeps the concept’s look.'
+      {split && !splits ? 'This plan splits the concept into layers, and this app isn’t set up for that, so it can’t build the plan. '
+        + 'Explore variations to get a concept that it can build.'
+        : split ? 'The build splits this picture into layers, so the scene keeps the concept’s look.'
         : 'New builds generate the background first, then generate the frame and props as separate layers. '
         + 'The concept sets the visual direction. Final layers may differ.'}
     </p>}
@@ -73,6 +75,7 @@ function Confirmation({ plan, title, newBuild, splits, cancel, approve }: {
         : 'This build paints each layer again from words. Splitting the concept itself works only in the local app for now, '
         + 'because the hosted app isn’t licensed for one of its image models yet.'}
     </p>}
+    {refused && <FieldError id="cr-refused">{`The build didn’t start. ${refused}`}</FieldError>}
     {split && splits && <SplitChoice splits={splits} choice={choice} />}
     {overlappingProps.length > 0 && <p id="cr-prop-overlap">
       The reel opening overlaps the artwork region for {overlappingProps.join(', ')}.
@@ -80,7 +83,7 @@ function Confirmation({ plan, title, newBuild, splits, cancel, approve }: {
     </p>}
     <div className="cr-row">
       <Button onClick={dismiss}>Cancel</Button>
-      <Button tone="primary" disabled={split && splits !== undefined && !choice.ready}
+      <Button tone="primary" disabled={split && !choice.ready}
         onClick={() => approve(split ? choice.method : undefined)}>Confirm build</Button>
     </div>
   </dialog>;
@@ -100,7 +103,7 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
   const [editing, setEditing] = useState(false);
   const [selected, select] = useState('');
   const [text, setText] = useState('');
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<string>();
   const [confirmation, confirm] = useState(() => confirming ? validated(directions[0].plan, newBuild) : null);
   const [pending, setPending] = useState(false);
   // A reopened direction has a new approval ID even if we missed the intervening
@@ -147,13 +150,17 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
     if (!confirmation || stale || locked.current) return;
     locked.current = true;
     setPending(true);
-    setError(false);
+    setError(undefined);
     confirm(null);
     try {
       await onApprove(confirmation, method);
       if (!canReconfirm) setSent(confirmation.approvalId);
-    } catch {
-      setError(true);
+    } catch (problem) {
+      if (problem instanceof BuildRefused) {
+        // Ask again with a fresh check, so the artist can choose another way.
+        setError(problem.message);
+        confirm(confirmation);
+      } else setError('Could not submit the plan. Review it and try again.');
     } finally {
       locked.current = false;
       setPending(false);
@@ -161,7 +168,7 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
   }
 
   const build = (primary: boolean) => <Button {...(primary && { tone: 'primary' })}
-    disabled={!valid || busy || pending || complete || current.conflict} onClick={() => { commitGrid(); confirm(valid); }}>
+    disabled={!valid || busy || pending || complete || current.conflict} onClick={() => { commitGrid(); setError(undefined); confirm(valid); }}>
     {pending ? 'Submitting…' : complete ? 'Scene approved' : 'Build Scene'}
   </Button>;
   const active = selected || plan.elements.find(item => item.kind === 'reels')?.id || '';
@@ -200,7 +207,7 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
         </FieldError> : <p>{canReconfirm ? 'Choose Build Scene to confirm the saved plan again when builds are available.'
           : `Review ${split ? 'where the reel grid sits' : 'the opening and subjects'}, or describe a variation. Only Build Scene opens confirmation.`}</p>}
         {build(false)}
-        {error && <FieldError id="cr-submit-error">Could not submit the plan. Review it and try again.</FieldError>}
+        {error && <FieldError id="cr-submit-error">{error}</FieldError>}
         <textarea aria-label="Variation request" maxLength={8192} disabled={sent || busy || pending} value={text} onChange={event => setText(event.target.value)}
           rows={3} placeholder="Describe a variation…" />
         <Button disabled={!text.trim() || busy || pending || sent} onClick={() => { void explore(); }}>Send variation</Button>
@@ -234,7 +241,7 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
         toggleEdit={() => { setEditing(!editing); setCompare(false); }}
         invalid={!valid} selected={active} select={select} edit={edit} /></div>}
     />
-    {confirmation && !stale && <Confirmation plan={confirmation} title={title} newBuild={newBuild} splits={splits}
+    {confirmation && !stale && <Confirmation plan={confirmation} title={title} newBuild={newBuild} splits={splits} refused={error}
       cancel={() => confirm(null)} approve={method => { void approve(method); }} />}
   </main>;
 }

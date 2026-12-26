@@ -1,11 +1,12 @@
 // Build Scene in the local app: a concept split into background, reels and foreground.
 // docs/scenaria/journey-verification.md names the behaviors these journeys prove.
 import { expect, test, type Page } from '@playwright/test';
+import { z } from 'zod';
 import { journeyPreview } from '../journey-preview.ts';
 
 type Stack = Awaited<ReturnType<typeof journeyPreview>>;
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
-const method = (page: Page, name: string) => page.getByRole('radio', { name });
+const method = (page: Page, name: string) => page.getByRole('radio', { name, exact: true });
 const chat = (page: Page) => page.getByRole('region', { name: 'Chat' });
 const layered = 'qwen_image_layered_fp8mixed.safetensors', kontext = 'flux1-dev-kontext_fp8_scaled.safetensors';
 
@@ -57,8 +58,17 @@ test('the plan has three layers, and the build opens a scene with them', async (
     await button(page, 'Confirm build').click();
 
     const status = page.locator('.live-build-status');
-    for (const stage of ['Splitting the picture', 'Finding the reel area', 'Taking off the frame']) {
+    // What the finished stages made can be looked at while the next one runs.
+    for (const [stage, previews] of [['Splitting the picture', []], ['Finding the reel area', ['Without the objects']],
+      ['Taking off the frame', ['Without the objects', 'Reel area']]] as const) {
       await expect(status).toContainText(stage, { timeout: 30_000 });
+      await expect(inspector.getByRole('button')).toHaveText(['Approved concept', ...previews]);
+      const latest = previews.at(-1);
+      if (latest) {
+        await button(page, latest).click();
+        await expect(button(page, latest)).toHaveAttribute('aria-pressed', 'true');
+        await expect(page.getByRole('img', { name: 'Asset preview' })).toBeVisible();
+      }
       const { promise, resolve } = Promise.withResolvers<void>();
       const passed = gate;
       gate = { ...gate, promise, resolve };
@@ -183,6 +193,113 @@ test('a build with no reel area says why, and its button opens the choice again'
     await page.locator('.workbench-layers').getByRole('button', { name: 'Background', exact: true }).click();
     await expect(page.getByRole('region', { name: 'Inspector' })).toContainText(kept);
     await expect(button(page, 'Retry element')).toHaveCount(0);
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});
+
+test('nothing is chosen until the models are checked, and focus stays in the dialog', async ({ page }) => {
+  const stack = await journeyPreview(0, undefined, { split: {} });
+  const held = Promise.withResolvers<void>();
+  const dialog = page.getByRole('dialog');
+  const focused = () => dialog.evaluate(element => element.contains(document.activeElement));
+  try {
+    await concept(page, stack);
+    stack.models!.missing.set('qwen-image-layered', [layered]);
+    await page.route('**/concepts/methods', async route => {
+      await held.promise;
+      await route.continue();
+    });
+    await button(page, 'Build Scene').first().click();
+    await expect(dialog.getByRole('status')).toHaveText('Checking which models are installed…');
+    for (const name of ['Combined', 'One pass', 'Step by step']) {
+      await expect(method(page, name)).toBeDisabled();
+      await expect(method(page, name)).not.toBeChecked();
+    }
+    await expect(button(page, 'Confirm build')).toBeDisabled();
+    expect(await focused()).toBe(true);
+    held.resolve();
+    await expect(method(page, 'Step by step')).toBeChecked();
+    expect(await focused()).toBe(true);
+    await expect(method(page, 'Combined')).toHaveAccessibleDescription(/^Splits the whole picture at once, then .+ Needs Qwen-Image-Layered/);
+    await expect(method(page, 'Step by step')).toHaveAccessibleDescription(/^Takes off the objects one at a time/);
+    await expect(button(page, 'Confirm build')).toBeEnabled();
+  } finally {
+    held.resolve();
+    await page.close();
+    await stack.close();
+  }
+});
+
+test('a model that goes missing after the choice opened is named, and the plan stays', async ({ page }) => {
+  const stack = await journeyPreview(0, undefined, { split: {} });
+  const dialog = page.getByRole('dialog');
+  try {
+    await concept(page, stack);
+    await button(page, 'Edit').click();
+    const left = page.getByLabel('X', { exact: true });
+    const moved = String(Number(await left.inputValue()) + 7);
+    await left.fill(moved);
+    await button(page, 'Done').click();
+    await button(page, 'Build Scene').first().click();
+    await expect(method(page, 'Combined')).toBeChecked();
+    stack.models!.missing.set('qwen-image-layered', [layered]);
+    await button(page, 'Confirm build').click();
+    const reason = 'The build didn’t start. Needs Qwen-Image-Layered, which isn’t installed on the computer that runs ComfyUI.';
+    await expect(dialog.getByRole('alert')).toHaveText(reason);
+    await expect(method(page, 'Combined')).toBeDisabled();
+    await expect(method(page, 'Step by step')).toBeChecked();
+    await expect(page.getByText('Could not verify the change')).toHaveCount(0);
+    await button(page, 'Cancel').click();
+    await button(page, 'Edit').click();
+    await expect(left).toHaveValue(moved);
+    await button(page, 'Done').click();
+    await button(page, 'Build Scene').first().click();
+    await expect(dialog.getByRole('alert')).toHaveCount(0);
+    await button(page, 'Confirm build').click();
+    await expect(chat(page)).toContainText('Scene ready for editing.', { timeout: 60_000 });
+    expect(stack.models!.stages()[0]).toBe('removeForeground');
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});
+
+test('an answer that names another way to split isn’t taken for this one', async ({ page }) => {
+  const stack = await journeyPreview(0, undefined, { split: {}, building: false });
+  try {
+    await concept(page, stack);
+    await page.route('**/concepts/confirm', async route => {
+      const response = await route.fetch();
+      const body = z.looseObject({ frozen: z.looseObject({}) }).parse(await response.json());
+      await route.fulfill({ response, json: { ...body, frozen: { ...body.frozen, method: 'one-pass' } } });
+    });
+    await button(page, 'Build Scene').first().click();
+    await button(page, 'Confirm build').click();
+    await expect(page.getByText('Could not verify the change. Check the latest project state before trying again.')).toBeVisible();
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});
+
+test('a three-layer plan can’t be confirmed in an app that doesn’t split, which says why', async ({ page }) => {
+  const stack = await journeyPreview(0, undefined, { split: {} });
+  try {
+    await page.route('**/session', async route => {
+      const response = await route.fetch();
+      if (route.request().method() === 'DELETE') return route.fulfill({ response });
+      const { splitMethods, ...session } = z.looseObject({ splitMethods: z.unknown() }).parse(await response.json());
+      await route.fulfill({ response, json: session });
+      expect(splitMethods).toBe(true);
+    });
+    await concept(page, stack);
+    await button(page, 'Build Scene').first().click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('This plan splits the concept into layers, and this app isn’t set up for that, so it can’t build the plan.');
+    await expect(dialog.getByRole('radio')).toHaveCount(0);
+    await expect(button(page, 'Confirm build')).toBeDisabled();
   } finally {
     await page.close();
     await stack.close();

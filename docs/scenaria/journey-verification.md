@@ -1735,7 +1735,7 @@ scenes. "Plan" cites
 Everything stays as recorded above in the hosted app, on scenes built before
 Slice 8, and for a plan with props that was approved before it.
 
-`split-scene 1` to `4` are the four journeys, in order, in
+`split-scene 1` to `8` are the journeys, in order, in
 [`split-scene.spec.ts`](../../apps/scenaria/tests/browser/split-scene.spec.ts).
 
 ### Changed
@@ -1746,13 +1746,13 @@ Slice 8, and for a plan with props that was approved before it.
 | `review-check-positions` | "Check where the reel grid sits before building." | Owner | `split-scene 1` |
 | `review-adjust-regions` | Only the grid can be moved and resized. | Plan | `split-scene 1` |
 | `review-layer-names` | "Layer name" labels a layer. It guides nothing. | Plan | `split-scene 1` |
-| `review-confirm` | The size, the grid, "3 layers" and the revision, then "How to split the picture" with Combined, One pass and Step by step. A way whose models are missing says so and can't be chosen. | Plan, Owner | `split-scene 1`, `2`; `split-api.test`: "a method whose models are missing" |
+| `review-confirm` | The size, the grid, "3 layers" and the revision, then "How to split the picture" with Combined, One pass and Step by step. Nothing is chosen until the models are checked. A way whose models are missing says so and can't be chosen, also when one goes missing before "Confirm build". An app that doesn't split says so instead. | Plan, Owner | `split-scene 1`, `2`, `5`, `6`, `8`; `split-api.test`: "a method whose models are missing" |
 | `build-from-words` | The build splits the concept with the chosen way. | Plan | `split-build.test` |
 | `build-progress` | Adds the stage: "Splitting the picture", "Taking off the objects", "Finding the reel area" or "Taking off the frame". | Plan | `split-scene 1` |
-| `build-unavailable` | The saved approval keeps its way to split. Another one needs "Edit plan". | Plan | `split-scene 3`; `split-api.test`: "an approval saved while builds are off" |
-| `build-previews` | The previews are the finished layers, named "Background", "Panel", "Frame" and "Foreground". They come together at the end, because no layer is finished before the last stage. | Plan | `split-build.test` |
+| `build-unavailable` | The saved approval keeps its way to split. Another one needs "Edit plan", and is refused if another tab asks for it. | Plan | `split-scene 3`, `7`; `split-api.test`: "an approval saved while builds are off", "a confirmation that competes" |
+| `build-previews` | "Without the objects" and "Reel area" appear as those stages finish. The finished layers, named "Background", "Panel", "Frame" and "Foreground", come together at the end, because none is finished before the last stage. | Plan | `split-scene 1`; `split-build.test` |
 | `build-retries` | A failed stage still gets two retries, and a build six. A concept with no reel area stops at the first refusal. | Plan, Owner | `split-stops.test` |
-| `build-stopped` | Chat and the heading say at which stage and why, then "Try another way to split the picture, or edit the plan. Finished steps are saved." "Try another way to split" opens the choice. | Owner | `split-scene 4`; `split-stops.test` |
+| `build-stopped` | Chat and the heading say at which stage and why, then "Try another way to split the picture, or edit the plan. Finished steps are saved." "Try another way to split" opens the choice. A lost or damaged saved picture stops it too, and Chat says so. | Owner | `split-scene 4`; `split-stops.test` |
 | `build-missing-dependency` | Names the missing model, then "Restore it, or choose another way to split the picture. Finished steps are saved." | Owner | `split-stops.test` |
 | `build-ready-message` | "Scene ready for editing. Spin the reels and compare the layers with the approved concept." | Owner | `split-scene 1` |
 | `build-stopped-after-save` | The scene stays. "Review incomplete. Keep editing, and compare the layers with the approved concept." Cancelling there still leaves only "Cancellation requested". | Owner | `split-stops.test` |

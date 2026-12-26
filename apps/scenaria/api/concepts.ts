@@ -51,12 +51,13 @@ export function conceptController(
 
     @Post('projects/:project/concepts/confirm')
     async approve(@Req() req: FastifyRequest, @Param('project') id: string) {
-      const started = db.read(tx => concepts(tx, project(tx, req, id).projectId)).current?.job;
+      const { current } = db.read(tx => concepts(tx, project(tx, req, id).projectId));
       const input = parse(ConfirmPlan, req.body);
-      // A repeated confirmation gets its first answer, even if a model has gone since.
-      if (input.method && checkModels && !started) {
+      // A repeated confirmation starts nothing. It gets its first answer, even if a model has gone since.
+      const repeated = current && (current.job || !buildEnabled);
+      if (input.method && checkModels && !repeated) {
         const found = await checkMethod(input.method, checkModels);
-        if (found.status === 'missing') throw new ConflictException(found.reason);
+        if (found.status === 'missing') throw new ConflictException({ statusCode: 409, message: found.reason, missing: found.method });
       }
       try {
         return write(req, id, (tx, scope) => confirm(tx, scope, input, buildEnabled, !!checkModels));

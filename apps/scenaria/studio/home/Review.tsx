@@ -3,7 +3,7 @@ import { ConfirmPlan } from '../../../../libs/scenaria/contracts/index.ts';
 import { isSplitPlan, MethodStatuses, SplitMethod, type MethodStatus } from '../../../../libs/scenaria/splits/saved.ts';
 import { Button } from '../../../../libs/scenaria/ui/index.tsx';
 import { ConceptReview, type Direction } from '../concept/ConceptReview.tsx';
-import { stillCurrent, validated, type Plan } from '../concept/plan.ts';
+import { BuildRefused, stillCurrent, validated, type Plan } from '../concept/plan.ts';
 import { ExactPainting, Painting } from './Artwork.tsx';
 import { Frame } from './Editor.tsx';
 import { Chat, ChatHistory, controlJob, JobStatus } from './Jobs.tsx';
@@ -96,6 +96,7 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
       return true;
     } catch (error) {
       if (denied(error)) expire();
+      else if (error instanceof BuildRefused) throw error;
       else setFailure(action);
       return false;
     } finally {
@@ -248,7 +249,7 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
       const result = await read(base + '/confirm', Approval, signal, csrf, ConfirmPlan.parse({
         requestId: attempt.requestId, conceptId, planRevision: saved.planRevision, source, method,
       }));
-      if (!stillCurrent(saved, result.frozen.approval)) throw new Error('Changed approval');
+      if (!stillCurrent(saved, result.frozen.approval) || result.frozen.method !== method) throw new Error('Changed approval');
       setConfirmations(new Map(confirmations).set(conceptId, { ...attempt, acknowledged: true }));
     });
     if (!done) throw new Error('Approval failed');

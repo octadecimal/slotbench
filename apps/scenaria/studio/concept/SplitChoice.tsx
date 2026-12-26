@@ -11,7 +11,7 @@ export type Splits = {
   last?: SplitMethod | undefined;
 };
 
-/** Which way is chosen: the artist's, or the first one that can run. */
+/** Which way is chosen: the artist's, or the first one that can run. Nothing is until the check is done. */
 export function useSplitChoice(splits: Splits | undefined) {
   const [methods, setMethods] = useState<MethodStatus[]>();
   const [picked, pick] = useState<SplitMethod>();
@@ -23,7 +23,7 @@ export function useSplitChoice(splits: Splits | undefined) {
     return () => { active = false; };
   }, [load]);
   const missing = (method: SplitMethod) => methods?.find(found => found.method === method && found.status === 'missing');
-  const method = splits?.fixed ?? picked ?? (methods ? SplitMethod.options.find(option => !missing(option)) : 'combined');
+  const method = splits?.fixed ?? picked ?? (methods && SplitMethod.options.find(option => !missing(option)));
   return { methods, missing, method, pick, ready: !!methods && !!method && !missing(method) };
 }
 
@@ -43,9 +43,10 @@ export function SplitChoice({ splits: { fixed, last }, choice: { methods, missin
       const found = missing(option);
       return <label key={option}>
         <input type="radio" name="split-method" value={option} checked={option === method}
-          disabled={found !== undefined || (fixed !== undefined && option !== fixed)} aria-describedby={'cr-split-' + option}
+          disabled={!methods || found !== undefined || (fixed !== undefined && option !== fixed)} aria-labelledby={'cr-split-name-' + option}
+          aria-describedby={'cr-split-' + option}
           onChange={() => pick(option)} />
-        <strong>{name}</strong>
+        <strong id={'cr-split-name-' + option}>{name}</strong>
         <span id={'cr-split-' + option}>
           {description}{option === last && ' Used in the last build.'}
           {found?.status === 'missing' && <em>{found.reason}</em>}

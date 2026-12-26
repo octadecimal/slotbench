@@ -175,14 +175,14 @@ export function confirm(tx: Transaction, project: Project, command: z.infer<type
   // An approval reserves its request even if no build job was ever submitted.
   const reserved = tx.get('SELECT id FROM concept_approvals WHERE project = ? AND request = ?', projectId, requestId);
   if (reserved && reserved.id !== current?.frozen.approval.approvalId) throw new InvalidTransition();
+  if (method && !splits) throw new SplitRefused('This app can’t split a concept into layers.');
+  // Choosing another method goes through Edit plan. An answer must never name one that wasn't asked for.
+  if (current && current.frozen.method !== method) throw new InvalidTransition();
   if (current) {
     if (current.frozen.approval.approvalId !== plan.approvalId) throw new InvalidTransition();
     if (current.jobId || !enabled) return approvalView(tx, projectId)!;
   }
   if (built(tx, sceneId)) throw new InvalidTransition();
-  // Choosing another method goes through Edit plan.
-  if (current && current.frozen.method !== method) throw new InvalidTransition();
-  if (method && !splits) throw new SplitRefused('This app can’t split a concept into layers.');
   if (!!method !== isSplitPlan(plan)) {
     throw new SplitRefused(method ? 'This plan has separate props, so it can’t be split.' : 'Choose how to split the picture.');
   }

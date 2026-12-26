@@ -6,6 +6,9 @@ export type Plan = ApprovedBreakdown;
 export type Item = Plan['elements'][number];
 export type Edit = (draft: Plan) => void;
 
+/** Why the server didn't start a build, in words for the artist. */
+export class BuildRefused extends Error {}
+
 export function validated(plan: Plan, requireRails = false) {
   const result = ApprovedBreakdown.safeParse(plan);
   if (!result.success || !frameOpeningFits(plan, requireRails ? 1 : 0)) return null;
