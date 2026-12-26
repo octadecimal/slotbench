@@ -1,8 +1,9 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ConfirmPlan } from '../../../../libs/scenaria/contracts/index.ts';
+import { isSplitPlan, MethodStatuses, SplitMethod, type MethodStatus } from '../../../../libs/scenaria/splits/saved.ts';
 import { Button } from '../../../../libs/scenaria/ui/index.tsx';
 import { ConceptReview, type Direction } from '../concept/ConceptReview.tsx';
-import { stillCurrent, validated, type Plan } from '../concept/plan.ts';
+import { BuildRefused, stillCurrent, validated, type Plan } from '../concept/plan.ts';
 import { ExactPainting, Painting } from './Artwork.tsx';
 import { Frame } from './Editor.tsx';
 import { Chat, ChatHistory, controlJob, JobStatus } from './Jobs.tsx';
@@ -47,6 +48,8 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
   const [failure, setFailure] = useState<'edit plan' | 'project'>();
   const pending = useRef(false);
   const variation = useRef<{ key: string; requestId: string }>(undefined);
+  // Set when the artist leaves a stopped build to split the picture another way.
+  const [rechoosing, rechoose] = useState<{ last: SplitMethod; conceptId: string }>();
   const [confirmations, setConfirmations] = useState(new Map<string, Confirmation>());
 
   // A committed save can arrive through the journal even if its HTTP reply was lost.
@@ -93,6 +96,7 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
       return true;
     } catch (error) {
       if (denied(error)) expire();
+      else if (error instanceof BuildRefused) throw error;
       else setFailure(action);
       return false;
     } finally {
@@ -128,18 +132,37 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
     });
   }
 
+  const loadMethods = useCallback(async (): Promise<MethodStatus[]> => {
+    try {
+      return (await read('/concepts/methods', MethodStatuses, AbortSignal.any([signal, AbortSignal.timeout(8000)]))).methods;
+    } catch (error) {
+      if (denied(error)) expire();
+      return SplitMethod.options.map(method => ({ method, status: 'unknown' }));
+    }
+  }, [signal, expire]);
+
   function conflict(plan: Plan) {
     const edit = edits.get(plan.conceptId);
     return !!edit && edit.base !== plan.planRevision && !stillCurrent(plan, validated(edit.plan))
       && !wasSubmitted(edit, plan);
   }
   const error = failure && <p role="alert">Could not verify the change. Check the latest project state before trying again.</p>;
-  const editPlan = current?.canEdit && !session.generationDisabled ? <>
-    <Button disabled={busy} onClick={() => { void run(async () => {
+  async function reopenPlan(last?: SplitMethod) {
+    if (!current) return;
+    rechoose(undefined);
+    const { approvalId, conceptId } = current.frozen.approval;
+    const done = await run(async () => {
       // Another tab may have approved this direction while we were editing it.
       // Let the refreshed revision expose any conflict with the local correction.
-      await read(base + '/edit', Draft, signal, csrf, { approvalId: current.frozen.approval.approvalId });
-    }, 'edit plan'); }}>Edit plan</Button>
+      await read(base + '/edit', Draft, signal, csrf, { approvalId });
+    }, 'edit plan');
+    if (done && last) rechoose({ last, conceptId });
+  }
+  const lastMethod = current?.frozen.method;
+  const editPlan = current?.canEdit && !session.generationDisabled ? <>
+    <Button disabled={busy} onClick={() => { void reopenPlan(); }}>Edit plan</Button>
+    {session.splitMethods && lastMethod && ['blocked', 'failed'].includes(current.job?.state ?? '') &&
+      <Button tone="primary" disabled={busy} onClick={() => { void reopenPlan(lastMethod); }}>Try another way to split</Button>}
     {failure === 'edit plan' && error}
   </> : null;
   const projectInfo = (action: ReactNode, includeComparisons = true) => <div className="project-info">
@@ -149,7 +172,8 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
     {current && <p role="status">{current.job ? 'Scene approved' : 'Build unavailable · Approval saved. No job started.'}</p>}
     {action}
     {!current && directions.some(draft => draft.uncertain.length) &&
-      <p>Check the proposed opening and subject positions before building.</p>}
+      <p>{directions.every(({ plan }) => isSplitPlan(plan)) ? 'Check where the reel grid sits before building.'
+        : 'Check the proposed opening and subject positions before building.'}</p>}
     {directions.map(({ plan }, index) => !current && conflict(plan) && <div key={plan.conceptId}>
       <p role="alert">Concept {index + 1} plan changed elsewhere. Your local edits are still visible.</p>
       <Button onClick={() => {
@@ -183,7 +207,7 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
         ? current.frozen.approval : edits.get(conceptId)?.plan ?? plan,
     };
   });
-  const selected = choices.find(choice => choice.plan.conceptId === current?.frozen.approval.conceptId) ?? choices[0];
+  const selected = choices.find(choice => choice.plan.conceptId === (current?.frozen.approval ?? rechoosing)?.conceptId) ?? choices[0];
   if (!selected) return <Frame status={status}>
     <div className="workspace-home project-wait">
       <h1>Concept generation</h1>
@@ -194,7 +218,7 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
     </div>
   </Frame>;
 
-  async function approve(plan: Plan) {
+  async function approve(plan: Plan, method?: SplitMethod) {
     const done = await run(async () => {
       const { conceptId, source } = plan;
       const draft = directions.find(item => item.plan.conceptId === conceptId);
@@ -223,18 +247,19 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
         setConfirmations(new Map(confirmations).set(conceptId, attempt));
       }
       const result = await read(base + '/confirm', Approval, signal, csrf, ConfirmPlan.parse({
-        requestId: attempt.requestId, conceptId, planRevision: saved.planRevision, source,
+        requestId: attempt.requestId, conceptId, planRevision: saved.planRevision, source, method,
       }));
-      if (!stillCurrent(saved, result.frozen.approval)) throw new Error('Changed approval');
+      if (!stillCurrent(saved, result.frozen.approval) || result.frozen.method !== method) throw new Error('Changed approval');
       setConfirmations(new Map(confirmations).set(conceptId, { ...attempt, acknowledged: true }));
     });
     if (!done) throw new Error('Approval failed');
   }
 
-  return <ConceptReview key={current?.frozen.approval.approvalId ?? 'draft'}
+  return <ConceptReview key={current?.frozen.approval.approvalId ?? (rechoosing ? 'rechoosing' : 'draft')}
     directions={[selected, ...choices.filter(choice => choice !== selected)]}
     project={info} prompt={original} chat={chat} status={status} busy={busy || !!session.generationDisabled} frozen={!!current}
     newBuild={!current || current.job === null} canReconfirm={current?.job === null}
+    splits={session.splitMethods && { load: loadMethods, fixed: lastMethod, last: rechoosing?.last }} confirming={!!rechoosing}
     onExplore={explore} onChange={plan => {
       const saved = directions.find(item => item.plan.conceptId === plan.conceptId)!;
       setEdits(previous => {

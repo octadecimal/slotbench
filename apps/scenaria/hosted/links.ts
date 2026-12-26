@@ -5,6 +5,7 @@ import { ConceptDraft } from '../../../libs/scenaria/contracts/concepts.ts';
 import { ConceptRequest, FrozenApproval, JobPayload, ProjectEvent, type JobResult } from '../../../libs/scenaria/contracts/jobs.ts';
 import { requestMessage } from '../../../libs/scenaria/jobs/index.ts';
 import type { Snapshot } from '../../../libs/scenaria/persistence/src/index.ts';
+import { splitFiles } from '../../../libs/scenaria/splits/saved.ts';
 import { getJob, jobByRequest } from '../../../libs/scenaria/queue/index.ts';
 
 // Only fixed operator-facing messages belong here. Never include object keys,
@@ -18,7 +19,8 @@ export function validateResult(tx: Snapshot, project: string, result: JobResult,
     throw new RecoveryError('Build result revision missing from job project');
   }
   const links = result.kind === 'concept' ? [result.conceptId, result.thumbnailId]
-    : result.kind === 'candidate' ? [result.variantId] : result.previews;
+    : result.kind === 'candidate' ? [result.variantId] : result.kind === 'splitStage' ? Object.values(result.pictures)
+    : result.kind === 'build' && result.split ? [...result.previews, ...splitFiles(result.split)] : result.previews;
   if (links.some(id => id && !hasFile(tx, project, id))) throw new RecoveryError('Missing job output');
 }
 

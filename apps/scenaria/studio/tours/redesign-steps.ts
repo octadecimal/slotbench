@@ -17,7 +17,8 @@ const described = (see: View) => promptable(see) && !!see.value('prompt').trim()
 
 export const redesignSteps: readonly Step[] = [
   { title: 'Give one prop a new look', side: 'center', before: 0, after: 4500,
-    body: 'You’ll turn this stone urn into bronze. The rest of the scene stays exactly as it is.' },
+    body: 'You’ll turn this stone urn into bronze. The rest of the scene stays exactly as it is.',
+    note: 'This works on scenes with separate props. Scenes split from a concept don’t have them.' },
   { title: 'Select the prop', side: 'canvas', before: 1800, after: 2200, ring: 'layer-urn', ask: 'Select Stone urn.',
     body: 'Pick it in Layers or click it on the canvas. Only the prop you select will change.',
     act: [{ click: 'layer-urn' }], done: promptable },

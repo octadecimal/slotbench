@@ -172,10 +172,11 @@ export function claimNext(tx: Transaction, now: number): Claim | undefined {
 
 export type Advance = { kind: 'advance'; progress: number; checkpoint: Job['checkpoint'] };
 export type Decision = Advance | { kind: 'reject'; retryContext?: Job['checkpoint'] }
-  | { kind: 'blocked'; reason?: z.infer<typeof BlockReason> };
+  // `message` tells the artist why, in words fit for Chat.
+  | { kind: 'blocked'; reason?: z.infer<typeof BlockReason>; message?: string };
 export type Outcome = Decision | { kind: 'offline' | 'interrupted' | 'yield' };
 export interface Publisher {
-  stopped?(tx: Transaction, job: Job, now: number, reason?: z.infer<typeof BlockReason>): 'blocked' | void;
+  stopped?(tx: Transaction, job: Job, now: number, reason?: z.infer<typeof BlockReason>, message?: string): 'blocked' | void;
   // Optional work may be skipped after rejection. Its checkpoint still
   // requires normal publication authority and retains the job retry count.
   exhausted?(job: Job): Advance | undefined;
@@ -210,7 +211,7 @@ export function settle(
     }
     case 'interrupted':
     case 'blocked':
-      if (outcome.kind === 'blocked') publisher.stopped?.(tx, job, now, outcome.reason);
+      if (outcome.kind === 'blocked') publisher.stopped?.(tx, job, now, outcome.reason, outcome.message);
       return save(tx, { ...released, state: outcome.kind,
         ...(outcome.kind === 'blocked' && outcome.reason && { blockedReason: outcome.reason }) });
     case 'reject':

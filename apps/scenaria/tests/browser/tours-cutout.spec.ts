@@ -443,8 +443,9 @@ for (const generationDisabled of [false, true]) {
     await expect(row(page).locator('small')).toHaveText(['Repair an edge that was cut badly', ...limits]);
     await row(page).click();
     await expect(status(page)).toHaveText('Paused');
-    await expect(card(page).locator('.tour-aside')).toHaveText(limits);
-    await expect(card(page).locator('[aria-live]')).toHaveText(['Step 1 of ' + last + '. ' + cutoutSteps[0]!.title + '. ' + cutoutSteps[0]!.body, ...limits].join(' '));
+    const asides = [cutoutSteps[0]!.note!, ...limits];
+    await expect(card(page).locator('.tour-aside')).toHaveText(asides);
+    await expect(card(page).locator('[aria-live]')).toHaveText(['Step 1 of ' + last + '. ' + cutoutSteps[0]!.title + '. ' + cutoutSteps[0]!.body, ...asides].join(' '));
     if (!generationDisabled) return;
     for (let step = 1; step <= last; step++) await next(page, step);
     await expect(variant(page)).toHaveValue('sample-job-1-result');

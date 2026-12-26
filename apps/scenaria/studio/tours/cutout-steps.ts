@@ -27,7 +27,8 @@ function applied(see: View) {
 
 export const cutoutSteps: readonly Step[] = [
   { title: 'Repair a badly cut edge', side: 'center', before: 0, after: 4500,
-    body: 'This lantern’s tassel was cut out badly. You’ll mark what’s wrong, and only its edge is cut again.' },
+    body: 'This lantern’s tassel was cut out badly. You’ll mark what’s wrong, and only its edge is cut again.',
+    note: 'This works on scenes with separate props. Scenes split from a concept don’t have them.' },
   { title: 'Open the flag in Layers', side: 'chat', before: 1800, after: 1400, ring: see => comparing(see) || !see.usable('flag-right') ? 'scene' : 'flag-right',
     ask: 'Choose ! beside Right lantern in Layers.',
     body: 'A ! in Layers marks something to check. Choose it to inspect Right lantern against the concept.',

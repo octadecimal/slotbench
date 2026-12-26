@@ -6,6 +6,7 @@ import type { Job } from '../../../libs/scenaria/queue/index.ts';
 import { buildHandler, buildResolver } from './build.ts';
 import { conceptHandler } from './concepts.ts';
 import { layerProvider, type JobLayerResolver } from './layer-provider.ts';
+import { splitHandler, splitResolver } from './split-build.ts';
 import { refinementHandler, refinementResolver } from './refinements.ts';
 import type { Handler } from './runner.ts';
 
@@ -13,20 +14,26 @@ type Database = ReturnType<typeof openDatabase>;
 
 export function creativeWorker(db: Database, root: string, {
   localRedesign = false, localComparison = false, localControl = false, localMaterialRouting = false,
+  // The local app splits a concept into layers. The material trial turns it off, because it needs separate props.
+  splitConcepts = true,
 } = {}) {
   const trial = localControl ? 'material' : localComparison ? 'appearance' : undefined;
   if ([localRedesign, localComparison, localControl].filter(Boolean).length > 1) throw new Error('Use only one local design mode');
-  const concept = conceptHandler(db, root);
+  const splits = splitConcepts && localMaterialRouting;
+  const concept = conceptHandler(db, root, splits);
   const build = buildHandler(db, root, currentApproval);
+  const split = splitHandler(db, root, currentApproval, splits);
   const refine = refinementHandler(db, root, localRedesign, trial, localMaterialRouting);
   const resolveBuild = buildResolver(db, root, currentApproval);
+  const resolveSplit = splitResolver(db, root, currentApproval);
   const resolveRefinement = refinementResolver(db, root);
 
   function handlerFor(job: Job) {
     if (job.comparisonId) return refine;
-    switch (JobPayload.parse(job.payload).kind) {
+    const payload = JobPayload.parse(job.payload);
+    switch (payload.kind) {
       case 'concept': return concept;
-      case 'build': return build;
+      case 'build': return payload.method ? split : build;
       case 'refine':
       case 'retryElement': return refine;
     }
@@ -37,11 +44,14 @@ export function creativeWorker(db: Database, root: string, {
     prepare: (job, result) => handlerFor(job).prepare(job, result),
     canPublish: (tx, job, step) => handlerFor(job).canPublish(tx, job, step),
     publish: (tx, job, step) => handlerFor(job).publish(tx, job, step),
-    stopped: (tx, job, now, reason) => handlerFor(job).stopped?.(tx, job, now, reason),
+    stopped: (tx, job, now, reason, message) => handlerFor(job).stopped?.(tx, job, now, reason, message),
     exhausted: job => handlerFor(job).exhausted?.(job),
   };
-  const resolve: JobLayerResolver = (job, operation, signal) =>
-    (JobPayload.parse(job.payload).kind === 'build' ? resolveBuild : resolveRefinement)(job, operation, signal);
+  const resolve: JobLayerResolver = (job, operation, signal) => {
+    const payload = JobPayload.parse(job.payload);
+    const resolver = payload.kind !== 'build' ? resolveRefinement : payload.method ? resolveSplit : resolveBuild;
+    return resolver(job, operation, signal);
+  };
 
   return {
     handler, resolve,
@@ -54,8 +64,8 @@ export function creativeWorker(db: Database, root: string, {
       // The local app's flag, which requires a loopback provider, also grants the concept-layer workflows.
       // The test harnesses' grants don't, and the packaged worker sets neither.
       const concept = createComfyProvider(endpoint,
-        { localRedesign: redesignAccess, localConceptLayers: localMaterialRouting });
-      const layers = layerProvider(db, endpoint, resolve, redesignAccess, localMaterialRouting);
+        { localRedesign: redesignAccess, localConceptLayers: splits });
+      const layers = layerProvider(db, endpoint, resolve, redesignAccess, splits);
       return {
         available: concept.available,
         probe: concept.probe,

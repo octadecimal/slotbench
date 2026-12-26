@@ -64,6 +64,23 @@ For a refinement, [the candidate endpoint](../../api/README.md#guided-correction
 provides the current revision, variant and effective pivot for comparison.
 Require another comparison after a revision change. Retry uncertain Apply
 receipts with the original IDs. Keep lock consent bound to that request.
+
+## Build scenes from the concept
+
+The launcher below also starts the local app with an empty Home:
+
+```powershell
+npm run build
+npm run trial:redesign -- --empty-start --port 4495 --comfy http://127.0.0.1:8199
+```
+
+A new concept then gets a plan of Foreground, Reels and Background, and **Build
+Scene** asks **How to split the picture**. It needs FLUX.1 dev, FLUX.1 Kontext
+and, for Combined and One pass, Qwen-Image-Layered in that ComfyUI. The choice
+names what is missing. Follow the material trial's notes on a private provider
+and workspace. Its two trial flags turn the split off, because that trial needs
+separate props.
+
 ## New scene material trial
 
 Build once and use the dedicated offline provider setup below, with a fresh

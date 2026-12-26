@@ -11,27 +11,40 @@ const instructions = 'Landscape game painting, straight-on view. Center a large 
   'around a 5 by 3 reel opening. Put one distinct foreground object at each lower side. No text.';
 
 // Estimates in source pixels. The artist can correct every inferred placement before building.
-function proposal(source: Dimensions) {
+function proposal(source: Dimensions, layers: boolean) {
   const { width, height } = source;
   function region(left: number, top: number, right: number, bottom: number) {
     const x = Math.floor(left * width), y = Math.floor(top * height);
     return { x, y, width: Math.ceil(right * width) - x, height: Math.ceil(bottom * height) - y };
   }
+  const grid = { opening: region(.21, .2, .79, .8), columns: 5, rows: 3,
+    symbols: Array.from({ length: 15 }, (_, i) => provisionalSymbols[i % provisionalSymbols.length]!) };
+  const whole = { x: 0, y: 0, ...source };
+  // A split finds the objects and the frame itself, so only the grid is an estimate.
+  if (layers) return {
+    grid, uncertain: ['reels'], roots: ['foreground', 'machine', 'plate'],
+    elements: [
+      { id: 'foreground', name: 'Foreground', kind: 'foreground', region: whole },
+      { id: 'machine', name: 'Reels', kind: 'group', children: ['reels'] },
+      { id: 'reels', name: 'Runtime reels', kind: 'reels' },
+      { id: 'plate', name: 'Background', kind: 'background', region: whole },
+    ],
+  };
   return {
-    grid: { opening: region(.21, .2, .79, .8), columns: 5, rows: 3,
-      symbols: Array.from({ length: 15 }, (_, i) => provisionalSymbols[i % provisionalSymbols.length]!) },
+    grid, uncertain: ['reels', 'frame', 'left', 'right'],
     roots: ['left', 'right', 'frame', 'reels', 'plate'],
     elements: [
       { id: 'left', name: 'Left subject', kind: 'prop', region: region(0, .4, .2, 1) },
       { id: 'right', name: 'Right subject', kind: 'prop', region: region(.8, .4, 1, 1) },
       { id: 'frame', name: 'Reel frame', kind: 'frame', region: region(.14, .1, .86, .9) },
       { id: 'reels', name: 'Runtime reels', kind: 'reels' },
-      { id: 'plate', name: 'Background', kind: 'background', region: { x: 0, y: 0, ...source } },
+      { id: 'plate', name: 'Background', kind: 'background', region: whole },
     ],
   };
 }
 
-export function conceptHandler(db: ReturnType<typeof openDatabase>, artworkRoot: string): Handler {
+/** `layers` proposes the three layers of a split, which only the local app can build. */
+export function conceptHandler(db: ReturnType<typeof openDatabase>, artworkRoot: string, layers = false): Handler {
   const store = artworkStore(db, artworkRoot);
   // Keep staged file handles out of the serializable queue checkpoint.
   const staged = new WeakMap<Advance, (tx: Transaction) => void>();
@@ -47,8 +60,9 @@ export function conceptHandler(db: ReturnType<typeof openDatabase>, artworkRoot:
       const { projectId } = job;
       const sceneId = db.read(tx => Id.parse(tx.get('SELECT id FROM scenes WHERE project_id = ?', projectId)?.id));
       const { prompt, provider, model, workflow, references, seed, settings, requestId } = provenance;
-      const draft = ConceptDraft.parse({ jobId: job.id, references, uncertain: ['reels', 'frame', 'left', 'right'],
-        plan: { projectId, sceneId, conceptId, source, approvalId: randomUUID(), planRevision: 1, ...proposal(source) } });
+      const { uncertain, ...proposed } = proposal(source, layers);
+      const draft = ConceptDraft.parse({ jobId: job.id, references, uncertain,
+        plan: { projectId, sceneId, conceptId, source, approvalId: randomUUID(), planRevision: 1, ...proposed } });
       const register = await store.stagePublication(projectId, {
         variant: { id: conceptId, assetId: conceptId, sourceId: conceptId, pivot: { x: 0, y: 0 },
           crop: { source, output: source, region: { x: 0, y: 0, ...source } } },

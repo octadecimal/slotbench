@@ -10,6 +10,7 @@ import {
 import {
   appendEvent, latestSequence, type Migration, type Snapshot, type Transaction,
 } from '../persistence/src/index.ts';
+import { splitFiles } from '../splits/saved.ts';
 import {
   controlJob, enqueue, getJob, InvalidTransition, jobByRequest, projectJobs, retryWarning, type Job,
 } from '../queue/index.ts';
@@ -96,9 +97,10 @@ export function publishResult(tx: Transaction, project: string, jobId: string, i
       checkFiles(tx, project, [result.conceptId, ...result.thumbnailId ? [result.thumbnailId] : []]);
       break;
     case 'buildPreview': checkFiles(tx, project, result.previews); break;
+    case 'splitStage': checkFiles(tx, project, Object.values(result.pictures)); break;
     case 'build':
       projectRevision(tx, project, result.revisionId);
-      checkFiles(tx, project, result.previews);
+      checkFiles(tx, project, [...result.previews, ...result.split ? splitFiles(result.split) : []]);
       break;
     case 'candidate': checkFiles(tx, project, [result.variantId]); break;
   }
@@ -190,7 +192,7 @@ export function submitJob(tx: Transaction, project: string, requestId: string, i
       if (!flag) throw new MissingReference();
       const terminal = ['completed', 'failed', 'blocked', 'cancelled'];
       const result = view(tx, source).result;
-      if (!terminal.includes(source.state) || !result || result.kind === 'buildPreview') {
+      if (!terminal.includes(source.state) || !result || result.kind === 'buildPreview' || result.kind === 'splitStage') {
         throw new InvalidTransition();
       }
       // BEGIN IMMEDIATE keeps this check and enqueue together. Interrupted

@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import type { Dimensions, Region } from '../../../../libs/scenaria/contracts/index.ts';
 import { Button } from '../../../../libs/scenaria/ui/index.tsx';
+import { isSplitPlan } from '../../../../libs/scenaria/splits/saved.ts';
 import { adjust, regionOf, setRegion, type Edit, type Plan } from './plan.ts';
 
 export function bounds(rect: Region, size: Dimensions) {
@@ -21,7 +22,7 @@ export function Regions({ plan, selected, select, edit }: {
   const regions = plan.elements.flatMap(item => {
     const rect = regionOf(plan, item);
     return rect && Object.values(rect).every(Number.isFinite) ? [{
-      id: item.id, name: item.kind === 'reels' ? 'Opening' : item.name, rect,
+      id: item.id, name: item.kind !== 'reels' ? item.name : isSplitPlan(plan) ? 'Grid' : 'Opening', rect,
     }] : [];
   });
   // Keep smaller regions reachable without moving the node holding pointer capture.
