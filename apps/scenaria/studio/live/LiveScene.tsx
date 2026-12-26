@@ -103,8 +103,8 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const reader = useChatHistory(snapshot, client, expire);
   const { entries } = reader.history;
   // What a split said about its own layers doesn't describe another split's.
-  const elsewhere = new Set(snapshot.jobs.flatMap(({ id, result }) => result && 'split' in result && result.split
-    && result.split.input.reelMask !== scene.grid.maskId ? [id] : []));
+  const elsewhere = new Map(snapshot.jobs.flatMap(({ id, result }) => result && 'split' in result && result.split
+    && result.split.input.reelMask !== scene.grid.maskId ? [[id, result.split.id]] : []));
   const issues = entries.flatMap(({ message, jobId }) => message.kind === 'issue' && !elsewhere.has(jobId)
     ? [{ ...message, jobId }] : []);
   const flags = issues.filter(issue => issue.elementId === selected);
@@ -518,10 +518,12 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   function renderIssue({ message, jobId }: IssueEntry) {
     const target = scene.hierarchy.elements.find(e => e.id === message.elementId);
     if (!target || !concept) return null;
+    const split = elsewhere.get(jobId);
     return <>
       <strong className="conversation-issue-title"><WorkbenchIcon name="warning" small />{target.name} · {message.text}</strong>
-      <Button aria-label={'Compare ' + target.name + ' · ' + message.text}
-        disabled={!controller.editable} onClick={() => compareIssue(message, jobId)}>Compare {target.name}</Button>
+      {split ? <Button aria-label={'Compare splits · ' + message.text} disabled={!controller.editable} onClick={() => splits.compare(split)}>Compare splits</Button>
+        : <Button aria-label={'Compare ' + target.name + ' · ' + message.text}
+          disabled={!controller.editable} onClick={() => compareIssue(message, jobId)}>Compare {target.name}</Button>}
     </>;
   }
   const item = mode?.kind === 'candidate' ? mode.item : undefined;
@@ -914,7 +916,8 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       </>;
     },
   });
-  return <SceneEditor controller={controller} title={project.name} session={document.session}
+  // The dialog stays outside the editor, whose Tools menu closes over it on a narrow screen.
+  return <>{splits.dialog}<SceneEditor controller={controller} title={project.name} session={document.session}
     artwork={document.artwork} controls={status} production={{
       selected, currentArtwork, keepChatDuringReview: !!redesign && pointerChatPreview.current,
       inspection: redesign && inspection && element ? {
@@ -929,7 +932,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         // A drag reselects its target even while the mask is suspended.
         if (id !== selected || mode?.kind !== 'mask') select(id);
       },
-      toolbar: <><Button disabled={!concept} onClick={() => compare('')}>Compare concept</Button>{splits.toolbar}{splits.dialog}</>,
+      toolbar: <><Button disabled={!concept} onClick={() => compare('')}>Compare concept</Button>{splits.toolbar}</>,
       flag: id => {
         const issue = issues.findLast(issue => issue.elementId === id);
         const name = scene.hierarchy.elements.find(e => e.id === id)?.name;
@@ -1031,5 +1034,5 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
           redraw={account.localMaterialRouting && !shape.step && !mode ? draw : undefined}
           painting={elementId => painting.has(elementId)} />)}
       <GenerationReady value={ready && canGenerate}>{chat.timeline}</GenerationReady>
-    </>} />;
+    </>} /></>;
 }

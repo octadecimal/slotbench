@@ -8,8 +8,9 @@ const chat = (page: Page) => page.getByRole('region', { name: 'Chat' });
 const layers = (page: Page) => page.locator('.workbench-layers');
 const layer = (page: Page, name: string) => layers(page).getByRole('button', { name, exact: true });
 
-test.use({ viewport: { width: 1680, height: 1000 } });
+test.use({ viewport: { width: 1680, height: 1000 }, actionTimeout: 30_000 });
 test.setTimeout(150_000);
+test.describe.configure({ mode: 'parallel' });
 
 async function builtScene(page: Page, stack: Stack, method = 'Combined') {
   await page.goto(stack.origin);
@@ -45,7 +46,7 @@ test('the same way again gives a second split to compare, apply, undo and redo',
     await dialog.getByRole('button', { name: 'Split again' }).click();
     // An edit made while it runs is kept.
     await button(page, 'Hide').click();
-    await expect(chat(page)).toContainText('Split again with Combined. The scene hasn’t changed. Compare the splits to use this one.', { timeout: 60_000 });
+    await expect(chat(page)).toContainText('The split with Combined is ready. The scene hasn’t changed. Compare the splits to use this one.', { timeout: 60_000 });
     await button(page, 'Compare splits').click();
     const boards = page.locator('.split-boards figure');
     await expect(boards).toHaveCount(2);
@@ -78,9 +79,11 @@ test('a scene keeps its Frame’s settings while a split without one is shown, a
     await layer(page, 'Frame').click();
     await button(page, 'Hide').click();
     await splitAgain(page, 'One pass');
-    await expect(chat(page)).toContainText('Split again with One pass.', { timeout: 60_000 });
+    await expect(chat(page)).toContainText('The split with One pass is ready.', { timeout: 60_000 });
+    // The scene doesn't show that split, so its warning opens the comparison and marks no layer.
     await expect(page.locator('.live-flag')).toHaveCount(0);
-    await button(page, 'Compare splits').click();
+    await chat(page).getByRole('button', { name: /^Compare splits · The frame couldn’t be separated/ }).click();
+    await expect(page.getByRole('radio', { name: /One pass/ })).toBeChecked();
     await expect(page.getByText('Frame leaves the scene, because this split has none.')).toBeVisible();
     await button(page, 'Apply').first().click();
     await expect(layer(page, 'Frame')).toHaveCount(0);
@@ -113,43 +116,39 @@ test('a locked layer asks first, a change in another tab refreshes the compariso
     await expect(page.getByRole('button', { name: /First split/ })).toBeVisible();
     await button(page, 'History').click();
     await splitAgain(page, 'Step by step');
-    await expect(chat(page)).toContainText('Split again with Step by step.', { timeout: 60_000 });
+    await expect(chat(page)).toContainText('The split with Step by step is ready.', { timeout: 60_000 });
     await button(page, 'Compare splits').click();
     await expect(button(page, 'Apply').first()).toBeEnabled();
 
     const tab = await page.context().newPage();
     await tab.goto(page.url());
     await layer(tab, 'Foreground').click();
-    await tab.getByLabel('Lock', { exact: true }).selectOption('artwork');
+    await tab.getByLabel('Protection').selectOption('artwork');
     await expect(tab.getByText('Saved', { exact: true })).toBeVisible();
     await tab.close();
     // It compares with the scene as it now is, and applying asks because of the new lock.
     const asked: string[] = [];
-    const answer = (accept: boolean) => page.once('dialog', dialog => {
+    let accept = false;
+    page.on('dialog', dialog => {
       asked.push(dialog.message());
       void (accept ? dialog.accept() : dialog.dismiss());
     });
-    await expect.poll(async () => {
-      if (await button(page, 'Apply').first().isEnabled()) {
-        answer(false);
-        await button(page, 'Apply').first().click();
-      }
-      return asked.length;
-    }).toBe(1);
+    await expect(button(page, 'Lock Foreground')).toHaveAttribute('aria-pressed', 'true');
+    await button(page, 'Apply').first().click();
+    await expect.poll(() => asked.length).toBe(1);
     expect(maskOf(stack)).toBe(first);
-    answer(true);
+    accept = true;
     await button(page, 'Apply').first().click();
     await expect(page.locator('.split-boards')).toHaveCount(0);
     expect(asked[1]).toContain('Override protection');
     expect(maskOf(stack)).not.toBe(first);
 
     await layer(page, 'Foreground').click();
-    await page.getByLabel('Lock', { exact: true }).selectOption('');
+    await page.getByLabel('Protection').selectOption('');
     await expect(page.getByText('Saved', { exact: true })).toBeVisible();
     await button(page, 'History').click();
     await page.getByRole('button', { name: /First split/ }).click();
     await expect(page.getByText('Every layer · Use another split of the picture')).toBeVisible();
-    answer(true);
     await button(page, 'Restore scene').click();
     await expect.poll(() => maskOf(stack)).toBe(first);
     await expect(page.getByText('Saved', { exact: true })).toBeVisible();
@@ -180,19 +179,29 @@ test('a missing model and a refused split say why, and the scene stays', async (
     await expect(button(page, 'Compare splits')).toHaveCount(0);
     expect(maskOf(stack)).toBe(first);
 
-    // A phone shows the two one above the other, and everything can be reached.
+    // On a phone the two are one above the other, and everything can be reached.
     options.frameless = false;
     missing.clear();
     await page.setViewportSize({ width: 390, height: 844 });
-    await splitAgain(page, 'One pass');
-    await expect(button(page, 'Compare splits')).toBeVisible({ timeout: 60_000 });
-    await button(page, 'Compare splits').click();
+    const tool = async (name: string) => {
+      await page.getByText('Tools', { exact: true }).click();
+      await button(page, name).click();
+    };
+    await tool('Split again');
+    await dialog.getByRole('radio', { name: 'One pass', exact: true }).check();
+    await dialog.getByRole('button', { name: 'Split again' }).click();
+    await expect(chat(page)).toContainText('The split with One pass is ready.', { timeout: 60_000 });
+    await tool('Compare splits');
+    await expect(page.getByRole('radio', { name: /One pass/ })).toBeChecked();
+    await expect(button(page, 'Apply').first()).toBeEnabled();
+    await button(page, 'Hide Inspector').click();
     const boards = page.locator('.split-boards figure');
     await expect(boards).toHaveCount(2);
-    for (const board of await boards.all()) await expect(board).toBeInViewport();
+    for (const board of await boards.all()) await expect(board).toBeInViewport({ ratio: 1 });
     const [above, below] = await Promise.all([boards.nth(0).boundingBox(), boards.nth(1).boundingBox()]);
     expect(below!.y).toBeGreaterThanOrEqual(above!.y + above!.height);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await button(page, 'Show Inspector').click();
     await button(page, 'Apply').first().click();
     await expect.poll(() => maskOf(stack)).not.toBe(first);
   } finally {

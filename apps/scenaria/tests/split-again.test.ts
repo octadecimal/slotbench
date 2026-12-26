@@ -131,8 +131,8 @@ void test('settings, locks and pivots stay with each layer through swaps, Undo, 
   assert.equal(out.scene.grid.opening.x, original.grid.opening.x + 3);
 
   const undone = s.edit(out.inverse!);
-  const locked = { ...edited, hierarchy: { ...edited.hierarchy, elements: edited.hierarchy.elements.map(e => e.id === plate.id ? { ...e, lock: 'layout' } : e) } };
-  assert.deepEqual(content(undone.scene), JSON.parse(JSON.stringify(content(locked as BuiltScene))));
+  edited.hierarchy.elements.find(e => e.id === plate.id)!.lock = 'layout';
+  assert.deepEqual(content(undone.scene), content(edited));
   const redone = s.confirm(undone.inverse!);
   assert.deepEqual(content(redone.scene), content(out.scene));
 

@@ -183,8 +183,9 @@ export function useSplits({ scene, controller, document, snapshot, entries, read
     return [{ label: 'Current scene', scene: without(scene) }, { label, scene: without(next) }];
   }, [scene, next, label, hidden]);
 
-  function compare() {
-    choose((saved.findLast(split => split !== inUse) ?? inUse)?.id);
+  /** Compares one finished split, or the latest that the scene doesn't show. */
+  function compare(id = (saved.findLast(split => split !== inUse) ?? inUse)?.id) {
+    choose(id);
     hide(new Set());
     spin(false);
     fail(false);
@@ -270,11 +271,11 @@ export function useSplits({ scene, controller, document, snapshot, entries, read
     </div>
   </div>;
   return {
-    inspection, inspector, controls,
+    inspection, inspector, controls, compare,
     toolbar: offered && <>
       <Button disabled={!ready || running} title={running ? 'A split is still going. Follow it in Chat.' : 'Split the approved concept into layers again'}
         onClick={() => ask(true)}>Split again</Button>
-      {saved.length > 1 && <Button aria-pressed={comparing} disabled={comparing} onClick={compare}>Compare splits</Button>}
+      {saved.length > 1 && <Button aria-pressed={comparing} disabled={comparing} onClick={() => compare()}>Compare splits</Button>}
     </>,
     dialog: asking && load && <Ask load={load} inUse={inUse?.method} start={start} cancel={() => ask(false)} />,
     note: load && !maskId && <p>This scene’s layers were painted from words, so its picture can’t be split again. A new project can use the new build.</p>,

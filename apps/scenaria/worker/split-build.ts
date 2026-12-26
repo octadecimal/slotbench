@@ -227,7 +227,7 @@ export function splitHandler(db: Database, root: string, guard: Guard, allowed: 
       publishResult(tx, projectId, id, { kind: 'split', split });
       if (!split.layers.frame) reportIssue(tx, projectId, id, unseparated(plan));
       appendChat(tx, projectId, id, { kind: 'summary',
-        text: `Split again with ${splitMethodText[split.method].name}. ${unchanged} Compare the splits to use this one.` });
+        text: `The split with ${splitMethodText[split.method].name} is ready. ${unchanged} Compare the splits to use this one.` });
     });
     return advance(progress, 0.9, (tx, { projectId, id }) => {
       for (const insert of publish) insert(tx);
