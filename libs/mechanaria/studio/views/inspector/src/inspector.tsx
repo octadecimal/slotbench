@@ -4,15 +4,32 @@ import type { Studio } from "mechanaria-studio-editing/studio";
 import { nodeAt } from "mechanaria-studio-editing/reading";
 import { PickingBanner } from "mechanaria-studio-parts/inspector";
 import { useReadable } from "mechanaria-studio-parts/use-readable";
+import { BlockPanel } from "./block.tsx";
 import { ElementPanel } from "./element.tsx";
 import { GamePanel } from "./game.tsx";
 import { GroupPanel } from "./group.tsx";
+import { MathPanel } from "./math.tsx";
 import { ModulePanel } from "./module.tsx";
+import { OrchestrationPanel } from "./orchestration.tsx";
 import { Heading } from "./panel.tsx";
+import { ScenePanel } from "./scene.tsx";
+import { ScenesPanel } from "./scenes.tsx";
 import { SoundPanel } from "./sound.tsx";
+import { SystemPanel } from "./system.tsx";
 
 export function opensInspector(target: Target): boolean {
-  return ["game", "module", "element", "sound"].includes(target.kind);
+  return [
+    "game",
+    "module",
+    "element",
+    "scene",
+    "system",
+    "math",
+    "scenes",
+    "sound",
+    "orchestration",
+    "block",
+  ].includes(target.kind);
 }
 
 function SelectedPanel({
@@ -38,18 +55,19 @@ function SelectedPanel({
     case "game":
       return <GamePanel studio={studio} />;
     case "scene":
-      return <Heading title={target.scene} />;
+      return <ScenePanel studio={studio} scene={target.scene} />;
     case "system":
-      return <Heading title={target.name} />;
+      return <SystemPanel studio={studio} name={target.name} />;
     case "sound":
       return <SoundPanel studio={studio} id={target.sound} />;
-    case "block":
     case "orchestration":
-      return <Heading title={target.at} />;
+      return <OrchestrationPanel studio={studio} at={target.at} />;
+    case "block":
+      return <BlockPanel studio={studio} at={target.at} />;
     case "math":
-      return <Heading title="Math" />;
+      return <MathPanel studio={studio} />;
     case "scenes":
-      return <Heading title="Scenes" />;
+      return <ScenesPanel studio={studio} />;
     case "mode-map":
       return <Heading title="Mode map" />;
   }

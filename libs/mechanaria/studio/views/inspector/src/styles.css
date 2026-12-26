@@ -27,8 +27,88 @@
 
 .studio-inspector-heading p {
   margin: 4px 0 0;
+  overflow-wrap: anywhere;
   color: var(--color-muted);
   font: 400 12px/16px var(--font-sans);
+}
+
+.studio-inspector-heading h2[data-monospace="true"] {
+  font-family: var(--font-mono);
+}
+
+.studio-inspector-panel code {
+  font-family: var(--font-mono);
+}
+
+.studio-inspector-heading .ui-dot,
+.studio-inspector-panel .ui-key-value-row .ui-dot {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+}
+
+.studio-inspector-panel .ui-key-value-row .ui-dot {
+  margin-right: 6px;
+}
+
+.studio-inspector-math {
+  color: var(--color-emotiona);
+}
+
+.studio-inspector-scenaria {
+  color: var(--color-scenaria);
+}
+
+.studio-inspector-panel .studio-inspector-math-chip {
+  color: var(--color-emotiona);
+  background: var(--color-emotiona-soft);
+}
+
+/* A game's names need not hold a space. */
+.studio-inspector-panel .ui-key-value-row,
+.studio-inspector-panel .ui-check-row {
+  overflow-wrap: anywhere;
+}
+
+.studio-inspector-figure > span:last-child {
+  min-width: 0;
+  text-align: right;
+}
+
+.studio-inspector-sound {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 32px;
+  font: 400 12px/16px var(--font-sans);
+}
+
+.studio-inspector-sound > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.studio-inspector-sound > .ui-editor-icon {
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+
+/* The study gives these rows no heading. It still names the section. */
+.studio-inspector-untitled > .ui-editor-section-heading {
+  display: none;
+}
+
+/* The study puts a note this far below rows that are not a section's own. */
+.studio-inspector-after-rows {
+  margin-top: 6px;
+}
+
+/* The study's scene panel goes on, with what the studio leaves out. */
+.studio-inspector-panel > .studio-inspector-ruled.ui-editor-section:last-child {
+  border-bottom: 1px solid var(--color-line);
 }
 
 .studio-inspector-parent {
@@ -42,7 +122,7 @@
 }
 
 .studio-inspector-panel .studio-inspector-scene {
-  color: color-mix(in srgb, var(--color-scenaria) 60%, var(--color-cream));
+  color: var(--color-scenaria-label);
   background: var(--color-scenaria-soft);
 }
 
@@ -82,29 +162,18 @@
   text-overflow: ellipsis;
 }
 
-.studio-inspector-panel .ui-key-value-row .ui-dot {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  margin-right: 6px;
-}
-
-.studio-inspector-math {
-  color: var(--color-emotiona);
-}
-
-.studio-inspector-scenaria {
-  color: var(--color-scenaria);
-}
-
-/* A game's names need not hold a space. */
-.studio-inspector-panel .ui-key-value-row,
-.studio-inspector-panel .ui-check-row {
-  overflow-wrap: anywhere;
-}
-
-.studio-inspector-panel .ui-key-value-row code {
+.studio-inspector-panel .ui-field.studio-inspector-code {
   font-family: var(--font-mono);
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
+
+.studio-inspector-panel .studio-inspector-run {
+  max-width: 100%;
+}
+
+.studio-inspector-block-note {
+  margin-top: 6px;
 }
 
 .studio-inspector-use {

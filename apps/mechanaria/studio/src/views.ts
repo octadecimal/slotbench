@@ -1,6 +1,10 @@
 import { Board, BoardLabel, opensBoard } from "mechanaria-studio-group-face";
 import { Inspector, opensInspector } from "mechanaria-studio-inspector";
 import { ModeMapLabel, ModeMapView } from "mechanaria-studio-mode-map";
+import {
+  Orchestration,
+  opensOrchestration,
+} from "mechanaria-studio-orchestration";
 import { Issues, IssuesLabel, opensIssues } from "mechanaria-studio-problems";
 import { Modules, Scenes } from "mechanaria-studio-rail";
 import { RoundView } from "mechanaria-studio-round";
@@ -51,7 +55,13 @@ export const views: readonly View[] = [
   },
   // Dock · Round
   { id: "round", place: "dock", title: "Round", Component: RoundView },
-  // Dock · Orchestration
+  {
+    id: "orchestration",
+    place: "dock",
+    title: "Orchestration",
+    Component: Orchestration,
+    opens: opensOrchestration,
+  },
   // Dock · Sound bank
   {
     id: "sound-bank",

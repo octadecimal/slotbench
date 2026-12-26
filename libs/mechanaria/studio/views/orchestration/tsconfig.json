@@ -1,0 +1,10 @@
+{
+  "extends": [
+    "../../../../../tsconfig.base.json",
+    "mechanaria-tools/tsconfig/react.json"
+  ],
+  "compilerOptions": {
+    "types": ["node", "mechanaria-tools/css"]
+  },
+  "include": ["src"]
+}

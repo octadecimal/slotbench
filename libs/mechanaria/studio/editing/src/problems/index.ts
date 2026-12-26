@@ -3,6 +3,7 @@ import { isWhole } from "mechanaria-engine-core/game-check";
 import type { ResolvedGroup } from "mechanaria-engine-core/graph";
 import type { DocumentState, ModuleNode, Reading } from "../document/index.ts";
 import type { Game, Problem } from "../core/index.ts";
+import { readOrchestrations } from "../orchestrations/index.ts";
 import { eventWords } from "../round/index.ts";
 import type { Target } from "../selection/index.ts";
 import { oncePerReading, soundUses } from "../sound-uses/index.ts";
@@ -159,13 +160,35 @@ function listIssues(game: Game, reading: Reading): readonly Issue[] {
           ? [{ target: { kind: "mode-map" }, show: "Show on the mode map" }]
           : [];
       }
+      const block = blockAt(problem.at, row);
       return [
+        ...(block === undefined
+          ? []
+          : [
+              {
+                target: { kind: "block" as const, at: block },
+                show: "Show the action",
+              },
+            ]),
         {
           target: { kind: "orchestration", at: row },
           show: "Show the orchestration",
         },
       ];
     });
+  };
+
+  /** The deepest block of the orchestration that holds the place. */
+  const blockAt = (at: string, orchestration: string): string | undefined => {
+    const { blocks } = readOrchestrations({ game, reading });
+    for (
+      let place = at;
+      place.length > orchestration.length;
+      place = place.slice(0, place.lastIndexOf("/"))
+    ) {
+      if (blocks.has(place)) return place;
+    }
+    return undefined;
   };
 
   /** What the place of a problem is called. */

@@ -231,3 +231,58 @@ it("goes to the nearest place that can be shown", async () => {
     sound: "coin",
   });
 });
+
+it.each(["game", "group"])(
+  "leads from a problem in a block of the %s to that block",
+  async (where) => {
+    const user = userEvent.setup();
+    const owner = where === "game" ? "frontend" : "frontend/children/own/group";
+    const at = `${owner}/orchestrations/look`;
+    const look = {
+      title: "Look",
+      do: [{ block: "wait-for-time" as const, ms: 1 }],
+    };
+    const orchestrations =
+      where === "game"
+        ? { orchestrations: { look } }
+        : {
+            children: {
+              ...standInGame.frontend.children,
+              own: { title: "Own", group: { orchestrations: { look } } },
+            },
+          };
+    const opened = await openStandIn({
+      document: {
+        ...standInGame,
+        frontend: { ...standInGame.frontend, ...orchestrations },
+      },
+    });
+    const state = opened.studio.document.read();
+    // A change cannot bring an error, so the test brings its own.
+    const broken = {
+      ...state,
+      reading: {
+        ...state.reading,
+        errors: [{ rule: 6, at: `${at}/do/0/with/sound`, message: "Why." }],
+        warnings: [],
+      },
+    };
+    render(
+      <Issues
+        studio={{
+          ...opened.studio,
+          document: { ...opened.studio.document, read: () => broken },
+        }}
+      />,
+    );
+    await user.click(
+      screen.getByRole("button", {
+        name: "Show the action: Look · names something it cannot reach",
+      }),
+    );
+    expect(opened.studio.selection.read().selected).toEqual({
+      kind: "block",
+      at: `${at}/do/0`,
+    });
+  },
+);
