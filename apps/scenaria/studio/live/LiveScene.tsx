@@ -87,9 +87,9 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const { scene } = controller;
   const element = scene.hierarchy.elements.find(e => e.id === selected);
   const variant = element && 'variantId' in element ? scene.variants.find(v => v.id === element.variantId) : undefined;
-  // A split concept's Foreground and Panel have to agree with the other layers, so none is painted again alone.
+  // The layers of a split concept agree only with each other, so none is painted again alone.
   const repaintable = element && 'variantId' in element && element.kind !== 'foreground' && element.kind !== 'panel'
-    ? element : undefined;
+    && !(scene.grid.maskId && element.kind !== 'prop') ? element : undefined;
   const draft = prompts.get(selected);
   const prompt = draft?.text ?? '';
   const concept = conceptId ?? scene.variants.find(v => v.assetId === variant?.assetId)?.sourceId

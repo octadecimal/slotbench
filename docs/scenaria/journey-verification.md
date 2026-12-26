@@ -1467,6 +1467,48 @@ other way with the same row, view, kind, overlap and changed-pixel rules left
 and halos stayed at 55 screens. After seeing the comparison, the owner chose
 to keep the fixes on 26 December 2026.
 
+### Split builds in the app · 26 December 2026
+
+The first builds with [Slice 8](../plans/concept-layers.md#slice-8-build-scenes-from-the-concept),
+on the 12 GB card, using only the app's own screens and new concepts. A concept
+took 22 to 48 seconds and a finished build 162 to 273 seconds. The pictures stay
+private.
+
+Five scenes were built and opened in the editor. "Off at rest" is the share of
+the picture's pixels more than 10 levels from the concept.
+
+| Scene | Way to split | Layers besides the reels | Off at rest | Faults |
+| --- | --- | --- | --- | --- |
+| 1 | Combined | Background, frame, foreground | 0.13% | 0 |
+| 2 | Combined | Background, frame, foreground | 0.85% | 0 |
+| 3 | Combined | Background, frame, foreground | 0.37% | 0 |
+| 4 | One pass | Background, foreground | 0.06% | 0 |
+| 5 | Step by step | Background, panel, frame, foreground | 0.013% | 0 |
+
+- Every pixel that is off is of the known kind, where a layer's color would have
+  to leave the range a picture can hold.
+- All five pass the grid rule at rest and mid-spin, and no grid needed fitting.
+- By eye, the reel mask follows the frame's inner edge in all five, and the frame
+  stays whole at rest and mid-spin. Objects cover the rails in scenes 1, 2, 3 and 5.
+- Splitting each saved picture again gave the same layers.
+- Scene 4 kept its frame in the background, with the flag that says so.
+
+Hiding or moving the Foreground shows what the models painted behind it:
+
+| Scene | Left behind the Foreground |
+| --- | --- |
+| 1 | Leaves over the rails stay on the frame |
+| 2 | A second copy of one object, and a smudge |
+| 3 | A second copy of one object. The frame's lower right corner is missing where another object covered it |
+| 4 | A smudge |
+| 5 | Nothing. The covered corner of the frame is complete |
+
+Four builds stopped at "Finding the reel area" and made no scene. In three, one
+with each way to split, the area found was too small: their openings were narrow.
+In the fourth, Combined added its own frame around a concept that already had
+one. "Try another way to split" then built that concept with Step by step, which
+is scene 5. A ninth concept was never built, because its opening was also narrow.
+
 ### Engineering delivery and remaining acceptance
 
 The engineering delivery covers the packaged worker, deterministic browser
@@ -1483,10 +1525,11 @@ the required isolation and the owner verifies them through Scenerra.
 ## How Build Scene works today
 
 This records what a member does and sees from an approved concept to the first
-editable scene, and every repair the editor offers, before
-[layers from the concept](../plans/concept-layers.md) replaces it. Slice 8 of that
-plan classifies each name below as kept, changed or dropped. The words in
-quotes are the app's own. Everything here ran with the deterministic provider,
+editable scene, and every repair the editor offers, when Build Scene paints each
+layer from words. The hosted app still builds this way. In the local app,
+[layers from the concept](../plans/concept-layers.md) replaced it for new concepts,
+and [the last section](#what-a-split-scene-keeps) classifies each name below as
+kept, changed or dropped there. The words in quotes are the app's own. Everything here ran with the deterministic provider,
 so it says nothing about art quality.
 
 Proof names a test by file and by the start of its title. `build-scene 1`
@@ -1509,7 +1552,7 @@ a synthetic HTTP double or a seeded flag in place of a build.
 | `review-exact-grid` | "Exact grid" draws the symbols in the opening. "Original" removes them. | `home.spec`: "alternatives retain the prompt" |
 | `review-zoom` | "−" and "+" zoom the concept from 50% to 300%. The percentage between them goes back to 100%. | `build-scene 1`; `concept.spec`: "corrects an opening and a subject" |
 | `review-variations` | "Explore variations" and "Send variation" make more concepts. "Compare" shows two of them with a divider. | `build-scene 1`; `home.spec`: "lost variation reply"; `concept.spec`: "compares directions" |
-| `review-confirm` | Only "Build Scene" opens "Build scene from Concept 1?", with the size, the grid, the element count and revision, and "New builds generate the background first, then generate the frame and props as separate layers. The concept sets the visual direction. Final layers may differ." "Cancel" or "Confirm build". | `concept.spec`: "Escape returns focus", "only confirmation approves"; `build-scene 1` |
+| `review-confirm` | Only "Build Scene" opens "Build scene from Concept 1?", with the size, the grid, the element count and revision, and "New builds generate the background first, then generate the frame and props as separate layers. The concept sets the visual direction. Final layers may differ." Since Slice 8 it adds "This build paints each layer again from words. Splitting the concept itself works only in the local app for now, because the hosted app isn’t licensed for one of its image models yet." "Cancel" or "Confirm build". | `concept.spec`: "Escape returns focus", "only confirmation approves"; `build-scene 1` |
 | `review-prop-overlap` | The dialog adds "The reel opening overlaps the artwork region for …. Visible artwork over the reels can stop the build." | `journeys.spec`: "confirmation warns about named prop crops" |
 
 ### Building
@@ -1556,7 +1599,7 @@ Today's worker doesn't reach it. A build that runs out of retries is blocked.
 | `scene-artwork-variant` | "Artwork variant" switches a painted layer between its versions. | `journeys.spec`: "two independent concepts" |
 | `scene-pivot` | "Pivot X", "Pivot Y", "Reset pivot". | `live.spec`: "a lost Apply reply"; `scene.spec`: "drag and resize" |
 | `scene-light` | "Glow" and "Shadow" follow their prop and have "Opacity" and "Color". | `journeys.spec`: "two independent concepts"; `build-scene 2` |
-| `scene-tour` | Tours run on a sample scene with props. | `tours.spec`; `tours-home.spec` |
+| `scene-tour` | Tours run on a sample scene with props. Since Slice 8, Redesign a prop, Draw a shape change and Fix a cutout open with "This works on scenes with separate props. Scenes split from a concept don’t have them." | `tours.spec`; `tours-home.spec` |
 
 ### Flags
 
@@ -1650,7 +1693,10 @@ in order, with the names above that record each one.
 
 ### Behaviors the plan doesn't name
 
-Each needs the owner's answer before Slice 8 drops or changes it.
+Slice 8 needed the owner's answer before it dropped or changed any of these. On
+26 December 2026 the owner answered "Yes" to
+[the plan's list](../plans/concept-layers.md#slice-8-build-scenes-from-the-concept):
+keep each one, except what that list names.
 
 | Name | Question for the owner |
 | --- | --- |
@@ -1677,3 +1723,74 @@ Each needs the owner's answer before Slice 8 drops or changes it.
 | `repair-retry-prop` ("Extract again") | Keep cutting a prop again from its own generated picture on scenes with props? |
 | `repair-retry-rejected`, `repair-retry-blocked` | Should Chat explain a failed retry, as it explains a blocked one? |
 | `repair-compare-methods`, `repair-compare-apply`, `repair-upgrade` | Keep these on scenes with props only, or for concept layers too? |
+
+## What a split scene keeps
+
+Since Slice 8, Build Scene in the local app splits the concept into background,
+reels and foreground. This classifies every name above for those three-layer
+scenes. "Plan" cites
+[the plan's table](../plans/concept-layers.md#todays-behavior-and-what-happens-to-it).
+"Owner" cites the owner's "Yes" of 26 December 2026 to
+[the list in Slice 8](../plans/concept-layers.md#slice-8-build-scenes-from-the-concept).
+Everything stays as recorded above in the hosted app, on scenes built before
+Slice 8, and for a plan with props that was approved before it.
+
+`split-scene 1` to `8` are the journeys, in order, in
+[`split-scene.spec.ts`](../../apps/scenaria/tests/browser/split-scene.spec.ts).
+
+### Changed
+
+| Name | On a three-layer scene | Source | Proof |
+| --- | --- | --- | --- |
+| `review-proposed-layers` | "Foreground", "Reels" with "Runtime reels", and "Background". The grid starts at the same place as before. | Plan | `split-scene 1` |
+| `review-check-positions` | "Check where the reel grid sits before building." | Owner | `split-scene 1` |
+| `review-adjust-regions` | Only the grid can be moved and resized. | Plan | `split-scene 1` |
+| `review-layer-names` | "Layer name" labels a layer. It guides nothing. | Plan | `split-scene 1` |
+| `review-confirm` | The size, the grid, "3 layers" and the revision, then "How to split the picture" with Combined, One pass and Step by step. Nothing is chosen until the models are checked. A way whose models are missing says so and can't be chosen, also when one goes missing before "Confirm build". An app that doesn't split says so instead. | Plan, Owner | `split-scene 1`, `2`, `5`, `6`, `8`; `split-api.test`: "a method whose models are missing" |
+| `build-from-words` | The build splits the concept with the chosen way. | Plan | `split-build.test` |
+| `build-progress` | Adds the stage: "Splitting the picture", "Taking off the objects", "Finding the reel area" or "Taking off the frame". | Plan | `split-scene 1` |
+| `build-unavailable` | The saved approval keeps its way to split. Another one needs "Edit plan", and is refused if another tab asks for it. | Plan | `split-scene 3`, `7`; `split-api.test`: "an approval saved while builds are off", "a confirmation that competes" |
+| `build-previews` | "Without the objects" and "Reel area" appear as those stages finish. The finished layers, named "Background", "Panel", "Frame" and "Foreground", come together at the end, because none is finished before the last stage. | Plan | `split-scene 1`; `split-build.test` |
+| `build-retries` | A failed stage still gets two retries, and a build six. A concept with no reel area stops at the first refusal. | Plan, Owner | `split-stops.test` |
+| `build-stopped` | Chat and the heading say at which stage and why, then "Try another way to split the picture, or edit the plan. Finished steps are saved." "Try another way to split" opens the choice. A lost or damaged saved picture stops it too, and Chat says so. | Owner | `split-scene 4`; `split-stops.test` |
+| `build-missing-dependency` | Names the missing model, then "Restore it, or choose another way to split the picture. Finished steps are saved." | Owner | `split-stops.test` |
+| `build-ready-message` | "Scene ready for editing. Spin the reels and compare the layers with the approved concept." | Owner | `split-scene 1` |
+| `build-stopped-after-save` | The scene stays. "Review incomplete. Keep editing, and compare the layers with the approved concept." Cancelling there still leaves only "Cancellation requested". | Owner | `split-stops.test` |
+| `scene-layers` | "Foreground", "Reels" with "Frame", "Runtime reels" and "Panel", and "Background". Without a separate frame, "Frame" and "Panel" are missing and the background is flagged. | Plan | `split-scene 1`, `4` |
+| `scene-reels` | Only the reel mask cuts the symbols. | Plan | `split-build.test`; `reels.test` |
+| `flag-stays` | Stays for every flag. The warning that the grid doesn't fit isn't a flag, and goes once it fits. | Owner | `reels.spec` |
+
+One new flag, on the background: "The frame couldn’t be separated, so it stays in
+the background. The reels still play inside it." (`split-scene 4`).
+
+### Dropped
+
+| Name | Why | Source |
+| --- | --- | --- |
+| `review-group-and-order` | Three fixed layers need no groups or order. | Plan, Owner |
+| `review-prop-overlap` | No prop has a region. | Owner |
+| `review-rail-room`, and the part of `review-invalid-plan` about the frame's region | The plan has no frame region. | Owner |
+| `flag-rail-gap`, `flag-rail-restored`, `flag-rail-missing`, `flag-glow-clip` | The frame and objects are the concept's own. | Plan |
+| `scene-artwork-variant` | It would mix the layers of two splits. The server refuses it too (`split-stops.test`). | Owner |
+| `repair-retry-frame`, `repair-retry-background` | One layer painted again wouldn't match the others. The server refuses it too (`split-stops.test`). Slice 8a splits the whole picture again, and Slices 9 and 9a repair an edge or a hidden area. | Plan |
+
+### Only on scenes with props
+
+A three-layer scene has no props, so these have nothing to work on. They stay on
+every scene with props (Plan, Owner): `scene-light`, `flag-tight-crop`,
+`flag-local-fill` until Slice 9a, `repair-retry-prop`, `repair-retry-rejected`,
+`repair-retry-blocked`, `repair-cutout` until Slice 9, `repair-prompt`,
+`repair-color`, `repair-material`, `repair-shape`, `repair-shape-fallback`,
+`repair-shape-again`, `repair-compare-methods`, `repair-compare-apply` and
+`repair-upgrade`. `flag-smooth-patch` comes only from a background retry, so on a
+three-layer scene it returns with Slice 9a.
+
+### Kept
+
+`review-reel-grid`, `review-exact-grid`, `review-zoom`, `review-variations`, the
+other checks of `review-invalid-plan`, `build-first-scene`,
+`build-scene-unavailable`, `build-controls`, `build-interrupted`,
+`build-chat-requests`, `build-states`, `build-edit-plan`, `build-once`,
+`scene-select`, `scene-move-resize`, `scene-hide-order`, `scene-lock`,
+`scene-undo`, `scene-solo`, `scene-compare-concept`, `scene-save-reopen`,
+`scene-history`, `scene-pivot`, `scene-tour` and `flag-compare`.

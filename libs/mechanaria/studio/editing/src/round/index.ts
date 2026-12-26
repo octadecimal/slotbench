@@ -105,12 +105,19 @@ export function eventWords(kind: string): EventWords {
   return own(words, kind) ?? { name: kind, short: kind };
 }
 
-/** An amount in minor units as the player reads it, or "?" when it cannot be written. */
-function writeMoney(amount: Json, { currency, language }: MoneyWords): string {
+/** An amount in minor units as the player reads it, when it can be written. */
+export function moneyText(
+  amount: Json,
+  { currency, language }: MoneyWords,
+): string | undefined {
   const read = moneySchema.safeParse(amount);
   // `Intl` throws for a currency that is not three letters.
-  if (!read.success || !/^[A-Za-z]{3}$/.test(currency)) return "?";
-  return formatMoney(read.data, { currency, language }) || "?";
+  if (!read.success || !/^[A-Za-z]{3}$/.test(currency)) return undefined;
+  return formatMoney(read.data, { currency, language }) || undefined;
+}
+
+function writeMoney(amount: Json, words: MoneyWords): string {
+  return moneyText(amount, words) ?? "?";
 }
 
 export function readRound(

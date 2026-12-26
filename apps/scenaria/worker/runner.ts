@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { withStagedArtwork } from '../../../libs/scenaria/artwork/index.ts';
-import { OperationInput, type ImageOperations, type OperationResult, type ReportOperationSteps, type Workflow } from '../../../libs/scenaria/contracts/index.ts';
+import { isConceptLayerOperation, OperationInput, type ImageOperations, type OperationResult, type ReportOperationSteps, type Workflow } from '../../../libs/scenaria/contracts/index.ts';
 import { writeLiveSteps } from '../../../libs/scenaria/jobs/progress.ts';
 import type { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import {
@@ -8,16 +8,16 @@ import {
   type Claim, type Decision, type Job, type Outcome, type Publisher,
 } from '../../../libs/scenaria/queue/index.ts';
 import { runOperation } from './index.ts';
-import { InvalidLayerArtwork } from '../../../libs/scenaria/provider/layers.ts';
+import { InvalidLayerArtwork, ReelAreaRefused } from '../../../libs/scenaria/provider/layers.ts';
+import { missingNames, missingSentence } from '../../../libs/scenaria/splits/models.ts';
 import { appMigrations } from '../../../libs/scenaria/migrations/index.ts';
 
 type Database = ReturnType<typeof openDatabase>;
-type Provider = ImageOperations & {
-  probe?(workflow: Workflow, signal?: AbortSignal): Promise<'ready' | 'offline' | 'unknown_workflow' | 'missing_dependency'>;
-};
+type Provider = ImageOperations;
 type LocalStep = { local(): Promise<Decision> };
 export interface Handler extends Publisher {
-  input(job: Job): Omit<OperationInput, 'requestId'> | LocalStep;
+  // `later` holds the workflows of the steps after this one, when none may start without them all.
+  input(job: Job): (Omit<OperationInput, 'requestId'> & { later?: Workflow[] }) | LocalStep;
   prepare(job: Job, result: OperationResult): Promise<Decision>;
 }
 interface Options {
@@ -104,6 +104,14 @@ async function bounded<T>(
   }
 }
 
+/** Stops the job. A stage of a split also names the model, because the artist can choose another method. */
+async function missing(provider: Provider, { operation }: OperationInput, workflow: Workflow,
+  reason: 'unknown_workflow' | 'missing_dependency'): Promise<Decision> {
+  if (!isConceptLayerOperation(operation) && operation.kind !== 'reelArea') return { kind: 'blocked', reason };
+  const found = await provider.dependencies?.(workflow).catch(() => undefined);
+  return { kind: 'blocked', reason, message: missingSentence(missingNames(workflow, found?.missingFiles ?? [])) };
+}
+
 async function perform(
   db: Database, reserved: Claim, provider: Provider | undefined, handler: Handler, options: Options,
   start: () => Promise<Claim | undefined>,
@@ -114,14 +122,16 @@ async function perform(
     return step.local();
   }
   if (!provider) return { kind: 'offline' };
-  const input = OperationInput.parse({ ...step, requestId: reserved.claim });
+  const { later = [], ...request } = step;
+  const input = OperationInput.parse({ ...request, requestId: reserved.claim });
   try {
-    const status = await bounded(db, reserved, options.probeTimeoutMs ?? 5000, async signal => {
-      if (provider.probe) return provider.probe(input.workflow, signal);
-      return await provider.available(input.workflow) ? 'ready' : 'offline';
-    });
-    if (status === 'offline') return { kind: 'offline' };
-    if (status !== 'ready') return { kind: 'blocked', reason: status };
+    const statuses = await bounded(db, reserved, options.probeTimeoutMs ?? 5000, signal =>
+      Promise.all([input.workflow, ...later].map(async workflow => ({ workflow, status: provider.probe
+        ? await provider.probe(workflow, signal) : await provider.available(workflow) ? 'ready' : 'offline' }))));
+    for (const { workflow, status } of statuses) {
+      if (status !== 'ready' && status !== 'offline') return await missing(provider, input, workflow, status);
+    }
+    if (statuses.some(({ status }) => status === 'offline')) return { kind: 'offline' };
   } catch {
     return { kind: 'offline' };
   }
@@ -158,8 +168,10 @@ async function perform(
   } catch (error) {
     if (received) return { kind: 'reject' };
     if (error instanceof InvalidLayerArtwork) return { kind: 'blocked', reason: 'invalid_artwork' };
+    // Another seed hardly ever finds a reel area where this one didn't.
+    if (error instanceof ReelAreaRefused) return { kind: 'blocked', message: error.message };
     if (error && typeof error === 'object' && 'kind' in error) {
-      if (error.kind === 'missing_dependency') return { kind: 'blocked', reason: 'missing_dependency' };
+      if (error.kind === 'missing_dependency') return missing(provider, input, input.workflow, 'missing_dependency');
       if (error.kind === 'unavailable') return { kind: 'offline' };
       if (error.kind === 'failed') return { kind: 'reject' };
     }

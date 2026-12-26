@@ -9,13 +9,14 @@ import sharp from 'sharp';
 import { z } from 'zod';
 import { assemble, inspectFrame, layerSeed, subjects } from '../worker/build-art.ts';
 import { frameDirection, propDirection, readDirection, sceneryDirection } from '../worker/directions.ts';
-import { applyRemoval, assemblyInput, assignLayers, carriesPanel, frameFromEdit, removalWords, withoutForeground, type Split } from '../../../libs/scenaria/concept-layers/assembly.ts';
-import { splitLayers, type Layers, type Picture } from '../../../libs/scenaria/concept-layers/index.ts';
+import { assignLayers, removalWords, type Split } from '../../../libs/scenaria/concept-layers/assembly.ts';
+import type { Layers, Picture } from '../../../libs/scenaria/concept-layers/index.ts';
 import { ApprovedBreakdown, type Dimensions, type Grid, type Region, type VariantRef } from '../../../libs/scenaria/contracts/index.ts';
 import { prepareLayer, ReelAreaRefused } from '../../../libs/scenaria/provider/layers.ts';
 import { lookupLayer, prepareConcept, type Graph } from '../../../libs/scenaria/provider/workflows.ts';
 import { checkReels, composite, drawScene, gridSprites, provisionalSymbols, type Sprite } from '../../../libs/scenaria/scene/index.ts';
 import { fitGrid } from '../../../libs/scenaria/scene/fit-grid.ts';
+import { applyStage, assembleLayers, fitConcept, nextStage, splitState, startState } from '../../../libs/scenaria/splits/stages.ts';
 import { checkProp } from './trial-props.ts';
 import { prepareRequest, render } from './trial-requests.ts';
 
@@ -55,7 +56,6 @@ export function appPlan(source: Dimensions): ApprovedBreakdown {
 
 type Rgba = Uint8Array;
 
-const channel = (rgba: Rgba, c: number) => rgba.filter((_, i) => i % 4 === c);
 const picture = (size: Dimensions, pixels: Uint8Array): Picture => ({ ...size, pixels });
 
 function layerSprite(name: string, kind: 'background' | 'frame' | 'artwork', size: Dimensions, x = 0): Sprite {
@@ -106,7 +106,7 @@ export function layersScreen(layers: Layers, mask: Uint8Array, placement: Grid):
 
 /** Draw a split with the trial's fitted placement. */
 export function assembleSplit(concept: Rgba, size: Dimensions, split: Split, bare: Rgba, reel: Uint8Array) {
-  const layers = splitLayers(assemblyInput(concept, size, split, bare, reel));
+  const { layers } = assembleLayers({ split, bare, reel }, concept, size);
   return { layers, screen: layersScreen(layers, reel, fitGrid(reel, size, appPlan(size).grid)) };
 }
 
@@ -247,13 +247,14 @@ export async function prepareEdit(source: Rgba, size: Dimensions, prompt: string
     upload: { image: prefix + '.png', bytes: await sharp(source, { raw: { ...size, channels: 4 } }).png().toBuffer() } };
 }
 
-/** The app's key-color edit and check. Returns the reel mask, or its refusal. */
+/** The app's key-color edit and check. Returns the reel mask, also as the gray picture the app saves, or its refusal. */
 export async function findReels(run: RunJob, name: string, bare: Rgba, size: Dimensions, seed: number) {
   let job: Awaited<ReturnType<typeof prepareLayer>>;
   const made = await run(name, async prefix => job = await prepareLayer({ requestId: 'trial', seed, workflow: kontext,
         operation: { kind: 'reelArea', sourceId: 'concept', dimensions: size } }, prefix, () => Promise.resolve({ source: bare }), never));
   try {
-    return { mask: channel((await job!.finish(made.pictures[0]!)).result.rgba, 0) };
+    const { rgba } = (await job!.finish(made.pictures[0]!)).result;
+    return { rgba, mask: rgba.filter((_, i) => i % 4 === 0) };
   } catch (error) {
     if (error instanceof ReelAreaRefused) return { refused: error.message, refusal: error.refusal };
     throw error;
@@ -269,44 +270,39 @@ export type Candidate = {
 
 export async function splitByModel(run: RunJob, text: string, seed: number, concept: Rgba, from: Dimensions = conceptSize) {
   const { size } = splitter;
-  const source = await sharp(concept, { raw: { ...from, channels: 4 } }).removeAlpha().resize({ ...size, fit: 'fill', kernel: 'lanczos3' }).ensureAlpha().raw().toBuffer();
+  const source = await fitConcept(concept, from, size);
   const made = await run('model-split', async prefix => ({ graph: splitterGraph(text, seed, prefix), output: '8',
     upload: { image: prefix + '.png', bytes: await sharp(source, { raw: { ...size, channels: 4 } }).removeAlpha().png().toBuffer() } }));
-  return assignLayers(made.pictures, size, new Uint8Array(source));
+  return assignLayers(made.pictures, size, source);
 }
 
-/** Runs one candidate on one concept. Every step gets one try. */
+const methods = { staged: 'step-by-step', model: 'one-pass', mix: 'combined' } as const;
+
+/** Runs one candidate on one concept with the app's own stages. Every step gets one try. */
 export async function runCandidate(arm: Exclude<Arm, 'today'>, run: RunJob, text: string, seed: number, concept: Rgba,
   { size = conceptSize, draw = true }: { size?: Dimensions; draw?: boolean } = {}): Promise<Candidate> {
-  const words = removalWords(readDirection(text));
-  let split: Split, bare: Rgba, rule: string | undefined;
-  if (arm === 'staged') {
-    let state = { bare: concept, foreground: new Uint8Array(size.width * size.height), coverage: picture(size, new Uint8Array(size.width * size.height)) };
-    for (const [i, prompt] of words.objects.entries()) {
-      const { pictures } = await run(`staged-object-${i}`, prefix => prepareEdit(state.bare, size, prompt, seed, prefix));
-      state = applyRemoval(concept, size, state, pictures[0]!);
+  const words = { ...removalWords(readDirection(text)), concept: text };
+  let state = startState(concept, size), rule: string | undefined;
+  for (let done = 0; ; done++) {
+    const next = nextStage(methods[arm], words, done, !!state.split.frame);
+    if (!next) break;
+    const { bare } = state;
+    if (next.stage === 'split') {
+      const assigned = await splitByModel(run, text, seed, concept, size);
+      rule = assigned.found ?? 'none';
+      state = splitState(assigned.split, concept, size);
+    } else if (next.stage === 'reels') {
+      // The model and the mix ask the same question of the same picture, so they share the answer.
+      const found = await findReels(run, `${arm === 'staged' ? arm : 'model'}-reels`, bare, size, seed);
+      if (!found.rgba || (!draw && (state.split.frame || arm === 'model'))) return { ...(found.rgba ? {} : found), bare, ...(rule && { rule }) };
+      state = await applyStage(state, next.stage, concept, size, [picture(size, found.rgba)]);
+    } else {
+      const { pictures } = await run(next.stage === 'frame' ? `${arm}-frame` : `staged-object-${done}`, prefix => prepareEdit(bare, size, next.prompt!, seed, prefix));
+      if (!draw && next.stage === 'frame') return { bare };
+      state = await applyStage(state, next.stage, concept, size, [picture(size, pictures[0]!)]);
     }
-    bare = state.bare;
-    split = { foreground: state.coverage, background: picture(size, bare) };
-  } else {
-    const assigned = await splitByModel(run, text, seed, concept, size);
-    split = assigned.split;
-    rule = assigned.found ?? 'none';
-    bare = withoutForeground({ concept: picture(size, concept), ...split });
   }
-  // The model and the mix ask the same question of the same picture, so they share the answer.
-  const found = await findReels(run, `${arm === 'staged' ? arm : 'model'}-reels`, bare, size, seed);
-  if (!found.mask || (!draw && (split.frame || arm === 'model'))) return { ...(found.mask ? {} : found), bare, ...(rule && { rule }) };
-  const reel = found.mask;
-  if (split.frame) {
-    split.carriesPanel = carriesPanel(picture(size, concept), split, reel);
-  } else if (arm !== 'model') {
-    const { pictures } = await run(`${arm}-frame`, prefix => prepareEdit(bare, size, words.frame, seed, prefix));
-    if (!draw) return { bare };
-    const taken = frameFromEdit(bare, pictures[0]!, size, reel);
-    split = { ...split, ...taken };
-  }
-  return { ...assembleSplit(concept, size, split, bare, reel), bare, ...(rule && { rule }) };
+  return { ...assembleSplit(concept, size, state.split, state.bare, state.reel!), bare: state.bare, ...(rule && { rule }) };
 }
 
 // ---------------------------------------------------------------- runs

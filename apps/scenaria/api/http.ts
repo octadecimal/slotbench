@@ -22,6 +22,7 @@ import { revisionController } from './revisions.ts';
 import { jobController } from './jobs.ts';
 import { conceptController } from './concepts.ts';
 import type { LocalDesign } from '../../../libs/scenaria/refinements/index.ts';
+import type { CheckModels } from '../../../libs/scenaria/splits/models.ts';
 import { refinementController } from './refinements.ts';
 import { hostedSignInKey, privateDevGenerationWrites, privateDevWrites, servePrivateDev } from './private-dev.ts';
 
@@ -78,6 +79,8 @@ interface ApiOptions {
   localComparison?: boolean;
   localControl?: boolean;
   localMaterialRouting?: boolean;
+  /** The worker's check of a workflow's models. With it, the app offers the ways to split a concept. */
+  checkModels?: CheckModels;
   privateDevRoot?: string;
   privateDevGenerationUser?: string | undefined;
   buildEnabled?: boolean;
@@ -90,12 +93,13 @@ interface ApiOptions {
 export async function createApi({
   db, origin, key, artworkRoot, buildEnabled = false, privateDevRoot, privateDevGenerationUser,
   localDesign, localComparison = false, localControl = false, localMaterialRouting = false,
+  checkModels,
 }: ApiOptions) {
   const privateDev = privateDevRoot !== undefined;
   const generationUser = privateDev ? Username.safeParse(privateDevGenerationUser).data : undefined;
   const canGenerate = (name: string | undefined) => generationUser !== undefined && generationUser === name;
   function capabilities(name?: string) {
-    if (!privateDev) return localMaterialRouting ? { localMaterialRouting: true as const } : {};
+    if (!privateDev) return { ...(localMaterialRouting && { localMaterialRouting: true as const }), ...(checkModels && { splitMethods: true as const }) };
     // Guests only see a pause notice when generation is paused for the whole site.
     const enabled = name === undefined ? generationUser !== undefined : canGenerate(name);
     return enabled ? {} : { generationDisabled: true as const };
@@ -121,6 +125,7 @@ export async function createApi({
   if (localMaterialRouting && (privateDev || url.hostname !== '127.0.0.1')) {
     throw new Error('Material routing requires a local API');
   }
+  if (checkModels && (privateDev || url.hostname !== '127.0.0.1')) throw new Error('Splitting a concept requires a local API');
   await migrateApiDatabase(db);
   const adapter = new FastifyAdapter({ bodyLimit: 16 * 1024 });
   const server = adapter.getInstance();
@@ -237,7 +242,7 @@ export async function createApi({
   @Module({ controllers: [
     SessionController, ProjectsController, revisionController(db, requireAccount),
     jobController(db, artworkRoot, requireCreativeAccount, localDesign, trial, localMaterialRouting),
-    conceptController(db, privateDev ? generationUser !== undefined : buildEnabled, requireCreativeAccount),
+    conceptController(db, privateDev ? generationUser !== undefined : buildEnabled, requireCreativeAccount, checkModels),
     refinementController(db, requireCreativeAccount, localDesign, trial, localMaterialRouting),
   ] })
   class ApiModule {}

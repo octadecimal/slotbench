@@ -1,0 +1,59 @@
+import { useEffect, useState } from 'react';
+import { SplitMethod, splitMethodText, type MethodStatus } from '../../../../libs/scenaria/splits/saved.ts';
+
+/** The ways this app can split a concept. A hosted app has none. */
+export type Splits = {
+  /** Asks which ways can run now. */
+  load: () => Promise<MethodStatus[]>;
+  /** The way a saved approval uses. Only Edit plan can change it. */
+  fixed?: SplitMethod | undefined;
+  /** The way the last build used. */
+  last?: SplitMethod | undefined;
+};
+
+/** Which way is chosen: the artist's, or the first one that can run. Nothing is until the check is done. */
+export function useSplitChoice(splits: Splits | undefined) {
+  const [methods, setMethods] = useState<MethodStatus[]>();
+  const [picked, pick] = useState<SplitMethod>();
+  const load = splits?.load;
+  useEffect(() => {
+    if (!load) return;
+    let active = true;
+    void load().then(found => { if (active) setMethods(found); });
+    return () => { active = false; };
+  }, [load]);
+  const missing = (method: SplitMethod) => methods?.find(found => found.method === method && found.status === 'missing');
+  const method = splits?.fixed ?? picked ?? (methods && SplitMethod.options.find(option => !missing(option)));
+  return { methods, missing, method, pick, ready: !!methods && !!method && !missing(method) };
+}
+
+export function SplitChoice({ splits: { fixed, last }, choice: { methods, missing, method, pick } }: {
+  splits: Splits; choice: ReturnType<typeof useSplitChoice>;
+}) {
+  const note = !methods ? 'Checking which models are installed…'
+    : !method || missing(method) ? 'The build can’t start until what’s missing is installed. Then open this again.'
+    : methods.some(({ status }) => status === 'unknown')
+      ? 'ComfyUI doesn’t answer, so its models couldn’t be checked. The build waits for it.'
+    : !fixed && missing('combined')
+      ? `${splitMethodText[method].name} is chosen, because Combined needs a model that isn’t installed.` : '';
+  return <fieldset className="cr-split">
+    <legend>How to split the picture</legend>
+    {SplitMethod.options.map(option => {
+      const { name, description } = splitMethodText[option];
+      const found = missing(option);
+      return <label key={option}>
+        <input type="radio" name="split-method" value={option} checked={option === method}
+          disabled={!methods || found !== undefined || (fixed !== undefined && option !== fixed)} aria-labelledby={'cr-split-name-' + option}
+          aria-describedby={'cr-split-' + option}
+          onChange={() => pick(option)} />
+        <strong id={'cr-split-name-' + option}>{name}</strong>
+        <span id={'cr-split-' + option}>
+          {description}{option === last && ' Used in the last build.'}
+          {found?.status === 'missing' && <em>{found.reason}</em>}
+        </span>
+      </label>;
+    })}
+    {fixed && <p>The saved plan uses {splitMethodText[fixed].name}. Choose Edit plan to pick another way.</p>}
+    <p role="status">{note}</p>
+  </fieldset>;
+}

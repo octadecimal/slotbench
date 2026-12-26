@@ -4,12 +4,64 @@ Route `build` jobs to `buildHandler(db, artworkRoot, currentApproval)`.
 Pass the same guard to `buildResolver` and dispatch through
 `layerProvider`. Keep the original decision through settlement so staged
 files publish only with a running claim for the current frozen approval.
+An approval that names a way to split the concept goes to `splitHandler`
+instead, in [split-build.ts](split-build.ts). One without it paints each layer
+from words, as described under [Build and review](#build-and-review).
 Before dispatch, a probe can block a reserved job. `reservedApproval`
 checks the unexpired reservation and frozen plan before it posts a stop.
 
+## Splitting the concept
+
+Only the local app splits a concept, because the worker and the API each need
+their own grant. The worker's is `localMaterialRouting`, unless
+`splitConcepts: false` turns the split off for a trial. The API's is
+`checkModels`, the worker's check of a workflow's models, from the program that
+starts the app. The packaged servers pass neither.
+
+Confirmation freezes the method and pins its workflows in the checkpoint, a
+`SplitProgress` from [the splits library](../../../libs/scenaria/splits/index.ts).
+Each model stage is one saved step:
+
+| Stage | Combined | One pass | Step by step |
+| --- | --- | --- | --- |
+| Splitting the picture | First | First | |
+| Taking off the objects | | | First, once or twice |
+| Finding the reel area | Then | Then | Then |
+| Taking off the frame | Last, if the split left the frame behind | | Last |
+
+[stages.ts](../../../libs/scenaria/splits/stages.ts) decides the next stage and
+works on its pictures, for this worker and for the trial runner in
+[trial-layers.ts](../tools/trial-layers.ts). After a stage, the worker saves the
+model's own pictures and every picture that the later steps need, and names them
+in the checkpoint. So a build that was interrupted never runs a finished stage
+again.
+
+- **Models.** Before the first stage the worker checks every workflow the method
+  pins, then each stage's own before it runs. A missing model stops the build
+  and Chat names it.
+- **Retries.** Each stage has two and the job six, each with a new seed. An
+  interrupted stage keeps its seed.
+- **No reel area.** `ReelAreaRefused` stops the build at once with its own
+  reason. The worker never changes the method. The editor offers the choice.
+- **Lost pictures.** A saved picture that is missing or damaged stops the build at
+  once, because another try would only read it again. So does a checkpoint
+  without the method's workflows or the pictures of its finished stages.
+- **Previews.** While a stage runs, `result.pictures` names what the finished ones
+  made: the picture without the objects, then the reel area.
+- **No separate frame.** The frame stays in the background, the build flags it,
+  and the scene still plays.
+
+The last step runs `splitLayers`, then saves the layers, the scene and the build
+result together. `result.split` is a `SavedSplit`: the method, the time,
+the concept, exactly what `splitLayers` was given and the pictures it returned. Each layer's
+artwork record names it in `settings.split`. The background's record also holds
+the pictures it was given, so backup and restore carry them. The scene's
+`grid.maskId` is the reel mask. It also marks a split scene, where the server
+refuses to change one layer's artwork alone.
+
 ## Build and review
 
-Confirmation pins `flux-scenery/v1` for the clean background and
+Without a way to split, confirmation pins `flux-scenery/v1` for the clean background and
 `flux-artwork/v2` for the frame and props. The private checkpoint holds
 the prompt from the approved concept's immutable artwork record.
 Approved regions register the layers and exact runtime grid.
@@ -106,7 +158,7 @@ artist inspects the result and observes the current locks at Apply.
 ## Synthetic verification
 
 In `apps/scenaria`, run `npm run build:scene` and
-`node --test tests/build.test.ts tests/layer-publication.test.ts`
+`node --test tests/build.test.ts tests/split-build.test.ts tests/split-stops.test.ts tests/layer-publication.test.ts`
 with Node 24. To save the concept, registered composition, edited
 composition and review JSON, set `SCENARIA_BUILD_PROOF` to an existing
 empty test directory. The fixture uses the actual layer processor and

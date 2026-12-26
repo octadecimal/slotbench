@@ -92,7 +92,7 @@ export function gameCheck({
 }
 
 /** Whether every link led somewhere. What is missing may be what answers an event. */
-function isWhole({ group, children }: ResolvedGroup): boolean {
+export function isWhole({ group, children }: ResolvedGroup): boolean {
   return Object.keys(group.children).every((name) => {
     const child = own(children, name);
     return child && (!("group" in child) || isWhole(child));

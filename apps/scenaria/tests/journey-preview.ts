@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -9,30 +9,43 @@ import { openApiDatabase, migrateApiDatabase } from '../api/database.ts';
 import { creativeWorker } from '../worker/creative.ts';
 import { runWorker } from '../worker/runner.ts';
 import { artworkStore } from '../../../libs/scenaria/artwork/index.ts';
-import { insertAccount } from '../../../libs/scenaria/projects/index.ts';
+import { credentials, insertAccount } from '../../../libs/scenaria/projects/index.ts';
 import { journeyProvider } from './journey-provider.ts';
+import { splitModel, type SplitModelOptions } from './split-model.ts';
 import { freePort } from './scenaria-test-port.ts';
 
-export async function journeyPreview(port = 0, comfyOrigin?: string) {
+type Options = {
+  /** Play the local app, with models that split a concept without mistakes. */
+  split?: SplitModelOptions;
+  /** Keep the data here and reopen it next time. */
+  folder?: string | undefined;
+  /** Turn building off until `startApi` runs again. */
+  building?: boolean;
+};
+
+export async function journeyPreview(port = 0, comfyOrigin?: string, { split, folder, building = true }: Options = {}) {
   // Use the packaged Nest entry point so Playwright never transpiles decorators.
   const { createApi } = await import('../dist/node/apps/scenaria/api/http.js');
   const origin = 'http://127.0.0.1:' + (port || await freePort());
-  const path = await mkdtemp(join(tmpdir(), 'scenaria-journey-'));
+  if (folder) await mkdir(folder, { recursive: true });
+  const path = folder ?? await mkdtemp(join(tmpdir(), 'scenaria-journey-'));
   const database = join(path, 'scenaria.sqlite');
   const artworkRoot = join(path, 'art');
   const stop = new AbortController();
   const key = randomBytes(32);
   // Desktop is a loopback stack, so it uses the approved material default (D41).
-  const localMaterialRouting = !!comfyOrigin;
+  const localMaterialRouting = !!comfyOrigin || !!split;
   let apiPort = 0;
   let api: Awaited<ReturnType<typeof createApi>> | undefined;
   let apiDb: Awaited<ReturnType<typeof openApiDatabase>> | undefined;
   let db: Awaited<ReturnType<typeof openApiDatabase>> | undefined;
   let ui: Awaited<ReturnType<typeof preview>> | undefined;
   let loop: Promise<void> | undefined;
-  const startApi = async () => {
+  let checkModels: Parameters<typeof createApi>[0]['checkModels'];
+  const startApi = async (buildEnabled = true) => {
     apiDb = await openApiDatabase(database);
-    api = await createApi({ db: apiDb, origin, key, artworkRoot, buildEnabled: true, localMaterialRouting });
+    api = await createApi({ db: apiDb, origin, key, artworkRoot, buildEnabled, localMaterialRouting,
+      ...(localMaterialRouting && { checkModels: (workflow, signal) => checkModels!(workflow, signal) }) });
     await api.listen(apiPort, '127.0.0.1');
     apiPort = Number(new URL(await api.getUrl()).port);
   };
@@ -55,19 +68,21 @@ export async function journeyPreview(port = 0, comfyOrigin?: string) {
         await ui?.close();
       } finally {
         db?.close();
-        if (!comfyOrigin) await rm(path, { recursive: true, force: true });
+        if (!comfyOrigin && !folder) await rm(path, { recursive: true, force: true });
       }
     }
   };
   try {
-    await startApi();
+    await startApi(building);
     const workerDb = db = await openApiDatabase(database);
     await migrateApiDatabase(workerDb);
     const digest = await hash('test');
-    const owner = workerDb.write(tx => insertAccount(tx, 'artist', digest));
+    const owner = workerDb.write(tx => credentials(tx, 'artist')?.id ?? insertAccount(tx, 'artist', digest));
     const worker = creativeWorker(workerDb, artworkRoot, { localMaterialRouting });
-    const fixture = comfyOrigin ? undefined : journeyProvider(workerDb, worker.resolve);
-    const provider = fixture?.provider ?? worker.provider(comfyOrigin!);
+    const models = split && splitModel(workerDb, worker.resolve, split);
+    const fixture = comfyOrigin || split ? undefined : journeyProvider(workerDb, worker.resolve);
+    const provider = (models ?? fixture)?.provider ?? worker.provider(comfyOrigin!);
+    checkModels = (workflow, signal) => provider.dependencies!(workflow, signal);
     ui = await preview({
       configFile: false, build: { outDir: 'dist/harness' },
       preview: { host: '127.0.0.1', port: Number(new URL(origin).port), strictPort: true, cors: false,
@@ -75,7 +90,7 @@ export async function journeyPreview(port = 0, comfyOrigin?: string) {
       },
     });
     loop = runWorker(workerDb, provider, worker.handler, stop.signal, { pollMs: 100 });
-    return { origin, path, db: workerDb, owner, fixture, store: artworkStore(workerDb, artworkRoot),
+    return { origin, path, db: workerDb, owner, fixture, models, store: artworkStore(workerDb, artworkRoot),
       stopApi, startApi, close, loop };
   } catch (error) {
     await close();
@@ -85,12 +100,12 @@ export async function journeyPreview(port = 0, comfyOrigin?: string) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const mode = process.argv[2];
-  if (mode !== 'synthetic' && mode !== 'desktop') throw new Error('Choose synthetic or desktop');
+  if (mode !== 'synthetic' && mode !== 'split' && mode !== 'desktop') throw new Error('Choose synthetic, split or desktop');
   const comfy = mode === 'desktop' ? process.env.SCENARIA_COMFY_ORIGIN : undefined;
   if (mode === 'desktop' && (!comfy || new URL(comfy).hostname !== '127.0.0.1')) {
     throw new Error('Desktop acceptance requires the configured loopback ComfyUI origin');
   }
-  const stack = await journeyPreview(Number(process.argv[3] ?? 0), comfy);
+  const stack = await journeyPreview(Number(process.argv[3] ?? 0), comfy, { ...(mode === 'split' && { split: {} }), folder: process.argv[4] });
   console.log({ origin: stack.origin, pid: process.pid, mode, path: stack.path });
   let closing = false;
   async function close() {

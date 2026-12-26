@@ -1,0 +1,10 @@
+.studio-problems {
+  padding: 12px 14px;
+  overflow-wrap: anywhere;
+}
+
+.studio-problems ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}

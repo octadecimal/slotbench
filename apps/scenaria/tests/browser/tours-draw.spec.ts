@@ -486,8 +486,9 @@ for (const [account, limits] of [['hosted', {}], ['hosted, with generation off',
     await row(page).click();
     await at(page, 1);
     await expect(status(page)).toHaveText('Paused');
-    await expect(card(page).locator('.tour-aside')).toHaveText(local ? [] : [localOnly]);
-    await expect(spoken(page)).toHaveText(['Step 1 of 8. ' + drawSteps[0]!.title + '. ' + drawSteps[0]!.body, ...local ? [] : [localOnly]].join(' '));
+    const asides = [drawSteps[0]!.note!, ...local ? [] : [localOnly]];
+    await expect(card(page).locator('.tour-aside')).toHaveText(asides);
+    await expect(spoken(page)).toHaveText(['Step 1 of 8. ' + drawSteps[0]!.title + '. ' + drawSteps[0]!.body, ...asides].join(' '));
     // The two pictures are drawn once, whatever changes on the card.
     const drawings = () => page.evaluate(() => window.scenariaTestDrawings);
     const before = await drawings();

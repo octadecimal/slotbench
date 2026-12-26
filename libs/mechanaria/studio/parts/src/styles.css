@@ -2,6 +2,7 @@
 @import "./tree/tree.css";
 @import "./inspector/inspector.css";
 @import "./dock/dock.css";
+@import "./blocks/blocks.css";
 
 .ui-scroll-thin {
   overflow: auto;

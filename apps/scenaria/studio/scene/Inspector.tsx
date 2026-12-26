@@ -90,11 +90,11 @@ export function Inspector({ scene, element, disabled, edit }: {
       <ColorField value={element.tint} commit={tint => edit({ type: 'AdjustEffect', tint })} />
     </div>}
     {variant && pivot && <>
-      <label>Artwork variant<select value={variant.id}
+      {!(scene.grid.maskId && element.kind !== 'prop') && <label>Artwork variant<select value={variant.id}
         onChange={e => edit({ type: 'SelectVariant', variantId: e.target.value })}>
         {scene.variants.filter(v => v.assetId === variant.assetId).map(v =>
           <option key={v.id}>{v.id}</option>)}
-      </select></label>
+      </select></label>}
       <div className="scene-grid">
         {(['x', 'y'] as const).map(axis => <NumberField key={axis} label={'Pivot ' + axis.toUpperCase()} value={pivot[axis]}
           commit={value => edit({ type: 'SetPivot', variantId: variant.id, pivot: { ...pivot, [axis]: value } })} />)}

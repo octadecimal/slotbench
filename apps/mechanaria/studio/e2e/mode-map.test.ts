@@ -25,8 +25,10 @@ test("the mode map shows Pocket Lines and follows the round", async ({
   ]);
   await expect(base.getByText("Answered with nothing")).toHaveCount(2);
   await expect(map.getByText("No orchestration")).toHaveCount(0);
-  // No view opens an orchestration yet.
-  await expect(map.getByRole("button")).toHaveCount(0);
+  // The names open the Orchestration tab.
+  await expect(
+    map.getByRole("button", { name: "Mark the wins" }),
+  ).toBeVisible();
   await expect(
     map.locator("li.mode-map-row").filter({ hasText: "input.spinPressed" }),
   ).toContainText("Spin with Space");

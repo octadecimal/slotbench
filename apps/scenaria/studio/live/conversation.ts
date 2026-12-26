@@ -43,6 +43,7 @@ function resultPhase(result: JobView['result']): Phase | undefined {
   switch (result?.kind) {
     case 'concept': return 'concept';
     case 'build':
+    case 'splitStage':
     case 'buildPreview': return 'build';
     case 'candidate': return 'redesign';
   }

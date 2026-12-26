@@ -124,6 +124,7 @@ test('with reduced motion and only a keyboard, Next performs every step on one s
       - text: Redesign a prop Step 1 of 8
       - heading "Give one prop a new look" [level=2]
       - paragraph: You’ll turn this stone urn into bronze. The rest of the scene stays exactly as it is.
+      - paragraph: This works on scenes with separate props. Scenes split from a concept don’t have them.
       - paragraph: Press F6 to move between this card and the highlighted control. Press Escape here to leave the tour.
       - text: Before After
       - button "Back" [disabled]
