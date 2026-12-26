@@ -1,0 +1,7 @@
+[Unit]
+Description=Scenaria loopback ingress
+PartOf=scenaria-dev-api.service
+
+[Socket]
+ListenStream=127.0.0.1:3190
+Accept=no

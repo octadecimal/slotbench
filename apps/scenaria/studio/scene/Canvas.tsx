@@ -1,0 +1,327 @@
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import { flushSync } from 'react-dom';
+import type { BuiltScene, Placement, Point } from '../../../../libs/scenaria/contracts/index.ts';
+import { createSceneRenderer, sceneView, type View } from '../../../../libs/scenaria/renderer/index.ts';
+import { drawScene, reelLength, ReelMaskError, transformPoint } from '../../../../libs/scenaria/scene/index.ts';
+import { Button, capturePointer, Divider, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
+import { tour } from '../tours/controls.ts';
+import type { Change } from './revisions.ts';
+import { heldOffset, restAfter, turnReels, type Turn } from './spin.ts';
+
+type Renderer = Awaited<ReturnType<typeof createSceneRenderer>>;
+// Capture and bubble share the native event, even across a synchronous render.
+const pickPoints = new WeakMap<Event, Point>();
+export type Artwork = (scene: BuiltScene) => ReadonlyMap<string, Uint8Array>;
+type Drag = {
+  id: number; base: BuiltScene; target: string; resize: boolean;
+  clientX: number; clientY: number;
+  pose: Placement; change?: Change; invalid?: boolean;
+};
+
+function samePlacement(drag: Drag, scene: BuiltScene) {
+  const before = drag.base.layouts.landscape;
+  const after = scene.layouts.landscape;
+  if (JSON.stringify(before.safeArea) !== JSON.stringify(after.safeArea)) return false;
+  const parent = (s: BuiltScene, id: string) =>
+    s.hierarchy.elements.find(e => 'children' in e && e.children.includes(id))?.id;
+  let id: string | undefined = drag.target;
+  while (id) {
+    if (JSON.stringify(before.placements[id]) !== JSON.stringify(after.placements[id])) return false;
+    const previous = parent(drag.base, id);
+    if (previous !== parent(scene, id)) return false;
+    id = previous;
+  }
+  return true;
+}
+
+function refreshDrag(drag: Drag, scene: BuiltScene): Drag | undefined {
+  if (drag.base === scene) return drag;
+  const pose = scene.layouts.landscape.placements[drag.target];
+  if (!pose) return;
+  // Hidden subtrees lose their bounds. An already transparent effect still
+  // has a resize handle, even when a save replaces the scene object.
+  const { sprites } = sceneView(scene, drag.target);
+  if (!sprites.length || (!sprites.some(sprite => sprite.opacity > 0)
+    && sceneView(drag.base, drag.target).sprites.some(sprite => sprite.opacity > 0))) return;
+  // A press has no movement to lose yet. Use the new pose for its full
+  // pointer delta. A moved resize handle or an active drag needs a fresh start.
+  if ((drag.change || drag.resize) && !samePlacement(drag, scene)) return;
+  return { ...drag, base: scene, pose: drag.change ? drag.pose : pose };
+}
+
+function bounds(view: View, crop = { x: 0, y: 0, ...view.size }) {
+  // Partial symbols past the grid don't change the box that resizing uses.
+  const corners = view.sprites.filter(sprite => !sprite.extra).flatMap(({ transform, size }) =>
+    [0, size.width].flatMap(x => [0, size.height].map(y => transformPoint(transform, { x, y }))));
+  if (!corners.length) return;
+  const xs = corners.map(p => p.x);
+  const ys = corners.map(p => p.y);
+  return {
+    left: (Math.min(...xs) - crop.x) / crop.width * 100 + '%',
+    top: (Math.min(...ys) - crop.y) / crop.height * 100 + '%',
+    width: (Math.max(...xs) - Math.min(...xs)) / crop.width * 100 + '%',
+    height: (Math.max(...ys) - Math.min(...ys)) / crop.height * 100 + '%',
+  };
+}
+
+function adjust(drag: Drag, start: Point, point: Point): Drag {
+  const { base, target } = drag;
+  const pose = base.layouts.landscape.placements[target]!;
+  const { nodes } = drawScene(base);
+  const { tx, ty } = nodes.get(target)!.world;
+  if (drag.resize) {
+    const distance = (p: Point) => Math.hypot(p.x - tx, p.y - ty);
+    const factor = Math.max(0.01, distance(point) / Math.max(0.01, distance(start)));
+    const scaleX = pose.scaleX * factor;
+    const scaleY = pose.scaleY * factor;
+    return { ...drag, pose: { ...pose, scaleX, scaleY }, change: { target, edit: { type: 'ResizeElement', scaleX, scaleY } } };
+  }
+  const parent = base.hierarchy.elements.find(e => 'children' in e && e.children.includes(target));
+  const { a, b, c, d } = parent ? nodes.get(parent.id)!.world : { a: 1, b: 0, c: 0, d: 1 };
+  const dx = point.x - start.x;
+  const dy = point.y - start.y;
+  const position = {
+    x: pose.position.x + (d * dx - c * dy) / (a * d - b * c),
+    y: pose.position.y + (a * dy - b * dx) / (a * d - b * c),
+  };
+  return { ...drag, pose: { ...pose, position }, change: { target, edit: { type: 'MoveElement', position } } };
+}
+
+export type Inspection = {
+  label: string; view: View; before?: View; crop: import('../../../../libs/scenaria/contracts/index.ts').Region;
+  overlay?: React.ReactNode; revealed?: boolean; initialSplit?: number; sides?: [string, string] | undefined;
+  previewStatus?: string;
+  candidateFocus?: View;
+};
+
+export function Canvas({ scene, artwork, selected, select, edit, localActions, solo, before, editable, comparison, inspection,
+  exitInspection, currentArtwork, spinning = false }: {
+  inspection?: Inspection | undefined;
+  exitInspection?: (() => void) | undefined;
+  currentArtwork?: string | undefined;
+  /** Scroll the reels in place. This is only a view of the scene. */
+  spinning?: boolean;
+  scene: BuiltScene; artwork: Artwork; selected: string; select: (id: string) => void;
+  localActions: number;
+  edit: (change: Change) => void; solo: boolean; before: BuiltScene | undefined; editable: boolean; comparison: string;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const id = useId();
+  const [renderer, setRenderer] = useState<Renderer>();
+  const [error, setError] = useState('');
+  const hit = useRef<ReturnType<Renderer['render']> | undefined>(undefined);
+  const [manualSplit, setSplit] = useState<number>();
+  const split = manualSplit ?? inspection?.initialSplit ?? 50;
+  const splitKey = inspection?.sides ? 'labeled comparison' : inspection?.label;
+  useLayoutEffect(() => { setSplit(undefined); }, [splitKey, selected]);
+  const [drag, setDrag] = useState<Drag>();
+  const turn = useRef<Turn>({ offset: 0 });
+  const paint = useRef<() => void>(undefined);
+  const [cancelled, setCancelled] = useState(false);
+  const layout = scene.layouts.landscape;
+  useLayoutEffect(() => { setCancelled(false); }, [localActions, selected]);
+  useLayoutEffect(() => {
+    if (!drag) return;
+    if (selected !== drag.target) {
+      setDrag(undefined);
+      return;
+    }
+    if (drag.invalid) return;
+    const next = editable && !error && refreshDrag(drag, scene);
+    if (next) {
+      if (next !== drag) setDrag(next);
+    } else if (drag.change) {
+      setDrag(undefined);
+      setCancelled(true);
+    } else {
+      // Keep the captured press until we can distinguish a click from a drag.
+      setDrag({ ...drag, invalid: true });
+    }
+  }, [drag, editable, scene, selected, error]);
+  const display = drag?.change ? {
+    ...scene, layouts: { landscape: { ...layout, placements: { ...layout.placements, [drag.target]: drag.pose } } },
+  } : scene;
+  const isolate = solo && !before && layout.placements[selected] ? selected : undefined;
+  useEffect(() => {
+    const canvas = document.createElement('canvas');
+    host.current!.append(canvas);
+    let disposed = false;
+    let instance: Renderer | undefined;
+    createSceneRenderer(canvas).then(value => {
+      if (disposed) return value.destroy();
+      instance = value;
+      setRenderer(value);
+    }, () => { if (!disposed) setError('WebGL is unavailable. Check graphics support and reopen.'); });
+    return () => {
+      disposed = true;
+      // A spin can outlive this canvas. It draws again once the next one is ready.
+      paint.current = undefined;
+      instance?.destroy();
+      canvas.remove();
+      // A hidden scene keeps its state, and must not draw with this renderer when it returns.
+      setRenderer(undefined);
+      hit.current = undefined;
+    };
+  }, []);
+  // A comparison or review always shows the reels at rest.
+  const still = !!before || !!inspection;
+  useLayoutEffect(() => {
+    if (!renderer) return;
+    if (still) turn.current = { offset: 0 };
+    paint.current = () => {
+      try {
+        const images = before ? new Map([...artwork(before), ...artwork(display)]) : artwork(display);
+        const previous = before ? sceneView(before) : inspection?.before;
+        hit.current = renderer.render(inspection?.view ?? sceneView(display, isolate, turn.current.offset), images, {
+          ...(inspection && { crop: inspection.crop }),
+          ...(previous && { compare: { before: previous, split: split / 100 } }),
+        });
+        setError('');
+      } catch (error) {
+        hit.current = undefined;
+        setError(error instanceof ReelMaskError ? 'This scene’s reel mask can’t be used. It must be a solid gray picture.'
+          : 'Artwork unavailable. Check the loaded scene.');
+      }
+    };
+    paint.current();
+  }, [renderer, display, isolate, before, split, artwork, inspection, still]);
+  const length = reelLength(scene.grid);
+  useEffect(() => {
+    if (still || (!spinning && !turn.current.offset)) return;
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+    let last: number | undefined;
+    // When the frame being drawn began, until the next callback shows how long it held up the page.
+    let drawing: number | undefined;
+    let ready = 0;
+    let frame = requestAnimationFrame(function step() {
+      const now = performance.now();
+      if (drawing !== undefined) ready = now + restAfter(now - drawing);
+      drawing = undefined;
+      if (now < ready) {
+        frame = requestAnimationFrame(step);
+        return;
+      }
+      // A hidden tab stops the frames. Don't jump ahead when they start again. Reels that are
+      // stopping follow the clock, so that slow frames can't keep them turning.
+      const passed = (now - (last ?? now)) / 1000;
+      const seconds = spinning ? Math.min(0.05, passed) : passed;
+      last = now;
+      const next = reduced.matches ? { offset: spinning ? heldOffset : 0 }
+        : turnReels(turn.current, seconds, spinning, length);
+      const moved = next.offset !== turn.current.offset;
+      turn.current = next;
+      if (moved) {
+        drawing = now;
+        paint.current?.();
+      }
+      if (spinning || next.offset) frame = requestAnimationFrame(step);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [spinning, still, length]);
+
+  function point(event: { clientX: number; clientY: number }) {
+    const rect = host.current!.getBoundingClientRect();
+    return { x: (event.clientX - rect.left) * layout.size.width / rect.width,
+      y: (event.clientY - rect.top) * layout.size.height / rect.height };
+  }
+
+  function prepareSelection(event: PointerEvent<HTMLDivElement>) {
+    if (!editable || before || event.button !== 0 || event.target instanceof HTMLButtonElement) return;
+    const field = event.currentTarget.ownerDocument.activeElement;
+    if (field instanceof HTMLInputElement && field.closest('.workspace-inspector')) {
+      // Committing the draft can remove a warning and shift the board.
+      // Keep the original scene point but pick against the updated hit map.
+      pickPoints.set(event.nativeEvent, point(event));
+      flushSync(() => field.blur());
+    }
+  }
+  function start(event: PointerEvent<HTMLDivElement>) {
+    if (!editable || before || !hit.current || event.button !== 0) return;
+    // After a native dialog, the next down may precede any hover or loss of capture.
+    if (drag && drag.id !== event.pointerId) return;
+    const resize = event.target instanceof HTMLButtonElement;
+    const origin = pickPoints.get(event.nativeEvent) ?? point(event);
+    setCancelled(false);
+    const path = hit.current.hitTest(origin);
+    const target = resize ? selected : event.ctrlKey ? path.at(-1) : path.includes(selected) ? selected : path[0];
+    select(target ?? '');
+    if (!target) return;
+    capturePointer(event);
+    setDrag({ resize, id: event.pointerId, base: scene, target, pose: layout.placements[target]!,
+      clientX: event.clientX, clientY: event.clientY });
+  }
+  function cancel(event: PointerEvent<HTMLDivElement>) {
+    if (drag?.id === event.pointerId) setDrag(undefined);
+  }
+  function finish(event: PointerEvent<HTMLDivElement>) {
+    if (drag?.id !== event.pointerId) return;
+    setDrag(undefined);
+    if (event.button === 0 && drag.change && editable) edit(drag.change);
+  }
+  const box = layout.placements[selected] && !before && !inspection && !error && bounds(sceneView(display, selected));
+  const candidateBox = !error && inspection?.candidateFocus && bounds(inspection.candidateFocus, inspection.crop);
+  const label = inspection?.label ?? (before ? comparison : spinning ? 'Spin preview' : isolate ? 'Solo' : 'Current scene');
+  const selection = scene.hierarchy.elements.find(element => element.id === selected);
+  return <>
+    <div className="workbench-scene-status">
+      <strong className={inspection ? 'preview' : ''}>{inspection?.previewStatus ?? label}</strong>
+      {cancelled ? <FieldError id={id + '-drag'}>Drag cancelled. Try again.</FieldError>
+        : inspection?.previewStatus ? <Button onClick={exitInspection} className="comparison-return">Return to current scene <kbd>Esc</kbd></Button>
+        : <span>{selection ? selection.name + (!inspection && !before && !isolate && currentArtwork
+          ? ' · ' + currentArtwork + ' in scene' : ' selected') : 'Nothing selected'}</span>}
+      <span className="workbench-dimensions">Landscape · {layout.size.width.toLocaleString('en-US')} × {layout.size.height.toLocaleString('en-US')}</span>
+    </div>
+    <div className="workbench-grid">
+      <div className="artboard" style={{ '--art-ratio': layout.size.width / layout.size.height } as CSSProperties}>
+        {/* A tour can press the canvas only once there is a renderer to find what is under the pointer. */}
+        <div {...renderer && tour('board')} className="artboard-image scene-board" data-preview={!!inspection}
+          data-comparison={!!inspection?.previewStatus} style={{ '--split': split + '%' } as CSSProperties}
+          onPointerDownCapture={prepareSelection} onPointerDown={start}
+          onDoubleClick={event => {
+            if (before || !editable) return;
+            const path = hit.current?.hitTest(point(event)) ?? [];
+            select(path[path.indexOf(selected) + 1] ?? selected);
+          }}
+          onPointerMove={event => {
+            if (drag?.id !== event.pointerId) return;
+            // Releasing the primary button while another is held sends a move
+            // with button 0. An ordinary hover after a dialog has button -1.
+            if (!(event.buttons & 1)) return finish(event);
+            if (!drag.change && Math.hypot(event.clientX - drag.clientX, event.clientY - drag.clientY) < 4) return;
+            if (drag.invalid) {
+              setDrag(undefined);
+              setCancelled(true);
+              return;
+            }
+            // Map both ends through the current board rectangle after a refresh.
+            setDrag(adjust(drag, point(drag), point(event)));
+          }}
+          onPointerCancel={cancel}
+          onLostPointerCapture={cancel}
+          onPointerUp={finish}>
+          <div id={id} ref={host} hidden={!!error} />
+          {box && <div {...tour('selection')} className="scene-box" style={box}><button {...tour('resize')} aria-label="Resize selection" disabled={!editable}
+            onKeyDown={event => {
+              const direction = event.key === 'ArrowUp' ? 1 : event.key === 'ArrowDown' ? -1 : 0;
+              if (!direction) return;
+              event.preventDefault();
+              const { scaleX, scaleY } = layout.placements[selected]!;
+              const factor = 1.05 ** direction;
+              edit({ target: selected, edit: { type: 'ResizeElement', scaleX: scaleX * factor, scaleY: scaleY * factor } });
+            }} /></div>}
+          {!error && inspection?.overlay}
+          {candidateBox && <div className="scene-candidate-focus" aria-hidden="true">
+            <div className="scene-box" style={candidateBox} />
+          </div>}
+          {!error && inspection?.sides && <div className="scene-comparison-labels">
+            <span>{inspection.sides[0]}</span><span>{inspection.sides[1]}</span>
+          </div>}
+          {(before || inspection?.before) && <Divider {...tour('divider')} label="Compare scenes" controls={id} axis="x" className="ember-comparison-divider"
+            value={split} min={0} max={100} step={5} unitsPerPixel={() => 100 / (host.current?.clientWidth || 1)}
+            onChange={setSplit} />}
+        </div>
+        {error && <FieldError id={id + '-error'}>{error}</FieldError>}
+      </div>
+    </div>
+  </>;
+}

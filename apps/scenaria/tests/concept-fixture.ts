@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { hash } from '@node-rs/argon2';
+import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
+import { insertAccount } from '../../../libs/scenaria/projects/index.ts';
+import 'tsx/esm';
+
+const { createApi } = await import('../api/http.ts');
+
+export async function conceptFixture(buildEnabled = true) {
+  const dir = mkdtempSync(join(tmpdir(), 'scenaria-concepts-'));
+  const path = join(dir, 'db.sqlite');
+  const artworkRoot = join(dir, 'artwork');
+  const worker = openDatabase(path);
+  const origin = 'https://studio.example';
+  const config = { key: randomBytes(32), origin, artworkRoot, buildEnabled };
+  let db = openDatabase(path);
+  let api = await createApi({ db, ...config });
+  const password = 'test';
+  const passwordHash = await hash(password);
+  async function signIn(username: string) {
+    const owner = worker.write(tx => insertAccount(tx, username, passwordHash));
+    const guest = await api.inject('/session');
+    function headers(reply: typeof guest) {
+      return { origin, cookie: String(reply.headers['set-cookie']).split(';')[0]!,
+        'x-csrf-token': String(reply.json().csrfToken) };
+    }
+    const login = await api.inject({ method: 'POST', url: '/session', headers: headers(guest),
+      payload: { username, password } });
+    assert.equal(login.statusCode, 200);
+    const session = headers(login);
+    const request = (url: string, payload?: object) => api.inject({ url, headers: session,
+      ...(payload ? { method: 'POST' as const, payload } : {}) });
+    return { request, owner };
+  }
+  const disconnect = async () => {
+    await api.close();
+    db.close();
+    return async (enabled = buildEnabled) => {
+      db = openDatabase(path);
+      api = await createApi({ db, ...config, buildEnabled: enabled });
+    };
+  };
+  return { ...await signIn('artist'), signIn, worker, artworkRoot, dir, disconnect,
+    async close() {
+      await disconnect();
+      worker.close();
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}

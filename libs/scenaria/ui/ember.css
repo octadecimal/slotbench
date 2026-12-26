@@ -1,0 +1,121 @@
+.ember {
+  --canvas: #242120;
+  --chrome: #2a2624;
+  --panel: #34302d;
+  --well: #252220;
+  --raised: #443e3a;
+  --raised-hover: #514a45;
+  --row-hover: #3a3532;
+  --line: #4c4541;
+  --line-strong: #72675f;
+  --text: #fffaf5;
+  --secondary: #ebe2da;
+  --muted: #d3c8bf;
+  --accent: #ff8a2b;
+  --accent-ink: #2b1200;
+  --accent-hover: #ffa558;
+  --danger: #ff8fa1;
+  --danger-soft: #52283a;
+  color-scheme: dark;
+  color: var(--text);
+  background: var(--canvas);
+  font: 400 13px/20px Inter, "Segoe UI", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.ember * { box-sizing: border-box; }
+.ember :is(h1, h2, h3, p) { margin: 0; }
+.ember :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.ember-button {
+  min-height: 32px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  padding: 0 12px;
+  background: var(--raised);
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ember-button:hover { background: var(--raised-hover); }
+.ember-button.primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+.ember-button.primary:hover { background: var(--accent-hover); }
+.ember-button.quiet { background: transparent; border-color: transparent; }
+.ember-button.quiet:hover { background: var(--raised-hover); }
+.ember-button[aria-pressed="true"] { box-shadow: inset 0 -2px var(--accent); }
+.panel-toggle { position: relative; display: inline-flex; }
+.panel-toggle [aria-expanded="false"] { color: var(--muted); }
+.panel-hint {
+  position: absolute;
+  z-index: 3;
+  top: 100%;
+  right: 0;
+  width: max-content;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--raised);
+  color: var(--text);
+}
+.ember-divider {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  touch-action: none;
+  user-select: none;
+}
+.ember-divider[aria-orientation="vertical"] { cursor: col-resize; }
+.ember-divider[aria-orientation="horizontal"] { cursor: row-resize; }
+.ember-divider::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  border-radius: 99px;
+  background: var(--line-strong);
+  width: 28px;
+  height: 2px;
+}
+.ember-divider[aria-orientation="vertical"]::after { width: 2px; height: 28px; }
+.ember-divider:is(:hover, :focus-visible)::after { background: var(--accent); }
+.ember-error {
+  padding: 8px 12px;
+  border-radius: 6px;
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+.ember-comparison, .ember-comparison-layers { position: relative; }
+.ember-comparison-before { clip-path: inset(0 calc(100% - var(--split)) 0 0); }
+.ember-comparison-after { position: absolute; inset: 0; clip-path: inset(0 0 0 var(--split)); }
+.ember-comparison-divider {
+  position: absolute;
+  left: var(--split);
+  top: 0;
+  bottom: 0;
+  width: 22px;
+  transform: translateX(-50%);
+}
+.ember-comparison-divider::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 2px;
+  background: var(--text);
+  box-shadow: 0 0 0 1px #0008;
+}
+.ember-comparison-divider[aria-orientation="vertical"]::after {
+  width: 18px;
+  height: 28px;
+  border: 1px solid var(--line-strong);
+  background: var(--raised);
+  z-index: 1;
+}
+.ember-comparison-divider:is(:hover, :focus-visible)::after { background: var(--accent); }

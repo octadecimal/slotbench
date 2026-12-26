@@ -1,0 +1,15 @@
+[Unit]
+Description=Restrict the Scenaria Desktop provider route
+DefaultDependencies=no
+After=local-fs.target nftables.service
+Before=network-pre.target tailscaled.service shutdown.target
+Conflicts=shutdown.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/scenaria-dev/provider.nft
+
+[Install]
+WantedBy=sysinit.target

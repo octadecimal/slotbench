@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "target": "ES2024",
+    "module": "NodeNext",
+    "rootDir": "../..",
+    "outDir": "dist/node",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    // PixiJS 8.24 declares BitmapFontData.distanceField optional but implements it as T | undefined.
+    // Skip declaration internals while keeping strict checking for all source and calls into Pixi.
+    "skipLibCheck": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "verbatimModuleSyntax": true,
+    "rewriteRelativeImportExtensions": true,
+    "erasableSyntaxOnly": true,
+    "experimentalDecorators": true,
+    "jsx": "react-jsx",
+    "types": ["node", "vite/client"]
+  },
+  "include": ["api", "hosted", "studio", "worker", "tests", "playwright.config.ts", "../../libs/scenaria"]
+}

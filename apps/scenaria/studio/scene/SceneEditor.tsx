@@ -1,0 +1,219 @@
+import { Brand } from '../BrandMark.tsx';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { Button, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
+import { Workbench, WorkbenchIcon, WorkbenchSection, type PaneDestination } from '../Workbench.tsx';
+import '../workspace.css';
+import { Canvas, type Artwork, type Inspection } from './Canvas.tsx';
+import { SceneController, type Session } from './controller.ts';
+import { Conflict, History } from './History.tsx';
+import { Inspector } from './Inspector.tsx';
+import type { Review } from './revisions.ts';
+import { tour } from '../tours/controls.ts';
+import './scene.css';
+
+export function SceneEditor({ controller, session, artwork, title, chat, controls, production }: {
+  production?: {
+    chatHeader?: ReactNode; chatTop?: ReactNode; chatFooter?: ((canGenerate: boolean) => ReactNode) | undefined;
+    chatRail?: { entries: number; attention: number };
+    selected: string; select: (id: string) => void; flag: (id: string) => ReactNode;
+    inspection: Inspection | undefined; pending: boolean; inspector: ReactNode; toolbar: ReactNode;
+    reviewControls?: ReactNode; currentArtwork?: string | undefined; onReviewControlsReady?: () => void;
+    destination?: PaneDestination | undefined;
+    keepChatDuringReview?: boolean;
+    exitInspection: () => void; exitLabel: string; exitInspectionOnEscape: boolean; actionError: string;
+  };
+  controller: SceneController; session: Session; artwork: Artwork; title: string;
+  chat: (selected: string, canGenerate: boolean) => ReactNode; controls?: ReactNode;
+}) {
+  useSyncExternalStore(controller.subscribe, controller.snapshot);
+  const [local, setLocal] = useState('');
+  const selected = production?.selected ?? local;
+  const select = production?.select ?? setLocal;
+  const [solo, isolate] = useState(false);
+  const [spin, turn] = useState(false);
+  const [history, show] = useState(false);
+  const [layersOpen, setLayersOpen] = useState(true);
+  const layersPanel = useRef<HTMLDivElement>(null);
+  const [placementOpen, setPlacementOpen] = useState(true);
+  const [review, compare] = useState<Review>();
+  const { scene, conflict, error, dirty, offline, owner } = controller;
+  const elements = scene.hierarchy.elements;
+  const element = elements.find(e => e.id === selected);
+  const current = review?.current.revisionId === scene.revisionId ? review : undefined;
+  const inspection = !current && !conflict ? production?.inspection : undefined;
+  const editable = controller.editable && !current && !inspection;
+  // Spin only changes the view. A comparison or review needs the reels at rest.
+  const canSpin = owner && !current && !conflict && !inspection;
+  useEffect(() => { if (!canSpin) turn(false); }, [canSpin]);
+  useLayoutEffect(() => {
+    const list = layersPanel.current?.querySelector<HTMLElement>(':scope > div');
+    const selection = list?.querySelector<HTMLElement>('.scene-layer > button:first-child[aria-pressed="true"]');
+    if (!list || !selection || !layersOpen) return;
+    function revealSelection() {
+      if (!list || !selection || list.scrollHeight <= list.clientHeight || !list.clientHeight) return;
+      const view = list.getBoundingClientRect();
+      const row = selection.getBoundingClientRect();
+      if (row.top < view.top) list.scrollTop += row.top - view.top;
+      else if (row.bottom > view.bottom) list.scrollTop += row.bottom - view.bottom;
+    }
+    revealSelection();
+    const observer = new ResizeObserver(revealSelection);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [selected, layersOpen, owner, elements]);
+  useLayoutEffect(() => {
+    if (production?.destination?.side === 'Inspector' && !conflict) {
+      show(false);
+      compare(undefined);
+    }
+  }, [production?.destination?.side, conflict]);
+  useEffect(() => {
+    if ((production?.pending || production?.inspection) && !conflict) {
+      show(false);
+      compare(undefined);
+    }
+  }, [production?.pending, production?.inspection, conflict]);
+  const status = conflict ? 'Conflict' : offline ? (dirty ? 'Offline · unsaved' : 'Offline') : dirty ? 'Saving…' : 'Saved';
+
+  useEffect(() => {
+    const disconnect = controller.connect();
+    const warn = (event: BeforeUnloadEvent) => {
+      if (controller.owner && controller.dirty) { event.preventDefault(); event.returnValue = true; }
+    };
+    window.addEventListener('beforeunload', warn);
+    window.addEventListener('offline', controller.disconnect);
+    window.addEventListener('online', controller.retry);
+    if (!navigator.onLine) controller.disconnect();
+    const timer = setInterval(() => {
+      if (controller.offline && navigator.onLine && controller.owner) controller.retry();
+    }, 5000);
+    return () => {
+      clearInterval(timer);
+      disconnect();
+      window.removeEventListener('beforeunload', warn);
+      window.removeEventListener('offline', controller.disconnect);
+      window.removeEventListener('online', controller.retry);
+    };
+  }, [controller]);
+  useEffect(() => {
+    if (!current) compare(undefined);
+  }, [current]);
+  useEffect(() => {
+    if (owner) return;
+    setLocal('');
+    isolate(false);
+    show(false);
+    compare(undefined);
+    setLayersOpen(true);
+    setPlacementOpen(true);
+  }, [owner]);
+  function escape(closeOverlay: () => boolean) {
+    if (closeOverlay()) return true;
+    if (inspection && production?.exitInspectionOnEscape) {
+      production.exitInspection();
+      return 'review';
+    }
+    if (!editable || !selected) return false;
+    const parent = elements.find(e => 'children' in e && e.children.includes(selected));
+    select(parent?.id ?? '');
+    return true;
+  }
+
+  function layers(ids: string[]): ReactNode {
+    return <ul className="layer-list">{ids.map(id => {
+      const node = elements.find(e => e.id === id)!;
+      return <li key={id}><div className="scene-layer">
+        <Button {...tour(`layer-${id}`)} tone="quiet" aria-label={node.name} aria-pressed={id === selected}
+          onClick={() => { select(id); show(false); compare(undefined); }}>
+          <span className={'layer-mark ' + node.kind} /><span className="workbench-layer-name">{node.name}</span>
+          {!scene.layouts.landscape.placements[id]!.visible && <small>Hidden</small>}
+        </Button>
+        {production?.flag(id)}
+        <Button {...tour(`lock-${id}`)} tone="quiet" disabled={!editable} aria-label={'Lock ' + node.name} aria-pressed={!!node.lock}
+          onClick={() => controller.edit({ target: id, edit: { type: 'SetLock', lock: node.lock ? null : 'all' } })}>
+          {node.lock ?? 'Lock'}
+        </Button>
+      </div>{'children' in node && layers(node.children)}</li>;
+    })}</ul>;
+  }
+
+  return <main className="ember scenaria scene-editor">
+    {!owner ? <>
+      <header className="app-bar"><Brand /><span className="app-status" role="status">Account changed · paused</span>{controls}</header>
+      <p className="panel-copy">Return to the original account to resume this scene.</p>
+    </> : <Workbench
+        identity={<><Brand /><span className="app-location">{title}</span></>}
+        status={<>
+          {(error || controller.snapshotError) && <div className="scene-notices">
+            {error && <FieldError id="save-error">{error}</FieldError>}
+            {controller.snapshotError && <FieldError id="snapshot-error">{controller.snapshotError}</FieldError>}
+          </div>}
+          <span className="app-status" role="status">{status}</span>
+          {offline && <Button onClick={controller.retry}>Retry</Button>}
+          {controls}
+        </>}
+        onEscape={escape}
+        destination={history && !conflict ? undefined : production?.destination}
+        keepChatDuringReview={production?.keepChatDuringReview}
+        actionError={production?.actionError}
+        onUndo={redo => {
+          if (!editable) return false;
+          controller.step(redo ? 'redo' : 'undo');
+          return true;
+        }}
+        {...(element && { selection: element.name })}
+        toolbar={<>
+          <Button {...tour('undo')} disabled={!controller.canUndo || !editable} onClick={() => controller.step('undo')}>Undo</Button>
+          <Button {...tour('redo')} disabled={!controller.canRedo || !editable} onClick={() => controller.step('redo')}>Redo</Button>
+          <Button disabled={!element || !!current || !!conflict || !!inspection} aria-pressed={solo && !!element}
+            onClick={() => isolate(!solo)}>Solo</Button>
+          <Button className={'spin-button' + (spin ? ' spinning' : '')} aria-label={spin ? 'Stop' : 'Spin'} disabled={!canSpin}
+            title={spin ? 'Stop the reels' : 'Spin the reels to preview them. Nothing is saved.'} onClick={() => turn(!spin)}>
+            <WorkbenchIcon name={spin ? 'stop' : 'spin'} small />
+            {/* Both words hold their place, so the button keeps its width. */}
+            <span className="spin-label"><span>Spin</span><span>Stop</span></span></Button>
+          <Button {...tour('history')} disabled={!!conflict || !!inspection || production?.pending} aria-pressed={history}
+            onClick={() => { show(!history); compare(undefined); }}>History</Button>
+          {!conflict && !history && production?.toolbar}
+        </>}
+        chatHeader={production?.chatHeader} chatTop={production?.chatTop} chatFooter={production?.chatFooter?.(controller.ready && !current && !history)}
+        chatRail={production?.chatRail}
+        chat={production ? chat(selected, controller.ready && !current && !history)
+          : <div className="chat-content"><strong>{element?.name ?? 'Whole scene'}</strong>
+            {chat(selected, controller.ready && !current && !history)}</div>}
+        canvas={<Canvas {...{ scene, artwork, selected, solo, editable, inspection }}
+          spinning={spin && canSpin}
+          currentArtwork={production?.currentArtwork}
+          exitInspection={production?.exitInspection}
+          localActions={controller.localActions}
+          select={id => { select(id); show(false); }}
+          edit={change => controller.edit(change)} before={conflict ?? current?.target}
+          comparison={conflict ? 'Saved / Local' : 'Snapshot / Current'} />}
+        inspectorAttention={conflict ? 'conflict' : history ? 'history' : inspection ? 'inspection' : undefined}
+        inspectorFooter={inspection && production?.reviewControls}
+        onReviewControlsReady={inspection ? production?.onReviewControlsReady : undefined}
+        sceneActions={inspection && production && (production.reviewControls ?? <Button onClick={() => {
+          production.exitInspection();
+        }}>
+          {production.exitLabel}
+        </Button>)}
+        inspector={<>
+          <div className="workbench-layers" ref={layersPanel}>
+            <WorkbenchSection label="Layers" count={elements.length} open={layersOpen}
+              onToggle={() => setLayersOpen(!layersOpen)}>{layers(scene.hierarchy.roots)}</WorkbenchSection>
+          </div>
+          {conflict ? <Conflict controller={controller} />
+            : history ? <History controller={controller} api={session.api} review={current} compare={compare} />
+            : inspection ? production?.inspector
+            : element ? <><h3 className="workbench-selected-layer">{element.name}</h3>{production?.inspector}
+              <WorkbenchSection label="Placement" open={placementOpen} onToggle={() => setPlacementOpen(!placementOpen)}>
+              <Inspector key={element.id} scene={scene} element={element} disabled={!editable}
+                edit={edit => controller.edit({ target: selected, edit })} />
+            </WorkbenchSection></>
+            : <>{production?.inspector}
+              <p className="panel-copy">Select a layer or click the canvas to edit. Double-click to go deeper, Ctrl-click for a single layer and Escape to move up.</p>
+            </>}
+        </>}
+      />}
+  </main>;
+}

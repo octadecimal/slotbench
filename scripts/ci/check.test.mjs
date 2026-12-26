@@ -14,11 +14,12 @@ const jobBlock = (name) => {
 const studio = ['workspace', 'browser_api', 'browser', 'release_studio_preview'];
 const rust = ['workspace', 'browser_api', 'browser', 'release'];
 const otherProductJobs = Object.values(productJobs).filter((job) => job !== productJobs[emotiona]);
-const everything = [...rust, 'deploy_checks', ...otherProductJobs];
+const scenaria = ['scenaria', 'scenaria_recovery'];
+const everything = [...rust, 'deploy_checks', ...otherProductJobs, 'scenaria_recovery'];
 const live = 'a'.repeat(40);
 
 // A valid route that runs these jobs.
-function routeOf(jobs, { version = 'counted', documentsOnly = false, checksRust = true, rustReference = '' } = {}) {
+function routeOf(jobs, { version = 'counted', documentsOnly = false, checksRust = true, rustReference = '', scenariaRelease = false } = {}) {
   const works = jobs.includes('workspace') || jobs.includes('workspace_trusted');
   const web = { name: 'web', projects: 'chat-scripts,emotiona-studio', rust: false, tasks: ['studio-cache-test', ...(jobs.includes('browser') ? ['browser-list'] : [])] };
   const crates = [
@@ -27,7 +28,7 @@ function routeOf(jobs, { version = 'counted', documentsOnly = false, checksRust 
   ];
   const parts = works ? [...(checksRust ? crates : []), web] : [];
   return {
-    base: 'b'.repeat(40), version, documentsOnly, rust: works && checksRust, rustReference, parts,
+    base: 'b'.repeat(40), version, documentsOnly, rust: works && checksRust, rustReference, scenariaRelease, parts,
     jobs: Object.fromEntries(jobNames.map((job) => [job, jobs.includes(job)])),
     projects: {
       workspace: parts.map(({ projects }) => projects).join(','), ...Object.fromEntries(otherProductJobs.map((job) => [job, jobs.includes(job) ? job : ''])),
@@ -46,6 +47,7 @@ const valid = {
   'documents without the version rule': [routeOf([], { version: 'off', documentsOnly: true }), 'push'],
   'the site': [routeOf(['site'], { version: 'uncounted' }), 'pull_request'],
   Mechanaria: [routeOf(['mechanaria'], { version: 'uncounted' }), 'pull_request'],
+  Scenaria: [routeOf(scenaria, { version: 'uncounted' }), 'pull_request'],
   Studio: [routeOf(studio, { checksRust: false }), 'pull_request'],
   'a crate': [routeOf(rust), 'pull_request'],
   'chat scripts': [routeOf(['workspace'], { version: 'uncounted', checksRust: false }), 'pull_request'],
@@ -59,6 +61,7 @@ const valid = {
   'a counted push without Rust': [routeOf([...rust, 'deploy_checks'], { checksRust: false, rustReference: live }), 'push'],
   'a push without the version rule': [routeOf(everything, { version: 'off' }), 'push'],
   'an uncounted push of the site': [routeOf(['site'], { version: 'uncounted' }), 'push'],
+  'a push of Scenaria': [routeOf(scenaria, { version: 'uncounted', scenariaRelease: true }), 'push'],
   'an uncounted push that needs no job': [routeOf([], { version: 'uncounted' }), 'push'],
   'an uncounted push of CI': [routeOf(everything.filter((job) => job !== 'release'), { version: 'uncounted' }), 'push'],
 };
@@ -97,6 +100,8 @@ test('required check rejects a missing, invalid or contradictory route', () => {
   const change = (route, edits, jobs = {}, projects = {}) => ({
     ...route, ...edits, jobs: { ...route.jobs, ...jobs }, projects: { ...route.projects, ...projects },
   });
+  const [scenariaPull] = valid.Scenaria;
+  const [scenariaPush] = valid['a push of Scenaria'];
   const { site: _, ...jobsWithoutSite } = pull.jobs;
   for (const [name, event, route] of [
     ['no route', 'pull_request', ''],
@@ -121,6 +126,12 @@ test('required check rejects a missing, invalid or contradictory route', () => {
     ['browser tests without their list', 'pull_request', change(uncounted, {}, { workspace: false, release: true }, { workspace: '' })],
     ['two release jobs', 'pull_request', change(pull, {}, { release: true })],
     ['a rehearsal on main', 'push', change(uncounted, {}, { release_studio_preview: true })],
+    // Scenaria's jobs run together, and only a push that checks Scenaria ships it.
+    ['Scenaria without its recovery', 'pull_request', change(scenariaPull, {}, { scenaria_recovery: false })],
+    ['the recovery without Scenaria', 'push', change(uncounted, {}, { scenaria: false }, { scenaria: '' })],
+    ['no answer about a release of Scenaria', 'push', change(scenariaPush, { scenariaRelease: undefined })],
+    ['a release of Scenaria in a pull request', 'pull_request', change(scenariaPull, { scenariaRelease: true })],
+    ['a release of an unchecked Scenaria', 'push', change(push, { scenariaRelease: true })],
     // Documents, and changes beyond them.
     ['a job for documents', 'pull_request', change(documents, {}, { deploy_checks: true })],
     ['documents with a version', 'push', change(documents, { version: 'counted' })],
@@ -196,7 +207,7 @@ test('required check rejects workspace parts that do not add up to the route', (
 
 test('ci.yml runs each job of the route when the route says so, and check waits for all of them', () => {
   const inWorkflow = [...workflow.slice(workflow.indexOf('\njobs:\n')).matchAll(/^  ([A-Za-z0-9_-]+):\n/gm)].map(([, name]) => name);
-  assert.deepEqual(inWorkflow.filter((name) => !['hygiene', 'check', 'deploy_dev'].includes(name)).sort(), [...jobNames].sort());
+  assert.deepEqual(inWorkflow.filter((name) => !['hygiene', 'check', 'deploy_dev', 'deploy_scenaria'].includes(name)).sort(), [...jobNames].sort());
   for (const name of jobNames) {
     const job = jobBlock(name);
     assert.match(job, /^    needs: (?:hygiene|\[hygiene, browser_api\])$/m, name);
@@ -298,11 +309,31 @@ test('ci.yml workflow contract keeps release clean from source and isolates rele
 
   const deploy = jobBlock('deploy_dev');
   assert.doesNotMatch(workflow, /^  deploy:$/m);
-  assert.deepEqual(workflow.match(/^    environment:.*$/gm), ['    environment: dev']);
+  assert.deepEqual(workflow.match(/^    environment:.*$/gm), ['    environment: dev', '    environment: scenaria-dev']);
+  assert.match(deploy, /^    environment: dev$/m);
   assert.match(deploy, /^    needs:\s*\[check,\s*release\]$/m);
   assert.doesNotMatch(deploy, /\brelease_studio_preview\b/);
   // An uncounted push skips release, so this also keeps it from deploying.
   assert.match(deploy, /needs\.release\.result == 'success'/);
+});
+
+// apps/scenaria/tests/release-workflow.test.ts checks when it deploys.
+test('ci.yml packages the Scenaria that it tested, and stores a release only for a push that ships it', () => {
+  const steps = jobBlock('scenaria').split(/^      - /m).slice(1);
+  const at = (text) => {
+    const found = steps.findIndex((step) => step.includes(text));
+    assert.notEqual(found, -1, text);
+    return found;
+  };
+  const order = ['corepack pnpm check --projects', 'nx run scenaria:e2e', 'test-install.sh', 'package_release.py', 'actions/upload-artifact@'].map(at);
+  assert.deepEqual(order, order.toSorted((a, b) => a - b));
+  assert.equal(steps.filter((step) => /pnpm (?:run )?build|scenaria:build/.test(step)).length, 0, 'nothing builds again after the tests');
+  assert.match(steps[at('package_release.py')], /^        if: github\.event_name == 'pull_request' \|\| fromJSON\(needs\.hygiene\.outputs\.route\)\.scenariaRelease$/m);
+  assert.match(steps[at('actions/upload-artifact@')], /^        if: github\.event_name == 'push' && github\.ref == 'refs\/heads\/main' && fromJSON\(needs\.hygiene\.outputs\.route\)\.scenariaRelease$/m);
+  assert.match(jobBlock('scenaria'), /^      release: \$\{\{ steps\.upload\.outcome == 'success' && 'true' \|\| 'false' \}\}$/m);
+  for (const job of ['scenaria', 'scenaria_recovery']) assert.doesNotMatch(jobBlock(job), /secrets\.|vars\.|environment:|id-token|continue-on-error/);
+  // Emotiona's deploy knows nothing about it.
+  assert.doesNotMatch(jobBlock('deploy_dev') + jobBlock('release'), /scenaria/i);
 });
 
 test('ci.yml gives hygiene the live release and the read access to confirm a Rust skip, and both jobs the whole history', () => {

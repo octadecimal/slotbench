@@ -1,0 +1,181 @@
+/* The sign-in page keeps Emotiona Studio's layout and scale in Ember's palette. */
+:root:has(.sign-in-page) {
+  /* Ember's canvas, so overscroll and scrollbars stay dark. */
+  background: #242120;
+  color-scheme: dark;
+}
+body:has(.sign-in-page) { margin: 0; }
+.sign-in-page {
+  --sign-in-layout-width: min(1040px, calc(100% - 48px));
+  --sign-in-text: 13px;
+  --sign-in-control: 32px;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  font-size: var(--sign-in-text);
+}
+.sign-in-top {
+  flex: none;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  padding-inline: calc((100% - var(--sign-in-layout-width)) / 2) 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--chrome);
+}
+.sign-in-top .brand { gap: 8px; letter-spacing: -.3px; }
+.sign-in-top .brand-mark { width: 22px; height: 22px; }
+.sign-in-body {
+  position: relative;
+  isolation: isolate;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-x: clip;
+}
+.sign-in-backdrop {
+  position: absolute;
+  z-index: 0;
+  inset: auto 0 0;
+  height: 220px;
+  overflow: hidden;
+  pointer-events: none;
+  mask-image: linear-gradient(to bottom, transparent, rgb(0 0 0 / .9) 42%, #000);
+}
+.sign-in-backdrop svg { display: block; width: 100%; height: 100%; }
+.sign-in-layout {
+  position: relative;
+  z-index: 1;
+  width: var(--sign-in-layout-width);
+  margin: auto;
+  padding-block: 44px;
+  display: grid;
+  grid-template-columns: minmax(340px, 400px) minmax(0, 1fr);
+  gap: clamp(24px, 4.4vw, 56px);
+  align-items: center;
+}
+.sign-in-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  padding: 28px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+/* Center the form if the carousel could not load. */
+.sign-in-panel:only-child { grid-column: 1 / -1; justify-self: center; width: min(400px, 100%); }
+.sign-in-carousel-loading {
+  height: 383px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+.sign-in-heading-lead {
+  display: block;
+  color: var(--muted);
+  font-size: var(--sign-in-text);
+  font-weight: 550;
+  line-height: 16px;
+}
+.sign-in-heading-brand {
+  display: inline-block;
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 34px;
+  letter-spacing: -.6px;
+}
+.sign-in-page .sign-in-lead { margin-top: 6px; color: var(--secondary); }
+.sign-in-form { display: flex; flex-direction: column; gap: 16px; }
+.sign-in-field { display: flex; flex-direction: column; gap: 6px; }
+.sign-in-field label { font-weight: 550; }
+.sign-in-field input {
+  display: block;
+  width: 100%;
+  height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--well);
+  color: var(--text);
+  font: inherit;
+  font-weight: 550;
+  line-height: 20px;
+  transition: border-color .15s;
+}
+.sign-in-field input:hover { border-color: var(--muted); }
+.sign-in-field input[aria-invalid="true"] { border-color: var(--danger); }
+.sign-in-field input:-webkit-autofill {
+  -webkit-text-fill-color: var(--text);
+  box-shadow: inset 0 0 0 44px var(--well);
+}
+.sign-in-form .ember-error {
+  position: relative;
+  min-height: 20px;
+  padding: 0 0 0 28px;
+  background: none;
+  color: var(--text);
+}
+/* A cross in a circle marks the message without relying on color. */
+.sign-in-form .ember-error::before,
+.sign-in-form .ember-error::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--danger-soft);
+}
+.sign-in-form .ember-error::after {
+  border-radius: 0;
+  background: var(--danger);
+  clip-path: polygon(30% 25%, 50% 45%, 70% 25%, 75% 30%, 55% 50%, 75% 70%, 70% 75%, 50% 55%, 30% 75%, 25% 70%, 45% 50%, 25% 30%);
+}
+.sign-in-submit.ember-button { height: 44px; transition: background-color .15s; }
+.sign-in-submit.ember-button:disabled {
+  border-color: var(--line);
+  background: var(--raised);
+  color: var(--muted);
+  cursor: default;
+}
+.sign-in-footer {
+  position: absolute;
+  z-index: 1;
+  inset: auto 0 14px;
+  padding-inline: 16px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 16px;
+  text-align: center;
+}
+@media (max-width: 960px) {
+  .sign-in-page { --sign-in-layout-width: min(584px, calc(100% - 48px)); }
+  .sign-in-layout {
+    margin: 0 auto;
+    padding-block: 24px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+    align-items: stretch;
+  }
+}
+@media (max-width: 960px), (max-height: 620px) {
+  .sign-in-footer { position: relative; inset: auto; padding: 0 16px 16px; }
+}
+@media (max-width: 640px) {
+  .sign-in-page { --sign-in-text: 14px; --sign-in-control: 44px; }
+  .sign-in-top { height: 52px; padding-inline: 14px 6px; }
+  .sign-in-backdrop { display: none; }
+  .sign-in-layout { width: 100%; margin: 0; padding: 14px; gap: 16px; }
+  .sign-in-panel { padding: 20px; gap: 14px; }
+  .sign-in-carousel-loading { height: 333px; }
+  .sign-in-heading-brand { font-size: 22px; line-height: 30px; }
+  .sign-in-form { gap: 14px; }
+  .sign-in-footer { padding: 2px 14px 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sign-in-form * { transition: none !important; }
+}

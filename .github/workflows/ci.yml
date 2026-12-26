@@ -127,6 +127,9 @@ jobs:
           if-no-files-found: error
       - name: Check Upshot plans
         run: npm run upshot -- plans check
+      # Its mockups are documents, which run no other job.
+      - name: Check Scenaria's mockups
+        run: node apps/scenaria/tools/check-mockups.mjs
 
   deploy_checks:
     needs: hygiene
@@ -318,6 +321,99 @@ jobs:
           PROJECTS: ${{ fromJSON(needs.hygiene.outputs.route).projects.mechanaria }}
         run: corepack pnpm exec nx run-many --projects="$PROJECTS" --targets=e2e --parallel=1
 
+  # Scenaria: its checks, its browser tests, and the release of the build that they tested.
+  scenaria:
+    needs: hygiene
+    if: fromJSON(needs.hygiene.outputs.route).jobs.scenaria
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      # Set only when this run stored a release, so deploy_scenaria has nothing to do otherwise.
+      release: ${{ steps.upload.outcome == 'success' && 'true' || 'false' }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      digest: ${{ steps.package.outputs.sha256 }}
+      order: ${{ steps.package.outputs.order }}
+      attempt: ${{ steps.package.outputs.attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          # The order of a release is its number of commits.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: Install Corepack
+        run: npm install --global corepack@0.35.0
+      - name: Install dependencies
+        run: corepack pnpm install --frozen-lockfile
+      # Scenaria pins its own Playwright, so it needs its own Chromium.
+      - name: Install Chromium
+        working-directory: apps/scenaria
+        run: corepack pnpm exec playwright install --with-deps --only-shell chromium
+      - name: Check and build Scenaria
+        env:
+          PROJECTS: ${{ fromJSON(needs.hygiene.outputs.route).projects.scenaria }}
+        run: corepack pnpm check --projects="$PROJECTS"
+      - name: Rehearse hosted egress in a disposable network
+        working-directory: apps/scenaria
+        run: bash tests/hosted-network.sh
+      - name: Test Scenaria in a browser
+        run: corepack pnpm exec nx run scenaria:e2e
+      - name: Test release activation and rollback
+        working-directory: apps/scenaria
+        run: |
+          python3 -B hosted/release/test_release.py
+          python3 -B hosted/release/test_switch.py
+          shellcheck hosted/release/*.sh
+          bash hosted/release/test-deploy.sh
+      - name: Test the release installer
+        working-directory: apps/scenaria
+        run: bash hosted/release/test-install.sh
+      - name: Package and smoke-test the tested build
+        id: package
+        if: github.event_name == 'pull_request' || fromJSON(needs.hygiene.outputs.route).scenariaRelease
+        working-directory: apps/scenaria
+        run: python3 -B hosted/release/package_release.py
+      - name: Store the release
+        id: upload
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && fromJSON(needs.hygiene.outputs.route).scenariaRelease
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scenaria-dev-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/scenaria-dev.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  # Backs up and restores a packaged Scenaria on this disposable runner.
+  scenaria_recovery:
+    needs: hygiene
+    if: fromJSON(needs.hygiene.outputs.route).jobs.scenaria_recovery
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: Install Corepack
+        run: npm install --global corepack@0.35.0
+      - name: Install dependencies
+        run: corepack pnpm install --frozen-lockfile
+      - name: Build Scenaria
+        run: corepack pnpm exec nx run scenaria:build
+      - name: Run packaged recovery with Chromium
+        working-directory: apps/scenaria
+        run: |
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/scenaria-chromium"
+          corepack pnpm exec playwright install --with-deps chromium --no-shell
+          bash tests/hosted-rehearsal.sh
+
   # Every affected project whose product has no job of its own, and shared libraries.
   # scripts/ci/route-table.mjs says how to give a product its own job.
   other_projects:
@@ -451,7 +547,7 @@ jobs:
           if-no-files-found: ignore
 
   check:
-    needs: [hygiene, deploy_checks, workspace, workspace_trusted, browser_api, browser, release, release_studio_preview, site, mechanaria, other_projects]
+    needs: [hygiene, deploy_checks, workspace, workspace_trusted, browser_api, browser, release, release_studio_preview, site, mechanaria, scenaria, scenaria_recovery, other_projects]
     if: always()
     runs-on: ubuntu-latest
     permissions:
@@ -757,3 +853,73 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 90
+
+  # Deploys Scenaria to www.scenaria.app. apps/scenaria/hosted/release/README.md explains it, and
+  # apps/scenaria/tests/release-workflow.test.ts checks this condition.
+  deploy_scenaria:
+    needs: [check, scenaria, scenaria_recovery]
+    if: >-
+      !cancelled() &&
+      github.repository == 'octadecimal/slotbench' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      needs.check.result == 'success' && needs.scenaria.result == 'success' &&
+      needs.scenaria_recovery.result == 'success' && needs.scenaria.outputs.release == 'true' &&
+      vars.SCENARIA_DEV_DEPLOY_ENABLED == 'true'
+    environment: scenaria-dev
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    concurrency:
+      group: scenaria-dev
+      queue: max
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ARTIFACT: ${{ needs.scenaria.outputs.artifact }}
+      DIGEST: ${{ needs.scenaria.outputs.digest }}
+      ORDER: ${{ needs.scenaria.outputs.order }}
+      ATTEMPT: ${{ needs.scenaria.outputs.attempt }}
+      HOST: ${{ vars.SCENARIA_DEV_DEPLOY_HOST }}
+      PUBLIC_URL: https://www.scenaria.app
+    steps:
+      - name: Require an exact artifact ID
+        run: '[[ "$ARTIFACT" =~ ^[1-9][0-9]*$ && "$DIGEST" =~ ^[0-9a-f]{64}$ ]]'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # superseded.sh looks for the live commit in the history of main.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Skip a commit that is older than the live one
+        id: current
+        run: bash apps/scenaria/hosted/release/superseded.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.current.outputs.deploy == 'true'
+        with:
+          artifact-ids: ${{ needs.scenaria.outputs.artifact }}
+          path: ${{ runner.temp }}/release
+          merge-multiple: true
+      - name: Verify package digest and deployment configuration
+        if: steps.current.outputs.deploy == 'true'
+        env:
+          CLIENT: ${{ vars.TS_OIDC_CLIENT_ID }}
+          AUDIENCE: ${{ vars.TS_OIDC_AUDIENCE }}
+        run: |
+          [[ -n "$CLIENT" && -n "$AUDIENCE" ]]
+          python3 -c 'import ipaddress,os,sys; sys.exit(ipaddress.ip_address(os.environ["HOST"]) not in ipaddress.ip_network("100.64.0.0/10"))'
+          printf '%s  %s\n' "$DIGEST" "$RUNNER_TEMP/release/scenaria-dev.zip" | sha256sum -c -
+      - name: Join the tailnet using a short-lived deploy identity
+        if: steps.current.outputs.deploy == 'true'
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ vars.TS_OIDC_CLIENT_ID }}
+          audience: ${{ vars.TS_OIDC_AUDIENCE }}
+          tags: tag:scenaria-dev-deploy
+          version: 1.104.4
+          use-cache: 'false'
+          ping: ${{ vars.SCENARIA_DEV_DEPLOY_HOST }}
+      - name: Activate Scenaria dev
+        if: steps.current.outputs.deploy == 'true'
+        env:
+          DEPLOY_KNOWN_HOSTS: ${{ vars.SCENARIA_DEV_DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_SSH_KEY: ${{ secrets.SCENARIA_DEV_DEPLOY_SSH_KEY }}
+        run: bash apps/scenaria/hosted/release/deploy.sh

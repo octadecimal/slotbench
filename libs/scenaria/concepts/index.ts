@@ -1,0 +1,204 @@
+import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import type { z } from 'zod';
+import { getArtwork, hasFile } from '../artwork/index.ts';
+import {
+  ConceptDraft, frameOpeningFits, frameRailClearanceMessage, FrozenApproval, Workflow,
+  type ConceptApproval, type ConceptState, type ConfirmPlan, type SubmitJob,
+} from '../contracts/index.ts';
+import { MissingReference, publishResult, readJob, submitJob } from '../jobs/index.ts';
+import { appendEvent, type Migration, type Snapshot, type Transaction } from '../persistence/src/index.ts';
+import { createProject, type Project } from '../projects/index.ts';
+import { selectConceptWorkflow } from '../provider/workflows.ts';
+import { currentClaim, InvalidTransition, jobByRequest, type Job } from '../queue/index.ts';
+
+export const conceptMigrations: readonly Migration[] = [{
+  id: 1400,
+  sql: `
+    CREATE TABLE concept_requests (
+      job TEXT PRIMARY KEY REFERENCES worker_jobs(id), workflow TEXT NOT NULL CHECK(json_valid(workflow)),
+      initial_project TEXT UNIQUE REFERENCES projects(id)
+    ) STRICT;
+    CREATE TABLE concept_drafts (
+      project TEXT NOT NULL, concept TEXT NOT NULL, draft TEXT NOT NULL CHECK(json_valid(draft)),
+      PRIMARY KEY(project, concept), FOREIGN KEY(project, concept) REFERENCES artwork_variants(project, id)
+    ) STRICT;
+    CREATE TABLE concept_approvals (
+      id TEXT PRIMARY KEY, project TEXT NOT NULL, concept TEXT NOT NULL,
+      request TEXT NOT NULL, frozen TEXT NOT NULL CHECK(json_valid(frozen)),
+      job TEXT UNIQUE REFERENCES worker_jobs(id), superseded INTEGER NOT NULL DEFAULT 0,
+      UNIQUE(project, request), FOREIGN KEY(project, concept) REFERENCES concept_drafts(project, concept)
+    ) STRICT;
+    CREATE UNIQUE INDEX current_approval ON concept_approvals(project) WHERE superseded = 0;
+  `,
+}];
+
+export function submitConcept(tx: Transaction, project: string, input: z.infer<typeof SubmitJob>, initial = false) {
+  const { requestId, payload } = input;
+  if (tx.get('SELECT 1 FROM concept_approvals WHERE project = ? AND request = ?', project, requestId)) {
+    throw new InvalidTransition();
+  }
+  const prior = jobByRequest(tx, project, requestId);
+  const job = submitJob(tx, project, requestId, payload);
+  if (!prior) tx.run('INSERT INTO concept_requests VALUES (?, ?, ?)',
+    job.id, JSON.stringify(selectConceptWorkflow()), initial ? project : null);
+  return job;
+}
+
+export function conceptWorkflow(tx: Snapshot, jobId: string) {
+  const row = tx.get('SELECT workflow FROM concept_requests WHERE job = ?', jobId);
+  // Concept jobs predating migration 1400 used v1.
+  return selectConceptWorkflow(row ? Workflow.parse(JSON.parse(String(row.workflow))) :
+    { id: 'flux-concept', version: 'v1' });
+}
+
+export function startConcept(tx: Transaction, owner: string, input: z.infer<typeof SubmitJob>) {
+  const { requestId, payload } = input;
+  const name = payload.prompt.toWellFormed().replace(/[\s\p{Cc}]+/gu, ' ').trim()
+    .slice(0, 160).replace(/[\uD800-\uDBFF]$/, '').trim();
+  const { project, created } = createProject(tx, owner, { name: name || 'New project', requestId });
+  const { projectId } = project;
+  if (!created && !tx.get('SELECT 1 FROM concept_requests WHERE initial_project = ?', projectId)) {
+    throw new InvalidTransition();
+  }
+  return { project, job: submitConcept(tx, projectId, input, created) };
+}
+
+export function publishDirection(tx: Transaction, draft: ConceptDraft) {
+  const { plan: { projectId, conceptId }, jobId } = draft;
+  tx.run('INSERT INTO concept_drafts VALUES (?, ?, ?)', projectId, conceptId, JSON.stringify(draft));
+  publishResult(tx, projectId, jobId, { kind: 'concept', conceptId });
+}
+
+function direction(tx: Snapshot, project: string, concept: string) {
+  const row = tx.get('SELECT draft FROM concept_drafts WHERE project = ? AND concept = ?', project, concept);
+  if (!row) throw new MissingReference();
+  return ConceptDraft.parse(JSON.parse(String(row.draft)));
+}
+
+function built(tx: Snapshot, scene: string) {
+  return !!tx.get('SELECT 1 FROM scene_revisions WHERE scene = ? LIMIT 1', scene);
+}
+
+function active(tx: Snapshot, project: string) {
+  const row = tx.get('SELECT * FROM concept_approvals WHERE project = ? AND superseded = 0', project);
+  if (!row) return null;
+  return { frozen: FrozenApproval.parse(JSON.parse(String(row.frozen))),
+    request: String(row.request), jobId: row.job ? String(row.job) : null };
+}
+
+function approvalView(tx: Snapshot, project: string): ConceptApproval | null {
+  const row = active(tx, project);
+  if (!row) return null;
+  const job = row.jobId ? readJob(tx, project, row.jobId) : null;
+  const canEdit = (!job || job.state === 'blocked' || job.state === 'cancelled' || job.state === 'failed')
+    && !built(tx, row.frozen.approval.sceneId);
+  return { frozen: row.frozen, job, canEdit };
+}
+
+function matchingApproval(tx: Snapshot, job: Job, current: Job): FrozenApproval | undefined {
+  const row = active(tx, job.projectId);
+  if (row?.jobId === job.id && row.frozen.approval.projectId === job.projectId
+    && isDeepStrictEqual(row.frozen, current.payload)
+    && isDeepStrictEqual(row.frozen, job.payload)) return row.frozen;
+}
+
+// Use inside settle, in the same transaction as initialization or later publication.
+export function currentApproval(tx: Snapshot, job: Job): FrozenApproval | undefined {
+  if (!job.claim || job.state !== 'running') return;
+  const running = currentClaim(tx, { ...job, claim: job.claim });
+  if (running?.state === 'running') return matchingApproval(tx, job, running);
+}
+
+// A blocked preflight may explain the stop in Chat. It cannot publish artwork.
+export function reservedApproval(tx: Snapshot, job: Job, now: number): FrozenApproval | undefined {
+  if (!job.claim || (job.state !== 'queued' && job.state !== 'waiting')) return;
+  const reserved = currentClaim(tx, { ...job, claim: job.claim }, now);
+  if (reserved?.state === job.state && reserved.reservedUntil === job.reservedUntil && now < reserved.reservedUntil) {
+    return matchingApproval(tx, job, reserved);
+  }
+}
+
+export function concepts(tx: Snapshot, project: string): ConceptState {
+  const directions = tx.all(`SELECT draft FROM concept_drafts d
+    JOIN worker_jobs j ON j.id = d.draft ->> '$.jobId'
+    WHERE d.project = ? ORDER BY j.rowid`, project)
+    .map(row => ConceptDraft.parse(JSON.parse(String(row.draft))));
+  return { directions, current: approvalView(tx, project) };
+}
+
+function changed(tx: Transaction, { projectId, conceptId, planRevision }: ConceptDraft['plan']) {
+  appendEvent(tx, projectId, JSON.stringify({ type: 'concept', conceptId, planRevision }));
+}
+
+function replace(tx: Transaction, draft: ConceptDraft) {
+  const plan = { ...draft.plan, planRevision: draft.plan.planRevision + 1 };
+  const next = { ...draft, plan };
+  tx.run('UPDATE concept_drafts SET draft = ? WHERE project = ? AND concept = ?',
+    JSON.stringify(next), plan.projectId, plan.conceptId);
+  changed(tx, plan);
+  return next;
+}
+
+export function saveDraft(tx: Transaction, project: Project, draft: ConceptDraft) {
+  const { projectId, sceneId } = project;
+  const { plan } = draft;
+  const prior = direction(tx, projectId, plan.conceptId);
+  if (plan.projectId !== projectId || plan.sceneId !== sceneId || draft.jobId !== prior.jobId
+    || draft.references.some(id => !hasFile(tx, projectId, id))) throw new MissingReference();
+  if (active(tx, projectId) || built(tx, sceneId) || plan.approvalId !== prior.plan.approvalId
+    || !isDeepStrictEqual(plan.source, prior.plan.source)) throw new InvalidTransition();
+  // A lost save reply can be replayed only if every reviewed field still matches.
+  if (plan.planRevision + 1 === prior.plan.planRevision
+    && isDeepStrictEqual({ ...draft, plan: { ...plan, planRevision: plan.planRevision + 1 } }, prior)) return prior;
+  if (plan.planRevision !== prior.plan.planRevision) throw new InvalidTransition();
+  return replace(tx, draft);
+}
+
+export class NoFrameRailSpace extends Error {
+  constructor() { super(frameRailClearanceMessage); }
+}
+
+export function confirm(tx: Transaction, project: Project, command: z.infer<typeof ConfirmPlan>, enabled: boolean) {
+  const { projectId, sceneId } = project;
+  const { conceptId, planRevision, requestId, source } = command;
+  const { plan, references } = direction(tx, projectId, conceptId);
+  if (plan.planRevision !== planRevision || !isDeepStrictEqual(source, plan.source)) throw new InvalidTransition();
+  const current = active(tx, projectId);
+  const prior = jobByRequest(tx, projectId, requestId);
+  if (prior && prior.id !== current?.jobId) throw new InvalidTransition();
+  // An approval reserves its request even if no build job was ever submitted.
+  const reserved = tx.get('SELECT id FROM concept_approvals WHERE project = ? AND request = ?', projectId, requestId);
+  if (reserved && reserved.id !== current?.frozen.approval.approvalId) throw new InvalidTransition();
+  if (current) {
+    if (current.frozen.approval.approvalId !== plan.approvalId) throw new InvalidTransition();
+    if (current.jobId || !enabled) return approvalView(tx, projectId)!;
+  }
+  if (built(tx, sceneId)) throw new InvalidTransition();
+  const frozen = current?.frozen ?? FrozenApproval.parse({ kind: 'build', approval: plan, references });
+  if (enabled && !frameOpeningFits(frozen.approval, 1)) throw new NoFrameRailSpace();
+  const request = current?.request ?? requestId;
+  if (!current) {
+    tx.run('INSERT INTO concept_approvals(id, project, concept, request, frozen) VALUES (?, ?, ?, ?, ?)',
+      plan.approvalId, projectId, conceptId, request, JSON.stringify(frozen));
+  }
+  if (enabled) {
+    // The approved concept's artwork record supplies immutable art direction.
+    const { prompt: artDirection } = getArtwork(tx, projectId, frozen.approval.conceptId);
+    const job = submitJob(tx, projectId, request, frozen, { artDirection, workflows: {
+      inpaint: { id: 'flux-scenery', version: 'v1' }, regenerate: { id: 'flux-artwork', version: 'v2' },
+    }, previews: [], issues: [] });
+    tx.run('UPDATE concept_approvals SET job = ? WHERE id = ?', job.id, plan.approvalId);
+  }
+  changed(tx, plan);
+  return approvalView(tx, projectId)!;
+}
+
+export function editPlan(tx: Transaction, project: Project, approvalId: string) {
+  const current = approvalView(tx, project.projectId);
+  if (!current?.canEdit || current.frozen.approval.approvalId !== approvalId) throw new InvalidTransition();
+  const { approval, references } = current.frozen;
+  const draft = direction(tx, project.projectId, approval.conceptId);
+  tx.run('UPDATE concept_approvals SET superseded = 1 WHERE id = ?', approvalId);
+  return replace(tx, { ...draft, plan: { ...approval, approvalId: randomUUID() }, references });
+}

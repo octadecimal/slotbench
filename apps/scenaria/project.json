@@ -1,0 +1,50 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "scenaria",
+  "tags": ["product:scenaria"],
+  "implicitDependencies": ["scenaria-libs"],
+  "namedInputs": {
+    "scenariaCheck": [
+      "{projectRoot}/**/*",
+      "!{projectRoot}/dist/**/*",
+      "!{projectRoot}/test-results/**/*",
+      "!{projectRoot}/playwright-report/**/*",
+      "{workspaceRoot}/libs/scenaria/**/*",
+      "{workspaceRoot}/.nvmrc",
+      { "runtime": "node -v" }
+    ]
+  },
+  "targets": {
+    "lint": {
+      "command": "corepack pnpm run lint",
+      "cache": true,
+      "inputs": ["scenariaCheck"],
+      "outputs": [],
+      "options": { "cwd": "apps/scenaria" }
+    },
+    "typecheck": {
+      "command": "corepack pnpm run typecheck",
+      "cache": true,
+      "inputs": ["scenariaCheck"],
+      "outputs": [],
+      "options": { "cwd": "apps/scenaria" }
+    },
+    "test": {
+      "command": "corepack pnpm run test",
+      "cache": true,
+      "inputs": ["scenariaCheck", "{workspaceRoot}/.github/workflows/ci.yml"],
+      "outputs": [],
+      "options": { "cwd": "apps/scenaria" }
+    },
+    "build": {
+      "command": "corepack pnpm run build",
+      "cache": false,
+      "options": { "cwd": "apps/scenaria" }
+    },
+    "e2e": {
+      "command": "corepack pnpm run test:browser",
+      "cache": false,
+      "options": { "cwd": "apps/scenaria" }
+    }
+  }
+}

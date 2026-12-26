@@ -1,0 +1,19 @@
+.user-menu { display: inline-flex; align-items: center; gap: 12px; min-width: 0; max-width: 100%; }
+.user-menu > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-menu > button { flex: none; }
+@media (width < 760px) {
+  /* A second row, only when the first is full, keeps Sign out in reach. */
+  .app-bar { flex-wrap: wrap; }
+  .app-status { min-width: 0; }
+  .tour-button span { display: none; }
+}
+.workspace-home .project-row { margin-bottom: 8px; padding: 12px 16px; overflow-wrap: anywhere; }
+.workspace-home button:disabled { opacity: .6; }
+.concept-review img { width: 100%; display: block; }
+.cr-board img { height: 100%; }
+.exact-painting { position: absolute; inset: 0; pointer-events: none; }
+.project-info .job { margin-top: 8px; display: grid; gap: 6px; }
+.job progress { width: 100%; accent-color: var(--accent); }
+.job [role="alert"] { color: var(--text); }
+.project-wait { max-width: 520px; overflow-wrap: anywhere; }
+.project-wait .chat-content { padding-inline: 0; }

@@ -62,6 +62,8 @@ const workspace = {
   'emotiona-consumer': { root: 'libs/shared/emotiona-consumer', tags: ['product:shared'], dependents: ['emotiona-studio'] },
   'emotiona-studio': { root: 'apps/emotiona/studio', tags, dependents: [] },
   'mechanaria-tools': { root: 'libs/mechanaria/tools', tags: ['product:mechanaria'], dependents: [] },
+  'scenaria-libs': { root: 'libs/scenaria', tags: ['product:scenaria'], dependents: ['scenaria'] },
+  scenaria: { root: 'apps/scenaria', tags: ['product:scenaria'], dependents: [] },
   site: { root: 'apps/site', tags: ['product:site'], dependents: [], inputs: ['pnpm-lock.yaml'] },
 };
 const fakeNx = {
@@ -79,7 +81,8 @@ const manifest = { 'apps/emotiona/api/Cargo.toml': '[package]\n' };
 const jobsOf = ({ route }) => jobNames.filter((job) => route.jobs[job]).sort();
 const studioJobs = ['workspace', 'browser_api', 'browser', 'release_studio_preview'];
 const rustJobs = ['workspace', 'browser_api', 'browser', 'release'];
-const everything = ['site', 'mechanaria', ...rustJobs, 'deploy_checks', 'other_projects'];
+const scenariaJobs = ['scenaria', 'scenaria_recovery'];
+const everything = ['site', 'mechanaria', ...scenariaJobs, ...rustJobs, 'deploy_checks', 'other_projects'];
 // The parts of the workspace job, as `part: projects | tasks`.
 const partsOf = ({ parts }) => parts.map(({ name, projects, tasks }) => `${name}: ${projects} | ${tasks.join()}`);
 
@@ -194,6 +197,10 @@ test('each changed path starts its jobs, and a rename counts both names', async 
     ['the site with a document of Studio', {
       'apps/site/src/index.ts': 'site\n', 'apps/emotiona/studio/README.md': '# Studio\n',
     }, ['site'], false],
+    ['Scenaria with a document of it', {
+      'apps/scenaria/studio/main.tsx': 'scenaria\n', 'libs/scenaria/README.md': '# Libraries\n',
+    }, scenariaJobs, false],
+    ["Scenaria's libraries", { 'libs/scenaria/scene/index.ts': 'scene\n' }, scenariaJobs, false],
     ...runsEverything.map((path) => [path, { [path]: 'changed\n' }, everything, true]),
     ['more paths outside every project than Nx is asked about', Object.fromEntries(
       Array.from({ length: 21 }, (_, index) => [`docs/emotiona/reel-strips/${index}.json`, '{}\n']),
@@ -209,6 +216,8 @@ test('each changed path starts its jobs, and a rename counts both names', async 
     assert.deepEqual(jobsOf(decision), [...jobs].sort(), name);
     assert.equal(decision.route.rust, rust, `${name}: Rust`);
     assert.equal(decision.route.documentsOnly, name === 'documents', name);
+    // A pull request rehearses the package, and never ships it.
+    assert.equal(decision.route.scenariaRelease, false, name);
   }
 
   // Any doubt about the projects runs everything. After an error, the jobs select their projects by tag.
@@ -261,6 +270,37 @@ test('the workspace job runs only the parts with projects, and each of its own t
     `rust-libs: emotiona-core,new-crate | ${rustTests}`,
     'web: emotiona-studio,chat-scripts,new-library | studio-cache-test,browser-list',
   ]);
+});
+
+test('only a push that changes Scenaria beyond its documents ships it', async (t) => {
+  const { cwd, git, commit } = repository(t);
+  const first = commit({ ...manifest, 'apps/scenaria/api/http.ts': 'one\n', 'libs/scenaria/scene/index.ts': 'one\n' });
+  const push = async (files, env = {}) => {
+    const base = git('rev-parse', 'HEAD');
+    if (typeof files === 'function') files();
+    const sha = commit(typeof files === 'function' ? {} : files);
+    const decision = await decideRoute(cwd, { GITHUB_EVENT_NAME: 'push', GITHUB_SHA: sha, BASE_SHA: base, ...env }, fakeNx);
+    return [decision.route.jobs.scenaria, decision.route.scenariaRelease, describeRoute(decision).includes('**Scenaria:** This run builds its release and deploys it')];
+  };
+  const [ships, checks, nothing] = [[true, true, true], [true, false, false], [false, false, false]];
+  assert.deepEqual(await push({ 'apps/scenaria/api/http.ts': 'two\n' }), ships);
+  assert.deepEqual(await push({ 'libs/scenaria/scene/index.ts': 'two\n' }), ships);
+  assert.deepEqual(await push({ 'apps/scenaria/api/http.ts': 'three\n', 'scripts/ci/a.mjs': 'a\n' }), ships, 'with a CI edit');
+  assert.deepEqual(await push(() => git('mv', 'libs/scenaria/scene/index.ts', 'elsewhere.ts')), ships, 'a file that leaves Scenaria');
+  for (const path of ['scripts/ci/b.mjs', '.github/workflows/ci.yml', 'package.json', 'pnpm-workspace.yaml', 'new-area/file.txt']) {
+    assert.deepEqual(await push({ [path]: 'changed\n' }), checks, path);
+  }
+  // With its documents, a CI edit still ships nothing.
+  assert.deepEqual(await push({ 'scripts/ci/b.mjs': 'two\n', 'apps/scenaria/README.md': '# Scenaria\n' }), checks);
+  for (const path of ['apps/scenaria/README.md', 'libs/scenaria/scene/README.md', 'docs/scenaria/design/a.png', 'apps/site/a.ts', 'apps/emotiona/studio/a.ts']) {
+    assert.deepEqual(await push({ [path]: 'changed\n' }), nothing, path);
+  }
+  // A push of several commits counts them all. Without a usable base, an earlier one may have changed it.
+  const before = git('rev-parse', 'HEAD');
+  commit({ 'apps/scenaria/api/http.ts': 'four\n' });
+  assert.deepEqual(await push({ 'apps/site/a.ts': 'two\n' }, { BASE_SHA: before }), ships);
+  assert.deepEqual(await push({ 'apps/site/a.ts': 'three\n' }, { BASE_SHA: 'f'.repeat(40) }), ships);
+  assert.ok(first);
 });
 
 test('documents take the short path on main whatever dev runs', async (t) => {
@@ -359,9 +399,10 @@ test('the run summary says what changed, which jobs run and why, and whether a v
     ].join('\n'),
     '**Emotiona checks in parallel:** `web` (`emotiona-studio`)',
     // Emotiona's job runs here, so none of the other jobs for projects is needed.
-    `**Not needed:** ${jobNames.filter((job) => job !== productJobs[emotiona] && [...Object.values(productJobs), otherProjectsJob].includes(job))
+    `**Not needed:** ${jobNames.filter((job) => job !== productJobs[emotiona] && [...Object.values(productJobs), 'scenaria_recovery', otherProjectsJob].includes(job))
       .map((job) => `\`${job}\``).join(', ')}`,
-    '**Version and release:** Merging this gives it a new version and builds a release for dev. This run only rehearses a release.',
+    "**Emotiona's version and release:** Merging this gives it a new version and builds a release for dev. This run only rehearses a release.",
+    '**Scenaria:** Nothing here ships it.',
     '',
   ].join('\n\n'));
   const push = describe({ event: 'push', code: ['apps/emotiona/studio/a.ts'] }, undefined, { rustReference: 'b'.repeat(40) });
@@ -371,6 +412,15 @@ test('the run summary says what changed, which jobs run and why, and whether a v
   const sitePush = describe({ event: 'push', version: 'uncounted', code: ['apps/site/a.ts'] }, { projects, affected: [projects[1]] });
   assert.match(sitePush, /No new version, no release and no deploy\.$/m);
   assert.match(describe({ version: 'uncounted' }), /No new version\. Merging this builds no release and deploys nothing\. This run only rehearses a release\.$/m);
+  // Each product says for itself what a merge deploys.
+  const scenaria = { code: ['apps/scenaria/api/http.ts'], version: 'uncounted' };
+  const scenariaAnswer = { projects: [...projects, { name: 'scenaria', root: 'apps/scenaria', tags: ['product:scenaria'] }] };
+  scenariaAnswer.affected = scenariaAnswer.projects.slice(-1);
+  const pull = describe(scenaria, scenariaAnswer);
+  assert.match(pull, /^\*\*Emotiona's version and release:\*\* No new version\. Merging this builds no release and deploys nothing\.$/m);
+  assert.match(pull, /^\*\*Scenaria:\*\* Merging this builds its release and deploys it to www\.scenaria\.app\. This run only rehearses the release\./m);
+  assert.match(describe({ ...scenaria, event: 'push' }, scenariaAnswer), /^\*\*Scenaria:\*\* This run builds its release and deploys it to www\.scenaria\.app\./m);
+  assert.match(describe({ code: ['scripts/ci/a.mjs'], version: 'uncounted' }, scenariaAnswer), /^\*\*Scenaria:\*\* Nothing here ships it\.$/m);
   const documents = describe({ documentsOnly: true, code: [], version: 'uncounted' }, {});
   assert.match(documents, /\*\*Changed:\*\* 1 document\n\n\*\*Runs:\*\* only the quick checks/);
   const all = describe({}, { projects, affected: projects, everything: '`nx.json` can change any check' });

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { versionState as readVersionState } from '../release/rule.ts';
-import { emotiona, jobNames, otherProjectsJob, productJobs, undividedPart, workspaceParts, workspaceTasks } from './route-table.mjs';
+import { emotiona, jobNames, otherProjectsJob, productJobs, scenariaRecoveryJob, undividedPart, workspaceParts, workspaceTasks } from './route-table.mjs';
 
 // Fails unless the parts of the workspace job together check each of its projects once,
 // and do each of its other tasks once.
@@ -41,9 +41,9 @@ export function readRoute(text, { eventName, versionState }) {
   } catch {
     fail('it is not JSON');
   }
-  const { jobs, projects, documentsOnly, version, rust, rustReference } = route ?? {};
+  const { jobs, projects, documentsOnly, version, rust, rustReference, scenariaRelease } = route ?? {};
   if (Object.keys(jobs ?? {}).sort().join() !== [...jobNames].sort().join()) fail('it does not name every job');
-  if (![...Object.values(jobs), documentsOnly, rust].every((value) => typeof value === 'boolean')) fail('an answer is not true or false');
+  if (![...Object.values(jobs), documentsOnly, rust, scenariaRelease].every((value) => typeof value === 'boolean')) fail('an answer is not true or false');
   if (!['off', 'counted', 'uncounted'].includes(version)) fail('it has no version state');
   if (version !== versionState) fail(`it says "${version}", but this commit is ${versionState}`);
   if (eventName !== 'push' && eventName !== 'pull_request') fail(`the event is "${eventName}"`);
@@ -57,6 +57,9 @@ export function readRoute(text, { eventName, versionState }) {
   if (jobs.browser && !works) fail('the browser tests run without the list of all tests');
   if (jobs.release && jobs.release_studio_preview) fail('two release jobs run');
   if (jobs.release_studio_preview && (push || !jobs.browser_api)) fail('the release rehearsal cannot run');
+  const scenaria = productJobs['product:scenaria'];
+  if (jobs[scenaria] !== jobs[scenariaRecoveryJob]) fail('the jobs of Scenaria do not run together');
+  if (scenariaRelease && (!push || !jobs[scenaria])) fail('the release of Scenaria cannot be built');
   for (const job of [...Object.values(productJobs), otherProjectsJob]) {
     const runs = job === productJobs[emotiona] ? works : jobs[job];
     if (typeof projects?.[job] !== 'string' || (projects[job] !== '') !== runs) fail(`${job} and its projects disagree`);

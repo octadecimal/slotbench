@@ -51,6 +51,8 @@ for (const [folder, expected] of [
   ['docs/emotiona/solar-ridge', [/project\.json: .*docs\/emotiona\/solar-ridge/]],
   ['deploy', [/route-table\.mjs: .*deploy/]],
   ['scripts/release', [/route-table\.mjs: .*scripts\/release/]],
+  ['apps/scenaria', [/route-table\.mjs: .*apps\/scenaria/]],
+  ['libs/scenaria', [/route-table\.mjs: .*libs\/scenaria/]],
   ['.github', [/route-table\.mjs: .*\.github/]],
 ]) {
   test(`renaming ${folder} fails the guard`, () => {

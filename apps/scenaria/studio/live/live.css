@@ -1,0 +1,44 @@
+.live-board img { display: block; width: 100%; max-height: calc(100dvh - 180px); object-fit: contain; }
+.workspace:has(.live-build-status) { grid-template-rows: minmax(44px, auto) minmax(0, 1fr); }
+.live-build-status { min-width: 0; display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px 14px; padding: 7px 0; }
+.live-build-status p { margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.scene-editor .chat-content .project-info { padding: 0; }
+.scene-editor .user-menu { margin-left: 14px; }
+.live-marks { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
+.scene-layer .live-flag { flex: none; width: 24px; color: #ffcb63; }
+.live-issue { display: grid; gap: 6px; border-left: 2px solid #ffcb63; padding-left: 10px; }
+.live-prompt { display: block; width: 100%; margin-top: 6px; padding: 8px; resize: vertical; font: inherit; color: var(--text); background: var(--well); border: 1px solid var(--line-strong); border-radius: 6px; }
+.live-actions:empty { display: none; }
+.live-actions { border-bottom: 1px solid var(--line); }
+.live-actions input[type=range] { accent-color: var(--accent); }
+.scene-editor .chat-content .ember-button { white-space: normal; height: auto; min-height: 32px; overflow-wrap: anywhere; }
+.scene-editor .app-bar .brand { text-decoration: none; color: var(--text); }
+/* Drawing a shape change. The pad covers the board, at the prop's source scale. */
+/* It takes the whole canvas area, not only the scene's frame, so a small prop is large enough to draw on. */
+.scene-board:has(> .shape-step) { position: static; }
+.workbench-grid:has(.shape-step) { position: relative; }
+.shape-step { position: absolute; inset: 0; z-index: 1; background: #242120; }
+.shape-step .shape-pad { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+.shape-step[data-view="review"] .shape-pad { cursor: default; }
+.shape-step[data-busy="true"] .shape-pad { cursor: progress; }
+.shape-part { position: absolute; border: 2px solid var(--workbench-preview, #6fd3e8); background: #6fd3e81f; pointer-events: none; }
+.shape-part::after { content: "Part to stretch"; position: absolute; left: 0; top: -20px; font-size: 11.5px; font-weight: 600; white-space: nowrap; color: var(--workbench-preview, #6fd3e8); }
+.shape-part:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.shape-controls { display: grid; gap: 12px; }
+.shape-controls blockquote { margin: 0; padding-left: 9px; border-left: 2px solid var(--line-strong); color: var(--text); font-size: 13px; }
+.shape-controls progress { width: 100%; accent-color: var(--accent); }
+.scene-fields .shape-quiet { margin: 0; font-size: 12.5px; }
+.scene-fields .shape-warning { margin: 0; border-left: 3px solid #ffcb63; padding: 2px 0 2px 9px; font-size: 12.5px; }
+.scene-fields .shape-note { margin: 0; border: 1px solid #ffcb63; border-radius: 6px; padding: 6px 8px; color: #ffcb63; font-size: 12.5px; }
+.scene-fields .shape-note:empty { margin-top: -12px; border: 0; padding: 0; }
+.shape-field { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
+.shape-swatches { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.shape-swatches button { width: 28px; height: 28px; border-radius: 7px; border: 2px solid var(--line-strong); cursor: pointer; padding: 0; }
+.shape-swatches button[aria-pressed="true"] { border-color: var(--text); box-shadow: 0 0 0 2px var(--accent); }
+.shape-swatches button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.scene-fields .shape-swatches input[type=color] { width: 34px; height: 28px; padding: 0; border: 2px solid var(--line-strong); border-radius: 7px; background: none; cursor: pointer; }
+.shape-swatches label { display: inline-flex; gap: 6px; align-items: center; }
+.scene-fields .shape-check { display: flex; gap: 8px; align-items: center; font-size: 12.5px; }
+.shape-check input { width: 16px; height: 16px; }
+.conversation-why { display: block; margin-top: 2px; }
+.workbench-grid .artboard-image:has(> .shape-step) { outline: 0; box-shadow: none; }

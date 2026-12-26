@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#242120" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/assets/scenaria-32.png" />
+    <link rel="icon" type="image/svg+xml" sizes="any" href="/assets/scenaria-icon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/assets/scenaria-apple-touch.png" />
+    <link rel="manifest" href="/assets/scenaria.webmanifest" />
+    <title>Scenaria · Lantern garden</title>
+    <style>
+      body { background: #171617; color: #f5efe6; font: 14px system-ui; margin: 5vh auto; width: min(94vw, 960px) }
+      h1 { font-size: 22px }
+      nav { display: flex; flex-wrap: wrap; gap: 6px }
+      button { font: inherit; background: #302d2b; color: inherit; border: 1px solid #494441;
+        padding: 7px 12px; border-radius: 5px; cursor: pointer }
+      button[aria-pressed=true] { background: #ff8a2b; color: #171617 }
+      canvas { display: block; margin: 16px auto; max-width: 100%; image-rendering: pixelated; background: #262427 }
+      input { width: 100%; accent-color: #ff8a2b }
+      summary { cursor: pointer; color: #ffb578 }
+      pre { line-height: 1.5 }
+    </style>
+  </head>
+  <body>
+    <h1>Lantern garden</h1>
+    <nav aria-label="Views">
+      <button>Painting</button><button>Exact reels</button><button>Scene</button>
+      <button>Compare</button><button>Crop</button><button>Isolate</button>
+      <button>Transform</button><button>Hide pair</button><button>Taller lantern</button>
+      <button>Resampled</button>
+    </nav>
+    <canvas width="320" height="180" aria-label="Garden preview"></canvas>
+    <input type="range" aria-label="Comparison split" value="50" hidden />
+    <p>Click the canvas to inspect a layer. <output></output></p>
+    <details><summary>Reel measurements</summary><pre></pre></details>
+    <script type="module" src="./renderer.ts"></script>
+  </body>
+</html>

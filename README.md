@@ -5,12 +5,12 @@ Slotbench is a family of products for slot games. This repository holds:
 | Product | What it is | Where |
 | --- | --- | --- |
 | [Emotiona](#emotiona) | A studio for exploring slot math. | [`apps/emotiona`](apps/emotiona), [`libs/emotiona`](libs/emotiona) |
+| [Scenaria](#scenaria) | Prompt-driven scene creation and art direction for slot games. | [`apps/scenaria`](apps/scenaria), [`libs/scenaria`](libs/scenaria) |
 | [Slotbench landing page](#slotbench-landing-page) | One page with an early-access signup. | [`apps/site`](apps/site) |
 | [Shared interface library](#shared-interface-library) | Interface parts for the products, with a Storybook. | [`libs/shared/ui`](libs/shared/ui) |
 
 Mechanaria, a slot game engine, is in development under its
-[plan](docs/plans/mechanaria-engine.md). Scenaria lives in
-[its own repository](https://github.com/octadecimal/scenaria) for now.
+[plan](docs/plans/mechanaria-engine.md).
 
 Contributors and agents start with the [contributor instructions](AGENTS.md).
 
@@ -187,6 +187,21 @@ step through a retained round in **Round replay**. Choose Verified or Developmen
 when eligible, then select **Verify and download**. The optional reports can be
 omitted. The [consumer example](libs/emotiona/export/README.md) reopens the
 downloaded archive.
+
+## Scenaria
+
+An artist turns a prompt into a slot game scene and arranges and repaints its
+parts. The hosted instance is at [www.scenaria.app](https://www.scenaria.app).
+
+To try it with sample data, sign in as `artist` with the password `test`:
+
+```sh
+corepack pnpm exec nx run scenaria:build
+cd apps/scenaria
+node --import tsx tests/home-preview.ts 4315
+```
+
+The [app's README](apps/scenaria/README.md) has its checks and other previews.
 
 ## Slotbench landing page
 

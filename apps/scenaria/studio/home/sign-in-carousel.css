@@ -1,0 +1,417 @@
+.sign-in-carousel {
+  --car-stage: 236px;
+  --car-cycle: 5200ms;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  line-height: 20px;
+  container-type: inline-size;
+  animation: car-arrive .3s ease;
+}
+.sign-in-carousel svg { flex: none; display: block; }
+.car-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px 10px; }
+.car-eyebrow {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 16px;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+}
+.car-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 4px;
+  background: var(--raised);
+  color: var(--secondary);
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 1;
+  white-space: nowrap;
+}
+.car-stage {
+  position: relative;
+  height: var(--car-stage);
+  margin: 0 16px;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--well);
+}
+.car-slide {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 14px 18px;
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity .45s ease, transform .45s ease;
+  pointer-events: none;
+}
+.car-slide.on { opacity: 1; transform: none; }
+.car-foot { display: flex; align-items: center; gap: 12px; min-height: 66px; padding: 12px 16px; }
+.car-captions { display: grid; flex: 1; min-width: 0; }
+.car-captions > div { grid-area: 1 / 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.car-captions > .car-caption-space { visibility: hidden; }
+.car-captions strong { font-size: 15px; letter-spacing: -.1px; }
+.car-captions span { color: var(--secondary); font-size: 12px; font-weight: 550; line-height: 16px; }
+.car-playback.ember-button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--sign-in-control);
+  height: var(--sign-in-control);
+  padding: 0;
+}
+.car-playback.ember-button:disabled { opacity: .42; cursor: default; }
+.car-tabs { display: flex; border-top: 1px solid var(--line); }
+.car-tab {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--line);
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.car-tab:first-child { border-left: 0; }
+.car-tab:is(:hover, [aria-selected="true"]) { color: var(--text); }
+.ember .car-tab:focus-visible { outline-offset: -2px; }
+.car-tab-number { color: var(--muted); }
+.car-progress { position: absolute; left: 0; bottom: 0; width: 0; height: 2px; background: var(--accent); }
+[aria-selected="true"] > .car-progress { width: 100%; animation: car-progress var(--car-cycle) linear; }
+.is-waiting .car-progress { animation-play-state: paused; }
+.is-stopped .car-progress { animation: none; }
+
+/* Scenes. Every rule outside .play describes the finished picture, which is
+   what a stopped carousel shows. Animations only describe how it got there. */
+.scn-art { position: absolute; }
+.car-stage { font-size: 11px; line-height: 16px; }
+.car-stage :is(i, em) { font-style: normal; }
+.car-stage :is(b, strong) { font-weight: 600; }
+.scn-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.scn-label { color: var(--muted); }
+.scn-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 700;
+  white-space: nowrap;
+}
+.scn-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px 0 6px;
+  border-radius: 6px;
+  background: var(--text);
+  color: var(--accent-ink);
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px rgb(0 0 0 / .45);
+}
+.scn-check { width: 13px; height: 13px; }
+.scn-check path { fill: none; stroke: #a8421a; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; }
+.scn-pointer { fill: #fffaf5; stroke: #241914; stroke-width: 1.2; stroke-linejoin: round; }
+.scn-split { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; gap: 14px; }
+.scn-board {
+  position: relative;
+  flex: 0 1 calc((var(--car-stage) - 28px) * 16 / 9);
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 6px;
+  outline: 1px solid var(--line-strong);
+  background: #1f1a18;
+  box-shadow: 0 10px 24px rgb(0 0 0 / .35);
+}
+.scn-board > svg { width: 100%; height: auto; }
+.scn-side { flex: 0 0 116px; display: grid; gap: 8px; }
+.scn-lines { fill: none; stroke: var(--accent); stroke-width: 1.4; stroke-linejoin: round; stroke-linecap: round; opacity: .55; }
+.play .scn-flicker { animation: scn-flicker 2.6s ease-in-out infinite alternate; }
+.play .scn-embers circle {
+  animation: scn-ember 4.2s linear calc(var(--i) * -.83s) infinite;
+}
+.scn-embers { opacity: .8; }
+
+/* 01 · Prompt */
+.scn-prompt { position: absolute; inset: 0; }
+.scn-sketch { width: 100%; height: 100%; }
+.scn-sketch .scn-lines path, .scn-sketch .scn-lines circle { stroke-dasharray: 1; }
+.scn-tint { opacity: .8; }
+.scn-composer {
+  position: absolute;
+  inset: auto 18px 14px;
+  display: grid;
+  gap: 8px;
+  max-width: 492px;
+  margin-inline: auto;
+  padding: 9px 10px 9px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 0 10px 26px rgb(0 0 0 / .4);
+}
+.scn-composer p { min-width: 0; font-size: 12px; line-height: 18px; }
+.scn-composer b { display: inline-block; font-weight: 400; }
+.scn-composer i { position: relative; }
+.scn-composer u { display: inline-block; width: 1.5px; height: 13px; margin-left: -2px; background: var(--accent); vertical-align: -2px; }
+.play .scn-composer i { animation: scn-appear 1ms calc(var(--i) * 30ms + .3s) both; }
+.play .scn-composer i::after {
+  content: "";
+  position: absolute;
+  right: -2px;
+  bottom: 0;
+  width: 1.5px;
+  height: 13px;
+  background: var(--accent);
+  opacity: 0;
+  animation: scn-caret 34ms calc(var(--i) * 30ms + .3s) steps(1);
+}
+.play .scn-composer u { animation: scn-appear 1ms 2.45s backwards, scn-blink 1s 2.45s steps(1) infinite; }
+.play .scn-sketch .scn-lines > * { animation: scn-draw 1s calc(var(--i) * 30ms + .3s) ease-out both; }
+.play .scn-tint { animation: scn-appear 1.4s 3.3s ease both; }
+.play .scn-generate { animation: scn-enable .3s 2.6s both, scn-press .35s 3.1s; }
+
+/* 02 · Concept */
+.scn-approved { position: absolute; right: 8px; bottom: 8px; }
+.scn-thumb { display: grid; gap: 3px; color: var(--muted); }
+.scn-thumb svg { width: 100%; height: auto; border-radius: 4px; outline: 1px solid var(--line-strong); }
+.scn-picked { color: var(--text); }
+.scn-picked svg { outline: 2px solid var(--accent); }
+.scn-review .scn-side { flex-basis: 92px; gap: 6px; }
+.scn-other svg { filter: hue-rotate(196deg) saturate(.62) brightness(.92); }
+.scn-build svg { position: absolute; right: 2px; bottom: -8px; width: 13px; height: 18px; opacity: 0; }
+.scn-strokes path { stroke-dasharray: 1; }
+.play .scn-strokes path { animation: scn-draw 2.1s .35s cubic-bezier(.4, .1, .4, 1) both; }
+.play .scn-strokes path:last-child { animation-duration: 2.4s; animation-delay: .45s; }
+.play .scn-review .scn-embers { animation: scn-appear .6s 2.4s both; }
+.play .scn-picked { animation: scn-rise .4s 2.1s both; }
+.play .scn-other { animation: scn-rise .4s 2.25s both; }
+.play .scn-build { animation: scn-rise .4s 2.4s both, scn-press .35s 3.4s; }
+.play .scn-build svg { animation: scn-click 1.5s 2.6s both; }
+.play .scn-approved { animation: scn-pop .4s 3.65s cubic-bezier(.2, 1.4, .4, 1) both; }
+.play .scn-approved path { animation: scn-draw .3s 3.9s both; }
+
+/* 03 · Layers. The planes separate like scenery flats on a stage. */
+.scn-layers { --plane: 262px; --depth: 44px; gap: 8px; }
+.scn-stage { flex: 1; display: grid; place-items: center; height: 100%; perspective: 900px; }
+.scn-sway, .scn-stack { width: var(--plane); aspect-ratio: 16 / 9; transform-style: preserve-3d; }
+.scn-stack { position: relative; transform: rotateX(-7deg) rotateY(38deg); }
+.scn-stack svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 4px;
+  outline: 1px solid rgb(255 217 176 / .38);
+  background: rgb(255 170 96 / .03);
+  transform: translateZ(calc((var(--i) - 2) * var(--depth)));
+}
+.scn-layers ol { flex: 0 0 112px; display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.scn-layers li { display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 8px; border-radius: 5px; color: var(--secondary); }
+.scn-layers .layer-mark { flex: none; width: 9px; height: 9px; }
+.play .scn-stack { animation: scn-turn 1.3s .7s cubic-bezier(.5, 0, .15, 1) both; }
+.play .scn-stack svg {
+  animation: scn-separate 1.3s .7s cubic-bezier(.5, 0, .15, 1) both,
+    scn-lit .8s calc((4 - var(--i)) * .5s + 2.2s) ease-in-out;
+}
+.play .scn-sway { animation: scn-sway 5s 2s ease-in-out infinite; }
+.play .scn-layers li {
+  animation: scn-slide .35s calc((4 - var(--i)) * .09s + 1.2s) both,
+    scn-row .8s calc((4 - var(--i)) * .5s + 2.2s) ease-in-out;
+}
+
+/* 04 · Arrange */
+.scn-inspector { gap: 3px; }
+.scn-inspector strong { color: var(--muted); font-size: 11px; }
+.scn-inspector strong:not(:first-child) { margin-top: 5px; }
+.scn-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 21px;
+  padding: 0 7px;
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--secondary);
+}
+.scn-field em { color: var(--muted); }
+.scn-field b { position: relative; color: var(--text); }
+.scn-field b em { color: inherit; }
+.scn-field s { position: absolute; right: 0; opacity: 0; text-decoration: none; }
+.scn-second { background: var(--raised); box-shadow: inset 2px 0 var(--accent); color: var(--text); }
+.scn-move { transform: translate(84px, 158px); }
+.scn-size { transform: scale(1.15); }
+.scn-hide { opacity: 0; }
+.scn-ghost rect { fill: none; stroke: #fffaf5; stroke-width: 1.2; stroke-dasharray: 4 3; }
+.scn-select { opacity: 0; }
+.scn-select > :first-child { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+.scn-handle { fill: #fffaf5; stroke: var(--accent); }
+.scn-cursor { transform: translate(286px, 112px); }
+.scn-reveal { fill: none; stroke: #ffe0b3; stroke-width: 1.4; opacity: 0; }
+.play .scn-move { animation: scn-move 5s both; }
+.play .scn-size { animation: scn-size 5s both; }
+.play .scn-select { animation: scn-select 5s both; }
+.play .scn-cursor { animation: scn-travel 5s ease-in-out both; }
+.play .scn-reveal { animation: scn-reveal 1.3s 2.05s ease-out; transform-box: fill-box; transform-origin: center; }
+.play .scn-hide { animation: scn-hide .35s 4s both; }
+.play .scn-ghost { animation: scn-appear .2s 3.55s both; }
+.play .scn-second { animation: scn-row-on .2s 3.55s backwards; }
+.play .scn-first { animation: scn-row-off 3.55s steps(1); }
+.play .scn-second em { animation: scn-appear .2s 4s both; }
+.play .scn-field b { --edit: 1.5s; }
+.play .scn-scale b { --edit: 2.8s; }
+.play .scn-field s:first-child { animation: scn-hold var(--edit) steps(1); }
+.play .scn-field s:nth-child(2) { animation: scn-hold calc(3.55s - var(--edit)) var(--edit) steps(1); }
+.play .scn-field b em { animation: scn-appear 1ms 3.55s both; }
+
+/* 05 · Refine */
+.scn-close { flex: 0 0 calc(var(--car-stage) - 28px); }
+.scn-close > svg:not(:first-child) { position: absolute; inset: 0; }
+.scn-corners path { fill: none; stroke: #fffaf5; stroke-width: 1.4; }
+.scn-divider { position: absolute; inset: 0 auto 0 0; width: 2px; margin-left: -1px; background: var(--text); box-shadow: 0 0 0 1px rgb(0 0 0 / .5); opacity: 0; }
+.scn-divider::after {
+  content: "";
+  position: absolute;
+  inset: 50% auto auto 50%;
+  width: 12px;
+  height: 20px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: var(--raised);
+  translate: -50% -50%;
+}
+.scn-chat { flex: 0 1 250px; min-width: 0; display: grid; gap: 10px; }
+.scn-bubble { justify-self: end; max-height: 44px; overflow: hidden; padding: 6px 10px; border-radius: 10px 10px 3px; background: var(--raised); font-size: 12px; }
+.scn-work { opacity: 0; }
+.scn-work i { display: block; height: 4px; overflow: hidden; border-radius: 3px; background: var(--line); }
+.scn-work b { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.scn-variants { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.scn-variant { overflow: hidden; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--panel); }
+.scn-variant svg { width: 100%; height: 82px; object-fit: cover; }
+.scn-variant span { display: grid; padding: 4px 8px 5px; color: var(--muted); white-space: nowrap; }
+.scn-variant strong { color: var(--text); }
+.scn-new { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.scn-new span { color: var(--accent); }
+.play .scn-bubble { animation: scn-rise .4s .3s both; }
+.play .scn-work { animation: scn-hold 1.5s .8s steps(1); }
+.play .scn-work b { animation: scn-grow 1.3s .9s cubic-bezier(.3, .2, .3, 1) both; }
+.play .scn-corners { animation: scn-appear .3s .6s both; }
+.play .scn-after { animation: scn-sweep 2s 2.4s cubic-bezier(.6, 0, .3, 1) both; }
+.play .scn-divider { animation: scn-divide 2s 2.4s cubic-bezier(.6, 0, .3, 1) both; }
+.play .scn-variant { animation: scn-rise .4s .5s both; }
+.play .scn-new { animation: scn-rise .4s 2.2s both, scn-chosen .3s 4.3s backwards; }
+
+@keyframes car-arrive { from { opacity: 0; } }
+@keyframes car-progress { from { width: 0; } }
+@keyframes scn-appear { from { opacity: 0; } }
+@keyframes scn-hold { from, to { opacity: 1; } }
+@keyframes scn-rise { from { opacity: 0; transform: translateY(6px); } }
+@keyframes scn-slide { from { opacity: 0; transform: translateX(-6px); } }
+@keyframes scn-pop { from { opacity: 0; transform: translateY(4px) scale(.7); } }
+@keyframes scn-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes scn-press { 50% { transform: scale(.94); } }
+@keyframes scn-enable { from { background: var(--raised); color: var(--muted); } }
+@keyframes scn-caret { from { opacity: 1; } to { opacity: 0; } }
+@keyframes scn-blink { 50% { opacity: 0; } }
+@keyframes scn-flicker { 0% { opacity: .72; } 38% { opacity: 1; } 55% { opacity: .84; } 100% { opacity: 1; } }
+@keyframes scn-ember {
+  from { opacity: 0; transform: translate(0, 0); }
+  20%, 60% { opacity: 1; }
+  to { opacity: 0; transform: translate(10px, -64px); }
+}
+@keyframes scn-click {
+  from { opacity: 0; transform: translate(-46px, -40px); }
+  25% { opacity: 1; }
+  50%, 80% { opacity: 1; transform: none; }
+  to { opacity: 0; }
+}
+@keyframes scn-turn { from { transform: rotateX(0) rotateY(0); } }
+@keyframes scn-separate { from { transform: none; outline-color: transparent; } }
+@keyframes scn-lit { 40%, 60% { outline-color: var(--accent); filter: brightness(1.22); } }
+@keyframes scn-row { 40%, 60% { background: var(--raised); color: var(--text); box-shadow: inset 2px 0 var(--accent); } }
+@keyframes scn-sway { 50% { transform: rotateY(-7deg); } }
+@keyframes scn-travel {
+  0%, 4% { transform: translate(176px, 172px); }
+  15%, 20% { transform: translate(43px, 106px); }
+  42%, 45% { transform: translate(87px, 106px); }
+  51%, 53% { transform: translate(111px, 67px); }
+  60%, 62% { transform: translate(115px, 54px); }
+  71%, 100% { transform: translate(286px, 112px); }
+}
+@keyframes scn-move {
+  0%, 20% { transform: translate(40px, 158px); animation-timing-function: ease-in-out; }
+  42%, 100% { transform: translate(84px, 158px); }
+}
+@keyframes scn-size {
+  0%, 53% { transform: scale(1); animation-timing-function: ease-in-out; }
+  60%, 100% { transform: scale(1.15); }
+}
+@keyframes scn-select { 0%, 15% { opacity: 0; } 17%, 69% { opacity: 1; } 71%, 100% { opacity: 0; } }
+@keyframes scn-reveal { from { opacity: 0; transform: scale(.5); } 30% { opacity: .9; } to { opacity: 0; transform: scale(1.25); } }
+@keyframes scn-hide { from { opacity: 1; } }
+@keyframes scn-row-on { from { background: var(--panel); box-shadow: inset 0 0 var(--accent); color: var(--secondary); } }
+@keyframes scn-row-off { from, to { background: var(--raised); box-shadow: inset 2px 0 var(--accent); color: var(--text); } }
+@keyframes scn-grow { from { width: 0; } }
+@keyframes scn-sweep { from { clip-path: inset(0 0 0 100%); } 45%, 55% { clip-path: inset(0 0 0 50%); } to { clip-path: inset(0); } }
+@keyframes scn-divide {
+  from { left: 100%; opacity: 0; }
+  8% { opacity: 1; }
+  45%, 55% { left: 50%; opacity: 1; }
+  92% { opacity: 1; }
+  to { left: 0; opacity: 0; }
+}
+@keyframes scn-chosen { from { border-color: var(--line-strong); box-shadow: 0 0 0 1px transparent; } }
+
+@container (max-width: 440px) {
+  .car-tab-number { display: none; }
+}
+@media (max-width: 640px) {
+  .sign-in-carousel { --car-stage: 164px; }
+  .car-chip { height: 22px; font-size: 12px; }
+  .car-tab { height: 44px; }
+  .car-tab-number { display: none; }
+  .scn-composer { inset: auto 8px 8px; }
+  .scn-review .scn-side, .scn-inspector { display: none; }
+  .scn-layers { --plane: 144px; --depth: 26px; }
+  .scn-layers li { height: 23px; }
+  .scn-chat { gap: 5px; }
+  .scn-bubble { max-height: 40px; padding: 4px 9px; font-size: 11px; }
+  .scn-variant svg { height: 36px; }
+}
+@container (max-width: 344px) {
+  .scn-close { flex-basis: 104px; }
+  .scn-variant svg { height: 32px; }
+}
+@container (max-width: 300px) {
+  .car-stage { margin: 0 12px; }
+  .car-slide { padding: 12px 10px; }
+  .scn-layers { --plane: 104px; --depth: 20px; }
+  .scn-layers ol { flex-basis: 104px; }
+  .scn-variant span { padding-inline: 5px; }
+  .scn-row .scn-label { display: none; }
+  .scn-row { justify-content: flex-end; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sign-in-carousel, .sign-in-carousel *, .sign-in-carousel *::before, .sign-in-carousel *::after { animation: none !important; transition: none !important; }
+}

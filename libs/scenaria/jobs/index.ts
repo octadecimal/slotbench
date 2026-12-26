@@ -1,0 +1,236 @@
+import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import { z } from 'zod';
+import { hasFile } from '../artwork/index.ts';
+import { BuiltScene } from '../contracts/scene.ts';
+import {
+  ChatMessage, ChatPage, JobPayload, JobResult, JobSnapshot, JobView, ProjectEvent,
+  type JobControl,
+} from '../contracts/jobs.ts';
+import {
+  appendEvent, latestSequence, type Migration, type Snapshot, type Transaction,
+} from '../persistence/src/index.ts';
+import {
+  controlJob, enqueue, getJob, InvalidTransition, jobByRequest, projectJobs, retryWarning, type Job,
+} from '../queue/index.ts';
+
+export const jobMigrations: readonly Migration[] = [{
+  id: 1300,
+  sql: `
+    CREATE TABLE project_chat (
+      project TEXT NOT NULL, sequence INTEGER NOT NULL, entry TEXT NOT NULL,
+      issue TEXT GENERATED ALWAYS AS (entry ->> '$.message.issueId'),
+      PRIMARY KEY (project, sequence), UNIQUE (project, issue),
+      FOREIGN KEY (project, sequence) REFERENCES event_journal(project, sequence)
+    ) STRICT;
+    CREATE TABLE job_results (
+      project TEXT NOT NULL, job TEXT NOT NULL, result TEXT NOT NULL,
+      PRIMARY KEY (project, job)
+    ) STRICT;
+    CREATE TABLE issue_retries (
+      project TEXT NOT NULL, issue TEXT NOT NULL, job TEXT NOT NULL,
+      PRIMARY KEY (project, issue),
+      FOREIGN KEY (project, issue) REFERENCES project_chat(project, issue)
+    ) STRICT;
+  `,
+}];
+
+export class MissingReference extends Error {}
+
+function requireJob(tx: Snapshot, project: string, id: string) {
+  const job = getJob(tx, project, id);
+  if (!job) throw new MissingReference();
+  return job;
+}
+
+// Each issueId identifies one published report, even if the same flaw persists.
+// Use reportIssue for fresh IDs. A retry's input ID only locates its source report.
+export function appendChat(tx: Transaction, project: string, jobId: string, input: ChatMessage) {
+  const { requestId, attempt, comparisonId } = requireJob(tx, project, jobId);
+  // Comparison issues are inspectable, but never offer a single-member rerun.
+  const message = ChatMessage.parse(comparisonId && input.kind === 'issue'
+    ? { ...input, kind: 'comparisonIssue' } : input);
+  const entry = { jobId, requestId, comparisonId, attempt, message };
+  const sequence = appendEvent(tx, project, JSON.stringify({ type: 'chat', ...entry }));
+  tx.run('INSERT INTO project_chat(project, sequence, entry) VALUES (?, ?, ?)',
+    project, sequence, JSON.stringify(entry));
+}
+
+type IssueDetails = Omit<Extract<ChatMessage, { kind: 'issue' }>, 'kind' | 'issueId'>;
+
+export function reportIssue(tx: Transaction, project: string, jobId: string, details: IssueDetails) {
+  const issueId = randomUUID();
+  appendChat(tx, project, jobId, { ...details, kind: 'issue', issueId });
+  return issueId;
+}
+
+export function chatHistory(tx: Snapshot, project: string, before = Number.MAX_SAFE_INTEGER, limit = 50) {
+  const rows = tx.all(`SELECT sequence, entry FROM project_chat
+    WHERE project = ? AND sequence < ? ORDER BY sequence DESC LIMIT ?`, project, before, limit + 1);
+  const entries = rows.slice(0, limit).reverse().map(row => ({
+    sequence: row.sequence, ...JSON.parse(String(row.entry)),
+  }));
+  return ChatPage.parse({ entries, before: rows.length > limit ? entries[0].sequence : null });
+}
+
+function checkFiles(tx: Snapshot, project: string, ids: string[]) {
+  if (ids.some(id => !hasFile(tx, project, id))) throw new MissingReference();
+}
+
+function projectRevision(tx: Snapshot, project: string, revision: string) {
+  const row = tx.get(`SELECT document FROM scene_revisions r JOIN scenes s ON r.scene = s.id
+    WHERE s.project_id = ? AND r.id = ?`, project, revision);
+  if (!row) throw new MissingReference();
+  return BuiltScene.parse(JSON.parse(String(row.document)));
+}
+
+// Call in the worker's guarded publication transaction. A staged build may update previews.
+export function publishResult(tx: Transaction, project: string, jobId: string, input: JobResult) {
+  requireJob(tx, project, jobId);
+  const result = JobResult.parse(input);
+  switch (result.kind) {
+    case 'concept':
+      checkFiles(tx, project, [result.conceptId, ...result.thumbnailId ? [result.thumbnailId] : []]);
+      break;
+    case 'buildPreview': checkFiles(tx, project, result.previews); break;
+    case 'build':
+      projectRevision(tx, project, result.revisionId);
+      checkFiles(tx, project, result.previews);
+      break;
+    case 'candidate': checkFiles(tx, project, [result.variantId]); break;
+  }
+  tx.run(`INSERT INTO job_results(project, job, result) VALUES (?, ?, ?)
+    ON CONFLICT(project, job) DO UPDATE SET result = excluded.result`, project, jobId, JSON.stringify(result));
+  appendEvent(tx, project, JSON.stringify({ type: 'result', jobId, result }));
+}
+
+function view(tx: Snapshot, job: Job) {
+  const { projectId, id, requestId, state, progress, attempt, pauseRequested } = job;
+  const row = tx.get('SELECT result FROM job_results WHERE project = ? AND job = ?', projectId, id);
+  return JobView.parse({ id, requestId, ...(job.comparisonId && { comparisonId: job.comparisonId }), state, progress, attempt, pauseRequested,
+    warning: state === 'interrupted' ? retryWarning : null, result: row ? JSON.parse(String(row.result)) : null });
+}
+
+export function readJob(tx: Snapshot, project: string, jobId: string) {
+  return view(tx, requireJob(tx, project, jobId));
+}
+
+export function snapshot(tx: Snapshot, projectId: string) {
+  const comparisons = tx.all('SELECT receipt FROM comparison_groups WHERE project=? ORDER BY rowid', projectId)
+    .map(row => JSON.parse(String(row.receipt)));
+  // Method cards persist beyond the current Chat page.
+  const comparisonIssues = comparisons.length ? tx.all(`SELECT sequence, entry FROM project_chat
+    WHERE project=? AND issue IS NOT NULL AND entry ->> '$.message.kind'='comparisonIssue'
+    ORDER BY sequence`, projectId).map(row => ({ sequence: row.sequence, ...JSON.parse(String(row.entry)) })) : [];
+  return JobSnapshot.parse({
+    ...(comparisons.length && { comparisons }),
+    ...(comparisonIssues.length && { comparisonIssues }),
+    projectId, jobs: projectJobs(tx, projectId).map(job => view(tx, job)),
+    chat: chatHistory(tx, projectId), cursor: latestSequence(tx, projectId),
+  });
+}
+
+export function requestMessage(input: JobPayload, requestId: string): ChatMessage {
+  switch (input.kind) {
+    case 'concept': return { kind: 'prompt', prompt: input.prompt };
+    case 'build': return { kind: 'action', action: { kind: 'build', approvalId: input.approval.approvalId } };
+    case 'refine': {
+      const { change, ...target } = input;
+      return change.kind === 'prompt'
+        ? { kind: 'prompt', prompt: change.prompt, elementId: input.elementId }
+        : { kind: 'action', action: target };
+    }
+    case 'retryElement': return { kind: 'action', action: {
+      kind: 'retryElement', requestId, issueId: input.issueId, elementId: input.elementId,
+    } };
+  }
+}
+
+// Domain handlers validate their own current scene/draft before submitting a frozen input.
+export function submitJob(tx: Transaction, project: string, requestId: string, input: JobPayload,
+  checkpoint: Job['checkpoint'] = null, comparisonId?: string) {
+  const payload = JobPayload.parse(input);
+  const prior = jobByRequest(tx, project, requestId);
+  if (prior) {
+    if (prior.comparisonId !== comparisonId || !isDeepStrictEqual(prior.payload, payload)) throw new InvalidTransition();
+    return view(tx, prior);
+  }
+  // Older retries and refinements could share a never-submitted approval's
+  // request ID. Replay them above, but do not create new collisions.
+  if ((payload.kind === 'retryElement' || payload.kind === 'refine') && tx.get(
+    'SELECT 1 FROM concept_approvals WHERE project=? AND request=?', project, requestId,
+  )) throw new InvalidTransition();
+  switch (payload.kind) {
+    case 'concept': checkFiles(tx, project, payload.references); break;
+    case 'refine': {
+      const scene = projectRevision(tx, project, payload.revisionId);
+      const element = scene.hierarchy.elements.find(item => item.id === payload.elementId);
+      if (!element || !('variantId' in element) || element.variantId !== payload.variantId) {
+        throw new MissingReference();
+      }
+      checkFiles(tx, project, [payload.variantId]);
+      break;
+    }
+    case 'build':
+      if (payload.approval.projectId !== project || !tx.get(
+        'SELECT 1 FROM scenes WHERE project_id = ? AND id = ?', project, payload.approval.sceneId,
+      )) throw new MissingReference();
+      checkFiles(tx, project, [payload.approval.conceptId, ...payload.references]);
+      break;
+    case 'retryElement': {
+      const source = requireJob(tx, project, payload.jobId);
+      if (source.comparisonId) throw new InvalidTransition();
+      const flag = tx.get(`SELECT entry FROM project_chat WHERE project = ? AND issue = ?
+        AND entry ->> '$.jobId' = ? AND entry ->> '$.message.elementId' = ?`,
+      project, payload.issueId, payload.jobId, payload.elementId);
+      if (!flag) throw new MissingReference();
+      const terminal = ['completed', 'failed', 'blocked', 'cancelled'];
+      const result = view(tx, source).result;
+      if (!terminal.includes(source.state) || !result || result.kind === 'buildPreview') {
+        throw new InvalidTransition();
+      }
+      // BEGIN IMMEDIATE keeps this check and enqueue together. Interrupted
+      // retries still block every report for the same source and element.
+      const conflict = tx.get(`SELECT 1 FROM issue_retries r
+        JOIN worker_jobs w ON w.project = r.project AND w.id = r.job
+        WHERE r.project = ? AND w.job ->> '$.payload.jobId' = ?
+          AND w.job ->> '$.payload.elementId' = ?
+          AND w.state NOT IN (?, ?, ?, ?) LIMIT 1`,
+      project, payload.jobId, payload.elementId, ...terminal);
+      if (conflict) throw new InvalidTransition();
+      break;
+    }
+  }
+  const job = enqueue(tx, project, requestId, z.json().parse(payload), checkpoint, comparisonId);
+  if (payload.kind === 'retryElement') {
+    // Only the pointer changes. Old request IDs still resolve to their original jobs.
+    tx.run(`INSERT INTO issue_retries(project, issue, job) VALUES (?, ?, ?)
+      ON CONFLICT(project, issue) DO UPDATE SET job = excluded.job`, project, payload.issueId, job.id);
+  }
+  appendChat(tx, project, job.id, requestMessage(payload, requestId));
+  return view(tx, job);
+}
+
+export function changeJob(tx: Transaction, project: string, id: string, action: JobControl) {
+  const job = requireJob(tx, project, id);
+  if (action.kind === 'retryElement') {
+    const { requestId, ...retry } = action;
+    return submitJob(tx, project, requestId, { ...retry, jobId: id });
+  }
+  if (action.kind === 'dismiss' && action.attempt !== job.attempt) throw new InvalidTransition();
+  if (action.kind === 'pause' && (job.pauseRequested || job.state === 'paused')) return view(tx, job);
+  if (action.kind === 'cancel' && job.state === 'cancelled') return view(tx, job);
+  const updated = controlJob(tx, project, id, action);
+  appendChat(tx, project, id, { kind: 'action', action });
+  return view(tx, updated);
+}
+
+// Bound each poll and release the read snapshot before writing to the network.
+export function replay(tx: Snapshot, projectId: string, cursor: number) {
+  if (cursor > latestSequence(tx, projectId)) return null;
+  const rows = tx.all(`SELECT sequence, payload FROM event_journal
+    WHERE project = ? AND sequence > ? ORDER BY sequence LIMIT 64`, projectId, cursor);
+  return rows.map(row => ProjectEvent.parse({
+    projectId, sequence: row.sequence, event: JSON.parse(String(row.payload)),
+  }));
+}

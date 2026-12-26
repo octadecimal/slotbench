@@ -1,0 +1,131 @@
+{
+  "projectId": "6797086b-3fa4-47b2-95d7-605a6787ceec",
+  "ownerId": "c80bdd3e-498d-4bb9-908f-fb82093fc00d",
+  "sceneId": "6b0032b0-8817-46df-9423-641873979130",
+  "maskIds": [
+    "left-cutout",
+    "right-cutout",
+    "left-cutout-extra"
+  ],
+  "historyRevisions": [
+    "60059b4c-b69c-45e9-bce4-b44b81389ab4",
+    "861cd3e5-788c-4689-968d-05b1112285e2",
+    "77c2cdbd-d1a2-43c5-933c-18435d89a1a0",
+    "b52c3f66-e40e-4ab4-aadd-34068ba237f4"
+  ],
+  "walOnlyRevision": "b52c3f66-e40e-4ab4-aadd-34068ba237f4",
+  "walOnlyJobId": "2dacc679-6971-484c-b011-df615c3aeaef",
+  "walOnlyJobRequestId": "job-wal-only-queued",
+  "jobs": {
+    "completed": {
+      "id": "d046d43c-9cc4-40dd-bec9-6c72da5ecd19",
+      "requestId": "job-completed",
+      "before": "completed",
+      "after": "completed"
+    },
+    "paused": {
+      "id": "f528e4a0-c95e-41b1-b7ee-04910f50a22a",
+      "requestId": "job-paused",
+      "before": "paused",
+      "after": "paused"
+    },
+    "interrupted": {
+      "id": "9e6347e8-0770-48f3-af04-8b4237d235cc",
+      "requestId": "job-interrupted",
+      "before": "interrupted",
+      "after": "interrupted"
+    },
+    "blocked": {
+      "id": "21dcc8c3-b937-45c4-9f54-58a26585c08f",
+      "requestId": "job-blocked",
+      "before": "blocked",
+      "after": "blocked"
+    },
+    "failed": {
+      "id": "826a7efc-529c-4c23-abc3-62a4ab90d227",
+      "requestId": "job-failed",
+      "before": "failed",
+      "after": "failed"
+    },
+    "cancelled": {
+      "id": "89ab8b85-b794-45b9-9da2-07c7ba056308",
+      "requestId": "job-cancelled",
+      "before": "cancelled",
+      "after": "cancelled"
+    },
+    "waiting": {
+      "id": "7276a134-e725-40b1-9505-e6599f23558b",
+      "requestId": "job-waiting",
+      "before": "waiting",
+      "after": "paused"
+    },
+    "running": {
+      "id": "25bd3c3e-a3c2-48ea-bdb5-22e040890268",
+      "requestId": "job-running",
+      "before": "running",
+      "after": "interrupted"
+    },
+    "queued": {
+      "id": "8b049236-7895-4d9c-82d2-df4c4f7c9ddd",
+      "requestId": "job-queued",
+      "before": "queued",
+      "after": "paused"
+    },
+    "walOnlyQueued": {
+      "id": "2dacc679-6971-484c-b011-df615c3aeaef",
+      "requestId": "job-wal-only-queued",
+      "before": "queued",
+      "after": "paused"
+    }
+  },
+  "migrations": [
+    600,
+    700,
+    800,
+    1100,
+    1300,
+    1400,
+    1900,
+    1901,
+    1902,
+    1903,
+    1904
+  ],
+  "tables": {
+    "accounts": 1,
+    "artwork_files": 14,
+    "artwork_variants": 6,
+    "comparison_groups": 0,
+    "concept_approvals": 0,
+    "concept_drafts": 0,
+    "concept_requests": 0,
+    "event_journal": 31,
+    "issue_retries": 0,
+    "job_results": 1,
+    "project_chat": 0,
+    "projects": 1,
+    "refinements": 0,
+    "scene_receipts": 5,
+    "scene_revisions": 4,
+    "scenes": 1,
+    "schema_migrations": 11,
+    "sessions": 0,
+    "worker_jobs": 10
+  },
+  "artworkDigests": {
+    "2b32e5e9-e988-4ccc-b13a-fa4d7d3b07b9/0": "8ab0338e9de894eeda42fcc6fc74092480dfca5cb0220d12751f63b3e16e3281",
+    "2b32e5e9-e988-4ccc-b13a-fa4d7d3b07b9/1": "bbe66caf33f249d07eac1655085e3e3b570b3e9fd18c6e5918abb5dd6cce37fa",
+    "33b971bc-2587-4ae2-8648-9207fba5c129/0": "784a559f1b974e77bf81bcec69a670caabae9383fa0ddd81df48c8984c17e079",
+    "8f2cbd73-b576-42d7-a0be-397930daeb3a/0": "8ab0338e9de894eeda42fcc6fc74092480dfca5cb0220d12751f63b3e16e3281",
+    "9aa9933e-a4eb-4a65-955b-00c419535263/0": "8ab0338e9de894eeda42fcc6fc74092480dfca5cb0220d12751f63b3e16e3281",
+    "9aa9933e-a4eb-4a65-955b-00c419535263/1": "a1da289815dbc576986e25d4f6555ce51fbd9b1091a26e8b7d69dc81b84ca017",
+    "9aa9933e-a4eb-4a65-955b-00c419535263/2": "3f374f665874da5197d11b3c71c34b8fb1b87e400b13d2ddafbae5e07528004a",
+    "9aa9933e-a4eb-4a65-955b-00c419535263/3": "659c81808050e94ffbb80e47a4ea67d9de4f35dcbe7ab8b4ce1c3b093704218f",
+    "9aa9933e-a4eb-4a65-955b-00c419535263/4": "371cbb17b81375c151b7716dbe820a8fed471b21579cb33aaf58e5573d42a162",
+    "e737ccd6-90ce-4696-8db4-a6dfaee43d19/0": "8ab0338e9de894eeda42fcc6fc74092480dfca5cb0220d12751f63b3e16e3281",
+    "e737ccd6-90ce-4696-8db4-a6dfaee43d19/1": "3f374f665874da5197d11b3c71c34b8fb1b87e400b13d2ddafbae5e07528004a",
+    "e737ccd6-90ce-4696-8db4-a6dfaee43d19/2": "659c81808050e94ffbb80e47a4ea67d9de4f35dcbe7ab8b4ce1c3b093704218f",
+    "e737ccd6-90ce-4696-8db4-a6dfaee43d19/3": "371cbb17b81375c151b7716dbe820a8fed471b21579cb33aaf58e5573d42a162",
+    "f93d83cb-b4b8-4c4c-baf6-c34f200b0d25/0": "37cd41c0a1ecc0a8faddbd8c7d28c1911f0f1d66f783db7c967d5cfe80c0eacb"
+  }
+}

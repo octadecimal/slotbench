@@ -1,0 +1,48 @@
+.production .ember-button:disabled { opacity: .5; cursor: default; }
+.production .workspace-tools { gap: 8px; }
+.production .workspace-tools label { display: flex; gap: 6px; align-items: center; }
+.production .workspace-tools input { width: 95px; }
+.production input, .production progress { accent-color: var(--accent); }
+.production .production-warning { color: #ffce7a; }
+.production .layer-list .production-warning { margin-left: auto; font-size: 11px; }
+.production .production-layer { display: flex; align-items: center; gap: 8px; padding: 4px 13px; color: var(--muted); }
+.production .production-form, .production .production-tools { display: grid; gap: 12px; }
+.production .production-tools fieldset { display: grid; gap: 12px; border: 0; margin: 0; padding: 0; min-width: 0; }
+.production .production-form { border-top: 1px solid var(--line); padding-top: 12px; gap: 8px; }
+.production .production-form button:first-child { justify-self: start; border-radius: 20px; }
+.production .production-tools p:not(.production-warning) { color: var(--muted); }
+.production .production-tools input, .production .production-tools progress { display: block; margin: 5px 0 0; width: 100%; }
+.production .production-tools input[type=number], .production textarea {
+  background: var(--well);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  font: inherit;
+  color: var(--text);
+  padding: 6px 8px;
+  min-width: 0;
+}
+.production textarea { resize: vertical; width: 100%; }
+.production .production-hero, .production .production-row { display: flex; align-items: center; gap: 8px; }
+.production .production-row { flex-wrap: wrap; }
+.production .production-row label { flex: 1; min-width: 74px; }
+.production .production-hero { border-bottom: 1px solid var(--line); padding-bottom: 12px; }
+.production .production-tools canvas { max-height: 110px; object-fit: contain; background: var(--well); border-radius: 6px; }
+.production .production-hero canvas { width: 54px; }
+.production .production-board.detail { width: min(100%, calc(100dvh - 186px)); }
+.production .production-stage {
+  position: relative;
+  background: repeating-conic-gradient(#383331 0 25%, #47403c 0 50%) 0 / 24px 24px;
+}
+.production .marking { cursor: none; touch-action: none; }
+/* A captured stroke can leave the canvas. Clip the ring without clipping the comparison handle. */
+.production .production-stage:has(> .brush-ring) { overflow: clip; }
+.production .brush-ring {
+  position: absolute;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #0008;
+}
+.production .keep { color: #4cf7ca; }
+.production .remove { color: #ff809c; }

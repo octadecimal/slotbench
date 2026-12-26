@@ -1,0 +1,29 @@
+[Unit]
+Description=Scenaria single queue worker
+After=network-online.target
+ConditionPathExists=!/var/lib/scenaria/jobs.disabled
+ConditionPathExists=/var/lib/scenaria/scenaria.sqlite
+
+[Service]
+User=scenaria-worker
+Group=scenaria-data
+WorkingDirectory=/opt/scenaria/current
+EnvironmentFile=/etc/scenaria/provider.env
+Environment=SCENARIA_DATABASE=/var/lib/scenaria/scenaria.sqlite
+Environment=SCENARIA_ARTWORK_ROOT=/var/lib/scenaria/art
+ExecStartPre=+/usr/bin/node /opt/scenaria/current/dist/node/apps/scenaria/hosted/policy.js
+ExecStart=/usr/bin/node dist/node/apps/scenaria/worker/server.js
+TimeoutStopSec=infinity
+KillSignal=SIGTERM
+Restart=no
+UMask=0007
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/scenaria
+RestrictAddressFamilies=AF_UNIX AF_INET
+
+[Install]
+WantedBy=multi-user.target

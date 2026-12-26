@@ -1,0 +1,67 @@
+import { z } from 'zod';
+import { BuiltScene, Id } from '../../../../libs/scenaria/contracts/index.ts';
+import { Edit, type EditCommand } from '../../../../libs/scenaria/scene/index.ts';
+
+export const change = z.object({ target: Id, edit: Edit, expected: Edit.optional() });
+export type Change = z.infer<typeof change>;
+const entry = z.object({
+  commandId: Id, revisionId: Id, at: z.int(), changes: change.array(),
+  kind: z.enum(['manual', 'prompt', 'named', 'restore']), name: z.string().optional(), promptId: Id.optional(),
+});
+const review = z.object({ current: BuiltScene, target: BuiltScene, changes: change.array().nullable() });
+export type Entry = z.infer<typeof entry>;
+export type Review = z.infer<typeof review>;
+export type Write =
+  | { path: '/commands'; body: { command: EditCommand; confirmation?: string }; onRebase?: () => void }
+  | { path: '/history'; body: { commandId: string; expectedRevision: string; name: string } }
+  | { path: '/restore'; body: { commandId: string; expectedRevision: string; revisionId: string } };
+
+export class Rejected extends Error {
+  saved?: BuiltScene;
+}
+export const lockedRestore = 'Change the affected locks before restoring.';
+/** The saved scene moved on from the one a write was made on. */
+export function changedScene(saved: BuiltScene) {
+  const error = new Rejected('The saved scene changed. Review it before continuing.');
+  error.saved = saved;
+  return error;
+}
+
+export class AccessUnavailable extends Error {
+  static readonly hint = 'Access unavailable. Check the original account and retry.';
+}
+
+// A session-bound client supplies credentials, CSRF and the project scene URL.
+// Transport failures (including an unreadable receipt) are safe to retry.
+export function revisions(request: (path: string, body?: object) => Promise<Response>) {
+  async function send(path: string, body?: object): Promise<unknown> {
+    const response = await request(path, body);
+    if (response.ok) return response.json();
+    if (response.status === 409) {
+      const data = await response.json();
+      if (data.code === 'locked') throw new Rejected(lockedRestore);
+      throw changedScene(BuiltScene.parse(data.saved));
+    }
+    if (response.status === 400) throw new Rejected('Invalid request. Check the values and try again.');
+    if ([401, 403, 404].includes(response.status)) {
+      throw new AccessUnavailable(AccessUnavailable.hint);
+    }
+    throw new Error('Could not reach the scene service');
+  }
+  return {
+    async open() { return z.object({ scene: BuiltScene }).parse(await send('')).scene; },
+    async list() { return entry.array().parse(await send('/history')); },
+    async compare(id: string) { return review.parse(await send('/history/' + Id.parse(id))); },
+    async save(write: Write) {
+      const reply = await send(write.path, write.body);
+      if (write.path === '/history') {
+        entry.parse(reply);
+        return;
+      }
+      const receipt = z.object({ scene: BuiltScene, rebased: z.boolean().optional() }).parse(reply);
+      if (write.path === '/commands' && receipt.rebased) write.onRebase?.();
+      return receipt.scene;
+    },
+  };
+}
+export type Revisions = ReturnType<typeof revisions>;

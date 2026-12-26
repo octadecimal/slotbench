@@ -1,0 +1,36 @@
+[Unit]
+Description=Scenaria private development editor and API
+Requires=scenaria-dev-api.socket
+After=scenaria-dev-api.socket
+
+[Service]
+User=scenaria-dev-api
+Group=scenaria-dev-api
+WorkingDirectory=/opt/scenaria-dev/current
+EnvironmentFile=/etc/scenaria-dev/api.env
+ExecStart=/opt/scenaria-dev/node/bin/node dist/node/apps/hosted/dev/server.js
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=/var/lib/scenaria-dev
+PrivateNetwork=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_INET
+SystemCallFilter=~connect
+SystemCallErrorNumber=EPERM
+RestrictNamespaces=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+CPUWeight=20
+CPUQuota=100%
+MemoryMax=512M
+MemorySwapMax=128M
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,5 @@
+# One-time Switch 2 firewall transition. Destroys the outgoing table and loads
+# the rendered incoming /etc/scenaria-dev/provider.nft in a single nft -f
+# transaction. Leave SSH replies and other host tables alone.
+destroy table inet scenerra_dev
+include "/etc/scenaria-dev/provider.nft"

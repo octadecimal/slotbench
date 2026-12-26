@@ -1,0 +1,271 @@
+import 'reflect-metadata';
+import { hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto';
+import {
+  BadRequestException, ConflictException, Controller, Delete, ForbiddenException, Get,
+  HttpCode, HttpException, Module, NotFoundException, Param, Post, Req, ServiceUnavailableException, UnauthorizedException,
+} from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import { FastifyAdapter } from '@nestjs/platform-fastify';
+import rateLimit from '@fastify/rate-limit';
+import secureSession from '@fastify/secure-session';
+import { hash, verify } from '@node-rs/argon2';
+import type { FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import { Id } from '../../../libs/scenaria/contracts/index.ts';
+import type { openDatabase, Snapshot } from '../../../libs/scenaria/persistence/src/index.ts';
+import {
+  createProject, CreateProject, credentials, listProjects, ownedProject,
+  RequestConflict, revoke, sessionAccount, startSession, Username,
+} from '../../../libs/scenaria/projects/index.ts';
+import { migrateApiDatabase } from './database.ts';
+import { revisionController } from './revisions.ts';
+import { jobController } from './jobs.ts';
+import { conceptController } from './concepts.ts';
+import type { LocalDesign } from '../../../libs/scenaria/refinements/index.ts';
+import { refinementController } from './refinements.ts';
+import { hostedSignInKey, privateDevGenerationWrites, privateDevWrites, servePrivateDev } from './private-dev.ts';
+
+declare module '@fastify/secure-session' {
+  interface SessionData {
+    sessionId: string;
+    csrf: string;
+    recoveredFrom: string;
+  }
+}
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    guest: secureSession.Session;
+  }
+}
+
+const SignIn = z.strictObject({ username: Username, password: z.string().min(1).max(1024) });
+const lifetime = 8 * 60 * 60;
+
+function account(tx: Snapshot, req: FastifyRequest) {
+  const id = req.session.get('sessionId');
+  return id ? sessionAccount(tx, id) : undefined;
+}
+
+// Check the session in the same snapshot as the protected read or write.
+export function requireAccount(tx: Snapshot, req: FastifyRequest) {
+  const current = account(tx, req);
+  if (!current) throw new UnauthorizedException();
+  return current;
+}
+
+function token(session: secureSession.Session) {
+  const current = session.get('csrf');
+  if (current) return current;
+  const csrf = randomBytes(32).toString('base64url');
+  session.set('csrf', csrf);
+  return csrf;
+}
+
+function validCsrf(req: FastifyRequest) {
+  // A recovered guest token only supersedes the revoked session it came from.
+  const id = req.session.get('sessionId');
+  const session = id && req.guest.get('recoveredFrom') !== id ? req.session : req.guest;
+  const expected = session.get('csrf');
+  const supplied = req.headers['x-csrf-token'];
+  if (!expected || typeof supplied !== 'string') return false;
+  return Buffer.byteLength(expected) === Buffer.byteLength(supplied)
+    && timingSafeEqual(Buffer.from(expected), Buffer.from(supplied));
+}
+
+interface ApiOptions {
+  localDesign?: LocalDesign;
+  localComparison?: boolean;
+  localControl?: boolean;
+  localMaterialRouting?: boolean;
+  privateDevRoot?: string;
+  privateDevGenerationUser?: string | undefined;
+  buildEnabled?: boolean;
+  artworkRoot?: string;
+  db: ReturnType<typeof openDatabase>;
+  origin: string;
+  key: Buffer;
+}
+
+export async function createApi({
+  db, origin, key, artworkRoot, buildEnabled = false, privateDevRoot, privateDevGenerationUser,
+  localDesign, localComparison = false, localControl = false, localMaterialRouting = false,
+}: ApiOptions) {
+  const privateDev = privateDevRoot !== undefined;
+  const generationUser = privateDev ? Username.safeParse(privateDevGenerationUser).data : undefined;
+  const canGenerate = (name: string | undefined) => generationUser !== undefined && generationUser === name;
+  function capabilities(name?: string) {
+    if (!privateDev) return localMaterialRouting ? { localMaterialRouting: true as const } : {};
+    // Guests only see a pause notice when generation is paused for the whole site.
+    const enabled = name === undefined ? generationUser !== undefined : canGenerate(name);
+    return enabled ? {} : { generationDisabled: true as const };
+  }
+  const generationWrite = (req: FastifyRequest) => privateDevGenerationWrites.has(req.method + ' ' + req.routeOptions.url);
+  // Check hosted generation access in the same snapshot as the mutation.
+  function requireCreativeAccount(tx: Snapshot, req: FastifyRequest) {
+    const current = requireAccount(tx, req);
+    if (privateDev && generationWrite(req) && !canGenerate(current.username)) {
+      throw new ServiceUnavailableException('Generation is disabled.');
+    }
+    return current;
+  }
+  const url = new URL(origin);
+  if (url.origin !== origin || (url.protocol !== 'https:' && !origin.startsWith('http://127.0.0.1:'))) {
+    throw new Error('Expected an HTTPS origin or a loopback test origin');
+  }
+  const trial = localControl ? 'material' : localComparison ? 'appearance' : undefined;
+  if ([localDesign, localComparison, localControl].filter(Boolean).length > 1) throw new Error('Use only one local design mode');
+  if ((localDesign || trial) && (privateDev || url.hostname !== '127.0.0.1')) {
+    throw new Error('Design tests require a local API');
+  }
+  if (localMaterialRouting && (privateDev || url.hostname !== '127.0.0.1')) {
+    throw new Error('Material routing requires a local API');
+  }
+  await migrateApiDatabase(db);
+  const adapter = new FastifyAdapter({ bodyLimit: 16 * 1024 });
+  const server = adapter.getInstance();
+  // A late guest response must never overwrite the cookie issued by a newer login.
+  const cookie = { path: '/', secure: true, httpOnly: true, sameSite: 'strict', maxAge: lifetime } as const;
+  const guestKey = Buffer.from(hkdfSync('sha256', key, '', 'scenaria-guest', 32));
+  await server.register(secureSession, [
+    { sessionName: 'session', key, cookieName: '__Host-scenaria', expiry: lifetime, cookie },
+    { sessionName: 'guest', key: guestKey, cookieName: '__Host-scenaria-guest', expiry: lifetime, cookie },
+  ]);
+  // Cover 8192 escaped UTF-16 units and 32 bounded reference IDs.
+  // Keep the smaller default limit for sessions and other commands.
+  server.addHook('onRoute', route => {
+    if (route.method === 'POST' && route.url === '/projects/:project/refinements') {
+      route.bodyLimit = 1024 * 1024;
+    }
+    if (route.method === 'POST' && ['/projects/:project/jobs', '/projects/:project/comparisons', '/concepts',
+      '/projects/:project/concepts/draft'].includes(route.url)) {
+      route.bodyLimit = 96 * 1024;
+    }
+  });
+  await server.register(rateLimit, { global: false });
+  const byIp = server.createRateLimit({
+    max: 30, timeWindow: '1 minute', ...(privateDev && { keyGenerator: hostedSignInKey }),
+  });
+  const byName = server.createRateLimit({
+    max: 6, timeWindow: '1 minute',
+    keyGenerator: req => SignIn.parse(req.body).username,
+  });
+  // Unknown names must also pay the password verification cost.
+  const dummyHash = await hash(randomBytes(32));
+
+  @Controller()
+  class SessionController {
+    @Get('session')
+    current(@Req() req: FastifyRequest) {
+      const current = db.read(tx => account(tx, req));
+      if (current) return { account: current, csrfToken: token(req.session), ...capabilities(current.username) };
+      const stale = req.session.get('sessionId');
+      if (stale && req.guest.get('recoveredFrom') !== stale) {
+        req.guest.regenerate();
+        req.guest.set('recoveredFrom', stale);
+      }
+      return { account: null, csrfToken: token(req.guest), ...capabilities() };
+    }
+
+    @Post('session')
+    @HttpCode(200)
+    async signIn(@Req() req: FastifyRequest) {
+      const input = SignIn.safeParse(req.body);
+      if (!input.success) throw new BadRequestException();
+      for (const check of [byIp, byName]) {
+        const attempt = await check(req);
+        if (!attempt.isAllowed && attempt.isExceeded) throw new HttpException('Too many attempts', 429);
+      }
+      const { username, password } = input.data;
+      const record = db.read(tx => credentials(tx, username));
+      if (!await verify(record?.hash ?? dummyHash, password) || !record) throw new UnauthorizedException();
+
+      const previous = req.session.get('sessionId');
+      const id = db.write(tx => {
+        if (previous) revoke(tx, previous);
+        return startSession(tx, record.id, lifetime);
+      });
+      req.session.regenerate();
+      req.session.set('sessionId', id);
+      const current = privateDev ? db.read(tx => requireAccount(tx, req)) : { id: record.id, username };
+      return { account: current, csrfToken: token(req.session), ...capabilities(current.username) };
+    }
+
+    @Delete('session')
+    @HttpCode(204)
+    signOut(@Req() req: FastifyRequest) {
+      // A delayed Set-Cookie could erase a newer login in another tab.
+      // Revoke only the session that accompanied this request.
+      const id = req.session.get('sessionId');
+      if (id && db.read(tx => sessionAccount(tx, id))) db.write(tx => revoke(tx, id));
+    }
+  }
+
+  @Controller('projects')
+  class ProjectsController {
+    @Get()
+    list(@Req() req: FastifyRequest) {
+      return db.read(tx => listProjects(tx, requireAccount(tx, req).id));
+    }
+
+    @Get(':projectId')
+    open(@Req() req: FastifyRequest, @Param('projectId') id: string) {
+      return db.read(tx => {
+        const owner = requireAccount(tx, req);
+        const project = Id.safeParse(id).success && ownedProject(tx, owner.id, id);
+        if (!project) throw new NotFoundException();
+        return project;
+      });
+    }
+
+    @Post()
+    create(@Req() req: FastifyRequest) {
+      // Reject unauthenticated requests before validation or writer contention.
+      // Recheck inside the write in case the session expired or was revoked.
+      db.read(tx => requireAccount(tx, req));
+      const input = CreateProject.safeParse(req.body);
+      if (!input.success) throw new BadRequestException();
+      try {
+        return db.write(tx => createProject(tx, requireAccount(tx, req).id, input.data).project);
+      } catch (error) {
+        if (error instanceof RequestConflict) throw new ConflictException();
+        throw error;
+      }
+    }
+  }
+
+  @Module({ controllers: [
+    SessionController, ProjectsController, revisionController(db, requireAccount),
+    jobController(db, artworkRoot, requireCreativeAccount, localDesign, trial, localMaterialRouting),
+    conceptController(db, privateDev ? generationUser !== undefined : buildEnabled, requireCreativeAccount),
+    refinementController(db, requireCreativeAccount, localDesign, trial, localMaterialRouting),
+  ] })
+  class ApiModule {}
+
+  const app = await NestFactory.create(ApiModule, adapter, { logger: false, abortOnError: false });
+  app.useSecurityHeaders(privateDev ? {
+    contentSecurityPolicy: { directives: { 'img-src': ["'self'", 'data:', 'blob:'] } },
+  } : undefined);
+  server.addHook('onRequest', async (_req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+  });
+  if (privateDev) servePrivateDev(server, privateDevRoot);
+  app.useGlobalGuards({
+    canActivate(context) {
+      const req = context.switchToHttp().getRequest<FastifyRequest>();
+      if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return true;
+      if (req.headers.origin !== origin || !validCsrf(req)) {
+        throw new ForbiddenException();
+      }
+      if (privateDev && !privateDevWrites.has(req.method + ' ' + req.routeOptions.url)) {
+        const current = db.read(tx => requireAccount(tx, req));
+        if (!generationWrite(req) || !canGenerate(current.username)) {
+          throw new ServiceUnavailableException('Generation is disabled.');
+        }
+      }
+      return true;
+    },
+  });
+  await app.init();
+  return app;
+}

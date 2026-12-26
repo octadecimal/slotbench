@@ -1,0 +1,326 @@
+import { randomInt } from 'node:crypto';
+import { z } from 'zod';
+import { GenerationProvenance, OperationInput, Workflow } from '../contracts/index.ts';
+import { outlineDenoise } from '../shapes/index.ts';
+
+export class ProviderError extends Error {
+  readonly kind: 'unavailable' | 'missing_dependency' | 'failed' | 'interrupted';
+
+  constructor(kind: ProviderError['kind'], message: string) {
+    super(message);
+    this.name = 'ProviderError';
+    this.kind = kind;
+  }
+}
+
+const model = 'flux1-dev-fp8.safetensors';
+const settings = { steps: 20, guidance: 3.5, cfg: 1, sampler: 'euler', scheduler: 'simple', denoise: 1 };
+const latest = { id: 'flux-concept', version: 'v1' };
+const side = z.int().min(16).max(2048).multipleOf(16);
+const dimensions = z.strictObject({ width: side, height: side })
+  .refine(size => size.width * size.height <= 1_572_864);
+const text = z.string().max(8192);
+
+export const ConceptProvenance = GenerationProvenance.extend({
+  provider: z.literal('comfyui'), dimensions, prompt: text.regex(/\S/),
+  instructions: text.optional(), references: z.array(z.never()).length(0),
+  settings: z.strictObject({
+    steps: z.int().positive(), guidance: z.number(), cfg: z.number(),
+    sampler: z.string().min(1), scheduler: z.string().min(1), denoise: z.number().min(0).max(1),
+  }),
+});
+export type ConceptProvenance = z.infer<typeof ConceptProvenance>;
+
+// Only this module defines graph structure. Text is always a literal input.
+type FluxInputs = Pick<ConceptProvenance, 'prompt' | 'instructions' | 'seed' | 'dimensions' | 'settings' | 'model'>;
+function fluxV1(record: FluxInputs, prefix: string): Graph {
+  const { prompt, instructions, seed, dimensions, settings } = record;
+  return {
+    '1': { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: record.model } },
+    '2': { class_type: 'CLIPTextEncode', inputs: {
+      clip: ['1', 1], text: instructions ? prompt + '\n' + instructions : prompt,
+    } },
+    '3': { class_type: 'FluxGuidance', inputs: { conditioning: ['2', 0], guidance: settings.guidance } },
+    '4': { class_type: 'CLIPTextEncode', inputs: { clip: ['1', 1], text: '' } },
+    '5': { class_type: 'EmptySD3LatentImage', inputs: { ...dimensions, batch_size: 1 } },
+    '6': { class_type: 'KSampler', inputs: {
+      model: ['1', 0], positive: ['3', 0], negative: ['4', 0], latent_image: ['5', 0],
+      seed, steps: settings.steps, cfg: settings.cfg, sampler_name: settings.sampler,
+      scheduler: settings.scheduler, denoise: settings.denoise,
+    } },
+    '7': { class_type: 'VAEDecode', inputs: { samples: ['6', 0], vae: ['1', 2] } },
+    '8': { class_type: 'SaveImage', inputs: { images: ['7', 0], filename_prefix: prefix } },
+  };
+}
+
+export type Graph = Record<string, { class_type: string; inputs: Record<string, unknown> }>;
+const fluxNodes = ['CheckpointLoaderSimple', 'CLIPTextEncode', 'FluxGuidance', 'KSampler', 'VAEDecode', 'SaveImage'];
+export const segmenter = 'BiRefNet-general';
+const layerIds = { extract: 'biref-cut', refine: 'guided-mask', regenerate: 'flux-variant',
+  inpaint: 'flux-empty', reconstruct: 'flux-plate', reelArea: 'flux-reel-area' } as const;
+const sceneryId = 'flux-scenery';
+const artworkId = 'flux-artwork';
+const controlId = 'flux-control';
+const kontextId = 'flux-kontext';
+// The redrawn outline (D41). Its own family, so a new version never takes
+// over material requests or their upgrades.
+export const outlineId = 'flux-outline';
+
+/** Local design families. Each needs the local grant and a saved seed. */
+export function isTrialDesign(id: unknown): id is typeof controlId | typeof kontextId | typeof outlineId {
+  return id === controlId || id === kontextId || id === outlineId;
+}
+
+export function selectLayerWorkflow(kind: keyof typeof layerIds, recorded?: Workflow, choice?: 'latest'): Workflow {
+  const parsed = Workflow.optional().safeParse(recorded);
+  if (!Object.hasOwn(layerIds, kind) || !parsed.success || (choice !== undefined && choice !== 'latest')) {
+    throw new ProviderError('failed', 'Invalid layer workflow or upgrade choice');
+  }
+  const recordedId = parsed.data?.id;
+  let id: string = layerIds[kind];
+  if (kind === 'inpaint' && (recordedId === layerIds.reconstruct || recordedId === sceneryId)) id = recordedId;
+  if (kind === 'regenerate' && (recordedId === artworkId || isTrialDesign(recordedId))) {
+    id = recordedId;
+  }
+  if (parsed.data && parsed.data.id !== id) {
+    throw new ProviderError('failed', 'Mismatched layer workflow');
+  }
+  if (parsed.data && choice !== 'latest') return parsed.data;
+  if ([sceneryId, controlId, kontextId, outlineId, layerIds.reelArea].includes(id)) return { id, version: 'v1' };
+  if (id === 'biref-cut' || id === 'flux-variant') return { id, version: 'v4' };
+  const version = id === 'flux-plate' ? 'v6' : 'v2';
+  return { id, version };
+}
+
+// Automatic repairs and strategy changes use preservation prompts.
+// Keep full reference color unless the artist requests the latest graph.
+export function selectRepairWorkflow(choice?: 'latest') {
+  return selectLayerWorkflow('regenerate', { id: 'flux-variant', version: 'v1' }, choice);
+}
+
+type Entry = {
+  model: string;
+  settings: typeof settings;
+  localRedesign?: { checkpoints: string; controlnet?: string; diffusion_models?: string };
+  /** Model files of the concept-layer workflows, which have their own grant. */
+  conceptLayers?: { checkpoints: string; diffusion_models: string };
+  nodes: string[];
+  graph: (input: FluxInputs, prefix: string) => Graph;
+};
+export type CutoutProcessing = 'cutout-v1' | 'cutout-v2' | 'cutout-v4' | 'cutout-v6' | 'design-v2' | 'artwork-v2'
+  | 'design-control-v1' | 'design-kontext-v1' | 'design-outline-v1';
+type LocalProcessing =
+  | { processing: 'plate-v4' | 'plate-v8' | 'scenery-v1' | 'reel-area-v1' }
+  | { processing: CutoutProcessing; lighting: 'silhouette-v1' };
+
+const reconstruct: Entry = {
+  model, settings: { ...settings, denoise: 0.48 },
+  nodes: [...fluxNodes, 'LoadImage', 'VAEEncode', 'SetLatentNoiseMask'],
+  graph: (record, prefix) => referenceGraph(record, prefix, true),
+};
+const refine: Entry = {
+  model: 'mask-composite', settings, nodes: ['LoadImage', 'ImageToMask', 'MaskComposite', 'MaskToImage', 'SaveImage'],
+  graph: (_, prefix) => maskGraph(prefix, true),
+};
+const concept: Entry = { model, settings, graph: fluxV1, nodes: [...fluxNodes, 'EmptySD3LatentImage'] };
+const empty: Entry = {
+  model, settings: { ...settings, denoise: 0.78 }, nodes: [...fluxNodes, 'LoadImage', 'VAEEncode'],
+  graph: (record, prefix) => referenceGraph(record, prefix, false),
+};
+const extract: Entry = {
+  model: segmenter, settings, nodes: ['LoadImage', 'BiRefNetRMBG', 'MaskToImage', 'SaveImage'],
+  graph: (_, prefix) => maskGraph(prefix, false),
+};
+const segmentNodes = ['BiRefNetRMBG', 'InvertMask', 'JoinImageWithAlpha'];
+const isolatedArtwork: Entry = {
+  ...concept, nodes: [...concept.nodes, ...segmentNodes],
+  graph: (record, prefix) => segmentOutput(fluxV1(record, prefix)),
+};
+const variant: Entry = {
+  model, settings: { ...settings, denoise: 0.68 }, graph: variantGraph,
+  nodes: [...fluxNodes, 'LoadImage', 'VAEEncode', ...segmentNodes],
+};
+const guidedVariant = { ...variant, settings: { ...settings, guidance: 4, denoise: 0.74 } };
+
+const control = {
+  ...settings, guidance: 4, checkpoint: model, controlNet: 'flux1-dev-controlnet-union-pro-2.0.safetensors',
+  lowThreshold: 0.1, highThreshold: 0.3, strength: 0.7, startPercent: 0, endPercent: 0.8,
+};
+const kontext = {
+  ...settings, guidance: 2.5, checkpoint: model, unet: 'flux1-dev-kontext_fp8_scaled.safetensors', weightDtype: 'default',
+};
+const redesignNodes = [...isolatedArtwork.nodes, 'LoadImage'];
+
+const localFill: Entry = {
+  ...reconstruct,
+  graph: (record, prefix) => {
+    const scenery = record.prompt.replace(/^Empty scenery only, no props, frame, reels or symbols\. /, '');
+    const prompt = 'Continuous empty background scenery. Extend the surrounding surfaces, lighting, horizon and fine texture. '
+      + scenery;
+    return referenceGraph({ ...record, prompt }, prefix, true);
+  },
+};
+
+// Workflow versions pin both the remote graph and the local pixel algorithms.
+const layers = new Map<string, Entry & LocalProcessing>([
+  [sceneryId + '/v1', { ...concept, processing: 'scenery-v1' }],
+  [layerIds.reelArea + '/v1', {
+    model: kontext.unet, settings: kontext, processing: 'reel-area-v1', graph: kontextEdit,
+    conceptLayers: { checkpoints: model, diffusion_models: kontext.unet },
+    nodes: [...concept.nodes, 'LoadImage', 'UNETLoader', 'VAEEncode', 'ReferenceLatent'],
+  }],
+  [artworkId + '/v2', { ...isolatedArtwork, processing: 'artwork-v2', lighting: 'silhouette-v1' }],
+  ['flux-plate/v6', { ...localFill, processing: 'plate-v8' }],
+  ['flux-empty/v2', { ...empty, processing: 'plate-v4' }],
+  ['biref-cut/v4', { ...extract, processing: 'cutout-v6', lighting: 'silhouette-v1' }],
+  ['guided-mask/v2', { ...refine, processing: 'cutout-v2', lighting: 'silhouette-v1' }],
+  ['flux-variant/v1', { ...variant, processing: 'cutout-v1', lighting: 'silhouette-v1' }],
+  ['flux-variant/v2', { ...guidedVariant, processing: 'cutout-v4', lighting: 'silhouette-v1' }],
+  ['flux-variant/v4', { ...guidedVariant, processing: 'design-v2', lighting: 'silhouette-v1' }],
+  [controlId + '/v1', {
+    model, settings: control, processing: 'design-control-v1', lighting: 'silhouette-v1', graph: controlGraph,
+    localRedesign: { checkpoints: model, controlnet: control.controlNet },
+    nodes: [...redesignNodes, 'Canny', 'ControlNetLoader', 'ControlNetApplyAdvanced'],
+  }],
+  // The drawing sets the denoise that runs. The entry holds the one for a drawing without a brush stroke.
+  [outlineId + '/v1', {
+    model, settings: { ...control, denoise: outlineDenoise.stretched }, processing: 'design-outline-v1',
+    lighting: 'silhouette-v1', graph: outlineGraph, localRedesign: { checkpoints: model, controlnet: control.controlNet },
+    nodes: [...redesignNodes, 'Canny', 'ControlNetLoader', 'ControlNetApplyAdvanced', 'VAEEncode'],
+  }],
+  [kontextId + '/v1', {
+    model: kontext.unet, settings: kontext, processing: 'design-kontext-v1', lighting: 'silhouette-v1', graph: kontextGraph,
+    localRedesign: { checkpoints: model, diffusion_models: kontext.unet },
+    nodes: [...redesignNodes, 'UNETLoader', 'VAEEncode', 'ReferenceLatent'],
+  }],
+]);
+
+export function lookupLayer(workflow: Workflow) {
+  return layers.get(workflow.id + '/' + workflow.version);
+}
+
+function segment(id: string) {
+  return { class_type: 'BiRefNetRMBG', inputs: { image: [id, 0], model: segmenter,
+    mask_blur: 0, mask_offset: 0, invert_output: false, refine_foreground: false, background: 'Alpha' } };
+}
+
+function maskGraph(prefix: string, refine: boolean): Graph {
+  const channel = (channel: string) => ({ class_type: 'ImageToMask', inputs: { image: ['1', 0], channel } });
+  const combine = (operation: string, a: string, b: string) => ({ class_type: 'MaskComposite',
+    inputs: { operation, destination: [a, 0], source: [b, 0], x: 0, y: 0 } });
+  return {
+    '1': { class_type: 'LoadImage', inputs: { image: prefix + '.png' } },
+    ...(refine ? {
+      '2': channel('red'), '3': channel('green'), '4': channel('blue'),
+      '5': combine('add', '2', '3'), '6': combine('subtract', '5', '4'),
+    } : { '2': segment('1') }),
+    '7': { class_type: 'MaskToImage', inputs: { mask: refine ? ['6', 0] : ['2', 1] } },
+    '8': { class_type: 'SaveImage', inputs: { images: ['7', 0], filename_prefix: prefix } },
+  };
+}
+
+function variantGraph(record: FluxInputs, prefix: string) {
+  return segmentOutput(referenceGraph(record, prefix, false));
+}
+
+function controlGraph(record: FluxInputs, prefix: string) {
+  const graph = fluxV1(record, prefix);
+  graph['9'] = { class_type: 'LoadImage', inputs: { image: prefix + '.png' } };
+  graph['13'] = { class_type: 'ControlNetLoader', inputs: { control_net_name: control.controlNet } };
+  graph['14'] = { class_type: 'Canny', inputs: {
+    image: ['9', 0], low_threshold: control.lowThreshold, high_threshold: control.highThreshold,
+  } };
+  graph['15'] = { class_type: 'ControlNetApplyAdvanced', inputs: {
+    positive: ['3', 0], negative: ['4', 0], control_net: ['13', 0], image: ['14', 0], vae: ['1', 2],
+    strength: control.strength, start_percent: control.startPercent, end_percent: control.endPercent,
+  } };
+  graph['6']!.inputs.positive = ['15', 0];
+  graph['6']!.inputs.negative = ['15', 1];
+  return segmentOutput(graph);
+}
+
+// The altered picture supplies the edges and the starting colors.
+function outlineGraph(record: FluxInputs, prefix: string) {
+  const graph = controlGraph(record, prefix);
+  graph['5'] = { class_type: 'VAEEncode', inputs: { pixels: ['9', 0], vae: ['1', 2] } };
+  return graph;
+}
+
+function kontextGraph(record: FluxInputs, prefix: string) {
+  return segmentOutput(kontextEdit(record, prefix));
+}
+
+// Kontext edits the whole uploaded picture as the prompt asks.
+function kontextEdit(record: FluxInputs, prefix: string) {
+  // The trial checkpoint supplies CLIP and VAE only. Sample with the separate Kontext UNET.
+  const graph = fluxV1({ ...record, model: kontext.checkpoint }, prefix);
+  graph['9'] = { class_type: 'LoadImage', inputs: { image: prefix + '.png' } };
+  graph['13'] = { class_type: 'UNETLoader', inputs: { unet_name: kontext.unet, weight_dtype: kontext.weightDtype } };
+  graph['14'] = { class_type: 'VAEEncode', inputs: { pixels: ['9', 0], vae: ['1', 2] } };
+  graph['15'] = { class_type: 'ReferenceLatent', inputs: { conditioning: ['3', 0], latent: ['14', 0] } };
+  graph['6']!.inputs.model = ['13', 0];
+  graph['6']!.inputs.positive = ['15', 0];
+  return graph;
+}
+
+/** Fixed wording. Only the key color varies, and nothing is named from the concept. */
+export function reelAreaPrompt(color: string) {
+  return 'Fill the whole area inside the frame in the middle of the picture, where the reels of a slot machine '
+    + `would show, with one flat solid ${color} color, right up to the inner edge of the frame on every side. `
+    + 'Keep the frame itself and everything outside it exactly as it is, in the same place and at the same size, '
+    + 'with the same colors, lighting and painted style.';
+}
+
+function segmentOutput(graph: Graph) {
+  graph['10'] = segment('7');
+  graph['11'] = { class_type: 'InvertMask', inputs: { mask: ['10', 1] } };
+  graph['12'] = { class_type: 'JoinImageWithAlpha', inputs: { image: ['7', 0], alpha: ['11', 0] } };
+  graph['8']!.inputs.images = ['12', 0];
+  return graph;
+}
+
+function referenceGraph(record: FluxInputs, prefix: string, masked: boolean) {
+  const graph = fluxV1(record, prefix);
+  graph['9'] = { class_type: 'LoadImage', inputs: { image: prefix + '.png' } };
+  graph['5'] = { class_type: 'VAEEncode', inputs: { pixels: ['9', 0], vae: ['1', 2] } };
+  if (masked) {
+    graph['10'] = { class_type: 'SetLatentNoiseMask', inputs: { samples: ['5', 0], mask: ['9', 1] } };
+    graph['6']!.inputs.latent_image = ['10', 0];
+  }
+  return graph;
+}
+
+export function lookup(workflow: Workflow) {
+  return workflow.id === latest.id && workflow.version === latest.version ? concept : lookupLayer(workflow);
+}
+
+export function selectConceptWorkflow(recorded?: Workflow, choice?: 'latest'): Workflow {
+  const parsed = Workflow.optional().safeParse(recorded);
+  if (!parsed.success || (choice !== undefined && choice !== 'latest')) {
+    throw new ProviderError('failed', 'Invalid recorded workflow or upgrade choice');
+  }
+  if (parsed.data && parsed.data.id !== latest.id) {
+    throw new ProviderError('unavailable', 'Unknown concept workflow');
+  }
+  return !parsed.data || choice === 'latest' ? { ...latest } : parsed.data;
+}
+
+export function prepareConcept(raw: unknown, prefix: string) {
+  const parsed = OperationInput.safeParse(raw);
+  if (!parsed.success || parsed.data.operation.kind !== 'concept') {
+    throw new ProviderError('failed', 'Invalid concept request');
+  }
+  const { requestId, workflow, operation, seed } = parsed.data;
+  const entry = lookup(workflow);
+  if (entry && workflow.id !== latest.id) throw new ProviderError('failed', 'Mismatched concept workflow');
+  if (!entry) {
+    throw new ProviderError('unavailable', 'Recorded workflow unavailable. Choose latest explicitly to upgrade.');
+  }
+  const record = ConceptProvenance.safeParse({
+    requestId, workflow, provider: 'comfyui', model: entry.model, settings: entry.settings,
+    seed: seed ?? randomInt(2 ** 32), prompt: operation.prompt, instructions: operation.instructions,
+    dimensions: operation.dimensions, references: operation.references,
+  });
+  if (!record.success) throw new ProviderError('failed', 'Unsupported concept inputs');
+  return { provenance: record.data, graph: entry.graph(record.data, prefix), output: '8' };
+}

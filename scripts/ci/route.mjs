@@ -16,7 +16,7 @@ import { findPassingRun } from './passing-run.mjs';
 import { describeUndeployed } from './undeployed.mjs';
 import {
   apiProject, deployPaths, documentPaths, emotiona, jobNames, jobPurposes, otherProjectsJob, productJobs, releasePaths,
-  sharedPaths, studioProject, undividedPart, workspaceParts, workspaceTasks,
+  scenariaRecoveryJob, scenariaReleasePaths, sharedPaths, studioProject, undividedPart, workspaceParts, workspaceTasks,
 } from './route-table.mjs';
 
 const shaPattern = /^[0-9a-f]{40}$/;
@@ -228,6 +228,7 @@ export function chooseRoute({ change, answer, rustReference = '', trusted = fals
   Object.assign(reasons, {
     browser_api: studio,
     browser: studio,
+    [scenariaRecoveryJob]: reasons[productJobs['product:scenaria']],
     release,
     release_studio_preview: !push && !release && studio,
     deploy_checks: all || (released && whole) || (deploy && `\`${deploy}\` changed`),
@@ -242,6 +243,9 @@ export function chooseRoute({ change, answer, rustReference = '', trusted = fals
     rustReference,
     jobs: Object.fromEntries(jobNames.map((job) => [job, Boolean(reasons[job])])),
     projects: lists,
+    // Whether this push ships Scenaria. A pull request always rehearses the package. Without a usable
+    // base, an earlier commit of the push may have changed it. The server refuses an older release.
+    scenariaRelease: push && (change.missingBase || Boolean(changes(scenariaReleasePaths))),
     // How the workspace job divides its projects and its own tests over runners.
     parts,
   };
@@ -352,6 +356,15 @@ export function describeRoute({ change, answer, notes, route, reasons }) {
   }
   if (event !== 'push' && (route.jobs.release || route.jobs.release_studio_preview)) outcome += ' This run only rehearses a release.';
 
+  // A pull request has no release of its own, so its paths say what merging it does.
+  const ships = event === 'push' ? route.scenariaRelease : code.some((path) => inList(path, scenariaReleasePaths));
+  let scenaria = 'Nothing here ships it.';
+  if (ships) {
+    scenaria = event === 'push' ? 'This run builds its release and deploys it to www.scenaria.app.'
+      : 'Merging this builds its release and deploys it to www.scenaria.app. This run only rehearses the release.';
+    scenaria += ' Nothing deploys while `SCENARIA_DEV_DEPLOY_ENABLED` is off.';
+  }
+
   return [
     '### Checks for this change',
     `**Changed:** ${changed.join(', ') || 'nothing'}`,
@@ -363,7 +376,8 @@ export function describeRoute({ change, answer, notes, route, reasons }) {
       `\`${name}\` (${projects.split(',').map((project) => `\`${project}\``).join(', ')})`).join(', ')}`] : []),
     ...(skipped.length ? [`**Not needed:** ${skipped.map((job) => `\`${job}\``).join(', ')}`] : []),
     ...(route.rustReference ? [`**Rust checks skipped:** no Rust changed since the live release \`${route.rustReference.slice(0, 12)}\`, which passed them.`] : []),
-    `**Version and release:** ${outcome}`,
+    `**Emotiona's version and release:** ${outcome}`,
+    `**Scenaria:** ${scenaria}`,
     ...notes.filter(({ level }) => level).map(({ message }) => message),
     '',
   ].join('\n\n');

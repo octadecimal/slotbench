@@ -1,0 +1,13 @@
+{
+  "name": "Scenaria",
+  "short_name": "Scenaria",
+  "start_url": "/",
+  "display": "standalone",
+  "theme_color": "#242120",
+  "background_color": "#242120",
+  "icons": [
+    { "src": "scenaria-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "scenaria-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "scenaria-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

@@ -1,0 +1,17 @@
+# Render both Desktop tailnet addresses before installing. Replace only
+# this table, in one transaction. Leave SSH replies and other services alone.
+destroy table inet scenaria_dev
+table inet scenaria_dev {
+  chain output {
+    type filter hook output priority -10; policy accept;
+    meta skuid "scenaria-dev-worker" oifname "tailscale0" ip daddr @DESKTOP4@ tcp dport 8188 accept
+    meta skuid "scenaria-dev-worker" drop
+    ip daddr @DESKTOP4@ tcp dport 8188 drop
+    ip6 daddr @DESKTOP6@ tcp dport 8188 drop
+  }
+  chain forward {
+    type filter hook forward priority -10; policy accept;
+    ip daddr @DESKTOP4@ tcp dport 8188 drop
+    ip6 daddr @DESKTOP6@ tcp dport 8188 drop
+  }
+}

@@ -1,0 +1,105 @@
+import { useEffect, useId, useRef, useState } from 'react';
+import { Lock, type BuiltScene, type Element } from '../../../../libs/scenaria/contracts/index.ts';
+import type { Edit } from '../../../../libs/scenaria/scene/index.ts';
+import { Button, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
+
+function NumberField({ label, value, commit, min, max }: {
+  label: string; value: number; commit: (n: number) => void; min?: number; max?: number;
+}) {
+  const id = useId();
+  const [draft, setDraft] = useState<string>();
+  const invalid = draft !== undefined && (!draft || !Number.isFinite(Number(draft))
+    || (min !== undefined && Number(draft) < min) || (max !== undefined && Number(draft) > max));
+  return <label>{label}
+    <input type="number" step="any" min={min} max={max} aria-label={label} aria-invalid={invalid}
+      aria-describedby={invalid ? id : undefined} value={draft ?? value}
+      onChange={e => setDraft(e.target.value)}
+      onKeyDown={event => {
+        if (event.key === 'Enter') event.currentTarget.blur();
+        if (event.key === 'Escape') { event.stopPropagation(); setDraft(undefined); }
+      }}
+      onBlur={() => {
+        if (draft !== undefined && !invalid && Number(draft) !== value) commit(Number(draft));
+        setDraft(undefined);
+      }} />
+    {invalid && <FieldError id={id}>Check the range</FieldError>}
+  </label>;
+}
+
+function ColorField({ value, commit }: { value: string; commit: (tint: string) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const field = input.current!;
+    // Let the native picker hold its intermediate colors. React's onChange
+    // fires on every input, whereas native change ends one adjustment.
+    function finish() {
+      const tint = field.value;
+      if (tint === value.toLowerCase()) return;
+      field.value = value; // A cancelled lock override must revert the picker.
+      commit(tint);
+    }
+    field.addEventListener('change', finish);
+    field.addEventListener('blur', finish);
+    return () => {
+      field.removeEventListener('change', finish);
+      field.removeEventListener('blur', finish);
+    };
+  }, [value, commit]);
+  return <label>Color<input key={value} type="color" defaultValue={value} ref={input} /></label>;
+}
+
+export function Inspector({ scene, element, disabled, edit }: {
+  scene: BuiltScene; element: Element; disabled: boolean; edit: (edit: Edit) => void;
+}) {
+  const { id } = element;
+  const parent = scene.hierarchy.elements.find(e => 'children' in e && e.children.includes(id));
+  const order = parent && 'children' in parent ? parent.children : scene.hierarchy.roots;
+  const index = order.indexOf(id);
+  function reorder(offset: number) {
+    const siblings = [...order];
+    siblings.splice(index, 1);
+    siblings.splice(index + offset, 0, id);
+    edit({ type: 'ReorderElement', siblings });
+  }
+  const pose = scene.layouts.landscape.placements[id]!;
+  const variant = 'variantId' in element && scene.variants.find(v => v.id === element.variantId);
+  const pivot = variant && 'variantId' in element && (element.pivots?.[variant.id] ?? variant.pivot);
+  return <fieldset className="scene-fields" disabled={disabled}>
+    <div className="scene-row">
+      <Button onClick={() => edit({ type: 'SetVisibility', visible: !pose.visible })}>{pose.visible ? 'Hide' : 'Show'}</Button>
+      <Button disabled={!index} onClick={() => reorder(-1)}>Raise</Button>
+      <Button disabled={index === order.length - 1} onClick={() => reorder(1)}>Lower</Button>
+    </div>
+    <label>Protection
+      <select value={element.lock ?? ''} onChange={e => edit({ type: 'SetLock',
+        lock: e.target.value ? Lock.parse(e.target.value) : null })}>
+        <option value="">Unlocked</option><option value="layout">Lock layout</option>
+        <option value="artwork">Lock artwork</option><option value="all">Lock all</option>
+      </select>
+    </label>
+    <strong>Transform</strong>
+    <div className="scene-grid">
+      {(['x', 'y'] as const).map(axis => <NumberField key={axis} label={axis.toUpperCase()} value={pose.position[axis]}
+        commit={value => edit({ type: 'MoveElement', position: { ...pose.position, [axis]: value } })} />)}
+      {(['scaleX', 'scaleY'] as const).map(axis => <NumberField key={axis} label={'Scale ' + axis.slice(-1)}
+        min={Number.MIN_VALUE} value={pose[axis]} commit={value => edit({ type: 'ResizeElement', [axis]: value })} />)}
+    </div>
+    {'tint' in element && <div className="scene-grid">
+      <NumberField label="Opacity" min={0} max={1} value={pose.opacity}
+        commit={opacity => edit({ type: 'AdjustEffect', opacity })} />
+      <ColorField value={element.tint} commit={tint => edit({ type: 'AdjustEffect', tint })} />
+    </div>}
+    {variant && pivot && <>
+      <label>Artwork variant<select value={variant.id}
+        onChange={e => edit({ type: 'SelectVariant', variantId: e.target.value })}>
+        {scene.variants.filter(v => v.assetId === variant.assetId).map(v =>
+          <option key={v.id}>{v.id}</option>)}
+      </select></label>
+      <div className="scene-grid">
+        {(['x', 'y'] as const).map(axis => <NumberField key={axis} label={'Pivot ' + axis.toUpperCase()} value={pivot[axis]}
+          commit={value => edit({ type: 'SetPivot', variantId: variant.id, pivot: { ...pivot, [axis]: value } })} />)}
+      </div>
+      <Button onClick={() => edit({ type: 'SetPivot', variantId: variant.id, pivot: null })}>Reset pivot</Button>
+    </>}
+  </fieldset>;
+}

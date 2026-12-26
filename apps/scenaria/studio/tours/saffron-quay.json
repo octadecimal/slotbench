@@ -1,0 +1,16 @@
+{
+  "left-1":[0,0,234,430],
+  "right-1":[234,0,234,430],
+  "frame-1":[468,0,900,560],
+  "plate-1":[0,560,1596,896],
+  "urn-1":[0,1456,218,220],
+  "sign-1":[218,1456,432,112],
+  "urn-shadow-variant":[650,1456,218,220],
+  "comparison-2-flux-control-result":[868,1456,218,220],
+  "comparison-1-flux-control-result":[1086,1456,234,430],
+  "comparison-1-flux-kontext-result":[1320,1456,234,430],
+  "comparison-3-flux-control-result":[0,1886,234,430],
+  "comparison-4-flux-control-result":[234,1886,432,112],
+  "comparison-4-flux-kontext-result":[666,1886,432,112],
+  "harbor-concept":[0,2316,1600,900]
+}

@@ -1,7 +1,11 @@
 packages:
   - apps/site
+  - apps/scenaria
+  - libs/scenaria
   - apps/*/*
   - libs/*/*
+  # Scenaria's libraries are one package.
+  - '!libs/scenaria/*'
   - libs/mechanaria/engine/*
   - libs/mechanaria/modules/*/*
   - libs/mechanaria/groups/*/*
@@ -14,6 +18,10 @@ overrides:
   # This names Studio's Vite version and must follow it. So does package.json, because pnpm
   # gives that one to each package that has Vitest and names no Vite.
   'vite@8.4.2>esbuild': '-'
+  # Likewise, pnpm would give these the `tsx` that Scenaria uses. They are the Vite versions of the
+  # other products and must follow them.
+  'vite@8.4.2>tsx': '-'
+  'vite@8.4.6>tsx': '-'
 
 allowBuilds:
   nx@24.1.1: true

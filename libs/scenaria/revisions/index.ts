@@ -1,0 +1,353 @@
+import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import { z } from 'zod';
+import { getArtwork } from '../artwork/index.ts';
+import { ApprovedBreakdown, BuiltScene, EventEnvelope, Id, type SceneDocument } from '../contracts/index.ts';
+import { appendEvent, latestSequence, type Snapshot, type Transaction } from '../persistence/src/index.ts';
+import { ownedProject, type Project } from '../projects/index.ts';
+import { applyEdit, Edit, EditCommand, initializeScene, InitializeScene, LockError, SceneConflict } from '../scene/index.ts';
+import { historyEntries, independent, previousValue, restorable, restoreScene } from './changes.ts';
+import { SnapshotName } from './snapshot.ts';
+
+export const SnapshotCommand = z.strictObject({
+  commandId: Id, expectedRevision: Id, name: SnapshotName,
+});
+export const RestoreCommand = z.strictObject({ commandId: Id, expectedRevision: Id, revisionId: Id });
+
+const point = z.strictObject({
+  commandId: Id, revisionId: Id, at: z.int(), actor: z.enum(['artist', 'director']),
+  changes: z.array(z.strictObject({ target: Id, edit: Edit, expected: Edit.optional() })),
+  kind: z.enum(['manual', 'prompt', 'named', 'restore']),
+  promptId: Id.optional(), name: z.string().optional(), restoredFrom: Id.optional(),
+});
+type Point = z.infer<typeof point>;
+type Scope = { ownerId: string; projectId: string };
+type Authority = { actor: 'artist'; confirmation?: string | undefined } | { actor: 'director'; promptId: string };
+type Result = { scene: BuiltScene; inverse?: ReturnType<typeof applyEdit>['inverse']; rebased?: true };
+
+export class RevisionMissing extends Error {}
+export class RevisionConflict extends Error {
+  readonly saved: BuiltScene;
+  constructor(saved: BuiltScene) {
+    super('Scene conflict');
+    this.saved = saved;
+  }
+}
+
+function owned(tx: Snapshot, scope: Scope) {
+  const project = ownedProject(tx, scope.ownerId, scope.projectId);
+  if (!project) throw new RevisionMissing();
+  return project;
+}
+
+function validateArtwork(tx: Snapshot, project: Project, scene: BuiltScene) {
+  if (scene.projectId !== project.projectId || scene.sceneId !== project.sceneId) throw new RevisionMissing();
+  const ids = scene.variants.map(variant => variant.id);
+  const known = tx.get(`SELECT count(*) AS n FROM artwork_variants
+    WHERE project=? AND id IN (SELECT value FROM json_each(?))`, project.projectId, JSON.stringify(ids));
+  if (known?.n !== ids.length) throw new RevisionMissing();
+  const files = new Set<string>();
+  for (const variant of scene.variants) {
+    // Publication already checked every file in this immutable record. Require
+    // an exact match, including the source, crop, mask, effects and pivot.
+    const record = getArtwork(tx, project.projectId, variant.id);
+    if (!isDeepStrictEqual(record.variant, variant)) throw new RevisionMissing();
+    for (const id of [variant.id, variant.sourceId, variant.maskId, variant.effects?.glow,
+      variant.effects?.shadow, ...record.derivatives, ...record.references]) if (id) files.add(id);
+  }
+  const missing = tx.get(`SELECT 1 FROM json_each(?) link WHERE NOT EXISTS
+    (SELECT 1 FROM artwork_files WHERE project=? AND id=link.value) LIMIT 1`,
+  JSON.stringify([...files]), project.projectId);
+  if (missing) throw new RevisionMissing();
+  const { maskId } = scene.grid;
+  const { width, height } = scene.layouts.landscape.size;
+  if (maskId && !tx.get('SELECT 1 FROM artwork_files WHERE project=? AND id=? AND width=? AND height=?',
+    project.projectId, maskId, width, height)) throw new RevisionMissing();
+  return scene;
+}
+
+function load(tx: Snapshot, project: Project, revisionId?: string) {
+  const row = revisionId === undefined
+    ? tx.get('SELECT document FROM scene_revisions WHERE scene=? ORDER BY seq DESC LIMIT 1', project.sceneId)
+    : tx.get('SELECT document FROM scene_revisions WHERE scene=? AND id=?', project.sceneId, revisionId);
+  if (!row) throw new RevisionMissing();
+  return validateArtwork(tx, project, BuiltScene.parse(JSON.parse(String(row.document))));
+}
+
+function hasScene(tx: Snapshot, project: Project) {
+  return !!tx.get('SELECT 1 FROM scene_revisions WHERE scene=? LIMIT 1', project.sceneId);
+}
+
+export function openScene(tx: Snapshot, scope: Scope) {
+  const project = owned(tx, scope);
+  const { projectId, sceneId } = project;
+  const scene: SceneDocument = hasScene(tx, project) ? load(tx, project) : { projectId, sceneId, state: 'unbuilt' };
+  return { scene, cursor: latestSequence(tx, projectId) };
+}
+
+function parsePoint(raw: unknown) {
+  return point.parse(JSON.parse(String(raw)));
+}
+
+const initialization = z.strictObject({ approval: ApprovedBreakdown, command: InitializeScene, promptId: Id });
+const editRequest = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('manual'), actor: z.literal('artist'), command: EditCommand,
+    confirmation: z.string().optional() }),
+  z.strictObject({ kind: z.literal('prompt'), actor: z.literal('director'), command: EditCommand, promptId: Id }),
+]);
+const undo = z.strictObject({ target: Id, edit: Edit, expected: Edit });
+
+function parentRevision(tx: Snapshot, scene: string, revision: string) {
+  const row = tx.get(`SELECT id,seq FROM scene_revisions WHERE scene=? AND seq <
+    (SELECT seq FROM scene_revisions WHERE id=?) ORDER BY seq DESC LIMIT 1`, scene, revision);
+  return row && { id: String(row.id), seq: Number(row.seq) };
+}
+
+type ReceiptWindow = { bases: ReadonlyMap<string, number>; before: number };
+
+// Use the stored command, including its original base on a rebase. Replaying
+// against today's scene or lock policy could reject a valid historical edit.
+function validateReplay(tx: Snapshot, entry: Point, request: unknown, inverse: unknown, project: string, scene: string,
+  window: ReceiptWindow) {
+  if (entry.kind !== 'manual' && inverse !== null) throw new RevisionMissing();
+  if (entry.kind === 'named') {
+    const saved = SnapshotCommand.parse(request);
+    if (entry.actor !== 'artist' || saved.commandId !== entry.commandId || saved.name !== entry.name
+      || saved.expectedRevision !== entry.revisionId) throw new RevisionMissing();
+    return;
+  }
+  if (entry.kind === 'restore') {
+    const saved = RestoreCommand.parse(request);
+    if (entry.actor !== 'artist' || saved.commandId !== entry.commandId || saved.revisionId !== entry.restoredFrom
+      || saved.expectedRevision !== parentRevision(tx, scene, entry.revisionId)?.id) throw new RevisionMissing();
+    return;
+  }
+  if (entry.kind === 'prompt' && !entry.changes.length) {
+    const { command, approval, promptId } = initialization.parse(request);
+    if (entry.actor !== 'director' || promptId !== entry.promptId || command.commandId !== entry.commandId
+      || command.approvalId !== approval.approvalId || command.planRevision !== approval.planRevision
+      || approval.projectId !== project || approval.sceneId !== scene
+      || command.document.projectId !== project || command.document.sceneId !== scene) throw new RevisionMissing();
+    return;
+  }
+  const saved = editRequest.parse(request);
+  const { commandId, expectedRevision, target, edit, expected } = saved.command;
+  const parent = parentRevision(tx, scene, entry.revisionId);
+  if (!parent) throw new RevisionMissing();
+  // A confirmation is bound to the reviewed head. Only unconfirmed edits
+  // can have been submitted against an earlier revision of this scene.
+  const rebased = expectedRevision !== parent.id;
+  if (rebased) {
+    if (saved.kind === 'manual' && saved.confirmation !== undefined) throw new RevisionMissing();
+    if (!tx.get('SELECT 1 FROM scene_revisions WHERE scene=? AND id=? AND seq<?',
+      scene, expectedRevision, parent.seq)) throw new RevisionMissing();
+  }
+  if (saved.kind !== entry.kind || saved.actor !== entry.actor || commandId !== entry.commandId
+    || (saved.kind === 'prompt' && saved.promptId !== entry.promptId)
+    || !isDeepStrictEqual(entry.changes, [{ target, edit }])) throw new RevisionMissing();
+  if (!rebased && saved.kind !== 'manual') return;
+  const row = tx.get('SELECT document FROM scene_revisions WHERE id=?', parent.id);
+  if (!row) throw new RevisionMissing();
+  const before = BuiltScene.parse(JSON.parse(String(row.document)));
+  if (rebased && !canRebase(tx, before, saved.command, window)) throw new RevisionMissing();
+  if (saved.kind === 'manual') {
+    const prior = undo.parse(JSON.parse(String(inverse)));
+    // Apply stores the full candidate in the request, but guards undo by ID.
+    const guard = edit.type === 'SelectVariant' ? { type: edit.type, variantId: edit.variantId } : edit;
+    if (prior.target !== target || !isDeepStrictEqual(prior.edit, previousValue(before, saved.command))
+      || !isDeepStrictEqual(prior.expected, guard)
+      || (expected && !isDeepStrictEqual(prior.edit, expected))) throw new RevisionMissing();
+  }
+}
+
+// Recovery must inspect every receipt, including manual edits hidden or
+// grouped by history(). The composite foreign key only covers the column.
+export function validateHistory(tx: Snapshot, revisionProjects: ReadonlyMap<string, string>) {
+  const missing = new Set(revisionProjects.keys());
+  // Record creation receipts once. A named snapshot must not move a base
+  // forward, and a long history must not be rescanned to find each base.
+  const bases = new Map<string, number>();
+  for (const row of tx.all(`SELECT r.seq,r.point,r.revision,r.command,r.account,r.request,r.inverse,r.scene,p.id,p.owner_id
+    FROM scene_receipts r JOIN scenes s ON s.id=r.scene JOIN projects p ON p.id=s.project_id ORDER BY r.seq`)) {
+    const entry = parsePoint(row.point);
+    if (entry.commandId !== row.command || entry.revisionId !== row.revision || row.account !== row.owner_id
+      || revisionProjects.get(entry.revisionId) !== row.id
+      || (entry.kind === 'restore') !== (entry.restoredFrom !== undefined)
+      || (entry.restoredFrom && revisionProjects.get(entry.restoredFrom) !== row.id)) {
+      throw new RevisionMissing();
+    }
+    // Each commit creates one revision and one receipt. Named snapshots only
+    // refer to an existing revision and cannot replace its original receipt.
+    if (entry.kind !== 'named' && !missing.delete(entry.revisionId)) throw new RevisionMissing();
+    validateReplay(tx, entry, JSON.parse(String(row.request)), row.inverse, String(row.id), String(row.scene),
+      { bases, before: Number(row.seq) });
+    if (entry.kind !== 'named') bases.set(entry.revisionId, Number(row.seq));
+  }
+  if (missing.size) throw new RevisionMissing();
+}
+
+// Validated worker inputs may contain -0 or optional keys set to undefined.
+// Apply and compare the same JSON values that a receipt can store.
+function asJson<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value));
+}
+
+// The request includes trusted attribution. Compare before checking the head:
+// a retry after a lost response still gets its original revision and inverse.
+function replay(tx: Snapshot, project: Project, scope: Scope, commandId: string, request: unknown) {
+  const row = tx.get('SELECT * FROM scene_receipts WHERE scene=? AND command=?', project.sceneId, commandId);
+  if (!row) return;
+  if (scope.ownerId !== row.account || !isDeepStrictEqual(JSON.parse(String(row.request)), request)) {
+    throw new RevisionConflict(load(tx, project));
+  }
+  const result: Result = { scene: load(tx, project, String(row.revision)) };
+  if (row.inverse) result.inverse = JSON.parse(String(row.inverse));
+  return { result, entry: parsePoint(row.point) };
+}
+
+function receipt(tx: Transaction, project: Project, scope: Scope, request: unknown, entry: Point,
+  inverse?: Result['inverse']) {
+  tx.run(`INSERT INTO scene_receipts(scene, command, revision, account, request, point, inverse)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`, project.sceneId, entry.commandId, entry.revisionId, scope.ownerId,
+  JSON.stringify(request), JSON.stringify(point.parse(entry)), inverse ? JSON.stringify(inverse) : null);
+}
+
+function commit(tx: Transaction, project: Project, scope: Scope, request: unknown, result: Result,
+  details: Omit<Point, 'revisionId' | 'at'>) {
+  const { scene, inverse } = result;
+  const { projectId, sceneId, revisionId } = validateArtwork(tx, project, scene);
+  tx.run('INSERT INTO scene_revisions(scene,id,document) VALUES (?,?,?)', sceneId, revisionId, JSON.stringify(scene));
+  receipt(tx, project, scope, request, { ...details, revisionId, at: Date.now() }, inverse);
+  const event = EventEnvelope.shape.event.parse({ type: 'revision', sceneId, revisionId });
+  appendEvent(tx, projectId, JSON.stringify(event));
+  return result;
+}
+
+// Worker only. The caller reads the current approval and verifies the job
+// claim in this same transaction. Neither actor nor approval comes from HTTP.
+export function initialize(tx: Transaction, scope: Scope, approval: ApprovedBreakdown,
+  input: InitializeScene, promptId: string) {
+  const project = owned(tx, scope);
+  const { projectId, sceneId } = project;
+  const request = asJson({
+    approval: ApprovedBreakdown.parse(approval), command: InitializeScene.parse(input), promptId: Id.parse(promptId),
+  });
+  const { command } = request;
+  const prior = replay(tx, project, scope, command.commandId, request);
+  if (prior) return prior.result;
+  if (hasScene(tx, project)) throw new RevisionConflict(load(tx, project));
+  const { conceptId, source } = request.approval;
+  if (!tx.get('SELECT 1 FROM artwork_files WHERE project=? AND id=? AND width=? AND height=?',
+    projectId, conceptId, source.width, source.height)) throw new RevisionMissing();
+  const { scene, commandId, actor } = initializeScene({ state: 'unbuilt', projectId, sceneId },
+    request.approval, command, { actor: 'director', revisionId: randomUUID() });
+  return commit(tx, project, scope, request, { scene }, { actor, commandId, kind: 'prompt', promptId, changes: [] });
+}
+
+function canRebase(tx: Snapshot, saved: BuiltScene, command: EditCommand, window?: ReceiptWindow) {
+  const base = window ? window.bases.get(command.expectedRevision)
+    : tx.get('SELECT seq FROM scene_receipts WHERE scene=? AND revision=? ORDER BY seq LIMIT 1',
+      saved.sceneId, command.expectedRevision)?.seq;
+  if (base === undefined) return false;
+  // Live edits check through the head. Recovery stops before this command,
+  // so neither the edit itself nor later changes can invalidate its rebase.
+  const later = window
+    ? tx.all('SELECT point FROM scene_receipts WHERE scene=? AND seq>? AND seq<?', saved.sceneId, base, window.before)
+    : tx.all('SELECT point FROM scene_receipts WHERE scene=? AND seq>?', saved.sceneId, base);
+  return later.every(row => {
+    const entry = parsePoint(row.point);
+    return entry.kind !== 'restore' && entry.changes.every(change => independent(saved, command, change));
+  });
+}
+
+function checked<T>(saved: BuiltScene, apply: () => T, reviewedRevision = saved.revisionId) {
+  try {
+    return apply();
+  } catch (error) {
+    // Confirmation must describe a head the artist has actually reviewed.
+    if (error instanceof SceneConflict
+      || (error instanceof LockError && error.confirmation && reviewedRevision !== saved.revisionId)) {
+      throw new RevisionConflict(saved);
+    }
+    throw error;
+  }
+}
+
+export function editScene(tx: Transaction, scope: Scope, input: EditCommand,
+  authority: Authority = { actor: 'artist' }) {
+  const project = owned(tx, scope);
+  const command = asJson(EditCommand.parse(input));
+  const { commandId, target, edit } = command;
+  const { actor } = authority;
+  const attribution = authority.actor === 'artist'
+    ? { actor: authority.actor, kind: 'manual' as const }
+    : { actor: authority.actor, kind: 'prompt' as const, promptId: Id.parse(authority.promptId) };
+  const confirmation = authority.actor === 'artist' ? authority.confirmation : undefined;
+  const request = { ...attribution, command, ...(confirmation === undefined ? {} : { confirmation }) };
+  const prior = replay(tx, project, scope, commandId, request);
+  if (prior) {
+    // The original parent, not today's head, determines whether the server
+    // rebased this command. A lost receipt must report the same decision.
+    const parent = parentRevision(tx, project.sceneId, prior.result.scene.revisionId);
+    if (parent?.id !== command.expectedRevision) prior.result.rebased = true;
+    return prior.result;
+  }
+  const saved = load(tx, project);
+  const rebased = saved.revisionId !== command.expectedRevision;
+  if (rebased && (confirmation !== undefined || !canRebase(tx, saved, command))) {
+    throw new RevisionConflict(saved);
+  }
+  const { scene, inverse } = checked(saved, () => applyEdit(saved, { ...command, expectedRevision: saved.revisionId },
+    { actor, revisionId: randomUUID(), confirmation }), command.expectedRevision);
+  return commit(tx, project, scope, request, { scene, ...(actor === 'artist' && { inverse }), ...(rebased && { rebased }) },
+    { ...attribution, commandId, changes: [{ target, edit }] });
+}
+
+export function snapshot(tx: Transaction, scope: Scope, input: z.infer<typeof SnapshotCommand>) {
+  const project = owned(tx, scope);
+  const request = SnapshotCommand.parse(input);
+  const { commandId, expectedRevision, name } = request;
+  const prior = replay(tx, project, scope, commandId, request);
+  if (prior) return prior.entry;
+  const saved = load(tx, project);
+  if (saved.revisionId !== expectedRevision) throw new RevisionConflict(saved);
+  const entry: Point = { kind: 'named', commandId, revisionId: expectedRevision, name,
+    actor: 'artist', at: Date.now(), changes: [] };
+  receipt(tx, project, scope, request, entry);
+  return entry;
+}
+
+// Derive idle boundaries from durable timestamps, including across restarts.
+export function history(tx: Snapshot, scope: Scope) {
+  const { sceneId } = owned(tx, scope);
+  const rows = tx.all('SELECT point FROM scene_receipts WHERE scene=? ORDER BY seq', sceneId);
+  return historyEntries(rows.map(row => parsePoint(row.point)), Date.now());
+}
+
+// Recovery also checks archived catalogs that cannot be applied to today's head.
+export function openRevision(tx: Snapshot, scope: Scope, revisionId: string) {
+  return load(tx, owned(tx, scope), Id.parse(revisionId));
+}
+
+export function compareRevision(tx: Snapshot, scope: Scope, revisionId: string) {
+  const project = owned(tx, scope);
+  const current = load(tx, project);
+  const target = load(tx, project, Id.parse(revisionId));
+  // Both documents are valid for viewing, even when they can't be restored.
+  return { current, target, changes: restorable(current, target, isDeepStrictEqual) };
+}
+
+export function restore(tx: Transaction, scope: Scope, input: z.infer<typeof RestoreCommand>) {
+  const project = owned(tx, scope);
+  const request = RestoreCommand.parse(input);
+  const { commandId, expectedRevision, revisionId } = request;
+  const prior = replay(tx, project, scope, commandId, request);
+  if (prior) return prior.result;
+  const current = load(tx, project);
+  if (current.revisionId !== expectedRevision) throw new RevisionConflict(current);
+  const target = load(tx, project, revisionId);
+  const { scene, changes } = checked(current,
+    () => restoreScene(current, target, isDeepStrictEqual, commandId, randomUUID));
+  return commit(tx, project, scope, request, { scene },
+    { actor: 'artist', commandId, kind: 'restore', restoredFrom: revisionId, changes });
+}

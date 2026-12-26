@@ -1,0 +1,8 @@
+{
+  "name": "@scenaria/persistence",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/persistence.test.ts"
+  }
+}

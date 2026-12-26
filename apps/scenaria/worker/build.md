@@ -1,0 +1,155 @@
+# Build Scene worker
+
+Route `build` jobs to `buildHandler(db, artworkRoot, currentApproval)`.
+Pass the same guard to `buildResolver` and dispatch through
+`layerProvider`. Keep the original decision through settlement so staged
+files publish only with a running claim for the current frozen approval.
+Before dispatch, a probe can block a reserved job. `reservedApproval`
+checks the unexpired reservation and frozen plan before it posts a stop.
+
+## Build and review
+
+Confirmation pins `flux-scenery/v1` for the clean background and
+`flux-artwork/v2` for the frame and props. The private checkpoint holds
+the prompt from the approved concept's immutable artwork record.
+Approved regions register the layers and exact runtime grid.
+
+The image model paints whatever a request mentions, including objects it
+is told to leave out. [directions.ts](directions.ts) therefore splits the
+concept prompt into a setting, a frame finish and one object per side, and
+each request receives only its own part:
+
+- The background gets the setting. Props, frame geometry and layout notes
+  are removed.
+- The frame gets its material and ornament, plus the opening aspect and the
+  position and thickness of each of the four rails.
+- A prop with an object gets that object and the art style, on a plain studio
+  backdrop. It doesn't get the setting, which brings scenery back behind the
+  object. A matched pair such as "two statues, one at each side" becomes one
+  statue in each prop request.
+- A prop with a default name and no described object asks for a concrete
+  keepsake and does get the setting, as its theme. The first is a freestanding
+  ornament and the others are lidded vessels. The image model can't choose a
+  subject itself.
+
+One rule decides each split. An object or frame leaves the setting only when
+the words clearly name it and its place, such as "at each side", "on the left"
+or "flanked by twin tigers". A counted pair such as "with two statues" also
+counts. Everything else stays in the setting as written, so an unclear prompt
+can put an object in the background, but it doesn't give a prop half a phrase or
+drop scenery. [The corpus](../tests/directions.test.ts) records what each
+kind of wording does.
+
+A name set in **Edit plan** replaces the object that its prop paints. It
+doesn't change the background, so an object mentioned without a position is
+still painted there. To move it out of the background, say where it goes in
+the concept prompt.
+
+Two kinds of wording reach no layer. Notes about the layout or the game, such
+as the grid size, are left out. So is a sentence that only says what to avoid,
+such as "No arch and no doorway" or "No clouds", because naming an unwanted
+object can make the image model paint it. When such a sentence goes on to
+describe the scene, as in "No clouds, warm marble arches", all of it stays.
+
+Known limits:
+
+- The parser knows a fixed English vocabulary of places, object parts and
+  adjectives. Other languages and unknown places stay whole in the setting.
+- A side holds one object. With "a skull and a raven on the left", the raven
+  becomes the prop and the skull stays in the background.
+- An object in motion, such as "a lion on the left jumping through a hoop",
+  stays in the background.
+- "A sphinx and a falcon" that only flank the scene stay in the background,
+  because nothing says which side each is on.
+- After words about what to avoid, a single word such as "fog", or a clause with
+  "or", counts as one more thing to avoid.
+- "A courtyard and a golden frame" and "a gold-and-lapis frame" leave the frame
+  in the setting. "A courtyard with a golden frame" works.
+- Few verbs are recognized for how an object rests. "A wagon wheel leans on the
+  right" keeps "leans" in the prop's description.
+
+The worker saves the opaque plate first, then the frame and props.
+`buildPreview.previews` lists their image IDs in that order. The final
+asset, initial revision, `build` result and progress commit together.
+Registration checks protect the opening and grid and can flag potential
+rail gaps or tight lighting. The worker reports findings in Chat and keeps
+the concept available for a whole-scene or focused comparison.
+
+Each operation has two retries and the job has six retries total. Retries
+keep the workflow and vary the seed by retry count. Resuming an
+interrupted dispatch reuses its seed. An unsupported or missing build
+checkpoint blocks before sampling. A stopped build retains any saved
+previews. Use Edit Plan and confirm a corrected plan for a fresh build.
+
+Artwork records retain the final prompts, seeds, generated RGB,
+registered masks and separate glow and shadow files. Keep strokes are
+limited to the generated source bounds, including after Apply or a
+recolor. A completed editable scene is required for an element retry.
+
+## Artist-directed repairs
+
+Retry a flagged layer with the saved operation or choose an applicable
+method. Local fill (`flux-plate/v6`) and Regenerate entire background
+(`flux-empty/v2`) use the approved concept to guide plate repairs. Local fill
+uses the initialization receipt for the opening only if the project, scene,
+concept, dimensions and ordered removal rectangles match. Otherwise it
+uses the frozen removal mask. The worker can report a full opening fill,
+smooth patches, repaired texture or uncertain seams.
+
+Extraction and reference-guided generation remain available for flat
+artwork. The frame inspector compares all four rails with the approved
+reference and flags a rail gap or restored rail pixels. The artist can
+compare an explicit retry candidate at the current placement and choose
+whether to apply it. That preserves the current selection while the
+artist inspects the result and observes the current locks at Apply.
+
+## Synthetic verification
+
+Run `node --test tests/build.test.ts tests/layer-publication.test.ts`
+with Node 24. To save the concept, registered composition, edited
+composition and review JSON, set `SCENARIA_BUILD_PROOF` to an existing
+empty test directory. The fixture uses the actual layer processor and
+synthetic sampling and segmentation rasters with temporary SQLite and
+the private artwork store.
+
+## Generated image assessment
+
+These historical results are from the former extraction-first path.
+Ran the slice 17 checks offline on the saved 960 × 544 Harbor and Desert
+images from the [layer engineering runs](../../../libs/scenaria/provider/layer-proof.md).
+The comparisons below use the recorded visual observations from those runs.
+Human comparison of flags and misses remains open.
+
+Replayed the worker's plate check on the saved outputs using the original
+frame and two prop crops. Both independent plates passed. Both concepts
+were blocked when copied exactly, brightened by 17 levels, darkened to
+70%, or scaled to 47%, 40% or 30% with 69 added to each channel. These
+controls rounded and clamped RGB to bytes and preserved alpha. Each kept
+every measured strong contour in all three crops. **All six visually
+poor reconstructions also passed the copy check.** With the worker crops,
+only the full-denoise plates had seam flags, at the Harbor kettle and
+Desert cactus. The tight Harbor repair retained 162 of 163 strong edge
+pairs inside the opening and triggered an advisory there. Its scenery
+illustrates why this warning cannot establish that symbols remain. The
+seam counts below use the historical removal rectangles.
+
+- With the actual frame and prop crops, both independent plates produced
+  three occlusion reminders each and no other findings. Using the broad
+  removal rectangles instead added a possible seam at the Desert frame,
+  where the engineering notes describe continuous paving.
+- Both early full-denoise plates triggered seams at all three broad
+  rectangles. After interpolation, Desert had two seam warnings and
+  Harbor had none despite its stretched boards. Tight repairs triggered
+  only one seam at the Harbor duck. Neither faint frame outline triggered
+  a residual warning. No plate had a hole.
+- The four prop cutouts each returned one uncertain finding without a
+  reference mask. They did not isolate the kettle fringe or cactus sky
+  color. Original, guided and regenerated frames all cleared the 5 × 3
+  grid check. That check missed the missing rail material outside the
+  opening in both originals and the regenerated Harbor frame.
+- Assembled each independent plate with both lit props, the test grid
+  and first the extracted frame, then the guided frame. Each comparison
+  against its concept returned 31 differences and one uncertain overflow
+  region. The largest changed component shrank from 72,156 to 66,558
+  pixels in Harbor and from 192,054 to 186,207 in Desert. These broad
+  differences include changed scenery and cannot confirm a rail repair.

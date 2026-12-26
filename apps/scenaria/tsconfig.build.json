@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["api", "hosted", "worker", "../../libs/scenaria"],
+  "exclude": ["**/node_modules", "**/tests", "**/*.test.ts", "../../libs/scenaria/node_modules", "../../libs/scenaria/testing", "../../libs/scenaria/**/tests", "../../libs/scenaria/**/*.test.ts"]
+}

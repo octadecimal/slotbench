@@ -1,0 +1,5 @@
+# One-time Switch 2 firewall rollback. Destroys the incoming table and loads
+# the rendered outgoing /etc/scenerra-dev/provider.nft in a single nft -f
+# transaction. Leave SSH replies and other host tables alone.
+destroy table inet scenaria_dev
+include "/etc/scenerra-dev/provider.nft"

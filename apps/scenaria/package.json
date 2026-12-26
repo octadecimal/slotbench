@@ -1,0 +1,48 @@
+{
+  "name": "scenaria",
+  "private": true,
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "scripts": {
+    "lint": "cd ../.. && oxlint --deny-warnings apps/scenaria libs/scenaria",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"{api,hosted,studio,worker,tests,tools}/**/*.test.{ts,mjs}\" \"../../libs/scenaria/**/*.test.{ts,mjs}\"",
+    "prebuild": "node -e \"require('node:fs').rmSync('dist/node', { recursive: true, force: true })\"",
+    "build": "tsc -p tsconfig.build.json && vite build studio --outDir ../dist/harness --emptyOutDir",
+    "preview": "vite preview studio --outDir ../dist/harness --host 127.0.0.1 --strictPort",
+    "trial:redesign": "node --import tsx tools/trial-redesign.mjs",
+    "test:browser": "playwright test"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=24.10.0",
+    "npm": ">=11"
+  },
+  "dependencies": {
+    "@fastify/rate-limit": "11.3.0",
+    "@fastify/secure-session": "8.4.2",
+    "@nestjs/common": "12.7.3",
+    "@nestjs/core": "12.7.3",
+    "@nestjs/platform-fastify": "12.7.3",
+    "@node-rs/argon2": "2.2.2",
+    "fastify": "5.12.10",
+    "pixi.js": "8.24.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2",
+    "sharp": "0.35.6",
+    "ws": "8.23.4",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@types/ws": "8.18.2",
+    "oxlint": "1.98.0",
+    "tsx": "4.23.16",
+    "typescript": "6.0.3",
+    "vite": "8.4.4"
+  }
+}

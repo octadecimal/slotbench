@@ -1,0 +1,251 @@
+import { z } from 'zod';
+import { provisionalSymbols } from './symbols.ts';
+import {
+  ApprovedBreakdown, BuiltScene, Id, Lock, Placement, Point, UnbuiltScene, VariantRef,
+  type Element, type SceneDocument,
+} from '../contracts/index.ts';
+
+// Supplied by the caller after authentication. The repository assigns a
+// fresh revision and commits the result only against the same current head.
+const context = z.strictObject({
+  actor: z.enum(['artist', 'director']),
+  revisionId: Id,
+  confirmation: z.string().optional(),
+});
+export type CommandContext = z.infer<typeof context>;
+
+export const InitializeScene = z.strictObject({
+  type: z.literal('InitializeScene'), commandId: Id, approvalId: Id, planRevision: z.int().positive(),
+  document: BuiltScene,
+});
+export type InitializeScene = z.infer<typeof InitializeScene>;
+
+export const Edit = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('MoveElement'), position: Point }),
+  z.strictObject({
+    type: z.literal('ResizeElement'), scaleX: Placement.shape.scaleX.optional(), scaleY: Placement.shape.scaleY.optional(),
+  }).refine(e => e.scaleX !== undefined || e.scaleY !== undefined),
+  z.strictObject({ type: z.literal('SetVisibility'), visible: z.boolean() }),
+  z.strictObject({ type: z.literal('ReorderElement'), siblings: z.array(Id).min(1) }),
+  z.strictObject({
+    type: z.literal('AdjustEffect'), opacity: Placement.shape.opacity.optional(),
+    tint: z.string().regex(/^#[\da-fA-F]{6}$/).optional(),
+  }).refine(e => e.opacity !== undefined || e.tint !== undefined),
+  z.strictObject({ type: z.literal('SetPivot'), variantId: Id, pivot: Point.nullable() }),
+  z.strictObject({ type: z.literal('SelectVariant'), variantId: Id, variant: VariantRef.optional(),
+    initialPivot: Point.nullable().optional() }),
+  z.strictObject({ type: z.literal('SetLock'), lock: Lock.nullable() }),
+]);
+export type Edit = z.infer<typeof Edit>;
+
+export const EditCommand = z.strictObject({
+  commandId: Id, expectedRevision: Id, target: Id, edit: Edit, expected: Edit.optional(),
+});
+export type EditCommand = z.infer<typeof EditCommand>;
+
+export class SceneConflict extends Error {}
+export class LockError extends Error {
+  readonly confirmation: string | undefined;
+
+  constructor(confirmation?: string) {
+    super('Edit blocked by a scene lock');
+    this.confirmation = confirmation;
+  }
+}
+
+export function initializeScene(current: SceneDocument, approval: ApprovedBreakdown,
+  input: InitializeScene, authority: CommandContext) {
+  const identity = UnbuiltScene.parse(current);
+  const plan = ApprovedBreakdown.parse(approval);
+  const { document, commandId, approvalId, planRevision } = InitializeScene.parse(input);
+  const { actor, revisionId } = context.parse(authority);
+  const matches = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const elements = new Map(document.hierarchy.elements.map(e => [e.id, e]));
+  // The build may add three registered sprites to each prop, and the reel mask to the
+  // grid. Beside the reels in an approved group it may add the frame and the panel that
+  // it separated, right in front of the symbols and right behind them.
+  const { maskId: _, ...grid } = document.grid;
+  const added = (kind: Element['kind']) => document.hierarchy.elements
+    .filter(e => e.kind === kind && !plan.elements.some(subject => subject.id === e.id)).map(e => e.id);
+  const reels = plan.elements.find(e => e.kind === 'reels')!.id;
+  const built = (children: string[]) =>
+    children.flatMap(id => id === reels ? [...added('frame'), id, ...added('panel')] : [id]);
+  if ([plan, document].some(s => s.projectId !== identity.projectId || s.sceneId !== identity.sceneId)
+    || plan.approvalId !== approvalId || plan.planRevision !== planRevision
+    || plan.grid.symbols.some(id => !provisionalSymbols.includes(id))
+    || !matches(plan.grid, grid) || !matches(plan.source, document.layouts.landscape.size)
+    || !matches(plan.roots, document.hierarchy.roots)
+    || plan.elements.some(subject => {
+      const element = elements.get(subject.id);
+      return element?.kind !== subject.kind || element.name !== subject.name
+        || (subject.kind === 'group' && (element.kind !== 'group' || !matches(built(subject.children), element.children)));
+    })) {
+    throw new SceneConflict('Scene does not match the current approval');
+  }
+  document.revisionId = revisionId;
+  return { scene: document, actor, commandId };
+}
+
+// Store artist inverses in the session. To undo, add a fresh commandId and
+// the current expectedRevision. The returned inverse of that edit is redo.
+export function applyEdit(current: BuiltScene, input: EditCommand, authority: CommandContext) {
+  const scene = BuiltScene.parse(current);
+  const command = EditCommand.parse(input);
+  const { actor, revisionId, confirmation } = context.parse(authority);
+  const { commandId, target, edit } = command;
+  if (command.expectedRevision !== scene.revisionId || scene.revisionId === revisionId) {
+    throw new SceneConflict('Expected a current base and a fresh revision');
+  }
+  const elements = new Map(scene.hierarchy.elements.map(e => [e.id, e]));
+  const parents = new Map<string, Element>();
+  for (const node of elements.values()) {
+    if ('children' in node) for (const id of node.children) parents.set(id, node);
+  }
+  const element = elements.get(target);
+  if (!element) throw new SceneConflict('Missing target');
+  const parent = parents.get(target);
+  const siblings = parent && 'children' in parent ? parent.children : scene.hierarchy.roots;
+  if (edit.type === 'SetLock' && actor !== 'artist') throw new LockError();
+
+  // Validate on the private copy before offering to override any locks.
+  const previous = write(scene, element, siblings, command);
+  if (command.expected && JSON.stringify(command.expected) !== JSON.stringify(previous)) {
+    throw new SceneConflict('A later change overlaps this edit');
+  }
+  scene.revisionId = revisionId;
+  const result = BuiltScene.safeParse(scene);
+  if (!result.success) throw new SceneConflict('Invalid scene after ' + edit.type, { cause: result.error });
+
+  const affected = new Set<Element>();
+  if (previous.type === 'ReorderElement') {
+    const oldIndex = new Map(previous.siblings.map((id, i) => [id, i]));
+    let furthest = -1;
+    for (const [i, id] of siblings.entries()) {
+      // A sibling staying at i is crossed exactly when a later sibling
+      // moved ahead of it. Swaps wholly on either side leave it alone.
+      const before = oldIndex.get(id)!;
+      if (before !== i || furthest > i) affected.add(elements.get(id)!);
+      furthest = Math.max(furthest, before);
+    }
+  } else {
+    affected.add(element);
+  }
+  // Iterating a Set visits newly added children too. Expand just the edited
+  // subtrees before checking ancestors, so unrelated branches stay editable.
+  if (edit.type !== 'SetLock') {
+    for (const node of affected) {
+      if ('children' in node) for (const id of node.children) affected.add(elements.get(id)!);
+    }
+  }
+  for (let ancestor = parent; ancestor; ancestor = parents.get(ancestor.id)) affected.add(ancestor);
+  const blocked = [...affected].filter(e => e.lock && protects(e.lock, edit));
+  if (blocked.length) {
+    // A confirmation is an explicit acknowledgement, not an authentication token.
+    // Bind it to the reviewed command and base. Only a trusted artist can confirm.
+    const proposal = JSON.stringify([scene.projectId, scene.sceneId, command, blocked.map(e => [e.id, e.lock])]);
+    if (actor !== 'artist') throw new LockError();
+    if (confirmation !== proposal) throw new LockError(proposal);
+  }
+  const expected = edit.type === 'SelectVariant' ? { type: edit.type, variantId: edit.variantId } : edit;
+  return { scene: result.data, actor, commandId, inverse: { target, edit: previous, expected } };
+}
+
+function protects(lock: z.infer<typeof Lock>, edit: Edit) {
+  switch (edit.type) {
+    case 'SetLock': return false;
+    case 'SelectVariant': return lock !== 'layout';
+    case 'AdjustEffect': return (edit.tint !== undefined && lock !== 'layout')
+      || (edit.opacity !== undefined && lock !== 'artwork');
+    default: return lock !== 'artwork';
+  }
+}
+
+function write(scene: BuiltScene, element: Element, siblings: string[], { edit, expected }: EditCommand): Edit {
+  const placement = scene.layouts.landscape.placements[element.id]!;
+  const { type } = edit;
+  switch (type) {
+    case 'MoveElement': {
+      const position = placement.position;
+      placement.position = edit.position;
+      return { type, position };
+    }
+    case 'ResizeElement': {
+      const prior: typeof edit = { type };
+      for (const axis of ['scaleX', 'scaleY'] as const) {
+        if (edit[axis] !== undefined) {
+          prior[axis] = placement[axis];
+          placement[axis] = edit[axis];
+        }
+      }
+      return prior;
+    }
+    case 'SetVisibility': {
+      const visible = placement.visible;
+      placement.visible = edit.visible;
+      return { type, visible };
+    }
+    case 'ReorderElement': {
+      const ids = new Set(edit.siblings);
+      if (siblings.length !== edit.siblings.length || siblings.some(id => !ids.has(id))) {
+        throw new SceneConflict('Order must contain exactly the current siblings');
+      }
+      const previous = siblings.slice();
+      for (const [i, id] of edit.siblings.entries()) siblings[i] = id;
+      return { type, siblings: previous };
+    }
+    case 'AdjustEffect': {
+      if (!('tint' in element)) throw new SceneConflict('Expected an effect sprite');
+      const prior: typeof edit = { type };
+      if (edit.opacity !== undefined) {
+        prior.opacity = placement.opacity;
+        placement.opacity = edit.opacity;
+      }
+      if (edit.tint !== undefined) {
+        prior.tint = element.tint;
+        element.tint = edit.tint;
+      }
+      return prior;
+    }
+    case 'SetPivot': {
+      const { variantId, pivot } = edit;
+      // Only guarded edits may reach an inactive pivot. Compare its previous
+      // value just like an active pivot and leave the selected art untouched.
+      if (!('variantId' in element)) throw new SceneConflict('Expected an artwork instance');
+      if (element.variantId !== variantId) {
+        const guarded = expected?.type === type && expected.variantId === variantId;
+        const bound = scene.variants.some(v => v.id === variantId && v.assetId === element.assetId);
+        if (!guarded || !bound) throw new SceneConflict('Pivot belongs to a different variant');
+      }
+      const pivots = element.pivots ?? {};
+      const old = Object.hasOwn(pivots, variantId) ? pivots[variantId]! : null;
+      if (pivot) pivots[variantId] = pivot;
+      else delete pivots[variantId];
+      if (Object.keys(pivots).length) element.pivots = pivots;
+      else delete element.pivots;
+      return { type, variantId, pivot: old };
+    }
+    case 'SelectVariant': {
+      if (!('variantId' in element)) throw new SceneConflict('Expected an artwork instance');
+      const variantId = element.variantId;
+      if (edit.variant) {
+        if (edit.variant.id !== edit.variantId) throw new SceneConflict('Wrong candidate');
+        scene.variants.push(edit.variant);
+      } else if (edit.initialPivot !== undefined && (expected?.type !== type || expected.variantId !== variantId)) {
+        throw new SceneConflict('Remapping a pivot requires the reviewed variant');
+      }
+      if (edit.initialPivot) (element.pivots ??= {})[edit.variantId] = edit.initialPivot;
+      else if (edit.initialPivot === null && element.pivots) {
+        delete element.pivots[edit.variantId];
+        if (!Object.keys(element.pivots).length) delete element.pivots;
+      }
+      element.variantId = edit.variantId;
+      return { type, variantId };
+    }
+    case 'SetLock': {
+      const lock = element.lock ?? null;
+      if (edit.lock) element.lock = edit.lock;
+      else delete element.lock;
+      return { type, lock };
+    }
+  }
+}

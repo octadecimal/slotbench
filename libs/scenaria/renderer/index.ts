@@ -1,0 +1,188 @@
+import { BufferImageSource, Container, Graphics, Matrix, Sprite, Texture, WebGLRenderer } from 'pixi.js';
+import { contains, Region, type Dimensions, type Point } from '../contracts/index.ts';
+import { coveragePicture, pixelAt, symbolImage, type Clip } from '../scene/index.ts';
+import { layerPath, type View } from './views.ts';
+
+export { conceptView, sceneView, type View } from './views.ts';
+
+export type RenderOptions = {
+  crop?: Region;
+  /** Show the previous view left of this fraction of the visible width. */
+  compare?: { before: View; split: number };
+};
+
+type Images = ReadonlyMap<string, Uint8Array>;
+type Hit = { sprite: Sprite; id: string; pixels: Uint8Array; cell?: (point: Point) => boolean };
+type Rasterize = (clip: Clip, size: Dimensions, images: Images) => Uint8Array;
+
+// How far to move a clipped reel's symbols, in picture pixels, so that a pixel center
+// between two symbol pixels falls clearly on the one the worker picks. Graphics cards
+// round corners, to 1/16 of a pixel at worst, so a smaller step could be lost.
+const nudge = 1 / 16;
+
+function buildLayer(view: View, images: Images, texture: (bytes: Uint8Array, size: Dimensions) => Texture,
+  symbols: Map<string, Uint8Array>, rasterize: Rasterize) {
+  const layer = new Container();
+  const targets: Hit[] = [];
+  let reels: Container | undefined;
+  let coverage: Uint8Array | undefined;
+  for (const item of view.sprites) {
+    const { elementId, imageId, size, transform: m, clip } = item;
+    const cell = item.kind === 'reels';
+    if (cell && !reels) {
+      const window = layer.addChild(new Container());
+      if (clip) {
+        // The worker's own coverage, one pixel for each picture pixel. Placed without a
+        // fraction, every graphics card reads it back exactly, so no symbol can show outside.
+        coverage = rasterize(clip, view.size, images);
+        window.mask = layer.addChild(new Sprite(texture(coverage, view.size)));
+      }
+      // Hide the baked-in symbols only for the exact concept overlay.
+      if (view.cover) {
+        const { x, y, width, height } = view.cover;
+        window.addChild(new Graphics().rect(x, y, width, height).fill(0x221736));
+      }
+      reels = window.addChild(new Container({ label: view.reelName ?? elementId }));
+    }
+    if (cell && !symbols.has(imageId)) symbols.set(imageId, symbolImage(imageId).rgba);
+    const pixels = (cell ? symbols : images).get(imageId);
+    if (!pixels || pixels.length !== size.width * size.height * 4) {
+      throw new RangeError('Missing or incorrectly sized RGBA image ' + imageId);
+    }
+    const parent = cell ? reels! : layer;
+    const sprite = parent.addChild(new Sprite({ texture: texture(pixels, size), label: cell ? imageId : elementId }));
+    const matrix = new Matrix(m.a, m.b, m.c, m.d, m.tx, m.ty);
+    if (cell && clip) {
+      const x = -nudge / Math.hypot(m.a, m.b);
+      const y = -nudge / Math.hypot(m.c, m.d);
+      matrix.translate(m.a * x + m.c * y, m.b * x + m.d * y);
+    }
+    sprite.setFromMatrix(matrix);
+    sprite.alpha = item.opacity;
+    sprite.tint = item.tint;
+    if (!cell) {
+      targets.push({ sprite, id: elementId, pixels });
+      continue;
+    }
+    // A reel owns its full cell, as far as its mask shows it.
+    const locate = pixelAt(m);
+    const shown = coverage;
+    targets.push({ sprite, id: elementId, pixels, cell(point) {
+      const { u, v } = locate(point);
+      return u >= 0 && v >= 0 && u < size.width && v < size.height
+        && (!shown || !!shown[(Math.floor(point.y) * view.size.width + Math.floor(point.x)) * 4]);
+    } });
+  }
+
+  function hitTest(point: Point) {
+    for (let i = targets.length - 1; i >= 0; i--) {
+      const { sprite, id, pixels, cell } = targets[i]!;
+      if (!sprite.alpha) continue;
+      if (cell) {
+        if (cell(layer.toLocal(point))) return layerPath(view, id);
+        continue;
+      }
+      const { x, y } = sprite.toLocal(point);
+      const { width, height } = sprite.texture;
+      if (x < 0 || x >= width || y < 0 || y >= height) continue;
+      // Transparent artwork lets lower layers through.
+      if (pixels[4 * (Math.floor(y) * width + Math.floor(x)) + 3]) return layerPath(view, id);
+    }
+    return [];
+  }
+  return { layer, reels, hitTest };
+}
+
+// Pixi loses the WebGL context on destroy. Keep the reservation across module reloads.
+const claimed = Symbol.for('scenaria.sceneRenderer.canvas');
+
+/** Each initialization requires a fresh canvas, even after failure or destruction. */
+export async function createSceneRenderer(canvas: HTMLCanvasElement) {
+  if (claimed in canvas) throw new Error('Scene renderer requires a fresh canvas for each initialization');
+  Object.defineProperty(canvas, claimed, { value: true });
+  const renderer = new WebGLRenderer();
+  await renderer.init({ canvas, backgroundAlpha: 0, antialias: false, resolution: 1 });
+  const symbols = new Map<string, Uint8Array>();
+  const textures = new Map<Uint8Array, Texture>();
+  // A spin reuses its coverage, because only the symbols move.
+  let rasters = new Map<string, { mask: Uint8Array | undefined; coverage: Uint8Array }>();
+  let stage = new Container();
+  let destroyed = false;
+
+  function render(view: View, images: Images, options: RenderOptions = {}) {
+    if (destroyed) throw new Error('Scene renderer has been destroyed');
+    const { compare } = options;
+    const crop = Region.parse(options.crop ?? { x: 0, y: 0, ...view.size });
+    if (!contains(view.size, crop) || (compare && !contains(compare.before.size, crop))) {
+      throw new RangeError('Crop exceeds view');
+    }
+    if (compare && !(compare.split >= 0 && compare.split <= 1)) throw new RangeError('Invalid split');
+    const used = new Set<Uint8Array>();
+    function texture(bytes: Uint8Array, size: Dimensions) {
+      used.add(bytes);
+      const cached = textures.get(bytes);
+      if (cached) {
+        if (cached.width !== size.width || cached.height !== size.height) throw new RangeError('Image dimensions changed');
+        return cached;
+      }
+      const source = new BufferImageSource({ ...size, resource: bytes, format: 'rgba8unorm', scaleMode: 'nearest' });
+      const result = new Texture({ source });
+      textures.set(bytes, result);
+      return result;
+    }
+
+    const kept: typeof rasters = new Map();
+    const rasterize: Rasterize = (clip, size, images) => {
+      const key = JSON.stringify([clip, size]);
+      const mask = clip.imageId === undefined ? undefined : images.get(clip.imageId);
+      let raster = kept.get(key) ?? rasters.get(key);
+      if (!raster || raster.mask !== mask) {
+        raster = { mask, coverage: coveragePicture(clip, size, images) };
+      }
+      kept.set(key, raster);
+      return raster.coverage;
+    };
+    const current = buildLayer(view, images, texture, symbols, rasterize);
+    const previous = compare && buildLayer(compare.before, images, texture, symbols, rasterize);
+    rasters = kept;
+    stage.destroy({ children: true });
+    stage = new Container();
+    const split = Math.round((compare?.split ?? 0) * crop.width);
+    function attach(layer: Container, x: number, width: number) {
+      stage.addChild(layer);
+      layer.position.set(-crop.x, -crop.y);
+      if (!width) layer.visible = false;
+      else if (width < crop.width) {
+        layer.mask = stage.addChild(new Graphics().rect(x, 0, width, crop.height).fill(0xffffff));
+      }
+    }
+    if (previous) attach(previous.layer, 0, split);
+    attach(current.layer, split, crop.width - split);
+    if (canvas.width !== crop.width || canvas.height !== crop.height) renderer.resize(crop.width, crop.height);
+    renderer.render(stage);
+    for (const [bytes, cached] of textures) {
+      if (used.has(bytes)) continue;
+      cached.destroy(true);
+      textures.delete(bytes);
+    }
+    return {
+      reels: current.reels,
+      hitTest(point: Point) {
+        if (point.x < 0 || point.y < 0 || point.x >= crop.width || point.y >= crop.height) return [];
+        // Invert the same pixel centre used by the rasterizer, even at integer pointer coordinates.
+        const centre = { x: Math.floor(point.x) + 0.5, y: Math.floor(point.y) + 0.5 };
+        return (previous && centre.x < split ? previous : current).hitTest(centre);
+      },
+    };
+  }
+
+  function destroy() {
+    if (destroyed) return;
+    destroyed = true;
+    stage.destroy({ children: true });
+    for (const texture of textures.values()) texture.destroy(true);
+    textures.clear();
+    renderer.destroy();
+  }
+  return { render, destroy };
+}

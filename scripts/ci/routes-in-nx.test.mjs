@@ -120,7 +120,8 @@ const mechanaria = ['mechanaria'];
 const studio = ['workspace', 'browser_api', 'browser', 'release_studio_preview'];
 const rust = ['workspace', 'browser_api', 'browser', 'release'];
 const otherProductJobs = Object.values(productJobs).filter((job) => job !== productJobs[emotiona]);
-const everything = [...otherProductJobs, ...rust, 'deploy_checks', 'other_projects'];
+const scenaria = ['scenaria', 'scenaria_recovery'];
+const everything = [...otherProductJobs, 'scenaria_recovery', ...rust, 'deploy_checks', 'other_projects'];
 const studioSource = 'apps/emotiona/studio/src/main.tsx';
 const consumerSource = 'libs/shared/emotiona-consumer/src/index.ts';
 
@@ -141,7 +142,7 @@ const allParts = {
   web: namesIn((folder) => !isCrate(folder)),
 };
 
-// runs lists the jobs, checks the projects of a job, and parts the projects of each part of
+// runs lists the jobs, ships says whether a push builds a release of Scenaria, checks the projects of a job, and parts the projects of each part of
 // the workspace job. Every case here runs in parallel.
 const cases = {
   // One or more for each row of the table in docs/plans/slotbench-monorepo.md.
@@ -156,10 +157,10 @@ const cases = {
   'a package only Studio uses': {
     changes: { 'pnpm-lock.yaml': updatePackage('react-joyride') }, runs: studio, checks: { workspace: 'emotiona-studio' }, rust: false,
   },
-  'React, which both studios and the shared interface library use': {
+  'React, which both studios, Scenaria and the shared interface library use': {
     changes: { 'pnpm-lock.yaml': updatePackage('react') },
-    runs: ['mechanaria', ...studio, 'other_projects'],
-    checks: { mechanaria: 'mechanaria-studio,mechanaria-theme', workspace: 'emotiona-studio', other_projects: 'shared-ui' }, rust: false,
+    runs: ['mechanaria', ...scenaria, ...studio, 'other_projects'],
+    checks: { mechanaria: 'mechanaria-studio,mechanaria-theme', scenaria: 'scenaria,scenaria-libs', workspace: 'emotiona-studio', other_projects: 'shared-ui' }, rust: false,
   },
   'the shared interface library': {
     changes: { 'libs/shared/ui/src/button/button.css': edit }, runs: ['mechanaria', ...studio, 'other_projects'],
@@ -228,6 +229,12 @@ const cases = {
   },
   // Nx compares the packages in the lockfile. An entry without a new one says nothing to it.
   'a new Mechanaria library without a new package': { changes: newLibrary('libs/mechanaria/modules/made-by-a-test/frontend'), reshapes: true, runs: everything },
+  Scenaria: { changes: { 'apps/scenaria/api/http.ts': edit }, runs: scenaria, checks: { scenaria: 'scenaria' } },
+  "a Scenaria library that the app uses": {
+    changes: { 'libs/scenaria/scene/index.ts': edit }, runs: scenaria, checks: { scenaria: 'scenaria,scenaria-libs' },
+  },
+  "Scenaria's documents": { changes: { 'apps/scenaria/README.md': edit, 'libs/scenaria/renderer/README.md': edit, 'docs/plans/concept-layers.md': edit }, runs: [] },
+  'a package only Scenaria uses': { changes: { 'pnpm-lock.yaml': updatePackage('fastify') }, runs: scenaria, checks: { scenaria: 'scenaria' } },
   'deploy scripts': { changes: { 'deploy/ci/deploy.sh': edit }, runs: ['deploy_checks'] },
   'release scripts': { changes: { 'scripts/release/build.sh': edit }, runs: ['release'] },
   'a workflow': { changes: { '.github/workflows/promote.yml': edit }, runs: everything },
@@ -257,7 +264,7 @@ const cases = {
   'Studio and release scripts': { changes: { [studioSource]: edit, 'scripts/release/build.sh': edit }, runs: rust, rust: false },
   'a package every product and the shared libraries use': {
     changes: { 'pnpm-lock.yaml': updatePackage('typescript') },
-    runs: ['site', 'mechanaria', ...studio, 'other_projects'], checks: { other_projects: 'emotiona-consumer,shared-lint,shared-ui' },
+    runs: ['site', 'mechanaria', ...scenaria, ...studio, 'other_projects'], checks: { other_projects: 'emotiona-consumer,shared-lint,shared-ui' },
   },
 
   // A tag without a job of its own never leaves a project unchecked.
@@ -301,21 +308,35 @@ const cases = {
   'a push of Studio tests': {
     event: 'push', changes: { 'apps/emotiona/studio/src/new.test.ts': 'test\n' }, version: 'uncounted', runs: ['workspace', 'browser_api', 'browser'],
   },
+  // Only a change to Scenaria ships it. The first two run its checks for another reason.
+  'a push of a new Mechanaria library': {
+    event: 'push', changes: newLibrary('libs/mechanaria/modules/made-by-a-test/frontend'), reshapes: true, version: 'uncounted',
+    runs: everything.filter((job) => job !== 'release'), rust: true, ships: false,
+  },
+  'a push of a workflow': {
+    event: 'push', changes: { '.github/workflows/promote.yml': edit }, version: 'uncounted', runs: everything.filter((job) => job !== 'release'), ships: false,
+  },
+  'a push of Scenaria': { event: 'push', changes: { 'apps/scenaria/api/http.ts': edit }, version: 'uncounted', runs: scenaria, ships: true },
+  'a push of a Scenaria library': { event: 'push', changes: { 'libs/scenaria/scene/index.ts': edit }, version: 'uncounted', runs: scenaria, ships: true },
+  "a push of Scenaria's packages": {
+    event: 'push', changes: { 'pnpm-lock.yaml': updatePackage('fastify') }, version: 'uncounted', runs: scenaria, ships: false,
+  },
   'a push of release scripts': { event: 'push', changes: { 'scripts/release/build.sh': edit }, version: 'uncounted', runs: [] },
   'a push of a CI script': {
     event: 'push', changes: { 'scripts/ci/check.mjs': edit }, version: 'uncounted', runs: everything.filter((job) => job !== 'release'), rust: true,
   },
   'a push with an unknown base': {
-    event: 'push', unknownBase: true, changes: { 'README.md': edit }, version: 'uncounted', runs: everything.filter((job) => job !== 'release'), rust: true,
+    event: 'push', unknownBase: true, ships: true, changes: { 'README.md': edit }, version: 'uncounted', runs: everything.filter((job) => job !== 'release'), rust: true,
   },
 };
 
 const sorted = (list) => list.split(',').sort().join();
 describe('the route of a change to', { concurrency: Math.min(8, availableParallelism()) }, () => {
-  for (const [name, { runs, checks = {}, parts, version, rust: checksRust, ...change }] of Object.entries(cases)) {
+  for (const [name, { runs, ships = false, checks = {}, parts, version, rust: checksRust, ...change }] of Object.entries(cases)) {
     test(name, async () => {
       const { change: { version: state }, route } = await routeFor(change);
       assert.deepEqual(jobNames.filter((job) => route.jobs[job]).sort(), [...runs].sort());
+      assert.equal(route.scenariaRelease, ships, 'a release of Scenaria');
       for (const [job, names] of Object.entries(checks)) assert.equal(sorted(route.projects[job]), sorted(names), job);
       if (parts) {
         const found = route.parts.map(({ name: part, projects: names }) => [part, sorted(names)]);

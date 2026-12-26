@@ -9,7 +9,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join, matchesGlob, posix, resolve } from 'node:path';
-import { deployPaths, documentPaths, releasePaths, sharedPaths } from './route-table.mjs';
+import { deployPaths, documentPaths, releasePaths, scenariaReleasePaths, sharedPaths } from './route-table.mjs';
 
 // Folders that are empty between uses. Plan mockups are removed once delivered.
 const transientFolders = new Set(['docs/plans/mockups']);
@@ -105,7 +105,7 @@ function checkRouteTable(tracked, hasFolder, problems) {
     const segments = glob.split('/');
     return segments.slice(0, segments.findIndex((segment) => segment.includes('*'))).join('/');
   });
-  for (const path of [...deployPaths, ...releasePaths, ...sharedPaths]) {
+  for (const path of [...deployPaths, ...releasePaths, ...scenariaReleasePaths, ...sharedPaths]) {
     if (path.endsWith('/')) folders.push(path.slice(0, -1));
     else if (!tracked.has(path)) problems.push(`route-table.mjs: '${path}' is not a tracked file`);
   }
