@@ -253,4 +253,3 @@ export async function openOwn(holder,rig,asset,atlas){
 
 
 ```
-
