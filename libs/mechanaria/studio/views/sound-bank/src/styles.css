@@ -1,0 +1,163 @@
+.sound-bank {
+  width: 100%;
+  min-width: 640px;
+  border-collapse: collapse;
+}
+
+.sound-bank th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: 32px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-chrome);
+  color: var(--color-muted);
+  font: 550 12px/16px var(--font-sans);
+  text-align: left;
+}
+
+.sound-bank td {
+  height: 36px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--color-line);
+  white-space: nowrap;
+}
+
+.sound-bank tbody tr {
+  cursor: pointer;
+}
+
+.sound-bank tbody tr:hover td {
+  background: var(--color-row-hover);
+}
+
+.sound-bank tbody tr[data-selected="true"] td {
+  background: var(--color-raised);
+}
+
+.sound-bank tbody tr[data-selected="true"] td:first-child {
+  box-shadow: inset 2px 0 0 var(--color-action);
+}
+
+/* The name's focus rings its whole row, as the whole row can be pressed. */
+.sound-bank tbody tr:has(.sound-bank-name:focus-visible) {
+  outline: 2px solid var(--color-action);
+  outline-offset: -2px;
+}
+
+.sound-bank-sound {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sound-bank-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  /* The header stays over the list. */
+  scroll-margin-top: 34px;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.sound-bank-name:focus-visible {
+  outline: 0;
+}
+
+.sound-bank-name > span,
+.sound-bank-use {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sound-bank-name > span {
+  max-width: 220px;
+}
+
+.sound-bank-length {
+  font: 400 12px/20px var(--font-mono);
+}
+
+/*
+ * The uses take the room that is left, and are cut before they push the play buttons out
+ * of the dock. Each chip has its whole text in its title, and the inspector lists them.
+ */
+.sound-bank td.sound-bank-used {
+  width: 100%;
+  max-width: 0;
+  overflow: hidden;
+}
+
+.sound-bank-uses li {
+  display: flex;
+  min-width: 34px;
+}
+
+.sound-bank-uses .ui-chip {
+  min-width: 0;
+}
+
+.sound-bank-uses .ui-editor-icon {
+  flex: none;
+}
+
+.sound-bank-uses {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sound-bank .ui-chip > .ui-editor-icon {
+  width: 12px;
+  height: 12px;
+}
+
+.sound-bank .sound-bank-scene {
+  color: var(--color-scenaria-label);
+  background: var(--color-scenaria-soft);
+}
+
+.sound-bank-listen {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+}
+
+/* The study's drawing of a sound. It is not the sound's own wave. */
+.sound-bank-wave {
+  width: 64px;
+  height: 16px;
+  background: repeating-linear-gradient(
+    90deg,
+    var(--color-line-strong) 0 2px,
+    transparent 2px 4px
+  );
+  mask: linear-gradient(
+    90deg,
+    #000 0 20%,
+    #0006 30% 45%,
+    #000 55% 70%,
+    #0005 80%
+  );
+}
+
+.sound-bank-missing {
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.ui-editor-note.sound-bank-empty {
+  padding: 12px;
+}

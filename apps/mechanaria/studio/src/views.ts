@@ -4,6 +4,11 @@ import { ModeMapLabel, ModeMapView } from "mechanaria-studio-mode-map";
 import { Issues, IssuesLabel, opensIssues } from "mechanaria-studio-problems";
 import { Modules, Scenes } from "mechanaria-studio-rail";
 import { RoundView } from "mechanaria-studio-round";
+import {
+  opensSoundBank,
+  SoundBank,
+  SoundBankLabel,
+} from "mechanaria-studio-sound-bank";
 import type { View } from "./view.ts";
 
 export const views: readonly View[] = [
@@ -48,4 +53,12 @@ export const views: readonly View[] = [
   { id: "round", place: "dock", title: "Round", Component: RoundView },
   // Dock · Orchestration
   // Dock · Sound bank
+  {
+    id: "sound-bank",
+    place: "dock",
+    title: "Sound bank",
+    Label: SoundBankLabel,
+    Component: SoundBank,
+    opens: opensSoundBank,
+  },
 ];

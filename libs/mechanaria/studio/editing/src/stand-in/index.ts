@@ -18,6 +18,7 @@ import {
   standInWorld,
 } from "./game.ts";
 
+export * from "./audio.ts";
 export * from "./game.ts";
 export * from "./groups.ts";
 

@@ -9,9 +9,10 @@ import { GamePanel } from "./game.tsx";
 import { GroupPanel } from "./group.tsx";
 import { ModulePanel } from "./module.tsx";
 import { Heading } from "./panel.tsx";
+import { SoundPanel } from "./sound.tsx";
 
 export function opensInspector(target: Target): boolean {
-  return ["game", "module", "element"].includes(target.kind);
+  return ["game", "module", "element", "sound"].includes(target.kind);
 }
 
 function SelectedPanel({
@@ -21,7 +22,7 @@ function SelectedPanel({
   readonly studio: Studio;
   readonly target: Target;
 }) {
-  const { game, reading } = useReadable(studio.document);
+  const { reading } = useReadable(studio.document);
   switch (target.kind) {
     case "module": {
       const node = nodeAt(reading.top, target.path);
@@ -41,14 +42,7 @@ function SelectedPanel({
     case "system":
       return <Heading title={target.name} />;
     case "sound":
-      return (
-        <Heading
-          title={
-            Object.entries(game.sounds).find(([id]) => id === target.sound)?.[1]
-              .title ?? target.sound
-          }
-        />
-      );
+      return <SoundPanel studio={studio} id={target.sound} />;
     case "block":
     case "orchestration":
       return <Heading title={target.at} />;
