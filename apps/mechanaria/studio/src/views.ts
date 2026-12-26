@@ -5,6 +5,7 @@ import {
   Orchestration,
   opensOrchestration,
 } from "mechanaria-studio-orchestration";
+import { Issues, IssuesLabel, opensIssues } from "mechanaria-studio-problems";
 import { Modules, Scenes } from "mechanaria-studio-rail";
 import { RoundView } from "mechanaria-studio-round";
 import type { View } from "./view.ts";
@@ -39,6 +40,15 @@ export const views: readonly View[] = [
     opens: opensInspector,
   },
   // Inspector · Issues
+  {
+    id: "issues",
+    place: "inspector",
+    title: "Issues",
+    Label: IssuesLabel,
+    Component: Issues,
+    opens: opensIssues,
+  },
+  // Dock · Round
   { id: "round", place: "dock", title: "Round", Component: RoundView },
   {
     id: "orchestration",

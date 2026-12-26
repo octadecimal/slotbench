@@ -6,17 +6,15 @@ import { PickingBanner } from "mechanaria-studio-parts/inspector";
 import { useReadable } from "mechanaria-studio-parts/use-readable";
 import { BlockPanel } from "./block.tsx";
 import { ElementPanel } from "./element.tsx";
+import { GamePanel } from "./game.tsx";
 import { GroupPanel } from "./group.tsx";
 import { ModulePanel } from "./module.tsx";
 import { OrchestrationPanel } from "./orchestration.tsx";
 import { Heading } from "./panel.tsx";
 
 export function opensInspector(target: Target): boolean {
-  return (
-    target.kind === "module" ||
-    target.kind === "element" ||
-    target.kind === "orchestration" ||
-    target.kind === "block"
+  return ["game", "module", "element", "orchestration", "block"].includes(
+    target.kind,
   );
 }
 
@@ -41,7 +39,7 @@ function SelectedPanel({
     case "element":
       return <ElementPanel studio={studio} target={target} />;
     case "game":
-      return <Heading title={game.title} />;
+      return <GamePanel studio={studio} />;
     case "scene":
       return <Heading title={target.scene} />;
     case "system":
@@ -65,8 +63,6 @@ function SelectedPanel({
       return <Heading title="Scenes" />;
     case "mode-map":
       return <Heading title="Mode map" />;
-    case "problems":
-      return <Heading title="Issues" />;
   }
 }
 
