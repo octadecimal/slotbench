@@ -73,7 +73,6 @@ export class SceneController {
   private refresh = false;
   private reading = false;
   private acknowledged = new Set<string>();
-  private notifiedRevision: string | undefined;
   private listeners = new Set<() => void>();
   private version = 0;
   private mounted = false;
@@ -138,30 +137,18 @@ export class SceneController {
 
   disconnect = () => {
     this.offline = true;
-    this.notifiedRevision = undefined;
     this.refresh = true;
     this.emit();
   };
   retry = () => {
     this.offline = false;
-    this.notifiedRevision = undefined;
     this.refresh = true;
     this.emit();
     void this.drain();
   };
   private sync(revisionId?: string) {
-    if (!revisionId) {
-      this.retry();
-      return;
-    }
-    if (!this.offline && this.acknowledged.has(revisionId)) return;
-    // Track when a refresh was requested for one specific revision so the
-    // matching save receipt can retire it without a redundant scene read.
-    this.notifiedRevision = this.refresh && this.notifiedRevision !== revisionId ? undefined : revisionId;
-    this.offline = false;
-    this.refresh = true;
-    this.emit();
-    void this.drain();
+    if (revisionId && !this.offline && this.acknowledged.has(revisionId)) return;
+    this.retry();
   }
 
   edit(change: Change, direction?: Stack): true | undefined {
@@ -212,10 +199,6 @@ export class SceneController {
       const { scene, inverse } = await send();
       if (!this.owner || !this.mounted) return;
       this.acknowledged.add(scene.revisionId);
-      if (this.notifiedRevision === scene.revisionId) {
-        this.refresh = false;
-        this.notifiedRevision = undefined;
-      }
       this.base = this.scene = scene;
       this.stacks.undo.push(inverse);
       this.stacks.redo = [];
@@ -320,9 +303,11 @@ export class SceneController {
         return;
       }
       this.error = error.message;
-      if (error.saved) this.acknowledged.add(error.saved.revisionId);
       if (this.queue.length) this.conflict = error.saved ?? this.base;
-      else if (error.saved) this.scene = this.base = error.saved;
+      else if (error.saved) {
+        this.acknowledged.add(error.saved.revisionId);
+        this.scene = this.base = error.saved;
+      }
       return;
     }
     if (!this.owner || !this.mounted) return;
@@ -338,10 +323,6 @@ export class SceneController {
     }
     if (saved) {
       this.acknowledged.add(saved.revisionId);
-      if (this.notifiedRevision === saved.revisionId) {
-        this.refresh = false;
-        this.notifiedRevision = undefined;
-      }
       this.base = saved;
       if (!this.queue.length) this.scene = saved;
       else if (save.prediction && (rebased ||
@@ -383,13 +364,14 @@ export class SceneController {
           // Keep generation and history writes paused until the notified
           // revision is in view, even if another invalidation arrives.
           this.refresh = false;
-          this.notifiedRevision = undefined;
           const previous = this.base;
           const current = await this.readCurrent();
           if (!this.owner || !this.mounted) break;
-          this.acknowledged.add(current.revisionId);
           if (this.error === AccessUnavailable.hint) this.error = '';
-          if (!this.dirty && previous === this.base) this.base = this.scene = current;
+          if (!this.dirty && previous === this.base) {
+            this.acknowledged.add(current.revisionId);
+            this.base = this.scene = current;
+          }
           this.emit();
           continue;
         }

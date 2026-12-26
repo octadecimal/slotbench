@@ -4,14 +4,14 @@ import { jobClient } from '../../../../libs/scenaria/job-client/index.ts';
 import { Concepts, denied, Project, read } from './http.ts';
 
 type State = { project: Project; snapshot: JobSnapshot; concepts: Concepts };
-export type SceneUpdates = { snapshot: number; revision: { count: number; id: string } | undefined };
+export type SceneUpdates = { snapshot: number; revisions: readonly string[] };
 
 export function useProject(id: string, csrf: string, signal: AbortSignal, expire: () => void) {
   const path = '/projects/' + id;
   const client = useMemo(() => jobClient(id, csrf, signal), [id, csrf, signal]);
   const [state, setState] = useState<State>();
   const [progress, setProgress] = useState<{ client: typeof client; jobs: LiveJobProgress['jobs'] }>();
-  const [sceneUpdates, invalidateScene] = useState<SceneUpdates>({ snapshot: 0, revision: undefined });
+  const [sceneUpdates, invalidateScene] = useState<SceneUpdates>({ snapshot: 0, revisions: [] });
   const [offline, setOffline] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
   const requestRefresh = useRef<(known?: JobSnapshot) => Promise<void>>(async () => {});
@@ -76,10 +76,7 @@ export function useProject(id: string, csrf: string, signal: AbortSignal, expire
       progress: ({ jobs }) => setProgress({ client, jobs }),
       event: ({ event }) => {
         if (event.type === 'revision') {
-          invalidateScene(previous => ({
-            ...previous,
-            revision: { count: (previous.revision?.count ?? 0) + 1, id: event.revisionId },
-          }));
+          invalidateScene(previous => ({ ...previous, revisions: [...previous.revisions, event.revisionId] }));
         }
         void schedule();
       },

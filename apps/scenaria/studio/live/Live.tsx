@@ -47,13 +47,15 @@ export function Live(props: Props) {
   const update = controller ? props.sceneUpdates : snapshot;
   useEffect(() => {
     if (controller) {
-      if (props.sceneUpdates.snapshot !== lastSnapshot.current) {
-        lastSnapshot.current = props.sceneUpdates.snapshot;
-        lastRevision.current = props.sceneUpdates.revision?.count ?? 0;
+      const { snapshot: snapshots, revisions } = props.sceneUpdates;
+      if (snapshots !== lastSnapshot.current) {
+        lastSnapshot.current = snapshots;
+        lastRevision.current = revisions.length;
         if (navigator.onLine) document.invalidate();
-      } else if (props.sceneUpdates.revision && props.sceneUpdates.revision.count !== lastRevision.current) {
-        lastRevision.current = props.sceneUpdates.revision.count;
-        if (navigator.onLine) document.invalidate(props.sceneUpdates.revision.id);
+      } else if (revisions.length > lastRevision.current) {
+        const arrived = revisions.slice(lastRevision.current);
+        lastRevision.current = revisions.length;
+        if (navigator.onLine) arrived.forEach(id => document.invalidate(id));
       }
       return;
     }
