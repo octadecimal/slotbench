@@ -1,6 +1,7 @@
 # Consolidated Live Tour on Welcome and Help
 
 **Status:** complete
+**Area:** Emotiona
 
 Proposed and completed on Dec 18, 2026 in #311 (`d09cbc9`, with autoplay test follow-up in #322) to update the Studio Welcome screen hero, Feature Showcase stage link, and `?` Help popover for the consolidated hands-free Live Tour. Supersedes the dual Quick/Full tour presentation in [quick-tour.md](quick-tour.md) while keeping `tour-v1/catalog.ts` and `tour-v1/controller.tsx` untouched for zero merge conflicts with the parallel tour auto-advance work. The `~3m` duration badges and desktop stage trail were subsequently updated to `~2m` and the Playtest-first sequence in [Impact-first Studio 1.x Live Tour (~2m)](live-tour-resequence.md) (#377).
 

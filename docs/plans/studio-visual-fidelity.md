@@ -1,6 +1,7 @@
 # Studio 1.x visual fidelity
 
 **Status:** complete
+**Area:** Emotiona
 
 Proposed on Dec 16, 2026 from the Studio 1.x visual audit against the 15 approved Studio 1.x HTML mockups (`41b4a86:docs/plans/mockups/`). All 13 slices merged (`#238`, `#249`–`#254`, `#256`–`#259`, `#261`, `#263`).
 

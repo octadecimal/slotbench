@@ -1,6 +1,7 @@
 # Feature showcase on Welcome and Sign-in
 
 **Status:** complete
+**Area:** Emotiona
 
 Proposed and approved on Dec 17, 2026 to extend Emotiona Studio's static Welcome screen `WelcomeReels` hero into a shared, interactive 5-slide Feature Showcase rendered inside the twilight `<Landscape animated />` frame on both the signed-in Welcome screen and the signed-out Sign-in screen, with seamless slide and timer handoff after login. Revised after adversarial review. All 3 slices merged (`#288`, `#291`, `#294`).
 

@@ -1,6 +1,7 @@
 # The first editable scene
 
 **Status:** proposed
+**Area:** Scenaria
 
 The owner requested this plan on 20 December 2026 after reviewing the
 [design brief](../scenaria/design/README.md) and three workspace studies. All slices

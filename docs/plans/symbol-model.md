@@ -1,6 +1,7 @@
 # Symbol-driven generation
 
 **Status:** complete
+**Area:** Emotiona
 
 All 14 slices have merged. They address the [executable authoring question](visual-configuration.md#decisions-needed-for-executable-authoring).
 

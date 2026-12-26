@@ -1,6 +1,7 @@
 # Guided tour introduction
 
 **Status:** complete
+**Area:** Emotiona
 
 Expanded Dec 15, 2026 after the owner approved a three-section outline and asked the Emotiona batch to prioritize it. Slices 1–4 record the earlier tour work. Slices 5–9 deliver the expanded tour.
 

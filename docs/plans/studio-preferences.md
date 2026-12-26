@@ -1,6 +1,7 @@
 # Unified Global Sound & Studio Preferences
 
 **Status:** complete
+**Area:** Emotiona
 
 Completed on Dec 19, 2026. Unified Emotiona Studio's scattered per-stage audio chimes, desktop layout-width toggle, reduced-motion checks, and presentation-only display formatting into a single accessible **Studio Preferences** system across all four merged slices (`#428`, `#434`, `#435`, and `#443`).
 

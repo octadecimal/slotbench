@@ -1,6 +1,7 @@
 # Impact-first Studio 1.x Live Tour (~2m)
 
 **Status:** complete
+**Area:** Emotiona
 
 Proposed on Dec 19, 2026 and completed on Dec 18, 2026 in #377 (`570b7b5`). Resequenced Studio 1.x's consolidated hands-free Live Tour (`launchId: "quick"`) so visitors open on live Playtest, walk the causal math and verification pipeline, and finish with trimmed Game authoring highlights in about two minutes.
 

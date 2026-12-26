@@ -1,6 +1,7 @@
 # Broader parameter sweeps
 
 **Status:** complete
+**Area:** Emotiona
 
 All three slices merged on Dec 18, 2026 (#368, #381, and #386). Authorized by the owner on Dec 18, 2026 for best-judgment design (no backwards-compatibility constraints), reviews preferring `claude-opus-5-5` via Antigravity (`thought_level: "high"`, falling back to fresh-context `gemini-4-neon` at `thought_level: "high"` when quota-limited—with `gemini-4-neon` active after `claude-opus-5-5` hit Antigravity's third-party quota limit during planning review), and merge on green across the plan and all slices.
 

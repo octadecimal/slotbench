@@ -1,6 +1,7 @@
 # Retire Studio 0.x and modularize Studio 1.x
 
 **Status:** complete
+**Area:** Emotiona
 
 Studio 1.x is the only Studio members need. This plan removes the 0.x interface, gives the 1.x source a clear folder structure, loads the heavier stages on demand, splits eight oversized modules, and enforces one-way imports between folders. Apart from the retired 0.x screens, Studio looks and behaves as it does today.
 

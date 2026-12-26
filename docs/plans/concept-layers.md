@@ -1,6 +1,7 @@
 # Layers from the concept
 
 **Status:** active
+**Area:** Scenaria
 **Follows:** [Generation fidelity](generation-fidelity.md)
 
 On 25 December 2026 the owner approved splitting the chosen concept into layers

@@ -1,6 +1,7 @@
 # Studio landscape
 
 **Status:** complete
+**Area:** Emotiona
 
 [Planning index](../plans.md)
 

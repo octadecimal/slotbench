@@ -36,6 +36,8 @@ const addCheckout = (cwd) => (added = added.then(() => gitLater(workspace, 'work
 for (const path of git(root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard').split('\0')) {
   if (path && existsSync(join(root, path))) cpSync(join(root, path), join(workspace, path));
 }
+const lockfilePath = join(workspace, 'pnpm-lock.yaml');
+writeFileSync(lockfilePath, readFileSync(lockfilePath, 'utf8').replaceAll('\r\n', '\n'));
 git(workspace, 'init', '-q', '-b', 'main');
 git(workspace, 'add', '-A');
 git(workspace, 'commit', '-qm', 'base');
@@ -45,7 +47,7 @@ let projects;
 let copies = 0;
 // Decides the route for one change, in a checkout of its own.
 // changes maps a path to its new content, or to a function of the old content.
-async function routeFor({ changes, event = 'pull_request', reshapes = false, unknownBase = false }) {
+async function routeFor({ changes, event = 'pull_request', reshapes = false, unknownBase = false, unlistedRoot }) {
   const cwd = join(scratch, `case-${++copies}`);
   await addCheckout(cwd);
   symlinkSync(join(root, 'node_modules'), join(cwd, 'node_modules'), 'junction');
@@ -55,6 +57,10 @@ async function routeFor({ changes, event = 'pull_request', reshapes = false, unk
     if (typeof change === 'function') assert.notEqual(old, undefined, `${path} has to exist`);
     const content = typeof change === 'function' ? change(old) : change;
     assert.notEqual(content, old, `${path} has to change`);
+    if (content === null) {
+      rmSync(file);
+      continue;
+    }
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, content);
   }
@@ -69,7 +75,7 @@ async function routeFor({ changes, event = 'pull_request', reshapes = false, unk
   const list = reshapes ? nx.projects : () => (projects ??= nx.projects());
   const decision = await decideRoute(cwd, {
     GITHUB_EVENT_NAME: event, GITHUB_SHA: sha, PR_HEAD_SHA: head, BASE_SHA: unknownBase ? 'f'.repeat(40) : base,
-  }, { ...nx, projects: list });
+  }, { ...nx, projects: async () => (await list()).filter(({ root }) => root !== unlistedRoot) });
   // The required check accepts the route once its jobs pass.
   checkJobs({
     hygiene: { result: 'success', outputs: { route: JSON.stringify(decision.route) } },
@@ -85,6 +91,31 @@ const updatePackage = (name) => (lockfile) => {
   assert.equal(lockfile.match(entry)?.length, 1, `expected one version of ${name} in pnpm-lock.yaml`);
   return lockfile.replace(entry, (_, start, first) => start + (first === 'A' ? 'B' : 'A'));
 };
+const lockfileChange = (editLock) => ({
+  'pnpm-lock.yaml': (text) => editLock(text.replaceAll('\r\n', '\n')),
+});
+const changeText = (text, old, next) => {
+  assert.ok(text.includes(old), `expected ${old} in pnpm-lock.yaml`);
+  return text.replace(old, next);
+};
+const dependency = (name, specifier, version) => `      ${name}:\n        specifier: ${specifier}\n        version: ${version}\n`;
+const addLink = (text, root, target) => {
+  const section = new RegExp(`^  ${root}:\\n    (?:devDependencies|dependencies):\\n`, 'm').exec(text)?.[0];
+  assert.ok(section, `expected dependencies of ${root}`);
+  return changeText(text, section, section + dependency('new-workspace-link', 'workspace:*', `link:${target}`));
+};
+// The four complete entries added in the actual lockfile diff of #698. Replay
+// the diff in reverse so the case works independently of the checkout's Git history.
+const undo698 = (text) => [
+  ["'@fontsource-variable/inter'", '5.3.2', '5.3.2'],
+  ["'@slotbench/ui'", 'workspace:*', 'link:../../../libs/shared/ui'],
+  ['mechanaria-studio-parts', 'workspace:*', 'link:../../../libs/mechanaria/studio/parts'],
+  ['mechanaria-theme', 'workspace:*', 'link:../../../libs/mechanaria/theme'],
+].reduce((lock, args) => {
+  const importer = /^  apps\/mechanaria\/studio:\n(?: +[^\n]*\n)+/m.exec(lock)?.[0];
+  assert.ok(importer);
+  return changeText(lock, importer, changeText(importer, dependency(...args), ''));
+}, text);
 // A library as Mechanaria's command makes it, with what an install adds to the lockfile.
 // ownPackage is a package that no other project uses.
 function newLibrary(folder, ownPackage) {
@@ -113,6 +144,20 @@ function newLibrary(folder, ownPackage) {
     },
   };
 }
+const newLibraryUsingZod = () => {
+  const folder = 'libs/mechanaria/modules/made-by-a-test/frontend';
+  const changes = newLibrary(folder);
+  const manifest = JSON.parse(changes[`${folder}/package.json`]);
+  manifest.dependencies.zod = '4.6.7';
+  return {
+    ...changes,
+    [`${folder}/package.json`]: JSON.stringify(manifest),
+    'pnpm-lock.yaml': (text) => {
+      const heading = `  ${folder}:\n    dependencies:\n`;
+      return changeText(changes['pnpm-lock.yaml'](text), heading, heading + dependency('zod', '4.6.7', '4.6.7'));
+    },
+  };
+};
 const project = (name, ...tags) => ({ [`apps/${name}/project.json`]: JSON.stringify({ name, tags }) });
 
 const site = ['site'];
@@ -146,7 +191,6 @@ function reachesPackage(project, name, seen = new Set()) {
 }
 const usingSharedUi = mechanariaNames((project) => reachesPackage(project, '@slotbench/ui'));
 const usingMechanariaTheme = mechanariaNames((project) => reachesPackage(project, 'mechanaria-theme'));
-const usingReact = mechanariaNames((project) => hasKind(project, ['theme', 'parts', 'view', 'studio']));
 
 // Every Emotiona project, by the part of the workspace job that checks it.
 const emotionaFolders = git(root, 'ls-files', '*/project.json').split('\n').map(dirname)
@@ -167,18 +211,17 @@ const cases = {
   documents: { changes: { 'README.md': edit, 'apps/emotiona/studio/README.md': '# Studio\n', 'docs/plans.md': edit }, runs: [] },
   'the site': { changes: { 'apps/site/src/index.ts': edit }, runs: site },
   'a package only the site uses': {
-    changes: { 'apps/site/package.json': edit, 'pnpm-lock.yaml': updatePackage('@cloudflare/vite-plugin') }, runs: site,
+    changes: { 'apps/site/package.json': edit, 'pnpm-lock.yaml': updatePackage('@cloudflare/vite-plugin') }, runs: everything,
   },
   Studio: {
     changes: { [studioSource]: edit }, runs: studio, checks: { workspace: 'emotiona-studio' }, parts: { web: 'emotiona-studio' }, rust: false,
   },
   'a package only Studio uses': {
-    changes: { 'pnpm-lock.yaml': updatePackage('react-joyride') }, runs: studio, checks: { workspace: 'emotiona-studio' }, rust: false,
+    changes: { 'pnpm-lock.yaml': updatePackage('react-joyride') }, runs: everything,
   },
   'React, which both studios, Scenaria and the shared interface library use': {
     changes: { 'pnpm-lock.yaml': updatePackage('react') },
-    runs: ['mechanaria', ...scenaria, ...studio, 'other_projects'],
-    checks: { mechanaria: usingReact, scenaria: 'scenaria,scenaria-libs', workspace: 'emotiona-studio', other_projects: 'shared-ui' }, rust: false,
+    runs: everything,
   },
   'the shared interface library': {
     changes: { 'libs/shared/ui/src/button/button.css': edit }, runs: ['mechanaria', ...studio, 'other_projects'],
@@ -223,8 +266,7 @@ const cases = {
   },
   'a Studio package with the runtime package list': {
     changes: { 'pnpm-lock.yaml': updatePackage('react-joyride'), 'apps/emotiona/runtime-packages.json': edit },
-    runs: [...studio, 'mechanaria', 'other_projects'],
-    checks: { workspace: 'emotiona-studio', other_projects: 'emotiona-consumer' }, parts: { web: 'emotiona-studio' }, rust: false,
+    runs: everything,
   },
   // The consumer SDK is checked with the list, so whatever uses the SDK is too.
   'the runtime package list': {
@@ -253,16 +295,73 @@ const cases = {
   },
   'a new Mechanaria library with a package of its own': {
     changes: newLibrary('libs/mechanaria/modules/made-by-a-test/frontend', 'only-this-library-uses-it'),
-    reshapes: true, runs: mechanaria, checks: { mechanaria: 'mechanaria-made-by-a-test-frontend' },
+    reshapes: true, runs: everything,
   },
-  // Nx compares the packages in the lockfile. An entry without a new one says nothing to it.
-  'a new Mechanaria library without a new package': { changes: newLibrary('libs/mechanaria/modules/made-by-a-test/frontend'), reshapes: true, runs: everything },
+  'a new Mechanaria library without a new package': {
+    changes: newLibrary('libs/mechanaria/modules/made-by-a-test/frontend'), reshapes: true,
+    runs: mechanaria, checks: { mechanaria: 'mechanaria-made-by-a-test-frontend' },
+  },
+  'a new Mechanaria library with an already resolved package': {
+    changes: newLibraryUsingZod(), reshapes: true, runs: mechanaria, checks: { mechanaria: 'mechanaria-made-by-a-test-frontend' },
+  },
+  'a workspace link in one product': {
+    changes: lockfileChange((text) => addLink(text, 'apps/mechanaria/studio', '../../../libs/shared/lint')), runs: mechanaria,
+    checks: { mechanaria: 'mechanaria-studio' },
+  },
+  'workspace links in two products': {
+    changes: lockfileChange((text) => addLink(addLink(text, 'apps/site', '../../libs/shared/ui'), 'apps/mechanaria/studio', '../../../libs/shared/lint')),
+    runs: [...site, ...mechanaria],
+  },
+  'a workspace link in a shared library': {
+    changes: lockfileChange((text) => addLink(text, 'libs/shared/scene', '../ui')),
+    runs: ['mechanaria', ...scenaria, 'other_projects'], checks: { other_projects: 'shared-scene' },
+  },
+  'a removed importer with workspace links and an already resolved dependency': {
+    changes: lockfileChange((text) => text.replace(/^  apps\/mechanaria\/studio:\n(?: +[^\n]*\n)+/m, '')), runs: mechanaria,
+  },
+  'the workspace links and font dependency from #698': { changes: lockfileChange(undo698), runs: everything },
+  'the first lockfile document': { changes: lockfileChange((text) => changeText(text, 'specifier: 12.29.0', 'specifier: 12.29.1')), runs: everything },
+  'a lockfile setting': { changes: lockfileChange((text) => changeText(text, 'autoInstallPeers: true', 'autoInstallPeers: false')), runs: everything },
+  'a lockfile override': { changes: lockfileChange((text) => changeText(text, 'overrides:\n', 'overrides:\n  new-override: 1.0.0\n')), runs: everything },
+  'a patched dependency': {
+    changes: lockfileChange((text) => changeText(text, 'overrides:\n', 'patchedDependencies:\n  zod@4.6.7:\n    hash: deadbeef\n    path: zod.patch\n\noverrides:\n')),
+    runs: everything,
+  },
+  'a changed snapshot': { changes: lockfileChange((text) => changeText(text, '  zod@4.6.7: {}', '  zod@4.6.7:\n    optional: true')), runs: everything },
+  'a removed snapshot alongside a link': {
+    changes: lockfileChange((text) => changeText(addLink(text, 'apps/site', '../../libs/shared/ui'), '  zod@4.6.7: {}\n', '')), runs: everything,
+  },
+  'a removed package alongside a link': {
+    changes: lockfileChange((text) => {
+      const entry = /^  zod@4\.6\.7:\n(?: {4}[^\n]*\n)+/m.exec(text)?.[0];
+      assert.ok(entry);
+      return changeText(addLink(text, 'apps/site', '../../libs/shared/ui'), entry, '');
+    }),
+    runs: everything,
+  },
+  'a link outside the workspace': { changes: lockfileChange((text) => addLink(text, 'apps/site', '../../../outside')), runs: everything },
+  'a link to the workspace root': { changes: lockfileChange((text) => addLink(text, 'apps/site', '../..')), runs: everything },
+  'a link to an importer without an Nx project': {
+    changes: lockfileChange((text) => addLink(text, 'apps/site', '../../libs/shared/ui')),
+    unlistedRoot: 'libs/shared/ui', runs: everything,
+  },
+  'a removed link to an importer without an Nx project': {
+    changes: lockfileChange((text) => {
+      const importer = /^  apps\/site:\n(?: +[^\n]*\n)+/m.exec(text)?.[0];
+      assert.ok(importer);
+      return changeText(text, importer, changeText(importer,
+        dependency("'@slotbench/lint'", 'workspace:*', 'link:../../libs/shared/lint'), ''));
+    }),
+    unlistedRoot: 'libs/shared/lint', runs: site,
+  },
+  'a malformed lockfile': { changes: { 'pnpm-lock.yaml': '[' }, runs: everything },
+  'an absent lockfile': { changes: { 'pnpm-lock.yaml': null }, runs: everything },
   Scenaria: { changes: { 'apps/scenaria/api/http.ts': edit }, runs: scenaria, checks: { scenaria: 'scenaria' } },
   "a Scenaria library that the app uses": {
     changes: { 'libs/scenaria/scene/index.ts': edit }, runs: scenaria, checks: { scenaria: 'scenaria,scenaria-libs' },
   },
   "Scenaria's documents": { changes: { 'apps/scenaria/README.md': edit, 'libs/scenaria/renderer/README.md': edit, 'docs/plans/concept-layers.md': edit }, runs: [] },
-  'a package only Scenaria uses': { changes: { 'pnpm-lock.yaml': updatePackage('fastify') }, runs: scenaria, checks: { scenaria: 'scenaria' } },
+  'a package only Scenaria uses': { changes: { 'pnpm-lock.yaml': updatePackage('fastify') }, runs: everything },
   'deploy scripts': { changes: { 'deploy/ci/deploy.sh': edit }, runs: ['deploy_checks'] },
   'release scripts': { changes: { 'scripts/release/build.sh': edit }, runs: ['release'] },
   'a workflow': { changes: { '.github/workflows/promote.yml': edit }, runs: everything },
@@ -292,7 +391,7 @@ const cases = {
   'Studio and release scripts': { changes: { [studioSource]: edit, 'scripts/release/build.sh': edit }, runs: rust, rust: false },
   'a package every product and the shared libraries use': {
     changes: { 'pnpm-lock.yaml': updatePackage('typescript') },
-    runs: ['site', 'mechanaria', ...scenaria, ...studio, 'other_projects'], checks: { other_projects: 'emotiona-consumer,shared-lint,shared-scene,shared-ui' },
+    runs: everything,
   },
 
   // A tag without a job of its own never leaves a project unchecked.
@@ -338,12 +437,19 @@ const cases = {
   },
   'a push of a new Mechanaria library with a package of its own': {
     event: 'push', changes: newLibrary('libs/mechanaria/modules/made-by-a-test/frontend', 'only-this-library-uses-it'),
-    reshapes: true, version: 'uncounted', runs: mechanaria, checks: { mechanaria: 'mechanaria-made-by-a-test-frontend' }, ships: false,
+    reshapes: true, version: 'uncounted', runs: everything.filter((job) => job !== 'release'), ships: false,
   },
-  // An unassigned lockfile change runs every check without shipping Scenaria.
   'a push of a new Mechanaria library': {
     event: 'push', changes: newLibrary('libs/mechanaria/modules/made-by-a-test/frontend'), reshapes: true, version: 'uncounted',
-    runs: everything.filter((job) => job !== 'release'), rust: true, ships: false,
+    runs: mechanaria, rust: false, ships: false,
+  },
+  'a push of a link in Scenaria': {
+    event: 'push', changes: lockfileChange((text) => addLink(text, 'apps/scenaria', '../../libs/shared/ui')),
+    version: 'uncounted', runs: scenaria, ships: true,
+  },
+  "a push of a link in Emotiona's Studio": {
+    event: 'push', changes: lockfileChange((text) => addLink(text, 'apps/emotiona/studio', '../../../libs/shared/lint')),
+    version: 'uncounted', runs: ['workspace', 'browser_api', 'browser'], rust: false, ships: false,
   },
   'a push of a workflow': {
     event: 'push', changes: { '.github/workflows/promote.yml': edit }, version: 'uncounted', runs: everything.filter((job) => job !== 'release'), ships: false,
@@ -358,7 +464,8 @@ const cases = {
     event: 'push', changes: { 'libs/shared/scene/README.md': edit }, version: 'uncounted', runs: [], ships: false,
   },
   "a push of Scenaria's packages": {
-    event: 'push', changes: { 'pnpm-lock.yaml': updatePackage('fastify') }, version: 'uncounted', runs: scenaria, ships: false,
+    event: 'push', changes: { 'pnpm-lock.yaml': updatePackage('fastify') }, version: 'uncounted',
+    runs: everything.filter((job) => job !== 'release'), ships: false,
   },
   'a push of release scripts': { event: 'push', changes: { 'scripts/release/build.sh': edit }, version: 'uncounted', runs: [] },
   'a push of a CI script': {

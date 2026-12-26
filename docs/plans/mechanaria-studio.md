@@ -1,6 +1,7 @@
 # Mechanaria studio
 
 **Status:** active
+**Area:** Mechanaria
 
 Proposed on Dec 25, 2026 from a design discussion with the owner. Merging this plan authorizes its slices, with the merge policies below. It replaces [Slice 15](mechanaria-engine.md#slice-15-studio-shell) of the engine plan. No slice authorizes a deployment, a server or repository setting, or a change in Scenaria's repository.
 

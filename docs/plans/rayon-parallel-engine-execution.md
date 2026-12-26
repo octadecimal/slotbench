@@ -1,6 +1,7 @@
 # Rayon parallel engine execution and fast-path acceleration
 
 **Status:** complete
+**Area:** Emotiona
 
 Completed on Dec 19, 2026 across all four merged slices (`#433`, `#438`, `#440`, and `#450`). Parallelizes and accelerates Emotiona's heavy Rust simulation, discovery, verification, export replay, and genetic optimization workloads using a dedicated bounded Rayon `ComputePool` and zero-allocation fast paths—targeting 500k Discovery, `lines-optimizer-v2` (`Until target` GA evolution, 16k holdout, and 256k deep confirmation), Export replay verification, and Natural Monte Carlo sampling—while preserving strict bit-for-bit determinism across all thread counts and respecting the production 2-vCPU / 1 GiB `MemoryMax` VPS bounds.
 

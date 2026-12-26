@@ -1,6 +1,7 @@
 # Slotbench shared interface library
 
 **Status:** complete
+**Area:** Shared
 
 Proposed on Dec 25, 2026 from a design discussion with the owner. Merging this plan authorizes its eleven slices, with the merge policies below. No slice authorizes a production promotion or a server or repository setting.
 

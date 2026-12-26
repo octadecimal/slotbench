@@ -1,6 +1,7 @@
 # Admin Ops and Worker Observability Dashboard
 
 **Status:** complete
+**Area:** Emotiona
 
 Proposed on Dec 18, 2026. Adds a root-only **Admin Ops & Worker Observability Dashboard** alongside Emotiona Studio's root **Accounts** page so operators of `emotiona.app` can inspect live Worker & Queue health, Storage & Retention ledgers, and Session & Auth activity directly from Studio without SSHing into the VPS. Completed on Dec 18, 2026 across Slices 1–3 (`#407`, `#411`, and `#415`).
 

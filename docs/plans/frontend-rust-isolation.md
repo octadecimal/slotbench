@@ -1,6 +1,8 @@
 # Frontend and Rust build isolation
 
 **Status:** complete
+**Area:** Shared
+**Affects:** Emotiona
 
 Proposed on Dec 18, 2026. All five slices merged on Dec 18, 2026 (#330, #334, #327, #335, and #346).
 

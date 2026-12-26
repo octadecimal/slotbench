@@ -1,6 +1,7 @@
 # Emotiona Studio visual configuration
 
 **Status:** complete
+**Area:** Emotiona
 
 Slices 1–4 merged in #37, #42, #52, and #76. Slice 5 was retired on December 17, 2026 after executable symbol and paytable authoring shipped in [Symbol-driven generation](symbol-model.md) and [Studio game configuration](studio-game.md).
 

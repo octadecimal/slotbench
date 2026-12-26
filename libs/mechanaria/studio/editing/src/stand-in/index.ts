@@ -1,6 +1,7 @@
 // The studio that every view's tests use. Its document and selection are the real ones.
 // Its preview, storage and sounds only record what was asked.
 import type { Json } from "mechanaria-engine-core/contract";
+import type { World } from "mechanaria-engine-core/document";
 import { openStudio } from "../open-studio/index.ts";
 import type { Mark, Preview, PreviewState } from "../preview/index.ts";
 import type { SampleRound } from "../rounds/index.ts";
@@ -18,6 +19,7 @@ import {
 } from "./game.ts";
 
 export * from "./game.ts";
+export * from "./groups.ts";
 
 export type PreviewCall =
   | { readonly asked: "show"; readonly game: Parameters<Preview["show"]>[0] }
@@ -67,6 +69,8 @@ export interface StandIn {
 export interface StandInOptions {
   /** In place of the made-up game. */
   readonly document?: Json;
+  /** In place of the made-up libraries. */
+  readonly world?: World;
   /** Which targets a view shows. All of them, when left out. */
   readonly canOpen?: (target: Target) => boolean;
 }
@@ -74,6 +78,7 @@ export interface StandInOptions {
 export async function openStandIn({
   document = standInGame,
   canOpen = () => true,
+  world = standInWorld,
 }: StandInOptions = {}): Promise<StandIn> {
   const preview = recordingPreview();
   const storage = recordingStorage(document);
@@ -85,7 +90,7 @@ export async function openStandIn({
     scenes: createStore(standInScenes),
     rounds: [standInRound],
     math: standInMath,
-    world: standInWorld,
+    world,
     canOpen,
   });
   if (!opened.ok) {

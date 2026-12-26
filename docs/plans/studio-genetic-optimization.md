@@ -1,6 +1,7 @@
 # Studio Genetic Optimization & Evolution Cockpit
 
 **Status:** complete
+**Area:** Emotiona
 
 Proposed and approved on Dec 17, 2026 (revised after adversarial Rust-probe & architecture review) to add a deterministic, holdout-verified Genetic Algorithm (`lines-optimizer-v2`) and a zero-scroll Optimize Evolution Cockpit to Studio 1.x—building on [Studio game optimization](studio-optimize.md) and matching the visual craft and live-demo choreography of [Studio Generation live demo dashboard](generation-demo-dashboard.md).
 

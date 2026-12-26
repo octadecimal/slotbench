@@ -19,6 +19,7 @@ These rules apply to every product. Before changing a product, also read its ins
 | Shared interface library | `libs/shared/ui` | [Parts and themes](libs/shared/ui/AGENTS.md) |
 | Scenaria and Mechanaria | `libs/shared/scene` | [Shared scene format and rest drawing](libs/shared/scene/README.md). A code change to it deploys Scenaria |
 | Scenaria | `apps/scenaria`, `libs/scenaria`, `docs/scenaria` | [App, checks and deployment](apps/scenaria/AGENTS.md), [libraries](libs/scenaria/AGENTS.md) |
+| Animatica | `apps/animatica` | [Animation tool](apps/animatica/AGENTS.md) |
 | Slotbench landing page | `apps/site` | [Landing page](apps/site/AGENTS.md) |
 | Every product | `libs/shared/emotiona-consumer` | [Package reader](libs/shared/emotiona-consumer/README.md). It ships in Studio, so a change to it is an Emotiona version |
 | Every product | `libs/shared/lint` | The lint rule for product boundaries |

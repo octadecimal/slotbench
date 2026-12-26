@@ -725,6 +725,7 @@ test('with the version rule on, only a counted push releases, and documents keep
   const release = [...rustJobs, 'deploy_checks'];
 
   const app = 'apps/emotiona/studio/src/main.tsx';
+  const uncountedJobs = everything.filter((job) => job !== 'release');
   commit({ ...manifest, [app]: 'one\n', 'README.md': 'one\n', 'apps/emotiona/api/src/lib.rs': 'one\n' });
   main.live = commit({ 'pnpm-lock.yaml': 'one\n' });
   assert.equal(packagesChanged(), 'false', 'rule off');
@@ -753,13 +754,13 @@ test('with the version rule on, only a counted push releases, and documents keep
   assert.ok(describeRoute(decision).includes(`\n\n${waiting}\n\n`));
 
   commit({ 'apps/site/src/main.ts': 'one\n', 'pnpm-lock.yaml': 'two\n' });
-  decision = await expectRoute(['site'], 'uncounted', 'site change');
+  decision = await expectRoute(uncountedJobs, 'uncounted', 'site change with an unreadable lockfile');
   assert.deepEqual(decision.notes, [{ level: 'warning', message: waiting }]);
   assert.equal(packagesChanged(), 'true');
 
   // The re-run deployed A, so nothing waits. Without a live release, only a warning is possible.
   main.live = a;
-  decision = await expectRoute(['site'], 'uncounted', 'site change after the re-run');
+  decision = await expectRoute(uncountedJobs, 'uncounted', 'site change with an unreadable lockfile after the re-run');
   assert.deepEqual(decision.notes, []);
   main.live = '';
   commit({ 'README.md': 'five\n' });

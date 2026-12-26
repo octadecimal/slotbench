@@ -1,12 +1,27 @@
 # Landing page design reference
 
-`landing-mockup.html` is revision 2 of the design, approved on 2026-12-24. It is
-the reference for the page in `site/`, so keep it unchanged.
+`landing-mockup.html` is revision 3 of the design and the reference for the
+page in `site/`. The coordinator specified revision 3 on the owner's delegation.
+The owner confirms it when testing the pull request.
 
 It is a self-contained mockup: open it in a browser to view it. Its form only
 confirms on screen and sends nothing.
 
 `corepack pnpm exec nx run site:compare` checks the built page against it.
+
+## What changed in revision 3
+
+- Animatica joins the suite as the motion tool in development. Its dimmed tile
+  waits above Scenaria on the right reel, and its card sits between Scenaria and
+  Mechanaria. The cards form a two-by-two grid from 640 px and stack below it.
+- The Emotiona and Mechanaria tiles use the new marks. Animatica's card uses a
+  rose ground and bounce arcs, and Mechanaria's card uses fanned plates. Each
+  card reserves space below the copy and status for its artwork.
+- The workflow adds motion before the engine. At 600–999 px the idea spans the
+  first row and the four product steps sit two by two, then all five sit in one
+  row from 1000 px.
+- The reference carries forward the live page's software-suite wording,
+  metadata, navigation and headings.
 
 ## What changed in revision 2
 
@@ -30,17 +45,3 @@ It also raises the contrast of faint text to meet WCAG AA. Both values are in
 | --- | --- | --- |
 | `--faint` in `.sb` | `rgba(255,244,230,.42)` | `rgba(255,244,230,.55)` |
 | `.paper .kicker` | `rgba(23,23,28,.5)` | `rgba(23,23,28,.64)` |
-
-## Wording changed since revision 2
-
-The page calls Slotbench "an AI-native software suite" and its products
-"applications" or "software", where the mockup says "a family of AI-native
-studios". This covers the page descriptions, the opening sentence, the menu link,
-the cards' heading and the Emotiona card. The design is otherwise the same,
-but on phones the opening sentence runs one line longer.
-
-The "How it fits" heading ends "a game people love to play" instead of "a game on
-the floor", which suggested land-based casinos only. The sentence under it now
-opens with "Fine-tuned math, striking visuals and smooth mechanics."
-
-The comparison fails on these differences until the mockup is revised to match.

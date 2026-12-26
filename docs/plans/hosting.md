@@ -1,6 +1,7 @@
 # Hosting and deployment
 
 **Status:** complete
+**Area:** Emotiona
 
 This plan was proposed on 2026-12-14, after the Emotiona VPS and its Cloudflare Tunnel were provisioned, and expanded on 2026-12-19 with Slices 12 through 18 for the Emotiona dev instance and manual Promote workflow. All 18 slices have merged: emotiona.app and dev.emotiona.app serve the signed-in Studio on the shared VPS with separate R2 backups and non-destructive restore drills, green `main` releases pre-flight and deploy automatically to dev with server-side monotonic ordering, and the manual Promote workflow ships verified dev builds to production without a rebuild.
 

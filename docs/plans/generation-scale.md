@@ -1,6 +1,7 @@
 # Large-scale Lines generation
 
 **Status:** complete
+**Area:** Emotiona
 
 Extends [Studio generation and pool fitting](studio-generation.md) and [Studio export and verification](studio-export.md) to support deep seed discovery without overwhelming retention, storage, or live polling. Accepted by the owner on 2026-12-16, with all three slices picked for a build that merges on green.
 

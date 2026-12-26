@@ -1,6 +1,7 @@
 # Real-game optimization extensions
 
 **Status:** complete
+**Area:** Emotiona
 
 Extends [Studio Genetic Optimization & Evolution Cockpit](studio-genetic-optimization.md) (`lines-optimizer-v2`) to close the remaining real-game restrictions left blocked or untouched after `studio-genetic-optimization/4`: non-Hard-Stop `MaximumReturnPolicy` modes (`CappedContinuation`, `NaturalLimit`, `PoolExclusion`), non-line Win Rules & Ways/Clusters/Topology (`rule.awards`), Grid Effects refill/coin weights, Free Spins rule parameters, and contextual Paytable/Reels inspector Fit shortcuts. Approved by the owner on 2026-12-17 for sequential build and merge on green while preserving the approved Evolution Cockpit visual specification (`docs/plans/mockups/studio-genetic-optimization/3.html`).
 

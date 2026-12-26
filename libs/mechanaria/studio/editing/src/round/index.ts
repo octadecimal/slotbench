@@ -166,7 +166,7 @@ export function readRound(
     return {
       kind,
       ...eventWords(kind),
-      mode: modeName(event.modePath),
+      mode: modeName(event.modePath.at(-1) ?? ""),
       detail: detailOf(event, money),
       answers: answered[index] ?? [],
       claimedBy: claimed[index] ?? [],
@@ -187,8 +187,8 @@ function toOrchestrated({ at, orchestration }: Written): Orchestrated {
   return { at, title: orchestration.title, runs: "do" in orchestration };
 }
 
-function modeName(path: readonly string[]): string {
-  const mode = path.at(-1) ?? "";
+/** What a mode is called, from the name that the math gives it. */
+export function modeName(mode: string): string {
   if (mode === "base") return "Base game";
   const spaced = mode.replaceAll("-", " ");
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
