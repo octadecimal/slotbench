@@ -68,6 +68,10 @@ The owner then approved the mockup study's fourth revision and the open recommen
 21. Undoing a replacement in Animatica is refused, with a reason, when the picture has changed in Scenaria since.
 22. The area painted in behind a cut is a picture, and the scene owns it.
 
+The owner added this at the end of the discussion:
+
+23. The local video model and the part finder are part of the app, and their files stay on Desktop. *"I assume we'll continue to use the video model and part finder as part of the app, so of course keep those."*
+
 The answer *"All are approved"* is read here as also covering five more recommendations. This reading is an inference, and the owner can correct it before approving the plan:
 
 - Four kinds of place: the whole screen, an element, a fixed reel position, or a reel position that the game supplies as it plays.
@@ -87,10 +91,11 @@ Everything from here to the slices is proposed. Merging the plan approves it.
 | `libs/shared/scene` | The scene format, with one small new field for animation, and symbol pictures | zod only, as today |
 | `libs/shared/motion` | The motion format, its checks, and the calculation of any moment | `libs/shared/scene`, zod |
 | `libs/shared/motion/src/pixi`, imported as `@slotbench/motion/pixi` | Drawing a moment with PixiJS | PixiJS 8.24.0, as a peer dependency |
-| `libs/shared/pictures` | Talking to the image host, and the workflows both products need | Node only |
-| `apps/animatica`, `libs/animatica` | The editor. See its plan | The four above and the shared interface library |
+| `libs/shared/image-host` | Talking to the image host, and removing a background. Scenaria uses it, so a change to it deploys Scenaria | Node only |
+| `libs/shared/pictures` | The picture jobs that animations need. Scenaria does not use it, so a change to it deploys nothing | `libs/shared/image-host`, Node only |
+| `apps/animatica`, `libs/animatica` | The editor. See its plan | The five above and the shared interface library |
 
-`libs/shared/scene` never imports `libs/shared/motion`. Scenaria keeps working when the motion format changes, and such a change does not deploy it. In Mechanaria, only `engine/frontend` may import `@slotbench/motion/pixi`, the same rule as for `pixi.js`.
+`libs/shared/scene` never imports `libs/shared/motion`. Scenaria keeps working when the motion format changes, and such a change does not deploy it. In Mechanaria, only `engine/frontend` may import `@slotbench/motion/pixi`, the same rule as for `pixi.js`. In Animatica, one module may import it, and every view shows its live pictures through that module.
 
 ### How a scene carries its animations
 
@@ -100,20 +105,23 @@ A built scene gets one optional field:
 animation?: {
   format: number;      // the motion document's version
   pictures: Id[];      // every stored picture that the animations use
-  fitted: Record<ElementId, { variant: Id; kept?: Id }>;
+  fitted: {            // which picture each animation was made for
+    elements: Record<Id, { variant: Id; kept?: Id }>;
+    symbols: Record<Id, { variant: Id; kept?: Id }>;  // from Slice 7
+  };
   data: JsonObject;    // the motion document
 }
 ```
 
 - **`pictures`** lets whatever stores the scene keep, copy and ship the right files without understanding the rest.
-- **`fitted`** names the picture that each element's animation was made for. When it differs from the element's own `variantId`, the artwork changed. `kept` names a newer picture that the owner looked at and declined. Scenaria can show Decision 19's state from these ids alone.
+- **`fitted`** names the picture that each animation was made for. Elements and symbols have separate lists, because an element and a symbol may have the same id. When it differs from the element's own `variantId`, the artwork changed. `kept` names a newer picture that the owner looked at and declined. Scenaria can show Decision 19's state from these ids alone.
 - **`data`** is checked by `libs/shared/motion`, not by the scene schema. The cost is that a scene with a broken motion document still parses, so every reader of animations must call `readMotion`. In return, no edit in Scenaria is ever refused because of an animation it does not know.
 - A missing element, an unknown symbol or a changed picture is never a schema error. `problems(scene, motion)` lists them, and the player leaves out what it cannot play.
 - `schemaVersion` stays 1, because a scene without the field is unchanged. A release of Scenaria from before the field refuses a scene that has it. So the field ships and settles in Scenaria before anything writes it to a stored scene, and a rollback past that release needs the owner once animated scenes exist.
 
 ### The motion document
 
-- **A rig** belongs to an element or a symbol. It holds its parts from back to front, its bones, and nothing about when it plays. A part has a picture, a mesh and the weight of up to four bones for each point. A bone has an id, a name such as `right arm`, a parent and a joint. An uncut element is a rig with one part.
+- **A rig** belongs to an element or a symbol. It holds its parts from back to front, its bones, and nothing about when it plays. A part has a picture, a mesh and the weight of up to four bones for each point. A bone has an id, a name such as `right arm`, a parent and a joint. An uncut element is a rig with one part. **The rig keeps its own full record of the picture it was made for:** a copy of the scene's variant with its crop, pivot, shadow and glow, and the file of each cut part with its place in that picture. It does not look the variant up in the scene, because Scenaria drops a variant that no element uses any more. So a game can go on showing the picture that the rig was made for.
 - **A clip** has a stable id, a name that is unique for its subject, a length, and one of four kinds.
 
 | Kind | Holds | Played by |
@@ -127,25 +135,54 @@ animation?: {
 - **A sequence cannot contain a sequence.** That rules out loops and keeps its strip readable.
 - **Places** are the whole screen, an element, a reel position, or "where the game picks". A clip of the last kind cannot be played without a position. Animatica gives an example, and Mechanaria the real one.
 
+### Scenes made of layers
+
+Scenaria's local app now builds a scene from its concept as [three layers](concept-layers.md#decisions): Background, Reels and Foreground. Those layers belong together. [Splitting the picture again](concept-layers.md#slice-8a-split-the-picture-again) swaps all of them and the reel mask in one step, and Scenaria refuses to change one by itself. Two rules follow for a background, frame, panel or foreground:
+
+- **The scene's own picture is always shown.** When a layer no longer matches its `fitted` picture, its movements rest until they are refitted or accepted. A game never shows an old layer beside a new one. Keeping the previous picture (Decision 19) is for props and symbols. For layers, Scenaria's own **Compare splits** brings an earlier split back.
+- **A layer can bend and carry effects, but it cannot be cut or redrawn here.** Both would change one layer's artwork.
+
+A character painted into a layer is therefore not an element of its own. [For the owner to settle](#for-the-owner-to-settle) has the question that this raises.
+
 ### Playing any moment
 
-`momentAt(motion, clip, time, options)` is a pure function. It has no memory of earlier frames, so scrubbing backward, repeating a round and a slow phone all give the same picture. The options are the seed, the position for "where the game picks", and an earlier clip to blend from.
+`momentAt(motion, clip, time, options)` is a pure function. It has no memory of earlier frames, so scrubbing backward, repeating a round and a slow phone all give the same picture. The options are the seed, the position for "where the game picks", and up to three earlier clips with their start times, to blend from. Whoever plays the clips keeps those start times: Mechanaria takes them from the round's timeline, and an idle clip's phase from the same clock. So scrubbing to a moment rebuilds the same blend and the same idle pose.
 
-- **Particles** are calculated from their birth, as in the trial's [source](evidence/animatica-foundation/trial-source.md). A particle has no collisions and does not affect others.
-- **The seed** defaults to a number made from the clip's id and its place, so a repeated round looks the same. It never depends on the math's result.
-- **Blending:** when a movement starts while another plays on the same rig, the bones go from the old clip's pose at that moment to the new one, by default in 120 ms. It is calculated from the two clips and two times, so it can be scrubbed too.
-- **Shadow and glow follow the picture.** Scenaria gives every prop a shadow and a glow that match its picture's rectangle. The player bends both with the same mesh and bones. For a rig with cut parts, each part's shadow and glow are cut with the same outline. Otherwise a waving character would keep a still shadow.
+- **Particles** are calculated from their birth, as in the trial's [source](evidence/animatica-foundation/trial-source.md). A particle has no collisions and does not affect others. An effect may have no end, such as embers. Then only the particles alive at that time are calculated, from whole-number indexes, so it has no seam and stays exact after a day.
+- **The seed** defaults to a number made from the clip's id, its place, and the position that the game supplied. So a repeated round looks the same, and three sparkles on three wins look different. It never depends on the math's result.
+- **Blending:** when a movement starts while another plays on the same rig, the bones go from the old clip to the new one, by default in 120 ms. Both clips keep advancing meanwhile. Angles are blended as the stored numbers, without looking for a shorter way round. It is calculated from the clips and their start times alone. A third clip that starts during a blend starts from the blended result, and a clip whose blend has finished no longer counts.
+- **Shadow and glow follow the picture.** Scenaria gives every prop a shadow and a glow that match its picture's rectangle. The player bends both with the same mesh and bones. For a rig with cut parts, each part's shadow and glow are cut with the same outline. Otherwise a waving character would keep a still shadow. All shadows are drawn first, then all glows, then the parts, so no part's shadow falls on another part. Each keeps the offset, opacity, tint and visibility that the scene gives it. At rest, the result equals the scene's own drawing.
 - **Depth stays with the scene.** A rig is drawn where its element is. Clips that belong to the scene are drawn in front of it, or in front of the element or reel position they name.
 
 ### Making pictures, once
 
-Scenaria's provider already has careful rules for Desktop's image host: one trusted address, a job is submitted once, and an interrupted job is never submitted again by itself. Slice 8 moves that connection to `libs/shared/pictures` without changing it. The workflows that only Scenaria uses stay where they are.
+Scenaria's provider already has careful rules for Desktop's image host: one trusted address, a job is submitted once, and an interrupted job is never submitted again by itself. Slice 8 moves that connection to `libs/shared/image-host` without changing it. The workflows that only Scenaria uses stay where they are. Slice 9 puts the jobs for animations in `libs/shared/pictures`, on top of the connection. They are apart so that a change to an animation job does not deploy Scenaria. If Scenaria later needs one of those jobs, it can use the library, which then joins the list of paths that deploy it.
+
+A scene stores PNG or WebP, as Scenaria accepts today. AVIF is only a form for delivery: it is made when a picture is written to a game's assets, and the stored original stays.
 
 The image host has no login, and it listens only to its own machine. So the part of Animatica that makes pictures runs on Desktop, beside it. On another machine Animatica opens, plays and adjusts, and says that the picture maker is offline. There is no port forwarding. FLUX.1 Kontext and its relatives have a non-commercial license, and [Scenaria's plan](concept-layers.md) already says that hosted use needs its own review. Animatica has no hosted version in these plans.
 
+### What the image host must have
+
+Animatica's picture jobs need these files in Desktop's ComfyUI. Every one was there, with this size, on Dec 26, 2026. Checksums and sources for the last four rows are in the [trial's record](evidence/animatica-foundation/results.md#generated-sequence--model-selection-before-download). The library reports a missing file by name and never downloads one.
+
+| Job | Model file, under `models` | Bytes | Limit found in the trial |
+| --- | --- | ---: | --- |
+| Neutral pose | `checkpoints/flux1-dev-fp8.safetensors`, `diffusion_models/flux1-dev-kontext_fp8_scaled.safetensors` | 17,246,524,772 and 11,904,640,136 | The picture drifts, so a person compares it |
+| Painting in behind a cut | `checkpoints/flux1-dev-fp8.safetensors` | as above | Good for narrow strips. It cannot repair a wrong part |
+| Removing a background | `RMBG/BiRefNet/BiRefNet-general.safetensors` | 884,878,856 | Softens thin sparks and smoke |
+| Finding parts | `checkpoints/sam3.1_multiplex_fp16.safetensors` | 1,745,546,848 | **Not reliable enough to run without a person's check** |
+| Making frames | `diffusion_models/wan2.1_t2v_1.3B_fp16.safetensors` | 2,838,303,560 | Used 11,022 of 12,282 MiB of graphics memory. **Its results are the heaviest thing a game can load:** about 131 KB for one 16-frame burst |
+| The same | `text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors` | 6,735,906,897 | |
+| The same | `vae/wan_2.1_vae.safetensors` | 253,815,318 | |
+
+Slice 9 keeps this list, with the exact nodes, in the library's README, as Scenaria's provider does for its own.
+
+The model that writes motion is not in this list, because none has been chosen. ComfyUI does not run such a model by itself, so [Slice 10](#slice-10-prove-motion-from-words) also chooses the program that serves it, and settles how the two take turns on one graphics card.
+
 ### Words to motion
 
-No trial has done this. Every clip in the trial was written by hand, and its joints were placed by the trial's agent. So the product needs two abilities that have no model yet: writing a motion for given bones, and finding joints in a picture. Both must come from a model that runs on the owner's machine, beside image models that already fill most of a 12 GB graphics card.
+No trial has done this. Every clip in the trial was written by hand, and its joints were placed by the trial's agent. So the product needs abilities that have no model yet: writing a motion for given bones, finding joints in a picture, and saying in words how two pictures differ. All must come from a model that runs on the owner's machine, beside image models that already fill most of a 12 GB graphics card.
 
 [Slice 10](#slice-10-prove-motion-from-words) compares two ways to make a motion:
 
@@ -161,6 +198,7 @@ Each has a slice that measures it. None is assumed.
 | Open point | Where it is settled |
 | --- | --- |
 | Making a motion from words. This is the largest gap | [Slice 10](#slice-10-prove-motion-from-words) |
+| Saying in words what a redraw changed, which the mockup shows as a list | [Slice 10](#slice-10-prove-motion-from-words). If it fails, the list is left out and the two pictures stand alone |
 | Finding parts without help | [Slice 11](#slice-11-prove-parts-and-joints). The editor always asks for a check, whatever it finds |
 | The same named joints on two versions of one character | [Slice 11](#slice-11-prove-parts-and-joints), before the editor refits by itself |
 | Speed on real phones. The trial measured only software drawing on a PC | [Slice 14](#slice-14-measure-on-real-phones) |
@@ -171,18 +209,19 @@ Each has a slice that measures it. None is assumed.
 
 ## For the owner to settle
 
-Neither blocks merging this plan.
+None blocks merging this plan.
 
 1. **Who makes a game's symbol pictures?** Reel symbols are first-class here (Decision 2), but Scenaria's format has no symbol pictures, and Mechanaria draws its symbols with code. Slice 7 gives the scene a place for them, and Slice 13 shows them. Making them in Scenaria needs a plan of its own. Until then, the demo's symbols are made by hand with the image host. *Proposed: go ahead this way, and plan Scenaria's part next.*
 2. **What if no local model can write good motion?** Slice 10 then stops and asks. The choices would be a library of ready moves that the user picks from, or the suite's existing chat worker, which uses an outside provider and so needs a new decision.
+3. **How does a character in one of Scenaria's new scenes become something that can be animated alone?** Characters and props are first-class here (Decision 2). But Scenaria now builds a scene as three layers with [no separate props for now](concept-layers.md#decisions), so a character is part of a layer. It can bend a little with its layer. It cannot be cut, redrawn or kept at its previous picture ([Scenes made of layers](#scenes-made-of-layers)). *Proposed: go ahead with this plan, which works fully for symbols, effects and scenes with props such as Pocket Lines. Plan next, in Scenaria, how to lift one character out of a layer into a prop of its own.*
 
 ## What can start together
 
-- **At once:** Slice 1, Slice 6, and the first design slice of the editor plan, [animatica-studio Slice 1](animatica-studio.md#slice-1-make-the-hidden-checks-easy-to-find).
+- **At once:** Slice 1, Slice 6, Slice 11a, and the first design slice of the editor plan, [animatica-studio Slice 1](animatica-studio.md#slice-1-make-the-hidden-checks-easy-to-find).
 - **After Slice 1:** Slices 2, 3, 3a and 4, side by side.
 - **Slice 8** starts when Scenaria's open work on building from the concept is merged, because both change the provider.
 - **Slices 10 and 11** are measurements. They run on Desktop, one at a time, because they share its graphics card.
-- **Slices 12 and 13** change Mechanaria. They follow the player.
+- **Slices 11a, 12 and 13** change Mechanaria. The last two follow the player.
 
 ## Slices
 
@@ -199,10 +238,10 @@ The slice covers:
 - The library `@slotbench/motion`, tagged `product:shared`, set up like `libs/shared/scene`.
 - The document's outer form with its version, rigs and movement clips, with zod schemas. The other three kinds of clip arrive with Slices 2 and 3 as further members of one union.
 - `readMotion`, which refuses an unknown version and says so.
-- `momentAt` for movements: each part's points, with strength, hold, easing, loops and blending as in [Playing any moment](#playing-any-moment).
+- `momentAt` for movements: each part's points, with strength, hold, easing, loops and blending exactly as in [Playing any moment](#playing-any-moment).
 - `problems` for what one document can get wrong by itself: a bone without a parent, weights that do not add up, a clip for a bone that is gone.
 
-**Verify** Tests calculate a bend, a cut part, a loop across its seam, and a blend started at three moments. Calculating times in a shuffled order gives the same numbers as in order. Strength at zero gives the rest pose, and back at one gives the first result. A made-up rig with 178 points and two clips stays under 3 KB gzip. The compiled library runs in a browser and in Node.
+**Verify** Tests calculate a bend, a cut part, a loop across its seam, a blend started at three moments, a third clip that starts during a blend, and an angle beyond a full turn. Calculating times in a shuffled order gives the same numbers as in order. Strength at zero gives the rest pose, and back at one gives the first result. A made-up rig with 178 points and two clips stays under 3 KB gzip. The compiled library runs in a browser and in Node.
 
 ### Slice 2: Live effects and frames
 
@@ -218,9 +257,10 @@ The slice covers:
 - Particles that burst or keep coming, with life, speed, angle, drag, gravity, spin, size, color and opacity. A particle shows one picture, a built-in shape or a frame of a turning sheet.
 - Sheen and glow as numbers for a shader. They need no picture.
 - Frames clips: sheet, count, speed, and whether they repeat.
+- Effects without an end, as in [Playing any moment](#playing-any-moment).
 - An upper limit of 400 live particles for one effect, checked when a recipe is read. Slice 14 may change it.
 
-**Verify** Tests cover jumps backward and forward with equal results, one seed twice, two different seeds, an effect that started long ago, and a recipe over the limit. A coin shower's recipe is under 400 B gzip.
+**Verify** Tests cover jumps backward and forward with equal results, one seed twice, two different seeds, an endless effect after 24 hours with no more work than after one minute, and a recipe over the limit. A coin shower's recipe is under 400 B gzip.
 
 ### Slice 3: Sequences and places
 
@@ -235,6 +275,7 @@ The slice covers:
 
 - Sequences with blocks and named markers. `markersBetween(sequence, from, to)` names each marker once, whatever the frame rate.
 - The four places, turned into boxes from a scene's layout and grid. A clip for "where the game picks" without a position is refused with a reason.
+- The default seed, with the position in it.
 - `problems(scene, motion)`: missing elements, unknown symbols, a changed picture, and a block whose clip is gone.
 
 It shares the clip union with Slice 2. Whichever merges second adds its member to the other's.
@@ -255,6 +296,7 @@ The slice covers, as the entry `@slotbench/motion/build`, which works on plain p
 - A mesh that follows the outline, with more points near edges and joints, and at most 220 of them.
 - Weights by distance along the inside of the picture, as in the trial's [source](evidence/animatica-foundation/trial-source.md), so that a hand beside a hip does not follow it.
 - One mesh for each cut part, and one packed picture for all of them.
+- The rig's own record of the picture, as in [The motion document](#the-motion-document).
 - Joints placed from the shapes alone, for when nothing better is known.
 - Refitting a rig to a new picture with new joints. The bones keep their ids, so clips still apply (Decision 14).
 
@@ -272,12 +314,12 @@ The slice covers, as the entry `@slotbench/motion/build`, which works on plain p
 The slice covers:
 
 - `@slotbench/motion/pixi`, which takes a PixiJS container, loaded pictures and a rig, and draws a calculated moment. It starts no ticker of its own.
-- Up to three layers with one mesh: picture, shadow and glow, as in [Playing any moment](#playing-any-moment).
+- Picture, shadow and glow with one mesh, in the order and with the scene's values as in [Playing any moment](#playing-any-moment).
 - Releasing everything it made.
-- A lint rule that lets only `engine/frontend` import this entry in Mechanaria, and only the app's scene view in Animatica.
+- A lint rule that lets only `engine/frontend` import this entry in Mechanaria, and only one named module in Animatica.
 - A small demo page in the library with made-up art, for this slice and Slice 5.
 
-**Verify** A browser test compares eight moments of one bent rig and one cut rig with stored pictures. Drawing and releasing 40 times leaves no graphics memory behind. The entry adds at most 6 KB gzip to a page that already has PixiJS, and a check fails above that. A clip made with the lint rule broken fails.
+**Verify** A browser test compares eight moments of one bent rig and one cut rig with stored pictures. At rest, a prop with a shadow and a glow, moved and tinted by the scene, equals the scene's own drawing. Drawing and releasing 40 times leaves no graphics memory behind. The entry adds at most 6 KB gzip to a page that already has PixiJS, and a check fails above that. A test import that breaks the lint rule fails.
 
 ### Slice 5: Draw effects and sequences
 
@@ -292,7 +334,7 @@ The slice covers:
 
 - Particles that share one draw call for each picture, frames, and the sheen and glow shaders limited to a picture's own outline.
 - Sequences, with the depth rules in [Playing any moment](#playing-any-moment).
-- `playMotion(scene, motion)`, which gives every element its rig and plays clips by name. Both products use it.
+- `playMotion(scene, motion)`, which gives every element its rig and plays clips by name. Each playing clip has a number of its own, so two copies of one clip can be stopped apart. Both products use it.
 
 **Verify** A browser test shows a big win made of two movements, a coin shower, a sheen and a frames clip. Seeking to six moments in any order gives the same six pictures. The whole player stays under 10 KB gzip on top of PixiJS.
 
@@ -310,11 +352,11 @@ The slice covers:
 The slice covers:
 
 - The field in the scene format. Nothing writes it yet.
-- Every edit, undo, named version and restore in Scenaria keeps the current animations. A restore brings back pictures and layout but not older animations, and `fitted` then shows what no longer matches. Restoring animations comes with the connection, in [animatica-studio Slice 18](animatica-studio.md#slice-18-work-on-scenarias-own-scenes).
-- Pictures named in `pictures` are part of the scene's files: checked to exist, and included wherever a scene's files are listed, copied or cleaned up.
+- Every edit, undo, named version and restore in Scenaria keeps the current animations. A restore brings back pictures and layout but not older animations, and `fitted` then shows what no longer matches. Restoring animations comes with the connection, in [animatica-studio Slice 18](animatica-studio.md#slice-18-let-scenaria-save-animations).
+- Pictures named in `pictures` are part of the scene's files: checked to exist, and included wherever a scene's files are listed, copied or cleaned up. That holds when no variant in the scene names them any more.
 - No database migration. The field is in the stored document.
 
-**Verify** Tests run every kind of edit and a restore on a scene with an animation, and find it unchanged. A scene without the field is stored byte for byte as before. Removing an animated element is accepted. A test with the last released schema records that it refuses the new field, so that the rollback limit is known. The owner opens and edits an existing scene in a local preview. Before the merge, the pull request states the release that a rollback must not pass.
+**Verify** Tests run every kind of edit and a restore on a scene with an animation, and find it unchanged. After a prop's artwork changes, and after all layers are swapped, the old pictures are still listed, backed up and restored. A scene without the field is stored byte for byte as before. Removing an animated element is accepted. A test with the last released schema records that it refuses the new field, so that the rollback limit is known. The owner opens and edits an existing scene in a local preview. Before the merge, the pull request states the release that a rollback must not pass.
 
 ### Slice 7: Symbol pictures in a scene
 
@@ -332,12 +374,13 @@ The slice covers:
 
 - An optional list on the scene: symbol id, name and picture variant. The ids are those that the grid already uses.
 - The rule that every variant belongs to an element now also accepts a listed symbol.
-- `drawScene` uses a symbol's picture when there is one, and the code-drawn shape otherwise.
-- Rigs and `fitted` may name a symbol.
+- `drawScene` uses a symbol's picture when there is one, and the code-drawn shape otherwise. That covers the partial symbols above and below a reel, symbol ids other than the three built-in ones, and pictures of any size.
+- The same in both of Scenaria's own drawings, the browser's and the compositor's. Both always draw the 32-pixel shapes today.
+- `fitted.symbols`, and rigs for symbols.
 
 Making symbol pictures inside Scenaria is not part of it. See [For the owner to settle](#for-the-owner-to-settle).
 
-**Verify** Tests cover a scene with no symbol pictures, with some, and with all, and a grid id that has no symbol. Existing scenes draw pixel for pixel as before in the browser and in the worker. The owner checks an existing scene.
+**Verify** Tests cover a scene with no symbol pictures, with some, and with all, a grid id that has no symbol, and a picture that is not square. Existing scenes draw pixel for pixel as before in the browser and in the worker. The owner checks an existing scene.
 
 ### Slice 8: One connection to the image host
 
@@ -345,7 +388,7 @@ Making symbol pictures inside Scenaria is not part of it. See [For the owner to 
 - **Merge:** after testing
 - **Depends on:** concept-layers/8
 - **Risk:** security
-- **Touches:** `libs/shared/pictures/**`, `libs/scenaria/provider/**`, `libs/scenaria/package.json`, `apps/scenaria/**`, `scripts/ci/**`, `pnpm-lock.yaml`
+- **Touches:** `libs/shared/image-host/**`, `libs/scenaria/provider/**`, `libs/scenaria/package.json`, `apps/scenaria/**`, `scripts/ci/**`, `.github/workflows/ci.yml`, `AGENTS.md`, `pnpm-lock.yaml`
 
 **Outcome** Scenaria and Animatica can both use the image host through one library, with the same rules (Decision 13).
 
@@ -355,48 +398,51 @@ The slice covers:
 
 - Moving the connection from `libs/scenaria/provider/index.ts` and `progress.ts`: the trusted address, the check of what the host offers, upload, one submission, waiting, progress, limits and kinds of error. Also the background-removal workflow.
 - Scenaria's own workflows stay, and use the moved connection.
-- The new library in Scenaria's build, tests, release package, and list of paths that deploy it. That list has a copy, and a test compares the two.
+- The new library in both of Scenaria's package files, its build, its tests and its release. The release job today carries only the compiled app and `libs/shared/scene`, so it must carry this library too.
+- The library in the list of paths that deploy Scenaria (`scenariaReleasePaths` in `scripts/ci/route-table.mjs`), and in the instructions that name those paths.
 
 Concept-layers 9a and 10 also change the provider. Only the two named files move, and whichever merges second takes the other's change.
 
-**Verify** Scenaria's provider tests pass unchanged, apart from import paths. The submitted workflows are byte for byte the same for one recorded job of each kind. Tests prove that an interrupted job is not submitted again, that only the one configured address is called, and that a redirect is refused. A CI routing test shows that a change in the new library deploys Scenaria. The owner builds one scene and refines one prop in a local preview.
+**Verify** Scenaria's provider tests pass unchanged, apart from import paths. The submitted workflows are byte for byte the same for one recorded job of each kind. Tests prove that an interrupted job is not submitted again, that only the one configured address is called, and that a redirect is refused. A CI routing test shows that a change in the new library deploys Scenaria. The packed release starts with only its own files. The owner builds one scene and refines one prop in a local preview.
 
 ### Slice 9: Pictures for animation
 
 - **Status:** authorized on Dec 26, 2026
 - **Merge:** on green
 - **Depends on:** Slice 8
-- **Touches:** `libs/shared/pictures/**`
+- **Touches:** `libs/shared/pictures/**`, `pnpm-lock.yaml`
 
-**Outcome** One library makes every picture that an animation needs.
+**Outcome** One library makes every picture that an animation needs. Scenaria does not use it, so this merge deploys nothing.
 
-The slice covers four jobs, each a workflow with a version:
+The slice covers four jobs, each a workflow with a version. Their models are listed in [What the image host must have](#what-the-image-host-must-have):
 
 - **Redraw in a neutral pose** with Kontext, from a picture and a list of what should move, with two seeds.
 - **Find parts** with SAM 3.1, from names and, where known, points on the picture. Points are what the trial lacked when it confused left and right. The result keeps what is unclear as unclear: pixels that no part claims, two parts with the same area, and parts it did not find.
 - **Paint in behind a cut**, limited to a narrow strip or the hidden area, and changing nothing outside it.
-- **Make frames** for a turning object or a burst, with transparent backgrounds, trimmed and packed into a sheet.
+- **Make frames** with the video model for a burst, or by turning one generated picture for a coin, with transparent backgrounds, trimmed and packed into a sheet.
 
-Also included are packing cut parts into one picture, delivery sizes in WebP and AVIF, and cutting a prop's shadow and glow with the same outlines.
+Also included are packing cut parts into one picture, delivery files in WebP and AVIF, and cutting a prop's shadow and glow with the same outlines.
 
-**Verify** Tests check each workflow against recorded answers, including a missing model, a failed job and a picture of the wrong size. On Desktop, one real run of each job for the trial's fox is added to the evidence, with times and memory. A painted strip leaves every pixel outside it unchanged.
+**Verify** Tests check each workflow against recorded answers, including each missing model by name, a failed job and a picture of the wrong size. On Desktop, one real run of each job for the trial's fox is added to the evidence, with times and memory. A painted strip leaves every pixel outside it unchanged. A CI routing test shows that a change here does not deploy Scenaria.
 
 ### Slice 10: Prove motion from words
 
 - **Status:** authorized on Dec 26, 2026
 - **Merge:** after testing
-- **Depends on:** Slice 2, Slice 3a, Slice 4
+- **Depends on:** Slice 3a, Slice 5
 - **Gates:** the owner approves the list of local models to download, with their sizes and licenses
 - **Touches:** `apps/animatica/trials/motion/**`, `docs/plans/evidence/animatica-foundation/**`
 
-**Outcome** The owner knows whether a local model can write a motion worth keeping, which of the [two ways](#words-to-motion) to build, and which model to use. This slice ships no product code.
+**Outcome** The owner knows whether a local model can write a motion worth keeping, which of the [two ways](#words-to-motion) to build, and which model and serving program to use. This slice ships no product code.
 
 The slice covers:
 
-- A list of up to three openly licensed models that read pictures and text and run on Desktop within 12 GB beside the image host, or in main memory. Nothing is downloaded before the owner approves the list.
+- A list of up to three openly licensed models that read pictures and text and run on Desktop within 12 GB beside the image host, or in main memory. The list names the program that serves each model, with its license. Nothing is downloaded or installed before the owner approves the list.
+- How the model and ComfyUI take turns, including while Scenaria uses ComfyUI: who frees the graphics memory, and what happens to a job that is waiting.
 - A fixed set, written down before the first run: eight subjects (two symbols, three characters, two props, one background element), of which four are new, with three requests each. That makes 24 cases, each with four versions, for both ways.
 - Thirty fixed change requests for existing clips, such as "slow the wings down" or "hold it longer", with the change expected. Six are for effect recipes.
 - The joints of the eight subjects, placed by each model and compared with hand-marked ones. This result stands alone: a model can be good at one task and not at the other.
+- What changed between two pictures, in words. The trial's six redraws and six made-up pairs have a list of changes that a person wrote first. This result stands alone too.
 - A page that plays the versions without saying where each came from, with the trial's hand-written clips mixed in.
 
 It passes for a way and a model when all of these hold:
@@ -408,10 +454,13 @@ It passes for a way and a model when all of these hold:
 | Do the four differ visibly? | At least 18 of 24 cases |
 | Does a change request do what it says, and nothing else? | At least 27 of 30, and none changes another clip |
 | How long do four versions take, with the model loaded? | 60 seconds or less |
+| And straight after an image job, when the model must load first? | 150 seconds or less |
 
-For joints, the best model is chosen if it beats the shapes-only method of Slice 3a. Otherwise that method is used and the user moves the joints.
+For joints, the best model is chosen if it beats the shapes-only method of Slice 3a. Otherwise that method is used and the user moves the joints. So the editor always has a way to place joints, whatever happens to motion.
 
-If nothing passes for motion, the slice still merges with its result. The editor's Slices 7, 8 and 9 then stay blocked, and the owner chooses as in [For the owner to settle](#for-the-owner-to-settle). Every other slice goes on.
+The words about a redraw are used if they name at least 80% of the listed changes and no more than one false change for each pair. Otherwise the editor shows the two pictures without a list.
+
+If nothing passes for motion, the slice still merges with its result. The editor's Slices 7, 8 and 9 then stay blocked, and so does its last slice. The owner chooses as in [For the owner to settle](#for-the-owner-to-settle). Every other slice goes on.
 
 **Verify** The evidence has the fixed set, each model's file and hash, every score including failures, and how the image host behaved while the model was loaded. The owner judges the page and approves the choice in the pull request.
 
@@ -435,33 +484,54 @@ The results set two rules. A picture refits by itself only within a limit at whi
 
 **Verify** The evidence has every character's marks, results and corrections, and the proposed limit with the cases on both sides of it. The owner approves the limit.
 
+### Slice 11a: Give Pocket Lines a scene of its own
+
+- **Status:** authorized on Dec 26, 2026
+- **Merge:** on green
+- **Touches:** `libs/mechanaria/games/pocket-lines/**`, `libs/mechanaria/engine/core/**`, `libs/mechanaria/studio/**`, `libs/mechanaria/AGENTS.md`, `apps/mechanaria/**`
+
+**Outcome** Pocket Lines reads its scene from its own folder, so that it can be animated without changing a file that Scenaria tests against.
+
+Today the game uses `libs/shared/scene/fixtures/pocket-table.json`. Scenaria and Mechanaria both draw that file in CI and compare it with one stored picture. Any animation or symbol picture in it would change that test, and would deploy Scenaria.
+
+The slice covers:
+
+- A copy of the scene as `scene/scene.json` in the game's folder. The client, the studio and their tests read it.
+- The shared fixture and both products' comparison with `reference.png` stay as they are.
+- A check that every picture in the game's scene is in its `assets/manifest.json`.
+- The game's README, which now says that the scene lives in the shared library.
+
+**Verify** Every existing Mechanaria test passes, with no picture changed. A test edits the game's scene and shows that the fixture test does not notice. A CI routing test shows that a change to the game's scene does not deploy Scenaria.
+
 ### Slice 12: Mechanaria plays animations
 
 - **Status:** authorized on Dec 26, 2026
 - **Merge:** on green
-- **Depends on:** Slice 5, Slice 6
-- **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/games/pocket-lines/**`, `libs/mechanaria/studio/**`, `libs/mechanaria/AGENTS.md`, `pnpm-lock.yaml`
+- **Depends on:** Slice 5, Slice 6, Slice 11a
+- **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/games/pocket-lines/**`, `libs/mechanaria/studio/**`, `libs/mechanaria/AGENTS.md`, `apps/mechanaria/client/**`, `pnpm-lock.yaml`
 
 **Outcome** An orchestration can play a clip by name, on an element or at a place, on Mechanaria's clock (Decisions 4 and 15).
 
 The slice covers:
 
-- Stage triggers to play a clip on an element, to play one of the scene's own clips with an optional reel position, and to stop one. Playing announces when it has finished. A repeating clip finishes when it is stopped.
-- An event for each sequence marker, with its name, so that an orchestration can start a sound on it.
-- A snap ends every running clip and shows what the model says. Idle clips continue from the clock.
-- An animated element shows the picture its animation was fitted to, so a game never shows a half-changed character (Decision 14).
+- Stage triggers to play a clip on an element, to play one of the scene's own clips with an optional reel position, and to stop one. Each playing has a number. Finishing, a marker and a stop all name the clip, the subject, the position and that number, so three sparkles at once can be told apart. A repeating clip finishes when it is stopped.
+- An event for each sequence marker, so that an orchestration can start a sound on it.
+- A snap ends every running clip and shows what the model says. Idle clips continue from the clock. The stage rebuilds blends and idle poses from the round's timeline when it is scrubbed.
+- The files in `animation.pictures` are loaded with the scene's own. The stage draws an animated element's rig in place of its picture, shadow and glow.
+- An animated prop shows the picture its animation was fitted to, so a game never shows a half-changed character (Decision 14). A layer always shows the scene's picture, and rests when it does not match ([Scenes made of layers](#scenes-made-of-layers)).
 - A clip that is missing is a warning in the game's checks. In a running game it finishes at once, so that a round never hangs.
 - The stage's stand-in for tests does the same without drawing.
 - Pocket Lines' scene with one bent element, one live effect and one sequence, written by hand.
+- A command that measures the client's production build and writes the size to a small file with its commit. The editor's Download meter reads it later.
 
-**Verify** Contract tests cover playing, repeating, stopping, blending, a snap in the middle, a missing clip and a marker at a low frame rate. A browser test scrubs a round backward and compares pictures. Every existing Mechanaria test passes. The client's size report shows what the player adds.
+**Verify** Contract tests cover playing, repeating, stopping, blending, a snap in the middle, a missing clip, two copies of one clip stopped apart, and a marker at a low frame rate. A browser test scrubs a round backward into a blend and compares pictures. Another gives a prop a new picture and swaps three layers: the prop shows its old picture and moves, and the layers show the new ones and rest. Every existing Mechanaria test passes. The size file shows what the player adds.
 
 ### Slice 13: Animated symbols on the reels
 
 - **Status:** authorized on Dec 26, 2026
 - **Merge:** after testing
 - **Depends on:** Slice 7, Slice 12
-- **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/modules/symbols/**`, `libs/mechanaria/modules/reels/**`, `libs/mechanaria/games/pocket-lines/**`, `apps/mechanaria/client/**`
+- **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/modules/symbols/**`, `libs/mechanaria/modules/reels/**`, `libs/mechanaria/groups/reel-set/**`, `libs/mechanaria/games/pocket-lines/**`, `apps/mechanaria/client/**`
 
 **Outcome** Pocket Lines shows its symbols as pictures, and they move when they land and win.
 
@@ -470,11 +540,11 @@ The slice covers:
 The slice covers:
 
 - A stage part can show a symbol of the scene and play its clips. Copies of one symbol share its pictures and mesh.
-- The Symbols module uses pictures when the scene has them, and its simple shapes otherwise. It gets triggers to play a clip on given positions.
-- Reels that spin show still symbols, so a fast reel costs no bending.
-- Two symbol pictures for Pocket Lines, made with the image host and committed with the scene's art.
+- The Symbols module uses pictures when the scene has them, and its simple shapes otherwise. It gets triggers to play a clip on given positions. The Symbols module is inside the sealed `reel-set` group, so the group passes these triggers and their events on.
+- Reels that spin show still symbols, so a fast reel costs no bending. The module sees that a reel moves from its stage part being away from rest, and needs no new link to the Reels module.
+- Two symbol pictures for Pocket Lines, made with the image host and committed with the scene's art. The scene's grid then names the game's own symbols, cherry and lemon, in place of the built-in ones.
 
-**Verify** Tests cover a symbol without a picture, one without the clip, the same symbol in five cells, and a snap during a win. The owner plays rounds in a local preview at desktop and phone widths, and sees symbols land and win.
+**Verify** Tests cover a symbol without a picture, one without the clip, the same symbol in five cells, a snap during a win, and a clip asked for on a reel that still moves. The owner plays rounds in a local preview at desktop and phone widths, and sees symbols land and win.
 
 ### Slice 14: Measure on real phones
 
@@ -501,7 +571,7 @@ None of these is authorized.
 - **Spine export.** Our rigs map onto Spine's format, and its runtime played them in the trial. Opening them in Spine's editor, its binary form, and what its license asks of an exporter are untested.
 - **Importing Spine animations** (Decision 1).
 - **Smaller pictures by quality level.** Mechanaria's asset format already reserves a place, and its publish step has no plan yet.
-- **Making symbol pictures in Scenaria.** It needs a plan in Scenaria's area.
+- **Making symbol pictures in Scenaria, and lifting a character out of a layer.** Each needs a plan in Scenaria's area.
 - **A hosted Animatica,** with accounts and a license review for the image models.
 
 ## Considered and set aside
@@ -516,6 +586,8 @@ None of these is authorized.
 - **Animatica keeping its own pictures.** Decision 13. Scenaria would not know that they exist.
 - **Locking animated artwork, or remaking clips from their description after each change.** Decision 14. The first stops Scenaria's work, and the second loses adjustments.
 - **Spine's runtime as the player, or starting with it and replacing it later.** Decision 15. It adds 49,781 B for what our own does in 3,302 B, and a later change would touch every clip.
+- **One library for the image host and the animation jobs.** Every change to an animation job would deploy Scenaria.
+- **Animating the shared `pocket-table` fixture.** Both products' drawing test depends on it.
 - **The whole motion format inside the scene schema.** Every change to it would deploy Scenaria, and Scenaria could refuse an edit because of an animation.
 
 ## Risks
@@ -523,8 +595,9 @@ None of these is authorized.
 - **No local model writes good motion.** Slice 10 finds out before the editor's Make screen is built. Everything else is useful with clips from ready moves.
 - **A scene with animations meets an older Scenaria.** It would refuse the scene. The field ships long before anything writes it, and Slice 6 records the release that a rollback must not pass.
 - **Merging deploys Scenaria.** Slices 6 to 8 wait for the owner's test, need no database change and are separate, so each can be reverted alone until an animated scene is stored.
-- **Two owners of one picture.** Scenaria changes the picture while Animatica holds an older fit. `fitted` records it, and the game keeps showing a matching pair.
-- **The graphics card is shared.** Image models, the motion model and Scenaria's worker compete for 12 GB. Slices 10 and 11 record what happens. Jobs go through the host's queue one at a time.
+- **Two owners of one picture.** Scenaria changes the picture while Animatica holds an older fit. `fitted` records it, the rig keeps its own picture, and the game keeps showing a matching pair.
+- **Scenaria's history grows.** It stores the whole scene for every edit, so an animation is stored again each time. The editor plan's Slice 18 measures this and has a limit before anything is written.
+- **The graphics card is shared.** Image models, the motion model and Scenaria's worker compete for 12 GB. Slices 10 and 11 record what happens. Slice 10 settles how they take turns. Jobs go through the host's queue one at a time.
 - **Shadow and glow triple the bending work.** Slice 14 measures it, and a quality level can hold them still.
 
 ## Evidence

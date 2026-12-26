@@ -5,7 +5,7 @@
 **Follows:** [Animatica foundation](animatica-foundation.md)
 **Affects:** Mechanaria, Scenaria
 
-Proposed on Dec 26, 2026 from a design discussion with the owner and an approved mockup study. Merging this plan authorizes its slices, with the merge policies below. Slices 14 to 17 and 19 also wait for the owner to approve a revised mockup, which Slice 1 makes. Slices 18 and 19 change Scenaria, so [merging them deploys www.scenaria.app](../../apps/scenaria/AGENTS.md#deployment). Nothing here deploys Animatica, which runs only on the owner's machines.
+Proposed on Dec 26, 2026 from a design discussion with the owner and an approved mockup study. Merging this plan authorizes its slices, with the merge policies below. Slices 14 to 17 and 19 also wait for the owner to approve a revised mockup, which Slice 1 makes, and Slice 18a waits for one that Slice 17a makes. Slices 18 and 19 change Scenaria, so [merging them deploys www.scenaria.app](../../apps/scenaria/AGENTS.md#deployment). Nothing here deploys Animatica, which runs only on the owner's machines.
 
 [Planning index](../plans.md) · [Decisions](#decisions) · [The approved mockup](#the-approved-mockup) · [Design](#design) · [For the owner to settle](#for-the-owner-to-settle) · [What can start together](#what-can-start-together) · [Slices](#slices) · [Building from this plan](#building-from-this-plan) · [Set aside](#considered-and-set-aside) · [Risks](#risks)
 
@@ -21,7 +21,7 @@ Two things in the study did not work for its first user. The owner could not fin
 
 ## Decisions
 
-The foundation plan's 22 decisions hold here. This plan calls them "foundation Decision 7" and so on.
+The foundation plan's 23 decisions hold here. This plan calls them "foundation Decision 7" and so on.
 
 1. The planner and every builder must have the approved mockups, know about them, and know that they follow them. *"Just want to make sure it's imperative that the planner and future builder have access to our mockups. And know abotu them and that they know they should follow them. We've had issues with this in the past."* (user, Dec 26, 2026)
 2. A large mockup file does not have to be in the repository, but it must be on the machine where the work happens, and be named by its path. *"I don't mind if it doesn't get committed to the plan if it's very high in filesize, but I want to make sure they are available and referenced locally when planning + building"* (user, Dec 26, 2026)
@@ -38,12 +38,12 @@ The owner approved **revision 4** of the study `animatica-main-screen` on Dec 26
 | Why it looks as it does, its color values, and how to check a folder | In the repository: [`docs/plans/mockups/animatica-studio/NOTES.md`](mockups/animatica-studio/NOTES.md) | Kept by Git |
 | The kept original page | `C:\code\animatica-mockups\main-screen-r4-approved\index.html` on both machines, **not in the repository** | `7995f632ab6a52041858155de8ffc2e9dc60fd54b84d3afd6e5a26782acff216` |
 | Its notes | `C:\code\animatica-mockups\main-screen-r4-approved\NOTES.md` on both machines, **not in the repository** | `d7423d433f56af1866cbc206700094aa74c01a4ffefcac0e3561f70abec68fb4` |
-| 61 captures of its states | `C:\code\animatica-mockups\main-screen-r4-approved\shots\r4-*.png` on both machines, **not in the repository** because of their size | [Folder check](mockups/animatica-studio/NOTES.md#check-the-files) |
+| 61 captures of its states | `C:\code\animatica-mockups\main-screen-r4-approved\shots\r4-*.png` on both machines, **not in the repository** because of their size. At 390 wide they cover only the scene, the cut and changed artwork (A, E and I). The builder captures the other states from the page | [Folder check](mockups/animatica-studio/NOTES.md#check-the-files) |
 | The trial | [The foundation plan's list](animatica-foundation.md#evidence) | There |
 
 The machines are the laptop (Strix) and Desktop. On Dec 26, 2026 every path above was opened on both, the files were identical, and every state of the committed page opened without an error or a missing file.
 
-**The copies outside the repository are a snapshot.** Nothing synchronizes them. Whoever adds or changes one copies it to the other machine at the same path and records its checksum here, in the same pull request. For revision 5 that is the owner of Slice 1.
+**The copies outside the repository are a snapshot.** Nothing synchronizes them. Whoever adds or changes one copies it to the other machine at the same path and records its checksum here, in the same pull request. For revision 5 that is the owner of Slice 1, and for `18a.html` the owner of Slice 17a.
 
 **The rule, for every slice that shows something:**
 
@@ -72,9 +72,10 @@ This restates [Approved mockups](../../AGENTS.md#approved-mockups) in the contri
 | [15](#slice-15-propose-a-cut) | `15.html`, **not made yet** | `#E-ask`, `#E-approved` of revision 5 |
 | [16](#slice-16-replace-a-picture-with-a-redraw) | `16.html`, **not made yet** | `#E-neutral` of revision 5 |
 | [17](#slice-17-when-artwork-changes) | `17.html`, **not made yet** | `#I-list`, `#I-look`, `#I-done` of revision 5 |
+| [18a](#slice-18a-work-on-scenarias-own-scenes) | `18a.html`, **not made yet** | The states that Slice 17a adds |
 | [19](#slice-19-show-a-waiting-picture-in-scenaria) | `19.html`, **not made yet** | Scenaria's notice in revision 5 |
 
-The missing files are missing on purpose, and the `Gates` of their slices say so. Revision 4 shows those screens in a form that this plan changes, so a copy of it under those names would lead a builder to the wrong screen. The slices are blocked until Slice 1 adds the approved revision 5.
+The missing files are missing on purpose, and the `Gates` of their slices say so. Revision 4 shows those screens in a form that this plan changes, so a copy of it under those names would lead a builder to the wrong screen. The slices are blocked until Slice 1 adds the approved revision 5. `18a.html` is new work, by Slice 17a.
 
 ## Design
 
@@ -84,8 +85,9 @@ Everything from here to the slices is proposed. Merging the plan approves it.
 
 - `apps/animatica` is the app. `src` has the page, with one folder for each view in `src/views`. `server` is part of the local development server and in no build. `e2e` has the browser tests.
 - `libs/animatica/document` has the open scene and its motion document, the commands, undo, the sizes and the problems. It uses no React and no browser API.
-- `libs/animatica/writer` turns words into clips and changes, with the local model. It runs in the server.
-- `src/theme` has "rose calm", with exactly the names in `@slotbench/ui/color-names`, a test for that, and the one color of its own, `mark`.
+- `libs/animatica/writer` turns words into clips and changes, places joints, and says how two pictures differ, with the local model. It runs in the server.
+- One module, `src/live-picture`, draws with `@slotbench/motion/pixi`. Every view that plays something uses it, and a lint rule refuses the import anywhere else.
+- `src/theme` has "rose calm", with exactly the names in `@slotbench/ui/color-names`, a test for that, and the mockup's seven colors of its own: `scenaria`, `scenaria-soft`, `mechanaria`, `mechanaria-soft`, `cream`, `part` and `mark`.
 - A view reads the document and sends commands. It never imports another view.
 - Buttons, fields, menus, tabs and dialogs come from `@slotbench/ui`. Where a shared part differs from the mockup, the builder asks the owner before changing either.
 
@@ -95,14 +97,14 @@ The document talks to a `SceneStore` with few operations: read the scene and its
 
 There are two stores:
 
-- **A scene folder**, such as Pocket Lines' `scene` folder with its document and art. It comes first, needs no account, and is what Mechanaria reads. It follows [Mechanaria studio's local server](../../apps/mechanaria/studio/AGENTS.md#opening-a-game): the folder is fixed when the server starts, `dev` opens a fresh copy on port 5293, and `edit` opens the real folder on port 5294. Only `dev` may be shared on the tailnet.
+- **A game's folder**, such as Pocket Lines'. Animatica reads and writes the scene document in `scene`, the stored pictures in `scene/art`, and their delivery files with the manifest in `assets`. It changes nothing else there. It comes first, needs no account, and is what Mechanaria reads. It follows [Mechanaria studio's local server](../../apps/mechanaria/studio/AGENTS.md#opening-a-game): the folder is fixed when the server starts, `dev` opens a fresh copy on port 5293, and `edit` opens the real folder on port 5294. Only `dev` may be shared on the tailnet.
 - **Scenaria**, in Slice 18. It adds the owner's own scenes.
 
 Changes save as they are made, as the mockup's "Saved" chip says. Undo works on the whole document, one step for one gesture.
 
 ### What each clip costs
 
-The Download meter adds up real bytes, never estimates: the scene's pictures, the pictures in `animation.pictures`, the gzip size of the motion document, and the size of the last production build of Mechanaria's client, which Slice 5 records with its commit. Adding a clip shows the difference that it makes. Pictures that a redraw or a cut adds count as artwork, because the scene owns them (foundation Decision 22). Sounds are not counted, and the panel says so.
+The Download meter adds up real bytes, never estimates: the scene's pictures, the pictures in `animation.pictures`, the gzip size of the motion document, and the size of Mechanaria's client from the file that [animatica-foundation Slice 12](animatica-foundation.md#slice-12-mechanaria-plays-animations) keeps. Adding a clip shows the difference that it makes. Pictures that a redraw or a cut adds count as artwork, because the scene owns them (foundation Decision 22). Sounds are not counted, and the panel says so.
 
 ### When something is not available
 
@@ -117,10 +119,10 @@ The image host and the motion model run on Desktop. Elsewhere, or when one is bu
 
 - **At once:** Slice 1, which is design work, and Slice 3.
 - **Slice 2** needs the scene's new field and the motion format.
-- **After Slice 4:** Slices 5, 10, 11, 12 and 13, side by side. Slice 6 follows 5.
-- **After the proof of motion from words,** [animatica-foundation Slice 10](animatica-foundation.md#slice-10-prove-motion-from-words): Slice 7, then 8 and 9.
-- **After Slice 1's approval:** Slices 14 to 17.
-- **Slice 18** can start once pictures can be saved to a folder. Slice 19 follows it.
+- **After Slice 4:** Slices 5, 10, 12 and 13, side by side. Slices 6 and 11 follow.
+- **After the proof of motion from words,** [animatica-foundation Slice 10](animatica-foundation.md#slice-10-prove-motion-from-words): Slice 7a, then 7, 8 and 9. Slice 7a starts whether or not motion from words worked.
+- **After Slice 1's approval:** Slice 14, then 15 and 17, then 16. They do not wait for Slices 7 to 9.
+- **Slices 17a and 18** wait for nothing in this plan. Slice 18a joins them with Slices 16 and 17.
 
 ## Slices
 
@@ -140,10 +142,12 @@ This is design work for the planner's model, not for a routine builder. It chang
 
 - **A proposed cut leads to its check.** In `#E-ask`, checking the parts is the main button and the next step. Approving comes after the check.
 - **A flag says what to do.** In `#I-list`, the flag tells the user to compare the old and new Bruno. A click on the flag, on his row or on his picture in the scene opens `#I-look`.
+- **A redraw without a list of changes.** No model may turn out to be good at describing what changed. So `#E-neutral` is also drawn with the two pictures alone.
 - **A redraw is one step with two looks** (foundation Decision 20). In `#E-neutral` the user looks at the picture, then at its cut parts, and only then can replace it.
 - **"Keep previous" is a visible state** (foundation Decision 19), in Animatica and in Scenaria's editor. Scenaria's notice is drawn in Scenaria's own theme, says that the game still shows the previous picture, and leads to the comparison.
 - **A refused undo** says that the picture has changed in Scenaria since (foundation Decision 21).
 - **A plain cut also changes the scene.** Its panel says that the painted-in area becomes part of the scene's pictures, and the meter counts it as artwork (foundation Decision 22).
+- **The parts of an element that has no clip from words.** `#E-bones` works for any element, also before anything was made for it.
 - **Swapping two names** says before the swap, not after it, that every clip follows the names.
 
 Revision 5 is a visible deviation from an approved mockup, so it needs the owner's approval before it is merged. After the approval, the same pull request does all of this:
@@ -158,20 +162,20 @@ Revision 5 is a visible deviation from an approved mockup, so it needs the owner
 
 - **Status:** authorized on Dec 26, 2026
 - **Merge:** on green
-- **Depends on:** animatica-foundation/3, animatica-foundation/6
+- **Depends on:** animatica-foundation/3, animatica-foundation/6, animatica-foundation/11a
 - **Touches:** `libs/animatica/document/**`, `apps/animatica/server/**`, `apps/animatica/package.json`, `apps/animatica/project.json`, `pnpm-lock.yaml`
 
-**Outcome** A scene folder can be opened, changed by commands, undone and saved safely. There is nothing to see yet.
+**Outcome** A game's scene can be opened, changed by commands, undone and saved safely. There is nothing to see yet.
 
 The slice covers:
 
-- The `SceneStore` interface and the folder store, with `dev` and `edit` as in [Opening and saving a scene](#opening-and-saving-a-scene).
+- The `SceneStore` interface and the store for a game's folder, with `dev` and `edit` as in [Opening and saving a scene](#opening-and-saving-a-scene).
 - Commands to add, rename, change and remove a clip, and undo and redo with one step for each gesture.
-- Adding pictures, and replacing an element's picture with the picture it expects.
+- Adding pictures, and replacing an element's picture with the picture it expects. A new picture is stored, its delivery file is made, and the manifest names it, all in one save.
 - A save writes to a second file and then swaps it in. A folder that changed on disk since it was read is refused, and nothing is lost on either side.
 - The sizes and problems that the views show.
 
-**Verify** Tests cover a hundred random commands undone to the start, a save while the file changes, a stopped server in the middle of a save, a path outside the folder, a request from another origin, and a replacement whose expected picture has changed. Opening and saving Pocket Lines without a change leaves every file as it was.
+**Verify** Tests cover a hundred random commands undone to the start, a save while the file changes, a stopped server in the middle of a save, a path outside the folder, a request from another origin, and a replacement whose expected picture has changed. Opening and saving Pocket Lines without a change leaves every file as it was. After a picture is added, Mechanaria's check of the game finds it.
 
 ### Slice 3: The app and its frame
 
@@ -228,8 +232,8 @@ The slice covers:
 
 - **Status:** authorized on Dec 26, 2026
 - **Merge:** on green
-- **Depends on:** Slice 4
-- **Touches:** `apps/animatica/**`, `libs/animatica/document/**`, `apps/mechanaria/client/**`
+- **Depends on:** Slice 4, animatica-foundation/12
+- **Touches:** `apps/animatica/**`, `libs/animatica/document/**`
 
 Mockup: [`docs/plans/mockups/animatica-studio/5.html`](mockups/animatica-studio/5.html), revision 4. States: `#B`, and `#A` after a click on Download at the top. Widths: 1440 × 900 and 390 × 844. It shows the element's panel, Solo, the Download meter and its breakdown.
 
@@ -244,10 +248,9 @@ The slice covers:
 - An element's clips with kind, length and size, and playing one of them. Rename and remove.
 - Solo and Whole scene.
 - The meter and its breakdown as in [What each clip costs](#what-each-clip-costs), with the largest parts.
-- A small file with the measured size of Mechanaria's client build, written by a command and checked by a test.
 - "New clip", "Make" and "Check parts and bones" lead to later slices. Until those are merged they are not shown, and the deviation list says so.
 
-**Not in the mockup:** a game over its budget, and the question before a clip that a sequence uses is removed. Ask the owner before building either.
+**Not in the mockup:** where a clip is renamed and removed, a game over its budget, and the question before a clip that a sequence uses is removed. Ask the owner before building any of them.
 
 **Verify** The pull request has pairs of captures, the mockup beside the implementation, for every state and width named above. It lists every visible deviation: none, or each with its reason and the owner's approval, given before the merge. Without the pairs and the list, the slice is not finished. A test compares the meter with the real files, before and after adding a clip and with a picture that two clips share. A browser test isolates an element and returns.
 
@@ -272,15 +275,36 @@ The slice covers:
 - The strip with the motion line and draggable loop ends. The arrow keys do the same.
 - One undo step for one drag.
 
-**Not in the mockup:** nothing known. Ask before adding a control that it does not show.
+**Not in the mockup:** a strength of zero. The slider runs from 20% to 180% as the mockup shows, although a stored clip may hold zero. Ask before adding a control that the mockup does not show.
 
 **Verify** The pull request has pairs of captures, the mockup beside the implementation, for every state and width named above. It lists every visible deviation: none, or each with its reason and the owner's approval, given before the merge. Without the pairs and the list, the slice is not finished. Tests move each control to its ends and back and find the first clip again. A browser test drags a loop end with the mouse, by touch and with the keyboard. The owner adjusts a clip in a local preview and says whether the controls are enough.
+
+### Slice 7a: Place joints
+
+- **Status:** authorized on Dec 26, 2026
+- **Merge:** on green
+- **Depends on:** Slice 2, animatica-foundation/10
+- **Touches:** `libs/animatica/writer/**`, `apps/animatica/server/**`, `pnpm-lock.yaml`
+
+**Outcome** Any element or symbol can get bones from its picture alone. There is nothing to see yet.
+
+The slice covers:
+
+- Joints with the model that the proof chose, or from the shapes alone if none was better. The second needs no model and works on every machine.
+- A rig from those joints with animatica-foundation Slice 3a, saved as one undo step.
+- Joints for a new picture of the same subject, matched by name to the old ones.
+- The model's address, fixed when the server starts. Local only. Cancelling, a time limit, one job at a time, and taking turns with the image host in the way that the proof settled.
+- What is sent: one picture and the names of its parts. Nothing else from the project.
+
+It comes before Slice 7, and it does not depend on whether motion from words worked. Checking parts and changed artwork need only this.
+
+**Verify** Tests cover a picture with no usable shape, a joint outside the picture, two joints with one name, a cancelled job and a model that is not there. The proof's eight subjects run on Desktop and score no lower than in the proof.
 
 ### Slice 7: The motion writer
 
 - **Status:** authorized on Dec 26, 2026
 - **Merge:** on green
-- **Depends on:** Slice 2, animatica-foundation/10
+- **Depends on:** Slice 7a
 - **Gates:** animatica-foundation/10 ended with a way and a model that the owner chose
 - **Touches:** `libs/animatica/writer/**`, `apps/animatica/server/**`, `pnpm-lock.yaml`
 
@@ -288,10 +312,10 @@ The slice covers:
 
 The slice covers:
 
-- The way and the model that the proof chose, with a model address that is fixed when the server starts. Local only.
+- The way and the model that the proof chose, over Slice 7a's connection to it. Starting the model after an image job is part of the wait, and the answer says so.
 - A description becomes the kind of clip that fits it, with four versions. Each is checked with `readMotion`, repaired at most once, and otherwise reported as failed with a reason that a person can read.
 - A change request for one clip becomes a list of changes to named values. It is applied only if every value is known. Anything else is answered in words and changes nothing.
-- Bones for an element that has none, with animatica-foundation Slice 3a and the way of placing joints that the proof chose.
+- Bones for an element that has none, from Slice 7a.
 - What is sent: one element's picture, its bones, the clip and the words. Nothing else from the project.
 - Cancelling, a time limit, and one job at a time beside the image host.
 
@@ -376,10 +400,10 @@ The slice covers:
 
 - **Status:** authorized on Dec 26, 2026
 - **Merge:** on green
-- **Depends on:** Slice 4, animatica-foundation/9
+- **Depends on:** Slice 5, Slice 10, animatica-foundation/9
 - **Touches:** `apps/animatica/**`, `libs/animatica/document/**`
 
-Mockup: [`docs/plans/mockups/animatica-studio/11.html`](mockups/animatica-studio/11.html), revision 4. States: `#A`, then a click on "The scene" in the list, then on "honey splash" in the panel. Widths: 1440 × 900 and 390 × 844. It shows the panel of a frames clip: its pictures, count, speed, size and what uses it.
+Mockup: [`docs/plans/mockups/animatica-studio/11.html`](mockups/animatica-studio/11.html), revision 4. States: `#A`, then a click on "The scene" in the list, then on "honey splash" in the panel. Widths: 1440 × 900 and 390 × 844. No capture shows this panel. The builder makes one from the page and keeps it with the pairs. It shows the panel of a frames clip: its pictures, count, speed, size and what uses it.
 
 **First step:** open this file and compare its SHA-256 with the one in [The approved mockup](#the-approved-mockup). If it is missing, does not open or does not match, stop and report the path and the machine. Never continue from memory, from this text alone or from another revision.
 
@@ -393,7 +417,7 @@ The slice covers:
 - Count, speed and size of the pictures. Fewer pictures reduce the download at once.
 - Using a turning sheet as the picture of a particle.
 
-**Not in the mockup:** making a frames clip, and choosing it for a particle. The Make panel in `11.html#C-prompt` is the nearest pattern. Show the owner a sketch based on it before building.
+**Not in the mockup:** a control for the size of the pictures, making a frames clip, and choosing it for a particle. The chat box in the panel comes with Slice 9. The Make panel in `11.html#C-prompt` is the nearest pattern. Show the owner a sketch based on it before building.
 
 **Verify** The pull request has pairs of captures, the mockup beside the implementation, for every state and width named above. It lists every visible deviation: none, or each with its reason and the owner's approval, given before the merge. Without the pairs and the list, the slice is not finished. Tests cover changing the count and back without a loss, a sheet used by two clips, and removing one of them. One coin and one burst are made on Desktop, and their sizes are in the pull request.
 
@@ -418,7 +442,7 @@ The slice covers:
 - Opening a block's own clip and coming back.
 - What happens to a block when its clip is renamed or removed.
 
-**Not in the mockup:** choosing which clip to add, renaming a marker, and an empty sequence. Ask the owner before building each.
+**Not in the mockup:** how a block shows that it can be resized, choosing which clip to add, renaming a marker, and an empty sequence. Ask the owner before building each. The chat box in the panel comes with Slice 9, and the deviation list says so if that slice is not merged yet.
 
 **Verify** The pull request has pairs of captures, the mockup beside the implementation, for every state and width named above. It lists every visible deviation: none, or each with its reason and the owner's approval, given before the merge. Without the pairs and the list, the slice is not finished. Tests cover two blocks for one element that overlap, a marker at the end, and undo of a drag. The owner builds a big win in a local preview.
 
@@ -451,7 +475,7 @@ The slice covers:
 
 - **Status:** authorized on Dec 26, 2026
 - **Merge:** after testing
-- **Depends on:** Slice 1, Slice 5, animatica-foundation/9, animatica-foundation/11
+- **Depends on:** Slice 1, Slice 5, Slice 7a, animatica-foundation/9, animatica-foundation/11
 - **Gates:** the owner has approved revision 5 of the mockup, and `14.html` holds it
 - **Touches:** `apps/animatica/**`, `libs/animatica/document/**`
 
@@ -478,7 +502,7 @@ The slice covers:
 
 - **Status:** authorized on Dec 26, 2026
 - **Merge:** after testing
-- **Depends on:** Slice 1, Slice 8, Slice 14
+- **Depends on:** Slice 1, Slice 6, Slice 14
 - **Gates:** the owner has approved revision 5 of the mockup, and `15.html` holds it
 - **Touches:** `apps/animatica/**`, `libs/animatica/document/**`
 
@@ -492,12 +516,12 @@ Mockup: `docs/plans/mockups/animatica-studio/15.html`, revision 5, which **does 
 
 The slice covers:
 
-- Noticing that a motion takes a part across another, from the calculated clip. The user can also ask for a cut or refuse one.
+- Noticing that a motion takes a part across another, from the calculated clip. It works for any movement, made by hand or from words. The user can also ask for a cut or refuse one.
 - Bending only beside the cut, playing in step, with what the cut adds.
 - The check of the parts as the next step, then the approval. Nothing is stored in the scene before the approval.
 - On approval, the cut parts and the painted-in area become the scene's pictures (foundation Decision 22) in one step that can be undone.
 
-**Not in the mockup:** a cut that finds no usable parts. Ask the owner before building it.
+**Not in the mockup:** a cut that finds no usable parts, and an element that is a layer of a Scenaria scene. Ask the owner about the first. Slice 17a draws the second, and until then a cut is not offered on a layer.
 
 **Verify** The pull request has pairs of captures, the mockup beside the implementation, for every state and width named above. It lists every visible deviation: none, or each with its reason and the owner's approval, given before the merge. Without the pairs and the list, the slice is not finished. Tests cover a refusal, leaving in the middle, an approval with an undo, and a scene that changed while the user was looking. Someone who has not seen the screen gets from a proposed cut to a corrected one without a hint.
 
@@ -508,7 +532,7 @@ The slice covers:
 - **Depends on:** Slice 1, Slice 15
 - **Gates:** the owner has approved revision 5 of the mockup, and `16.html` holds it
 - **Risk:** data
-- **Touches:** `apps/animatica/**`, `libs/animatica/document/**`
+- **Touches:** `apps/animatica/**`, `libs/animatica/document/**`, `libs/animatica/writer/**`
 
 Mockup: `docs/plans/mockups/animatica-studio/16.html`, revision 5, which **does not exist yet**. Slice 1 makes it and adds its hash and its link here. States: `#E-neutral`. Widths: 1440 × 900 and 390 × 844. Do not build this slice from revision 4.
 
@@ -516,11 +540,12 @@ Mockup: `docs/plans/mockups/animatica-studio/16.html`, revision 5, which **does 
 
 **Follow the mockup.** It is the visual specification. Match its layout, spacing, sizes, colors, typography, icons, copy and interaction states. Copy its CSS values and do not reinterpret them. Only its sample data and math are illustrative.
 
-**Outcome** A character that cannot be cut well gets a new picture in a neutral pose, and only after both the picture and its parts were checked (foundation Decision 20).
+**Outcome** A prop or symbol, such as a character, that cannot be cut well gets a new picture in a neutral pose, and only after both the picture and its parts were checked (foundation Decision 20).
 
 The slice covers:
 
-- Two redraws beside the current picture. A list of what changed that nobody asked for, made by comparing the two pictures. The words are a help, and the pictures are what the user judges.
+- Two redraws beside the current picture. A list of what changed that nobody asked for, if animatica-foundation Slice 10 found a model that is good enough at it, and otherwise the form of the screen without the list. The words are a help, and the pictures are what the user judges.
+- Only props and symbols. A layer's artwork cannot be changed by itself.
 - The second look at the cut parts, with Slice 14's tools.
 - One write that replaces the picture, its shadow and glow, its parts and its rig together, or none of them.
 - Bringing back the old picture. The undo is refused with a reason when the picture has changed since (foundation Decision 21).
@@ -533,7 +558,7 @@ The slice covers:
 
 - **Status:** authorized on Dec 26, 2026
 - **Merge:** after testing
-- **Depends on:** Slice 1, Slice 14, animatica-foundation/11
+- **Depends on:** Slice 1, Slice 7a, Slice 14, animatica-foundation/11
 - **Gates:** the owner has approved revision 5 of the mockup, and `17.html` holds it
 - **Risk:** data
 - **Touches:** `apps/animatica/**`, `libs/animatica/document/**`
@@ -553,46 +578,93 @@ The slice covers:
 - Every clip on the previous and the new picture, in step, with those that differ most first.
 - Accepting, or keeping the previous one. Keeping is recorded in `kept`, is shown until it is decided, never changes Scenaria's picture, and asks again when the picture changes once more. Both can be undone.
 - Until then a game shows the previous picture with its clips.
+- A layer of a Scenaria scene is compared and accepted in the same way, but cannot be kept at its previous picture. Until it is accepted, its movements rest ([Scenes made of layers](animatica-foundation.md#scenes-made-of-layers)).
 
 **Not in the mockup:** an element that was removed or whose picture has no usable bones. Ask the owner before building it.
 
-**Verify** The pull request has pairs of captures, the mockup beside the implementation, for every state and width named above. It lists every visible deviation: none, or each with its reason and the owner's approval, given before the merge. Without the pairs and the list, the slice is not finished. Tests cover a small and a large change, two changes in a row, keeping and then a new change, a removed element and a symbol. Someone who has not seen the screen gets from the flag to a decision without a hint. The owner changes a picture and decides in a local preview.
+**Verify** The pull request has pairs of captures, the mockup beside the implementation, for every state and width named above. It lists every visible deviation: none, or each with its reason and the owner's approval, given before the merge. Without the pairs and the list, the slice is not finished. Tests cover a small and a large change, two changes in a row, keeping and then a new change, a removed element, a symbol, and three layers that changed together. Someone who has not seen the screen gets from the flag to a decision without a hint. The owner changes a picture and decides in a local preview.
 
-### Slice 18: Work on Scenaria's own scenes
+### Slice 17a: Draw how a Scenaria scene is opened
 
 - **Status:** authorized on Dec 26, 2026
 - **Merge:** after testing
-- **Depends on:** Slice 16, Slice 17, animatica-foundation/8, concept-layers/8a
-- **Gates:** the owner has approved a mockup of how a Scenaria scene is chosen and signed in to
+- **Touches:** `docs/plans/mockups/animatica-studio/**`, `docs/plans/animatica-studio.md`, `apps/animatica/AGENTS.md`
+
+Mockup: [revision 4, the starting point](mockups/animatica-studio/1.html), for its style, or the committed `14.html` once Slice 1 is merged. It has no screen for this. Widths: 1440 × 900 and 390 × 844.
+
+**First step:** open this file and compare its SHA-256 with the one in [The approved mockup](#the-approved-mockup). If it is missing, does not open or does not match, stop and report the path and the machine. Never continue from memory, from this text alone or from another revision.
+
+**Outcome** The owner has approved the screens that Slice 18a builds.
+
+This is design work for the planner's model, not for a routine builder. It changes no product code. The page shows:
+
+- Choosing between a game's folder and a Scenaria scene, and signing in.
+- An expired session, Scenaria not running, and a scene that somebody changed meanwhile.
+- A scene made of layers: what can be done with a layer, and why it cannot be cut, redrawn or kept at its previous picture.
+
+After the approval, the same pull request commits the page as `18a.html`, writes its hash and states into this plan and Slice 18a, and updates `NOTES.md` and `apps/animatica/AGENTS.md`. The owner of this slice keeps the page and its captures in a new folder, `C:\code\animatica-mockups\scenaria-scenes-approved\`, on the laptop and on Desktop, and records the checksums.
+
+**Verify** Every state opens from its link at both widths with no error, no missing file and no network request. The owner approves the exact page by its hash.
+
+### Slice 18: Let Scenaria save animations
+
+- **Status:** authorized on Dec 26, 2026
+- **Merge:** after testing
+- **Depends on:** animatica-foundation/3, animatica-foundation/7, concept-layers/8a
 - **Risk:** security, data, shared protocol
-- **Touches:** `apps/scenaria/api/**`, `libs/scenaria/scene/**`, `libs/scenaria/revisions/**`, `libs/scenaria/artwork/**`, `libs/scenaria/contracts/**`, `apps/animatica/server/**`, `apps/animatica/src/**`, `libs/animatica/document/**`
+- **Touches:** `apps/scenaria/api/**`, `apps/scenaria/hosted/**`, `apps/scenaria/tests/**`, `libs/scenaria/scene/**`, `libs/scenaria/revisions/**`, `libs/scenaria/artwork/**`, `libs/scenaria/contracts/**`
 
-**Outcome** Animatica opens a scene in the owner's local Scenaria and saves to it, with no copy in between.
+**Outcome** A local Scenaria can store a scene's animations and the pictures that they need. Nothing uses it yet.
 
-**Changes for members** A scene's history in Scenaria shows changes to its animations. This merge deploys Scenaria.
+**Changes for members** None that they can see. This merge deploys Scenaria, where the new writes stay closed.
 
 The slice covers:
 
-- One Scenaria command that sets a scene's animations, with the revision it was made from. It is an edit like any other: it has a history entry, an undo and a restore. An edit to the layout in between does not block it, and an edit to an animated picture does.
-- Adding pictures and replacing an element's picture, with the picture it expects. Scenaria makes the new shadow, glow and lineage records, as it does for its own.
-- The second `SceneStore`, through Animatica's server. The server holds the session. The page never sees it, and a scene can be reached only by its owner.
-- Only a Scenaria on the owner's own machine or tailnet. The hosted one is not opened.
+- **One command for the whole scene** that sets its animations, with its own route. The edits that Scenaria has today change one element, carry at most 16 KB and belong to the layout, so this is not one of them. The new route takes up to 512 KB. Scenaria checks the size, the pictures and the subjects, and does not read the motion document.
+- **History.** Each save is one entry with an undo. A layout edit in between does not block a save or its undo. A change to an animated picture does. Restoring a version now asks whether to restore its animations too. Layers that are locked can still get animations, because their artwork does not change.
+- **Pictures that belong to no element,** such as a packed sheet of cut parts, the area painted in behind a cut, or a frames sheet. They are stored as PNG or WebP with a record of where they came from. Backup, recovery and the check for lost files include them.
+- **Replacing a prop's or symbol's picture,** with the picture it expects. Scenaria makes the shadow, the glow and the records, as it does for its own. A layer's picture is refused.
+- **Closed in the hosted app.** Each new write is left off its list of allowed writes, and a test proves that it is refused there.
 
-**Not in the mockup:** all of its screens. The planner's model draws them in the mockup's style, the owner approves them, and they are committed as `18.html` before the slice starts. Without that file the slice cannot start.
+No migration is planned. If the build finds that one is needed, it stops and asks the owner for a maintenance window.
 
-**First step:** open `18.html` and compare its SHA-256 with the one that was recorded when the owner approved it. If it is missing, does not open or does not match, stop and report the path and the machine. Never continue from memory, from this text alone or from another revision.
+**Verify** Tests cover another account's scene, a forged origin, a lost answer that is sent again, two editors on one scene, a save over the limit, a picture of another project, an undo across layout edits, a split that swaps every layer, and a restore to before and after an animation. Backup and restore verify such a project. One scene with a 200 KB animation gets 500 edits, and the pull request reports how much the database and a backup grew. Above 50 MB, the motion document is stored once for each version in a file of its own before this slice merges. The owner opens and edits an existing scene in a local preview. The pull request repeats which release a rollback must not pass.
 
-**Follow the mockup.** `18.html` is then the visual specification for these screens. Match its layout, spacing, sizes, colors, typography, icons, copy and interaction states, and copy its CSS values. Only its sample data is illustrative.
+### Slice 18a: Work on Scenaria's own scenes
 
-**Verify** The pull request has pairs of captures, the mockup beside the implementation, for every state and width named above. It lists every visible deviation: none, or each with its reason and the owner's approval, given before the merge. Without the pairs and the list, the slice is not finished. Tests cover another account's scene, an expired session, a forged origin, a lost answer that is sent again, two editors on one scene, and a restore to before and after an animation. The database needs no migration. The owner animates a scene, edits it in Scenaria and returns, in a local preview of both. Before the merge, the pull request repeats which release a rollback must not pass.
+- **Status:** authorized on Dec 26, 2026
+- **Merge:** after testing
+- **Depends on:** Slice 16, Slice 17, Slice 17a, Slice 18
+- **Gates:** the owner has approved the screens, and `18a.html` holds them
+- **Risk:** security, data
+- **Touches:** `apps/animatica/**`, `libs/animatica/document/**`
+
+Mockup: `docs/plans/mockups/animatica-studio/18a.html`, which **does not exist yet**. Slice 17a makes it and adds its hash, its states and its link here. Widths: 1440 × 900 and 390 × 844.
+
+**First step:** open this file and compare its SHA-256 with the one in [The approved mockup](#the-approved-mockup). If it is missing, does not open or does not match, stop and report the path and the machine. Never continue from memory, from this text alone or from another revision.
+
+**Follow the mockup.** It is the visual specification. Match its layout, spacing, sizes, colors, typography, icons, copy and interaction states. Copy its CSS values and do not reinterpret them. Only its sample data and math are illustrative.
+
+**Outcome** Animatica opens a scene in the owner's local Scenaria and saves to it, with no copy in between.
+
+The slice covers:
+
+- The second `SceneStore`, through Animatica's server. The server holds the session, and the page never sees it.
+- One Scenaria address, fixed when the server starts. It must be this machine or the owner's tailnet. www.scenaria.app and every redirect are refused.
+- Saving in groups: a pause after the last change, so that dragging a control does not fill the history.
+- Layers as in [Scenes made of layers](animatica-foundation.md#scenes-made-of-layers). They bend and carry effects. Cut, Redraw and "Keep previous" say why they are not offered.
+
+**Not in the mockup:** what `18a.html` leaves open. Ask the owner.
+
+**Verify** The pull request has pairs of captures, the mockup beside the implementation, for every state and width named above. It lists every visible deviation: none, or each with its reason and the owner's approval, given before the merge. Without the pairs and the list, the slice is not finished. Tests cover an expired session, a Scenaria that stops in the middle, a refused address and redirect, a scene that changed meanwhile, and a swap of all layers. The owner animates a scene with props and one made of layers, edits both in Scenaria and returns, in a local preview of both products.
 
 ### Slice 19: Show a waiting picture in Scenaria
 
 - **Status:** authorized on Dec 26, 2026
 - **Merge:** after testing
-- **Depends on:** Slice 1, Slice 18
+- **Depends on:** Slice 1, Slice 18a
 - **Gates:** the owner has approved revision 5 of the mockup, and `19.html` holds it
-- **Touches:** `apps/scenaria/studio/**`, `apps/scenaria/tests/**`
+- **Touches:** `apps/scenaria/studio/**`, `apps/scenaria/api/**`, `apps/scenaria/tests/**`, `apps/animatica/**`
 
 Mockup: `docs/plans/mockups/animatica-studio/19.html`, revision 5, which **does not exist yet**. Slice 1 makes it and adds its hash and its link here. States: Scenaria's notice, by the link that Slice 1 gives it. Widths: 1440 × 900 and 390 × 844. Do not build this slice from revision 4.
 
@@ -607,24 +679,24 @@ Mockup: `docs/plans/mockups/animatica-studio/19.html`, revision 5, which **does 
 The slice covers:
 
 - The notice on the element, from the ids in `fitted` alone. It is different for "not looked at yet" and "previous one kept".
-- A link to the comparison in Animatica, when Animatica runs on the same machine.
+- A link to the comparison in Animatica. It appears only when a local Scenaria was started with Animatica's address. The link names the scene and the element, and Animatica opens the comparison from it.
 
 **Not in the mockup:** nothing known. The rest of Scenaria's editor stays as it is.
 
-**Verify** The pull request has pairs of captures, the mockup beside the implementation, for every state and width named above. It lists every visible deviation: none, or each with its reason and the owner's approval, given before the merge. Without the pairs and the list, the slice is not finished. Tests cover a scene without animations, one that waits, one that was kept and one that was accepted. The hosted Scenaria shows the notice without a link.
+**Verify** The pull request has pairs of captures, the mockup beside the implementation, for every state and width named above. It lists every visible deviation: none, or each with its reason and the owner's approval, given before the merge. Without the pairs and the list, the slice is not finished. Tests cover a scene without animations, one that waits, one that was kept, one that was accepted, and a layer, which has no previous picture in the game. A Scenaria without the address, such as the hosted one, shows the notice without a link. A link to a scene that is gone says so.
 
 ### Slice 20: A finished game
 
 - **Status:** authorized on Dec 26, 2026
 - **Merge:** after testing
-- **Depends on:** Slice 9, Slice 10, Slice 11, Slice 12, Slice 13, Slice 17, animatica-foundation/14
-- **Touches:** `libs/mechanaria/games/pocket-lines/**`, `apps/animatica/**`, `apps/animatica/README.md`
+- **Depends on:** Slice 9, Slice 10, Slice 11, Slice 12, Slice 13, Slice 15, Slice 16, Slice 17, animatica-foundation/13, animatica-foundation/14
+- **Touches:** `libs/mechanaria/games/pocket-lines/**`, `libs/mechanaria/engine/core/schemas/samples/**`, `apps/mechanaria/studio/sample/**`, `apps/animatica/**`, `apps/animatica/README.md`
 
 Mockup: the kept originals of revisions 4 and 5, `C:\code\animatica-mockups\main-screen-r4-approved\index.html` and `C:\code\animatica-mockups\main-screen-r5-approved\index.html`, on the laptop and on Desktop, and not in the repository. By now the earlier slices have deleted their copies. States: every one in the table of [The approved mockup](#the-approved-mockup). Widths: 1440 × 900 and 390 × 844. The two files are the visual specification for any repair to a screen.
 
 **First step:** open both files and compare their SHA-256 with the recorded ones. If it is missing, does not open or does not match, stop and report the path and the machine. Never continue from memory, from this text alone or from another revision.
 
-**Outcome** Pocket Lines is animated with Animatica alone, and the four kinds of subject have been through the whole path (foundation Decision 2).
+**Outcome** Pocket Lines is animated with Animatica alone, and the four kinds of subject have been through the whole path (foundation Decision 2). It includes making a clip from words, so it waits for Slices 7 to 9. If no local model is good enough, the owner's choice changes this slice too.
 
 **Changes for members** The demo's symbols, background and wins move.
 
@@ -650,7 +722,7 @@ Every handoff and every brief to a builder or a reviewer says all of this:
 - **The mockup.** Its path in the repository, `docs/plans/mockups/animatica-studio/<slice>.html`, the states from the slice, and that following it is required. The originals and captures are at `C:\code\animatica-mockups\main-screen-r4-approved\` on the laptop and on Desktop, and are not in the repository.
 - **The stop rule.** Before starting, open every path that the slice and the brief name, and compare the recorded checksums. If one cannot be opened or does not match, stop, name the path, the machine and what it was needed for, and wait. Never continue without it.
 - **The reviewer** checks the implementation against the mockup and not only against the slice's text. A review fails when the capture pairs or the deviation list is missing. A slice that was built without its referenced material fails too, however it looks.
-- **Which machine.** Slices that use the image host or a model run on Desktop: foundation Slices 9, 10 and 11, and Slices 7, 8, 11, 14, 15 and 16 here.
+- **Which machine.** Slices that use the image host or a model run on Desktop: foundation Slices 9, 10, 11 and 13, and Slices 7, 7a, 8, 11, 14, 15, 16 and 20 here.
 - **When a mockup is revised or evidence is added,** the owner of that slice keeps it in a new folder at the same path on both machines, compares them, and records the checksums in this plan in the same pull request. The build coordinator checks that this was done before it launches a slice that needs it.
 - **The trial folder and the kept mockup folders are read-only.**
 
@@ -666,8 +738,9 @@ Every handoff and every brief to a builder or a reviewer says all of this:
 ## Risks
 
 - **A builder does not follow the mockup.** It has happened before. The file, the states and the rule are in each slice and in `apps/animatica/AGENTS.md`. The pairs are a condition for being done, and the reviewer fails a slice without them.
-- **Motion from words is not good enough.** Slices 7, 8 and 9 stay blocked, and the owner chooses another way. Slices 2 to 6, 10 to 14 and 17 do not need it. Slices 15 and 16 can start from ready moves, and the plan is changed first.
+- **Motion from words is not good enough.** Slices 7, 8, 9 and 20 stay blocked, and the owner chooses another way. No other slice needs it.
 - **Slice 1's approval takes time.** Only Slices 14 to 17 and 19 wait for it.
 - **The mockup was looked at mostly at 1440 wide.** At 390, only its scene, cut and artwork states were checked by eye. When another state looks wrong there, the builder reports it before building it.
 - **The mockup's character is a simple drawing.** Generated art is harder to cut and to judge. Slices 14 to 17 are tested with the trial's characters too.
+- **A Scenaria scene made of layers has no separate characters.** Cutting and redrawing work on props and symbols only. The foundation plan [asks the owner](animatica-foundation.md#for-the-owner-to-settle) how to go on.
 - **Two programs write one scene.** Every write names what it was made from, and a write that does not match is refused.
