@@ -1,5 +1,4 @@
 import { Button } from "@slotbench/ui/button";
-import { Chip } from "@slotbench/ui/chip";
 import { ErrorState } from "@slotbench/ui/error-state";
 import { Skeleton } from "@slotbench/ui/skeleton";
 import type { Checked } from "mechanaria-engine-core/contract";
@@ -11,6 +10,7 @@ import { useReadable } from "mechanaria-studio-parts/use-readable";
 import { useEffect, useRef, useState } from "react";
 import { open } from "./open.ts";
 import { Shell } from "./shell.tsx";
+import { StepChip } from "./step-chip.tsx";
 import type { View } from "./view.ts";
 import { views } from "./views.ts";
 
@@ -121,7 +121,6 @@ function PreviewTools({ studio }: { readonly studio: Studio }) {
   const { document, selection, preview } = studio;
   const { reading } = useReadable(document);
   const { selected, pick } = useReadable(selection);
-  const { step } = useReadable(preview);
   const [links, setLinks] = useState(true);
   const [over, setOver] = useState<ElementLink>();
 
@@ -146,7 +145,7 @@ function PreviewTools({ studio }: { readonly studio: Studio }) {
 
   return (
     <>
-      <Chip>Step {step}</Chip>
+      <StepChip studio={studio} />
       <Button
         size="small"
         variant={links ? "secondary" : "quiet"}

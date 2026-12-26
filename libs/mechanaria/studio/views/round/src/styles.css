@@ -1,0 +1,255 @@
+.round-view {
+  min-width: 640px;
+  margin: 0;
+  padding: 8px 14px;
+}
+
+.round-empty {
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.round-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.round-select.ui-field {
+  max-width: 190px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 8px;
+  font-weight: 550;
+}
+
+.round-move.button {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+}
+
+.round-step {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--color-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* What does not fit even without the detail is scrolled to, not cut off. */
+.round-step > * {
+  flex: none;
+}
+
+.round-step b {
+  color: var(--color-foreground);
+  font-weight: 550;
+}
+
+.round-step code {
+  font-family: var(--font-mono);
+}
+
+.round-step .round-mode {
+  background: var(--color-emotiona-soft);
+  color: var(--color-emotiona);
+}
+
+.round-step .round-detail {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.round-word {
+  color: var(--color-muted);
+}
+
+/* One that no view can open is not a button. */
+.round-step span.ui-orchestration-button {
+  background: var(--color-raised);
+  cursor: default;
+}
+
+.round-step .ui-chip .ui-editor-icon,
+.round-foot .ui-chip .ui-editor-icon {
+  width: 12px;
+  height: 12px;
+}
+
+.round-timeline {
+  padding: 0 2px;
+}
+
+.round-bands,
+.round-ticks {
+  display: grid;
+  gap: 3px;
+}
+
+.round-bands {
+  margin-bottom: 4px;
+}
+
+.round-band {
+  grid-row: 1;
+  height: 18px;
+  padding: 0 6px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--color-emotiona-soft);
+  color: var(--color-emotiona);
+  font: 550 11px/18px var(--font-sans);
+  white-space: nowrap;
+}
+
+.round-band-start {
+  grid-column: 1;
+  background: var(--color-raised);
+  color: var(--color-muted);
+}
+
+.round-tick {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 2px;
+  min-width: 0;
+  height: 36px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--color-line);
+  border-radius: 6px;
+  background: var(--color-input);
+  color: var(--color-muted);
+  cursor: pointer;
+}
+
+.round-tick:hover {
+  background: var(--color-raised);
+  color: var(--color-foreground);
+}
+
+.round-tick .ui-editor-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.round-tick small {
+  max-width: 100%;
+  overflow: hidden;
+  font: 550 10px/11px var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.round-tick[data-past] {
+  background: var(--color-raised);
+  color: var(--color-secondary);
+}
+
+.round-tick[aria-current="step"] {
+  border-color: var(--color-action);
+  background: var(--color-raised);
+  box-shadow: inset 0 -3px 0 var(--color-action);
+  color: var(--color-foreground);
+}
+
+.round-tick[data-unanswered] {
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+}
+
+.round-scrub {
+  display: block;
+  width: 100%;
+  height: 16px;
+  margin: 4px 0 0;
+  accent-color: var(--color-secondary);
+}
+
+.round-model {
+  width: 100%;
+  margin-top: 6px;
+  overflow: hidden;
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+  border-spacing: 0;
+  background: var(--color-input);
+  font-size: 12px;
+  line-height: 18px;
+  table-layout: fixed;
+}
+
+.round-model th,
+.round-model td {
+  padding: 3px 8px;
+  overflow: hidden;
+  border-top: 1px solid var(--color-line);
+  border-left: 1px solid var(--color-line);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.round-model tr > :first-child {
+  width: 92px;
+  border-left: 0;
+}
+
+.round-model th {
+  color: var(--color-muted);
+  font-weight: 550;
+}
+
+.round-model thead th {
+  border-top: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.round-model thead th:not(:first-child) {
+  font-weight: 400;
+}
+
+.round-model td {
+  color: var(--color-foreground);
+  font-weight: 550;
+}
+
+.round-model td[data-behind] {
+  color: var(--color-warning);
+}
+
+.round-model td[data-missing] {
+  color: var(--color-muted);
+}
+
+.round-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.round-foot > span:not([class]) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.round-foot .round-blocked {
+  flex: none;
+  margin-left: auto;
+}

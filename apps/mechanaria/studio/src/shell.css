@@ -122,6 +122,16 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+.studio-play[aria-disabled="true"] {
+  pointer-events: auto;
+  cursor: default;
+}
+
+.studio-step {
+  background: var(--color-emotiona-soft);
+  color: var(--color-emotiona);
+}
+
 .studio-rail {
   grid-area: rail;
   display: grid;

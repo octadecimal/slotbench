@@ -1,0 +1,317 @@
+.ui-group-face {
+  min-width: 780px;
+  padding: 16px 24px 28px;
+}
+
+.ui-group-face code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.ui-group-face-muted {
+  color: var(--color-muted);
+}
+
+.ui-group-face-space {
+  flex: 1;
+}
+
+.ui-group-face-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  margin-bottom: 12px;
+}
+
+.ui-group-face-crumbs,
+.ui-group-face-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 700;
+  font-size: 15px;
+}
+
+.ui-group-face-step button {
+  border-radius: 4px;
+  padding: 2px 4px;
+  color: var(--color-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.ui-group-face-step button:hover {
+  background: var(--color-raised);
+  color: var(--color-foreground);
+}
+
+.ui-group-face-bar .ui-chip .ui-editor-icon {
+  width: 12px;
+  height: 12px;
+}
+
+.ui-group-face-column {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-muted);
+  font: 550 11px/16px var(--font-sans);
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.ui-group-face h3.ui-group-face-column {
+  margin-bottom: 8px;
+}
+
+.ui-group-face-column .ui-chip {
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.ui-group-face-inside .ui-group-face-column span {
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.ui-group-face-game {
+  max-width: 420px;
+}
+
+.ui-group-face-frame {
+  position: relative;
+  display: grid;
+  grid-template-columns: 184px minmax(290px, 1fr) 150px;
+  gap: 48px;
+  border: 2px solid var(--color-line-strong);
+  border-radius: 14px;
+  padding: 16px;
+  background: color-mix(in srgb, var(--color-card) 55%, transparent);
+}
+
+.ui-group-face-edge {
+  min-width: 0;
+}
+
+/* The boxes on an edge sit across the group's border. */
+.ui-group-face-edge[data-side="in"] {
+  margin-left: -26px;
+}
+
+.ui-group-face-edge[data-side="out"] {
+  margin-right: -26px;
+}
+
+.ui-group-face-edge > ul + .ui-group-face-column,
+.ui-group-face-edge > .ui-editor-note + .ui-group-face-column {
+  margin-top: 14px;
+}
+
+.ui-group-face-inside {
+  min-width: 0;
+}
+
+/* Clear of the border that the edge sits across. */
+.ui-group-face-edge[data-side="in"] > .ui-editor-note {
+  padding-left: 22px;
+}
+
+.ui-group-face-port {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 30px;
+  margin-bottom: 6px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 8px;
+  padding: 0 8px;
+  background: var(--color-raised);
+  font-size: 12px;
+}
+
+.ui-group-face-port code,
+.ui-group-face-port > span:first-child,
+.ui-group-face-row code {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ui-group-face-port small {
+  margin-left: auto;
+  color: var(--color-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.ui-group-face-card {
+  margin-bottom: 10px;
+  border: 1px solid var(--color-line);
+  border-radius: 12px;
+  background: var(--color-card);
+}
+
+.ui-group-face-card[data-selected] {
+  border-color: var(--color-action);
+  box-shadow: 0 0 0 1px var(--color-action);
+}
+
+.ui-group-face-orchestration {
+  border-style: dashed;
+}
+
+.ui-group-face-card-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 8px 0 10px;
+  font-weight: 700;
+}
+
+.ui-group-face-name,
+.ui-group-face-map {
+  text-align: left;
+}
+
+.ui-group-face-name {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+button.ui-group-face-name,
+.ui-group-face-map {
+  cursor: pointer;
+}
+
+/* The whole header presses the name, which stays the one button for the keyboard. */
+button.ui-group-face-name::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+
+.ui-group-face-card-head > .button,
+.ui-group-face-card-head > .ui-chip {
+  position: relative;
+  z-index: 1;
+}
+
+.ui-group-face-map {
+  border-radius: 12px;
+}
+
+.ui-group-face-kind {
+  color: var(--color-muted);
+  font-weight: 400;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.ui-group-face-problem {
+  margin-left: auto;
+}
+
+.ui-group-face-reference {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 24px;
+  padding: 0 10px;
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.ui-group-face-reference > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ui-group-face-reference:last-child {
+  min-height: 30px;
+  padding-bottom: 6px;
+}
+
+.ui-group-face-reference[data-moved] {
+  color: var(--color-foreground);
+}
+
+.ui-group-face-card-body {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 12px;
+  padding: 0 10px 8px;
+}
+
+.ui-group-face-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  min-height: 24px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.ui-group-face-row[data-side="out"] {
+  justify-content: flex-end;
+}
+
+.ui-group-face-answers {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 2px 8px;
+}
+
+.ui-group-face-answers .ui-group-face-row {
+  padding: 0 8px;
+}
+
+.ui-group-face-calls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 0 10px 10px;
+  font-size: 12px;
+}
+
+/* Over the boxes, as in the study. It takes no pointer. */
+.ui-group-face-lines {
+  position: absolute;
+  z-index: 1;
+  overflow: visible;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.ui-group-face-lines path {
+  fill: none;
+  stroke: var(--color-muted);
+  stroke-width: 1.25;
+  opacity: 0.75;
+}
+
+.ui-group-face-lines [data-selected] path {
+  stroke: var(--color-action);
+  stroke-width: 1.75;
+  opacity: 1;
+}
+
+.ui-group-face-lines circle {
+  fill: var(--color-action);
+}

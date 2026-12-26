@@ -5,12 +5,12 @@ import { TabPanel, Tabs } from "@slotbench/ui/tabs";
 import type { Studio } from "mechanaria-studio-editing/studio";
 import { Dock } from "mechanaria-studio-parts/dock";
 import type { DockMode } from "mechanaria-studio-parts/dock";
-import { Icon } from "mechanaria-studio-parts/icon";
 import { CheckMark } from "mechanaria-studio-parts/inspector";
 import { useReadable } from "mechanaria-studio-parts/use-readable";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode, Ref } from "react";
 import { FileNotice } from "./file-notice.tsx";
+import { PlayRound } from "./play-round.tsx";
 import {
   FileStatus,
   SaveControls,
@@ -245,7 +245,6 @@ function GameBar({
     game,
     reading: { errors },
   } = useReadable(studio.document);
-  const { playing, picture } = useReadable(studio.preview);
   const revisions = Object.entries(game.scenes);
   const errorCount = errors.length
     ? `${errors.length} error${errors.length === 1 ? "" : "s"}`
@@ -294,16 +293,7 @@ function GameBar({
       ) : (
         <span className="studio-issues">{issueCount}</span>
       )}
-      <Button
-        variant="primary"
-        disabled={errors.length > 0 || picture === "none"}
-        onClick={() =>
-          playing ? studio.preview.pause() : studio.preview.play()
-        }
-      >
-        <Icon name={playing ? "pause" : "play"} />{" "}
-        {playing ? "Pause" : "Play round"}
-      </Button>
+      <PlayRound studio={studio} />
     </>
   );
 }
