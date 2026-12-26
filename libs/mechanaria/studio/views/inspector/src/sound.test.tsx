@@ -8,7 +8,7 @@ import {
   standInWorld,
 } from "mechanaria-studio-editing/stand-in";
 import type { Target } from "mechanaria-studio-editing/selection";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { Inspector, opensInspector } from "./index.ts";
 
 afterEach(cleanup);
@@ -100,7 +100,7 @@ it("leads to all that uses a sound", async () => {
     path: "frontend/children/meter//children/lamp/",
   });
   // The pressed button went with its panel.
-  expect(container.firstElementChild).toHaveFocus();
+  await vi.waitFor(() => expect(container.firstElementChild).toHaveFocus());
 });
 
 it("shows a use that no view can open as text", async () => {
@@ -112,21 +112,6 @@ it("shows a use that no view can open as text", async () => {
   expect(screen.getByRole("region", { name: "Used by" })).toHaveTextContent(
     "Round started",
   );
-});
-
-it("keeps the focus when undo takes away the use that has it", async () => {
-  const { studio, container } = await show("theme");
-  act(() => {
-    studio.document.run({
-      command: "set-reference",
-      at: { link: "frontend/children/button", name: "press" },
-      target: { sound: "theme" },
-    });
-  });
-  screen.getByRole("button", { name: /^Button/ }).focus();
-  act(() => studio.document.undo());
-  expect(screen.queryByRole("button")).toBeNull();
-  expect(container.firstElementChild).toHaveFocus();
 });
 
 it("says that nobody uses a sound", async () => {

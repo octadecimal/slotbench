@@ -40,6 +40,16 @@
   box-shadow: inset 2px 0 0 var(--color-action);
 }
 
+/* A row that is brought into view shows whole, under the header. */
+.sound-bank tbody td {
+  scroll-margin-top: 33px;
+}
+
+/* So does the row of a button that the keyboard reaches. */
+.sound-bank tbody button {
+  scroll-margin: 42px 0 9px;
+}
+
 /* The name's focus rings its whole row, as the whole row can be pressed. */
 .sound-bank tbody tr:has(.sound-bank-name:focus-visible) {
   outline: 2px solid var(--color-action);
@@ -56,8 +66,6 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  /* The header stays over the list. */
-  scroll-margin-top: 34px;
   border: 0;
   padding: 0;
   background: none;
@@ -81,6 +89,14 @@
 
 .sound-bank-name > span {
   max-width: 220px;
+}
+
+.sound-bank-frame {
+  container: sound-bank / inline-size;
+}
+
+.sound-bank-room {
+  container: sound-uses / inline-size;
 }
 
 .sound-bank-length {
@@ -117,6 +133,76 @@
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.sound-bank-uses .sound-bank-more {
+  display: none;
+  flex: none;
+}
+
+/*
+ * A chip is readable from about 70px, with 6px between chips. Where the uses have less
+ * room than that, the first stands for them.
+ */
+@container sound-uses (max-width: 145px) {
+  .sound-bank-uses[data-uses="2"] li:not(:first-child, .sound-bank-more) {
+    display: none;
+  }
+
+  .sound-bank-uses[data-uses="2"] .sound-bank-more {
+    display: flex;
+  }
+}
+
+@container sound-uses (max-width: 221px) {
+  .sound-bank-uses[data-uses="3"] li:not(:first-child, .sound-bank-more) {
+    display: none;
+  }
+
+  .sound-bank-uses[data-uses="3"] .sound-bank-more {
+    display: flex;
+  }
+}
+
+@container sound-uses (max-width: 297px) {
+  .sound-bank-uses[data-uses="4"] li:not(:first-child, .sound-bank-more) {
+    display: none;
+  }
+
+  .sound-bank-uses[data-uses="4"] .sound-bank-more {
+    display: flex;
+  }
+}
+
+@container sound-uses (max-width: 373px) {
+  .sound-bank-uses[data-uses="5"] li:not(:first-child, .sound-bank-more) {
+    display: none;
+  }
+
+  .sound-bank-uses[data-uses="5"] .sound-bank-more {
+    display: flex;
+  }
+}
+
+@container sound-uses (max-width: 449px) {
+  .sound-bank-uses[data-uses="6"] li:not(:first-child, .sound-bank-more) {
+    display: none;
+  }
+
+  .sound-bank-uses[data-uses="6"] .sound-bank-more {
+    display: flex;
+  }
+}
+
+/* In a narrow dock the table takes only what it needs, and the drawing goes. */
+@container sound-bank (max-width: 699px) {
+  .sound-bank {
+    min-width: 0;
+  }
+
+  .sound-bank-wave {
+    display: none;
+  }
 }
 
 .sound-bank .ui-chip > .ui-editor-icon {

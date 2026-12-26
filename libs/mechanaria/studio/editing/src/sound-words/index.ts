@@ -1,8 +1,16 @@
 // What the sound bank and a sound's panel both say about a sound.
+import type { Game } from "../core/index.ts";
 import type { SoundUse } from "../sound-uses/index.ts";
+
+export const soundKinds = {
+  music: "Music",
+  ambience: "Ambience",
+  effect: "Effect",
+} as const satisfies Record<Game["sounds"][string]["kind"], string>;
 
 /** A length as in 1:32, and as in 0:00.3 when it is under a second. */
 export function lengthOf(seconds: number): string {
+  if (seconds === 0) return "0:00";
   const tenths = Math.round(seconds * 10);
   // One too short for a tenth still has a length.
   if (tenths < 10) return `0:00.${Math.max(tenths, 1)}`;

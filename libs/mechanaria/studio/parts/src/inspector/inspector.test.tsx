@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
-import { PropertyRow, Section } from "./inspector.tsx";
+import { CheckRow, PropertyRow, Section } from "./inspector.tsx";
 
 it("folds the reference rows while leaving the root reachable", async () => {
   const user = userEvent.setup();
@@ -72,4 +72,19 @@ it("places a field error below the controls", () => {
   expect(
     screen.getByRole("alert").previousElementSibling?.querySelector("input"),
   ).toBe(screen.getByRole("textbox"));
+});
+
+it("can leave the mark of a check unread", () => {
+  render(
+    <>
+      <CheckRow status="skipped" title="Read">
+        Read.
+      </CheckRow>
+      <CheckRow status="warning" title="Unread" hideMark>
+        Unread.
+      </CheckRow>
+    </>,
+  );
+  expect(screen.getByRole("img", { name: "skipped" })).toBeTruthy();
+  expect(screen.queryByRole("img", { name: "warning" })).toBeNull();
 });

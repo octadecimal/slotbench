@@ -48,9 +48,21 @@ it("says each sound's name, kind, length, uses and placeholder", async () => {
     "Pingplaceholder",
     "Effect, loops",
     "0:01",
-    "Module: Lamp · Sound, Orchestration: Round started, Scene: main · while on stage",
+    "Module: Lamp · Sound, Orchestration: Round started, Scene: main · while on stage+2and 2 more: Orchestration: Round started, Scene: main · while on stage",
     "",
   ]);
+});
+
+it("counts the further uses for where there is no room for them", async () => {
+  const { studio } = await openBank();
+  render(<SoundBank studio={studio} />);
+  expect(
+    within(row("Ping")).getByText("+2").closest("[title]"),
+  ).toHaveAttribute(
+    "title",
+    "Orchestration: Round started, Scene: main · while on stage",
+  );
+  expect(within(row("Tick")).queryByText(/^\+/)).toBeNull();
 });
 
 it("says that a sound is used by nobody", async () => {
@@ -149,7 +161,7 @@ it("brings the row of a sound that was opened elsewhere into view", async () => 
   render(<SoundBank studio={studio} />);
   act(() => studio.selection.open({ kind: "sound", sound: "tick" }));
   expect(scrolled.mock.calls).toEqual([
-    [screen.getByRole("button", { name: "Tick" })],
+    [within(row("Tick")).getAllByRole("cell")[0]],
   ]);
 });
 
@@ -160,4 +172,14 @@ it("says that an empty bank has no sounds", async () => {
   render(<SoundBank studio={studio} />);
   expect(screen.getByText("The bank has no sounds.")).toBeVisible();
   expect(screen.queryByRole("table")).toBeNull();
+});
+
+it("brings the row back when the same sound is opened again", async () => {
+  const { studio } = await openBank();
+  render(<SoundBank studio={studio} />);
+  // As the list of problems does, with one object for every press.
+  const tick = { kind: "sound", sound: "tick" } as const;
+  act(() => studio.selection.open(tick));
+  act(() => studio.selection.open(tick));
+  expect(scrolled).toHaveBeenCalledTimes(2);
 });

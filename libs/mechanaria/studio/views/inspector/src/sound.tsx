@@ -1,13 +1,15 @@
 import { soundUses, type SoundUse } from "mechanaria-studio-editing/sound-uses";
+import { own } from "mechanaria-studio-editing/core";
 import {
   lengthOf,
+  soundKinds,
   useName,
   userKinds,
 } from "mechanaria-studio-editing/sound-words";
 import type { Studio } from "mechanaria-studio-editing/studio";
 import { Icon, type IconName } from "mechanaria-studio-parts/icon";
 import {
-  CheckMark,
+  CheckRow,
   Note,
   PropertyRow,
   ReferenceButton,
@@ -15,15 +17,7 @@ import {
   Section,
 } from "mechanaria-studio-parts/inspector";
 import { useReadable } from "mechanaria-studio-parts/use-readable";
-import { useEffect, useLayoutEffect, useRef } from "react";
-import type { ReactNode } from "react";
 import { Heading } from "./panel.tsx";
-
-const kinds = {
-  music: "Music",
-  ambience: "Ambience",
-  effect: "Effect",
-} as const;
 
 const icons: Readonly<Record<SoundUse["by"], IconName>> = {
   module: "module",
@@ -40,26 +34,7 @@ export function SoundPanel({
   readonly id: string;
 }) {
   const { game, reading } = useReadable(studio.document);
-  const used = useRef<HTMLDivElement>(null);
-  const held = useRef<Element>(null);
-  // What has the focus among the uses, noted before a change of the game shows.
-  useEffect(
-    () =>
-      studio.document.subscribe(() => {
-        const active = document.activeElement;
-        held.current = used.current?.contains(active) ? active : null;
-      }),
-    [studio],
-  );
-  // A change can take away the use that has the focus. The inspector then keeps it.
-  useLayoutEffect(() => {
-    const was = held.current;
-    held.current = null;
-    if (was && !was.isConnected) {
-      used.current?.closest<HTMLElement>(".studio-inspector-panel")?.focus();
-    }
-  }, [reading]);
-  const sound = Object.hasOwn(game.sounds, id) ? game.sounds[id] : undefined;
+  const sound = own(game.sounds, id);
   if (!sound) {
     return (
       <>
@@ -73,7 +48,7 @@ export function SoundPanel({
   const seconds = studio.sounds.seconds(id);
   const uses = soundUses(game, reading).get(id) ?? [];
   const facts = [
-    kinds[sound.kind],
+    soundKinds[sound.kind],
     seconds !== undefined && lengthOf(seconds),
     sound.loops && "loops",
   ].filter(Boolean);
@@ -87,54 +62,36 @@ export function SoundPanel({
       />
       <Section title="File">
         {sound.placeholder && (
-          <Fact status="skipped" title="Placeholder">
+          <CheckRow status="skipped" title="Placeholder" hideMark>
             Copied from a module's template and not replaced yet.
-          </Fact>
+          </CheckRow>
         )}
         {seconds === undefined && (
-          <Fact status="warning" title="No file">
+          <CheckRow status="warning" title="No file" hideMark>
             The game's asset manifest has no file for it, so it cannot be
             played.
-          </Fact>
+          </CheckRow>
         )}
         <PropertyRow label="Volume">
           {Math.round(sound.volume * 100)}%
         </PropertyRow>
       </Section>
       <Section title="Used by">
-        <div ref={used}>
-          {uses.map((use, index) => (
-            <Use key={index} studio={studio} use={use} />
-          ))}
-          {!uses.length && (
-            <Fact status="warning" title="Not used">
-              No module, orchestration or scene plays it.
-            </Fact>
-          )}
-        </div>
+        {uses.map((use) => (
+          // What the use is, so that one that goes leaves the others their focus.
+          <Use
+            key={JSON.stringify([use.by, use.title, use.part, use.target])}
+            studio={studio}
+            use={use}
+          />
+        ))}
+        {!uses.length && (
+          <CheckRow status="warning" title="Not used" hideMark>
+            No module, orchestration or scene plays it.
+          </CheckRow>
+        )}
       </Section>
     </>
-  );
-}
-
-/** A check's row, whose mark says nothing that its title does not. */
-function Fact({
-  status,
-  title,
-  children,
-}: {
-  readonly status: "skipped" | "warning";
-  readonly title: string;
-  readonly children: ReactNode;
-}) {
-  return (
-    <div className="ui-check-row">
-      <CheckMark status={status} aria-hidden="true" />
-      <div>
-        <strong>{title}</strong>
-        {children}
-      </div>
-    </div>
   );
 }
 
@@ -156,13 +113,7 @@ function Use({
           source={use.by === "scene" ? "scene" : undefined}
           title={name}
           aria-description={userKinds[use.by]}
-          onClick={(event) => {
-            // The button goes with this panel, so the inspector keeps the focus.
-            event.currentTarget
-              .closest<HTMLElement>(".studio-inspector-panel")
-              ?.focus();
-            studio.selection.open(use.target);
-          }}
+          onClick={() => studio.selection.open(use.target)}
         >
           {name}
         </ReferenceButton>

@@ -135,6 +135,9 @@ function Summary() {
         <CheckRow title="Runtime" status="skipped">
           The round has not started.
         </CheckRow>
+        <CheckRow title="Placeholder" status="skipped" hideMark>
+          Not replaced yet.
+        </CheckRow>
       </Section>
     </>
   );

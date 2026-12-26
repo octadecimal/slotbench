@@ -2,7 +2,8 @@ import { expect, it } from "vitest";
 import { lengthOf, useName } from "./index.ts";
 
 it("writes a length, with a tenth under a second", () => {
-  expect([0.01, 0.3, 0.94, 0.96, 2, 92.4, 599.6].map(lengthOf)).toEqual([
+  expect([0, 0.01, 0.3, 0.94, 0.96, 2, 92.4, 599.6].map(lengthOf)).toEqual([
+    "0:00",
     "0:00.1",
     "0:00.3",
     "0:00.9",
