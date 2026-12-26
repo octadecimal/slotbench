@@ -96,6 +96,7 @@ function sample(name: string) {
 }
 
 const orchestration = "Show the orchestration";
+const action = "Show the action";
 const unanswered =
   "The math package records this event. The game cannot run until it is answered.";
 
@@ -112,10 +113,10 @@ interface Row {
 const rows: Readonly<Record<string, Row>> = {
   "rule-06-inside-a-group": {
     title: "Probe · names something it cannot reach",
-    show: orchestration,
+    show: action,
     target: {
-      kind: "orchestration",
-      at: "frontend/children/intro/group/orchestrations/probe",
+      kind: "block",
+      at: "frontend/children/intro/group/orchestrations/probe/do/0",
     },
   },
   "rule-18-element-not-in-its-scene": {
@@ -125,28 +126,28 @@ const rows: Readonly<Record<string, Row>> = {
   },
   "rule-18-moves-an-element-of-no-scene": {
     title: "Probe · names something the game does not have",
-    show: orchestration,
-    target: { kind: "orchestration", at: "frontend/orchestrations/drawn" },
+    show: action,
+    target: { kind: "block", at: "frontend/orchestrations/drawn/do/0" },
   },
   "rule-18-plays-no-sound": {
     title: "Probe · names something the game does not have",
-    show: orchestration,
-    target: { kind: "orchestration", at: "frontend/orchestrations/drawn" },
+    show: action,
+    target: { kind: "block", at: "frontend/orchestrations/drawn/do/0" },
   },
   "rule-18-sets-no-element": {
     title: "Probe · names something the game does not have",
-    show: orchestration,
-    target: { kind: "orchestration", at: "frontend/orchestrations/drawn" },
+    show: action,
+    target: { kind: "block", at: "frontend/orchestrations/drawn/do/0" },
   },
   "rule-18-sets-no-scene": {
     title: "Probe · names something the game does not have",
-    show: orchestration,
-    target: { kind: "orchestration", at: "frontend/orchestrations/drawn" },
+    show: action,
+    target: { kind: "block", at: "frontend/orchestrations/drawn/do/0" },
   },
   "rule-18-sets-no-sound": {
     title: "Probe · names something the game does not have",
-    show: orchestration,
-    target: { kind: "orchestration", at: "frontend/orchestrations/drawn" },
+    show: action,
+    target: { kind: "block", at: "frontend/orchestrations/drawn/do/0" },
   },
   "rule-18-starts-with-no-element": {
     title: "The game · names something the game does not have",
@@ -182,8 +183,8 @@ const rows: Readonly<Record<string, Row>> = {
   },
   "rule-52-no-such-symbol": {
     title: "Answer · compares a symbol that the math does not have",
-    show: orchestration,
-    target: { kind: "orchestration", at: "frontend/orchestrations/win" },
+    show: action,
+    target: { kind: "block", at: "frontend/orchestrations/win/do/0/do/0" },
   },
   "rule-53-another-grid": {
     title: "Scene table · does not fit the math's grid",
@@ -198,13 +199,13 @@ const rows: Readonly<Record<string, Row>> = {
   },
   "rule-55-reads-what-is-kept": {
     title: "Answer · may differ after a jump",
-    show: orchestration,
-    target: { kind: "orchestration", at: "frontend/orchestrations/start" },
+    show: action,
+    target: { kind: "block", at: "frontend/orchestrations/start/do/1" },
   },
   "rule-56-branches-differ": {
     title: "Answer · may differ after a jump",
-    show: orchestration,
-    target: { kind: "orchestration", at: "frontend/orchestrations/start" },
+    show: action,
+    target: { kind: "block", at: "frontend/orchestrations/start/do/0" },
   },
   "rule-57-answers-to-one-trigger": {
     title: "Answer · may differ after a jump",
@@ -216,13 +217,13 @@ const rows: Readonly<Record<string, Row>> = {
   },
   "rule-57-at-the-same-time": {
     title: "Answer · may differ after a jump",
-    show: orchestration,
-    target: { kind: "orchestration", at: "frontend/orchestrations/start" },
+    show: action,
+    target: { kind: "block", at: "frontend/orchestrations/start/do/0/do/1" },
   },
   "rule-57-nobody-waits": {
     title: "Answer · may differ after a jump",
-    show: orchestration,
-    target: { kind: "orchestration", at: "frontend/orchestrations/start" },
+    show: action,
+    target: { kind: "block", at: "frontend/orchestrations/start/do/0" },
   },
 };
 

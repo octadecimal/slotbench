@@ -97,6 +97,15 @@ const samples: readonly Sample[] = [
             kind: "sequence",
             words: [{ verb: "in order" }],
             then: "one after another",
+            branches: [
+              [
+                "do",
+                [
+                  call("highlight.clear()", "wait for cleared"),
+                  call("counter.countTo(0)", "continue"),
+                ],
+              ],
+            ],
           },
           {
             kind: "set",
@@ -135,7 +144,11 @@ function Rows({
       selected={row === selected}
       onSelect={() => onSelect(row)}
       {...(row.kind === "run" && {
-        action: <Button size="small">Open</Button>,
+        action: (
+          <Button size="small" variant="secondary">
+            Open
+          </Button>
+        ),
       })}
     >
       {row.branches?.map(([label, inner]) => (

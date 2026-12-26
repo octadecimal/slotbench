@@ -17,6 +17,7 @@ import type { DocumentState, ModuleNode } from "../document/index.ts";
 import { nodeAt } from "../reading/index.ts";
 import { eventWords, modeName, moneyText } from "../round/index.ts";
 import type { SampleRound } from "../rounds/index.ts";
+import { oncePerReading } from "../sound-uses/index.ts";
 
 export type BlockKind = Block["block"];
 
@@ -140,19 +141,24 @@ function claimsOf(orchestration: Orchestration): readonly string[] {
   return on && "claims" in on ? (on.claims ?? []) : [];
 }
 
-const cache = new WeakMap<
-  DocumentState["reading"],
-  { game: DocumentState["game"]; session: Session; result: Orchestrations }
->();
+const remembered = oncePerReading(() => new Map<Session, Orchestrations>());
 
-/** Worked out once for each reading of the document, game and session. */
+/** Worked out once for each reading of a game, and for each session's money. */
 export function readOrchestrations(
   { game, reading }: Pick<DocumentState, "game" | "reading">,
   session?: Session,
 ): Orchestrations {
-  const known = cache.get(reading);
-  if (known?.game === game && known.session === session) return known.result;
+  const sessions = remembered(game, reading);
+  const found = sessions.get(session) ?? workOut(game, reading, session);
+  sessions.set(session, found);
+  return found;
+}
 
+function workOut(
+  game: DocumentState["game"],
+  reading: DocumentState["reading"],
+  session: Session,
+): Orchestrations {
   const { graph, world, math, top } = reading;
   const written = orchestrationsIn(graph);
   const groups = new Map<string, { title: string; node: ModuleNode }>();
@@ -212,9 +218,7 @@ export function readOrchestrations(
     }
   }
 
-  const result = { byAt, blocks };
-  cache.set(reading, { game, session, result });
-  return result;
+  return { byAt, blocks };
 
   function startOf(
     on: NonNullable<Orchestration["on"]>,

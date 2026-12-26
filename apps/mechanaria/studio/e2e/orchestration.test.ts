@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { z } from "zod";
 
 /** Every orchestration that Pocket Lines' rail lists, by the group that has it. */
 const listed = {
@@ -99,9 +100,10 @@ test("the round opens what runs on a step, and the focus follows it", async ({
   await expect(
     dock.getByRole("tab", { name: "Orchestration" }),
   ).toHaveAttribute("aria-selected", "true");
+  await expect(dock.getByRole("tab", { name: "Orchestration" })).toBeFocused();
   await expect(
     dock.getByRole("heading", { name: "Mark the wins" }),
-  ).toBeFocused();
+  ).toBeVisible();
   await expect(dock.getByText("on wins evaluated")).toHaveCount(2);
 });
 
@@ -175,8 +177,11 @@ test("the game's own orchestrations open from the round", async ({ page }) => {
     if (by === "pointer") await name.click();
     else await name.press("Enter");
     await expect(
-      dock.getByRole("heading", { name: title, exact: true }),
+      dock.getByRole("tab", { name: "Orchestration" }),
     ).toBeFocused();
+    await expect(
+      dock.getByRole("heading", { name: title, exact: true }),
+    ).toBeVisible();
     await expect(
       page
         .getByRole("tabpanel", { name: "Inspector" })
@@ -209,12 +214,80 @@ test("the round player opens an orchestration", async ({ page }) => {
     if (by === "pointer") await name.click();
     else await name.press("Enter");
     await expect(
-      dock.getByRole("heading", { name: "Mark the wins" }),
+      dock.getByRole("tab", { name: "Orchestration" }),
     ).toBeFocused();
+    await expect(
+      dock.getByRole("heading", { name: "Mark the wins" }),
+    ).toBeVisible();
     await expect(
       page
         .getByRole("tabpanel", { name: "Inspector" })
         .getByRole("heading", { name: "Mark the wins" }),
+    ).toBeVisible();
+  }
+});
+
+test("a problem in a block leads to it, in the game and in a group", async ({
+  page,
+}) => {
+  await page.route("**/game-file", async (route) => {
+    if (route.request().method() !== "GET") return route.abort();
+    const response = await route.fetch();
+    const body = z
+      .looseObject({
+        document: z.looseObject({
+          frontend: z.looseObject({
+            orchestrations: z.record(z.string(), z.unknown()),
+            children: z.looseObject({ reelSet: z.looseObject({}) }),
+          }),
+        }),
+      })
+      .parse(await response.json());
+    const { frontend } = body.document;
+    const lost = { block: "call", target: "nowhere", trigger: "stop" };
+    frontend.orchestrations["drawn"] = {
+      title: "Stops drawn",
+      on: { round: "drawn" },
+      do: [lost],
+    };
+    frontend.children.reelSet["orchestrations"] = {
+      spin: {
+        title: "Spin nothing",
+        on: { round: "spin-started" },
+        do: [lost],
+      },
+    };
+    await route.fulfill({ response, json: body });
+  });
+  await page.goto("/");
+  const inspector = page.getByRole("complementary", { name: "Inspector" });
+  const issues = inspector.getByRole("tab", { name: /^Issues/ });
+  const dock = page.getByRole("region", { name: "Dock" });
+  for (const [title, by] of [
+    ["Stops drawn", "pointer"],
+    ["Spin nothing", "keyboard"],
+  ] as const) {
+    await issues.click();
+    const show = inspector.getByRole("button", {
+      name: `Show the action: ${title} · names something it cannot reach`,
+    });
+    if (by === "pointer") await show.click();
+    else await show.press("Enter");
+    await expect(
+      dock.getByRole("tab", { name: "Orchestration" }),
+    ).toHaveAttribute("aria-selected", "true");
+    await expect(
+      dock.getByRole("heading", { name: title, exact: true }),
+    ).toBeVisible();
+    await expect(dock.locator('[aria-current="true"]')).toHaveAccessibleName(
+      "call nowhere.stop(), no such target",
+    );
+    // The focus goes along to the tab that now shows the place.
+    await expect(
+      inspector.getByRole("tab", { name: "Inspector" }),
+    ).toBeFocused();
+    await expect(
+      inspector.getByRole("heading", { name: "Call a trigger" }),
     ).toBeVisible();
   }
 });

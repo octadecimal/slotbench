@@ -55,9 +55,9 @@ export function Orchestration({ studio }: { readonly studio: Studio }) {
     if (opened === seen.current) return;
     seen.current = opened;
     if (!opened || !opensOrchestration(opened)) return;
-    // The button that opened it can be gone or hidden now.
+    // The button that opened it can be gone now. The shell sees to a hidden one.
     const focused = document.activeElement;
-    if (!focused || focused === document.body || focused.closest("[hidden]")) {
+    if (!focused || focused === document.body) {
       heading.current?.focus();
     }
   }, [opened]);
