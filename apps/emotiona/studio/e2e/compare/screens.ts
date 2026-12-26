@@ -248,6 +248,296 @@ function stageScreens(
   ];
 }
 
+const gameView = (view: string) => async (page: Page) => {
+  await button(page, "Start 5×3 Lines").click();
+  await page
+    .getByRole("group", { name: "Game views" })
+    .getByRole("button", { name: view, exact: true })
+    .click();
+};
+
+const reelStop = (page: Page) =>
+  page.getByRole("button", { name: /^Reel 1, stop 2,/u });
+
+const enableFeature = (name: string) => async (page: Page) => {
+  await gameView("Features")(page);
+  await button(page, `Enable ${name}`).click();
+};
+
+const editorScreens: readonly Screen[] = [
+  ...stageScreens(
+    "Paytable",
+    gameView("Paytable"),
+    (page) => page.getByRole("table", { name: "Paytable", exact: true }),
+    "Paytable",
+  ),
+  {
+    name: "symbols",
+    as: "member",
+    path: "/",
+    open: gameView("Symbols"),
+    shows: (page) => page.getByRole("group", { name: "Symbol library" }),
+  },
+  ...stageScreens("Reels", gameView("Reels"), reelStop, "Reel"),
+  {
+    name: "paylines",
+    as: "member",
+    path: "/",
+    open: gameView("Paylines"),
+    shows: (page) => page.getByRole("region", { name: "Payline editor" }),
+  },
+  {
+    name: "editor-paylines-set",
+    as: "member",
+    path: "/",
+    open: async (page) => {
+      await gameView("Paylines")(page);
+      if (isPhoneViewport(page)) await button(page, "Change set").click();
+    },
+    shows: (page) => page.getByRole("combobox", { name: "Load preset" }),
+  },
+  {
+    name: "theme",
+    as: "member",
+    path: "/",
+    open: gameView("Theme"),
+    shows: (page) => page.getByRole("region", { name: "Presets" }),
+  },
+  {
+    name: "editor-theme-presets",
+    as: "member",
+    path: "/",
+    widths: [390],
+    open: async (page) => {
+      await gameView("Theme")(page);
+      await page
+        .getByRole("region", { name: "Presets" })
+        .getByRole("button")
+        .click();
+    },
+    shows: inSheet("Presets"),
+  },
+  ...[false, true].map((confirm): Screen => ({
+    name: confirm ? "editor-delete-artwork" : "editor-asset-upload",
+    as: "member",
+    path: "/",
+    open: async (page) => {
+      await gameView("Theme")(page);
+      if (confirm) await saveDraft(page);
+      const logo = page.getByRole("region", { name: "Game logo" });
+      await logo.getByRole("button").click();
+      if (confirm) {
+        await page.getByLabel("Upload logo file").setInputFiles({
+          name: "logo.svg",
+          mimeType: "image/svg+xml",
+          buffer: Buffer.from(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="red"/></svg>',
+          ),
+        });
+        await button(page, "Remove logo").click();
+        await page
+          .getByRole("button", { name: /^Delete unused asset/u })
+          .click();
+      }
+    },
+    shows: confirm
+      ? (page) =>
+          page.getByRole("alertdialog", { name: "Delete unused artwork?" })
+      : (page) => button(page, "Upload logo"),
+  })),
+  {
+    name: "editor-symbol-details",
+    as: "member",
+    path: "/",
+    open: async (page) => {
+      await gameView("Symbols")(page);
+      await page
+        .getByRole("group", { name: "Symbol library" })
+        .getByRole("button", { name: "Diamond", exact: true })
+        .click();
+    },
+    shows: heading("Diamond"),
+  },
+  {
+    name: "editor-paytable-award",
+    as: "member",
+    path: "/",
+    open: async (page) => {
+      await gameView("Paytable")(page);
+      await page.getByRole("button", { name: /^Cherry, 3 matches/u }).click();
+    },
+    shows: (page) =>
+      utilityPanel(page, "Inspector").getByRole("switch", { name: "Lock" }),
+  },
+  {
+    name: "editor-reel-stop",
+    as: "member",
+    path: "/",
+    open: async (page) => {
+      await gameView("Reels")(page);
+      await reelStop(page).click();
+    },
+    shows: heading("Reel 1 · stop 2"),
+  },
+  ...["Configure lengths", "Draw source", "Weights and arrangement"].map(
+    (section): Screen => ({
+      name: `editor-reel-${section.toLowerCase().replaceAll(" ", "-")}`,
+      as: "member",
+      path: "/",
+      open: async (page) => {
+        await gameView("Reels")(page);
+        await reelStop(page).click();
+        await utilityPanel(page, "Inspector")
+          .getByText(section, { exact: true })
+          .click();
+      },
+      shows: (page) =>
+        utilityPanel(page, "Inspector")
+          .locator("details[open] > summary")
+          .filter({ hasText: section }),
+    }),
+  ),
+  {
+    name: "editor-reel-independent",
+    as: "member",
+    path: "/",
+    open: async (page) => {
+      await gameView("Reels")(page);
+      const inspector = await openUtilityPanel(page, "Inspector");
+      await inspector.getByText("Draw source", { exact: true }).click();
+      await inspector.getByLabel("Draw source").selectOption("independent");
+      await closePhonePanelSheet(page);
+    },
+    shows: (page) =>
+      page.getByRole("group", { name: "Independent weights", exact: true }),
+  },
+  {
+    name: "editor-win-rules",
+    as: "member",
+    path: "/",
+    open: gameView("Win rules"),
+    shows: (page) => button(page, "Add rule"),
+  },
+  ...[false, true].map((invalid): Screen => ({
+    name: invalid ? "editor-invalid-rule" : "editor-pending-rule",
+    as: "member",
+    path: "/",
+    open: async (page) => {
+      await gameView("Win rules")(page);
+      await button(page, "Add rule").click();
+      if (invalid) {
+        const inspector = await openUtilityPanel(page, "Inspector");
+        const count = inspector.getByRole("spinbutton", {
+          name: "Award count",
+        });
+        await count.fill("0");
+        await count.press("Tab");
+      }
+    },
+    shows: invalid
+      ? (page) =>
+          utilityPanel(page, "Inspector")
+            .getByRole("spinbutton", { name: "Award count" })
+            .and(page.locator('[aria-invalid="true"]'))
+      : (page) =>
+          button(page, "Apply win rules").and(page.locator(":visible")).first(),
+  })),
+  {
+    name: "editor-features-empty",
+    as: "member",
+    path: "/",
+    open: gameView("Features"),
+    shows: (page) => button(page, "Enable Free Spins"),
+  },
+  ...["Free Spins", "Hold & Spin"].flatMap((feature): Screen[] => {
+    const slug = feature === "Free Spins" ? "free-spins" : "hold-spin";
+    return [
+      {
+        name: `editor-${slug}`,
+        as: "member",
+        path: "/",
+        open: enableFeature(feature),
+        shows: (page) => page.getByRole("group", { name: "Feature flow" }),
+      },
+      {
+        name: `editor-${slug}-entry`,
+        as: "member",
+        path: "/",
+        open: async (page) => {
+          await enableFeature(feature)(page);
+          await page
+            .getByRole("group", { name: "Feature flow" })
+            .getByRole("button", {
+              name: feature === "Free Spins" ? /Entry trigger/u : /3\+ Bells/u,
+            })
+            .click();
+          const inspector = await openUtilityPanel(page, "Inspector");
+          await inspector.getByText("Custom values", { exact: true }).click();
+        },
+        shows: (page) =>
+          utilityPanel(page, "Inspector").getByLabel("Entry threshold"),
+      },
+      {
+        name: `editor-${slug}-rules`,
+        as: "member",
+        path: "/",
+        open: async (page) => {
+          await enableFeature(feature)(page);
+          await page.getByRole("tab", { name: "Rules", exact: true }).click();
+        },
+        shows: (page) =>
+          page.getByRole("list", {
+            name:
+              feature === "Free Spins"
+                ? "Ordered feature rules"
+                : "Ordered Hold & Spin rules",
+          }),
+      },
+      {
+        name: `editor-${slug}-test`,
+        as: "member",
+        path: "/",
+        open: async (page) => {
+          await enableFeature(feature)(page);
+          await page.getByRole("tab", { name: "Test", exact: true }).click();
+        },
+        shows: (page) => button(page, "Run seeded round"),
+      },
+    ];
+  }),
+  {
+    name: "editor-grid-effects",
+    as: "member",
+    path: "/",
+    open: async (page) => {
+      await enableFeature("Grid effects")(page);
+      await button(page, "Rules").click();
+      await button(page, "Add action").click();
+    },
+    shows: (page) =>
+      page.getByRole("group", { name: "2. Mystery replacement" }),
+  },
+  {
+    name: "editor-wager-modes",
+    as: "member",
+    path: "/",
+    open: async (page) => {
+      await enableFeature("Free Spins")(page);
+      await openUtilityPanel(page, "Inspector");
+      await page
+        .getByRole("radiogroup", { name: "Free spins awarded presets" })
+        .getByRole("radio", { name: "10", exact: true })
+        .click();
+      await closePhonePanelSheet(page);
+      await page.getByRole("switch", { name: "Ante Bet", exact: true }).check();
+      await page
+        .getByRole("switch", { name: "Buy Free Spins", exact: true })
+        .check();
+    },
+    shows: (page) => page.getByRole("button", { name: /^Buy Free Spins ·/u }),
+  },
+];
+
 /**
  * Every screen that is compared, at each width. To add one, add an entry: a
  * name for its pictures, who sees it, the way there and what it must show.
@@ -270,6 +560,7 @@ export const screens: readonly Screen[] = [
     heading("Game overview"),
     "Game summary",
   ),
+  ...editorScreens,
   ...stageScreens(
     "Targets",
     stage("Targets"),

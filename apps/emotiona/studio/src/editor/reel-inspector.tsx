@@ -1,3 +1,5 @@
+import { Button } from "@slotbench/ui/button";
+import { Toggle } from "@slotbench/ui/toggle";
 import { useRef, useState } from "react";
 import { useStudioSelector, useStudioValue } from "../model/draft";
 import { fitSession } from "../fit/fit-session";
@@ -91,13 +93,15 @@ function RebuildReelForm({
           onChange={(event) => setLengthText(event.currentTarget.value)}
         />
       </label>
-      <button
+      <Button
         type="submit"
-        className="studio-preview-outline studio-preview-full"
+        variant="secondary"
+        wrap
+        className="studio-preview-full"
         disabled={pending}
       >
         Rebuild this reel
-      </button>
+      </Button>
     </form>
   );
 }
@@ -228,12 +232,9 @@ function StopControls({
       </label>
       <label className="studio-reel-stop-field">
         <span>Lock stop</span>
-        <button
-          type="button"
-          className="ui-toggle"
-          role="switch"
+        <Toggle
           aria-label="Lock stop"
-          aria-checked={locked}
+          checked={locked}
           disabled={disabled}
           onClick={() =>
             edit(locked ? "Unlock reel stop" : "Lock reel stop", (current) =>
@@ -262,9 +263,10 @@ function StopControls({
         </div>
       </div>
       <div className="studio-reel-stop-actions">
-        <button
+        <Button
           type="button"
-          className="studio-preview-outline"
+          variant="secondary"
+          wrap
           disabled={
             disabled ||
             rules.fixed !== undefined ||
@@ -273,10 +275,11 @@ function StopControls({
           onClick={() => insert("above")}
         >
           <span aria-hidden="true">+</span> Insert above
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
-          className="studio-preview-outline"
+          variant="secondary"
+          wrap
           disabled={
             disabled ||
             rules.fixed !== undefined ||
@@ -285,10 +288,11 @@ function StopControls({
           onClick={() => insert("below")}
         >
           <span aria-hidden="true">+</span> Insert below
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
-          className="studio-preview-outline"
+          variant="secondary"
+          wrap
           disabled={
             disabled ||
             locked ||
@@ -304,7 +308,7 @@ function StopControls({
           }
         >
           Remove
-        </button>
+        </Button>
       </div>
       {problem && (
         <p role="alert" className="studio-reel-notice-error">
@@ -324,12 +328,9 @@ function StopControls({
         </div>
         <label className="studio-reel-stop-field">
           <span>Lock reel</span>
-          <button
-            type="button"
-            className="ui-toggle"
-            role="switch"
+          <Toggle
             aria-label="Lock reel"
-            aria-checked={rules.fixed !== undefined}
+            checked={rules.fixed !== undefined}
             disabled={disabled}
             onClick={() =>
               edit(
@@ -476,9 +477,9 @@ function ReelSymbolSummary({
       )}
       <div className="studio-reel-primary-actions">
         {hasSymbolOnBank && (
-          <button
+          <Button
             type="button"
-            className="button button-secondary"
+            variant="secondary"
             disabled={pending}
             onClick={() => {
               if (draft.pending.get()) return;
@@ -488,21 +489,25 @@ function ReelSymbolSummary({
             }}
           >
             Next {symbol.name}
-          </button>
+          </Button>
         )}
         {position && (
-          <button
+          <Button
             type="button"
-            className="studio-preview-outline studio-preview-full"
+            variant="secondary"
+            wrap
+            className="studio-preview-full"
             disabled={readOnly || pending || locked}
             onClick={() => arm("swap")}
           >
             Swap this stop
-          </button>
+          </Button>
         )}
-        <button
+        <Button
           type="button"
-          className="studio-preview-outline studio-preview-full"
+          variant="secondary"
+          wrap
+          className="studio-preview-full"
           disabled={pending}
           onClick={() => {
             if (draft.pending.get()) return;
@@ -512,31 +517,34 @@ function ReelSymbolSummary({
           }}
         >
           Edit distribution
-        </button>
+        </Button>
       </div>
       {position && (
         <div className="studio-preview-line">
           <div className="studio-reel-secondary-actions">
-            <button
+            <Button
               type="button"
-              className="studio-preview-outline"
+              variant="secondary"
+              wrap
               disabled={readOnly || pending || locked}
               onClick={() => arm("move")}
             >
               Move this stop
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              className="studio-preview-outline"
+              variant="secondary"
+              wrap
               disabled={readOnly || pending}
               onClick={() => arm("copy")}
             >
               Copy this stop
-            </button>
+            </Button>
             {!stopControls && (
-              <button
+              <Button
                 type="button"
-                className="studio-preview-outline"
+                variant="secondary"
+                wrap
                 disabled={readOnly || pending}
                 onClick={() => {
                   if (readOnly || draft.pending.get()) return;
@@ -558,11 +566,12 @@ function ReelSymbolSummary({
                 }}
               >
                 {locked ? "Unlock stop" : "Lock stop"}
-              </button>
+              </Button>
             )}
-            <button
+            <Button
               type="button"
-              className="studio-preview-outline"
+              variant="secondary"
+              wrap
               disabled={readOnly || pending}
               onClick={() => {
                 if (readOnly || draft.pending.get()) return;
@@ -591,11 +600,12 @@ function ReelSymbolSummary({
               }}
             >
               {countLocked ? "Unlock count" : "Lock count"}
-            </button>
+            </Button>
             {showFit && (
-              <button
+              <Button
                 type="button"
-                className="studio-preview-outline"
+                variant="secondary"
+                wrap
                 disabled={
                   pending || Boolean(fitBlocked) || (fitExcluded && !searching)
                 }
@@ -614,12 +624,13 @@ function ReelSymbolSummary({
                 }}
               >
                 {searching ? "View active search" : "Fit this reel"}
-              </button>
+              </Button>
             )}
             {showFit && !searching && (
-              <button
+              <Button
                 type="button"
-                className="studio-preview-outline"
+                variant="secondary"
+                wrap
                 disabled={pending || Boolean(fitBlocked)}
                 onClick={() => {
                   fit.openGeneticScope({
@@ -634,7 +645,7 @@ function ReelSymbolSummary({
                 }}
               >
                 Fit arrangement
-              </button>
+              </Button>
             )}
           </div>
           {showFit && fitBlocked && (

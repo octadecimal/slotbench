@@ -1,3 +1,4 @@
+import { Button } from "@slotbench/ui/button";
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import {
@@ -427,31 +428,34 @@ export function FeatureSampleReplay({
         <p>{frame.summary}</p>
       </div>
       <div className="studio-feature-playbar">
-        <button
+        <Button
           type="button"
-          className="studio-preview-outline"
+          variant="secondary"
+          wrap
           disabled={clampedStep === 0}
           onClick={() => onStep(clampedStep - 1)}
         >
           ← Back
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
-          className="studio-preview-primary"
+          variant="primary"
+          wrap
           disabled={end === 0}
           onClick={onTogglePlay}
         >
           {playing ? "Pause" : clampedStep === end ? "Replay" : "Play"}
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
-          className="studio-preview-outline"
+          variant="secondary"
+          wrap
           data-tour="features-test-step"
           disabled={clampedStep === end}
           onClick={() => onStep(clampedStep + 1)}
         >
           Step →
-        </button>
+        </Button>
       </div>
       <p className="studio-feature-hint">
         Sample grids · No seed search. Awards use the current Win Rules.
@@ -722,68 +726,69 @@ export function FeatureTest({ value }: { value: LinesDraft }) {
           </label>
         )}
         <div className="studio-preview-actions">
-          <button
+          <Button
             type="submit"
-            className="studio-preview-outline"
+            variant="secondary"
+            wrap
             data-tour="features-test-run"
             disabled={pending}
           >
             Run seeded round
-          </button>
+          </Button>
           {config && (
-            <button
+            <Button
               type="submit"
-              className="studio-preview-soft"
+              wrap
               name="scenario"
               value="forced-retrigger"
               disabled={pending}
             >
               Force final-spin retrigger
-            </button>
+            </Button>
           )}
           {holdSpin && (
             <>
-              <button
+              <Button
                 type="submit"
-                className="studio-preview-soft"
+                wrap
                 name="scenario"
                 value="forced-hold-spin"
                 disabled={pending}
               >
                 Force Hold &amp; Spin reset
-              </button>
-              <button
+              </Button>
+              <Button
                 type="submit"
-                className="studio-preview-soft"
+                wrap
                 name="scenario"
                 value="forced-hold-spin-full"
                 disabled={pending}
               >
                 Force Hold &amp; Spin full grid
-              </button>
+              </Button>
             </>
           )}
           {config && holdSpin && (
-            <button
+            <Button
               type="submit"
-              className="studio-preview-soft"
+              wrap
               name="scenario"
               value="forced-both"
               disabled={pending}
             >
               Force both features
-            </button>
+            </Button>
           )}
           {hasGridEffects && (
-            <button
+            <Button
               type="submit"
-              className="studio-preview-soft"
+              wrap
               name="scenario"
               value="forced-grid"
               disabled={pending}
             >
               Run forced grid
-            </button>
+            </Button>
           )}
         </div>
       </form>

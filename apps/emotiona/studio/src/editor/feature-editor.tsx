@@ -1,3 +1,4 @@
+import { Button } from "@slotbench/ui/button";
 import {
   TabPanel as SegmentedPanel,
   Tabs as SegmentedTabs,
@@ -425,16 +426,17 @@ export function FeatureEditor({ draft }: { draft: StudioDraft<LinesDraft> }) {
                 </b>
               </div>
             </div>
-            <button
+            <Button
               type="button"
-              className="studio-preview-soft studio-preview-full"
+              wrap
+              className="studio-preview-full"
               onClick={() => {
                 setSelected("hs-entry");
                 switchView("Flow");
               }}
             >
               Edit Hold &amp; Spin
-            </button>
+            </Button>
           </div>
         ) : showHoldSpinInspector ? (
           <HoldSpinPartInspector
@@ -623,13 +625,14 @@ export function FeatureEditor({ draft }: { draft: StudioDraft<LinesDraft> }) {
         </SegmentedPanel>
 
         {view !== "Test" && (
-          <button
+          <Button
             type="button"
-            className="button button-secondary studio-feature-test-cta"
+            variant="secondary"
+            className="studio-feature-test-cta"
             onClick={() => switchView("Test")}
           >
             Test round →
-          </button>
+          </Button>
         )}
 
         {error && <p role="alert">{error}</p>}

@@ -1,3 +1,4 @@
+import { Button, buttonClassName } from "@slotbench/ui/button";
 import { Segmented as SegmentedRadioGroup } from "@slotbench/ui/segmented";
 import { useMemo } from "react";
 import type { StepOn, TriggerTiming } from "../../round-contract/composed";
@@ -197,13 +198,15 @@ export function FeaturePartInspector({
               Scatter awards still pay. Retriggers use the same trigger symbol.
             </p>
           </div>
-          <button
+          <Button
             type="button"
-            className="studio-preview-outline studio-preview-full"
+            variant="secondary"
+            wrap
+            className="studio-preview-full"
             onClick={() => onSelectPart("retrigger")}
           >
             Edit retrigger →
-          </button>
+          </Button>
         </>
       )}
 
@@ -222,14 +225,16 @@ export function FeaturePartInspector({
                 ["Edit Win Rules", "Win Rules"],
               ] as const
             ).map(([label, target]) => (
-              <button
+              <Button
                 key={target}
                 type="button"
-                className="studio-preview-outline studio-preview-full"
+                variant="secondary"
+                wrap
+                className="studio-preview-full"
                 onClick={() => onOpenGameView(target, config.modeId)}
               >
                 {label} ↗
-              </button>
+              </Button>
             ))}
           </div>
           <div className="studio-preview-line">
@@ -249,13 +254,14 @@ export function FeaturePartInspector({
           <div className="studio-preview-line">
             <FeatureDistribution value={value} edit={edit} />
           </div>
-          <button
+          <Button
             type="button"
-            className="studio-preview-soft studio-preview-full"
+            wrap
+            className="studio-preview-full"
             onClick={() => onSelectPart("credit")}
           >
             Edit multiplier
-          </button>
+          </Button>
         </>
       )}
 
@@ -311,13 +317,15 @@ export function FeaturePartInspector({
             </div>
             <p>Check for extra spins before testing for round end.</p>
           </div>
-          <button
+          <Button
             type="button"
-            className="studio-preview-outline studio-preview-full"
+            variant="secondary"
+            wrap
+            className="studio-preview-full"
             onClick={() => onSelectPart("entry")}
           >
             Edit threshold
-          </button>
+          </Button>
         </>
       )}
 
@@ -337,7 +345,9 @@ export function FeaturePartInspector({
                   key={option.value}
                   type="button"
                   className={
-                    stepOn === option.value ? "studio-preview-soft" : undefined
+                    stepOn === option.value
+                      ? buttonClassName({ wrap: true })
+                      : undefined
                   }
                   aria-pressed={stepOn === option.value}
                   onClick={() =>
@@ -497,20 +507,23 @@ export function FeaturePartInspector({
             One paid spin starts the round. Evaluate all active win rules before
             checking the feature trigger.
           </p>
-          <button
+          <Button
             type="button"
-            className="studio-preview-outline studio-preview-full"
+            variant="secondary"
+            wrap
+            className="studio-preview-full"
             onClick={() => onOpenGameView("Win Rules", linesMode.id)}
           >
             View Win Rules
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
-            className="studio-preview-soft studio-preview-full"
+            wrap
+            className="studio-preview-full"
             onClick={() => onSelectPart("entry")}
           >
             Edit trigger
-          </button>
+          </Button>
         </>
       )}
     </div>
@@ -592,20 +605,23 @@ export function FeatureTestInspector({
           </div>
         ))}
       </div>
-      <button
+      <Button
         type="button"
-        className="studio-preview-outline studio-preview-full"
+        variant="secondary"
+        wrap
+        className="studio-preview-full"
         onClick={onRestart}
       >
         Restart round
-      </button>
-      <button
+      </Button>
+      <Button
         type="button"
-        className="studio-preview-soft studio-preview-full"
+        wrap
+        className="studio-preview-full"
         onClick={onEditTrigger}
       >
         Edit trigger
-      </button>
+      </Button>
     </div>
   );
 }

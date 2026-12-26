@@ -1,3 +1,5 @@
+import { Panel, panelClassName } from "@slotbench/ui/panel";
+import { Button } from "@slotbench/ui/button";
 import {
   useMemo,
   useRef,
@@ -61,10 +63,7 @@ function ReelComposition({
   });
   const gaps = rows.some(({ missing }) => missing.length > 0);
   return (
-    <section
-      className="ui-panel studio-reel-composition"
-      aria-label="Composition"
-    >
+    <Panel className="studio-reel-composition" aria-label="Composition">
       <header>
         <h2 className="ui-heading">Composition</h2>
         <span>stops per symbol on each reel</span>
@@ -102,7 +101,7 @@ function ReelComposition({
           );
         })}
       </div>
-    </section>
+    </Panel>
   );
 }
 
@@ -388,7 +387,11 @@ export function ReelsEditor(props: EditorProps<LinesDraft>) {
               </div>
             )}
 
-            <div className="ui-panel studio-reel-strip-panel">
+            <div
+              className={panelClassName({
+                className: "studio-reel-strip-panel",
+              })}
+            >
               <div className="studio-reel-bank-scroll">
                 <div
                   className="studio-reel-bank"
@@ -532,9 +535,10 @@ export function ReelsEditor(props: EditorProps<LinesDraft>) {
               </div>
 
               <div className="studio-reel-scrubber" data-tour="reels-scrubber">
-                <button
+                <Button
                   type="button"
-                  className="studio-preview-outline"
+                  variant="secondary"
+                  wrap
                   aria-label="Previous center stop"
                   onClick={() => {
                     view.shift(reel, -1);
@@ -542,7 +546,7 @@ export function ReelsEditor(props: EditorProps<LinesDraft>) {
                   }}
                 >
                   ↑
-                </button>
+                </Button>
                 <div className="studio-reel-scrubber-center">
                   <span className="studio-reel-scrubber-label">
                     Reel {reel + 1} · stop {center + 1} of {length} at centre
@@ -593,9 +597,10 @@ export function ReelsEditor(props: EditorProps<LinesDraft>) {
                     }}
                   />
                 </div>
-                <button
+                <Button
                   type="button"
-                  className="studio-preview-outline"
+                  variant="secondary"
+                  wrap
                   aria-label="Next center stop"
                   onClick={() => {
                     view.shift(reel, 1);
@@ -603,7 +608,7 @@ export function ReelsEditor(props: EditorProps<LinesDraft>) {
                   }}
                 >
                   ↓
-                </button>
+                </Button>
               </div>
             </div>
             {tool ? (
@@ -615,13 +620,14 @@ export function ReelsEditor(props: EditorProps<LinesDraft>) {
                   {tool.action === "move" &&
                     " Move follows strip order. Moving between stop 1 and the last stop shifts the whole strip."}
                 </p>
-                <button
+                <Button
                   type="button"
-                  className="studio-preview-outline"
+                  variant="secondary"
+                  wrap
                   onClick={() => view.tool.set(null)}
                 >
                   Cancel {tool.action}
-                </button>
+                </Button>
               </div>
             ) : null}
             {tool && problem?.tool === tool && (

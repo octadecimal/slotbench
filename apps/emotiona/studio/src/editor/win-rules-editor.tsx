@@ -1,3 +1,5 @@
+import { Chip } from "@slotbench/ui/chip";
+import { Button } from "@slotbench/ui/button";
 import type { ReactNode } from "react";
 import { useId, useState } from "react";
 import { FieldError } from "@slotbench/ui/field-error";
@@ -788,9 +790,9 @@ export function RuleFields({
         <summary>
           Advanced{" "}
           {priorityInvalid ? (
-            <span className="ui-chip ui-chip-attention">Check Priority</span>
+            <Chip variant="attention">Check Priority</Chip>
           ) : (
-            notApplied && <span className="ui-chip">Not applied</span>
+            notApplied && <Chip>Not applied</Chip>
           )}
         </summary>
         <div className="studio-win-fields">
@@ -875,14 +877,14 @@ export function RuleFields({
           selected={rule.symbols}
           change={(value) => change({ symbols: value })}
         />
-        <button
+        <Button
           type="button"
-          className="button button-secondary"
+          variant="secondary"
           disabled={!canRemove}
           onClick={onRemove}
         >
           Remove rule
-        </button>
+        </Button>
       </details>
     </>
   );
@@ -1143,18 +1145,17 @@ function GridDimensionsPanel({
           const active = sameDimensions(dimensions, preset);
           const label = `${preset.reels}×${preset.rows}`;
           return (
-            <button
+            <Button
               key={label}
               type="button"
-              className={
-                active ? "studio-preview-soft" : "studio-preview-outline"
-              }
+              variant={active ? "quiet" : "secondary"}
+              wrap
               aria-pressed={active}
               disabled={controlsDisabled}
               onClick={() => commitResize(preset)}
             >
               {label}
-            </button>
+            </Button>
           );
         })}
       </div>
@@ -1162,9 +1163,10 @@ function GridDimensionsPanel({
         <div className="studio-grid-stepper">
           <label htmlFor="studio-grid-reels">Reels</label>
           <div className="studio-grid-stepper-controls">
-            <button
+            <Button
               type="button"
-              className="studio-preview-outline"
+              variant="secondary"
+              wrap
               aria-label="Decrease reels"
               disabled={controlsDisabled || dimensions.reels <= 1}
               onClick={() =>
@@ -1172,7 +1174,7 @@ function GridDimensionsPanel({
               }
             >
               −
-            </button>
+            </Button>
             <input
               id="studio-grid-reels"
               type="number"
@@ -1199,9 +1201,10 @@ function GridDimensionsPanel({
                 }
               }}
             />
-            <button
+            <Button
               type="button"
-              className="studio-preview-outline"
+              variant="secondary"
+              wrap
               aria-label="Increase reels"
               disabled={
                 controlsDisabled || dimensions.reels >= maxComposedReels
@@ -1211,15 +1214,16 @@ function GridDimensionsPanel({
               }
             >
               +
-            </button>
+            </Button>
           </div>
         </div>
         <div className="studio-grid-stepper">
           <label htmlFor="studio-grid-rows">Rows</label>
           <div className="studio-grid-stepper-controls">
-            <button
+            <Button
               type="button"
-              className="studio-preview-outline"
+              variant="secondary"
+              wrap
               aria-label="Decrease rows"
               disabled={controlsDisabled || dimensions.rows <= 1}
               onClick={() =>
@@ -1227,7 +1231,7 @@ function GridDimensionsPanel({
               }
             >
               −
-            </button>
+            </Button>
             <input
               id="studio-grid-rows"
               type="number"
@@ -1254,9 +1258,10 @@ function GridDimensionsPanel({
                 }
               }}
             />
-            <button
+            <Button
               type="button"
-              className="studio-preview-outline"
+              variant="secondary"
+              wrap
               aria-label="Increase rows"
               disabled={controlsDisabled || dimensions.rows >= maxComposedRows}
               onClick={() =>
@@ -1264,7 +1269,7 @@ function GridDimensionsPanel({
               }
             >
               +
-            </button>
+            </Button>
           </div>
         </div>
       </div>
@@ -1341,24 +1346,24 @@ export function RulesGridSettings({
                 layout={settings.layout}
                 change={changeLayout}
               />
-              <button
+              <Button
                 type="button"
-                className="button button-secondary"
+                variant="secondary"
                 onClick={() => changeLayout(undefined)}
               >
                 {isDefaultDimensions(dimensions)
                   ? "Use classic 5×3 layout"
                   : `Use full ${dimensions.reels}×${dimensions.rows} layout`}
-              </button>
+              </Button>
             </>
           ) : (
-            <button
+            <Button
               type="button"
-              className="button button-secondary"
+              variant="secondary"
               onClick={() => changeLayout(fullLayoutFor(dimensions))}
             >
               Enable custom layout
-            </button>
+            </Button>
           )}
         </fieldset>
       )}

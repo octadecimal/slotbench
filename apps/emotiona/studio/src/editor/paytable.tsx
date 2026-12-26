@@ -1,3 +1,5 @@
+import { Button } from "@slotbench/ui/button";
+import { Panel, panelClassName } from "@slotbench/ui/panel";
 import {
   useLayoutEffect,
   useMemo,
@@ -358,11 +360,10 @@ export function Paytable({
                 aria-label="Progression shapes"
               >
                 {progressions.map((option) => (
-                  <button
+                  <Button
                     key={option}
                     data-shape={option}
                     type="button"
-                    className="button"
                     disabled={readOnly || pending}
                     aria-pressed={shape === option}
                     onClick={() => {
@@ -377,7 +378,7 @@ export function Paytable({
                     }}
                   >
                     {option}
-                  </button>
+                  </Button>
                 ))}
               </div>
               <Curve
@@ -412,36 +413,36 @@ export function Paytable({
                         : "No awards would change."}
                     </small>
                     <div className="studio-pay-pending-actions">
-                      <button
+                      <Button
                         type="button"
-                        className="button button-secondary"
+                        variant="secondary"
                         disabled={pending}
                         onClick={closePreview}
                       >
                         Cancel preview
-                      </button>
-                      <button
+                      </Button>
+                      <Button
                         type="button"
-                        className="button button-secondary"
+                        variant="secondary"
                         disabled={!proposed?.size || pending}
                         aria-describedby={result?.error ? errorId : reasonId}
                         onClick={apply}
                       >
                         Apply to row
-                      </button>
+                      </Button>
                     </div>
                   </div>
                 </div>
               ) : (
                 <div className="studio-pay-pending-actions">
-                  <button
+                  <Button
                     type="button"
-                    className="button button-secondary"
+                    variant="secondary"
                     disabled
                     aria-describedby={reasonId}
                   >
                     Apply to row
-                  </button>
+                  </Button>
                   <small className="ui-label" id={reasonId}>
                     {readOnly
                       ? `Inherited from Base game. Override ${resolved.modeLabel} paytable to edit.`
@@ -465,7 +466,9 @@ export function Paytable({
             setApplyError("");
           }}
         />
-        <div className="ui-panel studio-pay-table-panel">
+        <div
+          className={panelClassName({ className: "studio-pay-table-panel" })}
+        >
           <div className="studio-pay-matrix" data-tour="paytable-matrix">
             <table aria-label="Paytable">
               <thead>
@@ -609,8 +612,8 @@ export function Paytable({
           </div>
         </div>
         {issues.size > 0 && (
-          <section
-            className="ui-panel studio-pay-issues"
+          <Panel
+            className="studio-pay-issues"
             aria-label="Paytable progression issues"
           >
             <h2 className="ui-heading">
@@ -626,21 +629,21 @@ export function Paytable({
                     label={error.message}
                     statusLabel=""
                     trailing={
-                      <button
+                      <Button
                         type="button"
-                        className="button button-secondary"
+                        variant="secondary"
                         aria-label={`Show ${row.name}`}
                         disabled={pending}
                         onClick={() => pick(row.id, error.count)}
                       >
                         Show
-                      </button>
+                      </Button>
                     }
                   />
                 )
               );
             })}
-          </section>
+          </Panel>
         )}
       </section>
     </>

@@ -1,3 +1,4 @@
+import { Button } from "@slotbench/ui/button";
 import { FeatureActions } from "./feature-editor/controls";
 import { useState } from "react";
 import { defaultDimensions } from "../round-contract/composed";
@@ -253,9 +254,9 @@ function RepeatRules({
         </>
       )}
       <div className="studio-preview-actions">
-        <button type="submit" className="studio-preview-primary">
+        <Button type="submit" variant="primary" wrap>
           Apply repeat and weights
-        </button>
+        </Button>
       </div>
     </form>
   );
@@ -507,29 +508,31 @@ function ActionForm({
             </div>
           ))}
           <div className="studio-preview-actions">
-            <button
+            <Button
               type="button"
-              className="studio-preview-outline"
+              variant="secondary"
+              wrap
               disabled={coins.length >= 8}
               onClick={() => setCoins([...coins, ["", 1]])}
             >
               Add coin value
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              className="studio-preview-outline"
+              variant="secondary"
+              wrap
               disabled={coins.length <= 1}
               onClick={() => setCoins(coins.slice(0, -1))}
             >
               Remove last coin value
-            </button>
+            </Button>
           </div>
         </>
       )}
       <div className="studio-preview-actions">
-        <button type="submit" className="studio-preview-soft">
+        <Button type="submit" wrap>
           Apply action
-        </button>
+        </Button>
       </div>
     </form>
   );
@@ -594,13 +597,13 @@ export function GridEffectsConfigForm({
           targeting {requiredSymbolName}.
           {onRestoreDefaultLock && (
             <div className="studio-preview-actions">
-              <button
+              <Button
                 type="button"
-                className="button button-secondary"
+                variant="secondary"
                 onClick={onRestoreDefaultLock}
               >
                 Restore default Lock action
-              </button>
+              </Button>
             </div>
           )}
         </div>
@@ -664,27 +667,30 @@ export function GridEffectsConfigForm({
                 }
               />
               <div className="studio-preview-actions">
-                <button
+                <Button
                   type="button"
-                  className="studio-preview-outline"
+                  variant="secondary"
+                  wrap
                   disabled={index === 0}
                   aria-label={`Move action ${index + 1} up`}
                   onClick={() => move(index, -1)}
                 >
                   Move up
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
-                  className="studio-preview-outline"
+                  variant="secondary"
+                  wrap
                   disabled={index === config.actions.length - 1}
                   aria-label={`Move action ${index + 1} down`}
                   onClick={() => move(index, 1)}
                 >
                   Move down
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
-                  className="studio-preview-outline"
+                  variant="secondary"
+                  wrap
                   aria-label={`Remove action ${index + 1}`}
                   onClick={() =>
                     commit("Remove grid action", {
@@ -696,16 +702,16 @@ export function GridEffectsConfigForm({
                   }
                 >
                   Remove action
-                </button>
+                </Button>
               </div>
             </fieldset>
           </li>
         ))}
       </ol>
       <div className="studio-preview-actions">
-        <button
+        <Button
           type="button"
-          className="studio-preview-soft"
+          wrap
           disabled={config.actions.length >= maxGridActions}
           onClick={() =>
             commit("Add grid action", {
@@ -722,7 +728,7 @@ export function GridEffectsConfigForm({
           }
         >
           Add action
-        </button>
+        </Button>
       </div>
     </>
   );
@@ -779,22 +785,26 @@ export function GridEffectsEditor({
             </div>
           </div>
           {view !== "Rules" && (
-            <button
+            <Button
               type="button"
-              className="studio-preview-outline studio-preview-full"
+              variant="secondary"
+              wrap
+              className="studio-preview-full"
               onClick={() => setView("Rules")}
             >
               Edit grid rules
-            </button>
+            </Button>
           )}
           {view !== "Test" && (
-            <button
+            <Button
               type="button"
-              className="studio-preview-outline studio-preview-full"
+              variant="secondary"
+              wrap
+              className="studio-preview-full"
               onClick={() => setView("Test")}
             >
               Test round →
-            </button>
+            </Button>
           )}
         </div>
       </StageInspector>
@@ -839,13 +849,13 @@ export function GridEffectsEditor({
             <li>Settle round</li>
           </ol>
           <div className="studio-preview-actions">
-            <button
+            <Button
               type="button"
-              className="button button-secondary"
+              variant="secondary"
               onClick={() => setView("Rules")}
             >
               Edit grid rules
-            </button>
+            </Button>
           </div>
         </>
       )}

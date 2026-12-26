@@ -1,3 +1,4 @@
+import { Button } from "@slotbench/ui/button";
 import { useEffect, useState } from "react";
 import { maxCellWeight } from "../../round-contract/independent";
 import { resolveLines } from "../../round-contract/resolution";
@@ -97,21 +98,25 @@ export function FeatureDistribution({
             ))}
           </div>
           {weights && (
-            <button
+            <Button
               type="submit"
-              className="studio-preview-primary studio-preview-full"
+              variant="primary"
+              wrap
+              className="studio-preview-full"
             >
               Apply weights
-            </button>
+            </Button>
           )}
         </form>
       ) : (
         <p>Stops per reel {strips.map((strip) => strip.length).join(" · ")}</p>
       )}
       {reelsOverride ? (
-        <button
+        <Button
           type="button"
-          className="studio-preview-outline studio-preview-full"
+          variant="secondary"
+          wrap
+          className="studio-preview-full"
           onClick={() =>
             edit(`Restore ${modeName} inheritance`, (current) =>
               revertSection(current, modeId, "reels"),
@@ -119,11 +124,13 @@ export function FeatureDistribution({
           }
         >
           Restore inheritance
-        </button>
+        </Button>
       ) : (
-        <button
+        <Button
           type="button"
-          className="studio-preview-outline studio-preview-full"
+          variant="secondary"
+          wrap
+          className="studio-preview-full"
           onClick={() =>
             edit(`Override ${modeName} source`, (current) =>
               withFeatureIndependentWeights(
@@ -135,7 +142,7 @@ export function FeatureDistribution({
           }
         >
           Override with cell weights
-        </button>
+        </Button>
       )}
     </div>
   );

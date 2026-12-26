@@ -1,3 +1,4 @@
+import { Button } from "@slotbench/ui/button";
 import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { maxCellWeight } from "../round-contract/independent";
@@ -500,32 +501,33 @@ export function ReelFrequencyControls({
             </p>
           </>
         )}
-        <button
-          type="submit"
-          className="studio-preview-soft studio-preview-full"
-        >
+        <Button type="submit" wrap className="studio-preview-full">
           {settingUpSource
             ? "Apply weights and switch source"
             : independent
               ? "Apply weights"
               : "Regenerate unlocked stops"}
-        </button>
+        </Button>
         {onCloseSourceSetup && (
-          <button
+          <Button
             type="button"
-            className="studio-preview-outline studio-preview-full"
+            variant="secondary"
+            wrap
+            className="studio-preview-full"
             onClick={() => {
               if (editing) draft.discardPending();
               onCloseSourceSetup();
             }}
           >
             Cancel source change
-          </button>
+          </Button>
         )}
         {appliedLimits && (
-          <button
+          <Button
             type="button"
-            className="studio-preview-outline studio-preview-full"
+            variant="secondary"
+            wrap
+            className="studio-preview-full"
             disabled={pending}
             onClick={() =>
               draft.edit(
@@ -542,16 +544,18 @@ export function ReelFrequencyControls({
             }
           >
             Clear arrangement limits
-          </button>
+          </Button>
         )}
         {editing && !settingUpSource && (
-          <button
+          <Button
             type="button"
-            className="studio-preview-outline studio-preview-full"
+            variant="secondary"
+            wrap
+            className="studio-preview-full"
             onClick={() => draft.discardPending()}
           >
             Restore applied frequencies
-          </button>
+          </Button>
         )}
         {problem && <p role="alert">{problem}</p>}
       </fieldset>

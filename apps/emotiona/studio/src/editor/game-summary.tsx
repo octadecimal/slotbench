@@ -1,3 +1,5 @@
+import { Button } from "@slotbench/ui/button";
+import { panelClassName } from "@slotbench/ui/panel";
 import { resolveActiveTargets } from "../model/active-targets";
 import { useStudioValue } from "../model/draft";
 import { buildAllocationLedger } from "../model/lines-allocation";
@@ -102,7 +104,9 @@ export function GameSummary({
   return (
     <section
       className={
-        panel ? "ui-panel studio-game-summary is-panel" : "studio-game-summary"
+        panel
+          ? panelClassName({ className: "studio-game-summary is-panel" })
+          : "studio-game-summary"
       }
       aria-label="Game summary"
     >
@@ -123,9 +127,9 @@ export function GameSummary({
         }
         trailing={
           issues > 0 && (
-            <button
+            <Button
               type="button"
-              className="button button-secondary"
+              variant="secondary"
               disabled={pending}
               onClick={() => {
                 if (draft.pending.get()) return;
@@ -134,7 +138,7 @@ export function GameSummary({
               }}
             >
               Open Paytable
-            </button>
+            </Button>
           )
         }
       />

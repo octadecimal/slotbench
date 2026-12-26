@@ -104,6 +104,12 @@ test("edits geometry, rejects duplicates and generates all 243 paths in one revi
       .selectOption(String(count));
     await closePhonePanelSheet(page);
     await expect(lines.getByRole("button")).toHaveCount(count);
+    if (count === 10) {
+      await undoDraft(page);
+      await expect(lines.getByRole("button")).toHaveCount(5);
+      await redoDraft(page);
+      await expect(lines.getByRole("button")).toHaveCount(10);
+    }
   }
   await editor.getByRole("radio", { name: "Coverage", exact: true }).click();
   await expect(

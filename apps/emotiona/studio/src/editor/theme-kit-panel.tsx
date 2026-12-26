@@ -1,3 +1,4 @@
+import { Button } from "@slotbench/ui/button";
 import { Segmented as SegmentedRadioGroup } from "@slotbench/ui/segmented";
 import { useEffect, useId, useRef, useState } from "react";
 import type { CSSProperties } from "react";
@@ -299,10 +300,10 @@ export function ThemeKitPanel({ draft }: { draft: Draft }) {
   }
 
   const presetOptions = themePresetIds.map((id) => (
-    <button
+    <Button
       key={id}
       type="button"
-      className="button button-secondary"
+      variant="secondary"
       aria-pressed={kit.presetId === id}
       disabled={pending}
       onClick={() => {
@@ -314,7 +315,7 @@ export function ThemeKitPanel({ draft }: { draft: Draft }) {
       <PaletteSwatches
         palette={id === "custom" ? kit.palette : themePresets[id].palette}
       />
-    </button>
+    </Button>
   ));
 
   const editor = (
@@ -349,14 +350,14 @@ export function ThemeKitPanel({ draft }: { draft: Draft }) {
             }
           />
           {kit.logoAssetId && (
-            <button
+            <Button
               type="button"
-              className="button button-secondary"
+              variant="secondary"
               disabled={pending}
               onClick={() => edit("Remove game logo", withoutLogo)}
             >
               Remove logo
-            </button>
+            </Button>
           )}
           {gameId !== undefined && (
             <section
@@ -402,14 +403,15 @@ export function ThemeKitPanel({ draft }: { draft: Draft }) {
       data-tour="theme-card"
     >
       {(phone || !stageId) && (
-        <button
+        <Button
           type="button"
-          className="button button-secondary studio-theme-reset"
+          variant="secondary"
+          className="studio-theme-reset"
           disabled={pending || !canResetTheme(value.themeKit)}
           onClick={() => resetTheme(draft)}
         >
           {phone ? "Reset" : "Reset to Studio Slate"}
-        </button>
+        </Button>
       )}
       <ThemePreview value={value} kit={kit} />
       <div className="studio-theme-settings">

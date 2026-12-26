@@ -1,3 +1,4 @@
+import { Button, buttonClassName } from "@slotbench/ui/button";
 import { useState } from "react";
 import { draftDimensions } from "../../model/grid-dimensions";
 import {
@@ -113,15 +114,15 @@ export function PerModeGridEffectsCard({
               }
             />
             <div className="studio-preview-actions studio-preview-line">
-              <button
+              <Button
                 type="button"
-                className="button button-danger"
+                variant="danger"
                 onClick={() =>
                   edit("Disable Base Grid Effects", withoutGridEffects)
                 }
               >
                 Disable Base Grid effects
-              </button>
+              </Button>
             </div>
           </div>
         ) : (
@@ -131,16 +132,16 @@ export function PerModeGridEffectsCard({
               collection alongside your features.
             </p>
             <div className="studio-preview-actions">
-              <button
+              <Button
                 type="button"
-                className="button button-secondary"
+                variant="secondary"
                 disabled={symbols.length === 0}
                 onClick={() =>
                   edit("Enable Base Grid Effects", enableGridEffects)
                 }
               >
                 Enable Grid effects
-              </button>
+              </Button>
             </div>
           </div>
         )
@@ -154,7 +155,9 @@ export function PerModeGridEffectsCard({
             <button
               type="button"
               className={
-                fsState === "inherit" ? "studio-preview-soft" : undefined
+                fsState === "inherit"
+                  ? buttonClassName({ wrap: true })
+                  : undefined
               }
               aria-pressed={fsState === "inherit"}
               onClick={() =>
@@ -168,7 +171,9 @@ export function PerModeGridEffectsCard({
             <button
               type="button"
               className={
-                fsState === "disabled" ? "studio-preview-soft" : undefined
+                fsState === "disabled"
+                  ? buttonClassName({ wrap: true })
+                  : undefined
               }
               aria-pressed={fsState === "disabled"}
               onClick={() =>
@@ -182,7 +187,9 @@ export function PerModeGridEffectsCard({
             <button
               type="button"
               className={
-                fsState === "override" ? "studio-preview-soft" : undefined
+                fsState === "override"
+                  ? buttonClassName({ wrap: true })
+                  : undefined
               }
               aria-pressed={fsState === "override"}
               onClick={() => {
@@ -258,9 +265,9 @@ export function PerModeGridEffectsCard({
             />
           ) : (
             <div className="studio-preview-actions">
-              <button
+              <Button
                 type="button"
-                className="button button-secondary"
+                variant="secondary"
                 onClick={() =>
                   edit("Restore Hold & Spin Lock action", (current) =>
                     setModeGridEffects(
@@ -272,7 +279,7 @@ export function PerModeGridEffectsCard({
                 }
               >
                 Restore default Lock action
-              </button>
+              </Button>
             </div>
           )}
         </div>

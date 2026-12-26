@@ -1,3 +1,4 @@
+import { Button, buttonClassName } from "@slotbench/ui/button";
 import { useEffect, useId, useRef, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
 import { createPendingBuffer, useStudioValue } from "../model/draft";
@@ -567,9 +568,9 @@ function RemoveSymbol({
           label={<span id={whyId}>{blocker.message}</span>}
           trailing={
             blocker.section && (
-              <button
+              <Button
                 type="button"
-                className="button button-secondary"
+                variant="secondary"
                 disabled={pending}
                 onClick={() => {
                   if (blocker.section) fix(blocker.section, blocker.modeId);
@@ -579,7 +580,7 @@ function RemoveSymbol({
                 {blocker.section === "Win Rules"
                   ? "Win rules"
                   : blocker.section}
-              </button>
+              </Button>
             )
           }
         />
@@ -632,43 +633,42 @@ function RemoveSymbol({
           )}
           {error && <p role="alert">{error}</p>}
           <div className="studio-symbol-actions">
-            <button
+            <Button
               type="button"
-              className={`button ${action === "delete" ? "button-danger" : "button-secondary"}`}
+              variant={action === "delete" ? "danger" : "secondary"}
               disabled={pending || (hasReferences && !target)}
               onClick={change}
             >
               {hasReferences ? "Remap and " : ""}
               {action === "delete" ? "delete" : "disable"} {symbol.name}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              className="button"
               onClick={() => {
                 setAction(null);
                 setError("");
               }}
             >
               Cancel
-            </button>
+            </Button>
           </div>
         </div>
       ) : (
         <div className="studio-symbol-actions">
           {symbol.enabled ? (
-            <button
+            <Button
               type="button"
-              className="button button-secondary"
+              variant="secondary"
               disabled={pending || Boolean(blocker)}
               aria-describedby={blocker && whyId}
               onClick={() => setAction("disable")}
             >
               Disable
-            </button>
+            </Button>
           ) : (
-            <button
+            <Button
               type="button"
-              className="button button-secondary"
+              variant="secondary"
               disabled={pending}
               onClick={() =>
                 draft.edit(`Enable ${symbol.name}`, (current) => ({
@@ -680,17 +680,17 @@ function RemoveSymbol({
               }
             >
               Enable
-            </button>
+            </Button>
           )}
-          <button
+          <Button
             type="button"
-            className="button button-danger"
+            variant="danger"
             disabled={pending || Boolean(blocker)}
             aria-describedby={blocker && whyId}
             onClick={() => setAction("delete")}
           >
             Delete symbol
-          </button>
+          </Button>
         </div>
       )}
     </section>
@@ -822,9 +822,11 @@ function SymbolSlider({
   const pillClass =
     setting.policy === "Locked"
       ? "studio-symbol-pill studio-symbol-pill-locked"
-      : setting.policy === "Auto"
-        ? "studio-preview-soft studio-symbol-pill"
-        : "studio-preview-outline studio-symbol-pill";
+      : buttonClassName({
+          variant: setting.policy === "Auto" ? "quiet" : "secondary",
+          wrap: true,
+          className: "studio-symbol-pill",
+        });
 
   function commitTyped(policy?: SymbolSetting["policy"]) {
     if (draft.pending.get()) return;
@@ -1060,10 +1062,11 @@ function SymbolArtworkCard({
             aria-label="Artwork fit"
           >
             {artworkFits.map((option) => (
-              <button
+              <Button
                 key={option}
                 type="button"
-                className="studio-preview-outline"
+                variant="secondary"
+                wrap
                 aria-pressed={fit === option}
                 disabled={pending}
                 onClick={() => {
@@ -1076,7 +1079,7 @@ function SymbolArtworkCard({
                 }}
               >
                 {option === "contain" ? "Contain" : "Cover"}
-              </button>
+              </Button>
             ))}
           </div>
         </>
@@ -1088,14 +1091,15 @@ function SymbolArtworkCard({
         onUploaded={attach}
       />
       {artwork && (
-        <button
+        <Button
           type="button"
-          className="studio-preview-outline"
+          variant="secondary"
+          wrap
           disabled={pending}
           onClick={() => edit(`Remove ${symbol.name} artwork`, withoutArtwork)}
         >
           Remove artwork
-        </button>
+        </Button>
       )}
     </section>
   );
@@ -1258,19 +1262,13 @@ function SymbolDetailsBody({
           <div className="studio-symbol-reference-head">
             <h4 className="ui-eyebrow">Pays</h4>
             {linePays.length > 0 && (
-              <button
-                type="button"
-                className="button"
-                disabled={pending}
-                onClick={editAwards}
-              >
+              <Button type="button" disabled={pending} onClick={editAwards}>
                 Open in Paytable →
-              </button>
+              </Button>
             )}
             {gridRule && (
-              <button
+              <Button
                 type="button"
-                className="button"
                 disabled={pending}
                 onClick={() => {
                   if (draft.pending.get()) return;
@@ -1280,7 +1278,7 @@ function SymbolDetailsBody({
                 }}
               >
                 Open in Win Rules →
-              </button>
+              </Button>
             )}
           </div>
           {payGroups.length > 0 ? (
@@ -1319,14 +1317,9 @@ function SymbolDetailsBody({
                 ? "Cell weights"
                 : "Stops per reel"}
             </h4>
-            <button
-              type="button"
-              className="button"
-              disabled={pending}
-              onClick={findOnReels}
-            >
+            <Button type="button" disabled={pending} onClick={findOnReels}>
               Open in Reels →
-            </button>
+            </Button>
           </div>
           {active.source === "cyclic" && (
             <dl

@@ -1,3 +1,5 @@
+import { Button, buttonClassName } from "@slotbench/ui/button";
+import { Toggle } from "@slotbench/ui/toggle";
 import { useEffect, useState } from "react";
 import { draftActiveCellCount } from "../../model/grid-dimensions";
 import type { LinesDraft } from "../../model/lines-draft";
@@ -65,7 +67,9 @@ function WagerCostControl({
           <button
             key={preset}
             type="button"
-            className={cost === preset ? "studio-preview-soft" : undefined}
+            className={
+              cost === preset ? buttonClassName({ wrap: true }) : undefined
+            }
             aria-pressed={cost === preset}
             onClick={() => onSelectCost(preset)}
           >
@@ -100,9 +104,9 @@ function WagerCostControl({
             aria-label={`${label} custom cost`}
           />
         </label>
-        <button type="submit" className="studio-preview-outline">
+        <Button type="submit" variant="secondary" wrap>
           Apply cost
-        </button>
+        </Button>
       </form>
       {inputError && (
         <p className="studio-feature-warning" role="alert">
@@ -183,12 +187,9 @@ export function WagerModesPanel({
               entry thresholds.
             </p>
           </div>
-          <button
-            type="button"
-            className="ui-toggle"
-            role="switch"
+          <Toggle
             aria-label="Ante Bet"
-            aria-checked={anteEnabled}
+            checked={anteEnabled}
             onClick={() => {
               const checked = !anteEnabled;
               edit(
@@ -325,9 +326,9 @@ export function WagerModesPanel({
             )}
 
             <div className="studio-preview-actions studio-wager-actions">
-              <button
+              <Button
                 type="button"
-                className="studio-preview-soft"
+                wrap
                 disabled={enabledFeatures.length === 0}
                 onClick={() =>
                   edit("Boost Ante Bet trigger symbol", (current) =>
@@ -336,15 +337,16 @@ export function WagerModesPanel({
                 }
               >
                 Boost trigger symbol
-              </button>
+              </Button>
               {onEditAnteReels && (
-                <button
+                <Button
                   type="button"
-                  className="studio-preview-outline"
+                  variant="secondary"
+                  wrap
                   onClick={() => onEditAnteReels(anteMode.id)}
                 >
                   Edit Ante Reels ↗
-                </button>
+                </Button>
               )}
             </div>
             {enabledFeatures.length === 0 && (
@@ -403,12 +405,9 @@ export function WagerModesPanel({
                         {feat.entrySummary}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      className="ui-toggle"
-                      role="switch"
+                    <Toggle
                       aria-label={`Buy ${feat.name}`}
-                      aria-checked={buyEnabled}
+                      checked={buyEnabled}
                       onClick={() => {
                         const checked = !buyEnabled;
                         edit(

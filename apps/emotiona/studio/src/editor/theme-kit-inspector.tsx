@@ -1,3 +1,4 @@
+import { Button } from "@slotbench/ui/button";
 import { useEffect, useState } from "react";
 import { deleteGameAsset, listGameAssets } from "../stage-kit/asset-client";
 import type { GameAssetList, StoredGameAsset } from "../stage-kit/asset-client";
@@ -102,16 +103,17 @@ export function AssetStorage({
           <p className="studio-asset-error" role="alert">
             {error}
           </p>
-          <button
+          <Button
             type="button"
-            className="studio-preview-outline"
+            variant="secondary"
+            wrap
             onClick={() => {
               setError("");
               setRequest((current) => current + 1);
             }}
           >
             Refresh artwork storage
-          </button>
+          </Button>
         </>
       )}
       {stored && unused.length === 0 && (
@@ -127,9 +129,10 @@ export function AssetStorage({
               <li key={asset.assetId}>
                 <img src={asset.url} alt="" loading="lazy" decoding="async" />
                 <small>{assetLabel(asset)}</small>
-                <button
+                <Button
                   type="button"
-                  className="studio-preview-outline"
+                  variant="secondary"
+                  wrap
                   aria-label={`Delete unused asset ${assetLabel(asset)}`}
                   disabled={deleting !== ""}
                   onClick={() => {
@@ -140,7 +143,7 @@ export function AssetStorage({
                   {deleting === asset.assetId
                     ? "Deleting…"
                     : "Delete unused asset"}
-                </button>
+                </Button>
               </li>
             ))}
           </ul>

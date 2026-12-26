@@ -50,6 +50,25 @@ test("edits a stop in the inspector and keeps it after reopening the saved game"
   await redoDraft(page);
   await expect(stop).toHaveAccessibleName(/Seven/u);
 
+  async function openStopLock() {
+    await stop.click();
+    return (await openUtilityPanel(page, "Inspector")).getByRole("switch", {
+      name: "Lock stop",
+      exact: true,
+    });
+  }
+  const lock = await openStopLock();
+  await expect(lock).not.toBeChecked();
+  await lock.check();
+  await expect(lock).toBeChecked();
+  await closePhonePanelSheet(page);
+  await undoDraft(page);
+  await expect(await openStopLock()).not.toBeChecked();
+  await closePhonePanelSheet(page);
+  await redoDraft(page);
+  await expect(await openStopLock()).toBeChecked();
+  await closePhonePanelSheet(page);
+
   const name = `Redesign Reels ${testInfo.project.name}`;
   await saveDraft(page, name);
   const savedId = new URL(page.url()).searchParams.get("studio-draft");

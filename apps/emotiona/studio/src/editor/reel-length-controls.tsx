@@ -1,3 +1,4 @@
+import { Button } from "@slotbench/ui/button";
 import { useState } from "react";
 import type { FormEvent } from "react";
 import type { StudioDraft } from "../model/draft";
@@ -207,12 +208,14 @@ function ReelForm({
       <fieldset disabled={readOnly || pending}>
         <legend>{label}</legend>
         {children}
-        <button
+        <Button
           type="submit"
-          className="studio-preview-outline studio-preview-full"
+          variant="secondary"
+          wrap
+          className="studio-preview-full"
         >
           {submit}
-        </button>
+        </Button>
         {problem && <p role="alert">{problem}</p>}
       </fieldset>
     </form>

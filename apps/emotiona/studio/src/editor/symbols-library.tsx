@@ -1,3 +1,5 @@
+import { Button } from "@slotbench/ui/button";
+import { panelClassName } from "@slotbench/ui/panel";
 import { memo, useState, type CSSProperties } from "react";
 import { isActive, isFullLayout } from "../round-contract/topology";
 import { useStudioSelector, useStudioValue } from "../model/draft";
@@ -117,9 +119,9 @@ const SymbolRow = memo(function SymbolRow({
       onPointerLeave={() => onHover(undefined)}
     >
       <td className="studio-symbol-name">
-        <button
+        <Button
           type="button"
-          className="button studio-symbol-pair"
+          className="studio-symbol-pair"
           data-tour={`symbol-row-${symbol.id}`}
           aria-pressed={selected}
           aria-label={symbol.name}
@@ -139,7 +141,7 @@ const SymbolRow = memo(function SymbolRow({
               {symbol.enabled ? "" : " · Disabled"}
             </small>
           </span>
-        </button>
+        </Button>
       </td>
       <td className="studio-symbol-tier">
         {symbol.tier}
@@ -294,7 +296,7 @@ function GameOverview({
         section="overview"
       />
       <div
-        className="ui-panel studio-overview-card"
+        className={panelClassName({ className: "studio-overview-card" })}
         data-tour="overview-card"
         data-theme-preset={themeKit?.presetId}
         data-symbol-frame={themeKit?.symbolFrame}
@@ -309,9 +311,10 @@ function GameOverview({
           <small>
             {lineCount} {lineCount === 1 ? "line" : "lines"}
           </small>
-          <button
+          <Button
             type="button"
-            className="button button-secondary studio-overview-grid-size"
+            variant="secondary"
+            className="studio-overview-grid-size"
             disabled={pending}
             aria-label={`Grid dimensions ${dimensions.reels}×${dimensions.rows}, open Win Rules`}
             onClick={openWinRules}
@@ -319,7 +322,7 @@ function GameOverview({
             {dimensions.reels}×{dimensions.rows}
             {hasCustomLayout ? ` (${activeCount} cells)` : ""}
             <ChevronDownIcon className="studio-overview-grid-chevron" />
-          </button>
+          </Button>
         </div>
         <div className="studio-game-panel-body">
           {themeKit?.logoAssetId && (
@@ -371,9 +374,9 @@ function GameOverview({
                 ? `${selectedName} shows in ${selectionCount} ${selectionCount === 1 ? "place" : "places"}`
                 : "Select a symbol to inspect it"}
             </span>
-            <button
+            <Button
               type="button"
-              className="button button-secondary"
+              variant="secondary"
               data-tour="overview-shuffle"
               onClick={() => {
                 setShuffleSeed((seed) => seed + 1);
@@ -382,7 +385,7 @@ function GameOverview({
             >
               <span aria-hidden="true">↻</span>{" "}
               {phone ? "Shuffle" : "Shuffle grid"}
-            </button>
+            </Button>
           </div>
         </div>
       </div>

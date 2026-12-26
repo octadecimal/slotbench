@@ -1,3 +1,6 @@
+import { Toggle } from "@slotbench/ui/toggle";
+import { Button } from "@slotbench/ui/button";
+import { Chip } from "@slotbench/ui/chip";
 import { useLayoutEffect, useRef } from "react";
 import type { FormEvent, ReactNode, RefObject } from "react";
 import {
@@ -290,16 +293,12 @@ function DefaultIncrement({
       </label>
       {editing && (
         <div className="studio-preview-actions">
-          <button type="submit" className="studio-preview-primary">
+          <Button type="submit" variant="primary" wrap>
             Set increment
-          </button>
-          <button
-            type="button"
-            className="studio-preview-outline"
-            onClick={reset}
-          >
+          </Button>
+          <Button type="button" variant="secondary" wrap onClick={reset}>
             Cancel increment
-          </button>
+          </Button>
         </div>
       )}
       {error && (
@@ -583,21 +582,25 @@ function PayFields({
       )}
       {editing && (
         <div className="studio-pay-actions">
-          <button
+          <Button
             type="submit"
             data-tour="paytable-apply"
-            className="studio-preview-primary studio-preview-full"
+            variant="primary"
+            wrap
+            className="studio-preview-full"
             disabled={Boolean(boundsError)}
           >
             {actions[policy]}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
-            className="studio-preview-outline studio-preview-full"
+            variant="secondary"
+            wrap
+            className="studio-preview-full"
             onClick={reset}
           >
             Cancel edit
-          </button>
+          </Button>
         </div>
       )}
     </>
@@ -846,19 +849,17 @@ function PayFields({
               </div>
               <div className="studio-pay-quick-row">
                 <span>Lock</span>
-                <button
+                <Toggle
                   ref={(element) => {
                     if (element && restoreFocus.current && !advancedOpen) {
                       element.focus();
                       restoreFocus.current = false;
                     }
                   }}
-                  type="button"
                   data-tour="paytable-enter-exact"
-                  className="button ui-toggle"
-                  role="switch"
+                  className="button"
                   aria-label="Lock"
-                  aria-checked={policy === "Locked"}
+                  checked={policy === "Locked"}
                   onClick={toggleLock}
                   data-inspector-entry=""
                 />
@@ -866,16 +867,16 @@ function PayFields({
               {policy !== "Bounded" && (
                 <div className="studio-pay-quick-row">
                   <span>Bounds</span>
-                  <button
+                  <Button
                     type="button"
-                    className="button button-secondary"
+                    variant="secondary"
                     onClick={() => {
                       focusMinimum.current = true;
                       patchPending({ policy: "Bounded" });
                     }}
                   >
                     Set bounds
-                  </button>
+                  </Button>
                 </div>
               )}
             </>
@@ -942,17 +943,16 @@ function PayFields({
                 aria-label="Cell step"
               >
                 {["0.1", "0.5", "1"].map((step) => (
-                  <button
+                  <Button
                     key={step}
                     type="button"
-                    className="button"
                     aria-pressed={effectiveStep === step}
                     onClick={() => {
                       patchPending({ increment: step });
                     }}
                   >
                     {step}×
-                  </button>
+                  </Button>
                 ))}
               </div>
             </div>
@@ -971,7 +971,7 @@ function PayFields({
                 <span className="studio-pay-now">
                   {notApplied && (
                     <>
-                      <span className="ui-chip">Not applied</span>{" "}
+                      <Chip>Not applied</Chip>{" "}
                     </>
                   )}
                   {`${policy} · ${effectiveStep}×`}
@@ -997,22 +997,26 @@ function PayFields({
               {!showFooter && !editing && (
                 <div className="studio-pay-actions">
                   {policy !== "Locked" ? (
-                    <button
+                    <Button
                       type="button"
                       data-tour="paytable-enter-exact"
-                      className={`${policy === "Auto" ? "studio-preview-primary" : "studio-preview-outline"} studio-preview-full`}
+                      variant={policy === "Auto" ? "primary" : "secondary"}
+                      wrap
+                      className="studio-preview-full"
                       onClick={lock}
                     >
                       Enter exact award
-                    </button>
+                    </Button>
                   ) : (
-                    <button
+                    <Button
                       type="button"
-                      className="studio-preview-outline studio-preview-full"
+                      variant="secondary"
+                      wrap
+                      className="studio-preview-full"
                       onClick={unlock}
                     >
                       Unlock award
-                    </button>
+                    </Button>
                   )}
                 </div>
               )}
@@ -1023,9 +1027,11 @@ function PayFields({
         </fieldset>
       </form>
       <div className="studio-pay-actions">
-        <button
+        <Button
           type="button"
-          className="studio-preview-outline studio-preview-full"
+          variant="secondary"
+          wrap
+          className="studio-preview-full"
           disabled={pending}
           onClick={() => {
             if (draft.pending.get()) return;
@@ -1039,12 +1045,14 @@ function PayFields({
           }}
         >
           Find on reels →
-        </button>
+        </Button>
         {showFit && openStage && (
           <>
-            <button
+            <Button
               type="button"
-              className="studio-preview-outline studio-preview-full"
+              variant="secondary"
+              wrap
+              className="studio-preview-full"
               disabled={pending || Boolean(fitBlocked)}
               onClick={() => {
                 if (!searching) {
@@ -1061,7 +1069,7 @@ function PayFields({
               }}
             >
               {searching ? "View active search" : "Fit this paytable row"}
-            </button>
+            </Button>
             {fitBlocked && <p className="studio-pay-help">{fitBlocked}</p>}
           </>
         )}

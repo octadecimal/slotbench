@@ -1,3 +1,7 @@
+import { buttonClassName } from "@slotbench/ui/button";
+import { Chip } from "@slotbench/ui/chip";
+import { Panel } from "@slotbench/ui/panel";
+import { Button } from "@slotbench/ui/button";
 import { InspectorTabs } from "../stage-kit/inspector-tabs";
 import { TabPanel as SegmentedPanel } from "@slotbench/ui/tabs";
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
@@ -580,11 +584,10 @@ export function LinesScenario({
         />
         {pendingRules && (
           <div className="studio-win-not-applied">
-            <span className="ui-chip">Not applied</span> Apply or discard win
-            rules first.
+            <Chip>Not applied</Chip> Apply or discard win rules first.
           </div>
         )}
-        <section className="ui-panel">
+        <Panel>
           <header className="studio-game-panel-heading">
             <h2 className="ui-heading">Test grid</h2>
             <span className="studio-game-spacer" />
@@ -684,7 +687,9 @@ export function LinesScenario({
                     key={symbol.id}
                     type="button"
                     className={
-                      brush === symbol.id ? "studio-preview-soft" : undefined
+                      brush === symbol.id
+                        ? buttonClassName({ wrap: true })
+                        : undefined
                     }
                     aria-label={`Paint ${symbol.name}`}
                     title={symbol.name}
@@ -695,9 +700,10 @@ export function LinesScenario({
                   </button>
                 ))}
               </div>
-              <button
+              <Button
                 type="button"
-                className="button button-secondary studio-win-reset-grid"
+                variant="secondary"
+                className="studio-win-reset-grid"
                 aria-label="Reset grid"
                 onClick={() => {
                   views.columns.set(
@@ -708,7 +714,7 @@ export function LinesScenario({
               >
                 <span aria-hidden="true">↻</span>
                 <span className="studio-game-desktop">Reset grid</span>
-              </button>
+              </Button>
             </div>
             <p className="studio-path-tip">
               Choose a symbol, then select a position. This grid may never
@@ -724,20 +730,21 @@ export function LinesScenario({
                 <p role="alert" className="studio-path-warning">
                   Could not evaluate this grid. Your rules are unchanged.
                 </p>
-                <button
+                <Button
                   type="button"
-                  className="studio-preview-outline"
+                  variant="secondary"
+                  wrap
                   onClick={() => {
                     setEvaluation(undefined);
                     setAttempt((value) => value + 1);
                   }}
                 >
                   Try again
-                </button>
+                </Button>
               </div>
             )}
           </div>
-        </section>
+        </Panel>
         {applyError && (
           <p role="alert" className="studio-path-warning">
             {applyError.field
@@ -745,7 +752,7 @@ export function LinesScenario({
               : applyError.message}
           </p>
         )}
-        <section className="ui-panel">
+        <Panel>
           <header className="studio-game-panel-heading">
             <h2 className="ui-heading">Rules</h2>
             <small>
@@ -759,9 +766,9 @@ export function LinesScenario({
               !value.freeSpins &&
               !value.holdSpin &&
               !value.gridEffects && (
-                <button
+                <Button
                   type="button"
-                  className="button button-secondary"
+                  variant="secondary"
                   disabled={draftPending}
                   onClick={() => {
                     if (
@@ -776,11 +783,11 @@ export function LinesScenario({
                   }}
                 >
                   Restore classic line wins
-                </button>
+                </Button>
               )}
-            <button
+            <Button
               type="button"
-              className="button button-secondary"
+              variant="secondary"
               disabled={modeLocked || settings.rules.length >= 8}
               onClick={() => {
                 const rule = addWinRule(settings, value);
@@ -795,7 +802,7 @@ export function LinesScenario({
               }}
             >
               <span aria-hidden="true">+</span> Add rule
-            </button>
+            </Button>
           </header>
           <div
             className="studio-path-ruleset"
@@ -832,9 +839,9 @@ export function LinesScenario({
               );
             })}
           </div>
-        </section>
-        <section
-          className="ui-panel studio-win-settings"
+        </Panel>
+        <Panel
+          className="studio-win-settings"
           aria-label="Settings across rules"
         >
           <div className="studio-win-resolution">
@@ -915,7 +922,7 @@ export function LinesScenario({
             <b>{ruleWinners.length + winners.length} paid</b>
             <span aria-hidden="true">›</span>
           </button>
-        </section>
+        </Panel>
       </section>
       <StageInspector title="Inspector">
         <div

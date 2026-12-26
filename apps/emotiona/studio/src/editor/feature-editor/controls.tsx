@@ -1,3 +1,4 @@
+import { Button } from "@slotbench/ui/button";
 import { Segmented as SegmentedRadioGroup } from "@slotbench/ui/segmented";
 import { useState } from "react";
 import { freeSpinsFields } from "../../round-contract/free-spins";
@@ -124,12 +125,14 @@ export function CustomValuesDisclosure({
             </label>
           );
         })}
-        <button
+        <Button
           type="submit"
-          className="studio-preview-outline studio-preview-full"
+          variant="secondary"
+          wrap
+          className="studio-preview-full"
         >
           Apply custom values
-        </button>
+        </Button>
       </form>
     </details>
   );
@@ -158,26 +161,21 @@ export function FeatureActions({
       {enable.map(
         ({ label, onClick }) =>
           onClick && (
-            <button
+            <Button
               key={label}
               type="button"
-              className="button button-secondary"
+              variant="secondary"
               disabled={!canEnable}
               onClick={onClick}
             >
               {label}
-            </button>
+            </Button>
           ),
       )}
       {disable?.map(({ label, onClick }) => (
-        <button
-          key={label}
-          type="button"
-          className="button button-danger"
-          onClick={onClick}
-        >
+        <Button key={label} type="button" variant="danger" onClick={onClick}>
           {label}
-        </button>
+        </Button>
       ))}
     </div>
   );

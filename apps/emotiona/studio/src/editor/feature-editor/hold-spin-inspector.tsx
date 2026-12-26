@@ -1,3 +1,4 @@
+import { Button, buttonClassName } from "@slotbench/ui/button";
 import { Segmented as SegmentedRadioGroup } from "@slotbench/ui/segmented";
 import type { StepOn, TriggerTiming } from "../../round-contract/composed";
 import { canGridRemoveTriggerSymbol } from "../../round-contract/grid-effects";
@@ -259,21 +260,25 @@ export function HoldSpinPartInspector({
                   defaultValue={holdSpin.initialSpins}
                 />
               </label>
-              <button
+              <Button
                 type="submit"
-                className="studio-preview-outline studio-preview-full"
+                variant="secondary"
+                wrap
+                className="studio-preview-full"
               >
                 Apply custom values
-              </button>
+              </Button>
             </form>
           </details>
-          <button
+          <Button
             type="button"
-            className="studio-preview-outline studio-preview-full"
+            variant="secondary"
+            wrap
+            className="studio-preview-full"
             onClick={() => onSelectPart("hs-feature")}
           >
             Edit Hold &amp; Spin mode →
-          </button>
+          </Button>
         </>
       )}
 
@@ -292,14 +297,16 @@ export function HoldSpinPartInspector({
                 ["Edit Win Rules", "Win Rules"],
               ] as const
             ).map(([label, target]) => (
-              <button
+              <Button
                 key={target}
                 type="button"
-                className="studio-preview-outline studio-preview-full"
+                variant="secondary"
+                wrap
+                className="studio-preview-full"
                 onClick={() => onOpenGameView(target, holdSpin.modeId)}
               >
                 {label} ↗
-              </button>
+              </Button>
             ))}
           </div>
           <label className="studio-feature-switchline">
@@ -337,13 +344,14 @@ export function HoldSpinPartInspector({
               edit={edit}
             />
           </div>
-          <button
+          <Button
             type="button"
-            className="studio-preview-soft studio-preview-full"
+            wrap
+            className="studio-preview-full"
             onClick={() => onSelectPart("hs-credit")}
           >
             Edit bonus &amp; multiplier
-          </button>
+          </Button>
         </>
       )}
 
@@ -362,7 +370,9 @@ export function HoldSpinPartInspector({
                   <button
                     key={preset ?? "off"}
                     type="button"
-                    className={active ? "studio-preview-soft" : undefined}
+                    className={
+                      active ? buttonClassName({ wrap: true }) : undefined
+                    }
                     aria-pressed={active}
                     onClick={() => {
                       edit("Edit full-grid bonus", (current) => {
@@ -415,12 +425,14 @@ export function HoldSpinPartInspector({
                   defaultValue={customBonusWager}
                 />
               </label>
-              <button
+              <Button
                 type="submit"
-                className="studio-preview-outline studio-preview-full"
+                variant="secondary"
+                wrap
+                className="studio-preview-full"
               >
                 Apply full-grid bonus
-              </button>
+              </Button>
             </form>
           </div>
 
@@ -438,7 +450,9 @@ export function HoldSpinPartInspector({
                   key={option.value}
                   type="button"
                   className={
-                    stepOn === option.value ? "studio-preview-soft" : undefined
+                    stepOn === option.value
+                      ? buttonClassName({ wrap: true })
+                      : undefined
                   }
                   aria-pressed={stepOn === option.value}
                   onClick={() =>
@@ -559,20 +573,23 @@ export function HoldSpinPartInspector({
             One paid spin starts the round. Evaluate all active win rules before
             checking feature triggers.
           </p>
-          <button
+          <Button
             type="button"
-            className="studio-preview-outline studio-preview-full"
+            variant="secondary"
+            wrap
+            className="studio-preview-full"
             onClick={() => onOpenGameView("Win Rules", linesMode.id)}
           >
             View Win Rules
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
-            className="studio-preview-soft studio-preview-full"
+            wrap
+            className="studio-preview-full"
             onClick={() => onSelectPart("hs-entry")}
           >
             Edit Hold &amp; Spin entry
-          </button>
+          </Button>
         </>
       )}
     </div>

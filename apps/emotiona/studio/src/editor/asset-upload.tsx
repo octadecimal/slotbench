@@ -1,3 +1,4 @@
+import { Button } from "@slotbench/ui/button";
 import { useEffect, useId, useRef, useState } from "react";
 import type { DragEvent } from "react";
 import { uploadGameAsset } from "../stage-kit/asset-client";
@@ -106,15 +107,16 @@ export function AssetUpload({
         onDragLeave={() => setOver(false)}
         onDrop={drop}
       >
-        <button
+        <Button
           type="button"
-          className="studio-preview-outline"
+          variant="secondary"
+          wrap
           disabled={disabled}
           aria-describedby={hintId}
           onClick={() => inputRef.current?.click()}
         >
           {label}
-        </button>
+        </Button>
         <small id={hintId}>
           {gameId === undefined
             ? unsavedMessage

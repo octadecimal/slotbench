@@ -1,3 +1,8 @@
+import { Button } from "@slotbench/ui/button";
+import { SelectField } from "@slotbench/ui/field";
+import { panelClassName } from "@slotbench/ui/panel";
+import { Chip } from "@slotbench/ui/chip";
+import { Toggle } from "@slotbench/ui/toggle";
 import { Segmented as SegmentedRadioGroup } from "@slotbench/ui/segmented";
 import { useState, type CSSProperties } from "react";
 import { isActive } from "../round-contract/topology";
@@ -205,13 +210,15 @@ function LineSetSettings({
               }}
             />
           </label>
-          <button
+          <Button
             type="submit"
-            className="studio-preview-outline studio-preview-full"
+            variant="secondary"
+            wrap
+            className="studio-preview-full"
             disabled={readOnly || !validCount}
           >
             Generate lines
-          </button>
+          </Button>
           {!validCount && (
             <p className="studio-path-warning">
               Enter a whole number from 1 to {maxGeneratable}.
@@ -415,9 +422,8 @@ export function Paylines({
   }
 
   const loadPreset = (
-    <select
+    <SelectField
       aria-label="Load preset"
-      className="ui-field"
       disabled={readOnly}
       value=""
       onChange={(event) => {
@@ -447,12 +453,12 @@ export function Paylines({
           {count} lines
         </option>
       ))}
-    </select>
+    </SelectField>
   );
   const addLine = (inInspector = false) => (
-    <button
+    <Button
       type="button"
-      className="button button-secondary"
+      variant="secondary"
       data-tour={inInspector ? undefined : "paylines-add-line"}
       disabled={!canAdd || !availablePath}
       onClick={() => {
@@ -460,7 +466,7 @@ export function Paylines({
       }}
     >
       <span aria-hidden="true">+</span> Add line
-    </button>
+    </Button>
   );
   const test = (
     <button
@@ -505,16 +511,16 @@ export function Paylines({
     </section>
   );
   const changeSet = (
-    <button
+    <Button
       type="button"
-      className="button button-secondary"
+      variant="secondary"
       onClick={() => {
         setSetSheet(true);
         openInspector();
       }}
     >
       Change set
-    </button>
+    </Button>
   );
   const moveError = error && (
     <p className="studio-path-warning" role="alert">
@@ -539,12 +545,10 @@ export function Paylines({
       )}
       {selected ? (
         <>
-          <div className="ui-panel">
+          <div className={panelClassName()}>
             <header className="studio-game-panel-heading studio-paylines-board-heading">
               <h2 className="ui-heading">Line {selectedIndex}</h2>
-              <span className="ui-chip">
-                {selected.enabled === false ? "Off" : "On"}
-              </span>
+              <Chip>{selected.enabled === false ? "Off" : "On"}</Chip>
               <span className="studio-game-spacer" />
               <SegmentedRadioGroup
                 className="studio-paylines-overlay"
@@ -585,7 +589,9 @@ export function Paylines({
               )}
             </div>
           </div>
-          <div className="ui-panel studio-paylines-list">
+          <div
+            className={panelClassName({ className: "studio-paylines-list" })}
+          >
             <header className="studio-game-panel-heading">
               <h3 className="ui-heading">
                 {resolved.modeId === linesMode.id
@@ -665,12 +671,9 @@ export function Paylines({
                     </button>
                     {!phone && (
                       <span className="studio-payline-status">
-                        <button
-                          type="button"
-                          className="ui-toggle"
-                          role="switch"
+                        <Toggle
                           aria-label={`Line ${index + 1}`}
-                          aria-checked={!off}
+                          checked={!off}
                           aria-describedby={blocked ? sameId : undefined}
                           disabled={readOnly || pending || blocked}
                           onClick={() => toggle(line)}
@@ -685,7 +688,7 @@ export function Paylines({
           </div>
         </>
       ) : (
-        <div className="ui-panel studio-paylines-empty">
+        <div className={panelClassName({ className: "studio-paylines-empty" })}>
           <h2 className="ui-heading">This game has no paylines</h2>
           <p>
             {payRules.some(({ kind }) => kind === "ways")
@@ -701,7 +704,11 @@ export function Paylines({
         </div>
       )}
       {phone && noLines && (
-        <div className="ui-panel studio-game-panel-body">{pays}</div>
+        <div
+          className={panelClassName({ className: "studio-game-panel-body" })}
+        >
+          {pays}
+        </div>
       )}
       <StageInspector title="Inspector">
         <div className="studio-path-inspector studio-paylines-inspector">
@@ -740,12 +747,9 @@ export function Paylines({
                   )}
                   <label className="studio-line-toggle">
                     On
-                    <button
-                      type="button"
-                      className="ui-toggle"
-                      role="switch"
+                    <Toggle
                       aria-label="On"
-                      aria-checked={selected.enabled !== false}
+                      checked={selected.enabled !== false}
                       disabled={
                         readOnly ||
                         pending ||
@@ -771,17 +775,17 @@ export function Paylines({
                     </div>
                   )}
                   <div className="studio-preview-actions">
-                    <button
+                    <Button
                       type="button"
-                      className="button button-secondary"
+                      variant="secondary"
                       disabled={!canAdd}
                       onClick={() => add(selected.rows, true)}
                     >
                       Duplicate
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
-                      className="button button-secondary"
+                      variant="secondary"
                       disabled={readOnly}
                       onClick={() => {
                         const rows = mirrorPath(
@@ -794,15 +798,15 @@ export function Paylines({
                       }}
                     >
                       Mirror
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
-                      className="button button-danger"
+                      variant="danger"
                       disabled={readOnly || value.lines.length <= 1}
                       onClick={removeSelected}
                     >
                       Remove
-                    </button>
+                    </Button>
                   </div>
                   {phone && moveError}
                 </>
