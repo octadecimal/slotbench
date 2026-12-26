@@ -20,6 +20,25 @@ export type BlockKind = keyof typeof blockIcons;
 /** A plain word, or something the data names. */
 export type BlockWord = { readonly verb: string } | { readonly code: string };
 
+/** A quoted text in what a row writes, as the data has it. */
+const fixedText = /("(?:[^"\\]|\\.)*")/;
+
+function Code({ children }: { readonly children: string }) {
+  return (
+    <span className="ui-block-code">
+      {children.split(fixedText).map((piece, index) =>
+        index % 2 ? (
+          <span key={index} className="ui-block-text">
+            {piece}
+          </span>
+        ) : (
+          piece
+        ),
+      )}
+    </span>
+  );
+}
+
 /** The blocks of one list, in order. A label names a branch. */
 export function BlockList({
   label,
@@ -74,14 +93,15 @@ export function BlockRow({
         onClick={onSelect}
       >
         <Icon name={blockIcons[kind]} />
-        {words.map((word, index) => (
-          <span
-            key={index}
-            className={"verb" in word ? "ui-block-verb" : "ui-block-code"}
-          >
-            {written[index]}
-          </span>
-        ))}
+        {words.map((word, index) =>
+          "verb" in word ? (
+            <span key={index} className="ui-block-verb">
+              {word.verb}
+            </span>
+          ) : (
+            <Code key={index}>{word.code}</Code>
+          ),
+        )}
         {then !== undefined && <span className="ui-block-then">{then}</span>}
       </button>
       {action}

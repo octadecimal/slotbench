@@ -37,6 +37,7 @@ it("keeps the colors only Mechanaria uses out of the theme's names", () => {
     "--color-emotiona",
     "--color-emotiona-soft",
     "--color-cream",
+    "--color-block-text",
   ]);
   expect(own.filter((name) => theme.has(name))).toEqual([]);
 });

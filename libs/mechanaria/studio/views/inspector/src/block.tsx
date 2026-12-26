@@ -68,8 +68,13 @@ function Name({
 }) {
   return (
     <PropertyRow label={label} role="group" aria-label={label}>
-      <span className="studio-inspector-target" title={children}>
-        <code>{children}</code>
+      <span
+        className="ui-reference-button studio-inspector-unset"
+        title={children}
+      >
+        <span>
+          <code>{children}</code>
+        </span>
       </span>
     </PropertyRow>
   );
@@ -106,14 +111,20 @@ function Value({
 }
 
 function Target({ target }: { readonly target: TargetView }) {
+  const missing = target.kind === "missing";
+  const about =
+    target.kind === "system" ? "System" : missing ? "Not found" : target.title;
   return (
     <PropertyRow label="Target" role="group" aria-label="Target">
       <span
-        className="studio-inspector-target"
-        title={`${target.kind === "system" ? "System" : target.title} · ${target.name}`}
+        className="ui-reference-button studio-inspector-unset"
+        data-missing={missing || undefined}
+        title={`${about} · ${target.name}`}
       >
-        <Icon name={target.kind} />
-        <code>{target.name}</code>
+        <Icon name={target.kind === "missing" ? "warn" : target.kind} />
+        <span>
+          <code>{target.name}</code>
+        </span>
       </span>
     </PropertyRow>
   );
@@ -135,15 +146,29 @@ function Detail({
           <Value label="With" full={detail.named} code>
             {detail.args}
           </Value>
-          <Value label="Then">
-            {detail.wait ? `Wait for ${detail.finishes}` : "Continue"}
-          </Value>
+          {!detail.missing && (
+            <Value label="Then">
+              {detail.wait ? `Wait for ${detail.finishes}` : "Continue"}
+            </Value>
+          )}
           {detail.into !== undefined && (
             <Name label="Keep in">{detail.into}</Name>
           )}
           <Note className="studio-inspector-block-note">
-            The trigger says <code>{detail.finishes}</code> means it finished,
-            so this step can wait for it or carry on.
+            {detail.missing === "target" ? (
+              <>
+                There is no <code>{detail.target.name}</code> here to call.
+              </>
+            ) : detail.missing === "trigger" ? (
+              <>
+                <code>{detail.target.name}</code> has no trigger of that name.
+              </>
+            ) : (
+              <>
+                The trigger says <code>{detail.finishes}</code> means it
+                finished, so this step can wait for it or carry on.
+              </>
+            )}
           </Note>
         </>
       );
@@ -180,18 +205,26 @@ function Detail({
           ? undefined
           : ({ kind: "orchestration", at: detail.at } as const);
       return (
-        <PropertyRow label="Runs">
-          {target && studio.selection.canOpen(target) ? (
-            <OrchestrationButton
-              title={detail.title}
-              onClick={() => studio.selection.open(target)}
-            >
-              {detail.title}
-            </OrchestrationButton>
-          ) : (
-            <code>{detail.title}</code>
+        <>
+          <PropertyRow label="Runs" role="group" aria-label="Runs">
+            {target && studio.selection.canOpen(target) ? (
+              <OrchestrationButton
+                className="studio-inspector-run"
+                title={detail.title}
+                onClick={() => studio.selection.open(target)}
+              >
+                {detail.title}
+              </OrchestrationButton>
+            ) : (
+              <code title={detail.title}>{detail.title}</code>
+            )}
+          </PropertyRow>
+          {!target && (
+            <Note className="studio-inspector-block-note">
+              There is no orchestration of that name here to run.
+            </Note>
           )}
-        </PropertyRow>
+        </>
       );
     }
     case "if":

@@ -36,3 +36,16 @@ it("names a row with its parts apart, and nests lists by branch", async () => {
   await userEvent.click(row);
   expect(select).toHaveBeenCalledOnce();
 });
+
+it("sets a fixed text in a row apart from the names around it", () => {
+  render(
+    <BlockList>
+      <BlockRow
+        kind="call"
+        words={[{ verb: "call" }, { code: 'audio.play("Line win", 2)' }]}
+        onSelect={() => {}}
+      />
+    </BlockList>,
+  );
+  expect(screen.getByText('"Line win"')).toHaveClass("ui-block-text");
+});

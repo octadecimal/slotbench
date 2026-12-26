@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 /** Every orchestration that Pocket Lines' rail lists, by the group that has it. */
 const listed = {
@@ -103,4 +103,118 @@ test("the round opens what runs on a step, and the focus follows it", async ({
     dock.getByRole("heading", { name: "Mark the wins" }),
   ).toBeFocused();
   await expect(dock.getByText("on wins evaluated")).toHaveCount(2);
+});
+
+/** Opens it, and checks that the dock shows it and the inspector describes it. */
+async function opens(
+  page: Page,
+  name: Locator,
+  title: string,
+  by: "pointer" | "keyboard",
+) {
+  // Something else first, so that both tabs have to come to the front again.
+  await page
+    .getByRole("region", { name: "Dock" })
+    .getByRole("tab", { name: "Round" })
+    .click();
+  if (by === "pointer") await name.click();
+  else await name.press("Enter");
+  const dock = page.getByRole("region", { name: "Dock" });
+  await expect(
+    dock.getByRole("tab", { name: "Orchestration" }),
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(
+    dock.getByRole("heading", { name: title, exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Inspector" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(
+    page
+      .getByRole("tabpanel", { name: "Inspector" })
+      .getByRole("heading", { name: title, exact: true }),
+  ).toBeVisible();
+}
+
+test("the rail and the board open an orchestration", async ({ page }) => {
+  await page.goto("/");
+  const modules = page.getByRole("tree", { name: "Module graph" });
+  const reelSet = modules.getByRole("treeitem", { name: /^Reel set/ });
+  await reelSet.press("ArrowRight");
+  const rows = reelSet.locator('[data-node-id^="orchestration:"]');
+  await opens(page, rows.nth(0), "Spin the reels", "pointer");
+  await opens(page, rows.nth(1), "Stop on the grid", "keyboard");
+
+  await page.getByRole("tab", { name: "Board", exact: true }).click();
+  const board = page.getByRole("tabpanel", { name: "Board" });
+  await board.getByRole("button", { name: "Open Win presentation" }).click();
+  const group = page.getByRole("tabpanel", { name: /^Board/ });
+  for (const [title, by] of [
+    ["Mark the wins", "pointer"],
+    ["Count the award up", "keyboard"],
+  ] as const) {
+    const name = group.getByRole("button", { name: title, exact: true });
+    await opens(page, name.first(), title, by);
+  }
+});
+
+// The game's own three answer an event with nothing. The rail does not list them and the
+// mode map says only that the answer is nothing, so the round is what names them.
+test("the game's own orchestrations open from the round", async ({ page }) => {
+  await page.goto("/");
+  const dock = page.getByRole("region", { name: "Dock" });
+  for (const [step, title, by] of [
+    [/round started/, "Round started", "pointer"],
+    [/stop drawn/, "Stops drawn", "keyboard"],
+    [/round completed/, "Round completed", "pointer"],
+  ] as const) {
+    await dock.getByRole("tab", { name: "Round" }).click();
+    await dock.getByRole("button", { name: step }).first().click();
+    const name = dock.getByRole("button", { name: title, exact: true });
+    if (by === "pointer") await name.click();
+    else await name.press("Enter");
+    await expect(
+      dock.getByRole("heading", { name: title, exact: true }),
+    ).toBeFocused();
+    await expect(
+      page
+        .getByRole("tabpanel", { name: "Inspector" })
+        .getByRole("heading", { name: title, exact: true }),
+    ).toBeVisible();
+  }
+});
+
+test("the mode map opens what answers an event", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("tab", { name: "Mode map" }).click();
+  const name = page
+    .getByRole("tabpanel", { name: "Mode map" })
+    .getByRole("button", { name: "Mark the wins" })
+    .first();
+  await opens(page, name, "Mark the wins", "pointer");
+  await opens(page, name, "Mark the wins", "keyboard");
+});
+
+test("the round player opens an orchestration", async ({ page }) => {
+  await page.goto("/");
+  const dock = page.getByRole("region", { name: "Dock" });
+  for (const by of ["pointer", "keyboard"] as const) {
+    await dock.getByRole("tab", { name: "Round" }).click();
+    await dock
+      .getByRole("button", { name: /wins evaluated/ })
+      .first()
+      .click();
+    const name = dock.getByRole("button", { name: "Mark the wins" });
+    if (by === "pointer") await name.click();
+    else await name.press("Enter");
+    await expect(
+      dock.getByRole("heading", { name: "Mark the wins" }),
+    ).toBeFocused();
+    await expect(
+      page
+        .getByRole("tabpanel", { name: "Inspector" })
+        .getByRole("heading", { name: "Mark the wins" }),
+    ).toBeVisible();
+  }
 });

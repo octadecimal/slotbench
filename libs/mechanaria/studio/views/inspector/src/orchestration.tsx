@@ -20,13 +20,11 @@ export function OrchestrationPanel({
   if (!orchestration) {
     return <Gone what="orchestration" />;
   }
-  const { title, start, modes, group, count } = orchestration;
-  const where =
-    group !== undefined
-      ? `, inside ${group}`
-      : modes.length
-        ? ` in ${modes.join(" and ")}`
-        : "";
+  const { title, start, mode, group, count } = orchestration;
+  const where = [
+    mode !== undefined ? ` in ${mode}` : "",
+    group !== undefined ? `, inside ${group}` : "",
+  ].join("");
   return (
     <>
       <Heading

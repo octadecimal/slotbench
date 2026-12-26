@@ -159,3 +159,56 @@ export const AllBlocks = () => {
     </div>
   );
 };
+
+const sequence: Sample = {
+  kind: "sequence",
+  words: [{ verb: "in order" }],
+  then: "one after another",
+  branches: [
+    [
+      "do",
+      [
+        call("reels.spin()", "wait for spun"),
+        {
+          kind: "wait-for-time",
+          words: [{ verb: "wait" }, { code: "250 ms" }],
+        },
+      ],
+    ],
+  ],
+};
+
+export const Selected = () => (
+  <div>
+    <BlockList>
+      <Rows
+        rows={[sequence]}
+        selected={sequence.branches?.[0]?.[1][0]}
+        onSelect={() => {}}
+      />
+    </BlockList>
+    <BlockList>
+      <Rows rows={[sequence]} selected={sequence} onSelect={() => {}} />
+    </BlockList>
+  </div>
+);
+
+const long: Sample = {
+  kind: "set",
+  words: [
+    { verb: "set" },
+    { code: "shown.balance" },
+    { verb: "to" },
+    {
+      code: '"A text that is far too long to stand in one row of a narrow dock"',
+    },
+  ],
+};
+
+export const CutRow = () => (
+  <div style={{ width: 320 }}>
+    <BlockList>
+      <Rows rows={[long]} selected={undefined} onSelect={() => {}} />
+    </BlockList>
+  </div>
+);

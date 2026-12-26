@@ -56,6 +56,20 @@
   text-overflow: ellipsis;
 }
 
+/* A name before the value stays readable, and the value is what is cut. */
+.ui-block-code:has(~ .ui-block-code) {
+  flex: none;
+  max-width: 28ch;
+}
+
+.ui-block-code:not(:has(~ .ui-block-code)) {
+  min-width: 4ch;
+}
+
+.ui-block-text {
+  color: var(--color-block-text);
+}
+
 .ui-block-then {
   flex: none;
   margin-left: 2px;

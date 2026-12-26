@@ -36,13 +36,18 @@ function orchestrationAt(
 export function Orchestration({ studio }: { readonly studio: Studio }) {
   const state = useReadable(studio.document);
   const { selected, opened } = useReadable(studio.selection);
-  const all = readOrchestrations(state, studio.rounds[0]?.session);
+  const [last, setLast] = useState<string>();
+  // Nothing is worked out until something is opened here.
+  const all =
+    opensOrchestration(selected) || last !== undefined
+      ? readOrchestrations(state, studio.rounds[0]?.session)
+      : undefined;
   // It stays when something else is selected.
-  const asked = orchestrationAt(all, selected);
-  const [last, setLast] = useState(asked);
+  const asked = all && orchestrationAt(all, selected);
   if (asked !== undefined && asked !== last) setLast(asked);
   const at = asked ?? last;
-  const shown = at === undefined ? undefined : all.byAt.get(at);
+  const gone = selected.kind === "block" && !all?.blocks.has(selected.at);
+  const shown = at === undefined || gone ? undefined : all?.byAt.get(at);
 
   const heading = useRef<HTMLHeadingElement>(null);
   const seen = useRef(opened);
@@ -60,9 +65,11 @@ export function Orchestration({ studio }: { readonly studio: Studio }) {
   if (!shown) {
     return (
       <Note className="ui-studio-orchestration-empty" role="status">
-        {at === undefined
-          ? "Open an orchestration to see its blocks."
-          : "That orchestration is no longer in the game."}
+        {gone
+          ? "That action is no longer in the game."
+          : at === undefined
+            ? "Open an orchestration to see its blocks."
+            : "That orchestration is no longer in the game."}
       </Note>
     );
   }
@@ -74,7 +81,7 @@ export function Orchestration({ studio }: { readonly studio: Studio }) {
         className="ui-studio-orchestration-view ui-scroll-thin"
       >
         {shown.start ? (
-          <BlockStart outside={!shown.start.round || shown.group !== undefined}>
+          <BlockStart outside={!shown.start.round}>
             on {shown.start.on}
           </BlockStart>
         ) : (
@@ -101,9 +108,8 @@ function Bar({
   readonly orchestration: OrchestrationView;
   readonly heading: React.RefObject<HTMLHeadingElement | null>;
 }) {
-  const { title, start, phase, claims, modes, group, overridden, nothing } =
+  const { title, start, phase, claims, mode, group, overridden, nothing } =
     orchestration;
-  const round = start?.round && group === undefined;
   return (
     <div className="ui-studio-orchestration-bar">
       <h2 ref={heading} tabIndex={-1} title={title}>
@@ -111,15 +117,13 @@ function Bar({
       </h2>
       {start && (
         <Chip
-          className={round ? "ui-studio-orchestration-round" : undefined}
+          className={start.round ? "ui-studio-orchestration-round" : undefined}
           title={`on ${start.on}`}
         >
           on {start.on}
         </Chip>
       )}
-      {modes.map((mode) => (
-        <Chip key={mode}>{mode}</Chip>
-      ))}
+      {mode !== undefined && <Chip>{mode}</Chip>}
       {group !== undefined && (
         <Chip title={`inside ${group}`}>
           <Icon name="lock" />

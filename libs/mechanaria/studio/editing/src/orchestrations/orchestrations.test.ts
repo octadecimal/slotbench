@@ -78,9 +78,7 @@ it("says what starts each, its phase, claims, modes and group", async () => {
           "round completed",
         ],
         "count": 11,
-        "modes": [
-          "Base game",
-        ],
+        "mode": "Base game",
         "nothing": false,
         "overridden": false,
         "phase": "before",
@@ -95,7 +93,6 @@ it("says what starts each, its phase, claims, modes and group", async () => {
         "blocks": 1,
         "claims": [],
         "count": 1,
-        "modes": [],
         "nothing": false,
         "overridden": false,
         "title": "Count once more",
@@ -105,9 +102,7 @@ it("says what starts each, its phase, claims, modes and group", async () => {
         "blocks": 0,
         "claims": [],
         "count": 0,
-        "modes": [
-          "Base game",
-        ],
+        "mode": "Base game",
         "nothing": true,
         "overridden": false,
         "start": {
@@ -121,7 +116,6 @@ it("says what starts each, its phase, claims, modes and group", async () => {
         "blocks": 0,
         "claims": [],
         "count": 0,
-        "modes": [],
         "nothing": true,
         "overridden": false,
         "start": {
@@ -135,7 +129,6 @@ it("says what starts each, its phase, claims, modes and group", async () => {
         "blocks": 1,
         "claims": [],
         "count": 1,
-        "modes": [],
         "nothing": false,
         "overridden": false,
         "phase": "after",
@@ -151,7 +144,6 @@ it("says what starts each, its phase, claims, modes and group", async () => {
         "claims": [],
         "count": 1,
         "group": "Show",
-        "modes": [],
         "nothing": false,
         "overridden": false,
         "start": {
@@ -166,7 +158,6 @@ it("says what starts each, its phase, claims, modes and group", async () => {
         "claims": [],
         "count": 1,
         "group": "Show",
-        "modes": [],
         "nothing": false,
         "overridden": true,
         "start": {

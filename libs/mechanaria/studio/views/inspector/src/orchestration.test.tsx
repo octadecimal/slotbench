@@ -2,6 +2,8 @@ import "@testing-library/jest-dom/vitest";
 import { act, render, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import {
+  groupsGame,
+  groupsWorld,
   openStandIn,
   orchestrationsGame,
   orchestrationsWorld,
@@ -12,11 +14,13 @@ import { Inspector, opensInspector } from "./index.ts";
 const everything = "frontend/orchestrations/everything";
 const together = `${everything}/do/0/then/0/do/0/do/0`;
 
-async function open() {
-  const { studio } = await openStandIn({
-    document: orchestrationsGame,
-    world: orchestrationsWorld,
-  });
+type Options = NonNullable<Parameters<typeof openStandIn>[0]>;
+
+async function open({
+  document = orchestrationsGame,
+  world = orchestrationsWorld,
+}: Pick<Options, "document" | "world"> = {}) {
+  const { studio } = await openStandIn({ document, world });
   render(<Inspector studio={studio} />);
   const show = (kind: "orchestration" | "block", at: string) =>
     act(() => studio.selection.select({ kind, at }));
@@ -94,4 +98,69 @@ it("says when the selected block is gone", async () => {
   const { show } = await open();
   show("block", `${everything}/do/7`);
   expect(heading("This action is gone")).toBeVisible();
+});
+
+const subtitle = () => screen.getByText(/^Runs/).closest("p");
+
+it("describes one that only a run starts, and one that answers with nothing", async () => {
+  const { show } = await open();
+  show("orchestration", "frontend/orchestrations/helper");
+  expect(subtitle()).toHaveTextContent(
+    "Runs when another orchestration runs it. 1 action.",
+  );
+  show("orchestration", "frontend/orchestrations/completed");
+  expect(screen.getByText(/No actions/)).toBeVisible();
+});
+
+it("names the group, and the mode inside one", async () => {
+  const { show } = await open();
+  show("orchestration", "frontend/children/show/orchestrations/clearAll");
+  expect(subtitle()).toHaveTextContent("Runs on clear(), inside Show.");
+});
+
+it("names the mode of a recorded event inside a group too", async () => {
+  const { show } = await open({ document: groupsGame, world: groupsWorld });
+  show("orchestration", "frontend/children/turner/orchestrations/started");
+  expect(subtitle()).toHaveTextContent(
+    "Runs on round started in Base game, inside Turner.",
+  );
+});
+
+it("says when the selected orchestration is gone", async () => {
+  const { show } = await open();
+  show("orchestration", "frontend/orchestrations/lost");
+  expect(heading("This orchestration is gone")).toBeVisible();
+});
+
+it("says what a call names that is not there", async () => {
+  const stop = { block: "call", trigger: "stop" };
+  const { show } = await open({
+    document: {
+      ...orchestrationsGame,
+      frontend: {
+        ...orchestrationsGame.frontend,
+        orchestrations: {
+          one: {
+            title: "One",
+            do: [
+              { ...stop, target: "nowhere" },
+              { ...stop, target: "drum", trigger: "jump" },
+            ],
+          },
+        },
+      },
+    },
+  });
+  show("block", "frontend/orchestrations/one/do/0");
+  expect(screen.getByRole("group", { name: "Target" })).toHaveTextContent(
+    "nowhere",
+  );
+  expect(screen.getByText(/here to call/)).toHaveTextContent(
+    "There is no nowhere here to call.",
+  );
+  expect(screen.queryByRole("textbox", { name: "Then" })).toBeNull();
+  show("block", "frontend/orchestrations/one/do/1");
+  expect(screen.getByText(/no trigger/)).toHaveTextContent(
+    "drum has no trigger of that name.",
+  );
 });

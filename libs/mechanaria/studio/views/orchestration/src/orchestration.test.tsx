@@ -1,13 +1,21 @@
 import "@testing-library/jest-dom/vitest";
 import { act, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
+import * as reading from "mechanaria-studio-editing/orchestrations";
 import {
+  groupsGame,
+  groupsWorld,
   openStandIn,
   orchestrationsGame,
   orchestrationsWorld,
 } from "mechanaria-studio-editing/stand-in";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { Orchestration, opensOrchestration } from "./index.ts";
+
+vi.mock("mechanaria-studio-editing/orchestrations", async (actual) => {
+  const real = await actual<typeof reading>();
+  return { ...real, readOrchestrations: vi.fn(real.readOrchestrations) };
+});
 
 const top = "frontend/orchestrations/";
 
@@ -132,5 +140,42 @@ it("says when the orchestration is gone", async () => {
   await open("missing");
   expect(screen.getByRole("status")).toHaveTextContent(
     "That orchestration is no longer in the game.",
+  );
+});
+
+it("works nothing out until something is opened", async () => {
+  vi.mocked(reading.readOrchestrations).mockClear();
+  const studio = await open();
+  act(() => studio.selection.select({ kind: "game" }));
+  expect(reading.readOrchestrations).not.toHaveBeenCalled();
+  act(() =>
+    studio.selection.select({ kind: "orchestration", at: top + "helper" }),
+  );
+  expect(reading.readOrchestrations).toHaveBeenCalled();
+});
+
+it("colors a recorded event's start the same inside a group", async () => {
+  const { studio } = await openStandIn({
+    document: groupsGame,
+    world: groupsWorld,
+    canOpen: opensOrchestration,
+  });
+  studio.selection.open({
+    kind: "orchestration",
+    at: "frontend/children/turner/orchestrations/started",
+  });
+  render(<Orchestration studio={studio} />);
+  const [chip, start] = screen.getAllByText("on round started");
+  expect(chip).toHaveClass("ui-studio-orchestration-round");
+  expect(start).not.toHaveAttribute("data-outside");
+});
+
+it("says when the selected block is gone", async () => {
+  const studio = await open("everything");
+  act(() =>
+    studio.selection.select({ kind: "block", at: top + "everything/do/7" }),
+  );
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "That action is no longer in the game.",
   );
 });

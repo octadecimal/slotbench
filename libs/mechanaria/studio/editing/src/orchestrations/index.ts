@@ -12,11 +12,10 @@ import {
   type ResolvedModule,
   type Written,
 } from "mechanaria-engine-core/graph";
-import { formatMoney } from "mechanaria-engine-core/money";
 import { orchestrationOverrides } from "../controls/index.ts";
 import type { DocumentState, ModuleNode } from "../document/index.ts";
 import { nodeAt } from "../reading/index.ts";
-import { eventWords } from "../round/index.ts";
+import { eventWords, modeName, moneyText } from "../round/index.ts";
 import type { SampleRound } from "../rounds/index.ts";
 
 export type BlockKind = Block["block"];
@@ -33,7 +32,7 @@ export interface Branch {
 export interface TargetView {
   /** As the block writes it. */
   readonly name: string;
-  readonly kind: "module" | "group" | "system";
+  readonly kind: "module" | "group" | "system" | "missing";
   /** The descriptor's name for it. */
   readonly title: string;
 }
@@ -49,8 +48,10 @@ export type BlockDetail =
       readonly args: string;
       /** The same with each parameter's name. */
       readonly named: string;
-      /** The event that means the trigger finished. */
-      readonly finishes: string;
+      /** The event that means the trigger finished. Missing when it is not there. */
+      readonly finishes?: string;
+      /** What the call names that is not there. */
+      readonly missing?: "target" | "trigger";
       readonly wait: boolean;
       readonly into?: string;
     }
@@ -96,7 +97,8 @@ export interface OrchestrationView {
   readonly phase?: "before" | "after";
   /** The events that follow directly and are presented here too. */
   readonly claims: readonly string[];
-  readonly modes: readonly string[];
+  /** The math's one mode, when it records the event. With more, it is not said. */
+  readonly mode?: string;
   /** The group it is in. Missing for the game's own. */
   readonly group?: string;
   readonly overridden: boolean;
@@ -118,6 +120,11 @@ export interface Orchestrations {
 
 type Session = SampleRound["session"] | undefined;
 
+interface Found {
+  readonly rows: BlockView[];
+  readonly lists: BlockView[];
+}
+
 const comparisons = {
   equal: "==",
   "not-equal": "!=",
@@ -127,28 +134,24 @@ const comparisons = {
   "at-most": "<=",
 } as const;
 
-/** What a mode is called. */
-function modeName(mode: string): string {
-  if (mode === "base") return "Base game";
-  const spaced = mode.replaceAll("-", " ");
-  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
-}
-
 function claimsOf(orchestration: Orchestration): readonly string[] {
   if (!("do" in orchestration)) return [];
   const { on } = orchestration;
   return on && "claims" in on ? (on.claims ?? []) : [];
 }
 
-const cache = new WeakMap<DocumentState["reading"], Orchestrations>();
+const cache = new WeakMap<
+  DocumentState["reading"],
+  { game: DocumentState["game"]; session: Session; result: Orchestrations }
+>();
 
-/** Worked out once for each reading of the document. */
+/** Worked out once for each reading of the document, game and session. */
 export function readOrchestrations(
   { game, reading }: Pick<DocumentState, "game" | "reading">,
   session?: Session,
 ): Orchestrations {
   const known = cache.get(reading);
-  if (known) return known;
+  if (known?.game === game && known.session === session) return known.result;
 
   const { graph, world, math, top } = reading;
   const written = orchestrationsIn(graph);
@@ -174,11 +177,13 @@ export function readOrchestrations(
 
   for (const one of written) {
     const { at, orchestration } = one;
-    const found: BlockView[] = [];
+    // Rows on screen, and the sequences that a branch shows as its list.
+    const found: Found = { rows: [], lists: [] };
     const view =
       "do" in orchestration
         ? listOf(orchestration.do, `${at}/do`, one, found)
         : [];
+    const [only, ...others] = math.modes;
     const on = "on" in orchestration ? orchestration.on : undefined;
     const phase = "phase" in orchestration ? orchestration.phase : "main";
     const group = groups.get(at);
@@ -188,24 +193,27 @@ export function readOrchestrations(
       ...(on && { start: startOf(on, one) }),
       ...(phase !== "main" && { phase }),
       claims: claimsOf(orchestration).map((kind) => eventWords(kind).name),
-      modes:
-        on && "round" in on && math.events.some((kind) => kind === on.round)
-          ? math.modes.map(modeName)
-          : [],
+      ...(on &&
+        "round" in on &&
+        only !== undefined &&
+        !others.length &&
+        math.events.some((kind) => kind === on.round) && {
+          mode: modeName(only),
+        }),
       ...(group && { group: group.title }),
       overridden: overridden.has(at),
       nothing: !("do" in orchestration),
       blocks: view,
-      count: found.length,
+      count: found.rows.length,
     };
     byAt.set(at, entry);
-    for (const block of found) {
+    for (const block of [...found.rows, ...found.lists]) {
       blocks.set(block.at, { block, orchestration: entry });
     }
   }
 
   const result = { byAt, blocks };
-  cache.set(reading, result);
+  cache.set(reading, { game, session, result });
   return result;
 
   function startOf(
@@ -227,7 +235,7 @@ export function readOrchestrations(
     list: readonly Block[],
     at: string,
     owner: Written,
-    found: BlockView[],
+    found: Found,
   ): BlockView[] {
     return list.map((block, index) =>
       blockOf(block, `${at}/${index}`, owner, found),
@@ -239,23 +247,21 @@ export function readOrchestrations(
     block: Block,
     at: string,
     owner: Written,
-    found: BlockView[],
+    found: Found,
     label: string,
   ): Branch {
-    return {
-      label,
-      blocks:
-        block.block === "sequence"
-          ? listOf(block.do, `${at}/do`, owner, found)
-          : [blockOf(block, at, owner, found)],
-    };
+    const view = blockOf(block, at, owner, found);
+    if (view.detail.kind !== "sequence") return { label, blocks: [view] };
+    found.rows.splice(found.rows.indexOf(view), 1);
+    found.lists.push(view);
+    return { label, blocks: view.branches.flatMap(({ blocks }) => blocks) };
   }
 
   function blockOf(
     block: Block,
     at: string,
     owner: Written,
-    found: BlockView[],
+    found: Found,
   ): BlockView {
     const made = (
       words: readonly Word[],
@@ -269,7 +275,7 @@ export function readOrchestrations(
       ...(more.then !== undefined && { then: more.then }),
     });
     const keep = (view: BlockView) => {
-      found.push(view);
+      found.rows.push(view);
       return view;
     };
     const list = (blocks: readonly Block[], where: string) =>
@@ -279,15 +285,30 @@ export function readOrchestrations(
       case "call": {
         const offer = offerFor(block.target, owner.group);
         const trigger = own(offer?.triggers, block.trigger);
-        const values = Object.entries(block.with).map(
-          ([name, value]) =>
-            [
-              name,
-              valueText(value, own(trigger?.with, name)?.type === "money"),
-            ] as const,
-        );
-        const args = values.map(([, text]) => text).join(", ");
-        const finishes = trigger?.finishes ?? "";
+        // In the descriptor's order, whatever order the file has them in.
+        const declared = Object.keys(trigger?.with ?? {});
+        const passed = Object.keys(block.with);
+        const names = [
+          ...declared.filter((name) => Object.hasOwn(block.with, name)),
+          ...passed.filter((name) => !declared.includes(name)),
+        ];
+        const values = names.flatMap((name) => {
+          const value = own(block.with, name);
+          if (!value) return [];
+          const money = own(trigger?.with, name)?.type === "money";
+          return [[name, valueText(value, money)] as const];
+        });
+        const named = values
+          .map(([name, text]) => `${name}: ${text}`)
+          .join(", ");
+        // Without the names, a value left out would move the others along.
+        const complete =
+          names.length === declared.length && passed.length === declared.length;
+        const args = complete
+          ? values.map(([, text]) => text).join(", ")
+          : named;
+        const missing = !offer ? "target" : !trigger ? "trigger" : undefined;
+        const finishes = trigger?.finishes;
         const kept = block.into ? `, keep it in ${block.into}` : "";
         return keep(
           made(
@@ -298,17 +319,20 @@ export function readOrchestrations(
             {
               kind: "call",
               target: targetView(block.target, owner.group),
-              signature: `${block.trigger}(${Object.keys(trigger?.with ?? {}).join(", ")})`,
+              signature: `${block.trigger}(${declared.join(", ")})`,
               args,
-              named: values
-                .map(([name, text]) => `${name}: ${text}`)
-                .join(", "),
-              finishes,
+              named,
+              ...(finishes !== undefined && { finishes }),
+              ...(missing && { missing }),
               wait: block.wait,
               ...(block.into && { into: block.into }),
             },
             {
-              then: block.wait ? `wait for ${finishes}${kept}` : "continue",
+              then: missing
+                ? `no such ${missing}`
+                : block.wait
+                  ? `wait for ${finishes}${kept}`
+                  : "continue",
             },
           ),
         );
@@ -335,10 +359,7 @@ export function readOrchestrations(
           }),
         );
       case "set": {
-        const to = valueText(
-          block.to,
-          reading.fields[block.field]?.type === "money",
-        );
+        const to = valueText(block.to, isMoney(block.field));
         return keep(
           made(
             [
@@ -358,16 +379,20 @@ export function readOrchestrations(
         );
         const title = next?.orchestration.title ?? block.orchestration;
         return keep(
-          made([{ verb: "run" }, { code: title }], {
-            kind: "run",
-            title,
-            ...(next && { at: next.at }),
-          }),
+          made(
+            [{ verb: "run" }, { code: title }],
+            { kind: "run", title, ...(next && { at: next.at }) },
+            next ? {} : { then: "no such orchestration" },
+          ),
         );
       }
       case "if": {
         const { left, is, right } = block.condition;
-        const condition = `${valueText(left)} ${comparisons[is]} ${valueText(right)}`;
+        // A fixed amount beside a money field is money too.
+        const money = [left, right].some(
+          (side) => "from" in side && isMoney(side.from),
+        );
+        const condition = `${valueText(left, money)} ${comparisons[is]} ${valueText(right, money)}`;
         const then = list(block.then, `${at}/then`);
         const otherwise = block.else && list(block.else, `${at}/else`);
         return keep(
@@ -439,17 +464,16 @@ export function readOrchestrations(
     }
   }
 
+  function isMoney(field: string): boolean {
+    return own(reading.fields, field)?.type === "money";
+  }
+
   /** A path as it is written, or a fixed value as a person reads it. */
   function valueText(value: Value, money = false): string {
     if ("from" in value) return value.from;
     const fixed = value.value;
-    if (money && typeof fixed === "string" && session) {
-      const amount = /^(0|[1-9][0-9]*)$/.test(fixed)
-        ? formatMoney(fixed, session)
-        : "";
-      if (amount) return amount;
-    }
-    return JSON.stringify(fixed);
+    const amount = money && session ? moneyText(fixed, session) : undefined;
+    return amount ?? JSON.stringify(fixed);
   }
 
   function childOf(
@@ -480,7 +504,10 @@ export function readOrchestrations(
 
   function targetView(name: string, group: ResolvedGroup): TargetView {
     const child = childOf(name, group);
-    if (!child) return { name, kind: "system", title: name };
+    if (!child) {
+      const system = offerOf(name, {}, world.systems);
+      return { name, kind: system ? "system" : "missing", title: name };
+    }
     return {
       name,
       kind: "library" in child ? "module" : "group",
