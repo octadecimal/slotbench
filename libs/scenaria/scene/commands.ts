@@ -147,7 +147,8 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
   }
   // Iterating a Set visits newly added children too. Expand just the edited
   // subtrees before checking ancestors, so unrelated branches stay editable.
-  if (edit.type !== 'SetLock') {
+  // A swap already counts every layer the scene had, and a layer it adds has no lock to break.
+  if (edit.type !== 'SetLock' && !swapped) {
     for (const node of affected) {
       if ('children' in node) for (const id of node.children) affected.add(elements.get(id)!);
     }

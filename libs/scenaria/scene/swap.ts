@@ -147,11 +147,11 @@ export function showSplit(scene: BuiltScene, { maskId, layers }: SwapSplit): Swa
     if (pivot) element.pivots = { [variant.id]: pivot };
     else delete element.pivots;
   }
-  // From the front, so that each one's place counts the ones before it.
+  // Known places from the front, because each counts the ones before it. The others then go right beside the reels.
   const coming = added.flatMap(name => {
     const layer = layers[name];
     return layer && !shown[name] ? [{ name, ...layer }] : [];
-  }).sort((a, b) => (a.settings?.index ?? 0) - (b.settings?.index ?? 0));
+  }).sort((a, b) => (a.settings?.index ?? Number.MAX_SAFE_INTEGER) - (b.settings?.index ?? Number.MAX_SAFE_INTEGER));
   for (const { name, variant, settings } of coming) {
     const id = addedLayers[name];
     const { name: title, lock, pivot, placement, index } = settings ?? {

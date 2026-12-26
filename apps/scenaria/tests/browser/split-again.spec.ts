@@ -99,3 +99,104 @@ test('a scene keeps its Frame’s settings while a split without one is shown, a
     await stack.close();
   }
 });
+
+const maskOf = (stack: Stack) => stack.db.read(tx => tx.get("SELECT document ->> '$.grid.maskId' AS mask FROM scene_revisions ORDER BY seq DESC LIMIT 1"))!.mask;
+
+test('a locked layer asks first, a change in another tab refreshes the comparison, and History returns to the first split', async ({ page }) => {
+  const stack = await journeyPreview(0, undefined, { split: {} });
+  try {
+    await builtScene(page, stack);
+    const first = maskOf(stack);
+    await button(page, 'History').click();
+    await page.getByLabel('Snapshot name').fill('First split');
+    await button(page, 'Save snapshot').click();
+    await expect(page.getByRole('button', { name: /First split/ })).toBeVisible();
+    await button(page, 'History').click();
+    await splitAgain(page, 'Step by step');
+    await expect(chat(page)).toContainText('Split again with Step by step.', { timeout: 60_000 });
+    await button(page, 'Compare splits').click();
+    await expect(button(page, 'Apply').first()).toBeEnabled();
+
+    const tab = await page.context().newPage();
+    await tab.goto(page.url());
+    await layer(tab, 'Foreground').click();
+    await tab.getByLabel('Lock', { exact: true }).selectOption('artwork');
+    await expect(tab.getByText('Saved', { exact: true })).toBeVisible();
+    await tab.close();
+    // It compares with the scene as it now is, and applying asks because of the new lock.
+    const asked: string[] = [];
+    const answer = (accept: boolean) => page.once('dialog', dialog => {
+      asked.push(dialog.message());
+      void (accept ? dialog.accept() : dialog.dismiss());
+    });
+    await expect.poll(async () => {
+      if (await button(page, 'Apply').first().isEnabled()) {
+        answer(false);
+        await button(page, 'Apply').first().click();
+      }
+      return asked.length;
+    }).toBe(1);
+    expect(maskOf(stack)).toBe(first);
+    answer(true);
+    await button(page, 'Apply').first().click();
+    await expect(page.locator('.split-boards')).toHaveCount(0);
+    expect(asked[1]).toContain('Override protection');
+    expect(maskOf(stack)).not.toBe(first);
+
+    await layer(page, 'Foreground').click();
+    await page.getByLabel('Lock', { exact: true }).selectOption('');
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    await button(page, 'History').click();
+    await page.getByRole('button', { name: /First split/ }).click();
+    await expect(page.getByText('Every layer · Use another split of the picture')).toBeVisible();
+    answer(true);
+    await button(page, 'Restore scene').click();
+    await expect.poll(() => maskOf(stack)).toBe(first);
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});
+
+test('a missing model and a refused split say why, and the scene stays', async ({ page }) => {
+  const stack = await journeyPreview(0, undefined, { split: {} });
+  const { missing, options } = stack.models!;
+  try {
+    await builtScene(page, stack);
+    const first = maskOf(stack);
+    await button(page, 'Split again').click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('radio', { name: 'Combined', exact: true })).toBeChecked();
+    missing.set('qwen-image-layered', ['qwen_image_layered_fp8mixed.safetensors']);
+    await dialog.getByRole('button', { name: 'Split again' }).click();
+    await expect(dialog.getByRole('alert')).toHaveText('The split didn’t start. Needs Qwen-Image-Layered, which isn’t installed on the computer that runs ComfyUI.');
+    await expect(dialog.getByRole('radio', { name: 'Combined', exact: true })).toBeDisabled();
+    await expect(dialog.getByRole('radio', { name: 'Step by step', exact: true })).toBeChecked();
+    options.frameless = true;
+    await dialog.getByRole('button', { name: 'Split again' }).click();
+    await expect(chat(page)).toContainText(/Splitting again stopped at “Finding the reel area”\..+The scene hasn’t changed\./, { timeout: 60_000 });
+    await expect(button(page, 'Split again')).toBeEnabled();
+    await expect(button(page, 'Compare splits')).toHaveCount(0);
+    expect(maskOf(stack)).toBe(first);
+
+    // A phone shows the two one above the other, and everything can be reached.
+    options.frameless = false;
+    missing.clear();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await splitAgain(page, 'One pass');
+    await expect(button(page, 'Compare splits')).toBeVisible({ timeout: 60_000 });
+    await button(page, 'Compare splits').click();
+    const boards = page.locator('.split-boards figure');
+    await expect(boards).toHaveCount(2);
+    for (const board of await boards.all()) await expect(board).toBeInViewport();
+    const [above, below] = await Promise.all([boards.nth(0).boundingBox(), boards.nth(1).boundingBox()]);
+    expect(below!.y).toBeGreaterThanOrEqual(above!.y + above!.height);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await button(page, 'Apply').first().click();
+    await expect.poll(() => maskOf(stack)).not.toBe(first);
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});

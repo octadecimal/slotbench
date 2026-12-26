@@ -3,9 +3,10 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { z } from 'zod';
-import { ConceptApproval, ConceptState, FrozenApproval, StartedConcept, type WorkflowDependencies } from '../../../libs/scenaria/contracts/index.ts';
+import { ConceptApproval, ConceptState, FrozenApproval, JobView, StartedConcept, type WorkflowDependencies } from '../../../libs/scenaria/contracts/index.ts';
 import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { getJob } from '../../../libs/scenaria/queue/index.ts';
+import { FinishedSplits } from '../../../libs/scenaria/scene/index.ts';
 import { MethodStatuses, type SavedSplit } from '../../../libs/scenaria/splits/index.ts';
 import { backupPoint, restorePoint, validateInventory, type PrivateStore } from '../hosted/recovery.ts';
 import { creativeWorker } from '../worker/creative.ts';
@@ -153,6 +154,42 @@ void test('in the local app, a plan with props from before the split still build
   assert.equal(frozen.method, undefined);
   while (f.calls.length < 2) assert.ok(await f.turn());
   assert.deepEqual(f.calls.at(-1)?.workflow, { id: 'flux-scenery', version: 'v1' });
+});
+
+void test('the local app splits a finished scene again, one at a time, and names a missing model', async t => {
+  const f = await setup(t);
+  const path = '/projects/' + f.project.projectId + '/splits';
+  const list = async () => bodyOf(await f.request(path), FinishedSplits).splits;
+  assert.equal((await f.request(path, { requestId: 'early', method: 'combined' })).statusCode, 400, 'nothing to split yet');
+  assert.equal((await f.confirm('combined')).statusCode, 201);
+  while (!(await list()).length) assert.ok(await f.turn());
+
+  f.missing.set('qwen-image-layered', [layered]);
+  const missing = await f.request(path, { requestId: 'again', method: 'combined' });
+  assert.equal(missing.statusCode, 409);
+  assert.deepEqual(missing.json(), { statusCode: 409, missing: 'combined',
+    message: 'Needs Qwen-Image-Layered, which isn’t installed on the computer that runs ComfyUI.' });
+  f.missing.clear();
+  assert.equal((await f.request(path, { requestId: 'again', method: 'other' })).statusCode, 400);
+  const stranger = await f.signIn('other');
+  assert.equal((await stranger.request(path)).statusCode, 404);
+  assert.equal((await stranger.request(path, { requestId: 'again', method: 'combined' })).statusCode, 404);
+
+  const started = await f.request(path, { requestId: 'again', method: 'combined' });
+  assert.equal(started.statusCode, 201);
+  f.missing.set('qwen-image-layered', [layered]);
+  assert.equal(bodyOf(await f.request(path, { requestId: 'again', method: 'combined' }), JobView).id, bodyOf(started, JobView).id, 'a lost reply');
+  f.missing.clear();
+  assert.equal((await f.request(path, { requestId: 'second', method: 'one-pass' })).statusCode, 409);
+  while ((await list()).length < 2) assert.ok(await f.turn());
+  const [first, second] = await list();
+  assert.notEqual(first!.maskId, second!.maskId);
+});
+
+void test('the hosted app refuses to split a scene again', async t => {
+  const f = await setup(t, { local: false });
+  const refused = await f.request('/projects/' + f.project.projectId + '/splits', { requestId: 'again', method: 'combined' });
+  assert.equal(refused.statusCode, 400);
 });
 
 void test('an approval written before methods existed still parses and names none', () => {

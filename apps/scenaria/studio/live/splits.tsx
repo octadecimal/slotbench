@@ -245,7 +245,7 @@ export function useSplits({ scene, controller, document, snapshot, entries, read
     <fieldset className="split-list">
       <legend>Show in both</legend>
       {layers.map(({ id, name }) => {
-        const off = placements[id]?.visible === false;
+        const off = (placements[id] ?? next?.layouts.landscape.placements[id])?.visible === false;
         return <label key={id} className="scene-choice">
           <input type="checkbox" checked={!off && !hidden.has(id)} disabled={off} onChange={event => {
             const rest = new Set(hidden);

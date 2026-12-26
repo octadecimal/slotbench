@@ -194,7 +194,14 @@ export class SceneController {
    */
   applyReviewed(revision: string, change: Change): Promise<boolean> | undefined {
     if (!this.ready || this.base.revisionId !== revision) return;
-    const prepared = prepare(this.base, { change, id: crypto.randomUUID(), override: false }, this.confirm);
+    let prepared: ReturnType<typeof prepare>;
+    try {
+      prepared = prepare(this.base, { change, id: crypto.randomUUID(), override: false }, this.confirm);
+    } catch (error) {
+      this.error = error instanceof SceneConflict ? error.message : 'Check the values for this adjustment.';
+      this.emit();
+      return;
+    }
     if (!prepared) return;
     const { body, inverse } = prepared;
     return new Promise(resolve => {
