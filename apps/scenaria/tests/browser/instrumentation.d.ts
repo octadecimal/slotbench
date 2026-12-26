@@ -6,6 +6,7 @@ interface Window {
   scenariaTestEnds: string[];
   scenariaTestLengths: Record<string, Set<number>>;
   scenariaTestLost: boolean;
+  scenariaTestOpening: () => object | undefined;
   scenariaTestSaid: string[];
   scenariaTestSplits: Set<string>;
   scenariaTestStorageUsed: string[];
