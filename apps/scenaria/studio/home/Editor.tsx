@@ -1,6 +1,7 @@
-import { BrandMark } from '../BrandMark.tsx';
 import { Activity, createContext, lazy, Suspense, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
+import { Frame } from './Frame.tsx';
+import { PromptForm } from './PromptForm.tsx';
 import { Id } from '../../../../libs/scenaria/contracts/index.ts';
 import { Button, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
 import { conceptRequest, Created, denied, Project, read, readSession, request, Session } from './http.ts';
@@ -19,26 +20,13 @@ export const OpenScene = createContext<RefObject<Opened | null> | null>(null);
 const route = Id.safeParse(/^\/project\/([^/]+)\/?$/.exec(location.pathname)?.[1]);
 const loading = <p className="panel-copy" role="status">Connecting to Scenaria…</p>;
 
-export function Frame({ status, children }: { status?: ReactNode; children: ReactNode }) {
-  return <main className="ember scenaria">
-    <header className="app-bar">
-      <a className="brand" href="/" aria-label="Scenaria Home"><BrandMark />Scenaria</a>
-      <div className="app-status">{status}</div>
-    </header>
-    {children}
-  </main>;
-}
-
 function Home({ status, session, signal, expire }: {
   status: (creating: boolean) => ReactNode; session: Session; signal: AbortSignal; expire: () => void;
 }) {
   const [projects, setProjects] = useState<Project[]>();
-  const [error, setError] = useState('');
   // The list loads again after a tour, so its message stays apart from the one about creating a project.
   const [listError, setListError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [prompt, setPrompt] = useState('');
-  const id = useRef('');
   useEffect(() => {
     void (async () => {
       try {
@@ -55,42 +43,23 @@ function Home({ status, session, signal, expire }: {
     })();
   }, [session, signal, expire]);
 
+  async function create(prompt: string, requestId: string) {
+    setBusy(true);
+    try {
+      const result = await read('/concepts', Created, signal, session.csrfToken, conceptRequest(prompt, requestId));
+      location.assign('/project/' + result.project.projectId);
+    } catch (error) {
+      if (denied(error)) return expire();
+      setBusy(false);
+      throw error;
+    }
+  }
+
   return <Frame status={status(busy)}><div className="workspace-home">
     {session.generationDisabled ? <section>
       <h1>Open a saved project</h1>
       <p className="home-description">You can edit and save existing scenes.</p>
-    </section> : <section>
-      <h1>What scene should we build?</h1>
-      <p className="home-description">Describe the setting, mood and elements of your scene.</p>
-      <form className="prompt-card" onSubmit={event => {
-        void (async () => {
-          event.preventDefault();
-          if (busy || !prompt.trim()) return;
-          setBusy(true);
-          setError('');
-          id.current ||= crypto.randomUUID();
-          try {
-            const result = await read('/concepts', Created, signal, session.csrfToken, conceptRequest(prompt, id.current));
-            location.assign('/project/' + result.project.projectId);
-          } catch (error) {
-            if (denied(error)) return expire();
-            setBusy(false);
-            setError('Could not confirm creation. Try the same prompt again to retrieve your project.');
-          }
-        })();
-      }}>
-        <label htmlFor="scene-prompt">Scene prompt</label>
-        <textarea id="scene-prompt" rows={4} value={prompt} required maxLength={8192} disabled={busy}
-          placeholder="A moonlit garden with a gilded frame and lanterns on each side…"
-          onChange={event => { id.current = ''; setPrompt(event.target.value); }} />
-        <div className="prompt-actions"><span>Landscape · One direction</span>
-          <Button type="submit" tone="primary" disabled={busy || !prompt.trim()}>
-            {busy ? 'Creating project…' : 'Generate concept'}
-          </Button>
-        </div>
-        {error && <FieldError id="home-error">{error}</FieldError>}
-      </form>
-    </section>}
+    </section> : <PromptForm busy={busy} create={create} />}
     <section>
       <h2>Recent projects</h2>
       {listError && <FieldError id="list-error">{listError}</FieldError>}
