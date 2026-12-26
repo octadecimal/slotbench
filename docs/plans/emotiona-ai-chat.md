@@ -1,6 +1,7 @@
 # Emotiona AI chat
 
 **Status:** active
+**Area:** Emotiona
 
 Proposed on Dec 25, 2026 from a design discussion with the owner. The owner authorized all twenty slices the same day, with the merge policies below. No slice authorizes a production promotion or a server, network or account setting; those stay with the owner. No slice starts before Emotiona has moved in the [Slotbench monorepo](slotbench-monorepo.md) plan, so paths below are the ones after that move.
 

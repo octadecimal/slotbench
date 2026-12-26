@@ -1,6 +1,7 @@
 # Mechanaria engine
 
 **Status:** complete
+**Area:** Mechanaria
 
 Proposed on Dec 25, 2026 from a design discussion with the owner. Merging this plan authorizes Slices 1 to 14, with the merge policies below. Slice 15 is replaced by the [Mechanaria studio](mechanaria-studio.md) plan. None merges before Slice 6 of the [Slotbench monorepo](slotbench-monorepo.md) plan merges, so paths below are the ones after that move. Some may be built ahead of it, as [What can start together](#what-can-start-together) says. No slice authorizes a deployment, a server or repository setting, or a change in Scenaria's repository. Revised on Dec 25, 2026, before any slice started: Decisions 34 and 35, and the library [layout](#layout) that follows from them. Merging the revision approves that layout.
 

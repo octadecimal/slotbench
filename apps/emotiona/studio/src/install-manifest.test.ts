@@ -1,19 +1,30 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 
-it("links both entry pages to one installable Studio manifest and its icons", () => {
-  for (const page of ["index.html", "sign-in.html"]) {
+it("links all Studio pages to the shared manifest, favicon and touch icon", () => {
+  for (const page of [
+    "index.html",
+    "sign-in.html",
+    "connect.html",
+    "verify.html",
+  ]) {
     const html = readFileSync(page, "utf8");
     const document = new DOMParser().parseFromString(html, "text/html");
     expect(
-      document.querySelector('link[rel="manifest"]')?.getAttribute("href"),
-    ).toBe("/manifest.webmanifest");
+      document.querySelector('link[rel="icon"]')?.getAttribute("href"),
+    ).toBe("/src/emotiona.svg");
     expect(
       document
         .querySelector('link[rel="apple-touch-icon"]')
         ?.getAttribute("href"),
     ).toBe("/emotiona-touch-192.png");
+    expect(
+      document.querySelector('link[rel="manifest"]')?.getAttribute("href"),
+    ).toBe("/manifest.webmanifest");
   }
+});
+
+it("provides one installable Studio manifest and its PNGs", () => {
   const manifest = JSON.parse(
     readFileSync("public/manifest.webmanifest", "utf8"),
   ) as {

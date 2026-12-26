@@ -1,6 +1,7 @@
 # Reel-strip authoring
 
 **Status:** complete
+**Area:** Emotiona
 
 All ten slices have merged, including reel-strip authoring in personal games.
 

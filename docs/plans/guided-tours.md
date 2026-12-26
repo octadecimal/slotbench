@@ -1,6 +1,7 @@
 # Guided tours
 
 **Status:** active
+**Area:** Scenaria
 
 The owner asked for this plan on 25 December 2026 and approved a working study
 of the first tour the same day. All seven slices are authorized. Slices 1 to 6

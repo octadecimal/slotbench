@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import { chromium } from "@playwright/test";
 import { createBuilder, preview } from "vite";
 
-const WIDTHS = [1280, 728, 390];
+const WIDTHS = [1280, 768, 390];
 const LIMIT_PERCENT = 0.5;
 const root = path.join(import.meta.dirname, "..");
 const output = path.join(root, ".preview/landing/build");

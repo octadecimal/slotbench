@@ -156,82 +156,87 @@ test("reduced motion shows the marks at rest", async ({ page }) => {
   await page.goto("/");
   expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
   const payline = await centre(page.locator(".payline"));
-  const slotbench = await centre(page.locator('.win img[alt="Slotbench"]'));
-  expect(Math.abs(slotbench - payline)).toBeLessThan(2);
+  const reels = page.locator(".reel");
+  await expect(reels.locator(".win img")).toHaveCount(3);
+  for (const [index, [winner, waiting]] of ([
+    ["Emotiona", null], ["Slotbench", "Mechanaria"], ["Scenaria", "Animatica"],
+  ] as const).entries()) {
+    const reel = reels.nth(index);
+    const winnerY = await centre(reel.locator(`.win img[alt="${winner}"]`));
+    expect(Math.abs(winnerY - payline)).toBeLessThan(2);
+    if (waiting === null) continue;
 
-  // Mechanaria waits one stop above, dimmed and inside the window.
-  const next = page.locator('.cell.next img[alt="Mechanaria"]');
-  await expect(next).toHaveCount(1);
-  await expect(next).toHaveCSS("opacity", "0.5");
-  expect(await next.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
-  const tile = (await next.boundingBox())!;
-  const reel = (await page.locator(".reel").nth(1).boundingBox())!;
-  expect(slotbench - (await centre(next))).toBeCloseTo(tile.height + 12, 0);
-  expect(tile.x).toBeCloseTo(reel.x, 0);
-  expect(tile.y).toBeGreaterThanOrEqual(reel.y - 1);
-  await expect(page.locator(".window")).toHaveAccessibleName(/Mechanaria waiting .*above/);
-  await expect(page.getByText("The engine is next up.")).toBeVisible();
+    const next = reel.locator(`.cell.next img[alt="${waiting}"]`);
+    await expect(next).toHaveCSS("opacity", "0.5");
+    expect(await next.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+    const tile = (await next.boundingBox())!;
+    const reelBox = (await reel.boundingBox())!;
+    expect(winnerY - (await centre(next))).toBeCloseTo(tile.height + 12, 0);
+    expect(tile.x).toBeCloseTo(reelBox.x, 0);
+    expect(tile.y).toBeGreaterThanOrEqual(reelBox.y - 1);
+  }
+  await expect(page.locator(".window")).toHaveAccessibleName(/Animatica and Mechanaria waiting .*above/);
+  await expect(page.getByText(/Motion and the engine are next up/)).toBeVisible();
 });
 
-test("Mechanaria is shown as in development, not as something to open", async ({ page }) => {
+test("the suite shows both upcoming products as in development", async ({ page }) => {
   await page.goto("/");
-  await expect(page.locator(".lede")).toContainText("an AI-native software suite");
-  await expect(page.locator(".lede")).toContainText("Mechanaria, the engine that runs the game, on the way");
+  await expect(page.locator(".lede")).toContainText("with Animatica for motion and Mechanaria, the engine that runs the game, on the way");
 
   const suite = page.locator("#suite");
-  await expect(suite.getByRole("heading", { level: 2 })).toHaveText("Two applications. One engine. One game.");
-  await expect(suite.getByRole("heading", { level: 3 })).toHaveText(["Emotiona", "Scenaria", "Mechanaria"]);
+  await expect(suite.getByRole("heading", { level: 2 })).toHaveText("Three applications. One engine. One game.");
+  await expect(suite.getByRole("heading", { level: 3 })).toHaveText(["Emotiona", "Scenaria", "Animatica", "Mechanaria"]);
   await expect(suite.getByRole("link")).toHaveCount(2);
 
-  const card = suite.locator(".studio").filter({ hasText: "Mechanaria" });
-  await expect(card).toHaveCount(1);
-  await expect(card.getByText("Engine", { exact: true })).toBeVisible();
-  await expect(card.getByText("In development", { exact: true })).toBeVisible();
-  await expect(card.locator("a, button, [tabindex], [role]")).toHaveCount(0);
-  expect(await card.evaluate((element) => element.closest("a"))).toBeNull();
-  const mark = card.locator("img");
-  await expect(mark).toHaveAttribute("alt", "");
-  expect(await mark.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
-
-  const lastStep = page.locator("#how .step").last();
-  await expect(lastStep.getByRole("heading")).toHaveText("Run the game");
-  await expect(lastStep.getByText("Mechanaria plays it for real. In development.")).toBeVisible();
+  for (const [name, tag] of [["Animatica", "Motion"], ["Mechanaria", "Engine"]] as const) {
+    const card = suite.locator(".studio").filter({ has: page.getByRole("heading", { name, exact: true }) });
+    await expect(card.getByText(tag, { exact: true })).toBeVisible();
+    await expect(card.getByText("In development", { exact: true })).toBeVisible();
+    await expect(card.locator("a, button, [tabindex], [role]")).toHaveCount(0);
+    expect(await card.evaluate((element) => element.closest("a"))).toBeNull();
+    const mark = card.locator("img");
+    await expect(mark).toHaveAttribute("alt", "");
+    expect(await mark.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  }
 });
 
-test("the steps promise a game people love, online or land-based", async ({ page }) => {
+test("the workflow gives motion its own step before the engine", async ({ page }) => {
   await page.goto("/");
   const how = page.locator("#how");
   await expect(how.getByRole("heading", { level: 2 })).toHaveText("From an idea to a game people love to play.");
   await expect(how.locator(".sub")).toHaveText(
-    "Fine-tuned math, striking visuals and smooth mechanics. Each step hands its work to the next, so nothing gets rebuilt along the way.",
+    "Fine-tuned math, striking visuals, fluid motion and smooth mechanics. Each step hands its work to the next, so nothing gets rebuilt along the way.",
   );
+  await expect(how.getByRole("heading", { level: 3 })).toHaveText([
+    "Start with an idea", "Shape the math", "Direct the scene", "Bring it to life", "Run the game",
+  ]);
+  await expect(how.getByText("Animatica gives the artwork motion. In development.")).toBeVisible();
+  await expect(how.getByText("Mechanaria plays it for real. In development.")).toBeVisible();
 });
 
-test("the cards sit three across, two and one, or stacked", async ({ page }) => {
+test("the cards keep the art below the copy and the workflow adapts to the viewport", async ({ page }) => {
   await page.goto("/");
-  for (const [width, rows] of [
-    [960, [3]],
-    [959, [2, 1]],
-    [640, [2, 1]],
-    [639, [1, 1, 1]],
-  ] as const) {
+  const rowSizes = (tops: number[]) => [...new Set(tops)].map((top) => tops.filter((y) => y === top).length);
+  for (const width of [390, 599, 600, 639, 640, 768, 960, 999, 1000, 1120, 1280]) {
     await page.setViewportSize({ width, height: 900 });
-    const boxes = await page.locator(".studio").evaluateAll((cards) =>
+    const cards = await page.locator(".studio").evaluateAll((cards) =>
       cards.map((card) => {
-        if (!(card instanceof HTMLElement)) throw new Error("a card is not an HTML element");
-        return { top: card.offsetTop, width: card.offsetWidth };
+        const status = card.querySelector(".go");
+        const artwork = card.querySelector(".art");
+        if (!status || !artwork) throw new Error("Missing card status or artwork");
+        return {
+          top: card.getBoundingClientRect().top,
+          clearance: artwork.getBoundingClientRect().top - status.getBoundingClientRect().bottom,
+        };
       }),
     );
-    const tops = [...new Set(boxes.map((box) => box.top))];
-    expect(tops.map((top) => boxes.filter((box) => box.top === top).length)).toEqual(rows);
-    // Alone on its row, the last card spans the full width.
-    if (rows.length > 1) {
-      const full = await page.locator(".studios").evaluate((grid) => {
-        if (!(grid instanceof HTMLElement)) throw new Error("the grid is not an HTML element");
-        return grid.offsetWidth;
-      });
-      expect(boxes[2]!.width).toBe(full);
-    }
+    expect(rowSizes(cards.map(({ top }) => top)), `cards at ${width}px`).toEqual(width < 640 ? [1, 1, 1, 1] : [2, 2]);
+    for (const card of cards) expect(card.clearance, `art clearance at ${width}px`).toBeGreaterThanOrEqual(0);
+
+    const steps = await page.locator(".flow .step").evaluateAll((steps) =>
+      steps.map((step) => step.getBoundingClientRect().top),
+    );
+    expect(rowSizes(steps), `steps at ${width}px`).toEqual(width < 600 ? [1, 1, 1, 1, 1] : width < 1000 ? [1, 2, 2] : [5]);
   }
 });
 

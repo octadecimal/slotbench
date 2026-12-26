@@ -114,6 +114,7 @@ test('a project uses only its own product and shared libraries', () => {
   nx('graph', `--file=${output}`);
   const { graph } = JSON.parse(readFileSync(output, 'utf8'));
   assert.deepEqual(boundaryProblems(graph), []);
+  assert.deepEqual(graph.nodes.animatica.data.tags, ['product:animatica']);
   // A product with a job of its own in the route table still has a project.
   const tags = new Set(Object.values(graph.nodes).flatMap(({ data }) => data.tags ?? []));
   for (const tag of Object.keys(productJobs)) assert.ok(tags.has(tag), `no project has the tag ${tag} from route-table.mjs`);

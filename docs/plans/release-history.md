@@ -1,6 +1,7 @@
 # Release versions and Studio changelog
 
 **Status:** complete
+**Area:** Emotiona
 
 All five slices have merged, covering release identity, history and Studio updates.
 

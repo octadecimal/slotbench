@@ -1,6 +1,7 @@
 # Saved-game lifecycle management
 
 **Status:** complete
+**Area:** Emotiona
 
 Proposed on Dec 18, 2026 to give Studio members full lifecycle control over saved games—search, rename, duplicate, soft-archive/restore, and permanent delete with lease-safe storage quota reclamation—across both Studio 1.x and legacy Studio 0.x. Slices 1 to 3 merged that day.
 

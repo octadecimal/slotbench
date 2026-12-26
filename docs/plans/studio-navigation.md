@@ -1,6 +1,7 @@
 # Emotiona navigation and game settings
 
 **Status:** complete
+**Area:** Emotiona
 
 Slices 1 to 3 have merged for Studio 0.x and Slice 4 has merged for Studio 1.x.
 

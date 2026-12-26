@@ -1,6 +1,7 @@
 # Human-readable PAR sheet export
 
 **Status:** complete
+**Area:** Emotiona
 
 Completed on Dec 18, 2026. Built on the merged `Evaluator 8` (`emotiona-composed-math`) foundation to deliver deterministic, human-readable PAR sheets in Markdown, CSV, and print-ready HTML/PDF for any Emotiona game draft, retained Generation run, or exported consumer archive. All four slices merged on Dec 18, 2026 (#359, #373, #383, and #393).
 

@@ -1,6 +1,7 @@
 # Scenaria rename outside the editor
 
 **Status:** complete
+**Area:** Scenaria
 
 Requested on 22 December 2026 after the DNS change and extended on 23 December
 to every remaining internal name. All twelve slices and both live switches were

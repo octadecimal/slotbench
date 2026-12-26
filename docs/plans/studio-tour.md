@@ -1,6 +1,7 @@
 # Studio 1.x interactive guided tour
 
 **Status:** complete
+**Area:** Emotiona
 
 Proposed on Dec 16, 2026 following the Studio 1.x tour brainstorm and revised after an adversarial architecture review against `main` (`149d9ae`, including `generation-scale/3` and `studio-visual-fidelity/1`). Coordinated with the remaining [Studio 1.x visual fidelity](studio-visual-fidelity.md) slices (`2–13`) so stage tour targets wire directly onto the finalized UI without throwaway selectors or rebase churn. All 5 slices merged (`#255` and `#269`).
 

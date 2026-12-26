@@ -19,6 +19,7 @@ import {
 } from "./game.ts";
 
 export * from "./game.ts";
+export * from "./groups.ts";
 
 export type PreviewCall =
   | { readonly asked: "show"; readonly game: Parameters<Preview["show"]>[0] }
@@ -191,5 +192,4 @@ function recordingSounds(): RecordingSounds {
     },
   };
 }
-
 export * from "./orchestrations.ts";

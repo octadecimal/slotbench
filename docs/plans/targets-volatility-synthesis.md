@@ -1,6 +1,7 @@
 # Targets volatility presets and math-first game synthesis
 
 **Status:** complete
+**Area:** Emotiona
 
 Authorized by the owner on Dec 18, 2026 for best-judgment design (no backwards-compatibility constraints), merge on green across the plan and all slices, and fresh-context reviews preferring `claude-opus-5-5` via `antigravity` (`thought_level: "high"`) when quota is available with transparent fallback to `gemini-4-neon` if quota-limited.
 

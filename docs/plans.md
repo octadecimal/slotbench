@@ -2,6 +2,22 @@
 
 Read the plan for the work and its explicit dependencies. Follow the repository's [contributor instructions](../AGENTS.md) for plan validation and approvals. A new plan's name starts with its product, as in `emotiona-ai-chat`.
 
+## Areas
+
+- Emotiona
+- Mechanaria
+- Scenaria
+- Shared
+
+## Projects
+
+- **Emotiona:** `apps/emotiona`
+- **Mechanaria:** `apps/mechanaria`
+- **Scenaria:** `apps/scenaria`
+- **Shared**
+
+## Emotiona
+
 | Plan | Read when |
 | --- | --- |
 | [Emotiona Studio](plans/solar-ridge.md) | Planning or implementing the synthetic math, Studio workflow, export and replay, or guided demo |
@@ -11,9 +27,6 @@ Read the plan for the work and its explicit dependencies. Follow the repository'
 | [Visual configuration](plans/visual-configuration.md) | Editing payout odds and quotas in Studio, adding the guided slider exercise, or deciding how to author symbols and custom payouts |
 | [Symbol-driven generation](plans/symbol-model.md) | Authoring executable symbols, deriving payout probabilities, or fitting, generating and replaying symbol runs alongside v1 studies |
 | [Reel-strip authoring](plans/reel-strips.md) | Editing ordered cyclic reels, forecasting how adjacency changes payouts, or generating, comparing and replaying reel-strip runs |
-| [CI performance](plans/ci-performance.md) | Designing or implementing remote Nx caching or browser test sharding, or choosing which Rust checks and browser specs CI runs for a change |
-| [Frontend and Rust build isolation](plans/frontend-rust-isolation.md) | Isolating frontend changes from unchanged Rust builds, checks, or tests locally (Windows GNU/MSVC, Nx, E2E binary cache) or in CI |
-| [CI and test reliability](plans/ci-reliability.md) | Splitting Vitest node/jsdom environments, tuning timeouts and act cleanup, prebundling Vite E2E dev dependencies, decoupling tour CTA test helpers, or burning down flaky browser specs |
 | [Hosting and deployment](plans/hosting.md) | Working on the VPS, release packaging, CI deployment, sign-in and accounts, opening emotiona.app, running the dev instance, promoting releases from dev to production, or the shared-server contract with Folkstead |
 | [Release versions and Studio changelog](plans/release-history.md) | Deriving versions in CI, packaging release history, or showing changes and required updates in Studio |
 | [Emotiona help page](plans/studio-help.md) | Explaining how Emotiona builds a payout pool and searches for better odds |
@@ -58,11 +71,19 @@ Read the plan for the work and its explicit dependencies. Follow the repository'
 | [Retire Studio 0.x and modularize Studio 1.x](plans/retire-studio-0x.md) | Removing the original Studio, changing Studio's folder layout or import layers, loading stages on demand, or splitting its largest modules |
 | [Studio redesign](plans/studio-redesign.md) | Changing Studio's shell, navigation, design tokens, style guide or the layout of any stage, Home, sign-in, Playtest, the offline verifier or the live tour |
 | [Studio desktop UX](plans/studio-desktop-ux.md) | Following the desktop critique from starting or reopening a game through editing, generation, analysis, export and Playtest, including shared controls and layout. Also runs made before the first save, unapplied edits, result status and expiry, sharing a game, and the live tour’s names and wording |
-| [Slotbench monorepo](plans/slotbench-monorepo.md) | Renaming the repository, moving Emotiona into `apps/emotiona` and `libs/emotiona`, bringing in the landing page, choosing which checks CI runs for each product, or changing which merges get an Emotiona version |
 | [Emotiona AI chat](plans/emotiona-ai-chat.md) | Adding or changing the Ask Studio chat, its model sources, the worker on the owner's PC, members' OpenRouter keys, the server's secrets file, or starting a game from a prompt |
+
+## Mechanaria
+
+| Plan | Read when |
+| --- | --- |
 | [Mechanaria engine](plans/mechanaria-engine.md) | Building or changing Mechanaria, the slot game engine: its module contract, game document, orchestrations, play-money backend, stage, first module library or the Pocket Lines demo round. Also when a later Mechanaria plan needs the settled architecture or the approved editor shell study |
-| [Slotbench shared interface library](plans/slotbench-shared-ui.md) | Adding or changing a shared React part, a product color theme, the shared styles or Storybook in `libs/shared/ui`, or moving Emotiona's screens onto the shared parts |
 | [Mechanaria studio](plans/mechanaria-studio.md) | Building or changing Mechanaria's editor: opening, previewing, tuning and saving a game, its commands and undo, the rail, inspector and round scrubber, or the views of problems, the mode map, groups, orchestrations and sounds. Also when a later editor plan needs its shared interfaces |
+
+## Scenaria
+
+| Plan | Read when |
+| --- | --- |
 | [Scenaria: the first editable scene](plans/workspace.md) | Working on Scenaria's desktop journey from prompt to a saved, editable scene, including generation, storage and recovery |
 | [Scenaria: generation fidelity](plans/generation-fidelity.md) | Changing the drawing step for a prop's new shape, or finding what was tried for frame cutouts, frame requests and props that look like the concept |
 | [Scenaria: layers from the concept](plans/concept-layers.md) | Changing how a chosen concept becomes a scene's background, reels and foreground, how the reels are cut by the frame and spin in the editor, choosing how a concept is split or splitting a finished scene again, the comparison of ways to split a concept, or what happens to the frame and prop repairs |
@@ -71,3 +92,13 @@ Read the plan for the work and its explicit dependencies. Follow the repository'
 | [Scenaria: guided tours](plans/guided-tours.md) | Adding or changing a tour, the Tours menu or the sample scene, or changing a workflow that a tour shows |
 | [Scenaria rename](plans/scenaria-rename.md) | Finding why the earlier product name remains somewhere, or restoring data or the installation from before the rename |
 | [Scenaria's move](plans/scenaria-move.md) | Bringing Scenaria into this repository, carrying over its open branches, deploying www.scenaria.app from here, changing its CI jobs, or sharing the scene format and drawing with Mechanaria |
+
+## Shared
+
+| Plan | Read when |
+| --- | --- |
+| [CI performance](plans/ci-performance.md) | Designing or implementing remote Nx caching or browser test sharding, or choosing which Rust checks and browser specs CI runs for a change |
+| [Frontend and Rust build isolation](plans/frontend-rust-isolation.md) | Isolating frontend changes from unchanged Rust builds, checks, or tests locally (Windows GNU/MSVC, Nx, E2E binary cache) or in CI |
+| [CI and test reliability](plans/ci-reliability.md) | Splitting Vitest node/jsdom environments, tuning timeouts and act cleanup, prebundling Vite E2E dev dependencies, decoupling tour CTA test helpers, or burning down flaky browser specs |
+| [Slotbench monorepo](plans/slotbench-monorepo.md) | Renaming the repository, moving Emotiona into `apps/emotiona` and `libs/emotiona`, bringing in the landing page, choosing which checks CI runs for each product, or changing which merges get an Emotiona version |
+| [Slotbench shared interface library](plans/slotbench-shared-ui.md) | Adding or changing a shared React part, a product color theme, the shared styles or Storybook in `libs/shared/ui`, or moving Emotiona's screens onto the shared parts |

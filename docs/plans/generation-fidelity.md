@@ -1,6 +1,7 @@
 # Generation fidelity
 
 **Status:** complete
+**Area:** Scenaria
 
 The owner asked for this plan on 24 December 2026, frames first. Artists can
 now draw a prop's new shape (Slice 4). No cutout or frame request was good

@@ -1,6 +1,7 @@
 # Scenaria's move
 
 **Status:** complete
+**Area:** Scenaria
 
 Proposed on Dec 25, 2026. Merging this plan authorizes its six slices, with the merge policies below. No slice changes a server, a repository setting or an identity. Those steps are in the [owner checklist](#owner-checklist).
 

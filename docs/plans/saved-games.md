@@ -1,6 +1,7 @@
 # Studio saved games
 
 **Status:** complete
+**Area:** Emotiona
 
 All five slices have merged. Members can resume their games and open other members’ public games.
 

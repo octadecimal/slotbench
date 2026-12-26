@@ -1,6 +1,7 @@
 # Studio redesign
 
 **Status:** complete
+**Area:** Emotiona
 
 Proposed on Dec 19, 2026, from the approved design study `studio-redesign@4`. All 30 slices (Slices 1–29 and 13a) merged.
 
