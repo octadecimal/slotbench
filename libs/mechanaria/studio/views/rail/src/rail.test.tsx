@@ -326,3 +326,14 @@ it("uses the error marker on the mode map row when a recorded event has no answe
   });
   expect(row.querySelector(".ui-studio-rail-error")).toBeInTheDocument();
 });
+
+it("shows a linked scene that is called constructor", async () => {
+  const { studio } = await openStandIn({
+    document: {
+      ...standInGame,
+      scenes: { ...standInGame.scenes, constructor: { revision: "1" } },
+    },
+  });
+  render(<Scenes studio={studio} />);
+  expect(screen.getByRole("treeitem", { name: /^constructor/ })).toBeVisible();
+});
