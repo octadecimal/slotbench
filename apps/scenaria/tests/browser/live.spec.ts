@@ -1093,16 +1093,11 @@ test('a lost Apply reply replays exactly once and the retained candidate can be 
     // Reset later selects the candidate's independently inferred default.
     expect(Number(await pivot.inputValue())).toBeCloseTo(20);
     expect(requests).toEqual([requests[0], requests[0]]);
-    // Saved confirms the write, but its SSE refresh can still disable Apply
-    // between pointer-down and pointer-up. Observe that exact revision first.
+    // Wait for the write receipt before acting on the updated revision.
     async function editAndSync(edit: () => Promise<unknown>) {
-      const revision = page.waitForResponse('**/scene/commands').then(async response => {
-        expect(response.ok()).toBe(true);
-        return SceneBody.parse(await response.json()).scene.revisionId;
-      });
-      await Promise.all([revision, page.waitForResponse(async response =>
-        response.url().endsWith('/scene') && response.ok() &&
-        SceneBody.safeParse(await response.json()).data?.scene.revisionId === await revision), edit()]);
+      const saved = page.waitForResponse('**/scene/commands');
+      await Promise.all([saved, edit()]);
+      expect((await saved).ok()).toBe(true);
       await expect(page.getByText('Saved', { exact: true })).toBeVisible();
     }
     await editAndSync(() => button(page, 'Undo').click());
@@ -1467,5 +1462,49 @@ test('a retry candidate compares its own registered lighting without changing se
     await expect(page.getByLabel('Artwork variant')).toHaveValue('left-1');
     await button(page, 'Right lantern').click();
     await expect(button(page, 'Compare candidate 1')).toHaveCount(0);
+  });
+});
+
+test('a delayed revision notification for an already saved edit does not reread the scene', async ({ page }) => {
+  await withProject(page, async () => {
+    await button(page, 'Left lantern').click();
+    const writes = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/scene/commands'));
+    await button(page, 'Hide').click();
+    expect((await writes).ok()).toBe(true);
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    let rereads = 0;
+    page.on('request', r => {
+      if (r.method() === 'GET' && r.url().endsWith('/scene')) rereads++;
+    });
+    const jobsNotified = page.waitForResponse(r => r.request().method() === 'GET' && r.url().endsWith('/jobs'));
+    await button(page, 'History').click();
+    await page.getByText('Prompt · Build').click();
+    await expect(page.getByText('Snapshot / Current')).toBeVisible();
+    await jobsNotified;
+    expect(rereads).toBe(0);
+  });
+});
+
+test('clicking a History entry as a background scene refresh starts still opens the comparison', async ({ page }) => {
+  await withProject(page, async () => {
+    await button(page, 'History').click();
+    const entry = page.getByRole('button', { name: /Prompt · Build/ });
+    await expect(entry).toBeEnabled();
+    const release = Promise.withResolvers<void>();
+    const reading = Promise.withResolvers<void>();
+    await page.route('**/scene', async route => {
+      if (route.request().method() !== 'GET') return route.continue();
+      reading.resolve();
+      await release.promise;
+      await route.continue();
+    }, { times: 1 });
+    try {
+      await entry.hover();
+      await page.mouse.down();
+      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      await reading.promise;
+      await page.mouse.up();
+    } finally { release.resolve(); }
+    await expect(page.getByText('Snapshot / Current')).toBeVisible();
   });
 });

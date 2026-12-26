@@ -345,3 +345,95 @@ void test('invalid snapshot names are rejected locally and can be corrected', as
   assert.equal(controller.snapshotError, '');
   assert.equal(writes.length, 1);
 });
+
+void test('revision notifications for already saved or in-flight writes do not reread or drop readiness', async t => {
+  let saved = scene(true);
+  let reads = 0;
+  let notify: ((revisionId?: string) => void) | undefined;
+  const writeGate = Promise.withResolvers<void>();
+  const api = revisions(path => {
+    if (!path) reads++;
+    return promiseOf(() => Response.json({ scene: saved }));
+  });
+  const controller = new SceneController(saved, {
+    ownerId: 'owner', current: () => 'owner',
+    subscribe: listener => {
+      notify = listener;
+      return () => { notify = undefined; };
+    },
+    api: {
+      ...api,
+      async save(request) {
+        if (request.path !== '/commands') return api.save(request);
+        await writeGate.promise;
+        saved = applyEdit(saved, request.body.command, {
+          actor: 'artist', revisionId: 'rev-' + (reads + 1),
+        }).scene;
+        return saved;
+      },
+    },
+  }, () => true);
+  const close = controller.connect();
+  t.after(close);
+  await t.waitFor(() => assert.ok(controller.ready));
+  assert.equal(reads, 1);
+
+  // Notification arrives after the write receipt already arrived.
+  writeGate.resolve();
+  controller.edit(move);
+  await t.waitFor(() => assert.ok(controller.ready));
+  const afterFirst = controller.scene.revisionId;
+  notify!(afterFirst);
+  assert.equal(controller.ready, true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads, 1);
+
+  // Notification arrives before the write receipt arrives.
+  const gated = Promise.withResolvers<void>();
+  let gatedSaved = scene(true);
+  let gatedReads = 0;
+  let gatedNotify: ((revisionId?: string) => void) | undefined;
+  const gatedApi = revisions(path => {
+    if (!path) gatedReads++;
+    return promiseOf(() => Response.json({ scene: gatedSaved }));
+  });
+  const second = new SceneController(gatedSaved, {
+    ownerId: 'owner', current: () => 'owner',
+    subscribe: listener => {
+      gatedNotify = listener;
+      return () => { gatedNotify = undefined; };
+    },
+    api: {
+      ...gatedApi,
+      async save(request) {
+        if (request.path !== '/commands') return gatedApi.save(request);
+        await gated.promise;
+        gatedSaved = applyEdit(gatedSaved, request.body.command, { actor: 'artist', revisionId: 'rev-early' }).scene;
+        return gatedSaved;
+      },
+    },
+  }, () => true);
+  t.after(second.connect());
+  await t.waitFor(() => assert.ok(second.ready));
+  assert.equal(gatedReads, 1);
+  second.edit(move);
+  gatedNotify!('rev-early');
+  gated.resolve();
+  await t.waitFor(() => assert.ok(second.ready));
+  assert.equal(second.scene.revisionId, 'rev-early');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(gatedReads, 1);
+
+  // A new remote revision or unversioned reconnect still triggers a scene read.
+  gatedSaved = { ...gatedSaved, revisionId: 'rev-remote' };
+  gatedNotify!('rev-remote');
+  assert.equal(second.ready, false);
+  await t.waitFor(() => assert.equal(second.scene.revisionId, 'rev-remote'));
+  assert.ok(second.ready);
+  assert.equal(gatedReads, 2);
+
+  gatedNotify!(undefined);
+  assert.equal(second.ready, false);
+  await t.waitFor(() => assert.ok(second.ready));
+  assert.equal(gatedReads, 3);
+});

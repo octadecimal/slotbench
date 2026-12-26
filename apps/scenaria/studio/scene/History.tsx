@@ -57,13 +57,17 @@ export function History({ controller, api, review, compare }: {
   const [target, select] = useState<{ base: string; id: string }>();
   const [error, fail] = useState('');
   const ready = controller.ready;
+  const canBrowse = controller.editable && !controller.dirty && !controller.offline;
   const revision = controller.scene.revisionId;
   useEffect(() => {
     if (!ready) return;
     let cancelled = false;
     function load() {
       api.list().then(values => {
-        if (!cancelled) { list(values); fail(''); }
+        if (!cancelled) {
+          list(values);
+          fail(current => current === 'Could not load history.' ? '' : current);
+        }
       }, () => { if (!cancelled) fail('Could not load history.'); });
     }
     load();
@@ -72,7 +76,11 @@ export function History({ controller, api, review, compare }: {
   }, [api, revision, ready]);
   useEffect(() => {
     if (!target || !ready) return;
-    if (target.base !== revision) { select(undefined); return; }
+    if (target.base !== revision) {
+      select(undefined);
+      fail('The scene changed. Review again.');
+      return;
+    }
     let cancelled = false;
     api.compare(target.id).then(value => {
       if (cancelled) return;
@@ -80,7 +88,10 @@ export function History({ controller, api, review, compare }: {
         select(undefined);
         fail('The scene changed. Review again.');
         controller.retry();
-      } else compare(value);
+      } else {
+        select(undefined);
+        compare(value);
+      }
     }, () => {
       if (!cancelled) { select(undefined); fail('Could not compare this revision.'); }
     });
@@ -106,9 +117,9 @@ export function History({ controller, api, review, compare }: {
       <label>Snapshot name<input value={name} maxLength={160} onChange={e => controller.draftName(e.target.value)} /></label>
       <Button disabled={!ready || !name.trim()} onClick={() => controller.name(name)}>Save snapshot</Button>
       <p>Manual edits appear after 30 seconds idle.</p>
-      {entries.map(point => <Button key={point.commandId} disabled={!ready}
+      {entries.map(point => <Button key={point.commandId} disabled={!canBrowse}
         {...point.kind === 'named' && tour(`snapshot-${point.commandId}`)}
-        onClick={() => select({ base: revision, id: point.revisionId })}>
+        onClick={() => { fail(''); select({ base: revision, id: point.revisionId }); }}>
         {title(point)}<small>{new Date(point.at).toLocaleString()}</small>
       </Button>)}
     </>}

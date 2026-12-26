@@ -8,7 +8,7 @@ export type Session = {
   ownerId: string;
   current: () => string | undefined;
   api: Revisions;
-  subscribe: (invalidate: () => void) => () => void;
+  subscribe: (invalidate: (revisionId?: string) => void) => () => void;
 };
 
 type Pending = { change: Change; id: string; override: boolean };
@@ -72,6 +72,8 @@ export class SceneController {
   private running = false;
   private refresh = false;
   private reading = false;
+  private acknowledged = new Set<string>();
+  private notifiedRevision: string | undefined;
   private listeners = new Set<() => void>();
   private version = 0;
   private mounted = false;
@@ -84,6 +86,7 @@ export class SceneController {
 
   constructor(scene: BuiltScene, session: Session, confirm: Confirm) {
     this.base = this.scene = scene;
+    this.acknowledged.add(scene.revisionId);
     this.session = session;
     this.confirm = confirm;
   }
@@ -128,22 +131,38 @@ export class SceneController {
 
   connect() {
     this.mounted = true;
-    const unsubscribe = this.session.subscribe(this.retry);
+    const unsubscribe = this.session.subscribe(revisionId => this.sync(revisionId));
     this.retry(); // Close the gap between opening and subscribing.
     return () => { this.mounted = false; unsubscribe(); };
   }
 
   disconnect = () => {
     this.offline = true;
+    this.notifiedRevision = undefined;
     this.refresh = true;
     this.emit();
   };
   retry = () => {
     this.offline = false;
+    this.notifiedRevision = undefined;
     this.refresh = true;
     this.emit();
     void this.drain();
   };
+  private sync(revisionId?: string) {
+    if (!revisionId) {
+      this.retry();
+      return;
+    }
+    if (!this.offline && this.acknowledged.has(revisionId)) return;
+    // Track when a refresh was requested for one specific revision so the
+    // matching save receipt can retire it without a redundant scene read.
+    this.notifiedRevision = this.refresh && this.notifiedRevision !== revisionId ? undefined : revisionId;
+    this.offline = false;
+    this.refresh = true;
+    this.emit();
+    void this.drain();
+  }
 
   edit(change: Change, direction?: Stack): true | undefined {
     if (!this.editable) return;
@@ -192,6 +211,11 @@ export class SceneController {
     try {
       const { scene, inverse } = await send();
       if (!this.owner || !this.mounted) return;
+      this.acknowledged.add(scene.revisionId);
+      if (this.notifiedRevision === scene.revisionId) {
+        this.refresh = false;
+        this.notifiedRevision = undefined;
+      }
       this.base = this.scene = scene;
       this.stacks.undo.push(inverse);
       this.stacks.redo = [];
@@ -289,10 +313,14 @@ export class SceneController {
         this.snapshotError = 'Snapshot was not saved. ' + error.message;
         // Keep the queued edits on their original base. The server must
         // decide whether each edit can safely cross the intervening changes.
-        if (!this.queue.length && error.saved) this.scene = this.base = error.saved;
+        if (!this.queue.length && error.saved) {
+          this.acknowledged.add(error.saved.revisionId);
+          this.scene = this.base = error.saved;
+        }
         return;
       }
       this.error = error.message;
+      if (error.saved) this.acknowledged.add(error.saved.revisionId);
       if (this.queue.length) this.conflict = error.saved ?? this.base;
       else if (error.saved) this.scene = this.base = error.saved;
       return;
@@ -309,6 +337,11 @@ export class SceneController {
       this.localActions++;
     }
     if (saved) {
+      this.acknowledged.add(saved.revisionId);
+      if (this.notifiedRevision === saved.revisionId) {
+        this.refresh = false;
+        this.notifiedRevision = undefined;
+      }
       this.base = saved;
       if (!this.queue.length) this.scene = saved;
       else if (save.prediction && (rebased ||
@@ -350,9 +383,11 @@ export class SceneController {
           // Keep generation and history writes paused until the notified
           // revision is in view, even if another invalidation arrives.
           this.refresh = false;
+          this.notifiedRevision = undefined;
           const previous = this.base;
           const current = await this.readCurrent();
           if (!this.owner || !this.mounted) break;
+          this.acknowledged.add(current.revisionId);
           if (this.error === AccessUnavailable.hint) this.error = '';
           if (!this.dirty && previous === this.base) this.base = this.scene = current;
           this.emit();

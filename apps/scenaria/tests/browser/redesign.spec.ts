@@ -532,14 +532,9 @@ test('compare both in the editor, preserve the split and reopen with three saved
     await expect(savedChoices.getByText('Original', { exact: true })).toBeVisible();
     await expect(savedChoices.getByRole('button', { name: 'Kontext · In scene' })).toBeVisible();
     await expect(compare('Structure Control')).toBeDisabled();
-    // Restore is optimistic. Its revision event causes one more scene read
-    // during which the editor deliberately disables Apply. Keyboard activation
-    // does not wait for an enabled button, so finish that read first.
-    const restored = page.waitForResponse(async response => {
-      if (!response.url().endsWith('/scene') || response.request().method() !== 'GET' || !response.ok()) return false;
-      const { scene: saved } = SceneBody.parse(await response.json());
-      return saved.hierarchy.elements.some(e => e.id === 'left' && e.kind === 'prop' && e.variantId === 'left-1');
-    });
+    // Wait for the optimistic save receipt before pressing Enter on Apply.
+    const restored = page.waitForResponse(response =>
+      response.url().endsWith('/scene/commands') && response.request().method() === 'POST' && response.ok());
     await button(page, 'Restore Original').click();
     await restored;
     await expect(compare('Structure Control')).toBeEnabled();
