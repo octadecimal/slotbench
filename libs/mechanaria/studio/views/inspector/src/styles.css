@@ -94,6 +94,16 @@
   display: none;
 }
 
+/* The study puts a note this far below rows that are not a section's own. */
+.studio-inspector-after-rows {
+  margin-top: 6px;
+}
+
+/* The study's scene panel goes on, with what the studio leaves out. */
+.studio-inspector-panel > .studio-inspector-ruled.ui-editor-section:last-child {
+  border-bottom: 1px solid var(--color-line);
+}
+
 .studio-inspector-parent {
   border: 0;
   padding: 0;
@@ -105,7 +115,7 @@
 }
 
 .studio-inspector-panel .studio-inspector-scene {
-  color: color-mix(in srgb, var(--color-scenaria) 60%, var(--color-cream));
+  color: var(--color-scenaria-label);
   background: var(--color-scenaria-soft);
 }
 

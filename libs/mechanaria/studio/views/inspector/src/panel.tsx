@@ -46,8 +46,11 @@ export function countOf(count: number, word: string): string {
 
 export function FaceRows({
   face,
+  nothing = "Nothing to call. It only reads the model.",
 }: {
   readonly face: Pick<Face, "triggers" | "events" | "reads" | "children">;
+  /** What to say when it offers nothing. */
+  readonly nothing?: string;
 }) {
   const triggers = Object.entries(face.triggers);
   const events = Object.entries(face.events);
@@ -58,13 +61,17 @@ export function FaceRows({
   return (
     <>
       {triggers.map(([name, trigger]) => (
-        <FaceRow key={name} kind="trigger" name={name + args(trigger.with)}>
+        <FaceRow
+          key={`trigger ${name}`}
+          kind="trigger"
+          name={name + args(trigger.with)}
+        >
           finishes with {trigger.finishes}
         </FaceRow>
       ))}
       {events.map(([name, event]) => (
         <FaceRow
-          key={name}
+          key={`event ${name}`}
           kind="event"
           name={name + (Object.keys(event.with).length ? args(event.with) : "")}
         >
@@ -72,21 +79,19 @@ export function FaceRows({
         </FaceRow>
       ))}
       {reads.map(([name, read]) => (
-        <FaceRow key={name} kind="read" name={name + args(read.with)}>
+        <FaceRow key={`read ${name}`} kind="read" name={name + args(read.with)}>
           read
         </FaceRow>
       ))}
       {children.map((name) => (
-        <FaceRow key={name} kind="module" name={name}>
+        <FaceRow key={`module ${name}`} kind="module" name={name}>
           whole module
         </FaceRow>
       ))}
       {!triggers.length &&
         !events.length &&
         !reads.length &&
-        !children.length && (
-          <Note>Nothing to call. It only reads the model.</Note>
-        )}
+        !children.length && <Note>{nothing}</Note>}
     </>
   );
 }

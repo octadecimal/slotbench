@@ -11,6 +11,8 @@ import {
   standInWorld,
   type StandInOptions,
 } from "mechanaria-studio-editing/stand-in";
+import type { SystemDescriptor } from "mechanaria-studio-editing/core";
+import type { PreviewState } from "mechanaria-studio-editing/preview";
 import { createStore } from "mechanaria-studio-editing/store";
 import { expect, it } from "vitest";
 import { Inspector, opensInspector } from "./index.ts";
@@ -55,8 +57,6 @@ it("says what a scene holds, where it is on stage and what it plays", async () =
   );
   act(() => preview.set({ onStage: [] }));
   expect(row("On stage at step 2")).toHaveTextContent("No");
-  act(() => preview.set({ picture: "none" }));
-  expect(row("On stage")).toHaveTextContent("Not known until the preview runs");
   expect(screen.getByText("game document")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Tick" }));
   expect(studio.selection.read().selected).toEqual({
@@ -76,7 +76,7 @@ it("says that a scene without sounds is silent", async () => {
   expect(screen.getByText(/^Nothing\. This scene is silent/)).toBeVisible();
 });
 
-it("says what a system offers", async () => {
+async function systemStudio(offers: Partial<SystemDescriptor>) {
   const support = await openStandIn();
   const opened = await openStudio({
     ...support,
@@ -90,11 +90,10 @@ it("says what a system offers", async () => {
         {
           name: "stage",
           about: "The ordered list of scenes on screen.",
-          triggers: {
-            transition: { with: {}, finishes: "transitioned" },
-          },
-          events: { transitioned: { with: {} } },
-          reads: { scenes: { with: {}, gives: "text" } },
+          triggers: {},
+          events: {},
+          reads: {},
+          ...offers,
         },
       ],
     },
@@ -102,6 +101,15 @@ it("says what a system offers", async () => {
   if (!opened.ok) throw new Error("The stand-in game did not open");
   opened.value.selection.select({ kind: "system", name: "stage" });
   render(<Inspector studio={opened.value} />);
+  return screen.getByRole("region", { name: "What it offers" });
+}
+
+it("says what a system offers", async () => {
+  const offers = await systemStudio({
+    triggers: { transition: { with: {}, finishes: "transitioned" } },
+    events: { transitioned: { with: {} } },
+    reads: { scenes: { with: {}, gives: "text" } },
+  });
   expect(screen.getByRole("heading", { name: "stage" })).toBeVisible();
   expect(screen.getByText("System")).toBeVisible();
   expect(
@@ -109,10 +117,58 @@ it("says what a system offers", async () => {
       "The ordered list of scenes on screen. Provided by the engine, one of each, always there. An orchestration calls it the same way it calls a module.",
     ),
   ).toBeVisible();
-  const offers = screen.getByRole("region", { name: "What it offers" });
   expect(offers).toHaveTextContent("transition()finishes with transitioned");
   expect(offers).toHaveTextContent("transitionedevent");
   expect(offers).toHaveTextContent("scenes()read");
+});
+
+it("says of a system that offers nothing only what is true of it", async () => {
+  const offers = await systemStudio({});
+  expect(offers).toHaveTextContent(/Nothing to call\.$/);
+});
+
+it("does not say where a scene is before the preview has a round", async () => {
+  const { studio } = await openStandIn();
+  const { round, ...before } = studio.preview.read();
+  const state = createStore<PreviewState>({
+    ...before,
+    picture: "building",
+    onStage: [],
+  });
+  studio.selection.select({ kind: "scene", scene: "main" });
+  render(
+    <Inspector
+      studio={{
+        ...studio,
+        preview: {
+          ...studio.preview,
+          read: state.read,
+          subscribe: state.subscribe,
+        },
+      }}
+    />,
+  );
+  expect(row("On stage")).toHaveTextContent("Not known until the preview runs");
+  if (!round) throw new Error("The stand-in preview has a round");
+  act(() =>
+    state.set({ ...before, round, picture: "current", onStage: ["main"] }),
+  );
+  expect(row("On stage at step 0")).toHaveTextContent("Yes, 1 of 1");
+});
+
+it("gives no total of the elements while the studio lacks a linked scene", async () => {
+  const { studio } = await openStandIn({
+    document: {
+      ...standInGame,
+      scenes: { main: { revision: "1" }, "harbor/day": { revision: "2" } },
+    },
+  });
+  studio.selection.select({ kind: "scenes" });
+  render(<Inspector studio={studio} />);
+  expect(screen.getByText(/^Working on 2 revisions\./)).toBeVisible();
+  expect(row("Elements")).toHaveTextContent(
+    "ElementsNot known, the studio does not have harbor/day",
+  );
 });
 
 it("shows the math identity and the figures of its package", async () => {

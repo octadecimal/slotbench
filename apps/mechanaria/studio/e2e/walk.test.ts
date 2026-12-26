@@ -8,7 +8,7 @@ import { createServer as createNetServer } from "node:net";
 import { join, relative } from "node:path";
 import process from "node:process";
 import { expect, test, type Page } from "@playwright/test";
-import { createServer } from "vite";
+import { createServer, type ViteDevServer } from "vite";
 
 const app = join(import.meta.dirname, "..");
 const sample = join(app, "sample", "pocket-lines.json");
@@ -23,12 +23,29 @@ async function freePort(): Promise<number> {
   return address.port;
 }
 
+/** Whether a server could not start because something else had taken its port. */
+const portTaken = (error: unknown) =>
+  error instanceof Error &&
+  (("code" in error && error.code === "EADDRINUSE") ||
+    error.message.includes("already in use"));
+
 /** A studio of this test's own. A mode other than `edit` opens a fresh copy. */
 async function studio(mode: "walk" | "edit", file: string) {
-  const port = await freePort();
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await start(mode, file, await freePort());
+    } catch (error) {
+      // Another process may take a port between finding it free and listening.
+      if (attempt === 5 || !portTaken(error)) throw error;
+    }
+  }
+}
+
+async function start(mode: "walk" | "edit", file: string, port: number) {
   const settings = {
     MECHANARIA_STUDIO_PORT: undefined,
     MECHANARIA_STUDIO_EDIT_PORT: undefined,
+    MECHANARIA_STUDIO_TRY_PORT: undefined,
     MECHANARIA_STUDIO_FILE: file,
     [mode === "edit"
       ? "MECHANARIA_STUDIO_EDIT_PORT"
@@ -41,16 +58,33 @@ async function studio(mode: "walk" | "edit", file: string) {
       else process.env[key] = value;
     }
   };
+  // Where this server's copy of the game and its cache are.
+  const copy = join(app, ".copy", String(port));
+  const cacheDir = join(app, "node_modules/.vite", `walk-${mode}-${port}`);
+  let server: ViteDevServer | undefined;
+  const remove = async (withCopy: boolean) => {
+    await server?.close();
+    await rm(cacheDir, { recursive: true, force: true });
+    if (withCopy) await rm(copy, { recursive: true, force: true });
+  };
   set(Object.entries(settings));
   try {
-    const server = await createServer({ root: app, mode, logLevel: "warn" });
+    server = await createServer({
+      root: app,
+      mode,
+      cacheDir,
+      logLevel: "warn",
+    });
     await server.listen();
     return {
-      server,
       url: `http://127.0.0.1:${port}/`,
-      /** Where the server's copy of the game is, when it made one. */
-      copy: join(app, ".copy", String(port)),
+      close: () => remove(mode !== "edit"),
     };
+  } catch (error) {
+    // A port that was taken before the copy was made has another server's copy.
+    const others = !server && portTaken(error);
+    await remove(mode !== "edit" && !others);
+    throw error;
   } finally {
     set(
       before.map(([key, value]): [string, string | undefined] => [
@@ -78,6 +112,20 @@ const canvas = (page: Page) =>
 /** The outline that the preview draws around the selected module's root. */
 const outline = (page: Page) =>
   page.locator(".studio-preview").getByText("root", { exact: true });
+
+/**
+ * Makes a change that builds the preview again, and waits until the new picture has taken
+ * the old one's place. Otherwise a slow machine would count the building as playing.
+ */
+async function rebuilt(page: Page, change: () => Promise<void>) {
+  const old = await canvas(page).elementHandle();
+  if (!old) throw new Error("The preview has no canvas");
+  await change();
+  await expect.poll(() => old.evaluate((node) => node.isConnected)).toBe(false);
+  await expect(
+    page.getByLabel("Live preview of the game at this step").locator("canvas"),
+  ).toHaveCount(1);
+}
 
 async function setSpeed(page: Page, value: string) {
   await speed(page).click();
@@ -148,9 +196,9 @@ test("the walk through tuning, from opening to a saved change", async ({
       await module(page, /^Reel set/).click();
       const standard = await speed(page).inputValue();
       expect(standard).not.toBe("5");
-      await setSpeed(page, "5");
+      await rebuilt(page, () => setSpeed(page, "5"));
       const slow = await playRound(page);
-      await topButton(page, "Undo").click();
+      await rebuilt(page, () => topButton(page, "Undo").click());
       await expect(speed(page)).toHaveValue(standard);
       const usual = await playRound(page);
       // A reel lands after at least one turn of its strip, which takes over five
@@ -258,7 +306,7 @@ test("the walk through tuning, from opening to a saved change", async ({
           page.getByRole("status").filter({ hasText: /^Saved$/ }),
         ).toBeVisible();
       } finally {
-        await edit.server.close();
+        await edit.close();
       }
       const diff = spawnSync(
         "git",
@@ -280,8 +328,7 @@ test("the walk through tuning, from opening to a saved change", async ({
 
     expect(errors).toEqual([]);
   } finally {
-    await dev.server.close();
-    await rm(dev.copy, { recursive: true, force: true });
+    await dev.close();
     await rm(folder, { recursive: true, force: true });
   }
 });

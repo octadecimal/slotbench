@@ -36,7 +36,7 @@ export function MathPanel({ studio }: { readonly studio: Studio }) {
               {countOf(math.symbols.length, "id")}
             </KeyValueRow>
             <KeyValueRow label="Event kinds">{math.events.length}</KeyValueRow>
-            <Note className="studio-inspector-reference-note">
+            <Note className="studio-inspector-after-rows">
               The mode map and its required orchestrations are generated from
               this package.
             </Note>

@@ -243,13 +243,21 @@ function GameBar({
       <FileStatus file={studio.document} />
       <div className="studio-sources">
         <span className="ui-eyebrow">This game links to</span>
-        <SourceLink studio={studio} kind="math">
+        <SourceLink
+          studio={studio}
+          kind="math"
+          title="Math package from Emotiona, pinned by its math identity"
+        >
           <Dot className="studio-math-dot" /> Math{" "}
           <code title={game.math.identity}>
             {game.math.identity.slice(0, 7)}
           </code>
         </SourceLink>
-        <SourceLink studio={studio} kind="scenes">
+        <SourceLink
+          studio={studio}
+          kind="scenes"
+          title="Scenes from Scenaria. The game pins their revisions."
+        >
           <Dot className="studio-scenes-dot" /> Scenes{" "}
           {revisions.length === 1 && (
             <code>rev {revisions[0]?.[1].revision}</code>
@@ -277,20 +285,25 @@ function GameBar({
 function SourceLink({
   studio,
   kind,
+  title,
   children,
 }: {
   readonly studio: Studio;
   readonly kind: "math" | "scenes";
+  readonly title: string;
   readonly children: ReactNode;
 }) {
   return studio.selection.canOpen({ kind }) ? (
     <Button
       className="studio-source"
+      title={title}
       onClick={() => studio.selection.open({ kind })}
     >
       {children}
     </Button>
   ) : (
-    <span className="studio-source">{children}</span>
+    <span className="studio-source" title={title}>
+      {children}
+    </span>
   );
 }

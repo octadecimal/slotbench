@@ -29,7 +29,10 @@ export function SystemPanel({
         subtitle={`${system.about} Provided by the engine, one of each, always there. An orchestration calls it the same way it calls a module.`}
       />
       <Section title="What it offers">
-        <FaceRows face={{ ...system, children: {} }} />
+        <FaceRows
+          face={{ ...system, children: {} }}
+          nothing="Nothing to call."
+        />
       </Section>
     </>
   );

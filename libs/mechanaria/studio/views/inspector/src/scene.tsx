@@ -1,4 +1,5 @@
 import { Chip } from "@slotbench/ui/chip";
+import { own } from "mechanaria-studio-editing/core";
 import type { StudioElement } from "mechanaria-studio-editing/scenes";
 import type { Studio } from "mechanaria-studio-editing/studio";
 import { Icon } from "mechanaria-studio-parts/icon";
@@ -33,8 +34,9 @@ function OnStage({
     [preview],
   );
   const read = () => {
-    const { picture, step, onStage } = preview.read();
-    if (picture === "none") return "";
+    const { round, step, onStage } = preview.read();
+    // As the Round tab: nothing is drawn before the preview has its round.
+    if (round === undefined) return "";
     const at = onStage.indexOf(scene);
     const place =
       at < 0 ? "No" : `Yes, ${at + 1} of ${onStage.length} from the front`;
@@ -57,9 +59,8 @@ export function ScenePanel({
 }) {
   const { game } = useReadable(studio.document);
   const scenes = useReadable(studio.scenes);
-  const found = Object.hasOwn(scenes, scene) ? scenes[scene] : undefined;
-  const plays =
-    (Object.hasOwn(game.scenes, scene) && game.scenes[scene]?.plays) || [];
+  const found = own(scenes, scene);
+  const plays = own(game.scenes, scene)?.plays ?? [];
   return (
     <>
       <Heading
@@ -80,6 +81,7 @@ export function ScenePanel({
       </Section>
       <Section
         title="Plays while on stage"
+        className="studio-inspector-ruled"
         aside={
           <Chip title="Kept in the game document, keyed by this scene, so Scenaria's file stays visual">
             game document
@@ -87,9 +89,7 @@ export function ScenePanel({
         }
       >
         {plays.map((sound) => {
-          const title =
-            (Object.hasOwn(game.sounds, sound) && game.sounds[sound]?.title) ||
-            sound;
+          const title = own(game.sounds, sound)?.title ?? sound;
           const target = { kind: "sound", sound } as const;
           return (
             <div className="studio-inspector-sound" key={sound}>
@@ -116,7 +116,7 @@ export function ScenePanel({
             plays a sound.
           </Note>
         )}
-        <Note className="studio-inspector-reference-note">
+        <Note className="studio-inspector-after-rows">
           These start when the scene comes on stage and stop when it leaves.
           Each sound is still defined once, in the bank.
         </Note>

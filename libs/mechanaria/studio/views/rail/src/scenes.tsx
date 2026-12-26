@@ -1,5 +1,6 @@
 import { Button } from "@slotbench/ui/button";
 import { chipClassName } from "@slotbench/ui/chip";
+import { own } from "mechanaria-studio-editing/core";
 import { marksFor } from "mechanaria-studio-editing/marks";
 import { elementKey, railLinks } from "mechanaria-studio-editing/rail-links";
 import type { StudioElement } from "mechanaria-studio-editing/scenes";
@@ -160,7 +161,7 @@ export function Scenes({ studio }: { readonly studio: Studio }) {
     const off = sceneIds.filter((id) => !on.includes(id));
     return [...on, ...off].map((scene, index): RailNode => {
       const target: Target = { kind: "scene", scene };
-      const sounds = game.scenes[scene]?.plays ?? [];
+      const sounds = own(game.scenes, scene)?.plays ?? [];
       return {
         id: targetId(target),
         target,
@@ -201,7 +202,7 @@ export function Scenes({ studio }: { readonly studio: Studio }) {
           ),
         }),
         children:
-          scenes[scene]?.elements.map((element) =>
+          own(scenes, scene)?.elements.map((element) =>
             elementRow(scene, element),
           ) ?? [],
       };
