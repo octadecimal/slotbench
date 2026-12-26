@@ -81,3 +81,28 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.studio-inspector-panel .ui-key-value-row .ui-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+}
+
+.studio-inspector-math {
+  color: var(--color-emotiona);
+}
+
+.studio-inspector-scenaria {
+  color: var(--color-scenaria);
+}
+
+/* A game's names need not hold a space. */
+.studio-inspector-panel .ui-key-value-row,
+.studio-inspector-panel .ui-check-row {
+  overflow-wrap: anywhere;
+}
+
+.studio-inspector-panel .ui-key-value-row code {
+  font-family: var(--font-mono);
+}

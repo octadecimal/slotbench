@@ -16,7 +16,6 @@ describe("the selection", () => {
     const first = studio.selection.read();
     expect(first).toEqual({ selected: { kind: "game" } });
 
-    studio.selection.select({ kind: "game" });
     expect(studio.selection.read()).toBe(first);
 
     studio.selection.select(lamp);
@@ -88,14 +87,30 @@ describe("the selection", () => {
     expect(studio.selection.read()).toEqual({ selected: { kind: "game" } });
   });
 
-  it("does not mind the order of a target's keys", async () => {
+  it("tells of the same target when it is selected again", async () => {
     const { studio } = await openStandIn();
-    studio.selection.select({ kind: "element", scene: "main", element: "a" });
+    studio.selection.select(lamp);
     const first = studio.selection.read();
+    let told = 0;
+    studio.selection.subscribe(() => told++);
 
-    studio.selection.select({ element: "a", scene: "main", kind: "element" });
+    studio.selection.select(lamp);
 
-    expect(studio.selection.read()).toBe(first);
+    expect(told).toBe(1);
+    expect(studio.selection.read().selected).toEqual(first.selected);
+    expect(studio.selection.read().selected).not.toBe(first.selected);
+  });
+
+  it("opens the problems and keeps what is selected", async () => {
+    const { studio } = await openStandIn();
+    studio.selection.select(lamp);
+
+    studio.selection.open({ kind: "problems" });
+
+    expect(studio.selection.read()).toEqual({
+      selected: lamp,
+      opened: { kind: "problems" },
+    });
   });
 
   it("keeps what a listener of the document selects while a pick is answered", async () => {

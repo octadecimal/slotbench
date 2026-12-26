@@ -35,10 +35,9 @@ export function createSelection(
     return true;
   };
 
+  // The same again is told too: it was pressed, and its panel may be hidden.
   const select = (target: Target) => {
-    const now = state.read();
-    if (sameTarget(now.selected, target)) return;
-    state.set({ ...now, selected: target });
+    state.set({ ...state.read(), selected: { ...target } });
   };
 
   return {
@@ -49,12 +48,15 @@ export function createSelection(
     },
     open(target) {
       if (answered(target)) return;
+      // The list of problems is about the whole game. What is selected stays.
+      const selected =
+        target.kind === "problems" ? state.read().selected : target;
       if (!canOpen(target)) {
-        select(target);
+        select(selected);
         return;
       }
       // A new object each time, so that the view comes to the front again.
-      state.set({ ...state.read(), selected: target, opened: { ...target } });
+      state.set({ ...state.read(), selected, opened: { ...target } });
     },
     canOpen,
     startPick(pick) {
@@ -65,11 +67,4 @@ export function createSelection(
       if (pick) state.set(rest);
     },
   };
-}
-
-/** Whether two name the same thing, whatever the order of their keys. */
-function sameTarget(left: Target, right: Target): boolean {
-  const key = (target: Target) =>
-    JSON.stringify(Object.entries(target).toSorted());
-  return key(left) === key(right);
 }
