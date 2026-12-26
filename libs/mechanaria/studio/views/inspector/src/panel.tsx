@@ -1,5 +1,5 @@
 import { Chip } from "@slotbench/ui/chip";
-import type { Face } from "mechanaria-studio-editing/core";
+import type { Face, Game } from "mechanaria-studio-editing/core";
 import { Icon, type IconName } from "mechanaria-studio-parts/icon";
 import { FaceRow, Note } from "mechanaria-studio-parts/inspector";
 import type { ReactNode } from "react";
@@ -42,6 +42,17 @@ export function Heading({
 
 export function countOf(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? "" : "s"}`;
+}
+
+/** The revisions that the linked scenes are at. Nothing where no scene is linked. */
+export function revisionsOf(scenes: Game["scenes"]): string | undefined {
+  const revisions = [
+    ...new Set(Object.values(scenes).map(({ revision }) => revision)),
+  ];
+  if (revisions.length === 0) return undefined;
+  return revisions.length === 1
+    ? `rev ${revisions[0] ?? ""}`
+    : countOf(revisions.length, "revision");
 }
 
 export function FaceRows({

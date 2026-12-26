@@ -1,0 +1,46 @@
+{
+  "$schema": "../../../../../node_modules/nx/schemas/project-schema.json",
+  "name": "mechanaria-studio-problems",
+  "tags": ["product:mechanaria", "type:view", "side:frontend"],
+  "namedInputs": {
+    "library": ["{projectRoot}/**/*", "{workspaceRoot}/tsconfig.base.json"]
+  },
+  "targets": {
+    "format": {
+      "command": "prettier --check .",
+      "cache": true,
+      "inputs": ["library", "^library"],
+      "outputs": [],
+      "options": {
+        "cwd": "{projectRoot}"
+      }
+    },
+    "lint": {
+      "command": "eslint .",
+      "cache": true,
+      "inputs": ["library", "^library"],
+      "outputs": [],
+      "options": {
+        "cwd": "{projectRoot}"
+      }
+    },
+    "typecheck": {
+      "command": "tsc && tsc --project tsconfig.src.json",
+      "cache": true,
+      "inputs": ["library", "^library"],
+      "outputs": [],
+      "options": {
+        "cwd": "{projectRoot}"
+      }
+    },
+    "test": {
+      "command": "vitest run",
+      "cache": true,
+      "inputs": ["library", "^library"],
+      "outputs": [],
+      "options": {
+        "cwd": "{projectRoot}"
+      }
+    }
+  }
+}

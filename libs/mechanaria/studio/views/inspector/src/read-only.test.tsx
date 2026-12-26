@@ -215,3 +215,21 @@ it("counts the game's scenes and their elements", async () => {
     screen.getAllByText("Scenes", { exact: true })[1]?.parentElement,
   ).toHaveTextContent("Scenes1");
 });
+
+it("says nothing about revisions where no scene is linked", async () => {
+  const { studio } = await openStandIn();
+  // The stand-in's modules need a scene, so the test brings a game without one.
+  const state = studio.document.read();
+  const unlinked = { ...state, game: { ...state.game, scenes: {} } };
+  const without = {
+    ...studio,
+    document: { ...studio.document, read: () => unlinked },
+  };
+  without.selection.select({ kind: "scenes" });
+  render(<Inspector studio={without} />);
+  expect(
+    screen.getByText("The source of truth for how the game looks."),
+  ).toBeVisible();
+  act(() => without.selection.select({ kind: "game" }));
+  expect(row("Scenes")?.lastElementChild).toHaveTextContent(/^Scenaria$/);
+});

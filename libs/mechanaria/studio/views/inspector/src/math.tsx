@@ -12,7 +12,7 @@ export function MathPanel({ studio }: { readonly studio: Studio }) {
   return (
     <>
       <Heading
-        mark={<Dot className="studio-inspector-math-dot" aria-hidden="true" />}
+        mark={<Dot className="studio-inspector-math" aria-hidden="true" />}
         title="Math package"
         badge="Emotiona"
         badgeClass="studio-inspector-math-chip"

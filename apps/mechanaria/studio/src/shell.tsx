@@ -7,7 +7,7 @@ import { Dock } from "mechanaria-studio-parts/dock";
 import type { DockMode } from "mechanaria-studio-parts/dock";
 import { CheckMark } from "mechanaria-studio-parts/inspector";
 import { useReadable } from "mechanaria-studio-parts/use-readable";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode, Ref } from "react";
 import { FileNotice } from "./file-notice.tsx";
 import { PlayRound } from "./play-round.tsx";
@@ -43,10 +43,22 @@ export function Shell({
   useEffect(() => {
     if (!studio) return;
     const { selection } = studio;
-    let last = selection.read().opened;
+    let { opened: last, selected: before } = selection.read();
     return selection.subscribe(() => {
-      const { opened } = selection.read();
-      if (!opened || opened === last) return;
+      const { opened, selected } = selection.read();
+      const chosen = selected !== before;
+      before = selected;
+      if (!opened || opened === last) {
+        // What is selected shows again, over another tab of the inspector.
+        const view =
+          chosen &&
+          views.find(
+            (view) =>
+              view.place === "inspector" && view.opens?.(selected, studio),
+          );
+        if (view) setActive((now) => ({ ...now, inspector: view.id }));
+        return;
+      }
       last = opened;
       const matches: Partial<Record<View["place"], string>> = {};
       for (const view of views) {
@@ -63,6 +75,15 @@ export function Shell({
       );
     });
   }, [studio, views]);
+
+  // Opening from one tab can show another. The focus goes along to its tab.
+  useLayoutEffect(() => {
+    const panel = document.activeElement?.closest('[role="tabpanel"][hidden]');
+    const id = panel?.getAttribute("aria-labelledby");
+    if (!id) return;
+    const tabs = document.getElementById(id)?.parentElement;
+    tabs?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+  }, [active]);
 
   const forPlace = (place: View["place"]) =>
     studio
@@ -225,12 +246,13 @@ function GameBar({
     reading: { errors },
   } = useReadable(studio.document);
   const revisions = Object.entries(game.scenes);
+  const errorCount = errors.length
+    ? `${errors.length} error${errors.length === 1 ? "" : "s"}`
+    : "No errors";
   const issueCount = (
     <>
       <CheckMark status={errors.length ? "error" : "ok"} aria-hidden="true" />
-      {errors.length
-        ? `${errors.length} error${errors.length === 1 ? "" : "s"}`
-        : "No errors"}
+      {errorCount}
     </>
   );
   const problemTarget = { kind: "problems" } as const;
@@ -265,6 +287,10 @@ function GameBar({
         </SourceLink>
       </div>
       <SaveControls file={studio.document} saveButton={saveButton} />
+      {/* Says the count when it changes, which a button does not. */}
+      <span className="ui-sr-only" role="status">
+        {errorCount}
+      </span>
       {studio.selection.canOpen(problemTarget) ? (
         <Button
           className="studio-issues"
@@ -273,9 +299,7 @@ function GameBar({
           {issueCount}
         </Button>
       ) : (
-        <span className="studio-issues" role="status">
-          {issueCount}
-        </span>
+        <span className="studio-issues">{issueCount}</span>
       )}
       <PlayRound studio={studio} />
     </>
