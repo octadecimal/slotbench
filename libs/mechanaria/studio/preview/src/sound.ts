@@ -7,7 +7,7 @@ import {
   decodeSound,
 } from "mechanaria-engine-frontend/systems/audio";
 import type { PageStage } from "mechanaria-engine-frontend/systems/stage";
-import type { Game } from "mechanaria-studio-editing/core";
+import { own, type Game } from "mechanaria-studio-editing/core";
 import type { SoundFiles } from "mechanaria-studio-editing/sounds";
 
 /** One set of decoded files and two outputs, owned by the preview page. */
@@ -77,9 +77,12 @@ export function previewSound(
     for (const listener of listeners) listener();
   };
   let request = 0;
+  /** The sound that the bank was last asked for, while it loads or plays. */
+  let asked: string | undefined;
   let end: (() => void) | undefined;
   const stopBank = () => {
     request += 1;
+    asked = undefined;
     end?.();
     end = undefined;
     playing();
@@ -88,6 +91,7 @@ export function previewSound(
     unlock();
     stopBank();
     if (!output) return;
+    asked = id;
     const wanted = request;
     const { context, bank } = output;
     const sound = latest && Object.hasOwn(latest, id) ? latest[id] : undefined;
@@ -104,6 +108,7 @@ export function previewSound(
         source.removeEventListener("ended", finish);
         source.disconnect();
         end = undefined;
+        asked = undefined;
         playing();
       };
       source.addEventListener("ended", finish);
@@ -136,6 +141,9 @@ export function previewSound(
     unlock,
     show: (game: Game) => {
       latest = game.sounds;
+      // A sound that the game lost has no row left to stop it from. Its file is the
+      // manifest's, which stays for as long as this preview.
+      if (asked !== undefined && own(latest, asked) === undefined) stopBank();
     },
     build: async (game: Game, stage: PageStage, assets: Assets) => {
       const { sounds: gameSounds, scenes } = game;

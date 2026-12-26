@@ -1,6 +1,7 @@
 // The studio that every view's tests use. Its document and selection are the real ones.
 // Its preview, storage and sounds only record what was asked.
 import type { Json } from "mechanaria-engine-core/contract";
+import { audio } from "mechanaria-engine-core/systems/frontend/audio";
 import type { World } from "mechanaria-engine-core/document";
 import { openStudio } from "../open-studio/index.ts";
 import type { Mark, Preview, PreviewState } from "../preview/index.ts";
@@ -20,6 +21,9 @@ import {
 
 export * from "./game.ts";
 export * from "./groups.ts";
+
+/** The audio system, for a test with an orchestration that plays. */
+export const standInAudio = audio.descriptor;
 
 export type PreviewCall =
   | { readonly asked: "show"; readonly game: Parameters<Preview["show"]>[0] }

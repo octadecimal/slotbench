@@ -290,9 +290,12 @@ export function CheckRow({
   title,
   children,
   actions,
+  hideMark = false,
   className,
   ...props
 }: Omit<ComponentPropsWithRef<"div">, "children" | "title"> & {
+  /** The title says all that the mark does, so it is not read out. */
+  readonly hideMark?: boolean;
   readonly status: CheckStatus;
   readonly title?: string;
   readonly children: ReactNode;
@@ -303,7 +306,7 @@ export function CheckRow({
       {...props}
       className={["ui-check-row", className].filter(Boolean).join(" ")}
     >
-      <CheckMark status={status} />
+      <CheckMark status={status} {...(hideMark && { "aria-hidden": true })} />
       <div>
         {title && <strong>{title}</strong>}
         {children}

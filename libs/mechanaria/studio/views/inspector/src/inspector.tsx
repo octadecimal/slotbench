@@ -1,5 +1,4 @@
-import { useRef } from "react";
-import { own } from "mechanaria-studio-editing/core";
+import { useEffect, useRef, type RefObject } from "react";
 import type { Target } from "mechanaria-studio-editing/selection";
 import type { Studio } from "mechanaria-studio-editing/studio";
 import { nodeAt } from "mechanaria-studio-editing/reading";
@@ -15,6 +14,7 @@ import { OrchestrationPanel } from "./orchestration.tsx";
 import { Heading } from "./panel.tsx";
 import { ScenePanel } from "./scene.tsx";
 import { ScenesPanel } from "./scenes.tsx";
+import { SoundPanel } from "./sound.tsx";
 import { SystemPanel } from "./system.tsx";
 
 export function opensInspector(target: Target): boolean {
@@ -26,6 +26,7 @@ export function opensInspector(target: Target): boolean {
     "system",
     "math",
     "scenes",
+    "sound",
     "orchestration",
     "block",
   ].includes(target.kind);
@@ -38,7 +39,7 @@ function SelectedPanel({
   readonly studio: Studio;
   readonly target: Target;
 }) {
-  const { game, reading } = useReadable(studio.document);
+  const { reading } = useReadable(studio.document);
   switch (target.kind) {
     case "module": {
       const node = nodeAt(reading.top, target.path);
@@ -58,11 +59,7 @@ function SelectedPanel({
     case "system":
       return <SystemPanel studio={studio} name={target.name} />;
     case "sound":
-      return (
-        <Heading
-          title={own(game.sounds, target.sound)?.title ?? target.sound}
-        />
-      );
+      return <SoundPanel studio={studio} id={target.sound} />;
     case "orchestration":
       return <OrchestrationPanel studio={studio} at={target.at} />;
     case "block":
@@ -76,9 +73,47 @@ function SelectedPanel({
   }
 }
 
+/**
+ * A focused control of the inspector can go away: another panel opens, or a change of the
+ * game removes it. The focus then stays with the panel. It is noted when it moves, because
+ * a control that goes says nothing. A press or a focus elsewhere lets go of it.
+ */
+function useKeptFocus(panel: RefObject<HTMLDivElement | null>): void {
+  useEffect(() => {
+    const inspector = panel.current;
+    if (!inspector) return;
+    const page = inspector.ownerDocument;
+    let held: Node | null = null;
+    const follow = ({ target }: Event) => {
+      held =
+        target instanceof Node && inspector.contains(target) ? target : null;
+    };
+    const letGo = ({ target }: Event) => {
+      if (!(target instanceof Node && inspector.contains(target))) held = null;
+    };
+    page.addEventListener("focusin", follow);
+    page.addEventListener("pointerdown", letGo, true);
+    const changes = new MutationObserver(() => {
+      if (!held || held.isConnected) return;
+      held = null;
+      const active = page.activeElement;
+      if (!active || active === page.body) {
+        inspector.focus({ preventScroll: true });
+      }
+    });
+    changes.observe(inspector, { childList: true, subtree: true });
+    return () => {
+      page.removeEventListener("focusin", follow);
+      page.removeEventListener("pointerdown", letGo, true);
+      changes.disconnect();
+    };
+  }, [panel]);
+}
+
 export function Inspector({ studio }: { readonly studio: Studio }) {
   const { selected, pick } = useReadable(studio.selection);
   const panel = useRef<HTMLDivElement>(null);
+  useKeptFocus(panel);
   const cancel = () => {
     const origin = panel.current?.querySelector<HTMLButtonElement>(
       "[data-inspector-pick]",
@@ -108,7 +143,12 @@ export function Inspector({ studio }: { readonly studio: Studio }) {
           Pick the element for <b>{pick.title}</b>.
         </PickingBanner>
       )}
-      <SelectedPanel studio={studio} target={selected} />
+      {/* Each target gets its own controls, so that none turns into another's. */}
+      <SelectedPanel
+        key={JSON.stringify(selected)}
+        studio={studio}
+        target={selected}
+      />
     </div>
   );
 }
