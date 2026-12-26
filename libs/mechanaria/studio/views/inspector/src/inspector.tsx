@@ -97,7 +97,9 @@ function useKeptFocus(panel: RefObject<HTMLDivElement | null>): void {
       if (!held || held.isConnected) return;
       held = null;
       const active = page.activeElement;
-      if (!active || active === page.body) inspector.focus();
+      if (!active || active === page.body) {
+        inspector.focus({ preventScroll: true });
+      }
     });
     changes.observe(inspector, { childList: true, subtree: true });
     return () => {

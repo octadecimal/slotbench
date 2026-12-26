@@ -194,7 +194,19 @@
   }
 }
 
-/* In a narrow dock the table takes only what it needs, and the drawing goes. */
+/* Seven or more would be slivers in any dock. */
+.sound-bank-uses[data-uses="7"] li:not(:first-child, .sound-bank-more) {
+  display: none;
+}
+
+.sound-bank-uses[data-uses="7"] .sound-bank-more {
+  display: flex;
+}
+
+/*
+ * In a narrow dock the table takes only what it needs, the drawing goes, and a long
+ * name is cut sooner, so that the uses keep their room.
+ */
 @container sound-bank (max-width: 699px) {
   .sound-bank {
     min-width: 0;
@@ -202,6 +214,10 @@
 
   .sound-bank-wave {
     display: none;
+  }
+
+  .sound-bank-name > span {
+    max-width: 96px;
   }
 }
 

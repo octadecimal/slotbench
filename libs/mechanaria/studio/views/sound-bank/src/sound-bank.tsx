@@ -176,7 +176,7 @@ function Uses({ uses }: { readonly uses: readonly SoundUse[] }) {
   const rest = uses.slice(1).map(spoken).join(", ");
   return (
     <div className="sound-bank-room">
-      <ul className="sound-bank-uses" data-uses={Math.min(uses.length, 6)}>
+      <ul className="sound-bank-uses" data-uses={Math.min(uses.length, 7)}>
         {uses.map((use, index) => (
           <li key={JSON.stringify([use.by, use.title, use.part, use.target])}>
             <Chip

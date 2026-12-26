@@ -1,4 +1,5 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import { z } from "zod";
 
 declare global {
   interface Window {
@@ -163,5 +164,80 @@ for (const [width, chips] of [
         .getByRole("tabpanel")
         .evaluate((list) => list.scrollWidth - list.clientWidth),
     ).toBe(0);
+  });
+}
+
+/** Gives Button click a long title and twelve more users, fifteen in all. */
+async function crowd(page: Page, title: string) {
+  await page.route("**/game-file", async (route) => {
+    const response = await route.fetch();
+    const body = z
+      .looseObject({
+        document: z.looseObject({
+          sounds: z.record(z.string(), z.looseObject({})),
+          frontend: z.looseObject({
+            orchestrations: z.record(z.string(), z.unknown()),
+          }),
+        }),
+      })
+      .parse(await response.json());
+    const { sounds, frontend } = body.document;
+    sounds["button-click"] = {
+      ...sounds["button-click"],
+      title,
+      kind: "ambience",
+      loops: true,
+    };
+    for (let index = 0; index < 12; index += 1) {
+      frontend.orchestrations[`extra${index}`] = {
+        title: `Extra ${index}`,
+        on: { round: "round-started" },
+        do: [
+          {
+            block: "call",
+            target: "audio",
+            trigger: "play",
+            with: { sound: { value: "button-click" } },
+          },
+        ],
+      };
+    }
+    await route.fulfill({ response, json: body });
+  });
+}
+
+for (const width of [1920, 1180]) {
+  test(`at ${width}px many uses and a long name leave room for "+14"`, async ({
+    page,
+  }) => {
+    const title = "Coinshower".repeat(5);
+    await crowd(page, title);
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto("/");
+    const dock = page.getByRole("region", { name: "Dock" });
+    await dock.getByRole("tab", { name: /^Sound bank/ }).click();
+    const row = dock.getByRole("row", { name: new RegExp(`^${title}`) });
+    await expect(row.getByText("+14", { exact: true })).toBeVisible();
+    await expect(
+      row.locator("li:not(.sound-bank-more) .ui-chip:visible"),
+    ).toHaveCount(1);
+    const cut = await dock.getByRole("tabpanel").evaluate((list) => {
+      const more = [...list.querySelectorAll(".sound-bank-more .ui-chip")].find(
+        (chip) => chip.textContent.startsWith("+14"),
+      );
+      const room = more?.closest("td");
+      const header = list.querySelector("th:nth-child(4)");
+      return {
+        sideways: list.scrollWidth - list.clientWidth,
+        more:
+          !more || !room
+            ? undefined
+            : more.getBoundingClientRect().right >
+              room.getBoundingClientRect().right,
+        // One line of a header is 32px and its border.
+        wrapped: !header || header.getBoundingClientRect().height > 40,
+      };
+    });
+    expect(cut).toEqual({ sideways: 0, more: false, wrapped: false });
   });
 }
