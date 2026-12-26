@@ -1,7 +1,17 @@
 import { expect, it } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
-import { jsonSchema, type Problem } from "mechanaria-engine-core/contract";
-import { checkGame, type Game } from "mechanaria-engine-core/document";
+import {
+  createRunning,
+  defineGroup,
+  defineModule,
+  jsonSchema,
+  type Problem,
+} from "mechanaria-engine-core/contract";
+import {
+  checkGame,
+  gameSchema,
+  type Game,
+} from "mechanaria-engine-core/document";
 import { checkMathFacts } from "mechanaria-engine-core/math";
 import { z } from "zod";
 import {
@@ -9,7 +19,14 @@ import {
   pocketWorld,
 } from "../create-document/samples.test-support.ts";
 import { read } from "../reading/index.ts";
-import { openStandIn, standInGame } from "../stand-in/index.ts";
+import type { Target } from "../selection/index.ts";
+import {
+  openStandIn,
+  standInGame,
+  standInMath,
+  standInScenes,
+  standInWorld,
+} from "../stand-in/index.ts";
 import { checksOf, issuesOf } from "./index.ts";
 
 const folder = new URL(
@@ -79,88 +96,134 @@ function sample(name: string) {
 }
 
 const orchestration = "Show the orchestration";
+const unanswered =
+  "The math package records this event. The game cannot run until it is answered.";
 
-/** By sample, the title of its row and what the row's first button says. */
-const rows: Readonly<Record<string, readonly [string, string?]>> = {
-  "rule-06-inside-a-group": [
-    "Probe · names something it cannot reach",
-    orchestration,
-  ],
-  "rule-18-element-not-in-its-scene": [
-    "Label · names something the game does not have",
-    "Show the module",
-  ],
-  "rule-18-moves-an-element-of-no-scene": [
-    "Probe · names something the game does not have",
-    orchestration,
-  ],
-  "rule-18-plays-no-sound": [
-    "Probe · names something the game does not have",
-    orchestration,
-  ],
-  "rule-18-sets-no-element": [
-    "Probe · names something the game does not have",
-    orchestration,
-  ],
-  "rule-18-sets-no-scene": [
-    "Probe · names something the game does not have",
-    orchestration,
-  ],
-  "rule-18-sets-no-sound": [
-    "Probe · names something the game does not have",
-    orchestration,
-  ],
-  "rule-18-starts-with-no-element": [
-    "The game · names something the game does not have",
-  ],
-  "rule-18-starts-with-no-scene": [
-    "The game · names something the game does not have",
-  ],
-  "rule-18-starts-with-no-sound": [
-    "The game · names something the game does not have",
-  ],
-  "rule-30-nothing-to-fill-a-reference": [
-    "Label · value is not set",
-    "Show the module",
-  ],
-  "rule-50-another-math": [
-    "The game is made for another math",
-    "Show the math",
-  ],
-  "rule-51-nothing-answers": [
-    "Drawn has no orchestration",
-    "Show on the mode map",
-  ],
-  "rule-51-only-claimed": [
-    "Award applied has no orchestration",
-    "Show on the mode map",
-  ],
-  "rule-52-no-such-symbol": [
-    "Answer · compares a symbol that the math does not have",
-    orchestration,
-  ],
-  "rule-53-another-grid": [
-    "Scene table · does not fit the math's grid",
-    "Show the scene",
-  ],
-  "rule-54-drawn-by-code": ["Label draws in code", "Show the module"],
-  "rule-55-reads-what-is-kept": [
-    "Answer · may differ after a jump",
-    orchestration,
-  ],
-  "rule-56-branches-differ": [
-    "Answer · may differ after a jump",
-    orchestration,
-  ],
-  "rule-57-answers-to-one-trigger": [
-    "Answer · may differ after a jump",
-    orchestration,
-  ],
-  "rule-57-at-the-same-time": [
-    "Answer · may differ after a jump",
-    orchestration,
-  ],
-  "rule-57-nobody-waits": ["Answer · may differ after a jump", orchestration],
+interface Row {
+  readonly title: string;
+  /** What the first button says, when there is one. */
+  readonly show?: string;
+  readonly target?: Target;
+  /** The core's own words, when left out. */
+  readonly text?: string;
+}
+
+/** By sample, its row. */
+const rows: Readonly<Record<string, Row>> = {
+  "rule-06-inside-a-group": {
+    title: "Probe · names something it cannot reach",
+    show: orchestration,
+    target: {
+      kind: "orchestration",
+      at: "frontend/children/intro/group/orchestrations/probe",
+    },
+  },
+  "rule-18-element-not-in-its-scene": {
+    title: "Label · names something the game does not have",
+    show: "Show the module",
+    target: { kind: "module", path: "frontend/children/win/" },
+  },
+  "rule-18-moves-an-element-of-no-scene": {
+    title: "Probe · names something the game does not have",
+    show: orchestration,
+    target: { kind: "orchestration", at: "frontend/orchestrations/drawn" },
+  },
+  "rule-18-plays-no-sound": {
+    title: "Probe · names something the game does not have",
+    show: orchestration,
+    target: { kind: "orchestration", at: "frontend/orchestrations/drawn" },
+  },
+  "rule-18-sets-no-element": {
+    title: "Probe · names something the game does not have",
+    show: orchestration,
+    target: { kind: "orchestration", at: "frontend/orchestrations/drawn" },
+  },
+  "rule-18-sets-no-scene": {
+    title: "Probe · names something the game does not have",
+    show: orchestration,
+    target: { kind: "orchestration", at: "frontend/orchestrations/drawn" },
+  },
+  "rule-18-sets-no-sound": {
+    title: "Probe · names something the game does not have",
+    show: orchestration,
+    target: { kind: "orchestration", at: "frontend/orchestrations/drawn" },
+  },
+  "rule-18-starts-with-no-element": {
+    title: "The game · names something the game does not have",
+  },
+  "rule-18-starts-with-no-scene": {
+    title: "The game · names something the game does not have",
+  },
+  "rule-18-starts-with-no-sound": {
+    title: "The game · names something the game does not have",
+  },
+  "rule-30-nothing-to-fill-a-reference": {
+    title: "Label · value is not set",
+    show: "Show the module",
+    target: { kind: "module", path: "frontend/children/win/" },
+    text: 'Pick an element. Nothing under the root is called "value".',
+  },
+  "rule-50-another-math": {
+    title: "The game is made for another math",
+    show: "Show the math",
+    target: { kind: "math" },
+  },
+  "rule-51-nothing-answers": {
+    title: "Drawn has no orchestration",
+    show: "Show on the mode map",
+    target: { kind: "mode-map" },
+    text: unanswered,
+  },
+  "rule-51-only-claimed": {
+    title: "Award applied has no orchestration",
+    show: "Show on the mode map",
+    target: { kind: "mode-map" },
+    text: `${unanswered} It is claimed, but one that no claim reaches would be passed over.`,
+  },
+  "rule-52-no-such-symbol": {
+    title: "Answer · compares a symbol that the math does not have",
+    show: orchestration,
+    target: { kind: "orchestration", at: "frontend/orchestrations/win" },
+  },
+  "rule-53-another-grid": {
+    title: "Scene table · does not fit the math's grid",
+    show: "Show the scene",
+    target: { kind: "scene", scene: "table" },
+  },
+  "rule-54-drawn-by-code": {
+    title: "Label draws in code",
+    show: "Show the module",
+    target: { kind: "module", path: "frontend/children/win/" },
+    text: "The text until Scenaria has a text element.",
+  },
+  "rule-55-reads-what-is-kept": {
+    title: "Answer · may differ after a jump",
+    show: orchestration,
+    target: { kind: "orchestration", at: "frontend/orchestrations/start" },
+  },
+  "rule-56-branches-differ": {
+    title: "Answer · may differ after a jump",
+    show: orchestration,
+    target: { kind: "orchestration", at: "frontend/orchestrations/start" },
+  },
+  "rule-57-answers-to-one-trigger": {
+    title: "Answer · may differ after a jump",
+    show: orchestration,
+    target: {
+      kind: "orchestration",
+      at: "frontend/children/box/group/orchestrations/quick",
+    },
+  },
+  "rule-57-at-the-same-time": {
+    title: "Answer · may differ after a jump",
+    show: orchestration,
+    target: { kind: "orchestration", at: "frontend/orchestrations/start" },
+  },
+  "rule-57-nobody-waits": {
+    title: "Answer · may differ after a jump",
+    show: orchestration,
+    target: { kind: "orchestration", at: "frontend/orchestrations/start" },
+  },
 };
 
 it("has a row for every sample of the core's check that can be opened", () => {
@@ -171,21 +234,21 @@ it("has a row for every sample of the core's check that can be opened", () => {
   expect(opened).toEqual(Object.keys(rows));
 });
 
-it.each(Object.entries(rows))("lists %s", (name, [title, show]) => {
+it.each(Object.entries(rows))("lists %s", (name, expected) => {
   const found = sample(name);
   if (!found) throw new Error("The sample does not open.");
   const { fails, reading, issues } = found;
   const problem = [...reading.errors, ...reading.warnings].find(
     ({ rule, at }) => rule === fails.rule && at === fails.at,
   );
-  expect(problem).toBeDefined();
-  const row = issues.find((issue) => issue.title === title);
+  if (!problem) throw new Error("The core does not find it.");
+  const row = issues.find((issue) => issue.title === expected.title);
   expect(row?.severity).toBe(
-    reading.errors.some(({ rule }) => rule === fails.rule)
-      ? "error"
-      : "warning",
+    reading.errors.includes(problem) ? "error" : "warning",
   );
-  expect(row?.places[0]?.show).toBe(show);
+  expect(row?.text).toBe(expected.text ?? problem.message);
+  expect(row?.places[0]?.show).toBe(expected.show);
+  expect(row?.places[0]?.target).toEqual(expected.target);
 });
 
 /** The list of the stand-in game with problems of the test's own. */
@@ -352,17 +415,32 @@ it("works the list out once for each reading", async () => {
   expect(issuesOf(state)).toBe(issuesOf(state));
 });
 
-it("counts the references that are unset and those that are lost", async () => {
+it("counts only references as unset or lost", async () => {
   const { studio } = await openStandIn();
   const { game, reading } = studio.document.read();
-  const at = (rule: number, at: string) => ({ rule, at, message: "Why." });
+  const at = (rule: number, at: string, message = "Why.") => ({
+    rule,
+    at,
+    message,
+  });
+  const inside = (where: string) => `Inside it, at ${where}: Why.`;
   expect(
     checksOf(game, {
       ...reading,
       warnings: [at(30, `${link}/references/lamp.glow`)],
       errors: [
         at(18, `${link}/references/lamp.root/element`),
-        at(18, `${link}/library`),
+        at(
+          18,
+          `${link}/library`,
+          inside("children/lamp/references/root/element"),
+        ),
+        // A call inside the group with a sound that is not there.
+        at(
+          18,
+          `${link}/library`,
+          inside("orchestrations/look/do/0/with/sound"),
+        ),
         at(14, `${link}/references/nothing`),
         at(18, "stage/0"),
       ],
@@ -370,12 +448,167 @@ it("counts the references that are unset and those that are lost", async () => {
   ).toEqual({ unset: 1, lost: 2 });
 });
 
-it("says nothing of the events while a library is missing", async () => {
+/** What the core and the list say of a document of the test's own. */
+function readWith(
+  document: object,
+  { world = standInWorld, scenes = standInScenes, math = standInMath } = {},
+) {
+  const game = gameSchema.parse(jsonSchema.parse(document));
+  const reading = read({ game, world, scenes, math });
+  return { game, reading };
+}
+
+it("says nothing of the events while a library is missing", () => {
+  const { game, reading } = readWith({
+    ...standInGame,
+    frontend: {
+      ...standInGame.frontend,
+      children: { gone: { library: "stand-in-gone", version: "1.0.0" } },
+    },
+  });
+  expect(checksOf(game, reading).events).toBeUndefined();
+});
+
+it("still counts the events when an orchestration runs itself", () => {
+  const { game, reading } = readWith({
+    ...standInGame,
+    frontend: {
+      ...standInGame.frontend,
+      orchestrations: {
+        ...standInGame.frontend.orchestrations,
+        again: {
+          title: "Again",
+          do: [{ block: "run", orchestration: "again" }],
+        },
+      },
+    },
+  });
+  expect(reading.errors.map(({ rule }) => rule)).toContain(12);
+  expect(checksOf(game, reading).events).toEqual({ answered: 2, of: 2 });
+});
+
+it("keeps a scene's whole id when it holds a slash", () => {
+  const { main } = standInScenes;
+  if (!main) throw new Error("There is no scene.");
+  const id = "harbor/day";
+  const issues = issuesOf(
+    readWith(
+      {
+        ...standInGame,
+        scenes: { [id]: { revision: "1" } },
+        stage: [id],
+        frontend: { ...standInGame.frontend, children: {} },
+      },
+      { scenes: { [id]: { ...main, id, grid: { columns: 1, rows: 1 } } } },
+    ),
+  );
+  expect(issues).toContainEqual(
+    expect.objectContaining({
+      title: "Scene harbor/day · does not fit the math's grid",
+      places: [
+        { show: "Show the scene", target: { kind: "scene", scene: id } },
+      ],
+    }),
+  );
+});
+
+it("tells apart two looks of which one begins as the other", () => {
+  const drawing = (name: string, title: string, what: string) =>
+    defineModule(
+      {
+        name,
+        version: "1.0.0",
+        title,
+        about: "Draws.",
+        drawnByCode: [{ what, until: "later." }],
+      },
+      (_context, published) =>
+        createRunning(published, () => ({ triggers: {} })),
+    );
+  const issues = issuesOf(
+    readWith(
+      {
+        ...standInGame,
+        frontend: {
+          ...standInGame.frontend,
+          children: {
+            bold: { library: "stand-in-bold", version: "1.0.0" },
+            plain: { library: "stand-in-plain", version: "1.0.0" },
+          },
+        },
+      },
+      {
+        world: {
+          ...standInWorld,
+          libraries: [
+            drawing("stand-in-plain", "Plain", "Text"),
+            drawing("stand-in-bold", "Bold", "Text (bold)"),
+          ],
+        },
+      },
+    ),
+  );
+  expect(
+    issues
+      .filter(({ title }) => title.endsWith("in code"))
+      .map(({ title, places }) => [title, places[0]?.target]),
+  ).toEqual([
+    ["Bold draws in code", { kind: "module", path: "frontend/children/bold/" }],
+    [
+      "Plain draws in code",
+      { kind: "module", path: "frontend/children/plain/" },
+    ],
+  ]);
+});
+
+it("leads to an orchestration inside a library group, then to the group", () => {
+  const broken = defineGroup({
+    name: "stand-in-broken",
+    version: "1.0.0",
+    title: "Broken",
+    about: "Sets what nothing declares.",
+    orchestrations: {
+      look: {
+        title: "Look",
+        do: [{ block: "set", field: "nothing", to: { value: 1 } }],
+      },
+    },
+  });
+  const [issue] = issuesOf(
+    readWith(
+      {
+        ...standInGame,
+        frontend: {
+          ...standInGame.frontend,
+          children: {
+            broken: { library: "stand-in-broken", version: "1.0.0" },
+          },
+        },
+      },
+      { world: { ...standInWorld, libraries: [broken] } },
+    ),
+  );
+  // The core reports it at the link, so the group is as near as the list gets.
+  expect(issue?.places.map(({ target }) => target)).toEqual([
+    { kind: "module", path: "frontend/children/broken/" },
+  ]);
+});
+
+it("works the list out again for another game", async () => {
   const { studio } = await openStandIn();
   const { game, reading } = studio.document.read();
-  expect(checksOf(game, reading).events).toEqual({ answered: 2, of: 2 });
-  const missing = { rule: 13, at: `${link}/library`, message: "Gone." };
-  expect(
-    checksOf(game, { ...reading, errors: [missing] }).events,
-  ).toBeUndefined();
+  const first = issuesOf({ game, reading });
+  const sounds = {
+    ...game.sounds,
+    coin: {
+      title: "Coin",
+      kind: "effect",
+      loops: false,
+      volume: 1,
+      placeholder: false,
+    } as const,
+  };
+  expect(issuesOf({ game: { ...game, sounds }, reading })).toHaveLength(
+    first.length + 1,
+  );
 });

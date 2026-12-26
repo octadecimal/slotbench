@@ -104,6 +104,91 @@ it("leaves the focus where it went before a row goes away", async () => {
   expect(screen.getByRole("textbox")).toHaveFocus();
 });
 
+it("lets go of the focus after a press beside the list", async () => {
+  const user = userEvent.setup();
+  const { studio } = await openStandIn({ document: sound });
+  render(
+    <>
+      <p>Beside</p>
+      <Issues studio={studio} />
+    </>,
+  );
+  act(() => {
+    studio.document.run({
+      command: "clear-reference",
+      at: { link: button, name: "root" },
+    });
+  });
+  await user.click(screen.getByRole("button", { name: /Show the module/ }));
+  await user.click(screen.getByText("Beside"));
+  expect(document.body).toHaveFocus();
+  act(() => studio.document.undo());
+  expect(document.body).toHaveFocus();
+});
+
+it("skips a place that cannot be shown", async () => {
+  const user = userEvent.setup();
+  const { studio } = await openStandIn({
+    document: {
+      ...standInGame,
+      frontend: {
+        ...standInGame.frontend,
+        children: {
+          ...standInGame.frontend.children,
+          own: {
+            title: "Own",
+            group: {
+              orchestrations: {
+                look: {
+                  title: "Look",
+                  do: [{ block: "wait-for-time", ms: 1 }],
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    canOpen: ({ kind }) => kind === "module",
+  });
+  act(() => {
+    studio.document.run({
+      command: "clear-reference",
+      at: { link: "frontend/children/button", name: "root" },
+    });
+  });
+  const { game, reading } = studio.document.read();
+  const at = "frontend/children/own/group/orchestrations/look";
+  // A change cannot bring an error, so the test brings its own.
+  const broken = {
+    ...studio,
+    document: {
+      ...studio.document,
+      read: (() => {
+        const state = {
+          ...studio.document.read(),
+          game,
+          reading: {
+            ...reading,
+            errors: [{ rule: 6, at: `${at}/do/0`, message: "Why." }],
+          },
+        };
+        return () => state;
+      })(),
+    },
+  };
+  render(<Issues studio={broken} />);
+  await user.click(
+    screen.getByRole("button", {
+      name: "Show the group: Look · names something it cannot reach",
+    }),
+  );
+  expect(studio.selection.read().selected).toEqual({
+    kind: "module",
+    path: "frontend/children/own/group",
+  });
+});
+
 it("has no button where no view shows the place", async () => {
   const { studio } = await openStandIn({
     canOpen: (target) => target.kind === "problems",

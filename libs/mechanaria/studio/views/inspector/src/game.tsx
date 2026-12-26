@@ -17,11 +17,13 @@ export function GamePanel({ studio }: { readonly studio: Studio }) {
   const nodes = [...nodesIn(reading.top).values()];
   const modules = nodes.filter(({ kind }) => kind === "module").length;
   const groups = nodes.filter(({ kind }) => kind === "group").length;
-  // Those of a library group belong to its library.
-  const orchestrations = nodes
-    .filter(({ inside, library }) => !inside && !library)
-    .reduce((sum, node) => sum + node.orchestrations.length, 0);
-  const scenes = Object.values(game.scenes);
+  const orchestrations = nodes.reduce(
+    (sum, node) => sum + node.orchestrations.length,
+    0,
+  );
+  const revisions = [
+    ...new Set(Object.values(game.scenes).map(({ revision }) => revision)),
+  ];
   const checks = checksOf(game, reading);
   const { unset, lost } = checks.references;
   const issues = { kind: "problems" } as const;
@@ -34,7 +36,8 @@ export function GamePanel({ studio }: { readonly studio: Studio }) {
       />
       <Section title="Game document">
         <KeyValueRow label="Modules">
-          {modules} in {countOf(groups, "group")}
+          {modules}
+          {groups > 0 && ` in ${countOf(groups, "group")}`}
         </KeyValueRow>
         <KeyValueRow label="Orchestrations">{orchestrations}</KeyValueRow>
         <KeyValueRow label="Sound bank">
@@ -62,9 +65,10 @@ export function GamePanel({ studio }: { readonly studio: Studio }) {
             </>
           }
         >
-          {scenes.length === 1
-            ? `Scenaria rev ${scenes[0]?.revision ?? ""}`
-            : countOf(scenes.length, "scene")}
+          Scenaria{" "}
+          {revisions.length === 1
+            ? `rev ${revisions[0] ?? ""}`
+            : countOf(revisions.length, "revision")}
         </KeyValueRow>
       </Section>
       <Section title="Checks">
@@ -99,7 +103,13 @@ export function GamePanel({ studio }: { readonly studio: Studio }) {
           title="References"
         >
           {lost + unset
-            ? `${lost + unset} not set.`
+            ? `${[
+                unset && `${unset} not set`,
+                lost &&
+                  `${lost} ${lost === 1 ? "points" : "point"} at something that is gone`,
+              ]
+                .filter(Boolean)
+                .join(", ")}.`
             : "Every reference points at a scene element."}
         </CheckRow>
         <CheckRow

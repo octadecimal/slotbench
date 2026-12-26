@@ -5,7 +5,7 @@ import type { Target } from "mechanaria-studio-editing/selection";
 import type { Studio } from "mechanaria-studio-editing/studio";
 import { CheckRow, Note } from "mechanaria-studio-parts/inspector";
 import { useReadable } from "mechanaria-studio-parts/use-readable";
-import { useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 
 export function opensIssues(target: Target): boolean {
   return target.kind === "problems";
@@ -30,28 +30,26 @@ export function IssuesLabel({ studio }: { readonly studio: Studio }) {
 export function Issues({ studio }: { readonly studio: Studio }) {
   const issues = issuesOf(useReadable(studio.document));
   const list = useRef<HTMLDivElement>(null);
-  const focused = useRef(false);
+  const held = useRef<Element>(null);
 
+  // What has the focus in the list, noted before a change of the game shows.
+  useEffect(
+    () =>
+      studio.document.subscribe(() => {
+        const active = document.activeElement;
+        held.current = list.current?.contains(active) ? active : null;
+      }),
+    [studio],
+  );
   // A change can take away the row that has the focus. It then stays in the list.
   useLayoutEffect(() => {
-    if (focused.current && !list.current?.contains(document.activeElement)) {
-      list.current?.focus();
-    }
+    const was = held.current;
+    held.current = null;
+    if (was && !was.isConnected) list.current?.focus();
   }, [issues]);
 
   return (
-    <div
-      ref={list}
-      tabIndex={-1}
-      className="studio-problems"
-      onFocus={() => (focused.current = true)}
-      onBlur={(event) => {
-        // Nothing takes the focus of a row that goes away.
-        if (event.relatedTarget) {
-          focused.current = event.currentTarget.contains(event.relatedTarget);
-        }
-      }}
-    >
+    <div ref={list} tabIndex={-1} className="studio-problems">
       {issues.length === 0 ? (
         <Note>Nothing to fix.</Note>
       ) : (

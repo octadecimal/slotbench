@@ -247,12 +247,13 @@ function GameBar({
   } = useReadable(studio.document);
   const { playing, picture } = useReadable(studio.preview);
   const revisions = Object.entries(game.scenes);
+  const errorCount = errors.length
+    ? `${errors.length} error${errors.length === 1 ? "" : "s"}`
+    : "No errors";
   const issueCount = (
     <>
       <CheckMark status={errors.length ? "error" : "ok"} aria-hidden="true" />
-      {errors.length
-        ? `${errors.length} error${errors.length === 1 ? "" : "s"}`
-        : "No errors"}
+      {errorCount}
     </>
   );
   const problemTarget = { kind: "problems" } as const;
@@ -279,19 +280,20 @@ function GameBar({
         </SourceLink>
       </div>
       <SaveControls file={studio.document} saveButton={saveButton} />
-      {/* The count is said aloud when it changes, also while it is a button. */}
-      <span role="status">
-        {studio.selection.canOpen(problemTarget) ? (
-          <Button
-            className="studio-issues"
-            onClick={() => studio.selection.open(problemTarget)}
-          >
-            {issueCount}
-          </Button>
-        ) : (
-          <span className="studio-issues">{issueCount}</span>
-        )}
+      {/* Says the count when it changes, which a button does not. */}
+      <span className="ui-sr-only" role="status">
+        {errorCount}
       </span>
+      {studio.selection.canOpen(problemTarget) ? (
+        <Button
+          className="studio-issues"
+          onClick={() => studio.selection.open(problemTarget)}
+        >
+          {issueCount}
+        </Button>
+      ) : (
+        <span className="studio-issues">{issueCount}</span>
+      )}
       <Button
         variant="primary"
         disabled={errors.length > 0 || picture === "none"}

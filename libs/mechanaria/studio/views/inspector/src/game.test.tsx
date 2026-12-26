@@ -29,9 +29,6 @@ it("shows the game when nothing is selected", async () => {
     "Lamp draws in code. The rest comes from Scenaria.",
   );
   expect(screen.queryByRole("button", { name: "Show the error" })).toBeNull();
-  // The top bar's error count selects the problems. The game stays in view.
-  act(() => studio.selection.select({ kind: "problems" }));
-  expect(screen.getByRole("heading", { name: "Stand-in" })).toBeInTheDocument();
 });
 
 it("shows what is wrong and leads to the list", async () => {
@@ -61,8 +58,95 @@ it("shows what is wrong and leads to the list", async () => {
   expect(check("Sounds")).toHaveTextContent(
     "Coin shower and Drum are not used.",
   );
+  act(() => studio.selection.select({ kind: "game" }));
   await user.click(
     within(events).getByRole("button", { name: "Show the error" }),
   );
-  expect(studio.selection.read().opened).toEqual({ kind: "problems" });
+  expect(studio.selection.read()).toEqual({
+    selected: { kind: "game" },
+    opened: { kind: "problems" },
+  });
+});
+
+it("words a reference that is gone apart from one not set", async () => {
+  const { studio } = await openStandIn();
+  const { game, reading } = studio.document.read();
+  const references = "frontend/children/button/references";
+  // A change cannot bring an error, so the test brings its own.
+  const state = {
+    ...studio.document.read(),
+    game,
+    reading: {
+      ...reading,
+      warnings: [{ rule: 30, at: `${references}/root`, message: "Why." }],
+      errors: [{ rule: 18, at: `${references}/press/sound`, message: "Why." }],
+    },
+  };
+  render(
+    <Inspector
+      studio={{
+        ...studio,
+        document: { ...studio.document, read: () => state },
+      }}
+    />,
+  );
+  expect(check("References")).toHaveTextContent(
+    "1 not set, 1 points at something that is gone.",
+  );
+});
+
+it("says nothing of groups it lacks, and counts what the groups hold", async () => {
+  const { button } = standInGame.frontend.children;
+  const { studio } = await openStandIn({
+    document: {
+      ...standInGame,
+      frontend: {
+        ...standInGame.frontend,
+        children: { button },
+      },
+    },
+  });
+  render(<Inspector studio={studio} />);
+  expect(row("Modules")?.lastElementChild).toHaveTextContent(/^1$/);
+});
+
+it("counts the orchestrations inside groups", async () => {
+  const { studio } = await openStandIn({
+    document: {
+      ...standInGame,
+      frontend: {
+        ...standInGame.frontend,
+        children: {
+          ...standInGame.frontend.children,
+          own: {
+            title: "Own",
+            group: {
+              orchestrations: {
+                wait: {
+                  title: "Wait",
+                  do: [{ block: "wait-for-time", ms: 1 }],
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+  render(<Inspector studio={studio} />);
+  expect(row("Orchestrations")?.lastElementChild).toHaveTextContent(/^3$/);
+});
+
+it.each([
+  ["1", "1", "Scenaria rev 1"],
+  ["1", "2", "Scenaria 2 revisions"],
+])("names the revision of scenes at %s and %s", async (one, two, words) => {
+  const { studio } = await openStandIn({
+    document: {
+      ...standInGame,
+      scenes: { main: { revision: one }, other: { revision: two } },
+    },
+  });
+  render(<Inspector studio={studio} />);
+  expect(row("Scenes")).toHaveTextContent(words);
 });

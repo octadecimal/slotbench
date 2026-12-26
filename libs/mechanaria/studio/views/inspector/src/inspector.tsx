@@ -34,9 +34,7 @@ function SelectedPanel({
     }
     case "element":
       return <ElementPanel studio={studio} target={target} />;
-    // The top bar's error count selects the problems, which is nothing of the game.
     case "game":
-    case "problems":
       return <GamePanel studio={studio} />;
     case "scene":
       return <Heading title={target.scene} />;

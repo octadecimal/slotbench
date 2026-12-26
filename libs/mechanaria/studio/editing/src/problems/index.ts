@@ -1,8 +1,10 @@
 // Everything that is wrong or unfinished in a game, and the place of each thing.
+import { own } from "mechanaria-engine-core/document";
+import type { ResolvedGroup } from "mechanaria-engine-core/graph";
 import type { DocumentState, ModuleNode, Reading } from "../document/index.ts";
 import type { Game, Problem } from "../core/index.ts";
 import type { Target } from "../selection/index.ts";
-import { soundUses } from "../sound-uses/index.ts";
+import { oncePerReading, soundUses } from "../sound-uses/index.ts";
 
 /**
  * For each row of the module tree, what is found in it or below it. A row is a module's
@@ -81,8 +83,6 @@ const isSet = 30;
 const sameMath = 50;
 const isAnswered = 51;
 const drawnByCode = 54;
-/** A link that leads nowhere, so that what is behind it is not looked at. */
-const broken: readonly Problem["rule"][] = [12, 13];
 
 const phrases: Partial<Record<Problem["rule"], string>> = {
   2: "a value does not fit",
@@ -108,19 +108,14 @@ const phrases: Partial<Record<Problem["rule"], string>> = {
   57: "may differ after a jump",
 };
 
-const found = new WeakMap<Reading, readonly Issue[]>();
+const listed = oncePerReading(listIssues);
 
-/** The errors first. Worked out once for each reading. */
+/** The errors first. Worked out once for each reading of a game. */
 export function issuesOf({
   game,
   reading,
 }: Pick<DocumentState, "game" | "reading">): readonly Issue[] {
-  let issues = found.get(reading);
-  if (!issues) {
-    issues = listIssues(game, reading);
-    found.set(reading, issues);
-  }
-  return issues;
+  return listed(game, reading);
 }
 
 function listIssues(game: Game, reading: Reading): readonly Issue[] {
@@ -128,6 +123,14 @@ function listIssues(game: Game, reading: Reading): readonly Issue[] {
   const nodes = nodesIn(reading.top);
   const rows = problemRows(reading.top, all);
   const titles = titlesOf(nodes);
+
+  /** A scene's id may hold a "/", so the game's ids are asked. */
+  const sceneOf = (at: string): string => {
+    const [id] = Object.keys(game.scenes)
+      .filter((id) => `${at}/`.startsWith(`scenes/${id}/`))
+      .toSorted((left, right) => right.length - left.length);
+    return id ?? at.slice("scenes/".length);
+  };
 
   /** The rows of the tree that hold it, the deepest first. */
   const rowsOf = (problem: Problem) =>
@@ -140,7 +143,7 @@ function listIssues(game: Game, reading: Reading): readonly Issue[] {
     }
     const scene =
       first === "scenes"
-        ? second
+        ? sceneOf(problem.at)
         : first === "stage"
           ? game.stage[Number(second)]
           : undefined;
@@ -166,9 +169,9 @@ function listIssues(game: Game, reading: Reading): readonly Issue[] {
 
   /** What the place of a problem is called. */
   const nameOf = (problem: Problem): string => {
-    const [first = "", second = ""] = problem.at.split("/");
+    const [first = ""] = problem.at.split("/");
     if (first === "math") return "The game";
-    if (first === "scenes") return `Scene ${second}`;
+    if (first === "scenes") return `Scene ${sceneOf(problem.at)}`;
     if (first === "stage") return "The stage";
     for (const row of rowsOf(problem)) {
       const title = titles.get(row);
@@ -235,28 +238,21 @@ function listIssues(game: Game, reading: Reading): readonly Issue[] {
     ];
   });
 
+  const looks = looksIn(reading.graph);
   const drawn = reading.warnings
     .filter(({ rule }) => rule === drawnByCode)
     .map((problem) => {
-      // The core has one warning for each look, at the first module that draws it.
-      const by = [...nodes.values()].flatMap((node) =>
-        node.drawnByCode
-          .filter(
-            ({ what, until }) =>
-              problem.message.startsWith(`Drawn by code: ${what} (`) &&
-              problem.message.endsWith(`It ends when: ${until}`),
-          )
-          .map((look) => ({ node, look })),
-      );
+      const look = looks.get(problem.message);
+      const by = (look?.paths ?? []).flatMap((path) => nodes.get(path) ?? []);
       const [first] = by;
-      if (!first) return usual(problem, "warning");
-      const names = [...new Set(by.map(({ node }) => node.title))];
+      if (!look || !first) return usual(problem, "warning");
+      const names = [...new Set(by.map(({ title }) => title))];
       return usual(
         problem,
         "warning",
         `${list(names)} ${names.length === 1 ? "draws" : "draw"} in code`,
-        `${first.look.what} until ${first.look.until}`,
-        [modulePlace(first.node)],
+        `${look.what} until ${look.until}`,
+        [modulePlace(first)],
       );
     });
 
@@ -265,6 +261,72 @@ function listIssues(game: Game, reading: Reading): readonly Issue[] {
     .map((problem) => usual(problem, "warning"));
 
   return [...errors, ...unset, ...unused, ...drawn, ...rest];
+}
+
+interface Look {
+  readonly what: string;
+  readonly until: string;
+  /** The titles that the modules' libraries have. */
+  readonly by: Set<string>;
+  /** The paths of the modules that draw it. */
+  readonly paths: string[];
+}
+
+/**
+ * The looks that code draws, each under the whole message of the core's warning for
+ * it. The warning names no module of the game.
+ */
+function looksIn(top: ResolvedGroup): ReadonlyMap<string, Look> {
+  const looks = new Map<string, Look>();
+  function visit({ children }: ResolvedGroup) {
+    for (const child of Object.values(children)) {
+      if (!("library" in child)) {
+        visit(child);
+        continue;
+      }
+      const { title, drawnByCode: drawn } = child.library.descriptor;
+      for (const { what, until } of drawn) {
+        const key = JSON.stringify([what, until]);
+        const look = looks.get(key) ?? {
+          what,
+          until,
+          by: new Set(),
+          paths: [],
+        };
+        look.by.add(title);
+        look.paths.push(child.place.path);
+        looks.set(key, look);
+      }
+    }
+  }
+  visit(top);
+  return new Map(
+    [...looks.values()].map((look) => [
+      `Drawn by code: ${look.what} (${[...look.by].join(", ")}). It ends when: ${look.until}`,
+      look,
+    ]),
+  );
+}
+
+/** Whether every link led somewhere, as the core's check asks of the events. */
+function isWhole({ group, children }: ResolvedGroup): boolean {
+  return Object.keys(group.children).every((name) => {
+    const child = own(children, name);
+    return child && (!("group" in child) || isWhole(child));
+  });
+}
+
+/**
+ * Whether it is about a reference that points at something gone. Inside a library group
+ * the core reports it at the link, and says where in its words.
+ */
+function isLost({ rule, at, message }: Problem): boolean {
+  if (rule !== isThere) return false;
+  return at.endsWith("/library")
+    ? /^Inside it, at [^:]*\/references\/[^/:]+\/(element|scene|sound): /.test(
+        message,
+      )
+    : /\/references\/[^/]+(\/(element|scene|sound))?$/.test(at);
 }
 
 /** One row for each, but the parts that wait for one unset root share its row. */
@@ -345,7 +407,7 @@ export function checksOf(game: Game, reading: Reading): Checks {
   const missing = errors.filter(({ rule }) => rule === isAnswered).length;
   const uses = soundUses(game, reading);
   return {
-    ...(!errors.some(({ rule }) => broken.includes(rule)) && {
+    ...(isWhole(reading.graph) && {
       events: {
         answered: math.events.length - missing,
         of: math.events.length,
@@ -353,11 +415,7 @@ export function checksOf(game: Game, reading: Reading): Checks {
     }),
     references: {
       unset: warnings.filter(({ rule }) => rule === isSet).length,
-      // Inside a library group, the core reports it at the link.
-      lost: errors.filter(
-        ({ rule, at }) =>
-          rule === isThere && /\/references\/|\/library$/.test(at),
-      ).length,
+      lost: errors.filter(isLost).length,
     },
     unused: Object.entries(game.sounds).flatMap(([id, { title }]) =>
       uses.get(id)?.length ? [] : [title],
