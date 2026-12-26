@@ -5,21 +5,21 @@ import { artworkStore, getArtwork } from '../../../libs/scenaria/artwork/index.t
 import { reservedApproval } from '../../../libs/scenaria/concepts/index.ts';
 import { buildDependencyUnavailable, frameOpeningFits, FrozenApproval, Id, Region, type ApprovedBreakdown, type OperationInput } from '../../../libs/scenaria/contracts/index.ts';
 import { appendChat, publishResult, readJob, reportIssue } from '../../../libs/scenaria/jobs/index.ts';
-import type { openDatabase, Snapshot, Transaction } from '../../../libs/scenaria/persistence/src/index.ts';
+import type { openDatabase, Transaction } from '../../../libs/scenaria/persistence/src/index.ts';
 import { ProviderError } from '../../../libs/scenaria/provider/index.ts';
-import { currentClaim, type Advance, type Job } from '../../../libs/scenaria/queue/index.ts';
+import type { Job } from '../../../libs/scenaria/queue/index.ts';
 import { initialize, openRevision, openScene } from '../../../libs/scenaria/revisions/index.ts';
 import { provisionalSymbols } from '../../../libs/scenaria/scene/index.ts';
 import {
   assemble, assessLayer, layerSeed, readImage, renderBuild, stageLayer, subjects, type Issue,
 } from './build-art.ts';
+import { advance, authorized, publishStep, scope, type Guard } from './build-step.ts';
 import { frameDirection, propDirection, sceneryDirection } from './directions.ts';
 import type { JobLayerResolver } from './layer-provider.ts';
 import type { Handler } from './runner.ts';
 
 export { renderBuild };
 type Database = ReturnType<typeof openDatabase>;
-type Guard = (tx: Snapshot, job: Job) => z.infer<typeof FrozenApproval> | undefined;
 const State = z.strictObject({
   artDirection: z.string(),
   workflows: z.strictObject({
@@ -30,18 +30,6 @@ const State = z.strictObject({
   issues: z.array(z.strictObject({ elementId: Id, region: Region, text: z.string() })),
 });
 type State = z.infer<typeof State>;
-
-function scope(tx: Snapshot, projectId: string) {
-  const row = tx.get('SELECT owner_id FROM projects WHERE id = ?', projectId);
-  return { projectId, ownerId: Id.parse(row?.owner_id) };
-}
-
-function authorized(tx: Snapshot, job: Job, guard: Guard) {
-  const active = job.claim && currentClaim(tx, { ...job, claim: job.claim });
-  if (!active || active.state !== 'running') return false;
-  const current = guard(tx, active);
-  return current && current.approval.projectId === job.projectId && equal(current, job.payload);
-}
 
 function validGeometry(plan: ApprovedBreakdown) {
   const { source, grid: { opening, symbols, rows, columns } } = plan;
@@ -97,15 +85,6 @@ export function buildResolver(db: Database, root: string, guard: Guard): JobLaye
 function report(tx: Transaction, job: Job, issues: Issue[], summary: string) {
   for (const { elementId, region, text } of issues) reportIssue(tx, job.projectId, job.id, { elementId, region, text });
   appendChat(tx, job.projectId, job.id, { kind: 'summary', text: summary });
-}
-
-// Only the JSON checkpoint survives settlement. Keep staged files bound to
-// the decision across a busy writer retry, even if a router recreates handlers.
-const publication = Symbol('build publication');
-type BuildStep = Advance & { [publication]?: (tx: Transaction, job: Job) => void };
-
-function advance(state: State, progress: number, write?: (tx: Transaction, job: Job) => void): BuildStep {
-  return { kind: 'advance', progress, checkpoint: state, ...(write && { [publication]: write }) };
 }
 
 export function buildHandler(db: Database, root: string, guard: Guard): Handler {
@@ -175,9 +154,7 @@ export function buildHandler(db: Database, root: string, guard: Guard): Handler 
       const built = readJob(tx, job.projectId, job.id).result?.kind === 'build';
       return built || openScene(tx, scope(tx, job.projectId)).scene.state === 'unbuilt';
     },
-    publish(tx, job, step: BuildStep) {
-      step[publication]?.(tx, job);
-    },
+    publish: publishStep,
     stopped(tx, job, now, reason) {
       const running = job.state === 'running';
       if (running ? !authorized(tx, job, guard) : !reservedApproval(tx, job, now)) return;

@@ -45,7 +45,8 @@ function target(scene: BuiltScene, id: string) {
 function registration(scene: BuiltScene, elementId: string) {
   const { variantId, kind, pivots } = target(scene, elementId);
   // A split concept's layers have to agree at rest. No single one can be repainted alone.
-  if (kind === 'foreground' || kind === 'panel') throw new MissingReference();
+  // The reel mask marks such a scene, whose background and frame look like any other.
+  if ((scene.grid.maskId && kind !== 'prop') || kind === 'foreground' || kind === 'panel') throw new MissingReference();
   const parent = scene.variants.find(v => v.id === variantId)!;
   const manual = pivots && Object.hasOwn(pivots, variantId) ? pivots[variantId] : undefined;
   return { elementId, revisionId: scene.revisionId, grid: scene.grid, role: kind, parent, manual };

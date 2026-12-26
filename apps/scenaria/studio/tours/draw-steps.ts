@@ -18,7 +18,8 @@ function applied(see: View) {
 
 export const drawSteps: readonly Step[] = [
   { title: 'Change a prop’s shape', side: 'center', before: 0, after: 4500,
-    body: 'You’ll give this stone urn a wider base. You draw the new outline, and the prop is painted again from it.' },
+    body: 'You’ll give this stone urn a wider base. You draw the new outline, and the prop is painted again from it.',
+    note: 'This works on scenes with separate props. Scenes split from a concept don’t have them.' },
   { title: 'Ask for the new shape', side: 'chat', before: 1600, after: 2400, ring: see => see.usable('prompt') ? 'composer' : 'layer-urn',
     ask: `Select Stone urn, then type “${wider}”.`,
     body: 'Select the prop and say what should change. A wider base or an added part changes the outline, so you draw it first.',

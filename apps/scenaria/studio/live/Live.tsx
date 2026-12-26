@@ -1,5 +1,6 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { buildDependencyUnavailable, type ApprovedBreakdown, type JobSnapshot } from '../../../../libs/scenaria/contracts/index.ts';
+import { splitStageText, stagePreviews } from '../../../../libs/scenaria/splits/saved.ts';
 import { Button } from '../../../../libs/scenaria/ui/index.tsx';
 import { Workspace } from '../Workspace.tsx';
 import { Painting } from '../home/Artwork.tsx';
@@ -71,13 +72,17 @@ export function Live(props: Props) {
   const plan = current?.frozen.approval;
   const job = current?.job;
   const result = job?.result;
-  const previews = result && 'previews' in result ? result.previews : [];
-  const file = previews.includes(preview) ? preview : plan?.conceptId;
+  const layers = result?.kind === 'build' && result.split ? Object.entries(result.split.layers) : [];
+  const previews = result?.kind === 'splitStage' ? stagePreviews(result.pictures)
+    : (result && 'previews' in result ? result.previews : []).map((id, index) => ({ id,
+      name: layers.find(([, layer]) => layer === id)?.[0].replace(/^./, first => first.toUpperCase()) ?? `Preview asset ${index + 1}` }));
+  const file = previews.some(({ id }) => id === preview) ? preview : plan?.conceptId;
   const assembled = result?.kind === 'build' || snapshot.jobs.some(job => job.result?.kind === 'build');
   const stopped = !assembled && job && ['blocked', 'failed', 'cancelled'].includes(job.state);
   const summary = stopped ? snapshot.chat.entries.findLast(({ jobId, attempt, message }) =>
     jobId === job.id && attempt === job.attempt && message.kind === 'summary')?.message : undefined;
   const unavailable = summary?.kind === 'summary' && summary.text.startsWith(buildDependencyUnavailable);
+  const split = !!current?.frozen.method;
   const layer = !assembled && plan && job?.state === 'blocked' && !unavailable &&
     (result?.kind === 'buildPreview' || (result === null && job.progress > 0))
     ? nextLayer(plan, previews.length) : undefined;
@@ -101,7 +106,9 @@ export function Live(props: Props) {
           <h1>{heading}</h1>
           {unavailable && <p>{buildDependencyUnavailable}</p>}
           {layer && <p>Stopped at {layer.kind[0]!.toUpperCase() + layer.kind.slice(1)} · {layer.name}</p>}
-          {stopped && editPlan && <p>{unavailable
+          {result?.kind === 'splitStage' && !stopped && <p>{splitStageText[result.stage]}</p>}
+          {split && summary?.kind === 'summary' && <p>{summary.text}</p>}
+          {stopped && editPlan && !split && <p>{unavailable
             ? 'Restore the workflow or dependency, then use Edit plan to review and confirm a new build.'
             : 'Use Edit plan to review the plan, then confirm a new build.'}</p>}
         </div>
@@ -114,8 +121,7 @@ export function Live(props: Props) {
       </div>}
       inspector={<div className="scene-fields">
         {plan && <Button aria-pressed={file === plan.conceptId} onClick={() => inspect('')}>Approved concept</Button>}
-        {previews.map((id, index) => <Button key={id} aria-pressed={file === id}
-          onClick={() => inspect(id)}>Preview asset {index + 1}</Button>)}
+        {previews.map(({ id, name }) => <Button key={id} aria-pressed={file === id} onClick={() => inspect(id)}>{name}</Button>)}
       </div>} />
   </Frame>;
 }

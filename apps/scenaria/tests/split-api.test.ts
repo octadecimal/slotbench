@@ -1,0 +1,200 @@
+import assert from 'node:assert/strict';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import test, { type TestContext } from 'node:test';
+import { z } from 'zod';
+import { ConceptApproval, ConceptState, FrozenApproval, StartedConcept, type WorkflowDependencies } from '../../../libs/scenaria/contracts/index.ts';
+import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
+import { getJob } from '../../../libs/scenaria/queue/index.ts';
+import { MethodStatuses, type SavedSplit } from '../../../libs/scenaria/splits/index.ts';
+import { backupPoint, restorePoint, validateInventory, type PrivateStore } from '../hosted/recovery.ts';
+import { creativeWorker } from '../worker/creative.ts';
+import { runTurn } from '../worker/runner.ts';
+import { conceptFixture } from './concept-fixture.ts';
+import { bodyOf } from './response.ts';
+import { splitModel } from './split-model.ts';
+import { splitSetup } from './split-setup.ts';
+
+const size = { width: 576, height: 336 };
+const layered = 'qwen_image_layered_fp8mixed.safetensors', kontext = 'flux1-dev-kontext_fp8_scaled.safetensors';
+
+/** The local or hosted app with a concept to confirm. `proposed` is whether its plan has the three layers. */
+async function setup(t: TestContext, { local = true, build = true, proposed = local }: { local?: boolean; build?: boolean; proposed?: boolean } = {}) {
+  const missing = new Map<string, string[]>();
+  let online = true;
+  const check = ({ id }: { id: string }): Promise<WorkflowDependencies> => Promise.resolve({ missingFiles: missing.get(id) ?? [],
+    status: !online ? 'offline' : missing.has(id) ? 'missing_dependency' : 'ready' });
+  const f = await conceptFixture(build, local ? check : undefined);
+  t.after(() => f.close());
+  const worker = creativeWorker(f.worker, f.artworkRoot, { localMaterialRouting: local });
+  const { provider, calls } = splitModel(f.worker, worker.resolve);
+  const turn = (active = worker) => runTurn(f.worker, provider, active.handler);
+  const { project } = bodyOf(await f.request('/concepts', { requestId: 'new',
+    payload: { kind: 'concept', prompt: 'A harbor', dimensions: size, references: [] } }), StartedConcept);
+  await turn(creativeWorker(f.worker, f.artworkRoot, { localMaterialRouting: proposed }));
+  const path = '/projects/' + project.projectId + '/concepts';
+  const draft = async () => bodyOf(await f.request(path), ConceptState).directions[0]!;
+  const { plan } = await draft();
+  const confirm = (method?: string, requestId = 'build') => f.request(path + '/confirm',
+    { requestId, conceptId: plan.conceptId, planRevision: plan.planRevision, source: plan.source, ...(method && { method }) });
+  const methods = async () => bodyOf(await f.request('/concepts/methods'), MethodStatuses).methods;
+  return { ...f, project, plan, path, draft, confirm, methods, missing, turn, calls, setOnline: (value: boolean) => { online = value; } };
+}
+const refusal = z.object({ message: z.string() });
+
+void test('the local app proposes three layers, offers the methods and freezes the chosen one', async t => {
+  const f = await setup(t);
+  assert.deepEqual(f.plan.elements.map(e => e.kind), ['foreground', 'group', 'reels', 'background']);
+  assert.deepEqual((await f.draft()).uncertain, ['reels']);
+  assert.equal(z.object({ splitMethods: z.literal(true) }).loose().parse((await f.request('/session')).json()).splitMethods, true);
+  assert.deepEqual(await f.methods(), [{ method: 'combined', status: 'ready' }, { method: 'one-pass', status: 'ready' }, { method: 'step-by-step', status: 'ready' }]);
+
+  const none = await f.confirm();
+  assert.equal(none.statusCode, 400);
+  assert.match(bodyOf(none, refusal).message, /Choose how to split/);
+  assert.equal((await f.confirm('other')).statusCode, 400);
+  const first = await f.confirm('step-by-step');
+  assert.equal(first.statusCode, 201);
+  const { frozen, job } = bodyOf(first, ConceptApproval);
+  assert.equal(frozen.method, 'step-by-step');
+  const saved = f.worker.read(tx => getJob(tx, f.project.projectId, job!.id))!;
+  assert.deepEqual(saved.payload, frozen);
+  assert.deepEqual(z.object({ method: z.string(), workflows: z.record(z.string(), z.object({ version: z.string() }).loose()) }).loose()
+    .parse(saved.checkpoint).workflows, { removeForeground: { id: 'flux-remove-foreground', version: 'v1' },
+    reelArea: { id: 'flux-reel-area', version: 'v1' }, removeFrame: { id: 'flux-remove-frame', version: 'v1' } });
+  // A lost reply gets the same answer, even after a model has gone.
+  f.missing.set('flux-reel-area', [kontext]);
+  assert.deepEqual((await f.confirm('step-by-step')).json(), first.json());
+});
+
+void test('a method whose models are missing says so and can’t be confirmed', async t => {
+  const f = await setup(t);
+  f.missing.set('qwen-image-layered', [layered, 'qwen_image_layered_vae.safetensors']);
+  const reason = 'Needs Qwen-Image-Layered, which isn’t installed on the computer that runs ComfyUI.';
+  assert.deepEqual(await f.methods(), [{ method: 'combined', status: 'missing', reason }, { method: 'one-pass', status: 'missing', reason },
+    { method: 'step-by-step', status: 'ready' }]);
+  const refused = await f.confirm('combined');
+  assert.equal(refused.statusCode, 409);
+  assert.deepEqual(refused.json(), { statusCode: 409, message: reason, missing: 'combined' });
+  assert.equal(bodyOf(await f.request(f.path), ConceptState).current, null);
+
+  for (const [id, file, name] of [['flux-reel-area', kontext, 'FLUX.1 Kontext'], ['flux-reel-area', 'flux1-dev-fp8.safetensors', 'FLUX.1 dev']] as const) {
+    f.missing.clear();
+    f.missing.set(id, [file]);
+    for (const found of await f.methods()) assert.ok(found.status === 'missing' && found.reason.startsWith(`Needs ${name}, which isn’t`), found.method);
+    assert.equal((await f.confirm('one-pass')).statusCode, 409);
+  }
+  f.setOnline(false);
+  f.missing.clear();
+  assert.ok((await f.methods()).every(({ status }) => status === 'unknown'));
+  assert.equal((await f.confirm('combined')).statusCode, 201);
+});
+
+void test('the hosted app offers no method, refuses one and keeps today’s plan and build', async t => {
+  const f = await setup(t, { local: false });
+  assert.ok(f.plan.elements.some(e => e.kind === 'prop'));
+  assert.equal((await f.request('/concepts/methods')).statusCode, 404);
+  assert.ok(!('splitMethods' in z.object({}).loose().parse((await f.request('/session')).json())));
+  const refused = await f.confirm('combined');
+  assert.equal(refused.statusCode, 400);
+  assert.match(bodyOf(refused, refusal).message, /can’t split/);
+  const { frozen, job } = bodyOf(await f.confirm(), ConceptApproval);
+  assert.equal(frozen.method, undefined);
+  const { checkpoint } = f.worker.read(tx => getJob(tx, f.project.projectId, job!.id))!;
+  assert.deepEqual(z.object({ workflows: z.json() }).loose().parse(checkpoint).workflows,
+    { inpaint: { id: 'flux-scenery', version: 'v1' }, regenerate: { id: 'flux-artwork', version: 'v2' } });
+});
+
+void test('an approval saved while builds are off keeps its method until the plan is edited', async t => {
+  const f = await setup(t, { build: false });
+  const { frozen, job } = bodyOf(await f.confirm('one-pass'), ConceptApproval);
+  assert.equal(job, null);
+  assert.equal(frozen.method, 'one-pass');
+  const restart = await f.disconnect();
+  await restart(true);
+  for (const requestId of ['build', 'other']) assert.equal((await f.confirm('combined', requestId)).statusCode, 409);
+  assert.ok(bodyOf(await f.confirm('one-pass'), ConceptApproval).job);
+});
+
+void test('a confirmation that competes with a started build is refused unless it asks for the same method', async t => {
+  const f = await setup(t);
+  const first = await f.confirm('one-pass');
+  assert.equal(first.statusCode, 201);
+  for (const requestId of ['build', 'other']) {
+    assert.deepEqual((await f.confirm('one-pass', requestId)).json(), first.json());
+    for (const method of ['combined', undefined]) assert.equal((await f.confirm(method, requestId)).statusCode, 409, String(method));
+  }
+  assert.equal(bodyOf(await f.request(f.path), ConceptState).current?.frozen.method, 'one-pass');
+});
+
+void test('while builds are off, a repeated confirmation gets its answer and another method doesn’t', async t => {
+  const f = await setup(t, { build: false });
+  const first = await f.confirm('one-pass');
+  assert.equal(first.statusCode, 201);
+  assert.equal((await f.confirm('combined')).statusCode, 409);
+  f.missing.set('flux-reel-area', [kontext]);
+  assert.deepEqual((await f.confirm('one-pass')).json(), first.json());
+  // Once builds are on, the same request starts one, so its models have to be there.
+  await (await f.disconnect())(true);
+  assert.equal((await f.confirm('one-pass')).statusCode, 409);
+});
+
+void test('the hosted app refuses a method even where an approval exists', async t => {
+  const f = await setup(t, { local: false });
+  assert.equal((await f.confirm()).statusCode, 201);
+  assert.equal((await f.confirm('combined')).statusCode, 400);
+});
+
+void test('in the local app, a plan with props from before the split still builds from words', async t => {
+  const f = await setup(t, { proposed: false });
+  assert.ok(f.plan.elements.some(e => e.kind === 'prop'));
+  assert.match(bodyOf(await f.confirm('combined'), refusal).message, /separate props/);
+  const { frozen } = bodyOf(await f.confirm(), ConceptApproval);
+  assert.equal(frozen.method, undefined);
+  while (f.calls.length < 2) assert.ok(await f.turn());
+  assert.deepEqual(f.calls.at(-1)?.workflow, { id: 'flux-scenery', version: 'v1' });
+});
+
+void test('an approval written before methods existed still parses and names none', () => {
+  const old = { kind: 'build', references: [], approval: { projectId: 'p', sceneId: 's', conceptId: 'c', approvalId: 'a', planRevision: 1,
+    source: size, grid: { opening: { x: 1, y: 1, width: 50, height: 30 }, columns: 5, rows: 3, symbols: Array.from({ length: 15 }, () => 'sun') },
+    roots: ['reels', 'plate'], elements: [{ id: 'reels', name: 'Reels', kind: 'reels' },
+      { id: 'plate', name: 'Background', kind: 'background', region: { x: 0, y: 0, ...size } }] } };
+  assert.deepEqual(FrozenApproval.parse(old), old);
+});
+
+void test('backup and restore verify a split build and its saved split', async t => {
+  const f = await splitSetup(t, { method: 'one-pass' });
+  await f.until(() => f.job().state === 'completed');
+  const objects = new Map<string, Buffer>();
+  const files: PrivateStore = {
+    async put(key, file) { objects.set(key, await readFile(file)); },
+    async get(key, file) { await writeFile(file, objects.get(key)!); },
+  };
+  const point = await backupPoint(f.directory, files);
+  const restored = join(f.directory, 'restored');
+  await mkdir(restored);
+  await restorePoint(point, restored, files);
+  const db = openDatabase(join(restored, 'scenaria.sqlite'));
+  try {
+    assert.doesNotThrow(() => validateInventory(db));
+    const { result } = f.view();
+    assert.ok(result?.kind === 'build' && result.split);
+    const row = db.read(tx => tx.get('SELECT result FROM job_results WHERE job=?', f.view().id));
+    assert.deepEqual(JSON.parse(String(row?.result)), result);
+    // A split that names a picture the point doesn't hold can't be restored.
+    const damages: ((split: SavedSplit) => void)[] = [split => { split.input.panelFill = 'gone'; }, split => { split.conceptId = 'gone'; }];
+    for (const damage of damages) {
+      const damaged = structuredClone(result);
+      damage(damaged.split!);
+      db.write(tx => {
+        tx.run('UPDATE job_results SET result=? WHERE job=?', JSON.stringify(damaged), f.view().id);
+        tx.run(`UPDATE event_journal SET payload=json_set(payload,'$.result',json(?))
+          WHERE payload ->> '$.type'='result' AND payload ->> '$.result.kind'='build'`, JSON.stringify(damaged));
+      });
+      assert.throws(() => validateInventory(db), /Missing job output/);
+    }
+  } finally {
+    db.close();
+  }
+});

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { Dimensions, Id, Point, Region } from './geometry.ts';
+import { SavedSplit, SplitMethod, SplitStage, StagePictures } from '../splits/saved.ts';
 import { ApprovedBreakdown } from './scene.ts';
 import { EventEnvelope, JobState, OperationSteps, ShapeDrawing } from './operations.ts';
 
@@ -20,9 +21,12 @@ export const ConceptRequest = z.strictObject({
 export const SubmitJob = z.strictObject({ requestId, payload: ConceptRequest });
 export const ConfirmPlan = z.strictObject({
   requestId, conceptId: Id, planRevision: z.int().positive(), source: Dimensions,
+  method: SplitMethod.optional(),
 });
 export const FrozenApproval = z.strictObject({
   kind: z.literal('build'), approval: ApprovedBreakdown, references,
+  // How to split the concept. Without one, the build paints each layer from words.
+  method: SplitMethod.optional(),
 });
 export type FrozenApproval = z.infer<typeof FrozenApproval>;
 export const Refinement = z.strictObject({
@@ -86,7 +90,8 @@ export type JobControl = z.infer<typeof JobControl>;
 export const JobResult = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('concept'), conceptId: Id, thumbnailId: Id.optional() }),
   z.strictObject({ kind: z.literal('buildPreview'), previews: z.array(Id).min(1) }),
-  z.strictObject({ kind: z.literal('build'), revisionId: Id, previews: z.array(Id) }),
+  z.strictObject({ kind: z.literal('splitStage'), stage: SplitStage, pictures: StagePictures }),
+  z.strictObject({ kind: z.literal('build'), revisionId: Id, previews: z.array(Id), split: SavedSplit.optional() }),
   z.strictObject({ kind: z.literal('candidate'), elementId: Id, variantId: Id }),
 ]);
 export type JobResult = z.infer<typeof JobResult>;

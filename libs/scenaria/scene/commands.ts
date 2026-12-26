@@ -237,6 +237,8 @@ function write(scene: BuiltScene, element: Element, siblings: string[], { edit, 
     }
     case 'SelectVariant': {
       if (!('variantId' in element)) throw new SceneConflict('Expected an artwork instance');
+      // The layers of a split agree at rest only with each other. A reel mask marks such a scene.
+      if (scene.grid.maskId && element.kind !== 'prop') throw new SceneConflict('One layer of a split concept cannot change alone');
       const variantId = element.variantId;
       if (edit.variant) {
         if (edit.variant.id !== edit.variantId) throw new SceneConflict('Wrong candidate');

@@ -69,6 +69,8 @@ test('concept review proposes fixed layers and offers these corrections before a
       '5 elements · Revision 1',
       'New builds generate the background first, then generate the frame and props as separate layers. '
         + 'The concept sets the visual direction. Final layers may differ.',
+      'This build paints each layer again from words. Splitting the concept itself works only in the local app for now, '
+        + 'because the hosted app isn’t licensed for one of its image models yet.',
     ]);
     await button(page, 'Cancel').click();
 

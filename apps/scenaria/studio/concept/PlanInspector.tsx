@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { frameOpeningFits, frameRailClearanceMessage } from '../../../../libs/scenaria/contracts/index.ts';
 import { Button, FieldError, PanelToggle } from '../../../../libs/scenaria/ui/index.tsx';
+import { isSplitPlan } from '../../../../libs/scenaria/splits/saved.ts';
 import { canGroup, group, regionOf, setRegion, siblings, ungroup, type Edit, type Plan } from './plan.ts';
 
 type Props = {
@@ -35,7 +36,8 @@ export function PlanInspector({ plan, newBuild, editing, invalid, selected, sele
   const groupable = canGroup(plan, checked);
   const { elements, roots, grid } = plan;
   const active = elements.find(item => item.id === selected);
-  const example = newBuild && active && 'region' in active ? examples[active.kind] : undefined;
+  const split = isSplitPlan(plan);
+  const example = newBuild && !split && active && 'region' in active ? examples[active.kind] : undefined;
   const region = active && regionOf(plan, active);
   const family = siblings(plan, selected);
   const index = family.indexOf(selected);
@@ -52,7 +54,7 @@ export function PlanInspector({ plan, newBuild, editing, invalid, selected, sele
       if (!item || ancestors.includes(id)) return null;
       return <li key={id}>
         <div className="cr-row">
-          {editing && <input type="checkbox" aria-label={'Group ' + item.name}
+          {editing && !split && <input type="checkbox" aria-label={'Group ' + item.name}
             checked={checked.includes(id)} disabled={!!checked.length && !ids.includes(checked[0]!)}
             onChange={event => check(event.target.checked ? [...checked, id] : checked.filter(key => key !== id))} />}
           <Button tone="quiet" aria-pressed={editing && selected === id} onClick={() => {
@@ -71,7 +73,7 @@ export function PlanInspector({ plan, newBuild, editing, invalid, selected, sele
   return <>
     <div className="cr-heading">
       <PanelToggle label="Build plan" controls="concept-plan" expanded={open} onToggle={() => setOpen(!open)} />
-      <span>{elements.length} elements</span>
+      <span>{split ? '3 layers' : elements.length + ' elements'}</span>
       <Button onClick={() => { setOpen(true); check([]); toggleEdit(); }}>{editing ? 'Done' : 'Edit'}</Button>
     </div>
     {invalid && <FieldError id="invalid-plan">{!frameOpeningFits(plan)
@@ -80,13 +82,15 @@ export function PlanInspector({ plan, newBuild, editing, invalid, selected, sele
         : 'Check names, required roles and source bounds. Use a valid grid with room for each cell.'}</FieldError>}
     <div id="concept-plan" hidden={!open}>
       {newBuild && <p className="panel-copy">
-        Your prompt sets the theme. Descriptive names guide the background, frame and props.
-        The regions and reel opening set the layout.
+        {split ? 'The build splits the picture into these layers and finds their edges itself. '
+          + 'Check only that the reel grid sits inside the frame.'
+          : 'Your prompt sets the theme. Descriptive names guide the background, frame and props. '
+          + 'The regions and reel opening set the layout.'}
       </p>}
       {tree(roots)}
       {!editing ? <p className="panel-copy">{grid.columns} × {grid.rows} reels · Revision {plan.planRevision}</p> :
         <div className="cr-fields">
-          <div className="cr-row">
+          {!split && <div className="cr-row">
             <Button disabled={!groupable} onClick={() => {
               edit(draft => select(group(draft, checked)));
               check([]);
@@ -96,10 +100,10 @@ export function PlanInspector({ plan, newBuild, editing, invalid, selected, sele
               check([]);
               select(active.children[0]!);
             }}>Ungroup</Button>}
-          </div>
+          </div>}
           {checked.length > 1 && !groupable && <p>Choose adjacent elements at the same level to preserve layer order.</p>}
           {active && <>
-            <label>Element name
+            <label>{split ? 'Layer name' : 'Element name'}
               <input value={active.name} aria-describedby={example ? 'cr-name-guide' : undefined} onChange={event => {
                 const value = event.target.value;
                 edit(draft => { draft.elements.find(item => item.id === selected)!.name = value; });
@@ -108,12 +112,12 @@ export function PlanInspector({ plan, newBuild, editing, invalid, selected, sele
             {example && <p id="cr-name-guide">
               Keep the default or guide the {active.kind} with a name like “{example}”.
             </p>}
-            <div className="cr-row">
+            {!split && <div className="cr-row">
               <Button disabled={index <= 0} onClick={() => move(-1)}>Move up</Button>
               <Button disabled={index < 0 || index === family.length - 1} onClick={() => move(1)}>Move down</Button>
-            </div>
+            </div>}
             {region && <>
-              <strong>{active.kind === 'reels' ? 'Opening' : 'Subject'} · source pixels</strong>
+              <strong>{split ? 'Grid position' : active.kind === 'reels' ? 'Opening' : 'Subject'} · source pixels</strong>
               <div className="cr-numbers">
                 {(['x', 'y', 'width', 'height'] as const).map(key => <NumberField key={key}
                   label={key[0]!.toUpperCase() + key.slice(1)} value={region[key]}

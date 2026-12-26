@@ -1,9 +1,13 @@
 import { ApprovedBreakdown, frameOpeningFits, type Dimensions, type Region } from '../../../../libs/scenaria/contracts/index.ts';
+import { isSplitPlan } from '../../../../libs/scenaria/splits/saved.ts';
 import { provisionalSymbols } from '../../../../libs/scenaria/scene/symbols.ts';
 
 export type Plan = ApprovedBreakdown;
 export type Item = Plan['elements'][number];
 export type Edit = (draft: Plan) => void;
+
+/** Why the server didn't start a build, in words for the artist. */
+export class BuildRefused extends Error {}
 
 export function validated(plan: Plan, requireRails = false) {
   const result = ApprovedBreakdown.safeParse(plan);
@@ -65,8 +69,10 @@ export function ungroup(plan: Plan, item: Extract<Item, { kind: 'group' }>) {
   plan.elements = plan.elements.filter(node => node.id !== item.id);
 }
 
+/** What the artist can place. A split finds every layer itself, so there only the grid has a place. */
 export function regionOf(plan: Plan, item: Item) {
   if (item.kind === 'reels') return plan.grid.opening;
+  if (isSplitPlan(plan)) return null;
   return 'region' in item ? item.region : null;
 }
 

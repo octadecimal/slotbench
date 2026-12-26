@@ -7,17 +7,19 @@ import { hash } from '@node-rs/argon2';
 import { bodyOf, SessionToken } from './response.ts';
 import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { insertAccount } from '../../../libs/scenaria/projects/index.ts';
+import type { CheckModels } from '../../../libs/scenaria/splits/models.ts';
 import 'tsx/esm';
 
 const { createApi } = await import('../api/http.ts');
 
-export async function conceptFixture(buildEnabled = true) {
+/** With `checkModels`, the app offers the ways to split a concept, as the local one does. */
+export async function conceptFixture(buildEnabled = true, checkModels?: CheckModels) {
   const dir = mkdtempSync(join(tmpdir(), 'scenaria-concepts-'));
   const path = join(dir, 'db.sqlite');
   const artworkRoot = join(dir, 'artwork');
   const worker = openDatabase(path);
-  const origin = 'https://studio.example';
-  const config = { key: randomBytes(32), origin, artworkRoot, buildEnabled };
+  const origin = checkModels ? 'http://127.0.0.1:4000' : 'https://studio.example';
+  const config = { key: randomBytes(32), origin, artworkRoot, buildEnabled, ...(checkModels && { checkModels }) };
   let db = openDatabase(path);
   let api = await createApi({ db, ...config });
   const password = 'test';
