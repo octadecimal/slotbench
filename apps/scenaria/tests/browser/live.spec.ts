@@ -375,6 +375,7 @@ test('a stalled decode on a rebased save retries the same command without losing
     });
     await page.evaluate(stallDecode);
     const x = page.getByLabel('X', { exact: true });
+    let rebased: Promise<unknown>;
     try {
       await x.fill('275');
       await x.press('Enter');
@@ -382,8 +383,10 @@ test('a stalled decode on a rebased save retries the same command without losing
       const refresh = page.waitForResponse('**/jobs');
       server.send('automatic');
       await refresh;
+      rebased = page.waitForResponse('**/jobs');
     } finally { held.resolve(); }
     await expect(page.locator('html')).toHaveAttribute('data-stalled', 'true');
+    await rebased;
     await button(page, 'Hide').click();
     await page.evaluate(() => window.dispatchEvent(new Event('expire-decode')));
     await expect(page.getByText('Offline · unsaved')).toBeVisible();
