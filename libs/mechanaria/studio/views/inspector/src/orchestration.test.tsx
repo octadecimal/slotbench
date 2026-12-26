@@ -164,3 +164,39 @@ it("says what a call names that is not there", async () => {
     "drum has no trigger of that name.",
   );
 });
+
+it("opens the panel of a system that a call is aimed at", async () => {
+  const { studio, show } = await open({
+    world: {
+      ...orchestrationsWorld,
+      systems: [
+        {
+          name: "audio",
+          about: "Plays sounds.",
+          triggers: { stop: { with: {}, finishes: "stopped" } },
+          events: {},
+          reads: {},
+        },
+      ],
+    },
+    document: {
+      ...orchestrationsGame,
+      frontend: {
+        ...orchestrationsGame.frontend,
+        orchestrations: {
+          one: {
+            title: "One",
+            do: [{ block: "call", target: "audio", trigger: "stop" }],
+          },
+        },
+      },
+    },
+  });
+  show("block", "frontend/orchestrations/one/do/0");
+  await userEvent.click(screen.getByRole("button", { name: "audio" }));
+  expect(studio.selection.read().selected).toEqual({
+    kind: "system",
+    name: "audio",
+  });
+  expect(heading("audio")).toBeVisible();
+});

@@ -291,3 +291,28 @@ test("a problem in a block leads to it, in the game and in a group", async ({
     ).toBeVisible();
   }
 });
+
+test("a call to a system leads to its panel", async ({ page }) => {
+  await page.goto("/");
+  const hud = page
+    .getByRole("tree", { name: "Module graph" })
+    .getByRole("treeitem", { name: /^HUD/ });
+  await hud.press("ArrowRight");
+  await hud
+    .locator('[data-node-id^="orchestration:"]')
+    .getByText("Ask for a round")
+    .click();
+  await page
+    .getByRole("region", { name: "Dock" })
+    .getByRole("button", { name: /^call network\./ })
+    .click();
+  const panel = page.getByRole("tabpanel", { name: "Inspector" });
+  await panel
+    .getByRole("group", { name: "Target" })
+    .getByRole("button", { name: "network" })
+    .press("Enter");
+  await expect(
+    panel.getByRole("heading", { name: "network", exact: true }),
+  ).toBeVisible();
+  await expect(panel.getByText("What it offers")).toBeVisible();
+});

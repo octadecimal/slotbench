@@ -9,7 +9,7 @@ import {
   Subheading,
 } from "mechanaria-studio-parts/inspector";
 import { useReadable } from "mechanaria-studio-parts/use-readable";
-import { countOf, Heading } from "./panel.tsx";
+import { countOf, Heading, revisionsOf } from "./panel.tsx";
 
 /** What shows when nothing is selected: the game, its links and its checks. */
 export function GamePanel({ studio }: { readonly studio: Studio }) {
@@ -21,9 +21,7 @@ export function GamePanel({ studio }: { readonly studio: Studio }) {
     (sum, node) => sum + node.orchestrations.length,
     0,
   );
-  const revisions = [
-    ...new Set(Object.values(game.scenes).map(({ revision }) => revision)),
-  ];
+  const revisions = revisionsOf(game.scenes);
   const checks = checksOf(game, reading);
   const { unset, lost } = checks.references;
   const issues = { kind: "problems" } as const;
@@ -65,10 +63,7 @@ export function GamePanel({ studio }: { readonly studio: Studio }) {
             </>
           }
         >
-          Scenaria{" "}
-          {revisions.length === 1
-            ? `rev ${revisions[0] ?? ""}`
-            : countOf(revisions.length, "revision")}
+          Scenaria{revisions && ` ${revisions}`}
         </KeyValueRow>
       </Section>
       <Section title="Checks">

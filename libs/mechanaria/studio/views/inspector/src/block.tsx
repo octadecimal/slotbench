@@ -11,6 +11,7 @@ import {
   Note,
   OrchestrationButton,
   PropertyRow,
+  ReferenceButton,
 } from "mechanaria-studio-parts/inspector";
 import { useReadable } from "mechanaria-studio-parts/use-readable";
 import { useId } from "react";
@@ -110,7 +111,27 @@ function Value({
   );
 }
 
-function Target({ target }: { readonly target: TargetView }) {
+function Target({
+  studio,
+  target,
+}: {
+  readonly studio: Studio;
+  readonly target: TargetView;
+}) {
+  const system = { kind: "system", name: target.name } as const;
+  if (target.kind === "system" && studio.selection.canOpen(system)) {
+    return (
+      <PropertyRow label="Target" role="group" aria-label="Target">
+        <ReferenceButton
+          icon="system"
+          title={`System · ${target.name}`}
+          onClick={() => studio.selection.open(system)}
+        >
+          <code>{target.name}</code>
+        </ReferenceButton>
+      </PropertyRow>
+    );
+  }
   const missing = target.kind === "missing";
   const about =
     target.kind === "system" ? "System" : missing ? "Not found" : target.title;
@@ -141,7 +162,7 @@ function Detail({
     case "call":
       return (
         <>
-          <Target target={detail.target} />
+          <Target studio={studio} target={detail.target} />
           <Value label="Trigger">{detail.signature}</Value>
           <Value label="With" full={detail.named} code>
             {detail.args}
