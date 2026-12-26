@@ -161,3 +161,17 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.studio-inspector-panel .ui-field.studio-inspector-code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
+
+.studio-inspector-panel .studio-inspector-run {
+  max-width: 100%;
+}
+
+.studio-inspector-block-note {
+  margin-top: 6px;
+}

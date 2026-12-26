@@ -108,7 +108,7 @@ test("a long name wraps, and the error count is told apart from its button", asy
   await expect(page.getByRole("status").getByRole("button")).toHaveCount(0);
 });
 
-test("a missing answer leads to the mode map, and a group to its board", async ({
+test("a missing answer leads to the mode map, and a broken orchestration to the dock", async ({
   page,
 }) => {
   await page.route("**/game-file", async (route) => {
@@ -153,11 +153,13 @@ test("a missing answer leads to the mode map, and a group to its board", async (
 
   await list
     .getByRole("button", {
-      name: "Show the group: Broken · changes what the library does not have",
+      name: "Show the orchestration: Broken · changes what the library does not have",
     })
     .click();
+  const dock = page.getByRole("region", { name: "Dock" });
   await expect(
-    centre.getByRole("tab", { name: "Board · Reel set" }),
+    dock.getByRole("tab", { name: "Orchestration" }),
   ).toHaveAttribute("aria-selected", "true");
+  await expect(dock.getByRole("heading", { name: "Broken" })).toBeVisible();
   await expect(inspector.getByRole("tab", { name: "Inspector" })).toBeFocused();
 });

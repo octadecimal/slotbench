@@ -41,7 +41,8 @@ export function Heading({
 }
 
 export function countOf(count: number, word: string): string {
-  return `${count} ${word}${count === 1 ? "" : "s"}`;
+  const ending = word.endsWith("ch") ? "es" : "s";
+  return `${count} ${word}${count === 1 ? "" : ending}`;
 }
 
 /** The revisions that the linked scenes are at. Nothing where no scene is linked. */

@@ -7,4 +7,6 @@
   --color-emotiona: #68e5ca;
   --color-emotiona-soft: #1c3537;
   --color-cream: #fff4e6;
+  /* A fixed text in a block's row, as in "Line win". */
+  --color-block-text: #ffb37a;
 }

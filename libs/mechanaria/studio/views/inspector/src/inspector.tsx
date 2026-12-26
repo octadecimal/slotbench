@@ -1,14 +1,17 @@
 import { useRef } from "react";
+import { own } from "mechanaria-studio-editing/core";
 import type { Target } from "mechanaria-studio-editing/selection";
 import type { Studio } from "mechanaria-studio-editing/studio";
 import { nodeAt } from "mechanaria-studio-editing/reading";
 import { PickingBanner } from "mechanaria-studio-parts/inspector";
 import { useReadable } from "mechanaria-studio-parts/use-readable";
+import { BlockPanel } from "./block.tsx";
 import { ElementPanel } from "./element.tsx";
 import { GamePanel } from "./game.tsx";
 import { GroupPanel } from "./group.tsx";
 import { MathPanel } from "./math.tsx";
 import { ModulePanel } from "./module.tsx";
+import { OrchestrationPanel } from "./orchestration.tsx";
 import { Heading } from "./panel.tsx";
 import { ScenePanel } from "./scene.tsx";
 import { ScenesPanel } from "./scenes.tsx";
@@ -23,6 +26,8 @@ export function opensInspector(target: Target): boolean {
     "system",
     "math",
     "scenes",
+    "orchestration",
+    "block",
   ].includes(target.kind);
 }
 
@@ -55,15 +60,13 @@ function SelectedPanel({
     case "sound":
       return (
         <Heading
-          title={
-            Object.entries(game.sounds).find(([id]) => id === target.sound)?.[1]
-              .title ?? target.sound
-          }
+          title={own(game.sounds, target.sound)?.title ?? target.sound}
         />
       );
-    case "block":
     case "orchestration":
-      return <Heading title={target.at} />;
+      return <OrchestrationPanel studio={studio} at={target.at} />;
+    case "block":
+      return <BlockPanel studio={studio} at={target.at} />;
     case "math":
       return <MathPanel studio={studio} />;
     case "scenes":
