@@ -11,6 +11,8 @@ confirms on screen and sends nothing.
 
 ## What changed in revision 3
 
+- The footer names Dylan Heyes as the copyright holder.
+
 - Animatica joins the suite as the motion tool in development. Its dimmed tile
   waits above Scenaria on the right reel, and its card sits between Scenaria and
   Mechanaria. The cards form a two-by-two grid from 640 px and stack below it.
