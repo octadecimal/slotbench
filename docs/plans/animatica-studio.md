@@ -5,7 +5,7 @@
 **Follows:** [Animatica foundation](animatica-foundation.md)
 **Affects:** Mechanaria, Scenaria
 
-Proposed on Dec 26, 2026 from a design discussion with the owner and an approved mockup study. Merging this plan authorizes its slices, with the merge policies below. Slices 14 to 17 and 19 also wait for the owner to approve a revised mockup, which Slice 1 makes, and Slice 18a waits for one that Slice 17a makes. Slices 18 and 19 change Scenaria, so [merging them deploys www.scenaria.app](../../apps/scenaria/AGENTS.md#deployment). Nothing here deploys Animatica, which runs only on the owner's machines.
+Proposed on Dec 26, 2026 from a design discussion with the owner and an approved mockup study. Merging this plan authorizes its slices, with the merge policies below. Slices 14 to 17 and 19 also wait for the owner to approve a revised mockup, which Slice 1 makes, and Slice 18a waits for one that Slice 17a makes. Slice 18 also changes Scenaria's database, so it waits for a maintenance window that the owner agrees to. Slices 18 and 19 change Scenaria, so [merging them deploys www.scenaria.app](../../apps/scenaria/AGENTS.md#deployment). Nothing here deploys Animatica, which runs only on the owner's machines.
 
 [Planning index](../plans.md) · [Decisions](#decisions) · [The approved mockup](#the-approved-mockup) · [Design](#design) · [For the owner to settle](#for-the-owner-to-settle) · [What can start together](#what-can-start-together) · [Slices](#slices) · [Building from this plan](#building-from-this-plan) · [Set aside](#considered-and-set-aside) · [Risks](#risks)
 
@@ -97,7 +97,7 @@ The document talks to a `SceneStore` with few operations: read the scene and its
 
 There are two stores:
 
-- **A game's folder**, such as Pocket Lines'. Animatica reads and writes the scene document in `scene`, the stored pictures in `scene/art`, and their delivery files with the manifest in `assets`. It changes nothing else there. It comes first, needs no account, and is what Mechanaria reads. It follows [Mechanaria studio's local server](../../apps/mechanaria/studio/AGENTS.md#opening-a-game): the folder is fixed when the server starts, `dev` opens a fresh copy on port 5293, and `edit` opens the real folder on port 5294. Only `dev` may be shared on the tailnet.
+- **A game's folder**, such as Pocket Lines'. Animatica reads and writes the scene and its motion document in `scene`, the stored pictures in `scene/art`, and their delivery files with the manifest in `assets`. It changes nothing else there. It comes first, needs no account, and is what Mechanaria reads. It follows [Mechanaria studio's local server](../../apps/mechanaria/studio/AGENTS.md#opening-a-game): the folder is fixed when the server starts, `dev` opens a fresh copy on port 5293, and `edit` opens the real folder on port 5294. Only `dev` may be shared on the tailnet.
 - **Scenaria**, in Slice 18. It adds the owner's own scenes.
 
 Changes save as they are made, as the mockup's "Saved" chip says. Undo works on the whole document, one step for one gesture.
@@ -118,7 +118,7 @@ The image host and the motion model run on Desktop. Elsewhere, or when one is bu
 ## What can start together
 
 - **At once:** Slice 1, which is design work, and Slice 3.
-- **Slice 2** needs the scene's new field and the motion format.
+- **Slice 2** needs the scene's new fields and the motion format.
 - **After Slice 4:** Slices 5, 10, 12 and 13, side by side. Slices 6 and 11 follow.
 - **After the proof of motion from words,** [animatica-foundation Slice 10](animatica-foundation.md#slice-10-prove-motion-from-words): Slice 7a, then 7, 8 and 9. Slice 7a starts whether or not motion from words worked.
 - **After Slice 1's approval:** Slice 14, then 15 and 17, then 16. They do not wait for Slices 7 to 9.
@@ -162,7 +162,7 @@ Revision 5 is a visible deviation from an approved mockup, so it needs the owner
 
 - **Status:** authorized on Dec 26, 2026
 - **Merge:** on green
-- **Depends on:** animatica-foundation/3, animatica-foundation/6, animatica-foundation/11a
+- **Depends on:** animatica-foundation/7a, animatica-foundation/11a
 - **Touches:** `libs/animatica/document/**`, `apps/animatica/server/**`, `apps/animatica/package.json`, `apps/animatica/project.json`, `pnpm-lock.yaml`
 
 **Outcome** A game's scene can be opened, changed by commands, undone and saved safely. There is nothing to see yet.
@@ -172,7 +172,7 @@ The slice covers:
 - The `SceneStore` interface and the store for a game's folder, with `dev` and `edit` as in [Opening and saving a scene](#opening-and-saving-a-scene).
 - Commands to add, rename, change and remove a clip, and undo and redo with one step for each gesture.
 - Adding pictures, and replacing an element's picture with the picture it expects. A new picture is stored, its delivery file is made, and the manifest names it, all in one save.
-- A save writes to a second file and then swaps it in. A folder that changed on disk since it was read is refused, and nothing is lost on either side.
+- A save writes the new motion document under its own name, then swaps in the scene that names it, then removes the old one. A save that stops anywhere leaves a pair that matches. A folder that changed on disk since it was read is refused, and nothing is lost on either side.
 - The sizes and problems that the views show.
 
 **Verify** Tests cover a hundred random commands undone to the start, a save while the file changes, a stopped server in the middle of a save, a path outside the folder, a request from another origin, and a replacement whose expected picture has changed. Opening and saving Pocket Lines without a change leaves every file as it was. After a picture is added, Mechanaria's check of the game finds it.
@@ -610,25 +610,27 @@ After the approval, the same pull request commits the page as `18a.html`, writes
 
 - **Status:** authorized on Dec 26, 2026
 - **Merge:** after testing
-- **Depends on:** animatica-foundation/3, animatica-foundation/7, concept-layers/8a
+- **Depends on:** animatica-foundation/7a, concept-layers/8a
+- **Gates:** the owner agrees on a maintenance window for the new table
 - **Risk:** security, data, shared protocol
-- **Touches:** `apps/scenaria/api/**`, `apps/scenaria/hosted/**`, `apps/scenaria/tests/**`, `libs/scenaria/scene/**`, `libs/scenaria/revisions/**`, `libs/scenaria/artwork/**`, `libs/scenaria/contracts/**`
+- **Touches:** `apps/scenaria/api/**`, `apps/scenaria/studio/**`, `libs/scenaria/migrations/**`, `apps/scenaria/hosted/**`, `apps/scenaria/tests/**`, `libs/scenaria/scene/**`, `libs/scenaria/revisions/**`, `libs/scenaria/artwork/**`, `libs/scenaria/contracts/**`
 
 **Outcome** A local Scenaria can store a scene's animations and the pictures that they need. Nothing uses it yet.
 
-**Changes for members** None that they can see. This merge deploys Scenaria, where the new writes stay closed.
+**Changes for members** History can list a save of animations. This merge deploys Scenaria, where the new writes stay closed. It changes the database, so it needs [a maintenance window](../../apps/scenaria/hosted/release/README.md#changing-the-database-contract).
 
 The slice covers:
 
-- **One command for the whole scene** that sets its animations, with its own route. The edits that Scenaria has today change one element, carry at most 16 KB and belong to the layout, so this is not one of them. The new route takes up to 512 KB. Scenaria checks the size, the pictures and the subjects, and does not read the motion document.
-- **History.** Each save is one entry with an undo. A layout edit in between does not block a save or its undo. A change to an animated picture does. Restoring a version now asks whether to restore its animations too. Layers that are locked can still get animations, because their artwork does not change.
-- **Pictures that belong to no element,** such as a packed sheet of cut parts, the area painted in behind a cut, or a frames sheet. They are stored as PNG or WebP with a record of where they came from. Backup, recovery and the check for lost files include them.
+- **One command for the whole scene** that sets its animations, with its own route. The edits that Scenaria has today change one element, carry at most 16 KB and belong to the layout, so this is not one of them. The new route takes up to 512 KB. Scenaria checks the size, the checksum, the pictures and the subjects, and does not read the motion document.
+- **A table for motion documents,** compressed, one row for each project and checksum. A scene, a saved command and an undo hold only the checksum. So a layout edit costs nothing extra, and 500 saves of a scene with ten characters add about 15 MB.
+- **History.** Each save is one entry of a new kind, with an undo. A layout edit in between does not block a save or its undo. A change to an animated picture does. Restoring a version now brings back its animations too. Layers that are locked can still get animations, because their artwork does not change.
+- **Pictures that belong to no element,** such as a packed sheet of cut parts, the area painted in behind a cut, or a frames sheet. They are stored as PNG or WebP with a record of where they came from. Backup and recovery check them, and check that every motion document matches its checksum.
 - **Replacing a prop's or symbol's picture,** with the picture it expects. Scenaria makes the shadow, the glow and the records, as it does for its own. A layer's picture is refused.
 - **Closed in the hosted app.** Each new write is left off its list of allowed writes, and a test proves that it is refused there.
 
-No migration is planned. If the build finds that one is needed, it stops and asks the owner for a maintenance window.
+**Not in a mockup:** the words for the new entry in Scenaria's History. Show them to the owner in the local preview. Nothing else in the editor changes.
 
-**Verify** Tests cover another account's scene, a forged origin, a lost answer that is sent again, two editors on one scene, a save over the limit, a picture of another project, an undo across layout edits, a split that swaps every layer, and a restore to before and after an animation. Backup and restore verify such a project. One scene with a 200 KB animation gets 500 edits, and the pull request reports how much the database and a backup grew. Above 50 MB, the motion document is stored once for each version in a file of its own before this slice merges. The owner opens and edits an existing scene in a local preview. The pull request repeats which release a rollback must not pass.
+**Verify** Tests cover another account's scene, a forged origin, a lost answer that is sent again, two editors on one scene, a save over the limit, a picture of another project, an undo across layout edits, a split that swaps every layer, and a restore to before and after an animation. Backup and restore verify such a project. One scene with ten made-up characters gets 500 layout edits and 500 saves of its animations, and the motion documents add less than 20 MB to the database. The owner opens and edits an existing scene in a local preview. The upgrade is rehearsed on a copy made from test data. The pull request states which release a rollback must not pass. An older release cannot read the new history entries, so there is a second limit beside the one in animatica-foundation Slice 6.
 
 ### Slice 18a: Work on Scenaria's own scenes
 
