@@ -1,6 +1,6 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { buildDependencyUnavailable, type ApprovedBreakdown, type JobSnapshot } from '../../../../libs/scenaria/contracts/index.ts';
-import { splitStageText } from '../../../../libs/scenaria/splits/saved.ts';
+import { splitStageText, stagePreviews } from '../../../../libs/scenaria/splits/saved.ts';
 import { Button } from '../../../../libs/scenaria/ui/index.tsx';
 import { Workspace } from '../Workspace.tsx';
 import { Painting } from '../home/Artwork.tsx';
@@ -72,9 +72,11 @@ export function Live(props: Props) {
   const plan = current?.frozen.approval;
   const job = current?.job;
   const result = job?.result;
-  const previews = result && 'previews' in result ? result.previews : [];
   const layers = result?.kind === 'build' && result.split ? Object.entries(result.split.layers) : [];
-  const file = previews.includes(preview) ? preview : plan?.conceptId;
+  const previews = result?.kind === 'splitStage' ? stagePreviews(result.pictures)
+    : (result && 'previews' in result ? result.previews : []).map((id, index) => ({ id,
+      name: layers.find(([, layer]) => layer === id)?.[0].replace(/^./, first => first.toUpperCase()) ?? `Preview asset ${index + 1}` }));
+  const file = previews.some(({ id }) => id === preview) ? preview : plan?.conceptId;
   const assembled = result?.kind === 'build' || snapshot.jobs.some(job => job.result?.kind === 'build');
   const stopped = !assembled && job && ['blocked', 'failed', 'cancelled'].includes(job.state);
   const summary = stopped ? snapshot.chat.entries.findLast(({ jobId, attempt, message }) =>
@@ -119,9 +121,7 @@ export function Live(props: Props) {
       </div>}
       inspector={<div className="scene-fields">
         {plan && <Button aria-pressed={file === plan.conceptId} onClick={() => inspect('')}>Approved concept</Button>}
-        {previews.map((id, index) => <Button key={id} aria-pressed={file === id}
-          onClick={() => inspect(id)}>{layers.find(([, layer]) => layer === id)?.[0].replace(/^./, first => first.toUpperCase())
-            ?? `Preview asset ${index + 1}`}</Button>)}
+        {previews.map(({ id, name }) => <Button key={id} aria-pressed={file === id} onClick={() => inspect(id)}>{name}</Button>)}
       </div>} />
   </Frame>;
 }

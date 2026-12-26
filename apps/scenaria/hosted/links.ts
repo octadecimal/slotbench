@@ -19,7 +19,7 @@ export function validateResult(tx: Snapshot, project: string, result: JobResult,
     throw new RecoveryError('Build result revision missing from job project');
   }
   const links = result.kind === 'concept' ? [result.conceptId, result.thumbnailId]
-    : result.kind === 'candidate' ? [result.variantId] : result.kind === 'splitStage' ? []
+    : result.kind === 'candidate' ? [result.variantId] : result.kind === 'splitStage' ? Object.values(result.pictures)
     : result.kind === 'build' && result.split ? [...result.previews, ...splitFiles(result.split)] : result.previews;
   if (links.some(id => id && !hasFile(tx, project, id))) throw new RecoveryError('Missing job output');
 }

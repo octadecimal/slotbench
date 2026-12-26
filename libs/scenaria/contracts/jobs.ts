@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { Dimensions, Id, Point, Region } from './geometry.ts';
-import { SavedSplit, SplitMethod, SplitStage } from '../splits/saved.ts';
+import { SavedSplit, SplitMethod, SplitStage, StagePictures } from '../splits/saved.ts';
 import { ApprovedBreakdown } from './scene.ts';
 import { EventEnvelope, JobState, OperationSteps, ShapeDrawing } from './operations.ts';
 
@@ -90,7 +90,7 @@ export type JobControl = z.infer<typeof JobControl>;
 export const JobResult = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('concept'), conceptId: Id, thumbnailId: Id.optional() }),
   z.strictObject({ kind: z.literal('buildPreview'), previews: z.array(Id).min(1) }),
-  z.strictObject({ kind: z.literal('splitStage'), stage: SplitStage }),
+  z.strictObject({ kind: z.literal('splitStage'), stage: SplitStage, pictures: StagePictures }),
   z.strictObject({ kind: z.literal('build'), revisionId: Id, previews: z.array(Id), split: SavedSplit.optional() }),
   z.strictObject({ kind: z.literal('candidate'), elementId: Id, variantId: Id }),
 ]);

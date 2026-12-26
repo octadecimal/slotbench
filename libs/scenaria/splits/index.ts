@@ -6,7 +6,7 @@ import type { artworkStore } from '../artwork/index.ts';
 import { Id, Workflow, type Dimensions } from '../contracts/index.ts';
 import type { Layers, LayersInput, Picture } from '../concept-layers/index.ts';
 import { selectLayerWorkflow } from '../provider/workflows.ts';
-import { SplitMethod, SplitStage, type SavedSplit } from './saved.ts';
+import { SplitMethod, SplitStage, type SavedSplit, type StagePictures } from './saved.ts';
 import type { SplitState, StageRequest } from './stages.ts';
 
 export * from './saved.ts';
@@ -22,6 +22,13 @@ type StatePictures = z.infer<typeof StatePictures>;
 
 const kinds = ['splitImage', 'removeForeground', 'reelArea', 'removeFrame'] as const satisfies readonly StageRequest['kind'][];
 
+/** The kinds of stage that a method can need. */
+const methodKinds: Readonly<Record<SplitMethod, readonly StageRequest['kind'][]>> = {
+  combined: ['splitImage', 'reelArea', 'removeFrame'],
+  'one-pass': ['splitImage', 'reelArea'],
+  'step-by-step': ['removeForeground', 'reelArea', 'removeFrame'],
+};
+
 /** The worker's checkpoint of a split build. */
 export const SplitProgress = z.strictObject({
   method: SplitMethod,
@@ -31,7 +38,9 @@ export const SplitProgress = z.strictObject({
   workflows: z.partialRecord(z.enum(kinds), Workflow),
   stages: z.array(z.strictObject({ stage: SplitStage, artworkId: Id })).max(4),
   pictures: StatePictures.exactOptional(),
-});
+}).refine(({ method, workflows }) => methodKinds[method].every(kind => workflows[kind]), 'Expected a workflow for each stage of the method')
+  .refine(({ stages, pictures }) => !!pictures === stages.length > 0 && !!pictures?.reel === stages.some(({ stage }) => stage === 'reels'),
+    'Expected the pictures of the finished stages');
 export type SplitProgress = z.infer<typeof SplitProgress>;
 
 export function startProgress(method: SplitMethod, direction: string): SplitProgress {
@@ -39,10 +48,14 @@ export function startProgress(method: SplitMethod, direction: string): SplitProg
 }
 
 export function splitWorkflows(method: SplitMethod): SplitProgress['workflows'] {
-  const used = method === 'one-pass' ? ['splitImage', 'reelArea'] as const
-    : method === 'combined' ? ['splitImage', 'reelArea', 'removeFrame'] as const
-      : ['removeForeground', 'reelArea', 'removeFrame'] as const;
-  return Object.fromEntries(used.map(kind => [kind, selectLayerWorkflow(kind)]));
+  return Object.fromEntries(methodKinds[method].map(kind => [kind, selectLayerWorkflow(kind)]));
+}
+
+/** The saved pictures worth a look while a build waits for its next stage. */
+export function stagePictures({ pictures }: SplitProgress, conceptId: string): StagePictures {
+  if (!pictures) return {};
+  const { bare, reel } = pictures;
+  return { ...(bare !== conceptId && { bare }), ...(reel && { reel }) };
 }
 
 /** The pixels of a saved picture: one channel for coverage, four for color. */
@@ -114,7 +127,7 @@ export function saveSplit(method: SplitMethod, conceptId: string, input: LayersI
   const whole = (pixels: Uint8Array) => files.save({ ...layers.size, pixels });
   if (!input.panelFill) throw new RangeError('Expected the fill behind the symbols');
   return {
-    id: randomUUID(), method, conceptId,
+    id: randomUUID(), method, conceptId, createdAt: new Date().toISOString(),
     input: {
       foreground: files.save(input.foreground), background: files.save(input.background),
       ...(input.frame && { frame: { coverage: files.save(input.frame.coverage), fill: files.save(input.frame.fill) } }),

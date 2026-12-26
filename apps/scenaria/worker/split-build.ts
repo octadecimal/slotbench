@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual as equal } from 'node:util';
 import sharp from 'sharp';
-import { Artwork, artworkStore } from '../../../libs/scenaria/artwork/index.ts';
+import { Artwork, artworkStore, DamagedFile, UnknownFile } from '../../../libs/scenaria/artwork/index.ts';
 import { reservedApproval } from '../../../libs/scenaria/concepts/index.ts';
 import { removalWords } from '../../../libs/scenaria/concept-layers/assembly.ts';
 import type { Picture } from '../../../libs/scenaria/concept-layers/index.ts';
@@ -12,11 +12,12 @@ import {
 import { appendChat, publishResult, readJob, reportIssue } from '../../../libs/scenaria/jobs/index.ts';
 import type { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { ProviderError } from '../../../libs/scenaria/provider/index.ts';
+import { InvalidLayerArtwork } from '../../../libs/scenaria/provider/layers.ts';
 import type { Decision, Job } from '../../../libs/scenaria/queue/index.ts';
 import { initialize, openScene } from '../../../libs/scenaria/revisions/index.ts';
 import { provisionalSymbols } from '../../../libs/scenaria/scene/index.ts';
 import {
-  addedLayers, isSplitPlan, pictureFiles, readState, saveSplit, saveState, SplitProgress, splitStageText, type SavedSplit,
+  addedLayers, isSplitPlan, pictureFiles, readState, saveSplit, saveState, SplitProgress, splitStageText, stagePictures, type SavedSplit,
 } from '../../../libs/scenaria/splits/index.ts';
 import { applyStage, assembleLayers, nextStage, stageCount, startState } from '../../../libs/scenaria/splits/stages.ts';
 import { layerSeed, readImage } from './build-art.ts';
@@ -47,8 +48,7 @@ function request(job: Job, plan: ApprovedBreakdown, progress: SplitProgress) {
   const next = nextStage(method, words(progress), stages.length, !!pictures?.frame);
   if (!next) return;
   const { kind, stage, prompt, source } = next;
-  const workflow = workflows[kind];
-  if (!workflow) throw new Error('This build pinned no workflow for ' + kind);
+  const workflow = workflows[kind]!;
   const input = { workflow, seed: layerSeed(job, `split-${stages.length}-${stage}`),
     operation: OperationInput.shape.operation.parse({
       kind, sourceId: source === 'bare' ? pictures?.bare ?? plan.conceptId : plan.conceptId, dimensions: plan.source,
@@ -58,6 +58,17 @@ function request(job: Job, plan: ApprovedBreakdown, progress: SplitProgress) {
   return { stage, prompt, input: { ...input, later: stages.length ? [] : Object.values(workflows).filter(other => !equal(other, workflow)) } };
 }
 
+/** Nothing when a saved picture is missing or damaged. Another try would only read it again. */
+async function savedPictures<T>(work: () => Promise<T>) {
+  try {
+    return await work();
+  } catch (error) {
+    if (error instanceof DamagedFile || error instanceof UnknownFile) return;
+    throw error;
+  }
+}
+const damaged: Decision = { kind: 'blocked', reason: 'invalid_artwork' };
+
 export function splitResolver(db: Database, root: string, guard: Guard): JobLayerResolver {
   const store = artworkStore(db, root);
   return async (job, operation, signal) => {
@@ -66,10 +77,9 @@ export function splitResolver(db: Database, root: string, guard: Guard): JobLaye
     if (!asked || !equal(operation, asked.input.operation) || !db.read(tx => authorized(tx, job, guard))) {
       throw new ProviderError('failed', 'Stale or mismatched build input');
     }
-    const { sourceId } = operation;
-    const image = await readImage(store, job.projectId, sourceId);
+    const image = await savedPictures(() => readImage(store, job.projectId, operation.sourceId));
     signal.throwIfAborted();
-    if (!equal(image.dimensions, approval.source)) throw new ProviderError('failed', 'Wrong source dimensions');
+    if (!image || !equal(image.dimensions, approval.source)) throw new InvalidLayerArtwork();
     return { source: image.rgba };
   };
 }
@@ -98,7 +108,7 @@ async function stageRecord(store: Store, job: Job, plan: ApprovedBreakdown, prog
   const asked = request(job, plan, progress)!;
   const { stage } = asked;
   const pictures = modelPictures(result, stage === 'split', plan);
-  if (!pictures) return;
+  if (!pictures) return 'rejected';
   const { concept, state, files } = await before(store, job.projectId, plan, progress);
   const saved = saveState(await applyStage(state, stage, concept.pixels, plan.source, pictures), plan.source, files);
   const { dimensions, layer, workflow, provider, model } = result;
@@ -203,7 +213,9 @@ export function splitHandler(db: Database, root: string, guard: Guard, allowed: 
 
   async function assemble(job: Job, plan: ApprovedBreakdown, progress: SplitProgress): Promise<Decision> {
     if (!db.read(tx => authorized(tx, job, guard))) return { kind: 'blocked' };
-    const { split, variants, publish } = await saveLayers(store, job, plan, progress);
+    const saved = await savedPictures(() => saveLayers(store, job, plan, progress));
+    if (!saved) return damaged;
+    const { split, variants, publish } = saved;
     return advance(progress, 0.9, (tx, { projectId, id }) => {
       for (const insert of publish) insert(tx);
       const { scene } = initialize(tx, scope(tx, projectId), plan, {
@@ -239,7 +251,7 @@ export function splitHandler(db: Database, root: string, guard: Guard, allowed: 
       if (job.progress === 0) return { local: () => new Promise(resolve => {
         const first = request(job, approval, progress);
         resolve(stages.length || !first ? { kind: 'blocked' } : advance(progress, 0.01, (tx, { projectId, id }) =>
-          publishResult(tx, projectId, id, { kind: 'splitStage', stage: first.stage })));
+          publishResult(tx, projectId, id, { kind: 'splitStage', stage: first.stage, pictures: {} })));
       }) };
       if (job.progress >= 0.9) return { local: () => new Promise(resolve => { resolve(finish(job, approval, progress)); }) };
       return request(job, approval, progress)?.input ?? { local: () => assemble(job, approval, progress) };
@@ -250,13 +262,15 @@ export function splitHandler(db: Database, root: string, guard: Guard, allowed: 
       const asked = request(job, approval, progress);
       if (!asked || !db.read(tx => authorized(tx, job, guard))) return { kind: 'blocked' };
       if (!equal(result.layer?.operation, asked.input.operation) || !equal(result.workflow, asked.input.workflow)) return { kind: 'reject' };
-      const saved = await stageRecord(store, job, approval, progress, result);
-      if (!saved) return { kind: 'reject' };
+      const saved = await savedPictures(() => stageRecord(store, job, approval, progress, result));
+      if (!saved) return damaged;
+      if (saved === 'rejected') return { kind: 'reject' };
       const next = request(job, approval, saved.progress);
       const done = saved.progress.stages.length / stageCount(progress.method, words(progress));
       return advance(saved.progress, 0.01 + 0.8 * done, (tx, { projectId, id }) => {
         saved.insert(tx);
-        if (next) publishResult(tx, projectId, id, { kind: 'splitStage', stage: next.stage });
+        if (next) publishResult(tx, projectId, id, { kind: 'splitStage', stage: next.stage,
+          pictures: stagePictures(saved.progress, approval.conceptId) });
       });
     },
     canPublish(tx, job) {
@@ -274,7 +288,8 @@ export function splitHandler(db: Database, root: string, guard: Guard, allowed: 
         return;
       }
       const where = result?.kind === 'splitStage' ? ` at “${splitStageText[result.stage]}”` : '';
-      say(`Build stopped${where}. ` + (message ? message + ' ' : '')
+      const why = message ?? (reason === 'invalid_artwork' ? 'A saved picture is missing or damaged.' : '');
+      say(`Build stopped${where}. ` + (why && why + ' ')
         + (reason === 'missing_dependency' || reason === 'unknown_workflow'
           ? 'Restore it, or choose another way to split the picture. Finished steps are saved.' : again));
       return 'blocked';

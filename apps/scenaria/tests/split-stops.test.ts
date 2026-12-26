@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
+import { unlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import test from 'node:test';
-import { MissingReference, submitJob } from '../../../libs/scenaria/jobs/index.ts';
+import { MissingReference, publishResult, submitJob } from '../../../libs/scenaria/jobs/index.ts';
 import { freezeRetry, requestRefinement } from '../../../libs/scenaria/refinements/index.ts';
 import { editScene, RevisionConflict } from '../../../libs/scenaria/revisions/index.ts';
 import { claimNext, controlJob, settle } from '../../../libs/scenaria/queue/index.ts';
 import { concepts } from '../../../libs/scenaria/concepts/index.ts';
 import { creativeWorker } from '../worker/creative.ts';
-import { builtScene, splitSetup } from './split-setup.ts';
+import { SplitProgress } from '../../../libs/scenaria/splits/index.ts';
+import { builtScene, splitSetup, type SplitSetup } from './split-setup.ts';
 
 void test('a concept with no reel area stops at once, with the reason and another way to go', async t => {
   const f = await splitSetup(t, { method: 'one-pass', frameless: true });
@@ -80,6 +83,69 @@ void test('an interrupted stage resumes with its own seed, and no finished stage
   await f.until(() => f.job().state === 'completed');
   assert.deepEqual(f.stages(), ['splitImage', 'reelArea']);
   assert.equal(f.calls.at(-1)!.seed, seed);
+});
+
+/** The file of a picture that the build saved. */
+function savedFile(f: SplitSetup, id: string) {
+  const row = f.db.read(tx => tx.get('SELECT batch, slot FROM artwork_files WHERE project=? AND id=?', f.projectId, id))!;
+  return join(f.root, String(row.batch), String(row.slot));
+}
+const saved = (f: SplitSetup) => SplitProgress.parse(f.job().checkpoint);
+
+for (const [when, stages, damage] of [
+  ['before a stage reads it', 1, unlinkSync],
+  ['while the model works', 1, (file: string) => { writeFileSync(file, 'damaged'); }],
+  ['before the layers are put together', 2, unlinkSync],
+] as const) {
+  void test('a saved picture that is lost ' + when + ' stops the build once, and the worker goes on', async t => {
+    const f = await splitSetup(t, { method: 'one-pass' });
+    await f.until(() => f.stages().length === stages && f.job().state === 'queued');
+    const file = savedFile(f, saved(f).pictures!.bare);
+    if (when === 'while the model works') {
+      const { run } = f.provider;
+      f.provider.run = async (input, signal) => {
+        const result = await run(input, signal);
+        damage(file);
+        return result;
+      };
+    } else damage(file);
+    await f.until(() => f.job().state !== 'queued');
+    assert.equal(f.job().state, 'blocked');
+    assert.equal(f.job().blockedReason, 'invalid_artwork');
+    assert.equal(f.job().retries, 0);
+    assert.match(f.said()!, /A saved picture is missing or damaged\. Try another way to split/);
+    assert.equal(f.scene().state, 'unbuilt');
+    assert.equal(await f.turn(), false);
+  });
+}
+
+void test('a checkpoint that lacks a workflow or a finished stage’s pictures stops the build', async t => {
+  const f = await splitSetup(t);
+  await f.until(() => f.stages().length === 1 && f.job().state === 'queued');
+  const whole = saved(f);
+  for (const [name, damage] of Object.entries<(progress: SplitProgress) => void>({
+    workflow: ({ workflows }) => { delete workflows.removeFrame; },
+    pictures: progress => { delete progress.pictures; },
+    stage: ({ stages }) => { stages.push({ stage: 'reels', artworkId: stages[0]!.artworkId }); },
+  })) {
+    const progress = structuredClone(whole);
+    damage(progress);
+    assert.ok(!SplitProgress.safeParse(progress).success, name);
+  }
+  const { workflows: { splitImage, reelArea }, ...rest } = whole;
+  const { id } = f.job();
+  f.db.write(tx => tx.run(`UPDATE worker_jobs SET job=json_set(job,'$.checkpoint',json(?)) WHERE id=?`,
+    JSON.stringify({ ...rest, workflows: { splitImage, reelArea } }), id));
+  assert.ok(await f.turn());
+  assert.equal(f.job().state, 'blocked');
+  assert.match(f.said()!, /^Build stopped at “Finding the reel area”\. Try another way/);
+});
+
+void test('a stage can’t name a picture that isn’t saved', async t => {
+  const f = await splitSetup(t);
+  const { id } = f.job();
+  assert.throws(() => f.db.write(tx => publishResult(tx, f.projectId, id,
+    { kind: 'splitStage', stage: 'reels', pictures: { bare: 'gone' } })), MissingReference);
 });
 
 void test('a build that stops after its scene is saved keeps the scene and says so', async t => {

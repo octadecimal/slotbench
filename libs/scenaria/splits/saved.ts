@@ -33,12 +33,20 @@ export const splitStageText: Readonly<Record<SplitStage, string>> = {
   reels: 'Finding the reel area', frame: 'Taking off the frame',
 };
 
+/** What the finished stages of a running split have made so far, for the artist to look at. */
+export const StagePictures = z.strictObject({ bare: Id.exactOptional(), reel: Id.exactOptional() });
+export type StagePictures = z.infer<typeof StagePictures>;
+
+export function stagePreviews({ bare, reel }: StagePictures) {
+  return [...bare ? [{ id: bare, name: 'Without the objects' }] : [], ...reel ? [{ id: reel, name: 'Reel area' }] : []];
+}
+
 /**
  * One finished split. `input` names the saved pictures that `splitLayers` was
  * given with the concept, and `layers` the pictures it returned.
  */
 export const SavedSplit = z.strictObject({
-  id: Id, method: SplitMethod, conceptId: Id,
+  id: Id, method: SplitMethod, conceptId: Id, createdAt: z.iso.datetime(),
   input: z.strictObject({
     foreground: Id, background: Id, frame: z.strictObject({ coverage: Id, fill: Id }).exactOptional(),
     panel: Id.exactOptional(), panelFill: Id, reelMask: Id,
@@ -48,9 +56,9 @@ export const SavedSplit = z.strictObject({
   'Expected a picture for each layer the split was given');
 export type SavedSplit = z.infer<typeof SavedSplit>;
 
-/** Every picture a saved split needs, without the concept. */
-export function splitFiles({ input: { frame, ...input }, layers }: SavedSplit) {
-  return [...new Set([...Object.values(input), ...Object.values(frame ?? {}), ...Object.values(layers)])];
+/** Every picture a saved split needs. */
+export function splitFiles({ conceptId, input: { frame, ...input }, layers }: SavedSplit) {
+  return [...new Set([conceptId, ...Object.values(input), ...Object.values(frame ?? {}), ...Object.values(layers)])];
 }
 
 /** The build names the two layers it adds beside the reels. */

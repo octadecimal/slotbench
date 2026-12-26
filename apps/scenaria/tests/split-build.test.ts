@@ -37,7 +37,10 @@ void test('Combined splits a confirmed concept into a scene that opens, looks li
   }
   const mask = await readPicture(f.store, f.projectId, scene.grid.maskId!);
   const spun = await renderBuild(f.store, scene, .5);
-  for (const offset of [0, .5]) assert.equal(checkReels({ grid: scene.grid, size, mask: mask.pixels, offset }).outside, 0);
+  for (const offset of [0, .5]) {
+    const { passes, ...reels } = checkReels({ grid: scene.grid, size, mask: mask.pixels, offset });
+    assert.ok(passes, JSON.stringify({ offset, ...reels }));
+  }
   assert.notDeepEqual(spun.rgba, rgba);
 });
 
@@ -47,6 +50,8 @@ async function checkSaved(f: SplitSetup) {
   assert.ok(result?.kind === 'build' && result.split);
   const { split } = result;
   assert.equal(split.conceptId, f.plan.conceptId);
+  assert.ok(splitFiles(split).includes(split.conceptId));
+  assert.ok(Math.abs(Date.now() - Date.parse(split.createdAt)) < 60_000);
   const again = splitLayers(await readSplit(f.store, f.projectId, split));
   const scene = builtScene(f);
   assert.equal(again.measures.atRest.faults, 0);
@@ -100,12 +105,22 @@ void test('One pass keeps the layers of a frame that the model separated', async
 void test('Step by step takes off each object and then the frame, and saves every stage', async t => {
   const f = await splitSetup(t, { method: 'step-by-step' });
   const stages: string[] = [];
+  const seen: string[][] = [];
   await f.until(() => {
     const { result } = f.view();
-    if (result?.kind === 'splitStage' && stages.at(-1) !== result.stage) stages.push(result.stage);
+    if (result?.kind === 'splitStage') {
+      if (stages.at(-1) !== result.stage) stages.push(result.stage);
+      seen.push(Object.values(result.pictures));
+    }
     return f.job().state === 'completed';
   });
   assert.deepEqual(stages, ['objects', 'reels', 'frame']);
+  // The artist can look at each finished stage: nothing yet, one object gone, both gone, then the reel area too.
+  assert.deepEqual([...new Map(seen.map(ids => [ids.join(), ids.length])).values()], [0, 1, 1, 2]);
+  const at = async (id: string, x: number, y: number) => [...(await readPicture(f.store, f.projectId, id)).pixels
+    .subarray((Math.floor(y * size.height) * size.width + Math.floor(x * size.width)) * 4).subarray(0, 3)];
+  const bare = seen.at(-1)![0]!;
+  for (const [x, y] of [[.15, .7], [.85, .8]] as const) assert.ok(near(await at(bare, x, y), splitScene.framed(x, y)), `${x},${y}`);
   assert.deepEqual(f.stages(), ['removeForeground', 'removeForeground', 'reelArea', 'removeFrame']);
   const split = await checkSaved(f);
   assert.ok(split.layers.frame && split.layers.panel);

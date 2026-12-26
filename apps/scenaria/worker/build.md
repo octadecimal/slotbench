@@ -43,12 +43,17 @@ again.
   interrupted stage keeps its seed.
 - **No reel area.** `ReelAreaRefused` stops the build at once with its own
   reason. The worker never changes the method. The editor offers the choice.
+- **Lost pictures.** A saved picture that is missing or damaged stops the build at
+  once, because another try would only read it again. So does a checkpoint
+  without the method's workflows or the pictures of its finished stages.
+- **Previews.** While a stage runs, `result.pictures` names what the finished ones
+  made: the picture without the objects, then the reel area.
 - **No separate frame.** The frame stays in the background, the build flags it,
   and the scene still plays.
 
 The last step runs `splitLayers`, then saves the layers, the scene and the build
-result together. `result.split` is a `SavedSplit`: the method, the concept,
-exactly what `splitLayers` was given and the pictures it returned. Each layer's
+result together. `result.split` is a `SavedSplit`: the method, the time,
+the concept, exactly what `splitLayers` was given and the pictures it returned. Each layer's
 artwork record names it in `settings.split`. The background's record also holds
 the pictures it was given, so backup and restore carry them. The scene's
 `grid.maskId` is the reel mask. It also marks a split scene, where the server

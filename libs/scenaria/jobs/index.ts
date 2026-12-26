@@ -97,7 +97,7 @@ export function publishResult(tx: Transaction, project: string, jobId: string, i
       checkFiles(tx, project, [result.conceptId, ...result.thumbnailId ? [result.thumbnailId] : []]);
       break;
     case 'buildPreview': checkFiles(tx, project, result.previews); break;
-    case 'splitStage': break;
+    case 'splitStage': checkFiles(tx, project, Object.values(result.pictures)); break;
     case 'build':
       projectRevision(tx, project, result.revisionId);
       checkFiles(tx, project, [...result.previews, ...result.split ? splitFiles(result.split) : []]);
