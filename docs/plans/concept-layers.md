@@ -954,7 +954,7 @@ once it is live.
 - **Merge:** on green
 - **Depends on:** Slice 8
 - **Risk:** data
-- **Touches:** `libs/scenaria/concept-layers/**`, `libs/scenaria/splits/**`, `apps/scenaria/worker/split-build.ts`, `apps/scenaria/worker/directions.ts`, `apps/scenaria/worker/build.md`, `apps/scenaria/tools/trial-layers.ts`, `apps/scenaria/tests/**`, `docs/scenaria/journey-verification.md`
+- **Touches:** `libs/scenaria/concept-layers/**`, `libs/scenaria/splits/**`, `apps/scenaria/worker/split-build.ts`, `apps/scenaria/worker/directions.ts`, `apps/scenaria/worker/build.md`, `apps/scenaria/tools/trial-layers.ts`, `apps/scenaria/tests/**`, `docs/scenaria/journey-verification.md`, `docs/scenaria/design/README.md`
 
 **Outcome** A Combined build puts the objects the artist named in the
 Foreground, and no layer holds a scrap that belongs to another.
@@ -967,8 +967,8 @@ pictures show the causes:
 
 - The layer-splitting model sometimes returns a **copy**: a piece of the picture
   as a layer, while the same thing still stands in the picture behind it. In 42
-  splits from Slices 5 and 7, 5 had one. Taking a real piece away changed the
-  picture there by a median of 9 to 152 levels. For a copy it was 4 to 7.
+  splits from Slices 5 and 7, 5 had one. Taking a copy away leaves at least 90%
+  of its place unchanged. For a real piece it was at most 66%.
 - It often leaves a named object in the background. Combined has no stage that
   takes it off, although it has one for a frame that was left behind.
 - The app reads "On the left, a red fox." but not "On the left, a red fox stands
@@ -985,29 +985,41 @@ Every method understands objects described in a full sentence.
 The slice covers:
 
 - **Copies.** Leave a Foreground piece out when the picture without the
-  foreground still shows the same there. Judge each connected piece by itself.
-  Measure with Slice 7a's comparison of two pictures, and set the limit on the
-  saved splits of Slices 5 and 7.
+  foreground still shows the same there. Judge each connected piece by itself,
+  by the share of it that taking it away leaves unchanged, with Slice 7a's
+  comparison of two pictures. Set the limit on Slice 5's splits alone. Then it
+  must hold on Slice 7's splits, the owner's scene and the trusted run.
 - **Objects left behind.** After the split, when a side has a named object and
   no real Foreground piece, Combined runs Step by step's removal for that
-  object, under the same stage name. What it removes joins the Foreground. The
-  frame and the scenery behind it stay whole, also when the split separated the
-  frame. A removal that changes nothing leaves the state as it was. One pass
-  stays one split. Without a name for a side, nothing is removed there.
+  object, under the same stage name. What it removes joins the Foreground, which
+  keeps the soft edges of the pieces it already has. A Frame that the split
+  separated stays. Inside its cover, the frame behind the object comes from the
+  removal, and outside it the scenery does. A gap that the split left in the
+  Frame's cover behind that object can stay, for Slice 9a. A removal that
+  changes nothing leaves the state as it was. One pass stays one split. Without
+  a name for a side, nothing is removed there.
 - **Object names.** Read an object from a full sentence that starts with its
-  side. A sentence that names an object today still names the same one, without
-  a verb such as "sits". This also gives the hosted app's build the object's
-  name, instead of leaving the sentence in its scenery.
-- **The frame's shadow.** Try to keep a shadow out of the Frame. Under a shadow
-  the surface keeps its texture and only gets darker. Then it stays in the
-  Background, as the concept shows it. If the check below finds a frame that
-  loses a piece, leave this part out and record why.
-- **Running builds.** The stages of a build depend on what its split found, so
-  save what decides them. A build that began before the update, or was
-  interrupted between any two stages, goes on without skipping a stage,
-  repeating a finished one or failing on changed words.
+  side and says that it stands, sits, rests or lies there. A sentence about
+  something that moves, or that is behind the frame or in the distance, stays in
+  the setting. A sentence that names an object today still names the same one,
+  without a verb such as "sits". This also gives the hosted app's build the
+  object's name, instead of leaving the sentence in its scenery.
+- **The frame's shadow.** Build this last, and only if it proves safe. Under a
+  shadow the surface keeps its texture and only gets darker. Such an area
+  outside the rails then stays in the Background, as the concept shows it. A
+  frame that separates without this part must separate with it. If the check
+  below finds a frame that loses a piece, leave this part out and record why.
+- **Running builds.** The stages of a Combined build now depend on what its
+  split found, and there can be five. Save the planned stages and their words
+  with the build, and go on from the stages it finished, not from words that are
+  read again. New Combined builds also freeze and check the object removal's
+  workflow. A build that Slice 8 began finishes as Slice 8 would have, without
+  the new removals. No build skips a stage, repeats a finished one or fails
+  because of the update. What Slice 8a calls to start a split, and the saved
+  split that Slices 9 and 9a read, keep their form.
+- Update the design record's words on Combined, in D15.
 - A scene can have an empty Foreground when nothing stands in front. It opens
-  and works as today.
+  and works as other scenes do.
 
 It doesn't split again by itself. In Slice 5's saved splits, another seed found
 the missing frame in 4 of 20 cases, for about 90 seconds each. Slice 8a's
@@ -1015,28 +1027,40 @@ the missing frame in 4 of 20 cases, for about 90 seconds each. Slice 8a's
 
 **The check.** Assemble the saved splits of Slices 5 and 7 and the owner's scene
 with the old and the new steps, with the same method and seed. Run the new
-object removals on the graphics card. Then compare each changed screen side by
-side, whole first, then with the Foreground hidden and moved. The change passes
-if:
+object removals on the graphics card. A removal changes the picture that the
+later stages get, so run its reel area again, and its frame removal where the
+split has no Frame. The runner saves these under Combined's own names. Then
+compare each changed screen side by side: whole, mid-spin, with the Foreground
+hidden and moved, with the reels hidden, in drift, and the Foreground and the
+Frame alone. A piece that the Frame lost to the Background shows only in the
+last three. The change passes if:
 
-- no screen has a new or larger fault in the reels, the frame or the
-  foreground-hidden view;
-- no copy is left in a Foreground, and no real piece is dropped;
+- no screen has a new or larger fault in any of these views;
+- no copy is left in a Foreground, and no real piece is dropped, however dark or
+  thin;
 - more named objects are in the Foreground than before;
+- the reel mask still passes its rule at rest and mid-spin wherever it was found
+  again, and no screen is lost;
 - at rest, `splitLayers` reports no fault on any screen.
 
 If one part fails, leave it out, and record why.
 
-Expect about 600 changed lines. It can merge before or after Slice 8a.
+Expect about 800 changed lines. It can merge before or after Slice 8a.
 
-**Verify** Tests on small pictures cover a copy beside a real piece, an object
-left on either side and on both, with and without a separated frame, a removal
-that changes nothing, and a shadow. Sentence tests cover both forms on each
-side, and no object that is found today is lost. With the deterministic
-provider, Combined runs with no, one and two extra removals, and resumes after
-each stage, also from a checkpoint that Slice 8 saved. A trusted run in the app
-builds the owner's scene and two others with Combined, and the owner gets the
-pictures. The counts are recorded beside Slice 7a's.
+**Verify** Tests on small pictures cover a copy beside a real piece, a faint real
+piece, an object left on either side and on both, with and without a separated
+frame, and a removal that changes nothing. If the shadow part stays, they also
+cover a shadow, and a dark rail over a similar surface that stays in the Frame.
+Sentence tests cover both forms on each side, no object that is found today is
+lost, and sentences about scenery and about things that move stay in the
+setting. With the deterministic provider, Combined runs with no, one and two
+extra removals, with and without a frame removal, and resumes after each stage.
+Checkpoints that Slice 8 saved resume at every stage with all three methods,
+also Step by step with a sentence that now names two objects. A scene with an
+empty Foreground builds, opens and reopens. One pass still runs one split, and
+Combined says when the object removal's model is missing. A trusted run in the
+app builds the owner's scene and two others with Combined, and the owner gets
+the pictures. The counts are recorded beside Slice 7a's.
 
 ### Slice 9: Refine a concept layer's edge
 
