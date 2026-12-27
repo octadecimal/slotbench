@@ -53,6 +53,21 @@ five roles, a nested group and an unbuilt scene. Expand **Validated JSON** to
 inspect the selected document. Both screens use local fixtures. Stop the
 preview with Ctrl+C.
 
+## Export a scene to a game folder
+
+To copy a built scene and its referenced pictures into a Mechanaria game
+folder, run from `apps/scenaria`:
+
+```sh
+node tools/export-scene.ts --db <sqlite-path> --artwork <artwork-dir> --owner <owner-id> --project <project-id> --game <game-dir>
+```
+
+Pass `--scene-name <name>` to target a specific key in `game.json`'s `scenes`
+map (defaults to the scene's `sceneId`), and `--remove-stale` to delete unused
+owned image entries under `assets/images/`. The command leaves the database and
+artwork folder unchanged and prints each picture's model, workflow, and license
+status.
+
 ## Shared boundaries
 
 - [Contracts](../../libs/scenaria/contracts/index.ts) exports Zod values and inferred types
