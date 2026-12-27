@@ -197,13 +197,16 @@ function ProjectReview({ session, signal, expire, status, tours, account, state,
         control={(job, action) => { void run(() => controlJob(client, job, action)); }} />)}
   </ProjectInfo>;
 
-  async function newProjectFromConcept(conceptId: string) {
+  async function newProjectFromConcept(conceptId: string, canNavigate?: () => boolean) {
     if (projectCopy.current?.conceptId !== conceptId) {
       projectCopy.current = { conceptId, requestId: crypto.randomUUID() };
     }
     const { requestId } = projectCopy.current;
     try {
       const result = await read(base + '/project', Created, signal, csrf, { requestId, conceptId });
+      if (canNavigate && !canNavigate()) {
+        throw new BuildRefused('Save or discard your scene changes, then choose New project from this concept again to open it.');
+      }
       location.assign('/project/' + result.project.projectId);
     } catch (error) {
       if (denied(error)) expire();

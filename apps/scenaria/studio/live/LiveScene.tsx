@@ -34,7 +34,7 @@ export type LiveSceneProps = Pick<Access, 'project' | 'signal' | 'expire'> & {
   offline: boolean; refresh: () => Promise<void>;
   /** Asks which ways to split a picture can run now. Undefined when splitting isn't enabled. */
   loadMethods?: Splits['load'] | undefined;
-  onNewProject?: ((conceptId: string) => Promise<void>) | undefined;
+  onNewProject?: ((conceptId: string, canNavigate?: () => boolean) => Promise<void>) | undefined;
 };
 type Props = LiveSceneProps;
 type Mask = { kind: 'mask'; id: string; marks: Mark[]; drawing?: boolean; confirmed?: Set<Mark>;
@@ -1135,7 +1135,7 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
         if (creatingProject || offline || controller.dirty) return;
         setCreatingProject(true);
         fail('');
-        void onNewProject(conceptId).catch(err => {
+        void onNewProject(conceptId, () => !controller.dirty).catch(err => {
           setCreatingProject(false);
           if (denied(err)) expire();
           else fail(err instanceof BuildRefused ? err.message : 'Could not create a new project. Try again.');

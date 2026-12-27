@@ -166,21 +166,40 @@ test('shows server 400 refusal reason on both pages and deduplicates rapid secon
     fail400 = false;
     requestIds.length = 0;
     const sceneUrl = page.url();
-    // While unsaved changes are pending (save held), New project from this concept is disabled.
+    // Hold POST response; hide Background while POST is in flight and hold autosave so dirty becomes true before navigation.
+    let releasePost!: () => void;
+    const postHeld = new Promise<void>(resolve => { releasePost = resolve; });
+    let holdNextPost = true;
+    await page.unroute('**/concepts/project');
+    await page.route('**/concepts/project', async route => {
+      const body = z.object({ requestId: z.string() }).parse(route.request().postDataJSON());
+      requestIds.push(body.requestId);
+      if (holdNextPost) {
+        holdNextPost = false;
+        await postHeld;
+      }
+      await route.continue();
+    });
     let releaseSave!: () => void;
     const saveHeld = new Promise<void>(resolve => { releaseSave = resolve; });
     await page.route('**/scene/commands', async route => {
       await saveHeld;
       await route.continue();
     });
+
+    await sceneBtn.click();
+    await expect.poll(() => requestIds.length).toBe(1);
     await page.locator('.workbench-layers button', { hasText: 'Background' }).click();
     await button(page, 'Hide').click();
+    releasePost();
+
+    await expect(page.getByText('Save or discard your scene changes, then choose New project from this concept again to open it.')).toBeVisible();
     await expect(sceneBtn).toBeDisabled();
     releaseSave();
     await page.unroute('**/scene/commands');
     await expect(sceneBtn).toBeEnabled();
 
-    // Hold navigation, select another layer, then select Background and verify button stays disabled with no duplicate POST.
+    // Retry with same requestId, hold navigation, click Foreground then Background (asserting each transition), and verify disabled state.
     await page.route(/\/project\//, async route => {
       if (route.request().isNavigationRequest() && route.request().url() !== sceneUrl) {
         await new Promise(resolve => setTimeout(resolve, 600));
@@ -199,16 +218,26 @@ test('shows server 400 refusal reason on both pages and deduplicates rapid secon
             const bg = layers.find(b => b.textContent?.startsWith('Background'));
             if (!foreground || !bg) throw new Error('Expected Foreground and Background layer buttons');
             foreground.click();
-            bg.click();
             setTimeout(() => {
-              const btn = [...document.querySelectorAll('button')].find(b => b.textContent?.trim() === 'New project from this concept');
-              if (btn) {
-                sessionStorage.setItem('__sampledScene', JSON.stringify({
-                  disabled: btn.disabled,
-                  bgSelected: bg.getAttribute('aria-pressed'),
-                }));
-                btn.click();
-              }
+              const btnAfterFg = [...document.querySelectorAll('button')].find(b => b.textContent?.trim() === 'New project from this concept');
+              const fgSelected = foreground.getAttribute('aria-pressed');
+              const bgAfterFg = bg.getAttribute('aria-pressed');
+              const disabledAfterFg = btnAfterFg?.disabled;
+              bg.click();
+              setTimeout(() => {
+                const btnAfterBg = [...document.querySelectorAll('button')].find(b => b.textContent?.trim() === 'New project from this concept');
+                if (btnAfterBg) {
+                  sessionStorage.setItem('__sampledScene', JSON.stringify({
+                    fgSelected,
+                    bgAfterFg,
+                    disabledAfterFg,
+                    bgSelected: bg.getAttribute('aria-pressed'),
+                    fgAfterBg: foreground.getAttribute('aria-pressed'),
+                    disabledAfterBg: btnAfterBg.disabled,
+                  }));
+                  btnAfterBg.click();
+                }
+              }, 50);
             }, 50);
           }, 50);
         }
@@ -219,10 +248,15 @@ test('shows server 400 refusal reason on both pages and deduplicates rapid secon
     await page.waitForURL(url => url.href !== sceneUrl);
     await page.unroute(/\/project\//);
     expect(JSON.parse(await page.evaluate(() => sessionStorage.getItem('__sampledScene') ?? 'null'))).toEqual({
-      disabled: true,
+      fgSelected: 'true',
+      bgAfterFg: 'false',
+      disabledAfterFg: true,
       bgSelected: 'true',
+      fgAfterBg: 'false',
+      disabledAfterBg: true,
     });
-    expect(requestIds).toHaveLength(1);
+    expect(new Set(requestIds).size).toBe(1);
+    expect(requestIds).toHaveLength(2);
   } finally {
     await stack.close();
   }
