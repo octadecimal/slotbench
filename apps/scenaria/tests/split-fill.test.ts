@@ -12,11 +12,37 @@ import { RecoveryError, validateRepair } from '../hosted/links.ts';
 import { backupPoint, restorePoint, validateInventory, type PrivateStore } from '../hosted/recovery.ts';
 import { readPicture } from '../../../libs/scenaria/splits/index.ts';
 import { fillArea } from '../../../libs/scenaria/splits/fill-area.ts';
+import { fillLayer, fillRequest } from '../../../libs/scenaria/splits/fill.ts';
+import { creativeWorker } from '../worker/creative.ts';
 import { builtScene, splitSize as size } from './split-setup.ts';
 import { drawn, look, near, ready, stroke } from './split-repairs.ts';
 import { splitScene } from './split-model.ts';
 
 const at = (x: number, y: number) => y * size.width + x;
+
+void test('a Frame is shown to the model alone, without the marked part, and its empty backdrop fills nothing', () => {
+  const small = { width: 64, height: 48 }, count = small.width * small.height;
+  const each = (channels: number, value: (x: number, y: number) => readonly number[]) => ({ ...small,
+    pixels: Uint8Array.from({ length: count * channels }, (_, i) => value(Math.floor(i / channels) % small.width, Math.floor(i / channels / small.width))[i % channels]!) });
+  const rail = [200, 150, 60], bear = [240, 240, 250], sea = [20, 60, 160];
+  // A rail across the picture, which the bear hides from x 20 to 43, and the Frame has a gap there.
+  const inRail = (y: number) => y >= 16 && y < 28, hides = (x: number) => x >= 20 && x < 44;
+  const input = { concept: each(3, (x, y) => hides(x) ? bear : inRail(y) ? rail : sea), background: each(3, () => sea),
+    foreground: each(1, x => [hides(x) ? 255 : 0]), reelMask: each(1, () => [0]),
+    frame: { coverage: each(1, (x, y) => [!hides(x) && inRail(y) ? 255 : 0]), fill: each(3, () => rail) } };
+  const marks = [stroke('keep', 8, [16, 21], [48, 21])], { source, regions } = fillRequest(input, 'frame', marks)!;
+  const pixel = (pixels: Uint8Array, x: number, y: number) => [...pixels.subarray((y * small.width + x) * 4).subarray(0, 4)];
+  assert.deepEqual([pixel(source, 4, 20), pixel(source, 32, 20), pixel(source, 4, 4)], [[...rail, 255], [128, 128, 128, 255], [128, 128, 128, 255]]);
+  assert.ok(regions.length);
+  // The model continues the rail, a little lighter all over, and leaves the rest empty.
+  const picture = each(4, (_, y) => inRail(y) ? [206, 156, 66, 255] : [131, 126, 128, 255]).pixels;
+  const { layers, share } = fillLayer(input, 'frame', marks, picture)!;
+  const [red, , , alpha] = pixel(layers.frame!, 32, 21);
+  assert.ok(alpha === 255 && red! < 205, `in the shade of the rail beside it, ${red}`);
+  assert.equal(pixel(layers.frame!, 32, 14)[3], 0, 'marked, and left empty');
+  assert.ok(share > .3 && share < 1, String(share));
+  assert.equal(fillLayer(input, 'frame', marks, source)!.share, 0);
+});
 
 void test('a gap in the Frame behind the object is filled, compared, applied, undone and opened again', async t => {
   const { f, r } = await ready(t), first = builtScene(f), before = await drawn(f);
@@ -108,22 +134,36 @@ void test('marks on what the scene shows, a missing model and a useless picture 
   assert.deepEqual([top.job.state, top.result, f.calls.length], ['blocked', null, calls]);
   assert.match(f.said()!, /^The Local fill of the Frame stopped\. Nothing hidden is marked\..* The scene hasn’t changed\.$/);
   const marks = [stroke('keep', 7, [122, 190], [122, 260])];
-  f.missing.set('flux-layer-fill', ['flux1-dev-fp8.safetensors']);
+  f.missing.set('flux-frame-fill', ['flux1-dev-kontext_fp8_scaled.safetensors']);
   const lost = await r.finish(r.askFill('frame', marks));
   assert.deepEqual([lost.job.state, lost.job.blockedReason], ['blocked', 'missing_dependency']);
-  assert.match(f.said()!, /ComfyUI is missing a model or node that Local fill needs\. The scene hasn’t changed\.$/);
+  assert.match(f.said()!, /Needs FLUX\.1 Kontext, which isn’t installed .*\. The scene hasn’t changed\.$/);
   f.missing.clear();
-  // The words name the layer, and the Background keeps today’s Local fill.
-  await r.fill('frame', ...marks);
-  const frame = f.calls.at(-1)!;
-  assert.equal(frame.workflow.id, 'flux-layer-fill');
-  assert.ok(frame.operation.kind === 'inpaint' && / rail of the weathered driftwood frame/.test(frame.operation.prompt), JSON.stringify(frame.operation));
-  assert.ok(!/diving bell|coil|harbor/.test(frame.operation.prompt), 'no object and no scenery');
+  // The rail is whole here, so completing it changes nothing. Another try has another seed.
+  for (let i = 0; i < 2; i++) {
+    const same = await r.finish(r.askFill('frame', marks));
+    assert.deepEqual([same.job.state, same.result], ['blocked', null]);
+    assert.match(f.said()!, /The image model left the marked area nearly as it was\. Try again for another result/);
+  }
+  const [first, frame] = f.calls.slice(-2);
+  assert.notEqual(first!.seed, frame!.seed);
+  assert.deepEqual(frame!.workflow, { id: 'flux-frame-fill', version: 'v1' });
+  assert.ok(frame!.operation.kind === 'inpaint' && frame!.operation.prompt.startsWith('Complete the weathered driftwood frame bound with rope.'), JSON.stringify(frame!.operation));
+  assert.ok(!/diving bell|coil|harbor/.test(frame!.operation.prompt), 'no object and no scenery');
+  // A picture that stays empty where the frame should go fills nothing.
+  f.options.fills = [130, 126, 128];
+  assert.equal((await r.finish(r.askFill('frame', marks))).job.state, 'blocked');
+  f.options.fills = [250, 0, 200];
   await r.fill('background', stroke('keep', 7, [80, 200], [80, 260]));
-  assert.deepEqual(f.calls.at(-1)!.workflow, { id: 'flux-plate', version: 'v6' });
+  assert.deepEqual(f.calls.at(-1)!.workflow, { id: 'flux-layer-fill', version: 'v1' });
+  // The packaged worker has no grant for it.
+  const id = r.askFill('frame', marks), hosted = creativeWorker(f.db, f.root), ran = f.calls.length;
+  assert.ok(await f.turn(hosted));
+  assert.deepEqual([(await r.finish(id)).job.state, f.calls.length], ['blocked', ran]);
+  assert.match(f.said()!, /works only in the local app/);
   // A repeated request is the same one. The same marks as an edge are another.
-  const id = r.askFill('frame', marks, 'one');
-  assert.equal(r.askFill('frame', marks, 'one'), id);
+  const asked = r.askFill('frame', marks, 'one');
+  assert.equal(r.askFill('frame', marks, 'one'), asked);
   assert.throws(() => r.ask('frame', marks, 'one'), InvalidTransition);
   for (const wrong of [{ layer: 'foreground', fill: true }, { layer: 'reels', fill: true }, { layer: 'background' }, { layer: 'panel' }, { layer: 'frame', fill: false }]) {
     assert.equal(SubmitRepair.safeParse({ requestId: 'x', revisionId: scene.revisionId, marks, ...wrong }).success, false, JSON.stringify(wrong));
@@ -132,7 +172,7 @@ void test('marks on what the scene shows, a missing model and a useless picture 
 });
 
 void test('a fill belongs to its own split, and recovery checks it', async t => {
-  const { f, r } = await ready(t), revision = builtScene(f);
+  const { f, r } = await ready(t, { fills: [250, 0, 200] }), revision = builtScene(f);
   const marks = [stroke('keep', 7, [122, 190], [122, 260])];
   const { repaired } = await r.fill('frame', ...marks);
   const use = r.use(repaired.id), other = await r.again('combined');

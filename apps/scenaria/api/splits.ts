@@ -54,7 +54,10 @@ export function splitController(db: ReturnType<typeof openDatabase>, artworkRoot
       const scope = db.read(tx => project(tx, req, id));
       const input = parse(SubmitRepair, req.body);
       try {
-        if (input.fill && store) await checkFill(db, store, scope, input);
+        if (input.fill) {
+          if (!store || !checkModels) throw new RepairRefused('This app can’t fill a layer of a split.');
+          await checkFill(db, store, scope, input, checkModels);
+        }
         return command(() => db.write(tx => {
           const { ownerId, projectId } = project(tx, req, id);
           return repairSplit(tx, { ownerId, projectId }, input);

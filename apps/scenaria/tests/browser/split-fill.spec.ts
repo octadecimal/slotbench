@@ -1,5 +1,6 @@
 // Filling a hidden area of one layer of a split scene.
 import { expect, test, type Page } from '@playwright/test';
+import { z } from 'zod';
 import { journeyPreview } from '../journey-preview.ts';
 import { boards, builtScene, button, chat, draw, layer, marks, maskOf, pictures, ready, refine, spots, type Spot } from './split-marks.ts';
 
@@ -71,8 +72,36 @@ test('a gap in the Frame is marked, filled, compared, applied, undone and still 
   }
 });
 
-test('a finger fills the Background and the Panel at phone width', async ({ browser }) => {
+test('a missing model is named beside the marks, and an app that doesn’t split offers no Local fill', async ({ page }) => {
   const stack = await journeyPreview(0, undefined, { split: {} });
+  try {
+    await builtScene(page, stack);
+    stack.models!.missing.set('flux-frame-fill', ['flux1-dev-kontext_fp8_scaled.safetensors']);
+    await layer(page, 'Frame').click();
+    await button(page, 'Local fill').click();
+    await draw(page, ...hiddenRail);
+    await button(page, 'Fill marked area').click();
+    await expect(page.getByText('Needs FLUX.1 Kontext, which isn’t installed on the computer that runs ComfyUI.')).toBeVisible();
+    await expect(marks(page).locator('polyline')).toHaveCount(1);
+    await expect(chat(page).getByText('Local fill requested')).toHaveCount(0);
+    await page.route('**/session', async route => {
+      const response = await route.fetch();
+      const session = z.looseObject({}).parse(await response.json());
+      delete session.splitMethods;
+      await route.fulfill({ response, json: session });
+    });
+    await page.reload();
+    await layer(page, 'Frame').click();
+    await expect(button(page, 'Refine')).toBeVisible();
+    await expect(button(page, 'Local fill')).toHaveCount(0);
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});
+
+test('a finger fills the Background and the Panel at phone width', async ({ browser }) => {
+  const stack = await journeyPreview(0, undefined, { split: { fills: [250, 0, 200] } });
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
   const page = await context.newPage();
   try {

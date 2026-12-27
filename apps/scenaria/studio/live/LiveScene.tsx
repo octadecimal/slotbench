@@ -933,7 +933,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
           return { kind: 'mask', id: edgeKey(scene, edge), marks: [], edge: { layer: edge, at: { x: .5, y: .5 } } };
         }, 1);
       })}>Refine</Button>}
-      {!account.generationDisabled && isFillLayer(edge) && <Button disabled={!controller.editable || pending} {...edgeControl('fill', () => {
+      {!account.generationDisabled && loadMethods && isFillLayer(edge) && <Button disabled={!controller.editable || pending} {...edgeControl('fill', () => {
         choose('keep');
         void show(selected, () => Promise.resolve({ kind: 'mask', id: edgeKey(scene, edge, true), marks: [], edge: { layer: edge, at: { x: .5, y: .5 }, fill: true } }), 1);
       })}>Local fill</Button>}
@@ -1093,8 +1093,8 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       })()}
         {!account.generationDisabled && element?.kind !== 'prop' && !edge && <p>{scene.hierarchy.elements.some(e => e.kind === 'prop')
           ? 'Select a prop to refine it.' : splits.known ? `Select the Foreground${scene.hierarchy.elements.some(e => e.kind === 'frame')
-            ? ', the Frame' : ''} or Runtime reels to refine its edge. Local fill paints hidden areas of ${(['background', 'panel', 'frame'] as const)
-            .filter(kind => scene.hierarchy.elements.some(e => e.kind === kind)).map(kind => 'the ' + repairLayerText[kind]).join(', ').replace(/, (?=[^,]*$)/, ' and ')}.` : 'This scene has no props to refine.'}</p>}
+            ? ', the Frame' : ''} or Runtime reels to refine its edge.${loadMethods ? ` Local fill paints hidden areas of ${(['background', 'panel', 'frame'] as const)
+            .filter(kind => scene.hierarchy.elements.some(e => e.kind === kind)).map(kind => 'the ' + repairLayerText[kind]).join(', ').replace(/, (?=[^,]*$)/, ' and ')}.` : ''}` : 'This scene has no props to refine.'}</p>}
       </div>}</> : undefined,
       destination: navigation && { side: navigation.side, reveal: pane => {
         navigate(undefined);

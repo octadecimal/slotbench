@@ -1,5 +1,6 @@
 import type { ApprovedBreakdown, Region } from '../../../libs/scenaria/contracts/index.ts';
-import { framePhrase as namedFrame } from '../../../libs/scenaria/concept-layers/assembly.ts';
+import { completionWords, framePhrase as namedFrame } from '../../../libs/scenaria/concept-layers/assembly.ts';
+import { fillWords } from '../../../libs/scenaria/provider/workflows.ts';
 import type { FillLayer } from '../../../libs/scenaria/splits/saved.ts';
 import type { Subject } from './build-art.ts';
 
@@ -556,11 +557,11 @@ export function propDirection({ name, region }: Pick<Subject, 'name' | 'region'>
  */
 export function fillDirection(layer: FillLayer, framed: boolean, artDirection: string) {
   const { setting, finish } = readDirection(artDirection);
-  const frame = namedFrame(finish), style = artStyle.exec(artDirection.replace(/\s+/g, ' '))?.[0];
-  const painted = style ? ` ${style.charAt(0).toUpperCase() + style.slice(1)}.` : '';
-  if (layer === 'frame') return `Close view along one straight, unbroken rail of ${frame}. The rail runs on through the whole area `
-    + `with the same material, thickness, molding, edges, light and fine texture as on both sides of it.${painted}`;
-  if (layer === 'panel') return `One plain, continuous panel surface, evenly lit. Its material, color, light and fine texture run on through the whole area.${painted}`;
-  return framed ? sceneryDirection('Background', artDirection)
-    : `The scenery and ${frame} in it run on through the whole area, with the same surfaces, light and fine texture as around it.${setting ? `\nSetting: ${setting}` : ''}`;
+  if (layer === 'frame') return completionWords(finish);
+  if (layer === 'panel') {
+    const style = artStyle.exec(artDirection.replace(/\s+/g, ' '))?.[0], painted = style ? ` ${style.charAt(0).toUpperCase() + style.slice(1)}.` : '';
+    return `One plain, continuous panel surface, evenly lit. Its material, color, light and fine texture run on through the whole area.${painted}`;
+  }
+  return framed ? fillWords(sceneryDirection('Background', artDirection))
+    : `The scenery and ${namedFrame(finish)} in it run on through the whole area, with the same surfaces, light and fine texture as around it.${setting ? `\nSetting: ${setting}` : ''}`;
 }

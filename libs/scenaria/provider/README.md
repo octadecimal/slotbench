@@ -107,6 +107,8 @@ upload rejections fail. Never automatically resubmit an interrupted prompt.
 | extract | biref-cut/v4 | BiRefNet-general on the source crop, with recovery for interrupted ornament and molded frames |
 | refine | guided-mask/v2 | Sample Keep and Remove strokes at pixel centers over prior coverage |
 | reconstruct | flux-plate/v6 | Masked sampling with supported lines and smooth lighting across open gaps, denoise 0.48 |
+| inpaint (split layer) | flux-layer-fill/v1 | The same sampling and smooth guide with the caller's words, denoise 0.48. Returns the model's own picture |
+| inpaint (split Frame) | flux-frame-fill/v1 | Kontext edit of the source as it is, guidance 2.5. Returns the model's own picture and needs the `localConceptLayers` grant |
 | inpaint | flux-empty/v2 | Full reference-guided generation, denoise 0.78, can change exterior scenery |
 | regenerate (repair) | flux-variant/v1 | Full-color reference at 512 long side, guidance 3.5 and denoise 0.68 |
 | regenerate (unmasked reference) | flux-variant/v2 | Desaturated reference at 512 long side, guidance 4 and denoise 0.74 |

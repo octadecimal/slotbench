@@ -9,6 +9,7 @@ import {
 } from '../../../libs/scenaria/queue/index.ts';
 import { runOperation } from './index.ts';
 import { InvalidLayerArtwork, ReelAreaRefused } from '../../../libs/scenaria/provider/layers.ts';
+import { isFillWorkflow } from '../../../libs/scenaria/provider/workflows.ts';
 import { missingNames, missingSentence } from '../../../libs/scenaria/splits/models.ts';
 import { appMigrations } from '../../../libs/scenaria/migrations/index.ts';
 
@@ -109,7 +110,7 @@ async function bounded<T>(
 /** Stops the job. A stage of a split also names the model, because the artist can choose another method. */
 async function missing(provider: Provider, { operation }: OperationInput, workflow: Workflow,
   reason: 'unknown_workflow' | 'missing_dependency'): Promise<Decision> {
-  if (!isConceptLayerOperation(operation) && operation.kind !== 'reelArea') return { kind: 'blocked', reason };
+  if (!isConceptLayerOperation(operation) && operation.kind !== 'reelArea' && !isFillWorkflow(workflow)) return { kind: 'blocked', reason };
   const found = await provider.dependencies?.(workflow).catch(() => undefined);
   return { kind: 'blocked', reason, message: missingSentence(missingNames(workflow, found?.missingFiles ?? [])) };
 }

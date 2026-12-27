@@ -7,8 +7,10 @@ import type { openDatabase, Snapshot, Transaction } from '../persistence/src/ind
 import { jobByRequest } from '../queue/index.ts';
 import { openRevision, openScene, RevisionConflict, RevisionMissing } from '../revisions/index.ts';
 import { shownSplit } from '../scene/index.ts';
+import { selectFillWorkflow } from '../provider/workflows.ts';
 import { fillArea } from './fill-area.ts';
 import { readPicture } from './index.ts';
+import { checkWorkflows, type CheckModels } from './models.ts';
 import { marksFit, paint } from './repair.ts';
 import { isFillLayer, shownLayers } from './saved.ts';
 
@@ -41,9 +43,12 @@ export function repairSplit(tx: Transaction, scope: Scope, { requestId, ...asked
   return submitJob(tx, scope.projectId, requestId, payload);
 }
 
-/** Refuses a fill whose marks are only where the scene shows the layer. It reads pictures, so it comes before the write. */
+/**
+ * Refuses a fill whose marks are only where the scene shows the layer, or whose image model is missing. It reads
+ * pictures, so it comes before the write.
+ */
 export async function checkFill(db: ReturnType<typeof openDatabase>, store: ReturnType<typeof artworkStore>, scope: Scope,
-  { requestId, layer, marks, revisionId }: z.infer<typeof SubmitRepair>) {
+  { requestId, layer, marks, revisionId }: z.infer<typeof SubmitRepair>, checkModels: CheckModels) {
   const found = db.read(tx => jobByRequest(tx, scope.projectId, requestId) ? undefined : markedLayers(tx, scope, { revisionId, layer }));
   if (!found || !isFillLayer(layer)) return;
   const { shown: { layers, input }, scene: { layouts: { landscape: { size } } } } = found;
@@ -57,4 +62,6 @@ export async function checkFill(db: ReturnType<typeof openDatabase>, store: Retu
     if (error instanceof DamagedFile || error instanceof UnknownFile) throw new RepairRefused('A saved picture is missing or damaged.');
     throw error;
   }
+  const models = await checkWorkflows([selectFillWorkflow(layer === 'frame')], checkModels);
+  if (models.status === 'missing') throw new RepairRefused(models.reason);
 }

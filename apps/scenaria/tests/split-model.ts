@@ -106,7 +106,8 @@ export function splitModel(db: ReturnType<typeof openDatabase>, resolve: JobLaye
     if (operation.kind === 'inpaint') {
       const { prompt, regions } = operation;
       const { fills } = options;
-      const at = fills ? () => fills : prompt.includes('panel surface') ? () => panel : / rail | in it run on /.test(prompt) ? base() : scenery;
+      const at = fills ? () => fills : prompt.startsWith('Complete ') ? (x: number, y: number) => within(x, y, outer) && !within(x, y, opening) ? rail : [128, 128, 128]
+        : prompt.includes('panel surface') ? () => panel : prompt.includes(' in it run on ') ? base() : scenery;
       const painted = new Uint8Array(source), whole = paintSplit(size, at);
       for (const { x, y, width, height } of regions) for (let row = y; row < y + height; row++) {
         const from = (row * size.width + x) * 4;

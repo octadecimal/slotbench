@@ -1,5 +1,5 @@
 // Paints hidden areas of one layer of a saved split. `splitLayers` then makes every layer again from the new fills.
-import { grow } from '../concept-layers/assembly.ts';
+import { connectedTo, grow, matchColors } from '../concept-layers/assembly.ts';
 import { scale, splitLayers, type Layers, type LayersInput, type Picture } from '../concept-layers/index.ts';
 import type { Dimensions } from '../contracts/index.ts';
 import { fillArea, fillRegions } from './fill-area.ts';
@@ -24,24 +24,60 @@ function wanted(layers: Layers, mask: Uint8Array, layer: FillLayer, marks: Marks
   return paint(layers.size, marks).keep.map((value, i) => hidden[i] ? value : 0);
 }
 
-/** What the image model gets: the layer with all that is behind it, and where to paint. Nothing when no mark is on a hidden area. */
+/** What is behind a Frame shown alone. An image model leaves it where no frame belongs. */
+const empty = 128;
+
+/** The Frame alone, without what it has at the marks, so that nothing but the Frame itself says what to paint there. */
+function frameAlone(frame: Uint8Array, area: Uint8Array) {
+  return frame.map((value, i) => {
+    const alpha = area[i >> 2] ? 0 : frame[i | 3]!;
+    return i % 4 === 3 ? 255 : Math.round((value * alpha + empty * (255 - alpha)) / 255);
+  });
+}
+
+/**
+ * What the image model gets, and where to paint: a Frame alone, or another layer with all that is behind it.
+ * Nothing when no mark is on a hidden area.
+ */
 export function fillRequest(input: LayersInput, layer: FillLayer, marks: Marks) {
   const layers = splitLayers(input), { size } = layers;
   const area = wanted(layers, scale(input.reelMask, size, 1), layer, marks).map(value => value ? 1 : 0);
   if (!area.includes(1)) return;
   // A little more than the marks, so that their edge gets a finished picture.
-  return { source: drawn(layers, layer), regions: fillRegions(grow(area, size, 6), size) };
+  return { source: layer === 'frame' ? frameAlone(layers.frame!, area) : drawn(layers, layer), regions: fillRegions(grow(area, size, 6), size) };
 }
 
-/** What `splitLayers` is given once the model's picture is in the marked areas. The scene at rest stays within one level of what it was. */
-export function fillInput(input: LayersInput, layer: FillLayer, marks: Marks, painted: Uint8Array): LayersInput {
-  const before = splitLayers(input), { size } = before;
-  const weight = wanted(before, scale(input.reelMask, size, 1), layer, marks), rest = drawn(before, 'foreground');
-  const filled = withFill(input, before, layer, weight, painted, size);
-  const after = drawn(splitLayers(filled), 'foreground');
+/** Where the model painted no frame: its empty backdrop, with the blurred rim, as far as it joins the one outside the marks. */
+function leftEmpty(painted: Uint8Array, frame: Uint8Array, inside: Uint8Array, size: Dimensions) {
+  const plain = inside.map((_, i) => [0, 1, 2].every(c => Math.abs(painted[i * 4 + c]! - empty) <= 14) ? 1 : 0);
+  return grow(connectedTo(plain, plain.map((value, i) => value && !inside[i] && !frame[i * 4 + 3] ? 1 : 0), size), size, 2);
+}
+
+/**
+ * The layers with the model's picture in the marked areas, and what `splitLayers` was given for them. The scene
+ * at rest stays within one level of what it was. `share` is how much of the marked area changed, from 0 to 1.
+ * Nothing when no mark is on a hidden area.
+ */
+export function fillLayer(input: LayersInput, layer: FillLayer, marks: Marks, picture: Uint8Array) {
+  const request = fillRequest(input, layer, marks);
+  if (!request) return;
+  const before = splitLayers(input), { size } = before, inside = new Uint8Array(size.width * size.height);
+  for (const { x, y, width, height } of request.regions) {
+    for (let row = y; row < y + height; row++) inside.fill(1, row * size.width + x, row * size.width + x + width);
+  }
+  // A model repaints the whole picture a little, so its shade is matched to what is around the areas.
+  const painted = matchColors(picture, request.source, inside, size);
+  const marked = wanted(before, scale(input.reelMask, size, 1), layer, marks);
+  const bare = layer === 'frame' ? leftEmpty(picture, before.frame!, inside, size) : undefined;
+  const weight = marked.map((value, i) => bare?.[i] ? 0 : value);
+  const rest = drawn(before, 'foreground');
+  const after = drawn(splitLayers(withFill(input, before, layer, weight, painted, size)), 'foreground');
   // Behind a nearly clear edge not every color can be made up for. There the layer keeps the one it had.
   const kept = weight.map((value, i) => [0, 1, 2].some(c => Math.abs(after[i * 4 + c]! - rest[i * 4 + c]!) > 1) ? 0 : value);
-  return withFill(input, before, layer, kept, painted, size);
+  const filled = withFill(input, before, layer, kept, painted, size), layers = splitLayers(filled);
+  const old = before[layer]!, now = layers[layer]!;
+  const changed = marked.filter((value, i) => value && [0, 1, 2, 3].some(c => Math.abs(old[i * 4 + c]! - now[i * 4 + c]!) > 8)).length;
+  return { input: filled, layers, share: changed / marked.filter(Boolean).length };
 }
 
 function withFill(input: LayersInput, { foreground }: Layers, layer: FillLayer, weight: Uint8Array, painted: Uint8Array, size: Dimensions): LayersInput {

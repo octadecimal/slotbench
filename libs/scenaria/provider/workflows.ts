@@ -60,8 +60,8 @@ const layerIds = { extract: 'biref-cut', refine: 'guided-mask', regenerate: 'flu
   inpaint: 'flux-empty', reconstruct: 'flux-plate', reelArea: 'flux-reel-area',
   removeForeground: 'flux-remove-foreground', removeFrame: 'flux-remove-frame', splitImage: 'qwen-image-layered' } as const;
 const sceneryId = 'flux-scenery';
-// Local fill's graph with words of its own, for a layer that isn't scenery.
-const layerFillId = 'flux-layer-fill';
+// These fill hidden areas of a split's layers. Local fill paints the Background and the Panel, and Kontext completes a Frame.
+const layerFillId = 'flux-layer-fill', frameFillId = 'flux-frame-fill';
 const artworkId = 'flux-artwork';
 const controlId = 'flux-control';
 const kontextId = 'flux-kontext';
@@ -81,7 +81,7 @@ export function selectLayerWorkflow(kind: keyof typeof layerIds, recorded?: Work
   }
   const recordedId = parsed.data?.id;
   let id: string = layerIds[kind];
-  if (kind === 'inpaint' && (recordedId === layerIds.reconstruct || recordedId === sceneryId || recordedId === layerFillId)) id = recordedId;
+  if (kind === 'inpaint' && recordedId && [layerIds.reconstruct, sceneryId, layerFillId, frameFillId].includes(recordedId)) id = recordedId;
   if (kind === 'regenerate' && (recordedId === artworkId || isTrialDesign(recordedId))) {
     id = recordedId;
   }
@@ -89,17 +89,19 @@ export function selectLayerWorkflow(kind: keyof typeof layerIds, recorded?: Work
     throw new ProviderError('failed', 'Mismatched layer workflow');
   }
   if (parsed.data && choice !== 'latest') return parsed.data;
-  if ([sceneryId, layerFillId, controlId, kontextId, outlineId, layerIds.reelArea,
+  if ([sceneryId, layerFillId, frameFillId, controlId, kontextId, outlineId, layerIds.reelArea,
     layerIds.removeForeground, layerIds.removeFrame, layerIds.splitImage].includes(id)) return { id, version: 'v1' };
   if (id === 'biref-cut' || id === 'flux-variant') return { id, version: 'v4' };
   const version = id === 'flux-plate' ? 'v6' : 'v2';
   return { id, version };
 }
 
-/** The workflow that paints a hidden area of a split's layer. Local fill's own words are about scenery. */
-export function selectFillWorkflow(scenery: boolean) {
-  return selectLayerWorkflow('inpaint', { id: scenery ? layerIds.reconstruct : layerFillId, version: 'v1' }, 'latest');
+/** The workflow that paints a hidden area of a split's layer. */
+export function selectFillWorkflow(frame: boolean) {
+  return selectLayerWorkflow('inpaint', { id: frame ? frameFillId : layerFillId, version: 'v1' }, 'latest');
 }
+
+export const isFillWorkflow = ({ id }: Workflow) => id === layerFillId || id === frameFillId;
 
 // Automatic repairs and strategy changes use preservation prompts.
 // Keep full reference color unless the artist requests the latest graph.
@@ -119,7 +121,7 @@ type Entry = {
 export type CutoutProcessing = 'cutout-v1' | 'cutout-v2' | 'cutout-v4' | 'cutout-v6' | 'design-v2' | 'artwork-v2'
   | 'design-control-v1' | 'design-kontext-v1' | 'design-outline-v1';
 type LocalProcessing =
-  | { processing: 'plate-v4' | 'plate-v8' | 'scenery-v1' | 'reel-area-v1' }
+  | { processing: 'plate-v4' | 'plate-v8' | 'scenery-v1' | 'reel-area-v1' | 'layer-fill-v1' | 'frame-fill-v1' }
   | { processing: CutoutProcessing; lighting: 'silhouette-v1' };
 
 const reconstruct: Entry = {
@@ -162,14 +164,15 @@ const kontextFiles = { checkpoints: model, diffusion_models: kontext.unet };
 const kontextNodes = [...concept.nodes, 'LoadImage', 'UNETLoader', 'VAEEncode', 'ReferenceLatent'];
 const redesignNodes = [...isolatedArtwork.nodes, 'LoadImage'];
 
+/** Local fill's words for scenery. */
+export function fillWords(prompt: string) {
+  return 'Continuous empty background scenery. Extend the surrounding surfaces, lighting, horizon and fine texture. '
+    + prompt.replace(/^Empty scenery only, no props, frame, reels or symbols\. /, '');
+}
+
 const localFill: Entry = {
   ...reconstruct,
-  graph: (record, prefix) => {
-    const scenery = record.prompt.replace(/^Empty scenery only, no props, frame, reels or symbols\. /, '');
-    const prompt = 'Continuous empty background scenery. Extend the surrounding surfaces, lighting, horizon and fine texture. '
-      + scenery;
-    return referenceGraph({ ...record, prompt }, prefix, true);
-  },
+  graph: (record, prefix) => referenceGraph({ ...record, prompt: fillWords(record.prompt) }, prefix, true),
 };
 
 // Workflow versions pin both the remote graph and the local pixel algorithms.
@@ -181,7 +184,11 @@ const layers = new Map<string, Entry & LocalProcessing>([
   }],
   [artworkId + '/v2', { ...isolatedArtwork, processing: 'artwork-v2', lighting: 'silhouette-v1' }],
   ['flux-plate/v6', { ...localFill, processing: 'plate-v8' }],
-  [layerFillId + '/v1', { ...reconstruct, processing: 'plate-v8' }],
+  [layerFillId + '/v1', { ...reconstruct, processing: 'layer-fill-v1' }],
+  [frameFillId + '/v1', {
+    model: kontext.unet, settings: kontext, processing: 'frame-fill-v1', graph: kontextEdit,
+    conceptLayers: kontextFiles, nodes: kontextNodes,
+  }],
   ['flux-empty/v2', { ...empty, processing: 'plate-v4' }],
   ['biref-cut/v4', { ...extract, processing: 'cutout-v6', lighting: 'silhouette-v1' }],
   ['guided-mask/v2', { ...refine, processing: 'cutout-v2', lighting: 'silhouette-v1' }],

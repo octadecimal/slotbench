@@ -24,7 +24,7 @@ export function creativeWorker(db: Database, root: string, {
   const concept = conceptHandler(db, root, splits);
   const build = buildHandler(db, root, currentApproval);
   const split = splitHandler(db, root, currentSplit, splits);
-  const repair = repairHandler(db, root);
+  const repair = repairHandler(db, root, splits);
   const refine = refinementHandler(db, root, localRedesign, trial, localMaterialRouting);
   const resolveBuild = buildResolver(db, root, currentApproval);
   const resolveSplit = splitResolver(db, root, currentSplit);
