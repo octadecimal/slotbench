@@ -162,10 +162,12 @@ Slices 1 and 3 can start at once. Slice 2 follows Slice 1, because both write th
 
 ### Slice 1: The server that both apps share
 
-- **Status:** proposed
+- **Status:** authorized on Dec 26, 2026
 - **Merge:** after testing
 - **Risk:** security
 - **Touches:** `libs/shared/hosted-app/**`, `AGENTS.md`, `pnpm-lock.yaml`
+
+Picked for a build by the user on Dec 26, 2026.
 
 **Outcome** A small server lets a person sign in and out, and gives private files only to people who are signed in.
 
@@ -181,11 +183,13 @@ The slice covers:
 
 ### Slice 2: Pack, receive and install
 
-- **Status:** proposed
+- **Status:** authorized on Dec 26, 2026
 - **Merge:** after testing
 - **Depends on:** Slice 1
 - **Risk:** security
 - **Touches:** `libs/shared/hosted-app/**`, `.github/workflows/ci.yml`, `scripts/ci/**`, `deploy/vps/README.md`, `pnpm-lock.yaml`
+
+Picked for a build by the user on Dec 26, 2026.
 
 **Outcome** A release of a stand-in app can be packed, sent, checked and taken back, on CI's disposable machine. Nothing runs on the real server.
 
