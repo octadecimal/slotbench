@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { deflateSync, gunzipSync } from "node:zlib";
 import { z } from "zod";
 import {
   Clip as ClipSchema,
@@ -102,28 +103,85 @@ export async function sha256File(filePath: string): Promise<string> {
   });
 }
 
-function toPngBase64(imagePath: string): string {
+function crc32(buf: Uint8Array): number {
+  let c = 0xffffffff;
+  for (const byte of buf) {
+    c ^= byte;
+    for (let k = 0; k < 8; k++) {
+      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type: string, data: Uint8Array): Buffer {
+  const out = Buffer.alloc(12 + data.length);
+  out.writeUInt32BE(data.length, 0);
+  out.write(type, 4, 4, "ascii");
+  Buffer.from(data).copy(out, 8);
+  out.writeUInt32BE(crc32(out.subarray(4, 8 + data.length)), 8 + data.length);
+  return out;
+}
+
+function encodeRgbaPng(
+  width: number,
+  height: number,
+  rgba: Uint8Array,
+): Buffer {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 6; // RGBA
+  const stride = width * 4;
+  const raw = Buffer.alloc(height * (1 + stride));
+  for (let y = 0; y < height; y++) {
+    raw[y * (1 + stride)] = 0; // filter None
+    Buffer.from(rgba.subarray(y * stride, (y + 1) * stride)).copy(
+      raw,
+      y * (1 + stride) + 1,
+    );
+  }
+  const idat = deflateSync(raw, { level: 6 });
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    pngChunk("IHDR", ihdr),
+    pngChunk("IDAT", idat),
+    pngChunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+function toImageDataUrl(imagePath: string): string {
   if (imagePath.toLowerCase().endsWith(".png")) {
-    return readFileSync(imagePath).toString("base64");
+    return `data:image/png;base64,${readFileSync(imagePath).toString("base64")}`;
   }
-  const cacheDir = join(tmpdir(), "animatica-motion-png-cache");
-  mkdirSync(cacheDir, { recursive: true });
-  const hash = createHash("sha256")
-    .update(readFileSync(imagePath))
-    .digest("hex")
-    .slice(0, 16);
-  const outPng = join(cacheDir, `${basename(imagePath)}-${hash}.png`);
-  if (!existsSync(outPng)) {
-    const py =
-      "C:\\ComfyUI\\ComfyUI_windows_portable\\python_embeded\\python.exe";
-    execFileSync(py, [
-      "-c",
-      "import sys; from PIL import Image; Image.open(sys.argv[1]).convert('RGBA').save(sys.argv[2], 'PNG')",
-      imagePath,
-      outPng,
-    ]);
+  const name = basename(imagePath, ".webp");
+  const fixtureGz = join(HERE, "..", "fixtures", `${name}.rgba.gz`);
+  if (existsSync(fixtureGz)) {
+    const rgba = new Uint8Array(gunzipSync(readFileSync(fixtureGz)));
+    return `data:image/png;base64,${encodeRgbaPng(768, 768, rgba).toString("base64")}`;
   }
-  return readFileSync(outPng).toString("base64");
+  const py =
+    "C:\\ComfyUI\\ComfyUI_windows_portable\\python_embeded\\python.exe";
+  if (existsSync(py)) {
+    const cacheDir = join(tmpdir(), "animatica-motion-png-cache");
+    mkdirSync(cacheDir, { recursive: true });
+    const hash = createHash("sha256")
+      .update(readFileSync(imagePath))
+      .digest("hex")
+      .slice(0, 16);
+    const outPng = join(cacheDir, `${basename(imagePath)}-${hash}.png`);
+    if (!existsSync(outPng)) {
+      execFileSync(py, [
+        "-c",
+        "import sys; from PIL import Image; Image.open(sys.argv[1]).convert('RGBA').save(sys.argv[2], 'PNG')",
+        imagePath,
+        outPng,
+      ]);
+    }
+    return `data:image/png;base64,${readFileSync(outPng).toString("base64")}`;
+  }
+  return `data:image/webp;base64,${readFileSync(imagePath).toString("base64")}`;
 }
 
 export type ModelResponse = {
@@ -396,10 +454,9 @@ export async function createLlamaProvider(args: {
         | { type: "text"; text: string }
       )[] = [];
       for (const imgPath of imagePaths ?? []) {
-        const b64 = toPngBase64(imgPath);
         contentParts.push({
           type: "image_url",
-          image_url: { url: `data:image/png;base64,${b64}` },
+          image_url: { url: toImageDataUrl(imgPath) },
         });
       }
       contentParts.push({ type: "text", text: prompt });
