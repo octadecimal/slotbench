@@ -233,6 +233,11 @@ curl -fsSI http://127.0.0.1:3200/ | tr -d '\r' | grep -ix 'Content-Length: 20971
 [[ $(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:3200/missing) == 404 ]]
 [[ $(curl -sS -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3200/) == 405 ]]
 [[ $(systemctl show animatica.service -p TimeoutStopUSec --value) == 10s ]]
+# DynamicUser can keep the root read-only even if the explicit policy is lost.
+grep -Fxq 'ProtectSystem=strict' /etc/systemd/system/animatica.service || {
+  echo 'Missing ProtectSystem=strict in the installed service.' >&2
+  exit 1
+}
 # The probe shuts down the inherited listener, so run it only after the HTTP checks.
 invocation=$(systemctl show animatica.service -p InvocationID --value)
 systemctl kill --kill-whom=main --signal=USR2 animatica.service
@@ -242,8 +247,19 @@ for _ in {1..120}; do
   [[ $(systemctl show animatica.service -p InvocationID --value) == "$invocation" ]] || break
   sleep 1
 done
-grep -Fx 'sandbox probe passed' "$tmp/probe.log" || { cat "$tmp/probe.log"; exit 1; }
-[[ $(systemctl show animatica.service -p InvocationID --value) == "$invocation" ]]
+cat "$tmp/probe.log"
+probe_error=
+if [[ $(systemctl show animatica.service -p InvocationID --value) != "$invocation" ]]; then
+  probe_error='The service stopped or restarted during the sandbox probe.'
+elif ! grep -Fxq 'sandbox probe passed' "$tmp/probe.log"; then
+  probe_error='Timed out after 120 seconds waiting for the sandbox probe.'
+fi
+if [[ -n $probe_error ]]; then
+  echo "$probe_error" >&2
+  systemctl show animatica.service -p ActiveState -p SubState -p Result -p MainPID -p NRestarts
+  journalctl -u animatica.service --no-pager -n 60
+  exit 1
+fi
 # The probe ignores SIGTERM. Replacing it must finish inside the receiver's timeout.
 send animatica "$sha" "$order" 12 "$archives/animatica.zip"
 check_app animatica 3200

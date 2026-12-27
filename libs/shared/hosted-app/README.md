@@ -50,7 +50,10 @@ build. The receiver checks the digest and provenance and stages ordinary
 files under a per-app lock. It rejects older or conflicting releases.
 Retrying the active commit leaves the installed bytes alone. It restarts an
 unhealthy service, verifies the commit, then ensures the service is enabled.
-If the receiver stops after moving a release into place but before switching, it safely rejects a retry with `release already exists`. Start a new workflow run.
+If the receiver stops after moving a release into place but before switching,
+it safely rejects a retry with `release already exists`. Re-run all jobs with
+`gh run rerun <run ID>` to get a new artifact ID. Re-running only the failed
+jobs reuses the old ID and fails again.
 
 The receiver switches `/opt/slotbench-apps/<app>/current` atomically and checks
 the exact commit at the loopback health endpoint for up to 25 seconds. A

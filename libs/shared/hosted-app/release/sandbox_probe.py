@@ -34,26 +34,47 @@ def check_directory(directory):
             raise
 
 
-# No writable exceptions, including private temporary directories.
+# The last mount at a path wins. Use its per-mount flags, not the device's.
+started = time.monotonic()
+mounts = {}
+with open("/proc/self/mountinfo", errors="surrogateescape") as info:
+    for line in info:
+        point, options = line.split()[4:6]
+        point = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), point)
+        mounts[point] = "rw" in options.split(",")
+
+# Test every mount point, but only descend into writable mounts, once each.
 directories = {".", "/tmp", "/var/tmp"}
-with open("/proc/self/mountinfo", errors="surrogateescape") as mounts:
-    for line in mounts:
-        directories.add(re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), line.split()[4]))
-for path, dirs, _ in os.walk("/"):
-    if path == "/":
-        dirs.remove("proc")
-        dirs.remove("sys")
-    # A directory can allow creation even when we cannot list its contents.
-    for name in dirs:
-        directory = os.path.join(path, name)
-        try:
-            mode = os.lstat(directory).st_mode
-        except (FileNotFoundError, PermissionError):
-            continue
-        if stat.S_ISDIR(mode) and mode & stat.S_IWOTH:
-            directories.add(directory)
-for directory in sorted(directories):
+walked = 0
+for point, writable in mounts.items():
+    if not writable or point in ("/proc", "/sys") or point.startswith(("/proc/", "/sys/")):
+        continue
+    for path, dirs, _ in os.walk(point):
+        walked += 1
+        dirs[:] = [name for name in dirs if os.path.join(path, name) not in mounts]
+        # A directory can allow creation even when we cannot list its contents.
+        for name in dirs:
+            directory = os.path.join(path, name)
+            try:
+                mode = os.lstat(directory).st_mode
+            except (FileNotFoundError, PermissionError):
+                continue
+            if stat.S_ISDIR(mode) and mode & stat.S_IWOTH:
+                directories.add(directory)
+paths = mounts.keys() | directories
+for directory in sorted(paths):
     check_directory(directory)
+print(f"Checked {len(mounts)} mounts, walked {walked} directories, "
+      f"tested {len(paths)} paths in {time.monotonic() - started:.3f}s", flush=True)
+
+# A queue mount can reject ordinary files while still exposing its queues.
+try:
+    os.listdir("/dev/mqueue")
+except OSError as error:
+    if error.errno not in (errno.ENOENT, errno.EACCES, errno.EPERM):
+        raise
+else:
+    failures.append("listable: /dev/mqueue")
 
 # This release has served its last request. Only use its loopback address.
 with socket.socket() as client, socket.socket(fileno=3) as listener:
