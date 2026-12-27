@@ -6,9 +6,9 @@ import { exportScene, type ExportSceneResult } from '../../../libs/scenaria/scen
 
 function usage() {
   return [
-    'Usage: node tools/export-scene.ts --db <path> --artwork <dir> --owner <id> --project <id> --game <dir> [--scene-name <name>] [--remove-stale]',
+    'Usage: node tools/export-scene.ts --db <path> --artwork <dir> --owner <id> --project <id> --game <dir> [--scene-name <name>]',
     '',
-    'Exports a built Scenaria scene and its referenced pictures into a Mechanaria game folder.',
+    'Exports a built Scenaria scene and its referenced pictures into a clean Git Mechanaria game folder.',
   ].join('\n');
 }
 
@@ -27,12 +27,10 @@ export function formatExportReport(result: ExportSceneResult): string {
   }
 
   if (result.staleImages.length > 0) {
-    lines.push(`Unused images in manifest (${result.staleImages.length}): ${result.staleImages.join(', ')}`);
-    if (result.removedStaleImages.length > 0) {
-      lines.push(`Removed owned unused images (${result.removedStaleImages.length}): ${result.removedStaleImages.join(', ')}`);
-    } else {
-      lines.push('Unused images were kept (pass --remove-stale to remove owned entries).');
-    }
+    lines.push(`Unused owned images in manifest (${result.staleImages.length}, kept for manual removal): ${result.staleImages.join(', ')}`);
+  }
+  if (result.unreferencedFiles.length > 0) {
+    lines.push(`Unreferenced files from updated entries (${result.unreferencedFiles.length}, kept for manual removal): ${result.unreferencedFiles.join(', ')}`);
   }
 
   lines.push('', 'Provenance and licenses:');
@@ -56,7 +54,6 @@ async function main(argv: readonly string[]) {
       project: { type: 'string' },
       game: { type: 'string' },
       'scene-name': { type: 'string' },
-      'remove-stale': { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
     },
     strict: true,
@@ -80,7 +77,6 @@ async function main(argv: readonly string[]) {
       scope: { ownerId: values.owner, projectId: values.project },
       gameDir: values.game,
       ...(values['scene-name'] !== undefined ? { sceneName: values['scene-name'] } : {}),
-      removeStale: values['remove-stale'],
     });
     console.log(formatExportReport(result));
   } finally {

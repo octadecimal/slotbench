@@ -63,13 +63,15 @@ node tools/export-scene.ts --db <sqlite-path> --artwork <artwork-dir> --owner <o
 ```
 
 Pass `--scene-name <name>` to target a specific key in `game.json`'s `scenes`
-map (defaults to the scene's `sceneId` or the sole existing key), and
-`--remove-stale` to delete unused image entries that match stored project
-artwork by ID and SHA-256. The command opens the database read-only, leaves the
-database and artwork folder unchanged, and prints each picture's lineage models,
-workflows, and license status. When exporting into a workspace game folder, run
-Prettier on the generated `scene/scene.json` and `assets/manifest.json` if
-required by that package's formatting check.
+map (defaults to the scene's `sceneId` or the sole existing key). The target
+game folder must be a Git repository with all existing export targets committed
+and clean (Git serves as undo). Unused manifest entries are listed for manual
+removal and never deleted automatically. `assets/manifest.json` is published
+last so an interrupted write keeps prior manifest references valid; mid-rename
+disk faults and concurrent editors are out of scope. The command opens the
+database read-only, leaves the database and artwork folder unchanged, writes
+workspace-formatted JSON files, and prints each picture's lineage models,
+workflows, and license status.
 
 ## Shared boundaries
 

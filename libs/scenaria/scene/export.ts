@@ -1,13 +1,16 @@
+import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { isDeepStrictEqual } from 'node:util';
+import { isDeepStrictEqual, promisify } from 'node:util';
 import { z } from 'zod';
 import { BuiltScene } from '@slotbench/scene';
 import { Artwork, artworkStore } from '../artwork/index.ts';
 import type { openDatabase } from '../persistence/src/index.ts';
 import { lookupModelLicense, type CommercialUse } from '../provider/licenses.ts';
 import { openScene } from '../revisions/index.ts';
+
+const execFileAsync = promisify(execFile);
 
 const MANIFEST_FILE_PATTERN = /^[A-Za-z0-9_-][A-Za-z0-9._-]*(\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$/;
 const SOUND_ID_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -43,8 +46,6 @@ export type ExportSceneOptions = {
   readonly scope: { readonly ownerId: string; readonly projectId: string };
   readonly gameDir: string;
   readonly sceneName?: string;
-  readonly removeStale?: boolean;
-  readonly onBeforeRename?: (targetPath: string) => void | Promise<void>;
 };
 
 export type ExportSceneResult = {
@@ -55,12 +56,42 @@ export type ExportSceneResult = {
   readonly gameJsonStatus: 'updated' | 'not_found' | 'unresolved_key';
   readonly writtenImages: readonly string[];
   readonly staleImages: readonly string[];
-  readonly removedStaleImages: readonly string[];
+  readonly unreferencedFiles: readonly string[];
   readonly provenance: readonly ImageProvenance[];
 };
 
 function sha256(bytes: Uint8Array) {
   return createHash('sha256').update(bytes).digest('hex');
+}
+
+function formatJsonPrettier(value: unknown, printWidth = 80): string {
+  const formatValue = (val: unknown, indent: number): string => {
+    if (val === null || typeof val !== 'object') {
+      return JSON.stringify(val);
+    }
+    if (Array.isArray(val)) {
+      if (val.length === 0) return '[]';
+      const items = val.map(item => formatValue(item, indent + 2));
+      if (!items.some(s => s.includes('\n'))) {
+        const inline = `[${items.join(', ')}]`;
+        if (indent + inline.length <= printWidth) return inline;
+      }
+      const pad = ' '.repeat(indent + 2);
+      const closePad = ' '.repeat(indent);
+      return `[\n${items.map(s => `${pad}${s}`).join(',\n')}\n${closePad}]`;
+    }
+    const entries = Object.entries(val).filter(([, v]) => v !== undefined);
+    if (entries.length === 0) return '{}';
+    const items = entries.map(([k, v]) => `${JSON.stringify(k)}: ${formatValue(v, indent + 2)}`);
+    if (!items.some(s => s.includes('\n'))) {
+      const inline = `{ ${items.join(', ')} }`;
+      if (indent + inline.length <= printWidth) return inline;
+    }
+    const pad = ' '.repeat(indent + 2);
+    const closePad = ' '.repeat(indent);
+    return `{\n${items.map(s => `${pad}${s}`).join(',\n')}\n${closePad}}`;
+  };
+  return formatValue(value, 0) + '\n';
 }
 
 function validateRelativeManifestPath(file: string) {
@@ -138,6 +169,19 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function collectAuxModels(value: unknown, models: Set<string>, depth = 0) {
+  if (depth > 4 || !isPlainRecord(value)) return;
+  for (const key of ['segmenter', 'controlNet', 'checkpoint', 'unet', 'model'] as const) {
+    const candidate = value[key];
+    if (typeof candidate === 'string' && candidate.length > 0) {
+      models.add(candidate);
+    }
+  }
+  if (isPlainRecord(value.settings)) {
+    collectAuxModels(value.settings, models, depth + 1);
+  }
+}
+
 function collectUsedImageIds(scene: BuiltScene): string[] {
   const usedVariantIds = new Set<string>();
   for (const el of scene.hierarchy.elements) {
@@ -194,7 +238,7 @@ function findSceneRevisionSpan(rawText: string, sceneKey: string): { start: numb
 
   const readString = (): { start: number; end: number; value: string } => {
     const start = pos;
-    pos++; // skip opening quote
+    pos++;
     while (pos < len) {
       const ch = rawText[pos]!;
       if (ch === '\\') {
@@ -230,7 +274,7 @@ function findSceneRevisionSpan(rawText: string, sceneKey: string): { start: numb
           skipWs();
           readString();
           skipWs();
-          pos++; // ':'
+          pos++;
         }
         skipValue();
         skipWs();
@@ -335,12 +379,52 @@ function replaceSceneRevisionInRawGameJson(
   return candidate;
 }
 
+async function assertCleanGitTargets(gameDir: string, targetPaths: readonly string[]) {
+  let repoRoot: string;
+  try {
+    const { stdout } = await execFileAsync('git', ['-C', gameDir, 'rev-parse', '--show-toplevel']);
+    repoRoot = stdout.trim();
+  } catch (error) {
+    throw new Error(`Game directory must be inside a Git repository: ${gameDir}`, { cause: error });
+  }
+  if (!repoRoot) {
+    throw new Error(`Game directory must be inside a Git repository: ${gameDir}`);
+  }
+
+  const existingTargets: string[] = [];
+  for (const target of targetPaths) {
+    try {
+      await fs.lstat(target);
+      existingTargets.push(target);
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
+        throw error;
+      }
+    }
+  }
+  if (existingTargets.length === 0) return;
+
+  const { stdout } = await execFileAsync('git', [
+    '-C',
+    gameDir,
+    'status',
+    '--porcelain',
+    '--untracked-files=all',
+    '--',
+    ...existingTargets,
+  ]);
+  if (stdout.trim().length > 0) {
+    throw new Error(`Refusing export because target files in Git game folder are dirty or untracked:\n${stdout.trim()}`);
+  }
+}
+
 /**
- * Export a built Scenaria scene and its referenced artwork into a Mechanaria game folder.
- * Validates all source artwork, paths, symlinks, hardlinks, and collisions before modifying anything.
+ * Export a built Scenaria scene and its referenced artwork into a clean Git Mechanaria game folder.
+ * Validates all source artwork, paths, symlinks, Git state, and collisions before writing.
+ * Publishes assets/manifest.json last so an interrupted write keeps prior manifest references valid.
  */
 export async function exportScene(options: ExportSceneOptions): Promise<ExportSceneResult> {
-  const { db, artworkRoot, scope, gameDir, removeStale = false } = options;
+  const { db, artworkRoot, scope, gameDir } = options;
 
   // Check overlapping directories before any read/write
   const realGameDir = await fs.realpath(resolve(gameDir));
@@ -356,7 +440,7 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
   }
 
   // 1. Read and validate scene, lineage, and project artwork files from database (read-only)
-  const { scene, imageIds, artworkFilesMap, lineageById } = db.read(tx => {
+  const { scene, imageIds, artworkFilesMap, ownedDigests, lineageById } = db.read(tx => {
     const opened = openScene(tx, scope);
     if (opened.scene.state !== 'built') {
       throw new Error(`Scene ${opened.scene.sceneId} is not built`);
@@ -364,9 +448,16 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
     const parsed = BuiltScene.parse(opened.scene);
     const ids = collectUsedImageIds(parsed);
 
-    const filesMap = new Map<string, { format: string; sha256: string }>();
-    for (const row of tx.all('SELECT id, format, sha256 FROM artwork_files WHERE project = ?', scope.projectId)) {
-      filesMap.set(String(row.id), { format: String(row.format), sha256: String(row.sha256) });
+    const filesMap = new Map<string, { batch: string; format: string; sha256: string }>();
+    const digests = new Set<string>();
+    for (const row of tx.all('SELECT id, batch, format, sha256 FROM artwork_files WHERE project = ?', scope.projectId)) {
+      const digest = String(row.sha256);
+      filesMap.set(String(row.id), {
+        batch: String(row.batch),
+        format: String(row.format),
+        sha256: digest,
+      });
+      digests.add(digest);
     }
 
     const records: Artwork[] = [];
@@ -374,21 +465,36 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
       records.push(Artwork.parse(JSON.parse(String(row.record))));
     }
 
-    const byFileId = new Map<string, Artwork[]>();
-    const addFileLink = (fid: string | undefined, rec: Artwork) => {
+    // Index only files created in the same batch as the record (or its derivatives) so
+    // later records that reuse a mask/effect do not contaminate the original picture's provenance.
+    const creatorsByFileId = new Map<string, Artwork[]>();
+    const addCreator = (fid: string | undefined, rec: Artwork) => {
       if (!fid) return;
-      const list = byFileId.get(fid) ?? [];
+      const list = creatorsByFileId.get(fid) ?? [];
       list.push(rec);
-      byFileId.set(fid, list);
+      creatorsByFileId.set(fid, list);
     };
     const bySplitId = new Map<string, Artwork[]>();
 
     for (const rec of records) {
-      addFileLink(rec.variant.id, rec);
-      addFileLink(rec.variant.maskId, rec);
-      addFileLink(rec.variant.effects?.shadow, rec);
-      addFileLink(rec.variant.effects?.glow, rec);
-      for (const deriv of rec.derivatives) addFileLink(deriv, rec);
+      const recBatch = filesMap.get(rec.variant.id)?.batch;
+      addCreator(rec.variant.id, rec);
+      if (rec.variant.maskId && filesMap.get(rec.variant.maskId)?.batch === recBatch) {
+        addCreator(rec.variant.maskId, rec);
+      }
+      if (rec.variant.effects) {
+        if (filesMap.get(rec.variant.effects.shadow)?.batch === recBatch) {
+          addCreator(rec.variant.effects.shadow, rec);
+        }
+        if (filesMap.get(rec.variant.effects.glow)?.batch === recBatch) {
+          addCreator(rec.variant.effects.glow, rec);
+        }
+      }
+      for (const deriv of rec.derivatives) {
+        if (filesMap.get(deriv)?.batch === recBatch) {
+          addCreator(deriv, rec);
+        }
+      }
       const splitId = rec.settings.split;
       if (typeof splitId === 'string') {
         const list = bySplitId.get(splitId) ?? [];
@@ -409,18 +515,18 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
         const currentId = queue.shift()!;
         if (visitedIds.has(currentId)) continue;
         visitedIds.add(currentId);
-        for (const rec of byFileId.get(currentId) ?? []) {
+        for (const rec of creatorsByFileId.get(currentId) ?? []) {
           if (visitedRecords.has(rec)) continue;
           visitedRecords.add(rec);
           models.add(rec.model);
-          for (const key of ['segmenter', 'controlNet', 'checkpoint', 'unet', 'model'] as const) {
-            const aux = rec.settings[key];
-            if (typeof aux === 'string' && aux.length > 0) models.add(aux);
-          }
+          collectAuxModels(rec.settings, models);
           workflows.add(`${rec.workflow.id}/${rec.workflow.version}`);
           queue.push(rec.variant.id, rec.variant.sourceId);
           if (rec.variant.maskId) queue.push(rec.variant.maskId);
           for (const ref of rec.references) queue.push(ref);
+          if (typeof rec.settings.fill === 'string') {
+            queue.push(rec.settings.fill);
+          }
           const splitId = rec.settings.split;
           if (typeof splitId === 'string') {
             for (const sibling of bySplitId.get(splitId) ?? []) {
@@ -438,17 +544,18 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
       });
     }
 
-    return { scene: parsed, imageIds: ids, artworkFilesMap: filesMap, lineageById: lineageMap };
+    return { scene: parsed, imageIds: ids, artworkFilesMap: filesMap, ownedDigests: digests, lineageById: lineageMap };
   });
 
   // 2. Read and verify every required image from artworkStore before touching gameDir
   const store = artworkStore(db, artworkRoot);
-  const loadedImages = new Map<string, { format: 'png' | 'jpeg' | 'webp'; bytes: Buffer; manifestFile: string }>();
+  const loadedImages = new Map<string, { format: 'png' | 'jpeg' | 'webp'; bytes: Buffer; sha256: string; manifestFile: string }>();
   for (const id of imageIds) {
     const file = await store.read(scope.projectId, id);
-    const manifestFile = `images/${id}.${file.format}`;
+    const digest = sha256(file.bytes);
+    const manifestFile = `images/${digest}.${file.format}`;
     validateRelativeManifestPath(manifestFile);
-    loadedImages.set(id, { format: file.format, bytes: file.bytes, manifestFile });
+    loadedImages.set(id, { format: file.format, bytes: file.bytes, sha256: digest, manifestFile });
   }
 
   // 3. Validate target paths, regular files, symlinks, existing manifest.json, and game.json
@@ -473,12 +580,12 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
     }
   }
 
-  const existingImageEntries: [string, { levels: { file: string }[] }][] = Object.entries(existingManifest.images);
+  const existingImagesMap = new Map<string, { levels: { file: string }[] }>(Object.entries(existingManifest.images));
   if (protoImageEntry !== undefined) {
-    existingImageEntries.push(['__proto__', protoImageEntry]);
+    existingImagesMap.set('__proto__', protoImageEntry);
   }
 
-  for (const [, entry] of existingImageEntries) {
+  for (const entry of existingImagesMap.values()) {
     const file = entry.levels[0]!.file;
     validateRelativeManifestPath(file);
     await assertSafePath(gameDir, ['assets', ...file.split('/')], true);
@@ -489,18 +596,41 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
     await assertSafePath(gameDir, ['assets', ...file.split('/')], true);
   }
 
+  const imageTargets: string[] = [];
+  const existingImageMatches = new Set<string>();
+  const replacedOwnedFiles: string[] = [];
   for (const [id, img] of loadedImages) {
     const targetParts = img.manifestFile.split('/');
     const targetPath = await assertSafePath(gameDir, ['assets', ...targetParts], true);
-    const prior = existingManifest.images[id];
+    imageTargets.push(targetPath);
+
+    const prior = existingImagesMap.get(id);
     if (prior) {
       const priorFile = prior.levels[0]!.file;
       if (priorFile !== img.manifestFile) {
-        throw new Error(
-          `Name collision for image "${id}": manifest already maps it to "${priorFile}" instead of "${img.manifestFile}"`,
-        );
+        // Allow updating only if priorFile is an owned project artwork file; refuse entries from elsewhere.
+        let ownedPrior = false;
+        if (priorFile.startsWith('images/')) {
+          try {
+            const priorBytes = await fs.readFile(join(assetsDir, ...priorFile.split('/')));
+            if (ownedDigests.has(sha256(priorBytes))) {
+              ownedPrior = true;
+            }
+          } catch (error) {
+            if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
+              throw error;
+            }
+          }
+        }
+        if (!ownedPrior) {
+          throw new Error(
+            `Name collision for image "${id}": manifest already maps it to "${priorFile}" instead of "${img.manifestFile}"`,
+          );
+        }
+        replacedOwnedFiles.push(priorFile);
       }
     }
+
     try {
       const existingBytes = await fs.readFile(targetPath);
       if (!existingBytes.equals(img.bytes)) {
@@ -508,6 +638,7 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
           `Name collision for image "${id}": file "${img.manifestFile}" already exists with different contents`,
         );
       }
+      existingImageMatches.add(id);
     } catch (error) {
       if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
         throw error;
@@ -515,7 +646,7 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
     }
   }
 
-  // Read game.json if present and resolve existing scene key
+  // Read game.json if present and validate target scene entry
   let rawGameJson: string | undefined;
   let existingGameJson: Record<string, unknown> | undefined;
   let targetGameSceneKey: string | undefined;
@@ -543,46 +674,64 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
     }
   }
 
-  // 4. Compute manifest updates and prove ownership of stale entries before deletion
+  let nextGameJsonText: string | undefined;
+  if (existingGameJson && rawGameJson !== undefined && targetGameSceneKey !== undefined) {
+    const scenesObj = existingGameJson.scenes;
+    if (!isPlainRecord(scenesObj)) {
+      throw new Error('game.json must contain a scenes object');
+    }
+    const existingEntry = scenesObj[targetGameSceneKey];
+    if (!isPlainRecord(existingEntry) || typeof existingEntry.revision !== 'string') {
+      throw new Error(`Invalid scene entry in game.json for "${targetGameSceneKey}": expected object with string revision`);
+    }
+    const targeted = replaceSceneRevisionInRawGameJson(rawGameJson, targetGameSceneKey, scene.revisionId, existingGameJson);
+    if (targeted === undefined) {
+      throw new Error(`Unable to safely update scenes.${targetGameSceneKey}.revision in game.json`);
+    }
+    nextGameJsonText = targeted;
+  }
+
+  const gameJsonStatus: ExportSceneResult['gameJsonStatus'] = nextGameJsonText !== undefined
+    ? 'updated'
+    : existingGameJson !== undefined
+      ? 'unresolved_key'
+      : 'not_found';
+
+  // 4. Verify Git game folder and clean status of all existing targets before writing
+  const allTargets = [
+    ...imageTargets,
+    sceneJsonPath,
+    manifestPath,
+    ...(nextGameJsonText !== undefined ? [gameJsonPath] : []),
+  ];
+  await assertCleanGitTargets(gameDir, allTargets);
+
+  // 5. Compute manifest updates and list unused owned entries / unreferenced files for manual cleanup
   const usedIdSet = new Set(imageIds);
-  const staleImages = existingImageEntries
-    .map(([id]) => id)
-    .filter(id => !usedIdSet.has(id))
-    .sort();
-
-  const nextImagesMap = new Map<string, { levels: { file: string }[] }>();
-  const removedStaleImages: string[] = [];
-
-  for (const [id, entry] of existingImageEntries) {
+  const staleImages: string[] = [];
+  for (const [id, entry] of existingImagesMap) {
     if (usedIdSet.has(id)) continue;
+    const owned = artworkFilesMap.get(id);
+    if (!owned) continue;
     const file = entry.levels[0]!.file;
-    const ownedRecord = artworkFilesMap.get(id);
-    let provenOwned = false;
-    if (removeStale && ownedRecord && file === `images/${id}.${ownedRecord.format}`) {
-      const candidatePath = join(assetsDir, ...file.split('/'));
-      try {
-        const stat = await fs.lstat(candidatePath);
-        if (stat.isFile() && !stat.isSymbolicLink()) {
-          const diskBytes = await fs.readFile(candidatePath);
-          if (sha256(diskBytes) === ownedRecord.sha256) {
-            provenOwned = true;
-          }
-        }
-      } catch {
-        provenOwned = false;
+    try {
+      const diskBytes = await fs.readFile(join(assetsDir, ...file.split('/')));
+      if (sha256(diskBytes) === owned.sha256) {
+        staleImages.push(id);
+      }
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
+        throw error;
       }
     }
-    if (provenOwned) {
-      removedStaleImages.push(id);
-    } else {
-      nextImagesMap.set(id, entry);
-    }
   }
+  staleImages.sort();
+
+  const nextImagesMap = new Map<string, { levels: { file: string }[] }>(existingImagesMap);
   for (const [id, img] of loadedImages) {
     nextImagesMap.set(id, { levels: [{ file: img.manifestFile }] });
   }
 
-  // Case-insensitive collision check across all kept manifest paths
   const seenLowerPaths = new Map<string, string>();
   const checkCasePath = (file: string) => {
     const lower = file.toLowerCase();
@@ -595,7 +744,6 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
   for (const entry of nextImagesMap.values()) checkCasePath(entry.levels[0]!.file);
   for (const entry of Object.values(existingManifest.sounds)) checkCasePath(entry.levels[0]!.file);
 
-  // Use Object.fromEntries so keys such as "__proto__" remain own enumerable properties.
   const sortedImages = Object.fromEntries(
     [...nextImagesMap.keys()].sort().map(id => [id, nextImagesMap.get(id)!]),
   ) as AssetManifest['images'];
@@ -614,143 +762,69 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
     ...Object.values(nextManifest.images).map(e => e.levels[0]!.file.toLowerCase()),
     ...Object.values(nextManifest.sounds).map(e => e.levels[0]!.file.toLowerCase()),
   ]);
-  const filesToUnlink: string[] = [];
-  for (const id of removedStaleImages) {
-    const file = existingManifest.images[id]!.levels[0]!.file;
-    if (!keptFilesLower.has(file.toLowerCase())) {
-      filesToUnlink.push(join(assetsDir, ...file.split('/')));
-    }
-  }
+  const unreferencedFiles = [...new Set(replacedOwnedFiles)]
+    .filter(file => !keptFilesLower.has(file.toLowerCase()))
+    .sort();
 
-  // Prepare updated game.json content if updating
-  let nextGameJsonText: string | undefined;
-  if (existingGameJson && rawGameJson !== undefined && targetGameSceneKey !== undefined) {
-    const scenesObj = existingGameJson.scenes;
-    if (!isPlainRecord(scenesObj)) {
-      throw new Error('game.json must contain a scenes object');
-    }
-    const existingEntry = scenesObj[targetGameSceneKey];
-    const targeted = replaceSceneRevisionInRawGameJson(rawGameJson, targetGameSceneKey, scene.revisionId, existingGameJson);
-    if (targeted !== undefined) {
-      nextGameJsonText = targeted;
-    } else {
-      const updatedEntry = isPlainRecord(existingEntry)
-        ? { ...existingEntry, revision: scene.revisionId }
-        : { revision: scene.revisionId };
-      nextGameJsonText = JSON.stringify({
-        ...existingGameJson,
-        scenes: { ...scenesObj, [targetGameSceneKey]: updatedEntry },
-      }, null, 2) + '\n';
-    }
-  }
-
-  const gameJsonStatus: ExportSceneResult['gameJsonStatus'] = nextGameJsonText !== undefined
-    ? 'updated'
-    : existingGameJson !== undefined
-      ? 'unresolved_key'
-      : 'not_found';
-
-  // Verify writability of all existing targets and deepest existing ancestor directories before staging
-  const assertWritableTarget = async (targetPath: string) => {
-    try {
-      await fs.access(targetPath, fs.constants.W_OK);
-    } catch (error) {
-      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-        let dir = dirname(targetPath);
-        for (;;) {
-          try {
-            await fs.access(dir, fs.constants.W_OK);
-            return;
-          } catch (dirErr) {
-            if (dirErr instanceof Error && 'code' in dirErr && dirErr.code === 'ENOENT') {
-              const parent = dirname(dir);
-              if (parent === dir) return;
-              dir = parent;
-              continue;
-            }
-            throw dirErr;
-          }
-        }
-      }
-      throw error;
-    }
-  };
-
-  for (const img of loadedImages.values()) {
-    await assertWritableTarget(join(assetsDir, ...img.manifestFile.split('/')));
-  }
-  await assertWritableTarget(manifestPath);
-  await assertWritableTarget(sceneJsonPath);
-  if (nextGameJsonText !== undefined) {
-    await assertWritableTarget(gameJsonPath);
-  }
-
-  // 5. Stage all temp files first, then atomically rename into place with rollback on failure
+  // 6. Write images, scene.json, game.json, and publish manifest.json LAST
   await fs.mkdir(join(gameDir, 'scene'), { recursive: true });
   await fs.mkdir(join(assetsDir, 'images'), { recursive: true });
 
-  const staged: { tmp: string; target: string; priorBytes: Buffer | undefined }[] = [];
-  const stageFile = async (target: string, content: Buffer | string) => {
-    let priorBytes: Buffer | undefined;
-    try {
-      priorBytes = await fs.readFile(target);
-    } catch (error) {
-      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
-        throw error;
-      }
-    }
+  const tempPaths: string[] = [];
+  const writtenTargets: string[] = [];
+  const stageAndRename = async (target: string, content: Buffer | string) => {
     const tmp = join(dirname(target), `.export-tmp-${randomUUID()}`);
-    await fs.writeFile(tmp, content);
-    staged.push({ tmp, target, priorBytes });
+    tempPaths.push(tmp);
+    try {
+      await fs.writeFile(tmp, content);
+      await fs.rename(tmp, target);
+      const idx = tempPaths.indexOf(tmp);
+      if (idx !== -1) tempPaths.splice(idx, 1);
+      writtenTargets.push(target);
+    } catch (err) {
+      const writtenList = writtenTargets.length > 0 ? writtenTargets.join(', ') : 'none';
+      throw new Error(
+        `Export failed writing ${target} (already written: ${writtenList}). Undo with Git (e.g. git restore / git clean) before retrying.`,
+        { cause: err },
+      );
+    }
   };
 
-  const completed: { target: string; priorBytes: Buffer | undefined }[] = [];
+  const cleanupTempFiles = async () => {
+    const cleanupErrors: Error[] = [];
+    for (const tmp of tempPaths) {
+      try {
+        await fs.rm(tmp, { force: true });
+      } catch (cleanupErr) {
+        cleanupErrors.push(new Error(`Failed to remove temporary file ${tmp}`, { cause: cleanupErr }));
+      }
+    }
+    return cleanupErrors;
+  };
+
   try {
     const writtenImages: string[] = [];
+    const seenContentPaths = new Set<string>();
     for (const id of imageIds) {
       const img = loadedImages.get(id)!;
-      const targetPath = join(assetsDir, ...img.manifestFile.split('/'));
-      await stageFile(targetPath, img.bytes);
+      if (!existingImageMatches.has(id) && !seenContentPaths.has(img.manifestFile)) {
+        const targetPath = join(assetsDir, ...img.manifestFile.split('/'));
+        await stageAndRename(targetPath, img.bytes);
+      }
+      seenContentPaths.add(img.manifestFile);
       writtenImages.push(img.manifestFile);
     }
 
-    await stageFile(manifestPath, Buffer.from(JSON.stringify(nextManifest, null, 2) + '\n', 'utf8'));
-    await stageFile(sceneJsonPath, Buffer.from(JSON.stringify(scene, null, 2) + '\n', 'utf8'));
+    await stageAndRename(sceneJsonPath, Buffer.from(formatJsonPrettier(scene), 'utf8'));
     if (nextGameJsonText !== undefined) {
-      await stageFile(gameJsonPath, Buffer.from(nextGameJsonText, 'utf8'));
+      await stageAndRename(gameJsonPath, Buffer.from(nextGameJsonText, 'utf8'));
     }
+    // Publish manifest LAST so an earlier write failure keeps prior manifest references valid.
+    await stageAndRename(manifestPath, Buffer.from(formatJsonPrettier(nextManifest), 'utf8'));
 
-    try {
-      for (const item of staged) {
-        if (options.onBeforeRename) {
-          await options.onBeforeRename(item.target);
-        }
-        await fs.rename(item.tmp, item.target);
-        completed.push({ target: item.target, priorBytes: item.priorBytes });
-      }
-      staged.length = 0;
-    } catch (renameError) {
-      for (let i = completed.length - 1; i >= 0; i--) {
-        const entry = completed[i]!;
-        if (entry.priorBytes !== undefined) {
-          const rollbackTmp = join(dirname(entry.target), `.export-rollback-${randomUUID()}`);
-          await fs.writeFile(rollbackTmp, entry.priorBytes).catch(() => undefined);
-          await fs.rename(rollbackTmp, entry.target).catch(() => undefined);
-        } else {
-          await fs.unlink(entry.target).catch(() => undefined);
-        }
-      }
-      throw renameError;
-    }
-
-    for (const filePath of filesToUnlink) {
-      try {
-        await fs.unlink(filePath);
-      } catch (error) {
-        if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
-          throw error;
-        }
-      }
+    const cleanupErrors = await cleanupTempFiles();
+    if (cleanupErrors.length > 0) {
+      throw new AggregateError(cleanupErrors, 'Temporary cleanup failed');
     }
 
     const provenance: ImageProvenance[] = imageIds.map(id => {
@@ -792,12 +866,14 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
       gameJsonStatus,
       writtenImages,
       staleImages,
-      removedStaleImages: removedStaleImages.sort(),
+      unreferencedFiles,
       provenance,
     };
-  } finally {
-    for (const { tmp } of staged) {
-      await fs.rm(tmp, { force: true }).catch(() => undefined);
+  } catch (error) {
+    const cleanupErrors = await cleanupTempFiles();
+    if (cleanupErrors.length > 0) {
+      throw new AggregateError([error, ...cleanupErrors], 'Export and temporary cleanup failed', { cause: error });
     }
+    throw error;
   }
 }
