@@ -796,7 +796,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   function showInChat(pair: ConversationComparison) {
     const jobId = pair.methods.find(method => method.viewed)?.member.jobId ??
       (targetDetails === pair ? detailsTarget?.jobId : undefined);
-    return <Button tone="quiet" onClick={() => jump('Chat', pair, jobId)}>Show in Chat</Button>;
+    return <Button tone="quiet" size="small" onClick={() => jump('Chat', pair, jobId)}>Show in Chat</Button>;
   }
   const showArtwork = displayedPair && (!inspection || redesign);
   const inspector = shape.step ? <div className="scene-fields live-actions">{shape.inspector}</div>

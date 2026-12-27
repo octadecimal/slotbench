@@ -57,7 +57,7 @@
   background: var(--chrome);
   border-top: 1px solid var(--line);
 }
-.cr-tray button { flex: none; flex-direction: column; height: auto; padding: 8px; line-height: 20px; }
+.cr-tray button { flex: none; flex-direction: column; gap: 0; height: auto; padding: 8px; line-height: 20px; }
 .cr-tray span { display: block; width: 120px; margin-bottom: 4px; }
 .cr-grid { position: absolute; background: #261932; }
 .cr-regions { position: absolute; inset: 0; }

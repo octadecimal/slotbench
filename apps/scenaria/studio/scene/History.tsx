@@ -120,7 +120,7 @@ export function History({ controller, api, review, compare }: {
       <label>Snapshot name<input value={name} maxLength={160} onChange={e => controller.draftName(e.target.value)} /></label>
       <Button disabled={!ready || !name.trim()} onClick={() => controller.name(name)}>Save snapshot</Button>
       <p>Manual edits appear after 30 seconds idle.</p>
-      {entries.map(point => <Button key={point.commandId} wrap disabled={!canBrowse}
+      {entries.map(point => <Button key={point.commandId} className="history-entry" wrap disabled={!canBrowse}
         {...point.kind === 'named' && tour(`snapshot-${point.commandId}`)}
         onClick={() => { setCompareError(''); select({ base: revision, id: point.revisionId }); }}>
         {title(point)}<small>{new Date(point.at).toLocaleString()}</small>

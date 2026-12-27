@@ -656,3 +656,31 @@ test('comparison bar stays on one line at 1440px and card links and status surfa
   await page.getByRole('button', { name: 'Collapse Chat', exact: true }).click();
   await expect(page.locator('.workbench-rail-attention')).toHaveCSS('background-color', 'rgb(58, 48, 32)');
 });
+
+test('narrow 260px Chat wraps Compare Structure Control and long Select layer buttons inside their card', async ({ page }) => {
+  await open(page, 1440, 900);
+  const divider = page.getByRole('separator', { name: 'Resize Chat' });
+  await divider.focus();
+  await page.keyboard.press('Home');
+  await expect(divider).toHaveAttribute('aria-valuenow', '260');
+  const chat = page.getByRole('region', { name: 'Chat', exact: true });
+  const find = chat.getByRole('searchbox', { name: 'Find in Chat' });
+  await find.fill('oxblood');
+  await chat.getByRole('region', { name: 'Find results' }).getByRole('button', { name: /oxblood/ }).click();
+  const group = chat.getByRole('region', { name: 'Local comparison 1', exact: true });
+  const selectBtn = group.getByRole('button', { name: /^Select / });
+  await selectBtn.evaluate(node => { node.textContent = 'Select GoldenLanternWithRedSilkTasselsAndAPaintedPorcelainShade'; });
+  const cardRect = (await group.boundingBox())!;
+  for (const name of ['Compare Structure Control', /^Select /]) {
+    const btn = group.getByRole('button', { name }).first();
+    await expect(btn).toBeVisible();
+    const fits = await btn.evaluate(node => node.scrollWidth <= node.clientWidth + 2);
+    expect(fits, `${String(name)} fits at 260px`).toBe(true);
+    const btnRect = (await btn.boundingBox())!;
+    expect(btnRect.x + btnRect.width, `${String(name)} inside card at 260px`).toBeLessThanOrEqual(cardRect.x + cardRect.width + 1);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  const cardRectPhone = (await group.boundingBox())!;
+  const selectRectPhone = (await selectBtn.boundingBox())!;
+  expect(selectRectPhone.x + selectRectPhone.width, 'unbroken Select inside card at 390px').toBeLessThanOrEqual(cardRectPhone.x + cardRectPhone.width + 1);
+});

@@ -397,7 +397,16 @@ test('an artist can pause, resume, cancel, retry or dismiss a build, and Chat re
     await heading('Building scene');
     gate.resolve();
     await heading('Build interrupted');
-    await button(page, 'Dismiss').click();
+    const divider = page.getByRole('separator', { name: 'Resize left panel' });
+    await divider.focus();
+    await page.keyboard.press('Home');
+    await expect(divider).toHaveAttribute('aria-valuenow', '220');
+    const dismiss = button(page, 'Dismiss');
+    expect(await dismiss.evaluate(node => node.scrollWidth <= node.clientWidth + 2)).toBe(true);
+    const chatRect = (await chat.boundingBox())!;
+    const dismissRect = (await dismiss.boundingBox())!;
+    expect(dismissRect.x + dismissRect.width).toBeLessThanOrEqual(chatRect.x + chatRect.width + 1);
+    await dismiss.click();
     await expect(chat).toContainText('Interruption dismissed');
     await heading('Build cancelled');
     await expect(warning).toHaveCount(0);
