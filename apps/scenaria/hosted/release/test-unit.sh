@@ -290,12 +290,14 @@ try {{
   const record = {{
     variant: {{
       id: '{art_id}',
+      assetId: '00000000-0000-4000-8000-000000000002',
       sourceId: '{art_id}',
       crop: {{
         source: {{ width: 1, height: 1 }},
         region: {{ x: 0, y: 0, width: 1, height: 1 }},
         output: {{ width: 1, height: 1 }},
       }},
+      pivot: {{ x: 0.5, y: 0.5 }},
     }},
     prompt: 'synthetic',
     provider: '00000000-0000-4000-8000-000000000001',
