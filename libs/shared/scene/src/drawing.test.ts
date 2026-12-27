@@ -188,10 +188,8 @@ describe("worked hand calculations", () => {
     // y = 50 + (34 - 10) * 0.5 = 50 + 12 = 62
     // width = 50 * 0.5 = 25, height = 36 * 0.5 = 18
     expect(drawn.cells[0]).toMatchObject({
-      x: 37,
-      y: 62,
-      width: 25,
-      height: 18,
+      size: { width: 50, height: 36 },
+      transform: { a: 0.5, b: 0, c: 0, d: 0.5, tx: 37, ty: 62 },
     });
 
     // Mask keeps landscape size (320x180) and takes the same relative transform
@@ -455,5 +453,108 @@ describe("listed symbol 'sun' and strip of ten symbols over its seam", () => {
       "v0",
     ];
     expect(seen).toEqual(expectedCycle);
+  });
+});
+
+describe("own-property lookups and unmasked stored symbol clipping", () => {
+  it("ignores Object.prototype keys for elements and symbols named constructor and toString", () => {
+    const s = clone(pocketTable);
+    const frame = s.hierarchy.elements.find((e) => e.kind === "frame")!;
+    const frameId = frame.id;
+    frame.id = "constructor";
+    const bg = s.hierarchy.elements.find((e) => e.kind === "background")!;
+    const bgId = bg.id;
+    bg.id = "toString";
+    s.hierarchy.roots = s.hierarchy.roots.map((id) =>
+      id === frameId ? "constructor" : id === bgId ? "toString" : id,
+    );
+    const reelArea = s.hierarchy.elements.find((e) => e.id === "reel-area")!;
+    if ("children" in reelArea) {
+      reelArea.children = reelArea.children.map((id) =>
+        id === frameId ? "constructor" : id,
+      );
+    }
+    s.layouts.landscape.placements["constructor"] =
+      s.layouts.landscape.placements[frameId]!;
+    delete s.layouts.landscape.placements[frameId];
+    s.layouts.landscape.placements["toString"] =
+      s.layouts.landscape.placements[bgId]!;
+    delete s.layouts.landscape.placements[bgId];
+
+    s.layouts.portrait = clone(s.layouts.landscape);
+    s.variants.push(
+      variant("ctor-sym-v", "ctor-sym", 40, 40, { x: 20, y: 20 }),
+    );
+    s.symbols = [
+      {
+        id: "constructor",
+        name: "Ctor",
+        assetId: "ctor-sym",
+        variantId: "ctor-sym-v",
+      },
+    ];
+    s.grid.symbols[0] = "constructor";
+    s.looks = [
+      {
+        id: "alt",
+        name: "Alt",
+        pictures: {},
+        portraitPictures: {},
+        tints: {},
+        symbols: [],
+      },
+    ];
+
+    expect(() =>
+      drawScene(s, 0, { layout: "portrait", look: "alt" }),
+    ).not.toThrow();
+    const drawn = drawScene(s, 0, { layout: "portrait", look: "alt" });
+    expect(
+      drawn.sprites.find((sp) => sp.elementId === "constructor")!.tint,
+    ).toBe("#ffffff");
+    expect(drawn.sprites.find((sp) => sp.elementId === "toString")!.tint).toBe(
+      "#ffffff",
+    );
+    expect(sceneWarnings(s)).toEqual([]);
+  });
+
+  it("clips unmasked grids with listed symbols to the opening at rest, while leaving built-in grids unclipped", () => {
+    const builtIn = clone(pocketTable);
+    delete builtIn.grid.maskId;
+    const builtInReels = drawScene(builtIn, 0).sprites.filter(
+      (sp) => sp.kind === "reels",
+    );
+    for (const sp of builtInReels) {
+      expect("clip" in sp).toBe(false);
+    }
+
+    const withStored = clone(builtIn);
+    withStored.variants.push(
+      variant("big-v", "big", 120, 120, { x: 60, y: 60 }),
+      variant("big-sh-v", "big-sh", 160, 160, { x: 80, y: 80 }),
+    );
+    withStored.symbols = [
+      {
+        id: "big",
+        name: "Big",
+        assetId: "big",
+        variantId: "big-v",
+        shadow: { assetId: "big-sh", variantId: "big-sh-v" },
+        scale: 1.5,
+      },
+    ];
+    withStored.grid.symbols[0] = "big";
+    const storedDrawn = drawScene(withStored, 0);
+    const storedReels = storedDrawn.sprites.filter((sp) => sp.kind === "reels");
+    const storedShadows = storedDrawn.sprites.filter(
+      (sp) => sp.kind === "symbolShadow",
+    );
+    expect(storedShadows.length).toBeGreaterThan(0);
+    for (const sp of [...storedReels, ...storedShadows]) {
+      expect(sp.clip).toEqual({
+        transform: { a: 1, b: 0, c: 0, d: 1, tx: 400, ty: 130 },
+        size: { width: 800, height: 480 },
+      });
+    }
   });
 });

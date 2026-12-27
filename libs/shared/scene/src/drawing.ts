@@ -51,10 +51,8 @@ export type DrawnCell = {
   row: number;
   column: number;
   symbol: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
+  size: { width: number; height: number };
+  transform: Matrix;
 };
 
 export type GridSpritesOptions = {
@@ -83,6 +81,13 @@ export function transformPoint(m: Matrix, { x, y }: Point): Point {
 
 function translation(tx: number, ty: number): Matrix {
   return { a: 1, b: 0, c: 0, d: 1, tx, ty };
+}
+
+function own<T>(
+  record: Readonly<Record<string, T>> | undefined,
+  key: string,
+): T | undefined {
+  return record && Object.hasOwn(record, key) ? record[key] : undefined;
 }
 
 /** The image pixel under a point, whole numbers from the image's top left. It can lie outside the image. */
@@ -359,15 +364,6 @@ export function gridSprites(
   options?: GridSpritesOptions,
 ): Sprite[] {
   const { maskId, opening } = grid;
-  const clip: Clip | undefined = maskId
-    ? { transform, size, imageId: maskId }
-    : // At rest the cells fill the opening exactly, so nothing needs cutting.
-      Number.isInteger(offset)
-      ? undefined
-      : {
-          transform: multiply(transform, translation(opening.x, opening.y)),
-          size: { width: opening.width, height: opening.height },
-        };
   const symbolsById = options?.symbols
     ? new Map(options.symbols.map((s) => [s.id, s]))
     : undefined;
@@ -377,21 +373,35 @@ export function gridSprites(
       : new Map(options.variants.map((v) => [v.id, v]))
     : undefined;
   const look = options?.look;
-  const reelsTint = look?.tints?.[elementId];
+  const reelsTint = own(look?.tints, elementId);
   const lookSymbols = look?.symbols
     ? new Map(look.symbols.map((s) => [s.id, s]))
     : undefined;
   const symbolScale = grid.symbolScale ?? 1;
 
-  const shadowSprites: Sprite[] = [];
-  const symbolSprites: Sprite[] = [];
-
-  for (const cell of reelCells(
+  const cells = reelCells(
     grid,
     maskId ? { y: 0, height: size.height } : opening,
     offset,
     options?.symbols,
-  )) {
+  );
+  const hasStored =
+    symbolsById !== undefined && cells.some((c) => symbolsById.has(c.symbol));
+  const clip: Clip | undefined = maskId
+    ? { transform, size, imageId: maskId }
+    : // At rest built-in cells fill the opening exactly, so nothing needs cutting;
+      // listed symbols and their shadows can exceed their cell.
+      Number.isInteger(offset) && !hasStored
+      ? undefined
+      : {
+          transform: multiply(transform, translation(opening.x, opening.y)),
+          size: { width: opening.width, height: opening.height },
+        };
+
+  const shadowSprites: Sprite[] = [];
+  const symbolSprites: Sprite[] = [];
+
+  for (const cell of cells) {
     const sym = symbolsById?.get(cell.symbol);
     const lookEntry = lookSymbols?.get(cell.symbol);
     const tint =
@@ -495,43 +505,20 @@ function resolveElementPicture(
   look: Look | undefined,
 ): { variantId: string; fromLook: boolean } {
   if (layoutName === "portrait") {
-    const fromPortraitLook = look?.portraitPictures?.[elementId];
+    const fromPortraitLook = own(look?.portraitPictures, elementId);
     if (fromPortraitLook !== undefined) {
       return { variantId: fromPortraitLook, fromLook: true };
     }
-    const fromPortraitLayout = portraitPictures?.[elementId];
+    const fromPortraitLayout = own(portraitPictures, elementId);
     if (fromPortraitLayout !== undefined) {
       return { variantId: fromPortraitLayout, fromLook: false };
     }
   }
-  const fromLook = look?.pictures?.[elementId];
+  const fromLook = own(look?.pictures, elementId);
   if (fromLook !== undefined) {
     return { variantId: fromLook, fromLook: true };
   }
   return { variantId: ownVariantId, fromLook: false };
-}
-
-function transformedBounds(
-  transform: Matrix,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-) {
-  let left = Infinity;
-  let top = Infinity;
-  let right = -Infinity;
-  let bottom = -Infinity;
-  for (const px of [x, x + width]) {
-    for (const py of [y, y + height]) {
-      const p = transformPoint(transform, { x: px, y: py });
-      left = Math.min(left, p.x);
-      top = Math.min(top, p.y);
-      right = Math.max(right, p.x);
-      bottom = Math.max(bottom, p.y);
-    }
-  }
-  return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
 // World matrices map anchor-local coordinates. Sprite matrices map actual
@@ -587,7 +574,7 @@ export function drawScene(
   while (pending.length) {
     const { id, parent, prop } = pending.pop()!;
     const element = elements.get(id)!;
-    const node = inherit(parent, placements[id]!);
+    const node = inherit(parent, own(placements, id)!);
     nodes.set(id, node);
     const { visible, world, opacity } = node;
     if ("children" in element) {
@@ -611,13 +598,8 @@ export function drawScene(
           row: Math.floor(i / grid.columns),
           column: i % grid.columns,
           symbol: cell.symbol,
-          ...transformedBounds(
-            relative,
-            cell.x,
-            cell.y,
-            cell.width,
-            cell.height,
-          ),
+          size: { width: cell.width, height: cell.height },
+          transform: multiply(relative, translation(cell.x, cell.y)),
         });
       }
       if (!visible) continue;
@@ -664,7 +646,7 @@ export function drawScene(
         ? element.tint
         : resolved.fromLook
           ? "#ffffff"
-          : (look?.tints?.[owner.id] ?? "#ffffff");
+          : (own(look?.tints, owner.id) ?? "#ffffff");
     sprites.push({
       elementId: id,
       kind: element.kind,
@@ -698,7 +680,7 @@ export function sceneWarnings(input: BuiltScene): SceneWarning[] {
       for (const elementId of Object.keys(look.pictures)) {
         if (
           Object.hasOwn(portrait.pictures, elementId) &&
-          look.portraitPictures?.[elementId] === undefined
+          own(look.portraitPictures, elementId) === undefined
         ) {
           warnings.push({
             kind: "missing-portrait-look-picture",

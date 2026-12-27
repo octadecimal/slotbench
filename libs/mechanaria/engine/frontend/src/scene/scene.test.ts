@@ -493,3 +493,38 @@ it("finds the same cells with small symbols and large shadows as with none", () 
   expect(readScene(small).smooth).toBe(true);
   expect(readScene(base).smooth).toBe(false);
 });
+
+it("computes exact cells when reels are rotated by 30 degrees inside a moved and scaled group", () => {
+  const base = document();
+  base.layouts.landscape.placements["reels"] = place(40, 25, {
+    scaleX: 0.75,
+    scaleY: 1.25,
+    rotation: Math.PI / 6,
+  });
+  const small = structuredClone(base) as ReturnType<typeof document> & {
+    grid: { symbolScale?: number };
+    symbols?: unknown[];
+  };
+  small.grid.symbolScale = 0.4;
+  small.variants.push(
+    variant("gem-v", 40, 80, { assetId: "gem", pivot: { x: 20, y: 40 } }),
+  );
+  small.symbols = [
+    {
+      id: "gem",
+      name: "Gem",
+      assetId: "gem",
+      variantId: "gem-v",
+      scale: 0.5,
+    },
+  ];
+  small.grid.symbols = small.grid.symbols.map(() => "gem");
+
+  const baseReels = restBoxes(readScene(base)).get("reels")!;
+  const smallReels = restBoxes(readScene(small)).get("reels")!;
+  expect(smallReels).toEqual(baseReels);
+  // In reels' own coordinates, cell (0,0) is always the unrotated grid cell at (50 - 20, 20 - 10) = (30, 10) with size 30x30
+  expect(smallReels.grid.cells[0]![0]).toEqual(
+    close({ x: 30, y: 10, width: 30, height: 30 }),
+  );
+});

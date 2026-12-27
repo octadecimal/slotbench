@@ -246,4 +246,30 @@ it("finds the same cells with small symbols and large shadows as with none", () 
   expect(resolvePlace(small, { kind: "element", id: "reel-area" })).toEqual(
     resolvePlace(base, { kind: "element", id: "reel-area" }),
   );
+
+  // Rotated reels by 30 degrees inside a moved and scaled group
+  const rotBase = BuiltScene.parse(fixture);
+  rotBase.layouts.landscape.placements["reel-area"] = {
+    position: { x: 100, y: 50 },
+    scaleX: 0.75,
+    scaleY: 1.25,
+    rotation: 0,
+    visible: true,
+    opacity: 1,
+  };
+  rotBase.layouts.landscape.placements["reel-cells"]!.rotation = Math.PI / 6;
+  const rotSmall = structuredClone(rotBase);
+  rotSmall.grid.symbolScale = 0.4;
+  rotSmall.variants.push(small.variants.find((v) => v.id === "gem-v")!);
+  rotSmall.symbols = [
+    { id: "gem", name: "Gem", assetId: "gem", variantId: "gem-v", scale: 0.5 },
+  ];
+  rotSmall.grid.symbols = rotSmall.grid.symbols.map(() => "gem");
+
+  const rotReel = resolvePlace(rotSmall, { kind: "reel", ...pos });
+  const rotBaseReel = resolvePlace(rotBase, { kind: "reel", ...pos });
+  expect(rotReel).toEqual(rotBaseReel);
+  expect(resolvePlace(rotSmall, { kind: "element", id: "reel-area" })).toEqual(
+    resolvePlace(rotBase, { kind: "element", id: "reel-area" }),
+  );
 });

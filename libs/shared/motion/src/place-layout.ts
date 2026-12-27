@@ -3,11 +3,9 @@ import {
   provisionalSymbols,
   transformPoint,
   type BuiltScene,
-  type DrawnCell,
+  type Matrix,
 } from "@slotbench/scene";
 import type { Place, PlaceBox, ReelPosition, ResolvedPlace } from "./place.js";
-
-type Sprite = ReturnType<typeof drawScene>["sprites"][number];
 
 function layoutDrawing(scene: BuiltScene) {
   const landscape = scene.layouts.landscape;
@@ -45,8 +43,10 @@ export function isGridPosition(
 }
 
 function bounds(
-  sprites: readonly Sprite[],
-  cells: readonly DrawnCell[] = [],
+  boxes: readonly {
+    size: { width: number; height: number };
+    transform: Matrix;
+  }[],
 ): PlaceBox | undefined {
   let left = Infinity;
   let top = Infinity;
@@ -55,7 +55,7 @@ function bounds(
   for (const {
     size: { width, height },
     transform,
-  } of sprites) {
+  } of boxes) {
     for (const u of [0, width]) {
       for (const v of [0, height]) {
         const { x, y } = transformPoint(transform, { x: u, y: v });
@@ -66,13 +66,7 @@ function bounds(
       }
     }
   }
-  for (const cell of cells) {
-    left = Math.min(left, cell.x);
-    top = Math.min(top, cell.y);
-    right = Math.max(right, cell.x + cell.width);
-    bottom = Math.max(bottom, cell.y + cell.height);
-  }
-  if (!sprites.length && !cells.length) return undefined;
+  if (!boxes.length) return undefined;
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
@@ -103,8 +97,8 @@ export function resolvePlace(
     }
     const included = new Set(pending);
     const reelsId = elements.find((e) => e.kind === "reels")?.id;
-    const box = bounds(
-      sprites.filter(
+    const box = bounds([
+      ...sprites.filter(
         (sprite) =>
           included.has(sprite.elementId) &&
           !sprite.extra &&
@@ -113,8 +107,8 @@ export function resolvePlace(
           (sprite.elementId === place.id ||
             (sprite.kind !== "shadow" && sprite.kind !== "glow")),
       ),
-      reelsId && included.has(reelsId) ? cells : [],
-    );
+      ...(reelsId && included.has(reelsId) ? cells : []),
+    ]);
     return box
       ? { kind: "placed", box, elementId: place.id }
       : { kind: "refused", reason: "no-bounds" };
@@ -131,12 +125,7 @@ export function resolvePlace(
   return resolved && reelsId
     ? {
         kind: "placed",
-        box: {
-          x: resolved.x,
-          y: resolved.y,
-          width: resolved.width,
-          height: resolved.height,
-        },
+        box: bounds([resolved])!,
         elementId: reelsId,
       }
     : { kind: "refused", reason: "no-bounds" };
