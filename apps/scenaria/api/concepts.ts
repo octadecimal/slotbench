@@ -11,7 +11,7 @@ import { command, parse } from './jobs.ts';
 export function conceptController(
   db: ReturnType<typeof openDatabase>, buildEnabled: boolean,
   requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string; username: string }, checkModels?: CheckModels,
-  splits = !!checkModels, canSplit: (username: string) => boolean = () => splits,
+  splits = !!checkModels, canSplit: (username: string) => boolean = () => splits, guidedConcepts = true,
 ) {
   function project(tx: Snapshot, req: FastifyRequest, id: string) {
     const owner = requireAccount(tx, req);
@@ -30,7 +30,7 @@ export function conceptController(
     create(@Req() req: FastifyRequest) {
       db.read(tx => requireAccount(tx, req));
       const input = parse(SubmitJob, req.body);
-      return command(() => db.write(tx => startConcept(tx, requireAccount(tx, req).id, input)));
+      return command(() => db.write(tx => startConcept(tx, requireAccount(tx, req).id, input, guidedConcepts)));
     }
 
     @Get('projects/:project/concepts')

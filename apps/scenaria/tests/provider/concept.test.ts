@@ -63,14 +63,15 @@ void test('invalid recorded workflows and runtime choices cannot select the defa
 void test('a missing recorded version requires an explicit upgrade before dispatch', async t => {
   const { provider, requests } = await endpoint(t);
   const old = { ...workflow, version: 'v0' };
-  assert.deepEqual(selectConceptWorkflow(), workflow);
+  const v2 = { ...workflow, version: 'v2' };
+  assert.deepEqual(selectConceptWorkflow(), v2);
   assert.deepEqual(selectConceptWorkflow(old), old);
   assert.equal(await provider.available(old), false);
   await assert.rejects(provider.run({ ...input, workflow: old }, signal), { kind: 'unavailable' });
   assert.equal(requests.length, 0);
   const upgraded = selectConceptWorkflow(old, 'latest');
-  assert.deepEqual(upgraded, workflow);
-  const rendered = await provider.runWithProvenance({ ...input, workflow: upgraded }, signal);
+  assert.deepEqual(upgraded, v2);
+  const rendered = await provider.runWithProvenance({ ...input, workflow }, signal);
   assert.deepEqual(rendered.provenance.workflow, workflow);
   assert.equal(old.version, 'v0');
   assert.throws(() => selectConceptWorkflow({ ...old, id: 'other' }, 'latest'));

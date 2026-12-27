@@ -626,21 +626,27 @@ export function clearOpening(split: Split, concept: Rgba, size: Dimensions, reel
   // A tip of straw or a leaf can come loose from the rest, so what is close belongs together.
   const { labels, sizes } = parts(grow(foreground.map(value => value ? 1 : 0), size, rim), size);
   const inside = shrink(reel.map(value => value >= 128 ? 1 : 0), size, rim);
-  const pieces = sizes.map(() => ({ count: 0, solid: 0, edge: 0, out: 0, left: 0, right: 0, taken: 0 }));
+  const pieces = sizes.map(() => ({ count: 0, solid: 0, edge: 0, out: 0, inReel: 0, left: 0, right: 0, taken: 0 }));
+  let reelCount = 0;
   foreground.forEach((value, i) => {
+    if (reel[i]! >= 128) reelCount++;
     const piece = value && pieces[labels[i]!];
     if (!piece) return;
     piece.count++;
     if (value >= 128) piece.solid++;
     if (!inside[i]) piece.edge++;
     if (reel[i]! < 128) piece.out++;
+    else piece.inReel++;
     const side = value >= 128 && atSide(i, size);
     if (side) piece[side]++;
     if (removals && gap(removals.before, removals.after, i) > visible) piece.taken++;
   });
   const filled = filledSides({ ...size, pixels: foreground });
   const stands = (piece: (typeof pieces)[number]) => filled.some(side => piece[side] >= Math.min(piece.count / 2, fills * labels.length));
-  const scenery = pieces.map(piece => piece.solid > 0 && !piece.out && piece.edge <= .01 * piece.count && piece.taken <= .01 * piece.count && !stands(piece));
+  const board = (piece: (typeof pieces)[number]) =>
+    reelCount > 0 && piece.inReel >= .5 * reelCount && piece.inReel >= .5 * piece.count;
+  const scenery = pieces.map(piece => piece.solid > 0 && piece.taken <= .01 * piece.count
+    && (board(piece) || (!piece.out && piece.edge <= .01 * piece.count && !stands(piece))));
   if (!scenery.includes(true)) return split;
   const background = scale(split.background, size, 4).slice(), left = foreground.slice();
   labels.forEach((label, i) => {

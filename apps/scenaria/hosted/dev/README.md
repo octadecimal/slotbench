@@ -152,6 +152,26 @@ Never leave the worker enabled in this paused mode, and never unset both
 split settings while generation remains enabled (builds would fall back to
 painting from words). Existing scenes stay valid.
 
+### Enable or roll back guided concepts (`flux-concept/v2`)
+
+`SCENARIA_DEV_GUIDED_CONCEPTS` (API) defaults to off at merge, keeping new
+hosted concepts on `flux-concept/v1`. An older worker does not know `v2`, so
+always update the worker first before enabling the API switch:
+
+1. Update `/opt/scenaria-dev/worker` to a release that includes `flux-concept/v2`
+   and confirm `flux1-dev-controlnet-union-pro-2.0.safetensors` is installed on
+   Desktop ComfyUI.
+2. Enable the API switch in `/etc/scenaria-dev/generation.env` and restart
+   `scenaria-dev-api.service`:
+
+```sh
+SCENARIA_DEV_GUIDED_CONCEPTS=1
+```
+
+To roll back, remove `SCENARIA_DEV_GUIDED_CONCEPTS=1` from
+`/etc/scenaria-dev/generation.env` and restart `scenaria-dev-api.service`. New
+concepts then use `flux-concept/v1` again while existing `v2` jobs stay valid.
+
 ## Switch 2: move to the Scenaria installation
 
 The move was completed on 24 December 2026. The
