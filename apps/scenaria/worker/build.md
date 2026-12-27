@@ -25,17 +25,30 @@ Each model stage is one saved step:
 | Stage | Combined | One pass | Step by step |
 | --- | --- | --- | --- |
 | Splitting the picture | First | First | |
-| Taking off the objects | | | First, once or twice |
+| Taking off the objects | Then, once for each named object the split left behind | | First, once or twice |
 | Finding the reel area | Then | Then | Then |
 | Taking off the frame | Last, if the split left the frame behind | | Last |
 
-[stages.ts](../../../libs/scenaria/splits/stages.ts) decides the next stage and
-works on its pictures, for this worker and for the trial runner in
-[trial-layers.ts](../tools/trial-layers.ts). After a stage, the worker saves the
+[stages.ts](../../../libs/scenaria/splits/stages.ts) plans the stages and works
+on their pictures, for this worker and for the trial runner in
+[trial-layers.ts](../tools/trial-layers.ts). The checkpoint's `planned` holds the
+stages still to come, each with its words. They are saved before the first stage
+runs and again after each one, because only the finished split shows which
+objects and whether the frame are left. After a stage, the worker saves the
 model's own pictures and every picture that the later steps need, and names them
 in the checkpoint. So a build that was interrupted never runs a finished stage
 again.
 
+- **Left behind.** `filledSides` looks at the split's Foreground. A named object
+  is taken off only when little of the Foreground stands on its side of the
+  picture's lower half. Something else there, such as a pillar, also counts, and
+  the object then stays in the background.
+- **Copies.** `dropCopies` leaves out each piece of the Foreground that shows the
+  same as the background and frame behind it. The limit sits between the copies and
+  the real pieces of the [saved splits](../../../docs/scenaria/journey-verification.md#cleaner-layers-for-combined--26-december-2026).
+- **Older builds.** A checkpoint without `planned` began before these two rules.
+  It keeps the words it was read with then, runs no extra removal and keeps its
+  copies, so it ends as it would have ended.
 - **Models.** Before the first stage the worker checks every workflow the method
   pins, then each stage's own before it runs. A missing model stops the build
   and Chat names it.
@@ -96,8 +109,9 @@ each request receives only its own part:
 
 One rule decides each split. An object or frame leaves the setting only when
 the words clearly name it and its place, such as "at each side", "on the left"
-or "flanked by twin tigers". A counted pair such as "with two statues" also
-counts. Everything else stays in the setting as written, so an unclear prompt
+or "flanked by twin tigers". A full sentence works too: "On the left, a red fox
+sits on a rock" names "a red fox on a rock". A counted pair such as "with two
+statues" also counts. Everything else stays in the setting as written, so an unclear prompt
 can put an object in the background, but it doesn't give a prop half a phrase or
 drop scenery. [The corpus](../tests/directions.test.ts) records what each
 kind of wording does.

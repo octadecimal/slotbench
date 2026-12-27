@@ -215,7 +215,7 @@ void test('taking off what a split left behind keeps the edges it has and fills 
   const layers = splitLayers({ concept: { ...small, pixels: concept }, ...left, reelMask: cover([[90, 45, 150, 100], 255]) });
   assert.equal(layers.measures.atRest.faults, 0);
   // Without a separate frame, all of it is background.
-  const { frame: _, ...whole } = split;
+  const whole = { foreground: split.foreground, background: split.background };
   assert.deepEqual(pixel(removeLeftover(small, whole, bare, edited).background.pixels, small.width, 75, 110), [200, 200, 200, 255]);
   assert.equal(removeLeftover(small, split, bare, bare), split);
 });

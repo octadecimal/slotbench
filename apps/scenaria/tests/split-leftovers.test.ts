@@ -28,7 +28,7 @@ for (const splitsFrame of [true, false]) for (const [leaves, copies] of [[[0], [
       planned.add(JSON.stringify(SplitProgress.parse(f.job().checkpoint).planned?.map(({ stage, side }) => side ?? stage)));
     }
     assert.deepEqual(f.stages(), ['splitImage', ...leaves.map(() => 'removeForeground'), 'reelArea', ...splitsFrame ? [] : ['removeFrame']]);
-    const sides = leaves.map(index => (['left', 'right'] as const)[index]!), end = splitsFrame ? [] : ['frame'];
+    const sides = leaves.map(index => ['left', 'right'][index]!), end = splitsFrame ? [] : ['frame'];
     assert.deepEqual([...planned].map(json => JSON.parse(json) as unknown), [['split', 'left', 'right', 'reels', 'frame'],
       ...sides.map((_, i) => [...sides.slice(i), 'reels', ...end]), ['reels', ...end], ...splitsFrame ? [] : [end], []]);
     const split = await checkSaved(f);
