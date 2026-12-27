@@ -94,7 +94,7 @@ type BuiltScene = {
 
 // New among the elements of the tree:
 type Overlay   = { kind: "overlay"; id; name; lock?; assetId; variantId; pivots? };
-type OwnShadow = { kind: "shadow" | "glow"; id; name; lock?; tint; assetId; variantId; pivots? };
+type OwnShadow = { kind: "shadow" | "glow"; id; name; lock?; tint; assetId; variantId; pivots?; castBy? };
 ```
 
 ### Layouts
@@ -112,7 +112,7 @@ type OwnShadow = { kind: "shadow" | "glow"; id; name; lock?; tint; assetId; vari
 - **A host, a side piece and a logo are props.** A prop owns exactly one artwork, at most one shadow and at most one glow. Today it must own all three.
 - **A shadow or glow is one of two shapes.** The plain one uses its prop's `effects`, as today. The other has `assetId` and `variantId`, and with them its own picture, rectangle, pivot and record. The two fields come together or not at all.
 - **`effects` stays a pair of a shadow and a glow.** So the plain shapes also come as a pair, and only a prop with that pair needs `effects`. A prop with only one of them, or with one of each shape, uses pictures of their own.
-- **A shadow with its own picture may stand anywhere in the tree,** such as beside the frame in the reels' group. It then moves with that group, and not with the frame alone. `tint` still colors it, and `#ffffff` leaves it as painted.
+- **A shadow with its own picture may stand anywhere in the tree,** such as beside the frame in the reels' group. It then moves with that group, and not with the frame alone. `tint` still colors it, and `#ffffff` leaves it as painted. `castBy` names the piece that casts it when it stands outside that piece. Drawing ignores it. Edits and animations use it to keep the two together.
 - In an animation such a shadow follows the movement of the whole piece. Bones do not bend it.
 - **No `role` on a prop.** Mechanaria and Animatica refer to elements by id, and Scenaria's build has its own records. Nothing would read it.
 
@@ -298,7 +298,7 @@ What happens to a scene with new parts:
 | Action | Result |
 | --- | --- |
 | Move, resize, hide, reorder, lock, change an effect, change a pivot, move the grid | Works as today, in landscape. Every new part stays. An order that puts the overlay behind the reels is refused |
-| Another picture for one piece, by **Redesign**, by choosing a variant or by undoing one | Refused when the piece has another picture for the upright layout or a look, or owns a shadow or glow with its own picture. Those would no longer match. Always refused for an overlay, shadow or glow. Works as today otherwise |
+| Another picture for one piece, by **Redesign**, by choosing a variant or by undoing one | Refused when the piece has another picture for the upright layout or a look, or owns a shadow or glow with its own picture as its child or through `castBy`. Those would no longer match. Always refused for an overlay, shadow or glow. Works as today otherwise |
 | **Split again** and **Compare splits** | The scene keeps its symbols, with their pictures, and its animation. Refused when it has an upright layout, a look, an overlay, or a shadow or glow with its own picture, because all of those were made for the layers on screen. A scene with a prop is refused today, and stays so |
 | Compare and restore a version | A difference in any new part except `animation` cannot be restored, and Scenaria says so with today's message. It is never skipped in silence. A restore keeps the current `animation`, and `fitted` then shows what no longer matches |
 | Backup, recovery, the worker's jobs | Work, and leave every part as it was |

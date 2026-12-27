@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { drawingBudget, drawingWork, opWork, type BuiltScene, type Dimensions, type Point, type Region, type ShapeDrawing, type ShapeOp } from '../../../../libs/scenaria/contracts/index.ts';
 import { fitsDrawing, fitStroke, hasRoom, nudgePart, outlineBounds, propSwatches, redraw, shapeRoom, simplifyStroke, widestStretch,
   type Picture, type Room, type RoomLimit } from '../../../../libs/scenaria/shapes/index.ts';
-import { Button } from '../../../../libs/scenaria/ui/index.tsx';
+import { Button, Chip } from '../../../../libs/scenaria/ui/index.tsx';
 import { tour, type Control } from '../tours/controls.ts';
 import { basePicture, cutoutIn, defaultPart, type Files } from './cutout.ts';
 import type { Drawings, SavedDrawing } from './drawings.ts';
@@ -518,7 +518,7 @@ export function useShapeStep({ scene, files, drawings, load, paint, ready, runni
     const toolButton = (id: Tool, label: string) => <Button {...id === 'stretch' && tour(id)} aria-pressed={tool === id} disabled={sending}
       onClick={event => { choose(id); focus(label, event); }}>{label}</Button>;
     inspector = <div className="shape-controls" ref={panel}>
-      <div className="comparison-target"><h3>Draw the change</h3><span className="conversation-chip">Structure Control</span></div>
+      <div className="comparison-target"><h3>Draw the change</h3><Chip>Structure Control</Chip></div>
       <blockquote>{step.prompt}</blockquote>
       <p className="shape-quiet">Draw the new outline. The result follows it closely, so keep it simple.</p>
       <div className="scene-row" role="group" aria-label="Tool">

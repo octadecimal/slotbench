@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Locator } from '@playwright/test';
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
 import { build } from 'vite';
@@ -74,6 +74,8 @@ test('Find opens saved methods, then finds older prompts after retrying history'
   await find.focus();
   await results.getByRole('button', { name: 'Earlier messages' }).click();
   await expect(results.getByRole('alert')).toContainText('Could not load');
+  await expect(results.getByRole('alert')).toHaveCSS('color', 'rgb(235, 226, 218)');
+  await expect(results.getByRole('alert')).toHaveCSS('font-size', '13px');
   await results.getByRole('button', { name: 'Earlier messages' }).click();
   await results.getByRole('button', { name: /moodier/ }).click();
   await expect(page.getByRole('button', { name: /Make the sky moodier/ })).toBeFocused();
@@ -167,6 +169,17 @@ for (const [state, action] of [['interrupted', 'Retry anyway'], ['paused', 'Resu
       ? group.getByText(new RegExp(action)) : group.getByRole('button', { name: action });
     await expect(recovery).toHaveCount(1);
     await expect(recovery).toBeVisible();
+    if (state === 'interrupted') {
+      const divider = page.getByRole('separator', { name: 'Resize Chat' });
+      await divider.focus();
+      await page.keyboard.press('Home');
+      await expect(divider).toHaveAttribute('aria-valuenow', '260');
+      const dismiss = group.getByRole('button', { name: 'Dismiss' });
+      expect(await dismiss.evaluate(node => node.scrollWidth <= node.clientWidth + 2)).toBe(true);
+      const cardRect = (await group.boundingBox())!;
+      const dismissRect = (await dismiss.boundingBox())!;
+      expect(dismissRect.x + dismissRect.width).toBeLessThanOrEqual(cardRect.x + cardRect.width + 1);
+    }
   });
 }
 
@@ -664,13 +677,101 @@ test('narrow 260px Chat wraps Compare Structure Control and long Select layer bu
   await page.keyboard.press('Home');
   await expect(divider).toHaveAttribute('aria-valuenow', '260');
   const chat = page.getByRole('region', { name: 'Chat', exact: true });
+  const chatRect = (await chat.boundingBox())!;
+  // Point 1 (fix-2): collapsed card headings keep their name (> 40px) and stay inside the heading at 260px.
+  for (const card of await chat.locator('.conversation-card:not(.open)').all()) {
+    const heading = card.locator('.conversation-card-heading');
+    const headingRect = (await heading.boundingBox())!;
+    const nameRect = (await heading.locator('> span:not(.conversation-minis) > b').boundingBox())!;
+    expect(nameRect.width, 'collapsed card name width > 40px at 260px').toBeGreaterThan(40);
+    expect(nameRect.x + nameRect.width, 'collapsed card name inside heading at 260px').toBeLessThanOrEqual(headingRect.x + headingRect.width + 1);
+  }
+  for (const filter of await chat.getByRole('group', { name: 'Show' }).getByRole('button').all()) {
+    const lineCount = await filter.evaluate(node => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return range.getClientRects().length;
+    });
+    expect(lineCount, 'filter label stays on one line at 260px').toBe(1);
+    const filterRect = (await filter.boundingBox())!;
+    expect(filterRect.x + filterRect.width).toBeLessThanOrEqual(chatRect.x + chatRect.width + 1);
+  }
+  const filterGroup = chat.getByRole('group', { name: 'Show' });
+  await filterGroup.evaluate(node => {
+    for (const btn of node.querySelectorAll('button')) (btn as HTMLElement).style.letterSpacing = '0.6px';
+  });
+  const filterGroupRect = (await filterGroup.boundingBox())!;
+  expect(filterGroupRect.x + filterGroupRect.width, 'filter bar stays inside chat with wider text').toBeLessThanOrEqual(chatRect.x + chatRect.width + 1);
+  for (const filter of await filterGroup.getByRole('button').all()) {
+    const filterRect = (await filter.boundingBox())!;
+    expect(filterRect.x + filterRect.width, 'filter button wraps inside bar with wider text').toBeLessThanOrEqual(filterGroupRect.x + filterGroupRect.width + 1);
+    expect(filterRect.y + filterRect.height).toBeLessThanOrEqual(filterGroupRect.y + filterGroupRect.height + 1);
+  }
+  await filterGroup.evaluate(node => {
+    for (const btn of node.querySelectorAll('button')) (btn as HTMLElement).style.letterSpacing = '';
+  });
+  const longName68 = 'LongLayerNameWithoutAnySpacesUsedToStressChatLayoutAcrossAllWidths12';
+  await chat.getByRole('button', { name: /need attention/ }).click();
+  await chat.locator('.conversation-attention li strong').evaluateAll((nodes, name) => {
+    for (const node of nodes) node.textContent = name;
+  }, longName68);
+  // A box stays as narrow as its column when a long word runs out of it, so measure the letters.
+  const textRight = (locator: Locator) => locator.evaluate(node => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    return range.getBoundingClientRect().right;
+  });
+  const attnRow = chat.locator('.conversation-attention li').first();
+  const attnRowRect = (await attnRow.boundingBox())!;
+  const showMethodRect = (await attnRow.getByRole('button', { name: 'Show method' }).boundingBox())!;
+  expect(await textRight(attnRow.locator('strong')), 'attention name clears Show method at 260px').toBeLessThanOrEqual(showMethodRect.x + 1);
+  expect(attnRowRect.x + attnRowRect.width, 'attention row inside chat at 260px').toBeLessThanOrEqual(chatRect.x + chatRect.width + 1);
+  // However long the attention list is, the messages stay in view.
+  const attentionList = chat.locator('.conversation-attention ul');
+  await attentionList.evaluate(node => { for (let i = 0; i < 5; i++) node.append(node.children[0]!.cloneNode(true)); });
+  expect((await chat.locator('.conversation-timeline').boundingBox())!.height, 'timeline keeps room beside a long attention list').toBeGreaterThan(150);
+  await attentionList.evaluate(node => { while (node.children.length > 2) node.lastElementChild!.remove(); });
+
   const find = chat.getByRole('searchbox', { name: 'Find in Chat' });
+  await find.fill('patina');
+  const resultsBox = chat.getByRole('region', { name: 'Find results' });
+  await resultsBox.locator('small').first().evaluate((node, name) => { node.textContent = name + ' · Local comparison #2'; }, longName68);
+  const resultsRect260 = (await resultsBox.boundingBox())!;
+  const hitRect260 = (await resultsBox.getByRole('button').first().boundingBox())!;
+  expect(hitRect260.x + hitRect260.width, 'Find result inside results at 260px').toBeLessThanOrEqual(resultsRect260.x + resultsRect260.width + 1);
+  expect(await textRight(resultsBox.locator('small').first()), '68-char name inside its result at 260px').toBeLessThanOrEqual(hitRect260.x + hitRect260.width);
+  await resultsBox.getByRole('button', { name: /patina/ }).first().click();
+
+  // Points 3 & 4 (fix-2): comparison #2 (Saved original + 8 routine updates fold) stays inside its card at 260px.
+  const group2 = chat.getByRole('region', { name: 'Local comparison 2', exact: true });
+  const card2Rect = (await group2.boundingBox())!;
+  const savedOrigChipRect = (await group2.locator('.conversation-original .ui-chip').boundingBox())!;
+  expect(savedOrigChipRect.x + savedOrigChipRect.width, 'Saved original chip inside card at 260px').toBeLessThanOrEqual(card2Rect.x + card2Rect.width + 1);
+  const foldRect = (await group2.locator('.conversation-fold').boundingBox())!;
+  expect(foldRect.x + foldRect.width, 'routine updates fold inside card at 260px').toBeLessThanOrEqual(card2Rect.x + card2Rect.width + 1);
+
+  // Point 5 (fix-2): candidate names in comparison have font-weight 550.
+  await group2.getByRole('button', { name: /^Select / }).click();
+  await expect(page.getByRole('region', { name: 'Inspector', exact: true }).locator('.comparison-choice strong').first()).toHaveCSS('font-weight', '550');
+
   await find.fill('oxblood');
   await chat.getByRole('region', { name: 'Find results' }).getByRole('button', { name: /oxblood/ }).click();
   const group = chat.getByRole('region', { name: 'Local comparison 1', exact: true });
+  const method = group.getByRole('group', { name: 'Structure Control' });
+  const methodNameRect = (await method.locator('> .conversation-method-controls > strong').boundingBox())!;
+  const methodChipRect = (await method.locator('> .conversation-method-controls > .conversation-method-status').boundingBox())!;
+  expect(methodNameRect.x + methodNameRect.width, 'method name clears status chip at 260px').toBeLessThanOrEqual(methodChipRect.x + 1);
+  const cardRect = (await group.boundingBox())!;
+  const originalChipRect = (await group.locator('.conversation-original .ui-chip').boundingBox())!;
+  expect(originalChipRect.x + originalChipRect.width, 'Original chip inside card at 260px').toBeLessThanOrEqual(cardRect.x + cardRect.width + 1);
+  const composer = chat.locator('.conversation-composer');
+  await composer.evaluate(node => {
+    const label = node.querySelector('label');
+    if (label && label.firstChild) label.firstChild.textContent = 'Refine GoldenLanternWithRedSilkTasselsAndAPaintedPorcelainShadeWithoutSpaces';
+  });
+  expect(await composer.evaluate(node => node.scrollWidth <= node.clientWidth + 1), 'composer does not overflow at 260px').toBe(true);
   const selectBtn = group.getByRole('button', { name: /^Select / });
   await selectBtn.evaluate(node => { node.textContent = 'Select GoldenLanternWithRedSilkTasselsAndAPaintedPorcelainShade'; });
-  const cardRect = (await group.boundingBox())!;
   for (const name of ['Compare Structure Control', /^Select /]) {
     const btn = group.getByRole('button', { name }).first();
     await expect(btn).toBeVisible();
@@ -680,7 +781,22 @@ test('narrow 260px Chat wraps Compare Structure Control and long Select layer bu
     expect(btnRect.x + btnRect.width, `${String(name)} inside card at 260px`).toBeLessThanOrEqual(cardRect.x + cardRect.width + 1);
   }
   await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(async () => (await chat.boundingBox())!.width, 'Chat fills the phone').toBeGreaterThan(350);
   const cardRectPhone = (await group.boundingBox())!;
   const selectRectPhone = (await selectBtn.boundingBox())!;
   expect(selectRectPhone.x + selectRectPhone.width, 'unbroken Select inside card at 390px').toBeLessThanOrEqual(cardRectPhone.x + cardRectPhone.width + 1);
+  expect(await composer.evaluate(node => node.scrollWidth <= node.clientWidth + 1), 'composer does not overflow at 390px').toBe(true);
+  await find.fill('oxblood');
+  await resultsBox.locator('small').first().evaluate((node, name) => { node.textContent = name + ' · Local comparison #1'; }, longName68);
+  const findFieldRect = (await find.locator('..').boundingBox())!;
+  const resultsRect = (await resultsBox.boundingBox())!;
+  expect(resultsRect.y, 'search results start below Find field on phone').toBeGreaterThanOrEqual(findFieldRect.y + findFieldRect.height - 0.5);
+  const hitRectPhone = (await resultsBox.getByRole('button').first().boundingBox())!;
+  expect(hitRectPhone.x + hitRectPhone.width, 'Find result inside results at 390px').toBeLessThanOrEqual(resultsRect.x + resultsRect.width + 1);
+  expect(await textRight(resultsBox.locator('small').first()), '68-char name inside its result at 390px').toBeLessThanOrEqual(hitRectPhone.x + hitRectPhone.width);
+  const attnRowRectPhone = (await attnRow.boundingBox())!;
+  const chatRectPhone = (await chat.boundingBox())!;
+  expect(attnRowRectPhone.x + attnRowRectPhone.width, 'attention row inside chat at 390px').toBeLessThanOrEqual(chatRectPhone.x + chatRectPhone.width + 1);
+  const showMethodRectPhone = (await attnRow.getByRole('button', { name: 'Show method' }).boundingBox())!;
+  expect(await textRight(attnRow.locator('strong')), 'attention name clears Show method at 390px').toBeLessThanOrEqual(showMethodRectPhone.x + 1);
 });
