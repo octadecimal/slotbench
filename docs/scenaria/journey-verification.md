@@ -1477,7 +1477,7 @@ removals and what follows them ran on the 12 GB card. The pictures stay private.
 
 | Saved set | Splits | Screens, before → after | Changed | Named objects whole and only in the Foreground |
 | --- | ---: | ---: | ---: | ---: |
-| Slice 5 | 30 | 21 → 21 | 15 | 24 → 39 of 42 |
+| Slice 5 | 30 | 21 → 21 | 14 | 24 → 39 of 42 |
 | Slice 7 | 12 | 5 → 5 | 5 | 4 → 10 of 10 |
 | The owner's scene | 3 | 3 → 3 | 3 | 1 → 6 of 6 |
 
