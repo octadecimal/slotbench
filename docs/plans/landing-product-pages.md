@@ -3,7 +3,7 @@
 **Status:** active
 **Area:** Shared
 
-Proposed on Dec 26, 2026 from a prototype the owner approved. Merging this plan authorizes Slice 1. Slice 2 is a later improvement and is not authorized.
+Proposed on Dec 26, 2026 from a prototype the owner approved. Merging this plan authorized Slice 1. The owner authorized Slice 2 on Dec 27, 2026.
 
 [Planning index](../plans.md)
 
@@ -18,6 +18,7 @@ The landing page describes the four products in one long page and shows none of 
 1. Build direction B: *"Let's do B, I think it's the least obtrusive, even though the others are quite cool."* (user, Dec 26, 2026)
 2. The approved look and moves are revision 4, about 0.93 s to open a card, 0.58 s back and 0.52 s between products: *"Absolutely perfect :) Approved for merge and deploy!"* (user, Dec 26, 2026)
 3. The owner tried revision 4 at phone size and wants it live quickly: *"I tried it on emulated phone too, it looked good. Let's get this live ASAP"* (user, Dec 26, 2026). So the first release uses the clips they saw, and phone-sized clips come later.
+4. Slice 2 may be built and merged on green, without waiting for the owner to look first: *"Yes, please make sure everything keeps going. Everything is approved to be merged on green. If a question pops up, have you or it come up with the best answer, do not wait for me."* (user, Dec 27, 2026). If the phone clips don't clearly look better on a phone, the pull request stays a draft with the pictures.
 
 ## Slices
 
@@ -37,13 +38,16 @@ Rules:
 
 ### Slice 2: Phone-sized clips and a recording script
 
-- **Status:** proposed
-- **Merge:** after testing
+- **Status:** authorized on Dec 27, 2026
+- **Merge:** on green
 - **Depends on:** Slice 1
+- **Touches:** `apps/site/**`
+
+Picked for a build by the user on Dec 27, 2026.
 
 **Outcome** The carousel text is readable on a phone, and the clips can be made again when a product's carousel changes.
 
-A script records each product's public sign-in page, without signing in, at a wide and a phone size. The page serves the phone set to narrow screens. The first release's clips are recordings of the wide carousels, whose text is small at 390 px. The owner looks at the phone set before it merges, because it is new to them.
+A script records each product's public sign-in page, without signing in, at a wide and a phone size. The page serves the phone set to narrow screens. The first release's clips are recordings of the wide carousels, whose text is small at 390 px. The build keeps pictures of the first release beside the phone set for the owner.
 
 ## Considered and set aside
 
