@@ -24,7 +24,7 @@ Ctrl+Z and Ctrl+Shift+Z, or Cmd on macOS, use the document's history once a fiel
 
 ## What a game file may look like
 
-A save never changes a value that nobody edited. The first one may change the layout of other parts, because Prettier accepts a short object on one line and the studio writes it on several. Both sample games already have the studio's layout.
+A save never changes a value that nobody edited. The first one may change the layout of other parts, because Prettier accepts a short object on one line and the studio writes it on several. Pocket Lines already has the studio's layout.
 
 So the studio opens a file only if a save of the same game would write the same text, apart from white space. It refuses a number such as `1.0`, `1e+21` or `9007199254740993`, a needless escape in a string, a name like a number that is not in front, a name that appears twice, and bytes that are not UTF-8. When a save would change the text, the message names the line and both forms. When the file is not valid UTF-8 or not JSON, it says only that. Correct the file by hand.
 

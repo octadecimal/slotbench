@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { once } from "node:events";
 import { createServer as createPortProbe } from "node:net";
 import { join, relative } from "node:path";
@@ -11,7 +11,7 @@ import { file, repository } from "./settings.ts";
 import { ask } from "./studio.test-support.ts";
 
 const root = join(import.meta.dirname, "..");
-const sample = relative(join(root, "../../.."), file);
+const gameFile = relative(join(root, "../../.."), file);
 
 // Whoever runs the tests may have ports of their own.
 beforeEach(() => {
@@ -20,6 +20,25 @@ beforeEach(() => {
   }
 });
 afterEach(() => void vi.unstubAllEnvs());
+
+it("opens Pocket Lines' own document unless it is told otherwise", () => {
+  expect(gameFile).toBe(join("libs/mechanaria/games/pocket-lines/game.json"));
+});
+
+/**
+ * Points `edit` at a copy of the game for one test, because it opens the file itself. No
+ * test may reach the game's own file through it.
+ */
+async function editsACopy() {
+  await mkdir(join(root, "node_modules"), { recursive: true });
+  const folder = await mkdtemp(join(root, "node_modules", ".test-game-"));
+  onTestFinished(() => rm(folder, { recursive: true, force: true }));
+  const copy = join(folder, "game.json");
+  await copyFile(file, copy);
+  const path = relative(join(root, "../../.."), copy);
+  vi.stubEnv("MECHANARIA_STUDIO_FILE", path);
+  return path;
+}
 
 /** Prepares the studio's own server, without listening, and gives what it prints. */
 async function printedBy(mode: string) {
@@ -43,9 +62,9 @@ it("opens a copy with dev, on its own port", async () => {
   vi.stubEnv("MECHANARIA_STUDIO_PORT", "5291");
   const printed = await printedBy("development");
   expect(printed).toContain(
-    `Opened a fresh copy: ${join("apps/mechanaria/studio/.copy/5291/pocket-lines.json")}`,
+    `Opened a fresh copy: ${join("apps/mechanaria/studio/.copy/5291/game.json")}`,
   );
-  expect(printed).toContain(`Saving does not change ${sample}`);
+  expect(printed).toContain(`Saving does not change ${gameFile}`);
 });
 
 it.each([undefined, ""])(
@@ -163,11 +182,11 @@ it("serves what the page needs, and no other file of the repository", async () =
     at("docs/plans.md"),
     at("apps/mechanaria/client/package.json"),
     at(`${app}/server/settings.ts`),
-    at(`${app}/.copy/${port}/pocket-lines.json`),
+    at(`${app}/.copy/${port}/game.json`),
     at(`${app}/vite.config.mjs`),
     "/server/settings.ts",
     "/server/endpoint.ts",
-    `/.copy/${port}/pocket-lines.json`,
+    `/.copy/${port}/game.json`,
     "/vite.config.mjs",
     "/package.json",
   ]) {
@@ -182,6 +201,7 @@ it.each([
   ["edit", "EDIT"],
   ["try-save", "TRY"],
 ] as const)("refuses the Vite editor route in %s", async (mode, setting) => {
+  await editsACopy();
   const port = await freePort();
   vi.stubEnv(`MECHANARIA_STUDIO_${setting}_PORT`, String(port));
   const server = await createServer({
@@ -199,8 +219,9 @@ it.each([
 });
 
 it("opens the file itself with edit, and says not to share it", async () => {
+  const copy = await editsACopy();
   const printed = await printedBy("edit");
-  expect(printed).toContain(`Opened the game's own file: ${sample}`);
+  expect(printed).toContain(`Opened the game's own file: ${copy}`);
   expect(printed).toContain("Do not share this server.");
 });
 

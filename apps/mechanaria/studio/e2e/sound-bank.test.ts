@@ -33,11 +33,6 @@ test("the bank plays Pocket Lines' sounds, one at a time", async ({ page }) => {
   const button = (name: string) =>
     table.getByRole("button", { name, exact: true });
 
-  await expect(table.getByRole("row", { name: /^Table music/ })).toContainText(
-    "No file",
-  );
-  await expect(button("Play Table music")).toHaveCount(0);
-
   // A sound that loops plays until it is stopped.
   await button("Play Reel spin").click();
   await expect(button("Stop Reel spin")).toBeVisible();

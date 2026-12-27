@@ -34,3 +34,19 @@ Every round and every amount is in `.preview/mechanaria/journal.ndjson`, one rec
 Two copies of this can run side by side. Give each its own `--data` folder, and set `MECHANARIA_SERVER_PORT` (8180) and `MECHANARIA_CLIENT_PORT` (5273) in both of its terminals.
 
 The [server's guide](server/README.md) has its options and its requests. The game itself is [one document](../../libs/mechanaria/games/pocket-lines/game.json).
+
+# Changing Pocket Lines in the studio
+
+The studio shows the game running, lets you change its settings and which element or sound a module uses, and saves them to that same document. It needs no server. After `corepack pnpm install`, run one of these from the repository root:
+
+| To                              | Run                                                                      | It opens                                             |
+| ------------------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------- |
+| Try things out                  | `corepack pnpm exec nx run mechanaria-studio:dev --output-style=static`  | A fresh copy of the game, at <http://127.0.0.1:5283> |
+| Change the game in this project | `corepack pnpm exec nx run mechanaria-studio:edit --output-style=static` | The game's own document, at <http://127.0.0.1:5284>  |
+
+- **`dev` never changes the game.** Save writes the copy, in `apps/mechanaria/studio/.copy`, which Git ignores. The next start of `dev` replaces it, so what you saved there is gone. Only `dev` may be shared with another machine.
+- **`edit` writes the game.** A saved change is in `libs/mechanaria/games/pocket-lines/game.json`, and `git diff` shows it. The demo above shows it after a reload of its page. Never share `edit`.
+- **Saving is up to you.** Change a value and the preview follows at once. Undo and redo are beside Save in the top bar. Nothing is written until you press Save, or Ctrl+S.
+- **Stop** it with Ctrl+C.
+
+The [studio's instructions](studio/AGENTS.md) have its ports and settings.

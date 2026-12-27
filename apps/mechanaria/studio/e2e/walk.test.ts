@@ -1,99 +1,11 @@
 // The plan's walk through tuning, step by step, with real clicks and keys. It has servers
 // of its own, so it shares no game file with the other tests: `dev` under another mode,
-// which gives it its own cache, and `edit` on a copy of the sample that it deletes.
+// which gives it its own cache, and `edit` on a copy of the game that it deletes.
 import { spawnSync } from "node:child_process";
-import { once } from "node:events";
 import { copyFile, mkdir, rm } from "node:fs/promises";
-import { createServer as createNetServer } from "node:net";
 import { join, relative } from "node:path";
-import process from "node:process";
 import { expect, test, type Page } from "@playwright/test";
-import { createServer, type ViteDevServer } from "vite";
-
-const app = join(import.meta.dirname, "..");
-const sample = join(app, "sample", "pocket-lines.json");
-
-async function freePort(): Promise<number> {
-  const server = createNetServer().listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const address = server.address();
-  server.close();
-  await once(server, "close");
-  if (!address || typeof address === "string") throw new Error("No port");
-  return address.port;
-}
-
-/** Whether a server could not start because something else had taken its port. */
-const portTaken = (error: unknown) =>
-  error instanceof Error &&
-  (("code" in error && error.code === "EADDRINUSE") ||
-    error.message.includes("already in use"));
-
-/** A studio of this test's own. A mode other than `edit` opens a fresh copy. */
-async function studio(mode: "walk" | "edit", file: string) {
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      return await start(mode, file, await freePort());
-    } catch (error) {
-      // Another process may take a port between finding it free and listening.
-      if (attempt === 5 || !portTaken(error)) throw error;
-    }
-  }
-}
-
-async function start(mode: "walk" | "edit", file: string, port: number) {
-  const settings = {
-    MECHANARIA_STUDIO_PORT: undefined,
-    MECHANARIA_STUDIO_EDIT_PORT: undefined,
-    MECHANARIA_STUDIO_TRY_PORT: undefined,
-    MECHANARIA_STUDIO_FILE: file,
-    [mode === "edit"
-      ? "MECHANARIA_STUDIO_EDIT_PORT"
-      : "MECHANARIA_STUDIO_PORT"]: String(port),
-  };
-  const before = Object.keys(settings).map((key) => [key, process.env[key]]);
-  const set = (entries: [string, string | undefined][]) => {
-    for (const [key, value] of entries) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  };
-  // Where this server's copy of the game and its cache are.
-  const copy = join(app, ".copy", String(port));
-  const cacheDir = join(app, "node_modules/.vite", `walk-${mode}-${port}`);
-  let server: ViteDevServer | undefined;
-  const remove = async (withCopy: boolean) => {
-    await server?.close();
-    await rm(cacheDir, { recursive: true, force: true });
-    if (withCopy) await rm(copy, { recursive: true, force: true });
-  };
-  set(Object.entries(settings));
-  try {
-    server = await createServer({
-      root: app,
-      mode,
-      cacheDir,
-      logLevel: "warn",
-    });
-    await server.listen();
-    return {
-      url: `http://127.0.0.1:${port}/`,
-      close: () => remove(mode !== "edit"),
-    };
-  } catch (error) {
-    // A port that was taken before the copy was made has another server's copy.
-    const others = !server && portTaken(error);
-    await remove(mode !== "edit" && !others);
-    throw error;
-  } finally {
-    set(
-      before.map(([key, value]): [string, string | undefined] => [
-        String(key),
-        value,
-      ]),
-    );
-  }
-}
+import { gameFile, repository, studio } from "./studio.test-support.ts";
 
 const inspector = (page: Page) =>
   page.getByRole("complementary", { name: "Inspector" });
@@ -293,9 +205,8 @@ test("the walk through tuning, from opening to a saved change", async ({
 
     await test.step("6. With edit, git diff shows only the changed values", async () => {
       await mkdir(folder, { recursive: true });
-      const copy = join(folder, "pocket-lines.json");
-      await copyFile(sample, copy);
-      const repository = join(app, "../../..");
+      const copy = join(folder, "game.json");
+      await copyFile(gameFile, copy);
       const edit = await studio("edit", relative(repository, copy));
       try {
         await page.goto(edit.url);
@@ -310,7 +221,7 @@ test("the walk through tuning, from opening to a saved change", async ({
       }
       const diff = spawnSync(
         "git",
-        ["diff", "--no-index", "--unified=0", "--", sample, copy],
+        ["diff", "--no-index", "--unified=0", "--", gameFile, copy],
         { cwd: repository, encoding: "utf8" },
       );
       expect(diff.status).toBe(1);
