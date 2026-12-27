@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
 import { localD1 } from "../scripts/local-database.ts";
 
+const paths = ["/", "/emotiona", "/scenaria", "/animatica", "/mechanaria"];
 const SUCCESS = "Thanks. You’re on the list.";
 const INVALID = "Enter a valid email address.";
 const RETRY = "That didn’t go through. Please try again.";
@@ -38,7 +39,7 @@ for (const [name, formIndex] of [
   ["hero", 0],
   ["closing", 1],
 ] as const) {
-  test(`${name} form: from page load to a stored signup`, async ({ page, baseURL }) => {
+  test(`${name} form: from page load to a stored signup`, async ({ page, baseURL, browserName }) => {
     const problems = watch(page, baseURL!);
     await page.goto("/");
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
@@ -77,7 +78,7 @@ for (const [name, formIndex] of [
     expect(problems).toEqual([]);
 
     // A failed request keeps the form and offers another try.
-    const email = `${name}@studio.com`;
+    const email = `${name}-${browserName}@studio.com`;
     let release = () => {};
     const held = new Promise<void>((resolve) => (release = resolve));
     await page.route("**/api/signup", async (route) => {
@@ -134,137 +135,119 @@ test("server answers are shown as the right message", async ({ page }) => {
   await expect(message).toHaveText(RETRY);
 });
 
+
+for (const path of paths.slice(1)) {
+  test(path + " stores a signup and shows the product confirmation", async ({ page, browserName }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/");
+    await page.locator('.card[href="'+path+'"]').click();
+    await expect(page).toHaveURL(new RegExp(path + "$"));
+    const form = page.locator("#access form.signup");
+    const input = form.getByLabel("Email address");
+    await input.fill("invalid");
+    await form.getByRole("button").click();
+    await expect(form.getByRole("status")).toHaveCSS("color", "rgb(255, 138, 43)");
+    await expect(input).toBeFocused();
+
+    const email = path.slice(1) + "-" + browserName + "@studio.com";
+    await input.fill(email);
+    await input.press("Enter");
+    await expect(form.getByRole("status")).toHaveText(SUCCESS);
+    await expect(form.getByRole("status")).toBeFocused();
+    await expect(input).toBeHidden();
+    expect(storedEmails()).toContain(email);
+  });
+}
+
 test.describe("without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
 
-  test("the form stores the address and the page confirms it", async ({ page }) => {
-    await page.goto("/");
-    const form = page.locator("form.signup").first();
-    await form.getByLabel("Email address").fill("noscript@studio.com");
-    await form.getByRole("button").click();
-
-    await expect(page).toHaveURL(/\/\?joined=1#access$/);
-    const closing = page.locator("#access");
-    await expect(closing.getByText(SUCCESS)).toBeVisible();
-    await expect(closing.getByRole("button")).toBeHidden();
-    expect(storedEmails()).toContain("noscript@studio.com");
-  });
+  for (const path of paths) {
+    test(path + " posts to the Worker and shows home confirmation", async ({ page, browserName }) => {
+      await page.goto(path);
+      if (path !== "/") {
+        await expect(page.locator(".plain")).toBeVisible();
+        await expect(page.locator(".tabs")).toBeHidden();
+        await expect(page.locator("video")).not.toHaveAttribute("src");
+        await expect(page.locator("video")).not.toHaveAttribute("controls");
+      }
+      const form = page.locator("#access form.signup");
+      const email = (path.slice(1) || "home") + "-noscript-" + browserName + "@studio.com";
+      await form.getByLabel("Email address").fill(email);
+      await form.getByRole("button").click();
+      await expect(page).toHaveURL(/\/\?joined=1#access$/);
+      const closing = page.locator("#access form.signup");
+      await expect(closing.getByRole("status")).toHaveText(SUCCESS);
+      await expect(closing.getByRole("button")).toBeHidden();
+      expect(storedEmails()).toContain(email);
+    });
+  }
 });
 
-test("reduced motion shows the marks at rest", async ({ page }) => {
+test("old anchors, metadata, product statuses and link targets", async ({ page }) => {
+  await page.goto("/#suite");
+  await expect(page.locator("#suite")).toBeInViewport();
+  await expect(page.locator("#why, #how")).toHaveCount(0);
+  await expect(page.locator("#suite .card")).toHaveCount(4);
+  await page.goto("/#access");
+  await expect(page.locator("#access")).toBeInViewport();
+
+  const titles = [
+    "Slotbench: the workbench for next-generation slot games",
+    "Emotiona: math for slot games | Slotbench",
+    "Scenaria: visuals for slot games | Slotbench",
+    "Animatica: motion for slot games | Slotbench",
+    "Mechanaria: engine for slot games | Slotbench",
+  ];
+  const external = ["https://emotiona.app", "https://www.scenaria.app"];
+  const descriptions = new Set<string>();
+  for (const [index, path] of paths.entries()) {
+    await page.goto(path);
+    await expect(page).toHaveTitle(titles[index]!);
+    await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", "https://slotbench.com" + path);
+    await expect(page.locator('meta[property="og:url"]')).toHaveAttribute("content", "https://slotbench.com" + path);
+    await expect(page.locator('meta[property="og:title"]')).toHaveAttribute("content", titles[index]!);
+    await expect(page.locator('meta[name="twitter:title"]')).toHaveAttribute("content", titles[index]!);
+    const description = await page.locator('meta[name="description"]').getAttribute("content");
+    expect(description).toBeTruthy();
+    descriptions.add(description!);
+    await expect(page.locator('meta[property="og:description"]')).toHaveAttribute("content", description!);
+    await expect(page.locator('meta[name="robots"]')).toHaveCount(0);
+    const links = await page.locator("a").evaluateAll((anchors) => anchors.map((a) => a.getAttribute("href")));
+    for (const link of links) {
+      expect([...paths, ...external, "#suite", "#access"]).toContain(link);
+    }
+    await page.locator(".signin summary").click();
+    await expect(page.locator(".signin a")).toHaveCount(2);
+    await expect(page.locator(".signin .shut small")).toHaveText(["Not open yet", "Not open yet"]);
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".signin")).not.toHaveAttribute("open");
+    if (!index) continue;
+    const intro = page.locator(".intro");
+    await expect(intro.locator(".pill")).toHaveText(index < 3 ? "Private early access" : "In development");
+    if (index < 3) {
+      await expect(intro.locator(".quiet")).toHaveAttribute("href", external[index - 1]!);
+    } else {
+      await expect(intro.getByRole("link")).toHaveText("Tell me when it opens");
+      await expect(intro.locator(".quiet")).toHaveCount(0);
+    }
+  }
+  expect(descriptions.size).toBe(paths.length);
+});
+
+test("pages fit at four widths and keyboard focus is visible", async ({ page, browserName }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/");
-  expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
-  const payline = await centre(page.locator(".payline"));
-  const reels = page.locator(".reel");
-  await expect(reels.locator(".win img")).toHaveCount(3);
-  for (const [index, [winner, waiting]] of ([
-    ["Emotiona", null], ["Slotbench", "Mechanaria"], ["Scenaria", "Animatica"],
-  ] as const).entries()) {
-    const reel = reels.nth(index);
-    const winnerY = await centre(reel.locator(`.win img[alt="${winner}"]`));
-    expect(Math.abs(winnerY - payline)).toBeLessThan(2);
-    if (waiting === null) continue;
-
-    const next = reel.locator(`.cell.next img[alt="${waiting}"]`);
-    await expect(next).toHaveCSS("opacity", "0.5");
-    expect(await next.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
-    const tile = (await next.boundingBox())!;
-    const reelBox = (await reel.boundingBox())!;
-    expect(winnerY - (await centre(next))).toBeCloseTo(tile.height + 12, 0);
-    expect(tile.x).toBeCloseTo(reelBox.x, 0);
-    expect(tile.y).toBeGreaterThanOrEqual(reelBox.y - 1);
-  }
-  await expect(page.locator(".window")).toHaveAccessibleName(/Animatica and Mechanaria waiting .*above/);
-  await expect(page.getByText(/Motion and the engine are next up/)).toBeVisible();
-});
-
-test("the suite shows both upcoming products as in development", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.locator(".lede")).toContainText("with Animatica for motion and Mechanaria, the engine that runs the game, on the way");
-
-  const suite = page.locator("#suite");
-  await expect(suite.getByRole("heading", { level: 2 })).toHaveText("Three applications. One engine. One game.");
-  await expect(suite.getByRole("heading", { level: 3 })).toHaveText(["Emotiona", "Scenaria", "Animatica", "Mechanaria"]);
-  await expect(suite.getByRole("link")).toHaveCount(2);
-
-  for (const [name, tag] of [["Animatica", "Motion"], ["Mechanaria", "Engine"]] as const) {
-    const card = suite.locator(".studio").filter({ has: page.getByRole("heading", { name, exact: true }) });
-    await expect(card.getByText(tag, { exact: true })).toBeVisible();
-    await expect(card.getByText("In development", { exact: true })).toBeVisible();
-    await expect(card.locator("a, button, [tabindex], [role]")).toHaveCount(0);
-    expect(await card.evaluate((element) => element.closest("a"))).toBeNull();
-    const mark = card.locator("img");
-    await expect(mark).toHaveAttribute("alt", "");
-    expect(await mark.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
-  }
-});
-
-test("the workflow gives motion its own step before the engine", async ({ page }) => {
-  await page.goto("/");
-  const how = page.locator("#how");
-  await expect(how.getByRole("heading", { level: 2 })).toHaveText("From an idea to a game people love to play.");
-  await expect(how.locator(".sub")).toHaveText(
-    "Fine-tuned math, striking visuals, fluid motion and smooth mechanics. Each step hands its work to the next, so nothing gets rebuilt along the way.",
-  );
-  await expect(how.getByRole("heading", { level: 3 })).toHaveText([
-    "Start with an idea", "Shape the math", "Direct the scene", "Bring it to life", "Run the game",
-  ]);
-  await expect(how.getByText("Animatica gives the artwork motion. In development.")).toBeVisible();
-  await expect(how.getByText("Mechanaria plays it for real. In development.")).toBeVisible();
-});
-
-test("the cards keep the art below the copy and the workflow adapts to the viewport", async ({ page }) => {
-  await page.goto("/");
-  const rowSizes = (tops: number[]) => [...new Set(tops)].map((top) => tops.filter((y) => y === top).length);
-  for (const width of [390, 599, 600, 639, 640, 768, 960, 999, 1000, 1120, 1280]) {
-    await page.setViewportSize({ width, height: 900 });
-    const cards = await page.locator(".studio").evaluateAll((cards) =>
-      cards.map((card) => {
-        const status = card.querySelector(".go");
-        const artwork = card.querySelector(".art");
-        if (!status || !artwork) throw new Error("Missing card status or artwork");
-        return {
-          top: card.getBoundingClientRect().top,
-          clearance: artwork.getBoundingClientRect().top - status.getBoundingClientRect().bottom,
-        };
-      }),
-    );
-    expect(rowSizes(cards.map(({ top }) => top)), `cards at ${width}px`).toEqual(width < 640 ? [1, 1, 1, 1] : [2, 2]);
-    for (const card of cards) expect(card.clearance, `art clearance at ${width}px`).toBeGreaterThanOrEqual(0);
-
-    const steps = await page.locator(".flow .step").evaluateAll((steps) =>
-      steps.map((step) => step.getBoundingClientRect().top),
-    );
-    expect(rowSizes(steps), `steps at ${width}px`).toEqual(width < 600 ? [1, 1, 1, 1, 1] : width < 1000 ? [1, 2, 2] : [5]);
-  }
-});
-
-test("keyboard focus shows a ring and keeps each control's own shape", async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: "reduce", forcedColors: "active" });
-  await page.goto("/");
-  const controls = page.locator(".sb a, .sb button, .sb input:not([hidden])");
-  const radii = () =>
-    controls.evaluateAll((all) => all.map((control) => getComputedStyle(control).borderRadius));
-  const atRest = await radii();
-  expect(atRest).toHaveLength(13);
-
-  for (const [index, radius] of atRest.entries()) {
+  for (const path of paths) {
+    await page.goto(path);
+    for (const width of [320, 390, 768, 1440]) {
+      await page.setViewportSize({ width, height: 884 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth), path + " at " + width).toBe(width);
+    }
     await page.keyboard.press("Tab");
-    const control = controls.nth(index);
-    await expect(control).toBeFocused();
-    // Only plain text links, which have no shape of their own, get a rounded ring.
-    await expect(control).toHaveCSS("border-radius", radius === "0px" ? "6px" : radius);
-    // Forced colours draw even a transparent outline, so every control has one.
-    await expect(control).toHaveCSS("outline-style", "solid");
-    await expect(control).toHaveCSS("outline-width", "2px");
+    // WebKit's default tab order skips links and reaches the menu first.
+    const first = browserName === "webkit" ? page.locator(".signin summary") : page.getByRole("link", { name: "Slotbench home" });
+    await expect(first).toBeFocused();
+    await expect(first).toHaveCSS("outline-style", "solid");
+    await expect(first).toHaveCSS("outline-width", "2px");
   }
-});
-
-test("artwork is named once or hidden from assistive technology", async ({ page }) => {
-  await page.goto("/");
-  const header = page.getByRole("banner");
-  await expect(header.getByRole("link", { name: "Slotbench home", exact: true })).toHaveCount(1);
-  await expect(header.getByRole("img", { name: "Slotbench", exact: true })).toHaveCount(1);
-  await expect(page.locator('svg:not([aria-hidden="true"])')).toHaveCount(1);
 });

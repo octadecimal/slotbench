@@ -14,7 +14,13 @@ export default defineConfig({
   workers: 1,
   reporter: "list",
   use: { baseURL: `http://localhost:${PORT}`, trace: "retain-on-failure" },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  projects: [
+    { name: "chromium", use: { ...devices["Desktop Chrome"] } },
+    ...(process.env.SLOTBENCH_LOCAL_BROWSERS === "1" ? [
+      { name: "firefox", use: { ...devices["Desktop Firefox"] } },
+      { name: "webkit", use: { ...devices["Desktop Safari"] } },
+    ] : []),
+  ],
   webServer: {
     command: `node scripts/migrate-local.ts && node node_modules/cf/bin/cf dev --port ${PORT} --strictPort`,
     url: `http://localhost:${PORT}/`,
