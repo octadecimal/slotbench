@@ -217,7 +217,11 @@ void test('an edge is corrected from marks on the scene as it is shown, without 
   for (const bad of [{ layer: 'panel' }, { marks: [] }, { marks: [{ ...mark(60, 200), radius: 0 }] }]) assert.equal((await ask(bad)).statusCode, 400);
   assert.equal((await ask({ revisionId: 'gone' })).statusCode, 404);
   const stranger = await f.signIn('other');
-  assert.equal((await stranger.request(path + '/repairs', marked)).statusCode, 404);
+  // Who asks is checked before what they ask.
+  for (const body of [marked, { nothing: true }]) {
+    assert.equal((await stranger.request(path + '/repairs', body)).statusCode, 404);
+    assert.equal((await (await f.guest())(path + '/repairs', body)).statusCode, 401);
+  }
 
   const started = await f.request(path + '/repairs', marked);
   assert.equal(started.statusCode, 201);

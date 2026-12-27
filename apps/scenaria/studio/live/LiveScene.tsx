@@ -212,7 +212,11 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const splits = useSplits({ scene, controller, document, snapshot, entries, ready: ready && !account.generationDisabled, signal, expire, refresh,
     load: loadMethods, open: mode?.kind === 'splits', tell: fail,
     // The scene as it is now, because applying a split can take the selected layer out of it.
-    close: () => select(controller.scene.hierarchy.elements.some(e => e.id === selected) ? selected : ''),
+    close: () => {
+      select(controller.scene.hierarchy.elements.some(e => e.id === selected) ? selected : '');
+      returnFocus();
+    },
+    applying: () => { edgeInvoker.current = undefined; },
     show: () => {
       select(selected);
       review({ kind: 'splits' });
@@ -375,9 +379,10 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
 
   // A placement edit can advance the revision while a receipt is missing.
   // Match by intent, then replay the entire original command including its revision.
-  async function send(path: string, body: object) {
+  // `on` tells the artwork that the intent is about, when the body names it only by revision.
+  async function send(path: string, body: object, on?: string) {
     if (account.generationDisabled || !ready || signal.aborted) return;
-    const key = JSON.stringify([path, body], (field, value: unknown) => field === 'revisionId' ? undefined : value);
+    const key = JSON.stringify([path, body, on], (field, value: unknown) => field === 'revisionId' ? undefined : value);
     const schema = path === '/refinements' ? SubmitRefinement : path === '/splits/repairs' ? SubmitRepair : JobControl;
     const command = schema.safeParse(requests.current.get(key) ?? { requestId: crypto.randomUUID(), ...body });
     const invalid = 'Check your request. For a large correction, try fewer or shorter strokes.';
@@ -499,7 +504,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     const payload = correction ? undefined : variant && { kind: 'refine', elementId: selected, variantId: variant.id,
       revisionId: scene.revisionId, change };
     const done = correction && change.kind === 'mask'
-      ? await send('/splits/repairs', { revisionId: scene.revisionId, layer: correction.layer, marks: change.marks })
+      ? await send('/splits/repairs', { revisionId: scene.revisionId, layer: correction.layer, marks: change.marks }, edgeKey(scene, correction.layer))
       : await send('/refinements', { payload, ...(change.kind === 'mask' && { sourceId: variant?.sourceId, maskId: variant?.maskId }) });
     if (done) {
       if (change.kind === 'mask') {
@@ -510,6 +515,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
           if (!current.drawing && current.marks.length === change.marks.length) return;
           return { ...current, confirmed: new Set(current.confirmed).add(change.marks.at(-1)!) };
         });
+        if (correction) returnFocus();
         return;
       }
       write(previous => {
@@ -663,7 +669,34 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const pointerChatPreview = useRef(false);
   const reviewControlsNode = useRef<HTMLDivElement>(null);
   const viewedJobId = reviewMethod ? reviewMethod.member.jobId : undefined;
+  // What opened the marks or the comparison of a split's layer. The control goes while they are open, so it is known by name.
+  const edgeInvoker = useRef<{ control: string; keyboard: boolean } | undefined>(undefined);
+  const edgeControl = (control: string, open: () => void) => ({ 'data-edge-control': control,
+    onClick(event: React.MouseEvent) {
+      edgeInvoker.current = { control, keyboard: event.detail === 0 };
+      open();
+    } });
+  function returnFocus() {
+    const control = edgeInvoker.current?.control;
+    edgeInvoker.current = undefined;
+    requestAnimationFrame(() => {
+      const workbench = window.document.querySelector('.workbench'), heading = workbench?.querySelector<HTMLElement>('.workbench-scene');
+      const active = window.document.activeElement;
+      // A shortcut or another control may already have moved focus after close.
+      if (active !== window.document.body && active !== heading) return;
+      const invoker = control && [...workbench?.querySelectorAll<HTMLButtonElement>('[data-edge-control]') ?? []]
+        .find(button => button.dataset.edgeControl === control && !button.disabled && button.getClientRects().length);
+      (invoker || heading)?.focus({ preventScroll: true });
+    });
+  }
   function focusReviewControls() {
+    if (edgeInvoker.current?.keyboard && (mode?.kind === 'splits' || (mode?.kind === 'mask' && mode.edge))) {
+      edgeInvoker.current.keyboard = false;
+      if (window.document.activeElement === window.document.body) {
+        window.document.querySelector<HTMLElement>('.workbench [data-review-start]')?.focus({ preventScroll: true });
+      }
+      return;
+    }
     if (!viewedJobId || keyboardPreview.current !== viewedJobId) return;
     keyboardPreview.current = undefined;
     const invoker = compareInvoker.current;
@@ -673,6 +706,11 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     }
   }
   const closeReview = () => {
+    if (edgeInvoker.current) {
+      select(selected);
+      returnFocus();
+      return;
+    }
     const invoker = compareInvoker.current;
     const workbench = reviewControlsNode.current?.closest('.workbench');
     const pane = invoker?.closest('[aria-label="Chat"], [aria-label="Inspector"]')?.getAttribute('aria-label');
@@ -765,7 +803,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
                 ? { ...current, edge: { ...current.edge, at: { ...current.edge.at, [axis]: value } } } : current);
             }} /></label>)}
         <div className="scene-row">{(['keep', 'remove'] as const).map(name =>
-          <Button key={name} {...tour(name)} aria-pressed={tool === name} onClick={() => choose(name)}>
+          <Button key={name} {...tour(name)} data-review-start={mode.edge && tool === name ? '' : undefined} aria-pressed={tool === name} onClick={() => choose(name)}>
             {name === 'keep' ? 'Keep' : 'Remove'}
           </Button>)}</div>
         <label>Radius · {radius} source px<input {...tour('radius')} type="range" min="1" max="36" value={radius}
@@ -876,15 +914,15 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         onClick={() => compareCandidate(variantId, jobId)}>Compare candidate {i + 1}</Button>)}
     </>}
     {(!inspection || mode?.kind !== 'mask') && edge && <>
-      {!account.generationDisabled && <Button disabled={!controller.editable || pending} onClick={() => {
+      {!account.generationDisabled && <Button disabled={!controller.editable || pending} {...edgeControl('refine', () => {
         const concept = splitConcept(scene);
         if (concept) void show(selected, async () => {
           await document.image(concept, scene.layouts.landscape.size);
           return { kind: 'mask', id: edgeKey(scene, edge), marks: [], edge: { layer: edge, at: { x: .5, y: .5 } } };
         }, 1);
-      }}>Refine</Button>}
+      })}>Refine</Button>}
       {splits.candidates(edge).map(({ repaired }, i) => <Button key={repaired.id} disabled={pending || !controller.editable}
-        onClick={() => splits.compare(repaired.id)}>Compare candidate {i + 1}</Button>)}
+        {...edgeControl(repaired.id, () => splits.compare(repaired.id))}>Compare candidate {i + 1}</Button>)}
       {splits.refined && <Button disabled={!ready || splits.restoring} onClick={splits.restore}>Restore Original</Button>}
     </>}
   </div>;

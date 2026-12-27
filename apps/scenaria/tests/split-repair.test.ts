@@ -162,6 +162,63 @@ void test('a corrected reel area passes the pass rule at rest and mid-spin, with
   }
 });
 
+void test('a corrected reel area stays one whole opening inside the frame', async t => {
+  const { f, r } = await ready(t), before = builtScene(f);
+  // The top rail runs from y 50 to 75.
+  const stops: [string, Marks[number], RegExp][] = [
+    ['a part of its own above the frame', stroke('keep', 10, [290, 30]), /in separate parts\. Join them with Keep/],
+    ['a cut from side to side', stroke('remove', 6, [120, 165], [460, 165]), /in separate parts\. Join them with Keep/],
+    ['a hole', stroke('remove', 8, [290, 165]), /a hole in the reel area\. Fill it with Keep/],
+    ['a speck, which is taken for a slip', stroke('remove', 2, [290, 165]), /don’t change this edge/],
+    ['a speck above the frame', stroke('keep', 2, [290, 30]), /don’t change this edge/],
+    ['a way out over the rail', stroke('keep', 8, [290, 85], [290, 20]), /break through the frame\. Leave some of the frame/],
+    ['the whole width of the rail', stroke('keep', 14, [290, 80], [290, 56]), /break through the frame\. Leave some of the frame/],
+  ];
+  for (const [name, mark, reason] of stops) {
+    const { job, result } = await r.finish(r.ask('reels', [mark]));
+    assert.deepEqual([job.state, result], ['blocked', null], name);
+    assert.match(f.said()!, reason, name);
+  }
+  assert.deepEqual(builtScene(f), before);
+  // Most of the rail's width can go.
+  await r.correct('reels', stroke('keep', 8, [290, 80], [290, 66]));
+  // A stroke that misses the edge by a little leaves no sliver of its own.
+  const { repaired } = await r.correct('reels', stroke('remove', 5, [200, 85], [380, 85]));
+  const is = await look(f, repaired);
+  for (let y = 70; y < 85; y++) assert.equal(is.mask[y * size.width + 290], 0, `row ${y}`);
+  // What was cut off can be filled in the same correction.
+  await r.correct('reels', stroke('keep', 4, [200, 62], [380, 62]), stroke('keep', 6, [200, 70], [380, 70]));
+});
+
+void test('what a smaller opening gives up moves with a Frame that has no Panel', async t => {
+  const { f, r } = await ready(t, { method: 'one-pass', splitsFrame: true });
+  const [split] = f.db.read(tx => savedSplits(tx, f.projectId));
+  assert.ok(split!.layers.frame && !split!.layers.panel);
+  for (const mark of [stroke('remove', 5, [200, 78], [380, 78]), stroke('remove', 14, [200, 78], [380, 78])]) {
+    const is = await look(f, (await r.correct('reels', mark)).repaired);
+    let y = 60;
+    for (; is.mask[y * size.width + 290]! < 255; y++) {
+      assert.ok(is.at('frame', 290, y)[3]! + is.mask[y * size.width + 290]! >= 254, `row ${y}`);
+      if (!is.mask[y * size.width + 290]) assert.deepEqual(is.at('frame', 290, y), is.at('concept', 290, y));
+    }
+    assert.ok(y > 78);
+  }
+});
+
+void test('a Frame mark changes nothing where the reel area leaves no Frame', async t => {
+  const { f, r } = await ready(t), [split] = f.db.read(tx => savedSplits(tx, f.projectId)), was = await look(f, split!);
+  for (const mode of ['keep', 'remove'] as const) {
+    assert.equal((await r.finish(r.ask('frame', [stroke(mode, 6, [250, 160], [330, 160])]))).job.state, 'blocked', mode);
+    assert.match(f.said()!, /The marks don’t change this edge\./);
+  }
+  // A mark that also crosses the rail changes only the rail.
+  const is = await look(f, (await r.correct('frame', stroke('remove', 5, [290, 55], [290, 160]))).repaired);
+  assert.equal(is.at('frame', 290, 60)[3], 0);
+  for (let y = 80; y < 180; y++) for (let x = 270; x < 310; x++) for (const name of ['background', 'frame'] as const) {
+    assert.deepEqual(is.at(name, x, y), was.at(name, x, y), `${name} ${x},${y}`);
+  }
+});
+
 void test('marks that can’t be used stop with the reason, and the scene stays', async t => {
   const { f, r } = await ready(t), before = builtScene(f);
   const stops: [SubmitRepair['layer'], Marks, RegExp][] = [
@@ -219,6 +276,13 @@ void test('a correction is applied only while its own split is shown, and Histor
   assert.deepEqual(go(original.revisionId), ['SwapSplit']);
   assert.deepEqual(builtScene(f).variants, original.variants);
 
+  // Two that no version of the scene has shown, one on a split without a Frame.
+  const { repaired: spare } = await r.correct('foreground', stroke('remove', 5, [80, 200]));
+  const plain = await r.again('one-pass');
+  assert.equal(plain.layers.frame, undefined);
+  r.edit(r.use(plain.id));
+  const { repaired: frameless } = await r.correct('foreground', stroke('remove', 5, [80, 200]));
+
   const files = new Map<string, Buffer>();
   const store: PrivateStore = { async put(key, file) { files.set(key, await readFile(file)); }, async get(key, file) { await writeFile(file, files.get(key)!); } };
   const target = join(f.directory, 'restored');
@@ -231,20 +295,32 @@ void test('a correction is applied only while its own split is shown, and Histor
   };
   assert.deepEqual(open(file, db => db.read(tx => finishedSplits(tx, r.scope))), r.list());
   // Each damage alone makes the point unusable.
-  const damages: [string, string, string][] = [
+  const wrong = /Corrected split does not match its job/;
+  const setMask = `UPDATE job_results SET result=json_set(result,'$.repaired.input.reelMask',?) WHERE result ->> '$.repaired.id'='${spare.id}'`;
+  const damages: [string, string, string, RegExp?][] = [
+    ['its split’s mask', setMask, r.list().splits[0]!.maskId],
+    ['another correction’s mask', setMask, second.repaired.input.reelMask, wrong],
+    ['no Frame, though its split has one', `UPDATE job_results SET result=json_remove(result,'$.repaired.layers.frame','$.repaired.input.frame')
+      WHERE result ->> '$.repaired.id'=?`, spare.id, wrong],
+    ['no Panel, though its split has one', `UPDATE job_results SET result=json_remove(result,'$.repaired.layers.panel','$.repaired.input.panel')
+      WHERE result ->> '$.repaired.id'=?`, spare.id, wrong],
+    ['the Frame of a split without one', `UPDATE job_results SET result=json_set(result,'$.layer','frame') WHERE result ->> '$.repaired.id'=?`, frameless.id, wrong],
     ['the split it corrects', `UPDATE job_results SET result=json_set(result,'$.of',?) WHERE result ->> '$.kind'='repair'`, other.id],
     ['its layer', `UPDATE worker_jobs SET job=json_set(job,'$.payload.layer',?) WHERE job ->> '$.payload.kind'='repairSplit'`, 'frame'],
     ['its way to split', `UPDATE job_results SET result=json_set(result,'$.repaired.method',?) WHERE result ->> '$.kind'='repair'`, 'one-pass'],
     ['the record of a layer', 'DELETE FROM artwork_variants WHERE id=?', second.repaired.layers.frame!],
     ['its result', `DELETE FROM job_results WHERE result ->> '$.repaired.id'=?`, repaired.id],
   ];
-  for (const [name, sql, value] of damages) {
+  for (const [name, sql, value, reason] of damages) {
     const copy = join(target, 'damaged.sqlite');
     await copyFile(file, copy);
     open(copy, db => {
       validateInventory(db);
-      db.write(tx => tx.run(sql, value));
-      assert.throws(() => validateInventory(db), Error, name);
+      db.write(tx => {
+        tx.run(sql, value);
+        if (value === frameless.id) tx.run(`UPDATE worker_jobs SET job=json_set(job,'$.payload.layer','frame') WHERE id=(SELECT job FROM job_results WHERE result ->> '$.repaired.id'=?)`, value);
+      });
+      assert.throws(() => validateInventory(db), reason ?? Error, name);
     });
   }
 });

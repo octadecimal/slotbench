@@ -1,9 +1,10 @@
 // Corrects the edge of one layer of a saved split from the artist's marks. Every layer is then made again
 // by `splitLayers`, so the ones behind take the concept's pixels wherever they now show.
-import { grow, shrink, soften, withoutForeground } from '../concept-layers/assembly.ts';
+import { connectedTo, fillHoles, grow, shrink, soften, withoutForeground } from '../concept-layers/assembly.ts';
 import { scale, type LayersInput, type Picture } from '../concept-layers/index.ts';
 import type { Dimensions, OperationInput } from '../contracts/index.ts';
 import { guidance, withinBrushBudget } from '../provider/masks.ts';
+import { tidyReels } from './reel-area.ts';
 import type { RepairLayer } from './saved.ts';
 
 type Brush = Extract<OperationInput['operation'], { kind: 'refine' }>;
@@ -26,6 +27,9 @@ function paint(size: Dimensions, marks: Marks) {
   return { keep: channel(1), remove: channel(2) };
 }
 
+/** The Frame's coverage once the reel mask has cut it, as `splitLayers` does. */
+const shownFrame = (coverage: number, reel: number) => reel >= 254 ? 0 : Math.round(coverage * (255 - reel) / 255);
+
 const channelsOf = ({ width, height, pixels }: Picture) => pixels.length / (width * height);
 
 /** A picture as RGBA at the given size, for a copy that can be changed. */
@@ -45,8 +49,11 @@ export function repairInput(input: LayersInput, layer: RepairLayer, marks: Marks
   // Where the marks changed what shows, the layers behind a soft edge take the concept's own color. Over
   // another one, no color of the soft pixel could always match the concept. Behind a Foreground that the
   // marks left alone, the concept shows the Foreground, so the fills stay.
-  const edges = ({ foreground, frame, reelMask }: LayersInput) =>
-    ({ front: scale(foreground, size, 1), frame: frame && scale(frame.coverage, size, 1), reel: scale(reelMask, size, 1) });
+  const edges = ({ foreground, frame, reelMask }: LayersInput) => {
+    const reel = scale(reelMask, size, 1);
+    // The reel mask cuts the Frame, so only what it leaves can change.
+    return { front: scale(foreground, size, 1), frame: frame && scale(frame.coverage, size, 1).map((value, i) => shownFrame(value, reel[i]!)), reel };
+  };
   const was = edges(input), is = edges(repaired);
   if ((['front', 'frame', 'reel'] as const).every(name => !is[name]?.some((value, i) => value !== was[name]![i]))) return;
   const partial = (value = 0) => value > 0 && value < 255;
@@ -64,6 +71,7 @@ export function repairInput(input: LayersInput, layer: RepairLayer, marks: Marks
 }
 
 function corrected(input: LayersInput, layer: RepairLayer, size: Dimensions, { keep, remove }: ReturnType<typeof paint>): LayersInput {
+  if (layer === 'frame') scale(input.reelMask, size, 1).forEach((value, i) => { if (value >= 254) keep[i] = remove[i] = 0; });
   const picture = (pixels: Uint8Array): Picture => ({ ...size, pixels });
   const mark = (coverage: Uint8Array) => coverage.map((value, i) => Math.min(Math.max(value, keep[i]!), 255 - remove[i]!));
   const foreground = scale(input.foreground, size, 1);
@@ -85,16 +93,20 @@ function corrected(input: LayersInput, layer: RepairLayer, size: Dimensions, { k
       frame: extended(frame, own, mark(own), withoutForeground({ concept: input.concept, foreground: front, background, frame })) };
   }
 
-  const before = scale(input.reelMask, size, 1), reel = mark(before), reelMask = picture(reel);
+  const before = scale(input.reelMask, size, 1), reel = tidyReels(mark(before), before, size), reelMask = picture(reel);
   const changed = reel.map((value, i) => value === before[i] ? 0 : 1);
   const bare = withoutForeground({ concept: input.concept, foreground: input.foreground, background, frame });
   let repaired: LayersInput = { ...input, reelMask };
   if (frame && own) {
-    // The rail beside a moved edge belongs to the Frame, as where the split first met the reel area.
-    const inside = reel.map(value => value ? 1 : 0);
-    const edge = grow(inside, size, 5), beside = grow(inside.map((value, i) => value && own[i]! > 128 ? 1 : 0), size, 9), near = grow(changed, size, 5);
+    // The rail beside a moved edge belongs to the Frame, as where the split first met the reel area. So does
+    // everything that a smaller opening gives up along the rail, or it would stay behind when the Frame moves.
+    const edge = grow(reel.map(value => value ? 1 : 0), size, 5), near = grow(changed, size, 5);
+    const rail = own.map(value => value > 128 ? 1 : 0), beside = grow(rail, size, 9);
+    // An edge close to the outside of the rail must not take scenery from past it.
+    const enclosed = fillHoles(rail, size), closed = before.every((value, i) => !value || enclosed[i]);
+    const given = connectedTo(reel.map((value, i) => value < before[i]! ? 1 : 0), beside, size);
     repaired = { ...repaired, frame: extended(frame, own,
-      own.map((value, i) => near[i] && edge[i] && beside[i] && reel[i]! < 255 ? 255 : value), bare) };
+      own.map((value, i) => reel[i]! < 255 && (given[i] || (near[i] && edge[i] && beside[i] && (!closed || enclosed[i]))) ? 255 : value), bare) };
   }
   if (input.panel) return { ...repaired, panel: picture(reel.map(value => value ? 255 : 0)) };
   if (!input.panelFill) return repaired;

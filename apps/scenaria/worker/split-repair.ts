@@ -7,6 +7,7 @@ import { currentClaim, type Decision, type Job } from '../../../libs/scenaria/qu
 import { checkReels } from '../../../libs/scenaria/scene/index.ts';
 import { pictureFiles, readSplit, repairLayerText, saveSplit } from '../../../libs/scenaria/splits/index.ts';
 import { repairInput } from '../../../libs/scenaria/splits/repair.ts';
+import { reelAreaFault } from '../../../libs/scenaria/splits/reel-area.ts';
 import { markedLayers } from '../../../libs/scenaria/splits/repair-request.ts';
 import { advance, publishStep, scope } from './build-step.ts';
 import type { Handler } from './runner.ts';
@@ -29,6 +30,8 @@ export function repairHandler(db: ReturnType<typeof openDatabase>, root: string)
     if (layer === 'reels') {
       const mask = input.reelMask.pixels;
       if (!mask.some(value => value >= 128)) return { kind: 'blocked', message: 'The marks leave no reel area.' };
+      const fault = reelAreaFault(saved.input, input);
+      if (fault) return { kind: 'blocked', message: fault };
       const rest = checkReels({ grid, size, mask }), middle = checkReels({ grid, size, mask, offset: .5 });
       if (!rest.passes || !middle.passes) return { kind: 'blocked', message: 'The reel area wouldn’t cut the symbols cleanly there.' };
       fits = rest.fits;

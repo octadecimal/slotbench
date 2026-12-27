@@ -119,10 +119,10 @@ function Ask({ load, inUse, start, cancel }: {
 }
 
 /** Splitting a finished scene's picture again, correcting an edge, and comparing any of the results with the scene. */
-export function useSplits({ scene, controller, document, snapshot, entries, ready, load, open, show, close, tell, signal, expire, refresh }: {
+export function useSplits({ scene, controller, document, snapshot, entries, ready, load, open, show, close, applying: leaving, tell, signal, expire, refresh }: {
   scene: BuiltScene; controller: SceneController; document: DocumentSession; snapshot: JobSnapshot;
   entries: JobSnapshot['chat']['entries']; ready: boolean; load: Load | undefined;
-  open: boolean; show: () => void; close: () => void; tell: (problem: string) => void;
+  open: boolean; show: () => void; close: () => void; applying: () => void; tell: (problem: string) => void;
   signal: AbortSignal; expire: () => void; refresh: () => Promise<void>;
 }) {
   const [asking, ask] = useState(false);
@@ -249,6 +249,7 @@ export function useSplits({ scene, controller, document, snapshot, entries, read
   const foreign = !!repair && repair.of !== inUse?.id;
   function finish(applied: Promise<boolean> | undefined) {
     if (!applied) return;
+    leaving();
     saving.current = true;
     hold(true);
     void applied.then(done => {
@@ -339,8 +340,11 @@ export function useSplits({ scene, controller, document, snapshot, entries, read
       <WorkbenchIcon name={spinning ? 'stop' : 'spin'} small />
       <span className="spin-label"><span>Spin both</span><span>Stop both</span></span></Button>
     <div className="comparison-decision">
-      <Button tone="primary" disabled={!ready || !scenes || drawn !== scenes || !current || foreign || offer?.maskId === maskId} onClick={apply}>Apply</Button>
-      <Button disabled={applying} onClick={close}>Keep current scene</Button>
+      <Button tone="primary" disabled={!ready || !scenes || drawn !== scenes || !current || foreign || offer?.maskId === maskId} onClick={event => {
+        event.currentTarget.closest('.workbench')?.querySelector<HTMLElement>('.workbench-scene')?.focus({ preventScroll: true });
+        apply();
+      }}>Apply</Button>
+      <Button data-review-start disabled={applying} onClick={close}>Keep current scene</Button>
     </div>
   </div>;
   return {

@@ -102,7 +102,7 @@ export function change(a: Rgba, b: Rgba, size: Dimensions) {
 }
 
 /** Labels of the parts of a mask joined side by side, from 1, and their sizes by label. */
-function parts(mask: Mask, { width, height }: Dimensions) {
+export function parts(mask: Mask, { width, height }: Dimensions) {
   const labels = new Int32Array(mask.length), sizes = [0];
   const stack: number[] = [];
   for (let start = 0; start < mask.length; start++) {
@@ -249,7 +249,7 @@ function changed(difference: Float32Array, size: Dimensions, holes: 'fill' | 'ke
 }
 
 /** Keep only components that touch at least one anchor pixel. */
-function connectedTo(mask: Mask, anchors: Mask, size: Dimensions): Mask {
+export function connectedTo(mask: Mask, anchors: Mask, size: Dimensions): Mask {
   const { labels, sizes } = parts(mask, size);
   const keep = new Uint8Array(sizes.length);
   anchors.forEach((value, i) => {

@@ -1,6 +1,8 @@
 // Correcting the edge of one layer of a split scene with marks on the concept.
 import { expect, test, type Page } from '@playwright/test';
+import sharp from 'sharp';
 import { journeyPreview } from '../journey-preview.ts';
+import { splitScene } from '../split-model.ts';
 
 type Stack = Awaited<ReturnType<typeof journeyPreview>>;
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
@@ -220,6 +222,133 @@ test('a corrected edge waits for its own split, and a layer that leaves takes it
     await layer(page, 'Foreground').click();
     await expect(button(page, 'Refine')).toBeVisible();
     await expect(page.getByRole('button', { name: /^Compare candidate/ })).toHaveCount(0);
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});
+
+/** How bright the marking view shows a part of the concept, as a share of the concept's own brightness. */
+async function brightness(page: Page, spot: Spot, concept: readonly number[]) {
+  const canvas = page.getByRole('region', { name: 'Scene canvas' }).locator('canvas');
+  const picture = sharp(await canvas.screenshot()), { width, height } = await picture.metadata();
+  // The page's dots show through where the concept is faint, so take the average of a small area.
+  const area = await picture.extract({ left: Math.round(spot[0] * width) - 8, top: Math.round(spot[1] * height) - 8, width: 16, height: 16 }).toBuffer();
+  const { channels: [r, g, b] } = await sharp(area).stats();
+  return (r!.mean + g!.mean + b!.mean) / (concept[0]! + concept[1]! + concept[2]!);
+}
+
+test('the marked layer stands out, a stroke stops where the enlarged part ends, and the keyboard keeps its place', async ({ page }) => {
+  const stack = await journeyPreview(0, undefined, { split: {} });
+  try {
+    await builtScene(page, stack);
+    const { framed, objects, scenery } = splitScene, focused = (name: string) => expect(button(page, name).first()).toBeFocused();
+    const parts: [string, inside: Spot, readonly number[], outside: Spot, readonly number[]][] = [
+      ['Foreground', [.15, .7], objects[0]!.color, [.5, .05], scenery(.5, .05)],
+      ['Frame', [.5, .19], framed(.5, .19), [.05, .05], scenery(.05, .05)],
+      ['Runtime reels', [.5, .5], framed(.5, .5), [.5, .19], framed(.5, .19)],
+    ];
+    for (const [name, inside, bright, outside, faint] of parts) {
+      await layer(page, name).click();
+      await button(page, 'Refine').press('Enter');
+      await focused('Keep');
+      await expect.poll(() => brightness(page, inside, bright), name).toBeGreaterThan(.9);
+      expect(await brightness(page, outside, faint), name).toBeLessThan(.7);
+      if (name === 'Runtime reels') break;
+      await button(page, 'Done reviewing').press('Enter');
+      await focused('Refine');
+    }
+
+    // A quarter of the picture is shown. The stroke goes out below it and comes back.
+    await page.getByRole('slider', { name: 'Zoom' }).fill('4');
+    const path = await spots(page, [[.4, .5], [.4, .9], [.4, 1.3], [.6, 1.3], [.6, .9], [.6, .5]]);
+    await page.mouse.move(path[0]!.x, path[0]!.y);
+    await page.mouse.down();
+    for (const { x, y } of path.slice(1)) await page.mouse.move(x, y, { steps: 8 });
+    await page.mouse.up();
+    const lines = marks(page).locator('polyline');
+    await expect(lines).toHaveCount(2);
+    const [left, top, width, height] = (await marks(page).getAttribute('viewBox'))!.split(' ').map(Number);
+    for (const line of await lines.all()) for (const point of (await line.getAttribute('points'))!.split(' ')) {
+      const [x, y] = point.split(',').map(Number);
+      expect(x! >= left! && x! < left! + width! && y! >= top! && y! < top! + height!, point).toBe(true);
+    }
+    await button(page, 'Undo mark').click();
+    await button(page, 'Undo mark').click();
+    await button(page, 'Done reviewing').click();
+    await focused('Refine');
+
+    await layer(page, 'Foreground').click();
+    await button(page, 'Refine').press('Enter');
+    await button(page, 'Remove').press('Enter');
+    await page.getByRole('slider', { name: 'Zoom' }).fill('1');
+    await draw(page, [.09, .6], [.22, .6]);
+    await button(page, 'Refine marked area').press('Enter');
+    await expect(marks(page)).toHaveCount(0);
+    await focused('Refine');
+    await ready(page, 'Foreground');
+    await button(page, 'Compare candidate 1').press('Enter');
+    await focused('Keep current scene');
+    await button(page, 'Keep current scene').first().press('Enter');
+    await focused('Compare candidate 1');
+    await button(page, 'Compare candidate 1').press('Enter');
+    await expect(button(page, 'Apply').first()).toBeEnabled();
+    await button(page, 'Apply').first().press('Enter');
+    await expect(boards(page)).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Scene canvas' })).toBeFocused();
+    await button(page, 'Restore Original').press('Enter');
+    await expect(button(page, 'Restore Original')).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Scene canvas' })).toBeFocused();
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});
+
+test('a lost answer is asked for again on the same layers, also after they moved, and not on another split', async ({ page }) => {
+  const stack = await journeyPreview(0, undefined, { split: {} });
+  const count = () => stack.db.read(tx => tx.get("SELECT count(*) AS n FROM worker_jobs WHERE job ->> '$.payload.kind'='repairSplit'"))!.n;
+  try {
+    await builtScene(page, stack);
+    const first = maskOf(stack);
+    await button(page, 'Split again').click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Split again' }).click();
+    await expect(chat(page)).toContainText('The split with Combined is ready.', { timeout: 60_000 });
+    // The server takes this one, but its answer never arrives.
+    await page.route('**/splits/repairs', async route => {
+      await route.fetch();
+      await route.abort();
+    }, { times: 1 });
+    await layer(page, 'Foreground').click();
+    const mark = async () => {
+      await button(page, 'Refine').click();
+      await button(page, 'Remove').click();
+      await draw(page, [.15, .7]);
+      await button(page, 'Refine marked area').click();
+    };
+    await mark();
+    await expect(page.getByText('Request not confirmed. Check progress before trying again.')).toBeVisible();
+    await ready(page, 'Foreground');
+    await button(page, 'Done reviewing').click();
+
+    await button(page, 'Compare splits').click();
+    await button(page, 'Apply').first().click();
+    await expect.poll(() => maskOf(stack)).not.toBe(first);
+    await layer(page, 'Foreground').click();
+    await mark();
+    await expect(marks(page)).toHaveCount(0);
+    await expect.poll(count).toBe(2);
+
+    await button(page, 'Undo').click();
+    await expect.poll(() => maskOf(stack)).toBe(first);
+    await layer(page, 'Foreground').click();
+    const x = page.getByLabel('X', { exact: true });
+    await x.fill(String(Number(await x.inputValue()) + 20));
+    await x.press('Enter');
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    await mark();
+    await expect(marks(page)).toHaveCount(0);
+    expect(count()).toBe(2);
   } finally {
     await page.close();
     await stack.close();

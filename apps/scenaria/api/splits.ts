@@ -49,6 +49,7 @@ export function splitController(db: ReturnType<typeof openDatabase>,
 
     @Post('repairs')
     repair(@Req() req: FastifyRequest, @Param('project') id: string) {
+      db.read(tx => project(tx, req, id));
       const input = parse(SubmitRepair, req.body);
       try {
         return command(() => db.write(tx => {

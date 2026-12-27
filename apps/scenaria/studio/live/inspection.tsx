@@ -44,8 +44,10 @@ export function Strokes({ brush, matrix, source, crop }: {
       pressed.current.add(e.pointerId);
     }
     if (!pressed.current.has(e.pointerId)) return;
-    // Split at the source boundary. Do not join a stroke across an excursion.
-    const inside = x >= 0 && y >= 0 && x < source.width && y < source.height;
+    // Split at the source boundary and at the edge of the part that is shown. Do not join a stroke across an excursion.
+    const shown = e.currentTarget.getBoundingClientRect();
+    const inside = x >= 0 && y >= 0 && x < source.width && y < source.height
+      && e.clientX >= shown.left && e.clientY >= shown.top && e.clientX < shown.right && e.clientY < shown.bottom;
     if (inside) {
       if (!pending.current) brush.begin();
       const stroke = pending.current ??= { pointer: e.pointerId,

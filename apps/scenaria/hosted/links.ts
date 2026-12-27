@@ -33,10 +33,14 @@ export function validateResult(tx: Snapshot, project: string, result: JobResult,
 /** A corrected split belongs to the split that the marked revision shows, and keeps its concept and method. */
 export function validateRepair(tx: Snapshot, { projectId, payload }: Job, result: Extract<JobResult, { kind: 'repair' }>) {
   const asked = JobPayload.parse(payload);
-  const splits = savedSplits(tx, projectId), split = splits.find(({ id }) => id === result.of);
+  const splits = savedSplits(tx, projectId), repairs = savedRepairs(tx, projectId), split = splits.find(({ id }) => id === result.of);
   const row = asked.kind === 'repairSplit' ? tx.get(`SELECT document ->> '$.grid.maskId' AS mask FROM scene_revisions WHERE id=?`, asked.revisionId) : undefined;
   if (!split || !row || asked.kind !== 'repairSplit' || asked.layer !== result.layer
-    || shownLayers(String(row.mask), splits, savedRepairs(tx, projectId))?.of !== split.id
+    || shownLayers(String(row.mask), splits, repairs)?.of !== split.id
+    // The mask's ID tells which layers a scene shows, so no other split or correction can have it.
+    || [...splits, ...repairs.map(({ repaired }) => repaired)].filter(({ input }) => input.reelMask === result.repaired.input.reelMask).length !== 1
+    || (result.layer === 'frame' && !split.layers.frame)
+    || (['frame', 'panel'] as const).some(name => !result.repaired.layers[name] !== !split.layers[name])
     || result.repaired.conceptId !== split.conceptId || result.repaired.method !== split.method) {
     throw new RecoveryError('Corrected split does not match its job');
   }
