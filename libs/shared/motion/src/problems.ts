@@ -91,12 +91,13 @@ export function problems(motion: MotionDocument): MotionProblem[] {
   for (const [index, clip] of motion.clips.entries()) {
     if (clipIds.has(clip.id)) add("duplicate-clip", "clips", index, "id");
     clipIds.add(clip.id);
-    const target = targetKey(clip.target);
-    const name = `${target}:${clip.name.trim()}`;
+    const scope = clip.kind === "movement" ? targetKey(clip.target) : "scene";
+    const name = `${scope}:${clip.name.trim()}`;
     if (names.has(name)) add("duplicate-clip-name", "clips", index, "name");
     names.add(name);
 
-    const rig = rigs.get(target);
+    if (clip.kind !== "movement") continue;
+    const rig = rigs.get(scope);
     if (!rig) {
       add("missing-rig", "clips", index, "target");
       continue;
