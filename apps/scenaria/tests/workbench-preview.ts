@@ -34,7 +34,7 @@ async function serve(request: IncomingMessage, response: ServerResponse) {
   let type = 'application/json';
   if (path === '/') {
     type = 'text/html';
-    body = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    body = `<!doctype html><html lang="en" data-theme="scenaria"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${marker}</title><link rel="icon" href="/assets/scenaria-icon.svg">
 <link rel="stylesheet" href="/demo.css"><script type="module" src="/demo.js"></script><body></body></html>`;
   } else if (path === '/demo.js') {

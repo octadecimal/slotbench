@@ -738,7 +738,7 @@ export function SignInCarousel({ cycleMs }: SignInCarouselProps) {
       ref={rootRef}
       className={rootClasses}
       aria-roledescription="carousel"
-      aria-label="Emotiona Studio feature highlights"
+      aria-label="Emotiona feature highlights"
       data-paused={String(autoPaused)}
       data-stopped={String(stopped)}
       style={

@@ -37,7 +37,7 @@ async function open(page: Page, { step = 150, width = 1440, height = 900 } = {})
     }
   });
   await page.setViewportSize({ width, height });
-  await page.route('**/tour-journey-fixture*', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }));
+  await page.route('**/tour-journey-fixture*', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><html lang="en" data-theme="scenaria"><body></body></html>' }));
   await page.goto('/tour-journey-fixture?step=' + step);
   await page.route('**/*', route => {
     const asset = assets.get(new URL(route.request().url()).pathname);

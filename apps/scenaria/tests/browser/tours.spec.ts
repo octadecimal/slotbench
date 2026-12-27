@@ -36,7 +36,7 @@ async function open(page: Page, search = '') {
     }
   });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.route('**/tour-sample-fixture*', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }));
+  await page.route('**/tour-sample-fixture*', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><html lang="en" data-theme="scenaria"><body></body></html>' }));
   await page.goto('/tour-sample-fixture' + search);
   await page.route('**/*', route => {
     attempts.push(route.request().method() + ' ' + route.request().url());

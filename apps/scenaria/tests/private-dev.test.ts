@@ -39,8 +39,10 @@ function fixture(t: TestContext) {
   writeFileSync(join(editor, 'index.html'), html);
   writeFileSync(join(editor, 'assets/index-test.js'), 'export {}');
   writeFileSync(join(editor, 'assets/style-test.css'), 'body {}');
+  writeFileSync(join(editor, 'assets/font-test.woff2'), 'wOF2');
   writeFileSync(join(editor, 'assets/app-Bz57_P9-.js'), 'export {}');
   writeFileSync(join(editor, 'assets/app-B9x2y5Ac.css'), 'body {}');
+  writeFileSync(join(editor, 'assets/inter-latin-wght-normal-C38fXH4l.woff2'), 'wOF2');
   writeFileSync(join(editor, 'assets/index-test.js.map'), '{}');
   writeFileSync(join(editor, 'scene.html'), 'fixture');
   return { privateDevRoot, db, origin, key: randomBytes(32) };
@@ -67,11 +69,16 @@ void test('private dev serves only the packaged editor and reports the running r
     assert.equal(script.headers['cache-control'], 'no-store');
     assert.match(String(script.headers['content-type']), /javascript/);
     assert.match(String((await app.inject('/assets/style-test.css')).headers['content-type']), /^text\/css/);
-    for (const url of ['/assets/app-Bz57_P9-.js', '/assets/app-B9x2y5Ac.css']) {
+    const unhashedFont = await app.inject('/assets/font-test.woff2');
+    assert.equal(unhashedFont.statusCode, 200);
+    assert.match(String(unhashedFont.headers['content-type']), /^font\/woff2/);
+    assert.equal(unhashedFont.headers['cache-control'], 'no-store');
+    for (const url of ['/assets/app-Bz57_P9-.js', '/assets/app-B9x2y5Ac.css', '/assets/inter-latin-wght-normal-C38fXH4l.woff2']) {
       const response = await app.inject(url);
       assert.equal(response.statusCode, 200);
       assert.equal(response.headers['cache-control'], 'public, max-age=31536000, immutable');
       assert.equal(response.headers['set-cookie'], undefined);
+      if (url.endsWith('.woff2')) assert.match(String(response.headers['content-type']), /^font\/woff2/);
     }
     for (const url of ['/session', '/projects', '/assets/missing-aBCdEfGh.js']) {
       assert.equal((await app.inject(url)).headers['cache-control'], 'no-store', url);

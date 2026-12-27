@@ -16,12 +16,13 @@ These rules apply to every product. Before changing a product, also read its ins
 | Emotiona | `apps/emotiona`, `deploy`, `scripts/release`, `scripts/chat` | [Studio, deployment and promotion](apps/emotiona/AGENTS.md) |
 | Emotiona | `libs/emotiona` and the Rust service in `apps/emotiona/api` | [Rust and math](libs/emotiona/AGENTS.md) |
 | Mechanaria | `apps/mechanaria`, `libs/mechanaria` | [Engine, modules and games](libs/mechanaria/AGENTS.md) |
-| Shared interface library | `libs/shared/ui` | [Parts and themes](libs/shared/ui/AGENTS.md) |
+| Shared interface library | `libs/shared/ui` | [Parts and themes](libs/shared/ui/AGENTS.md). A code change to `src/` or its `package.json` deploys Scenaria |
 | Scenaria and Mechanaria | `libs/shared/scene` | [Shared scene format and rest drawing](libs/shared/scene/README.md). A code change to it deploys Scenaria |
 | Scenaria | `apps/scenaria`, `libs/scenaria`, `docs/scenaria` | [App, checks and deployment](apps/scenaria/AGENTS.md), [libraries](libs/scenaria/AGENTS.md) |
 | Animatica | `apps/animatica`, `libs/animatica` | [Animation tool and its approved mockups](apps/animatica/AGENTS.md) |
 | Slotbench landing page | `apps/site` | [Landing page](apps/site/AGENTS.md) |
 | Every product | `libs/shared/emotiona-consumer` | [Package reader](libs/shared/emotiona-consumer/README.md). It ships in Studio, so a change to it is an Emotiona version |
+| Shared sign-in pages | `apps/login-pages` | [Animatica and Mechanaria sign-in pages](apps/login-pages/AGENTS.md) |
 | Every product | `libs/shared/lint` | The lint rule for product boundaries |
 
 `scripts/ci` serves the whole workspace. `docs/plans` holds the plans for every product.

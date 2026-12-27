@@ -12,7 +12,7 @@
 .scene-layer, .scene-row { display: flex; gap: 4px; }
 .scene-layer .ember-button { padding: 0 6px; overflow-wrap: anywhere; }
 .scene-layer .ember-button:last-child { flex: none; white-space: nowrap; width: auto; color: var(--muted); font-size: 12px; }
-.scene-layer .ember-button:last-child[aria-pressed=true] { color: var(--accent); }
+.scene-layer .ember-button:last-child[aria-pressed=true] { color: var(--color-action-label); }
 .scene-board { position: relative; touch-action: none; user-select: none; }
 .scene-box { position: absolute; outline: 1px solid var(--accent); pointer-events: none; }
 .scene-box button {
@@ -45,30 +45,25 @@
   height: 32px;
 }
 .scene-fields :is(input[type=checkbox], input[type=radio]) { accent-color: var(--accent); }
+.scene-choice input { margin-inline-end: 6px; }
 .scene-row { flex-wrap: wrap; }
 .scene-row .ember-button { flex: 1; padding: 0 6px; }
 .scene-comparison-labels { position: absolute; inset: 10px 10px auto; display: flex; justify-content: space-between; gap: 4px; pointer-events: none; }
 .scene-comparison-labels span { padding: 3px 9px; border-radius: 5px; background: #151821e0; color: #fff; font-size: 12px; font-weight: 600; }
-.scene-comparison-labels span:last-child { background: var(--workbench-preview); color: #06222a; }
+.scene-comparison-labels span:last-child { background: var(--workbench-preview); color: var(--color-preview-ink); }
 .scene-candidate-focus { position: absolute; inset: 0; clip-path: inset(0 0 0 var(--split)); pointer-events: none; }
 .scene-candidate-focus .scene-box { outline: 2px dashed var(--workbench-preview); }
 .scene-board[data-comparison="true"] .ember-comparison-divider { width: 26px; }
 .scene-board[data-comparison="true"] .ember-comparison-divider::after { height: 30px; border-radius: 5px; }
 .scene-board[data-comparison="true"] .ember-comparison-divider:is(:hover, :focus-visible)::after { background: var(--workbench-preview); }
 .workbench {
-  --canvas: #1d1a19;
-  --well: #211e1c;
-  --muted: #cfc3b9;
-  --workbench-quiet: #a2978d;
-  --workbench-preview: #7fdcf0;
-  --workbench-warning: #ffd95e;
   flex: 1;
   min-height: 0;
   display: grid;
   grid-template-rows: 48px minmax(0, 1fr) auto;
   border: 1px solid var(--line);
   background: var(--canvas);
-  font: 400 14px/21px Inter, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font: 400 14px/21px var(--font-sans);
 }
 
 .workbench .ember-button { font-size: 13px; }
@@ -91,7 +86,7 @@
 .spin-label { display: inline-grid; }
 .spin-label > span { grid-area: 1 / 1; text-align: left; }
 .spin-button:not(.spinning) .spin-label > :last-child, .spin-button.spinning .spin-label > :first-child { visibility: hidden; }
-.spin-button.spinning.ember-button { color: var(--accent); }
+.spin-button.spinning.ember-button { color: var(--color-action-label); }
 .spin-button.spinning .workbench-icon { fill: currentColor; }
 .workbench-tools details { position: relative; }
 .workbench-tools summary {
@@ -175,11 +170,12 @@
   overflow: hidden;
 }
 .workbench-rail.ember-button:hover { background: var(--row-hover); color: var(--text); }
+.workbench-rail:hover span { color: var(--color-muted); }
 .workbench-rail > :is(strong, span) { writing-mode: vertical-rl; }
 .workbench-rail strong { letter-spacing: .02em; }
 .workbench-rail-attention {
   display: grid; place-items: center; min-width: 18px; min-height: 18px; border-radius: 50%;
-  background: #3f3516; color: var(--workbench-warning); font-size: 11px;
+  background: var(--color-warning-soft); color: var(--workbench-warning); font-size: 11px;
 }
 .workbench-rail span {
   color: var(--workbench-quiet);
@@ -251,11 +247,11 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px 10px;
+  gap: 4px 8px;
   min-height: 42px;
-  padding: 5px 14px;
+  padding: 5px 12px;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 18px;
 }
 .workbench-scene-status strong {
@@ -263,11 +259,11 @@
   align-items: center;
   gap: 7px;
   min-height: 26px;
-  padding: 0 10px;
+  padding: 0 8px;
   border-radius: 13px;
   color: var(--secondary);
   background: var(--raised);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
 }
 .workbench-scene-status strong::before {
@@ -277,7 +273,7 @@
   border-radius: 50%;
   background: var(--accent);
 }
-.workbench-scene-status strong.preview { color: var(--workbench-preview); background: #1b3a44; border: 1px solid #3f8798; }
+.workbench-scene-status strong.preview { color: var(--workbench-preview); background: var(--color-preview-soft); border: 1px solid var(--color-preview-line); }
 .workbench-scene-status strong.preview::before { background: currentColor; }
 .workbench-scene-status:has(.comparison-return) { row-gap: 10px; line-height: 21px; }
 .workbench-scene-status .ember-error { padding: 0 8px; }
@@ -302,7 +298,15 @@
 @media (1100px <= width < 1280px) {
   .workbench-tools > .spin-button .spin-label, .workbench-bar .brand-name { display: none; }
 }
+/* Offline scenes add a Retry button; tighten gaps and padding until 1300 px so Sign out stays clear of Chat. */
+@media (1100px <= width < 1300px) {
+  .workbench-bar:has(> .app-status + .ember-button + .user-menu) { gap: 4px; padding-inline: 8px; }
+  .workbench-bar:has(> .app-status + .ember-button + .user-menu) .app-status { margin: 0 2px; }
+  .workbench-bar:has(> .app-status + .ember-button + .user-menu) .user-menu { margin-left: 2px; gap: 4px; }
+  .workbench-bar:has(> .app-status + .ember-button + .user-menu) .ember-button { padding-inline: 7px; }
+}
 @media (width < 760px) {
+  .workbench-bar.app-bar { padding-block: 4px; }
   .workbench-bar .app-location { display: none; }
   .workbench-bar .app-status { margin: 0; }
   .workbench { grid-template-rows: auto minmax(0, 1fr) auto; }
@@ -314,7 +318,7 @@
   .workbench-bar .brand-mark { display: none; }
   .workbench-bar .ember-button, .workbench-tools summary { padding-inline: 4px; }
 }
-.workbench .comparison-return { min-height: 28px; padding: 0 10px; font-size: 12.5px; }
+.workbench .comparison-return { min-height: 28px; padding: 0 8px; font-size: 12px; }
 .comparison-return kbd {
   margin-left: 2px;
   padding: 0 5px;

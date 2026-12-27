@@ -1,0 +1,11 @@
+/* Colors that only Scenaria uses, so they are not theme names. */
+[data-theme="scenaria"] {
+  --color-action-label: #ffb877;
+  --color-preview: #7fdcf0;
+  --color-preview-ink: #06222a;
+  --color-preview-soft: #1b3a44;
+  --color-preview-line: #3f8798;
+  --color-keep: #4cf7ca;
+  --color-remove: #ff809c;
+  --color-done: #9fe0a6;
+}
