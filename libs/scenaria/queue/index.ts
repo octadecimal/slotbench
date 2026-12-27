@@ -85,6 +85,20 @@ export function enqueue(tx: Transaction, projectId: string, requestId: string, p
   });
 }
 
+export function enqueueCompleted(tx: Transaction, projectId: string, requestId: string, payload: Job['payload'],
+  checkpoint: Job['checkpoint'] = null) {
+  const existing = jobByRequest(tx, projectId, requestId);
+  if (existing) {
+    if (!isDeepStrictEqual(existing.payload, payload)) throw new Error('Request ID reused with different payload');
+    return existing;
+  }
+  return save(tx, {
+    id: randomUUID(), projectId, requestId, payload, state: 'completed', progress: 1, checkpoint,
+    attempt: 1, claim: null, reservedUntil: 0, pauseRequested: false,
+    retries: 0, stepRetries: 0, probes: 0, readyAt: 0,
+  });
+}
+
 export const retryWarning = 'Previous work may still be running. Retrying can run the operation again.';
 export type Control =
   | { kind: 'cancel' | 'pause' | 'resume' | 'dismiss' }

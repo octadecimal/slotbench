@@ -33,6 +33,7 @@ export type LiveSceneProps = Pick<Access, 'project' | 'signal' | 'expire'> & {
   offline: boolean; refresh: () => Promise<void>;
   /** Asks which ways to split a picture can run now. Undefined when splitting isn't enabled. */
   loadMethods?: Splits['load'] | undefined;
+  onNewProject?: ((conceptId: string) => Promise<void>) | undefined;
 };
 type Props = LiveSceneProps;
 type Mask = { kind: 'mask'; id: string; marks: Mark[]; drawing?: boolean; confirmed?: Set<Mark>;
@@ -69,7 +70,7 @@ function cancelStroke(current: Mode | undefined): Mode | undefined {
 }
 
 export function LiveScene({ controller, document, project, snapshot, status, tours, accountControls, info, client, conceptId,
-  signal, account, expire, offline, refresh, loadMethods }: Props) {
+  signal, account, expire, offline, refresh, loadMethods, onNewProject }: Props) {
   useSyncExternalStore(controller.subscribe, controller.snapshot);
   const [selected, setSelected] = useState('');
   const [mode, review] = useState<Mode>();
@@ -1127,7 +1128,15 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
         }
       }},
     }} chat={(_, canGenerate) => <>
-      <div className="conversation-project"><GenerationReady value={ready && canGenerate}>{info}</GenerationReady></div>
+      <div className="conversation-project"><GenerationReady value={ready && canGenerate}>{info}</GenerationReady>{onNewProject && <Button disabled={!concept || pending || offline} onClick={() => {
+        if (!concept || pending || offline) return;
+        setPending(true);
+        fail('');
+        void onNewProject(concept).catch(err => {
+          if (denied(err)) expire();
+          else fail(err instanceof Error && err.message ? err.message : 'Could not create a new project. Try again.');
+        }).finally(() => setPending(false));
+      }}>New project from this concept</Button>}</div>
       {!account.generationDisabled && snapshot.jobs.filter(job => job.state === 'blocked' && !job.comparisonId).map(job =>
         <Blocked key={job.id} document={document} jobId={job.id} jobs={snapshot.jobs}
           {...{ scene, signal, expire, send }} ready={ready && canGenerate}

@@ -17,6 +17,7 @@ type Props = Access & {
   tours?: ReactNode; accountControls?: ReactNode | { bar: ReactNode; menu: ReactNode }; chat: ReactNode;
   projectInfo: (action: ReactNode, includeComparisons?: boolean) => ReactNode; editPlan: ReactNode;
   loadMethods: LiveSceneProps['loadMethods'];
+  onNewProject?: LiveSceneProps['onNewProject'];
   pictures: Pictures;
 };
 

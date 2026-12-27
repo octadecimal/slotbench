@@ -1,17 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { z } from 'zod';
-import { getArtwork, hasFile } from '../artwork/index.ts';
 import {
-  ConceptDraft, frameOpeningFits, frameRailClearanceMessage, FrozenApproval, SplitAgain, Workflow,
-  type ConceptApproval, type ConceptState, type ConfirmPlan, type SubmitJob, type SubmitSplit,
+  artworkStore, DamagedFile, findArtwork, getArtwork, hasFile, type Artwork,
+} from '../artwork/index.ts';
+import {
+  ConceptDraft, ConceptRequest, frameOpeningFits, frameRailClearanceMessage, FrozenApproval, SplitAgain, Workflow,
+  type ConceptApproval, type ConceptProject, type ConceptState, type ConfirmPlan, type StartedConcept, type SubmitJob, type SubmitSplit,
 } from '../contracts/index.ts';
-import { MissingReference, publishResult, readJob, submitJob } from '../jobs/index.ts';
-import { appendEvent, type Migration, type Snapshot, type Transaction } from '../persistence/src/index.ts';
-import { createProject, type Project } from '../projects/index.ts';
+import { appendChat, MissingReference, publishResult, readJob, requestMessage, submitJob } from '../jobs/index.ts';
+import { appendEvent, type Migration, type openDatabase, type Snapshot, type Transaction } from '../persistence/src/index.ts';
+import { createProject, ownedProject, Project, RequestConflict } from '../projects/index.ts';
 import { selectConceptWorkflow } from '../provider/workflows.ts';
 import { isSplitPlan, startProgress } from '../splits/index.ts';
-import { currentClaim, InvalidTransition, jobByRequest, projectJobs, type Job } from '../queue/index.ts';
+import { currentClaim, enqueueCompleted, getJob, InvalidTransition, jobByRequest, projectJobs, type Job } from '../queue/index.ts';
+import { proposal } from './proposal.ts';
 
 export const conceptMigrations: readonly Migration[] = [{
   id: 1400,
@@ -53,11 +56,14 @@ export function conceptWorkflow(tx: Snapshot, jobId: string) {
     { id: 'flux-concept', version: 'v1' });
 }
 
+function projectName(prompt: string) {
+  return prompt.toWellFormed().replace(/[\s\p{Cc}]+/gu, ' ').trim()
+    .slice(0, 160).replace(/[\uD800-\uDBFF]$/, '').trim() || 'New project';
+}
+
 export function startConcept(tx: Transaction, owner: string, input: z.infer<typeof SubmitJob>) {
   const { requestId, payload } = input;
-  const name = payload.prompt.toWellFormed().replace(/[\s\p{Cc}]+/gu, ' ').trim()
-    .slice(0, 160).replace(/[\uD800-\uDBFF]$/, '').trim();
-  const { project, created } = createProject(tx, owner, { name: name || 'New project', requestId });
+  const { project, created } = createProject(tx, owner, { name: projectName(payload.prompt), requestId });
   const { projectId } = project;
   if (!created && !tx.get('SELECT 1 FROM concept_requests WHERE initial_project = ?', projectId)) {
     throw new InvalidTransition();
@@ -257,4 +263,84 @@ export function editPlan(tx: Transaction, project: Project, approvalId: string) 
   const draft = direction(tx, project.projectId, approval.conceptId);
   tx.run('UPDATE concept_approvals SET superseded = 1 WHERE id = ?', approvalId);
   return replace(tx, { ...draft, plan: { ...approval, approvalId: randomUUID() }, references });
+}
+
+export async function newProjectFromConcept(
+  db: ReturnType<typeof openDatabase>,
+  store: ReturnType<typeof artworkStore>,
+  ownerId: string,
+  sourceProjectId: string,
+  { requestId, conceptId }: z.infer<typeof ConceptProject>,
+): Promise<StartedConcept> {
+  const prepared = db.read(tx => {
+    const sourceProject = ownedProject(tx, ownerId, sourceProjectId);
+    if (!sourceProject) throw new MissingReference();
+    const draft = direction(tx, sourceProjectId, conceptId);
+    const sourceArtwork = findArtwork(tx, sourceProjectId, conceptId);
+    if (!sourceArtwork) throw new MissingReference();
+    const sourceJob = getJob(tx, sourceProjectId, draft.jobId);
+    const parsedSource = sourceJob && ConceptRequest.safeParse(sourceJob.payload);
+    const prompt = parsedSource?.success ? parsedSource.data.prompt
+      : /\S/.test(sourceArtwork.prompt) ? sourceArtwork.prompt : sourceProject.name;
+    const wfRow = tx.get('SELECT workflow FROM concept_requests WHERE job = ?', draft.jobId);
+    const workflow = wfRow ? Workflow.parse(JSON.parse(String(wfRow.workflow)))
+      : { id: 'flux-concept', version: 'v1' } as const;
+    const dimensions = draft.plan.source;
+    const payload = ConceptRequest.parse({ kind: 'concept', prompt, references: [], dimensions });
+    const prior = tx.get(`SELECT p.id AS projectId, s.id AS sceneId, p.name
+      FROM projects p JOIN scenes s ON s.project_id = p.id WHERE p.owner_id = ? AND p.request_id = ?`,
+    ownerId, requestId);
+    if (prior) {
+      const project = Project.parse(prior);
+      const priorJob = jobByRequest(tx, project.projectId, requestId);
+      const priorReq = priorJob && tx.get('SELECT initial_project FROM concept_requests WHERE job = ?', priorJob.id);
+      if (!priorJob || !priorReq || priorReq.initial_project !== project.projectId
+        || priorJob.state !== 'completed' || !isDeepStrictEqual(priorJob.payload, payload)) {
+        throw new RequestConflict();
+      }
+      return { existing: { project, job: readJob(tx, project.projectId, priorJob.id) } };
+    }
+    return { name: projectName(prompt), payload, sourceArtwork, workflow, dimensions };
+  });
+  if ('existing' in prepared && prepared.existing) return prepared.existing;
+
+  const { name, payload, sourceArtwork, workflow, dimensions } = prepared;
+  const file = await store.read(sourceProjectId, conceptId);
+  if (file.width !== dimensions.width || file.height !== dimensions.height) {
+    throw new DamagedFile('Concept dimensions mismatch');
+  }
+  const newProjectId = randomUUID();
+  const newConceptId = randomUUID();
+  const record: Artwork = {
+    variant: {
+      id: newConceptId, assetId: newConceptId, sourceId: newConceptId,
+      pivot: { x: 0, y: 0 },
+      crop: { source: dimensions, output: dimensions, region: { x: 0, y: 0, ...dimensions } },
+    },
+    prompt: sourceArtwork.prompt,
+    provider: sourceArtwork.provider,
+    model: sourceArtwork.model,
+    workflow: sourceArtwork.workflow,
+    settings: sourceArtwork.settings,
+    references: [],
+    derivatives: [],
+  };
+  return store.publish(newProjectId, record, [{ id: newConceptId, bytes: file.bytes }], tx => {
+    if (!ownedProject(tx, ownerId, sourceProjectId)) throw new MissingReference();
+    const { project, created } = createProject(tx, ownerId, { name, requestId }, newProjectId);
+    if (!created) throw new RequestConflict();
+    const { sceneId } = project;
+    const { uncertain, ...proposed } = proposal(dimensions, true);
+    const job = enqueueCompleted(tx, newProjectId, requestId, payload, { conceptId: newConceptId });
+    tx.run('INSERT INTO concept_requests VALUES (?, ?, ?)',
+      job.id, JSON.stringify(selectConceptWorkflow(workflow)), newProjectId);
+    appendChat(tx, newProjectId, job.id, requestMessage(payload, requestId));
+    const draft = ConceptDraft.parse({
+      jobId: job.id, references: [], uncertain,
+      plan: { projectId: newProjectId, sceneId, conceptId: newConceptId, source: dimensions,
+        approvalId: randomUUID(), planRevision: 1, ...proposed },
+    });
+    publishDirection(tx, draft);
+    return { project, job: readJob(tx, newProjectId, job.id) };
+  });
 }
