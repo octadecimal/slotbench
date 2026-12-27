@@ -363,6 +363,54 @@ test('a scene painted from words says why its picture can’t be split again', a
   }
 });
 
+test('two splits with a 76-character name keep every bar control uncovered and 12px spare, saved and offline', async ({ page }) => {
+  const stack = await journeyPreview(0, undefined, { split: {} });
+  const longName = 'Very long project name '.padEnd(76, 'x');
+  try {
+    await builtScene(page, stack, 'Combined', longName);
+    await splitAgain(page);
+    await expect(chat(page)).toContainText('The split with Combined is ready.', { timeout: 60_000 });
+    await expect(page.locator('.workbench-bar .app-location')).toHaveText(longName);
+    await page.addStyleTag({ content: '.workbench-bar { letter-spacing: .3px; }' });
+    const widths = [1440, 1400, 1340, 1320, 1300, 1299, 1279, 1200, 1120, 1100, 1099, 768, 641];
+    const checkAll = async (offline: boolean) => {
+      for (const width of widths) {
+        const controls = width >= 1100
+          ? ['Undo', 'Redo', 'Solo', 'Spin', 'History', 'Compare concept', 'Split again', 'Compare splits',
+            ...(offline ? ['Retry'] : []), 'Tours', 'Sign out', /(Hide|Show) Chat/, /(Hide|Show) Inspector/]
+          : ['Tools', ...(offline ? ['Retry'] : []), 'Tours', 'Sign out', /(Hide|Show) Chat/, /(Hide|Show) Inspector/];
+        // Check with 12px less width to confirm >= 12px spare on Linux-wider fonts.
+        await page.setViewportSize({ width: width - 12, height: 720 });
+        if (width - 12 < 1100) await expect(page.locator('.workbench-tools summary')).toBeVisible();
+        expect(await page.locator('.workbench-bar').evaluate(n => n.scrollWidth - n.clientWidth), `spare 12px at ${width}px`).toBe(0);
+        await page.setViewportSize({ width, height: 720 });
+        if (width >= 1100) await expect(page.locator('.workbench-tools summary')).toHaveCount(0);
+        for (const name of controls) {
+          const control = name === 'Tools' ? page.locator('.workbench-tools summary') : page.locator('.workbench-bar').getByRole('button', { name, exact: true });
+          await expect(control, `${name} in viewport at ${width}px`).toBeInViewport({ ratio: 1 });
+          expect(await control.evaluate(node => {
+            const box = node.getBoundingClientRect();
+            return [box.left + 3, box.left + box.width / 2, box.right - 3].every(x => {
+              const hit = document.elementFromPoint(x, box.top + box.height / 2);
+              return node.contains(hit) || (node.matches(':disabled') && hit === node.parentElement);
+            });
+          }), `${name} uncovered at ${width}px`).toBe(true);
+        }
+      }
+    };
+    await checkAll(false);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.context().setOffline(true);
+    await button(page, 'Lock Foreground').click();
+    await expect(page.getByText('Offline · unsaved')).toBeVisible();
+    await checkAll(true);
+    page.once('dialog', dialog => dialog.accept());
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});
+
 test('two splits with an offline unsaved edit keep every toolbar control uncovered from 1100 to 1299px', async ({ page }) => {
   const stack = await journeyPreview(0, undefined, { split: {} });
   try {

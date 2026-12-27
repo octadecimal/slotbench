@@ -913,7 +913,7 @@ test('phone workbench bar keeps every control and its focus ring inside the view
     // Without Tours or Retry, the brand mark stays visible in the phone bar.
     await expect(bar.locator('.brand')).toBeVisible();
     const tools = page.locator('.workbench-tools summary');
-    for (const target of [tools, bar.getByRole('button', { name: /(Hide|Show) Chat/, exact: true }),
+    for (const target of [bar.locator('.brand'), tools, bar.getByRole('button', { name: /(Hide|Show) Chat/, exact: true }),
       bar.getByRole('button', { name: /(Hide|Show) Inspector/, exact: true })]) {
       await expect(target).toBeInViewport({ ratio: 1 });
       await target.focus();

@@ -291,13 +291,20 @@
 @media (1100px <= width < 1280px) {
   .workbench-tools > .spin-button .spin-label, .workbench-bar .brand-name { display: none; }
 }
-/* Offline scenes add a Retry button; tighten gaps and padding until 1300 px so Sign out stays clear of Chat. */
-@media (641px <= width < 1300px) {
+/* Offline scenes add a Retry button, and two splits add two buttons; tighten gaps and padding so Sign out and Inspector stay clear. */
+@media (641px <= width < 1440px) {
   .workbench-bar:has(> .app-status + .button:not(.workbench-toggle)) { gap: 4px; padding-inline: 8px; }
   .workbench-bar:has(> .app-status + .button:not(.workbench-toggle)) .app-status { margin: 0 2px; }
   .workbench-bar:has(> .app-status + .button:not(.workbench-toggle)) .tour-entry { margin-left: 0; }
   .workbench-bar:has(> .app-status + .button:not(.workbench-toggle)) .user-menu { margin-left: 2px; gap: 4px; }
   .workbench-bar:has(> .app-status + .button:not(.workbench-toggle)) .button { padding-inline: 7px; }
+}
+@media (1100px <= width < 1200px) {
+  .workbench-bar:has(.workbench-tools > :nth-child(8)) { gap: 4px; padding-inline: 8px; }
+  .workbench-bar:has(.workbench-tools > :nth-child(8)) .app-status { margin: 0 2px; }
+  .workbench-bar:has(.workbench-tools > :nth-child(8)) .tour-entry { margin-left: 0; }
+  .workbench-bar:has(.workbench-tools > :nth-child(8)) .user-menu { margin-left: 2px; gap: 4px; }
+  .workbench-bar:has(.workbench-tools > :nth-child(8)) .button { padding-inline: 7px; }
 }
 @media (width < 760px) {
   .workbench-bar.app-bar { padding-block: 4px; }
@@ -318,14 +325,14 @@
   .workbench-tools { margin-left: 0; }
   .workbench-bar .app-status { margin-right: auto; }
   .workbench-bar:has(.tour-bar, .app-status + .button:not(.workbench-toggle)) .brand { display: none; }
-  .workbench-bar :is(.button, summary.button):focus-visible { outline-offset: -2px; }
+  .workbench-bar :is(.brand, .button, summary.button):focus-visible { outline-offset: -2px; }
   .app-bar .brand { min-height: 44px; }
 }
 @media (min-width: 641px) { .comparison-return.button { --control-height: 28px; } }
 .workbench .comparison-return.button { padding: 0 var(--space-12); font-size: var(--text-body); }
 .comparison-return .ui-key { margin-left: 2px; }
 .workbench-bar.app-bar .user-menu { margin-left: 0; gap: 6px; font-size: var(--text-label); }
-.workbench-bar .tour-entry { flex: none; margin-left: 20px; }
+.workbench-bar .tour-entry { flex: none; margin-left: 14px; }
 .workbench-bar .workbench-account { display: contents; }
 .workbench-bar .workbench-account > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
 .workbench-bar .workbench-account > .button { flex: none; }
