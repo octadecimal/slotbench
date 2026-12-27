@@ -87,10 +87,10 @@ export function Strokes({ brush, matrix, source, crop, blocked }: {
         </mask>
         <image href={blocked} width={source.width} height={source.height} opacity=".55" />
       </>}
-      <g mask={blocked && `url(#${clip})`}>{[...brush.marks, ...draft ? [draft] : []].map(({ mode, points, radius }, i) =>
-        <polyline key={i} data-mark={i < brush.marks.length ? mode : undefined} fill="none" stroke={mode === 'keep' ? '#4cf7ca' : '#ff5478'}
+      {[...brush.marks, ...draft ? [draft] : []].map(({ mode, points, radius }, i) =>
+        <polyline key={i} mask={blocked && `url(#${clip})`} data-mark={i < brush.marks.length ? mode : undefined} fill="none" stroke={mode === 'keep' ? '#4cf7ca' : '#ff5478'}
           strokeWidth={2 * radius} strokeLinecap="round" strokeLinejoin="round" opacity=".8"
-          points={[points[0]!, ...points].map(p => p.x + ',' + p.y).join(' ')} />)}</g>
+          points={[points[0]!, ...points].map(p => p.x + ',' + p.y).join(' ')} />)}
     </g>
   </svg>;
 }
