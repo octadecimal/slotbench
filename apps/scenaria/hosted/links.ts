@@ -101,6 +101,8 @@ export function validateJournal(tx: Snapshot, projects: Index, revisions: Index)
   const stepPicks = new Map<string, PickChoice | null>();
   const publishedPicks = new Map<string, PickChoice>();
   const chatPicks = new Map<string, PickChoice>();
+  const publishedPickOrder = new Map<string, { requestId: string; choice: PickChoice }[]>();
+  const chatPickOrder = new Map<string, { requestId: string; choice: PickChoice }[]>();
   // project_chat references (project, sequence). Compare its original entry with
   // the typed event so neither copy can silently redirect a retry or selection.
   for (const row of tx.all(`SELECT e.project,e.sequence,e.payload,c.entry FROM event_journal e
@@ -150,6 +152,9 @@ export function validateJournal(tx: Snapshot, projects: Index, revisions: Index)
             }
             stepPicks.set(event.jobId, event.result.pick.choice);
             publishedPicks.set(pickKey, event.result.pick.choice);
+            const list = publishedPickOrder.get(event.jobId) ?? [];
+            list.push({ requestId: event.result.pick.requestId, choice: event.result.pick.choice });
+            publishedPickOrder.set(event.jobId, list);
           } else if (stepPicks.has(event.jobId)) {
             throw new RecoveryError('Published pick erased by later result');
           }
@@ -220,6 +225,9 @@ export function validateJournal(tx: Snapshot, projects: Index, revisions: Index)
           throw new RecoveryError('Duplicate chat pick request ID');
         }
         chatPicks.set(chatKey, action.choice);
+        const list = chatPickOrder.get(action.firstJobId) ?? [];
+        list.push({ requestId: action.requestId, choice: action.choice });
+        chatPickOrder.set(action.firstJobId, list);
       }
       if (action.kind === 'retryElement') {
         if (!opening) throw new RecoveryError('Invalid retry opening');
@@ -258,6 +266,11 @@ export function validateJournal(tx: Snapshot, projects: Index, revisions: Index)
   for (const [key, choice] of publishedPicks) {
     if (!isDeepStrictEqual(chatPicks.get(key), choice)) {
       throw new RecoveryError('Published pick missing matching chat action');
+    }
+  }
+  for (const jobId of new Set([...publishedPickOrder.keys(), ...chatPickOrder.keys()])) {
+    if (!isDeepStrictEqual(publishedPickOrder.get(jobId) ?? [], chatPickOrder.get(jobId) ?? [])) {
+      throw new RecoveryError('Pick history order disagrees with chat actions');
     }
   }
 }

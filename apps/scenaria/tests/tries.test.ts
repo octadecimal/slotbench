@@ -8,7 +8,7 @@ import test, { type TestContext } from 'node:test';
 import { hash } from '@node-rs/argon2';
 import sharp from 'sharp';
 import { z } from 'zod';
-import { artworkStore } from '../../../libs/scenaria/artwork/index.ts';
+import { artworkStore, findArtwork } from '../../../libs/scenaria/artwork/index.ts';
 import {
   BuiltScene, GamePlan, JobPayload, JobResult, StepJob, TriesResult,
   type ImageOperations, type OperationInput,
@@ -667,7 +667,7 @@ void test('regression: reelArea refusal records failed try, step checkpoints/pla
   assert.equal(resolved.prior.alpha.every(v => v === 255), true);
   assert.doesNotThrow(() => designGuide(new Uint8Array(24 * 24 * 4).fill(128), maskedId, { x: 8, y: 8, width: 24, height: 24 }, resolved.prior));
 
-  // Exercise real prepareLayer against stepResolver for cropped regeneration.
+  // Exercise real prepareLayer + full worker publication for cropped regeneration.
   const preparedRegen = await prepareLayer(
     { requestId: 'prep-regen', workflow: { id: 'flux-variant', version: 'v4' }, seed: 42, operation: regenOp },
     'tries-test',
@@ -675,6 +675,42 @@ void test('regression: reelArea refusal records failed try, step checkpoints/pla
     new AbortController().signal,
   );
   assert.ok(preparedRegen.upload);
+
+  // Displaced design mask region (x: 36 instead of x: 8) is rejected by stepResolver before upload.
+  const displacedJob = db.write(tx => submitJob(tx, projectId, 'req-regen-displaced', StepJob.parse({
+    kind: 'step',
+    step: 'regen-displaced',
+    workflow: { id: 'flux-variant', version: 'v4' },
+    operation: {
+      kind: 'regenerate',
+      sourceId: maskedId,
+      dimensions: { width: 64, height: 64 },
+      region: { x: 36, y: 8, width: 24, height: 24 },
+      prompt: 'displaced prop',
+    },
+  }), null, undefined, { wholeGame: true }));
+  const storedDisplaced = db.read(tx => getJob(tx, projectId, displacedJob.id)!);
+  const displacedOp = StepJob.parse(storedDisplaced.payload).operation;
+  assert.equal(displacedOp.kind, 'regenerate');
+  await assert.rejects(() => resolver(storedDisplaced, displacedOp, new AbortController().signal), ProviderError);
+  db.write(tx => controlJob(tx, projectId, displacedJob.id, { kind: 'cancel' }));
+
+  // Run cropped regeneration through real worker.handler publication and verify saved pixels + sourceId.
+  const regenProvider = fakeProvider(async () => {
+    const out = await pngWithWorkflowChunk(24, 24, [180, 60, 90, 255], 'regen');
+    return { ...out, dimensions: { width: 24, height: 24 } };
+  });
+  for (let i = 0; i < 3; i++) assert.equal(await runTurn(db, regenProvider, worker.handler), true);
+  const regenView = db.read(tx => readJob(tx, projectId, regenJob.id));
+  assert.equal(regenView.state, 'completed');
+  assert.equal(regenView.result?.kind, 'tries');
+  const regenTry1 = regenView.result.tries[0]!;
+  assert.equal(regenTry1.status, 'ready');
+  const regenArt = db.read(tx => findArtwork(tx, projectId, regenTry1.variantId)!);
+  assert.equal(regenArt.variant.sourceId, unmaskedId);
+  const regenSaved = await artStore.read(projectId, regenTry1.variantId);
+  assert.equal(regenSaved.width, 24);
+  assert.equal(regenSaved.height, 24);
 
   // 5. flux-variant/v1 cutout regeneration without maskId is allowed at submission and in stepResolver.
   const cutoutRegenJob = db.write(tx => submitJob(tx, projectId, 'req-cutout-regen', StepJob.parse({
@@ -731,33 +767,85 @@ void test('regression: reelArea refusal records failed try, step checkpoints/pla
     async run(input) {
       if (input.operation.kind === 'concept') throw new Error('Expected layer operation');
       const dim = { width: 768, height: 448 };
-      const { rgba, png } = await pngWithWorkflowChunk(dim.width, dim.height, [40, 80, 120, 255], 'split');
-      const pic = () => ({ rgba: new Uint8Array(rgba), png: new Uint8Array(png) });
+      const main = await pngWithWorkflowChunk(dim.width, dim.height, [40, 80, 120, 255], 'split-main');
+      const l1 = await pngWithWorkflowChunk(dim.width, dim.height, [210, 10, 10, 255], 'split-l1');
+      const l2 = await pngWithWorkflowChunk(dim.width, dim.height, [210, 20, 20, 255], 'split-l2');
+      const l3 = await pngWithWorkflowChunk(dim.width, dim.height, [210, 30, 30, 255], 'split-l3');
       return {
         requestId: input.requestId,
         dimensions: dim,
         workflow: input.workflow,
         provider: 'comfyui',
         model: 'qwen-image-layered',
-        rgba: new Uint8Array(rgba),
+        rgba: new Uint8Array(main.rgba),
         layer: {
           operation: input.operation,
-          original: new Uint8Array(png),
+          original: new Uint8Array(main.png),
           processing: 'qwen-layered-v1',
           seed: input.seed ?? 0,
           settings: {},
-          additionalPictures: [pic(), pic(), pic()],
+          additionalPictures: [
+            { rgba: new Uint8Array(l1.rgba), png: new Uint8Array(l1.png) },
+            { rgba: new Uint8Array(l2.rgba), png: new Uint8Array(l2.png) },
+            { rgba: new Uint8Array(l3.rgba), png: new Uint8Array(l3.png) },
+          ],
         },
       };
     },
   };
   db.write(tx => {
-    controlJob(tx, projectId, regenJob.id, { kind: 'cancel' });
     controlJob(tx, projectId, cutoutRegenJob.id, { kind: 'cancel' });
     controlJob(tx, projectId, refineJob.id, { kind: 'cancel' });
   });
   for (let i = 0; i < 3; i++) assert.equal(await runTurn(db, splitProvider, worker.handler), true);
-  assert.equal(db.read(tx => readJob(tx, projectId, splitJob.id)).state, 'completed');
+  const splitView = db.read(tx => readJob(tx, projectId, splitJob.id));
+  assert.equal(splitView.state, 'completed');
+  assert.equal(splitView.result?.kind, 'tries');
+  const splitTry1 = splitView.result.tries[0]!;
+  assert.equal(splitTry1.status, 'ready');
+  const splitArt = db.read(tx => findArtwork(tx, projectId, splitTry1.variantId)!);
+  assert.equal(splitArt.derivatives.length, 3);
+  for (const [idx, derivId] of splitArt.derivatives.entries()) {
+    const file = await artStore.read(projectId, derivId);
+    assert.equal(file.width, 768);
+    assert.equal(file.height, 448);
+    assert.equal(file.bytes.includes(Buffer.from('split-l')), false);
+    const px = await sharp(file.bytes).raw().toBuffer();
+    assert.equal(px[1], (idx + 1) * 10);
+  }
+  assert.doesNotThrow(() => validateInventory(db));
+
+  // Byte-identical extraction from a repainted full-size variant measures against the repainted variant (not parent).
+  const repaintedId = randomUUID();
+  const { png: repaintedPng } = await pngWithWorkflowChunk(64, 64, [220, 200, 180, 255], 'repainted');
+  await artStore.publish(projectId, {
+    variant: {
+      id: repaintedId, assetId: repaintedId, sourceId: unmaskedId, pivot: { x: 32, y: 32 },
+      crop: { source: { width: 64, height: 64 }, region: { x: 0, y: 0, width: 64, height: 64 }, output: { width: 64, height: 64 } },
+    },
+    prompt: 'repainted', provider: 'comfyui', model: 'test', workflow: { id: 'flux-empty', version: 'v1' },
+    settings: {}, references: [], derivatives: [],
+  }, [{ id: repaintedId, bytes: repaintedPng }]);
+  const extractRepainted = db.write(tx => submitJob(tx, projectId, 'req-extract-repainted', StepJob.parse({
+    kind: 'step',
+    step: 'cut-repainted',
+    workflow: { id: 'biref-cut', version: 'v4' },
+    operation: {
+      kind: 'extract',
+      sourceId: repaintedId,
+      dimensions: { width: 64, height: 64 },
+      region: { x: 8, y: 8, width: 24, height: 24 },
+    },
+  }), null, undefined, { wholeGame: true }));
+  const sameExtractProvider = fakeProvider(async () => {
+    const out = await pngWithWorkflowChunk(24, 24, [220, 200, 180, 255], 'same-extract');
+    return { ...out, dimensions: { width: 24, height: 24 } };
+  });
+  assert.equal(await runTurn(db, sameExtractProvider, worker.handler), true);
+  const extractRepaintedView = db.read(tx => readJob(tx, projectId, extractRepainted.id));
+  assert.equal(extractRepaintedView.result?.kind, 'tries');
+  assert.equal(extractRepaintedView.result.tries[0]!.status, 'ready');
+  assert.equal(extractRepaintedView.result.tries[0]!.measures.hardlyChanged, true);
 
   // 8. Pick replay is idempotent (no duplicate journal event) and passes validateInventory; erasing pick is refused; first concept without plan is refused.
   assert.throws(() => db.write(tx => submitJob(tx, projectId, 'req-no-plan', StepJob.parse({
@@ -771,10 +859,95 @@ void test('regression: reelArea refusal records failed try, step checkpoints/pla
   db.write(tx => {
     const existing = TriesResult.parse(readJob(tx, projectId, firstConcept.id).result);
     publishResult(tx, projectId, firstConcept.id, existing);
+    appendChat(tx, projectId, firstConcept.id, {
+      kind: 'action',
+      action: { kind: 'pickTry', requestId: 'pick-empty-1', firstJobId: firstConcept.id, choice },
+    });
   });
   const countAfter = db.read(tx => Number(tx.get('SELECT count(*) AS n FROM event_journal WHERE project=?', projectId)?.n));
   assert.equal(countAfter, countBefore);
   assert.doesNotThrow(() => validateInventory(db));
+
+  // A -> B -> A pick sequence + stale replay of B leaves A intact, rejects conflicting reuse of B, and allows interleaved jobs.
+  const choiceB = { kind: 'keep' as const };
+  const secondChoice = secondView.result.tries[1]!;
+  assert.equal(secondChoice.status, 'ready');
+  const choiceA2 = { kind: 'try' as const, jobId: secondConcept.id, variantId: secondChoice.variantId };
+  db.write(tx => {
+    publishResult(tx, projectId, firstConcept.id, {
+      kind: 'tries', step: 'concept', firstJobId: firstConcept.id, tries: [],
+      pick: { requestId: 'pick-empty-2', choice: choiceB, replaces: choice, pickedAt: new Date().toISOString() },
+    });
+    appendChat(tx, projectId, firstConcept.id, {
+      kind: 'action', action: { kind: 'pickTry', requestId: 'pick-empty-2', firstJobId: firstConcept.id, choice: choiceB },
+    });
+    publishResult(tx, projectId, firstConcept.id, {
+      kind: 'tries', step: 'concept', firstJobId: firstConcept.id, tries: [],
+      pick: { requestId: 'pick-empty-3', choice: choiceA2, replaces: choiceB, pickedAt: new Date().toISOString() },
+    });
+    appendChat(tx, projectId, firstConcept.id, {
+      kind: 'action', action: { kind: 'pickTry', requestId: 'pick-empty-3', firstJobId: firstConcept.id, choice: choiceA2 },
+    });
+  });
+  // Stale replay of B (full transaction: publishResult + appendChat) does not overwrite A2 or duplicate events.
+  const beforeStale = db.read(tx => Number(tx.get('SELECT count(*) AS n FROM event_journal WHERE project=?', projectId)?.n));
+  db.write(tx => {
+    publishResult(tx, projectId, firstConcept.id, {
+      kind: 'tries', step: 'concept', firstJobId: firstConcept.id, tries: [],
+      pick: { requestId: 'pick-empty-2', choice: choiceB, replaces: choice, pickedAt: new Date().toISOString() },
+    });
+    appendChat(tx, projectId, firstConcept.id, {
+      kind: 'action', action: { kind: 'pickTry', requestId: 'pick-empty-2', firstJobId: firstConcept.id, choice: choiceB },
+    });
+  });
+  assert.equal(db.read(tx => Number(tx.get('SELECT count(*) AS n FROM event_journal WHERE project=?', projectId)?.n)), beforeStale);
+  assert.deepEqual(
+    db.read(tx => TriesResult.parse(readJob(tx, projectId, firstConcept.id).result).pick?.choice),
+    choiceA2,
+  );
+  // Conflicting reuse of pick-empty-2 with a different choice is refused.
+  assert.throws(() => db.write(tx => {
+    publishResult(tx, projectId, firstConcept.id, {
+      kind: 'tries', step: 'concept', firstJobId: firstConcept.id, tries: [],
+      pick: { requestId: 'pick-empty-2', choice: choiceA2, replaces: choice, pickedAt: new Date().toISOString() },
+    });
+  }), InvalidTransition);
+  assert.doesNotThrow(() => validateInventory(db));
+
+  // Interleaved pick on another step job passes per-job relative order validation.
+  const otherStep = db.write(tx => submitJob(tx, projectId, 'req-other-step', StepJob.parse({
+    kind: 'step', step: 'logo', workflow: { id: 'flux-concept', version: 'v2' },
+    operation: { kind: 'concept', prompt: 'Logo', dimensions: { width: 64, height: 64 }, references: [] },
+  }), null, undefined, { wholeGame: true }));
+  db.write(tx => {
+    publishResult(tx, projectId, otherStep.id, {
+      kind: 'tries', step: 'logo', firstJobId: otherStep.id, tries: [],
+      pick: { requestId: 'pick-logo-1', choice: { kind: 'keep' }, replaces: null, pickedAt: new Date().toISOString() },
+    });
+    appendChat(tx, projectId, otherStep.id, {
+      kind: 'action', action: { kind: 'pickTry', requestId: 'pick-logo-1', firstJobId: otherStep.id, choice: { kind: 'keep' } },
+    });
+  });
+  assert.doesNotThrow(() => validateInventory(db));
+
+  // Contradictory relative order in chat vs results fails validateInventory.
+  const savedChatRows = db.read(tx => tx.all('SELECT sequence, entry FROM project_chat WHERE project=? ORDER BY sequence', projectId))
+    .map(r => ({ sequence: Number(r.sequence), entry: String(r.entry) }));
+  db.write(tx => {
+    const row2 = savedChatRows.find(r => r.entry.includes('pick-empty-2'))!;
+    const row3 = savedChatRows.find(r => r.entry.includes('pick-empty-3'))!;
+    tx.run('UPDATE project_chat SET entry=? WHERE project=? AND sequence=?', row3.entry, projectId, row2.sequence);
+    tx.run('UPDATE project_chat SET entry=? WHERE project=? AND sequence=?', row2.entry, projectId, row3.sequence);
+    tx.run('UPDATE event_journal SET payload=json_set(payload, \'$.message\', json(json_extract(?, \'$.message\'))) WHERE project=? AND sequence=?', row3.entry, projectId, row2.sequence);
+    tx.run('UPDATE event_journal SET payload=json_set(payload, \'$.message\', json(json_extract(?, \'$.message\'))) WHERE project=? AND sequence=?', row2.entry, projectId, row3.sequence);
+  });
+  assert.throws(() => validateInventory(db), RecoveryError);
+  db.write(tx => {
+    for (const r of savedChatRows) {
+      tx.run('UPDATE project_chat SET entry=? WHERE project=? AND sequence=?', r.entry, projectId, r.sequence);
+      tx.run('UPDATE event_journal SET payload=json_set(payload, \'$.message\', json(json_extract(?, \'$.message\'))) WHERE project=? AND sequence=?', r.entry, projectId, r.sequence);
+    }
+  });
 
   assert.throws(() => db.write(tx => {
     publishResult(tx, projectId, firstConcept.id, {

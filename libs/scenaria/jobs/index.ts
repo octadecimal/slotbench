@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { hasFile, findArtwork } from '../artwork/index.ts';
 import { BuiltScene } from '../contracts/scene.ts';
 import {
-  ChatMessage, ChatPage, JobPayload, JobResult, JobSnapshot, JobView, ProjectEvent,
+  ChatEntry, ChatMessage, ChatPage, JobPayload, JobResult, JobSnapshot, JobView, ProjectEvent,
   type JobControl,
 } from '../contracts/jobs.ts';
 import { WholeGameDisabled, type PickChoice, type TriesResult } from '../contracts/tries.ts';
@@ -55,6 +55,19 @@ export function appendChat(tx: Transaction, project: string, jobId: string, inpu
   // Comparison issues are inspectable, but never offer a single-member rerun.
   const message = ChatMessage.parse(comparisonId && input.kind === 'issue'
     ? { ...input, kind: 'comparisonIssue' } : input);
+  if (message.kind === 'action' && message.action.kind === 'pickTry') {
+    const prior = tx.get(`SELECT entry FROM project_chat WHERE project = ?
+      AND entry ->> '$.jobId' = ?
+      AND entry ->> '$.message.kind' = 'action'
+      AND entry ->> '$.message.action.kind' = 'pickTry'
+      AND entry ->> '$.message.action.requestId' = ? LIMIT 1`,
+    project, jobId, message.action.requestId);
+    if (prior) {
+      const priorEntry = ChatEntry.omit({ sequence: true }).parse(JSON.parse(String(prior.entry)));
+      if (!isDeepStrictEqual(priorEntry.message, message)) throw new InvalidTransition();
+      return;
+    }
+  }
   const entry = { jobId, requestId, comparisonId, attempt, message };
   const sequence = appendEvent(tx, project, JSON.stringify({ type: 'chat', ...entry }));
   tx.run('INSERT INTO project_chat(project, sequence, entry) VALUES (?, ?, ?)',
@@ -173,12 +186,22 @@ export function publishResult(tx: Transaction, project: string, jobId: string, i
       const priorRow = tx.get('SELECT result FROM job_results WHERE project = ? AND job = ?', project, jobId);
       const priorResult = priorRow ? JobResult.parse(JSON.parse(String(priorRow.result))) : undefined;
       if (result.pick) {
+        const historical = tx.get(`SELECT payload FROM event_journal WHERE project = ?
+          AND payload ->> '$.type' = 'result'
+          AND payload ->> '$.jobId' = ?
+          AND payload ->> '$.result.kind' = 'tries'
+          AND payload ->> '$.result.pick.requestId' = ? LIMIT 1`,
+        project, jobId, result.pick.requestId);
+        if (historical) {
+          const histEvent = ProjectEvent.shape.event.parse(JSON.parse(String(historical.payload)));
+          if (histEvent.type !== 'result' || histEvent.result.kind !== 'tries' || !histEvent.result.pick
+            || !isDeepStrictEqual(histEvent.result.pick.choice, result.pick.choice)) {
+            throw new InvalidTransition();
+          }
+          return;
+        }
         const priorPick = priorResult?.kind === 'tries' ? priorResult.pick : undefined;
         if (priorPick) {
-          if (priorPick.requestId === result.pick.requestId) {
-            if (!isDeepStrictEqual(priorResult, result)) throw new InvalidTransition();
-            return;
-          }
           if (!isDeepStrictEqual(result.pick.replaces, priorPick.choice)) {
             throw new InvalidTransition();
           }

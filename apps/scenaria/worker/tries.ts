@@ -28,6 +28,11 @@ async function stripMetadata(result: OperationResult): Promise<Buffer> {
   }).png().toBuffer();
 }
 
+function holds(room: Region, crop: Region) {
+  return crop.x >= room.x && crop.y >= room.y && crop.x + crop.width <= room.x + room.width
+    && crop.y + crop.height <= room.y + room.height;
+}
+
 async function extractMaskAlpha(
   store: ReturnType<typeof artworkStore>,
   project: string,
@@ -86,8 +91,14 @@ export function stepResolver(db: Database, root: string, wholeGame: boolean): Jo
         const layerEntry = lookupLayer(payload.workflow);
         if (maskId) {
           const crop = art.variant.crop;
-          const alpha = await extractMaskAlpha(store, job.projectId, maskId, crop.source, operation.region, crop.output);
-          prior = { maskId, sourceId: operation.sourceId, region: operation.region, alpha };
+          const matchesRegion = operation.drawing
+            ? holds(operation.region, crop.region)
+            : equal(operation.region, crop.region);
+          if (layerEntry && isDesignProcessing(layerEntry.processing) && !matchesRegion) {
+            throw new ProviderError('failed', 'Design mask region does not match requested region');
+          }
+          const alpha = await extractMaskAlpha(store, job.projectId, maskId, crop.source, crop.region, crop.output);
+          prior = { maskId, sourceId: operation.sourceId, region: crop.region, alpha };
         } else if (layerEntry && isDesignProcessing(layerEntry.processing)) {
           throw new InvalidLayerArtwork();
         }
@@ -187,15 +198,15 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
 
       const seed = trySeed(job.id, tryIndex);
       const strippedPng = await stripMetadata(result);
-      const rawSource = 'sourceId' in operation
-        ? await (async () => {
+      const sourceFileId = 'sourceId' in operation
+        ? (() => {
+          if (operation.kind !== 'regenerate') return operation.sourceId;
           const art = db.read(tx => findArtwork(tx, job.projectId, operation.sourceId));
-          const fileId = art && art.variant.sourceId !== art.variant.id && 'dimensions' in operation
-            && equal(art.variant.crop.source, operation.dimensions)
+          return art && art.variant.sourceId !== art.variant.id && equal(art.variant.crop.source, operation.dimensions)
             ? art.variant.sourceId : operation.sourceId;
-          return readImage(store, job.projectId, fileId);
         })()
         : undefined;
+      const rawSource = sourceFileId ? await readImage(store, job.projectId, sourceFileId) : undefined;
       const cropMeta = result.layer?.variant?.crop;
       const sourceRgba = rawSource && cropMeta
         ? new Uint8Array(await sharp(rawSource.rgba, { raw: { ...rawSource.dimensions, channels: 4 } })
@@ -219,12 +230,18 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
       const { dimensions, provider, model, workflow, requestId } = result;
       const crop = result.layer?.variant?.crop
         ?? { source: dimensions, output: dimensions, region: { x: 0, y: 0, ...dimensions } };
-      const sourceId = 'sourceId' in operation && result.layer?.variant ? operation.sourceId : variantId;
+      const variantSourceId = sourceFileId && result.layer?.variant ? sourceFileId : variantId;
+      const extraLayers = operation.kind === 'splitImage' && result.layer?.additionalPictures?.length
+        ? await Promise.all(result.layer.additionalPictures.map(async pic => ({
+          id: randomUUID(),
+          bytes: await sharp(pic.png, { ignoreIcc: true }).png().toBuffer(),
+        })))
+        : [];
       const register = await store.stagePublication(job.projectId, {
         variant: {
           id: variantId,
           assetId: variantId,
-          sourceId,
+          sourceId: variantSourceId,
           pivot: { x: dimensions.width / 2, y: dimensions.height / 2 },
           crop,
         },
@@ -233,9 +250,9 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
         model,
         workflow,
         references: 'references' in payload.operation ? payload.operation.references : [],
-        derivatives: [],
+        derivatives: extraLayers.map(l => l.id),
         settings: { step: payload.step, tryIndex, seed, requestId },
-      }, [{ id: variantId, bytes: strippedPng }]);
+      }, [{ id: variantId, bytes: strippedPng }, ...extraLayers]);
 
       const nextTries = [
         ...checkpoint.tries,
