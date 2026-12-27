@@ -1,4 +1,6 @@
+import type { BuiltScene } from "@slotbench/scene";
 import type { MotionDocument } from "./document.js";
+import type { Place } from "./place.js";
 import { boneOrder, normalized, targetKey, type Rig } from "./rig.js";
 
 const messages = {
@@ -16,6 +18,9 @@ const messages = {
   "missing-rig": "The movement's subject has no rig.",
   "missing-track-bone": "The movement refers to a missing bone.",
   "duplicate-track": "The movement already has a track for this bone.",
+  "missing-element": "The scene element is missing.",
+  "missing-clip": "The block's clip is missing.",
+  "nested-sequence": "A sequence cannot contain another sequence.",
 };
 
 export type MotionProblem = {
@@ -24,13 +29,37 @@ export type MotionProblem = {
   message: string;
 };
 
-export function problems(motion: MotionDocument): MotionProblem[] {
+export function problems(motion: MotionDocument): MotionProblem[];
+export function problems(
+  scene: BuiltScene,
+  motion: MotionDocument,
+): MotionProblem[];
+export function problems(
+  input: BuiltScene | MotionDocument,
+  document?: MotionDocument,
+): MotionProblem[] {
+  const scene = "hierarchy" in input ? input : undefined;
+  const motion = document ?? (scene ? undefined : input);
+  if (!motion || !("rigs" in motion)) throw new TypeError("Expected motion");
   const issues: MotionProblem[] = [];
   const add = (code: MotionProblem["code"], ...path: MotionProblem["path"]) => {
     issues.push({ code, path, message: messages[code] });
   };
+  const elements =
+    scene && new Set(scene.hierarchy.elements.map(({ id }) => id));
+  const checkElement = (id: string, ...path: MotionProblem["path"]) => {
+    if (elements && !elements.has(id)) add("missing-element", ...path);
+  };
+  const checkPlace = (
+    place: Place | undefined,
+    ...path: MotionProblem["path"]
+  ) => {
+    if (place?.kind === "element") checkElement(place.id, ...path, "id");
+  };
   const rigs = new Map<string, Rig>();
   for (const [index, rig] of motion.rigs.entries()) {
+    if (rig.target.kind === "element")
+      checkElement(rig.target.id, "rigs", index, "target", "id");
     const key = targetKey(rig.target);
     if (rigs.has(key)) add("duplicate-rig", "rigs", index, "target");
     else rigs.set(key, rig);
@@ -87,17 +116,32 @@ export function problems(motion: MotionDocument): MotionProblem[] {
   }
 
   const clipIds = new Set<string>();
+  const clips = new Map(motion.clips.map((clip) => [clip.id, clip]));
   const names = new Set<string>();
   for (const [index, clip] of motion.clips.entries()) {
     if (clipIds.has(clip.id)) add("duplicate-clip", "clips", index, "id");
     clipIds.add(clip.id);
-    const scope = clip.kind === "movement" ? targetKey(clip.target) : "scene";
-    const name = `${scope}:${clip.name.trim()}`;
+    const target = clip.kind === "movement" ? targetKey(clip.target) : "scene";
+    const name = `${target}:${clip.name.trim()}`;
     if (names.has(name)) add("duplicate-clip-name", "clips", index, "name");
     names.add(name);
 
+    if (clip.kind === "sequence") {
+      checkPlace(clip.place, "clips", index, "place");
+      for (const [i, block] of clip.blocks.entries()) {
+        const path = ["clips", index, "blocks", i];
+        checkPlace(block.place, ...path, "place");
+        const child = clips.get(block.clipId);
+        if (!child) add("missing-clip", ...path, "clipId");
+        else if (child.kind === "sequence")
+          add("nested-sequence", ...path, "clipId");
+      }
+      continue;
+    }
     if (clip.kind !== "movement") continue;
-    const rig = rigs.get(scope);
+    if (clip.target.kind === "element")
+      checkElement(clip.target.id, "clips", index, "target", "id");
+    const rig = rigs.get(target);
     if (!rig) {
       add("missing-rig", "clips", index, "target");
       continue;

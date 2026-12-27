@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import {
+  defaultSeed,
+  markersBetween,
   momentAt,
   motionChecksum,
   problems,
@@ -9,6 +11,7 @@ import {
   type MotionDocument,
   type Movement,
   type Pose,
+  type Sequence,
 } from "./index.js";
 
 const target = { kind: "element", id: "fox" } as const;
@@ -199,6 +202,7 @@ describe("motion files", () => {
     const input = document();
     const rig = input.rigs[0]!;
     const movement = input.clips[0]!;
+    assert(movement.kind === "movement");
     if (code === "duplicate-track")
       movement.bones = [...movement.bones, movement.bones[0]!];
     if (code === "duplicate-part") rig.parts.push(rig.parts[0]!);
@@ -499,3 +503,98 @@ describe("momentAt", () => {
     expect(pointAt(turned, 60, 0, options)?.[1]).toBeCloseTo(-4);
   });
 });
+
+describe("sequences", () => {
+  const sequence: Sequence = {
+    kind: "sequence",
+    id: "big-win",
+    name: "big win",
+    length: 5000,
+    place: { kind: "screen" },
+    blocks: [
+      { id: "first", clipId: "bend", start: 500, length: 2000 },
+      { id: "second", clipId: "travel", start: 950, length: 500 },
+    ],
+    markers: [
+      { name: "settle", at: 4400 },
+      { name: "impact", at: 950 },
+      { name: "end", at: 5000 },
+      { name: "start", at: 0 },
+    ],
+  };
+
+  it("plays both overlapping blocks on their local clocks and stops at their ends", () => {
+    const input = document();
+    const travel = { ...clip("travel", 48), whole: track(pose(48), pose(64)) };
+    input.clips.push(travel, sequence);
+    const parsed = readMotion(JSON.stringify(input));
+    expect(parsed).toEqual(input);
+    const at = (time: number) => {
+      const result = momentAt(parsed, sequence, time);
+      assert(result.kind === "sequence");
+      return result.blocks;
+    };
+    expect(at(499)).toEqual([]);
+    const overlap = at(1010);
+    expect(overlap.map(({ id }) => id)).toEqual(["first", "second"]);
+    expect(overlap[0]?.moment).toEqual(momentAt(input, bend, 510));
+    expect(overlap[1]?.moment).toEqual(
+      momentAt(input, travel, 60, { earlier: [{ clip: bend, start: -450 }] }),
+    );
+    expect(overlap[1]?.place).toEqual({ kind: "element", id: "fox" });
+    expect(at(1450).map(({ id }) => id)).toEqual(["first"]);
+    expect(at(2500)).toEqual([]);
+    expect(at(1010)).toEqual(overlap);
+  });
+
+  it("reports markers exactly once across frame edges, including zero and the end", () => {
+    const names = (from: number, to: number) =>
+      markersBetween(sequence, from, to).map(({ name }) => name);
+    expect(names(-1, 0)).toEqual(["start"]);
+    expect(names(0, 950)).toEqual(["impact"]);
+    expect(names(950, 1000)).toEqual([]);
+    expect(names(1000, 5000)).toEqual(["settle", "end"]);
+    expect(names(5000, 950)).toEqual([]);
+    expect(names(1, 4600)).toEqual(["impact", "settle"]);
+  });
+
+  it("refuses a missing game position and passes explicit or repeatable seeded placements", () => {
+    const input = document();
+    const place = { kind: "game" } as const;
+    const game: Sequence = {
+      ...sequence,
+      place,
+      blocks: [{ ...sequence.blocks[0]!, place }],
+    };
+    const refusal = { kind: "refused", reason: "missing-position" };
+    expect(momentAt(input, game, 700)).toEqual(refusal);
+    expect(
+      momentAt(input, { ...game, place: sequence.place }, 700),
+    ).toMatchObject({
+      kind: "sequence",
+      blocks: [{ moment: refusal }],
+    });
+    const position = { column: 1, row: 1 };
+    const result = momentAt(input, game, 700, { position });
+    expect(result).toMatchObject({
+      kind: "sequence",
+      blocks: [{ place, seed: defaultSeed(bend.id, place, position) }],
+    });
+    expect(momentAt(input, game, 800, { position })).toMatchObject({
+      blocks: [{ seed: defaultSeed(bend.id, place, position) }],
+    });
+    expect(momentAt(input, game, 700, { position, seed: 0 })).toMatchObject({
+      blocks: [{ seed: 0 }],
+    });
+    expect(defaultSeed(bend.id, place, position)).not.toBe(
+      defaultSeed(bend.id, place, { ...position, column: 2 }),
+    );
+    expect(defaultSeed(bend.id, place, position)).not.toBe(
+      defaultSeed(bend.id, sequence.place, position),
+    );
+    expect(defaultSeed(bend.id, place, position)).not.toBe(
+      defaultSeed("travel", place, position),
+    );
+  });
+});
+import assert from "node:assert/strict";

@@ -11,12 +11,15 @@ import {
   type Movement,
   type Pose,
 } from "./movement.js";
+import type { MissingPosition, ReelPosition } from "./place.js";
 import { boneOrder, normalized, targetKey, type RigTarget } from "./rig.js";
+import { sequenceAt, type Sequence, type SequenceMoment } from "./sequence.js";
 
 export type MomentOptions = {
   seed?: number;
   /** Start times in milliseconds relative to this clip's start. Equal starts play in the order given. */
   earlier?: readonly { clip: Clip; start: number }[];
+  position?: ReelPosition;
 };
 
 export type MovementMoment = {
@@ -25,7 +28,7 @@ export type MovementMoment = {
   parts: { id: string; points: [x: number, y: number][] }[];
 };
 
-export type Moment = MovementMoment | EffectMoment | FramesMoment;
+export type Moment = MovementMoment | EffectMoment | FramesMoment | SequenceMoment | MissingPosition;
 
 function transform([x, y, angle, scaleX, scaleY]: Pose, pivot: Point): Matrix {
   const cos = Math.cos(angle);
@@ -137,6 +140,12 @@ export function momentAt(
 ): FramesMoment | undefined;
 export function momentAt(
   motion: MotionDocument,
+  clip: Sequence,
+  time: number,
+  options?: MomentOptions,
+): SequenceMoment | MissingPosition;
+export function momentAt(
+  motion: MotionDocument,
   clip: Clip,
   time: number,
   options?: MomentOptions,
@@ -147,13 +156,33 @@ export function momentAt(
   time: number,
   options: MomentOptions = {},
 ): Moment | undefined {
-  if (!Number.isFinite(time))
+  if (!Number.isFinite(time)) {
     throw new RangeError("Motion time must be finite");
+  }
   const { seed = 0 } = options;
   if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff)
     throw new RangeError("Motion seed must be an unsigned 32-bit integer");
   if (clip.kind === "effect") return effectAt(clip, time, seed);
   if (clip.kind === "frames") return framesAt(clip, time);
+  if (clip.kind === "sequence") {
+    return sequenceAt(
+      motion,
+      clip,
+      time,
+      options,
+      (movement, elapsed, earlier) =>
+        movementAt(motion, movement, elapsed, earlier),
+    );
+  }
+  return movementAt(motion, clip, time, options.earlier);
+}
+
+function movementAt(
+  motion: MotionDocument,
+  clip: Movement,
+  time: number,
+  earlier: MomentOptions["earlier"],
+): MovementMoment | undefined {
   const target = targetKey(clip.target);
   const rigs = motion.rigs.filter((rig) => targetKey(rig.target) === target);
   const rig = rigs[0];
@@ -168,7 +197,7 @@ export function momentAt(
   ) {
     return undefined;
   }
-  const pose = blendedPose(clip, time, options.earlier, boneIds);
+  const pose = blendedPose(clip, time, earlier, boneIds);
   const whole = transform(pose.whole, rig.variant.pivot);
   const matrices = new Map<string, Matrix>();
   for (const bone of bones) {
