@@ -190,7 +190,10 @@ body:has(.scenaria) { margin: 0; }
 .comparison-label.start { left: 8px; }
 .comparison-label.end { right: 8px; }
 @media (width < 760px) {
-  .app-bar { flex-wrap: wrap; }
+  .app-bar { flex-wrap: wrap; gap: 6px 8px; padding: 6px 12px; }
+  .app-location { padding-left: 8px; }
+  .app-bar:not(.workbench-bar) .user-menu { gap: 8px; }
+  .app-bar:not(.workbench-bar) .user-menu .ember-button { padding-inline: 8px; }
   .workspace { grid-template-rows: auto minmax(0, 1fr); }
   .workspace-toolbar { gap: 6px; padding: 6px 8px; }
   .workspace-toolbar > :last-child { grid-column: 3; grid-row: 1; }

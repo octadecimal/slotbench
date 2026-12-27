@@ -362,3 +362,34 @@ test('a scene painted from words says why its picture can’t be split again', a
     await stack.close();
   }
 });
+
+test('two splits with an offline unsaved edit keep every toolbar control uncovered from 1100 to 1280px', async ({ page }) => {
+  const stack = await journeyPreview(0, undefined, { split: {} });
+  try {
+    await builtScene(page, stack);
+    await splitAgain(page);
+    await expect(chat(page)).toContainText('The split with Combined is ready.', { timeout: 60_000 });
+    await page.context().setOffline(true);
+    await button(page, 'Lock Foreground').click();
+    await expect(page.getByText('Offline · unsaved')).toBeVisible();
+    for (const width of [1280, 1160, 1120, 1102, 1100]) {
+      await page.setViewportSize({ width, height: 720 });
+      const signOut = (await button(page, 'Sign out').boundingBox())!;
+      const chatToggle = (await button(page, 'Hide Chat').boundingBox())!;
+      expect(signOut.x + signOut.width, `Sign out clear of Chat at ${width}px`).toBeLessThanOrEqual(chatToggle.x);
+      for (const name of ['Split again', 'Compare splits', 'Retry', 'Tours', 'Sign out', 'Hide Chat', 'Hide Inspector']) {
+        const control = button(page, name);
+        await expect(control, `${name} in viewport at ${width}px`).toBeInViewport({ ratio: 1 });
+        expect(await control.evaluate(node => {
+          const box = node.getBoundingClientRect();
+          return [box.left + 3, box.left + box.width / 2, box.right - 3].every(x =>
+            node.contains(document.elementFromPoint(x, box.top + box.height / 2)));
+        }), `${name} uncovered at ${width}px`).toBe(true);
+      }
+    }
+    page.once('dialog', dialog => dialog.accept());
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});

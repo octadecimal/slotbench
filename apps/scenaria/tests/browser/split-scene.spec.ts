@@ -174,9 +174,15 @@ test('a build with no reel area says why, and its button opens the choice again'
     const said = /Build stopped at “Finding the reel area”\. .+ Try another way to split the picture, or edit the plan\. Finished steps are saved\./;
     await expect(page.locator('.live-build-status')).toContainText(said);
     await expect(chat(page)).toContainText(said);
-    const statusBox = (await page.locator('.live-build-status > [role="status"]').boundingBox())!;
-    const editBox = (await button(page, 'Edit plan').boundingBox())!;
-    expect(editBox.x).toBeGreaterThanOrEqual(statusBox.x + statusBox.width);
+    for (const width of [1440, 1100]) {
+      await page.setViewportSize({ width, height: 900 });
+      const statusBox = (await page.locator('.live-build-status > [role="status"]').boundingBox())!;
+      for (const label of ['Edit plan', 'Try another way to split']) {
+        const box = (await button(page, label).boundingBox())!;
+        expect(box.x, `${label} beside status at ${width}px`).toBeGreaterThanOrEqual(statusBox.x + statusBox.width);
+      }
+    }
+    await page.setViewportSize({ width: 1680, height: 1000 });
     // The first refusal is final.
     expect(stages()).toEqual(['splitImage', 'reelArea']);
 
