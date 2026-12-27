@@ -3,7 +3,7 @@
 .production .workspace-tools label { display: flex; gap: 6px; align-items: center; }
 .production .workspace-tools input { width: 95px; }
 .production input, .production progress { accent-color: var(--accent); }
-.production .production-warning { color: #ffce7a; }
+.production .production-warning { color: var(--color-warning); }
 .production .layer-list .production-warning { margin-left: auto; font-size: 11px; }
 .production .production-layer { display: flex; align-items: center; gap: 8px; padding: 4px 13px; color: var(--muted); }
 .production .production-form, .production .production-tools { display: grid; gap: 12px; }
@@ -44,5 +44,5 @@
   border-radius: 50%;
   box-shadow: 0 0 0 1px #0008;
 }
-.production .keep { color: #4cf7ca; }
-.production .remove { color: #ff809c; }
+.production .keep { color: var(--color-keep); }
+.production .remove { color: var(--color-remove); }

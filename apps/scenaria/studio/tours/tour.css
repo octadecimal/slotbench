@@ -44,7 +44,7 @@
 .tour-actions { display: flex; align-items: center; gap: 8px; }
 .tour-actions > :last-child { margin-left: auto; }
 .tour-state { min-height: 18px; margin-top: 8px; color: var(--muted); font-size: 12px; }
-.tour-state.done { color: #9fe0a6; }
+.tour-state.done { color: var(--color-done); }
 .tour-pair {
   display: grid;
   grid-template-columns: 1fr auto 1fr;

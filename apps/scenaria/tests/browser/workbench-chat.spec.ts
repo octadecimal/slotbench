@@ -34,7 +34,7 @@ async function open(page: Page, width = 1524, height = 840, fixtures = true, job
     return result ? route.fulfill({ json: result }) : route.fulfill({ status: 404 });
   });
   // Keep only the test adapter, without mounting the normal application.
-  await page.route('**/workbench-chat-fixture*', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }));
+  await page.route('**/workbench-chat-fixture*', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><html lang="en" data-theme="scenaria"><body></body></html>' }));
   await page.goto('/workbench-chat-fixture' + (job ? '?job=' + job : ''));
   await page.addStyleTag({ content: css });
   await page.addScriptTag({ type: 'module', content: script });
@@ -140,6 +140,7 @@ test('Find anchors the expanded heading below the scroller edge and uses opaque 
     const heading = page.getByRole('button', { name: /Left lantern.*Local comparison #1/ });
     await expect(heading).toBeFocused();
     await expect.poll(async () => (await heading.boundingBox())!.y - (await page.locator('.conversation-timeline').locator('..').boundingBox())!.y).toBeGreaterThanOrEqual(30);
+    await expect(page.locator('.workbench')).toHaveCSS('background-color', 'rgb(29, 26, 25)');
     await expect(page.locator('.conversation-phase-heading').last()).toHaveCSS('background-color', 'rgb(42, 38, 36)');
     await expect(page.locator('.conversation-fold').last()).toHaveCSS('border-top-style', 'dashed');
   }

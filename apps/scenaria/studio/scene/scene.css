@@ -12,7 +12,7 @@
 .scene-layer, .scene-row { display: flex; gap: 4px; }
 .scene-layer .ember-button { padding: 0 6px; overflow-wrap: anywhere; }
 .scene-layer .ember-button:last-child { flex: none; white-space: nowrap; width: auto; color: var(--muted); font-size: 12px; }
-.scene-layer .ember-button:last-child[aria-pressed=true] { color: var(--accent); }
+.scene-layer .ember-button:last-child[aria-pressed=true] { color: var(--color-action-label); }
 .scene-board { position: relative; touch-action: none; user-select: none; }
 .scene-box { position: absolute; outline: 1px solid var(--accent); pointer-events: none; }
 .scene-box button {
@@ -45,6 +45,7 @@
   height: 32px;
 }
 .scene-fields :is(input[type=checkbox], input[type=radio]) { accent-color: var(--accent); }
+.scene-choice input { margin-inline-end: 6px; }
 .scene-row { flex-wrap: wrap; }
 .scene-row .ember-button { flex: 1; padding: 0 6px; }
 .scene-comparison-labels { position: absolute; inset: 10px 10px auto; display: flex; justify-content: space-between; gap: 4px; pointer-events: none; }
@@ -56,19 +57,13 @@
 .scene-board[data-comparison="true"] .ember-comparison-divider::after { height: 30px; border-radius: 5px; }
 .scene-board[data-comparison="true"] .ember-comparison-divider:is(:hover, :focus-visible)::after { background: var(--workbench-preview); }
 .workbench {
-  --canvas: #1d1a19;
-  --well: #211e1c;
-  --muted: #cfc3b9;
-  --workbench-quiet: #a2978d;
-  --workbench-preview: #7fdcf0;
-  --workbench-warning: #ffd95e;
   flex: 1;
   min-height: 0;
   display: grid;
   grid-template-rows: 48px minmax(0, 1fr) auto;
   border: 1px solid var(--line);
   background: var(--canvas);
-  font: 400 14px/21px Inter, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font: 400 14px/21px var(--font-sans);
 }
 
 .workbench .ember-button { font-size: 13px; }
@@ -91,7 +86,7 @@
 .spin-label { display: inline-grid; }
 .spin-label > span { grid-area: 1 / 1; text-align: left; }
 .spin-button:not(.spinning) .spin-label > :last-child, .spin-button.spinning .spin-label > :first-child { visibility: hidden; }
-.spin-button.spinning.ember-button { color: var(--accent); }
+.spin-button.spinning.ember-button { color: var(--color-action-label); }
 .spin-button.spinning .workbench-icon { fill: currentColor; }
 .workbench-tools details { position: relative; }
 .workbench-tools summary {
@@ -175,6 +170,7 @@
   overflow: hidden;
 }
 .workbench-rail.ember-button:hover { background: var(--row-hover); color: var(--text); }
+.workbench-rail:hover span { color: var(--color-muted); }
 .workbench-rail > :is(strong, span) { writing-mode: vertical-rl; }
 .workbench-rail strong { letter-spacing: .02em; }
 .workbench-rail-attention {

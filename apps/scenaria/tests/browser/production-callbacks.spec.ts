@@ -8,14 +8,15 @@ test.beforeAll(async () => {
   // Bundle the callback fixture in memory so it never ships in the preview.
   const bundle = await build({
     logLevel: 'error',
-    build: { write: false, rolldownOptions: { input: 'tests/browser/production-callbacks.tsx' } },
+    build: { write: false, cssCodeSplit: false, assetsInlineLimit: Infinity, rolldownOptions: { input: 'tests/browser/production-callbacks.tsx' } },
   });
   if (!('output' in bundle)) throw new Error('Expected one browser bundle');
   script = bundle.output.filter(file => file.type === 'chunk').map(file => file.code).join('\n');
-  styles = bundle.output.filter(file => file.type === 'asset').map(file => file.source).join('\n');
+  styles = bundle.output.flatMap(file => file.type === 'asset' && file.fileName.endsWith('.css') ? [file.source] : []).join('\n');
 });
 
 test.beforeEach(async ({ page }) => {
+  await page.setContent('<!doctype html><html lang="en" data-theme="scenaria"><body></body></html>');
   await page.addStyleTag({ content: styles });
   await page.addScriptTag({ type: 'module', content: script });
 });

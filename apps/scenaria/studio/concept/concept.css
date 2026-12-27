@@ -84,7 +84,7 @@
 .cr-region .cr-resize { width: 14px; height: 14px; right: -7px; bottom: -7px; cursor: nwse-resize; }
 .cr-region[data-active="true"] .cr-move { border: 2px solid var(--accent); }
 .cr-region[data-active="true"] :is(span, .cr-resize) { background: var(--accent); color: var(--accent-ink); }
-.cr-confirm { padding: 24px; background: var(--panel); color: var(--text); border: 1px solid var(--line-strong); border-radius: 12px; }
+.cr-confirm { margin: auto; padding: 24px; background: var(--panel); color: var(--text); border: 1px solid var(--line-strong); border-radius: 12px; }
 .cr-confirm::backdrop { background: #0009; }
 /* In a tour's sample the bar and the tour's card stay in use, so the dialog isn't modal and dims only the workspace. */
 .cr-confirm:not(:modal) { position: fixed; inset: 0; z-index: 30; max-width: calc(100% - 6px - 2em); max-height: calc(100% - 6px - 2em); overflow: auto; }

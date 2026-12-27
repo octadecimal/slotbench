@@ -57,7 +57,13 @@ export const otherProjectsJob = 'other_projects';
 export const scenariaCompanionJobs = ['scenaria_build', 'scenaria_browser', 'scenaria_release', 'scenaria_recovery'];
 // On main, only a change here beyond documents builds and deploys a release of Scenaria.
 // A CI edit runs its checks, but ships nothing. A push whose range is unknown ships it, to be safe.
-export const scenariaReleasePaths = ['apps/scenaria/', 'libs/scenaria/', 'libs/shared/scene/'];
+export const scenariaReleasePaths = [
+  'apps/scenaria/',
+  'libs/scenaria/',
+  'libs/shared/scene/',
+  'libs/shared/ui/src/',
+  'libs/shared/ui/package.json',
+];
 
 // The workspace job checks Emotiona in parts that run at the same time, each on its own
 // runner. A project is checked in the first part that takes it, so a new project needs

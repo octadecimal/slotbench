@@ -224,8 +224,8 @@ const cases = {
     runs: everything,
   },
   'the shared interface library': {
-    changes: { 'libs/shared/ui/src/button/button.css': edit }, runs: ['mechanaria', ...studio, 'other_projects'],
-    checks: { mechanaria: usingSharedUi, workspace: 'emotiona-studio', other_projects: 'shared-ui' },
+    changes: { 'libs/shared/ui/src/button/button.css': edit }, runs: ['mechanaria', ...scenaria, ...studio, 'other_projects'],
+    checks: { mechanaria: usingSharedUi, scenaria: 'scenaria,scenaria-libs', workspace: 'emotiona-studio', other_projects: 'shared-ui' },
     parts: { web: 'emotiona-studio' }, rust: false,
   },
   "a color of Mechanaria's theme": {
@@ -444,7 +444,7 @@ const cases = {
     runs: mechanaria, rust: false, ships: false,
   },
   'a push of a link in Scenaria': {
-    event: 'push', changes: lockfileChange((text) => addLink(text, 'apps/scenaria', '../../libs/shared/ui')),
+    event: 'push', changes: lockfileChange((text) => addLink(text, 'apps/scenaria', '../../libs/shared/emotiona-consumer')),
     version: 'uncounted', runs: scenaria, ships: true,
   },
   "a push of a link in Emotiona's Studio": {
@@ -466,6 +466,17 @@ const cases = {
   },
   "a push of the shared scene library's documents": {
     event: 'push', changes: { 'libs/shared/scene/README.md': edit }, version: 'uncounted', runs: [], ships: false,
+  },
+  'a push of the shared interface library reset': {
+    event: 'push', changes: { 'libs/shared/ui/src/base.css': edit }, version: 'uncounted',
+    runs: ['mechanaria', ...scenaria, 'workspace', 'browser_api', 'browser', 'other_projects'], ships: true,
+  },
+  "a push of the shared interface library's Storybook settings": {
+    event: 'push', changes: { 'libs/shared/ui/.storybook/main.ts': edit }, version: 'uncounted',
+    runs: ['mechanaria', ...scenaria, 'workspace', 'browser_api', 'browser', 'other_projects'], ships: false,
+  },
+  "a push of Scenaria's theme colors": {
+    event: 'push', changes: { 'libs/scenaria/ui/scenaria.css': edit }, version: 'uncounted', runs: scenaria, ships: true,
   },
   "a push of Scenaria's packages": {
     event: 'push', changes: { 'pnpm-lock.yaml': updatePackage('fastify') }, version: 'uncounted',
