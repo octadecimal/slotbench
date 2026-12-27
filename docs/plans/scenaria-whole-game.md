@@ -243,7 +243,7 @@ Licenses were read on Dec 27, 2026. This is a reading, not legal advice. Sizes a
 - **After the format plan's Slice 2:** Slice 11. **After its Slice 4 as well:** Slice 4. Then Slices 5 and 6 in order, with Slices 7 and 8 beside them. Both lines touch `libs/scenaria/revisions/index.ts`, and the later one rebases.
 - **After the shared interface's Slices 3 and 4:** Slice 10. All screens wait for those two as well. They own `apps/scenaria/studio`, and new tests here are new files.
 - **After Slice 3:** Slices 12 and 13. **The main line** is then Slices 14, 15, 16 and 17. It comes before every slice on logo, symbols, panels and looks.
-- **After Slice 17:** Slice 18, and then 19 to 28. Two or three can run side by side. Each adds one entry to the scene page and one to the worker's list of steps, and the later one rebases.
+- **After Slice 17:** Slice 18, and then 19 to 28. Slice 19 also needs Slice 2b. Two or three can run side by side. Each adds one entry to the scene page and one to the worker's list of steps, and the later one rebases.
 - **Last:** Slices 29, 30 and 31.
 
 Every slice merges on green (Decision 14). Each visible slice ends with a report, a preview and steps to try.
@@ -297,7 +297,7 @@ New tests use made-up scenes, above all the format plan's `whole-game.json`. No 
 - **Status:** authorized on Dec 27, 2026
 - **Merge:** on green
 - **Risk:** data
-- **Touches:** `libs/scenaria/provider/**`, `libs/scenaria/concepts/**`, `apps/scenaria/worker/concepts.ts`, `apps/scenaria/api/**`, `apps/scenaria/hosted/**`, `apps/scenaria/tools/**`, `apps/scenaria/README.md`, `libs/scenaria/concept-layers/**`, `docs/scenaria/design/README.md`, `docs/plans/scenaria-whole-game.md`, `apps/scenaria/tests/**`
+- **Touches:** `libs/scenaria/provider/**`, `libs/scenaria/concepts/**`, `libs/scenaria/splits/models.ts`, `apps/scenaria/worker/concepts.ts`, `apps/scenaria/worker/runner.ts`, `apps/scenaria/api/**`, `apps/scenaria/hosted/**`, `apps/scenaria/tools/**`, `apps/scenaria/README.md`, `libs/scenaria/concept-layers/**`, `docs/scenaria/design/README.md`, `docs/plans/scenaria-whole-game.md`, `apps/scenaria/tests/**`
 
 **What waits.** The workflow, the words, the setting and the comparison tool can be built now.
 
@@ -306,7 +306,7 @@ New tests use made-up scenes, above all the format plan's `whole-game.json`. No 
 
 **Outcome** A new concept has a reel area with a clear edge on all four sides (Decision 19). **Changes for members** New concepts in the local app show an empty 5 by 3 board where the reels go. Finished concepts stay as they are. The live site stays as it is until its switch.
 
-- **A new version of the concept workflow, `flux-concept/v2`.** It is today's FLUX.1 dev with the line guide that `flux-control/v1` uses: the same edge finder and guidance, at strength 0.45, up to half of the steps, and without the cutout. A concept is 1152 × 672 as today. It needs no permission for redesigns and turns none on.
+- **A new version of the concept workflow, `flux-concept/v2`.** It is today's FLUX.1 dev with the line guide that `flux-control/v1` uses: the same edge finder and the same guidance of 4, with the line guide at strength 0.45 up to half of the steps, and without the cutout. A concept is 1152 × 672 as today. It needs no permission for redesigns and turns none on.
 - **The guide is part of that version,** so a later change to Slice 9 cannot change it. It is flat gray: a dark ground, a lighter frame of 560 × 360 at 296, 150, and in it an opening of 528 × 328 at 312, 166 with 5 by 3 cells and thin dark lines. The app uploads it as it uploads a drawing for a redesign.
 - **The version also decides the words that follow the user's text:** "Straight-on landscape slot game illustration. The frame stands in the center with one side piece to its left and one to its right. Keep all three pieces fully within the picture, each freestanding with a visible gap around it and completely separate. Nothing overlaps them or obscures their feet or edges. The center is a wide flat dark board with exactly 5 columns and 3 rows of straight, evenly spaced cells: five across and three down. Every cell is plain, dark and empty. Leave clear open scenery above the board. No logo, text, letters or numbers anywhere." A job of version 1 keeps today's words and gets no guide, also when it waits or is tried again.
 - **The live site has a switch of its own, off at merge.** Its API writes the version into each new job, and its worker is updated apart from it. An older worker does not know version 2, so without the switch every new concept there would fail after the merge. The order is worker first, then the API. Switched off again, new concepts use version 1. The switch and the order go into `apps/scenaria/hosted/dev/README.md`.
@@ -315,7 +315,7 @@ New tests use made-up scenes, above all the format plan's `whole-game.json`. No 
 - **The splits must still work.** Reel area, Step by step and **Fit grid** should, on reading. In One pass and Combined, the layer model may return the board apart from the frame. Today's code would then put it in the foreground, over the reels. So one concept of version 2 from each of the three new games goes through all three splits. If the board lands over the reels, this slice moves it behind them.
 - **Known limits.** About one board in three shows no full 5 by 3 lines, or is blank. It is still the right box, and the app draws the reels. A text that names a building or a machine may get that instead of a board, which Slice 2b finds.
 
-**Verify** With a stand-in for the image host: a new job in the local app has version 2 with the guide and the new words, and the artwork's record names both. A job of version 1 that waits, runs or is tried again keeps its words and gets no guide. With the switch off, the hosted API writes version 1, and with it on, version 2. A missing line guide is named, as other missing models are. Neither version turns on a redesign. Backup and recovery, with jobs of both versions. A made-up split with the board on a layer of its own keeps it behind the reels. In the real splits the reel area is accepted, the cells that the app draws lie on the painted ones where those show, and the board shows behind the symbols. The comparison page is shown to the owner with the report, without private pictures in the repository. The report says where the pictures are and gives their checksums, for Slice 2b.
+**Verify** With a stand-in for the image host: a new job in the local app has version 2 with the guide and the new words, and the artwork's record names both. A job of version 1 that waits, runs or is tried again keeps its words and gets no guide. With the switch off, the hosted API writes version 1, and with it on, version 2. A missing line guide is named by its own name, as missing models of a split are. Today a concept job names none. Neither version turns on a redesign. Backup and recovery, with jobs of both versions. A made-up split with the board on a layer of its own keeps it behind the reels. In the real splits the reel area is accepted, the cells that the app draws lie on the painted ones where those show, and the board shows behind the symbols. The comparison page is shown to the owner with the report, without private pictures in the repository. The report says where the pictures are and gives their checksums, for Slice 2b.
 
 ### Slice 2b: Check that the reels are bounded
 
@@ -332,7 +332,7 @@ New tests use made-up scenes, above all the format plan's `whole-game.json`. No 
 **Outcome** A new concept can be approved only when something bounds its reels on all four sides (Decision 19). **Changes for members** If nothing does, the concept is made again once, and Chat says why. If the second fails too, the job stops with the reason, and the user can start another.
 
 - [The check](#edge-of-the-reel-area) is code in the worker, with no model and no new permission. It takes the opening and the grid as input, so Slice 19 can use it for other grids and for cells with symbols.
-- **It is measured first,** against what a person said about each picture: on the pictures of Slice 2a with the guide, and on the trial's concepts with this guide, which include five that failed. It may refuse at most one bounded picture in twenty, and it may pass no unbounded one. If it does worse, it only warns.
+- **It is measured first,** against what a person said about each picture: on the pictures of Slice 2a with the guide, and on the trial's concepts with this guide, which include five that failed. The brief of this slice names their place and checksums. It may refuse at most one bounded picture in twenty, and it may pass no unbounded one. If it does worse, it only warns.
 - The concept job gets a second step for the second picture. Between the two, the job keeps only a short note: that the first failed, and why. **A picture that failed is not saved.** So nothing is left behind, and no picture with the image host's workflow in it can be read.
 - **After the second failure the job is blocked with its reason,** as it is today when no reel area is found. The page then offers **Generate again**. On the page of a project that has concepts already, the reason stands in Chat, and **Explore variations** is the way to try again. Older readers know all of this.
 - A small opening is no failure here. Slice 19 measures it.
@@ -590,7 +590,7 @@ New tests use made-up scenes, above all the format plan's `whole-game.json`. No 
 
 - **Status:** proposed
 - **Merge:** on green
-- **Depends on:** Slice 17, scenaria-shared-ui/5
+- **Depends on:** Slice 2b, Slice 17, scenaria-shared-ui/5
 - **Gates:** the owner approves mockup revision 5, screens 1 and 1b
 - **Risk:** data
 - **Touches:** `apps/scenaria/studio/home/**`, `apps/scenaria/studio/plan/**`, `apps/scenaria/api/**`, `apps/scenaria/worker/concepts.ts`, `apps/scenaria/worker/creative.ts`, `libs/scenaria/concepts/**`, `apps/scenaria/tests/plan-game.test.ts`, `apps/scenaria/tests/browser/plan-game.spec.ts`
