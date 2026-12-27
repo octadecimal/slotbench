@@ -222,7 +222,17 @@ test('phone concept review keeps signed-in header on one 49px row at 390px and d
             node.contains(document.elementFromPoint(x, box.top + box.height / 2)));
         }), `${name} uncovered at ${width}px`).toBe(true);
       }
+      for (const account of ['alexandra', 'm'.repeat(64)]) {
+        await page.locator('.concept-review .user-menu > span').evaluate((node, name) => { node.textContent = name; }, account);
+        expect((await page.locator('.concept-review .app-bar').boundingBox())!.height, `bar with ${account} at ${width}px`).toBeLessThanOrEqual(49);
+        await expect(button(page, 'Sign out'), `Sign out beside ${account} at ${width}px`).toBeInViewport({ ratio: 1 });
+      }
     }
+    await page.setViewportSize({ width: 768, height: 1024 });
+    const wide = (await page.locator('.concept-review .app-bar .brand').boundingBox())!;
+    expect((await page.locator('.concept-review .app-location').boundingBox())!.x, 'the divider beside the brand at 768px')
+      .toBeGreaterThanOrEqual(wide.x + wide.width);
+    expect(await page.locator('.concept-review .app-bar .brand').evaluate(node => node.scrollWidth - node.clientWidth), 'the whole brand at 768px').toBe(0);
   } finally {
     await demo.server.close();
   }

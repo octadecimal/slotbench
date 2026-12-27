@@ -17,6 +17,7 @@ body:has(.scenaria) { margin: 0; }
 }
 .brand {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 9px;
   border-radius: 5px;
@@ -45,7 +46,7 @@ body:has(.scenaria) { margin: 0; }
 .prompt-card label { font-weight: var(--font-weight-medium); }
 .prompt-card textarea { width: 100%; min-height: 105px; resize: vertical; }
 .prompt-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; color: var(--color-muted); }
-.prompt-actions > span { flex: 1 1 0; min-width: 0; }
+.prompt-actions > span { flex: 1 1 0; min-width: 88px; }
 .prompt-actions > button { flex: none; white-space: nowrap; margin-left: auto; }
 .workspace-home section > h2 { font-size: var(--text-heading); margin-bottom: 12px; }
 .project-row.button {
@@ -192,6 +193,11 @@ body:has(.scenaria) { margin: 0; }
   .app-location { padding-left: 8px; }
   .app-bar:not(.workbench-bar) .user-menu { gap: 8px; }
   .app-bar:not(.workbench-bar) .user-menu .button { padding-inline: 8px; }
+}
+/* The account's name gives way first, so the bar stays one row. "Generation is disabled" needs a second row. */
+@media (350px <= width < 760px) {
+  .app-bar:not(.workbench-bar):has(.user-menu > span:only-of-type) { flex-wrap: nowrap; }
+  .app-bar:not(.workbench-bar) .app-location { flex-shrink: .1; }
 }
 @media (max-width: 760px) {
   .workspace, .workspace:has(.live-build-status) { grid-template-rows: auto minmax(0, 1fr); }

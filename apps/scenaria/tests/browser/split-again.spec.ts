@@ -61,6 +61,34 @@ async function splitAgain(page: Page, method?: string) {
   await expect(dialog).toHaveCount(0);
 }
 
+test('on a small phone the dialog keeps its focused button in view above the reasons for what’s missing', async ({ page }) => {
+  const stack = await journeyPreview(0, undefined, { split: {} });
+  try {
+    await builtScene(page, stack);
+    stack.models!.missing.set('qwen-image-layered', ['qwen_image_layered_fp8mixed.safetensors']);
+    await page.setViewportSize({ width: 360, height: 640 });
+    await page.locator('.workbench-tools summary').click();
+    await button(page, 'Split again').click();
+    const dialog = page.getByRole('dialog', { name: 'Split the picture again?' });
+    const cancel = dialog.getByRole('button', { name: 'Cancel' });
+    await expect(dialog.locator('em').first()).toBeVisible();
+    expect(await dialog.evaluate(node => node.scrollHeight - node.clientHeight), 'the choices are longer than the window').toBeGreaterThan(0);
+    await expect(cancel).toBeFocused();
+    await expect(cancel).toBeInViewport({ ratio: 1 });
+    const choice = dialog.getByRole('radio', { name: 'Step by step', exact: true });
+    await choice.focus();
+    expect(await choice.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) === node;
+    }), 'a focused choice stays clear of the buttons').toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});
+
 test('the same way again gives a second split to compare, apply, undo and redo', async ({ page }) => {
   const stack = await journeyPreview(0, undefined, { split: {} });
   const { provider } = stack.models!, { run } = provider;
