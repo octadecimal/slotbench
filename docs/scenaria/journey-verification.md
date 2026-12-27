@@ -1519,6 +1519,7 @@ What stays:
   where it came out worst, two splits were tried with four seeds each. Before, the
   left rail was whole in 3 of 8 and no frame was found in 2. After, a frame was found
   in all 6 that still fit the final steps, but its left rail was broken in each.
+  At rest, faint thin lines show along the pieces, on 0.95% of the picture.
 - On one more screen the frame's edit leaves a light band in the background behind
   the upper rail, and on another a dark strip of ground joins the Frame.
 
