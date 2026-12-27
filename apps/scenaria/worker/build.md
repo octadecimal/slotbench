@@ -42,7 +42,8 @@ again.
 - **Left behind.** `filledSides` looks at the split's Foreground. A named object
   is taken off only when little of the Foreground stands on its side of the
   picture's lower half. Something else there, such as a pillar, also counts, and
-  the object then stays in the background.
+  the object then stays in the background. The edit gets the concept itself, because
+  the split can hold a part of the object already.
 - **Copies.** `dropCopies` leaves out each piece of the Foreground that shows the
   same as the background and frame behind it. The limit sits between the copies and
   the real pieces of the [saved splits](../../../docs/scenaria/journey-verification.md#cleaner-layers-for-combined--26-december-2026).
