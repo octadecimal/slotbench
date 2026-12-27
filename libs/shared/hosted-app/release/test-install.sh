@@ -187,6 +187,7 @@ check_app() {
 send mechanaria "$sha" "$order" 11 "$archives/mechanaria.zip"
 check_app mechanaria 3201
 pid=$(systemctl show mechanaria -p MainPID --value)
+[[ -e /proc/$pid/ns/ipc && ! /proc/$pid/ns/ipc -ef /proc/self/ns/ipc ]]
 
 bad=1111111111111111111111111111111111111111
 probe_sha=2222222222222222222222222222222222222222
@@ -207,7 +208,9 @@ fixture("crash", bad, int(order)+1, {"server.ts": b"process.exit(1)"})
 fixture("bad", bad, int(order)+1, {"server.ts": b"setInterval(() => {}, 10000)"})
 test = json.dumps(Path("sandbox_probe.py").read_text())
 prefix = f"""import {{ execFileSync }} from "node:child_process";
-execFileSync("/usr/bin/python3", ["-I", "-c", {test}], {{stdio: ["ignore", "inherit", "inherit", 3]}});
+process.once("SIGUSR2", () => {{
+  execFileSync("/usr/bin/python3", ["-I", "-c", {test}], {{stdio: ["ignore", "inherit", "inherit", 3]}});
+}});
 process.on("SIGTERM", () => {{}});
 """
 with zipfile.ZipFile(source) as src:
@@ -227,7 +230,20 @@ if ! send animatica "$probe_sha" "$((order-1))" 15 "$tmp/probe.zip"; then
 fi
 check_app animatica 3200 "$probe_sha"
 curl -fsSI http://127.0.0.1:3200/ | tr -d '\r' | grep -ix 'Content-Length: 2097152'
+[[ $(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:3200/missing) == 404 ]]
+[[ $(curl -sS -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3200/) == 405 ]]
 [[ $(systemctl show animatica.service -p TimeoutStopUSec --value) == 10s ]]
+# The probe shuts down the inherited listener, so run it only after the HTTP checks.
+invocation=$(systemctl show animatica.service -p InvocationID --value)
+systemctl kill --kill-whom=main --signal=USR2 animatica.service
+for _ in {1..120}; do
+  journalctl "_SYSTEMD_INVOCATION_ID=$invocation" --no-pager -o cat > "$tmp/probe.log"
+  if grep -Fxq 'sandbox probe passed' "$tmp/probe.log"; then break; fi
+  [[ $(systemctl show animatica.service -p InvocationID --value) == "$invocation" ]] || break
+  sleep 1
+done
+grep -Fx 'sandbox probe passed' "$tmp/probe.log" || { cat "$tmp/probe.log"; exit 1; }
+[[ $(systemctl show animatica.service -p InvocationID --value) == "$invocation" ]]
 # The probe ignores SIGTERM. Replacing it must finish inside the receiver's timeout.
 send animatica "$sha" "$order" 12 "$archives/animatica.zip"
 check_app animatica 3200
