@@ -1,8 +1,15 @@
-import { Container, Matrix, Mesh, MeshGeometry, Sprite } from "pixi.js";
+import {
+  Container,
+  Matrix,
+  Mesh,
+  MeshGeometry,
+  Sprite,
+  Texture,
+} from "pixi.js";
 import { momentAt } from "@slotbench/motion";
 import { createRigDrawing } from "@slotbench/motion/pixi";
-import { openPanel, openRig, picturesFor } from "../demo/drawing.js";
-import { fixture, panel, sceneLayers } from "../demo/fixture.js";
+import { openPanel, openRig, picture, picturesFor } from "../demo/drawing.js";
+import { fixture, panel, sceneLayers, size } from "../demo/fixture.js";
 
 function canvas(width: number, height: number) {
   const result = document.createElement("canvas");
@@ -29,11 +36,11 @@ export async function sheet(cut: boolean, times: readonly number[]) {
   return moments;
 }
 
-export async function restDifference() {
-  const layers = sceneLayers();
-  const { motion, rig, clip } = fixture(false);
+export async function restDifference(cut: boolean, outline = false) {
+  const layers = sceneLayers(cut);
+  const { motion, rig, clip } = fixture(cut, outline);
   const app = await openPanel();
-  const textures = picturesFor(false);
+  const textures = picturesFor(cut, 1, outline);
   const context = canvas(panel.width, panel.height).getContext("2d")!;
   const pixels = () => {
     app.render();
@@ -41,7 +48,28 @@ export async function restDifference() {
     return context.getImageData(0, 0, panel.width, panel.height).data;
   };
   for (const layer of layers) {
-    const sprite = new Sprite(textures.get(layer.imageId));
+    let texture = textures.get(layer.imageId);
+    if (cut) {
+      const flat = canvas(size.width, size.height);
+      const art = picture(true, layer.kind === "artwork", 1);
+      const ctx = flat.getContext("2d")!;
+      for (const { region, packed } of rig.parts) {
+        const source = packed!.region;
+        ctx.drawImage(
+          art,
+          source.x,
+          source.y,
+          source.width,
+          source.height,
+          region.x,
+          region.y,
+          region.width,
+          region.height,
+        );
+      }
+      texture = Texture.from(flat);
+    }
+    const sprite = new Sprite(texture);
     const { a, b, c, d, tx, ty } = layer.transform;
     sprite.setFromMatrix(new Matrix(a, b, c, d, tx, ty));
     sprite.tint = layer.tint;
@@ -59,6 +87,61 @@ export async function restDifference() {
   drawing.destroy();
   app.destroy();
   return max;
+}
+
+export function drawingStates() {
+  const parent = new Container();
+  const { rig, motion, clip } = fixture(false);
+  const textures = picturesFor(false);
+  const layers = sceneLayers();
+  const empty = createRigDrawing(parent, textures, rig, []);
+  const emptyChildren = parent.children[0]!.children.length;
+  empty.destroy();
+  const drawing = createRigDrawing(parent, textures, rig, layers);
+  const root = parent.children[0]!;
+  const variantEffects = root.children.map((band) => band.children.length);
+  const moment = momentAt(motion, clip, 0)!;
+  drawing.draw({ ...moment, target: { ...moment.target, id: "other" } });
+  const wrongTarget = root.visible;
+  drawing.draw({ ...moment, parts: [{ id: moment.parts[0]!.id, points: [] }] });
+  const wrongPoints = root.visible;
+  drawing.draw(moment);
+  const valid = root.visible;
+  parent.destroy({ children: true });
+  drawing.destroy();
+  const withoutEffects = new Container();
+  rig.variant = { ...rig.variant };
+  const variantFallback = rig.variant.effects!;
+  delete rig.variant.effects;
+  const plain = createRigDrawing(withoutEffects, textures, rig, layers);
+  const noEffects = withoutEffects.children[0]!.children.map(
+    (band) => band.children.length,
+  );
+  plain.destroy();
+  rig.variant.effects = variantFallback;
+  rig.parts[0]!.region.width -= 1;
+  const partial = createRigDrawing(withoutEffects, textures, rig, layers);
+  const partialEffects = withoutEffects.children[0]!.children.map(
+    (band) => band.children.length,
+  );
+  partial.destroy();
+  rig.parts[0]!.effects = rig.variant.effects!;
+  const explicit = createRigDrawing(withoutEffects, textures, rig, layers);
+  const explicitEffects = withoutEffects.children[0]!.children.map(
+    (band) => band.children.length,
+  );
+  explicit.destroy();
+  withoutEffects.destroy();
+  return {
+    emptyChildren,
+    wrongTarget,
+    wrongPoints,
+    valid,
+    variantEffects,
+    noEffects,
+    partialEffects,
+    explicitEffects,
+  };
 }
 
 export function atlasCoordinates(scale: number) {
@@ -82,10 +165,9 @@ export function atlasCoordinates(scale: number) {
 export async function releaseResources() {
   const app = await openPanel();
   const { rig, clip } = fixture(true);
-  for (const { mesh } of rig.parts) {
-    // Above Pixi's batching threshold, so each part owns real GPU buffers.
-    mesh.vertices.push(...Array.from({ length: 100 }, () => mesh.vertices[0]!));
-  }
+  // Get one batched part and one with dedicated GPU buffers.
+  const { mesh } = rig.parts[0]!;
+  mesh.vertices.push(...Array.from({ length: 100 }, () => mesh.vertices[0]!));
   const moment = momentAt(
     { schemaVersion: 1, rigs: [rig], clips: [clip] },
     clip,
@@ -99,8 +181,22 @@ export async function releaseResources() {
     app.render();
     return drawing;
   };
-  render().destroy();
   const gl = app.canvas.getContext("webgl2")!;
+  let texturesCreated = 0;
+  let framebuffersCreated = 0;
+  const createTexture = gl.createTexture.bind(gl);
+  const createFramebuffer = gl.createFramebuffer.bind(gl);
+  gl.createTexture = () => {
+    texturesCreated++;
+    return createTexture();
+  };
+  gl.createFramebuffer = () => {
+    framebuffersCreated++;
+    return createFramebuffer();
+  };
+  render().destroy();
+  const warmTextures = texturesCreated;
+  const warmFramebuffers = framebuffersCreated;
   const buffers = new Set<WebGLBuffer>();
   const arrays = new Set<WebGLVertexArrayObject>();
   const createBuffer = gl.createBuffer.bind(gl);
@@ -135,6 +231,10 @@ export async function releaseResources() {
     drawing.destroy();
   }
   const result = {
+    warmTextures,
+    warmFramebuffers,
+    newTextures: texturesCreated - warmTextures,
+    newFramebuffers: framebuffersCreated - warmFramebuffers,
     peakBuffers,
     peakArrays,
     buffers: buffers.size,
@@ -153,6 +253,7 @@ const motionProbe = {
   restDifference,
   atlasCoordinates,
   releaseResources,
+  drawingStates,
 };
 declare global {
   interface Window {

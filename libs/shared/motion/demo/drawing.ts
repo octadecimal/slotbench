@@ -16,7 +16,12 @@ import {
   wing,
 } from "./fixture.js";
 
-function picture(cut: boolean, color: boolean, scale: number) {
+export function picture(
+  cut: boolean,
+  color: boolean,
+  scale: number,
+  effect?: "shadow" | "glow",
+) {
   const canvas = document.createElement("canvas");
   const dimensions = cut ? atlas : size;
   canvas.width = dimensions.width * scale;
@@ -54,18 +59,39 @@ function picture(cut: boolean, color: boolean, scale: number) {
     body(packedTorso.x);
     sail(packedWing.x);
   } else {
+    if (effect) ctx.filter = effect === "shadow" ? "blur(1px)" : "blur(1.5px)";
     sail(wing.x);
     body(torso.x);
+    if (effect === "glow") {
+      ctx.filter = "none";
+      ctx.globalCompositeOperation = "destination-out";
+      sail(wing.x);
+      body(torso.x);
+    }
   }
-  return Texture.from(canvas);
+  return canvas;
 }
 
-export function picturesFor(cut: boolean, scale = cut ? 0.5 : 1) {
+export function picturesFor(
+  cut: boolean,
+  scale = cut ? 0.5 : 1,
+  distinctEffects = false,
+) {
   const masks = cut ? packedEffects : effects;
   return new Map([
-    [cut ? "packed" : variant.id, picture(cut, true, scale)],
-    [masks.shadow, picture(cut, false, scale)],
-    [masks.glow, picture(cut, false, scale)],
+    [cut ? "packed" : variant.id, Texture.from(picture(cut, true, scale))],
+    [
+      masks.shadow,
+      Texture.from(
+        picture(cut, false, scale, distinctEffects ? "shadow" : undefined),
+      ),
+    ],
+    [
+      masks.glow,
+      Texture.from(
+        picture(cut, false, scale, distinctEffects ? "glow" : undefined),
+      ),
+    ],
   ]);
 }
 

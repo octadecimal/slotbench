@@ -28,15 +28,21 @@ for (const cut of [false, true]) {
 test("matches scene drawing at rest and keeps atlas coordinates at half size", async ({
   page,
 }) => {
-  const { difference, full, half } = await page.evaluate(async () => {
-    return {
-      difference: await window.motionProbe.restDifference(),
-      full: window.motionProbe.atlasCoordinates(1),
-      half: window.motionProbe.atlasCoordinates(0.5),
-    };
-  });
+  const { difference, outline, cut, full, half } = await page.evaluate(
+    async () => {
+      return {
+        difference: await window.motionProbe.restDifference(false),
+        outline: await window.motionProbe.restDifference(false, true),
+        cut: await window.motionProbe.restDifference(true),
+        full: window.motionProbe.atlasCoordinates(1),
+        half: window.motionProbe.atlasCoordinates(0.5),
+      };
+    },
+  );
   // The two triangulations can round texture interpolation differently in WebGL.
   expect(difference).toBeLessThanOrEqual(4);
+  expect(outline).toBeLessThanOrEqual(4);
+  expect(cut).toBeLessThanOrEqual(4);
   expect(half.width).toBe(full.width / 2);
   expect(half.coordinates).toEqual(full.coordinates);
   expect(half.coordinates.length).toBeGreaterThan(0);
@@ -49,11 +55,55 @@ test("releases GPU buffers and vertex arrays across 40 draws", async ({
     window.motionProbe.releaseResources(),
   );
   expect(result).toEqual({
-    peakBuffers: 6,
-    peakArrays: 2,
+    peakBuffers: 3,
+    peakArrays: 1,
     buffers: 0,
     arrays: 0,
+    warmTextures: expect.any(Number),
+    warmFramebuffers: expect.any(Number),
+    newTextures: 0,
+    newFramebuffers: 0,
     children: 0,
     texturesIntact: true,
   });
+  expect(result.warmFramebuffers).toBeGreaterThan(0);
+  expect(result.warmTextures).toBeGreaterThan(3);
+});
+
+test("handles hidden layers, invalid moments, missing effects and a destroyed parent", async ({
+  page,
+}) => {
+  expect(await page.evaluate(() => window.motionProbe.drawingStates())).toEqual(
+    {
+      emptyChildren: 0,
+      wrongTarget: false,
+      wrongPoints: false,
+      valid: true,
+      variantEffects: [1, 1, 1],
+      noEffects: [0, 0, 1],
+      partialEffects: [0, 0, 1],
+      explicitEffects: [1, 1, 1],
+    },
+  );
+});
+
+test("the demo opens and its slider redraws both rigs", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/demo/");
+  const slider = page.getByRole("slider");
+  await expect(slider).toBeEnabled();
+  const rigs = page.locator("#rigs canvas");
+  await expect(rigs).toHaveCount(2);
+  const pixels = () =>
+    rigs.evaluateAll((items) =>
+      items.map((item) =>
+        item instanceof HTMLCanvasElement ? item.toDataURL() : "",
+      ),
+    );
+  const before = await pixels();
+  await slider.fill("720");
+  await expect(page.locator("#elapsed")).toHaveText("720 ms");
+  expect((await pixels()).every((frame, i) => frame !== before[i])).toBe(true);
+  expect(errors).toEqual([]);
 });

@@ -58,7 +58,7 @@ function patch({ x, y, width, height }: Region, split = x + width / 2) {
   };
 }
 
-export function fixture(cut: boolean) {
+export function fixture(cut: boolean, outline = false) {
   const rig: Rig = {
     target,
     variant,
@@ -90,7 +90,10 @@ export function fixture(cut: boolean) {
             id: "whole",
             pictureId: variant.id,
             region: whole,
-            mesh: patch(whole),
+            mesh: patch(
+              outline ? { x: 1, y: 1, width: 62, height: 46 } : whole,
+              32,
+            ),
           },
         ],
   };
@@ -138,7 +141,7 @@ function placed(x: number, y: number, opacity = 1, rotation = 0): Placement {
   };
 }
 
-export function sceneLayers() {
+export function sceneLayers(pixelAligned = false) {
   const scene: BuiltScene = {
     projectId: "demo",
     sceneId: "demo",
@@ -175,7 +178,7 @@ export function sceneLayers() {
         size: panel,
         safeArea: { x: 4, y: 2, width: 116, height: 108 },
         placements: {
-          kite: placed(59, 53, 0.9, -0.15),
+          kite: placed(59, 53, 0.9, pixelAligned ? 0 : -0.15),
           artwork: placed(0, 0),
           glow: placed(-2, -3, 0.58),
           shadow: placed(5, 7, 0.8),
@@ -191,7 +194,12 @@ export function sceneLayers() {
       symbols: ["sun"],
     },
     variants: [
-      variant,
+      pixelAligned
+        ? {
+            ...variant,
+            crop: { ...variant.crop, region: { x: 6, y: 4, ...size } },
+          }
+        : variant,
       {
         id: "sky",
         assetId: "sky",

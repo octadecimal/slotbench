@@ -72,6 +72,17 @@ const one = "libs/one/game";
 const reader = "libs/shared/reader";
 const animatica = "apps/animatica";
 const motionPixi = "Only apps/animatica/src/live-picture may import";
+const bypasses = [
+  'export * from "../../../libs/shared/motion/src/pixi/index.js";',
+  'export * from "../../../libs/shared/motion/dist/pixi/index.js";',
+  'export * from "../../../libs/shared/motion/dist/../src/pixi/index.js";',
+  'export type Renderer = import("@slotbench/motion/pixi").RigLayer;',
+  "export const load = () => import(`@slotbench/motion/pixi`);",
+  "export const load = (name: string) => import(name);",
+  "export const drawing = require(`@slotbench/motion/pixi`);",
+  "export const load = (name: string) => require(name);",
+  'import drawing = require("@slotbench/motion/pixi"); export { drawing };',
+];
 const cases: readonly (readonly [
   what: string,
   from: string,
@@ -110,7 +121,13 @@ await test("a project imports only its own product and shared libraries", async 
   write("package.json", '{ "name": "temporary", "private": true }');
   write("scripts/ci/tool.js", "export const part = 1;\n");
   write("docs/one/table.js", "export const part = 1;\n");
-  for (const name of ["@nx/devkit", "@nx/eslint-plugin", "eslint", "nx"]) {
+  for (const name of [
+    "@nx/devkit",
+    "@nx/eslint-plugin",
+    "eslint",
+    "nx",
+    "typescript-eslint",
+  ]) {
     link(name, join(lint, "node_modules", name));
   }
   link("@slotbench/lint", lint);
@@ -120,6 +137,19 @@ await test("a project imports only its own product and shared libraries", async 
   project(reader, "shared-reader", "shared");
   project("libs/shared/parts", "shared-parts", "shared");
   project(animatica, "animatica", "animatica");
+  write(
+    `${animatica}/eslint.config.js`,
+    `
+    import tseslint from "typescript-eslint";
+    import { productBoundaries } from "@slotbench/lint/product-boundaries";
+    export default [
+      ...productBoundaries("animatica"),
+      { files: ["**/*.ts"], languageOptions: { parser: tseslint.parser } },
+    ];
+  `,
+  );
+  for (const [i, code] of bypasses.entries())
+    write(`${animatica}/src/bypass-${i}.ts`, code);
   write(
     `${animatica}/src/live-picture.ts`,
     'export * from "@slotbench/motion/pixi";',
@@ -146,7 +176,7 @@ for (const folder of ${JSON.stringify([one, reader])}) {
   }
 }
 const animatica = new ESLint({ cwd: ${JSON.stringify(join(root, animatica))} });
-for (const { filePath, messages } of await animatica.lintFiles(["src/live-picture.ts", "src/forbidden.js", "src/views/live-picture.ts"])) {
+for (const { filePath, messages } of await animatica.lintFiles(["src/live-picture.ts", "src/forbidden.js", "src/views/live-picture.ts", "src/bypass-*.ts"])) {
   found[filePath.replaceAll("\\\\", "/").split("/src/").at(-1)] = messages.map(({ message }) => message);
 }
 console.log("found" + JSON.stringify(found));
@@ -166,6 +196,13 @@ console.log("found" + JSON.stringify(found));
     "only the Animatica app's live-picture module can import drawing",
     () => {
       assert.deepEqual(found["live-picture.ts"], []);
+      for (const [i, code] of bypasses.entries())
+        assert.ok(
+          found[`bypass-${i}.ts`]?.some((message) =>
+            message.includes(motionPixi),
+          ),
+          code,
+        );
       assert.match(found["forbidden.js"]?.[0] ?? "", new RegExp(motionPixi));
       assert.match(
         found["views/live-picture.ts"]?.[0] ?? "",

@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { dirname, relative, resolve, sep } from "node:path";
 import { readCachedProjectGraph, workspaceRoot } from "@nx/devkit";
 import nx from "@nx/eslint-plugin";
 import type { Rule } from "eslint";
@@ -18,13 +18,28 @@ const motionDrawing: Rule.RuleModule = {
       "apps/animatica/src/live-picture.ts",
     );
     if (resolve(context.filename) === allowed) return {};
-    const source = "/^@slotbench\\/motion\\/pixi(\\/|$)/";
+    const motion = resolve(workspaceRoot, "libs/shared/motion");
     const report = (node: Rule.Node) =>
       context.report({ node, messageId: "entry" });
     return {
-      [`:matches(ImportDeclaration, ExportNamedDeclaration, ExportAllDeclaration, ImportExpression)[source.value=${source}]`]:
-        report,
-      [`CallExpression[callee.name="require"][arguments.0.value=${source}]`]:
+      ':matches(ImportDeclaration, ExportNamedDeclaration, ExportAllDeclaration, ImportExpression) > Literal.source, CallExpression[callee.name="require"] > Literal.arguments'(
+        node: Rule.Node,
+      ) {
+        if (node.type !== "Literal" || typeof node.value !== "string") return;
+        const source = node.value;
+        if (/^@slotbench\/motion\/pixi(?:\/|$)/.test(source)) {
+          report(node);
+        } else if (/^(?:\.{1,2}[\\/]|[\\/]|[a-z]:[\\/])/i.test(source)) {
+          const path = relative(
+            motion,
+            resolve(dirname(context.filename), source),
+          )
+            .split(sep)
+            .join("/");
+          if (/^(?:src|dist)\/pixi(?:[/.]|$)/.test(path)) report(node);
+        }
+      },
+      'ImportExpression:not([source.type="Literal"]), CallExpression[callee.name="require"]:not([arguments.0.type="Literal"]), TSImportType, TSExternalModuleReference':
         report,
     };
   },
