@@ -551,13 +551,29 @@ export function propDirection({ name, region }: Pick<Subject, 'name' | 'region'>
     + (!identity && direction.setting ? ` It is a keepsake that symbolizes this theme: ${direction.setting}` : '');
 }
 
+// What hangs over a frame or stands before it. A part such as "bound with rope" or "with carved leaves" is the frame's own.
+const covering = new RegExp('\\b(?:cover|overgrow|drap|hang|hung|hid|obscur|cloak|cling|climb|creep|trail|twin|wrap|spill|dangl|droop|lean|perch|sit|stand|rest|lie|lying|grow|peek|buried|dusted)'
+  + '|\\b(?:in front|over|across|atop|on top|behind|beneath|under|before|between)\\b', 'i');
+const loose = /\b(?:leaves|foliage|ivy|vines?|moss|snow|icicles?|branch(?:es)?|flowers?|blossoms?|seaweed|cobwebs?)\b/i;
+const shaped = /\b(?:carved|engraved|etched|sculpted|embossed|painted|inlaid|cast)\b/i;
+
+/** What the concept's text calls the frame, without what isn't a part of it. Nothing when even its name says that something covers it. */
+function bareFrame(finish: string) {
+  const foreign = (part: string) => covering.test(part) || (loose.test(part) && !shaped.test(part))
+    || (new RegExp(`^ (?:with|and|featuring) ${newObject}`, 'i').test(part) && !finishDetail(part.trim()));
+  const [, name = '', details = ''] = /^(.*?\bframe\b)(.*)$/i.exec(namedFrame(finish)) ?? [];
+  if (foreign(name)) return '';
+  const parts = details.split(/(?= (?:with|and|featuring) )/i), end = parts.findIndex(foreign);
+  return name + parts.slice(0, end < 0 ? parts.length : end).join('');
+}
+
 /**
  * The words for one hidden area of a split's layer. A model paints whatever it reads, so they name only what
  * belongs there. Without a layer of its own, the frame is a part of the Background.
  */
 export function fillDirection(layer: FillLayer, framed: boolean, artDirection: string) {
   const { setting, finish } = readDirection(artDirection);
-  if (layer === 'frame') return completionWords(finish);
+  if (layer === 'frame') return completionWords(bareFrame(finish));
   if (layer === 'panel') {
     const style = artStyle.exec(artDirection.replace(/\s+/g, ' '))?.[0], painted = style ? ` ${style.charAt(0).toUpperCase() + style.slice(1)}.` : '';
     return `One plain, continuous panel surface, evenly lit. Its material, color, light and fine texture run on through the whole area.${painted}`;

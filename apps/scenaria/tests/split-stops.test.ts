@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import test from 'node:test';
 import { MissingReference, publishResult, snapshot, submitJob } from '../../../libs/scenaria/jobs/index.ts';
 import { freezeRetry, requestRefinement } from '../../../libs/scenaria/refinements/index.ts';
@@ -10,7 +9,7 @@ import { concepts, splitAgain } from '../../../libs/scenaria/concepts/index.ts';
 import { creativeWorker } from '../worker/creative.ts';
 import { SplitProgress } from '../../../libs/scenaria/splits/index.ts';
 import { checkMethod } from '../../../libs/scenaria/splits/models.ts';
-import { builtScene, splitSetup, type SplitSetup } from './split-setup.ts';
+import { builtScene, savedFile, splitSetup, type SplitSetup } from './split-setup.ts';
 
 void test('a concept with no reel area stops at once, with the reason and another way to go', async t => {
   const f = await splitSetup(t, { method: 'one-pass', frameless: true });
@@ -97,11 +96,6 @@ void test('an interrupted stage resumes with its own seed, and no finished stage
   assert.equal(f.calls.at(-1)!.seed, seed);
 });
 
-/** The file of a picture that the build saved. */
-function savedFile(f: SplitSetup, id: string) {
-  const row = f.db.read(tx => tx.get('SELECT batch, slot FROM artwork_files WHERE project=? AND id=?', f.projectId, id))!;
-  return join(f.root, String(row.batch), String(row.slot));
-}
 const saved = (f: SplitSetup) => SplitProgress.parse(f.job().checkpoint);
 
 for (const [when, stages, damage] of [

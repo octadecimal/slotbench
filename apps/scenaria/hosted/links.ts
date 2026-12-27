@@ -45,6 +45,12 @@ export function validateRepair(tx: Snapshot, { projectId, payload }: Job, result
     || result.repaired.conceptId !== split.conceptId || result.repaired.method !== split.method) {
     throw new RecoveryError('Corrected split does not match its job');
   }
+  // Only the layers' records name the picture that the model painted for a fill.
+  const [named, ...others] = Object.values(result.repaired.layers).map(id => findArtwork(tx, projectId, id)?.settings.fill);
+  if (others.some(other => other !== named)
+    || (result.fill ? typeof named !== 'string' || findArtwork(tx, projectId, named)?.variant.assetId !== 'split-fill' : named !== undefined)) {
+    throw new RecoveryError('Filled split does not match its picture');
+  }
 }
 
 export function validateJournal(tx: Snapshot, projects: Index, revisions: Index) {

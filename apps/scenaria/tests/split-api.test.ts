@@ -280,7 +280,14 @@ void test('a fill is asked for where something is hidden, and refused with the r
   assert.equal(started.statusCode, 201);
   assert.equal(bodyOf(await ask({}), JobView).id, bodyOf(started, JobView).id, 'a lost reply');
   while (!(await list()).repairs.length) assert.ok(await f.turn());
-  assert.deepEqual((await list()).repairs.map(({ layer, fill }) => [layer, fill]), [['frame', true]]);
+  const { repairs: [repair] } = await list();
+  assert.deepEqual([repair!.layer, repair!.fill], ['frame', true]);
+  // Once the scene shows other layers, marks from before say so first, and an answered request keeps its answer.
+  const scenePath = '/projects/' + f.project.projectId + '/scene';
+  const { scene } = z.object({ scene: BuiltScene }).parse((await f.request(scenePath)).json());
+  assert.equal((await f.request(scenePath + '/commands', { command: { target: 'reels', edit: swapTo(scene, repair!, {}), commandId: 'swap', expectedRevision: revisionId } })).statusCode, 201);
+  for (const change of [{}, { marks: [mark(122, 90)] }]) assert.equal((await ask({ requestId: 'late', ...change })).statusCode, 409);
+  assert.equal(bodyOf(await ask({}), JobView).id, bodyOf(started, JobView).id);
 });
 
 void test('the hosted app refuses to split a scene again or to fill a layer', async t => {

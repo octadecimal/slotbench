@@ -19,12 +19,18 @@ export function marksFit(size: Dimensions, marks: Marks) {
   return withinBrushBudget(brush(size, marks), whole(size), 'cutout-v2');
 }
 
-/** Where the marks keep and remove, with a soft edge. A later mark wins over an earlier one. */
-export function paint(size: Dimensions, marks: Marks) {
+/** The pixels under the brush, 1 where the marks keep and where they remove. A later mark wins over an earlier one. */
+export function brushed(size: Dimensions, marks: Marks) {
   const alpha = new Uint8Array(size.width * size.height);
   const painted = guidance(brush(size, marks), { sourceId: 'concept', maskId: 'coverage', region: whole(size), alpha }, whole(size));
-  const channel = (c: number) => soften(alpha.map((_, i) => painted[i * 3 + c] ? 1 : 0), size);
+  const channel = (c: number) => alpha.map((_, i) => painted[i * 3 + c] ? 1 : 0);
   return { keep: channel(1), remove: channel(2) };
+}
+
+/** Where the marks keep and remove, with a soft edge. */
+export function paint(size: Dimensions, marks: Marks) {
+  const { keep, remove } = brushed(size, marks);
+  return { keep: soften(keep, size), remove: soften(remove, size) };
 }
 
 /** The Frame's coverage once the reel mask has cut it, as `splitLayers` does. */

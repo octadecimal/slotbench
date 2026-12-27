@@ -37,7 +37,11 @@ const isActive = (tx: Snapshot, job: Job) => !!job.claim && !!currentClaim(tx, {
 async function marked(db: Database, store: ReturnType<typeof artworkStore>, { projectId, payload }: Job) {
   const asked = RepairSplit.parse(payload);
   const found = db.read(tx => markedLayers(tx, scope(tx, projectId), asked));
-  const saved = await savedPictures(() => readSplit(store, projectId, found.shown));
+  const saved = await savedPictures(async () => {
+    // A fill's records name the shown layers too, so a lost one stops the job before the model is asked.
+    if (asked.fill) await Promise.all(Object.values(found.shown.layers).map(id => store.read(projectId, id)));
+    return readSplit(store, projectId, found.shown);
+  });
   return saved && { ...found, asked, saved };
 }
 
@@ -97,11 +101,12 @@ export function repairHandler(db: Database, root: string, allowed: boolean): Han
     // A mask of its own, also when its pixels are the same, tells a scene with these layers from any other.
     const { reelMask } = input;
     const repaired = saveSplit(shown.method, shown.conceptId, { ...input, reelMask: { ...reelMask, pixels: reelMask.pixels.slice() } }, layers, files);
-    const { publish } = await layerRecords(store, projectId, repaired, layers, files,
-      name => db.read(tx => getArtwork(tx, projectId, shown.layers[name]!).variant.assetId), { repairs: of, ...model && { fill: model.id } });
+    const records = await savedPictures(() => layerRecords(store, projectId, repaired, layers, files,
+      name => db.read(tx => getArtwork(tx, projectId, shown.layers[name]!).variant.assetId), { repairs: of, ...model && { fill: model.id } }));
+    if (!records) return { kind: 'blocked', reason: 'invalid_artwork' };
     return advance(null, 1, (tx, { projectId, id }) => {
       model?.insert(tx);
-      for (const insert of publish) insert(tx);
+      for (const insert of records.publish) insert(tx);
       publishResult(tx, projectId, id, { kind: 'repair', of, layer, ...fill && { fill }, repaired });
       appendChat(tx, projectId, id, { kind: 'summary', text: `The ${repairName(asked)} is ready. The scene hasn’t changed. `
         + `Select ${layer === 'reels' ? 'Runtime reels' : `the ${repairLayerText[layer]}`} and compare the candidate to use it.${note}` });
@@ -132,13 +137,14 @@ export function repairHandler(db: Database, root: string, allowed: boolean): Han
     const { regions, prompt } = operation, { original, processing, seed, settings = {} } = made, id = randomUUID();
     const filled = fillLayer(saved.input, layer, marks, rgba);
     if (!filled || filled.share < unchanged) return { kind: 'blocked', message: 'The image model left the marked area nearly as it was. Try again for another result, or mark a different area.' };
-    const insert = await store.stagePublication(job.projectId, {
+    const insert = await savedPictures(() => store.stagePublication(job.projectId, {
       variant: { id, assetId: 'split-fill', sourceId: id, pivot: { x: dimensions.width / 2, y: dimensions.height / 2 },
         crop: { source: dimensions, output: dimensions, region: { x: 0, y: 0, ...dimensions } } },
       workflow, provider, model, prompt, settings: Artwork.shape.settings.parse(JSON.parse(JSON.stringify({ layer, regions, processing, seed, settings }))),
       references: [...new Set([shown.conceptId, ...Object.values(shown.layers)])], derivatives: [],
-    }, [{ id, bytes: original }]);
-    return save(job, found, filled, '', { id, insert });
+    }, [{ id, bytes: original }]));
+    if (!insert) return { kind: 'blocked', reason: 'invalid_artwork' };
+    return save(job, found, filled, filled.smooth ? ' A part of the filled area is unusually smooth, so compare it with the scenery around it.' : '', { id, insert });
   }
 
   return {

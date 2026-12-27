@@ -84,6 +84,20 @@ test('a missing model is named beside the marks, and an app that doesn’t split
     await expect(page.getByText('Needs FLUX.1 Kontext, which isn’t installed on the computer that runs ComfyUI.')).toBeVisible();
     await expect(marks(page).locator('polyline')).toHaveCount(1);
     await expect(chat(page).getByText('Local fill requested')).toHaveCount(0);
+    // A mark made while the request is on its way keeps the marks open, and closing them later still gives focus back.
+    stack.models!.missing.clear();
+    let answer = () => {};
+    const answered = new Promise<void>(resolve => { answer = resolve; });
+    await page.route('**/splits/repairs', async route => { await answered; await route.continue(); });
+    await button(page, 'Fill marked area').press('Enter');
+    await draw(page, [.215, .55], [.215, .58]);
+    answer();
+    await expect(chat(page).getByText('Local fill requested for the Frame')).toBeVisible();
+    await expect(button(page, 'Undo mark')).toBeEnabled();
+    await expect(marks(page).locator('polyline')).toHaveCount(2);
+    await button(page, 'Done reviewing').press('Enter');
+    await expect(marks(page)).toHaveCount(0);
+    await expect(button(page, 'Local fill')).toBeFocused();
     await page.route('**/session', async route => {
       const response = await route.fetch();
       const session = z.looseObject({}).parse(await response.json());

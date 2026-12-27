@@ -1898,8 +1898,9 @@ New since Slice 9a, on every three-layer scene in the local app:
 
 | Name | What the artist can do | Proof |
 | --- | --- | --- |
-| `layer-fill` | "Local fill" on the Background, the Panel or the Frame shows that layer with the part that the scene shows shaded. "Fill" and "Erase" mark a hidden area, with a mouse or a finger. "Fill marked area" changes only hidden pixels, and the scene at rest stays. | `split-fill 1`, `3`; `split-fill.test`: "changes only what is hidden", "a soft edge" |
+| `layer-fill` | "Local fill" on the Background, the Panel or the Frame shows that layer with the part that the scene shows shaded. "Fill" and "Erase" mark a hidden area, with a mouse or a finger. "Fill marked area" changes every hidden pixel that shows as marked and no other, and the scene at rest stays. | `split-fill 1`, `3`; `split-fill.test`: "changes every marked pixel", "changes only what is hidden", "a soft edge" |
 | `layer-fill-refused` | Marks with nothing hidden under them, and a missing model, are refused with the reason, and the marks stay. A result that leaves the area nearly as it was makes no candidate, and Chat says so. Another try uses another seed. | `split-fill 1`, `2`; `split-fill.test`: "marks on what the scene shows" |
+| `layer-fill-smooth` | A fill of the Background that leaves a smooth rectangle amid texture, where there was none, is ready all the same. Chat adds: "A part of the filled area is unusually smooth, so compare it with the scenery around it." | `split-fill.test`: "smoother than the scenery", "unusually smooth" |
 | `layer-fill-compare` | A filled candidate is compared, applied, undone, restored and reopened as a corrected edge is, and belongs to its split. | `split-fill 1`; `split-fill.test`: "a gap in the Frame", "belongs to its own split" |
 | `layer-fill-hosted` | An app that doesn't split offers no "Local fill" on a split's layer, and its server refuses one. | `split-fill 2`; `split-api.test`: "or to fill a layer" |
 
@@ -1923,7 +1924,7 @@ every scene with props (Plan, Owner): `scene-light`, `flag-tight-crop`,
 `repair-color`, `repair-material`, `repair-shape`, `repair-shape-fallback`,
 `repair-shape-again`, `repair-compare-methods`, `repair-compare-apply` and
 `repair-upgrade`. `flag-smooth-patch` comes only from a background retry. On a
-three-layer scene the artist compares a fill before using it.
+three-layer scene, `layer-fill-smooth` replaces it.
 
 ### Kept
 

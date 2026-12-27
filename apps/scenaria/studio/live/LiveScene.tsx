@@ -521,7 +521,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
           if (!current.drawing && current.marks.length === change.marks.length) return;
           return { ...current, confirmed: new Set(current.confirmed).add(change.marks.at(-1)!) };
         });
-        if (correction) returnFocus();
+        if (correction) setLeaving(true);
         return;
       }
       write(previous => {
@@ -688,6 +688,13 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     setReturning(edgeInvoker.current?.control ?? 'scene');
     edgeInvoker.current = undefined;
   };
+  // Once its marks are sent, a review closes at once, or later when the artist has marked more in the meantime.
+  const [leaving, setLeaving] = useState(false);
+  useEffect(() => {
+    if (!leaving || mode?.kind === 'mask') return;
+    setLeaving(false);
+    if (edgeInvoker.current) returnFocus();
+  }, [leaving, mode]);
   const steady = !pending && controller.editable;
   useEffect(() => {
     if (returning === undefined || !steady) return;

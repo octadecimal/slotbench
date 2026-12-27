@@ -137,14 +137,19 @@ every layer again.
   the layer with everything behind it.
 - A Frame uses Kontext, `flux-frame-fill/v1`. Local fill paints scenery or the
   object there. Kontext sees the Frame alone on gray, without what it has at the
-  marks, and completes it. Gray that it leaves joined to the gray outside the
-  marks fills nothing, so a gap can stay. A plain Frame of the same middle gray
-  could lose a part that way.
+  marks, and completes it. Where it leaves the gray, a gap stays. A plain Frame of
+  the same middle gray could lose a part that way. The request names the frame
+  without what the concept's text says covers it or stands before it.
+
+A fill changes the hidden pixels under the brush and no other. Its edge is soft only
+on the inside.
 
 The model's picture is matched to the shade around the area. Behind the
 Foreground's soft edge a fill takes only colors that keep the scene at rest within
 one level, so a thin line of the old edge can stay. A result that changes less
-than 5% of the marked pixels stops the job and saves no candidate. Each request
+than 5% of the marked pixels stops the job and saves no candidate. When a Background
+gets a [smooth patch](../../../libs/scenaria/assessment/README.md) that it didn't have,
+Chat says so with the candidate. Each request
 has a new seed. The result is a repair with `fill: true`, and the model's own
 picture is saved as artwork `split-fill`, which the layers' records name.
 

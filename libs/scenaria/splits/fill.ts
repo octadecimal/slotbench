@@ -1,9 +1,10 @@
 // Paints hidden areas of one layer of a saved split. `splitLayers` then makes every layer again from the new fills.
-import { connectedTo, grow, matchColors } from '../concept-layers/assembly.ts';
+import { assessPlate } from '../assessment/index.ts';
+import { connectedTo, grow, matchColors, shrink, soften } from '../concept-layers/assembly.ts';
 import { scale, splitLayers, type Layers, type LayersInput, type Picture } from '../concept-layers/index.ts';
-import type { Dimensions } from '../contracts/index.ts';
+import type { Dimensions, Region } from '../contracts/index.ts';
 import { fillArea, fillRegions } from './fill-area.ts';
-import { colorsOf, paint, type Marks } from './repair.ts';
+import { brushed, colorsOf, type Marks } from './repair.ts';
 import type { FillLayer } from './saved.ts';
 
 const names = ['background', 'panel', 'frame', 'foreground'] as const;
@@ -18,10 +19,10 @@ function drawn(layers: Layers, last: typeof names[number]) {
   return out;
 }
 
-/** How strongly the marks ask for a fill at each pixel that can have one. */
+/** How strongly to fill each pixel: only those under the brush, a little less along its edge, but never so little that a small mark is lost. */
 function wanted(layers: Layers, mask: Uint8Array, layer: FillLayer, marks: Marks) {
-  const hidden = fillArea(layer, { ...layers, mask });
-  return paint(layers.size, marks).keep.map((value, i) => hidden[i] ? value : 0);
+  const hidden = fillArea(layer, { ...layers, mask }), { keep } = brushed(layers.size, marks);
+  return soften(keep, layers.size).map((value, i) => keep[i] && hidden[i] ? Math.max(value, 128) : 0);
 }
 
 /** What is behind a Frame shown alone. An image model leaves it where no frame belongs. */
@@ -47,16 +48,33 @@ export function fillRequest(input: LayersInput, layer: FillLayer, marks: Marks) 
   return { source: layer === 'frame' ? frameAlone(layers.frame!, area) : drawn(layers, layer), regions: fillRegions(grow(area, size, 6), size) };
 }
 
-/** Where the model painted no frame: its empty backdrop, with the blurred rim, as far as it joins the one outside the marks. */
-function leftEmpty(painted: Uint8Array, frame: Uint8Array, inside: Uint8Array, size: Dimensions) {
-  const plain = inside.map((_, i) => [0, 1, 2].every(c => Math.abs(painted[i * 4 + c]! - empty) <= 14) ? 1 : 0);
-  return grow(connectedTo(plain, plain.map((value, i) => value && !inside[i] && !frame[i * 4 + 3] ? 1 : 0), size), size, 2);
+/**
+ * Where the model painted no frame. Every cleared pixel that kept the backdrop's gray is empty. So is the blurred rim
+ * around an even patch of them, or around the backdrop outside the marks. A silver rail has some of that rim's grays too.
+ */
+function leftEmpty(painted: Uint8Array, frame: Uint8Array, cleared: Uint8Array, inside: Uint8Array, size: Dimensions) {
+  const gray = (by: number) => Uint8Array.from(cleared, (_, i) => [0, 1, 2].every(c => Math.abs(painted[i * 4 + c]! - empty) <= by) ? 1 : 0);
+  const kept = gray(4).map((value, i) => value && cleared[i] ? 1 : 0), even = shrink(kept, size, 1), plain = gray(14);
+  const anchors = plain.map((value, i) => even[i] || (value && !inside[i] && !frame[i * 4 + 3]) ? 1 : 0);
+  return grow(connectedTo(plain, anchors, size), size, 2).map((value, i) => value || kept[i] ? 1 : 0);
+}
+
+/** Whether the filled Background has a patch that is smooth amid texture, where it had none. */
+function smoother(before: Uint8Array, after: Uint8Array, regions: Region[], size: Dimensions) {
+  const x = Math.min(...regions.map(r => r.x)), y = Math.min(...regions.map(r => r.y));
+  const filled = { x, y, width: Math.max(...regions.map(r => r.x + r.width)) - x, height: Math.max(...regions.map(r => r.y + r.height)) - y };
+  const patches = (rgba: Uint8Array) => assessPlate({ source: size, concept: null, plate: { dimensions: size, rgba: rgba.slice() }, occluded: [filled] })
+    .flatMap(({ category, region }) => category === 'smooth-patch' ? [region] : []);
+  const shared = (a: Region, b: Region) => Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x))
+    * Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+  const old = patches(before);
+  return patches(after).some(patch => !old.some(was => shared(patch, was) >= patch.width * patch.height / 2));
 }
 
 /**
  * The layers with the model's picture in the marked areas, and what `splitLayers` was given for them. The scene
- * at rest stays within one level of what it was. `share` is how much of the marked area changed, from 0 to 1.
- * Nothing when no mark is on a hidden area.
+ * at rest stays within one level of what it was. `share` is how much of the marked area changed, from 0 to 1, and
+ * `smooth` whether a Background got a patch without detail. Nothing when no mark is on a hidden area.
  */
 export function fillLayer(input: LayersInput, layer: FillLayer, marks: Marks, picture: Uint8Array) {
   const request = fillRequest(input, layer, marks);
@@ -68,7 +86,7 @@ export function fillLayer(input: LayersInput, layer: FillLayer, marks: Marks, pi
   // A model repaints the whole picture a little, so its shade is matched to what is around the areas.
   const painted = matchColors(picture, request.source, inside, size);
   const marked = wanted(before, scale(input.reelMask, size, 1), layer, marks);
-  const bare = layer === 'frame' ? leftEmpty(picture, before.frame!, inside, size) : undefined;
+  const bare = layer === 'frame' ? leftEmpty(picture, before.frame!, marked.map(value => value ? 1 : 0), inside, size) : undefined;
   const weight = marked.map((value, i) => bare?.[i] ? 0 : value);
   const rest = drawn(before, 'foreground');
   const after = drawn(splitLayers(withFill(input, before, layer, weight, painted, size)), 'foreground');
@@ -77,7 +95,8 @@ export function fillLayer(input: LayersInput, layer: FillLayer, marks: Marks, pi
   const filled = withFill(input, before, layer, kept, painted, size), layers = splitLayers(filled);
   const old = before[layer]!, now = layers[layer]!;
   const changed = marked.filter((value, i) => value && [0, 1, 2, 3].some(c => Math.abs(old[i * 4 + c]! - now[i * 4 + c]!) > 8)).length;
-  return { input: filled, layers, share: changed / marked.filter(Boolean).length };
+  return { input: filled, layers, share: changed / marked.filter(Boolean).length,
+    smooth: layer === 'background' && smoother(old, now, request.regions, size) };
 }
 
 function withFill(input: LayersInput, { foreground }: Layers, layer: FillLayer, weight: Uint8Array, painted: Uint8Array, size: Dimensions): LayersInput {
