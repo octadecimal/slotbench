@@ -246,6 +246,7 @@ function page(product?: Product, index = 0) {
 <meta name="twitter:title" content="${title}">
 <meta name="twitter:description" content="${description}">
 <link rel="icon" type="image/png" sizes="32x32" href="/assets/slotbench-mark-32.png">
+<link rel="icon" type="image/svg+xml" href="/assets/${product?.mark ?? "slotbench-mark.svg"}">
 <link rel="apple-touch-icon" sizes="180x180" href="/assets/slotbench-mark-180.png">
 <link rel="preload" href="/fonts/outfit-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="expect" href="#access" blocking="render">

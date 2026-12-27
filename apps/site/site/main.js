@@ -4,15 +4,20 @@ const SLIDE = 5.2;
 const FINISHED = 4.6;
 const POSTER = 3;
 const root = document.documentElement;
-const product = productOf(location.href);
+root.classList.add('js');
+const product = root.dataset.product;
 
 /** @param {string} url */
 function productOf(url) {
-  return ORDER.find((id) => new URL(url, location.href).pathname === '/'+id);
+  const { origin, pathname } = new URL(url, location.href);
+  return origin === location.origin ? ORDER.find((id) => pathname === '/'+id) : undefined;
 }
 
 /** @param {string} url */
-const isHome = (url) => new URL(url, location.href).pathname === '/';
+function isHome(url) {
+  const { origin, pathname } = new URL(url, location.href);
+  return origin === location.origin && pathname === '/';
+}
 
 /** @param {Element} element @param {number} least */
 function showing(element, least) {
@@ -139,6 +144,7 @@ function player(box, id) {
   let clip = null;
   let current = 0;
   let held = still.matches;
+  let visitorPaused = false;
   let requested = false;
   let onScreen = false;
   let active = true;
@@ -148,6 +154,7 @@ function player(box, id) {
   let playPending = false;
   let frame = 0;
   let paintedFrame = 0;
+  let confirmedFrame = false;
   let reveal = 0;
   /** @type {number | null} */
   let seek = POSTER;
@@ -201,21 +208,28 @@ function player(box, id) {
 
   /** @param {number} time */
   function revealFrame(time) {
+    confirmedFrame = false;
     if (typeof video.requestVideoFrameCallback !== 'function') return;
     if (paintedFrame) video.cancelVideoFrameCallback(paintedFrame);
     // Keep the matching 3 s poster through source assignment and the initial seek.
     paintedFrame = video.requestVideoFrameCallback(function ready(_now, metadata) {
-      if (Math.abs(metadata.mediaTime - time) > 0.15) {
+      if (metadata.mediaTime + 0.15 < time) {
         paintedFrame = video.requestVideoFrameCallback(ready);
         return;
       }
       paintedFrame = 0;
-      video.classList.add('painted');
+      confirmedFrame = true;
+      revealDecodedFrame();
     });
   }
 
   function revealDecodedFrame() {
-    if (typeof video.requestVideoFrameCallback === 'function' || video.classList.contains('painted')) return;
+    if (seek !== null || video.seeking || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA ||
+      video.classList.contains('painted')) return;
+    if (typeof video.requestVideoFrameCallback === 'function') {
+      if (confirmedFrame) video.classList.add('painted');
+      return;
+    }
     const source = clip;
     // Older WebKit exposes seek completion but no video frame callback.
     requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -259,9 +273,10 @@ function player(box, id) {
     // Some browsers defer metadata until play() is called. Only the seek waits.
     if (seek !== null && video.readyState >= HTMLMediaElement.HAVE_METADATA) {
       if (!video.classList.contains('painted')) revealFrame(seek);
-      video.currentTime = seek;
+      if (video.currentTime !== seek) video.currentTime = seek;
       seek = null;
     }
+    revealDecodedFrame();
     if (held) {
       paint();
     } else if (!playPending && video.paused) {
@@ -271,6 +286,7 @@ function player(box, id) {
         if (attempt === playAttempt) playPending = false;
       }, () => {
         if (attempt !== playAttempt) return;
+        failed = true;
         held = true;
         sync();
       });
@@ -281,6 +297,7 @@ function player(box, id) {
   function go(index) {
     requested = true;
     failed = false;
+    visitorPaused = false;
     held = still.matches;
     show(index);
     seek = index * SLIDE + (still.matches ? FINISHED : 0);
@@ -301,32 +318,31 @@ function player(box, id) {
   button.addEventListener('click', () => {
     requested = true;
     failed = false;
-    held = !held;
+    visitorPaused = !held;
+    held = visitorPaused;
     sync();
   });
 
   video.addEventListener('loadedmetadata', sync);
-  video.addEventListener('loadeddata', revealDecodedFrame);
-  video.addEventListener('seeked', () => {
+  video.addEventListener('loadeddata', sync);
+  video.addEventListener('seeked', sync);
+  video.addEventListener('playing', () => {
     revealDecodedFrame();
-    sync();
+    if (!frame) loop();
   });
-  video.addEventListener('playing', () => { if (!frame) loop(); });
   video.addEventListener('pause', () => { cancelAnimationFrame(frame); frame = 0; });
   video.addEventListener('error', () => {
     if (typeof clip !== 'string') return;
-    URL.revokeObjectURL(clip);
-    clip = null;
+    clearClip();
     failed = true;
     held = true;
-    seek = current === 0 ? POSTER : current * SLIDE;
-    video.classList.remove('painted');
+    seek = still.matches ? current * SLIDE + FINISHED : current === 0 ? POSTER : current * SLIDE;
     sync();
   });
 
   still.addEventListener('change', () => {
     if (still.matches) held = true;
-    else if (!requested && !failed) held = false;
+    else if (!visitorPaused && !failed) held = false;
     sync();
     paint();
   });
@@ -348,21 +364,26 @@ function player(box, id) {
     });
   }
 
-  addEventListener('pagehide', () => {
-    active = false;
-    reveal += 1;
+  function clearClip() {
     pause();
     if (clip instanceof AbortController) clip.abort();
-    if (typeof clip === 'string') {
-      seek ??= video.readyState >= HTMLMediaElement.HAVE_METADATA ? video.currentTime : POSTER;
-      URL.revokeObjectURL(clip);
-    }
+    if (typeof clip === 'string') URL.revokeObjectURL(clip);
     clip = null;
     if (paintedFrame) video.cancelVideoFrameCallback(paintedFrame);
     paintedFrame = 0;
+    confirmedFrame = false;
     video.classList.remove('painted');
     video.removeAttribute('src');
     video.load();
+  }
+
+  addEventListener('pagehide', () => {
+    active = false;
+    reveal += 1;
+    if (typeof clip === 'string') {
+      seek ??= video.readyState >= HTMLMediaElement.HAVE_METADATA ? video.currentTime : POSTER;
+    }
+    clearClip();
   });
   addEventListener('pageshow', (event) => {
     if (!event.persisted) return;
@@ -370,7 +391,6 @@ function player(box, id) {
     afterMove();
   });
 
-  root.classList.add('js');
   label();
   paint();
   afterMove();
