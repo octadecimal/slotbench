@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom';
 import { Frame } from './Frame.tsx';
 import { PromptForm } from './PromptForm.tsx';
 import { Id } from '../../../../libs/scenaria/contracts/index.ts';
-import { Button, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
+import { Button, EmptyState, FieldError, Skeleton } from '../../../../libs/scenaria/ui/index.tsx';
 import { conceptRequest, Created, denied, Project, read, readSession, request, Session } from './http.ts';
 import { SignIn, type SignInPhase } from './SignIn.tsx';
 import type { Listing } from '../tours/list.ts';
@@ -63,8 +63,9 @@ function Home({ status, session, signal, expire }: {
     <section>
       <h2>Recent projects</h2>
       {listError && <FieldError id="list-error">{listError}</FieldError>}
-      {!projects ? !listError && loading : projects.length === 0 ? <p>{session.generationDisabled
-        ? 'No saved projects for this account.' : 'Your first project will appear here.'}</p> :
+      {!projects ? !listError && <Skeleton rows={3} showIcon={false} label="Connecting to Scenaria…" />
+        : projects.length === 0 ? <EmptyState align="start" title={session.generationDisabled
+          ? 'No saved projects for this account.' : 'Your first project will appear here.'} /> :
         projects.map(project => <Button key={project.projectId} className="project-row" wrap
           onClick={() => location.assign('/project/' + project.projectId)}>
           <span className="project-details"><strong>{project.name}</strong><span>Landscape · 1 scene</span></span>
