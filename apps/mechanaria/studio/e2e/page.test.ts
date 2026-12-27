@@ -84,7 +84,8 @@ test("the shell names both schema errors and their places", async ({
   ).toHaveCount(0);
 });
 
-test("the shell opens a game with one bad link and reports the error", async ({
+// The second error is the orchestration that sets a field which the HUD declares.
+test("the shell opens a game with one bad link and reports its errors", async ({
   page,
 }) => {
   await page.route("**/game-file", (route) =>
@@ -112,7 +113,7 @@ test("the shell opens a game with one bad link and reports the error", async ({
     page.getByRole("heading", { name: "Pocket Lines", level: 1 }),
   ).toBeVisible();
   await expect(
-    page.getByRole("status").filter({ hasText: "1 error" }),
+    page.getByRole("status").filter({ hasText: "2 errors" }),
   ).toBeVisible();
   const preview = page.getByLabel("Live preview of the game at this step");
   const note = preview.locator(".studio-preview-note");

@@ -73,7 +73,16 @@ window.preview = window.openPreview();
 window.game = mustPass("The game", checkGame(pocketLines));
 window.bareGame = {
   ...window.game,
-  frontend: { ...window.game.frontend, children: {} },
+  frontend: {
+    ...window.game.frontend,
+    children: {},
+    // This one sets a field that the HUD declares.
+    orchestrations: Object.fromEntries(
+      Object.entries(window.game.frontend.orchestrations).filter(
+        ([id]) => id !== "takeLastBet",
+      ),
+    ),
+  },
 };
 window.rounds = Object.fromEntries(rounds.map((round) => [round.id, round]));
 window.gameWith = (word) => {
