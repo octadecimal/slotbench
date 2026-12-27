@@ -783,7 +783,7 @@ Rules:
 
 **Outcome** The game has a second mood, with every piece in its place (Decision 10). **Changes for members** Tries for the background in the bonus mood. For each piece and for the symbols: same picture, a tint, or another picture.
 
-- An edit of the emptied background, in landscape and in upright. A tint in one flat color, first proposed by comparing the two backgrounds. 
+- An edit of the emptied background, in landscape and in upright. A tint in one flat color, first proposed by comparing the two backgrounds.
 - **Another picture for a piece** comes first from one edit of the whole concept into the bonus mood, with the words used for the background. In the trial it kept every piece in its place, in 6 of 6. A side piece is cut with its own outline. The frame and symbols shifted by up to 20 pixels, so they are cut again, and code moves the frame until its opening fits the windows. If it does not fit within 2 pixels, or a piece is not right, that piece is repainted by itself from its own picture.
 - **Shadows are not taken from the bonus pictures,** because two edited pictures differ everywhere. The normal shadow stays, or one is drawn from settings, once Slice 24 exists.
 
