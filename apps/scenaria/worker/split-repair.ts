@@ -50,7 +50,7 @@ export function repairHandler(db: ReturnType<typeof openDatabase>, root: string)
       for (const insert of publish) insert(tx);
       publishResult(tx, projectId, id, { kind: 'repair', of, layer, repaired });
       appendChat(tx, projectId, id, { kind: 'summary', text: `The new edge of the ${repairLayerText[layer]} is ready. The scene hasn’t changed. `
-        + `Compare it to use it.${fits ? '' : ' The grid won’t fit this reel area, so choose Fit grid after you apply it.'}` });
+        + `Select ${layer === 'reels' ? 'Runtime reels' : `the ${repairLayerText[layer]}`} and compare the candidate to use it.${fits ? '' : ' The grid won’t fit this reel area, so choose Fit grid after you apply it.'}` });
     });
   }
 

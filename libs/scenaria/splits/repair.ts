@@ -43,11 +43,13 @@ export function repairInput(input: LayersInput, layer: RepairLayer, marks: Marks
   const size = { width: input.concept.width, height: input.concept.height };
   const repaired = corrected(input, layer, size, paint(size, marks));
   // Where the marks changed what shows, the layers behind a soft edge take the concept's own color. Over
-  // another one, no color of the soft pixel could always match the concept.
-  const planes = [[input.foreground, repaired.foreground], [input.frame?.coverage, repaired.frame?.coverage]].flatMap(([was, is]) =>
-    was && is ? [{ was: scale(was, size, 1), is: scale(is, size, 1) }] : []);
-  const soft = [...new Uint8Array(size.width * size.height).keys()].filter(i =>
-    planes.some(({ was, is }) => was[i] !== is[i]) && planes.some(({ is }) => is[i]! > 0 && is[i]! < 255));
+  // another one, no color of the soft pixel could always match the concept. Behind a Foreground that the
+  // marks left alone, the concept shows the Foreground, so the fills stay.
+  const was = { front: scale(input.foreground, size, 1), frame: input.frame && scale(input.frame.coverage, size, 1) };
+  const is = { front: scale(repaired.foreground, size, 1), frame: repaired.frame && scale(repaired.frame.coverage, size, 1) };
+  const partial = (value = 0) => value > 0 && value < 255;
+  const soft = [...is.front.keys()].filter(i => is.front[i] !== was.front[i] ? is.front[i]! < 255 && (partial(is.front[i]) || partial(is.frame?.[i]))
+    : !is.front[i] && is.frame?.[i] !== was.frame?.[i] && partial(is.frame?.[i]));
   if (!soft.length) return repaired;
   const concept = colorsOf(input.concept, size);
   const behind = (from: Picture): Picture => {

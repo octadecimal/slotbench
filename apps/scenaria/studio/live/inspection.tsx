@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
-import type { BuiltScene, Point, Region, VariantRef } from '../../../../libs/scenaria/contracts/index.ts';
+import type { BuiltScene, Dimensions, Point, Region, VariantRef } from '../../../../libs/scenaria/contracts/index.ts';
 import { conceptView, sceneView } from '../../../../libs/scenaria/renderer/index.ts';
 import { transformPoint, type Matrix } from '../../../../libs/scenaria/scene/drawing.ts';
 import { capturePointer } from '../../../../libs/scenaria/ui/index.tsx';
@@ -16,8 +16,8 @@ export type Brush = {
   begin: () => void; cancel: () => void; commit: (mark: Mark) => void;
 };
 
-function Strokes({ brush, matrix, source, crop }: {
-  brush: Brush; matrix: Matrix; source: VariantRef['crop']['source']; crop: Region;
+export function Strokes({ brush, matrix, source, crop }: {
+  brush: Brush; matrix: Matrix; source: Dimensions; crop: Region;
 }) {
   const pending = useRef<{ pointer: number; mark: Mark } | null>(null);
   // Pointers pressed here. A tour's own can't be captured, and draws all the same.
