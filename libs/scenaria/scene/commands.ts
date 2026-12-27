@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { provisionalSymbols } from './symbols.ts';
 import {
-  ApprovedBreakdown, BuiltScene, Id, Lock, Placement, Point, Region, UnbuiltScene, VariantRef,
+  ApprovedBreakdown, BuiltScene, Id, Lock, Look, Placement, Point, PortraitLayout, Region, UnbuiltScene, VariantRef,
   type Element, type SceneDocument,
 } from '../contracts/index.ts';
 import { bareSwap, leaving, showSplit, SwapSplit } from './swap.ts';
@@ -21,26 +21,54 @@ export const InitializeScene = z.strictObject({
 });
 export type InitializeScene = z.infer<typeof InitializeScene>;
 
+export const LayoutName = z.enum(['landscape', 'portrait']);
+export type LayoutName = z.infer<typeof LayoutName>;
+
 export const Edit = z.discriminatedUnion('type', [
-  z.strictObject({ type: z.literal('MoveElement'), position: Point }),
+  z.strictObject({ type: z.literal('MoveElement'), position: Point, layout: LayoutName.optional() }),
   z.strictObject({ type: z.literal('SetGridOpening'), opening: Region }),
   z.strictObject({
     type: z.literal('ResizeElement'), scaleX: Placement.shape.scaleX.optional(), scaleY: Placement.shape.scaleY.optional(),
+    layout: LayoutName.optional(),
   }).refine(e => e.scaleX !== undefined || e.scaleY !== undefined),
-  z.strictObject({ type: z.literal('SetVisibility'), visible: z.boolean() }),
+  z.strictObject({ type: z.literal('SetVisibility'), visible: z.boolean(), layout: LayoutName.optional() }),
   z.strictObject({ type: z.literal('ReorderElement'), siblings: z.array(Id).min(1) }),
   z.strictObject({
     type: z.literal('AdjustEffect'), opacity: Placement.shape.opacity.optional(),
     tint: z.string().regex(/^#[\da-fA-F]{6}$/).optional(),
-  }).refine(e => e.opacity !== undefined || e.tint !== undefined),
+    layout: LayoutName.optional(),
+  }).refine(e => (e.opacity !== undefined || e.tint !== undefined) && !(e.tint !== undefined && e.layout !== undefined)),
   z.strictObject({ type: z.literal('SetPivot'), variantId: Id, pivot: Point.nullable() }),
   z.strictObject({ type: z.literal('SelectVariant'), variantId: Id, variant: VariantRef.optional(),
     initialPivot: Point.nullable().optional() }),
   z.strictObject({ type: z.literal('SetLock'), lock: Lock.nullable() }),
+  z.strictObject({ type: z.literal('SetPortraitLayout'), layout: PortraitLayout, variants: z.array(VariantRef).optional() }),
+  z.strictObject({ type: z.literal('RemovePortraitLayout') }),
+  z.strictObject({
+    type: z.literal('SetLook'), look: Look, index: z.int().nonnegative().optional(), variants: z.array(VariantRef).optional(),
+  }),
+  z.strictObject({ type: z.literal('RemoveLook'), lookId: Id }),
   // Aimed at the reels, whose mask it changes with every layer.
   SwapSplit,
 ]);
 export type Edit = z.infer<typeof Edit>;
+
+export function isWholeGameEdit(edit: Edit): boolean {
+  switch (edit.type) {
+    case 'MoveElement':
+    case 'ResizeElement':
+    case 'SetVisibility':
+    case 'AdjustEffect':
+      return edit.layout !== undefined;
+    case 'SetPortraitLayout':
+    case 'RemovePortraitLayout':
+    case 'SetLook':
+    case 'RemoveLook':
+      return true;
+    default:
+      return false;
+  }
+}
 
 export const EditCommand = z.strictObject({
   commandId: Id, expectedRevision: Id, target: Id, edit: Edit, expected: Edit.optional(),
@@ -51,6 +79,8 @@ export type EditCommand = z.infer<typeof EditCommand>;
 export function undoGuard(edit: Edit): Edit {
   switch (edit.type) {
     case 'SelectVariant': return { type: edit.type, variantId: edit.variantId };
+    case 'SetPortraitLayout': return { type: edit.type, layout: edit.layout };
+    case 'SetLook': return { type: edit.type, look: edit.look };
     case 'SwapSplit': return bareSwap(edit);
     default: return edit;
   }
@@ -153,9 +183,17 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
   if (edit.type === 'SetLock' && actor !== 'artist') throw new LockError();
 
   const swapped = edit.type === 'SwapSplit' ? { left: leaving(scene, edit), layers: [...elements.values()] } : undefined;
+  const beforePortrait = edit.type === 'SetPortraitLayout' || edit.type === 'RemovePortraitLayout'
+    ? structuredClone(scene.layouts.portrait) : undefined;
+  const beforeLook = edit.type === 'SetLook' || edit.type === 'RemoveLook'
+    ? structuredClone(scene.looks?.find(l => l.id === (edit.type === 'SetLook' ? edit.look.id : edit.lookId)))
+    : undefined;
   // Validate on the private copy before offering to override any locks.
   const previous = write(scene, element, siblings, command);
-  if (command.expected && JSON.stringify(undoGuard(command.expected)) !== JSON.stringify(undoGuard(previous))) {
+  const canonical = (value: unknown): unknown => value && typeof value === 'object' && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, canonical(v)]))
+    : Array.isArray(value) ? value.map(canonical) : value;
+  if (command.expected && JSON.stringify(canonical(undoGuard(command.expected))) !== JSON.stringify(canonical(undoGuard(previous)))) {
     throw new SceneConflict('A later change overlaps this edit');
   }
   scene.revisionId = revisionId;
@@ -185,7 +223,59 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
     }
   }
   for (let ancestor = parent; ancestor; ancestor = parents.get(ancestor.id)) affected.add(ancestor);
-  const blocked = [...affected].filter(e => e.lock && (protects(e.lock, edit) || swapped?.left.includes(e)));
+  const blockedSet = new Set(
+    beforePortrait || beforeLook || edit.type === 'SetPortraitLayout' || edit.type === 'SetLook'
+      ? []
+      : [...affected].filter(e => e.lock && (protects(e.lock, edit) || swapped?.left.includes(e))),
+  );
+  const addBlocked = (id: string, kind: 'layout' | 'artwork', descendantFilter?: (child: Element) => boolean) => {
+    for (let node: Element | undefined = elements.get(id); node; node = parents.get(node.id)) {
+      if (node.lock && (node.lock === 'all' || node.lock === kind)) blockedSet.add(node);
+    }
+    if (!descendantFilter) return;
+    const queue = [elements.get(id)];
+    for (const node of queue) {
+      if (!node || !('children' in node)) continue;
+      for (const childId of node.children) {
+        const child = elements.get(childId);
+        if (!child) continue;
+        if (descendantFilter(child)) {
+          if (child.lock && (child.lock === 'all' || child.lock === kind)) blockedSet.add(child);
+          queue.push(child);
+        }
+      }
+    }
+  };
+  const allDescendants = () => true;
+  const pictureDependentChild = (child: Element) =>
+    child.kind === 'artwork' || ((child.kind === 'shadow' || child.kind === 'glow') && !('variantId' in child));
+  const tintDependentChild = (child: Element) => child.kind === 'artwork';
+  if (edit.type === 'SetPortraitLayout' || edit.type === 'RemovePortraitLayout') {
+    const afterPortrait = result.data.layouts.portrait;
+    const safeAreaChanged = JSON.stringify(beforePortrait?.safeArea) !== JSON.stringify(afterPortrait?.safeArea);
+    for (const id of elements.keys()) {
+      const a = beforePortrait?.placements[id], b = afterPortrait?.placements[id];
+      if (safeAreaChanged || JSON.stringify(a) !== JSON.stringify(b)) addBlocked(id, 'layout', allDescendants);
+      if (beforePortrait?.pictures?.[id] !== afterPortrait?.pictures?.[id]) addBlocked(id, 'artwork', pictureDependentChild);
+    }
+  } else if (edit.type === 'SetLook' || edit.type === 'RemoveLook') {
+    const lookId = edit.type === 'SetLook' ? edit.look.id : edit.lookId;
+    const afterLook = result.data.looks?.find(l => l.id === lookId);
+    for (const id of elements.keys()) {
+      if (beforeLook?.pictures?.[id] !== afterLook?.pictures?.[id]
+        || beforeLook?.portraitPictures?.[id] !== afterLook?.portraitPictures?.[id]) {
+        addBlocked(id, 'artwork', pictureDependentChild);
+      }
+      if (beforeLook?.tints?.[id] !== afterLook?.tints?.[id]) {
+        addBlocked(id, 'artwork', tintDependentChild);
+      }
+    }
+    if (JSON.stringify(beforeLook?.symbols) !== JSON.stringify(afterLook?.symbols)) {
+      const reelsEl = [...elements.values()].find(e => e.kind === 'reels');
+      if (reelsEl) addBlocked(reelsEl.id, 'artwork');
+    }
+  }
+  const blocked = [...blockedSet];
   if (blocked.length) {
     // A confirmation is an explicit acknowledgement, not an authentication token.
     // Bind it to the reviewed command and base. Only a trusted artist can confirm.
@@ -200,6 +290,8 @@ function protects(lock: z.infer<typeof Lock>, edit: Edit) {
   switch (edit.type) {
     case 'SetLock': return false;
     case 'SelectVariant':
+    case 'SetLook':
+    case 'RemoveLook':
     case 'SwapSplit': return lock !== 'layout';
     case 'AdjustEffect': return (edit.tint !== undefined && lock !== 'layout')
       || (edit.opacity !== undefined && lock !== 'artwork');
@@ -207,8 +299,46 @@ function protects(lock: z.infer<typeof Lock>, edit: Edit) {
   }
 }
 
+export function portraitVariantIds(layout: PortraitLayout): string[] {
+  return Object.values(layout.pictures ?? {});
+}
+
+export function lookVariantIds(look: Look): string[] {
+  return [
+    ...Object.values(look.pictures ?? {}),
+    ...Object.values(look.portraitPictures ?? {}),
+    ...(look.symbols ?? []).flatMap(s => [s.variantId, s.shadowVariantId].filter((id): id is string => id !== undefined)),
+  ];
+}
+
+export function referencedVariants(scene: BuiltScene, ids: Iterable<string>): VariantRef[] {
+  const wanted = new Set(ids);
+  if (!wanted.size) return [];
+  const byId = new Map(scene.variants.map(v => [v.id, v]));
+  return [...wanted].map(id => byId.get(id)).filter((v): v is VariantRef => v !== undefined);
+}
+
+function addVariants(scene: BuiltScene, variants?: VariantRef[]) {
+  if (!variants) return;
+  for (const variant of variants) {
+    const existing = scene.variants.find(v => v.id === variant.id);
+    if (existing) {
+      if (JSON.stringify(existing) !== JSON.stringify(variant)) throw new SceneConflict('Conflicting variant');
+    } else {
+      scene.variants.push(variant);
+    }
+  }
+}
+
+function layoutPlacement(scene: BuiltScene, elementId: string, layoutName?: LayoutName) {
+  if (layoutName === 'portrait') {
+    if (!scene.layouts.portrait) throw new SceneConflict('Scene has no portrait layout');
+    return scene.layouts.portrait.placements[elementId]!;
+  }
+  return scene.layouts.landscape.placements[elementId]!;
+}
+
 function write(scene: BuiltScene, element: Element, siblings: string[], { edit, expected }: EditCommand): Edit {
-  const placement = scene.layouts.landscape.placements[element.id]!;
   const { type } = edit;
   switch (type) {
     case 'SetGridOpening': {
@@ -221,11 +351,13 @@ function write(scene: BuiltScene, element: Element, siblings: string[], { edit, 
       return { type, opening };
     }
     case 'MoveElement': {
+      const placement = layoutPlacement(scene, element.id, edit.layout);
       const position = placement.position;
       placement.position = edit.position;
-      return { type, position };
+      return { type, position, ...(edit.layout !== undefined && { layout: edit.layout }) };
     }
     case 'ResizeElement': {
+      const placement = layoutPlacement(scene, element.id, edit.layout);
       const prior: typeof edit = { type };
       for (const axis of ['scaleX', 'scaleY'] as const) {
         if (edit[axis] !== undefined) {
@@ -233,12 +365,14 @@ function write(scene: BuiltScene, element: Element, siblings: string[], { edit, 
           placement[axis] = edit[axis];
         }
       }
+      if (edit.layout !== undefined) prior.layout = edit.layout;
       return prior;
     }
     case 'SetVisibility': {
+      const placement = layoutPlacement(scene, element.id, edit.layout);
       const visible = placement.visible;
       placement.visible = edit.visible;
-      return { type, visible };
+      return { type, visible, ...(edit.layout !== undefined && { layout: edit.layout }) };
     }
     case 'ReorderElement': {
       const ids = new Set(edit.siblings);
@@ -251,6 +385,7 @@ function write(scene: BuiltScene, element: Element, siblings: string[], { edit, 
     }
     case 'AdjustEffect': {
       if (!('tint' in element)) throw new SceneConflict('Expected an effect sprite');
+      const placement = layoutPlacement(scene, element.id, edit.layout);
       const prior: typeof edit = { type };
       if (edit.opacity !== undefined) {
         prior.opacity = placement.opacity;
@@ -260,6 +395,7 @@ function write(scene: BuiltScene, element: Element, siblings: string[], { edit, 
         prior.tint = element.tint;
         element.tint = edit.tint;
       }
+      if (edit.layout !== undefined) prior.layout = edit.layout;
       return prior;
     }
     case 'SetPivot': {
@@ -310,6 +446,51 @@ function write(scene: BuiltScene, element: Element, siblings: string[], { edit, 
       const previous = element.kind === 'reels' ? showSplit(scene, edit) : undefined;
       if (!previous) throw new SceneConflict('Expected the reels of a split scene');
       return previous;
+    }
+    case 'SetPortraitLayout': {
+      if (element.kind !== 'background') throw new SceneConflict('Expected background');
+      addVariants(scene, edit.variants);
+      const previous = scene.layouts.portrait;
+      scene.layouts.portrait = edit.layout;
+      if (!previous) return { type: 'RemovePortraitLayout' };
+      const variants = referencedVariants(scene, portraitVariantIds(previous));
+      return { type, layout: previous, ...(variants.length && { variants }) };
+    }
+    case 'RemovePortraitLayout': {
+      if (element.kind !== 'background') throw new SceneConflict('Expected background');
+      const previous = scene.layouts.portrait;
+      if (!previous) throw new SceneConflict('Scene has no portrait layout');
+      delete scene.layouts.portrait;
+      const variants = referencedVariants(scene, portraitVariantIds(previous));
+      return { type: 'SetPortraitLayout', layout: previous, ...(variants.length && { variants }) };
+    }
+    case 'SetLook': {
+      if (element.kind !== 'background') throw new SceneConflict('Expected background');
+      addVariants(scene, edit.variants);
+      const looks = (scene.looks ??= []);
+      const idx = looks.findIndex(l => l.id === edit.look.id);
+      if (idx >= 0) {
+        const previous = looks[idx]!;
+        looks[idx] = edit.look;
+        const variants = referencedVariants(scene, lookVariantIds(previous));
+        return { type, look: previous, ...(variants.length && { variants }) };
+      }
+      if (edit.index !== undefined && edit.index <= looks.length) {
+        looks.splice(edit.index, 0, edit.look);
+      } else {
+        looks.push(edit.look);
+      }
+      return { type: 'RemoveLook', lookId: edit.look.id };
+    }
+    case 'RemoveLook': {
+      if (element.kind !== 'background') throw new SceneConflict('Expected background');
+      const looks = scene.looks;
+      const idx = looks?.findIndex(l => l.id === edit.lookId) ?? -1;
+      if (!looks || idx < 0) throw new SceneConflict('Look not found');
+      const [removed] = looks.splice(idx, 1);
+      if (!looks.length) delete scene.looks;
+      const variants = referencedVariants(scene, lookVariantIds(removed!));
+      return { type: 'SetLook', look: removed!, index: idx, ...(variants.length && { variants }) };
     }
   }
 }

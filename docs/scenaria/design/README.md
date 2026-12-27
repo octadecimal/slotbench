@@ -448,18 +448,14 @@ Double-click to go one level deeper. Escape moves up one level. Ctrl-click
 selects a nested element directly, so an artist can adjust a brazier's glow
 without first navigating the Hierarchy panel.
 
-**D12 · Share order by default.** Landscape and Portrait share parentage.
-Allow an orientation to override the order of siblings. Anubis can be in
-front of the reel assembly in Landscape and behind it in Portrait while
-both remain children of the scene. Preserve the override through export.
+**D12 · One shared draw order.** Landscape and Portrait share parentage and
+sibling draw order ([Whole game, Slice 4](../../plans/scenaria-whole-game.md#slice-4-edit-both-layouts-and-looks)).
+Order, locks and pivots stay shared across layouts.
 
-**D63 · Override draw order per element.** In the D12 example, only
-Anubis has a Portrait override. Keep him behind the reels in Portrait
-when the shared order changes. All other siblings follow their shared
-order. Adding or removing an unrelated sibling leaves the override intact.
-Apply the placement review in D26 to new elements. Hiding a layer in one
-layout (D27) preserves its ordering for when it becomes visible again.
-This applies when the second layout arrives (D40).
+**D63 · Shared order across layouts.** Superseded by D12: Landscape and
+Portrait use the same sibling order rather than per-orientation draw order
+overrides. Hiding a layer in one layout (D27) preserves its shared ordering
+for when it becomes visible again.
 
 **D4 · Two layouts, one scene.** Either orientation can come first. Generate
 the other on request. Share artwork unless a layout pins a different variant.
@@ -1059,8 +1055,6 @@ workspace discovery checks during migration.
    The client direction is strict TypeScript, React,
    Tailwind, shadcn/Radix, Hookstate, TanStack Router and PixiJS.
 2. Define the minimum scene document, asset identity and layout rules.
-   When adding the second layout, specify how to resolve an override if
-   its reference sibling is deleted or moved to another parent (D63).
 3. When formal planning is requested, establish repository guidance, a pinned
    Upshot launcher, plan index and CI. If work lands in Scenerra's current
    repository, its protected `master` requires PRs. Require the stable CI

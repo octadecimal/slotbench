@@ -17,6 +17,7 @@ export function creativeWorker(db: Database, root: string, {
   localRedesign = false, localComparison = false, localControl = false, localMaterialRouting = false,
   // Splitting a concept into layers is an explicit opt-in. The material trial turns it off, because it needs separate props.
   splitConcepts = false,
+  wholeGame = false,
 } = {}) {
   const trial = localControl ? 'material' : localComparison ? 'appearance' : undefined;
   if ([localRedesign, localComparison, localControl].filter(Boolean).length > 1) throw new Error('Use only one local design mode');
@@ -61,6 +62,7 @@ export function creativeWorker(db: Database, root: string, {
   };
 
   return {
+    wholeGame,
     handler, resolve,
     provider(this: void, endpoint: string): ImageOperations & Pick<ReturnType<typeof createComfyProvider>, 'probe' | 'dependencies'> {
       if (((trial || localMaterialRouting) && new URL(endpoint).hostname !== '127.0.0.1') ||

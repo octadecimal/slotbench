@@ -287,26 +287,26 @@ void test('Row 4: schema field coverage — every field of BuiltScene is driven 
     'layouts.landscape.placements.*.visible': { kind: 'restored', mutate: t => { t.layouts.landscape.placements.overlay!.visible = false; } },
     'layouts.landscape.placements.*.opacity': { kind: 'restored', mutate: t => { t.layouts.landscape.placements['frame-shadow']!.opacity = 0.4; } },
 
-    'layouts.portrait': { kind: 'refused', mutate: t => { delete t.layouts.portrait; } },
+    'layouts.portrait': { kind: 'restored', mutate: t => { delete t.layouts.portrait; } },
     'layouts.portrait.size': { kind: 'covered-by-parent' },
-    'layouts.portrait.size.width': { kind: 'refused', mutate: t => { t.layouts.portrait!.size.width += 10; } },
-    'layouts.portrait.size.height': { kind: 'refused', mutate: t => { t.layouts.portrait!.size.height += 10; } },
+    'layouts.portrait.size.width': { kind: 'restored', mutate: t => { t.layouts.portrait!.size.width += 10; } },
+    'layouts.portrait.size.height': { kind: 'restored', mutate: t => { t.layouts.portrait!.size.height += 10; } },
     'layouts.portrait.safeArea': { kind: 'covered-by-parent' },
-    'layouts.portrait.safeArea.x': { kind: 'refused', mutate: t => { t.layouts.portrait!.safeArea.x += 1; } },
-    'layouts.portrait.safeArea.y': { kind: 'refused', mutate: t => { t.layouts.portrait!.safeArea.y += 1; } },
-    'layouts.portrait.safeArea.width': { kind: 'refused', mutate: t => { t.layouts.portrait!.safeArea.width -= 1; } },
-    'layouts.portrait.safeArea.height': { kind: 'refused', mutate: t => { t.layouts.portrait!.safeArea.height -= 1; } },
+    'layouts.portrait.safeArea.x': { kind: 'restored', mutate: t => { t.layouts.portrait!.safeArea.x += 1; } },
+    'layouts.portrait.safeArea.y': { kind: 'restored', mutate: t => { t.layouts.portrait!.safeArea.y += 1; } },
+    'layouts.portrait.safeArea.width': { kind: 'restored', mutate: t => { t.layouts.portrait!.safeArea.width -= 1; } },
+    'layouts.portrait.safeArea.height': { kind: 'restored', mutate: t => { t.layouts.portrait!.safeArea.height -= 1; } },
     'layouts.portrait.placements': { kind: 'covered-by-parent' },
     'layouts.portrait.placements.*': { kind: 'covered-by-parent' },
     'layouts.portrait.placements.*.position': { kind: 'covered-by-parent' },
-    'layouts.portrait.placements.*.position.x': { kind: 'refused', mutate: t => { t.layouts.portrait!.placements.logo!.position.x += 5; } },
-    'layouts.portrait.placements.*.position.y': { kind: 'refused', mutate: t => { t.layouts.portrait!.placements.logo!.position.y += 5; } },
-    'layouts.portrait.placements.*.scaleX': { kind: 'refused', mutate: t => { t.layouts.portrait!.placements.logo!.scaleX = 2; } },
-    'layouts.portrait.placements.*.scaleY': { kind: 'refused', mutate: t => { t.layouts.portrait!.placements.logo!.scaleY = 2; } },
-    'layouts.portrait.placements.*.rotation': { kind: 'refused', mutate: t => { t.layouts.portrait!.placements.logo!.rotation = 0.5; } },
-    'layouts.portrait.placements.*.visible': { kind: 'refused', mutate: t => { t.layouts.portrait!.placements.logo!.visible = false; } },
-    'layouts.portrait.placements.*.opacity': { kind: 'refused', mutate: t => { t.layouts.portrait!.placements.logo!.opacity = 0.5; } },
-    'layouts.portrait.pictures': { kind: 'refused', mutate: t => { t.layouts.portrait!.pictures!.bg = 'bg-land-1'; } },
+    'layouts.portrait.placements.*.position.x': { kind: 'restored', mutate: t => { t.layouts.portrait!.placements.logo!.position.x += 5; } },
+    'layouts.portrait.placements.*.position.y': { kind: 'restored', mutate: t => { t.layouts.portrait!.placements.logo!.position.y += 5; } },
+    'layouts.portrait.placements.*.scaleX': { kind: 'restored', mutate: t => { t.layouts.portrait!.placements.logo!.scaleX = 2; } },
+    'layouts.portrait.placements.*.scaleY': { kind: 'restored', mutate: t => { t.layouts.portrait!.placements.logo!.scaleY = 2; } },
+    'layouts.portrait.placements.*.rotation': { kind: 'restored', mutate: t => { t.layouts.portrait!.placements.logo!.rotation = 0.5; } },
+    'layouts.portrait.placements.*.visible': { kind: 'restored', mutate: t => { t.layouts.portrait!.placements.logo!.visible = false; } },
+    'layouts.portrait.placements.*.opacity': { kind: 'restored', mutate: t => { t.layouts.portrait!.placements['frame-shadow']!.opacity = 0.5; } },
+    'layouts.portrait.pictures': { kind: 'restored', mutate: t => { t.layouts.portrait!.pictures!.bg = 'bg-land-1'; } },
 
     grid: { kind: 'covered-by-parent' },
     'grid.columns': { kind: 'refused', mutate: t => { t.grid.columns = 4; } },
@@ -354,18 +354,18 @@ void test('Row 4: schema field coverage — every field of BuiltScene is driven 
     'symbols[].shadow.variantId': { kind: 'refused', mutate: t => { t.symbols![0]!.shadow!.variantId = 'other-sh-v'; } },
     'symbols[].scale': { kind: 'refused', mutate: t => { t.symbols![0]!.scale = 0.5; } },
 
-    looks: { kind: 'refused', mutate: t => { delete t.looks; } },
-    'looks[].id': { kind: 'refused', mutate: t => { t.looks![0]!.id = 'other-look'; } },
-    'looks[].name': { kind: 'refused', mutate: t => { t.looks![0]!.name = 'Other'; } },
-    'looks[].pictures': { kind: 'refused', mutate: t => { t.looks![0]!.pictures = {}; } },
-    'looks[].portraitPictures': { kind: 'refused', mutate: t => { t.looks![0]!.portraitPictures = {}; } },
+    looks: { kind: 'restored', mutate: t => { delete t.looks; } },
+    'looks[].id': { kind: 'restored', mutate: t => { t.looks![0]!.id = 'other-look'; } },
+    'looks[].name': { kind: 'restored', mutate: t => { t.looks![0]!.name = 'Other'; } },
+    'looks[].pictures': { kind: 'restored', mutate: t => { t.looks![0]!.pictures = {}; } },
+    'looks[].portraitPictures': { kind: 'restored', mutate: t => { t.looks![0]!.portraitPictures = {}; } },
     'looks[].tints': { kind: 'covered-by-parent' },
-    'looks[].tints.*': { kind: 'refused', mutate: t => { t.looks![0]!.tints!.bg = '#112233'; } },
-    'looks[].symbols': { kind: 'refused', mutate: t => { delete t.looks![0]!.symbols; } },
-    'looks[].symbols[].id': { kind: 'refused', mutate: t => { t.looks![0]!.symbols![0]!.id = 'other'; } },
-    'looks[].symbols[].variantId': { kind: 'refused', mutate: t => { t.looks![0]!.symbols![0]!.variantId = 'v2'; } },
-    'looks[].symbols[].shadowVariantId': { kind: 'refused', mutate: t => { t.looks![0]!.symbols![0]!.shadowVariantId = 's2'; } },
-    'looks[].symbols[].tint': { kind: 'refused', mutate: t => { t.looks![0]!.symbols![0]!.tint = '#112233'; } },
+    'looks[].tints.*': { kind: 'restored', mutate: t => { t.looks![0]!.tints!.bg = '#112233'; } },
+    'looks[].symbols': { kind: 'restored', mutate: t => { delete t.looks![0]!.symbols; } },
+    'looks[].symbols[].id': { kind: 'restored', mutate: t => { t.looks![0]!.symbols = [{ id: t.symbols![2]!.id, tint: '#223344' }]; } },
+    'looks[].symbols[].variantId': { kind: 'restored', mutate: t => { t.looks![0]!.symbols![0]!.variantId = t.symbols![0]!.variantId; } },
+    'looks[].symbols[].shadowVariantId': { kind: 'restored', mutate: t => { t.looks![0]!.symbols![0]!.shadowVariantId = t.symbols![0]!.shadow!.variantId; } },
+    'looks[].symbols[].tint': { kind: 'restored', mutate: t => { t.looks![0]!.symbols![1]!.tint = '#112233'; } },
 
     animation: { kind: 'kept-animation', mutate: t => { delete t.animation; } },
     'animation.motion': { kind: 'kept-animation', mutate: t => { t.animation!.motion = 'c'.repeat(64); } },
@@ -429,24 +429,20 @@ void test('Row 4: compare and restore refuse every new-part difference except an
       project.sceneId, animUpdated.revisionId, JSON.stringify(animUpdated));
   });
 
-  // Comparing current (animUpdated) with initial: only landscape position differs (and animation), so restorable!
-  const cmp = db.read(tx => compareRevision(tx, scope, initial.revisionId));
+  // Comparing current (animUpdated) with initial: only landscape position differs (and animation), so restorable with wholeGame!
+  const cmp = db.read(tx => compareRevision(tx, scope, initial.revisionId, { wholeGame: true }));
   assert.ok(cmp.changes !== null && cmp.changes.length === 1);
   const restored = db.write(tx => restore(tx, scope, {
     commandId: 'restore-1', expectedRevision: animUpdated.revisionId, revisionId: initial.revisionId,
-  }));
+  }, { wholeGame: true }));
   assert.equal(restored.scene.layouts.landscape.placements.logo!.position.x, initial.layouts.landscape.placements.logo!.position.x);
   assert.deepEqual(restored.scene.animation, animUpdated.animation, 'restore keeps current animation');
 
   // Now test every non-restorable new-part difference
   const base = wholeGameFixture();
   const nonRestorable: Array<[string, (s: BuiltScene) => void]> = [
-    ['portrait layout added/removed', s => { delete s.layouts.portrait; }],
-    ['portrait placement changed', s => { s.layouts.portrait!.placements.logo!.position.x += 5; }],
-    ['portrait pictures changed', s => { s.layouts.portrait!.pictures!.bg = 'bg-land-1'; }],
     ['grid.symbolScale changed', s => { s.grid.symbolScale = 0.8; }],
     ['symbols changed', s => { s.symbols![0]!.scale = 0.9; }],
-    ['looks changed', s => { s.looks![0]!.name = 'Other'; }],
     ['castBy changed', s => {
       const sh = s.hierarchy.elements.find(e => e.id === 'frame-shadow')!;
       if ('castBy' in sh) sh.castBy = 'bg';
@@ -518,12 +514,12 @@ void test('Row 4: compare and restore refuse every new-part difference except an
       project.sceneId, latest.revisionId, JSON.stringify(latest));
   });
   const headBefore = dbState(db, project.projectId, project.sceneId);
-  const cmpBad = db.read(tx => compareRevision(tx, scope, badTarget.revisionId));
+  const cmpBad = db.read(tx => compareRevision(tx, scope, badTarget.revisionId, { wholeGame: true }));
   assert.equal(cmpBad.changes, null);
   assert.throws(
     () => db.write(tx => restore(tx, scope, {
       commandId: 'bad-restore', expectedRevision: 'latest-before-bad-restore', revisionId: badTarget.revisionId,
-    })),
+    }, { wholeGame: true })),
     RevisionConflict,
   );
   assertUnchanged(db, project.projectId, project.sceneId, headBefore, 'refused restore');

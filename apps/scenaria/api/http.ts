@@ -84,6 +84,7 @@ interface ApiOptions {
   checkModels?: CheckModels;
   /** Grants concept splitting without local model checks (for the hosted private-dev API). */
   splitConcepts?: boolean;
+  wholeGame?: boolean;
   privateDevRoot?: string;
   privateDevGenerationUser?: string | undefined;
   buildEnabled?: boolean;
@@ -96,9 +97,12 @@ interface ApiOptions {
 export async function createApi({
   db, origin, key, artworkRoot, buildEnabled = false, privateDevRoot, privateDevGenerationUser,
   localDesign, localComparison = false, localControl = false, localMaterialRouting = false,
-  checkModels, splitConcepts,
+  checkModels, splitConcepts, wholeGame = false,
 }: ApiOptions) {
   const privateDev = privateDevRoot !== undefined;
+  if (wholeGame && privateDev) {
+    throw new Error('SCENARIA_WHOLE_GAME is only supported in the local app');
+  }
   const splits = splitConcepts ?? !!checkModels;
   const generationUser = privateDev ? Username.safeParse(privateDevGenerationUser).data : undefined;
   const canGenerate = (name: string | undefined) => generationUser !== undefined && generationUser === name;
@@ -132,6 +136,9 @@ export async function createApi({
     throw new Error('Material routing requires a local API');
   }
   if (checkModels && (privateDev || url.hostname !== '127.0.0.1')) throw new Error('Splitting a concept requires a local API');
+  if (wholeGame && (privateDev || url.hostname !== '127.0.0.1')) {
+    throw new Error('SCENARIA_WHOLE_GAME is only supported on a local API');
+  }
   await migrateApiDatabase(db);
   const adapter = new FastifyAdapter({ bodyLimit: 16 * 1024 });
   const server = adapter.getInstance();
@@ -246,7 +253,7 @@ export async function createApi({
   }
 
   @Module({ controllers: [
-    SessionController, ProjectsController, revisionController(db, requireAccount),
+    SessionController, ProjectsController, revisionController(db, requireAccount, wholeGame),
     jobController(db, artworkRoot, requireCreativeAccount, localDesign, trial, localMaterialRouting),
     conceptController(db, privateDev ? generationUser !== undefined : buildEnabled, requireCreativeAccount, checkModels, splits, canSplit, artworkRoot),
     splitController(db, artworkRoot, requireCreativeAccount, checkModels, splits),

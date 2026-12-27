@@ -1,5 +1,5 @@
 import { openApiDatabase } from '../api/database.ts';
-import { refuseRetiredSettings } from '../api/settings.ts';
+import { refuseRetiredSettings, wholeGameSetting } from '../api/settings.ts';
 import { creativeWorker } from './creative.ts';
 import { runWorker } from './runner.ts';
 
@@ -14,7 +14,10 @@ const shutdown = () => stop.abort();
 process.once('SIGINT', shutdown);
 process.once('SIGTERM', shutdown);
 try {
-  const worker = creativeWorker(db, root ?? path + '.artwork', { splitConcepts: splitConcepts === '1' });
+  const worker = creativeWorker(db, root ?? path + '.artwork', {
+    splitConcepts: splitConcepts === '1',
+    wholeGame: wholeGameSetting(),
+  });
   await runWorker(db, worker.provider(origin), worker.handler, stop.signal);
 } finally {
   process.off('SIGINT', shutdown);
