@@ -8,7 +8,6 @@ const chat = (page: Page) => page.getByRole('region', { name: 'Chat' });
 const layers = (page: Page) => page.locator('.workbench-layers');
 const layer = (page: Page, name: string) => layers(page).getByRole('button', { name, exact: true });
 
-
 test.use({ viewport: { width: 1680, height: 1000 }, actionTimeout: 30_000 });
 test.setTimeout(150_000);
 test.describe.configure({ mode: 'parallel' });
@@ -40,7 +39,6 @@ async function pictures(page: Page, before: readonly Buffer[] = []) {
   }).toBe(true);
   return shown;
 }
-
 
 const maskOf = (stack: Stack) => stack.db.read(tx => tx.get("SELECT document ->> '$.grid.maskId' AS mask FROM scene_revisions ORDER BY seq DESC LIMIT 1"))!.mask;
 const marks = (page: Page) => page.getByRole('img', { name: 'Mark source' });

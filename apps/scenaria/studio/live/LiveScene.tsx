@@ -1037,7 +1037,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         </div>}
       </>;
       })()}
-        {!account.generationDisabled && element?.kind !== 'prop' && <p>{scene.hierarchy.elements.some(e => e.kind === 'prop')
+        {!account.generationDisabled && element?.kind !== 'prop' && !edge && <p>{scene.hierarchy.elements.some(e => e.kind === 'prop')
           ? 'Select a prop to refine it.' : splits.known ? `Select the Foreground${scene.hierarchy.elements.some(e => e.kind === 'frame')
             ? ', the Frame' : ''} or Runtime reels to refine its edge.` : 'This scene has no props to refine.'}</p>}
       </div>}</> : undefined,

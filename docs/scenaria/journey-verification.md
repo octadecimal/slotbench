@@ -1805,7 +1805,7 @@ New since Slice 9, on every three-layer scene:
 
 | Name | What the artist can do | Proof |
 | --- | --- | --- |
-| `layer-refine` | "Refine" on the Foreground, the Frame or Runtime reels opens the concept with that edge drawn on it. "Keep", "Remove", "Radius" and "Undo mark" work as on a prop, with a mouse or a finger, also on an enlarged part. "Refine marked area" needs no image model, and the scene stays. Marks that change nothing, leave no reel area or uncover a gap beside the reels stop with the reason in Chat. | `split-repair 1`, `2`; `split-repair.test`: "marks that can’t be used" |
+| `layer-refine` | "Refine" on the Foreground, the Frame or Runtime reels opens the concept with everything outside that layer shaded. "Keep", "Remove", "Radius" and "Undo mark" work as on a prop, with a mouse or a finger, also on an enlarged part. "Refine marked area" needs no image model, and the scene stays. Marks that change nothing, leave no reel area or uncover a gap beside the reels stop with the reason in Chat. | `split-repair 1`, `2`; `split-repair.test`: "marks that can’t be used" |
 | `layer-refine-compare` | "Compare candidate" shows the scene and the corrected one, as "Compare splits" does. "Apply" swaps every layer and the reel mask in one step, and Undo brings them all back. | `split-repair 1`; `split-repair.test`: "a Remove mark" |
 | `layer-refine-again` | A candidate in the scene can be corrected further. The next one still belongs to the same split. | `split-repair.test`: "Keep marks" |
 | `layer-refine-restore` | "Restore Original" goes back to the split's own layers. The candidates stay listed, also after reopening. | `split-repair 1` |
