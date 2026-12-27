@@ -902,25 +902,37 @@ test('a moved resize handle cannot resize from its old anchor', async ({ page })
   await expect(button(page, 'Undo')).toBeDisabled();
 });
 
-test('phone workbench bar keeps every control inside the viewport and uncovered', async ({ page }) => {
-  for (const width of [360, 390, 430, 520, 640]) {
+test('phone workbench bar keeps every control and its focus ring inside the viewport and uncovered', async ({ page }) => {
+  for (const width of [320, 360, 390, 430, 520, 640]) {
     await page.setViewportSize({ width, height: 844 });
-    if (width === 640) {
-      const bar = (await page.locator('.workbench-bar').boundingBox())!;
-      expect(bar.height, 'unwrapped workbench bar height at 640px').toBeLessThanOrEqual(49);
+    const bar = page.locator('.workbench-bar');
+    const barBox = (await bar.boundingBox())!;
+    if (width >= 360 && width <= 640) {
+      expect(barBox.height, `unwrapped workbench bar height at ${width}px`).toBeLessThanOrEqual(48);
     }
-    for (const name of [/(Hide|Show) Chat/, /(Hide|Show) Inspector/]) {
-      const control = page.locator('.workbench-bar').getByRole('button', { name, exact: true });
-      await expect(control).toBeInViewport({ ratio: 1 });
-      const rect = (await control.boundingBox())!;
-      expect(rect.y, `${String(name)} top focus clearance at ${width}px`).toBeGreaterThanOrEqual(1);
-      const hit = await control.evaluate(node => {
+    // Without Tours or Retry, the brand mark stays visible in the phone bar.
+    await expect(bar.locator('.brand')).toBeVisible();
+    const tools = page.locator('.workbench-tools summary');
+    for (const target of [tools, bar.getByRole('button', { name: /(Hide|Show) Chat/, exact: true }),
+      bar.getByRole('button', { name: /(Hide|Show) Inspector/, exact: true })]) {
+      await expect(target).toBeInViewport({ ratio: 1 });
+      await target.focus();
+      const ring = await target.evaluate(node => {
         const box = node.getBoundingClientRect();
-        return node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+        const barRect = node.closest('.workbench-bar')!.getBoundingClientRect();
+        const style = getComputedStyle(node);
+        const out = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+        return {
+          top: box.top - out >= barRect.top - 0.5,
+          bottom: box.bottom + out <= barRect.bottom + 0.5,
+          left: box.left - out >= 0,
+          right: box.right + out <= innerWidth,
+          hit: node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)),
+        };
       });
-      expect(hit, `${String(name)} at ${width}px`).toBe(true);
+      expect(ring, `focus ring & hit at ${width}px`).toEqual({ top: true, bottom: true, left: true, right: true, hit: true });
     }
-    await page.locator('.workbench-tools summary').click();
+    await tools.click();
     const account = page.locator('.workbench-tool-menu').getByRole('button', { name: 'Switch demo account', exact: true });
     await expect(account).toBeInViewport({ ratio: 1 });
     const hit = await account.evaluate(node => {

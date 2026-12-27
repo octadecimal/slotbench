@@ -91,6 +91,7 @@ export function Workbench({
   const toolsMenu = useRef<HTMLDetailsElement>(null);
   const barAccount = useRef<HTMLSpanElement>(null);
   const accountFocus = useRef<'bar' | 'menu'>(undefined);
+  const pendingAccountFocus = useRef<'bar' | 'menu'>(undefined);
   const phone = useMedia('(max-width: 640px)');
   const wasPhone = useRef(phone);
   const accountBar = isAccountPair(account) ? account.bar : account;
@@ -134,9 +135,17 @@ export function Workbench({
       const divider = active?.closest('.workbench-side > [role="separator"]');
       const side = sides.find(item => divider?.getAttribute('aria-controls') === prefix + item);
       if (side && divider) resizing.current = { side, divider };
-      setWidth(entry.contentRect.width);
+      const loc = node.querySelector<HTMLElement>('.workbench-bar .app-location');
+      if (loc) {
+        const pad = parseFloat(getComputedStyle(loc).paddingLeft);
+        if (loc.clientWidth <= pad + 4) loc.dataset.empty = 'true';
+        else delete loc.dataset.empty;
+      }
+      if (entry.target === node) setWidth(entry.contentRect.width);
     });
     observer.observe(node);
+    const loc = node.querySelector<HTMLElement>('.workbench-bar .app-location');
+    if (loc) observer.observe(loc);
     return () => observer.disconnect();
   }, [prefix]);
 
@@ -192,15 +201,26 @@ export function Workbench({
     wasPhone.current = phone;
     if (previousPhone !== phone) {
       if (phone && accountFocus.current === 'bar') {
-        toolsMenu.current?.querySelector<HTMLElement>('summary')?.focus({ preventScroll: true });
+        pendingAccountFocus.current = 'menu';
         accountFocus.current = undefined;
       } else if (!phone && accountFocus.current === 'menu') {
-        if (toolsMenu.current) toolsMenu.current.open = false;
-        barAccount.current?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
-        accountFocus.current = 'bar';
+        pendingAccountFocus.current = 'bar';
+        accountFocus.current = undefined;
       }
     }
   }, [phone]);
+
+  useLayoutEffect(() => {
+    if (pendingAccountFocus.current === 'menu' && toolsMenu.current) {
+      toolsMenu.current.querySelector<HTMLElement>('summary')?.focus({ preventScroll: true });
+      pendingAccountFocus.current = undefined;
+    } else if (pendingAccountFocus.current === 'bar' && barAccount.current) {
+      if (toolsMenu.current) toolsMenu.current.open = false;
+      barAccount.current.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
+      pendingAccountFocus.current = undefined;
+      accountFocus.current = 'bar';
+    }
+  });
 
   useLayoutEffect(() => {
     const resize = resizing.current;
@@ -323,7 +343,9 @@ export function Workbench({
     </div>;
   }
 
-  return <div className="workbench" ref={root}>
+  return <div className="workbench" ref={root} onFocusCapture={event => {
+    if (!event.target.closest('.workbench-account')) pendingAccountFocus.current = undefined;
+  }}>
     <header className="app-bar workbench-bar">
       {identity}
       <div className="workbench-tools">{narrow ? <details ref={toolsMenu} onKeyDown={event => {
