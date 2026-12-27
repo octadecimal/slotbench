@@ -200,6 +200,11 @@ export function confirm(tx: Transaction, project: Project, command: z.infer<type
   if (method && !splits) throw new SplitRefused('This app can’t split a concept into layers.');
   // Choosing another method goes through Edit plan. An answer must never name one that wasn't asked for.
   if (current && current.frozen.method !== method) throw new InvalidTransition();
+  if (splits && !method) {
+    throw new SplitRefused(isSplitPlan(plan)
+      ? 'Choose how to split the picture.'
+      : 'This plan has separate props, so it can’t be built here. Explore variations to get a concept that splits.');
+  }
   if (current) {
     if (current.frozen.approval.approvalId !== plan.approvalId) throw new InvalidTransition();
     if (current.jobId || !enabled) return approvalView(tx, projectId)!;

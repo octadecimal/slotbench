@@ -22,7 +22,7 @@ export const MethodStatus = z.discriminatedUnion('status', [
   z.strictObject({ method: SplitMethod, status: z.literal('missing'), reason: z.string() }),
 ]);
 export type MethodStatus = z.infer<typeof MethodStatus>;
-export const MethodStatuses = z.strictObject({ methods: z.array(MethodStatus) });
+export const MethodStatuses = z.strictObject({ methods: z.array(MethodStatus), checked: z.boolean().exactOptional() });
 
 /** The steps of a split that a model works on. Taking off the objects can take two. */
 export const SplitStage = z.enum(['split', 'objects', 'reels', 'frame']);

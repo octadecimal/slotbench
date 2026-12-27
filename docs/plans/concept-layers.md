@@ -139,12 +139,15 @@ or when a layer is hidden or moved, and no screen was free of them.
    after"). People choose between the three new methods before Build Scene, with
    the mix preselected. After the build they can split the same picture again
    another way, compare the two and keep one. Today's method isn't a choice.
-8. **The hosted app keeps today's Build Scene** (26 Dec 2026, "Keep today's
-   method"). www.scenaria.app says why, until a license review allows Kontext
-   there. Slice 10 keeps waiting. On 27 Dec 2026 the owner called the look of a
-   scene that the hosted app built "absolutely not acceptable". So
+8. **The hosted app keeps today's Build Scene until switched on** (26 Dec
+   2026, "Keep today's method"). www.scenaria.app says why, until a license
+   review allows Kontext there. Slice 10 keeps waiting. On 27 Dec 2026 the
+   owner called the look of a scene that the hosted app built "absolutely not
+   acceptable".
    [Slice 1 of a whole game from one concept](scenaria-whole-game.md#slice-1-keep-the-concept-on-the-live-site)
-   proposes to split there too. This decision holds until the owner agrees to that switch.
+   adds separate hosted API and worker opt-in settings (default off) so the
+   live site can switch to splitting after owner approval. This decision holds
+   until the owner agrees to that switch.
 9. **Partial symbols show at rest** (25 Dec 2026, "Yes"), wherever the reel area
    is taller than the grid.
 10. **Every slice merges on green** (25 Dec 2026, "Merge all on green", confirmed

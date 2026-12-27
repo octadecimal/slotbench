@@ -232,6 +232,24 @@ SCENARIA_DEV_GENERATION_USER=<PROVISIONED_USER>
 EOF
 ```
 
+### Enable or roll back concept splitting
+
+Both `SCENARIA_DEV_SPLIT_CONCEPTS` (API) and `SCENARIA_SPLIT_CONCEPTS` (worker)
+default to off. To enable splitting after owner approval, switch the worker
+first, then the API:
+
+```sh
+# 1. Worker (/etc/scenaria-dev/provider.env), then restart scenaria-dev-worker.service
+SCENARIA_SPLIT_CONCEPTS=1
+
+# 2. API (/etc/scenaria-dev/generation.env), then restart scenaria-dev-api.service
+SCENARIA_DEV_SPLIT_CONCEPTS=1
+```
+
+If something goes wrong later, pause generation by clearing `generation.env`
+and restarting `scenaria-dev-api.service` (or remove both split settings).
+Existing scenes stay valid and builds do not fall back to painting from words.
+
 Copy the tunnel credential (keeping its UUID and credential intact) and write
 `/etc/scenaria-edge/config.yml` keeping both `www.scenaria.app` and the
 retained `scenerra.com` route plus the 404 fallback. The tunnel runs as a

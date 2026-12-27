@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { hash } from '@node-rs/argon2';
 import { publishDirection } from '../../../libs/scenaria/concepts/index.ts';
-import { JobSnapshot, JobView, ConceptApproval, StartedConcept } from '../../../libs/scenaria/contracts/index.ts';
+import { proposal } from '../../../libs/scenaria/concepts/proposal.ts';
+import { ApprovedBreakdown, JobSnapshot, JobView, ConceptApproval, StartedConcept } from '../../../libs/scenaria/contracts/index.ts';
 import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { insertAccount } from '../../../libs/scenaria/projects/index.ts';
 import { claimNext, settle } from '../../../libs/scenaria/queue/index.ts';
@@ -246,6 +247,111 @@ void test('private dev rejects local trials even when generation has a configure
   const options = { ...fixture(t), privateDevGenerationUser: 'ada' };
   await assert.rejects(createApi({ ...options, localComparison: true }), /Design tests require a local API/);
   await assert.rejects(createApi({ ...options, localControl: true }), /Design tests require a local API/);
+});
+
+void test('private dev split opt-in defaults off and grants split only to the configured account', async t => {
+  const options = { ...fixture(t), privateDevGenerationUser: 'ada' };
+  const password = await hash('test');
+  const seedAccounts = (db: ReturnType<typeof openDatabase>) => db.write(tx => {
+    insertAccount(tx, 'ada', password);
+    insertAccount(tx, 'other', password);
+  });
+  const signIn = async (app: Awaited<ReturnType<typeof createApi>>, username: string) => {
+    const guest = await app.inject('/session');
+    const res = await app.inject({
+      method: 'POST', url: '/session', payload: { username, password: 'test' },
+      headers: session(guest),
+    });
+    return {
+      res,
+      headers: session(res),
+    };
+  };
+
+  // Default OFF: no splitMethods, /concepts/methods returns 404, split routes refuse.
+  const offApp = await createApi(options);
+  seedAccounts(options.db);
+  try {
+    const ada = await signIn(offApp, 'ada');
+    const parsed = z.object({ splitMethods: z.boolean().optional(), localMaterialRouting: z.boolean().optional() }).loose().parse(ada.res.json());
+    assert.equal(parsed.splitMethods, undefined);
+    assert.equal(parsed.localMaterialRouting, undefined);
+    assert.equal((await offApp.inject({ url: '/concepts/methods', headers: ada.headers })).statusCode, 404);
+  } finally {
+    await offApp.close();
+  }
+
+  // Opt-in ON: only ada sees splitMethods, gets unknown+checked:false, and can enqueue splits; guest and second account are refused.
+  const onApp = await createApi({ ...options, splitConcepts: true });
+  try {
+    const guestSession = await onApp.inject('/session');
+    assert.equal(z.object({ splitMethods: z.boolean().optional() }).loose().parse(guestSession.json()).splitMethods, undefined);
+    assert.equal((await onApp.inject('/concepts/methods')).statusCode, 401);
+
+    const ada = await signIn(onApp, 'ada');
+    const adaSession = z.object({ splitMethods: z.literal(true), localMaterialRouting: z.boolean().optional() }).loose().parse(ada.res.json());
+    assert.equal(adaSession.splitMethods, true);
+    assert.equal(adaSession.localMaterialRouting, undefined);
+    const methodsRes = await onApp.inject({ url: '/concepts/methods', headers: ada.headers });
+    assert.equal(methodsRes.statusCode, 200);
+    assert.deepEqual(methodsRes.json(), {
+      methods: [
+        { method: 'combined', status: 'unknown' },
+        { method: 'one-pass', status: 'unknown' },
+        { method: 'step-by-step', status: 'unknown' },
+      ],
+      checked: false,
+    });
+
+    // Enqueue a concept, publish a three-layer draft, confirm with a split method, and verify splitAgain/repairs gating.
+    const start = await onApp.inject({
+      method: 'POST', url: '/concepts', headers: ada.headers,
+      payload: { requestId: 'c1', payload: { kind: 'concept', prompt: 'A pond', dimensions: { width: 320, height: 192 }, references: [] } },
+    });
+    assert.equal(start.statusCode, 201);
+    const { project, job } = StartedConcept.parse(start.json());
+    const { plan } = await seedArtwork(options.db, options.privateDevRoot, project.projectId, project.sceneId);
+    const { roots, elements, grid } = proposal(plan.source, true);
+    const splitPlan = ApprovedBreakdown.parse({
+      ...plan,
+      conceptId: 'plate-1',
+      roots,
+      elements,
+      grid,
+    });
+    options.db.write(tx => {
+      const claim = claimNext(tx, Date.now())!;
+      assert.equal(claim.id, job.id);
+      publishDirection(tx, { plan: splitPlan, jobId: job.id, references: [], uncertain: [] });
+    });
+    const confirmRes = await onApp.inject({
+      method: 'POST', url: `/projects/${project.projectId}/concepts/confirm`, headers: ada.headers,
+      payload: { requestId: 'b1', conceptId: splitPlan.conceptId, planRevision: splitPlan.planRevision, source: splitPlan.source, method: 'combined' },
+    });
+    assert.equal(confirmRes.statusCode, 201);
+
+    const other = await signIn(onApp, 'other');
+    const otherSession = z.object({ generationDisabled: z.literal(true), splitMethods: z.boolean().optional() }).loose().parse(other.res.json());
+    assert.equal(otherSession.splitMethods, undefined);
+    assert.equal((await onApp.inject({ url: '/concepts/methods', headers: other.headers })).statusCode, 404);
+    assert.equal((await onApp.inject({
+      method: 'POST', url: `/projects/${project.projectId}/splits`,
+      payload: { requestId: 'r1', method: 'combined' },
+      headers: other.headers,
+    })).statusCode, 503);
+    assert.equal((await onApp.inject({
+      method: 'POST', url: `/projects/${project.projectId}/splits/repairs`,
+      payload: { requestId: 'r2', revisionId: 'rev', layer: 'foreground', marks: [] },
+      headers: other.headers,
+    })).statusCode, 503);
+    assert.equal((await onApp.inject({
+      method: 'POST', url: `/projects/${project.projectId}/splits`,
+      payload: { requestId: 'r1', method: 'combined' },
+      headers: session(guestSession),
+    })).statusCode, 401);
+  } finally {
+    await onApp.close();
+  }
 });
 
 void test('only hosted loopback sign-ins use one valid Cloudflare address, never X-Forwarded-For', async t => {

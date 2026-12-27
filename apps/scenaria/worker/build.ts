@@ -87,7 +87,7 @@ function report(tx: Transaction, job: Job, issues: Issue[], summary: string) {
   appendChat(tx, job.projectId, job.id, { kind: 'summary', text: summary });
 }
 
-export function buildHandler(db: Database, root: string, guard: Guard): Handler {
+export function buildHandler(db: Database, root: string, guard: Guard, refuseWords = false): Handler {
   const store = artworkStore(db, root);
   function finish(tx: Transaction, job: Job, state: State) {
     const names = FrozenApproval.parse(job.payload).approval.elements
@@ -103,6 +103,12 @@ export function buildHandler(db: Database, root: string, guard: Guard): Handler 
       if (!checkpoint.success) return { local: () => Promise.resolve({ kind: 'blocked' }) };
       const state = checkpoint.data;
       const count = subjects(approval).length;
+      if (refuseWords && (job.progress < 0.9 || db.read(tx => readJob(tx, job.projectId, job.id).result?.kind !== 'build'))) {
+        return { local: () => Promise.resolve({
+          kind: 'blocked',
+          message: 'This build paints each layer from words, which is no longer supported here. Explore variations to get a concept that splits.',
+        }) };
+      }
       if (job.progress === 0) return { local: () => new Promise(resolve => {
         resolve(!validGeometry(approval) || state.previews.length ? { kind: 'blocked' } : advance(state, 0.01));
       }) };
@@ -155,11 +161,15 @@ export function buildHandler(db: Database, root: string, guard: Guard): Handler 
       return built || openScene(tx, scope(tx, job.projectId)).scene.state === 'unbuilt';
     },
     publish: publishStep,
-    stopped(tx, job, now, reason) {
+    stopped(tx, job, now, reason, message) {
       const running = job.state === 'running';
       if (running ? !authorized(tx, job, guard) : !reservedApproval(tx, job, now)) return;
       const built = readJob(tx, job.projectId, job.id).result?.kind === 'build';
       const issues = built ? State.safeParse(job.checkpoint).data?.issues ?? [] : [];
+      if (message && !built) {
+        report(tx, job, [], message);
+        return 'blocked';
+      }
       if (!running || reason === 'missing_dependency') {
         report(tx, job, issues, buildDependencyUnavailable + (built
           ? ' Review stopped. Keep editing and compare flagged regions.' : ' Build stopped. Completed previews are saved.'));

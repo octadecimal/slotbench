@@ -295,8 +295,12 @@ merges.
   production, described below, isn't a choice.
 - **Qwen-Image-Layered is an app dependency** (Decision 6, 26 December 2026).
   The app never downloads it, and says when it is missing.
-- **The hosted app keeps plate-first production** (Decision 8, 26 December 2026),
-  and says why, until a license review allows Kontext there.
+- **The hosted app keeps plate-first production until switched on**
+  (Decision 8, 26 December 2026). Separate hosted API and worker settings
+  (`SCENARIA_DEV_SPLIT_CONCEPTS` and `SCENARIA_SPLIT_CONCEPTS`, both off by
+  default) enable splitting for the private development account without widening
+  redesign or comparison access. Where splitting is on, no new build paints
+  from words (only the material trial's setting still builds separate props).
 
 *Approved with the plan, 26 December 2026:*
 
@@ -668,6 +672,10 @@ Join the VPS to the tailnet so its worker can reach ComfyUI on the Desktop
 through the image provider adapter. Limit that access to the ComfyUI
 service. The browser communicates with Scenerra on the VPS. Users can
 open, edit and save existing projects while the Desktop is offline.
+When both hosted split settings (`SCENARIA_DEV_SPLIT_CONCEPTS` and
+`SCENARIA_SPLIT_CONCEPTS`) are enabled after owner approval, the hosted worker
+runs concept splits over the same private tailnet route while keeping redesign
+and comparison routes off.
 
 **D56 · Queue requests while ComfyUI is offline.** If the VPS worker
 cannot reach Desktop ComfyUI, keep new generation requests in the

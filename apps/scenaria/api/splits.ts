@@ -13,7 +13,7 @@ import { command, parse } from './jobs.ts';
 
 /** Splits a finished scene's picture again, and lists every finished split. Applying one is an edit of the scene. */
 export function splitController(db: ReturnType<typeof openDatabase>, artworkRoot: string | undefined,
-  requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string }, checkModels?: CheckModels) {
+  requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string }, checkModels?: CheckModels, splits = !!checkModels) {
   const store = artworkRoot && artworkStore(db, artworkRoot);
   function project(tx: Snapshot, req: FastifyRequest, id: string) {
     const ownerId = requireAccount(tx, req).id;
@@ -42,7 +42,7 @@ export function splitController(db: ReturnType<typeof openDatabase>, artworkRoot
         if (found.status === 'missing') throw new ConflictException({ statusCode: 409, message: found.reason, missing: found.method });
       }
       try {
-        return command(() => db.write(tx => splitAgain(tx, project(tx, req, id), input, !!checkModels)));
+        return command(() => db.write(tx => splitAgain(tx, project(tx, req, id), input, splits)));
       } catch (error) {
         if (error instanceof SplitRefused) throw new BadRequestException(error.message);
         throw error;
@@ -55,10 +55,11 @@ export function splitController(db: ReturnType<typeof openDatabase>, artworkRoot
       const input = parse(SubmitRepair, req.body);
       try {
         if (input.fill) {
-          if (!store || !checkModels) throw new RepairRefused('This app can’t fill a layer of a split.');
+          if (!store || !splits) throw new RepairRefused('This app can’t fill a layer of a split.');
           await checkFill(db, store, scope, input, checkModels);
         }
         return command(() => db.write(tx => {
+          if (!splits) throw new RepairRefused('This app can’t repair a split.');
           const { ownerId, projectId } = project(tx, req, id);
           return repairSplit(tx, { ownerId, projectId }, input);
         }));
