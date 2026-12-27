@@ -475,15 +475,22 @@ Rules:
 - **Status:** authorized on Dec 27, 2026
 - **Merge:** on green
 - **Depends on:** shared-scene-format/2
-- **Touches:** `apps/scenaria/tools/export-scene.ts`, `libs/scenaria/scene/export.ts`, `libs/scenaria/provider/licenses.ts`, `apps/scenaria/tests/export-scene.test.ts`, `apps/scenaria/README.md`
+- **Touches:** `apps/scenaria/tools/export-scene.ts`, `apps/scenaria/api/database.ts`, `libs/scenaria/persistence/src/index.ts`, `libs/scenaria/scene/export.ts`, `libs/scenaria/provider/licenses.ts`, `apps/scenaria/tests/export-scene.test.ts`, `apps/scenaria/README.md`
 
 **Outcome** One command writes a scene and its pictures in the form that Mechanaria reads. Scenaria has no way out today. **Changes for members** None. It is a command on the owner's machine.
 
-- `scene/scene.json`, each picture that the scene uses, and their entries in the game's `assets/manifest.json`. A new manifest gets an empty `sounds`. Other entries stay. Pictures that nothing uses any more are listed, and removed only when asked.
-- **`game.json` names the scene's version,** and Mechanaria's check fails when it differs. The command updates that one field if the file exists, and prints it if not.
-- **A printed list of where each picture came from:** model, workflow, and whether the license allows commercial use. The table starts with today's models, and an unknown one reads "not checked". It changes neither the database nor the artwork folder.
+- **It writes** `scene/scene.json`, each picture that the scene uses, and their entries in the game's `assets/manifest.json`. A new manifest gets an empty `sounds`. All other entries and all sounds stay as they are.
+- **It deletes nothing.** It lists each entry whose ID and picture match this project's stored artwork and that the scene no longer uses, and each file that an entry no longer points to because of this copy. The owner removes them by hand.
+- **Git is the undo.** The game's folder must be in a Git repository. Every file that the command would write is either committed without open changes or not there yet. If not, it refuses and names the file. There is no rollback of its own.
+- **Everything is checked before the first write:** the scene, each picture, the forms of the manifest and of `game.json`, and the paths. No path leaves the game's folder, and the database, the artwork folder and the game's folder do not overlap.
+- **A new picture gets a file name that no other file has,** made from its content. A file that is already there with the same name and the same bytes is used again. With other bytes, the command refuses. It never writes over a picture.
+- **The order is** pictures, scene, `game.json`, and the manifest last. If a write fails, the command stops, says which file failed and what was written, and tells the owner to undo it with Git before the next try.
+- **`game.json` names the scene's version,** and Mechanaria's check fails when it differs. The command updates that one field, for this scene only, with the exact version it copied. If the file or the scene's entry is missing, it prints the version instead.
+- **A printed list of where each picture came from:** model, workflow, and whether the license allows commercial use. The table starts with today's models, and an unknown one reads "not checked".
+- **It opens the database for reading only,** and changes neither the database nor the artwork folder.
+- **Out of scope, and said so in the README:** another program that changes the folder during the copy, and a disk that fails in the middle of a rename.
 
-**Verify** Copying twice gives the same bytes. The scene passes `@slotbench/scene`, and the manifest has the form that Mechanaria documents. Scenaria's tests may not import Mechanaria, so its own check runs in Slice 31. A missing or damaged picture stops the copy before the folder changes. No manifest, a manifest with sounds, a path outside the folder, and an entry with the same name from elsewhere.
+**Verify** Copy, commit, copy again: every file has the same bytes, and Git shows no change. The scene passes `@slotbench/scene`, and the manifest has the form that Mechanaria documents. Scenaria's tests may not import Mechanaria, so its own check runs in Slice 31. Each of these stops the copy before the folder changes: a missing or damaged picture, a path outside the folder, folders that overlap, no Git repository, an open change in a file that would be written, a file there that is not committed, and a new picture's name that is taken by other bytes. No manifest, a manifest with sounds, and an entry with the same name from elsewhere, which is refused. An old picture is listed and still there afterwards, and an unrelated one is not listed. A write that fails leaves the old manifest as it was, and the message names the file. `game.json` with two scenes changes only the right one.
 
 ### Slice 12: Use allowed models in today's builds
 
@@ -746,7 +753,7 @@ Rules:
 **Outcome** The game has a win marker, a coin and a big-win piece in its own style, the picture half of point 7. **Changes for members** Three more lines in the list of what is missing. They use the screen of Slice 14.
 
 - Coin and big-win piece by a swap on the approved symbol sheet. The marker has the shape of a window, with an open middle that code cuts.
-- The format has no place for them in a scene. So they are the project's artwork, and Slice 11's copy writes the files and their entries in the manifest under fixed names. Nothing in Mechanaria shows them yet.
+- The format has no place for them in a scene. So they are the project's artwork, and Slice 11's copy writes the files, and their entries in the manifest have fixed names. Nothing in Mechanaria shows them yet.
 
 **Verify** A marker for a square, a wide and a rounded window covers no part of a symbol. The coin at 24 pixels is still a coin. A copy with none, one and all three has the manifest's form. Backup and recovery.
 
