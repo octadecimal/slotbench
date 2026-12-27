@@ -1,12 +1,11 @@
 # Guided tours
 
-**Status:** active
+**Status:** complete
 **Area:** Scenaria
 
 The owner asked for this plan on 25 December 2026 and approved a working study
-of the first tour the same day. All seven slices are authorized. Slices 1 to 6
-have merged. On 26 December 2026 the owner asked for a plan for Slice 7. It is
-now built in two parts, Slices 6a and 7, which both wait for
+of the first tour the same day. Every slice merged by 26 December 2026. Slice 7
+was built in two parts, Slices 6a and 7, after
 [concept-layers/8](concept-layers.md#slice-8-build-scenes-from-the-concept).
 
 [Planning index](../plans.md)
@@ -51,6 +50,14 @@ off.
    [Decision 8 of generation fidelity](generation-fidelity.md#decisions) and
    [Decision 2 of layers from the concept](concept-layers.md#decisions). It
    answers the question that held Slice 7. The splitting method isn't chosen.
+4. **Pages shared with a tour take everything from outside**
+   ([#724](https://github.com/octadecimal/slotbench/pull/724)). A page that both
+   a project and a tour's sample show takes its data, pictures and actions from
+   outside, and takes its ids from `useId`.
+5. **Rules shared with a tour are shared code**
+   ([#724](https://github.com/octadecimal/slotbench/pull/724)). A rule that the
+   worker and a sample both follow lives in `libs/scenaria`, in a module that a
+   browser can load.
 
 ## Proposed design
 
@@ -238,8 +245,7 @@ its slices to merge on green ("Merge all on green"). This replaces the approval
 of each revision and the hands-on testing that
 [AGENTS.md](../../apps/scenaria/AGENTS.md#checks) asks for, including for the slices with a
 `Risk`. Every check under **Verify** must still pass before a slice merges.
-Slices 6a and 7 still wait for concept-layers/8. The owner can try the tours at
-any time after they merge.
+The owner can try the tours at any time after they merge.
 
 **Known issue, fixed separately.** With 19 layers listed, **Compare candidate**
 and **Apply candidate** sit at the bottom of the Inspector and can be out of
@@ -497,235 +503,61 @@ Rules:
 
 ### Slice 6a: Run the pages before a scene on a sample
 
-- **Status:** authorized on Dec 25, 2026
+- **Status:** merged in #724
 - **Merge:** on green
 - **Depends on:** Slice 6, concept-layers/8
 - **Risk:** data
 - **Touches:** `apps/scenaria/studio/home/**`, `apps/scenaria/studio/concept/**`, `apps/scenaria/studio/Workspace.tsx`, `apps/scenaria/studio/live/Live.tsx`, `apps/scenaria/studio/live/BuildProgress.tsx`, `apps/scenaria/studio/tours/**`, `apps/scenaria/tests/tours*.test.ts`, `apps/scenaria/tests/browser/**`
 
-This is the first part of Slice 7 and keeps its authority and merge policy. The
-whole would be about 1,750 changed lines, so it is split where the risk is, as
-Slice 2 was.
+The prompt form, the concept wait, concept review and the build page can now run
+on a sample held in memory, up to a scene in three layers. Nothing changes for
+members. The tour that uses this comes in Slice 7.
 
-**Outcome** The prompt form, the concept wait, concept review and the build page
-can run on a sample held in memory, up to a scene in three layers. Nothing
-changes for members.
+Rules:
 
-**Why it waits.** The owner chose three layers (Decision 3), which passes the
-gate on Slice 7. Both parts now wait for
-[concept-layers/8](concept-layers.md#slice-8-build-scenes-from-the-concept).
-That one slice changes the plan in concept review, what the build confirmation
-says, the build's previews and the first scene. A tour made earlier would show
-layers that new scenes in the local app are about to lose.
-
-- concept-layers/8 already waits for the owner's pick of a splitting method, so
-  these slices don't repeat that. If the owner picks none, or that slice is
-  replaced, revise them.
-- They don't wait for concept-layers/9, 9a or 10, which repair a finished scene
-  or remove old code.
-- Nothing ships earlier. This part edits the same files as concept-layers/8.
-
-Both slices are proposals. Before building, compare them with the app as
-concept-layers/8 left it. Where they differ, the tour follows the app.
-
-**Pages that take their data from outside.** Today a sample starts with a
-finished scene. The parts before that send requests or load pictures
-themselves. Move the sending and loading out of each:
-
-| Part | Smallest change |
-| --- | --- |
-| Prompt form in [Editor.tsx](../../apps/scenaria/studio/home/Editor.tsx) | Move it to `home/PromptForm.tsx`, which gets a `create` function. Home's sends the request and opens the project |
-| Concept wait page in [Review.tsx](../../apps/scenaria/studio/home/Review.tsx) | Move its markup to a component that gets the job, Chat and actions |
-| Build page in [Live.tsx](../../apps/scenaria/studio/live/Live.tsx) | Move its markup to `live/BuildProgress.tsx`, which gets the job, plan and pictures |
-| Pictures in [Artwork.tsx](../../apps/scenaria/studio/home/Artwork.tsx) | `Painting` and `ExactPainting` get a function that returns a picture, instead of an address |
-| [Concept review](../../apps/scenaria/studio/concept/ConceptReview.tsx) | It already takes its pictures and actions from outside. Only its confirmation and ids change |
-
-- **No fixed ids.** A real Home or concept review can stay hidden under the
-  tour. Every id in the prompt form, concept review and its Inspector comes from
-  `useId`, and styles use classes instead of ids. Otherwise a label could point
-  to the hidden page.
-- **The Scenaria name** in these pages' bars becomes the shared `Brand`, which
-  isn't a link in a sample.
-- **A new file, `tours/journey.ts`,** holds the prompt, the concept job, the plan
-  and the build job in memory. When the build ends, it makes the scene with
-  `initializeScene`, the function the server uses, from the plan as the person
-  left it. It then hands over to `createSample`, which stays as it is.
-- **No way out.** The journey gets no address, session token, project or
-  `fetch`. The real `create`, `useProject`, `Review` and `openProject` are never
-  used in a tour. So the sample can't reach a project, start generation or cost
-  anything.
-- **Requests without a prepared result,** such as a variation, end with the
-  sample's usual message in Chat: nothing changed. The sample leaves out **Edit
-  plan** on the build page.
-
-**The confirmation in a sample.** It opens as a modal dialog, which makes
-everything outside it unusable, the tour's card included. A check in Chromium
-confirmed this. Real projects keep the modal dialog. In a sample it isn't
-modal, and it must meet these limits:
-
-- Only the workspace below the bar is inert. **Exit**, **Tours** and the card
-  keep working.
-- It looks as it does today, with the workspace dimmed behind it. It sits below
-  the tour's highlight, card and cursor.
-- At 1100 × 720 the tour's card fits beside it, so it moves off center where
-  the window is narrow.
-- Escape inside it cancels it and nothing else. A dialog that isn't modal
-  doesn't do this by itself.
-- Focus moves into it when it opens. After Cancel or Escape, focus goes back to
-  the **Build Scene** button that opened it. The tour's own actions leave focus
-  in the card.
-
-**Pictures.** No new artwork, generation or approval is needed. Saffron Quay's
-sheet already holds a full concept, the scenery without anything in front, and
-the frame. A trial for this revision, run outside the app, split that concept
-with [splitLayers](../../libs/scenaria/concept-layers/README.md), the function the build
-will use. At rest, no pixel outside the reels differed from the concept by more
-than 1 level. With the foreground hidden, the frame and scenery were complete.
-It took about 0.2 seconds on Desktop, so do it once and share the result. The
-trial found four things to respect:
-
-- **Foreground.** The existing prop cutouts cut off the lanterns' glow and
-  cords, which then stay in the background. Take the foreground's coverage from
-  where the concept differs from the empty scenery.
-- **Specks.** That rule also left specks along the frame, which show when the
-  foreground moves. Limit the coverage to the area around the objects.
-- **Background.** The scenery picture is 1596 × 896. Place it at (2, 2) on an
-  opaque 1600 × 900 picture and fill the border from its edge. Passed in as it
-  is, it is stretched, and 154 background pixels end up see-through.
-- **Reel mask.** It follows the frame's inner edge. A plain rectangle cuts 184
-  solid pixels off the frame's rounded corners.
-
-This is a real split of one picture, so it can honestly show what a split is. It
-can't show how well the method splits generated art, and a card says so. If the
-owner later prefers generated art, the cheapest source is one concept and its
-split from concept-layers/5. Those pictures are private, so the owner would have
-to approve adding them.
-
-**Verify**
-
-- Real Home, concept review and the build page behave as before. The existing
-  suites pass with no change to what they expect, and the confirmation is still
-  modal there.
-- A test page runs the journey by hand from a prompt to the scene, with only
-  `/assets/` files and `GET /session` requested, browser storage unchanged and
-  no links on any page. It does so over a hidden, real concept review, and every
-  label and description belongs to the visible page.
-- The confirmation meets each limit above, by mouse and keyboard.
-- A variation, a canceled concept job and a canceled build each end plainly.
-- An opening the person fitted is the one the built scene uses.
-- A unit test splits the real sheet. The foreground isn't empty and holds the
-  lanterns' glow and cords. There are no faults at rest, no see-through
-  background and no frame inside the reel area. The reels pass
-  [checkReels](../../libs/scenaria/scene/reels.ts) at rest and moved half a cell.
-
-`Risk` is data because the slice moves the form that creates projects and edits
-the page that approves a build. Expect about 950 changed lines, a third of them
-tests.
+- The journey holds no address, session token or project, and sends nothing. A
+  page that a sample shows gets its data, pictures and actions from outside.
+- Ids and radio group names on these pages come from `useId`, because a real
+  page can be hidden under the sample.
+- Real projects keep the modal confirmation. With `modal={false}`, only the
+  workspace is inert, and the dialog sits below the tour's highlight, card and
+  cursor.
+- The scene a split build opens is made by `assembleSplitScene` in
+  `libs/scenaria/splits/scene.ts`, for the worker and the sample.
+- The build stages that the sample shows are one list, `stages` in
+  `tours/journey.ts`. Nothing outside the journey assumes how many there are or
+  their order.
+- Saffron Quay is split once and the result is shared. Never write to those
+  pictures.
+- In `home/Editor.tsx`, `Frame` and `PromptForm` stay imported before the
+  interface library. Another order changes the order of the stylesheets, and
+  with it the focus ring around the canvas.
 
 ### Slice 7: Prompt to scene
 
-- **Status:** authorized on Dec 25, 2026
+- **Status:** merged in #736
 - **Merge:** on green
 - **Depends on:** Slice 6a, concept-layers/8
 - **Touches:** `apps/scenaria/studio/tours/**`, `apps/scenaria/studio/home/PromptForm.tsx`, `apps/scenaria/studio/concept/**`, `apps/scenaria/studio/Workspace.tsx`, `apps/scenaria/studio/scene/Inspector.tsx`, `apps/scenaria/studio/scene/SceneEditor.tsx`, `apps/scenaria/tests/tours*.test.ts`, `apps/scenaria/tests/browser/**`
 
-**Outcome** A sixth tour goes from the first prompt to an editable scene in
-three layers: background, reels and foreground.
+A sixth tour, **Prompt to scene**, goes from the first prompt to a scene in three
+layers on a sample held in memory. Members see one new row in Tours, last in the
+list, and **Play all** runs it last. It plays for about 74 seconds, plus the
+sample's two jobs.
 
-**Changes for members** The menu and **Play all** gain Prompt to scene. The
-opening cards of tours that change a prop gain one line about which scenes have
-props.
+Rules:
 
-**The steps.** Eight steps take about 70 seconds, plus about 5 seconds while
-the sample's two jobs run. They use the approved card and the actions the
-player already has.
-
-| Step | The tour | The card says, in substance | `done` checks |
-| --- | --- | --- | --- |
-| 1. From words to a scene | Shows the concept and its three layers | You'll describe a scene, check one picture and build it into layers | No `done`: there is nothing to do |
-| 2. Describe your scene | Types a short prompt on Home | Name the setting, the mood and a few objects. This sample always paints the same harbor, whatever you type | Home is open and the prompt isn't empty |
-| 3. Generate a concept | Chooses **Generate concept** and waits for concept review | You get one picture to judge before anything is built. A real one takes longer | Review is open, and nothing is running or approved |
-| 4. Fit the reels | Shows **Exact grid**, chooses **Edit**, and types the opening's numbers | The first position is only an estimate. Fit the grid inside the frame | The grid is valid and lies inside the sample's reel area. No confirmation is open |
-| 5. Build Scene asks first | Chooses **Build Scene**. The step ends with the confirmation open | What building does, and how layers can differ from the concept | As step 4, with the confirmation open |
-| 6. Watch it build | Chooses **Confirm build** and waits for the scene | Each layer appears as it is saved. The scene opens by itself | The scene has its three layers and its canvas can draw. Foreground is visible and unlocked. Nothing covers the scene |
-| 7. Spin the reels | Chooses **Spin**, waits, and stops | The symbols are stand-ins and move behind the frame. Spinning saves nothing | No `done`: a spin leaves no trace. **Next** rebuilds after a takeover |
-| 8. Three layers to edit | Selects **Foreground**, hides it, and shows it again | Everything in front of the frame is one layer. You can move, hide or lock each layer, and undo | Foreground was changed and is visible again |
-
-- **A step that starts a job waits for its page in the same step.** The
-  sample's job goes on while a tour is paused, and the new page takes focus as
-  it opens. Split over two steps, the build could end before "Watch it build",
-  or take focus from the card. Steps 3 and 6 follow this.
-- **Confirming early.** If a person confirms during step 5, the step isn't
-  done, and **Next** rebuilds. So step 6 always finds the confirmation open.
-- **The end card** says that the other tours use a scene with separate props.
-
-**Honest wording.** The confirmation in the app is the source. The cards explain
-it in plain words and never promise more. If they disagree, change the card.
-From what concept-layers plans today:
-
-- Step 5 says: what the concept shows keeps its own pixels. A model makes up
-  what was hidden, such as the scenery behind a lantern, so check there.
-- Step 5's note: "Splitting the concept runs only in the local app. The hosted
-  app builds its layers another way."
-- Step 6's note: "This sample's layers were prepared from drawn art. Real ones
-  can have rough edges or gaps."
-
-**What the player gains.** Today it expects a sample scene from the first step.
-It needs to know the open page, the plan and its approval, for the `done`
-checks. It also needs a "ready" test that each tour can set, because this one
-starts without a canvas. Moving between steps, taking over and rebuilding stay
-as they are, and so do the other tours. The pages before the scene get
-`data-tour` names, with the canvas and Inspector that place the card.
-
-**Menu and Play all**
-
-- It stays last, as in the list above. The other tours need separate props, and
-  going from a scene without them to a scene with them would confuse people.
-- **Generation off.** Its row needs generation, so those accounts see the usual
-  "Generation is off…" line and can still watch.
-- **Hosted app.** concept-layers leaves open what the hosted app does. If it
-  keeps today's Build Scene, the row isn't local only, and step 5's note covers
-  the difference. If it stops offering Build Scene, the row is `localOnly` and
-  the note goes.
-- **Prop tours.** Redesign a prop, Draw a shape change and Fix a cutout say on
-  their opening card: "This works on scenes with separate props. Scenes split
-  from a concept don't have them." Skip this if concept-layers/8 already added
-  it. Leave Fix a cutout out if concept-layers/9 has merged, because Refine then
-  works on those scenes too. If concept-layers/9 merges later, it removes that
-  line, as a change to a workflow updates its tour.
-- **Play all** takes about 5 minutes 15 seconds today, without the time jobs
-  run, and would take about 6½ minutes. People can stop or skip at any card.
-
-**Verify**
-
-- **Next** with reduced motion and only a keyboard goes through all eight steps
-  at 1100 × 720. The sample is checked after each, and each `done` that a step
-  has holds. Then the tour plays once in full at normal motion.
-- In both, focus stays in the card as each page opens, and each card leaves
-  clear what it asks a person to use, the confirmation included.
-- The usual checks hold on every page: requests, browser storage, button names
-  on the cards and no links. Home keeps its unsent prompt, and no project is
-  created. The tour also starts from a real concept review and restores it.
-- With the confirmation open, **Pause**, **Next**, **Exit** and **Tours** work.
-  Escape in the confirmation cancels it and counts as taking over. Escape in the
-  card leaves the tour. F6 moves between them.
-- A person takes over on Home, on both job pages, in concept review, in the
-  confirmation and in the scene. Each ends in "Done" or a rebuild, never in a
-  stuck tour. **Back** and **Replay** work across pages.
-- A test holds the confirmation's exact sentence, so a later change to it fails
-  until someone rereads the cards. The pull request shows them side by side.
-- The length test covers this tour, and **Play all** runs all six in order.
-
-**Existing tests that change.** `tours-arrange.spec.ts` expects **Undo** at the
-start of every tour in **Play all**, and this one starts on Home.
-`tours-home.spec.ts` holds the exact opening card of Redesign a prop, which
-gains a line.
-
-**Size and test time.** Expect about 800 changed lines, more than half of them
-tests. The browser suite took 18 minutes on master on 26 December, in a check
-that took 22 of its 40 allowed minutes. Expect both slices to add about 3
-minutes. This part was judged to carry none of the listed risks, because it
-changes no request and nothing that is saved.
+- A tour names what it starts on: `stage` builds the sample and the pages that
+  show it, and `ready` says when a tour without a canvas can begin.
+- A `done` checks `see.page()` before it calls `see.scene()`, which exists only on
+  the scene page.
+- A `done` holds only while everything the next steps act on is where the tour
+  leaves it, including toggles that a click would turn off again.
+- A card that explains the confirmation uses no more than the confirmation says.
+  `tours-prompt.spec.ts` holds its sentences.
+- `blob:` requests are pictures from memory, not network requests.
+- A test counts samples by the Home prompt fields that appear: each sample opens
+  its own, once.
 
 ## Considered and set aside
 

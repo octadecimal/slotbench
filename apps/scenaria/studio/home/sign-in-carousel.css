@@ -50,8 +50,11 @@
   padding: 14px 18px;
   opacity: 0;
   transform: translateY(8px);
-  transition: opacity .45s ease, transform .45s ease;
+  transition: none;
   pointer-events: none;
+}
+.car-slide:is(.on, .leaving) {
+  transition: opacity .45s ease, transform .45s ease;
 }
 .car-slide.on { opacity: 1; transform: none; }
 .car-foot { display: flex; align-items: center; gap: 12px; min-height: 66px; padding: 12px 16px; }
