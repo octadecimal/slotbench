@@ -1,4 +1,14 @@
 import { randomInt } from 'node:crypto';
+import {
+  BACKGROUND_REMOVAL_MODEL,
+  backgroundRemovalNode,
+  backgroundRemovalSegmentRequirements,
+  buildBackgroundRemovalGraph,
+  type ImageHostGraph,
+  type ImageHostMenuCheck,
+  type ImageHostModelFile,
+  type ImageHostRequirements,
+} from '@slotbench/image-host';
 import { z } from 'zod';
 import { GenerationProvenance, OperationInput, Workflow, type ConceptLayerOperation, type Dimensions } from '../contracts/index.ts';
 import { outlineDenoise } from '../shapes/index.ts';
@@ -55,7 +65,7 @@ function fluxV1(record: FluxInputs, prefix: string): Graph {
 
 export type Graph = Record<string, { class_type: string; inputs: Record<string, unknown> }>;
 const fluxNodes = ['CheckpointLoaderSimple', 'CLIPTextEncode', 'FluxGuidance', 'KSampler', 'VAEDecode', 'SaveImage'];
-export const segmenter = 'BiRefNet-general';
+export const segmenter = BACKGROUND_REMOVAL_MODEL;
 const layerIds = { extract: 'biref-cut', refine: 'guided-mask', regenerate: 'flux-variant',
   inpaint: 'flux-empty', reconstruct: 'flux-plate', reelArea: 'flux-reel-area',
   removeForeground: 'flux-remove-foreground', removeFrame: 'flux-remove-frame', splitImage: 'qwen-image-layered' } as const;
@@ -279,21 +289,25 @@ export function lookupConceptLayerStage(workflow: Workflow) {
 }
 
 function segment(id: string) {
-  return { class_type: 'BiRefNetRMBG', inputs: { image: [id, 0], model: segmenter,
-    mask_blur: 0, mask_offset: 0, invert_output: false, refine_foreground: false, background: 'Alpha' } };
+  const node = backgroundRemovalNode(id);
+  return { class_type: node.class_type, inputs: { ...node.inputs } };
 }
 
 function maskGraph(prefix: string, refine: boolean): Graph {
+  if (!refine) {
+    const graph = buildBackgroundRemovalGraph(prefix);
+    return Object.fromEntries(
+      Object.entries(graph).map(([id, node]) => [id, { class_type: node.class_type, inputs: { ...node.inputs } }]),
+    );
+  }
   const channel = (channel: string) => ({ class_type: 'ImageToMask', inputs: { image: ['1', 0], channel } });
   const combine = (operation: string, a: string, b: string) => ({ class_type: 'MaskComposite',
     inputs: { operation, destination: [a, 0], source: [b, 0], x: 0, y: 0 } });
   return {
     '1': { class_type: 'LoadImage', inputs: { image: prefix + '.png' } },
-    ...(refine ? {
-      '2': channel('red'), '3': channel('green'), '4': channel('blue'),
-      '5': combine('add', '2', '3'), '6': combine('subtract', '5', '4'),
-    } : { '2': segment('1') }),
-    '7': { class_type: 'MaskToImage', inputs: { mask: refine ? ['6', 0] : ['2', 1] } },
+    '2': channel('red'), '3': channel('green'), '4': channel('blue'),
+    '5': combine('add', '2', '3'), '6': combine('subtract', '5', '4'),
+    '7': { class_type: 'MaskToImage', inputs: { mask: ['6', 0] } },
     '8': { class_type: 'SaveImage', inputs: { images: ['7', 0], filename_prefix: prefix } },
   };
 }
@@ -401,5 +415,46 @@ export function prepareConcept(raw: unknown, prefix: string) {
     dimensions: operation.dimensions, references: operation.references,
   });
   if (!record.success) throw new ProviderError('failed', 'Unsupported concept inputs');
-  return { provenance: record.data, graph: entry.graph(record.data, prefix), output: '8' };
+  const graphFor = (runPrefix: string): ImageHostGraph => entry.graph(record.data, runPrefix);
+  return { provenance: record.data, graph: entry.graph(record.data, prefix), graphFor, output: '8' };
+}
+
+type RequirementSource = Pick<Entry, 'model' | 'nodes' | 'localRedesign' | 'conceptLayers'> & {
+  settings: Pick<FluxInputs['settings'], 'sampler' | 'scheduler'>;
+};
+
+export function workflowRequirements(entry: RequirementSource): ImageHostRequirements {
+  const modelFiles = entry.localRedesign ?? entry.conceptLayers;
+  const menuChecks: ImageHostMenuCheck[] = [];
+  const files: ImageHostModelFile[] = [];
+  for (const name of entry.nodes) {
+    if (name === 'CheckpointLoaderSimple') {
+      menuChecks.push({ node: name, input: 'ckpt_name', value: modelFiles?.checkpoints ?? entry.model, kind: 'file' });
+    }
+    if (name === 'ControlNetLoader' && modelFiles?.controlnet) {
+      menuChecks.push({ node: name, input: 'control_net_name', value: modelFiles.controlnet, kind: 'file' });
+    }
+    if (name === 'UNETLoader') {
+      menuChecks.push({ node: name, input: 'unet_name', value: entry.model, kind: 'file' });
+      menuChecks.push({ node: name, input: 'weight_dtype', value: 'default', kind: 'option' });
+    }
+    if (name === 'CLIPLoader' && entry.conceptLayers?.text_encoders) {
+      menuChecks.push({ node: name, input: 'clip_name', value: entry.conceptLayers.text_encoders, kind: 'file' });
+    }
+    if (name === 'VAELoader' && entry.conceptLayers?.vae) {
+      menuChecks.push({ node: name, input: 'vae_name', value: entry.conceptLayers.vae, kind: 'file' });
+    }
+    if (name === 'KSampler') {
+      menuChecks.push({ node: name, input: 'sampler_name', value: entry.settings.sampler, kind: 'option' });
+      menuChecks.push({ node: name, input: 'scheduler', value: entry.settings.scheduler, kind: 'option' });
+    }
+    if (name === 'BiRefNetRMBG') {
+      menuChecks.push(...(backgroundRemovalSegmentRequirements.menuChecks ?? []));
+      files.push(...(backgroundRemovalSegmentRequirements.modelFiles ?? []));
+    }
+  }
+  for (const [folder, file] of Object.entries(modelFiles ?? {})) {
+    files.push({ folder, file });
+  }
+  return { nodes: entry.nodes, menuChecks, modelFiles: files };
 }

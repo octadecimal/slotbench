@@ -2,7 +2,12 @@
 
 Configure `createComfyProvider(origin)` with one trusted, private ComfyUI
 origin in the worker. Keep that origin and the graph out of API inputs.
-There is no alternate provider. The adapter supports the shared
+There is no alternate provider. The ComfyUI connection, upload, single-submission
+execution, WebSocket progress observation, and BiRefNet background-removal
+workflow live in [`libs/shared/image-host`](../../shared/image-host/README.md);
+this package pins Scenaria's workflows, local pixel processing, and limits
+(up to 4 PNG pictures, 8 MiB per file, the `scenaria_` prefix, and its timeouts).
+The adapter supports the shared
 [`ImageOperations`](../contracts/operations.ts) interface.
 
 1. Use `selectConceptWorkflow()` for new work. For a rerun pass the saved
