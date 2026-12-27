@@ -237,13 +237,15 @@ export function splitAgain(tx: Transaction, { projectId, sceneId }: Project, { r
   if (!frozen?.method || !built(tx, sceneId)) {
     throw new SplitRefused('This scene wasn’t made by splitting its concept. A new project can use the new build.');
   }
-  const row = tx.get('SELECT document FROM scene_revisions WHERE scene = ? ORDER BY seq DESC LIMIT 1', sceneId);
-  if (row && !shownSplit(BuiltScene.parse(JSON.parse(String(row.document))), {})) {
-    throw new SplitRefused('This scene has parts made for the layers on screen, so its concept can’t be split again.');
+  if (!jobByRequest(tx, projectId, requestId)) {
+    const row = tx.get('SELECT document FROM scene_revisions WHERE scene = ? ORDER BY seq DESC LIMIT 1', sceneId);
+    if (row && !shownSplit(BuiltScene.parse(JSON.parse(String(row.document))), {})) {
+      throw new SplitRefused('This scene has parts made for the layers on screen, so its concept can’t be split again.');
+    }
+    if (projectJobs(tx, projectId).some(job =>
+      SplitAgain.safeParse(job.payload).success && !ended.includes(job.state))) throw new InvalidTransition();
   }
   const { approval } = frozen;
-  if (!jobByRequest(tx, projectId, requestId) && projectJobs(tx, projectId).some(job =>
-    SplitAgain.safeParse(job.payload).success && !ended.includes(job.state))) throw new InvalidTransition();
   const { prompt } = getArtwork(tx, projectId, approval.conceptId);
   return submitJob(tx, projectId, requestId, { kind: 'splitAgain', approval, method }, startProgress(method, prompt));
 }

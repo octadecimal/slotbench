@@ -15,7 +15,7 @@ type Db = { read<T>(this: void, work: (tx: Snapshot) => T): T };
 import { createProject, insertAccount, projectMigrations } from '../../../libs/scenaria/projects/index.ts';
 import { comparisonReadiness, requestComparison } from '../../../libs/scenaria/refinements/comparisons.ts';
 import { requestRefinement } from '../../../libs/scenaria/refinements/index.ts';
-import { editScene, finishedSplits, openScene, RevisionConflict, snapshot } from '../../../libs/scenaria/revisions/index.ts';
+import { compareRevision, editScene, finishedSplits, openScene, restore, RevisionConflict, snapshot } from '../../../libs/scenaria/revisions/index.ts';
 import { showSplit, shownSplit, type Edit } from '../../../libs/scenaria/scene/index.ts';
 import { splitSetup } from './split-setup.ts';
 
@@ -187,6 +187,18 @@ void test('Row 1: landscape edits, undo, redo, rebase, and snapshot keep every n
   const snap = db.write(tx => snapshot(tx, scope, { commandId: 'snap-1', expectedRevision: head.revisionId, name: 'v1' }));
   assert.equal(snap.name, 'v1');
 
+  // Unlock frame before restoring earlier ReorderElement
+  apply('frame', { type: 'SetLock', lock: null });
+
+  // Restore back to initial (only landscape edits changed) and compare every new part
+  const cmpInit = db.read(tx => compareRevision(tx, scope, initial.revisionId));
+  assert.ok(cmpInit.changes !== null && cmpInit.changes.length > 0);
+  const restoredInit = db.write(tx => restore(tx, scope, {
+    commandId: 'restore-init', expectedRevision: head.revisionId, revisionId: initial.revisionId,
+  }));
+  head = restoredInit.scene;
+  expectNewPartsKept(initial, head);
+
   // Refused: ReorderElement putting overlay behind reels
   const beforeRefusal = dbState(db, project.projectId, project.sceneId);
   assert.throws(
@@ -317,6 +329,39 @@ void test('Row 2: changing a piece picture is refused for portrait/look pictures
   );
   assertUnchanged(withPortraitLogo.db, withPortraitLogo.project.projectId, withPortraitLogo.project.sceneId, beforeUndo, 'undo SelectVariant blocked');
 
+  // Also check a prop with an own-picture glow via castBy
+  const withCastByProp = await seedWholeGameDb(t, scene => {
+    delete scene.grid.maskId;
+    const base = scene.variants.find(v => v.id === 'logo-1')!;
+    scene.variants.push({ ...base, id: 'logo-alt' });
+    const shBase = scene.variants.find(v => v.id === 'frame-shadow-1')!;
+    scene.variants.push({ ...shBase, id: 'logo-glow-1', assetId: 'logo-glow' });
+    scene.hierarchy.roots.push('logo-glow');
+    scene.hierarchy.elements.push({
+      id: 'logo-glow', name: 'Logo glow', kind: 'glow', tint: '#ffffff',
+      assetId: 'logo-glow', variantId: 'logo-glow-1', castBy: 'logo',
+    });
+    scene.layouts.landscape.placements['logo-glow'] = structuredClone(scene.layouts.landscape.placements['logo']!);
+    scene.layouts.portrait!.placements['logo-glow'] = structuredClone(scene.layouts.portrait!.placements['logo']!);
+  });
+  const beforeCastProp = dbState(withCastByProp.db, withCastByProp.project.projectId, withCastByProp.project.sceneId);
+  assert.equal(withCastByProp.db.read(tx => comparisonReadiness(tx, withCastByProp.scope, 'material')).eligible.some(e => e.elementId === 'logo'), false);
+  assert.throws(
+    () => withCastByProp.db.write(tx => editScene(tx, withCastByProp.scope, {
+      commandId: 'refuse-logo-castby', expectedRevision: withCastByProp.initial.revisionId, target: 'logo',
+      edit: { type: 'SelectVariant', variantId: 'logo-alt' },
+    })),
+    RevisionConflict,
+  );
+  assert.throws(
+    () => withCastByProp.db.write(tx => requestRefinement(tx, withCastByProp.scope, {
+      requestId: 'refine-logo-castby',
+      payload: { kind: 'refine', revisionId: withCastByProp.initial.revisionId, elementId: 'logo', variantId: 'logo-1', change: { kind: 'prompt', prompt: 'gold' } },
+    })),
+    Error,
+  );
+  assertUnchanged(withCastByProp.db, withCastByProp.project.projectId, withCastByProp.project.sceneId, beforeCastProp, 'prop with castBy glow');
+
   // Verify frozen schema refuses whole-game.json
   assert.equal(FrozenBuiltScene.safeParse(wholeGameFixture()).success, false);
 });
@@ -367,9 +412,14 @@ void test('Row 3: SwapSplit and splitAgain keep symbols and animation, and refus
       f.project.sceneId, withSymbolsAndAnim.revisionId, JSON.stringify(withSymbolsAndAnim));
   });
 
-  // splitAgain succeeds on scene with symbols + animation
+  // splitAgain succeeds on scene with symbols + animation and completes its worker job
   const thirdJob = f.db.write(tx => splitAgain(tx, f.project, { requestId: 'again-2', method: 'one-pass' }, true));
   assert.ok(thirdJob.id);
+  for (let i = 0; i < 24 && ['queued', 'waiting', 'running'].includes(String(f.db.read(tx => tx.get('SELECT state FROM worker_jobs WHERE id=?', thirdJob.id))?.state)); i++) {
+    assert.ok(await f.turn());
+  }
+  assert.equal(f.db.read(tx => tx.get('SELECT state FROM worker_jobs WHERE id=?', thirdJob.id))?.state, 'completed');
+  assert.deepEqual(f.db.read(tx => openScene(tx, scope)).scene, withSymbolsAndAnim);
 
   // Swap splits back and forth using showSplit / editScene
   const { splits } = f.db.read(tx => finishedSplits(tx, scope));
@@ -429,6 +479,27 @@ void test('Row 3: SwapSplit and splitAgain keep symbols and animation, and refus
       next.layouts.landscape.placements['sh'] = structuredClone(next.layouts.landscape.placements['reels']!);
       return next;
     }],
+    ['own-picture glow', s => {
+      const next = structuredClone(s);
+      const group = next.hierarchy.elements.find(e => e.kind === 'group')!;
+      if (group.kind === 'group') group.children.push('gl');
+      const v0 = next.variants[0]!;
+      next.hierarchy.elements.push({ id: 'gl', name: 'Glow', kind: 'glow', tint: '#ffffff', assetId: v0.assetId, variantId: v0.id });
+      next.layouts.landscape.placements['gl'] = structuredClone(next.layouts.landscape.placements['reels']!);
+      return next;
+    }],
+    ['prop', s => {
+      const next = structuredClone(s);
+      const v0 = next.variants[0]!;
+      next.hierarchy.roots.push('p1');
+      next.hierarchy.elements.push(
+        { id: 'p1', name: 'Prop', kind: 'prop', assetId: v0.assetId, variantId: v0.id, children: ['p1-art'] },
+        { id: 'p1-art', name: 'Prop art', kind: 'artwork' },
+      );
+      next.layouts.landscape.placements['p1'] = structuredClone(next.layouts.landscape.placements['reels']!);
+      next.layouts.landscape.placements['p1-art'] = structuredClone(next.layouts.landscape.placements['reels']!);
+      return next;
+    }],
   ];
 
   for (const [label, mutate] of refusalVariants) {
@@ -456,4 +527,8 @@ void test('Row 3: SwapSplit and splitAgain keep symbols and animation, and refus
     );
     assertUnchanged(f.db, f.projectId, f.project.sceneId, before, `split refusal for ${label}`);
   }
+
+  // Repeating an already-submitted splitAgain requestId still returns the same job even after the scene gains portrait/overlay
+  const replayed = f.db.write(tx => splitAgain(tx, f.project, { requestId: 'again-2', method: 'one-pass' }, true));
+  assert.equal(replayed.id, thirdJob.id);
 });
