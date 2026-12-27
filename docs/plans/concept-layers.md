@@ -111,7 +111,9 @@ or when a layer is hidden or moved, and no screen was free of them.
    "having just a separate background, reels, and foreground for a game that
    looks great would be a huge win", and that an object such as a vase "can
    just be part of a foreground". Separately movable props are outside this
-   plan.
+   plan. [A whole game from one concept](scenaria-whole-game.md) now follows
+   this decision with separate pieces for new games. Scenes with three layers
+   stay as they are.
 3. **Stay open about technique** (25 Dec 2026). The owner asked for creative and
    open-minded solutions, without "getting hung up on any particular
    technique".
@@ -792,12 +794,15 @@ unchanged.
 - **The new build in the hosted app.** After a license review allows Kontext
   there (Decision 8). It also needs the layer-splitting model on the computer
   that runs the hosted app's ComfyUI, or a build that offers only Step by step.
-- **Portrait.** A later plan. In the exploration, one more staged-removal edit
+- **Portrait.** Now
+  [Slice 19 of a whole game from one concept](scenaria-whole-game.md#slice-19-make-the-upright-layout).
+  In the exploration, one more staged-removal edit
   repainted the background tall and a fixed rule refitted the reels and
   foreground. 7 of 8 looked right, though the rule placed them roughly.
-- **Separate props from the foreground.** A later plan can cut the concept's
-  foreground objects again and bring back moving, hiding and redesigning a
-  single prop (Decision 2).
+- **Separate props from the foreground.** Now
+  [Slices 12 and 13 of a whole game from one concept](scenaria-whole-game.md#slice-12-cut-the-pieces-and-empty-what-is-behind-them),
+  for new games. They cut the concept's host and side piece again, so that each
+  can be moved and hidden by itself (Decision 2).
 - **A prompted change to the whole foreground or background.** Not planned.
 
 ## Considered and set aside
