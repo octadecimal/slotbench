@@ -19,7 +19,7 @@ import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { createProject, insertAccount, projectMigrations } from '../../../libs/scenaria/projects/index.ts';
 import { ProviderError } from '../../../libs/scenaria/provider/index.ts';
 import { designGuide } from '../../../libs/scenaria/provider/design.ts';
-import { ReelAreaRefused } from '../../../libs/scenaria/provider/layers.ts';
+import { prepareLayer, ReelAreaRefused } from '../../../libs/scenaria/provider/layers.ts';
 import { controlJob, getJob, InvalidTransition } from '../../../libs/scenaria/queue/index.ts';
 import { initializeFromPieces, openScene, RevisionMissing, WholeGameDisabled } from '../../../libs/scenaria/revisions/index.ts';
 import 'tsx/esm';
@@ -666,6 +666,122 @@ void test('regression: reelArea refusal records failed try, step checkpoints/pla
   assert.ok(resolved.prior);
   assert.equal(resolved.prior.alpha.every(v => v === 255), true);
   assert.doesNotThrow(() => designGuide(new Uint8Array(24 * 24 * 4).fill(128), maskedId, { x: 8, y: 8, width: 24, height: 24 }, resolved.prior));
+
+  // Exercise real prepareLayer against stepResolver for cropped regeneration.
+  const preparedRegen = await prepareLayer(
+    { requestId: 'prep-regen', workflow: { id: 'flux-variant', version: 'v4' }, seed: 42, operation: regenOp },
+    'tries-test',
+    (op, sig) => resolver(storedRegen, op, sig),
+    new AbortController().signal,
+  );
+  assert.ok(preparedRegen.upload);
+
+  // 5. flux-variant/v1 cutout regeneration without maskId is allowed at submission and in stepResolver.
+  const cutoutRegenJob = db.write(tx => submitJob(tx, projectId, 'req-cutout-regen', StepJob.parse({
+    kind: 'step',
+    step: 'regen-cutout',
+    workflow: { id: 'flux-variant', version: 'v1' },
+    operation: {
+      kind: 'regenerate',
+      sourceId: unmaskedId,
+      dimensions: { width: 64, height: 64 },
+      region: { x: 8, y: 8, width: 24, height: 24 },
+      prompt: 'cutout prop',
+    },
+  }), null, undefined, { wholeGame: true }));
+  const storedCutout = db.read(tx => getJob(tx, projectId, cutoutRegenJob.id)!);
+  const cutoutOp = StepJob.parse(storedCutout.payload).operation;
+  assert.equal(cutoutOp.kind, 'regenerate');
+  const resolvedCutout = await resolver(storedCutout, cutoutOp, new AbortController().signal);
+  assert.equal(resolvedCutout.prior, undefined);
+
+  // 6. Refinement with full-size original sourceId + cropped maskId owned by maskedId preserves maskedId's crop.
+  const refineJob = db.write(tx => submitJob(tx, projectId, 'req-refine-crop', StepJob.parse({
+    kind: 'step',
+    step: 'refine-prop',
+    workflow: { id: 'guided-mask', version: 'v2' },
+    operation: {
+      kind: 'refine',
+      sourceId: unmaskedId,
+      dimensions: { width: 64, height: 64 },
+      maskId,
+      marks: [{ mode: 'keep', radius: 3, points: [{ x: 16, y: 16 }] }],
+    },
+  }), null, undefined, { wholeGame: true }));
+  const storedRefine = db.read(tx => getJob(tx, projectId, refineJob.id)!);
+  const refineOp = StepJob.parse(storedRefine.payload).operation;
+  assert.equal(refineOp.kind, 'refine');
+  const resolvedRefine = await resolver(storedRefine, refineOp, new AbortController().signal);
+  assert.deepEqual(resolvedRefine.prior?.region, { x: 8, y: 8, width: 24, height: 24 });
+
+  // 7. splitImage (qwen-image-layered/v1) at 768x448 with 4 pictures succeeds for 1152x672 source.
+  const splitJob = db.write(tx => submitJob(tx, projectId, 'req-split-img', StepJob.parse({
+    kind: 'step',
+    step: 'split-concept',
+    workflow: { id: 'qwen-image-layered', version: 'v1' },
+    operation: {
+      kind: 'splitImage',
+      sourceId: unmaskedId,
+      dimensions: { width: 1152, height: 672 },
+      prompt: 'split layers',
+    },
+  }), null, undefined, { wholeGame: true }));
+  const splitProvider: ImageOperations = {
+    available: () => Promise.resolve(true),
+    async run(input) {
+      if (input.operation.kind === 'concept') throw new Error('Expected layer operation');
+      const dim = { width: 768, height: 448 };
+      const { rgba, png } = await pngWithWorkflowChunk(dim.width, dim.height, [40, 80, 120, 255], 'split');
+      const pic = () => ({ rgba: new Uint8Array(rgba), png: new Uint8Array(png) });
+      return {
+        requestId: input.requestId,
+        dimensions: dim,
+        workflow: input.workflow,
+        provider: 'comfyui',
+        model: 'qwen-image-layered',
+        rgba: new Uint8Array(rgba),
+        layer: {
+          operation: input.operation,
+          original: new Uint8Array(png),
+          processing: 'qwen-layered-v1',
+          seed: input.seed ?? 0,
+          settings: {},
+          additionalPictures: [pic(), pic(), pic()],
+        },
+      };
+    },
+  };
+  db.write(tx => {
+    controlJob(tx, projectId, regenJob.id, { kind: 'cancel' });
+    controlJob(tx, projectId, cutoutRegenJob.id, { kind: 'cancel' });
+    controlJob(tx, projectId, refineJob.id, { kind: 'cancel' });
+  });
+  for (let i = 0; i < 3; i++) assert.equal(await runTurn(db, splitProvider, worker.handler), true);
+  assert.equal(db.read(tx => readJob(tx, projectId, splitJob.id)).state, 'completed');
+
+  // 8. Pick replay is idempotent (no duplicate journal event) and passes validateInventory; erasing pick is refused; first concept without plan is refused.
+  assert.throws(() => db.write(tx => submitJob(tx, projectId, 'req-no-plan', StepJob.parse({
+    kind: 'step',
+    step: 'concept',
+    workflow: { id: 'flux-concept', version: 'v2' },
+    operation: { kind: 'concept', prompt: 'No plan', dimensions: { width: 64, height: 64 }, references: [] },
+  }), null, undefined, { wholeGame: true })), InvalidTransition);
+
+  const countBefore = db.read(tx => Number(tx.get('SELECT count(*) AS n FROM event_journal WHERE project=?', projectId)?.n));
+  db.write(tx => {
+    const existing = TriesResult.parse(readJob(tx, projectId, firstConcept.id).result);
+    publishResult(tx, projectId, firstConcept.id, existing);
+  });
+  const countAfter = db.read(tx => Number(tx.get('SELECT count(*) AS n FROM event_journal WHERE project=?', projectId)?.n));
+  assert.equal(countAfter, countBefore);
+  assert.doesNotThrow(() => validateInventory(db));
+
+  assert.throws(() => db.write(tx => {
+    publishResult(tx, projectId, firstConcept.id, {
+      kind: 'tries', step: 'concept', firstJobId: firstConcept.id, tries: [],
+    });
+  }), InvalidTransition);
+
   void ownerId;
 });
 
@@ -797,6 +913,19 @@ void test('backup and recovery check tries, pick, first job, and name a missing 
   assert.throws(() => validateInventory(db), RecoveryError);
   db.write(tx => {
     tx.run('UPDATE worker_jobs SET job = ? WHERE id=?', JSON.stringify(savedSecond), secondJob.id);
+  });
+
+  // Tampering with saved scene (e.g. changing frameShadow.castBy) so it disagrees with initialization receipt fails validateInventory.
+  const savedDocStr = db.read(tx => String(tx.get('SELECT document FROM scene_revisions WHERE scene=? ORDER BY seq DESC LIMIT 1', sceneId)?.document));
+  db.write(tx => {
+    const tampered = BuiltScene.parse(JSON.parse(savedDocStr));
+    const fs = tampered.hierarchy.elements.find(e => e.id === 'frameShadow');
+    if (fs && 'castBy' in fs) fs.castBy = 'bg';
+    tx.run('UPDATE scene_revisions SET document = ? WHERE scene=?', JSON.stringify(tampered), sceneId);
+  });
+  assert.throws(() => validateInventory(db));
+  db.write(tx => {
+    tx.run('UPDATE scene_revisions SET document = ? WHERE scene=?', savedDocStr, sceneId);
   });
 
   // Missing picture on an unpicked try (not in scene) fails backup/inventory with RecoveryError.

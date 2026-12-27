@@ -164,6 +164,12 @@ function validateReplay(tx: Snapshot, entry: Point, request: unknown, inverse: u
       const { command, promptId } = piecesInit.data;
       if (entry.actor !== 'director' || promptId !== entry.promptId || command.commandId !== entry.commandId
         || command.document.projectId !== project || command.document.sceneId !== scene) throw new RevisionMissing();
+      const revRow = tx.get('SELECT document FROM scene_revisions WHERE scene=? AND id=?', scene, entry.revisionId);
+      if (!revRow) throw new RevisionMissing();
+      const savedDoc = BuiltScene.parse(JSON.parse(String(revRow.document)));
+      if (!isDeepStrictEqual(savedDoc, { ...command.document, revisionId: entry.revisionId })) {
+        throw new RevisionMissing();
+      }
       return;
     }
     const { command, approval, promptId } = initialization.parse(request);
@@ -295,6 +301,12 @@ export function validatePiecesProvenance(tx: Snapshot, projectId: string, comman
   if (!conceptJob || conceptPayload?.kind !== 'step' || conceptPayload.step !== 'concept'
     || conceptPayload.firstJobId !== undefined || !conceptPayload.plan
     || !isDeepStrictEqual(conceptPayload.plan, command.plan)) {
+    throw new RevisionMissing();
+  }
+  const conceptRow = tx.get('SELECT result FROM job_results WHERE project=? AND job=?', projectId, command.conceptJobId);
+  const conceptResult = conceptRow ? JobResult.parse(JSON.parse(String(conceptRow.result))) : undefined;
+  if (!conceptResult || conceptResult.kind !== 'tries'
+    || (!conceptResult.tries.some(t => t.status === 'ready') && conceptResult.pick?.choice.kind !== 'try')) {
     throw new RevisionMissing();
   }
   const elements = new Map(command.document.hierarchy.elements.map(e => [e.id, e]));

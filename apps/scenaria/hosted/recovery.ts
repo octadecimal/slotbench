@@ -108,6 +108,9 @@ export function validateInventory(db: ReturnType<typeof openDatabase>) {
         }
       }
       if (payload?.kind === 'step') {
+        if (payload.step === 'concept' && payload.firstJobId === undefined && payload.plan === undefined) {
+          throw new RecoveryError('First concept step missing plan');
+        }
         if (payload.firstJobId) {
           const first = getJob(tx, project, payload.firstJobId);
           const firstPayload = first && JobPayload.safeParse(first.payload).data;

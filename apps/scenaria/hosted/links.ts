@@ -139,12 +139,20 @@ export function validateJournal(tx: Snapshot, projects: Index, revisions: Index)
       if (event.type === 'result') {
         validateResult(tx, project, event.result, revisions, getJob(tx, project, event.jobId));
         results.set(event.jobId, event.result);
-        if (event.result.kind === 'tries' && event.result.pick) {
-          if (!isDeepStrictEqual(event.result.pick.replaces, stepPicks.get(event.jobId) ?? null)) {
-            throw new RecoveryError('Pick replacement does not match prior pick');
+        if (event.result.kind === 'tries') {
+          if (event.result.pick) {
+            const pickKey = `${event.jobId}:${event.result.pick.requestId}`;
+            if (publishedPicks.has(pickKey)) {
+              throw new RecoveryError('Duplicate pick request ID');
+            }
+            if (!isDeepStrictEqual(event.result.pick.replaces, stepPicks.get(event.jobId) ?? null)) {
+              throw new RecoveryError('Pick replacement does not match prior pick');
+            }
+            stepPicks.set(event.jobId, event.result.pick.choice);
+            publishedPicks.set(pickKey, event.result.pick.choice);
+          } else if (stepPicks.has(event.jobId)) {
+            throw new RecoveryError('Published pick erased by later result');
           }
-          stepPicks.set(event.jobId, event.result.pick.choice);
-          publishedPicks.set(`${event.jobId}:${event.result.pick.requestId}`, event.result.pick.choice);
         }
       }
       if (event.type !== 'chat') continue;
@@ -207,7 +215,11 @@ export function validateJournal(tx: Snapshot, projects: Index, revisions: Index)
             throw new RecoveryError('Chat artwork action outside its project');
           }
         }
-        chatPicks.set(`${action.firstJobId}:${action.requestId}`, action.choice);
+        const chatKey = `${action.firstJobId}:${action.requestId}`;
+        if (chatPicks.has(chatKey)) {
+          throw new RecoveryError('Duplicate chat pick request ID');
+        }
+        chatPicks.set(chatKey, action.choice);
       }
       if (action.kind === 'retryElement') {
         if (!opening) throw new RecoveryError('Invalid retry opening');

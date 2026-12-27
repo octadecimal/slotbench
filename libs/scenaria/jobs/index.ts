@@ -11,6 +11,8 @@ import { WholeGameDisabled, type PickChoice, type TriesResult } from '../contrac
 import {
   appendEvent, latestSequence, type Migration, type Snapshot, type Transaction,
 } from '../persistence/src/index.ts';
+import { isDesignProcessing } from '../provider/design.ts';
+import { lookupLayer } from '../provider/workflows.ts';
 import { splitFiles, type SavedSplit, type SplitRepair } from '../splits/saved.ts';
 import { trySeed } from '../tries/index.ts';
 import {
@@ -168,19 +170,23 @@ export function publishResult(tx: Transaction, project: string, jobId: string, i
     case 'candidate': checkFiles(tx, project, [result.variantId]); break;
     case 'tries': {
       validateTriesResult(tx, project, jobId, result);
+      const priorRow = tx.get('SELECT result FROM job_results WHERE project = ? AND job = ?', project, jobId);
+      const priorResult = priorRow ? JobResult.parse(JSON.parse(String(priorRow.result))) : undefined;
       if (result.pick) {
-        const priorRow = tx.get('SELECT result FROM job_results WHERE project = ? AND job = ?', project, jobId);
-        const priorResult = priorRow ? JobResult.parse(JSON.parse(String(priorRow.result))) : undefined;
         const priorPick = priorResult?.kind === 'tries' ? priorResult.pick : undefined;
         if (priorPick) {
           if (priorPick.requestId === result.pick.requestId) {
-            if (!isDeepStrictEqual(priorPick, result.pick)) throw new InvalidTransition();
-          } else if (!isDeepStrictEqual(result.pick.replaces, priorPick.choice)) {
+            if (!isDeepStrictEqual(priorResult, result)) throw new InvalidTransition();
+            return;
+          }
+          if (!isDeepStrictEqual(result.pick.replaces, priorPick.choice)) {
             throw new InvalidTransition();
           }
         } else if (result.pick.replaces !== null) {
           throw new InvalidTransition();
         }
+      } else if (priorResult?.kind === 'tries' && priorResult.pick) {
+        throw new InvalidTransition();
       }
       break;
     }
@@ -319,6 +325,9 @@ export function submitJob(tx: Transaction, project: string, requestId: string, i
       break;
     }
     case 'step': {
+      if (payload.step === 'concept' && payload.firstJobId === undefined && payload.plan === undefined) {
+        throw new InvalidTransition();
+      }
       if (payload.firstJobId) {
         const first = requireJob(tx, project, payload.firstJobId);
         const firstPayload = JobPayload.parse(first.payload);
@@ -334,7 +343,8 @@ export function submitJob(tx: Transaction, project: string, requestId: string, i
         ...('references' in operation ? operation.references : []),
       ];
       checkFiles(tx, project, files);
-      if (payload.workflow.id === 'flux-variant' && operation.kind === 'regenerate') {
+      const layerEntry = lookupLayer(payload.workflow);
+      if (operation.kind === 'regenerate' && layerEntry && isDesignProcessing(layerEntry.processing)) {
         if (!findArtwork(tx, project, operation.sourceId)?.variant.maskId) {
           throw new InvalidTransition();
         }

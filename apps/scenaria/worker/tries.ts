@@ -2,12 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual as equal } from 'node:util';
 import sharp from 'sharp';
 import { z } from 'zod';
-import { artworkStore, DamagedFile, findArtwork, UnknownFile } from '../../../libs/scenaria/artwork/index.ts';
+import { Artwork, artworkStore, DamagedFile, findArtwork, UnknownFile } from '../../../libs/scenaria/artwork/index.ts';
 import { StepJob, type Dimensions, type OperationResult, type Region } from '../../../libs/scenaria/contracts/index.ts';
 import { publishResult } from '../../../libs/scenaria/jobs/index.ts';
 import type { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { ProviderError } from '../../../libs/scenaria/provider/index.ts';
 import { InvalidLayerArtwork } from '../../../libs/scenaria/provider/layers.ts';
+import { isDesignProcessing } from '../../../libs/scenaria/provider/design.ts';
+import { lookupConceptLayerStage, lookupLayer } from '../../../libs/scenaria/provider/workflows.ts';
 import { currentClaim, type Job } from '../../../libs/scenaria/queue/index.ts';
 import { firstStepJobId, measureTry, parseTriesCheckpoint, trySeed } from '../../../libs/scenaria/tries/index.ts';
 import { readImage } from './build-art.ts';
@@ -58,11 +60,17 @@ export function stepResolver(db: Database, root: string, wholeGame: boolean): Jo
       throw new ProviderError('failed', 'Mismatched step operation');
     }
     try {
-      const image = await readImage(store, job.projectId, operation.sourceId);
+      let sourceFileId = operation.sourceId;
       let prior;
       if (operation.kind === 'refine') {
-        const art = db.read(tx => findArtwork(tx, job.projectId, operation.sourceId));
-        const crop = art?.variant.crop ?? {
+        const maskOwner = db.read(tx => {
+          const row = tx.get(
+            `SELECT record FROM artwork_variants WHERE project = ? AND record ->> '$.variant.maskId' = ? LIMIT 1`,
+            job.projectId, operation.maskId,
+          );
+          return row ? Artwork.parse(JSON.parse(String(row.record))) : findArtwork(tx, job.projectId, operation.sourceId);
+        });
+        const crop = maskOwner?.variant.crop ?? {
           source: operation.dimensions,
           region: { x: 0, y: 0, ...operation.dimensions },
           output: operation.dimensions,
@@ -71,15 +79,20 @@ export function stepResolver(db: Database, root: string, wholeGame: boolean): Jo
         prior = { maskId: operation.maskId, sourceId: operation.sourceId, region: crop.region, alpha };
       } else if (operation.kind === 'regenerate') {
         const art = db.read(tx => findArtwork(tx, job.projectId, operation.sourceId));
+        if (art && art.variant.sourceId !== art.variant.id && equal(art.variant.crop.source, operation.dimensions)) {
+          sourceFileId = art.variant.sourceId;
+        }
         const maskId = art?.variant.maskId;
+        const layerEntry = lookupLayer(payload.workflow);
         if (maskId) {
           const crop = art.variant.crop;
           const alpha = await extractMaskAlpha(store, job.projectId, maskId, crop.source, operation.region, crop.output);
           prior = { maskId, sourceId: operation.sourceId, region: operation.region, alpha };
-        } else if (payload.workflow.id === 'flux-variant') {
+        } else if (layerEntry && isDesignProcessing(layerEntry.processing)) {
           throw new InvalidLayerArtwork();
         }
       }
+      const image = await readImage(store, job.projectId, sourceFileId);
       signal.throwIfAborted();
       return { source: image.rgba, ...(prior && { prior }) };
     } catch (error) {
@@ -161,14 +174,27 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
       } else if (operation.kind === 'refine') {
         const expected = result.layer?.variant?.crop.output;
         if (!expected || !equal(result.dimensions, expected)) return { kind: 'reject' };
+      } else if (operation.kind === 'splitImage') {
+        const stage = lookupConceptLayerStage(payload.workflow);
+        const expected = stage?.size ?? operation.dimensions;
+        if (!equal(result.dimensions, expected)
+          || (result.layer?.additionalPictures?.length ?? 0) !== (stage ? stage.pictures - 1 : 3)) {
+          return { kind: 'reject' };
+        }
       } else if (!equal(result.dimensions, operation.dimensions)) {
         return { kind: 'reject' };
       }
 
       const seed = trySeed(job.id, tryIndex);
       const strippedPng = await stripMetadata(result);
-      const rawSource = 'sourceId' in payload.operation
-        ? (await readImage(store, job.projectId, payload.operation.sourceId))
+      const rawSource = 'sourceId' in operation
+        ? await (async () => {
+          const art = db.read(tx => findArtwork(tx, job.projectId, operation.sourceId));
+          const fileId = art && art.variant.sourceId !== art.variant.id && 'dimensions' in operation
+            && equal(art.variant.crop.source, operation.dimensions)
+            ? art.variant.sourceId : operation.sourceId;
+          return readImage(store, job.projectId, fileId);
+        })()
         : undefined;
       const cropMeta = result.layer?.variant?.crop;
       const sourceRgba = rawSource && cropMeta
