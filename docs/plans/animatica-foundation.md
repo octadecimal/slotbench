@@ -456,7 +456,6 @@ Also included are packing cut parts into one picture, delivery files in WebP and
 - **Status:** authorized on Dec 26, 2026
 - **Merge:** after testing
 - **Depends on:** Slice 3a, Slice 5
-- **Gates:** the owner approves the list of local models to download, with their sizes and licenses
 - **Touches:** `apps/animatica/trials/motion/**`, `docs/plans/evidence/animatica-foundation/**`
 
 **Outcome** The owner knows whether a local model can write a motion worth keeping, which of the [two ways](#words-to-motion) to build, and which model and serving program to use. This slice ships no product code.
