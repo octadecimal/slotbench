@@ -186,7 +186,8 @@ function player(box, id) {
       const index = Math.min(Math.floor(time / SLIDE + 1e-4), slides.length - 1);
       if (index !== current) show(index);
     }
-    const progress = still.matches && video.paused ? 1 : Math.max(0, Math.min((time - current * SLIDE) / SLIDE, 1));
+    // Check video.paused first so still.matches is not read on every playing frame (Chromium drops its change event).
+    const progress = video.paused && still.matches ? 1 : Math.max(0, Math.min((time - current * SLIDE) / SLIDE, 1));
     tabs.forEach((tab, index) => tab.style.setProperty('--p', index === current ? progress.toFixed(4) : '0'));
   }
 

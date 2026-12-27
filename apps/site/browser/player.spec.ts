@@ -355,6 +355,9 @@ for (const size of [
       document.dispatchEvent(new Event("visibilitychange"));
     });
     await expect(video).toHaveJSProperty("paused", false);
+    const resumedAt = await video.evaluate((element) => element instanceof HTMLVideoElement ? element.currentTime : 0);
+    await expect.poll(() => video.evaluate((element) => element instanceof HTMLVideoElement ? element.currentTime : 0))
+      .toBeGreaterThanOrEqual(resumedAt + 0.3);
     await page.emulateMedia({ reducedMotion: "reduce" });
     await expect(video).toHaveJSProperty("paused", true);
     await page.emulateMedia({ reducedMotion: "no-preference" });

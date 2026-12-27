@@ -97,6 +97,16 @@ async function writeFrame(stream: NodeJS.WritableStream, buffer: Buffer) {
   });
 }
 
+function isBlockedRequest(request: { method: () => string; url: () => string }) {
+  const method = request.method();
+  const url = request.url();
+  return (
+    (method !== "GET" && method !== "HEAD") ||
+    url.includes("static.cloudflareinsights.com") ||
+    url.includes("/cdn-cgi/")
+  );
+}
+
 async function recordProduct(
   ffmpeg: string,
   product: ProductConfig,
@@ -127,13 +137,7 @@ async function recordProduct(
 
     await context.routeWebSocket("**/*", (ws) => ws.close());
     await context.route("**/*", (route) => {
-      const request = route.request();
-      const url = request.url();
-      if (
-        (request.method() !== "GET" && request.method() !== "HEAD") ||
-        url.includes("static.cloudflareinsights.com") ||
-        url.includes("/cdn-cgi/")
-      ) {
+      if (isBlockedRequest(route.request())) {
         return route.abort();
       }
       return route.continue();
@@ -143,14 +147,14 @@ async function recordProduct(
       ffmpegFailure: null,
       leakedRequest: null,
     };
+    context.on("request", (request) => {
+      if (request.redirectedFrom() !== null && isBlockedRequest(request)) {
+        state.leakedRequest ??= `redirect ${request.method()} ${request.url()}`;
+      }
+    });
     context.on("requestfinished", (request) => {
-      const url = request.url();
-      if (
-        (request.method() !== "GET" && request.method() !== "HEAD") ||
-        url.includes("static.cloudflareinsights.com") ||
-        url.includes("/cdn-cgi/")
-      ) {
-        state.leakedRequest ??= `${request.method()} ${url}`;
+      if (isBlockedRequest(request)) {
+        state.leakedRequest ??= `${request.method()} ${request.url()}`;
       }
     });
 
@@ -231,14 +235,17 @@ async function recordProduct(
       if (selected !== "true") {
         throw new Error(`${product.id}: tab ${sceneIndex} was not selected after click`);
       }
-      const activeSlide = await page
-        .locator(".car-stage .car-slide")
-        .nth(sceneIndex)
-        .evaluate((element) => element.classList.contains("on"));
+      const slideLocator = page.locator(".car-stage .car-slide").nth(sceneIndex);
+      const activeSlide = await slideLocator.evaluate((element) => element.classList.contains("on"));
       if (!activeSlide) {
         throw new Error(`${product.id}: slide ${sceneIndex} did not become active`);
       }
-      const animationCount = await page.evaluate(() => document.getAnimations().length);
+      const animationCount = await slideLocator.evaluate((slide) =>
+        slide
+          .getAnimations({ subtree: true })
+          .filter((animation) => !(animation.effect instanceof KeyframeEffect && animation.effect.target === slide))
+          .length,
+      );
       if (animationCount === 0) {
         throw new Error(`${product.id}: no animations found on slide ${sceneIndex}`);
       }
