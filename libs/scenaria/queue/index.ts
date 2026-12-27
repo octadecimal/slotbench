@@ -219,7 +219,7 @@ export function settle(
       if (job.stepRetries >= 2 || job.retries >= 6) {
         const step = publisher.exhausted?.(job);
         if (step) return advance(step);
-        const state = publisher.stopped?.(tx, job, now) === 'blocked' ? 'blocked' : 'failed';
+        const state = publisher.stopped?.(tx, job, now, 'rejected_output') === 'blocked' ? 'blocked' : 'failed';
         return save(tx, { ...released, state });
       }
       return save(tx, { ...released, state: next, retries: job.retries + 1, stepRetries: job.stepRetries + 1 });

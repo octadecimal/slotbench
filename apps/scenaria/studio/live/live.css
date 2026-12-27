@@ -42,3 +42,20 @@
 .shape-check input { width: 16px; height: 16px; }
 .conversation-why { display: block; margin-top: 2px; }
 .workbench-grid .artboard-image:has(> .shape-step) { outline: 0; box-shadow: none; }
+.split-guide { max-width: 46ch; margin-top: 12px; }
+/* Two scenes share the canvas area. They go one above the other where that makes them larger. */
+.scene-board:has(> .split-boards) { position: static; }
+.workbench-grid:has(.split-boards) { position: relative; }
+.workbench-grid .artboard-image:has(> .split-boards) { outline: 0; box-shadow: none; }
+.split-boards { position: absolute; inset: 0; z-index: 1; padding: 12px; display: flex; flex-wrap: wrap; gap: 12px; place-content: safe center; align-items: center; overflow: auto; background: var(--canvas); }
+.split-boards figure { width: min(100%, calc((50cqh - 46px) * var(--art-ratio))); margin: 0; }
+@container (min-aspect-ratio: 13 / 10) { .split-boards figure { width: min(calc(50% - 6px), calc((100cqh - 50px) * var(--art-ratio))); } }
+.split-boards figcaption { margin-bottom: 6px; font-size: 13px; font-weight: 600; }
+.split-boards figure:last-of-type figcaption { color: var(--workbench-preview); }
+.split-boards p { margin: 0; text-align: center; }
+.split-list { margin: 0; padding: 0; border: 0; display: grid; gap: 8px; }
+.split-list legend { margin-bottom: 6px; padding: 0; font-weight: 600; }
+.split-list label { display: flex; gap: 8px; align-items: baseline; }
+.split-list input { flex: none; }
+.split-list small { display: block; color: var(--muted); }
+.split-list .conversation-chip { margin-left: auto; }

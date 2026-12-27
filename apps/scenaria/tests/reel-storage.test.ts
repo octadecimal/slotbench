@@ -93,10 +93,18 @@ void test('history restores grid and layer edits in both directions and honors l
     assert.deepEqual(changes.map(change => change.edit.type), ['SetGridOpening', 'SetVisibility']);
     assert.deepEqual(scene, { ...to, revisionId: scene.revisionId });
   }
-  for (const change of ['mask', 'symbols', 'maskless'] as const) {
+  // Another mask is another split, so restoring it starts with the swap. The server checks that the split is a saved one.
+  const other = structuredClone(after);
+  other.grid.maskId = 'other-mask';
+  const swapped = apply(before, other);
+  assert.deepEqual(swapped.changes.map(change => change.edit.type), ['SwapSplit', 'SetGridOpening', 'SetVisibility']);
+  // The list of variants has no order of its own.
+  const listed = (scene: typeof before) => ({ ...scene, revisionId: '', variants: scene.variants.toSorted((a, b) => a.id.localeCompare(b.id)) });
+  assert.deepEqual(listed(swapped.scene), listed(other));
+  for (const change of ['mask only before', 'symbols', 'maskless'] as const) {
     const from = structuredClone(before);
     const to = structuredClone(after);
-    if (change === 'mask') to.grid.maskId = 'other-mask';
+    if (change === 'mask only before') delete to.grid.maskId;
     if (change === 'symbols') to.grid.symbols[0] = 'other-symbol';
     if (change === 'maskless') { delete from.grid.maskId; delete to.grid.maskId; }
     assert.throws(() => apply(from, to), SceneConflict, change);

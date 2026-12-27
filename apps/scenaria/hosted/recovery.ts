@@ -3,6 +3,7 @@ import { createReadStream } from 'node:fs';
 import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { backup, DatabaseSync } from 'node:sqlite';
 import sharp from 'sharp';
 import { z } from 'zod';
@@ -89,6 +90,13 @@ export function validateInventory(db: ReturnType<typeof openDatabase>) {
         || payload.approval.sceneId !== projects.get(project))) {
         throw new RecoveryError('Build approval does not belong to job project');
       }
+      if (payload?.kind === 'splitAgain') {
+        const approved = tx.get(`SELECT frozen -> '$.approval' AS approval FROM concept_approvals WHERE project=? AND id=? AND superseded=0`,
+          project, payload.approval.approvalId);
+        if (!approved || !isDeepStrictEqual(JSON.parse(String(approved.approval)), payload.approval)) {
+          throw new RecoveryError('Split does not belong to the approved concept');
+        }
+      }
       if (payload?.kind === 'retryElement') {
         if (!getJob(tx, project, payload.jobId)) throw new RecoveryError('Retry source job missing from project');
         if (!tx.get(`SELECT 1 FROM project_chat WHERE project=? AND issue=?
@@ -99,6 +107,7 @@ export function validateInventory(db: ReturnType<typeof openDatabase>) {
       }
       const links = payload?.kind === 'concept' ? payload.references
         : payload?.kind === 'build' ? [payload.approval.conceptId, ...payload.references]
+        : payload?.kind === 'splitAgain' ? [payload.approval.conceptId]
         : payload?.kind === 'refine' ? [payload.variantId] : [];
       if (links.some(id => !hasFile(tx, project, id))) throw new RecoveryError('Missing job input');
     }

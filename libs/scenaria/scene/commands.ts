@@ -4,6 +4,7 @@ import {
   ApprovedBreakdown, BuiltScene, Id, Lock, Placement, Point, Region, UnbuiltScene, VariantRef,
   type Element, type SceneDocument,
 } from '../contracts/index.ts';
+import { bareSwap, leaving, showSplit, SwapSplit } from './swap.ts';
 
 // Supplied by the caller after authentication. The repository assigns a
 // fresh revision and commits the result only against the same current head.
@@ -36,6 +37,8 @@ export const Edit = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('SelectVariant'), variantId: Id, variant: VariantRef.optional(),
     initialPivot: Point.nullable().optional() }),
   z.strictObject({ type: z.literal('SetLock'), lock: Lock.nullable() }),
+  // Aimed at the reels, whose mask it changes with every layer.
+  SwapSplit,
 ]);
 export type Edit = z.infer<typeof Edit>;
 
@@ -43,6 +46,15 @@ export const EditCommand = z.strictObject({
   commandId: Id, expectedRevision: Id, target: Id, edit: Edit, expected: Edit.optional(),
 });
 export type EditCommand = z.infer<typeof EditCommand>;
+
+/** What undo compares to see that nothing changed since. The edit itself, without what doesn't identify it. */
+export function undoGuard(edit: Edit): Edit {
+  switch (edit.type) {
+    case 'SelectVariant': return { type: edit.type, variantId: edit.variantId };
+    case 'SwapSplit': return bareSwap(edit);
+    default: return edit;
+  }
+}
 
 export class SceneConflict extends Error {}
 export class LockError extends Error {
@@ -109,16 +121,17 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
   const siblings = parent && 'children' in parent ? parent.children : scene.hierarchy.roots;
   if (edit.type === 'SetLock' && actor !== 'artist') throw new LockError();
 
+  const swapped = edit.type === 'SwapSplit' ? { left: leaving(scene, edit), layers: [...elements.values()] } : undefined;
   // Validate on the private copy before offering to override any locks.
   const previous = write(scene, element, siblings, command);
-  if (command.expected && JSON.stringify(command.expected) !== JSON.stringify(previous)) {
+  if (command.expected && JSON.stringify(undoGuard(command.expected)) !== JSON.stringify(undoGuard(previous))) {
     throw new SceneConflict('A later change overlaps this edit');
   }
   scene.revisionId = revisionId;
   const result = BuiltScene.safeParse(scene);
   if (!result.success) throw new SceneConflict('Invalid scene after ' + edit.type, { cause: result.error });
 
-  const affected = new Set<Element>();
+  const affected = new Set<Element>(swapped?.layers);
   if (previous.type === 'ReorderElement') {
     const oldIndex = new Map(previous.siblings.map((id, i) => [id, i]));
     let furthest = -1;
@@ -134,13 +147,14 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
   }
   // Iterating a Set visits newly added children too. Expand just the edited
   // subtrees before checking ancestors, so unrelated branches stay editable.
-  if (edit.type !== 'SetLock') {
+  // A swap already counts every layer the scene had, and a layer it adds has no lock to break.
+  if (edit.type !== 'SetLock' && !swapped) {
     for (const node of affected) {
       if ('children' in node) for (const id of node.children) affected.add(elements.get(id)!);
     }
   }
   for (let ancestor = parent; ancestor; ancestor = parents.get(ancestor.id)) affected.add(ancestor);
-  const blocked = [...affected].filter(e => e.lock && protects(e.lock, edit));
+  const blocked = [...affected].filter(e => e.lock && (protects(e.lock, edit) || swapped?.left.includes(e)));
   if (blocked.length) {
     // A confirmation is an explicit acknowledgement, not an authentication token.
     // Bind it to the reviewed command and base. Only a trusted artist can confirm.
@@ -148,14 +162,14 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
     if (actor !== 'artist') throw new LockError();
     if (confirmation !== proposal) throw new LockError(proposal);
   }
-  const expected = edit.type === 'SelectVariant' ? { type: edit.type, variantId: edit.variantId } : edit;
-  return { scene: result.data, actor, commandId, inverse: { target, edit: previous, expected } };
+  return { scene: result.data, actor, commandId, inverse: { target, edit: previous, expected: undoGuard(edit) } };
 }
 
 function protects(lock: z.infer<typeof Lock>, edit: Edit) {
   switch (edit.type) {
     case 'SetLock': return false;
-    case 'SelectVariant': return lock !== 'layout';
+    case 'SelectVariant':
+    case 'SwapSplit': return lock !== 'layout';
     case 'AdjustEffect': return (edit.tint !== undefined && lock !== 'layout')
       || (edit.opacity !== undefined && lock !== 'artwork');
     default: return lock !== 'artwork';
@@ -259,6 +273,11 @@ function write(scene: BuiltScene, element: Element, siblings: string[], { edit, 
       if (edit.lock) element.lock = edit.lock;
       else delete element.lock;
       return { type, lock };
+    }
+    case 'SwapSplit': {
+      const previous = element.kind === 'reels' ? showSplit(scene, edit) : undefined;
+      if (!previous) throw new SceneConflict('Expected the reels of a split scene');
+      return previous;
     }
   }
 }

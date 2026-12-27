@@ -18,6 +18,7 @@ function describe(scene: BuiltScene, { target, edit }: Change) {
     case 'AdjustEffect': return label + [edit.tint, edit.opacity !== undefined && 'opacity ' + edit.opacity].filter(Boolean).join(', ');
     case 'ResizeElement': return label + 'Scale ' + (edit.scaleX ?? 'unchanged') + ' × ' + (edit.scaleY ?? 'unchanged');
     case 'MoveElement': return label + 'Move to ' + edit.position.x + ', ' + edit.position.y;
+    case 'SwapSplit': return 'Every layer · Use another split of the picture';
     case 'ReorderElement': return label + 'Front to back · ' + edit.siblings.map(name).join(', ');
   }
 }
