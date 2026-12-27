@@ -34,6 +34,8 @@ export const privateDevGenerationWrites = new Set([
   'POST /projects/:project/jobs',
   'POST /projects/:project/jobs/:id/control',
   'POST /projects/:project/refinements',
+  'POST /projects/:project/splits',
+  'POST /projects/:project/splits/repairs',
 ]);
 
 export function servePrivateDev(server: FastifyInstance, root: string) {

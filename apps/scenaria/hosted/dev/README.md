@@ -82,7 +82,8 @@ and refinement workflows. It has no local trial opt-ins.
    Keep this table intact through firewall reloads. Stop the worker before
    changing identities, routes or rules. Repeat these checks after changes.
 3. Under root-only `/etc/scenaria-dev`, write `provider.env` containing
-   only `SCENARIA_COMFY_ORIGIN=http://<Desktop IPv4>:8188`. Verify the
+   `SCENARIA_COMFY_ORIGIN=http://<Desktop IPv4>:8188` (plus
+   `SCENARIA_SPLIT_CONCEPTS=1` when concept splitting is enabled). Verify the
    worker UID can probe the required installed workflows, and both the API
    UID and an unrelated UID fail to reach the same listening provider.
    Offline operation after setup is supported. The API retains its network sandbox.
@@ -106,8 +107,9 @@ and refinement workflows. It has no local trial opt-ins.
    SIGTERM, wait for the unit to stop, switch its copy and verify startup.
    Normal API activation does not restart or repoint the worker.
 6. Install [generation.conf](generation.conf) under
-   `/etc/systemd/system/scenaria-dev-api.service.d/`. Set only
-   `SCENARIA_DEV_GENERATION_USER=<provisioned username>` in root-only
+   `/etc/systemd/system/scenaria-dev-api.service.d/`. Set
+   `SCENARIA_DEV_GENERATION_USER=<provisioned username>` (plus
+   `SCENARIA_DEV_SPLIT_CONCEPTS=1` when concept splitting is enabled) in root-only
    `/etc/scenaria-dev/generation.env`. Run `systemctl daemon-reload`
    after changing units. Restart the API and verify SHA, session, data and
    artwork before opening ingress. Verify anonymous rejection and an
@@ -120,6 +122,35 @@ and refinement workflows. It has no local trial opt-ins.
    owner can manage them. An empty generation file and API restart pause
    all generation mutations, including job controls, while retaining
    shared storage permissions. Never leave the worker enabled in this mode.
+
+### Enable or roll back concept splitting
+
+Both `SCENARIA_DEV_SPLIT_CONCEPTS` (API) and `SCENARIA_SPLIT_CONCEPTS` (worker)
+default to off. Before switching splitting on:
+
+- Update the pinned worker copy under `/opt/scenaria-dev/worker` to a release
+  that includes this slice (an older worker ignores `SCENARIA_SPLIT_CONCEPTS`).
+- Confirm the split models are installed on Desktop ComfyUI, the owner has
+  reviewed the pond four-way comparison and confirmed personal-testing use, and
+  one real split build stays under the worker's 1 GB memory limit.
+
+To enable splitting after owner approval, switch the worker first, then the API:
+
+```sh
+# 1. Worker (/etc/scenaria-dev/provider.env), then restart scenaria-dev-worker.service
+SCENARIA_SPLIT_CONCEPTS=1
+
+# 2. API (/etc/scenaria-dev/generation.env), then restart scenaria-dev-api.service
+SCENARIA_DEV_SPLIT_CONCEPTS=1
+```
+
+To pause or roll back splitting later, follow the pause procedure in step 6:
+let the owner finish or cancel active work, close ingress, stop
+`scenaria-dev-worker.service` gracefully, check for pending jobs, and clear
+`/etc/scenaria-dev/generation.env` before restarting `scenaria-dev-api.service`.
+Never leave the worker enabled in this paused mode, and never unset both
+split settings while generation remains enabled (builds would fall back to
+painting from words). Existing scenes stay valid.
 
 ## Switch 2: move to the Scenaria installation
 

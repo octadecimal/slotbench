@@ -10,7 +10,8 @@ import { command, parse } from './jobs.ts';
 
 export function conceptController(
   db: ReturnType<typeof openDatabase>, buildEnabled: boolean,
-  requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string }, checkModels?: CheckModels,
+  requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string; username: string }, checkModels?: CheckModels,
+  splits = !!checkModels, canSplit: (username: string) => boolean = () => splits,
 ) {
   function project(tx: Snapshot, req: FastifyRequest, id: string) {
     const owner = requireAccount(tx, req);
@@ -44,8 +45,9 @@ export function conceptController(
 
     @Get('concepts/methods')
     async methods(@Req() req: FastifyRequest) {
-      db.read(tx => requireAccount(tx, req));
-      if (!checkModels) throw new NotFoundException();
+      const account = db.read(tx => requireAccount(tx, req));
+      if (!canSplit(account.username)) throw new NotFoundException();
+      if (!checkModels) return { methods: SplitMethod.options.map(method => ({ method, status: 'unknown' as const })), checked: false };
       return { methods: await Promise.all(SplitMethod.options.map(method => checkMethod(method, checkModels))) };
     }
 
@@ -60,7 +62,7 @@ export function conceptController(
         if (found.status === 'missing') throw new ConflictException({ statusCode: 409, message: found.reason, missing: found.method });
       }
       try {
-        return write(req, id, (tx, scope) => confirm(tx, scope, input, buildEnabled, !!checkModels));
+        return write(req, id, (tx, scope) => confirm(tx, scope, input, buildEnabled, splits));
       } catch (error) {
         if (error instanceof NoFrameRailSpace || error instanceof SplitRefused) throw new BadRequestException(error.message);
         throw error;

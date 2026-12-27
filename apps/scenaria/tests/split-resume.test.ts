@@ -23,7 +23,7 @@ for (const [method, expected] of [['combined', ['splitImage', 'reelArea', 'remov
     // Slice 8 read no object from these sentences, so it asked for one removal of everything.
     asSliceEight(f);
     for (let i = 0; i < 24 && f.job().state !== 'completed'; i++) {
-      assert.ok(await f.turn(creativeWorker(f.db, f.root, { localMaterialRouting: true })), f.job().state);
+      assert.ok(await f.turn(creativeWorker(f.db, f.root, { localMaterialRouting: true, splitConcepts: true })), f.job().state);
       const progress = SplitProgress.parse(f.job().checkpoint);
       assert.equal(progress.planned, undefined);
       assert.deepEqual(f.stages(), expected.slice(0, f.stages().length));

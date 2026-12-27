@@ -15,14 +15,14 @@ type Database = ReturnType<typeof openDatabase>;
 
 export function creativeWorker(db: Database, root: string, {
   localRedesign = false, localComparison = false, localControl = false, localMaterialRouting = false,
-  // The local app splits a concept into layers. The material trial turns it off, because it needs separate props.
-  splitConcepts = true,
+  // Splitting a concept into layers is an explicit opt-in. The material trial turns it off, because it needs separate props.
+  splitConcepts = false,
 } = {}) {
   const trial = localControl ? 'material' : localComparison ? 'appearance' : undefined;
   if ([localRedesign, localComparison, localControl].filter(Boolean).length > 1) throw new Error('Use only one local design mode');
-  const splits = splitConcepts && localMaterialRouting;
+  const splits = splitConcepts && !localControl;
   const concept = conceptHandler(db, root, splits);
-  const build = buildHandler(db, root, currentApproval);
+  const build = buildHandler(db, root, currentApproval, splits);
   const split = splitHandler(db, root, currentSplit, splits);
   const repair = repairHandler(db, root, splits);
   const refine = refinementHandler(db, root, localRedesign, trial, localMaterialRouting);
@@ -68,8 +68,8 @@ export function creativeWorker(db: Database, root: string, {
         throw new Error('Comparisons require a loopback provider');
       }
       const redesignAccess = localRedesign || !!trial ? true : localMaterialRouting ? 'control' : false;
-      // The local app's flag, which requires a loopback provider, also grants the concept-layer workflows.
-      // The test harnesses' grants don't, and the packaged worker sets neither.
+      // `splitConcepts` grants the concept-layer workflows (and works on the hosted tailnet endpoint).
+      // The test harnesses' grants don't, and the packaged worker sets neither by default.
       const concept = createComfyProvider(endpoint,
         { localRedesign: redesignAccess, localConceptLayers: splits });
       const layers = layerProvider(db, endpoint, resolve, redesignAccess, splits);
