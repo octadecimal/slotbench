@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { Button } from '../../../../libs/scenaria/ui/index.tsx';
 import { HomeLink } from '../BrandMark.tsx';
@@ -11,21 +11,30 @@ import { drawSample, widerUrn } from './draw.ts';
 import { arrangedUrn, historySteps, loweredLantern } from './history-steps.ts';
 import { historySample } from './history.ts';
 import type { Session } from '../home/http.ts';
-import { createHands, focusEvents } from './hands.ts';
+import { createHands, focusEvents, type Opened } from './hands.ts';
+import { SampleJourney } from './Journey.tsx';
+import { createJourney } from './journey.ts';
 import { roomy, tooNarrow, tours as listed, watchOnly, type Listing } from './list.ts';
 import { useMedia } from './Menu.tsx';
 import { pictureSize, saffronPictures } from './pictures.ts';
-import { createPlayer, type Step } from './player.ts';
+import { createPlayer, type Step, type View } from './player.ts';
+import { promptSteps } from './prompt-steps.ts';
+import { quaySize, quaySplit } from './quay-split.ts';
 import { redesignSteps } from './redesign-steps.ts';
 import { redesignSample } from './redesign.ts';
 import { SampleScene } from './Sample.tsx';
-import { createSample, type Sample, type SampleInput } from './sample.ts';
+import { createSample, type SampleInput } from './sample.ts';
 import './tour.css';
 
 type Pictures = SampleInput['pictures'];
+/** A new sample, with the pages that show it. */
+type Staged = { opened: () => Opened; show: (status: ReactNode) => ReactNode; close: () => void };
+type Stage = (pictures: Pictures, options: Parameters<typeof createSample>[1]) => Staged;
 /** What one tour brings: its sample, its steps, the opening card's pictures and the words at its end. */
 type Script = {
-  sample: (pictures: Pictures) => SampleInput; steps: readonly Step[];
+  stage: Stage; steps: readonly Step[];
+  // For a tour that starts without a canvas.
+  ready?: (see: View) => boolean;
   pair: { width: number; height: number; before: readonly Layer[]; after: readonly Layer[] };
   end: { title: string; body: string };
 };
@@ -54,26 +63,49 @@ const quayside = [
 ];
 const hanging = { id: 'right-1', x: 388, y: -200, width: 234, height: 430 };
 const { position: moved, scaleX: larger } = arrangedUrn;
+/** The editor on a sample scene. */
+const onScene = (input: (pictures: Pictures) => SampleInput): Stage => (pictures, options) => {
+  const sample = createSample(input(pictures), options);
+  return { opened: () => ({ page: 'scene', sample, jobs: sample.snapshot().jobs }), close: () => sample.close(),
+    show: status => <SampleScene sample={sample} status={status} /> };
+};
+/** The app's pages from the prompt on. */
+const onJourney: Stage = (pictures, options) => {
+  const journey = createJourney(pictures, options);
+  return { close: () => journey.close(), show: status => <SampleJourney journey={journey} status={status} />,
+    opened() {
+      const { page, sample, snapshot, concepts } = journey.state();
+      return { page, sample, jobs: (sample?.snapshot() ?? snapshot).jobs, plan: concepts.directions[0]?.plan };
+    } };
+};
+const concept = { id: 'harbor-concept', x: 0, y: 0, ...quaySize };
+const layer = (name: 'background' | 'frame' | 'foreground', step: number) => ({ x: 130 * step, y: 290 * step, ...quaySize,
+  make: (pictures: Pictures) => ({ ...quaySize, rgba: quaySplit(pictures).pictures[`quay-${name}`] }) });
 const scripts: Record<Listing['id'], Script> = {
-  redesign: { sample: redesignSample, steps: redesignSteps,
+  redesign: { stage: onScene(redesignSample), steps: redesignSteps,
     pair: { width: 218, height: 220, before: [urn], after: [{ ...urn, id: 'comparison-2-flux-control-result' }] },
     end: { title: 'That’s a redesign', body: 'Select, describe, compare, apply. Your original stays saved if you change your mind.' } },
-  arrange: { sample: arrangeSample, steps: arrangeSteps,
+  arrange: { stage: onScene(arrangeSample), steps: arrangeSteps,
     pair: { width: 500, height: 440, before: [...corner, { ...urn, x: 196, y: 180 }],
       after: [...corner, { id: 'urn-1', x: -47, y: 145, width: 288, height: 290 }] },
     end: { title: 'That’s the scene arranged', body: 'Select, drag, resize and lock. Undo takes back one change at a time.' } },
-  draw: { sample: drawSample, steps: drawSteps,
+  draw: { stage: onScene(drawSample), steps: drawSteps,
     pair: { width: 328, height: 253, before: [{ ...urn, x: 55, y: 22 }], after: [{ make: widerUrn, x: 0, y: 0, width: 328, height: 253 }] },
     end: { title: 'That’s a drawn change', body: 'Ask, draw, paint, compare, apply. Your original stays saved if you change your mind.' } },
-  cutout: { sample: cutoutSample, steps: cutoutSteps,
+  cutout: { stage: onScene(cutoutSample), steps: cutoutSteps,
     pair: { width: 150, height: 130, before: [...tassel, { ...lantern, make: roughLantern }], after: [...tassel, { ...lantern, id: 'right-1' }] },
     end: { title: 'That’s a clean edge', body: 'Inspect, mark, refine, compare, apply. Your original stays saved if you change your mind.' } },
-  history: { sample: historySample, steps: historySteps,
+  history: { stage: onScene(historySample), steps: historySteps,
     pair: { width: 700, height: 570,
       before: [...quayside, { ...hanging, y: hanging.y + loweredLantern },
         { ...urn, x: moved.x - 109 * larger - 900, y: moved.y - 110 * larger - 330, width: 218 * larger, height: 220 * larger }],
       after: [...quayside, hanging, { ...urn, x: 396, y: 310 }] },
     end: { title: 'That’s earlier work, found', body: 'Search Chat, compare a saved result, and restore from History. Name a snapshot before a big change.' } },
+  prompt: { stage: onJourney, steps: promptSteps, ready: see => see.usable('scene-prompt'),
+    // The concept, and the layers it becomes, set apart.
+    pair: { width: 1860, height: 1480, before: [{ ...concept, x: 130, y: 290 }],
+      after: [layer('background', 0), layer('frame', 1), layer('foreground', 2)] },
+    end: { title: 'That’s a scene from words', body: 'Describe, check the grid, build, then edit by layer. The other tours use a scene with separate props.' } },
 };
 
 export async function openTour() {
@@ -128,7 +160,7 @@ function Series({ listing: started, ...props }: Props) {
 
 /** Plays one tour over a sample of its own. Whatever was open stays hidden underneath until `exit`. */
 function Tour({ listing, session, pictures, tours, exit, play }: Props & { play: (listing: Listing) => void }) {
-  const { steps, pair, end, sample: input } = scripts[listing.id];
+  const { steps, pair, end, stage: staging, ready } = scripts[listing.id];
   const { series } = listing;
   const place = listed.findIndex(({ id }) => id === listing.id);
   const following = listed[place + 1];
@@ -137,23 +169,23 @@ function Tour({ listing, session, pictures, tours, exit, play }: Props & { play:
   const card = useRef<HTMLElement>(null);
   const ring = useRef<HTMLDivElement>(null);
   const cursor = useRef<HTMLDivElement>(null);
-  const current = useRef<Sample>(undefined);
-  const [shown, show] = useState<{ sample: Sample; count: number }>();
+  const current = useRef<Staged>(undefined);
+  const [shown, show] = useState<{ staged: Staged; count: number }>();
   const [{ hands, player }] = useState(() => {
     const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const hands = createHands({ stage: () => stage.current, cursor: () => cursor.current, sample: () => current.current!, reduced });
-    const player = createPlayer({ steps, hands, reduced, held: () => document.hidden || !matchMedia(roomy).matches,
+    const hands = createHands({ stage: () => stage.current, cursor: () => cursor.current, opened: () => current.current!.opened(), reduced });
+    const player = createPlayer({ steps, hands, ready, reduced, held: () => document.hidden || !matchMedia(roomy).matches,
       onward: series && following ? onward : undefined,
       async restage() {
         // The first sample opens from an effect, where React can't render at once.
         await Promise.resolve();
         current.current?.close();
-        const sample = createSample(input(pictures), {
+        const staged = staging(pictures, {
           confirm: question => player.acting() || window.confirm(question),
           stepMs: () => player.state().busy ? 20 : 480,
         });
-        current.current = sample;
-        hands.keepFocus(() => flushSync(() => show(previous => ({ sample, count: (previous?.count ?? 0) + 1 }))));
+        current.current = staged;
+        hands.keepFocus(() => flushSync(() => show(previous => ({ staged, count: (previous?.count ?? 0) + 1 }))));
       } });
     return { hands, player };
   });
@@ -215,12 +247,20 @@ function Tour({ listing, session, pictures, tours, exit, play }: Props & { play:
       if (target) {
         Object.assign(halo.style, { left: target.left - 5 + 'px', top: target.top - 5 + 'px',
           width: target.width + 10 + 'px', height: target.height + 10 + 'px' });
-        if (step.side === 'right') [left, top] = [target.right + 18, target.bottom - height];
+        if (step.side === 'right') {
+          [left, top] = [target.right + 18, target.bottom - height];
+          // Under a control with no room above it, so that the card stays off it and off the bar.
+          if (target.bottom < height) top = target.bottom + 16;
+        }
         if (step.side === 'left') {
           const pane = hands.find('inspector')?.getBoundingClientRect() ?? target;
           [left, top] = [pane.left - width - 18, target.top - 20];
         }
-        if (step.side === 'below') [left, top] = [target.left - 20, target.bottom + 16];
+        if (step.side === 'below') {
+          [left, top] = [target.left - 20, target.bottom + 16];
+          // Beside a control that reaches too far down to have the card under it.
+          if (top + height > innerHeight) left = target.left - width - 18;
+        }
         const scene = (step.side === 'canvas' || step.side === 'chat') && hands.find('scene')?.getBoundingClientRect();
         // Beside the canvas, over Chat, when the step needs the whole scene in view.
         if (scene && step.side === 'chat') {
@@ -254,13 +294,13 @@ function Tour({ listing, session, pictures, tours, exit, play }: Props & { play:
   const limit = watchOnly(listing, session);
   // The tour's own changes leave the editor alone. Drawing it again between a person's input and React reading that
   // input would put the old value back.
-  const editor = useMemo(() => shown && <SampleScene key={shown.count} sample={shown.sample} status={
+  const editor = useMemo(() => shown && <Fragment key={shown.count}>{shown.staged.show(
     // The editor's own shortcuts stay out of the tour's buttons.
     <div className="tour-bar" onKeyDown={event => event.stopPropagation()}>
       <span className="tour-chip">Sample scene</span>
       {tours(player.pause)}
       <Button tone="quiet" onClick={exit}>Exit</Button>
-    </div>} />, [shown, player, tours, exit]);
+    </div>)}</Fragment>, [shown, player, tours, exit]);
   // Screen readers hear a step from one string of its own. The parts on screen would each be read, and then all again.
   const part = series && `Tour ${place + 1} of ${listed.length}`;
   const next = following && 'Next: ' + following.name;

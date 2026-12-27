@@ -142,7 +142,8 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
     })}</ul>;
   }
 
-  return <main className="ember scenaria scene-editor">
+  // A folded Placement hides its controls, and a tour can't open it.
+  return <main {...!placementOpen && tour('folded')} className="ember scenaria scene-editor">
     {!owner ? <>
       <header className="app-bar"><Brand /><span className="app-status" role="status">Account changed · paused</span>{controls}</header>
       <p className="panel-copy">Return to the original account to resume this scene.</p>
@@ -172,7 +173,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
           <Button {...tour('redo')} disabled={!controller.canRedo || !editable} onClick={() => controller.step('redo')}>Redo</Button>
           <Button disabled={!element || !!current || !!conflict || !!inspection} aria-pressed={solo && !!element}
             onClick={() => isolate(!solo)}>Solo</Button>
-          <Button className={'spin-button' + (spin ? ' spinning' : '')} aria-label={spin ? 'Stop' : 'Spin'} disabled={!canSpin}
+          <Button {...tour(spin ? 'stop' : 'spin')} className={'spin-button' + (spin ? ' spinning' : '')} aria-label={spin ? 'Stop' : 'Spin'} disabled={!canSpin}
             title={spin ? 'Stop the reels' : 'Spin the reels to preview them. Nothing is saved.'} onClick={() => turn(!spin)}>
             <WorkbenchIcon name={spin ? 'stop' : 'spin'} small />
             {/* Both words hold their place, so the button keeps its width. */}

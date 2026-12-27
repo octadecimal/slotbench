@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Lock, type BuiltScene, type Element } from '../../../../libs/scenaria/contracts/index.ts';
 import type { Edit } from '../../../../libs/scenaria/scene/index.ts';
 import { Button, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
+import { tour } from '../tours/controls.ts';
 
 function NumberField({ label, value, commit, min, max }: {
   label: string; value: number; commit: (n: number) => void; min?: number; max?: number;
@@ -66,7 +67,7 @@ export function Inspector({ scene, element, disabled, edit }: {
   const pivot = variant && 'variantId' in element && (element.pivots?.[variant.id] ?? variant.pivot);
   return <fieldset className="scene-fields" disabled={disabled}>
     <div className="scene-row">
-      <Button onClick={() => edit({ type: 'SetVisibility', visible: !pose.visible })}>{pose.visible ? 'Hide' : 'Show'}</Button>
+      <Button {...tour('visibility')} onClick={() => edit({ type: 'SetVisibility', visible: !pose.visible })}>{pose.visible ? 'Hide' : 'Show'}</Button>
       <Button disabled={!index} onClick={() => reorder(-1)}>Raise</Button>
       <Button disabled={index === order.length - 1} onClick={() => reorder(1)}>Lower</Button>
     </div>

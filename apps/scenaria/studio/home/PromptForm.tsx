@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from 'react';
 import { Button, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
+import { tour } from '../tours/controls.ts';
 
 /**
  * Asks for a scene. `create` starts it and opens it, and fails when that can't be confirmed. The same prompt tried
@@ -27,11 +28,11 @@ export function PromptForm({ busy, create }: { busy: boolean; create: (prompt: s
       })();
     }}>
       <label htmlFor={field}>Scene prompt</label>
-      <textarea id={field} rows={4} value={prompt} required maxLength={8192} disabled={busy}
+      <textarea {...tour('scene-prompt')} id={field} rows={4} value={prompt} required maxLength={8192} disabled={busy}
         placeholder="A moonlit garden with a gilded frame and lanterns on each side…"
         onChange={event => { id.current = ''; setPrompt(event.target.value); }} />
       <div className="prompt-actions"><span>Landscape · One direction</span>
-        <Button type="submit" tone="primary" disabled={busy || !prompt.trim()}>
+        <Button {...tour('generate-concept')} type="submit" tone="primary" disabled={busy || !prompt.trim()}>
           {busy ? 'Creating project…' : 'Generate concept'}
         </Button>
       </div>

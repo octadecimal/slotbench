@@ -6,6 +6,7 @@ import { arrangeSteps } from '../studio/tours/arrange-steps.ts';
 import { cutoutSteps } from '../studio/tours/cutout-steps.ts';
 import { historySteps } from '../studio/tours/history-steps.ts';
 import { drawSteps } from '../studio/tours/draw-steps.ts';
+import { promptSteps } from '../studio/tours/prompt-steps.ts';
 import { redesignSteps } from '../studio/tours/redesign-steps.ts';
 import { promiseOf } from '../../../libs/scenaria/testing/async.ts';
 
@@ -34,7 +35,7 @@ function open(t: TestContext, { reduced = false, list = steps, series = false }:
   const player = createPlayer({ steps: list, reduced: () => reduced, held: () => page.held,
     onward: series ? () => { page.onward++; } : undefined,
     restage() { return promiseOf(() => { reset(); page.builds++; }); },
-    hands: { ...see, scene: () => { throw new Error('No scene here'); }, marks: () => 0, edits: () => 0, jobs: () => [], ready: () => true, reveal() {},
+    hands: { ...see, page: () => 'scene', plan: () => undefined, scene: () => { throw new Error('No scene here'); }, marks: () => 0, edits: () => 0, jobs: () => [], ready: () => true, reveal() {},
       point(control, start) { page.cursor = 'on ' + control + (start ? ' at ' + start.x + ',' + start.y : ''); },
       aim(element) { page.cursor = 'on ' + element; },
       pick(element) { page.cursor = 'picked'; page.log.push('pick ' + element); },
@@ -416,17 +417,32 @@ void test('a tour on its own has no time running at its end', async t => {
 void test('the arrange tour starts from where the sample’s urn is', async () => {
   const { harborScene } = await import('../studio/tours/saffron-quay.ts');
   const scene = harborScene();
-  const see = { scene: () => scene, edits: () => 0, jobs: () => [], marks: () => 0, usable: () => true, pressed: (control: string) => control === 'layer-urn', value: () => '' };
+  const see = { page: () => 'scene' as const, plan: () => undefined, scene: () => scene, edits: () => 0, jobs: () => [], marks: () => 0, usable: () => true, pressed: (control: string) => control === 'layer-urn', value: () => '' };
   assert.equal(arrangeSteps[1]!.done!(see), true);
 });
 
 void test('each tour takes 30 to 75 seconds, as the menu says', () => {
-  const lists = { redesign: redesignSteps, arrange: arrangeSteps, draw: drawSteps, cutout: cutoutSteps, history: historySteps };
+  const lists = { redesign: redesignSteps, arrange: arrangeSteps, draw: drawSteps, cutout: cutoutSteps, history: historySteps, prompt: promptSteps };
   for (const { id, time } of tours) {
     const seconds = playingTime(lists[id]) / 1000;
     assert.ok(seconds >= 30 && seconds <= 75, id + ' takes ' + seconds + ' seconds');
     assert.equal(time, 'About ' + Math.max(1, Math.round(seconds / 60)) + ' min');
   }
+});
+
+void test('no step of Prompt to scene asks for a scene before there is one', () => {
+  for (const page of ['home', 'wait', 'review', 'build'] as const) {
+    const see = { page: () => page, plan: () => undefined, scene: () => assert.fail('No scene here'), edits: () => 0, jobs: () => [],
+      marks: () => 0, usable: () => true, pressed: () => true, value: () => 'A harbor' };
+    assert.deepEqual(promptSteps.flatMap(({ done }, step) => done?.(see) ? [step] : []), page === 'home' ? [1] : page === 'review' ? [2] : []);
+  }
+});
+
+void test('Prompt to scene needs generation and isn’t only for the local app', () => {
+  const listing = tours.find(({ id }) => id === 'prompt')!;
+  assert.equal(watchOnly(listing, {}), undefined);
+  assert.match(watchOnly(listing, { generationDisabled: true })!, /^Generation is off/);
+  assert.equal(tours.at(-1), listing);
 });
 
 void test('the arrange tour counts a change to either scale as a resize', async () => {
@@ -436,7 +452,7 @@ void test('the arrange tour counts a change to either scale as a resize', async 
     const urn = scene.layouts.landscape.placements.urn!;
     urn.position = { x: 1197, y: 750 };
     urn[axis] = 1.3;
-    const see = { scene: () => scene, edits: () => 2, jobs: () => [], marks: () => 0, usable: () => true, pressed: (control: string) => control === 'layer-urn', value: () => '' };
+    const see = { page: () => 'scene' as const, plan: () => undefined, scene: () => scene, edits: () => 2, jobs: () => [], marks: () => 0, usable: () => true, pressed: (control: string) => control === 'layer-urn', value: () => '' };
     assert.equal(arrangeSteps[3]!.done!(see), true, axis);
   }
 });

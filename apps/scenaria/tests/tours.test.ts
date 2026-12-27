@@ -410,6 +410,7 @@ void test('in the cutout tour any marks on the flagged lantern bring the clean o
 
 // What the steps of Find earlier work see, with every control they name in reach and nothing over the urn.
 const viewOf = (sample: Sample): View => ({
+  page: () => 'scene', plan: () => undefined,
   scene: () => sample.controller.scene, edits: () => sample.controller.edits, jobs: () => sample.snapshot().jobs,
   usable: control => control !== 'marks' && control !== 'close-review', pressed: control => control === 'layer-urn',
   value: () => '', marks: () => 0,
