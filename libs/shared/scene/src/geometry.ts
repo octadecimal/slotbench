@@ -3,6 +3,9 @@ import { z } from "zod";
 export const Id = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/);
 export type Id = z.infer<typeof Id>;
 
+export const SymbolId = z.string().regex(/^[a-zA-Z0-9_.-]{1,64}$/);
+export type SymbolId = z.infer<typeof SymbolId>;
+
 export const Point = z.strictObject({ x: z.number(), y: z.number() });
 export type Point = z.infer<typeof Point>;
 
@@ -43,7 +46,7 @@ const cells = z.strictObject({
   opening: Region,
   columns: z.int().positive(),
   rows: z.int().positive(),
-  symbols: z.array(Id), // row major
+  symbols: z.array(SymbolId), // row major
 });
 const filled = (grid: z.infer<typeof cells>) =>
   grid.symbols.length === grid.columns * grid.rows;
@@ -58,6 +61,7 @@ export const Grid = cells
     // of the concept: 255 shows them, 0 hides them and only the edge is soft. Without one, the
     // opening is the mask.
     maskId: Id.optional(),
+    symbolScale: z.number().positive().optional(),
   })
   .refine(filled, unfilled);
 export type Grid = z.infer<typeof Grid>;

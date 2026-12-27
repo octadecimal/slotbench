@@ -7,11 +7,22 @@ import {
   Id,
   Point,
   Region,
+  SymbolId,
   Transform,
 } from "./geometry.js";
+import { provisionalSymbols } from "./symbols.js";
 
 export const SceneIdentity = z.strictObject({ projectId: Id, sceneId: Id });
 export type SceneIdentity = z.infer<typeof SceneIdentity>;
+
+export const Color = z.string().regex(/^#[\da-fA-F]{6}$/);
+export type Color = z.infer<typeof Color>;
+
+export const Sha256 = z.string().regex(/^[0-9a-f]{64}$/);
+export type Sha256 = z.infer<typeof Sha256>;
+
+export const Pictures = z.record(Id, Id);
+export type Pictures = z.infer<typeof Pictures>;
 
 const named = { id: Id, name: z.string().trim().min(1) };
 const children = z.array(Id).min(1);
@@ -47,6 +58,7 @@ function validTree({
 // the three layers of a split concept are there when the scene has them. The
 // Foreground stands in front of everything, so it is a root. A Panel only makes
 // sense behind the symbols it moves with, so it shares a group with them.
+// An Overlay shares a group with the reels and comes before them (in front).
 function validRoles({
   roots,
   elements,
@@ -56,21 +68,32 @@ function validRoles({
 }): boolean {
   const ids = (kind: string) =>
     elements.filter((e) => e.kind === kind).map((e) => e.id);
-  const [reels, foregrounds, panels] = [
+  const [reelsList, foregrounds, panels, overlays] = [
     ids("reels"),
     ids("foreground"),
     ids("panel"),
+    ids("overlay"),
   ];
+  const reelsId = reelsList[0]!;
   return (
     ids("background").length === 1 &&
-    reels.length === 1 &&
+    reelsList.length === 1 &&
     ids("frame").length <= 1 &&
     foregrounds.length <= 1 &&
     foregrounds.every((id) => roots.includes(id)) &&
     panels.length <= 1 &&
     panels.every((id) =>
       elements.some(
-        (e) => e.children?.includes(id) && e.children.includes(reels[0]!),
+        (e) => e.children?.includes(id) && e.children.includes(reelsId),
+      ),
+    ) &&
+    overlays.length <= 1 &&
+    overlays.every((id) =>
+      elements.some(
+        (e) =>
+          e.children?.includes(id) &&
+          e.children.includes(reelsId) &&
+          e.children.indexOf(id) < e.children.indexOf(reelsId),
       ),
     )
   );
@@ -97,12 +120,13 @@ const binding = {
   variantId: Id,
   pivots: z.record(Id, Point).optional(),
 };
-export const Element = z.discriminatedUnion("kind", [
+
+const todayElements = z.discriminatedUnion("kind", [
   group.extend(instance),
   reels.extend(instance),
   z.strictObject({
     ...instance,
-    kind: z.enum(["background", "frame", "foreground", "panel"]),
+    kind: z.enum(["background", "frame", "foreground", "panel", "overlay"]),
     ...binding,
   }),
   z.strictObject({
@@ -115,9 +139,18 @@ export const Element = z.discriminatedUnion("kind", [
   z.strictObject({
     ...instance,
     kind: z.enum(["shadow", "glow"]),
-    tint: z.string().regex(/^#[\da-fA-F]{6}$/),
+    tint: Color,
   }),
 ]);
+
+const ownPictureEffect = z.strictObject({
+  ...instance,
+  kind: z.enum(["shadow", "glow"]),
+  tint: Color,
+  ...binding,
+});
+
+export const Element = z.union([todayElements, ownPictureEffect]);
 export type Element = z.infer<typeof Element>;
 
 export const Hierarchy = z
@@ -125,22 +158,42 @@ export const Hierarchy = z
   .refine(validTree, "Invalid hierarchy or references")
   .refine(
     validRoles,
-    "Expected one background and reels, at most one frame and foreground, and a panel only beside the reels",
+    "Expected one background and reels, at most one frame, foreground and overlay before reels, and a panel only beside the reels",
   )
   .refine(({ elements }) => {
-    const kinds = new Map(elements.map((e) => [e.id, e.kind]));
-    const spriteKinds = ["artwork", "glow", "shadow"];
-    const sprites = elements.filter((e) => spriteKinds.includes(e.kind));
+    const byId = new Map(elements.map((e) => [e.id, e]));
+    const propChildren = new Set<string>();
     const props = elements.filter((e) => e.kind === "prop");
-    return (
-      sprites.length === props.length * spriteKinds.length &&
-      props.every((prop) => {
-        const actual = prop.children.map((id) => kinds.get(id));
-        return (
-          actual.length === spriteKinds.length &&
-          spriteKinds.every((kind) => actual.some((k) => k === kind))
-        );
-      })
+    for (const prop of props) {
+      let artworks = 0;
+      let shadows = 0;
+      let glows = 0;
+      let plainShadows = 0;
+      let plainGlows = 0;
+      for (const childId of prop.children) {
+        propChildren.add(childId);
+        const child = byId.get(childId);
+        if (!child) return false;
+        if (child.kind === "artwork") {
+          artworks++;
+        } else if (child.kind === "shadow") {
+          shadows++;
+          if (!("variantId" in child)) plainShadows++;
+        } else if (child.kind === "glow") {
+          glows++;
+          if (!("variantId" in child)) plainGlows++;
+        } else {
+          return false;
+        }
+      }
+      if (artworks !== 1 || shadows > 1 || glows > 1) return false;
+      if (plainShadows + plainGlows === 1) return false;
+    }
+    return elements.every(
+      (e) =>
+        propChildren.has(e.id) ||
+        (e.kind !== "artwork" &&
+          ((e.kind !== "shadow" && e.kind !== "glow") || "variantId" in e)),
     );
   }, "Each prop must own one artwork, glow and shadow sprite");
 export type Hierarchy = z.infer<typeof Hierarchy>;
@@ -151,29 +204,96 @@ export const Placement = Transform.extend({
 });
 export type Placement = z.infer<typeof Placement>;
 
-export const Layout = z
-  .strictObject({
-    size: Dimensions,
-    safeArea: Region,
-    placements: z.record(Id, Placement),
-  })
-  .refine(
-    (layout) => contains(layout.size, layout.safeArea),
-    "Safe area exceeds layout",
-  );
+const layoutBase = z.strictObject({
+  size: Dimensions,
+  safeArea: Region,
+  placements: z.record(Id, Placement),
+});
+const safeAreaFits = (layout: z.infer<typeof layoutBase>) =>
+  contains(layout.size, layout.safeArea);
+
+export const Layout = layoutBase.refine(
+  safeAreaFits,
+  "Safe area exceeds layout",
+);
 export type Layout = z.infer<typeof Layout>;
+
+export const PortraitLayout = layoutBase
+  .extend({ pictures: Pictures.optional() })
+  .refine(safeAreaFits, "Safe area exceeds layout");
+export type PortraitLayout = z.infer<typeof PortraitLayout>;
+
+export const SceneSymbol = z.strictObject({
+  id: SymbolId,
+  name: z.string().trim().min(1),
+  assetId: Id,
+  variantId: Id,
+  shadow: z.strictObject({ assetId: Id, variantId: Id }).optional(),
+  scale: z.number().positive().optional(),
+});
+export type SceneSymbol = z.infer<typeof SceneSymbol>;
+
+export const Look = z.strictObject({
+  id: Id,
+  name: z.string().trim().min(1),
+  pictures: Pictures.optional(),
+  portraitPictures: Pictures.optional(),
+  tints: z.record(Id, Color).optional(),
+  symbols: z
+    .array(
+      z.strictObject({
+        id: SymbolId,
+        variantId: Id.optional(),
+        shadowVariantId: Id.optional(),
+        tint: Color.optional(),
+      }),
+    )
+    .optional(),
+});
+export type Look = z.infer<typeof Look>;
+
+export const SceneAnimation = z.strictObject({
+  motion: Sha256,
+  pictures: z.array(Id),
+  fitted: z.array(
+    z.strictObject({
+      target: z.discriminatedUnion("kind", [
+        z.strictObject({ kind: z.literal("element"), id: Id }),
+        z.strictObject({ kind: z.literal("symbol"), id: SymbolId }),
+      ]),
+      look: Id.optional(),
+      layout: z.literal("portrait").optional(),
+      variant: Id,
+      kept: Id.optional(),
+    }),
+  ),
+});
+export type SceneAnimation = z.infer<typeof SceneAnimation>;
 
 export const UnbuiltScene = SceneIdentity.extend({
   state: z.literal("unbuilt"),
 });
 export type UnbuiltScene = z.infer<typeof UnbuiltScene>;
 
+const tintableKinds = new Set([
+  "prop",
+  "background",
+  "frame",
+  "foreground",
+  "panel",
+  "overlay",
+  "reels",
+]);
+
 export const BuiltScene = SceneIdentity.extend({
   state: z.literal("built"),
   schemaVersion: z.literal(1),
   revisionId: Id,
   hierarchy: Hierarchy,
-  layouts: z.strictObject({ landscape: Layout }),
+  layouts: z.strictObject({
+    landscape: Layout,
+    portrait: PortraitLayout.optional(),
+  }),
   grid: Grid,
   variants: z.array(VariantRef).refine((variants) => {
     const sizes = new Map<string, Dimensions>();
@@ -192,22 +312,29 @@ export const BuiltScene = SceneIdentity.extend({
     }
     return true;
   }, "Variants of the same source must agree on its dimensions"),
+  symbols: z.array(SceneSymbol).optional(),
+  looks: z.array(Look).optional(),
+  animation: SceneAnimation.optional(),
 })
   .refine(
     ({ grid, layouts }) => contains(layouts.landscape.size, grid.opening),
     "Opening exceeds layout",
   )
   .refine(({ hierarchy, layouts }) => {
-    const { placements } = layouts.landscape;
-    return (
+    const check = (placements: Record<string, Placement>) =>
       Object.keys(placements).length === hierarchy.elements.length &&
-      hierarchy.elements.every((e) => Object.hasOwn(placements, e.id))
+      hierarchy.elements.every((e) => Object.hasOwn(placements, e.id));
+    return (
+      check(layouts.landscape.placements) &&
+      (!layouts.portrait || check(layouts.portrait.placements))
     );
   }, "Expected one placement for each element")
-  .refine(({ hierarchy, variants }) => {
+  .refine(({ hierarchy, layouts, grid, variants, symbols, looks }) => {
     const byId = new Map(variants.map((v) => [v.id, v]));
+    if (byId.size !== variants.length) return false;
+    const elementsById = new Map(hierarchy.elements.map((e) => [e.id, e]));
     const assets = new Set<string>();
-    const props = new Set<string>();
+    const plainProps = new Set<string>();
     // Full pictures with their own coverage. Their light and shadow stay in their pixels.
     const cutouts = new Set<string>();
     for (const e of hierarchy.elements) {
@@ -221,19 +348,117 @@ export const BuiltScene = SceneIdentity.extend({
         return false;
       }
       assets.add(e.assetId);
-      if (e.kind === "prop") props.add(e.assetId);
+      if (
+        e.kind === "prop" &&
+        e.children.some((childId) => {
+          const child = elementsById.get(childId);
+          return child && child.kind === "shadow" && !("variantId" in child);
+        })
+      ) {
+        plainProps.add(e.assetId);
+      }
       if (e.kind === "foreground" || e.kind === "panel") cutouts.add(e.assetId);
     }
-    return (
-      byId.size === variants.length &&
-      variants.every(
+
+    const symbolsById = new Map<string, SceneSymbol>();
+    if (symbols !== undefined) {
+      for (const sym of symbols) {
+        if (symbolsById.has(sym.id)) return false;
+        symbolsById.set(sym.id, sym);
+        if (byId.get(sym.variantId)?.assetId !== sym.assetId) return false;
+        assets.add(sym.assetId);
+        if (sym.shadow) {
+          if (byId.get(sym.shadow.variantId)?.assetId !== sym.shadow.assetId) {
+            return false;
+          }
+          assets.add(sym.shadow.assetId);
+        }
+      }
+      if (
+        grid.symbols.some(
+          (id) => !symbolsById.has(id) && !provisionalSymbols.includes(id),
+        )
+      ) {
+        return false;
+      }
+    }
+
+    if (
+      !variants.every(
         (v) =>
           assets.has(v.assetId) &&
-          (!props.has(v.assetId) || v.effects !== undefined) &&
+          (!plainProps.has(v.assetId) || v.effects !== undefined) &&
           (!cutouts.has(v.assetId) ||
             (v.maskId !== undefined && v.effects === undefined)),
       )
-    );
+    ) {
+      return false;
+    }
+
+    const validPictures = (pictures: Pictures | undefined) => {
+      if (!pictures) return true;
+      return Object.entries(pictures).every(([elementId, variantId]) => {
+        const el = elementsById.get(elementId);
+        return (
+          el !== undefined &&
+          "variantId" in el &&
+          byId.get(variantId)?.assetId === el.assetId
+        );
+      });
+    };
+
+    if (!validPictures(layouts.portrait?.pictures)) return false;
+
+    if (looks !== undefined) {
+      const lookIds = new Set<string>();
+      for (const look of looks) {
+        if (lookIds.has(look.id)) return false;
+        lookIds.add(look.id);
+        if (
+          !validPictures(look.pictures) ||
+          !validPictures(look.portraitPictures)
+        ) {
+          return false;
+        }
+        if (
+          look.tints &&
+          Object.keys(look.tints).some((elementId) => {
+            const el = elementsById.get(elementId);
+            return !el || !tintableKinds.has(el.kind);
+          })
+        ) {
+          return false;
+        }
+        if (look.symbols) {
+          const seen = new Set<string>();
+          for (const entry of look.symbols) {
+            if (seen.has(entry.id)) return false;
+            seen.add(entry.id);
+            const sym = symbolsById.get(entry.id);
+            if (!sym) return false;
+            const hasPicture =
+              entry.variantId !== undefined ||
+              entry.shadowVariantId !== undefined;
+            if (hasPicture && entry.tint !== undefined) return false;
+            if (
+              entry.variantId !== undefined &&
+              byId.get(entry.variantId)?.assetId !== sym.assetId
+            ) {
+              return false;
+            }
+            if (
+              entry.shadowVariantId !== undefined &&
+              (!sym.shadow ||
+                byId.get(entry.shadowVariantId)?.assetId !== sym.shadow.assetId)
+            ) {
+              return false;
+            }
+          }
+        }
+      }
+    }
+
+    return true;
   }, "Invalid variant binding or masks");
 export type BuiltScene = z.infer<typeof BuiltScene>;
 

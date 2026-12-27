@@ -1,0 +1,1121 @@
+{
+  "projectId": "whole-game",
+  "sceneId": "whole-game",
+  "state": "built",
+  "schemaVersion": 1,
+  "revisionId": "wg-1",
+  "hierarchy": {
+    "roots": ["logo", "host", "spin", "reels-group", "bg"],
+    "elements": [
+      {
+        "id": "logo",
+        "name": "Logo",
+        "kind": "prop",
+        "assetId": "logo",
+        "variantId": "logo-1",
+        "children": ["logo-art"]
+      },
+      {
+        "id": "logo-art",
+        "name": "Logo artwork",
+        "kind": "artwork"
+      },
+      {
+        "id": "host",
+        "name": "Host",
+        "kind": "prop",
+        "assetId": "host",
+        "variantId": "host-1",
+        "children": ["host-art", "host-shadow"]
+      },
+      {
+        "id": "host-art",
+        "name": "Host artwork",
+        "kind": "artwork"
+      },
+      {
+        "id": "host-shadow",
+        "name": "Host shadow",
+        "kind": "shadow",
+        "tint": "#ffffff",
+        "assetId": "host-shadow",
+        "variantId": "host-shadow-land-1"
+      },
+      {
+        "id": "spin",
+        "name": "Spin button",
+        "kind": "prop",
+        "assetId": "spin",
+        "variantId": "spin-1",
+        "children": ["spin-art", "spin-glow", "spin-shadow"]
+      },
+      {
+        "id": "spin-art",
+        "name": "Spin artwork",
+        "kind": "artwork"
+      },
+      {
+        "id": "spin-glow",
+        "name": "Spin glow",
+        "kind": "glow",
+        "tint": "#ffd070"
+      },
+      {
+        "id": "spin-shadow",
+        "name": "Spin shadow",
+        "kind": "shadow",
+        "tint": "#081018"
+      },
+      {
+        "id": "reels-group",
+        "name": "Reels group",
+        "kind": "group",
+        "children": ["frame", "overlay", "reels", "frame-shadow"]
+      },
+      {
+        "id": "frame",
+        "name": "Frame",
+        "kind": "frame",
+        "assetId": "frame",
+        "variantId": "frame-1"
+      },
+      {
+        "id": "overlay",
+        "name": "Cell overlay",
+        "kind": "overlay",
+        "assetId": "overlay",
+        "variantId": "overlay-1"
+      },
+      {
+        "id": "reels",
+        "name": "Reels",
+        "kind": "reels"
+      },
+      {
+        "id": "frame-shadow",
+        "name": "Frame shadow",
+        "kind": "shadow",
+        "tint": "#101820",
+        "assetId": "frame-shadow",
+        "variantId": "frame-shadow-1"
+      },
+      {
+        "id": "bg",
+        "name": "Background",
+        "kind": "background",
+        "assetId": "bg",
+        "variantId": "bg-land-1"
+      }
+    ]
+  },
+  "layouts": {
+    "landscape": {
+      "size": {
+        "width": 320,
+        "height": 180
+      },
+      "safeArea": {
+        "x": 20,
+        "y": 10,
+        "width": 280,
+        "height": 160
+      },
+      "placements": {
+        "logo": {
+          "position": {
+            "x": 139,
+            "y": 14
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "logo-art": {
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "host": {
+          "position": {
+            "x": 250,
+            "y": 128
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "host-art": {
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "host-shadow": {
+          "position": {
+            "x": 4,
+            "y": 2
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "spin": {
+          "position": {
+            "x": 266,
+            "y": 136
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "spin-art": {
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "spin-glow": {
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "spin-shadow": {
+          "position": {
+            "x": 2,
+            "y": 3
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "reels-group": {
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "frame": {
+          "position": {
+            "x": 119,
+            "y": 78
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "overlay": {
+          "position": {
+            "x": 119,
+            "y": 78
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "reels": {
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "frame-shadow": {
+          "position": {
+            "x": 123,
+            "y": 82
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "bg": {
+          "position": {
+            "x": 140,
+            "y": 80
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        }
+      }
+    },
+    "portrait": {
+      "size": {
+        "width": 180,
+        "height": 320
+      },
+      "safeArea": {
+        "x": 10,
+        "y": 20,
+        "width": 160,
+        "height": 280
+      },
+      "placements": {
+        "logo": {
+          "position": {
+            "x": 80,
+            "y": 26
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "logo-art": {
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "host": {
+          "position": {
+            "x": 42,
+            "y": 240
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "host-art": {
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "host-shadow": {
+          "position": {
+            "x": -4,
+            "y": 6
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "spin": {
+          "position": {
+            "x": 124,
+            "y": 248
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "spin-art": {
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "spin-glow": {
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "spin-shadow": {
+          "position": {
+            "x": 2,
+            "y": 3
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "reels-group": {
+          "position": {
+            "x": 8,
+            "y": 54
+          },
+          "scaleX": 0.9,
+          "scaleY": 0.9,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "frame": {
+          "position": {
+            "x": 119,
+            "y": 78
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "overlay": {
+          "position": {
+            "x": 119,
+            "y": 78
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "reels": {
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "frame-shadow": {
+          "position": {
+            "x": 123,
+            "y": 82
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "bg": {
+          "position": {
+            "x": 80,
+            "y": 140
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        }
+      },
+      "pictures": {
+        "bg": "bg-port-1",
+        "host-shadow": "host-shadow-port-1"
+      }
+    }
+  },
+  "grid": {
+    "opening": {
+      "x": 64,
+      "y": 34,
+      "width": 150,
+      "height": 108
+    },
+    "columns": 3,
+    "rows": 3,
+    "symbols": [
+      "sym.dot",
+      "sym_tall",
+      "sym-big",
+      "sym_tall",
+      "sym-big",
+      "sym.dot",
+      "sym-big",
+      "sym.dot",
+      "sym_tall"
+    ],
+    "maskId": "wg-reel-mask",
+    "symbolScale": 0.85
+  },
+  "variants": [
+    {
+      "id": "bg-land-1",
+      "assetId": "bg",
+      "sourceId": "bg-land-1",
+      "crop": {
+        "source": {
+          "width": 320,
+          "height": 180
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 320,
+          "height": 180
+        },
+        "output": {
+          "width": 320,
+          "height": 180
+        }
+      },
+      "pivot": {
+        "x": 160,
+        "y": 90
+      }
+    },
+    {
+      "id": "bg-port-1",
+      "assetId": "bg",
+      "sourceId": "bg-port-1",
+      "crop": {
+        "source": {
+          "width": 180,
+          "height": 320
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 180,
+          "height": 320
+        },
+        "output": {
+          "width": 180,
+          "height": 320
+        }
+      },
+      "pivot": {
+        "x": 90,
+        "y": 160
+      }
+    },
+    {
+      "id": "bg-bonus-1",
+      "assetId": "bg",
+      "sourceId": "bg-bonus-1",
+      "crop": {
+        "source": {
+          "width": 320,
+          "height": 180
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 320,
+          "height": 180
+        },
+        "output": {
+          "width": 320,
+          "height": 180
+        }
+      },
+      "pivot": {
+        "x": 160,
+        "y": 90
+      }
+    },
+    {
+      "id": "frame-1",
+      "assetId": "frame",
+      "sourceId": "frame-1",
+      "crop": {
+        "source": {
+          "width": 166,
+          "height": 124
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 166,
+          "height": 124
+        },
+        "output": {
+          "width": 166,
+          "height": 124
+        }
+      },
+      "pivot": {
+        "x": 83,
+        "y": 62
+      }
+    },
+    {
+      "id": "frame-shadow-1",
+      "assetId": "frame-shadow",
+      "sourceId": "frame-shadow-1",
+      "crop": {
+        "source": {
+          "width": 176,
+          "height": 132
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 176,
+          "height": 132
+        },
+        "output": {
+          "width": 176,
+          "height": 132
+        }
+      },
+      "pivot": {
+        "x": 88,
+        "y": 66
+      }
+    },
+    {
+      "id": "overlay-1",
+      "assetId": "overlay",
+      "sourceId": "overlay-1",
+      "crop": {
+        "source": {
+          "width": 150,
+          "height": 108
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 150,
+          "height": 108
+        },
+        "output": {
+          "width": 150,
+          "height": 108
+        }
+      },
+      "pivot": {
+        "x": 75,
+        "y": 54
+      }
+    },
+    {
+      "id": "host-1",
+      "assetId": "host",
+      "sourceId": "host-1",
+      "crop": {
+        "source": {
+          "width": 44,
+          "height": 72
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 44,
+          "height": 72
+        },
+        "output": {
+          "width": 44,
+          "height": 72
+        }
+      },
+      "pivot": {
+        "x": 22,
+        "y": 68
+      }
+    },
+    {
+      "id": "host-shadow-land-1",
+      "assetId": "host-shadow",
+      "sourceId": "host-shadow-land-1",
+      "crop": {
+        "source": {
+          "width": 56,
+          "height": 28
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 56,
+          "height": 28
+        },
+        "output": {
+          "width": 56,
+          "height": 28
+        }
+      },
+      "pivot": {
+        "x": 28,
+        "y": 14
+      }
+    },
+    {
+      "id": "host-shadow-port-1",
+      "assetId": "host-shadow",
+      "sourceId": "host-shadow-port-1",
+      "crop": {
+        "source": {
+          "width": 40,
+          "height": 48
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 40,
+          "height": 48
+        },
+        "output": {
+          "width": 40,
+          "height": 48
+        }
+      },
+      "pivot": {
+        "x": 16,
+        "y": 24
+      }
+    },
+    {
+      "id": "host-shadow-port-bonus-1",
+      "assetId": "host-shadow",
+      "sourceId": "host-shadow-port-bonus-1",
+      "crop": {
+        "source": {
+          "width": 40,
+          "height": 48
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 40,
+          "height": 48
+        },
+        "output": {
+          "width": 40,
+          "height": 48
+        }
+      },
+      "pivot": {
+        "x": 16,
+        "y": 24
+      }
+    },
+    {
+      "id": "logo-1",
+      "assetId": "logo",
+      "sourceId": "logo-1",
+      "crop": {
+        "source": {
+          "width": 96,
+          "height": 28
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 96,
+          "height": 28
+        },
+        "output": {
+          "width": 96,
+          "height": 28
+        }
+      },
+      "pivot": {
+        "x": 48,
+        "y": 14
+      }
+    },
+    {
+      "id": "spin-1",
+      "assetId": "spin",
+      "sourceId": "spin-1",
+      "crop": {
+        "source": {
+          "width": 36,
+          "height": 36
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 36,
+          "height": 36
+        },
+        "output": {
+          "width": 36,
+          "height": 36
+        }
+      },
+      "pivot": {
+        "x": 18,
+        "y": 18
+      },
+      "maskId": "spin-mask",
+      "effects": {
+        "shadow": "spin-shadow-1",
+        "glow": "spin-glow-1"
+      }
+    },
+    {
+      "id": "sym-dot-1",
+      "assetId": "sym-dot",
+      "sourceId": "sym-dot-1",
+      "crop": {
+        "source": {
+          "width": 48,
+          "height": 48
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 48,
+          "height": 48
+        },
+        "output": {
+          "width": 48,
+          "height": 48
+        }
+      },
+      "pivot": {
+        "x": 24,
+        "y": 24
+      }
+    },
+    {
+      "id": "sym-dot-bonus-1",
+      "assetId": "sym-dot",
+      "sourceId": "sym-dot-bonus-1",
+      "crop": {
+        "source": {
+          "width": 48,
+          "height": 48
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 48,
+          "height": 48
+        },
+        "output": {
+          "width": 48,
+          "height": 48
+        }
+      },
+      "pivot": {
+        "x": 24,
+        "y": 24
+      }
+    },
+    {
+      "id": "sym-dot-sh-1",
+      "assetId": "sym-dot-sh",
+      "sourceId": "sym-dot-sh-1",
+      "crop": {
+        "source": {
+          "width": 48,
+          "height": 48
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 48,
+          "height": 48
+        },
+        "output": {
+          "width": 48,
+          "height": 48
+        }
+      },
+      "pivot": {
+        "x": 24,
+        "y": 24
+      }
+    },
+    {
+      "id": "sym-tall-1",
+      "assetId": "sym-tall",
+      "sourceId": "sym-tall-1",
+      "crop": {
+        "source": {
+          "width": 32,
+          "height": 64
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 32,
+          "height": 64
+        },
+        "output": {
+          "width": 32,
+          "height": 64
+        }
+      },
+      "pivot": {
+        "x": 16,
+        "y": 32
+      }
+    },
+    {
+      "id": "sym-tall-sh-1",
+      "assetId": "sym-tall-sh",
+      "sourceId": "sym-tall-sh-1",
+      "crop": {
+        "source": {
+          "width": 40,
+          "height": 68
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 40,
+          "height": 68
+        },
+        "output": {
+          "width": 40,
+          "height": 68
+        }
+      },
+      "pivot": {
+        "x": 20,
+        "y": 34
+      }
+    },
+    {
+      "id": "sym-big-1",
+      "assetId": "sym-big",
+      "sourceId": "sym-big-1",
+      "crop": {
+        "source": {
+          "width": 120,
+          "height": 120
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 120,
+          "height": 120
+        },
+        "output": {
+          "width": 120,
+          "height": 120
+        }
+      },
+      "pivot": {
+        "x": 60,
+        "y": 60
+      }
+    },
+    {
+      "id": "sym-big-sh-1",
+      "assetId": "sym-big-sh",
+      "sourceId": "sym-big-sh-1",
+      "crop": {
+        "source": {
+          "width": 140,
+          "height": 140
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 140,
+          "height": 140
+        },
+        "output": {
+          "width": 140,
+          "height": 140
+        }
+      },
+      "pivot": {
+        "x": 52,
+        "y": 68
+      }
+    },
+    {
+      "id": "sym-scatter-1",
+      "assetId": "sym-scatter",
+      "sourceId": "sym-scatter-1",
+      "crop": {
+        "source": {
+          "width": 48,
+          "height": 48
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 48,
+          "height": 48
+        },
+        "output": {
+          "width": 48,
+          "height": 48
+        }
+      },
+      "pivot": {
+        "x": 24,
+        "y": 24
+      }
+    },
+    {
+      "id": "sym-scatter-sh-1",
+      "assetId": "sym-scatter-sh",
+      "sourceId": "sym-scatter-sh-1",
+      "crop": {
+        "source": {
+          "width": 56,
+          "height": 56
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 56,
+          "height": 56
+        },
+        "output": {
+          "width": 56,
+          "height": 56
+        }
+      },
+      "pivot": {
+        "x": 28,
+        "y": 28
+      }
+    }
+  ],
+  "symbols": [
+    {
+      "id": "sym.dot",
+      "name": "Dot emblem",
+      "assetId": "sym-dot",
+      "variantId": "sym-dot-1",
+      "shadow": {
+        "assetId": "sym-dot-sh",
+        "variantId": "sym-dot-sh-1"
+      }
+    },
+    {
+      "id": "sym_tall",
+      "name": "Tall gem",
+      "assetId": "sym-tall",
+      "variantId": "sym-tall-1",
+      "shadow": {
+        "assetId": "sym-tall-sh",
+        "variantId": "sym-tall-sh-1"
+      },
+      "scale": 0.9
+    },
+    {
+      "id": "sym-big",
+      "name": "Big orb",
+      "assetId": "sym-big",
+      "variantId": "sym-big-1",
+      "shadow": {
+        "assetId": "sym-big-sh",
+        "variantId": "sym-big-sh-1"
+      },
+      "scale": 1.3
+    },
+    {
+      "id": "sym_scatter",
+      "name": "Scatter star",
+      "assetId": "sym-scatter",
+      "variantId": "sym-scatter-1",
+      "shadow": {
+        "assetId": "sym-scatter-sh",
+        "variantId": "sym-scatter-sh-1"
+      }
+    }
+  ],
+  "looks": [
+    {
+      "id": "bonus",
+      "name": "Bonus",
+      "pictures": {
+        "bg": "bg-bonus-1"
+      },
+      "portraitPictures": {
+        "host-shadow": "host-shadow-port-bonus-1"
+      },
+      "tints": {
+        "frame": "#ffd080",
+        "reels": "#ffe8b0"
+      },
+      "symbols": [
+        {
+          "id": "sym.dot",
+          "variantId": "sym-dot-bonus-1"
+        },
+        {
+          "id": "sym_tall",
+          "tint": "#80d0ff"
+        }
+      ]
+    }
+  ],
+  "animation": {
+    "motion": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "pictures": ["bg-land-1", "host-1"],
+    "fitted": [
+      {
+        "target": {
+          "kind": "element",
+          "id": "host"
+        },
+        "variant": "host-1"
+      },
+      {
+        "target": {
+          "kind": "symbol",
+          "id": "sym.dot"
+        },
+        "look": "bonus",
+        "variant": "sym-dot-bonus-1"
+      }
+    ]
+  }
+}
