@@ -1,0 +1,236 @@
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test, type TestContext } from 'node:test';
+import sharp from 'sharp';
+import { z } from 'zod';
+import type { Dimensions } from '../../../libs/scenaria/contracts/index.ts';
+import { prepareConcept, type Graph } from '../../../libs/scenaria/provider/workflows.ts';
+import { check, Job, readListed, readResult, runJobs, sha256, Skipped, type JobList, type Outcome } from '../tools/trial-jobs.ts';
+import { runCandidate, splitterGraph } from '../tools/trial-layers.ts';
+import { writePage } from '../tools/trial-run.ts';
+import { difference, setOne, splitEdits } from '../tools/trial-split-edits.ts';
+import info from './fixtures/comfy-object-info.json' with { type: 'json' };
+import { near, paintSplit, splitScene as scene } from './split-model.ts';
+import { trialHost, type Paint, type Painting } from './trial-host.ts';
+
+type Box = typeof scene.inner;
+const size = { width: 384, height: 224 }, quiet = { poll: 1, say: () => {} };
+const today = ['flux1-dev-fp8.safetensors', 'flux1-dev-kontext_fp8_scaled.safetensors'];
+const setOneFiles = [...Object.values(setOne.edit), ...Object.values(setOne.fill)];
+const within = (x: number, y: number, [left, top, right, bottom]: Box) => x >= left && x < right && y >= top && y < bottom;
+const objectAt = (x: number, y: number) => scene.objects.findIndex(({ box }) => within(x, y, box));
+const whole = (x: number, y: number) => scene.objects[objectAt(x, y)]?.color ?? scene.framed(x, y);
+const png = (rgba: Uint8Array, of: Dimensions = size) => sharp(rgba, { raw: { ...of, channels: 4 } }).png().toBuffer();
+const decode = async (file: string) => new Uint8Array(await sharp(await readFile(file)).ensureAlpha().raw().toBuffer());
+const Stored = z.object({ role: z.string(), version: z.string(), game: z.string(), seed: z.number(), raw: z.array(z.object({ file: z.string() })), graph: z.custom<Graph>(value => typeof value === 'object') });
+const stored = async (file: string) => Stored.parse(JSON.parse(await readFile(file, 'utf8')));
+const keys: Record<string, readonly number[]> = { 'bright green': [0, 255, 0], 'bright magenta': [255, 0, 255], 'bright blue': [0, 80, 255], 'bright yellow': [255, 240, 0] };
+
+const textOf = (graph: Graph) => Object.values(graph).filter(node => node.class_type === 'CLIPTextEncode').map(node => String(node.inputs.text)).join('');
+const seedOf = (graph: Graph) => Object.values(graph).flatMap(({ inputs }) => inputs.seed ?? inputs.noise_seed ?? [])[0];
+const usesSetOne = (graph: Graph) => setOneFiles.some(file => JSON.stringify(graph).includes(`"${file}"`));
+
+/** Plays models that make no mistakes on the made-up scene. */
+const perfect: Paint = (graph, input) => {
+  const text = textOf(graph);
+  if (JSON.stringify(graph).includes('EmptyQwenImageLayeredLatentImage')) {
+    const of = { width: 768, height: 448 }, piece = (at: (x: number, y: number) => readonly number[] | undefined) => paintSplit(of, (x, y) => [...at(x, y) ?? [0, 0, 0], at(x, y) ? 255 : 12]);
+    return [paintSplit(of, whole), paintSplit(of, scene.scenery), piece((x, y) => within(x, y, scene.outer) && !within(x, y, scene.inner) ? scene.rail : undefined),
+      piece((x, y) => scene.objects[objectAt(x, y)]?.color)].map(rgba => ({ size: of, rgba }));
+  }
+  if (!input) return [{ size, rgba: paintSplit(size, whole) }];
+  const color = /one flat solid (.+?) color/.exec(text)?.[1], side = ['left', 'right'].findIndex(name => text.includes(` on the ${name},`));
+  return [repaint(input, (x, y, given) => color ? within(x, y, scene.inner) ? keys[color] : undefined
+    : side >= 0 ? objectAt(x, y) === side ? scene.framed(x, y) : undefined
+      : text.startsWith('Remove ') ? within(x, y, scene.outer) ? scene.scenery(x, y) : undefined : given[3] ? undefined : scene.scenery(x, y))];
+};
+const repaint = ({ size: of, rgba }: Painting, at: (x: number, y: number, given: Uint8Array) => readonly number[] | undefined): Painting => ({ size: of,
+  rgba: paintSplit(of, (x, y) => {
+    const i = (Math.floor(y * of.height) * of.width + Math.floor(x * of.width)) * 4, given = rgba.subarray(i, i + 4);
+    return [...at(x, y, given) ?? given.subarray(0, 3)];
+  }) });
+
+/** The real host's answer, with these files installed as well. */
+function installed(...files: string[]) {
+  const nodes = structuredClone(info);
+  for (const list of [nodes.UNETLoader.input.required.unet_name, nodes.CLIPLoader.input.required.clip_name, nodes.VAELoader.input.required.vae_name, nodes.ModelPatchLoader.input.required.name] as string[][][]) list[0]!.push(...files);
+  return nodes;
+}
+
+async function setup(t: TestContext, { paint = perfect, files = setOneFiles, seeds = [101, 202], opening = scene.inner, concept = paintSplit(size, whole) }: {
+  paint?: Paint; files?: string[]; seeds?: number[]; opening?: Box; concept?: Uint8Array } = {}) {
+  const folder = await mkdtemp(join(tmpdir(), 'scenaria-trial-')), host = await trialHost(installed(...files), paint);
+  t.after(async () => {
+    await host.close();
+    await rm(folder, { recursive: true });
+  });
+  const listed = async (file: string, bytes: Uint8Array | string) => {
+    await writeFile(join(folder, file), bytes);
+    return { file, sha256: sha256(bytes) };
+  };
+  const [x, y, right, bottom] = opening, at = { x: Math.round(x * size.width), y: Math.round(y * size.height) };
+  const grid = { ...at, width: Math.round(right * size.width) - at.x, height: Math.round(bottom * size.height) - at.y };
+  const raw = JSON.stringify({ criteria: await listed('criteria.md', '# Written <before> the first run'), seeds, cases: [{ name: 'large', about: 'Grid 6 by 5',
+    text: 'A cartoon hill with a plain wooden frame, a green box on the left and a red box on the right.',
+    picture: await listed('large.png', await png(concept)), regions: await listed('large.json', JSON.stringify({ grid })) }] });
+  return { host, folder, out: join(folder, 'out'), list: await splitEdits(join(folder, 'inputs.json'), raw), raw };
+}
+const states = async (list: JobList, out: string) => Object.fromEntries(await Promise.all(list.jobs.map(async job => [job.id, (await readResult(out, job))?.state] as const)));
+
+void test('every job is kept as the model gave it, with what it was asked, and set 1 gets the same inputs as today', async t => {
+  const { host, out, list } = await setup(t);
+  await runJobs(list, host.origin, out, async (jobs, folder) => {
+    if (!existsSync(join(folder, 'index.html'))) assert.equal(host.state.graphs.length, 0, 'The page and its criteria come before the first request');
+    await writePage(jobs, folder);
+  }, quiet);
+  assert.deepEqual(new Set(Object.values(await states(list, out))), new Set(['done']));
+  assert.equal(host.state.graphs.length, 20, 'Two removals and three other edits, for two seeds and two sets');
+  assert.deepEqual(host.state.graphs.map(usesSetOne), Array.from({ length: 20 }, (_, i) => i >= 10), 'All of today comes first');
+  assert.ok(host.state.graphs.every(graph => !/\d+ ?(by|x|×) ?\d+/i.test(textOf(graph))), 'No request names a grid');
+
+  const kept = [...host.state.pictures.values()].map(bytes => sha256(bytes)).sort(), raw: string[] = [];
+  for (const { id, identity } of list.jobs) for (const file of (await readdir(join(out, id))).filter(name => /^(objects?|reels|frame|fill)[-0-9]*\.json$/.test(name))) {
+    const record = await stored(join(out, id, file)), [picture] = record.raw;
+    assert.deepEqual({ role: record.role, version: record.version, game: record.game, seed: record.seed }, identity);
+    assert.equal(seedOf(record.graph), identity.seed);
+    assert.equal(usesSetOne(record.graph), identity.version === 'set-1');
+    raw.push(sha256(await readFile(join(out, picture!.file))));
+  }
+  assert.deepEqual(raw.sort(), kept, 'The files are the ones the host sent, byte for byte');
+
+  for (const step of ['objects/large/101/object-1', 'reels/large/101/reels', 'frame/large/101/frame', 'fill/large/101/fill']) {
+    assert.deepEqual(await readFile(join(out, 'set-1', step + '-input.png')), await readFile(join(out, 'today', step + '-input.png')));
+    const [one, other] = await Promise.all(['set-1', 'today'].map(async version => textOf((await stored(join(out, version, step + '.json'))).graph)));
+    assert.equal(one, other);
+  }
+  // The fill gets the emptied background, clear where the frame and both objects hid it.
+  const given = await decode(join(out, 'today/fill/large/101/fill-input.png')), at = (x: number, y: number) => given.subarray((Math.floor(y * size.height) * size.width + Math.floor(x * size.width)) * 4).subarray(0, 4);
+  assert.deepEqual([[.22, .5], [.5, .5], [.12, .7], [.85, .7], [.05, .1]].map(([x, y]) => at(x!, y!)[3]), [0, 0, 0, 0, 255]);
+
+  for (const version of ['today', 'set-1']) for (const role of ['objects', 'frame', 'fill']) {
+    const { numbers, steps } = (await readResult(out, list.jobs.find(({ id }) => id === `${version}/${role}/large/101`)!))!;
+    assert.ok(numbers['Pieces put back against the concept, of 255']! < 1, role);
+    assert.ok(numbers['Change outside the mask, of 255']! < 1, role);
+    assert.deepEqual(steps.map(({ seconds, peak }) => [seconds, peak]), steps.map(() => [2.5, 9 * 2 ** 30]));
+  }
+  const emptied = await decode(join(out, 'set-1/frame/large/101/kept-0.png'));
+  assert.ok(near(emptied.subarray((110 * size.width + 83) * 4), scene.scenery(83.5 / size.width, 110.5 / size.height)), 'The emptied background shows the scenery');
+  const page = await readFile(join(out, 'index.html'), 'utf8');
+  assert.match(page, /# Written &#60;before&#62; the first run/);
+  assert.match(page, /16 of 16 jobs are finished/);
+  assert.match(page, /Pieces put back against the concept, of 255<\/dt><dd>not measured/);
+  for (const [, file] of page.matchAll(/<img src="([^"]+)"/g)) assert.ok(existsSync(join(out, file!)), file);
+});
+
+void test('a failed try is recorded, what needs it is skipped, and a run cut off repeats only what is not done', async t => {
+  let broken = true;
+  const { host, out, list } = await setup(t, { paint: (graph, input) => {
+    if (broken && seedOf(graph) === 101 && textOf(graph).includes(' on the right,') && !usesSetOne(graph)) throw new Error('Allocation on device');
+    return perfect(graph, input);
+  } });
+  host.state.leaveAt = 8;
+  await assert.rejects(runJobs(list, host.origin, out, writePage, quiet), /didn't answer \/prompt/);
+  let now = await states(list, out);
+  assert.deepEqual(['objects', 'reels', 'frame', 'fill'].map(role => now[`today/${role}/large/101`]), ['failed', 'skipped', 'skipped', 'skipped']);
+  assert.deepEqual([now['today/fill/large/202'], now['set-1/objects/large/101']], ['done', undefined]);
+  const page = await readFile(join(out, 'index.html'), 'utf8');
+  assert.match(page, /Failed<\/strong>: torch.OutOfMemoryError: Allocation on device/);
+  assert.match(page, /Skipped<\/strong>: Its input is missing, because today\/objects\/large\/101 isn’t done.<\/p><dl><dt>Numbers<\/dt><dd>not measured/);
+
+  // The request that lost its answer was painted, so it is collected and not sent again. So is the left object of the failed try.
+  Object.assign(host.state, { leaveAt: Infinity });
+  broken = false;
+  await runJobs(list, host.origin, out, writePage, quiet);
+  assert.equal(host.state.graphs.length, 21, 'Twenty requests and the one that failed');
+  now = await states(list, out);
+  assert.deepEqual(new Set(Object.values(now)), new Set(['done']));
+  assert.match(await readFile(join(out, 'index.html'), 'utf8'), /Failed before: torch.OutOfMemoryError/);
+  await runJobs(list, host.origin, out, writePage, quiet);
+  assert.equal(host.state.graphs.length, 21);
+  const reels = list.jobs.find(({ id }) => id === 'today/reels/large/202')!;
+  await writeFile(join(out, reels.id, 'result.json'), JSON.stringify({ ...await readResult(out, reels), state: 'failed' }));
+  await writeFile(join(out, 'today/reels/large/202/reels-raw-0.png'), 'x');
+  await assert.rejects(runJobs(list, host.origin, out, writePage, quiet), /has changed since it was made/);
+  await assert.rejects(runJobs({ ...list, inputs: 'other' }, host.origin, out, writePage, quiet), /holds another list/);
+});
+
+void test('a refused reel area keeps its picture, and says when only its height is refused', async t => {
+  const high: Box = [.245, .08, .755, .5], concept = paintSplit(size, (x, y) => within(x, y, high) ? scene.panel : within(x, y, [.2, .02, .8, .56]) ? scene.rail : scene.scenery(x, y));
+  const { host, out, list } = await setup(t, { concept, opening: high, seeds: [7], paint: (graph, input) => {
+    const color = /one flat solid (.+?) color/.exec(textOf(graph))?.[1];
+    // Set 1 paints two separate patches. Nothing else in this picture changes, so the later steps have little to work on.
+    return [repaint(input!, (x, y) => color && within(x, y, high) && (!usesSetOne(graph) || x < .6 || x > .62) ? keys[color] : undefined)];
+  } });
+  await runJobs(list, host.origin, out, writePage, quiet);
+  const [ours, theirs] = await Promise.all(['today', 'set-1'].map(async version => (await readResult(out, list.jobs.find(({ id }) => id === version + '/reels/large/7')!))!));
+  assert.deepEqual([ours!.state, theirs!.state], ['done', 'done']);
+  assert.match(ours!.notes.join(' '), /too far from the middle.*only for how high it lies/);
+  assert.match(theirs!.notes.join(' '), /^The app refuses this area. .*split into separate parts\.$/);
+  assert.deepEqual(Object.values(theirs!.numbers), [null, null]);
+  assert.equal(theirs!.steps[0]!.raw.length, 1);
+  const last = await readResult(out, list.jobs.find(({ id }) => id === 'today/fill/large/7')!);
+  assert.deepEqual([last!.state, last!.reason], ['skipped', 'Nothing hides the background, because no piece was taken off it.']);
+});
+
+void test('the check only reads, and names just the files that are missing', async t => {
+  const { host, folder, out, list, raw } = await setup(t, { files: [] });
+  assert.deepEqual(await check(list, host.origin), { found: today, missing: setOneFiles, faults: [] });
+  assert.deepEqual(host.state.asked, ['GET /object_info', 'GET /system_stats']);
+  await assert.rejects(runJobs(list, host.origin, out, writePage, quiet), /Nothing was queued. Missing: flux-2-klein-4b/);
+  assert.equal(host.state.asked.length, 4);
+  const wrong: Graph = { 1: { class_type: 'KSampler', inputs: { model: ['2', 0], scheduler: 'none' } }, 2: { class_type: 'SaveImage', inputs: {} }, 3: { class_type: 'Unknown', inputs: {} } };
+  const { faults } = await check({ probes: [{ label: 'x', graph: wrong }] }, host.origin);
+  for (const fault of ['x: KSampler needs seed', 'x: KSampler takes no such model', 'x: KSampler doesn\'t know scheduler none', 'x: no node Unknown']) assert.ok(faults.includes(fault), fault);
+  await writeFile(join(folder, 'large.png'), 'changed');
+  await assert.rejects(splitEdits(join(folder, 'inputs.json'), raw), /large.png, needed for the concept of large, doesn't match/);
+  await assert.rejects(readListed(folder, { file: 'none', sha256: '' }, 'a test'), /Can't open none, needed for a test/);
+});
+
+void test('the measured difference is known on made-up pictures', () => {
+  const a = Uint8Array.of(10, 10, 10, 255, 0, 0, 0, 255), b = Uint8Array.of(13, 10, 7, 0, 90, 0, 0, 255);
+  assert.deepEqual([difference(a, b), difference(a, b, pixel => pixel === 0), difference(a, b, () => false)], [16, 2, null]);
+});
+
+void test('a second list with concepts and whole splits runs without set 1', async t => {
+  const { host, out } = await setup(t, { files: [], paint: (graph, input) => {
+    if (textOf(graph).startsWith('Game 2') && seedOf(graph) === 11) throw new Error('No concept');
+    return perfect(graph, input);
+  } });
+  const seeds = [11, 12, 13], games = ['game-1', 'game-2', 'game-3', 'pond'], versions = ['version-1', 'version-2'];
+  const request = (game: string, version: string, seed: number, prefix: string) => prepareConcept({ requestId: 'trial', seed, workflow: { id: 'flux-concept', version: 'v1' },
+    operation: { kind: 'concept', prompt: game.replace('game-', 'Game '), instructions: version, dimensions: size, references: [] } }, prefix);
+  const concepts = games.flatMap(game => versions.flatMap(version => seeds.map(seed => new Job({ role: 'concept', version, game, seed }, [], async (ask): Promise<Outcome<Uint8Array>> => {
+    const { pictures: [made] } = await ask('concept', prefix => request(game, version, seed, prefix));
+    return { made: made!, pictures: [], numbers: {}, notes: [] };
+  }))));
+  // The app's own three splits, on the first concept that worked.
+  const splits = games.slice(0, 3).flatMap(game => (['model', 'mix', 'staged'] as const).map(arm => {
+    const tries = concepts.filter(({ identity }) => identity.game === game && identity.version === 'version-2');
+    return new Job({ role: 'split-' + arm, version: 'version-2', game, seed: 11 }, [], async (ask, given) => {
+      for (const job of tries) {
+        const { seed } = job.identity, concept = await given(job).catch((error: unknown) => { if (!(error instanceof Skipped)) throw error; });
+        if (!concept) continue;
+        const { layers } = await runCandidate(arm, ask, 'A hill, a green box on the left and a red box on the right', seed, concept, { size });
+        return { made: undefined, pictures: [{ label: 'Background', size, pixels: layers!.background }], numbers: {}, notes: [`Made from seed ${seed}.`] };
+      }
+      throw new Skipped('No concept worked');
+    });
+  }));
+  const second: JobList = { name: 'synthetic', title: 'Synthetic', criteria: 'None', inputs: 'synthetic', games: games.map(name => ({ name, about: name })), jobs: [...concepts, ...splits],
+    probes: [{ label: 'concept', graph: request('x', 'x', 1, 'x').graph }, { label: 'splitter', graph: splitterGraph('x', 1, 'x') }] };
+  host.state.leaveAt = 26;
+  await assert.rejects(runJobs(second, host.origin, out, writePage, quiet), /didn't answer/);
+  host.state.leaveAt = Infinity;
+  await runJobs(second, host.origin, out, writePage, quiet);
+  const now = await states(second, out);
+  assert.equal(second.jobs.length, 33);
+  assert.deepEqual(Object.entries(now).filter(([, state]) => state !== 'done').map(([id, state]) => [id, state]), versions.map(version => [version + '/concept/game-2/11', 'failed']));
+  assert.ok(host.state.graphs.every(graph => !usesSetOne(graph)));
+  assert.equal(host.state.graphs.filter(graph => textOf(graph).startsWith('Game 2') && seedOf(graph) === 11).length, 4, 'Once for each version and run. A split never sends it again');
+  assert.deepEqual((await readResult(out, splits[3]!))!.notes, ['Made from seed 12.']);
+  assert.equal((await stored(join(out, splits[3]!.id, 'model-split.json'))).seed, 11);
+  assert.match((await readFile(join(out, 'index.html'), 'utf8')), /<th>version-1<\/th><th>version-2<\/th>/);
+});
