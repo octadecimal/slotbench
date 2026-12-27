@@ -2,7 +2,7 @@ import type { Game } from "mechanaria-engine-core/document";
 import type { SampleRound } from "mechanaria-studio-editing/rounds";
 import type { PagePreview } from "mechanaria-studio-preview";
 
-/** Hands-on controls for the sample page's optional sound demo. */
+/** Hands-on controls for the preview page's optional sound demo. */
 export function trySound(
   preview: PagePreview,
   game: Game,

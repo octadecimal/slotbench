@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
-import sample from "../sample/pocket-lines.json" with { type: "json" };
+import pocketLines from "mechanaria-pocket-lines/game.json" with { type: "json" };
 
 // Tests that write to the same disposable server copy run in order.
 test.describe.configure({ mode: "default" });
@@ -12,7 +12,7 @@ test.beforeEach(async ({ request, baseURL }) => {
   const { version } = (await opened.json()) as { version: string };
   const saved = await request.put("/game-file", {
     headers: { origin: new URL(baseURL).origin },
-    data: { document: sample, version },
+    data: { document: pocketLines, version },
   });
   await expect(saved).toBeOK();
 });
@@ -247,7 +247,7 @@ test("the long title and warning fit, including while a reload is pending", asyn
   const title = "An exceptionally long game title ".repeat(20).trim();
   await page.route("**/game-file", (route) =>
     route.fulfill({
-      json: { document: { ...sample, title }, version: "fixture" },
+      json: { document: { ...pocketLines, title }, version: "fixture" },
     }),
   );
   await page.goto(shell);
@@ -301,7 +301,9 @@ test("the long title and warning fit, including while a reload is pending", asyn
     release();
   }
   await expect(page.getByRole("alert")).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: sample.title })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: pocketLines.title }),
+  ).toBeVisible();
   await expect(status(page, "Saved")).toBeVisible();
   await expect(stagger(page)).toHaveValue("140");
   await expect(button(page, "Save")).toBeDisabled();

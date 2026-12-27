@@ -77,7 +77,8 @@ npm run trial:redesign -- --empty-start --port 4495 --comfy http://127.0.0.1:819
 A new concept then gets a plan of Foreground, Reels and Background, and **Build
 Scene** asks **How to split the picture**. It needs FLUX.1 dev, FLUX.1 Kontext
 and, for Combined and One pass, Qwen-Image-Layered in that ComfyUI. The choice
-names what is missing. Follow the material trial's notes on a private provider
+names what is missing. The finished scene then offers **Split again** and, once
+that is done, **Compare splits**, both in [splits.tsx](splits.tsx). Follow the material trial's notes on a private provider
 and workspace. Its two trial flags turn the split off, because that trial needs
 separate props.
 

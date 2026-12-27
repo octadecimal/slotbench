@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import sample from "../sample/pocket-lines.json" with { type: "json" };
+import pocketLines from "mechanaria-pocket-lines/game.json" with { type: "json" };
 
 test("the studio opens the real preview and keeps its marks through dock changes", async ({
   page,
@@ -64,8 +64,8 @@ test("the shell names both schema errors and their places", async ({
   await page.route("**/game-file", (route) =>
     route.fulfill({
       json: {
-        document: { ...sample, title: false, stage: false },
-        version: "sample",
+        document: { ...pocketLines, title: false, stage: false },
+        version: "fixture",
       },
     }),
   );
@@ -84,23 +84,27 @@ test("the shell names both schema errors and their places", async ({
   ).toHaveCount(0);
 });
 
-test("the shell opens a game with one bad link and reports the error", async ({
+// The second error is the orchestration that sets a field which the HUD declares.
+test("the shell opens a game with one bad link and reports its errors", async ({
   page,
 }) => {
   await page.route("**/game-file", (route) =>
     route.fulfill({
       json: {
         document: {
-          ...sample,
+          ...pocketLines,
           frontend: {
-            ...sample.frontend,
+            ...pocketLines.frontend,
             children: {
-              ...sample.frontend.children,
-              hud: { ...sample.frontend.children.hud, library: "missing-hud" },
+              ...pocketLines.frontend.children,
+              hud: {
+                ...pocketLines.frontend.children.hud,
+                library: "missing-hud",
+              },
             },
           },
         },
-        version: "sample",
+        version: "fixture",
       },
     }),
   );
@@ -109,7 +113,7 @@ test("the shell opens a game with one bad link and reports the error", async ({
     page.getByRole("heading", { name: "Pocket Lines", level: 1 }),
   ).toBeVisible();
   await expect(
-    page.getByRole("status").filter({ hasText: "1 error" }),
+    page.getByRole("status").filter({ hasText: "2 errors" }),
   ).toBeVisible();
   const preview = page.getByLabel("Live preview of the game at this step");
   const note = preview.locator(".studio-preview-note");
@@ -199,11 +203,11 @@ test("Links stays off across centre tabs and still permits the pick outline", as
 test("repairing a broken reference removes the issue and enables play", async ({
   page,
 }) => {
-  const document = structuredClone(sample);
+  const document = structuredClone(pocketLines);
   document.frontend.children.hud.references["bet.root"].element =
     "missing-readout";
   await page.route("**/game-file", (route) =>
-    route.fulfill({ json: { document, version: "sample" } }),
+    route.fulfill({ json: { document, version: "fixture" } }),
   );
   await page.goto("/e2e/pages/shell.html");
   const play = page.getByRole("button", { name: "Play round" });

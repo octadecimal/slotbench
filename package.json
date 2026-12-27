@@ -4,7 +4,7 @@
   "license": "PolyForm-Noncommercial-1.0.0",
   "packageManager": "pnpm@12.29.0",
   "scripts": {
-    "upshot": "npx --yes github:octadecimal/upshot#f3b2ce3a45385a8d026a8350bffb34ccca76487e",
+    "upshot": "npx --yes github:octadecimal/upshot#c4cc93c99ff9636e92961411bcfdb71c432a533f",
     "check": "node scripts/ci/remote-cache-client.mjs run-many --targets=format,lint,typecheck,test,build --parallel=1 --nxBail",
     "check:studio": "node scripts/ci/remote-cache-client.mjs run-many --projects=emotiona-consumer,emotiona-studio --targets=format,lint,typecheck,test,build --parallel=1 --nxBail",
     "check:emotiona": "node scripts/ci/remote-cache-client.mjs run-many --projects=tag:product:emotiona,emotiona-consumer --targets=format,lint,typecheck,test,build --parallel=1 --nxBail",
