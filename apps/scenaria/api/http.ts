@@ -21,6 +21,7 @@ import { migrateApiDatabase } from './database.ts';
 import { revisionController } from './revisions.ts';
 import { jobController } from './jobs.ts';
 import { conceptController } from './concepts.ts';
+import { splitController } from './splits.ts';
 import type { LocalDesign } from '../../../libs/scenaria/refinements/index.ts';
 import type { CheckModels } from '../../../libs/scenaria/splits/models.ts';
 import { refinementController } from './refinements.ts';
@@ -142,7 +143,7 @@ export async function createApi({
     if (route.method === 'POST' && route.url === '/projects/:project/refinements') {
       route.bodyLimit = 1024 * 1024;
     }
-    if (route.method === 'POST' && ['/projects/:project/jobs', '/projects/:project/comparisons', '/concepts',
+    if (route.method === 'POST' && ['/projects/:project/jobs', '/projects/:projectId/scene/commands', '/projects/:project/comparisons', '/concepts',
       '/projects/:project/concepts/draft'].includes(route.url)) {
       route.bodyLimit = 96 * 1024;
     }
@@ -243,6 +244,7 @@ export async function createApi({
     SessionController, ProjectsController, revisionController(db, requireAccount),
     jobController(db, artworkRoot, requireCreativeAccount, localDesign, trial, localMaterialRouting),
     conceptController(db, privateDev ? generationUser !== undefined : buildEnabled, requireCreativeAccount, checkModels),
+    splitController(db, requireCreativeAccount, checkModels),
     refinementController(db, requireCreativeAccount, localDesign, trial, localMaterialRouting),
   ] })
   class ApiModule {}

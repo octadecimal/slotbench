@@ -40,7 +40,8 @@ again.
   pins, then each stage's own before it runs. A missing model stops the build
   and Chat names it.
 - **Retries.** Each stage has two and the job six, each with a new seed. An
-  interrupted stage keeps its seed.
+  interrupted stage keeps its seed. When none is left, Chat says that the model
+  didn't return pictures that can be used.
 - **No reel area.** `ReelAreaRefused` stops the build at once with its own
   reason. The worker never changes the method. The editor offers the choice.
 - **Lost pictures.** A saved picture that is missing or damaged stops the build at
@@ -58,6 +59,15 @@ artwork record names it in `settings.split`. The background's record also holds
 the pictures it was given, so backup and restore carry them. The scene's
 `grid.maskId` is the reel mask. It also marks a split scene, where the server
 refuses to change one layer's artwork alone.
+
+### Splitting again
+
+A `splitAgain` job runs the same stages with the same checks and retries on a
+finished scene's concept, with new seeds. Its last step saves the layers and a
+`{ kind: 'split', split }` result, and never changes the scene. Whatever needs
+every finished split reads `savedSplits` in
+[the jobs library](../../../libs/scenaria/jobs/index.ts), which has the build's
+first.
 
 ## Build and review
 

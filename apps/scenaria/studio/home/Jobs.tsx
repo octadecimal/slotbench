@@ -3,6 +3,7 @@ import type { ChatMessage, JobControl, JobSnapshot, JobView } from '../../../../
 import { Button } from '../../../../libs/scenaria/ui/index.tsx';
 import { denied } from './http.ts';
 import type { jobClient } from '../../../../libs/scenaria/job-client/index.ts';
+import { splitMethodText } from '../../../../libs/scenaria/splits/saved.ts';
 import { groupComparisonPrompts } from '../../../../libs/scenaria/job-client/index.ts';
 
 type Client = ReturnType<typeof jobClient>;
@@ -10,7 +11,7 @@ type Client = ReturnType<typeof jobClient>;
 export function messageText(message: ChatMessage) {
   switch (message.kind) {
     case 'prompt': return message.prompt;
-    case 'action': return ({
+    case 'action': return message.action.kind === 'splitAgain' ? `Split again with ${splitMethodText[message.action.method].name}` : ({
       cancel: 'Cancellation requested', pause: 'Pause requested', resume: 'Resume requested',
       retry: 'Retry requested', dismiss: 'Interruption dismissed', build: 'Build approved',
       refine: 'Refinement requested', retryElement: 'Element retry requested', select: 'Candidate selected',
@@ -137,8 +138,10 @@ export function Chat({ snapshot, client, expire, renderIssue }: {
 
 export const GenerationReady = createContext(true);
 
-export function JobStatus({ job, busy, control, production, conceptProgress }: {
+export function JobStatus({ job, busy, control, production, conceptProgress, stage }: {
   production?: boolean;
+  /** What a running job is doing, where no other place says it. */
+  stage?: string | undefined;
   conceptProgress?: { steps?: { step: number; total: number } | undefined } | undefined;
   job: JobView; busy: boolean; control: (job: JobView, command: JobControl) => void;
 }) {
@@ -151,6 +154,7 @@ export function JobStatus({ job, busy, control, production, conceptProgress }: {
     : state === 'queued' ? 'Pending' : state[0]!.toUpperCase() + state.slice(1);
   return <div className="job">
     <strong><span role="status">{label}</span>{steps && ` · Step ${steps.step} of ${steps.total}`}</strong>
+    {active && stage && <p>{stage}</p>}
     {active && <><progress aria-label={concept ? 'Concept generation progress' : 'Job progress'}
       value={concept ? steps?.step : job.progress} max={steps?.total ?? 1} />
       <div className="cr-row">

@@ -7,7 +7,7 @@ import { denied, type Concepts } from '../home/http.ts';
 import type { SceneUpdates } from '../home/useProject.ts';
 import { SceneController } from '../scene/controller.ts';
 import { BuildProgress } from './BuildProgress.tsx';
-import { LiveScene } from './LiveScene.tsx';
+import { LiveScene, type LiveSceneProps } from './LiveScene.tsx';
 import { openProject, type Access } from './session.ts';
 import './live.css';
 
@@ -15,6 +15,7 @@ type Props = Access & {
   offline: boolean; refresh: () => Promise<void>; sceneUpdates: SceneUpdates;
   snapshot: JobSnapshot; current: Concepts['current']; status: ReactNode; chat: ReactNode;
   projectInfo: (action: ReactNode, includeComparisons?: boolean) => ReactNode; editPlan: ReactNode;
+  loadMethods: LiveSceneProps['loadMethods'];
   pictures: Pictures;
 };
 

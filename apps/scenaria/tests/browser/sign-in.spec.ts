@@ -170,6 +170,38 @@ test('carousel advances every 5.2 seconds, wraps and replays each scene without 
   await expectSlide(page, 1);
 });
 
+test('carousel keeps the outgoing scene playing through the fade and replays it on return', async ({ page }) => {
+  await open(page);
+  const layers = page.locator('.car-slide[data-slide="2"]');
+  const arrange = page.locator('.car-slide[data-slide="3"]');
+  const idle = await arrange.locator(':scope > *').elementHandle();
+  await tab(page, 2).click();
+  await expect(layers).toHaveCSS('opacity', '1');
+  const sway = await layers.locator('.scn-sway').elementHandle();
+  const animations = () => sway.evaluate(node => node.getAnimations().map(animation => animation.playState));
+  expect(await animations()).toEqual(['running']);
+
+  await tab(page, 3).click();
+  expect(await sway.evaluate(node => node.isConnected)).toBe(true);
+  expect(await animations()).toEqual(['running']);
+  expect(await idle.evaluate(node => node.isConnected)).toBe(false);
+  // Once the fade ends, a still copy waits for the slide's next turn.
+  await expect.poll(() => sway.evaluate(node => node.isConnected)).toBe(false);
+  const waiting = await layers.locator('.scn-sway').elementHandle();
+  expect(await waiting.evaluate(node => node.getAnimations().length)).toBe(0);
+
+  await tab(page, 2).click();
+  expect(await waiting.evaluate(node => node.isConnected)).toBe(false);
+  expect(await layers.locator('.scn-sway').evaluate(node => node.getAnimations().length)).toBe(1);
+  await expectSlide(page, 2);
+  await expect(layers).toHaveCSS('opacity', '1');
+
+  await tab(page, 3).click();
+  await tab(page, 4).click();
+  expect(await layers.evaluate(node => getComputedStyle(node).opacity)).toBe('0');
+  await expectSlide(page, 4);
+});
+
 test('carousel pause stops playback until the visitor plays it again', async ({ page }) => {
   await freeze(page);
   await page.clock.runFor(2000);

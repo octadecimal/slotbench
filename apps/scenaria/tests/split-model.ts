@@ -34,6 +34,8 @@ export type SplitModelOptions = {
   frameless?: boolean;
   /** Asked to take the frame off, the model leaves it. */
   keepsFrame?: boolean;
+  /** Where the reels go, when it isn't the whole opening. */
+  area?: Box;
 };
 
 const png = (rgba: Uint8Array, size: Dimensions) => sharp(rgba, { raw: { ...size, channels: 4 } }).png().toBuffer();
@@ -63,7 +65,7 @@ export function splitModel(db: ReturnType<typeof openDatabase>, resolve: JobLaye
       const { width, height } = layer.size;
       const hues = { 'bright green': [0, 255, 0], 'bright magenta': [255, 0, 255], 'bright blue': [0, 80, 255], 'bright yellow': [255, 240, 0] };
       const key = hues[chooseKeyColor(source).name];
-      const painted = options.frameless ? source : paintSplit(layer.size, (x, y) => within(x, y, inner) ? key
+      const painted = options.frameless ? source : paintSplit(layer.size, (x, y) => within(x, y, options.area ?? inner) ? key
         : [...source.subarray((Math.floor(y * height) * width + Math.floor(x * width)) * 4).subarray(0, 3)]);
       const { result, provenance } = await layer.finish(painted);
       return OperationResult.parse({ ...result, provider: 'synthetic', layer: { operation, processing: provenance.processing,

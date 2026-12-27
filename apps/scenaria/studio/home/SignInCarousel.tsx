@@ -33,6 +33,20 @@ const slides = [
 const cycleTime = 5200;
 const reducedReason = 'Playback is disabled because reduced motion is enabled.';
 
+type SlideState = {
+  active: number;
+  cycle: number;
+  previous: { index: number; cycle: number } | null;
+};
+
+function startSlide(slide: SlideState, active: number): SlideState {
+  return {
+    active,
+    cycle: slide.cycle + 1,
+    previous: active === slide.active ? slide.previous : { index: slide.active, cycle: slide.cycle },
+  };
+}
+
 function subscribeMotion(listener: () => void) {
   const query = matchMedia('(prefers-reduced-motion: reduce)');
   query.addEventListener('change', listener);
@@ -54,7 +68,7 @@ export default function SignInCarousel() {
   const tabId = (index: number) => id + 'tab-' + index;
 
   // Every change of slide, and every replay of one, starts a new cycle.
-  const [{ active, cycle }, setSlide] = useState({ active: 0, cycle: 0 });
+  const [{ active, cycle, previous }, setSlide] = useState<SlideState>({ active: 0, cycle: 0, previous: null });
   const [announce, setAnnounce] = useState(false);
   const [userPaused, setUserPaused] = useState(false);
   const [hovered, setHovered] = useState(false);
@@ -62,6 +76,7 @@ export default function SignInCarousel() {
   const [hidden, setHidden] = useState(document.hidden);
   const reducedMotion = useSyncExternalStore(subscribeMotion, prefersReducedMotion);
   const tabs = useRef<(HTMLButtonElement | null)[]>([]);
+  const leavingSlide = useRef<HTMLDivElement>(null);
   const left = useRef({ cycle, time: cycleTime });
 
   const stopped = userPaused || reducedMotion;
@@ -69,8 +84,18 @@ export default function SignInCarousel() {
 
   function show(index: number, chosen: boolean) {
     setAnnounce(chosen);
-    setSlide(slide => ({ active: index, cycle: slide.cycle + 1 }));
+    setSlide(slide => startSlide(slide, index));
   }
+
+  useEffect(() => {
+    if (!previous) return;
+    const fade = leavingSlide.current?.getAnimations().find(animation =>
+      'transitionProperty' in animation && animation.transitionProperty === 'opacity');
+    const finish = () => setSlide(slide =>
+      slide.previous === previous ? { ...slide, previous: null } : slide);
+    if (fade) void fade.finished.then(finish, finish);
+    else finish();
+  }, [previous]);
 
   useEffect(() => {
     function changed() {
@@ -90,7 +115,7 @@ export default function SignInCarousel() {
     const started = Date.now();
     const timer = setTimeout(() => {
       setAnnounce(false);
-      setSlide(slide => ({ active: (slide.active + 1) % slides.length, cycle: slide.cycle + 1 }));
+      setSlide(slide => startSlide(slide, (slide.active + 1) % slides.length));
     }, left.current.time);
     return () => {
       clearTimeout(timer);
@@ -103,7 +128,8 @@ export default function SignInCarousel() {
       // The pointer or focus is still on the button. Play anyway.
       setHovered(false);
       setFocused(false);
-      show(active, false);
+      setAnnounce(false);
+      setSlide(slide => ({ ...slide, cycle: slide.cycle + 1, previous: null }));
     }
     setUserPaused(!userPaused);
   }
@@ -146,8 +172,11 @@ export default function SignInCarousel() {
         <SceneArt />
         {slides.map(({ tab, Scene }, index) => {
           const on = index === active;
-          return <div key={tab} className={'car-slide' + (on ? ' on' : '') + (on && !stopped ? ' play' : '')} data-slide={index}>
-            <Scene key={on ? cycle : 'idle'} />
+          const leaving = previous?.index === index;
+          const play = (on || leaving) && !stopped;
+          return <div key={tab} ref={leaving ? leavingSlide : undefined}
+            className={'car-slide' + (on ? ' on' : leaving ? ' leaving' : '') + (play ? ' play' : '')} data-slide={index}>
+            <Scene key={on ? cycle : leaving ? previous.cycle : 'idle'} />
           </div>;
         })}
       </div>

@@ -9,34 +9,43 @@ export type Splits = {
   fixed?: SplitMethod | undefined;
   /** The way the last build used. */
   last?: SplitMethod | undefined;
+  /** The way a finished scene was split, when it is split again. It is chosen first. */
+  again?: SplitMethod | undefined;
 };
 
 /** Which way is chosen: the artist's, or the first one that can run. Nothing is until the check is done. */
 export function useSplitChoice(splits: Splits | undefined) {
   const [methods, setMethods] = useState<MethodStatus[]>();
   const [picked, pick] = useState<SplitMethod>();
+  const [checks, recheck] = useState(0);
   const load = splits?.load;
   useEffect(() => {
     if (!load) return;
     let active = true;
-    void load().then(found => { if (active) setMethods(found); });
+    void load().then(found => {
+      if (!active) return;
+      setMethods(found);
+      // A way that has gone since doesn't stay chosen.
+      pick(chosen => found.some(({ method, status }) => method === chosen && status === 'missing') ? undefined : chosen);
+    });
     return () => { active = false; };
-  }, [load]);
+  }, [load, checks]);
   const missing = (method: SplitMethod) => methods?.find(found => found.method === method && found.status === 'missing');
-  const method = splits?.fixed ?? picked ?? (methods && SplitMethod.options.find(option => !missing(option)));
-  return { methods, missing, method, pick, ready: !!methods && !!method && !missing(method) };
+  const method = splits?.fixed ?? picked ?? (methods && [...splits?.again ? [splits.again] : [], ...SplitMethod.options].find(option => !missing(option)));
+  return { methods, missing, method, pick, check: () => recheck(checks + 1), ready: !!methods && !!method && !missing(method) };
 }
 
-export function SplitChoice({ splits: { fixed, last }, choice: { methods, missing, method, pick } }: {
+export function SplitChoice({ splits: { fixed, last, again }, choice: { methods, missing, method, pick } }: {
   splits: Splits; choice: ReturnType<typeof useSplitChoice>;
 }) {
+  const [work, first] = again ? ['split', again] as const : ['build', 'combined'] as const;
   const prefix = useId();
   const note = !methods ? 'Checking which models are installed…'
-    : !method || missing(method) ? 'The build can’t start until what’s missing is installed. Then open this again.'
+    : !method || missing(method) ? `The ${work} can’t start until what’s missing is installed. Then open this again.`
     : methods.some(({ status }) => status === 'unknown')
-      ? 'ComfyUI doesn’t answer, so its models couldn’t be checked. The build waits for it.'
-    : !fixed && missing('combined')
-      ? `${splitMethodText[method].name} is chosen, because Combined needs a model that isn’t installed.` : '';
+      ? `ComfyUI doesn’t answer, so its models couldn’t be checked. The ${work} waits for it.`
+    : !fixed && missing(first)
+      ? `${splitMethodText[method].name} is chosen, because ${splitMethodText[first].name} needs a model that isn’t installed.` : '';
   return <fieldset className="cr-split">
     <legend>How to split the picture</legend>
     {SplitMethod.options.map(option => {
@@ -49,7 +58,7 @@ export function SplitChoice({ splits: { fixed, last }, choice: { methods, missin
           onChange={() => pick(option)} />
         <strong id={`${prefix}-${option}`}>{name}</strong>
         <span id={`${prefix}-${option}-about`}>
-          {description}{option === last && ' Used in the last build.'}
+          {description}{option === last && ' Used in the last build.'}{option === again && ' In use now.'}
           {found?.status === 'missing' && <em>{found.reason}</em>}
         </span>
       </label>;
