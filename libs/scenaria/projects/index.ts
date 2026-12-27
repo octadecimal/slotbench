@@ -88,14 +88,14 @@ export class RequestConflict extends Error {}
 
 // The caller can enqueue the initial job and append events in this transaction
 // only when created is true. A retry gets the original pair of IDs.
-export function createProject(tx: Transaction, ownerId: string, raw: z.input<typeof CreateProject>) {
+export function createProject(tx: Transaction, ownerId: string, raw: z.input<typeof CreateProject>, projectId?: string) {
   const { requestId, name } = CreateProject.parse(raw);
   const prior = tx.get(selectOwned + ' AND p.request_id = ?', ownerId, requestId);
   if (prior) {
     if (prior.name !== name) throw new RequestConflict();
     return { created: false, project: Project.parse(prior) };
   }
-  const project = { projectId: randomUUID(), sceneId: randomUUID(), name };
+  const project = { projectId: projectId ? Id.parse(projectId) : randomUUID(), sceneId: randomUUID(), name };
   tx.run('INSERT INTO projects(id, owner_id, request_id, name) VALUES (?, ?, ?, ?)',
     project.projectId, ownerId, requestId, name);
   tx.run('INSERT INTO scenes(id, project_id) VALUES (?, ?)', project.sceneId, project.projectId);

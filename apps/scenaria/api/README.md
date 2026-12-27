@@ -203,6 +203,13 @@ The following routes start with `/projects/:projectId/concepts`.
   cancelled or failed build. Correct the draft, save and confirm with a
   new request ID. Previous attempts retain their results. After initialization
   use element retries.
+- POST `/project` with `ConceptProject` (`{ requestId, conceptId }`) when
+  concept splitting is enabled, creating a new project in the same account
+  with a validated copy of the concept picture, its prompt, a three-layer
+  plan and a completed concept job without generating artwork. Reuse the same
+  `requestId` for the same source project and concept to recover the created
+  project; reusing it for another concept or project returns 409. Missing or
+  damaged source artwork or disabled splitting returns 400.
 
 ### Splitting a concept
 

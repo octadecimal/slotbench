@@ -7,6 +7,7 @@ import { sceneView } from '../../../../libs/scenaria/renderer/index.ts';
 import { Button, Chip, SelectField, segmentedClassName, TextAreaField } from '../../../../libs/scenaria/ui/index.tsx';
 import { controlJob, GenerationReady, JobStatus, useChatHistory, type IssueEntry } from '../home/Jobs.tsx';
 import { denied, type Session } from '../home/http.ts';
+import { BuildRefused } from '../concept/plan.ts';
 import type { SceneController } from '../scene/controller.ts';
 import type { Inspection } from '../scene/Canvas.tsx';
 import { SceneEditor } from '../scene/SceneEditor.tsx';
@@ -33,6 +34,7 @@ export type LiveSceneProps = Pick<Access, 'project' | 'signal' | 'expire'> & {
   offline: boolean; refresh: () => Promise<void>;
   /** Asks which ways to split a picture can run now. Undefined when splitting isn't enabled. */
   loadMethods?: Splits['load'] | undefined;
+  onNewProject?: ((conceptId: string, canNavigate?: () => boolean) => Promise<void>) | undefined;
 };
 type Props = LiveSceneProps;
 type Mask = { kind: 'mask'; id: string; marks: Mark[]; drawing?: boolean; confirmed?: Set<Mark>;
@@ -69,7 +71,7 @@ function cancelStroke(current: Mode | undefined): Mode | undefined {
 }
 
 export function LiveScene({ controller, document, project, snapshot, status, tours, accountControls, info, client, conceptId,
-  signal, account, expire, offline, refresh, loadMethods }: Props) {
+  signal, account, expire, offline, refresh, loadMethods, onNewProject }: Props) {
   useSyncExternalStore(controller.subscribe, controller.snapshot);
   const [selected, setSelected] = useState('');
   const [mode, review] = useState<Mode>();
@@ -87,6 +89,7 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
   const [error, fail] = useState('');
   const [busy, wait] = useState(false);
   const [pending, setPending] = useState(false);
+  const [creatingProject, setCreatingProject] = useState(false);
   const [strategies, setStrategies] = useState(new Map<string, string>());
   const requests = useRef(new Map<string, object>());
   const generation = useRef(0);
@@ -1127,7 +1130,17 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
         }
       }},
     }} chat={(_, canGenerate) => <>
-      <div className="conversation-project"><GenerationReady value={ready && canGenerate}>{info}</GenerationReady></div>
+      <div className="conversation-project"><GenerationReady value={ready && canGenerate}>{info}</GenerationReady>{onNewProject && conceptId && <Button disabled={creatingProject || offline || controller.dirty}
+        title={controller.dirty ? 'Save or discard changes before creating a new project.' : undefined} onClick={() => {
+        if (creatingProject || offline || controller.dirty) return;
+        setCreatingProject(true);
+        fail('');
+        void onNewProject(conceptId, () => !controller.dirty).catch(err => {
+          setCreatingProject(false);
+          if (denied(err)) expire();
+          else fail(err instanceof BuildRefused ? err.message : 'Could not create a new project. Try again.');
+        });
+      }}>New project from this concept</Button>}</div>
       {!account.generationDisabled && snapshot.jobs.filter(job => job.state === 'blocked' && !job.comparisonId).map(job =>
         <Blocked key={job.id} document={document} jobId={job.id} jobs={snapshot.jobs}
           {...{ scene, signal, expire, send }} ready={ready && canGenerate}

@@ -274,7 +274,7 @@ Rules:
 - **Merge:** on green
 - **Depends on:** Slice 1
 - **Risk:** data
-- **Touches:** `libs/scenaria/concepts/**`, `libs/scenaria/artwork/**`, `apps/scenaria/api/concepts.ts`, `apps/scenaria/api/http.ts`, `apps/scenaria/api/private-dev.ts`, `apps/scenaria/studio/concept/**`, `apps/scenaria/studio/home/**`, `apps/scenaria/studio/live/**`, `apps/scenaria/tests/concept-again.test.ts`
+- **Touches:** `libs/scenaria/concepts/**`, `libs/scenaria/artwork/**`, `libs/scenaria/contracts/concepts.ts`, `libs/scenaria/projects/index.ts`, `libs/scenaria/queue/index.ts`, `apps/scenaria/api/concepts.ts`, `apps/scenaria/api/http.ts`, `apps/scenaria/api/private-dev.ts`, `apps/scenaria/api/README.md`, `apps/scenaria/studio/concept/**`, `apps/scenaria/studio/home/**`, `apps/scenaria/studio/live/**`, `apps/scenaria/tests/concept-again.test.ts`, `apps/scenaria/tests/browser/concept-again.spec.ts`
 
 **Outcome** A concept that was built from words, such as the pond, can be built again from its own pixels. A built scene cannot do this today. **Changes for members** **New project from this concept,** on the concept page and on a finished scene, which never shows the concept page. It shows only where splitting is on, so on the live site after Slice 1's switch. The old project stays as it is.
 

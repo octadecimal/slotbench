@@ -327,11 +327,13 @@ export function artworkStore(db: ReturnType<typeof openDatabase>, directory: str
     };
   }
 
-  async function publish(project: string, input: Artwork, files: readonly FileInput[],
-    commit?: (tx: Transaction) => void) {
+  function publish(project: string, input: Artwork, files: readonly FileInput[]): Promise<void>;
+  function publish<T>(project: string, input: Artwork, files: readonly FileInput[], commit: (tx: Transaction) => T): Promise<T>;
+  async function publish<T>(project: string, input: Artwork, files: readonly FileInput[],
+    commit?: (tx: Transaction) => T): Promise<T | void> {
     const { batch, folder, insert } = await stageBatch(project, input, files);
     try {
-      db.write(tx => {
+      return db.write(tx => {
         insert(tx);
         return commit?.(tx);
       });

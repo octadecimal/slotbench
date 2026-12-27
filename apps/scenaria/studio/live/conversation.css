@@ -37,6 +37,7 @@
 .conversation-results .conversation-thumb { width: 44px; }
 .conversation-results .conversation-thumb ~ .conversation-thumb { display: none; }
 .conversation-project .project-info:has(> strong:only-child) { display: none; }
+.conversation-project > .button { margin: 0 14px 10px; }
 .conversation-timeline { padding: 4px 14px 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; overflow-anchor: none; }
 .conversation-timeline :is([data-chat-anchor],button) { scroll-margin-top: 40px; }
 .conversation-phase, .conversation-phase-entries { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }

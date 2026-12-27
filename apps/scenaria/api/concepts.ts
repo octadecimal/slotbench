@@ -1,9 +1,12 @@
-import { BadRequestException, ConflictException, Controller, Get, NotFoundException, Param, Post, Req } from '@nestjs/common';
+import { BadRequestException, ConflictException, Controller, Get, NotFoundException, Param, Post, Req, UnauthorizedException } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
-import { concepts, confirm, editPlan, NoFrameRailSpace, saveDraft, SplitRefused, startConcept } from '../../../libs/scenaria/concepts/index.ts';
-import { ConceptDraft, ConfirmPlan, EditPlan, Id, SubmitJob } from '../../../libs/scenaria/contracts/index.ts';
+import { artworkStore, DamagedFile, UnknownFile } from '../../../libs/scenaria/artwork/index.ts';
+import { concepts, confirm, editPlan, newProjectFromConcept, NoFrameRailSpace, saveDraft, SplitRefused, startConcept } from '../../../libs/scenaria/concepts/index.ts';
+import { ConceptDraft, ConceptProject, ConfirmPlan, EditPlan, Id, SubmitJob } from '../../../libs/scenaria/contracts/index.ts';
+import { MissingReference } from '../../../libs/scenaria/jobs/index.ts';
 import type { openDatabase, Snapshot, Transaction } from '../../../libs/scenaria/persistence/src/index.ts';
-import { ownedProject, type Project } from '../../../libs/scenaria/projects/index.ts';
+import { ownedProject, RequestConflict, type Project } from '../../../libs/scenaria/projects/index.ts';
+import { InvalidTransition } from '../../../libs/scenaria/queue/index.ts';
 import { SplitMethod } from '../../../libs/scenaria/splits/index.ts';
 import { checkMethod, type CheckModels } from '../../../libs/scenaria/splits/models.ts';
 import { command, parse } from './jobs.ts';
@@ -12,7 +15,14 @@ export function conceptController(
   db: ReturnType<typeof openDatabase>, buildEnabled: boolean,
   requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string; username: string }, checkModels?: CheckModels,
   splits = !!checkModels, canSplit: (username: string) => boolean = () => splits,
+  artworkRoot?: string,
 ) {
+  const store = artworkRoot ? artworkStore(db, artworkRoot) : undefined;
+  const inflight = new Map<string, {
+    sourceProjectId: string;
+    conceptId: string;
+    promise: Promise<Awaited<ReturnType<typeof newProjectFromConcept>>>;
+  }>();
   function project(tx: Snapshot, req: FastifyRequest, id: string) {
     const owner = requireAccount(tx, req);
     const result = Id.safeParse(id).success && ownedProject(tx, owner.id, id);
@@ -72,6 +82,48 @@ export function conceptController(
     @Post('projects/:project/concepts/edit')
     edit(@Req() req: FastifyRequest, @Param('project') id: string) {
       return write(req, id, (tx, scope) => editPlan(tx, scope, parse(EditPlan, req.body).approvalId));
+    }
+
+    @Post('projects/:project/concepts/project')
+    async newProject(@Req() req: FastifyRequest, @Param('project') id: string) {
+      const account = db.read(tx => project(tx, req, id) && requireAccount(tx, req));
+      if (!canSplit(account.username) || !store) {
+        throw new BadRequestException('This app can’t split a concept into layers.');
+      }
+      const input = parse(ConceptProject, req.body);
+      const key = `${account.id}:${input.requestId}`;
+      const run = async (work: Promise<Awaited<ReturnType<typeof newProjectFromConcept>>>) => {
+        try {
+          return await work;
+        } catch (error) {
+          if (error instanceof MissingReference) throw new NotFoundException();
+          if (error instanceof InvalidTransition || error instanceof RequestConflict) throw new ConflictException();
+          if (error instanceof DamagedFile || error instanceof UnknownFile) {
+            throw new BadRequestException('A saved picture is missing or damaged.');
+          }
+          if (error instanceof SplitRefused) throw new BadRequestException(error.message);
+          throw error;
+        }
+      };
+      let existing = inflight.get(key);
+      while (existing) {
+        if (existing.sourceProjectId === id && existing.conceptId === input.conceptId) {
+          return run(existing.promise);
+        }
+        try { await existing.promise; } catch { /* Previous attempt failed; re-check before starting. */ }
+        existing = inflight.get(key);
+      }
+      const task = newProjectFromConcept(db, store, account.id, id, input, tx => {
+        const current = requireAccount(tx, req);
+        if (current.id !== account.id) throw new UnauthorizedException();
+        if (!canSplit(current.username)) throw new SplitRefused('This app can’t split a concept into layers.');
+      });
+      inflight.set(key, { sourceProjectId: id, conceptId: input.conceptId, promise: task });
+      try {
+        return await run(task);
+      } finally {
+        if (inflight.get(key)?.promise === task) inflight.delete(key);
+      }
     }
   }
   return ConceptsController;
