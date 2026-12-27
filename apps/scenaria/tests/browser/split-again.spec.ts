@@ -307,9 +307,9 @@ test('a lost reply, a slow save and a board that can’t draw don’t leave a sp
 
     // Without WebGL neither side can be judged, so nothing can be applied.
     await page.evaluate(() => {
-      const { prototype } = HTMLCanvasElement;
-      prototype.getContext = new Proxy(prototype.getContext, {
-        apply: (get, canvas, args: unknown[]) => String(args[0]).startsWith('webgl') ? null : Reflect.apply(get, canvas, args) as unknown,
+      const get = Reflect.get(HTMLCanvasElement.prototype, 'getContext') as (type: string, ...rest: unknown[]) => unknown;
+      Reflect.set(HTMLCanvasElement.prototype, 'getContext', function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
+        return type.startsWith('webgl') ? null : get.call(this, type, ...rest);
       });
     });
     await button(page, 'Compare splits').click();
