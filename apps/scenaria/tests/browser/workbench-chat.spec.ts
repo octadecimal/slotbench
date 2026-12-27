@@ -34,7 +34,7 @@ async function open(page: Page, width = 1524, height = 840, fixtures = true, job
     return result ? route.fulfill({ json: result }) : route.fulfill({ status: 404 });
   });
   // Keep only the test adapter, without mounting the normal application.
-  await page.route('**/workbench-chat-fixture*', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }));
+  await page.route('**/workbench-chat-fixture*', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><html lang="en" data-theme="scenaria"><body></body></html>' }));
   await page.goto('/workbench-chat-fixture' + (job ? '?job=' + job : ''));
   await page.addStyleTag({ content: css });
   await page.addScriptTag({ type: 'module', content: script });
@@ -140,6 +140,7 @@ test('Find anchors the expanded heading below the scroller edge and uses opaque 
     const heading = page.getByRole('button', { name: /Left lantern.*Local comparison #1/ });
     await expect(heading).toBeFocused();
     await expect.poll(async () => (await heading.boundingBox())!.y - (await page.locator('.conversation-timeline').locator('..').boundingBox())!.y).toBeGreaterThanOrEqual(30);
+    await expect(page.locator('.workbench')).toHaveCSS('background-color', 'rgb(29, 26, 25)');
     await expect(page.locator('.conversation-phase-heading').last()).toHaveCSS('background-color', 'rgb(42, 38, 36)');
     await expect(page.locator('.conversation-fold').last()).toHaveCSS('border-top-style', 'dashed');
   }
@@ -616,3 +617,29 @@ for (const [width, height] of [[1524, 840], [1440, 900], [1280, 720], [1000, 720
     expect(writes).toEqual([]);
   });
 }
+
+test('comparison bar stays on one line at 1440px and card links and status surfaces use Scenaria tokens', async ({ page }) => {
+  await open(page, 1440, 900);
+  await expect(page.getByRole('region', { name: 'Scene canvas' })).toBeVisible();
+  const chat = page.getByRole('region', { name: 'Chat', exact: true });
+  const issue = chat.locator('.conversation-entry.issue').first();
+  await expect(issue).toBeVisible();
+  await expect(issue).toHaveCSS('background-color', 'rgb(58, 48, 32)');
+  await expect(issue).toHaveCSS('border-top-color', 'rgb(99, 86, 51)');
+  const find = chat.getByRole('searchbox', { name: 'Find in Chat' });
+  await find.fill('oxblood');
+  await chat.getByRole('region', { name: 'Find results' }).getByRole('button', { name: /oxblood/ }).click();
+  const group = chat.getByRole('region', { name: 'Local comparison 1', exact: true });
+  const cardLink = group.getByRole('button', { name: 'Method details', exact: true });
+  await expect(cardLink).toHaveCSS('color', 'rgb(235, 226, 218)');
+  await cardLink.hover();
+  await expect(cardLink).toHaveCSS('color', 'rgb(255, 250, 245)');
+  await group.getByRole('button', { name: 'Compare Kontext' }).click();
+  await expect(page.getByRole('button', { name: 'Keep original', exact: true })).toBeVisible();
+  const tops = await page.locator('.workbench-scene-status > *').evaluateAll(nodes =>
+    nodes.map(node => Math.round(node.getBoundingClientRect().top)),
+  );
+  expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(6);
+  await page.getByRole('button', { name: 'Collapse Chat', exact: true }).click();
+  await expect(page.locator('.workbench-rail-attention')).toHaveCSS('background-color', 'rgb(58, 48, 32)');
+});

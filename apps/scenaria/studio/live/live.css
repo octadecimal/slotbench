@@ -5,8 +5,8 @@
 .scene-editor .chat-content .project-info { padding: 0; }
 .scene-editor .user-menu { margin-left: 14px; }
 .live-marks { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
-.scene-layer .live-flag { flex: none; width: 24px; color: #ffcb63; }
-.live-issue { display: grid; gap: 6px; border-left: 2px solid #ffcb63; padding-left: 10px; }
+.scene-layer .live-flag { flex: none; width: 24px; color: var(--color-warning); }
+.live-issue { display: grid; gap: 6px; border-left: 2px solid var(--color-warning); padding-left: 10px; }
 .live-prompt { display: block; width: 100%; margin-top: 6px; padding: 8px; resize: vertical; font: inherit; color: var(--text); background: var(--well); border: 1px solid var(--line-strong); border-radius: 6px; }
 .live-actions:empty { display: none; }
 .live-actions { border-bottom: 1px solid var(--line); }
@@ -17,19 +17,19 @@
 /* It takes the whole canvas area, not only the scene's frame, so a small prop is large enough to draw on. */
 .scene-board:has(> .shape-step) { position: static; }
 .workbench-grid:has(.shape-step) { position: relative; }
-.shape-step { position: absolute; inset: 0; z-index: 1; background: #242120; }
+.shape-step { position: absolute; inset: 0; z-index: 1; background: var(--color-canvas); }
 .shape-step .shape-pad { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
 .shape-step[data-view="review"] .shape-pad { cursor: default; }
 .shape-step[data-busy="true"] .shape-pad { cursor: progress; }
-.shape-part { position: absolute; border: 2px solid var(--workbench-preview, #6fd3e8); background: #6fd3e81f; pointer-events: none; }
-.shape-part::after { content: "Part to stretch"; position: absolute; left: 0; top: -20px; font-size: 11.5px; font-weight: 600; white-space: nowrap; color: var(--workbench-preview, #6fd3e8); }
+.shape-part { position: absolute; border: 2px solid var(--color-preview); background: #6fd3e81f; pointer-events: none; }
+.shape-part::after { content: "Part to stretch"; position: absolute; left: 0; top: -20px; font-size: 11.5px; font-weight: 600; white-space: nowrap; color: var(--color-preview); }
 .shape-part:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 .shape-controls { display: grid; gap: 12px; }
 .shape-controls blockquote { margin: 0; padding-left: 9px; border-left: 2px solid var(--line-strong); color: var(--text); font-size: 13px; }
 .shape-controls progress { width: 100%; accent-color: var(--accent); }
 .scene-fields .shape-quiet { margin: 0; font-size: 12.5px; }
-.scene-fields .shape-warning { margin: 0; border-left: 3px solid #ffcb63; padding: 2px 0 2px 9px; font-size: 12.5px; }
-.scene-fields .shape-note { margin: 0; border: 1px solid #ffcb63; border-radius: 6px; padding: 6px 8px; color: #ffcb63; font-size: 12.5px; }
+.scene-fields .shape-warning { margin: 0; border-left: 3px solid var(--color-warning); padding: 2px 0 2px 9px; font-size: 12.5px; }
+.scene-fields .shape-note { margin: 0; border: 1px solid var(--color-warning); border-radius: 6px; padding: 6px 8px; color: var(--color-warning); font-size: 12.5px; }
 .scene-fields .shape-note:empty { margin-top: -12px; border: 0; padding: 0; }
 .shape-field { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
 .shape-swatches { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
@@ -56,6 +56,10 @@
 .split-list { margin: 0; padding: 0; border: 0; display: grid; gap: 8px; }
 .split-list legend { margin-bottom: 6px; padding: 0; font-weight: 600; }
 .split-list label { display: flex; gap: 8px; align-items: baseline; }
-.split-list input { flex: none; }
+.split-list input { flex: none; margin: 0; }
 .split-list small { display: block; color: var(--muted); }
 .split-list .conversation-chip { margin-left: auto; }
+@media (min-width: 1100px) {
+  .live-build-status { flex-wrap: nowrap; }
+  .live-build-status > .ember-button { flex: none; }
+}

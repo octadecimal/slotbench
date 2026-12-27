@@ -1775,3 +1775,17 @@ for (const reopen of [false, true]) {
     await tab.close();
   });
 }
+
+test('phone home keeps Generate concept and its caption on single lines', async ({ page }) => {
+  await page.goto(url);
+  await signIn(page);
+  await expect(page.getByLabel('Scene prompt')).toBeVisible();
+  for (const width of [360, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const generate = button(page, 'Generate concept');
+    const caption = page.locator('.prompt-actions > span');
+    await expect(generate).toBeInViewport({ ratio: 1 });
+    expect((await generate.boundingBox())!.height, `button at ${width}px`).toBeLessThanOrEqual(34);
+    expect((await caption.boundingBox())!.height, `caption at ${width}px`).toBeLessThanOrEqual(24);
+  }
+});

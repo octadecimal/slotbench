@@ -81,7 +81,7 @@ describe("sign-in page", () => {
     stubLocation("/sign-in");
     stubApi(() => unauthenticated());
     render(<SignIn />);
-    await screen.findByRole("heading", { name: "Sign in to Emotiona Studio" });
+    await screen.findByRole("heading", { name: "Sign in to Emotiona" });
     expect(document.documentElement.dataset.motionPreference).toBe("reduced");
     expect(document.documentElement.dataset.reducedMotion).toBe("true");
   });
@@ -91,19 +91,19 @@ describe("sign-in page", () => {
     stubApi(() => unauthenticated());
     render(<SignIn />);
     const heading = await screen.findByRole("heading", {
-      name: "Sign in to Emotiona Studio",
+      name: "Sign in to Emotiona",
     });
     expect(heading).toHaveFocus();
     expect(
-      screen.getByText(
-        "Emotiona Studio is private. Use the account you were given.",
-      ),
+      screen.getByText("Open your games or design a new one."),
     ).toBeVisible();
     const verifyLink = screen.getByRole("link", {
       name: "Verify an archive offline",
     });
     expect(verifyLink).toBeVisible();
     expect(verifyLink).toHaveAttribute("href", "/verify");
+    expect(screen.getByRole("banner")).toContainElement(verifyLink);
+    expect(screen.getByText("© 2026 Dylan Heyes")).toBeVisible();
     expect(screen.queryByRole("status")).toBeNull();
   });
 
@@ -228,7 +228,7 @@ describe("sign-in page", () => {
     ).toBeNull();
 
     const heading = screen.getByRole("heading", {
-      name: "Sign in to Emotiona Studio",
+      name: "Sign in to Emotiona",
     });
     expect(heading).toHaveFocus();
     expect(screen.getByRole("tabpanel")).toHaveTextContent(

@@ -17,7 +17,7 @@ These rules apply to every product. Before changing a product, also read its ins
 | Emotiona | `libs/emotiona` and the Rust service in `apps/emotiona/api` | [Rust and math](libs/emotiona/AGENTS.md) |
 | Mechanaria | `apps/mechanaria`, `libs/mechanaria` | [Engine, modules and games](libs/mechanaria/AGENTS.md) |
 | Animatica and Mechanaria login pages | `libs/shared/hosted-app` | [Hosting, checks and deployment gates](libs/shared/hosted-app/README.md) |
-| Shared interface library | `libs/shared/ui` | [Parts and themes](libs/shared/ui/AGENTS.md) |
+| Shared interface library | `libs/shared/ui` | [Parts and themes](libs/shared/ui/AGENTS.md). A code change to `src/` or its `package.json` deploys Scenaria |
 | Scenaria and Mechanaria | `libs/shared/scene` | [Shared scene format and rest drawing](libs/shared/scene/README.md). A code change to it deploys Scenaria |
 | Scenaria | `apps/scenaria`, `libs/scenaria`, `docs/scenaria` | [App, checks and deployment](apps/scenaria/AGENTS.md), [libraries](libs/scenaria/AGENTS.md) |
 | Animatica | `apps/animatica`, `libs/animatica` | [Animation tool and its approved mockups](apps/animatica/AGENTS.md) |

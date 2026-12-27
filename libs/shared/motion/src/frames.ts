@@ -1,7 +1,7 @@
 import { Id } from "@slotbench/scene";
 import { z } from "zod";
-import { maxDuration, maxFps, maxSheetFrames } from "./effect-limits.js";
-import { Place } from "./place.js";
+import { maxDuration, maxFps, maxSheetFrames } from "./limits.js";
+import { Place, type PlacedAt } from "./place.js";
 
 export const sheetFields = {
   sheet: Id,
@@ -38,7 +38,7 @@ export type Frames = z.infer<typeof Frames>;
 
 export type FramesMoment = {
   kind: "frames";
-  place: Place;
+  place: PlacedAt;
   sheet: string;
   count: number;
   columns: number;
@@ -54,7 +54,10 @@ export function frameIndex(
   return repeat ? frame % count : frame;
 }
 
-export function framesAt(clip: Frames, time: number): FramesMoment | undefined {
+export function framesAt(
+  clip: Frames & { place: PlacedAt },
+  time: number,
+): FramesMoment | undefined {
   const { place, sheet, count, columns, repeat, length } = clip;
   if (time < 0 || time >= length) return undefined;
   const frame = frameIndex(clip, time, repeat);

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { ApprovedBreakdown } from '../../../../libs/scenaria/contracts/index.ts';
 import { approval } from '../../../../libs/scenaria/testing/index.ts';
+import { homePreview } from '../home-preview.ts';
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const field = (page: Page, name: string) => page.getByRole('spinbutton', { name, exact: true });
@@ -184,5 +185,44 @@ test('corrects an opening and a subject in source pixels at two zoom levels', as
     await expect(field(page, 'Width')).toHaveValue(zoom === 100 ? '44' : '48');
     const grid = (await page.getByRole('group', { name: 'Exact grid' }).boundingBox())!;
     expect(Math.abs(grid.x - (await opening.boundingBox())!.x)).toBeLessThan(1);
+  }
+});
+
+test('phone concept review keeps signed-in header on one 48px row at 390px and keeps focus clearance at 360px', async ({ page }) => {
+  const demo = await homePreview(0);
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(demo.server.resolvedUrls!.local[0]!);
+    await page.getByLabel('Username').fill('artist');
+    await page.getByLabel('Password').fill('test');
+    await button(page, 'Sign in').click();
+    await page.getByLabel('Scene prompt').fill('A harbor at dusk');
+    await button(page, 'Generate concept').click();
+    await expect(page.getByRole('heading', { name: 'Concept review' })).toBeVisible();
+    for (const width of [390, 360]) {
+      await page.setViewportSize({ width, height: 844 });
+      const bar = (await page.locator('.concept-review .app-bar').boundingBox())!;
+      const brand = (await page.locator('.concept-review .app-bar .brand').boundingBox())!;
+      expect(brand.y, `signed-in brand top clearance at ${width}px`).toBeGreaterThanOrEqual(4);
+      if (width === 390) expect(bar.height, 'signed-in concept review bar height at 390px').toBeLessThanOrEqual(49);
+      for (const name of ['Tours', 'Sign out']) {
+        const control = button(page, name);
+        await expect(control, `${name} in viewport at ${width}px`).toBeInViewport({ ratio: 1 });
+        expect(await control.evaluate(node => {
+          const box = node.getBoundingClientRect();
+          return [box.left + 3, box.left + box.width / 2, box.right - 3].every(x =>
+            node.contains(document.elementFromPoint(x, box.top + box.height / 2)));
+        }), `${name} uncovered at ${width}px`).toBe(true);
+      }
+    }
+  } finally {
+    await demo.server.close();
+  }
+  for (const width of [390, 360]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto('/concept-review');
+    await expect(page.getByRole('heading', { name: 'Concept review' })).toBeVisible();
+    const brand = (await page.locator('.concept-review .app-bar .brand').boundingBox())!;
+    expect(brand.y, `/concept-review brand top clearance at ${width}px`).toBeGreaterThanOrEqual(4);
   }
 });

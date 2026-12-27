@@ -1,0 +1,31 @@
+/* Scenaria's colors, from the approved mockup. The names are listed in
+   @slotbench/ui/color-names. */
+[data-theme="scenaria"] {
+  --color-canvas: #1d1a19;
+  --color-chrome: #2a2624;
+  --color-card: #34302d;
+  --color-input: #211e1c;
+  --color-raised: #443e3a;
+  --color-raised-hover: #514a45;
+  --color-row-hover: #3a3532;
+  --color-line: #4c4541;
+  --color-line-strong: #8a7e74;
+  --color-foreground: #fffaf5;
+  --color-secondary: #ebe2da;
+  --color-muted: #cfc3b9;
+  --color-locked: #a2978d;
+  --color-action: #ff8a2b;
+  --color-action-ink: #2b1200;
+  --color-action-hover: #ffa558;
+  --color-action-soft: #4a3626;
+  --color-warning: #ffd95e;
+  --color-warning-soft: #3a3020;
+  --color-warning-line: #635633;
+  --color-danger: #ff8fa1;
+  --color-danger-soft: #472830;
+  --color-scrim: rgba(0, 0, 0, 0.6);
+  --color-shadow: rgba(0, 0, 0, 0.6);
+  --color-skeleton-sheen: #574f49;
+  --color-tile-top: #443e3a;
+  --color-tile-bottom: #34302d;
+}

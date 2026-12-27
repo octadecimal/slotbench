@@ -57,7 +57,13 @@ export const otherProjectsJob = 'other_projects';
 export const scenariaCompanionJobs = ['scenaria_build', 'scenaria_browser', 'scenaria_release', 'scenaria_recovery'];
 // On main, only a change here beyond documents builds and deploys a release of Scenaria.
 // A CI edit runs its checks, but ships nothing. A push whose range is unknown ships it, to be safe.
-export const scenariaReleasePaths = ['apps/scenaria/', 'libs/scenaria/', 'libs/shared/scene/'];
+export const scenariaReleasePaths = [
+  'apps/scenaria/',
+  'libs/scenaria/',
+  'libs/shared/scene/',
+  'libs/shared/ui/src/',
+  'libs/shared/ui/package.json',
+];
 
 // The two public login pages share their source and server. Installer changes only rehearse.
 export const hostedReleasePaths = ['apps/login-pages/', 'libs/shared/hosted-app/src/'];

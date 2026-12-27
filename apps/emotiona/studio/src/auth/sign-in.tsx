@@ -119,6 +119,27 @@ export function SignIn() {
     <div className="sign-in-page">
       <header className="sign-in-top sign-in-top-aligned">
         <Brand />
+        <a
+          className={buttonClassName({
+            className: "sign-in-verify-link",
+          })}
+          href="/verify"
+        >
+          <span>Verify an archive offline</span>
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M5 12h14M13 6l6 6-6 6" />
+          </svg>
+        </a>
       </header>
       <main className="sign-in-main">
         <div className="sign-in-landscape" aria-hidden="true">
@@ -132,11 +153,11 @@ export function SignIn() {
                   Sign in to
                 </span>{" "}
                 <span className="ui-display sign-in-heading-brand">
-                  Emotiona Studio
+                  Emotiona
                 </span>
               </h1>
               <p className="sign-in-lead">
-                Emotiona Studio is private. Use the account you were given.
+                Open your games or design a new one.
               </p>
             </div>
             {notice && (
@@ -203,35 +224,10 @@ export function SignIn() {
                 {submitting ? "Signing in…" : "Sign in"}
               </Button>
             </form>
-            <div className="sign-in-verify-footer">
-              <a
-                className={buttonClassName({
-                  className: "sign-in-verify-link",
-                })}
-                href="/verify"
-              >
-                <span>Verify an archive offline</span>
-                <svg
-                  width="14"
-                  height="14"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M5 12h14M13 6l6 6-6 6" />
-                </svg>
-              </a>
-            </div>
           </div>
           <SignInCarousel />
         </div>
-        <footer className="ui-label sign-in-footer">
-          © 2026 Dylan Heyes · PolyForm Noncommercial License
-        </footer>
+        <footer className="ui-label sign-in-footer">© 2026 Dylan Heyes</footer>
       </main>
     </div>
   );
