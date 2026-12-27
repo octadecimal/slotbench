@@ -47,7 +47,7 @@ You describe a game, its grid and its symbols. Scenaria paints three concepts an
 
 ### What starts first
 
-**You released Slices 1 to 11, with 2a and 2b,** on Dec 27. They can be built without another answer. Slices 1, 2a and 2b come first. The live site changes only after your answer to question 1. The local app stops painting from words when Slice 1 merges. The pond's test in Slice 1, and Slices 2a and 3, wait until the graphics card is free, and Slice 2b waits for 2a's pictures. The brainstorm's run goes first.
+**You released Slices 1 to 11, with 2a and 2b,** on Dec 27. They can be built without another answer. Slices 1, 2a and 2b come first. The live site changes only after your answer to question 1. The local app stops painting from words when Slice 1 merges. The pond's splits and the memory check of Slice 1, and the real pictures of Slices 2a and 3, wait until the graphics card is free. The brainstorm's run goes first. Their tools can be built now. Slice 2b waits until 2a's new words are the default.
 
 ### What you must decide, in this order
 
@@ -235,7 +235,7 @@ Licenses were read on Dec 27, 2026. This is a reading, not legal advice. Sizes a
 
 ## What can start together
 
-- **At once:** Slices 1 and 9, and Slices 2a and 3 when the graphics card is free. **After Slice 1:** Slice 2. **After Slice 2a:** Slice 2b. Slices 2a and 2b touch the worker's concepts, and Slices 1, 2 and 2b share pages with Slice 5 of the shared interface. The later one rebases, and the live fix waits for none of them.
+- **At once:** Slices 1, 2a, 3 and 9. The real pictures of Slices 1, 2a and 3 wait until the graphics card is free. **After Slice 1:** Slice 2. **After Slice 2a:** Slice 2b. Slices 2a and 2b touch the worker's concepts, and Slices 1, 2 and 2b share pages with Slice 5 of the shared interface. The later one rebases, and the live fix waits for none of them.
 - **After the format plan's Slice 2:** Slice 11. **After its Slice 4 as well:** Slice 4. Then Slices 5 and 6 in order, with Slices 7 and 8 beside them. Both lines touch `libs/scenaria/revisions/index.ts`, and the later one rebases.
 - **After the shared interface's Slices 3 and 4:** Slice 10. All screens wait for those two as well. They own `apps/scenaria/studio`, and new tests here are new files.
 - **After Slice 3:** Slices 12 and 13. **The main line** is then Slices 14, 15, 16 and 17. It comes before every slice on logo, symbols, panels and looks.
@@ -252,9 +252,15 @@ New tests use made-up scenes, above all the format plan's `whole-game.json`. No 
 
 - **Status:** authorized on Dec 27, 2026
 - **Merge:** on green
-- **Gates:** only for switching it on, not for building: the owner has seen the pond's splits and says that the live site counts as their own testing under the license; the owner's word for updating the hosted worker; the models are on the computer that makes its pictures
 - **Risk:** security, data
 - **Touches:** `apps/scenaria/api/http.ts`, `apps/scenaria/api/private-dev.ts`, `apps/scenaria/api/concepts.ts`, `apps/scenaria/api/splits.ts`, `apps/scenaria/worker/creative.ts`, `apps/scenaria/worker/server.ts`, `apps/scenaria/hosted/**`, `libs/scenaria/concepts/**`, `libs/scenaria/splits/**`, `apps/scenaria/studio/concept/ConceptReview.tsx`, `apps/scenaria/studio/concept/SplitChoice.tsx`, `docs/scenaria/design/README.md`, `docs/plans/concept-layers.md`, `apps/scenaria/tests/**`
+
+**Before it is switched on.** Building and merging wait for none of this, because the live settings are off. The switch needs all of it:
+
+- The owner has seen the pond's splits and says that the live site counts as their own testing under the license.
+- The owner's word for updating the hosted worker.
+- The models are on the computer that makes the live site's pictures.
+- One real build has shown that the worker stays below its 1 GB. This build and the pond's splits need the graphics card, after the brainstorm's run. If the slice merges before them, its pull request says that both are still open.
 
 **Outcome** A new scene on the live site is split from its concept, with the same three methods as in the local app (Decision 15). **Changes for members** On the live site nothing at merge, because its settings are off. In the local app, a plan with separate props can no longer be built. After the switch, Build Scene on the live site keeps the picture and offers the choice of methods, and Split again and the repairs work. New scenes have three layers, so a single prop cannot be redesigned there until the pieces come.
 
@@ -265,7 +271,7 @@ New tests use made-up scenes, above all the format plan's `whole-game.json`. No 
 - **Before the switch, the owner sees the garden pond.** `apps/scenaria/tools/trial-layers.ts` takes an existing concept and runs today's way and all three splits, with no new code. Nothing bounds the pond's reels at the bottom, which today's reel area allows. Its opening is close to the smallest that is accepted, so a refusal is possible, and it is written down.
 - D15, D55 and Decision 8 of the earlier plan are updated. The switch is a server step: worker first, then the API. If something goes wrong later, picture making there is switched off with today's setting. It does not go back to painting from words, and every scene stays.
 
-**Verify** With the settings off, the live site is as today. With them on and a stand-in for the image host: all three methods, a missing model, a rejected reel area, a waiting job without a method, and backup and recovery. A guest and a second account see no split and are refused. The words for an unchecked model are right in both apps. Turning on the split turns on no redesign. The test that a plan with props still builds from words in the local app is turned around. The worker stays below its 1 GB with one real build. After the switch the owner makes one garden scene on the live site.
+**Verify** With the settings off, the live site is as today. With them on and a stand-in for the image host: all three methods, a missing model, a rejected reel area, a waiting job without a method, and backup and recovery. A guest and a second account see no split and are refused. The words for an unchecked model are right in both apps. Turning on the split turns on no redesign. The test that a plan with props still builds from words in the local app is turned around. Before the switch, one real build shows that the worker stays below its 1 GB. After the switch the owner makes one garden scene on the live site.
 
 ### Slice 2: Start again from a finished concept
 
@@ -286,8 +292,12 @@ New tests use made-up scenes, above all the format plan's `whole-game.json`. No 
 
 - **Status:** authorized on Dec 27, 2026
 - **Merge:** on green
-- **Gates:** the graphics card is free, after the brainstorm's run; for the live site, the owner has seen the comparison and gives the word for the worker's update, which can be the one of Slice 1
 - **Touches:** `apps/scenaria/worker/concepts.ts`, `apps/scenaria/tools/**`, `libs/scenaria/concept-layers/**`, `docs/scenaria/design/README.md`, `docs/plans/scenaria-whole-game.md`, `apps/scenaria/tests/**`
+
+**What waits.** The words and the comparison tool can be built now.
+
+- **For its pictures:** the graphics card is free, after the brainstorm's run. The slice merges only after its pictures and real splits have made the new words the default.
+- **For the live site:** the owner has seen the comparison and gives the word for the worker's update, which can be the one of Slice 1.
 
 **Outcome** Today's concept request asks for a reel area with a clear edge on all four sides (Decision 19). **Changes for members** New concepts have a plain, empty panel where the reels go. Finished concepts stay as they are.
 
@@ -305,8 +315,12 @@ New tests use made-up scenes, above all the format plan's `whole-game.json`. No 
 - **Status:** authorized on Dec 27, 2026
 - **Merge:** on green
 - **Depends on:** Slice 2a
-- **Gates:** Slice 2a's new words became the default; for the live site, the owner's word for the worker's update, which can be the one of Slice 1
 - **Touches:** `apps/scenaria/worker/concepts.ts`, `libs/scenaria/concepts/**`, `apps/scenaria/studio/home/**`, `apps/scenaria/studio/concept/**`, `docs/plans/scenaria-whole-game.md`, `apps/scenaria/tests/reel-edge.test.ts`, `apps/scenaria/tests/browser/**`
+
+**What waits.**
+
+- **Before any work starts:** Slice 2a's new words became the default.
+- **For the live site:** the owner's word for the worker's update, which can be the one of Slice 1.
 
 **Outcome** A concept can be approved only when something bounds its reels on all four sides (Decision 19). **Changes for members** If nothing does, the concept is made again once, and Chat says why. If the second fails too, the job stops with the reason, and the user can start another.
 
@@ -322,8 +336,9 @@ New tests use made-up scenes, above all the format plan's `whole-game.json`. No 
 
 - **Status:** authorized on Dec 27, 2026
 - **Merge:** on green
-- **Gates:** the graphics card is free, after the brainstorm's run
 - **Touches:** `apps/scenaria/tools/trial-whole-game.ts`, `docs/plans/scenaria-whole-game.md`
+
+**What waits.** The tool can be built now, against a stand-in for the image host. For every real picture, the graphics card is free, after the brainstorm's run. The slice merges only with its results in this plan.
 
 **Outcome** The owner sees on one page whether models with a fitting license can make a whole game, and one set is proposed. **Changes for members** None. The app never imports the tool.
 
