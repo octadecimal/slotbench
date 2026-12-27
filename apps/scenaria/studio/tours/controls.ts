@@ -4,7 +4,7 @@ export type Control = 'candidate' | 'apply' | 'board' | 'composer' | 'divider' |
   | 'refine-marks' | 'remove' | 'resize' | 'scene' | 'selection' | 'side-by-side' | 'stretch' | 'undo' | 'width' | 'zoom'
   | 'close-review' | 'find' | 'found' | 'hit' | 'restore' | 'review-opening' | 'snapshot-opening'
   // The pages before a scene, and what the tour that goes through them uses on the scene.
-  | 'scene-prompt' | 'generate-concept' | 'exact-grid' | 'edit-plan' | `grid-${'x' | 'y' | 'width' | 'height'}` | 'build-scene'
+  | 'scene-prompt' | 'generate-concept' | 'exact-grid' | 'edit-plan' | 'plan-moved' | `grid-${'x' | 'y' | 'width' | 'height'}` | 'build-scene'
   | 'confirmation' | 'confirm-build' | 'spin' | 'stop' | 'visibility' | 'folded';
 
 /** Marks the real control, so that a step can find it by name. */

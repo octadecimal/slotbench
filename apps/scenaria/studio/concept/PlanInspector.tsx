@@ -73,7 +73,8 @@ export function PlanInspector({ plan, newBuild, editing, invalid, selected, sele
   }
 
   return <>
-    <div className="cr-heading">
+    {/* Being edited, or another layer than the reels chosen: a tour can't fit the grid from here. */}
+    <div {...(editing || active?.kind !== 'reels') && tour('plan-moved')} className="cr-heading">
       <PanelToggle label="Build plan" controls={prefix} expanded={open} onToggle={() => setOpen(!open)} />
       <span>{split ? '3 layers' : elements.length + ' elements'}</span>
       <Button {...tour('edit-plan')} onClick={() => { setOpen(true); check([]); toggleEdit(); }}>{editing ? 'Done' : 'Edit'}</Button>

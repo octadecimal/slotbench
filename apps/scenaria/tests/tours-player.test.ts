@@ -434,7 +434,7 @@ void test('no step of Prompt to scene asks for a scene before there is one', () 
   for (const page of ['home', 'wait', 'review', 'build'] as const) {
     const see = { page: () => page, plan: () => undefined, scene: () => assert.fail('No scene here'), edits: () => 0, jobs: () => [],
       marks: () => 0, usable: () => true, pressed: () => true, value: () => 'A harbor' };
-    assert.deepEqual(promptSteps.flatMap(({ done }, step) => done?.(see) ? [step] : []), page === 'home' ? [1] : page === 'review' ? [2] : []);
+    assert.deepEqual(promptSteps.flatMap(({ done }, step) => done?.(see) ? [step] : []), page === 'home' ? [1] : []);
   }
 });
 

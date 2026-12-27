@@ -5,6 +5,9 @@ import { quayReelArea } from './quay-split.ts';
 const prompt = 'A harbor at dusk with paper lanterns and an urn';
 const idle = (see: View) => see.jobs().every(({ state }) => ['completed', 'failed', 'cancelled'].includes(state));
 const reviewing = (see: View) => see.page() === 'review' && idle(see);
+/** Concept review is as it opened, so that the next step finds everything where the tour leaves it. */
+const untouched = (see: View) => reviewing(see) && see.plan()?.planRevision === 1 && see.usable('edit-plan') &&
+  !see.usable('plan-moved') && !see.pressed('exact-grid') && !see.usable('confirmation');
 /** The grid can be built, and lies inside the sample's frame. */
 function fitted(see: View) {
   const plan = see.plan();
@@ -38,7 +41,7 @@ export const promptSteps: readonly Step[] = [
     ring: see => see.usable('generate-concept') ? 'generate-concept' : 'scene', ask: 'Choose Generate concept.',
     body: 'Choose Generate concept. You get one picture to judge before anything is built.',
     note: 'This sample’s concept was prepared, so it arrives quickly. A real one takes longer.',
-    act: [{ click: 'generate-concept' }, { until: reviewing }], done: reviewing },
+    act: [{ click: 'generate-concept' }, { until: reviewing }], done: untouched },
   { title: 'Fit the reels', side: 'chat', before: 3000, after: 2400, ring: 'inspector',
     ask: 'Choose Edit, then fit the grid inside the frame.',
     body: 'Exact grid shows where the reels will go. That is only an estimate, so choose Edit and fit the grid inside the frame.',
@@ -47,7 +50,7 @@ export const promptSteps: readonly Step[] = [
     done: see => fitted(see) && !see.usable('confirmation') },
   { title: 'Build Scene asks first', side: 'right', before: 2200, after: 4200,
     ring: see => see.usable('confirmation') ? 'confirmation' : 'build-scene', ask: 'Choose Build Scene.',
-    body: 'Build Scene asks before it starts. The build splits this picture into layers: what the concept shows keeps its own pixels. ' +
+    body: 'Build Scene asks before it starts. The build splits this picture into layers, so the scene keeps the concept’s look. ' +
       'A model makes up what was hidden, such as the scenery behind a lantern, so check there.',
     note: 'Splitting the concept works only in the local app for now. The hosted app paints each layer again from words.',
     act: [{ click: 'build-scene' }, { until: see => see.usable('confirm-build') }],

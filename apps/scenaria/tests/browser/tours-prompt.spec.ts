@@ -29,7 +29,8 @@ const build = (page: Page) => stage(page).getByRole('button', { name: 'Build Sce
 const spin = (page: Page) => stage(page).locator('.spin-button');
 const focusInCard = (page: Page) => page.evaluate(() => !!document.activeElement?.closest('.tour-card'));
 
-async function home(page: Page, { width = 1440, height = 900, reduced = true, session = {} } = {}) {
+async function home(page: Page, { width = 1440, height = 900, reduced = true, session = {}, clock = false } = {}) {
+  if (clock) await page.clock.install();
   await page.emulateMedia({ reducedMotion: reduced ? 'reduce' : 'no-preference' });
   await page.setViewportSize({ width, height });
   if (Object.keys(session).length) await page.route('**/session', async route => {
@@ -62,24 +63,29 @@ async function start(page: Page) {
     (await indexedDB.databases()).map(({ name }) => name), await caches.keys()]));
   const before = await kept();
   await button(page, 'Tours').click();
+  // Each sample opens its own Home, once, so the prompt fields that have appeared count the samples.
+  await page.evaluate(() => {
+    const seen = new Set<Element>();
+    window.scenariaTestSamples = () => seen.size;
+    new MutationObserver(() => {
+      for (const field of document.querySelectorAll('.tour-stage textarea[data-tour="scene-prompt"]')) seen.add(field);
+    }).observe(document.body, { childList: true, subtree: true });
+  });
   // A blob is a picture the sample holds in memory, so reading it reaches nothing.
   page.on('request', request => {
     if (!request.url().startsWith('blob:')) requests.push(request.method() + ' ' + new URL(request.url()).pathname);
   });
   await row(page).click();
   await expect(status(page)).not.toHaveText('Setting up the sample scene…');
-  // A new sample brings new pages, so this mark stays for as long as the sample does.
-  await scenePrompt(page).evaluate(node => { node.closest('main')!.setAttribute('data-first-sample', ''); });
-  return async (rebuilt = false) => {
+  return async () => {
     expect(errors).toEqual([]);
     expect(requests.filter(request => !/^GET \/(assets\/|session$)/.test(request))).toEqual([]);
     expect(await kept()).toBe(before);
-    // Only a tour still on its first sample can show the mark, and only before the scene, where the page changes.
-    if (rebuilt) await expect(page.locator('[data-first-sample]')).toHaveCount(0);
     return page.evaluate(() => window.scenariaTestClicks);
   };
 }
 
+const samples = (page: Page) => page.evaluate(() => window.scenariaTestSamples());
 const at = (page: Page, number: number) => expect(card(page)).toContainText(number + ' of ' + last);
 async function next(page: Page, from: number) {
   await button(page, from === last ? 'Finish' : 'Next').click();
@@ -227,9 +233,24 @@ const hide = async (page: Page) => {
   await button(page, 'Hide').click();
 };
 
+/** Run with the page's time standing still, so that a job can't end before the test has stopped it. */
+async function held(page: Page, act: () => Promise<void>) {
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  await act();
+  await page.clock.resume();
+}
+
+/** Generate the concept, and then act on its review, before the tour has. */
+const reviewed = (act: (page: Page) => Promise<unknown>) => async (page: Page) => {
+  await generate(page);
+  await act(page);
+};
+
 // What a person did in a step, on each page, and whether that leaves everything ready for the next one.
-const own: [string, number, (page: Page) => Promise<unknown>, boolean][] = [
-  ['typing their own prompt', 2, page => scenePrompt(page).fill('A quiet garden'), true],
+// The last item checks, after Next, that what a person made is still there.
+const own: [string, number, (page: Page) => Promise<unknown>, boolean, ((page: Page) => Promise<unknown>)?][] = [
+  ['typing their own prompt', 2, page => scenePrompt(page).fill('A quiet garden'), true,
+    page => expect(scenePrompt(page)).toHaveValue('A quiet garden')],
   ['clearing the prompt', 2, async page => {
     await scenePrompt(page).fill('A garden');
     await scenePrompt(page).fill('');
@@ -239,12 +260,25 @@ const own: [string, number, (page: Page) => Promise<unknown>, boolean][] = [
     await generate(page);
   }, false],
   ['generating themselves', 3, generate, true],
-  ['canceling the concept on its page', 3, async page => {
+  ['canceling the concept on its page', 3, page => held(page, async () => {
     await button(page, 'Generate concept').click();
     await button(page, 'Cancel job').click();
     await expect(stage(page).getByText('Cancelled', { exact: true })).toBeVisible();
-  }, false],
-  ['fitting the grid themselves', 4, fit, true],
+  }), false],
+  ['choosing Edit', 3, reviewed(page => button(page, 'Edit').click()), false],
+  ['selecting Foreground, then Done', 3, reviewed(async page => {
+    await inspector(page).getByRole('button', { name: /^Foreground/ }).click();
+    await button(page, 'Done').click();
+  }), false],
+  ['collapsing the Inspector', 3, reviewed(page => stage(page).getByRole('button', { name: 'Hide Inspector' }).click()), false],
+  ['setting Columns to 0, then Done', 3, reviewed(async page => {
+    await button(page, 'Edit').click();
+    await field(page, 'Columns').fill('0');
+    await button(page, 'Done').click();
+  }), false],
+  ['opening the confirmation', 3, reviewed(page => build(page).click()), false],
+  ['showing Exact grid', 3, reviewed(page => button(page, 'Exact grid').click()), false],
+  ['fitting the grid themselves', 4, fit, true, page => expect(field(page, 'X')).toHaveValue('400')],
   ['choosing Edit and no more', 4, page => button(page, 'Edit').click(), false],
   ['fitting the grid and opening the confirmation', 4, async page => {
     await fit(page);
@@ -257,11 +291,11 @@ const own: [string, number, (page: Page) => Promise<unknown>, boolean][] = [
   }, false],
   ['canceling in the confirmation', 6, page => button(page, 'Cancel').click(), false],
   ['building themselves', 6, confirm, true],
-  ['canceling on the build page', 6, async page => {
+  ['canceling on the build page', 6, page => held(page, async () => {
     await button(page, 'Confirm build').click();
     await button(page, 'Cancel job').click();
     await expect(heading(page, 'Build cancelled')).toBeVisible();
-  }, false],
+  }), false],
   ['building and hiding Foreground', 6, async page => {
     await confirm(page);
     await hide(page);
@@ -295,19 +329,23 @@ const own: [string, number, (page: Page) => Promise<unknown>, boolean][] = [
   }, true],
   ['only hiding Foreground', 8, hide, false],
 ];
-for (const [name, step, act, ready] of own) {
+for (const [name, step, act, ready, survives] of own) {
   test('Next after ' + name + ' in step ' + step + (ready ? ' goes on with it' : ' starts that step’s result again'), async ({ page }) => {
-    await home(page);
+    await home(page, { clock: name.startsWith('canceling on') || name.startsWith('canceling the concept') });
     const finish = await start(page);
     await upTo(page, step);
     await act(page);
     // The card checks on every frame, so give a wrong answer time to show.
     await page.waitForTimeout(200);
     await expect(status(page)).toHaveText(ready ? /^✓ Done/ : /^Your turn/);
-    for (let number = step; number <= last; number++) await next(page, number);
-    await expect(card(page).getByRole('heading')).toHaveText(ending);
+    await next(page, step);
     // Nothing follows the last step, so Finish ends the tour over whatever they did.
-    await finish(!ready && step < last);
+    if (step < last) await expect(status(page)).toHaveText('Paused');
+    expect(await samples(page)).toBe(ready || step === last ? 1 : 2);
+    await survives?.(page);
+    for (let number = step + 1; number <= last; number++) await next(page, number);
+    await expect(card(page).getByRole('heading')).toHaveText(ending);
+    await finish();
   });
 }
 
