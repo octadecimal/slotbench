@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 import { SplitMethod, splitMethodText, type MethodStatus } from '../../../../libs/scenaria/splits/saved.ts';
 
-/** The ways this app can split a concept. A hosted app has none. */
+/** The ways this app can split a concept. Undefined when splitting isn't enabled. */
 export type Splits = {
   /** Asks which ways can run now. */
   load: () => Promise<MethodStatus[] | { methods: MethodStatus[]; checked?: boolean | undefined }>;

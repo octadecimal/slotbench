@@ -6,12 +6,14 @@ import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { hash } from '@node-rs/argon2';
 import { publishDirection } from '../../../libs/scenaria/concepts/index.ts';
-import { proposal } from '../../../libs/scenaria/concepts/proposal.ts';
-import { ApprovedBreakdown, JobSnapshot, JobView, ConceptApproval, StartedConcept } from '../../../libs/scenaria/contracts/index.ts';
+import { BuiltScene, ConceptApproval, ConceptState, JobSnapshot, JobView, StartedConcept } from '../../../libs/scenaria/contracts/index.ts';
 import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { insertAccount } from '../../../libs/scenaria/projects/index.ts';
-import { claimNext, settle } from '../../../libs/scenaria/queue/index.ts';
+import { claimNext, getJob, settle } from '../../../libs/scenaria/queue/index.ts';
+import { creativeWorker } from '../worker/creative.ts';
+import { runTurn } from '../worker/runner.ts';
 import { seedArtwork } from './revision-fixture.ts';
+import { splitModel } from './split-model.ts';
 import 'tsx/esm';
 import { Session } from '../studio/home/http.ts';
 import { z } from 'zod';
@@ -282,7 +284,7 @@ void test('private dev split opt-in defaults off and grants split only to the co
   }
 
   // Opt-in ON: only ada sees splitMethods, gets unknown+checked:false, and can enqueue splits; guest and second account are refused.
-  const onApp = await createApi({ ...options, splitConcepts: true });
+  const onApp = await createApi({ ...options, artworkRoot: options.privateDevRoot, splitConcepts: true });
   try {
     const guestSession = await onApp.inject('/session');
     assert.equal(z.object({ splitMethods: z.boolean().optional() }).loose().parse(guestSession.json()).splitMethods, undefined);
@@ -303,32 +305,44 @@ void test('private dev split opt-in defaults off and grants split only to the co
       checked: false,
     });
 
-    // Enqueue a concept, publish a three-layer draft, confirm with a split method, and verify splitAgain/repairs gating.
+    // Enqueue a concept, run it with the split-enabled worker, confirm with a method, build the scene,
+    // and verify ada can enqueue splitAgain, edge repair, and fill repair without checkModels.
     const start = await onApp.inject({
       method: 'POST', url: '/concepts', headers: ada.headers,
-      payload: { requestId: 'c1', payload: { kind: 'concept', prompt: 'A pond', dimensions: { width: 320, height: 192 }, references: [] } },
+      payload: { requestId: 'c1', payload: { kind: 'concept', prompt: 'A pond', dimensions: { width: 576, height: 336 }, references: [] } },
     });
     assert.equal(start.statusCode, 201);
-    const { project, job } = StartedConcept.parse(start.json());
-    const { plan } = await seedArtwork(options.db, options.privateDevRoot, project.projectId, project.sceneId);
-    const { roots, elements, grid } = proposal(plan.source, true);
-    const splitPlan = ApprovedBreakdown.parse({
-      ...plan,
-      conceptId: 'plate-1',
-      roots,
-      elements,
-      grid,
-    });
-    options.db.write(tx => {
-      const claim = claimNext(tx, Date.now())!;
-      assert.equal(claim.id, job.id);
-      publishDirection(tx, { plan: splitPlan, jobId: job.id, references: [], uncertain: [] });
-    });
+    const { project } = StartedConcept.parse(start.json());
+    const splitWorker = creativeWorker(options.db, options.privateDevRoot, { splitConcepts: true });
+    const { provider } = splitModel(options.db, splitWorker.resolve);
+    assert.ok(await runTurn(options.db, provider, splitWorker.handler));
+    const draft = ConceptState.parse((await onApp.inject({ url: `/projects/${project.projectId}/concepts`, headers: ada.headers })).json()).directions[0]!;
     const confirmRes = await onApp.inject({
       method: 'POST', url: `/projects/${project.projectId}/concepts/confirm`, headers: ada.headers,
-      payload: { requestId: 'b1', conceptId: splitPlan.conceptId, planRevision: splitPlan.planRevision, source: splitPlan.source, method: 'combined' },
+      payload: { requestId: 'b1', conceptId: draft.plan.conceptId, planRevision: draft.plan.planRevision, source: draft.plan.source, method: 'combined' },
     });
     assert.equal(confirmRes.statusCode, 201);
+    const buildId = ConceptApproval.parse(confirmRes.json()).job!.id;
+    while (options.db.read(tx => getJob(tx, project.projectId, buildId))!.state !== 'completed') {
+      assert.ok(await runTurn(options.db, provider, splitWorker.handler));
+    }
+    const { scene: { revisionId } } = z.object({ scene: BuiltScene }).parse(
+      (await onApp.inject({ url: `/projects/${project.projectId}/scene`, headers: ada.headers })).json());
+
+    assert.equal((await onApp.inject({
+      method: 'POST', url: `/projects/${project.projectId}/splits`, headers: ada.headers,
+      payload: { requestId: 'ada-split-again', method: 'one-pass' },
+    })).statusCode, 201);
+    assert.equal((await onApp.inject({
+      method: 'POST', url: `/projects/${project.projectId}/splits/repairs`, headers: ada.headers,
+      payload: { requestId: 'ada-edge', revisionId, layer: 'foreground',
+        marks: [{ mode: 'remove', radius: 5, points: [{ x: 60, y: 200 }, { x: 80, y: 200 }] }] },
+    })).statusCode, 201);
+    assert.equal((await onApp.inject({
+      method: 'POST', url: `/projects/${project.projectId}/splits/repairs`, headers: ada.headers,
+      payload: { requestId: 'ada-fill', revisionId, layer: 'frame', fill: true,
+        marks: [{ mode: 'keep', radius: 5, points: [{ x: 122, y: 200 }, { x: 122, y: 240 }] }] },
+    })).statusCode, 201);
 
     const other = await signIn(onApp, 'other');
     const otherSession = z.object({ generationDisabled: z.literal(true), splitMethods: z.boolean().optional() }).loose().parse(other.res.json());

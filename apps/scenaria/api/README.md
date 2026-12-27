@@ -196,8 +196,8 @@ The following routes start with `/projects/:projectId/concepts`.
   of an approval saved while disabled. An opening without room for all four
   frame rails returns 400 before a build is queued. Reuse the same request ID.
   A plan of Foreground, Reels and Background needs a `method`, the way to split
-  the concept, and any other plan refuses one. See
-  [splitting a concept](#splitting-a-concept).
+  the concept, and any other plan refuses one (and where splitting is on,
+  confirms nothing without a method). See [splitting a concept](#splitting-a-concept).
 - POST `/edit` with `{ approvalId }` only when `current.canEdit` is true.
   Before initialization, reopen an approval that has no job or a blocked,
   cancelled or failed build. Correct the draft, save and confirm with a

@@ -144,11 +144,13 @@ SCENARIA_SPLIT_CONCEPTS=1
 SCENARIA_DEV_SPLIT_CONCEPTS=1
 ```
 
-To pause or roll back splitting later, clear `/etc/scenaria-dev/generation.env`
-and restart `scenaria-dev-api.service` (or unset `SCENARIA_DEV_SPLIT_CONCEPTS`
-while keeping `SCENARIA_SPLIT_CONCEPTS=1` on the worker). Never remove both
-split settings while generation remains enabled, or builds would fall back to
-painting from words. Existing scenes stay valid.
+To pause or roll back splitting later, follow the pause procedure in step 6:
+let the owner finish or cancel active work, close ingress, stop
+`scenaria-dev-worker.service` gracefully, check for pending jobs, and clear
+`/etc/scenaria-dev/generation.env` before restarting `scenaria-dev-api.service`.
+Never leave the worker enabled in this paused mode, and never unset both
+split settings while generation remains enabled (builds would fall back to
+painting from words). Existing scenes stay valid.
 
 ## Switch 2: move to the Scenaria installation
 

@@ -56,7 +56,8 @@ function Confirmation({ plan, title, newBuild, splits, refused, sent, modal, can
     return x < opening.x + opening.width && opening.x < x + width
       && y < opening.y + opening.height && opening.y < y + height;
   }).map(element => element.name) : [];
-  const buildDescription = [guide, ...split ? [] : [words], ...overlappingProps.length ? [overlap] : []].join(' ');
+  const showGuide = split || !splits;
+  const buildDescription = [...showGuide ? [guide] : [], ...split ? [] : [words], ...overlappingProps.length ? [overlap] : []].join(' ');
   // At once, so a tour that opens it can keep focus in its card.
   useLayoutEffect(() => {
     const element = dialog.current!;
@@ -79,7 +80,7 @@ function Confirmation({ plan, title, newBuild, splits, refused, sent, modal, can
     <h2 id={heading}>Build scene from {title}?</h2>
     <p>{plan.source.width} × {plan.source.height} px · {plan.grid.columns} × {plan.grid.rows} reels</p>
     <p>{split ? '3 layers' : plan.elements.length + ' elements'} · Revision {plan.planRevision}</p>
-    {newBuild && <p id={guide} className="cr-note">
+    {newBuild && showGuide && <p id={guide} className="cr-note">
       {split && !splits ? 'This plan splits the concept into layers, and this app isn’t set up for that, so it can’t build the plan. '
         + 'Explore variations to get a concept that it can build.'
         : split ? 'The build splits this picture into layers, so the scene keeps the concept’s look.'

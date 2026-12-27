@@ -126,7 +126,7 @@ tells which layers a scene shows.
 ### Filling a hidden area
 
 With `fill: true`, a `repairSplit` job paints what something in front of the
-Background, the Panel or the Frame hides. Only the local app's worker does it. The
+Background, the Panel or the Frame hides. A split-enabled worker does it. The
 first step finds the marked pixels that the scene at rest doesn't show, with
 [fill-area.ts](../../../libs/scenaria/splits/fill-area.ts), which the studio and
 the API use too. It pins the workflow and the request in the checkpoint. The

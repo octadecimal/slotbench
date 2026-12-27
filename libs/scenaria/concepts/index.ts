@@ -185,7 +185,7 @@ export class NoFrameRailSpace extends Error {
 /** The approval names a method that this app can't use, or none where the plan needs one. */
 export class SplitRefused extends Error {}
 
-/** `splits` is the local app's grant to split a concept. Without it a build paints each layer from words. */
+/** `splits` grants concept splitting. Without it a build paints each layer from words. */
 export function confirm(tx: Transaction, project: Project, command: z.infer<typeof ConfirmPlan>, enabled: boolean, splits = false) {
   const { projectId, sceneId } = project;
   const { conceptId, planRevision, requestId, source, method } = command;
