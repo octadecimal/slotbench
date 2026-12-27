@@ -30,11 +30,9 @@ const AssetManifest = z.strictObject({
 });
 type AssetManifest = z.infer<typeof AssetManifest>;
 
-const GameSceneEntry = z.strictObject({
+const GameSceneEntry = z.object({
   revision: z.string().min(1),
-  plays: z.array(z.string().regex(SOUND_ID_PATTERN)).optional(),
-});
-const GameScenesMap = z.record(z.string().min(1), GameSceneEntry);
+}).loose();
 
 export type ImageProvenance = {
   readonly id: string;
@@ -438,7 +436,19 @@ async function assertCleanGitTargets(gameDir: string, targetPaths: readonly stri
     throw new Error(`Refusing export because target files are ignored by Git: ${ignoredPaths.join(', ')}`);
   }
 
-  // 2. Refuse modified, untracked, or staged (including staged deletion) destinations
+  // 2. Refuse modified, untracked, or staged (including staged deletion) destinations.
+  // Use :(icase,literal) pathspecs when core.ignorecase=true so mixed-case paths like Scene/scene.json are caught.
+  let ignoreCase = false;
+  try {
+    const { stdout: icaseOut } = await execFileAsync('git', ['-C', realRepoRoot, 'config', '--bool', '--get', 'core.ignorecase']);
+    ignoreCase = icaseOut.trim() === 'true';
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 1)) {
+      throw new Error('Git core.ignorecase check failed', { cause: error });
+    }
+  }
+  const pathspecs = ignoreCase ? relTargets.map(p => `:(icase,literal)${p}`) : relTargets;
+
   const { stdout: statusOut } = await execFileAsync('git', [
     '-C',
     realRepoRoot,
@@ -446,7 +456,7 @@ async function assertCleanGitTargets(gameDir: string, targetPaths: readonly stri
     '--porcelain',
     '--untracked-files=all',
     '--',
-    ...relTargets,
+    ...pathspecs,
   ]);
   if (statusOut.trim().length > 0) {
     throw new Error(`Refusing export because target files in Git game folder are dirty, staged, or untracked:\n${statusOut.trim()}`);
@@ -459,7 +469,7 @@ async function assertCleanGitTargets(gameDir: string, targetPaths: readonly stri
     '--cached',
     '--name-only',
     '--',
-    ...relTargets,
+    ...pathspecs,
   ]);
   if (stagedOut.trim().length > 0) {
     throw new Error(`Refusing export because target files have staged Git changes:\n${stagedOut.trim()}`);
@@ -682,20 +692,19 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
     }
   }
 
-  // Read game.json if present and validate all scene entries strictly (no sole-key fallback)
+  // Read game.json if present and validate only schemaVersion === 1, scenes object, and chosen scene entry.
   let rawGameJson: string | undefined;
   let existingGameJson: Record<string, unknown> | undefined;
   let targetGameSceneKey: string | undefined;
   try {
     rawGameJson = await readUtf8Strict(gameJsonPath);
     const parsedGame: unknown = JSON.parse(rawGameJson);
-    if (!isPlainRecord(parsedGame) || !isPlainRecord(parsedGame.scenes)) {
-      throw new Error('game.json must be a JSON object with a scenes object');
+    if (!isPlainRecord(parsedGame) || parsedGame.schemaVersion !== 1 || !isPlainRecord(parsedGame.scenes)) {
+      throw new Error('game.json must be a JSON object with schemaVersion 1 and a scenes object');
     }
     if (Object.hasOwn(parsedGame.scenes, '__proto__')) {
       throw new Error('Invalid scene id "__proto__" in game.json');
     }
-    GameScenesMap.parse(parsedGame.scenes);
     existingGameJson = parsedGame;
     const scenesObj = parsedGame.scenes;
     if (options.sceneName !== undefined) {
@@ -704,6 +713,9 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
       }
     } else if (Object.hasOwn(scenesObj, scene.sceneId)) {
       targetGameSceneKey = scene.sceneId;
+    }
+    if (targetGameSceneKey !== undefined) {
+      GameSceneEntry.parse(scenesObj[targetGameSceneKey]);
     }
   } catch (error) {
     if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {

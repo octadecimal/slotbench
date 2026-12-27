@@ -1257,3 +1257,131 @@ void test('Review4 Finding 5 & 6: rejects malformed sibling/UTF-8/__proto__ soun
     /__proto__/i,
   );
 });
+
+void test('Review5 Critical: core.ignorecase=true refuses mixed-case untracked, modified, and staged-deleted destinations', async t => {
+  const f = await setupFixture(t);
+  await execFileAsync('git', ['-C', f.gameDir, 'config', 'core.ignorecase', 'true']);
+
+  // 1. Untracked Game.json
+  await fs.writeFile(
+    join(f.gameDir, 'Game.json'),
+    JSON.stringify({ schemaVersion: 1, title: 'T', scenes: { [f.sceneId]: { revision: '1' } } }),
+  );
+  await assert.rejects(
+    exportScene({
+      db: f.db,
+      artworkRoot: f.artworkRoot,
+      scope: { ownerId: f.ownerId, projectId: f.projectId },
+      gameDir: f.gameDir,
+    }),
+    /dirty, staged, or untracked/i,
+  );
+  await fs.unlink(join(f.gameDir, 'Game.json'));
+
+  // 2. Untracked Scene/scene.json
+  await fs.mkdir(join(f.gameDir, 'Scene'), { recursive: true });
+  await fs.writeFile(join(f.gameDir, 'Scene', 'scene.json'), '{"hand":true}');
+  await assert.rejects(
+    exportScene({
+      db: f.db,
+      artworkRoot: f.artworkRoot,
+      scope: { ownerId: f.ownerId, projectId: f.projectId },
+      gameDir: f.gameDir,
+    }),
+    /dirty, staged, or untracked/i,
+  );
+
+  // 3. Modified tracked Scene/scene.json
+  await gitCommitAll(f.gameDir, 'add Scene/scene.json');
+  await fs.writeFile(join(f.gameDir, 'Scene', 'scene.json'), '{"modified":true}');
+  await assert.rejects(
+    exportScene({
+      db: f.db,
+      artworkRoot: f.artworkRoot,
+      scope: { ownerId: f.ownerId, projectId: f.projectId },
+      gameDir: f.gameDir,
+    }),
+    /dirty, staged, or untracked/i,
+  );
+
+  // 4. Staged deletion of Scene/scene.json
+  await execFileAsync('git', ['-C', f.gameDir, 'checkout', '--', 'Scene/scene.json']);
+  await execFileAsync('git', ['-C', f.gameDir, 'rm', 'Scene/scene.json']);
+  await assert.rejects(
+    exportScene({
+      db: f.db,
+      artworkRoot: f.artworkRoot,
+      scope: { ownerId: f.ownerId, projectId: f.projectId },
+      gameDir: f.gameDir,
+    }),
+    /dirty, staged, or untracked|staged Git changes/i,
+  );
+});
+
+void test('Review5 Planner decision: checks schemaVersion, scenes object, and chosen revision while preserving other fields', async t => {
+  const f = await setupFixture(t);
+
+  // 1. schemaVersion: 0 is refused before writing
+  await fs.writeFile(join(f.gameDir, 'game.json'), JSON.stringify({
+    schemaVersion: 0,
+    scenes: { [f.sceneId]: { revision: '1' } },
+  }));
+  await gitCommitAll(f.gameDir, 'bad schemaVersion');
+  await assert.rejects(
+    exportScene({
+      db: f.db,
+      artworkRoot: f.artworkRoot,
+      scope: { ownerId: f.ownerId, projectId: f.projectId },
+      gameDir: f.gameDir,
+    }),
+    /schemaVersion/i,
+  );
+  await assert.rejects(fs.stat(join(f.gameDir, 'scene', 'scene.json')));
+
+  // 2. scenes as array is refused before writing
+  await fs.writeFile(join(f.gameDir, 'game.json'), JSON.stringify({
+    schemaVersion: 1,
+    scenes: [],
+  }));
+  await gitCommitAll(f.gameDir, 'scenes array');
+  await assert.rejects(
+    exportScene({
+      db: f.db,
+      artworkRoot: f.artworkRoot,
+      scope: { ownerId: f.ownerId, projectId: f.projectId },
+      gameDir: f.gameDir,
+    }),
+    /scenes object/i,
+  );
+
+  // 3. numeric revision is refused before writing
+  await fs.writeFile(join(f.gameDir, 'game.json'), JSON.stringify({
+    schemaVersion: 1,
+    scenes: { [f.sceneId]: { revision: 123 } },
+  }));
+  await gitCommitAll(f.gameDir, 'numeric revision');
+  await assert.rejects(
+    exportScene({
+      db: f.db,
+      artworkRoot: f.artworkRoot,
+      scope: { ownerId: f.ownerId, projectId: f.projectId },
+      gameDir: f.gameDir,
+    }),
+  );
+
+  // 4. title: 77 and stage: 42 are accepted and preserved byte-for-byte except revision
+  const rawWeird = `{\n  "schemaVersion": 1,\n  "title": 77,\n  "stage": 42,\n  "scenes": {\n    "${f.sceneId}": { "revision": "1" }\n  }\n}\n`;
+  await fs.writeFile(join(f.gameDir, 'game.json'), rawWeird);
+  await gitCommitAll(f.gameDir, 'weird title and stage');
+  const res = await exportScene({
+    db: f.db,
+    artworkRoot: f.artworkRoot,
+    scope: { ownerId: f.ownerId, projectId: f.projectId },
+    gameDir: f.gameDir,
+  });
+  assert.equal(res.gameJsonUpdated, true);
+  assert.equal(
+    await fs.readFile(join(f.gameDir, 'game.json'), 'utf8'),
+    rawWeird.replace('"revision": "1"', `"revision": "${f.revisionId}"`),
+  );
+});
