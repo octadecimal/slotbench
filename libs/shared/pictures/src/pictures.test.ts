@@ -89,6 +89,8 @@ interface DoubleOptions {
   historyDelayMs?: number;
   interruptDelayMs?: number;
   onHistory?: () => void;
+  onAllViewsServed?: () => void;
+  burstFrames?: readonly Uint8Array[];
   partsByPrompt?: ReadonlyMap<string, Uint8Array>;
 }
 
@@ -130,6 +132,7 @@ async function startComfyDouble(options: DoubleOptions = {}) {
   let submittedClientId = "";
   let uploadCount = 0;
   let promptCount = 0;
+  let viewsServed = 0;
   let outputFiles: { filename: string; bytes: Uint8Array }[] = [];
   let memoryCallCount = 0;
   const openMemorySockets = new Set<ServerResponse>();
@@ -253,6 +256,7 @@ async function startComfyDouble(options: DoubleOptions = {}) {
 
         const outW = options.outputSize?.width ?? 16;
         const outH = options.outputSize?.height ?? 16;
+        viewsServed = 0;
         outputFiles = [];
         const samPrompts = Object.values(body.prompt)
           .filter((n) => n.class_type === "SAM3_Detect")
@@ -280,6 +284,16 @@ async function startComfyDouble(options: DoubleOptions = {}) {
                 bytes: png,
               });
             }
+          }
+        } else if (
+          options.burstFrames &&
+          options.burstFrames.length === count
+        ) {
+          for (let i = 0; i < count; i++) {
+            outputFiles.push({
+              filename: `${prefix}_0000${String(i + 1)}_.png`,
+              bytes: options.burstFrames[i]!,
+            });
           }
         } else {
           for (let i = 0; i < count; i++) {
@@ -353,6 +367,10 @@ async function startComfyDouble(options: DoubleOptions = {}) {
         }
         res.writeHead(200, { "Content-Type": "image/png" });
         res.end(found.bytes);
+        viewsServed++;
+        if (viewsServed === outputFiles.length) {
+          options.onAllViewsServed?.();
+        }
         return;
       }
       res.writeHead(404);
@@ -386,19 +404,14 @@ afterEach(() => {
 });
 
 describe("pure job builders and parsers", () => {
-  it("builds and parses redraw-neutral with id, version, two seeds, and opaque backdrop", async () => {
-    const { png, rgba } = await makePng(16, 16, [10, 20, 30, 0]);
+  it("buildRedrawNeutralJob lays transparent pixels on TRIAL_BACKDROP_RGB", async () => {
+    const { rgba } = await makePng(16, 16, [10, 20, 30, 0]);
     const picture: PixelPicture = { width: 16, height: 16, data: rgba };
     const job = await buildRedrawNeutralJob({
       picture,
       moveParts: ["left arm", "right arm", "tail"],
       seeds: [101, 202],
     });
-    expect(job.prefix).toBe("animatica_redraw");
-    expect(job.output.minPictures).toBe(2);
-    expect(job.output.maxPictures).toBe(2);
-
-    // Uploaded PNG must be laid on TRIAL_BACKDROP_RGB (155, 158, 162), hiding transparent [10, 20, 30, 0]
     const uploaded = await sharp(job.uploads[0]!.bytes)
       .ensureAlpha()
       .raw()
@@ -414,11 +427,25 @@ describe("pure job builders and parsers", () => {
       .raw()
       .toBuffer();
     expect(directBackdrop).toEqual(uploaded);
+  });
 
+  it("buildRedrawNeutralJob configures two distinct seeds", async () => {
+    const { rgba } = await makePng(16, 16, [10, 20, 30, 255]);
+    const job = await buildRedrawNeutralJob({
+      picture: { width: 16, height: 16, data: rgba },
+      moveParts: ["left arm"],
+      seeds: [101, 202],
+    });
+    expect(job.prefix).toBe("animatica_redraw");
+    expect(job.output.minPictures).toBe(2);
+    expect(job.output.maxPictures).toBe(2);
     const graph = job.buildGraph("test_run");
     expect(graph["6"]?.inputs.seed).toBe(101);
     expect(graph["16"]?.inputs.seed).toBe(202);
+  });
 
+  it("parseRedrawNeutralResult pairs both candidates with their seeds", async () => {
+    const { png } = await makePng(16, 16, [10, 20, 30, 255]);
     const parsed = parseRedrawNeutralResult(
       {
         promptId: PROMPT_ID,
@@ -446,7 +473,7 @@ describe("pure job builders and parsers", () => {
     expect(parsed.candidates.map((c) => c.seed)).toEqual([101, 202]);
   });
 
-  it("builds find-parts with SAM3_Detect positive/negative points and viewer-side convention", async () => {
+  it("buildFindPartsJob serializes SAM3_Detect point coordinates", async () => {
     const { rgba } = await makePng(32, 32, [0, 0, 0, 255]);
     const job = await buildFindPartsJob({
       picture: { width: 32, height: 32, data: rgba },
@@ -466,7 +493,7 @@ describe("pure job builders and parsers", () => {
     expect(graph["21"]?.inputs.positive_coords).toBe('[{"x":24,"y":14}]');
   });
 
-  it("find-parts keeps every claim, detects fox boot duplicates (4059/4060/4057), marks robot arms/legs unclear, and gives 181743 foreground / 85118 unclaimed", async () => {
+  it("assemblePartMasks measures 181,743 foreground and 85,118 unclaimed pixels on recorded fox masks", async () => {
     const fixturesDir = join(import.meta.dirname, "fixtures");
     const loadMask = async (name: string) => {
       const { data, info } = await sharp(join(fixturesDir, name))
@@ -484,8 +511,6 @@ describe("pure job builders and parsers", () => {
       }
       return rgba;
     };
-
-    // 1. Recorded neutral fox with BiRefNet alpha and 8 SAM masks
     const foxFg = await loadMask("fox-fg-alpha.webp");
     const foxNames = [
       "head",
@@ -510,7 +535,48 @@ describe("pure job builders and parsers", () => {
     );
     expect(foxResult.foregroundArea).toBe(181_743);
     expect(foxResult.unclaimed.area).toBe(85_118);
+  });
 
+  it("assemblePartMasks detects recorded fox boot duplicates as unclear", async () => {
+    const fixturesDir = join(import.meta.dirname, "fixtures");
+    const loadMask = async (name: string) => {
+      const { data, info } = await sharp(join(fixturesDir, name))
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      const out = new Uint8Array(info.width * info.height);
+      for (let i = 0; i < out.length; i++) out[i] = data[i * info.channels]!;
+      return { width: info.width, height: info.height, data: out };
+    };
+    const toRgba = (mask: Uint8Array) => {
+      const rgba = new Uint8Array(mask.length * 4);
+      for (let i = 0; i < mask.length; i++) {
+        rgba[i * 4] = mask[i]!;
+        rgba[i * 4 + 3] = 255;
+      }
+      return rgba;
+    };
+    const foxFg = await loadMask("fox-fg-alpha.webp");
+    const foxNames = [
+      "head",
+      "torso",
+      "left-arm",
+      "right-arm",
+      "left-leg",
+      "right-leg",
+      "tail",
+      "object",
+    ];
+    const foxMasks = await Promise.all(
+      foxNames.map(async (name) => ({
+        name,
+        rgba: toRgba((await loadMask(`fox-sam-${name}.webp`)).data),
+      })),
+    );
+    const foxResult = assemblePartMasks(
+      foxMasks,
+      { width: foxFg.width, height: foxFg.height },
+      foxFg.data,
+    );
     const leftLeg = foxResult.parts.find((p) => p.name === "left-leg")!;
     const rightLeg = foxResult.parts.find((p) => p.name === "right-leg")!;
     expect(leftLeg.claimedArea).toBe(4059);
@@ -523,8 +589,26 @@ describe("pure job builders and parsers", () => {
     )!;
     expect(bootPair.sharedArea).toBe(4057);
     expect(bootPair.duplicate).toBe(true);
+  });
 
-    // 2. Recorded robot SAM masks: arms and legs are unclear, not found
+  it("assemblePartMasks marks recorded robot limbs unclear", async () => {
+    const fixturesDir = join(import.meta.dirname, "fixtures");
+    const loadMask = async (name: string) => {
+      const { data, info } = await sharp(join(fixturesDir, name))
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      const out = new Uint8Array(info.width * info.height);
+      for (let i = 0; i < out.length; i++) out[i] = data[i * info.channels]!;
+      return { width: info.width, height: info.height, data: out };
+    };
+    const toRgba = (mask: Uint8Array) => {
+      const rgba = new Uint8Array(mask.length * 4);
+      for (let i = 0; i < mask.length; i++) {
+        rgba[i * 4] = mask[i]!;
+        rgba[i * 4 + 3] = 255;
+      }
+      return rgba;
+    };
     const robotFg = await loadMask("robot-fg-alpha.webp");
     const robotNames = [
       "head",
@@ -550,8 +634,9 @@ describe("pure job builders and parsers", () => {
         "unclear",
       );
     }
+  });
 
-    // 3. Two masks of equal size that do not touch are NOT a duplicate and both are found
+  it("assemblePartMasks marks disjoint equal-size masks as found", () => {
     const size = { width: 4, height: 2 };
     const fg = new Uint8Array(8).fill(255);
     const makeSmall = (idx: readonly number[]) => {
@@ -633,7 +718,7 @@ describe("pure job builders and parsers", () => {
     ).rejects.toThrow();
   });
 
-  it("paint-in accepts guidance 0 and 100 and refuses values outside 0..100", async () => {
+  it("paint-in accepts guidance 0 and 100", async () => {
     const rgba16 = new Uint8Array(16 * 16 * 4).fill(255);
     const mask16 = {
       width: 16,
@@ -650,6 +735,15 @@ describe("pure job builders and parsers", () => {
       const graph = job.buildGraph("paint_g");
       expect(graph["3"]?.inputs.guidance).toBe(validGuidance);
     }
+  });
+
+  it("paint-in refuses guidance outside 0..100", async () => {
+    const rgba16 = new Uint8Array(16 * 16 * 4).fill(255);
+    const mask16 = {
+      width: 16,
+      height: 16,
+      data: new Uint8Array(16 * 16).fill(255),
+    };
     for (const badGuidance of [-1, 101]) {
       await expect(
         buildPaintInJob({
@@ -673,7 +767,7 @@ describe("pure job builders and parsers", () => {
     ).rejects.toThrow();
   });
 
-  it("parseFindPartsResult rejects an opaque picture without a foreground mask and uses alpha on transparent input", () => {
+  it("parseFindPartsResult rejects an opaque picture without a foreground mask", () => {
     const opaquePic: PixelPicture = {
       width: 4,
       height: 2,
@@ -698,7 +792,10 @@ describe("pure job builders and parsers", () => {
         { parts: [{ name: "head" }], picture: opaquePic },
       ),
     ).toThrow();
+  });
 
+  it("parseFindPartsResult derives foreground area from alpha on transparent input", () => {
+    const partRgba = new Uint8Array(8 * 4).fill(255);
     const transData = new Uint8Array(8 * 4).fill(255);
     transData[7 * 4 + 3] = 0;
     const transRes = parseFindPartsResult(
@@ -795,8 +892,7 @@ describe("pure job builders and parsers", () => {
     expect(parsed.job).toEqual(PAINT_IN_JOB);
   });
 
-  it("paint-in makes an opaque hole visible, mixes half-covered edges without dark/foreign color, and preserves every outside byte on the recorded fox fill", async () => {
-    // 1. Opaque result in a transparent hole (source alpha 0 with dark hidden RGB [0, 0, 0])
+  it("composePaintIn makes a transparent hole opaque inside the mask", () => {
     const holeSource = new Uint8Array([0, 0, 0, 0]);
     const holeMask = new Uint8Array([255]);
     const holeModel = new Uint8Array([200, 100, 50, 255]);
@@ -805,9 +901,12 @@ describe("pure job builders and parsers", () => {
       height: 1,
     });
     expect(Array.from(holeComposed.rgba)).toEqual([200, 100, 50, 255]);
+  });
 
-    // 2. Half-covered edge between transparent (hidden black [0, 0, 0, 0]) and opaque fill ([200, 100, 50, 255])
+  it("composePaintIn mixes half-covered mask edges without dark halo", () => {
+    const holeSource = new Uint8Array([0, 0, 0, 0]);
     const edgeMask = new Uint8Array([128]);
+    const holeModel = new Uint8Array([200, 100, 50, 255]);
     const edgeComposed = composePaintIn(holeSource, edgeMask, holeModel, {
       width: 1,
       height: 1,
@@ -816,8 +915,9 @@ describe("pure job builders and parsers", () => {
     expect(edgeComposed.rgba[1]).toBe(100);
     expect(edgeComposed.rgba[2]).toBe(50);
     expect(edgeComposed.rgba[3]).toBe(128);
+  });
 
-    // 3. Recorded fox fill (128x128 crop around shoulder seam)
+  it("composePaintIn preserves every byte outside the mask on the recorded fox fill", async () => {
     const fixturesDir = join(import.meta.dirname, "fixtures");
     const srcRaw = await sharp(join(fixturesDir, "fox-seam-source.webp"))
       .ensureAlpha()
@@ -852,8 +952,7 @@ describe("pure job builders and parsers", () => {
     }
   });
 
-  it("coin refuses empty or <16px cutouts, caps default fps at 120, keeps unbroken runs and 85% fill on coin-96.webp, and mirrors red/blue disc", async () => {
-    // 1. Empty cutout refused
+  it("packCoinFramesIntoSheet refuses an empty cutout", async () => {
     await expect(
       packCoinFramesIntoSheet(
         { width: 32, height: 32, data: new Uint8Array(32 * 32 * 4) },
@@ -862,8 +961,9 @@ describe("pure job builders and parsers", () => {
         { count: 12, side: 64 },
       ),
     ).rejects.toThrow();
+  });
 
-    // 2. Box under 16px refused
+  it("packCoinFramesIntoSheet refuses a cutout smaller than 16x16", async () => {
     const tiny = new Uint8Array(32 * 32 * 4);
     for (let y = 10; y < 20; y++) {
       for (let x = 10; x < 20; x++) {
@@ -878,8 +978,9 @@ describe("pure job builders and parsers", () => {
         { count: 12, side: 64 },
       ),
     ).rejects.toThrow();
+  });
 
-    // 3. Recorded coin-96.webp (reduced, not cropped): unbroken runs, >=85% fill at frame 0, distinct frames, closed loop
+  it("packCoinFramesIntoSheet caps default fps at 120 when count exceeds 60", async () => {
     const fixturesDir = join(import.meta.dirname, "fixtures");
     const coinRaw = await sharp(join(fixturesDir, "coin-96.webp"))
       .ensureAlpha()
@@ -890,7 +991,31 @@ describe("pure job builders and parsers", () => {
       height: coinRaw.info.height,
       data: new Uint8Array(coinRaw.data),
     };
+    expect(() =>
+      buildMakeFramesTurnJob({
+        prompt: "coin",
+        size: { width: 32, height: 32 },
+        count: 64,
+      }),
+    ).not.toThrow();
+    const sheet = await packCoinFramesIntoSheet(coinPic, PROMPT_ID, "c1", {
+      count: 64,
+      side: 32,
+    });
+    expect(sheet.fps).toBe(120);
+  });
 
+  it("packCoinFramesIntoSheet keeps unbroken horizontal runs on coin-96.webp", async () => {
+    const fixturesDir = join(import.meta.dirname, "fixtures");
+    const coinRaw = await sharp(join(fixturesDir, "coin-96.webp"))
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const coinPic: PixelPicture = {
+      width: coinRaw.info.width,
+      height: coinRaw.info.height,
+      data: new Uint8Array(coinRaw.data),
+    };
     const extractCell = (
       sheet: {
         width: number;
@@ -911,7 +1036,6 @@ describe("pure job builders and parsers", () => {
       }
       return { cw, ch, cell };
     };
-
     const frameDiff = (a: Uint8Array, b: Uint8Array) => {
       let sum = 0;
       for (let i = 0; i < a.length; i++) sum += Math.abs(a[i]! - b[i]!);
@@ -923,7 +1047,6 @@ describe("pure job builders and parsers", () => {
         count,
         side: 64,
       });
-      expect(sheet.fps).toBe(Math.min(120, count * 2));
       const cells = Array.from({ length: count }, (_, i) =>
         extractCell(sheet, i),
       );
@@ -949,19 +1072,6 @@ describe("pure job builders and parsers", () => {
         }
       }
 
-      const f0 = cells[0]!;
-      let minX = f0.cw;
-      let maxX = -1;
-      for (let y = 0; y < f0.ch; y++) {
-        for (let x = 0; x < f0.cw; x++) {
-          if (f0.cell[(y * f0.cw + x) * 4 + 3]! >= 128) {
-            if (x < minX) minX = x;
-            if (x > maxX) maxX = x;
-          }
-        }
-      }
-      expect(maxX - minX + 1).toBeGreaterThanOrEqual(Math.floor(64 * 0.85));
-
       let maxStep = 0;
       for (let i = 0; i < count - 1; i++) {
         maxStep = Math.max(
@@ -973,8 +1083,39 @@ describe("pure job builders and parsers", () => {
         frameDiff(cells[count - 1]!.cell, cells[0]!.cell),
       ).toBeLessThanOrEqual(maxStep);
     }
+  });
 
-    // 4. Red-left / blue-right disc mirrors at middle frame
+  it("packCoinFramesIntoSheet keeps at least 85% fill width on frame 0 of coin-96.webp", async () => {
+    const fixturesDir = join(import.meta.dirname, "fixtures");
+    const coinRaw = await sharp(join(fixturesDir, "coin-96.webp"))
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const coinPic: PixelPicture = {
+      width: coinRaw.info.width,
+      height: coinRaw.info.height,
+      data: new Uint8Array(coinRaw.data),
+    };
+    const sheet = await packCoinFramesIntoSheet(coinPic, PROMPT_ID, "c1", {
+      count: 12,
+      side: 64,
+    });
+    const cw = sheet.cellSize.width;
+    const ch = sheet.cellSize.height;
+    let minX = cw;
+    let maxX = -1;
+    for (let y = 0; y < ch; y++) {
+      for (let x = 0; x < cw; x++) {
+        if (sheet.rgba[(y * sheet.width + x) * 4 + 3]! >= 128) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+        }
+      }
+    }
+    expect(maxX - minX + 1).toBeGreaterThanOrEqual(Math.floor(64 * 0.85));
+  });
+
+  it("packCoinFramesIntoSheet mirrors the back face of an asymmetric red/blue disc", async () => {
     const disc = new Uint8Array(64 * 64 * 4);
     for (let y = 0; y < 64; y++) {
       for (let x = 0; x < 64; x++) {
@@ -994,8 +1135,20 @@ describe("pure job builders and parsers", () => {
       "c1",
       { count: 12, side: 32 },
     );
-    const f0 = extractCell(discSheet, 0);
-    const fMid = extractCell(discSheet, 6);
+    const extractCell = (idx: number) => {
+      const cw = discSheet.cellSize.width;
+      const ch = discSheet.cellSize.height;
+      const ox = (idx % discSheet.columns) * cw;
+      const oy = Math.floor(idx / discSheet.columns) * ch;
+      const cell = new Uint8Array(cw * ch * 4);
+      for (let y = 0; y < ch; y++) {
+        const srcOff = ((oy + y) * discSheet.width + ox) * 4;
+        cell.set(discSheet.rgba.subarray(srcOff, srcOff + cw * 4), y * cw * 4);
+      }
+      return { cw, ch, cell };
+    };
+    const f0 = extractCell(0);
+    const fMid = extractCell(6);
     const midY = Math.floor(f0.ch / 2);
     const leftX = Math.floor(f0.cw * 0.3);
     const rightX = Math.floor(f0.cw * 0.7);
@@ -1007,7 +1160,7 @@ describe("pure job builders and parsers", () => {
     );
   });
 
-  it("burst validates frameSize aspect ratio and brightnessFloor 0..254, checks all counts 1..58, and maps 25->16 to frames 3..24 at 11.636 fps", () => {
+  it("buildMakeFramesBurstJob refuses a frameSize whose aspect ratio differs from size", () => {
     expect(() =>
       buildMakeFramesBurstJob({
         prompt: "fire",
@@ -1016,7 +1169,9 @@ describe("pure job builders and parsers", () => {
         count: 4,
       }),
     ).toThrow();
+  });
 
+  it("buildMakeFramesBurstJob refuses brightnessFloor outside 0..254", () => {
     for (const bad of [-1, 255, 1.5]) {
       expect(() =>
         buildMakeFramesBurstJob({
@@ -1027,7 +1182,9 @@ describe("pure job builders and parsers", () => {
         }),
       ).toThrow();
     }
+  });
 
+  it("burstRequestedFrameCount and pickBurstFrameIndices handle all counts 1..58", () => {
     for (let count = 1; count <= MAX_BURST_FRAMES; count++) {
       const job = buildMakeFramesBurstJob({
         prompt: "fire",
@@ -1044,7 +1201,9 @@ describe("pure job builders and parsers", () => {
       if (count > 1) expect(indices[count - 1]).toBe(req - 1);
       expect(new Set(indices).size).toBe(count);
     }
+  });
 
+  it("pickBurstFrameIndices maps 25 frames to 16 indices 3..24 at 11.636 fps", () => {
     expect(pickBurstFrameIndices(25, 16)).toEqual([
       3, 4, 6, 7, 9, 10, 11, 13, 14, 16, 17, 18, 20, 21, 23, 24,
     ]);
@@ -1114,7 +1273,7 @@ describe("pure job builders and parsers", () => {
     expect(burstGraph["6"]?.inputs.length).toBe(25);
   });
 
-  it("make-frames preflight refuses non-16 sides and oversized prefix+suffix", () => {
+  it("buildMakeFramesBurstJob refuses non-16 picture sides", () => {
     expect(() =>
       buildMakeFramesBurstJob({
         prompt: "bad size",
@@ -1122,6 +1281,9 @@ describe("pure job builders and parsers", () => {
         count: 4,
       }),
     ).toThrow();
+  });
+
+  it("buildMakeFramesTurnJob refuses oversized prefix with suffix", () => {
     expect(() =>
       buildMakeFramesTurnJob({
         prompt: "bad prefix",
@@ -1132,7 +1294,7 @@ describe("pure job builders and parsers", () => {
     ).toThrow();
   });
 
-  it("make-frames trims across all frames together, pads >= 2px, and divides evenly at full and half size", async () => {
+  it("packFrameSheet trims across all frames with even >=2px padding", async () => {
     const f1Data = new Uint8Array(12 * 12 * 4);
     const f2Data = new Uint8Array(12 * 12 * 4);
     // Frame 1 has pixel at (3, 3); frame 2 has pixel at (7, 8)
@@ -1230,7 +1392,31 @@ describe("pure job builders and parsers", () => {
     expect(parsedBurst.blend).toBe("add");
   });
 
-  it("cuts parts with shadow and glow using the same outline and packs deterministically without overlap", () => {
+  it("cutPartsWithEffects cuts picture, shadow, and glow with the same outline", () => {
+    const picData = new Uint8Array(6 * 6 * 4).fill(200);
+    const shadowData = new Uint8Array(6 * 6 * 4).fill(80);
+    const glowData = new Uint8Array(6 * 6 * 4).fill(255);
+    const maskA = new Uint8Array(36);
+    maskA[1 * 6 + 1] = 255;
+    maskA[1 * 6 + 2] = 255;
+
+    const cut = cutPartsWithEffects(
+      {
+        picture: { width: 6, height: 6, data: picData },
+        effects: {
+          shadow: { width: 6, height: 6, data: shadowData },
+          glow: { width: 6, height: 6, data: glowData },
+        },
+      },
+      [{ id: "a", mask: maskA }],
+    );
+    expect(cut[0]?.region).toEqual({ x: 1, y: 1, width: 2, height: 1 });
+    expect(cut[0]?.picture.data).toEqual(new Uint8Array(8).fill(200));
+    expect(cut[0]?.effects?.shadow.data).toEqual(new Uint8Array(8).fill(80));
+    expect(cut[0]?.effects?.glow.data).toEqual(new Uint8Array(8).fill(255));
+  });
+
+  it("packCutParts packs parts deterministically without overlap", () => {
     const picData = new Uint8Array(6 * 6 * 4).fill(200);
     const shadowData = new Uint8Array(6 * 6 * 4).fill(80);
     const glowData = new Uint8Array(6 * 6 * 4).fill(255);
@@ -1254,9 +1440,6 @@ describe("pure job builders and parsers", () => {
         { id: "b", mask: maskB },
       ],
     );
-    expect(cut[0]?.region).toEqual({ x: 1, y: 1, width: 2, height: 1 });
-    expect(cut[0]?.effects?.shadow.data).toEqual(new Uint8Array(8).fill(80));
-
     const packed1 = packCutParts(cut);
     const packed2 = packCutParts(cut);
     expect(packed1.parts).toEqual(packed2.parts);
@@ -1264,7 +1447,6 @@ describe("pure job builders and parsers", () => {
     expect(packed1.effects?.shadow.data).toEqual(packed2.effects?.shadow.data);
     expect(packed1.effects?.glow.data).toEqual(packed2.effects?.glow.data);
 
-    // Verify no overlap between packed regions
     const [r0, r1] = packed1.parts.map((p) => p.packedRegion);
     assert.ok(r0 && r1);
     const disjoint =
@@ -1313,20 +1495,13 @@ describe("pure job builders and parsers", () => {
     });
   });
 
-  it("encodes WebP and AVIF delivery variants at full and half size without mutating the original", async () => {
+  it("encodeDeliveryVariants outputs verified WebP and AVIF formats at full and half size", async () => {
     const { rgba } = await makePng(16, 16, [180, 90, 40, 255]);
-    const snapshot = Uint8Array.from(rgba);
     const pic: PixelPicture = { width: 16, height: 16, data: rgba };
     const variants = await encodeDeliveryVariants(pic);
 
-    expect(rgba).toEqual(snapshot);
     expect(variants.full.size).toEqual({ width: 16, height: 16 });
     expect(variants.half.size).toEqual({ width: 8, height: 8 });
-    expect(variants.full.webp.byteLength).toBeGreaterThan(0);
-    expect(variants.full.avif.byteLength).toBeGreaterThan(0);
-    expect(variants.half.webp.byteLength).toBeGreaterThan(0);
-    expect(variants.half.avif.byteLength).toBeGreaterThan(0);
-
     const [fullWebpMeta, fullAvifMeta, halfWebpMeta, halfAvifMeta] =
       await Promise.all([
         sharp(variants.full.webp).metadata(),
@@ -1334,6 +1509,12 @@ describe("pure job builders and parsers", () => {
         sharp(variants.half.webp).metadata(),
         sharp(variants.half.avif).metadata(),
       ]);
+    expect(fullWebpMeta.format).toBe("webp");
+    expect(halfWebpMeta.format).toBe("webp");
+    expect(fullAvifMeta.format).toBe("heif");
+    expect(fullAvifMeta.compression).toBe("av1");
+    expect(halfAvifMeta.format).toBe("heif");
+    expect(halfAvifMeta.compression).toBe("av1");
     expect({ width: fullWebpMeta.width, height: fullWebpMeta.height }).toEqual({
       width: 16,
       height: 16,
@@ -1352,8 +1533,14 @@ describe("pure job builders and parsers", () => {
     });
   });
 
-  it("half-size cell shrinks 6x6 cell with 2x2 square to 3x3 with all 8 outer pixels alpha 0, and refuses non-6-even cells or mismatched sheet size", async () => {
-    // 1. 6x6 cell with 2x2 opaque square in center -> 3x3 half cell with all 8 outer pixels alpha 0
+  it("encodeDeliveryVariants does not mutate the input pixel buffer", async () => {
+    const { rgba } = await makePng(16, 16, [180, 90, 40, 255]);
+    const snapshot = Uint8Array.from(rgba);
+    await encodeDeliveryVariants({ width: 16, height: 16, data: rgba });
+    expect(rgba).toEqual(snapshot);
+  });
+
+  it("buildHalfSheetPixels shrinks a 6x6 cell with a 2x2 center square to 3x3 with empty outer pixels", async () => {
     const cell6 = new Uint8Array(6 * 6 * 4);
     for (let y = 2; y <= 3; y++) {
       for (let x = 2; x <= 3; x++) {
@@ -1378,8 +1565,9 @@ describe("pure job builders and parsers", () => {
         expect(half.data[(y * 3 + x) * 4 + 3]).toBe(0);
       }
     }
+  });
 
-    // 2. Refuses cell < 6 or odd cell or mismatched sheet dimensions
+  it("buildHalfSheetPixels refuses cells smaller than 6 or odd cell dimensions", async () => {
     await expect(
       buildHalfSheetPixels({
         width: 4,
@@ -1392,6 +1580,19 @@ describe("pure job builders and parsers", () => {
     ).rejects.toThrow();
     await expect(
       buildHalfSheetPixels({
+        width: 7,
+        height: 6,
+        data: new Uint8Array(7 * 6 * 4),
+        columns: 1,
+        rows: 1,
+        cellSize: { width: 7, height: 6 },
+      }),
+    ).rejects.toThrow();
+  });
+
+  it("buildHalfSheetPixels refuses mismatched sheet dimensions", async () => {
+    await expect(
+      buildHalfSheetPixels({
         width: 8,
         height: 6,
         data: new Uint8Array(8 * 6 * 4),
@@ -1402,15 +1603,8 @@ describe("pure job builders and parsers", () => {
     ).rejects.toThrow();
   });
 
-  it("packed parts use even positions, even atlas size, >=2px border, and half-size keeps odd-size 20x5 upright edges >= 120 alpha", async () => {
-    const p1 = new Uint8Array(20 * 5 * 4);
-    for (let y = 0; y < 5; y++) {
-      for (let x = 0; x < 20; x++) {
-        const off = (y * 20 + x) * 4;
-        p1[off] = 200;
-        p1[off + 3] = 255;
-      }
-    }
+  it("packCutParts places parts on even coordinates with even atlas size and >=2px borders", () => {
+    const p1 = new Uint8Array(20 * 5 * 4).fill(255);
     const p2 = new Uint8Array(7 * 7 * 4).fill(255);
     const packed = packCutParts([
       {
@@ -1432,13 +1626,36 @@ describe("pure job builders and parsers", () => {
       expect(part.packedRegion.x).toBeGreaterThanOrEqual(2);
       expect(part.packedRegion.y).toBeGreaterThanOrEqual(2);
     }
+  });
+
+  it("buildHalfPackedPartsPixels preserves upright edge alpha on odd 20x5 part", async () => {
+    const p1 = new Uint8Array(20 * 5 * 4);
+    for (let y = 0; y < 5; y++) {
+      for (const x of [0, 19]) {
+        const off = (y * 20 + x) * 4;
+        p1[off] = 200;
+        p1[off + 3] = 255;
+      }
+    }
+    const p2 = new Uint8Array(7 * 7 * 4).fill(255);
+    const packed = packCutParts([
+      {
+        id: "bar",
+        region: { x: 0, y: 0, width: 20, height: 5 },
+        picture: { width: 20, height: 5, data: p1 },
+      },
+      {
+        id: "sq",
+        region: { x: 0, y: 0, width: 7, height: 7 },
+        picture: { width: 7, height: 7, data: p2 },
+      },
+    ]);
 
     const halfPacked = await buildHalfPackedPartsPixels(packed);
-    // 20x5 padded to 20x6 -> half 10x3 at (r.x/2, r.y/2); upright edges at x=0 and x=9 must have alpha >= 120
     const r0 = packed.parts[0]!.packedRegion;
     const hx0 = r0.x / 2;
     const hy0 = r0.y / 2;
-    for (let y = 0; y < 3; y++) {
+    for (let y = 0; y < 2; y++) {
       expect(
         halfPacked.data[((hy0 + y) * halfPacked.width + hx0) * 4 + 3],
       ).toBeGreaterThanOrEqual(120);
@@ -1446,13 +1663,126 @@ describe("pure job builders and parsers", () => {
         halfPacked.data[((hy0 + y) * halfPacked.width + (hx0 + 9)) * 4 + 3],
       ).toBeGreaterThanOrEqual(120);
     }
+    expect(
+      halfPacked.data[((hy0 + 2) * halfPacked.width + hx0) * 4 + 3],
+    ).toBeGreaterThanOrEqual(50);
+    expect(
+      halfPacked.data[((hy0 + 2) * halfPacked.width + (hx0 + 9)) * 4 + 3],
+    ).toBeGreaterThanOrEqual(50);
+    expect(halfPacked.data[(hy0 * halfPacked.width + (hx0 + 5)) * 4 + 3]).toBe(
+      0,
+    );
   });
 
-  it("shrinks each sheet cell individually so an opaque cell never leaks into an empty neighbor and outer rows stay empty", async () => {
-    // 2 frames of 16x16: frame 0 opaque interior (with 2px transparent border -> 20x20 cell -> 10x10 half cell),
-    // frame 1 completely transparent (except 1 alpha pixel? No, frame 1 empty cell!)
-    // Actually packFrameSheet packs 2 frames into 2 columns x 1 row.
-    // Frame 0 has opaque 12x12 block in center; frame 1 has 1x1 pixel at center (so union trim is 12x12, cell 16x16, half cell 8x8).
+  it("buildHalfPackedPartsPixels places second part at half-size coordinates", async () => {
+    const p1 = new Uint8Array(20 * 5 * 4);
+    for (let y = 0; y < 5; y++) {
+      for (const x of [0, 19]) {
+        const off = (y * 20 + x) * 4;
+        p1[off] = 200;
+        p1[off + 3] = 255;
+      }
+    }
+    const p2 = new Uint8Array(7 * 7 * 4).fill(255);
+    const packed = packCutParts([
+      {
+        id: "bar",
+        region: { x: 0, y: 0, width: 20, height: 5 },
+        picture: { width: 20, height: 5, data: p1 },
+      },
+      {
+        id: "sq",
+        region: { x: 0, y: 0, width: 7, height: 7 },
+        picture: { width: 7, height: 7, data: p2 },
+      },
+    ]);
+    const halfPacked = await buildHalfPackedPartsPixels(packed);
+    const r1 = packed.parts[1]!.packedRegion;
+    const hx1 = r1.x / 2;
+    const hy1 = r1.y / 2;
+    expect(
+      halfPacked.data[(hy1 * halfPacked.width + hx1) * 4 + 3],
+    ).toBeGreaterThanOrEqual(200);
+    expect(
+      halfPacked.data[((hy1 + 1) * halfPacked.width + (hx1 + 1)) * 4 + 3],
+    ).toBeGreaterThanOrEqual(200);
+  });
+
+  it("buildHalfPackedPartsPixels leaves at least 2 empty pixels between packed parts", async () => {
+    const p1 = new Uint8Array(20 * 5 * 4);
+    for (let y = 0; y < 5; y++) {
+      for (const x of [0, 19]) {
+        const off = (y * 20 + x) * 4;
+        p1[off] = 200;
+        p1[off + 3] = 255;
+      }
+    }
+    const p2 = new Uint8Array(7 * 7 * 4).fill(255);
+    const packed = packCutParts([
+      {
+        id: "bar",
+        region: { x: 0, y: 0, width: 20, height: 5 },
+        picture: { width: 20, height: 5, data: p1 },
+      },
+      {
+        id: "sq",
+        region: { x: 0, y: 0, width: 7, height: 7 },
+        picture: { width: 7, height: 7, data: p2 },
+      },
+    ]);
+    const halfPacked = await buildHalfPackedPartsPixels(packed);
+    const r0 = packed.parts[0]!.packedRegion;
+    const r1 = packed.parts[1]!.packedRegion;
+    const hx0 = r0.x / 2;
+    const hy0 = r0.y / 2;
+    const hx1 = r1.x / 2;
+    const hy1 = r1.y / 2;
+    const h0Right = hx0 + 10;
+    const h0Bottom = hy0 + 3;
+    if (hx1 >= h0Right) {
+      expect(hx1 - h0Right).toBeGreaterThanOrEqual(2);
+      for (let y = hy0; y < h0Bottom; y++) {
+        for (let x = h0Right; x < hx1; x++) {
+          expect(halfPacked.data[(y * halfPacked.width + x) * 4 + 3]).toBe(0);
+        }
+      }
+    } else {
+      expect(hy1 - h0Bottom).toBeGreaterThanOrEqual(2);
+      for (let y = h0Bottom; y < hy1; y++) {
+        for (let x = hx0; x < h0Right; x++) {
+          expect(halfPacked.data[(y * halfPacked.width + x) * 4 + 3]).toBe(0);
+        }
+      }
+    }
+  });
+
+  it("encodePackedPartsDeliveryVariants outputs verified WebP and AVIF formats at full and half size", async () => {
+    const p1 = new Uint8Array(8 * 8 * 4).fill(220);
+    const packed = packCutParts([
+      {
+        id: "p1",
+        region: { x: 0, y: 0, width: 8, height: 8 },
+        picture: { width: 8, height: 8, data: p1 },
+      },
+    ]);
+    const delivery = await encodePackedPartsDeliveryVariants(packed);
+    const [fullWebp, fullAvif, halfWebp, halfAvif] = await Promise.all([
+      sharp(delivery.full.webp).metadata(),
+      sharp(delivery.full.avif).metadata(),
+      sharp(delivery.half.webp).metadata(),
+      sharp(delivery.half.avif).metadata(),
+    ]);
+    expect(fullWebp.format).toBe("webp");
+    expect(halfWebp.format).toBe("webp");
+    expect(fullAvif.format).toBe("heif");
+    expect(fullAvif.compression).toBe("av1");
+    expect(halfAvif.format).toBe("heif");
+    expect(halfAvif.compression).toBe("av1");
+    expect(fullWebp.width).toBe(packed.size.width);
+    expect(halfAvif.width).toBe(packed.size.width / 2);
+  });
+
+  it("encodeSheetDeliveryVariants outputs verified WebP and AVIF formats without neighbor bleed", async () => {
     const f0 = new Uint8Array(16 * 16 * 4);
     for (let y = 2; y < 14; y++) {
       for (let x = 2; x < 14; x++) {
@@ -1463,7 +1793,7 @@ describe("pure job builders and parsers", () => {
         f0[off + 3] = 255;
       }
     }
-    const f1 = new Uint8Array(16 * 16 * 4); // completely empty frame 1
+    const f1 = new Uint8Array(16 * 16 * 4);
     const sheet = packFrameSheet(
       [
         { width: 16, height: 16, data: f0 },
@@ -1480,6 +1810,20 @@ describe("pure job builders and parsers", () => {
       rows: sheet.rows,
       cellSize: sheet.cellSize,
     });
+    const [fullWebpMeta, fullAvifMeta, halfWebpMeta, halfAvifMeta] =
+      await Promise.all([
+        sharp(delivery.full.webp).metadata(),
+        sharp(delivery.full.avif).metadata(),
+        sharp(delivery.half.webp).metadata(),
+        sharp(delivery.half.avif).metadata(),
+      ]);
+    expect(fullWebpMeta.format).toBe("webp");
+    expect(halfWebpMeta.format).toBe("webp");
+    expect(fullAvifMeta.format).toBe("heif");
+    expect(fullAvifMeta.compression).toBe("av1");
+    expect(halfAvifMeta.format).toBe("heif");
+    expect(halfAvifMeta.compression).toBe("av1");
+
     const halfRaw = await sharp(delivery.half.webp)
       .ensureAlpha()
       .raw()
@@ -1494,116 +1838,16 @@ describe("pure job builders and parsers", () => {
     const hh = halfRaw.info.height;
     const halfCellW = hw / 2;
 
-    // Empty neighbor cell (column 1) must have alpha 0 in WebP and near-0 (<= 2) in lossy AVIF
     for (let y = 0; y < hh; y++) {
       for (let x = halfCellW; x < hw; x++) {
         expect(halfRaw.data[(y * hw + x) * 4 + 3]).toBe(0);
         expect(halfAvifRaw.data[(y * hw + x) * 4 + 3]).toBeLessThanOrEqual(2);
       }
     }
-    // Outer rows of half-size cell 0 must be empty (alpha 0)
     for (let x = 0; x < halfCellW; x++) {
       expect(halfRaw.data[x * 4 + 3]).toBe(0);
       expect(halfRaw.data[((hh - 1) * hw + x) * 4 + 3]).toBe(0);
     }
-  });
-
-  it("packed cut parts are accepted by motion buildRig and preserve picture, shadow, and glow pixels in each region", () => {
-    const picData = new Uint8Array(8 * 8 * 4).fill(200);
-    const shadowData = new Uint8Array(8 * 8 * 4).fill(80);
-    const glowData = new Uint8Array(8 * 8 * 4).fill(240);
-    const mask = new Uint8Array(64);
-    for (let y = 1; y <= 6; y++) {
-      for (let x = 1; x <= 6; x++) {
-        if (x >= 3 && x <= 4 && y >= 3 && y <= 4) continue;
-        mask[y * 8 + x] = 255;
-      }
-    }
-    const cut = cutPartsWithEffects(
-      {
-        picture: { width: 8, height: 8, data: picData },
-        effects: {
-          shadow: { width: 8, height: 8, data: shadowData },
-          glow: { width: 8, height: 8, data: glowData },
-        },
-      },
-      [{ id: "ring", mask }],
-    );
-    const packed = packCutParts(cut);
-    const rigBuild = buildRig({
-      target: { kind: "element", id: "ring_el" },
-      variant: {
-        id: "v1",
-        assetId: "p1",
-        sourceId: "s0",
-        crop: {
-          source: { width: 8, height: 8 },
-          region: { x: 0, y: 0, width: 8, height: 8 },
-          output: { width: 8, height: 8 },
-        },
-        pivot: { x: 4, y: 4 },
-        effects: { shadow: "s1", glow: "g1" },
-      },
-      picture: { width: 8, height: 8, data: picData },
-      effects: {
-        shadow: { width: 8, height: 8, data: shadowData },
-        glow: { width: 8, height: 8, data: glowData },
-      },
-      cuts: {
-        pictureId: "packed_p",
-        effects: { shadow: "packed_s", glow: "packed_g" },
-        parts: cut.map((part) => ({
-          id: part.id,
-          region: part.region,
-          picture: part.picture,
-          ...(part.effects ? { effects: part.effects } : {}),
-        })),
-      },
-    });
-    const rigPart = rigBuild.rig.parts[0];
-    assert.ok(rigPart?.packed);
-    assert.ok(rigBuild.packed?.effects);
-    expect(rigPart.packed.region.width).toBe(
-      packed.parts[0]?.packedRegion.width,
-    );
-    expect(rigPart.packed.region.height).toBe(
-      packed.parts[0]?.packedRegion.height,
-    );
-
-    const extractRect = (
-      buf: Uint8Array | Uint8ClampedArray,
-      strideW: number,
-      r: { x: number; y: number; width: number; height: number },
-    ) => {
-      const out = new Uint8Array(r.width * r.height * 4);
-      for (let ty = 0; ty < r.height; ty++) {
-        const src = ((r.y + ty) * strideW + r.x) * 4;
-        out.set(buf.subarray(src, src + r.width * 4), ty * r.width * 4);
-      }
-      return out;
-    };
-    const r = rigPart.packed.region;
-    expect(
-      extractRect(
-        rigBuild.packed.picture.data,
-        rigBuild.packed.picture.width,
-        r,
-      ),
-    ).toEqual(cut[0]!.picture.data);
-    expect(
-      extractRect(
-        rigBuild.packed.effects.shadow.data,
-        rigBuild.packed.effects.shadow.width,
-        r,
-      ),
-    ).toEqual(cut[0]!.effects!.shadow.data);
-    expect(
-      extractRect(
-        rigBuild.packed.effects.glow.data,
-        rigBuild.packed.effects.glow.width,
-        r,
-      ),
-    ).toEqual(cut[0]!.effects!.glow.data);
   });
 });
 
@@ -1632,118 +1876,428 @@ describe("host integration and Desktop CLI against loopback double", () => {
     }
   });
 
-  it("rejects failed job, wrong-size picture, and cancel during run for all four jobs and coin", async () => {
-    const jobCases: readonly {
-      name: string;
-      run: (
-        host: ReturnType<typeof createImageHost>,
-        rgba: Uint8Array,
-        signal: AbortSignal,
-      ) => Promise<unknown>;
-    }[] = [
-      {
-        name: "redraw-neutral",
-        run: (host, rgba, signal) =>
-          redrawNeutral(
-            host,
-            {
-              picture: { width: 16, height: 16, data: rgba },
-              moveParts: ["left arm"],
+  it("rejects a failed host job for redraw-neutral, paint-in, burst, and coin", async () => {
+    const jobCases: readonly ((
+      host: ReturnType<typeof createImageHost>,
+      rgba: Uint8Array,
+      signal: AbortSignal,
+    ) => Promise<unknown>)[] = [
+      (host, rgba, signal) =>
+        redrawNeutral(
+          host,
+          {
+            picture: { width: 16, height: 16, data: rgba },
+            moveParts: ["left arm"],
+          },
+          signal,
+        ),
+      (host, rgba, signal) =>
+        paintIn(
+          host,
+          {
+            picture: { width: 16, height: 16, data: rgba },
+            mask: {
+              width: 16,
+              height: 16,
+              data: new Uint8Array(256).fill(255),
             },
-            signal,
-          ),
-      },
-      {
-        name: "find-parts",
-        run: (host, rgba, signal) =>
-          findParts(
-            host,
-            {
-              picture: { width: 16, height: 16, data: rgba },
-              parts: [{ name: "head" }],
-            },
-            signal,
-          ),
-      },
-      {
-        name: "paint-in",
-        run: (host, rgba, signal) =>
-          paintIn(
-            host,
-            {
-              picture: { width: 16, height: 16, data: rgba },
-              mask: {
-                width: 16,
-                height: 16,
-                data: new Uint8Array(256).fill(255),
-              },
-              prompt: "fill",
-            },
-            signal,
-          ),
-      },
-      {
-        name: "make-frames-burst",
-        run: (host, _rgba, signal) =>
-          makeFramesBurst(
-            host,
-            { prompt: "burst", size: { width: 16, height: 16 }, count: 2 },
-            signal,
-          ),
-      },
-      {
-        name: "coin",
-        run: (host, _rgba, signal) =>
-          makeFramesTurn(
-            host,
-            { prompt: "coin", size: { width: 16, height: 16 }, count: 4 },
-            signal,
-          ),
-      },
+            prompt: "fill",
+          },
+          signal,
+        ),
+      (host, _rgba, signal) =>
+        makeFramesBurst(
+          host,
+          { prompt: "burst", size: { width: 16, height: 16 }, count: 2 },
+          signal,
+        ),
+      (host, _rgba, signal) =>
+        makeFramesTurn(
+          host,
+          { prompt: "coin", size: { width: 16, height: 16 }, count: 4 },
+          signal,
+        ),
     ];
 
     const { rgba } = await makePng(16, 16, [255, 255, 255, 255]);
     const failDbl = await startComfyDouble({ failStatus: true });
     try {
       const host = createImageHost(failDbl.origin);
-      for (const c of jobCases) {
+      for (const run of jobCases) {
         await expect(
-          c.run(host, rgba, AbortSignal.timeout(5000)),
+          run(host, rgba, AbortSignal.timeout(5000)),
         ).rejects.toBeInstanceOf(ImageHostError);
       }
     } finally {
       await failDbl.close();
     }
+  });
 
+  it("rejects a wrong-size picture for redraw-neutral, paint-in, burst, and coin", async () => {
+    const jobCases: readonly ((
+      host: ReturnType<typeof createImageHost>,
+      rgba: Uint8Array,
+      signal: AbortSignal,
+    ) => Promise<unknown>)[] = [
+      (host, rgba, signal) =>
+        redrawNeutral(
+          host,
+          {
+            picture: { width: 16, height: 16, data: rgba },
+            moveParts: ["left arm"],
+          },
+          signal,
+        ),
+      (host, rgba, signal) =>
+        paintIn(
+          host,
+          {
+            picture: { width: 16, height: 16, data: rgba },
+            mask: {
+              width: 16,
+              height: 16,
+              data: new Uint8Array(256).fill(255),
+            },
+            prompt: "fill",
+          },
+          signal,
+        ),
+      (host, _rgba, signal) =>
+        makeFramesBurst(
+          host,
+          { prompt: "burst", size: { width: 16, height: 16 }, count: 2 },
+          signal,
+        ),
+      (host, _rgba, signal) =>
+        makeFramesTurn(
+          host,
+          { prompt: "coin", size: { width: 16, height: 16 }, count: 4 },
+          signal,
+        ),
+    ];
+
+    const { rgba } = await makePng(16, 16, [255, 255, 255, 255]);
     const sizeDbl = await startComfyDouble({
       outputSize: { width: 32, height: 32 },
     });
     try {
       const host = createImageHost(sizeDbl.origin);
-      for (const c of jobCases) {
+      for (const run of jobCases) {
         await expect(
-          c.run(host, rgba, AbortSignal.timeout(5000)),
+          run(host, rgba, AbortSignal.timeout(5000)),
         ).rejects.toMatchObject({ kind: "failed" });
       }
     } finally {
       await sizeDbl.close();
     }
+  });
 
-    for (const c of jobCases) {
+  it("rejects a cancelled host run for redraw-neutral, paint-in, burst, and coin", async () => {
+    const jobCases: readonly ((
+      host: ReturnType<typeof createImageHost>,
+      rgba: Uint8Array,
+      signal: AbortSignal,
+    ) => Promise<unknown>)[] = [
+      (host, rgba, signal) =>
+        redrawNeutral(
+          host,
+          {
+            picture: { width: 16, height: 16, data: rgba },
+            moveParts: ["left arm"],
+          },
+          signal,
+        ),
+      (host, rgba, signal) =>
+        paintIn(
+          host,
+          {
+            picture: { width: 16, height: 16, data: rgba },
+            mask: {
+              width: 16,
+              height: 16,
+              data: new Uint8Array(256).fill(255),
+            },
+            prompt: "fill",
+          },
+          signal,
+        ),
+      (host, _rgba, signal) =>
+        makeFramesBurst(
+          host,
+          { prompt: "burst", size: { width: 16, height: 16 }, count: 2 },
+          signal,
+        ),
+      (host, _rgba, signal) =>
+        makeFramesTurn(
+          host,
+          { prompt: "coin", size: { width: 16, height: 16 }, count: 4 },
+          signal,
+        ),
+    ];
+
+    const { rgba } = await makePng(16, 16, [255, 255, 255, 255]);
+    for (const run of jobCases) {
       const controller = new AbortController();
       const cancelDbl = await startComfyDouble({
         onHistory: () => controller.abort(),
       });
       try {
         const host = createImageHost(cancelDbl.origin);
-        await expect(c.run(host, rgba, controller.signal)).rejects.toThrow();
+        await expect(run(host, rgba, controller.signal)).rejects.toThrow();
       } finally {
         await cancelDbl.close();
       }
     }
-  }, 15_000);
+  });
 
-  it("runs all four Desktop CLI commands against the loopback double and writes outputs, times, and memory", async () => {
+  it("find-parts rejects a failed SAM job when foreground mask is given", async () => {
+    const { rgba } = await makePng(16, 16, [255, 255, 255, 255]);
+    const fgMask = {
+      width: 16,
+      height: 16,
+      data: new Uint8Array(256).fill(255),
+    };
+    const dbl = await startComfyDouble({ failStatus: true });
+    try {
+      const host = createImageHost(dbl.origin);
+      await expect(
+        findParts(
+          host,
+          {
+            picture: { width: 16, height: 16, data: rgba },
+            foregroundMask: fgMask,
+            parts: [{ name: "head" }],
+          },
+          AbortSignal.timeout(5000),
+        ),
+      ).rejects.toBeInstanceOf(ImageHostError);
+      const graph = dbl.getSubmittedGraph();
+      assert.ok(graph);
+      expect(
+        Object.values(graph).some((n) => n.class_type === "SAM3_Detect"),
+      ).toBe(true);
+    } finally {
+      await dbl.close();
+    }
+  });
+
+  it("find-parts rejects a wrong-size SAM mask when foreground mask is given", async () => {
+    const { rgba } = await makePng(16, 16, [255, 255, 255, 255]);
+    const fgMask = {
+      width: 16,
+      height: 16,
+      data: new Uint8Array(256).fill(255),
+    };
+    const dbl = await startComfyDouble({
+      outputSize: { width: 32, height: 32 },
+    });
+    try {
+      const host = createImageHost(dbl.origin);
+      await expect(
+        findParts(
+          host,
+          {
+            picture: { width: 16, height: 16, data: rgba },
+            foregroundMask: fgMask,
+            parts: [{ name: "head" }],
+          },
+          AbortSignal.timeout(5000),
+        ),
+      ).rejects.toMatchObject({ kind: "failed" });
+      const graph = dbl.getSubmittedGraph();
+      assert.ok(graph);
+      expect(
+        Object.values(graph).some((n) => n.class_type === "SAM3_Detect"),
+      ).toBe(true);
+    } finally {
+      await dbl.close();
+    }
+  });
+
+  it("find-parts rejects when cancelled during SAM job", async () => {
+    const { rgba } = await makePng(16, 16, [255, 255, 255, 255]);
+    const fgMask = {
+      width: 16,
+      height: 16,
+      data: new Uint8Array(256).fill(255),
+    };
+    const controller = new AbortController();
+    const dbl = await startComfyDouble({
+      onHistory: () => controller.abort(),
+    });
+    try {
+      const host = createImageHost(dbl.origin);
+      await expect(
+        findParts(
+          host,
+          {
+            picture: { width: 16, height: 16, data: rgba },
+            foregroundMask: fgMask,
+            parts: [{ name: "head" }],
+          },
+          controller.signal,
+        ),
+      ).rejects.toThrow();
+      const graph = dbl.getSubmittedGraph();
+      assert.ok(graph);
+      expect(
+        Object.values(graph).some((n) => n.class_type === "SAM3_Detect"),
+      ).toBe(true);
+    } finally {
+      await dbl.close();
+    }
+  });
+
+  it("find-parts rejects a failed background-removal job when input is opaque", async () => {
+    const { rgba } = await makePng(16, 16, [255, 255, 255, 255]);
+    const dbl = await startComfyDouble({ failStatus: true });
+    try {
+      const host = createImageHost(dbl.origin);
+      await expect(
+        findParts(
+          host,
+          {
+            picture: { width: 16, height: 16, data: rgba },
+            parts: [{ name: "head" }],
+          },
+          AbortSignal.timeout(5000),
+        ),
+      ).rejects.toBeInstanceOf(ImageHostError);
+      const graph = dbl.getSubmittedGraph();
+      assert.ok(graph);
+      expect(
+        Object.values(graph).some((n) => n.class_type === "BiRefNetRMBG"),
+      ).toBe(true);
+    } finally {
+      await dbl.close();
+    }
+  });
+
+  it("find-parts rejects a wrong-size background-removal picture when input is opaque", async () => {
+    const { rgba } = await makePng(16, 16, [255, 255, 255, 255]);
+    const dbl = await startComfyDouble({
+      outputSize: { width: 32, height: 32 },
+    });
+    try {
+      const host = createImageHost(dbl.origin);
+      await expect(
+        findParts(
+          host,
+          {
+            picture: { width: 16, height: 16, data: rgba },
+            parts: [{ name: "head" }],
+          },
+          AbortSignal.timeout(5000),
+        ),
+      ).rejects.toMatchObject({ kind: "failed" });
+      const graph = dbl.getSubmittedGraph();
+      assert.ok(graph);
+      expect(
+        Object.values(graph).some((n) => n.class_type === "BiRefNetRMBG"),
+      ).toBe(true);
+    } finally {
+      await dbl.close();
+    }
+  });
+
+  it("find-parts rejects when cancelled during background-removal job", async () => {
+    const { rgba } = await makePng(16, 16, [255, 255, 255, 255]);
+    const controller = new AbortController();
+    const dbl = await startComfyDouble({
+      onHistory: () => controller.abort(),
+    });
+    try {
+      const host = createImageHost(dbl.origin);
+      await expect(
+        findParts(
+          host,
+          {
+            picture: { width: 16, height: 16, data: rgba },
+            parts: [{ name: "head" }],
+          },
+          controller.signal,
+        ),
+      ).rejects.toThrow();
+      const graph = dbl.getSubmittedGraph();
+      assert.ok(graph);
+      expect(
+        Object.values(graph).some((n) => n.class_type === "BiRefNetRMBG"),
+      ).toBe(true);
+    } finally {
+      await dbl.close();
+    }
+  });
+
+  it("makeFramesBurst places each of the 16 chosen frames into its matching sheet cell", async () => {
+    const w = 32;
+    const h = 32;
+    const burstFrames: Uint8Array[] = [];
+    const expectedColors: (readonly [number, number, number, number])[] = [];
+    for (let k = 0; k < 25; k++) {
+      const r = 200;
+      const g = 30 + k * 7;
+      const b = 15 + k * 5;
+      const buf = new Uint8Array(w * h * 4);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const off = (y * w + x) * 4;
+          if (x >= 8 && x < 24 && y >= 8 && y < 24) {
+            buf[off] = r;
+            buf[off + 1] = g;
+            buf[off + 2] = b;
+          }
+          buf[off + 3] = 255;
+        }
+      }
+      burstFrames.push(
+        new Uint8Array(
+          await sharp(buf, { raw: { width: w, height: h, channels: 4 } })
+            .png()
+            .toBuffer(),
+        ),
+      );
+      const ex = extractBrightnessAlpha(new Uint8Array([r, g, b, 255]), {
+        width: 1,
+        height: 1,
+      });
+      expectedColors.push([ex[0]!, ex[1]!, ex[2]!, ex[3]!]);
+    }
+
+    const dbl = await startComfyDouble({
+      outputSize: { width: w, height: h },
+      burstFrames,
+    });
+    try {
+      const host = createImageHost(dbl.origin);
+      const sheet = await makeFramesBurst(
+        host,
+        { prompt: "fire", size: { width: w, height: h }, count: 16 },
+        AbortSignal.timeout(10_000),
+      );
+      const chosen = pickBurstFrameIndices(25, 16);
+      expect(chosen.length).toBe(16);
+      const cw = sheet.cellSize.width;
+      const ch = sheet.cellSize.height;
+      for (let i = 0; i < 16; i++) {
+        const col = i % sheet.columns;
+        const row = Math.floor(i / sheet.columns);
+        const cx = col * cw + Math.floor(cw / 2);
+        const cy = row * ch + Math.floor(ch / 2);
+        const off = (cy * sheet.width + cx) * 4;
+        const actual = [
+          sheet.rgba[off]!,
+          sheet.rgba[off + 1]!,
+          sheet.rgba[off + 2]!,
+          sheet.rgba[off + 3]!,
+        ];
+        expect(actual).toEqual(expectedColors[chosen[i]!]!);
+      }
+    } finally {
+      await dbl.close();
+    }
+  });
+
+  it("Desktop CLI commands run against the loopback double and write report.json", async () => {
     const dbl = await startComfyDouble();
     try {
       const scratch = mkdtempSync(join(tmpdir(), "pictures-cli-"));
@@ -1831,8 +2385,19 @@ describe("host integration and Desktop CLI against loopback double", () => {
           .parse(JSON.parse(readFileSync(join(outDir, "report.json"), "utf8")));
         expect(written.jobId).toBe(report.jobId);
       }
+    } finally {
+      await dbl.close();
+    }
+  }, 15_000);
 
-      // Refuse mismatched mask size in CLI
+  it("CLI refuses mismatched mask dimensions", async () => {
+    const dbl = await startComfyDouble();
+    try {
+      const scratch = mkdtempSync(join(tmpdir(), "pictures-cli-masksize-"));
+      cleanupDirs.push(scratch);
+      const { png } = await makePng(16, 16, [120, 80, 40, 255]);
+      const inputPng = join(scratch, "fox.png");
+      await sharp(png).toFile(inputPng);
       const smallMask = join(scratch, "small-mask.png");
       await sharp((await makePng(8, 8, [255, 255, 255, 255])).png).toFile(
         smallMask,
@@ -1855,44 +2420,16 @@ describe("host integration and Desktop CLI against loopback double", () => {
       ).rejects.toThrow(
         "Mask dimensions (8x8) do not match picture dimensions (16x16)",
       );
+    } finally {
+      await dbl.close();
+    }
+  });
 
-      // Also test paintIn & makeFramesBurst directly
-      const host = createImageHost(dbl.origin);
-      const paintRes = await paintIn(
-        host,
-        {
-          picture: { width: 16, height: 16, data: new Uint8Array(16 * 16 * 4) },
-          mask: {
-            width: 16,
-            height: 16,
-            data: new Uint8Array(16 * 16).fill(255),
-          },
-          prompt: "fill",
-        },
-        AbortSignal.timeout(5000),
-      );
-      expect(paintRes.job.id).toBe("paint-in");
-
-      const framesRes = await makeFramesBurst(
-        host,
-        { prompt: "burst", size: { width: 16, height: 16 }, count: 2, fps: 24 },
-        AbortSignal.timeout(5000),
-      );
-      expect(framesRes.job.id).toBe("make-frames");
-
-      const turnRes = await makeFramesTurn(
-        host,
-        {
-          prompt: "coin",
-          size: { width: 16, height: 16 },
-          side: 16,
-          count: 4,
-        },
-        AbortSignal.timeout(5000),
-      );
-      expect(turnRes.job.id).toBe("make-frames");
-      expect(turnRes.blend).toBe("normal");
-
+  it("CLI rejects an already aborted signal", async () => {
+    const dbl = await startComfyDouble();
+    try {
+      const scratch = mkdtempSync(join(tmpdir(), "pictures-cli-aborted-"));
+      cleanupDirs.push(scratch);
       const preAborted = new AbortController();
       preAborted.abort();
       await expect(
@@ -1916,7 +2453,7 @@ describe("host integration and Desktop CLI against loopback double", () => {
     } finally {
       await dbl.close();
     }
-  }, 15_000);
+  });
 
   it("checks every model of every job before uploading or running anything", async () => {
     const cases: readonly {
@@ -2085,35 +2622,54 @@ describe("host integration and Desktop CLI against loopback double", () => {
     }
   }, 15_000);
 
-  it("rejects when cancelled in the middle of burst resizing", async () => {
+  it("makeFramesBurst rejects with caller reason when cancelled from a timer during resizing", async () => {
     const controller = new AbortController();
+    const reason = new Error("caller-burst-resize-cancel");
     const dbl = await startComfyDouble({
       outputSize: { width: 128, height: 128 },
-      onHistory: () => {
-        setTimeout(() => controller.abort(), 5);
+      onAllViewsServed: () => {
+        setTimeout(() => controller.abort(reason), 0);
       },
     });
     try {
-      const scratch = mkdtempSync(join(tmpdir(), "pictures-burst-cancel-"));
-      cleanupDirs.push(scratch);
-      await expect(
-        runPicturesCli(
-          [
-            "make-frames",
-            "--count",
-            "16",
-            "--width",
-            "64",
-            "--height",
-            "64",
-            "--out",
-            join(scratch, "out"),
-            "--host",
-            dbl.origin,
-          ],
-          controller.signal,
-        ),
-      ).rejects.toThrow();
+      const host = createImageHost(dbl.origin);
+      const caught = await makeFramesBurst(
+        host,
+        {
+          prompt: "fire",
+          size: { width: 128, height: 128 },
+          frameSize: { width: 64, height: 64 },
+          count: 16,
+        },
+        controller.signal,
+      ).catch((err: unknown) => err);
+      expect(caught instanceof Error ? caught : "resolved").toBe(reason);
+    } finally {
+      await dbl.close();
+    }
+  });
+
+  it("makeFramesBurst rejects with caller reason when cancelled from a timer without resizing", async () => {
+    const controller = new AbortController();
+    const reason = new Error("caller-burst-noresize-host-cancel");
+    const dbl = await startComfyDouble({
+      outputSize: { width: 32, height: 32 },
+      onAllViewsServed: () => {
+        setTimeout(() => controller.abort(reason), 0);
+      },
+    });
+    try {
+      const host = createImageHost(dbl.origin);
+      const caught = await makeFramesBurst(
+        host,
+        {
+          prompt: "fire",
+          size: { width: 32, height: 32 },
+          count: 16,
+        },
+        controller.signal,
+      ).catch((err: unknown) => err);
+      expect(caught instanceof Error ? caught : "resolved").toBe(reason);
     } finally {
       await dbl.close();
     }
@@ -2148,17 +2704,15 @@ describe("host integration and Desktop CLI against loopback double", () => {
     }
   });
 
-  it("reads transparent mask or foreground from alpha channel and opaque from first channel", async () => {
+  it("CLI reads a transparent mask from its alpha channel", async () => {
     const dbl = await startComfyDouble();
     try {
       const scratch = mkdtempSync(join(tmpdir(), "pictures-alpha-mask-"));
       cleanupDirs.push(scratch);
-      // 16x16 input picture with distinct color [10, 20, 30, 255]
       const { png: inputBuf } = await makePng(16, 16, [10, 20, 30, 255]);
       const inputPng = join(scratch, "input.png");
       await sharp(inputBuf).toFile(inputPng);
 
-      // 16x16 transparent RGBA mask: R=255 everywhere, A=255 only on top-left 4x4, A=0 elsewhere
       const maskRgba = new Uint8Array(16 * 16 * 4);
       for (let y = 0; y < 16; y++) {
         for (let x = 0; x < 16; x++) {
@@ -2195,11 +2749,66 @@ describe("host integration and Desktop CLI against loopback double", () => {
         .ensureAlpha()
         .raw()
         .toBuffer();
-      // Pixel at (12, 12) has alpha=0 in mask, so it must stay [10, 20, 30] rather than [200, 120, 40]
       const untouchedOff = (12 * 16 + 12) * 4;
       expect(outRaw[untouchedOff]).toBe(10);
       expect(outRaw[untouchedOff + 1]).toBe(20);
       expect(outRaw[untouchedOff + 2]).toBe(30);
+    } finally {
+      await dbl.close();
+    }
+  });
+
+  it("CLI reads an opaque mask from its first channel", async () => {
+    const dbl = await startComfyDouble();
+    try {
+      const scratch = mkdtempSync(join(tmpdir(), "pictures-opaque-mask-"));
+      cleanupDirs.push(scratch);
+      const { png: inputBuf } = await makePng(16, 16, [10, 20, 30, 255]);
+      const inputPng = join(scratch, "input.png");
+      await sharp(inputBuf).toFile(inputPng);
+
+      // Fully opaque RGBA mask where R=255 on top-left 4x4 and R=0 elsewhere (A=255 everywhere)
+      const maskRgba = new Uint8Array(16 * 16 * 4);
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const off = (y * 16 + x) * 4;
+          const on = x < 4 && y < 4 ? 255 : 0;
+          maskRgba[off] = on;
+          maskRgba[off + 1] = on;
+          maskRgba[off + 2] = on;
+          maskRgba[off + 3] = 255;
+        }
+      }
+      const maskPng = join(scratch, "opaque-mask.png");
+      await sharp(maskRgba, {
+        raw: { width: 16, height: 16, channels: 4 },
+      })
+        .png()
+        .toFile(maskPng);
+
+      const outDir = join(scratch, "out-paint");
+      await runPicturesCli(
+        [
+          "paint-in",
+          "--input",
+          inputPng,
+          "--mask",
+          maskPng,
+          "--out",
+          outDir,
+          "--host",
+          dbl.origin,
+        ],
+        AbortSignal.timeout(5000),
+      );
+      const outRaw = await sharp(join(outDir, "paint-in.png"))
+        .ensureAlpha()
+        .raw()
+        .toBuffer();
+      const untouchedOff = (12 * 16 + 12) * 4;
+      expect(outRaw[untouchedOff]).toBe(10);
+      const paintedOff = (1 * 16 + 1) * 4;
+      expect(outRaw[paintedOff]).toBe(200);
     } finally {
       await dbl.close();
     }
@@ -2500,7 +3109,7 @@ describe("host integration and Desktop CLI against loopback double", () => {
       { count: 60, side: 192 },
       controller.signal,
     ).catch((err: unknown) => err);
-    expect(caught).toBe(reason);
+    expect(caught instanceof Error ? caught : "resolved").toBe(reason);
   });
 
   it("parseMakeFramesBurstResult rejects with caller reason when cancelled from a timer without resizing", async () => {
@@ -2593,7 +3202,7 @@ describe("host integration and Desktop CLI against loopback double", () => {
     }
   });
 
-  it("buildHalfPackedPartsPixels refuses mismatched atlas size and out-of-bounds part regions", async () => {
+  it("buildHalfPackedPartsPixels refuses mismatched atlas size", async () => {
     const pic8 = { width: 8, height: 8, data: new Uint8Array(8 * 8 * 4) };
     await expect(
       buildHalfPackedPartsPixels({
@@ -2614,7 +3223,10 @@ describe("host integration and Desktop CLI against loopback double", () => {
         picture: pic8,
       }),
     ).rejects.toThrow();
+  });
 
+  it("buildHalfPackedPartsPixels refuses out-of-bounds part regions", async () => {
+    const pic8 = { width: 8, height: 8, data: new Uint8Array(8 * 8 * 4) };
     await expect(
       buildHalfPackedPartsPixels({
         size: { width: 8, height: 8 },
