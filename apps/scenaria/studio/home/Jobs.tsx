@@ -12,7 +12,7 @@ export function messageText(message: ChatMessage) {
   switch (message.kind) {
     case 'prompt': return message.prompt;
     case 'action': return message.action.kind === 'splitAgain' ? `Split again with ${splitMethodText[message.action.method].name}`
-      : message.action.kind === 'repairSplit' ? `New edge requested for the ${repairLayerText[message.action.layer]}` : ({
+      : message.action.kind === 'repairSplit' ? `${message.action.fill ? 'Local fill' : 'New edge'} requested for the ${repairLayerText[message.action.layer]}` : ({
       cancel: 'Cancellation requested', pause: 'Pause requested', resume: 'Resume requested',
       retry: 'Retry requested', dismiss: 'Interruption dismissed', build: 'Build approved',
       refine: 'Refinement requested', retryElement: 'Element retry requested', select: 'Candidate selected',
