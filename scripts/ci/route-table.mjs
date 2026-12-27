@@ -51,6 +51,7 @@ export const productJobs = {
   'product:site': 'site',
   'product:mechanaria': 'mechanaria',
   'product:scenaria': 'scenaria',
+  'product:animatica': 'animatica',
 };
 export const otherProjectsJob = 'other_projects';
 // Run with the Scenaria project checks.
@@ -89,6 +90,7 @@ export const jobPurposes = {
   scenaria_browser: 'Scenaria browser tests, in eight parts',
   scenaria_release: 'Scenaria release checks and package',
   scenaria_recovery: 'Scenaria restore of a packaged installation',
+  animatica: 'Animatica format, lint, types, unit tests, build and browser tests',
   workspace: 'Emotiona format, lint, types, unit tests and build',
   workspace_trusted: 'Emotiona format, lint, types, unit tests and build, with the shared cache',
   browser_api: 'The API that the browser tests use',

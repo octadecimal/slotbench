@@ -64,6 +64,7 @@ const workspace = {
   'mechanaria-tools': { root: 'libs/mechanaria/tools', tags: ['product:mechanaria'], dependents: [] },
   'scenaria-libs': { root: 'libs/scenaria', tags: ['product:scenaria'], dependents: ['scenaria'] },
   scenaria: { root: 'apps/scenaria', tags: ['product:scenaria'], dependents: [] },
+  animatica: { root: 'apps/animatica', tags: ['product:animatica'], dependents: [] },
   'shared-scene': { root: 'libs/shared/scene', tags: ['product:shared'], dependents: ['scenaria-libs', 'scenaria', 'mechanaria-tools'] },
   site: { root: 'apps/site', tags: ['product:site'], dependents: [], inputs: ['pnpm-lock.yaml'] },
 };
@@ -83,7 +84,7 @@ const jobsOf = ({ route }) => jobNames.filter((job) => route.jobs[job]).sort();
 const studioJobs = ['workspace', 'browser_api', 'browser', 'release_studio_preview'];
 const rustJobs = ['workspace', 'browser_api', 'browser', 'release'];
 const scenariaJobs = ['scenaria', ...scenariaCompanionJobs];
-const everything = ['site', 'mechanaria', ...scenariaJobs, ...rustJobs, 'deploy_checks', 'other_projects'];
+const everything = ['site', 'mechanaria', 'animatica', ...scenariaJobs, ...rustJobs, 'deploy_checks', 'other_projects'];
 // The parts of the workspace job, as `part: projects | tasks`.
 const partsOf = ({ parts }) => parts.map(({ name, projects, tasks }) => `${name}: ${projects} | ${tasks.join()}`);
 

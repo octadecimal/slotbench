@@ -554,6 +554,34 @@ jobs:
 
   # Every affected project whose product has no job of its own, and shared libraries.
   # scripts/ci/route-table.mjs says how to give a product its own job.
+  animatica:
+    needs: hygiene
+    if: fromJSON(needs.hygiene.outputs.route).jobs.animatica
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: Install Corepack
+        run: npm install --global corepack@0.35.0
+      - name: Install dependencies
+        run: corepack pnpm install --frozen-lockfile
+      - name: Check and build the affected projects
+        env:
+          PROJECTS: ${{ fromJSON(needs.hygiene.outputs.route).projects.animatica }}
+        run: corepack pnpm check --projects="$PROJECTS"
+      - name: Install Chromium for the Animatica browser tests
+        working-directory: apps/animatica
+        timeout-minutes: 4
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/install-playwright.sh" --only-shell chromium
+      - name: Test Animatica in a browser
+        run: corepack pnpm exec nx run animatica:e2e
+
   other_projects:
     needs: hygiene
     if: fromJSON(needs.hygiene.outputs.route).jobs.other_projects
@@ -686,7 +714,7 @@ jobs:
           if-no-files-found: ignore
 
   check:
-    needs: [hygiene, deploy_checks, workspace, workspace_trusted, browser_api, browser, release, release_studio_preview, site, mechanaria, scenaria, scenaria_build, scenaria_browser, scenaria_release, scenaria_recovery, other_projects]
+    needs: [hygiene, deploy_checks, workspace, workspace_trusted, browser_api, browser, release, release_studio_preview, site, mechanaria, scenaria, scenaria_build, scenaria_browser, scenaria_release, scenaria_recovery, animatica, other_projects]
     if: always()
     runs-on: ubuntu-latest
     permissions:

@@ -246,6 +246,9 @@ test('ci.yml runs each job of the route when the route says so, and check waits 
   }
   // No change to one library decides whether the layout check runs.
   assert.match(jobBlock('mechanaria'), /^        run: corepack pnpm exec nx run mechanaria-tools:layout$/m);
+  const animatica = jobBlock('animatica');
+  assert.match(animatica, /^        working-directory: apps\/animatica\n        timeout-minutes: 4\n        run: bash "\$GITHUB_WORKSPACE\/scripts\/ci\/install-playwright.sh" --only-shell chromium$/m);
+  assert.match(animatica, /^        run: corepack pnpm exec nx run animatica:e2e$/m);
   const { scripts } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
   for (const script of ['check', 'check:site']) assert.match(scripts[script], / --targets=format,lint,typecheck,test,build /, script);
 });

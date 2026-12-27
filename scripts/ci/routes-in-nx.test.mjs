@@ -209,6 +209,8 @@ const allParts = {
 const cases = {
   // One or more for each row of the table in docs/plans/slotbench-monorepo.md.
   documents: { changes: { 'README.md': edit, 'apps/emotiona/studio/README.md': '# Studio\n', 'docs/plans.md': edit }, runs: [] },
+  "Animatica's frame": { changes: { 'apps/animatica/src/frame.tsx': edit }, runs: ['animatica'], checks: { animatica: 'animatica' } },
+  "Animatica's contributor instructions": { changes: { 'apps/animatica/AGENTS.md': edit }, runs: [] },
   'the site': { changes: { 'apps/site/src/index.ts': edit }, runs: site },
   'a package only the site uses': {
     changes: { 'apps/site/package.json': edit, 'pnpm-lock.yaml': updatePackage('@cloudflare/vite-plugin') }, runs: everything,
@@ -224,8 +226,8 @@ const cases = {
     runs: everything,
   },
   'the shared interface library': {
-    changes: { 'libs/shared/ui/src/button/button.css': edit }, runs: ['mechanaria', ...studio, 'other_projects'],
-    checks: { mechanaria: usingSharedUi, workspace: 'emotiona-studio', other_projects: 'shared-ui' },
+    changes: { 'libs/shared/ui/src/button/button.css': edit }, runs: ['mechanaria', 'animatica', ...studio, 'other_projects'],
+    checks: { mechanaria: usingSharedUi, animatica: 'animatica', workspace: 'emotiona-studio', other_projects: 'shared-ui' },
     parts: { web: 'emotiona-studio' }, rust: false,
   },
   "a color of Mechanaria's theme": {
@@ -256,8 +258,8 @@ const cases = {
     rust: false,
   },
   'the shared lint rule': {
-    changes: { 'libs/shared/lint/src/product-boundaries.ts': edit }, runs: ['site', 'mechanaria', ...scenaria, ...studio, 'other_projects'],
-    checks: { site: 'site', scenaria: 'scenaria,scenaria-libs', workspace: 'emotiona-studio', other_projects: 'emotiona-consumer,shared-lint,shared-scene,shared-ui' }, rust: false,
+    changes: { 'libs/shared/lint/src/product-boundaries.ts': edit }, runs: ['site', 'mechanaria', 'animatica', ...scenaria, ...studio, 'other_projects'],
+    checks: { site: 'site', animatica: 'animatica', scenaria: 'scenaria,scenaria-libs', workspace: 'emotiona-studio', other_projects: 'emotiona-consumer,shared-lint,shared-scene,shared-ui' }, rust: false,
   },
   'a crate': {
     changes: { 'libs/emotiona/core/src/lib.rs': edit },
@@ -477,6 +479,12 @@ const cases = {
 };
 
 const sorted = (list) => list.split(',').sort().join();
+test('a shared motion change routes the Animatica browser job', async () => {
+  const { route } = await routeFor({ changes: { 'libs/shared/motion/ci-routing-fixture.ts': 'export {};\n' } });
+  assert.equal(route.jobs.animatica, true);
+  assert.ok(route.projects.animatica.split(',').includes('animatica'));
+});
+
 describe('the route of a change to', { concurrency: Math.min(8, availableParallelism()) }, () => {
   for (const [name, { runs, ships = false, checks = {}, parts, version, rust: checksRust, ...change }] of Object.entries(cases)) {
     test(name, async () => {
