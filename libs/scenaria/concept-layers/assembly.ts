@@ -162,9 +162,37 @@ function distances(mask: Mask, { width, height }: Dimensions) {
 }
 
 const inverse = (mask: Mask) => mask.map(value => value ? 0 : 1);
-export const grow = (mask: Mask, size: Dimensions, radius: number): Mask =>
+const within = (mask: Mask, size: Dimensions, radius: number): Mask =>
   Uint8Array.from(distances(mask, size), value => value <= radius * radius ? 1 : 0);
-export const shrink = (mask: Mask, size: Dimensions, radius: number) => inverse(grow(inverse(mask), size, radius));
+
+/** Work on the part of a mask that holds everything set and a margin around it. The rest stays empty. */
+function around(mask: Mask, { width, height }: Dimensions, margin: number, work: (part: Mask, size: Dimensions) => Mask): Mask {
+  let left = width, right = -1, top = height, bottom = -1;
+  mask.forEach((value, i) => {
+    if (!value) return;
+    const x = i % width, y = (i - x) / width;
+    left = Math.min(left, x);
+    right = Math.max(right, x);
+    top = Math.min(top, y);
+    bottom = y;
+  });
+  const whole = new Uint8Array(mask.length);
+  if (right < 0) return whole;
+  left = Math.max(0, left - margin);
+  top = Math.max(0, top - margin);
+  const size = { width: Math.min(width, right + margin + 1) - left, height: Math.min(height, bottom + margin + 1) - top };
+  const part = new Uint8Array(size.width * size.height);
+  for (let y = 0; y < size.height; y++) part.set(mask.subarray((top + y) * width + left).subarray(0, size.width), y * size.width);
+  const done = work(part, size);
+  for (let y = 0; y < size.height; y++) whole.set(done.subarray(y * size.width, (y + 1) * size.width), (top + y) * width + left);
+  return whole;
+}
+
+export const grow = (mask: Mask, size: Dimensions, radius: number) =>
+  around(mask, size, Math.ceil(radius), (part, whole) => within(part, whole, radius));
+/** One empty pixel around the mask is enough, because nothing empty lies nearer than that. */
+export const shrink = (mask: Mask, size: Dimensions, radius: number) =>
+  around(mask, size, 1, (part, whole) => inverse(within(inverse(part), whole, radius)));
 const opened = (mask: Mask, size: Dimensions, radius: number) => grow(shrink(mask, size, radius), size, radius);
 const closed = (mask: Mask, size: Dimensions, radius: number) => shrink(grow(mask, size, radius), size, radius);
 
