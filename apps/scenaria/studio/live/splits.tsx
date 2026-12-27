@@ -4,7 +4,7 @@ import { JobHttpError } from '../../../../libs/scenaria/job-client/index.ts';
 import { createSceneRenderer, sceneView } from '../../../../libs/scenaria/renderer/index.ts';
 import { FinishedSplits, reelLength, shownSplit, showSplit, swapTo } from '../../../../libs/scenaria/scene/index.ts';
 import { repairLayerText, shownLayers, splitMethodText, type RepairLayer, type SplitMethod } from '../../../../libs/scenaria/splits/saved.ts';
-import { Button, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
+import { Button, Chip, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
 import { SplitChoice, useSplitChoice, type Splits } from '../concept/SplitChoice.tsx';
 import { BuildRefused } from '../concept/plan.ts';
 import { denied } from '../home/http.ts';
@@ -75,7 +75,7 @@ function Boards({ scenes, artwork, spinning, onDraw }: {
       <figcaption>{label}</figcaption>
       <div ref={host => { hosts.current[i] = host; }} />
     </figure>)}
-    {error && <p role="alert">{error}</p>}
+    {error && <FieldError id="split-boards-error">{error}</FieldError>}
   </div>;
 }
 
@@ -312,7 +312,7 @@ export function useSplits({ scene, controller, document, snapshot, entries, read
       {saved.map((split, i) => <label key={split.id} className="scene-choice">
         <input type="radio" name="finished-split" checked={split.id === chosen} onChange={() => choose(split.id)} />
         <span>{splitMethodText[split.method].name}<small>{when(split.createdAt)}{!i && ' · First build'}</small></span>
-        {split === inUse && <span className="conversation-chip live">{refined ? 'In scene, refined' : 'In scene'}</span>}
+        {split === inUse && <Chip variant="good" className="live">{refined ? 'In scene, refined' : 'In scene'}</Chip>}
       </label>)}
     </fieldset>}
     {failed && <Button onClick={() => { retry(attempt + 1); }}>Try again</Button>}

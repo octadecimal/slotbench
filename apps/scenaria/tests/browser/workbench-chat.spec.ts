@@ -167,6 +167,17 @@ for (const [state, action] of [['interrupted', 'Retry anyway'], ['paused', 'Resu
       ? group.getByText(new RegExp(action)) : group.getByRole('button', { name: action });
     await expect(recovery).toHaveCount(1);
     await expect(recovery).toBeVisible();
+    if (state === 'interrupted') {
+      const divider = page.getByRole('separator', { name: 'Resize Chat' });
+      await divider.focus();
+      await page.keyboard.press('Home');
+      await expect(divider).toHaveAttribute('aria-valuenow', '260');
+      const dismiss = group.getByRole('button', { name: 'Dismiss' });
+      expect(await dismiss.evaluate(node => node.scrollWidth <= node.clientWidth + 2)).toBe(true);
+      const cardRect = (await group.boundingBox())!;
+      const dismissRect = (await dismiss.boundingBox())!;
+      expect(dismissRect.x + dismissRect.width).toBeLessThanOrEqual(cardRect.x + cardRect.width + 1);
+    }
   });
 }
 

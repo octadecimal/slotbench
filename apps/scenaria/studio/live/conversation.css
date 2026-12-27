@@ -10,14 +10,13 @@
 .conversation-attention li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; background: var(--well); }
 .conversation-attention li .button { justify-self: end; }
 .conversation-find { flex: none; display: grid; gap: 8px; padding: 10px 12px 8px; position: relative; z-index: 4; border-bottom: 1px solid var(--line); }
-.conversation-find label { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; border-radius: 9px; background: var(--well); border: 1px solid var(--line-strong); color: var(--muted); }
-.conversation-find label:focus-within { border-color: var(--accent); }
+.conversation-find .ui-field { width: 100%; }
+.conversation-find .ui-field:focus-within { border-color: var(--color-action); }
 .conversation-find input { flex: 1; min-width: 0; color: var(--text); font: inherit; background: none; border: 0; outline: 0; }
+.conversation-find label input { font-weight: 400; }
 .conversation-find input:focus-visible { outline: 0; }
-.conversation-filters { display: flex; flex-wrap: wrap; gap: 4px; }
-.conversation-filters button:not(.button) { height: 24px; padding: 0 9px; border: 1px solid var(--line); border-radius: 12px; font-size: 12px; font-weight: 600; color: var(--muted); }
-.conversation-filters button[aria-pressed=true]:not(.button),
-.conversation-filters button:hover:not(.button) { background: var(--raised); border-color: var(--line-strong); color: var(--text); }
+.conversation-find .ui-field > .ui-key { flex: none; }
+.conversation-filters.ui-segmented { display: flex; gap: 2px; flex-wrap: nowrap; }
 .conversation-results { position: absolute; z-index: 1; inset: 48px 10px auto; padding: 6px; max-height: min(380px, 50dvh); overflow: auto; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: 0 18px 40px #000a; }
 .conversation-results h3 { margin: 0; padding: 6px 8px; font-size: 11px; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
 .conversation-results p { margin: 4px 8px; font-size: 12px; color: var(--muted); }
@@ -61,12 +60,8 @@
 .conversation-minis { display: flex; gap: 3px; }
 .conversation-minis .conversation-thumb { width: 30px; border-radius: 5px; }
 .conversation-chips { display: flex; flex-wrap: wrap; gap: 5px; padding: 8px 12px 10px 32px; }
-.conversation-chip { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 5px; background: var(--raised); color: var(--secondary); font-weight: 600; font-size: 11.5px; white-space: nowrap; }
-.conversation-chip.live { color: var(--color-action-label); background: var(--color-action-soft); }
-.conversation-chips .warning { background: var(--color-warning-soft); }
-.conversation-chips .blocked { background: var(--color-danger-soft); }
-.conversation-chips .warning, .conversation-warning { color: var(--workbench-warning); }
-.conversation-chips .blocked { color: var(--color-danger); }
+.ui-chip.live { color: var(--color-action-label); }
+.conversation-warning { color: var(--workbench-warning); }
 .conversation-card-body { display: grid; gap: 6px; padding: 10px; border-top: 1px solid var(--line); background: #0002; }
 .conversation-method { display: flex; align-items: flex-start; gap: 10px; padding: 5px; border: 1px solid transparent; border-radius: 9px; }
 .conversation-method.in-scene { box-shadow: inset 3px 0 var(--accent); background: color-mix(in srgb, var(--color-action) 7%, transparent); }
@@ -106,7 +101,6 @@
 .conversation-attention li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; }
 .conversation-attention li :is(strong,small) { display: block; }
 .conversation-attention li > svg, .conversation-issue-title svg { color: var(--workbench-warning); }
-.conversation-find kbd { background: var(--raised); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; font: 11px/16px monospace; }
 .conversation-phase-heading strong { font-size: 12px; text-transform: uppercase; letter-spacing: .07em; }
 .conversation-issue-title { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .conversation-entry.issue .button { font-size: 12px; }
@@ -143,10 +137,8 @@
 .comparison-choice.button[aria-pressed="true"] { background: var(--color-preview-soft); border-color: var(--workbench-preview); box-shadow: none; }
 .comparison-choice.button[aria-pressed="true"]:hover { background: var(--color-preview-soft); }
 .comparison-choice small { display: block; color: var(--muted); }
-.conversation-chip.viewing { color: var(--workbench-preview); background: var(--color-preview-soft); }
-.viewed .conversation-chip.viewing { background: var(--color-canvas); }
-.comparison-artwork .conversation-chip.blocked { color: var(--color-danger); background: var(--color-danger-soft); }
-.comparison-artwork .conversation-chip.warning { color: var(--workbench-warning); background: var(--color-warning-soft); }
+.ui-chip.viewing { color: var(--color-preview); background: var(--color-preview-soft); }
+.viewed .ui-chip.viewing { background: var(--color-canvas); }
 .comparison-artwork .conversation-thumb { width: 58px; }
 .comparison-method-details { display: grid; gap: 8px; }
 .comparison-method-details section { border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; }
@@ -159,13 +151,11 @@
 .comparison-controls .comparison-decision { gap: 8px; }
 .comparison-view-controls label { display: grid; flex: 1 1 98px; min-width: 0; color: var(--muted); font-size: 12.5px; line-height: 16px; }
 .comparison-view-controls input { width: 100%; margin: 0; accent-color: var(--workbench-preview); }
-.comparison-view-switch { display: inline-flex; padding: 2px; gap: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--chrome); }
-.comparison-view-switch .button { height: auto; min-height: 26px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 12.5px; }
-.comparison-view-switch .button[aria-pressed="true"] { background: var(--raised); color: var(--text); box-shadow: inset 0 -2px var(--workbench-preview); }
+.comparison-view-controls .ui-segmented.ui-segmented > button[aria-pressed="true"] { box-shadow: inset 0 -2px var(--color-preview); }
 .comparison-controls p { margin: 0; overflow-wrap: anywhere; }
 .comparison-controls .conversation-warning strong { display: flex; align-items: center; gap: 6px; }
 .conversation-original { align-items: center; }
-.conversation-original .conversation-chip { margin-left: auto; }
+.conversation-original .ui-chip { margin-left: auto; }
 .conversation-composer label { font-weight: 600; }
 .conversation-route { margin: 0; font-size: 12px; color: var(--muted); }
 .conversation-route strong { color: var(--text); }
