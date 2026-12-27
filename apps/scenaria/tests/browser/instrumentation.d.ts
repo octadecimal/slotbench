@@ -8,6 +8,7 @@ interface Window {
   scenariaTestLost: boolean;
   scenariaTestOpening: () => object | undefined;
   scenariaTestSaid: string[];
+  scenariaTestSamples: () => number;
   scenariaTestSplits: Set<string>;
   scenariaTestStorageUsed: string[];
   scenariaTestWidths: Set<string>;

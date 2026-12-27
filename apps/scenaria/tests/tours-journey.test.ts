@@ -7,6 +7,7 @@ import { isSplitPlan } from '../../../libs/scenaria/splits/saved.ts';
 import { provisionalSymbols } from '../../../libs/scenaria/scene/symbols.ts';
 import { createJourney, type Journey } from '../studio/tours/journey.ts';
 import { quayReelArea, quaySize, quaySplit } from '../studio/tours/quay-split.ts';
+import { harborScene } from '../studio/tours/saffron-quay.ts';
 import regions from '../studio/tours/saffron-quay.json' with { type: 'json' };
 
 const sheet = await readFile(new URL('../studio/tours/saffron-quay.png', import.meta.url));
@@ -52,6 +53,20 @@ void test('Saffron Quay splits into whole layers that agree with its concept', (
   const grid = { opening: quayReelArea, columns: 5, rows: 3, maskId: 'quay-reel-area',
     symbols: Array.from({ length: 15 }, (_, i) => provisionalSymbols[i % provisionalSymbols.length]!) };
   for (const offset of [0, .5]) assert.equal(checkReels({ grid, size: quaySize, mask, offset }).passes, true, `moved ${offset}`);
+});
+
+void test('the frame’s rounded corners stay whole inside the reel area', () => {
+  const layer = quaySplit(pictures).pictures['quay-frame'], brass = pictures.get('frame-1')!;
+  const at = harborScene().variants.find(variant => variant.assetId === 'frame')!.crop.region;
+  let solid = 0;
+  for (let y = quayReelArea.y; y < quayReelArea.y + quayReelArea.height; y++) {
+    for (let x = quayReelArea.x; x < quayReelArea.x + quayReelArea.width; x++) {
+      if (brass[((y - at.y) * at.width + x - at.x) * 4 + 3] !== 255) continue;
+      solid++;
+      assert.equal(layer[(y * quaySize.width + x) * 4 + 3], 255, `frame at ${x}, ${y}`);
+    }
+  }
+  assert.ok(solid > 100, `${solid} solid pixels`);
 });
 
 void test('a journey builds the plan as the person left it', async t => {
