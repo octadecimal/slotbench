@@ -98,7 +98,7 @@ function Confirmation({ plan, title, newBuild, splits, refused, sent, modal, can
       The reel opening overlaps the artwork region for {overlappingProps.join(', ')}.
       Visible artwork over the reels can stop the build.
     </p>}
-    <div className={dialogActionsClassName('cr-row')}>
+    <div className={dialogActionsClassName()}>
       <Button onClick={dismiss}>Cancel</Button>
       <Button {...tour('confirm-build')} tone="primary" disabled={(split && !choice.ready) || (!split && !!splits)}
         onClick={() => approve(split ? choice.method : undefined)}>Confirm build</Button>

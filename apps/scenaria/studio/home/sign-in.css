@@ -1,5 +1,4 @@
 /* The sign-in page keeps Emotiona Studio's layout and scale in Ember's palette. */
-html:has(.sign-in-page), body:has(.sign-in-page) { overflow: auto; }
 body:has(.sign-in-page) { margin: 0; }
 .sign-in-page {
   --sign-in-layout-width: min(1040px, calc(100% - 48px));

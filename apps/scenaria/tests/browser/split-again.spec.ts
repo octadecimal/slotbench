@@ -54,6 +54,8 @@ async function hold(page: Page, path: string) {
 async function splitAgain(page: Page, method?: string) {
   await button(page, 'Split again').click();
   const dialog = page.getByRole('dialog');
+  await expect(dialog).toHaveClass(/ui-dialog-sheet/);
+  await expect(dialog).toHaveCSS('border-top-width', '1px');
   if (method) await dialog.getByRole('radio', { name: method, exact: true }).check();
   await dialog.getByRole('button', { name: 'Split again' }).click();
   await expect(dialog).toHaveCount(0);

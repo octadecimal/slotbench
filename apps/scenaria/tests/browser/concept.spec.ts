@@ -204,15 +204,18 @@ test('phone concept review keeps signed-in header on one 49px row at 390px and d
       await page.setViewportSize({ width, height: 844 });
       const bar = (await page.locator('.concept-review .app-bar').boundingBox())!;
       const brand = page.locator('.concept-review .app-bar .brand');
-      expect((await brand.boundingBox())!.y, `signed-in brand top at ${width}px`).toBeGreaterThanOrEqual(0);
+      const brandBox = (await brand.boundingBox())!;
+      expect(brandBox.x, `signed-in brand left at ${width}px`).toBeGreaterThanOrEqual(0);
+      expect(brandBox.y, `signed-in brand top at ${width}px`).toBeGreaterThanOrEqual(0);
       await page.keyboard.press('Tab');
-      if (await brand.evaluate(node => node === document.activeElement)) {
-        await expect(brand).toHaveCSS('outline-offset', '-2px');
-      }
-      if (width === 390) expect(bar.height, 'signed-in concept review bar height at 390px').toBeLessThanOrEqual(49);
+      await brand.focus();
+      await expect(brand).toBeFocused();
+      await expect(brand).toHaveCSS('outline-offset', '-2px');
+      expect(bar.height, `signed-in concept review bar height at ${width}px`).toBeLessThanOrEqual(49);
       for (const name of ['Tours', 'Sign out']) {
         const control = button(page, name);
         await expect(control, `${name} in viewport at ${width}px`).toBeInViewport({ ratio: 1 });
+        expect((await control.boundingBox())!.width, `${name} width at ${width}px`).toBeGreaterThanOrEqual(44);
         expect(await control.evaluate(node => {
           const box = node.getBoundingClientRect();
           return [box.left + 3, box.left + box.width / 2, box.right - 3].every(x =>

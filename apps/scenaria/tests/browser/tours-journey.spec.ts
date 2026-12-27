@@ -173,6 +173,11 @@ test('the sample’s confirmation works by keyboard, and a tour’s own actions 
   await start.focus();
   await page.keyboard.press('Enter');
   await expect(ask(page)).toBeVisible();
+  const dialogBox = (await ask(page).boundingBox())!;
+  expect(dialogBox.x).toBeGreaterThanOrEqual(0);
+  expect(dialogBox.y).toBeGreaterThanOrEqual(0);
+  expect(dialogBox.x + dialogBox.width).toBeLessThanOrEqual(1100);
+  expect(dialogBox.y + dialogBox.height).toBeLessThanOrEqual(720);
   expect(await ask(page).evaluate(node => node.contains(document.activeElement))).toBe(true);
   await page.keyboard.press('Escape');
   await expect(ask(page)).toHaveCount(0);
