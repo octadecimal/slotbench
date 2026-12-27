@@ -455,7 +455,7 @@ jobs:
   scenaria_release:
     needs: [hygiene, scenaria_build]
     if: fromJSON(needs.hygiene.outputs.route).jobs.scenaria_release
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 12
     outputs:
       # Set only when this run stored a release, so deploy_scenaria has nothing to do otherwise.
@@ -502,6 +502,10 @@ jobs:
         if: github.event_name == 'pull_request' || fromJSON(needs.hygiene.outputs.route).scenariaRelease
         working-directory: apps/scenaria
         run: python3 -B hosted/release/package_release.py
+      - name: Test the API systemd unit under the packaged release
+        if: github.event_name == 'pull_request' || fromJSON(needs.hygiene.outputs.route).scenariaRelease
+        working-directory: apps/scenaria
+        run: bash hosted/release/test-unit.sh "${{ runner.temp }}/scenaria-dev.zip" "$GITHUB_SHA"
       - name: Store the release
         id: upload
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && fromJSON(needs.hygiene.outputs.route).scenariaRelease
