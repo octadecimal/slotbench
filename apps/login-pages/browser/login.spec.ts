@@ -63,6 +63,25 @@ for (const width of [1440, 390, 320]) {
       });
       expect(geometry).toEqual({ width, clipped: [] });
     }
+    const scenery = await page.evaluate(() => {
+      const box = (selector: string) => {
+        const element = document.querySelector(selector);
+        if (!element) throw new Error(`${selector} is missing`);
+        return element.getBoundingClientRect();
+      };
+      const disc = box(".sign-in-backdrop circle[fill^='url']");
+      return {
+        bottomGap: document.body.scrollHeight - box(".sign-in-backdrop").bottom,
+        discLeft: disc.left,
+        discRight: disc.right,
+        discBelowCarousel:
+          disc.top + disc.height / 2 - box(".sign-in-carousel").bottom,
+      };
+    });
+    expect(scenery.bottomGap).toBeCloseTo(0, 0);
+    expect(scenery.discLeft).toBeGreaterThan(0);
+    expect(scenery.discRight).toBeLessThan(width);
+    expect(scenery.discBelowCarousel).toBeGreaterThan(0);
     await expect(page.locator("html")).not.toHaveAttribute(
       "data-csp-violations",
     );
