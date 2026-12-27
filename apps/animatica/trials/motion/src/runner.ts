@@ -9,7 +9,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 import { z } from "zod";
@@ -42,6 +42,7 @@ import { getSubject, subjectImageAbsPath, SUBJECTS } from "./subjects.js";
 import type { CaseRecord, GenerationWay, ModelSettings } from "./types.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
+const SRC_DIR = basename(HERE) === "dist" ? join(HERE, "..", "src") : HERE;
 const EVIDENCE_DIR = join(
   HERE,
   "..",
@@ -87,7 +88,7 @@ export function computeFreezeHash(
 
   // Hash exact bytes of all trial source files (subjects, fixed set, moves, prompts, schemas, scoring, rasterizer, runner).
   for (const file of FREEZE_SOURCE_FILES) {
-    const p = join(HERE, file);
+    const p = join(SRC_DIR, file);
     if (!existsSync(p)) throw new Error(`Missing freeze source file: ${p}`);
     hash.update(`source:${file}\n`);
     hash.update(readFileSync(p));
