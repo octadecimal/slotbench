@@ -6,7 +6,7 @@
 .conversation-attention > button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 14px; }
 .conversation-attention > button:not(.button) { font-size: var(--text-body); font-weight: 700; color: var(--workbench-warning); }
 .conversation-attention > button svg:last-child { margin-left: auto; }
-.conversation-attention ul { list-style: none; padding: 0 10px 10px; margin: 0; display: grid; gap: 4px; }
+.conversation-attention ul { list-style: none; padding: 0 10px 10px; margin: 0; display: grid; gap: 4px; max-height: min(220px, 30dvh); overflow: auto; }
 .conversation-attention li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--radius-control); background: var(--well); }
 .conversation-attention li > span { min-width: 0; overflow-wrap: anywhere; }
 .conversation-attention li .button { justify-self: end; }
