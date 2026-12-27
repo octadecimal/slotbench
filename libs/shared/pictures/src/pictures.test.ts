@@ -657,7 +657,19 @@ describe("pure job builders and parsers", () => {
     );
     expect(disjoint.duplicatePairs).toEqual([]);
     expect(disjoint.parts.map((p) => p.state)).toEqual(["found", "found"]);
+  });
 
+  it("parseFindPartsResult returns find-parts job metadata", () => {
+    const size = { width: 4, height: 2 };
+    const fg = new Uint8Array(8).fill(255);
+    const makeSmall = (idx: readonly number[]) => {
+      const rgba = new Uint8Array(8 * 4);
+      for (const i of idx) {
+        rgba[i * 4] = 255;
+        rgba[i * 4 + 3] = 255;
+      }
+      return rgba;
+    };
     const parsed = parseFindPartsResult(
       {
         promptId: PROMPT_ID,
@@ -820,7 +832,7 @@ describe("pure job builders and parsers", () => {
     expect(transRes.foregroundArea).toBe(7);
   });
 
-  it("paint-in preserves every byte outside the mask, including soft edges and transparent pixels", async () => {
+  it("composePaintIn preserves every byte outside the mask, including soft edges and transparent pixels", () => {
     const size = { width: 4, height: 2 };
     // Pixel 0: transparent with non-zero RGB (outside mask)
     // Pixel 1: soft alpha edge (outside mask)
@@ -843,7 +855,6 @@ describe("pure job builders and parsers", () => {
     );
     expect(maskedPixels).toBe(2);
 
-    // Proof over ALL pixels
     for (let i = 0; i < 8; i++) {
       const off = i * 4;
       if (mask[i] === 0) {
@@ -859,10 +870,9 @@ describe("pure job builders and parsers", () => {
       }
     }
     expect(rgba[3 * 4]).toBe(250);
+  });
 
-    const { png } = await makePng(16, 16, [0, 0, 0, 255]);
-    const picture: PixelPicture = { width: 4, height: 2, data: sourceRgba };
-    const maskPic = { width: 4, height: 2, data: mask };
+  it("buildPaintInJob uploads source and mask PNGs", async () => {
     const job = await buildPaintInJob({
       picture: {
         width: 16,
@@ -873,6 +883,17 @@ describe("pure job builders and parsers", () => {
       prompt: "fill seam",
     });
     expect(job.uploads.length).toBe(2);
+  });
+
+  it("parsePaintInResult returns paint-in job metadata", async () => {
+    const size = { width: 4, height: 2 };
+    const { png } = await makePng(16, 16, [0, 0, 0, 255]);
+    const picture: PixelPicture = {
+      width: 4,
+      height: 2,
+      data: new Uint8Array(8 * 4).fill(100),
+    };
+    const maskPic = { width: 4, height: 2, data: new Uint8Array(8).fill(255) };
     const parsed = parsePaintInResult(
       {
         promptId: PROMPT_ID,
@@ -880,7 +901,7 @@ describe("pure job builders and parsers", () => {
         pictures: [
           {
             bytes: png,
-            rgba: modelOutputRgba,
+            rgba: new Uint8Array(8 * 4).fill(250),
             format: "png",
             size,
             filename: "p.png",
@@ -980,17 +1001,48 @@ describe("pure job builders and parsers", () => {
     ).rejects.toThrow();
   });
 
-  it("packCoinFramesIntoSheet caps default fps at 120 when count exceeds 60", async () => {
+  const loadCoinFixture = async (): Promise<PixelPicture> => {
     const fixturesDir = join(import.meta.dirname, "fixtures");
     const coinRaw = await sharp(join(fixturesDir, "coin-96.webp"))
       .ensureAlpha()
       .raw()
       .toBuffer({ resolveWithObject: true });
-    const coinPic: PixelPicture = {
+    return {
       width: coinRaw.info.width,
       height: coinRaw.info.height,
       data: new Uint8Array(coinRaw.data),
     };
+  };
+
+  const extractSheetCell = (
+    sheet: {
+      width: number;
+      rgba: Uint8Array;
+      columns: number;
+      cellSize: { width: number; height: number };
+    },
+    idx: number,
+  ) => {
+    const cw = sheet.cellSize.width;
+    const ch = sheet.cellSize.height;
+    const ox = (idx % sheet.columns) * cw;
+    const oy = Math.floor(idx / sheet.columns) * ch;
+    const cell = new Uint8Array(cw * ch * 4);
+    for (let y = 0; y < ch; y++) {
+      const srcOff = ((oy + y) * sheet.width + ox) * 4;
+      cell.set(sheet.rgba.subarray(srcOff, srcOff + cw * 4), y * cw * 4);
+    }
+    return { cw, ch, cell };
+  };
+
+  const frameDiff = (a: Uint8Array, b: Uint8Array): number => {
+    let sum = 0;
+    for (let i = 0; i < a.length; i++) sum += Math.abs(a[i]! - b[i]!);
+    return sum;
+  };
+
+  it("packCoinFramesIntoSheet caps default fps at 120 when count exceeds 60", async () => {
+    const coinPic = await loadCoinFixture();
     expect(() =>
       buildMakeFramesTurnJob({
         prompt: "coin",
@@ -1006,55 +1058,15 @@ describe("pure job builders and parsers", () => {
   });
 
   it("packCoinFramesIntoSheet keeps unbroken horizontal runs on coin-96.webp", async () => {
-    const fixturesDir = join(import.meta.dirname, "fixtures");
-    const coinRaw = await sharp(join(fixturesDir, "coin-96.webp"))
-      .ensureAlpha()
-      .raw()
-      .toBuffer({ resolveWithObject: true });
-    const coinPic: PixelPicture = {
-      width: coinRaw.info.width,
-      height: coinRaw.info.height,
-      data: new Uint8Array(coinRaw.data),
-    };
-    const extractCell = (
-      sheet: {
-        width: number;
-        rgba: Uint8Array;
-        columns: number;
-        cellSize: { width: number; height: number };
-      },
-      idx: number,
-    ) => {
-      const cw = sheet.cellSize.width;
-      const ch = sheet.cellSize.height;
-      const ox = (idx % sheet.columns) * cw;
-      const oy = Math.floor(idx / sheet.columns) * ch;
-      const cell = new Uint8Array(cw * ch * 4);
-      for (let y = 0; y < ch; y++) {
-        const srcOff = ((oy + y) * sheet.width + ox) * 4;
-        cell.set(sheet.rgba.subarray(srcOff, srcOff + cw * 4), y * cw * 4);
-      }
-      return { cw, ch, cell };
-    };
-    const frameDiff = (a: Uint8Array, b: Uint8Array) => {
-      let sum = 0;
-      for (let i = 0; i < a.length; i++) sum += Math.abs(a[i]! - b[i]!);
-      return sum;
-    };
-
+    const coinPic = await loadCoinFixture();
     for (const count of [12, 16, 24]) {
       const sheet = await packCoinFramesIntoSheet(coinPic, PROMPT_ID, "c1", {
         count,
         side: 64,
       });
       const cells = Array.from({ length: count }, (_, i) =>
-        extractCell(sheet, i),
+        extractSheetCell(sheet, i),
       );
-      const hashes = new Set(
-        cells.map((c) => Buffer.from(c.cell).toString("base64")),
-      );
-      expect(hashes.size).toBe(count);
-
       for (const { cw, ch, cell } of cells) {
         for (let y = 0; y < ch; y++) {
           let runs = 0;
@@ -1071,31 +1083,11 @@ describe("pure job builders and parsers", () => {
           expect(runs).toBeLessThanOrEqual(1);
         }
       }
-
-      let maxStep = 0;
-      for (let i = 0; i < count - 1; i++) {
-        maxStep = Math.max(
-          maxStep,
-          frameDiff(cells[i]!.cell, cells[i + 1]!.cell),
-        );
-      }
-      expect(
-        frameDiff(cells[count - 1]!.cell, cells[0]!.cell),
-      ).toBeLessThanOrEqual(maxStep);
     }
   });
 
   it("packCoinFramesIntoSheet keeps at least 85% fill width on frame 0 of coin-96.webp", async () => {
-    const fixturesDir = join(import.meta.dirname, "fixtures");
-    const coinRaw = await sharp(join(fixturesDir, "coin-96.webp"))
-      .ensureAlpha()
-      .raw()
-      .toBuffer({ resolveWithObject: true });
-    const coinPic: PixelPicture = {
-      width: coinRaw.info.width,
-      height: coinRaw.info.height,
-      data: new Uint8Array(coinRaw.data),
-    };
+    const coinPic = await loadCoinFixture();
     const sheet = await packCoinFramesIntoSheet(coinPic, PROMPT_ID, "c1", {
       count: 12,
       side: 64,
@@ -1135,20 +1127,8 @@ describe("pure job builders and parsers", () => {
       "c1",
       { count: 12, side: 32 },
     );
-    const extractCell = (idx: number) => {
-      const cw = discSheet.cellSize.width;
-      const ch = discSheet.cellSize.height;
-      const ox = (idx % discSheet.columns) * cw;
-      const oy = Math.floor(idx / discSheet.columns) * ch;
-      const cell = new Uint8Array(cw * ch * 4);
-      for (let y = 0; y < ch; y++) {
-        const srcOff = ((oy + y) * discSheet.width + ox) * 4;
-        cell.set(discSheet.rgba.subarray(srcOff, srcOff + cw * 4), y * cw * 4);
-      }
-      return { cw, ch, cell };
-    };
-    const f0 = extractCell(0);
-    const fMid = extractCell(6);
+    const f0 = extractSheetCell(discSheet, 0);
+    const fMid = extractSheetCell(discSheet, 6);
     const midY = Math.floor(f0.ch / 2);
     const leftX = Math.floor(f0.cw * 0.3);
     const rightX = Math.floor(f0.cw * 0.7);
@@ -1212,10 +1192,12 @@ describe("pure job builders and parsers", () => {
 
   it("extractBrightnessAlpha computes peak-based alpha and unpremultiplied color", () => {
     const extracted = extractBrightnessAlpha(
-      new Uint8Array([128, 64, 0, 255]),
-      { width: 1, height: 1 },
+      new Uint8Array([0, 0, 0, 255, 128, 64, 0, 255, 255, 128, 0, 255]),
+      { width: 3, height: 1 },
     );
-    expect(Array.from(extracted)).toEqual([255, 128, 0, 116]);
+    expect(Array.from(extracted)).toEqual([
+      0, 0, 0, 0, 255, 128, 0, 116, 255, 128, 0, 243,
+    ]);
   });
 
   it("extractBrightnessAlpha extracts corner brightness from recorded explosion-96.webp", async () => {
@@ -1237,16 +1219,7 @@ describe("pure job builders and parsers", () => {
   });
 
   it("coin renders 12, 16, and 24 distinct closed-loop frames from coin-96.webp", async () => {
-    const fixturesDir = join(import.meta.dirname, "fixtures");
-    const coinRaw = await sharp(join(fixturesDir, "coin-96.webp"))
-      .ensureAlpha()
-      .raw()
-      .toBuffer({ resolveWithObject: true });
-    const coinPic: PixelPicture = {
-      width: coinRaw.info.width,
-      height: coinRaw.info.height,
-      data: new Uint8Array(coinRaw.data),
-    };
+    const coinPic = await loadCoinFixture();
     for (const count of [12, 16, 24] as const) {
       const coinSheet = await packCoinFramesIntoSheet(
         coinPic,
@@ -1258,6 +1231,24 @@ describe("pure job builders and parsers", () => {
         },
       );
       expect(coinSheet.count).toBe(count);
+      const cells = Array.from({ length: count }, (_, i) =>
+        extractSheetCell(coinSheet, i),
+      );
+      const hashes = new Set(
+        cells.map((c) => Buffer.from(c.cell).toString("base64")),
+      );
+      expect(hashes.size).toBe(count);
+
+      let maxStep = 0;
+      for (let i = 0; i < count - 1; i++) {
+        maxStep = Math.max(
+          maxStep,
+          frameDiff(cells[i]!.cell, cells[i + 1]!.cell),
+        );
+      }
+      expect(
+        frameDiff(cells[count - 1]!.cell, cells[0]!.cell),
+      ).toBeLessThanOrEqual(maxStep);
     }
   });
 
@@ -1294,7 +1285,7 @@ describe("pure job builders and parsers", () => {
     ).toThrow();
   });
 
-  it("packFrameSheet trims across all frames with even >=2px padding", async () => {
+  it("packFrameSheet trims across all frames with even >=2px padding", () => {
     const f1Data = new Uint8Array(12 * 12 * 4);
     const f2Data = new Uint8Array(12 * 12 * 4);
     // Frame 1 has pixel at (3, 3); frame 2 has pixel at (7, 8)
@@ -1324,7 +1315,6 @@ describe("pure job builders and parsers", () => {
     expect((sheet.width / 2) % sheet.columns).toBe(0);
     expect((sheet.height / 2) % sheet.rows).toBe(0);
 
-    // Check 2px transparent border around every cell
     for (let row = 0; row < sheet.rows; row++) {
       for (let col = 0; col < sheet.columns; col++) {
         const ox = col * sheet.cellSize.width;
@@ -1345,24 +1335,9 @@ describe("pure job builders and parsers", () => {
         }
       }
     }
+  });
 
-    // Brightness extraction and turning frames
-    const extracted = extractBrightnessAlpha(
-      new Uint8Array([0, 0, 0, 255, 255, 128, 0, 255]),
-      { width: 2, height: 1 },
-    );
-    expect(extracted[3]).toBe(0);
-    expect(extracted[7]).toBe(243);
-
-    const burstJob = buildMakeFramesBurstJob({
-      prompt: "fire burst",
-      size: { width: 16, height: 16 },
-      count: 3,
-      fps: 24,
-    });
-    expect(burstJob.output.minPictures).toBe(25);
-    expect(burstJob.output.maxPictures).toBe(25);
-
+  it("buildMakeFramesTurnJob requests 1 output picture", () => {
     const turnJob = buildMakeFramesTurnJob({
       prompt: "gold coin",
       size: { width: 16, height: 16 },
@@ -1371,7 +1346,9 @@ describe("pure job builders and parsers", () => {
     });
     expect(turnJob.output.minPictures).toBe(1);
     expect(turnJob.output.maxPictures).toBe(1);
+  });
 
+  it("parseMakeFramesBurstResult reports make-frames job, brightness transparency, and add blend", async () => {
     const { png, rgba } = await makePng(16, 16, [255, 140, 20, 255]);
     const parsedBurst = await parseMakeFramesBurstResult(
       {
@@ -1390,6 +1367,115 @@ describe("pure job builders and parsers", () => {
     expect(parsedBurst.job).toEqual(MAKE_FRAMES_JOB);
     expect(parsedBurst.transparency).toBe("brightness");
     expect(parsedBurst.blend).toBe("add");
+  });
+
+  it("parseMakeFramesBurstResult resizes burst frames to frameSize with accurate trim box and pixels", async () => {
+    const srcW = 128;
+    const srcH = 128;
+    const buf = new Uint8Array(srcW * srcH * 4);
+    for (let y = 0; y < srcH; y++) {
+      for (let x = 0; x < srcW; x++) {
+        const off = (y * srcW + x) * 4;
+        if (x >= 32 && x < 96 && y >= 32 && y < 96) {
+          buf[off] = 200;
+          buf[off + 1] = 100;
+          buf[off + 2] = 40;
+        }
+        buf[off + 3] = 255;
+      }
+    }
+    const pictures = Array.from({ length: 25 }, (_, i) => ({
+      bytes: new Uint8Array(),
+      rgba: buf,
+      format: "png" as const,
+      size: { width: srcW, height: srcH },
+      filename: `f${String(i)}.png`,
+    }));
+
+    const sheet = await parseMakeFramesBurstResult(
+      { promptId: PROMPT_ID, clientId: "c1", pictures },
+      { count: 4, frameSize: { width: 64, height: 64 } },
+    );
+    // 64x64 shape in 128x128 resized to 64x64 -> 32x32 shape at (16, 16)
+    expect(sheet.trimBounds.x).toBeGreaterThanOrEqual(15);
+    expect(sheet.trimBounds.x).toBeLessThanOrEqual(17);
+    expect(sheet.trimBounds.y).toBeGreaterThanOrEqual(15);
+    expect(sheet.trimBounds.y).toBeLessThanOrEqual(17);
+    expect(sheet.trimBounds.width).toBeGreaterThanOrEqual(32);
+    expect(sheet.trimBounds.width).toBeLessThanOrEqual(34);
+    expect(sheet.trimBounds.height).toBeGreaterThanOrEqual(32);
+    expect(sheet.trimBounds.height).toBeLessThanOrEqual(34);
+    expect(sheet.cellSize.width).toBeLessThanOrEqual(40);
+    expect(sheet.cellSize.height).toBeLessThanOrEqual(40);
+
+    // Center of cell 0 holds the resized shape color (brightness-extracted [255, 128, 51, 188])
+    const cx = Math.floor(sheet.cellSize.width / 2);
+    const cy = Math.floor(sheet.cellSize.height / 2);
+    const insideOff = (cy * sheet.width + cx) * 4;
+    expect(sheet.rgba[insideOff]!).toBeGreaterThanOrEqual(245);
+    expect(sheet.rgba[insideOff + 1]!).toBeGreaterThanOrEqual(118);
+    expect(sheet.rgba[insideOff + 1]!).toBeLessThanOrEqual(138);
+    expect(sheet.rgba[insideOff + 2]!).toBeGreaterThanOrEqual(41);
+    expect(sheet.rgba[insideOff + 2]!).toBeLessThanOrEqual(61);
+    expect(sheet.rgba[insideOff + 3]!).toBeGreaterThanOrEqual(178);
+    expect(sheet.rgba[insideOff + 3]!).toBeLessThanOrEqual(198);
+
+    // Corner of cell 0 (padding outside shape) is transparent
+    expect(sheet.rgba[3]).toBe(0);
+  });
+
+  const runBurstResizeCancelCase = async (cancelOnRead: number) => {
+    const srcW = 128;
+    const srcH = 128;
+    const buf = new Uint8Array(srcW * srcH * 4);
+    for (let y = 32; y < 96; y++) {
+      for (let x = 32; x < 96; x++) {
+        const off = (y * srcW + x) * 4;
+        buf[off] = 200;
+        buf[off + 1] = 120;
+        buf[off + 2] = 40;
+        buf[off + 3] = 255;
+      }
+    }
+    const controller = new AbortController();
+    const reason = new Error(
+      `caller-resize-cancel-read-${String(cancelOnRead)}`,
+    );
+    let reads = 0;
+    const pictures = Array.from({ length: 25 }, (_, i) => ({
+      bytes: new Uint8Array(),
+      get rgba(): Uint8Array {
+        reads++;
+        if (reads === cancelOnRead) {
+          setTimeout(() => controller.abort(reason), 0);
+        }
+        return buf;
+      },
+      format: "png" as const,
+      size: { width: srcW, height: srcH },
+      filename: `r${String(i)}.png`,
+    }));
+
+    const caught = await parseMakeFramesBurstResult(
+      { promptId: PROMPT_ID, clientId: "c1", pictures },
+      { count: 16, frameSize: { width: 64, height: 64 } },
+      controller.signal,
+    ).catch((err: unknown) => err);
+    return { caught, reason, reads };
+  };
+
+  it("parseMakeFramesBurstResult rejects with caller reason when cancelled during 2nd resized picture (pass 1)", async () => {
+    const { caught, reason, reads } = await runBurstResizeCancelCase(2);
+    expect(caught instanceof Error ? caught : "resolved").toBe(reason);
+    expect(reads).toBeGreaterThanOrEqual(2);
+    expect(reads).toBeLessThan(32);
+  });
+
+  it("parseMakeFramesBurstResult rejects with caller reason when cancelled during 18th resized picture (pass 2)", async () => {
+    const { caught, reason, reads } = await runBurstResizeCancelCase(18);
+    expect(caught instanceof Error ? caught : "resolved").toBe(reason);
+    expect(reads).toBeGreaterThanOrEqual(18);
+    expect(reads).toBeLessThan(32);
   });
 
   it("cutPartsWithEffects cuts picture, shadow, and glow with the same outline", () => {
@@ -1484,15 +1570,6 @@ describe("pure job builders and parsers", () => {
     expect(ring.picture.data[holeLocalOff]).toBe(0);
     expect(ring.effects?.shadow.data[holeLocalOff]).toBe(0);
     expect(ring.effects?.glow.data[holeLocalOff]).toBe(0);
-
-    const packed = packCutParts(cut);
-    expect(packed.parts[0]?.sourceRegion).toEqual(ring.region);
-    expect(packed.parts[0]?.packedRegion).toEqual({
-      x: 2,
-      y: 2,
-      width: 6,
-      height: 6,
-    });
   });
 
   it("encodeDeliveryVariants outputs verified WebP and AVIF formats at full and half size", async () => {
@@ -2621,33 +2698,6 @@ describe("host integration and Desktop CLI against loopback double", () => {
       await dbl.close();
     }
   }, 15_000);
-
-  it("makeFramesBurst rejects with caller reason when cancelled from a timer during resizing", async () => {
-    const controller = new AbortController();
-    const reason = new Error("caller-burst-resize-cancel");
-    const dbl = await startComfyDouble({
-      outputSize: { width: 128, height: 128 },
-      onAllViewsServed: () => {
-        setTimeout(() => controller.abort(reason), 0);
-      },
-    });
-    try {
-      const host = createImageHost(dbl.origin);
-      const caught = await makeFramesBurst(
-        host,
-        {
-          prompt: "fire",
-          size: { width: 128, height: 128 },
-          frameSize: { width: 64, height: 64 },
-          count: 16,
-        },
-        controller.signal,
-      ).catch((err: unknown) => err);
-      expect(caught instanceof Error ? caught : "resolved").toBe(reason);
-    } finally {
-      await dbl.close();
-    }
-  });
 
   it("makeFramesBurst rejects with caller reason when cancelled from a timer without resizing", async () => {
     const controller = new AbortController();

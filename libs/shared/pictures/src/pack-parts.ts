@@ -173,8 +173,10 @@ export function cutPartsWithEffects(
 }
 
 /**
- * Pack cut parts deterministically into one atlas with transparent padding around every part.
- * Matches `@slotbench/motion/build`'s region layout (`1px` border per side, `2px` between parts).
+ * Pack cut parts deterministically into one atlas on even coordinates with at least 2 px
+ * transparent borders around every part for half-size encoding, and return `packedById`
+ * `{ size, region }` entries to substitute into a `@slotbench/motion` rig in place of
+ * `buildRig`'s tighter regions.
  */
 export function packCutParts(parts: readonly CutPartPixels[]): PackedCutParts {
   if (parts.length === 0) {
