@@ -1,6 +1,6 @@
 # Mechanaria studio
 
-**Status:** complete
+**Status:** active
 **Area:** Mechanaria
 
 Proposed on Dec 25, 2026 from a design discussion with the owner. Merging this plan authorizes its slices, with the merge policies below. It replaces [Slice 15](mechanaria-engine.md#slice-15-studio-shell) of the engine plan. No slice authorizes a deployment, a server or repository setting, or a change in Scenaria's repository.
@@ -700,6 +700,23 @@ Rules:
 
 - The studio's tests may read and copy `game.json`, and never write it. A test that needs `edit` points `MECHANARIA_STUDIO_FILE` at a temporary copy.
 - A test that only made-up data can satisfy uses the stand-in studio, not the game.
+
+### Slice 16: Why a sound does not play
+
+- **Status:** proposed
+- **Depends on:** Slice 14
+- **Touches:** `libs/mechanaria/studio/editing/src/sounds/**`, `libs/mechanaria/studio/preview/**`, `libs/mechanaria/studio/views/sound-bank/**`, `libs/mechanaria/studio/views/inspector/**`, `apps/mechanaria/studio/**`
+
+**Outcome** When a sound's file cannot be loaded or decoded, the sound bank and the sound's panel say so.
+
+Today, pressing Play on such a sound does nothing that can be seen. [#719](https://github.com/octadecimal/slotbench/pull/719) names this as a known gap: "when a sound's file cannot be loaded or decoded, the preview reports nothing, so the button stays "Play" and the row gives no reason." The preview only logs it, once, as Slice 3b decided. A sound with no file at all already has its reason.
+
+The slice covers:
+
+- `SoundFiles` tells its readers which sounds could not be loaded or decoded.
+- The row in the bank and the sound's panel show the reason in the place and style of the one for a sound with no file. Play stays, so that the owner can try again after replacing the file.
+
+**Verify** A browser test answers one sound's file with an error and another with bytes that are no sound. Both show the reason after Play, in the bank and in the panel. After the file is good again, Play plays it and the reason is gone. The other sounds still play.
 
 ## The path to the full editor
 
