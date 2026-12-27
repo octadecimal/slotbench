@@ -140,7 +140,8 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
       return await read('/concepts/methods', MethodStatuses, AbortSignal.any([signal, AbortSignal.timeout(8000)]));
     } catch (error) {
       if (denied(error)) expire();
-      return { methods: SplitMethod.options.map(method => ({ method, status: 'unknown' as const })) };
+      return { methods: SplitMethod.options.map(method => ({ method, status: 'unknown' as const })),
+        ...(!session.localMaterialRouting && { checked: false }) };
     }
   }, [signal, expire]);
 

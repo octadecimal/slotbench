@@ -103,10 +103,10 @@ export function buildHandler(db: Database, root: string, guard: Guard, refuseWor
       if (!checkpoint.success) return { local: () => Promise.resolve({ kind: 'blocked' }) };
       const state = checkpoint.data;
       const count = subjects(approval).length;
-      if (refuseWords && (job.progress < 0.9 || db.read(tx => readJob(tx, job.projectId, job.id).result?.kind !== 'build'))) {
+      if (refuseWords && db.read(tx => readJob(tx, job.projectId, job.id).result?.kind !== 'build')) {
         return { local: () => Promise.resolve({
           kind: 'blocked',
-          message: 'This build paints each layer from words, which is no longer supported here. Explore variations to get a concept that splits.',
+          message: 'This build paints each layer from words, which is no longer supported here. Choose Edit plan, then Explore variations to get a concept that splits.',
         }) };
       }
       if (job.progress === 0) return { local: () => new Promise(resolve => {

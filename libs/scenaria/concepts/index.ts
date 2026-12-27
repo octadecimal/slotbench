@@ -203,7 +203,9 @@ export function confirm(tx: Transaction, project: Project, command: z.infer<type
   if (splits && !method) {
     throw new SplitRefused(isSplitPlan(plan)
       ? 'Choose how to split the picture.'
-      : 'This plan has separate props, so it can’t be built here. Explore variations to get a concept that splits.');
+      : current
+        ? 'This plan has separate props, so it can’t be built here. Choose Edit plan first, then Explore variations to get a concept that splits.'
+        : 'This plan has separate props, so it can’t be built here. Explore variations to get a concept that splits.');
   }
   if (current) {
     if (current.frozen.approval.approvalId !== plan.approvalId) throw new InvalidTransition();

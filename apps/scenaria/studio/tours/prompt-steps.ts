@@ -52,7 +52,7 @@ export const promptSteps: readonly Step[] = [
     ring: see => see.usable('confirmation') ? 'confirmation' : 'build-scene', ask: 'Choose Build Scene.',
     body: 'Build Scene asks before it starts. The build splits this picture into layers, so the scene keeps the concept’s look. ' +
       'A model makes up what was hidden, such as the scenery behind a lantern, so check there.',
-    note: 'Splitting the concept works only in the local app for now. The hosted app paints each layer again from words.',
+    note: 'Splitting the concept on the hosted app is off by default until enabled after owner approval.',
     act: [{ click: 'build-scene' }, { until: see => see.usable('confirm-build') }],
     done: see => fitted(see) && see.usable('confirmation') },
   // It waits for the scene, never for a stage of the build.

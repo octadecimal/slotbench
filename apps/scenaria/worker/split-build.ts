@@ -184,7 +184,7 @@ export function splitHandler(db: Database, root: string, guard: Guard, allowed: 
   return {
     input(job) {
       const { approval, method } = Task.parse(job.payload);
-      if (!allowed) return stop('Splitting a concept works only in the local app, and this worker isn’t set up for it.');
+      if (!allowed) return stop('Splitting a concept isn’t enabled on this worker.');
       const checkpoint = SplitProgress.safeParse(job.checkpoint);
       if (!checkpoint.success || checkpoint.data.method !== method || !canSplit(approval)) return stop();
       const progress = checkpoint.data;

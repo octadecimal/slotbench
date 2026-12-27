@@ -12,11 +12,12 @@ checks the unexpired reservation and frozen plan before it posts a stop.
 
 ## Splitting the concept
 
-Only the local app splits a concept, because the worker and the API each need
-their own grant. The worker's is `localMaterialRouting`, unless
-`splitConcepts: false` turns the split off for a trial. The API's is
-`checkModels`, the worker's check of a workflow's models, from the program that
-starts the app. The packaged servers pass neither.
+Splitting a concept requires explicit grants on both the worker and the API.
+The worker's grant is `splitConcepts` (default off; decoupled from
+`localMaterialRouting`, and disabled by `localControl` for the material trial).
+The API's grant is `checkModels` (local app) or `splitConcepts` (hosted
+private-dev opt-in, default off). When splitting is on, builds without a
+method are refused.
 
 Confirmation freezes the method and pins its workflows in the checkpoint, a
 `SplitProgress` from [the splits library](../../../libs/scenaria/splits/index.ts).

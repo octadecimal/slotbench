@@ -23,7 +23,8 @@ and D68 now say which scenes they describe, as the same plan sets out.
 
 - A **three-layer scene** is split from its concept.
 - A **scene with props** has separate foreground objects, each painted from
-  words. The hosted app keeps building these, and saved ones stay valid.
+  words. The hosted app keeps building these until its split settings are
+  switched on, and saved ones stay valid.
 
 The design is adopted before the app changes. The local app also builds scenes
 with props until
@@ -120,9 +121,9 @@ distinguishes five cases:
 *Approved with the plan, 26 December 2026.* All five cases need a selected
 prop. A three-layer scene has none, so it offers no prompted change, exact
 color, material change or drawn shape. They return with separate props. All
-three ways to split a concept (D15) use Kontext, so they run only in the local
-app. The hosted app keeps the plate-first build, which is the owner's
-[Decision 8](../../plans/concept-layers.md#decisions).
+three ways to split a concept (D15) use Kontext. The hosted app keeps the
+plate-first build under [Decision 8](../../plans/concept-layers.md#decisions)
+until the owner approves switching on its split settings.
 
 **D42 · Save and reopen before export.** The first batch ends when the
 artist can reopen the project in Scenerra and continue editing with the
@@ -344,8 +345,8 @@ props looked plainer than the concept, and the owner chose to split it instead.
 D15 had asked for a matched comparison before any reversal, and D10 now holds
 it. Its baseline was Build Scene as it ran, with no manual step.
 
-Plate-first production still describes the hosted app, saved scenes with props
-and, until Slice 8 merges, the local app. These rules stay for them:
+Plate-first production still describes saved scenes with props and, until its
+split settings are switched on, the hosted app. These rules stay for them:
 
 - Give each layer only the part of the written direction that it should paint.
   In a [matched comparison](../journey-verification.md#layer-direction-comparison--24-december-2026)

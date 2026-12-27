@@ -40,8 +40,8 @@ type Props = {
   modal?: boolean;
 };
 
-function Confirmation({ plan, title, newBuild, splits, refused, modal, cancel, approve }: {
-  plan: Plan; title: string; newBuild: boolean; splits: Splits | undefined; refused: string | undefined; modal: boolean;
+function Confirmation({ plan, title, newBuild, splits, refused, sent, modal, cancel, approve }: {
+  plan: Plan; title: string; newBuild: boolean; splits: Splits | undefined; refused: string | undefined; sent: boolean; modal: boolean;
   cancel: () => void; approve: (method?: SplitMethod) => void;
 }) {
   const prefix = useId();
@@ -87,9 +87,9 @@ function Confirmation({ plan, title, newBuild, splits, refused, modal, cancel, a
         + 'The concept sets the visual direction. Final layers may differ.'}
     </p>}
     {newBuild && !split && <p id={words} className="cr-note">
-      {splits ? 'This plan has separate props from before the app could split a concept, so it can’t be built here. '
-        + 'Explore variations to get a concept that splits.'
-        : 'This build paints each layer again from words. Splitting the concept itself isn’t enabled here yet.'}
+      {splits ? `This plan has separate props from before the app could split a concept, so it can’t be built here. ${sent ? 'Choose Edit plan first, then ' : ''}Explore variations to get a concept that splits.`
+        : 'This build paints each layer again from words. Splitting the concept itself works only in the local app for now, '
+        + 'because the hosted app isn’t licensed for one of its image models yet.'}
     </p>}
     {refused && <FieldError id={prefix + '-refused'}>{`The build didn’t start. ${refused}`}</FieldError>}
     {split && splits && <SplitChoice splits={splits} choice={choice} />}
@@ -272,7 +272,7 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
         toggleEdit={() => { setEditing(!editing); setCompare(false); }}
         invalid={!valid} selected={active} select={select} edit={edit} /></div>}
     />
-    {confirmation && !stale && <Confirmation plan={confirmation} title={title} newBuild={newBuild} splits={splits} refused={error} modal={modal}
+    {confirmation && !stale && <Confirmation plan={confirmation} title={title} newBuild={newBuild} splits={splits} refused={error} sent={sent} modal={modal}
       cancel={dismiss} approve={method => { void approve(method); }} />}
   </main>;
 }
