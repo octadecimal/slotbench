@@ -155,16 +155,40 @@ void test('deduplicates concurrent and sequential retries before file creation a
   assert.ok(afterFiles.every(name => !name.startsWith('quarantine-')));
   assert.equal(f.worker.read(tx => listProjects(tx, f.owner)).length, 2);
 
-  // Reusing the same requestId for another concept or project creation conflicts.
-  const otherConcept = bodyOf(await f.request('/concepts', {
-    requestId: 'other-seed', payload: { ...conceptPayload, prompt: 'Different prompt' },
+  // Reusing the same requestId for another concept or project creation conflicts,
+  // even when prompt and dimensions match.
+  const samePromptConcept = bodyOf(await f.request('/concepts', {
+    requestId: 'other-seed', payload: conceptPayload,
   }), StartedConcept);
   await runTurn(f.worker, provider, conceptHandler(f.worker, f.artworkRoot, true));
-  const otherState = bodyOf(await f.request(`/projects/${otherConcept.project.projectId}/concepts`), ConceptState);
+  const otherState = bodyOf(await f.request(`/projects/${samePromptConcept.project.projectId}/concepts`), ConceptState);
   const otherConceptId = otherState.directions[0]!.plan.conceptId;
-  assert.equal((await f.request(`/projects/${otherConcept.project.projectId}/concepts/project`, {
+  assert.equal((await f.request(`/projects/${samePromptConcept.project.projectId}/concepts/project`, {
     requestId: 'dup-req', conceptId: otherConceptId,
   })).statusCode, 409);
+
+  // Reusing a requestId from normal POST /concepts (with matching prompt and dimensions) also conflicts.
+  assert.equal((await f.request(`/projects/${f.source.projectId}/concepts/project`, {
+    requestId: 'other-seed', conceptId: f.conceptId,
+  })).statusCode, 409);
+
+  // Concurrent requests with the same requestId but different source concepts: one succeeds, the other conflicts.
+  const [c1, c2] = await Promise.all([
+    f.request(`/projects/${f.source.projectId}/concepts/project`, { requestId: 'race-diff', conceptId: f.conceptId }),
+    f.request(`/projects/${samePromptConcept.project.projectId}/concepts/project`, { requestId: 'race-diff', conceptId: otherConceptId }),
+  ]);
+  assert.deepEqual([c1.statusCode, c2.statusCode].sort(), [201, 409]);
+
+  // Identical retry after server restart still deduplicates without creating files.
+  const reconnect = await f.disconnect();
+  await reconnect(true, true);
+  const afterRestartFiles = await readdir(f.artworkRoot);
+  const afterRestart = await f.request(`/projects/${f.source.projectId}/concepts/project`, {
+    requestId: 'dup-req', conceptId: f.conceptId,
+  });
+  assert.equal(afterRestart.statusCode, 201);
+  assert.deepEqual(afterRestart.json(), first.json());
+  assert.deepEqual(await readdir(f.artworkRoot), afterRestartFiles);
 });
 
 void test('denies unauthenticated, cross-account, and split-disabled requests without side effects', async t => {

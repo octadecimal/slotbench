@@ -18,7 +18,11 @@ export function conceptController(
   artworkRoot?: string,
 ) {
   const store = artworkRoot ? artworkStore(db, artworkRoot) : undefined;
-  const inflight = new Map<string, Promise<Awaited<ReturnType<typeof newProjectFromConcept>>>>();
+  const inflight = new Map<string, {
+    sourceProjectId: string;
+    conceptId: string;
+    promise: Promise<Awaited<ReturnType<typeof newProjectFromConcept>>>;
+  }>();
   function project(tx: Snapshot, req: FastifyRequest, id: string) {
     const owner = requireAccount(tx, req);
     const result = Id.safeParse(id).success && ownedProject(tx, owner.id, id);
@@ -101,14 +105,20 @@ export function conceptController(
           throw error;
         }
       };
-      const existing = inflight.get(key);
-      if (existing) return run(existing);
+      let existing = inflight.get(key);
+      while (existing) {
+        if (existing.sourceProjectId === id && existing.conceptId === input.conceptId) {
+          return run(existing.promise);
+        }
+        try { await existing.promise; } catch { /* Previous attempt failed; re-check before starting. */ }
+        existing = inflight.get(key);
+      }
       const task = newProjectFromConcept(db, store, account.id, id, input);
-      inflight.set(key, task);
+      inflight.set(key, { sourceProjectId: id, conceptId: input.conceptId, promise: task });
       try {
         return await run(task);
       } finally {
-        if (inflight.get(key) === task) inflight.delete(key);
+        if (inflight.get(key)?.promise === task) inflight.delete(key);
       }
     }
   }

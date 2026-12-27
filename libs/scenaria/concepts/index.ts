@@ -287,15 +287,21 @@ export async function newProjectFromConcept(
       : { id: 'flux-concept', version: 'v1' } as const;
     const dimensions = draft.plan.source;
     const payload = ConceptRequest.parse({ kind: 'concept', prompt, references: [], dimensions });
-    const prior = tx.get(`SELECT p.id AS projectId, s.id AS sceneId, p.name
+      const prior = tx.get(`SELECT p.id AS projectId, s.id AS sceneId, p.name
       FROM projects p JOIN scenes s ON s.project_id = p.id WHERE p.owner_id = ? AND p.request_id = ?`,
     ownerId, requestId);
     if (prior) {
       const project = Project.parse(prior);
       const priorJob = jobByRequest(tx, project.projectId, requestId);
       const priorReq = priorJob && tx.get('SELECT initial_project FROM concept_requests WHERE job = ?', priorJob.id);
+      const priorDraft = priorJob && tx.get(
+        "SELECT concept FROM concept_drafts WHERE project = ? AND draft ->> '$.jobId' = ?",
+        project.projectId, priorJob.id,
+      );
+      const priorArt = priorDraft && findArtwork(tx, project.projectId, String(priorDraft.concept));
       if (!priorJob || !priorReq || priorReq.initial_project !== project.projectId
-        || priorJob.state !== 'completed' || !isDeepStrictEqual(priorJob.payload, payload)) {
+        || priorJob.state !== 'completed' || !isDeepStrictEqual(priorJob.payload, payload)
+        || !isDeepStrictEqual(priorArt?.settings.copiedFrom, { projectId: sourceProjectId, conceptId })) {
         throw new RequestConflict();
       }
       return { existing: { project, job: readJob(tx, project.projectId, priorJob.id) } };
@@ -321,7 +327,7 @@ export async function newProjectFromConcept(
     provider: sourceArtwork.provider,
     model: sourceArtwork.model,
     workflow: sourceArtwork.workflow,
-    settings: sourceArtwork.settings,
+    settings: { ...sourceArtwork.settings, copiedFrom: { projectId: sourceProjectId, conceptId } },
     references: [],
     derivatives: [],
   };
