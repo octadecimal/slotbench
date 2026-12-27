@@ -46,6 +46,8 @@ export type SplitModelOptions = {
   keepsObjects?: boolean;
   /** Finds the reels only while an object is still in the picture. */
   needsObjects?: boolean;
+  /** The color that a fill paints, when it isn't what belongs there. */
+  fills?: Color;
 };
 
 export const near = (a: ArrayLike<number>, b: readonly number[], by = 8) => b.every((value, i) => Math.abs(a[i]! - value) <= by);
@@ -103,7 +105,8 @@ export function splitModel(db: ReturnType<typeof openDatabase>, resolve: JobLaye
     const size = operation.dimensions;
     if (operation.kind === 'inpaint') {
       const { prompt, regions } = operation;
-      const at = prompt.includes('panel surface') ? () => panel : / rail | in it run on /.test(prompt) ? base() : scenery;
+      const { fills } = options;
+      const at = fills ? () => fills : prompt.includes('panel surface') ? () => panel : / rail | in it run on /.test(prompt) ? base() : scenery;
       const painted = new Uint8Array(source), whole = paintSplit(size, at);
       for (const { x, y, width, height } of regions) for (let row = y; row < y + height; row++) {
         const from = (row * size.width + x) * 4;

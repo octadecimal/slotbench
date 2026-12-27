@@ -240,6 +240,40 @@ void test('an edge is corrected from marks on the scene as it is shown, without 
   assert.equal((await ask({ requestId: 'long', revisionId: (await scene()).revisionId, marks: [long] })).statusCode, 201);
 });
 
+void test('a fill is asked for where something is hidden, and refused with the reason before a job starts', async t => {
+  const f = await setup(t);
+  const path = '/projects/' + f.project.projectId + '/splits';
+  const list = async () => bodyOf(await f.request(path), FinishedSplits);
+  assert.equal((await f.confirm('combined')).statusCode, 201);
+  while (!(await list()).splits.length) assert.ok(await f.turn());
+  const { scene: { revisionId } } = z.object({ scene: BuiltScene }).parse((await f.request('/projects/' + f.project.projectId + '/scene')).json());
+  const mark = (x: number, y: number) => ({ mode: 'keep', radius: 5, points: [{ x, y }, { x, y: y + 40 }] });
+  const marked = { requestId: 'fill', revisionId, layer: 'frame', fill: true, marks: [mark(122, 200)] };
+  const ask = (change: object) => f.request(path + '/repairs', { ...marked, ...change });
+  const jobs = () => f.worker.read(tx => tx.get('SELECT count(*) AS n FROM worker_jobs'))!.n;
+  const before = jobs();
+  const stranger = await f.signIn('other'), guest = await f.guest();
+  // Who asks is checked before what they ask.
+  for (const body of [marked, { nothing: true }]) {
+    assert.equal((await stranger.request(path + '/repairs', body)).statusCode, 404);
+    assert.equal((await guest(path + '/repairs', body)).statusCode, 401);
+  }
+  for (const wrong of [{ layer: 'foreground' }, { layer: 'reels' }, { layer: 'panel', fill: undefined }, { fill: 'yes' }]) assert.equal((await ask(wrong)).statusCode, 400);
+  // The left rail above the object shows in the scene. A Remove mark alone asks for nothing.
+  for (const marks of [[mark(122, 90)], [{ ...mark(122, 200), mode: 'remove' }]]) {
+    const refused = await ask({ marks });
+    assert.equal(refused.statusCode, 400);
+    assert.match(bodyOf(refused, refusal).message, /^Nothing hidden is marked\./);
+  }
+  assert.equal((await ask({ revisionId: 'gone' })).statusCode, 404);
+  assert.equal(jobs(), before);
+  const started = await ask({});
+  assert.equal(started.statusCode, 201);
+  assert.equal(bodyOf(await ask({}), JobView).id, bodyOf(started, JobView).id, 'a lost reply');
+  while (!(await list()).repairs.length) assert.ok(await f.turn());
+  assert.deepEqual((await list()).repairs.map(({ layer, fill }) => [layer, fill]), [['frame', true]]);
+});
+
 void test('the hosted app refuses to split a scene again', async t => {
   const f = await setup(t, { local: false });
   const refused = await f.request('/projects/' + f.project.projectId + '/splits', { requestId: 'again', method: 'combined' });
