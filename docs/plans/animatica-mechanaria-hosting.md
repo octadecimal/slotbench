@@ -56,7 +56,14 @@ Everything from here on is proposed. Merging the plan approves it.
 
 ### Accounts and sessions
 
-- **The list** is one file for each app, with a username and a password hash on each line. Only root reads it. systemd hands the service a private copy at start.
+- **The list** is one file for each app, `accounts`, with one line for each person:
+
+  ```text
+  <username>:scrypt:32768:8:3:<salt>:<hash>
+  ```
+
+  A username is 1 to 32 characters from `a-z`, `0-9` and `-`. The salt has 16 bytes and the hash 32, both in base64url without padding. A line that does not fit stops the start.
+- **Two systemd credentials** hand the service private copies at start: `accounts`, and `session-key` with 32 random bytes. The service reads them from `$CREDENTIALS_DIRECTORY`. The files are in `/etc/slotbench-apps/<app>/` under the same names, and only root reads them.
 - **The hash** is scrypt from Node: N 32768, r 8, p 3, and `maxmem` 64 MiB. Node refuses these numbers with its usual limit of 32 MiB. One check takes about 0.2 s and 32 MB. One runs at a time, four wait, and the next gets 429.
 - **The cookie** is `__Host-animatica` or `__Host-mechanaria`, with `Secure`, `HttpOnly`, `SameSite=Strict` and `Path=/`. It holds the username and the end, 7 days later, with an HMAC signature. The password hash goes into the signature and never into the cookie. So setting a password again, or removing a person, ends all sessions of that person.
 - **A write** needs `Content-Type: application/json` and an `Origin` that is exactly the app's own. Without an `Origin` it is refused.
@@ -68,10 +75,10 @@ Everything from here on is proposed. Merging the plan approves it.
 
 ### Where the sign-in screens plug in
 
-The [sign-in page work](#decisions) builds a page for each product and nothing behind it. This plan needs three things from it:
+The [sign-in page work](#decisions) builds a page for each product and nothing behind it. It has confirmed the three things that this plan needs:
 
 1. One component for each product that can be imported. It takes `signIn(username, password)`, which answers `signed-in`, `wrong`, `too-many` or `no-answer`.
-2. Animatica's page is outside the held editor. Mechanaria's fits [its table of libraries](../../libs/mechanaria/tools/src/libraries.ts), in the studio app or as one of its views.
+2. Animatica's page is in `apps/animatica/hosted`, outside the held editor. Mechanaria's fits [its table of libraries](../../libs/mechanaria/tools/src/libraries.ts), in the studio app or as one of its views.
 3. Both stay out of `libs/shared/ui`, where a change counts as a new Emotiona version.
 
 ### The studio online
@@ -98,7 +105,7 @@ The [sign-in page work](#decisions) builds a page for each product and nothing b
 | `libs/shared/hosted-app/server` | What goes on the server: the installer, the receiver, the account command and the units |
 | `apps/mechanaria/server` | One more start file, which joins the shared server and the game's server |
 | `apps/mechanaria/studio` | One more page, built on its own, with the sign-in and the start page |
-| `apps/animatica/hosted` | Animatica's start file and its plain page. It stays apart from the held editor's files |
+| `apps/animatica/hosted` | Animatica's sign-in page, start file and plain page. It stays apart from the held editor's files |
 
 Mechanaria needs no new kind of library. Its server app may not import its studio or client, so the packing target names their builds in `dependsOn`. An `implicitDependencies` entry would make a circle, because the client already names the server there. Packing uses the Vite that the workspace has, so no new package comes in.
 
@@ -110,12 +117,13 @@ Mechanaria needs no new kind of library. Its server app may not import its studi
 | Address on the server itself | `127.0.0.1:3200` | `127.0.0.1:3201` |
 | Releases, the live one and the one before | `/opt/slotbench-apps/animatica` | `/opt/slotbench-apps/mechanaria` |
 | Accounts and signing key, root only | `/etc/slotbench-apps/animatica` | `/etc/slotbench-apps/mechanaria` |
-| Limits | 256 MB, one core, low priority | The same |
+| Limits | 256 MB, no swap, one core, low priority | The same |
 
 - **Users:** systemd gives each service a user of its own while it runs. The only new account is `slotbench-apps-deploy`. Its one command starts the receiver, and its `sudo` rule allows no arguments. The first line of the request names the app, and the receiver knows only these two.
 - **Closed off as Scenaria's service is:** systemd owns the port, the process has no network and cannot connect out, and the disk is read-only. Mechanaria's journal holds a Unix socket as its lock, so its unit must allow that kind.
-- **The tunnel** is a new one, `slotbench-apps`, in its own service with 128 MB of its own and its state on port 3202. A change to the existing tunnel would restart Emotiona's.
-- **Node** is a copy in `/opt/slotbench-apps/node`, at the version in `.nvmrc`.
+- **The tunnel** is a new one, `slotbench-apps`, in its own service with 128 MB of its own, no swap, and its state on port 3202. A change to the existing tunnel would restart Emotiona's.
+- **No swap** is `MemorySwapMax=0` in all three units. At 256 MB Mechanaria then restarts cleanly, and none of them takes swap that Emotiona counts on.
+- **Node** is in `/opt/slotbench-apps/node`. The installer copies it from `/opt/scenaria-dev/node`, or in CI from a folder that it is given. It stops when the version is not the one in `.nvmrc`.
 - **Logs:** `journalctl -u mechanaria` and `journalctl -u animatica`.
 - **No backups.** Nothing on the server is anybody's work. A backup becomes necessary on the day that changes.
 - **Going back:** a release that does not answer with its commit within 25 seconds is replaced by the one before. A bad release that does answer is reverted on `main`. Until then the app can be [taken offline](#take-an-app-offline-or-remove-everything).
@@ -132,7 +140,7 @@ Mechanaria needs no new kind of library. Its server app may not import its studi
 | App | A change here on `main` deploys it |
 | --- | --- |
 | Mechanaria | `apps/mechanaria/`, `libs/mechanaria/`, `libs/shared/scene/`, and `src/` and `package.json` in `libs/shared/hosted-app`, `libs/shared/ui` and `libs/shared/emotiona-consumer` |
-| Animatica | `apps/animatica/hosted/`, the folder of its sign-in page, and `src/` and `package.json` in `libs/shared/hosted-app` |
+| Animatica | `apps/animatica/hosted/`, and `src/` and `package.json` in `libs/shared/hosted-app` |
 
 - **A test compares each list with Nx's graph,** so that a new dependency cannot be forgotten.
 - **Emotiona and Scenaria:** no file in these slices is in Scenaria's list or in [Emotiona's version rule](../../apps/emotiona/release-rule.json). A later change to `libs/shared/scene` will deploy Mechanaria beside Scenaria, and one to `libs/shared/ui/src` will do so beside Emotiona. The run summary names every product that a merge deploys.
@@ -143,12 +151,12 @@ Mechanaria needs no new kind of library. Its server app may not import its studi
 | Slice | Waits for | Code lines, without tests |
 | --- | --- | --- |
 | 1. The shared server | Nothing | 300 |
-| 2. Pack, receive and install | Nothing | 600, more than half of it adapted from Scenaria |
+| 2. Pack, receive and install | 1 | 600, more than half of it adapted from Scenaria |
 | 3. The studio saves in the browser | Its small mockup | 250 |
-| 4. Mechanaria online | 1, 2, 3, and Mechanaria's sign-in page | 400 |
-| 5. Animatica online | 1, 2, and Animatica's sign-in page | 150 |
+| 4. Mechanaria online | 2, 3, and Mechanaria's sign-in page | 400 |
+| 5. Animatica online | 2, and Animatica's sign-in page | 150 |
 
-Slices 1, 2 and 3 can start at once. Slices 4 and 5 can go in either order. Three small mockups wait for the owner, and one review can cover them: the studio's two buttons, Mechanaria's start page and Animatica's plain page.
+Slices 1 and 3 can start at once. Slice 2 follows Slice 1, because both write the shared project's files. Slices 4 and 5 can go in either order. Three small mockups wait for the owner, and one review can cover them: the studio's two buttons, Mechanaria's start page and Animatica's plain page.
 
 **Overlaps, none of them a dependency.** The held Animatica draft and [Scenaria's shared interface](scenaria-shared-ui.md) Slice 1 also edit `route-table.mjs`. [Mechanaria studio](mechanaria-studio.md) Slice 16 changes other parts of the studio. When Mechanaria starts to use `libs/shared/motion`, from [Animatica foundation](animatica-foundation.md) Slice 12, the graph test asks for it in the list.
 
@@ -175,6 +183,7 @@ The slice covers:
 
 - **Status:** proposed
 - **Merge:** after testing
+- **Depends on:** Slice 1
 - **Risk:** security
 - **Touches:** `libs/shared/hosted-app/**`, `.github/workflows/ci.yml`, `scripts/ci/**`, `deploy/vps/README.md`, `pnpm-lock.yaml`
 
@@ -184,13 +193,13 @@ The slice covers:
 
 - Packing one server file and the pages into a ZIP, with the commit and its origin.
 - The receiver, from Scenaria's: lock, limits, digest, origin, order, switch, health and return. It drops the database and the native packages.
-- `install.sh`, which runs once, as Scenaria's does. It refuses names that exist, and starts nothing. The units wait quietly until a release exists.
-- `account <app> <username>`, which asks for a password twice, wants at least 15 characters, and restarts that app if it runs.
+- `install.sh <public key> [<Node folder>]`, which runs once, as Scenaria's does. It copies Node, makes an empty list and a session key for each app, refuses names that exist, and starts nothing. The units wait quietly until a release exists.
+- `account <app> <username>`, which asks for a password twice, wants at least 15 characters, writes the line above, and restarts that app if it runs. A test signs in with its line through Slice 1's code.
 - The deploy action beside these scripts, the `hosted_release` job, and an empty table in `route-table.mjs` with one row to come for each app.
 - Unix line ends for scripts and units, also from a Windows checkout, set in this folder.
 - The guide, with the runbook from this plan and how to replace the receiver later. Rows for these apps in the [shared server's table](../../deploy/vps/README.md#shared-server).
 
-**Verify** In `hosted_release`: install, add a person, send a release, send a broken one and see the old one answer, send an older one and see it refused, activate one app while the other keeps its process, then remove everything with the guide's own lines and compare with before. Every refusal has a test. `corepack pnpm check` still works on Windows. An independent security review passes. The owner reads the runbook.
+**Verify** In `hosted_release`: refuse a wrong Node, install, add a person, send a release, send a broken one and see the old one answer, send an older one and see it refused, activate one app while the other keeps its process, then remove everything with the guide's own lines and compare with before. Every refusal has a test. `corepack pnpm check` still works on Windows. An independent security review passes. The owner reads the runbook.
 
 ### Slice 3: The studio saves in the browser
 
@@ -280,9 +289,9 @@ ssh <server> 'free -m; df -h /opt; systemctl show emotiona emotiona-dev scenaria
 
    ```sh
    d=$(ssh <server> 'mktemp -d') &&
-     git archive <reviewed commit> libs/shared/hosted-app/server | ssh <server> "tar -x -C '$d'" &&
+     git archive <reviewed commit> .nvmrc libs/shared/hosted-app/server | ssh <server> "tar -x -C '$d'" &&
      scp "<private folder>/slotbench-apps-deploy.pub" "<server>:$d/deploy.pub" &&
-     ssh -t <server> "cd '$d/libs/shared/hosted-app/server' && sudo ./install.sh '$d/deploy.pub'; rc=\$?; rm -rf '$d'; exit \$rc"
+     ssh -t <server> "cd '$d/libs/shared/hosted-app/server' && sudo bash ./install.sh '$d/deploy.pub'; rc=\$?; rm -rf '$d'; exit \$rc"
    ```
 
 3. Add yourself. Use a new password from your password manager for each app, not `test`, because these addresses are public:
@@ -386,13 +395,19 @@ gh secret set DEPLOY_SSH_KEY --repo $repo --env slotbench-apps < "<private folde
    curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' 'https://www.<name>/x?y=1'
    ```
 
-4. Set the switch, `MECHANARIA_DEPLOY_ENABLED` for gate 5 or `ANIMATICA_DEPLOY_ENABLED` for gate 6:
+4. **SSL/TLS > Edge Certificates**: turn on **Always Use HTTPS**. This must answer with 301 and `https://<name>/x?y=1`:
+
+   ```sh
+   curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' 'http://<name>/x?y=1'
+   ```
+
+5. Set the switch, `MECHANARIA_DEPLOY_ENABLED` for gate 5 or `ANIMATICA_DEPLOY_ENABLED` for gate 6:
 
    ```sh
    gh variable set MECHANARIA_DEPLOY_ENABLED --repo octadecimal/slotbench --body true
    ```
 
-5. Merge the slice that you have tested. That run sends the first release. If the slice was merged before, run all jobs of the newest `main` run that packed this app again, with `gh run rerun <run ID>`.
+6. Merge the slice that you have tested. That run sends the first release. If the slice was merged before, run all jobs of the newest `main` run that packed this app again, with `gh run rerun <run ID>`.
 
 - **Check:** the deploy job is green, and `https://<name>/healthz` shows the commit. Sign in with a wrong password and then the right one, on a computer and a phone. Then read the memory in use:
 
@@ -400,7 +415,7 @@ gh secret set DEPLOY_SSH_KEY --repo $repo --env slotbench-apps < "<private folde
   ssh <server> 'systemctl show mechanaria animatica slotbench-apps-tunnel -p Id -p MemoryCurrent -p MemoryPeak'
   ```
 
-- **Way back:** delete the switch and take the app offline, as below. Then delete the two records and the rule.
+- **Way back:** delete the switch and take the app offline, as below. Then delete the two records and the rule. **Always Use HTTPS** can stay on.
 
 ### Take an app offline, or remove everything
 
