@@ -183,10 +183,9 @@ void test('local and hosted APIs default to v1, opt into v2 independently, prese
     db: localDb, origin: localOrigin, key: Buffer.alloc(32, 5),
     artworkRoot: localArt, buildEnabled: true, splitConcepts: true, guidedConcepts: true,
   });
-  let localOffApi: Awaited<ReturnType<typeof createApi>> | undefined;
+  const cleanupApis: Awaited<ReturnType<typeof createApi>>[] = [localApi];
   t.after(async () => {
-    await localOffApi?.close();
-    await localApi.close();
+    for (const api of cleanupApis.reverse()) await api.close();
     localDb.close();
     localDir.remove();
   });
@@ -217,10 +216,11 @@ void test('local and hosted APIs default to v1, opt into v2 independently, prese
   assert.deepEqual(artV2.settings.guide, conceptGuideSpec);
 
   // 3. Copy-from-v2 with switch OFF (reconciled with #791 newProjectFromConcept + retry safety).
-  localOffApi = await createApi({
+  const localOffApi = await createApi({
     db: localDb, origin: localOrigin, key: Buffer.alloc(32, 6),
     artworkRoot: localArt, buildEnabled: true, splitConcepts: true, guidedConcepts: false,
   });
+  cleanupApis.push(localOffApi);
   const reqOff = await signedInClient(localOffApi, localOrigin);
 
   const copied = StartedConcept.parse((await reqOff(
@@ -680,7 +680,7 @@ void test('genuine staged removals drop 100% of +16 board illumination (includin
     pDisk = stagesLeft(pDisk, next);
   }
   assert.ok(savedPics?.taken, 'taken mask persisted in checkpoint across worker restarts');
-  const finalLoaded = await readState(store, projectId, savedPics!);
+  const finalLoaded = await readState(store, projectId, savedPics);
   const { layers: diskLayers } = assembleLayers(finalLoaded.state, concept, full);
   assert.deepEqual(diskLayers.foreground, memLayers.foreground, 'restarted foreground byte-identical to in-memory run');
   assert.deepEqual(diskLayers.background, memLayers.background, 'restarted background byte-identical to in-memory run');

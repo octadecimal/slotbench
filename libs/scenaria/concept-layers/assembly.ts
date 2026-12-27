@@ -45,20 +45,42 @@ export function blur(plane: Float32Array, { width, height }: Dimensions, sigma: 
   const kernel = Float32Array.from({ length: radius + 1 }, (_, i) => Math.exp(-i * i / (2 * sigma * sigma)));
   const total = kernel.reduce((sum, value, i) => sum + (i ? 2 : 1) * value, 0);
   kernel.forEach((value, i) => { kernel[i] = value / total; });
+  const k0 = kernel[0]!;
   const pass = (from: Float32Array, length: number, lines: number, step: number, next: number) => {
     const to = new Float32Array(from.length);
     const mirror = (i: number) => {
       const at = i < 0 ? -i : i >= length ? 2 * length - 2 - i : i;
       return Math.min(length - 1, Math.max(0, at));
     };
-    for (let line = 0; line < lines; line++) for (let i = 0; i < length; i++) {
+    const safeStart = Math.min(radius, length);
+    const safeEnd = Math.max(safeStart, length - radius);
+    for (let line = 0; line < lines; line++) {
       const base = line * next;
-      let sum = from[base + i * step]! * kernel[0]!;
-      for (let k = 1; k <= radius; k++) {
-        const a = i >= k ? i - k : mirror(i - k), b = i + k < length ? i + k : mirror(i + k);
-        sum += (from[base + a * step]! + from[base + b * step]!) * kernel[k]!;
+      for (let i = 0; i < safeStart; i++) {
+        let sum = from[base + i * step]! * k0;
+        for (let k = 1; k <= radius; k++) {
+          const a = i >= k ? i - k : mirror(i - k), b = i + k < length ? i + k : mirror(i + k);
+          sum += (from[base + a * step]! + from[base + b * step]!) * kernel[k]!;
+        }
+        to[base + i * step] = sum;
       }
-      to[base + i * step] = sum;
+      for (let i = safeStart; i < safeEnd; i++) {
+        const at = base + i * step;
+        let sum = from[at]! * k0;
+        for (let k = 1; k <= radius; k++) {
+          const off = k * step;
+          sum += (from[at - off]! + from[at + off]!) * kernel[k]!;
+        }
+        to[at] = sum;
+      }
+      for (let i = safeEnd; i < length; i++) {
+        let sum = from[base + i * step]! * k0;
+        for (let k = 1; k <= radius; k++) {
+          const a = i >= k ? i - k : mirror(i - k), b = i + k < length ? i + k : mirror(i + k);
+          sum += (from[base + a * step]! + from[base + b * step]!) * kernel[k]!;
+        }
+        to[base + i * step] = sum;
+      }
     }
     return to;
   };
@@ -70,21 +92,31 @@ const linear = Float32Array.from({ length: 256 }, (_, i) => i <= 10 ? i / 255 / 
 /** Lab planes of a blurred picture, with lightness from 0 to 255 like the two color planes. */
 function lab(rgba: Rgba, size: Dimensions, sigma: number) {
   const count = size.width * size.height;
-  const rgb = [0, 1, 2].map(c => {
-    const plane = Float32Array.from({ length: count }, (_, i) => rgba[i * 4 + c]!);
-    return sigma ? blur(plane, size, sigma) : plane;
-  });
-  const planes = [new Float32Array(count), new Float32Array(count), new Float32Array(count)];
+  let rPlane = new Float32Array(count), gPlane = new Float32Array(count), bPlane = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    const p = i * 4;
+    rPlane[i] = rgba[p]!;
+    gPlane[i] = rgba[p + 1]!;
+    bPlane[i] = rgba[p + 2]!;
+  }
+  if (sigma) {
+    rPlane = blur(rPlane, size, sigma);
+    gPlane = blur(gPlane, size, sigma);
+    bPlane = blur(bPlane, size, sigma);
+  }
+  const l0 = new Float32Array(count), l1 = new Float32Array(count), l2 = new Float32Array(count);
   const curve = (t: number) => t > .008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116;
   for (let i = 0; i < count; i++) {
-    const [r, g, b] = rgb.map(plane => linear[Math.min(255, Math.max(0, Math.round(plane[i]!)))]!);
-    const x = curve((.412453 * r! + .35758 * g! + .180423 * b!) / .950456), y = curve(.212671 * r! + .71516 * g! + .072169 * b!);
-    const z = curve((.019334 * r! + .119193 * g! + .950227 * b!) / 1.088754);
-    planes[0]![i] = (116 * y - 16) * 2.55;
-    planes[1]![i] = 500 * (x - y);
-    planes[2]![i] = 200 * (y - z);
+    const r = linear[Math.min(255, Math.max(0, Math.round(rPlane[i]!)))]!;
+    const g = linear[Math.min(255, Math.max(0, Math.round(gPlane[i]!)))]!;
+    const b = linear[Math.min(255, Math.max(0, Math.round(bPlane[i]!)))]!;
+    const x = curve((.412453 * r + .35758 * g + .180423 * b) / .950456), y = curve(.212671 * r + .71516 * g + .072169 * b);
+    const z = curve((.019334 * r + .119193 * g + .950227 * b) / 1.088754);
+    l0[i] = (116 * y - 16) * 2.55;
+    l1[i] = 500 * (x - y);
+    l2[i] = 200 * (y - z);
   }
-  return planes;
+  return [l0, l1, l2] as const;
 }
 
 const middle = (values: Float32Array, share = .5) => values.length ? values.sort()[Math.floor((values.length - 1) * share)]! : 0;
@@ -571,14 +603,30 @@ function uncovered(coverage: Uint8Array, gone: Mask, edited: Rgba, size: Dimensi
   });
   if (!asked.length || !known.length) return new Uint8Array(frame.length);
   const found = frame.slice();
+  const [p0, p1, p2] = planes;
+  const nKnown = known.length;
+  const kx = new Float64Array(nKnown), ky = new Float64Array(nKnown);
+  const kl = new Float32Array(nKnown), ka = new Float32Array(nKnown), kb = new Float32Array(nKnown);
+  const kf = new Uint8Array(nKnown);
+  for (let j = 0; j < nKnown; j++) {
+    const { at, framed } = known[j]!;
+    kx[j] = at % width;
+    ky[j] = Math.floor(at / width);
+    kl[j] = p0[at]!;
+    ka[j] = p1[at]!;
+    kb[j] = p2[at]!;
+    kf[j] = framed ? 1 : 0;
+  }
   for (const i of asked) {
+    const ix = i % width, iy = Math.floor(i / width);
+    const il = p0[i]!, ia = p1[i]!, ib = p2[i]!;
     let best = Infinity;
-    for (const { at, framed } of known) {
+    for (let j = 0; j < nKnown; j++) {
       // A near sample says more than a far one, so four pixels count as one level of color.
-      const across = (i % width - at % width) / 4, down = (Math.floor(i / width) - Math.floor(at / width)) / 4;
-      let far = across * across + down * down;
-      for (const plane of planes) far += (plane[i]! - plane[at]!) ** 2;
-      if (far < best) { best = far; found[i] = framed ? 1 : 0; }
+      const across = (ix - kx[j]!) / 4, down = (iy - ky[j]!) / 4;
+      const dl = il - kl[j]!, da = ia - ka[j]!, db = ib - kb[j]!;
+      const far = across * across + down * down + dl * dl + da * da + db * db;
+      if (far < best) { best = far; found[i] = kf[j]!; }
     }
   }
   const joined = connectedTo(opened(closed(found, size, 2), size, 5).map((value, i) => value || frame[i] ? 1 : 0), frame, size);
@@ -631,8 +679,8 @@ const objectDelta = 25;
 /** Per-pixel Lab distance without blur, so strong object differences never bleed into adjacent illumination. */
 function exactChange(a: Rgba, b: Rgba, size: Dimensions) {
   const before = lab(a, size, 0), after = lab(b, size, 0);
-  return before[0]!.map((value, i) =>
-    Math.hypot(value - after[0]![i]!, before[1]![i]! - after[1]![i]!, before[2]![i]! - after[2]![i]!));
+  return before[0].map((value, i) =>
+    Math.hypot(value - after[0][i]!, before[1][i]! - after[1][i]!, before[2][i]! - after[2][i]!));
 }
 
 function extractObjectMask(concept: Rgba, matched: Rgba, gone: Mask, size: Dimensions, coverage: Uint8Array | undefined): Mask {
@@ -884,7 +932,7 @@ function holeIn(alpha: Uint8Array, size: Dimensions, openBottom: boolean) {
 
 /** The large plain area in the middle of a solid layer. */
 function panelIn(rgba: Rgba, size: Dimensions) {
-  const light = lab(rgba, size, 0)[0]!, smooth = blur(light, size, 4);
+  const light = lab(rgba, size, 0)[0], smooth = blur(light, size, 4);
   const solid = shrink(channel(rgba, 3).map(value => value > 128 ? 1 : 0), size, 3);
   const plain = opened(solid.map((value, i) => value && Math.abs(light[i]! - smooth[i]!) < 2.2 ? 1 : 0), size, 7);
   return central(closed(fillHoles(largest(plain, size), size), size, 5), size);
