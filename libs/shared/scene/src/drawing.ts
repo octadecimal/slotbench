@@ -202,7 +202,10 @@ function reelCells(
   window: Pick<Region, "y" | "height">,
   offset = 0,
 ) {
-  const { opening, columns, rows, symbols } = Grid.parse(input);
+  const { opening, columns, rows, symbols, symbolScale } = Grid.parse(input);
+  if (symbolScale !== undefined) {
+    throw new RangeError("grid.symbolScale is not yet supported");
+  }
   const unknown = symbols.find(
     (symbol) => !provisionalSymbols.includes(symbol),
   );
@@ -334,7 +337,24 @@ export function gridSprites(
 // cropped pixels, so renderers never need to reapply a pivot or safe area.
 // `offset` moves the reels down by that many cells, for a spin.
 export function drawScene(input: BuiltScene, offset = 0) {
-  const { hierarchy, layouts, variants, grid } = BuiltScene.parse(input);
+  const parsed = BuiltScene.parse(input);
+  const { hierarchy, layouts, variants, grid, symbols, looks } = parsed;
+  if (
+    layouts.portrait !== undefined ||
+    symbols !== undefined ||
+    looks !== undefined ||
+    grid.symbolScale !== undefined ||
+    hierarchy.elements.some(
+      (e) =>
+        e.kind === "overlay" ||
+        ((e.kind === "shadow" || e.kind === "glow") && "variantId" in e) ||
+        (e.kind === "prop" && e.children.length < 3),
+    )
+  ) {
+    throw new Error(
+      "drawScene does not yet support portrait layouts, listed symbols, looks, symbolScale, overlays, or custom prop shadows/glows",
+    );
+  }
   const { placements, safeArea, size } = layouts.landscape;
   const elements = new Map(hierarchy.elements.map((e) => [e.id, e]));
   const artwork = new Map(variants.map((v) => [v.id, v]));

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
 import { Id, OperationInput, RetryElement, Workflow, type BuiltScene, type JobView, type ShapeDrawing } from '../../../../libs/scenaria/contracts/index.ts';
-import { Button } from '../../../../libs/scenaria/ui/index.tsx';
+import { Button, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
 import { denied } from '../home/http.ts';
 import { Rejected } from '../scene/revisions.ts';
 import type { DocumentSession } from './session.ts';
@@ -45,8 +45,8 @@ export function Blocked({ document, signal, expire, jobId, jobs, scene, ready, s
     return () => scope.abort();
   }, [jobId, jobs.length, released, document, signal, expire, attempt]);
   const recovery = failed ? <>
-    <p role="alert">Could not load the saved workflow.</p>
-    <Button onClick={() => reload(n => n + 1)}>Retry loading workflow</Button>
+    <FieldError id={'blocked-error-' + jobId}>Could not load the saved workflow.</FieldError>
+    <Button wrap onClick={() => reload(n => n + 1)}>Retry loading workflow</Button>
   </> : null;
   if (!details) return recovery;
   if (details.upgradedBy && !released) return null;
