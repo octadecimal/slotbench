@@ -4,6 +4,7 @@ import {
   applyRemoval, assemblyInput, assignLayers, clearOpening, dropCopies, filledSides, frameFromEdit, matchColors, removeLeftover, type Split,
 } from '../../../libs/scenaria/concept-layers/assembly.ts';
 import { splitLayers, type Picture } from '../../../libs/scenaria/concept-layers/index.ts';
+import { applyStage } from '../../../libs/scenaria/splits/stages.ts';
 
 const pixel = (rgba: Uint8Array, width: number, x: number, y: number) =>
   [...rgba.subarray((y * width + x) * 4, (y * width + x + 1) * 4)];
@@ -319,7 +320,7 @@ void test('scenery inside the opening joins the background, and what hangs in fr
 void test('a named object, and what hangs over the edge of the opening, never join the background', () => {
   const opening: Box = [40, 20, 200, 140], reel = cover([opening, 255]).pixels;
   const cleared = (foreground: Picture, concept: Uint8Array, before?: Uint8Array) =>
-    clearOpening({ foreground, background: { ...small, pixels: paintBoxes(60) } }, concept, small, reel, before).foreground;
+    clearOpening({ foreground, background: { ...small, pixels: paintBoxes(60) } }, concept, small, reel, before && { before, after: paintBoxes(60) }).foreground;
   // It fills the left side, although its middle is farther in.
   const object: Box = [54, 90, 102, 130];
   assert.equal(valueAt(cleared(cover([object, 255]), paintBoxes(60, [object, 200])), 80, 110), 255);
@@ -336,6 +337,17 @@ void test('a named object, and what hangs over the edge of the opening, never jo
   // Its chain is less than a hundredth of it.
   const pendant: Box = [90, 40, 152, 99], chain: Box = [120, 14, 122, 40];
   assert.equal(valueAt(cleared(cover([pendant, 255], [chain, 255]), paintBoxes(60, [pendant, 200], [chain, 200])), 110, 70), 255);
+});
+
+void test('scenery in an opening that the frame covers still joins the background after an object was taken off', async () => {
+  const opening: Box = [60, 20, 180, 130], hill: Box = [100, 60, 140, 72], object: Box = [8, 90, 36, 140];
+  const at = (...boxes: Parameters<typeof paintBoxes>[1][]) => paintBoxes(40, [opening, 85], ...boxes);
+  const concept = at([hill, 180], [object, 200]), panel = cover([opening, 255]);
+  const split: Split = { foreground: cover([hill, 255], [object, 255]), background: { ...small, pixels: paintBoxes(40) },
+    frame: { coverage: panel, fill: { ...small, pixels: at() } } };
+  const reel = { ...small, pixels: panel.pixels.reduce((rgba, value, i) => { rgba.fill(value, i * 4, i * 4 + 4); return rgba; }, new Uint8Array(panel.pixels.length * 4)) };
+  const { split: cleared } = await applyStage({ bare: at(), before: at([object, 200]), split }, { stage: 'reels' }, concept, small, [reel]);
+  assert.deepEqual([valueAt(cleared.foreground, 120, 66), valueAt(cleared.foreground, 20, 110)], [0, 255]);
 });
 
 void test('symbols seen through a hole in a removed object are not covered', () => {
@@ -380,6 +392,10 @@ void test('a removal is judged by the size of its own object, whatever else the 
   const at = (x: number, y: number) => foreground.pixels[y * size.width + x];
   // Both of a pair go, and neither the repaint above them nor the other side.
   assert.deepEqual([at(75, 265), at(155, 265), at(80, 60), at(450, 200)], [255, 255, 0, 0]);
+  // One that reaches only a little into the side counts as a whole.
+  const inner = paint([[165, 240, 205, 280], 180], [[50, 240, 95, 285], 180]);
+  const both = removeLeftover(size, { ...split, background: { ...size, pixels: inner } }, inner, paint(), 'left').foreground;
+  assert.deepEqual([both.pixels[260 * size.width + 190], both.pixels[260 * size.width + 70]], [255, 255]);
   // A speck below an object that hangs higher up is not the object.
   const hung = paint([[65, 69, 140, 145], 180], [[25, 250, 39, 264], 180]);
   assert.equal(removeLeftover(size, { ...split, background: { ...size, pixels: hung } }, hung, paint(), 'left').foreground.pixels[100 * size.width + 100], 255);

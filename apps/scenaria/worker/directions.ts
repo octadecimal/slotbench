@@ -223,8 +223,8 @@ function standingObject(sentence: string, named: string | undefined) {
     : /s$/i.test(verb) ? /^(?:an?|one|the) /i.test(subject) : isPlural(several ?? headNoun(subject).replace(/^.* /, ''));
   const rest = stands ? read.slice(whole.length) : '';
   const object = stands ? subject + rest : read;
-  // A roof belongs to the castle, so what follows it says where the castle is.
-  if (faraway.test(sentence.replace(/ with ([\w '’-]+?)(?= in the )/i, (detail, part: string) => isPart(part) ? '' : detail))) return;
+  // A roof belongs to the castle, so what follows it says where the castle is. A mountain peak doesn't.
+  if (faraway.test(sentence.replace(/ with ([\w '’-]+?)(?= in the )/i, (detail, part: string) => isPart(part) && !placeWord.test(part) ? '' : detail))) return;
   if (named) return object;
   if (!(stands || verbFirst.test(sentence)) || elsewhere.test(text) || moving.test(text)) return;
   return objectName(object.replace(besideFrame, ''));

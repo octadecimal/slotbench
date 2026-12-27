@@ -105,7 +105,7 @@ export async function applyStage(state: SplitState, { stage, side }: Pick<StageR
     }
     case 'reels': {
       const reel = first.pixels.filter((_, i) => i % 4 === 0);
-      const clear = older || state.gone ? split : clearOpening(split, concept, size, reel, state.before);
+      const clear = older || state.gone ? split : clearOpening(split, concept, size, reel, state.before && { before: state.before, after: bare });
       return { ...state, ...(clear !== split && splitState(clear, concept, size, true)), before: undefined, reel, split: clear.frame
         ? { ...clear, carriesPanel: carriesPanel(picture(size, concept), clear, reel) } : clear };
     }

@@ -403,11 +403,21 @@ function onSide(mask: Mask, size: Dimensions, side: 'left' | 'right'): Mask {
   return Uint8Array.from(labels, label => label && (sums[label]! / sizes[label]! < size.width / 2) === (side === 'left') ? 1 : 0);
 }
 
-/** The groups of parts with at least that many pixels at a lower side, where an object stands, or everything when none has. */
+/**
+ * The groups of parts with at least that many pixels at a lower side, where an object stands,
+ * or everything when none has. A group that only reaches into the side needs twice as many in
+ * all: in a saved split, an animal far away beside the object had 1.5 times as many.
+ */
 function standing(mask: Mask, size: Dimensions, least: number): Mask {
-  const { labels, sizes } = parts(grow(mask, size, close / 2), size), low = new Float64Array(sizes.length);
-  mask.forEach((value, i) => { if (value && atSide(i, size)) low[labels[i]!]!++; });
-  const kept = mask.map((value, i) => value && low[labels[i]!]! >= least ? 1 : 0);
+  const { labels, sizes } = parts(grow(mask, size, close / 2), size), groups = sizes.map(() => ({ count: 0, low: 0 }));
+  mask.forEach((value, i) => {
+    const group = value && groups[labels[i]!];
+    if (!group) return;
+    group.count++;
+    if (atSide(i, size)) group.low++;
+  });
+  const stands = groups.map(({ count, low }) => low >= least || (low > 0 && count >= 2 * least));
+  const kept = mask.map((value, i) => value && stands[labels[i]!] ? 1 : 0);
   return kept.includes(1) ? kept : mask;
 }
 
@@ -573,10 +583,10 @@ export function dropCopies(concept: Rgba, size: Dimensions, foreground: Picture,
  * can't cut the symbols: solid pieces of the foreground that lie completely inside the
  * opening, away from its edge and from what reaches over it. A piece that fills a side
  * where a named object stands stays, and so does one that a removal took off, even in part:
- * there the background differs from `before`, the picture without the foreground from before the removals.
+ * there the picture without the foreground differs `before` the removals and `after` them.
  */
-export function clearOpening(split: Split, concept: Rgba, size: Dimensions, reel: Uint8Array, before?: Rgba): Split {
-  const foreground = scale(split.foreground, size, 1), background = scale(split.background, size, 4).slice();
+export function clearOpening(split: Split, concept: Rgba, size: Dimensions, reel: Uint8Array, removals?: { before: Rgba; after: Rgba }): Split {
+  const foreground = scale(split.foreground, size, 1);
   // A tip of straw or a leaf can come loose from the rest, so what is close belongs together.
   const { labels, sizes } = parts(grow(foreground.map(value => value ? 1 : 0), size, rim), size);
   const inside = shrink(reel.map(value => value >= 128 ? 1 : 0), size, rim);
@@ -590,13 +600,13 @@ export function clearOpening(split: Split, concept: Rgba, size: Dimensions, reel
     if (reel[i]! < 128) piece.out++;
     const side = value >= 128 && atSide(i, size);
     if (side) piece[side]++;
-    if (before && gap(before, background, i) > visible) piece.taken++;
+    if (removals && gap(removals.before, removals.after, i) > visible) piece.taken++;
   });
   const filled = filledSides({ ...size, pixels: foreground });
   const stands = (piece: (typeof pieces)[number]) => filled.some(side => piece[side] >= Math.min(piece.count / 2, fills * labels.length));
   const scenery = pieces.map(piece => piece.solid > 0 && !piece.out && piece.edge <= .01 * piece.count && piece.taken <= .01 * piece.count && !stands(piece));
   if (!scenery.includes(true)) return split;
-  const left = foreground.slice();
+  const background = scale(split.background, size, 4).slice(), left = foreground.slice();
   labels.forEach((label, i) => {
     if (!foreground[i] || !scenery[label]) return;
     left[i] = 0;
