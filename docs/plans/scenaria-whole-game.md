@@ -132,7 +132,7 @@ In the concept, something with a clear edge bounds the reels on all four sides: 
 
 - **A guide puts the opening in a known place,** so the check can be simple code without a model. Along each of the four sides, close to where the guide drew it, it looks for a clear edge over most of the length. An edge somewhere else does not count, such as a shore below an open frame. A soft change of light is no edge either.
 - **If a side has none, the concept is made again once,** with a new seed, and says why: "Made again: nothing bounded the reels at the bottom." If the second fails too, the job stops, says why and offers another go. Nothing without an edge is offered for approval.
-- **A concept made without the guide is not checked,** because nobody knows where its reels should be. That is every concept from before Slice 2a, also the pond's.
+- **A concept made without the guide is not checked,** because nobody knows where its reels should be. That is every concept of version 1: the pond's, all from before the guide is switched on, and new ones where it is off.
 
 ### Tries and picks
 
@@ -331,7 +331,7 @@ Rules:
 - **Status:** authorized on Dec 27, 2026
 - **Merge:** on green
 - **Depends on:** Slice 2a
-- **Touches:** `apps/scenaria/tools/**`, `apps/scenaria/api/**`, `apps/scenaria/README.md`, `libs/scenaria/concepts/**`, `libs/scenaria/concept-layers/**`, `docs/scenaria/design/README.md`, `docs/plans/scenaria-whole-game.md`, `apps/scenaria/tests/**`
+- **Touches:** `apps/scenaria/tools/**`, `apps/scenaria/api/**`, `apps/scenaria/worker/concepts.ts`, `apps/scenaria/worker/build.md`, `apps/scenaria/README.md`, `libs/scenaria/provider/**`, `libs/scenaria/concepts/**`, `libs/scenaria/concept-layers/**`, `libs/scenaria/splits/**`, `docs/scenaria/design/README.md`, `docs/plans/scenaria-whole-game.md`, `apps/scenaria/tests/**`
 
 **What waits.** The list of jobs waits for the runner of Slice 3 to be merged. It does not wait for the results of Slice 3, for set 1 or for its downloads. The pictures need the graphics card, after the brainstorm's run. The slice is finished only when its results are in this plan and the guide is the default of the local app.
 
