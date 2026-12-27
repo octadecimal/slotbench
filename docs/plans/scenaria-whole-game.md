@@ -1,11 +1,11 @@
 # Scenaria: a whole game from one concept
 
-**Status:** proposed
+**Status:** active
 **Area:** Scenaria
 **Follows:** [Layers from the concept](concept-layers.md)
 **Affects:** Animatica, Emotiona, Mechanaria
 
-Proposed on Dec 27, 2026, after trials on three made-up games. It also builds on [the shared scene format](shared-scene-format.md), called the format plan here. Every slice is `proposed`, so nothing here may be built until the owner releases it. Merging a slice that changes Scenaria's code [deploys www.scenaria.app](../../apps/scenaria/AGENTS.md#deployment). No slice changes the database's tables, adds a hosted service or costs money. Slices 1, 2a, 2b, 12 and 30 change how the live site makes pictures, and each needs the owner's word for that.
+Proposed on Dec 27, 2026, after trials on three made-up games. It also builds on [the shared scene format](shared-scene-format.md), called the format plan here. On Dec 27, 2026 the owner released Slices 1 to 11 with 2a and 2b (Decision 21). Every later slice is `proposed` and may not be built until the owner releases it. Switching the live site to the split and any update of its worker are not released. Merging a slice that changes Scenaria's code [deploys www.scenaria.app](../../apps/scenaria/AGENTS.md#deployment). No slice changes the database's tables, adds a hosted service or costs money. Slices 1, 2a, 2b, 12 and 30 change how the live site makes pictures, and each needs the owner's word for that.
 
 [Planning index](../plans.md) · [Summary](#summary-for-the-owner) · [Decisions](#decisions) · [Decided for the owner](#decided-for-the-owner-can-be-changed) · [Design](#design) · [Models](#models) · [Not proven yet](#not-proven-yet) · [What can start together](#what-can-start-together) · [Slices](#slices) · [Later](#later) · [Set aside](#considered-and-set-aside) · [Risks](#risks)
 
@@ -19,7 +19,7 @@ Proposed on Dec 27, 2026, after trials on three made-up games. It also builds on
 
 - **Slice 1 is the first fix, on the live site.** The local app can already split the concept itself into three layers. A test by hand with one of its models rebuilt your garden pond almost exactly. The live site was kept from this because of that model's license. It has the same license as the one the live site already uses, so keeping it out gained nothing. After Slice 1 the frame, background and lanterns are the concept's own. The lanterns are still one layer with the plants around them.
 - **Slice 2a asks for better concepts.** New words ask for a plain, empty panel behind the reels. In a small trial on the pond, that gave the reels a clear edge on all four sides in 3 of 3 concepts. Today's words did so in 0 of 3.
-- **Slice 2b checks each new concept** before you can approve it. If nothing bounds the reels on a side, the concept is made again once, and you read why. Both can come to the live site with Slice 1's worker update.
+- **Slice 2b checks each new concept** before you can approve it. If nothing bounds the reels on a side, the concept is made again once, and you read why. Both reach the live site with the next update of its worker, so that question names them and shows the comparison of Slice 2a.
 - **Slices 15 to 17 fix it fully in the local app.** Each piece is cut from the concept and can be moved by itself. Slice 30 brings that to the live site.
 - **No step falls back to painting from words.** If a piece cannot be taken from the concept, Scenaria stops, says so, and keeps the concept.
 
@@ -47,12 +47,12 @@ You describe a game, its grid and its symbols. Scenaria paints three concepts an
 
 ### What starts first
 
-**Slices 1 to 11, with 2a and 2b, can be built without any answer.** You can release them with one word, for example "release 1 to 11". Slices 1, 2a and 2b come first. The live site changes only after your answer to question 1. The local app stops painting from words when Slice 1 merges. The pond's test in Slice 1, and Slices 2a, 2b and 3, wait until the graphics card is free.
+**You released Slices 1 to 11, with 2a and 2b,** on Dec 27. They can be built without another answer. Slices 1, 2a and 2b come first. The live site changes only after your answer to question 1. The local app stops painting from words when Slice 1 merges. The pond's test in Slice 1, and Slices 2a and 3, wait until the graphics card is free, and Slice 2b waits for 2a's pictures. The brainstorm's run goes first.
 
 ### What you must decide, in this order
 
 1. **Switch the live site to the split (Slice 1).** You see the garden pond built that way first. It changes your answer of Dec 26 to keep the present way there. It needs your yes that the live site is your own testing for now, and one update of its worker, which can also bring Slices 2a and 2b. I recommend yes: it uses no license that the live site does not use today.
-2. **Release Slices 1 to 11, with 2a and 2b.** This also approves the downloads in [Models](#models): about 29 GB, and about 28 GB more only if the first set fails.
+2. **Release Slices 1 to 11, with 2a and 2b.** Done on Dec 27, with the downloads in [Models](#models): about 29 GB, and about 28 GB more only if the first set fails.
 3. **Which models.** Slice 3 ends with one page of pictures and a proposal. Slices 12 and 13 wait for your yes.
 4. **The screens.** Mockup revision 5 is ready for you and is not approved. Slices 14, 18, 19, 21, 22 and 24 to 27 each wait for their own screen.
 5. **A second update of the live site's worker,** before Slice 15 stores the first new kind of record.
@@ -90,6 +90,7 @@ The owner's own words, Dec 26 and 27, 2026. Slices cite them by number.
 18. **Pieces come from the approved concept.** On the scene painted from words, and the one put together from the concept's own pieces: "I want to make sure we're clear. The top right is BAD. Completely unacceptable. The bottom right is very acceptable, worth working with."
 19. **Something bounds the reels on all four sides, already in the concept.** "We want the initial concept to have the bottom frame, not try to hack it in after the fact." Then, more exactly: "I also want to be careful about imposing the rule of needing 4 rails; the furnace is a good example of where there wasn't an explicit bottom 'frame' -- we just need some sort of geometric divider". The furnace is a frame from one of the trial games. On a bottom bar added to the pond afterwards: "Really good attempt... But I think this is not worth the attempt; we want to start with a good concept generation".
 20. On the pond as a game that looks playable: "Close, but has some issues, like not having the bottom frame. However, if it did, we'd be very close. It shows we're heading in the right direction". Asked whether to put it into the engine: "No. It was a good test."
+21. Asked to release the first part, "13 slices (1 to 11, plus 2a and 2b)", with about 29 GB of downloads and about 28 GB more only if the first set fails, and told that the local Scenaria stops painting from words with Slice 1: "Yes you may. Note that the brainstorm is doing a pretty long run, too, which should take priority". So the brainstorm's run has the graphics card first.
 
 ## Decided for the owner, can be changed
 
@@ -127,9 +128,9 @@ Merging the plan approves this section, but no slice.
 
 In the concept, something with a clear edge bounds the reels on all four sides: a rail, a ledge, a block of cells, or the edge of a panel (Decision 19). It need not be a frame.
 
-- **The request asks for a plain panel,** so the check can be simple code without a model. From the middle of the picture it grows a rectangle for as long as each new line is even in color. The reels are bounded when this ends at a clear edge on all four sides, before the edge of the picture, and the rectangle is not tiny. What stands outside the edge does not matter.
-- **If not, the concept is made again once,** with a new seed, and says why: "Made again: nothing bounded the reels at the bottom." The side is named only when the panel is clear on the others. If the second fails too, it is shown as failed with the reason and cannot be picked. The user can ask for more.
-- **A first try of this rule** was right for the pond's concept and all nine from the trial. It cannot judge pictures from today's words: a frame with scenery inside is bounded, but has no panel. Looking only for a line on each side did not work, because a shore or a path counts as one.
+- **The request asks for a plain panel,** so the check can be simple code without a model. It looks for the panel's edge from the inside. A soft change of light across the panel is no edge. The bottom edge counts only where it meets the lower ends of the two sides, because a shore or a path below an open frame is an edge too. The panel may sit off the middle and may not be tiny or reach the edge of the picture. What stands outside does not matter.
+- **If not, the concept is made again once,** with a new seed, and says why: "Made again: nothing bounded the reels at the bottom." The side is named only when the panel is clear on the others. If the second fails too, the job stops, says why and offers another go. Nothing without an edge is offered for approval.
+- **A first try of this check,** growing an even rectangle from the middle, was right for the pond's concept and all nine from the trial. Soft light, texture and brighter games are not tried yet. It cannot judge pictures from today's words: a frame with scenery inside is bounded, but has no panel. Looking only for a line on each side did not work, because a shore or a path counts as one.
 
 ### Tries and picks
 
@@ -234,7 +235,7 @@ Licenses were read on Dec 27, 2026. This is a reading, not legal advice. Sizes a
 
 ## What can start together
 
-- **At once:** Slices 1 and 9, and Slices 2a and 3 when the graphics card is free. **After Slice 1:** Slice 2. **After Slice 2a:** Slice 2b. Slices 1, 2a and 2b touch the worker's concepts, and Slices 1, 2 and 2b share pages with Slice 5 of the shared interface. The later one rebases, and the live fix waits for none of them.
+- **At once:** Slices 1 and 9, and Slices 2a and 3 when the graphics card is free. **After Slice 1:** Slice 2. **After Slice 2a:** Slice 2b. Slices 2a and 2b touch the worker's concepts, and Slices 1, 2 and 2b share pages with Slice 5 of the shared interface. The later one rebases, and the live fix waits for none of them.
 - **After the format plan's Slice 2:** Slice 11. **After its Slice 4 as well:** Slice 4. Then Slices 5 and 6 in order, with Slices 7 and 8 beside them. Both lines touch `libs/scenaria/revisions/index.ts`, and the later one rebases.
 - **After the shared interface's Slices 3 and 4:** Slice 10. All screens wait for those two as well. They own `apps/scenaria/studio`, and new tests here are new files.
 - **After Slice 3:** Slices 12 and 13. **The main line** is then Slices 14, 15, 16 and 17. It comes before every slice on logo, symbols, panels and looks.
@@ -249,7 +250,7 @@ New tests use made-up scenes, above all the format plan's `whole-game.json`. No 
 
 ### Slice 1: Keep the concept on the live site
 
-- **Status:** proposed
+- **Status:** authorized on Dec 27, 2026
 - **Merge:** on green
 - **Gates:** only for switching it on, not for building: the owner has seen the pond's splits and says that the live site counts as their own testing under the license; the owner's word for updating the hosted worker; the models are on the computer that makes its pictures
 - **Risk:** security, data
@@ -268,7 +269,7 @@ New tests use made-up scenes, above all the format plan's `whole-game.json`. No 
 
 ### Slice 2: Start again from a finished concept
 
-- **Status:** proposed
+- **Status:** authorized on Dec 27, 2026
 - **Merge:** on green
 - **Depends on:** Slice 1
 - **Risk:** data
@@ -283,43 +284,45 @@ New tests use made-up scenes, above all the format plan's `whole-game.json`. No 
 
 ### Slice 2a: Ask for a panel behind the reels
 
-- **Status:** proposed
+- **Status:** authorized on Dec 27, 2026
 - **Merge:** on green
-- **Gates:** the graphics card is free; for the live site, the owner's word for the worker's update, which can be the one of Slice 1
-- **Touches:** `apps/scenaria/worker/concepts.ts`, `apps/scenaria/tools/**`, `docs/scenaria/design/README.md`, `docs/plans/scenaria-whole-game.md`, `apps/scenaria/tests/**`
+- **Gates:** the graphics card is free, after the brainstorm's run; for the live site, the owner has seen the comparison and gives the word for the worker's update, which can be the one of Slice 1
+- **Touches:** `apps/scenaria/worker/concepts.ts`, `apps/scenaria/tools/**`, `libs/scenaria/concept-layers/**`, `docs/scenaria/design/README.md`, `docs/plans/scenaria-whole-game.md`, `apps/scenaria/tests/**`
 
 **Outcome** Today's concept request asks for a reel area with a clear edge on all four sides (Decision 19). **Changes for members** New concepts have a plain, empty panel where the reels go. Finished concepts stay as they are.
 
-- **It comes before the check,** because it does more and is only a change of words. The check needs a second picture within one job.
-- The words to start from: a wide, richly decorated frame, about three fifths of the picture's width and half of its height. It stands clear of the two foreground objects. Inside it is one plain, flat, dark, empty panel. The trial's words also asked for four rails. These do not, so they are a new wording and are tested as such.
-- **Tested before it becomes the default,** by [the rule for generation defaults](../../apps/scenaria/AGENTS.md#changing-generation-defaults): on the pond and at least three more made-up games, one of them bright. Today's words and the new ones get the same three seeds. The plan records the words, seeds and results, and the design brief gets the reason.
-- **A person judges two things for each picture:** whether something bounds the reels on all four sides, and the look: ornament, mood, and whether the panel fits the scene. The new words become the default only if they bound the reels in at least 10 of 12, in more than today's words do, and the look is not worse in any game. If the frames are too plain, the words change and all pictures are made again.
-- **The splits must still work.** On reading, they do: the reel area has clear edges to find, a plain area in the middle is already kept as a panel layer, and **Fit grid** follows the opening that was found. One concept with a panel goes through all three splits to prove it, with the grid of 5 by 3 drawn in the opening.
+- **It comes before the check,** because it does more and is only a change of words.
+- The words to start from: a wide, richly decorated frame, about three fifths of the picture's width and half of its height. It stands clear of the two foreground objects. Inside it is one plain, flat, empty panel in a deep, quiet color that fits the scene. The trial's words asked for a dark panel and also for four rails. So this is a new wording and is tested as such.
+- **Tested before it becomes the default,** by [the rule for generation defaults](../../apps/scenaria/AGENTS.md#changing-generation-defaults): on three new made-up games, one of them bright, and on the pond. Today's words and the new ones get the same three seeds, so 24 pictures. The pond is counted apart, because the words were found on it.
+- **A person judges two things for each picture,** and the plan records them apart: whether something bounds the reels on all four sides, and the look, which is ornament, mood, and whether the panel fits the scene. The new words become the local app's default if they bound the reels in at least 8 of 9 pictures of the new games and 2 of 3 of the pond, in more than today's words do, and the look is not worse in any game. If not, the words change and are tested with new seeds and one new game.
+- **The owner sees the comparison before the live site gets the words.** Merging changes only the local app. The hosted worker takes everything that is merged, so the question about its update names Slices 2a and 2b if they are in it.
+- **The splits must still work.** Reel area, Step by step and **Fit grid** should, on reading. In One pass and Combined, the layer model may return the panel apart from the frame. Today's code would then put it in the foreground, over the reels. So one panel concept from each of the three new games goes through all three splits. If the panel lands over the reels, this slice moves it behind them.
 
-**Verify** The request holds the new words, and the artwork's record names them. A job that waits or runs during the update finishes or can be retried. The three splits of the panel concept: reel area accepted, frame, panel and grid in place. The comparison page is shown to the owner with the report, without private pictures in the repository.
+**Verify** The request holds the new words, and the artwork's record names them. A job that waits or runs during the update finishes or can be retried. A made-up split with the panel on a layer of its own keeps it behind the reels. In the real splits the reel area is accepted, the grid fits, and the panel shows behind the symbols, in its own layer or in the background. The comparison page is shown to the owner with the report, without private pictures in the repository. The report says where the pictures are and gives their checksums, for Slice 2b.
 
 ### Slice 2b: Check that the reels are bounded
 
-- **Status:** proposed
+- **Status:** authorized on Dec 27, 2026
 - **Merge:** on green
 - **Depends on:** Slice 2a
 - **Gates:** Slice 2a's new words became the default; for the live site, the owner's word for the worker's update, which can be the one of Slice 1
-- **Touches:** `apps/scenaria/worker/concepts.ts`, `libs/scenaria/concepts/**`, `apps/scenaria/studio/home/**`, `apps/scenaria/studio/concept/**`, `apps/scenaria/tests/reel-edge.test.ts`
+- **Touches:** `apps/scenaria/worker/concepts.ts`, `libs/scenaria/concepts/**`, `apps/scenaria/studio/home/**`, `apps/scenaria/studio/concept/**`, `docs/plans/scenaria-whole-game.md`, `apps/scenaria/tests/reel-edge.test.ts`, `apps/scenaria/tests/browser/**`
 
-**Outcome** A concept can be approved only when something bounds its reels on all four sides (Decision 19). **Changes for members** If nothing does, the concept is made again once, and Chat says why. If the second fails too, it is shown as failed, with **Generate again**.
+**Outcome** A concept can be approved only when something bounds its reels on all four sides (Decision 19). **Changes for members** If nothing does, the concept is made again once, and Chat says why. If the second fails too, the job stops with the reason, and the user can start another.
 
 - [The check](#edge-of-the-reel-area) is code in the worker, with no model and no new permission.
-- **It is measured first,** on all concepts of Slice 2a and on the pond's, against what a person said there. If it calls even one bounded concept from the new words unbounded, it only warns.
-- The concept job gets a second step for the second picture. The first stays in the job's saved state until then. A picture that failed is kept as the job's result without a plan, so it can be seen and not approved. Both are in today's form, so older readers accept them.
+- **It is measured first,** on all pictures of Slice 2a and on the pond's concept, against what a person said there. It may call one bounded picture from the new words unbounded, and no unbounded one bounded. If it does worse, it only warns.
+- The concept job gets a second step for the second picture. Between the two, the job keeps only a short note: that the first failed, and why. **A picture that failed is not saved.** So nothing is left behind, and no picture with the image host's workflow in it can be read.
+- **After the second failure the job is blocked with its reason,** as it is today when no reel area is found. The page then offers **Generate again**. On the page of a project that has concepts already, the reason stands in Chat, and **Explore variations** is the way to try again. Older readers know all of this.
 - A small opening is no failure here. Slice 19 measures it.
 
-**Verify** With a stand-in for the image host: bounded, bounded at the second try, and not bounded twice. A panel bounded by a rail, by a ledge and by its own edge alone passes. One that runs on at the bottom names the bottom. Never more than two pictures for one request. A worker that stops between the two goes on with the second. Cancel in each step. Concepts made earlier are not checked. Today's page and a 390 pixel wide one show the reason. Backup and recovery.
+**Verify** With a stand-in for the image host: bounded, bounded at the second try, and not bounded twice, for a first concept and for a variation. A panel bounded by a rail, by a ledge and by its own edge alone passes, also with soft light across it, and off the middle. An open frame above a shore fails and names the bottom. A picture that was judged unbounded is made again once and never twice. A worker that stops between the two goes on with the second. Cancel in each step leaves no picture. Concepts made earlier are not checked. Today's page and a 390 pixel wide one show the reason. Backup and recovery.
 
 ### Slice 3: Test the models that may be used
 
-- **Status:** proposed
+- **Status:** authorized on Dec 27, 2026
 - **Merge:** on green
-- **Gates:** the graphics card is free
+- **Gates:** the graphics card is free, after the brainstorm's run
 - **Touches:** `apps/scenaria/tools/trial-whole-game.ts`, `docs/plans/scenaria-whole-game.md`
 
 **Outcome** The owner sees on one page whether models with a fitting license can make a whole game, and one set is proposed. **Changes for members** None. The app never imports the tool.
@@ -327,7 +330,7 @@ New tests use made-up scenes, above all the format plan's `whole-game.json`. No 
 - **Four cases:** three new made-up games (a dark, realistic one with a window for each cell, a cartoon with a large grid, one in between) and the garden pond's approved concept. Three tries for each step with the same words and seeds. The trial's models are the baseline.
 - **First part, for Slice 12:** the four edits of today's splits. It ends with its own result, so Slice 12 need not wait for the rest.
 - **Second part:** a concept on a guide, finding and cutting each piece, thinner bars, emptying behind a host and behind the frame, symbols out of the frame, the hidden part of a piece, the margin, a sheet of six that starts from the concept's own cut symbols, a logo, one piece in the bonus light, a bonus background, an upright background, and enlarging a full background and the pieces. **The pond** has no grid, no symbols and nothing that bounds the reels at the bottom. So it runs only finding, cutting, emptying, the hidden feet, margin and enlarging. It is hard on purpose: plants touch the lanterns, and their light lies on stone and water.
-- **Measures:** change outside the mask, distance of the grid from the guide, size of the opening, open share, seconds and peak memory. For [the edge of the reel area](#edge-of-the-reel-area): right or wrong on every concept of the four cases, with the pond's as the one that must fail. What counts as usable is written down before the first run.
+- **Measures:** change outside the mask, distance of the grid from the guide, size of the opening, open share, seconds and peak memory. For [the edge of the reel area](#edge-of-the-reel-area): the check of Slice 19, which looks where the guide puts each side, right or wrong on every concept of the three new games. The pond has no guide, so Slice 2b tests its check on it. What counts as usable is written down before the first run.
 - **A person judges** each emptied background by itself, because a small difference says nothing about what was painted behind a piece. Also the seams of the margin, whether the concept's pieces stand clear, and faces after enlarging. The logo's spelling is reported and is no pass mark (Decision 5).
 - **Pass marks for each step:** at least one usable try of three in every case, and not more than one usable try fewer than the baseline over the cases. A usable concept has every window edge within 8 pixels of the guide, windows open to 80% by 75%, a clear edge on all four sides of the reels, and an opening of the starting size. Pieces put back differ from the concept by at most 3.1 of 255. Nothing runs out of memory. Set 2 is downloaded only for the jobs that set 1 fails. The result may mix both. This follows [the rule for changing generation defaults](../../apps/scenaria/AGENTS.md#changing-generation-defaults).
 - **If no model passes a step,** that step waits, and the owner chooses between a later round with newer models and today's models for games that are not sold. Painting pieces from words is no answer (Decision 18), and a paid license is not proposed.
@@ -336,7 +339,7 @@ New tests use made-up scenes, above all the format plan's `whole-game.json`. No 
 
 ### Slice 4: Edit both layouts and looks
 
-- **Status:** proposed
+- **Status:** authorized on Dec 27, 2026
 - **Merge:** on green
 - **Depends on:** shared-scene-format/2, shared-scene-format/4
 - **Risk:** data, shared protocol
@@ -353,7 +356,7 @@ New tests use made-up scenes, above all the format plan's `whole-game.json`. No 
 
 ### Slice 5: Edit symbols, windows and overlay
 
-- **Status:** proposed
+- **Status:** authorized on Dec 27, 2026
 - **Merge:** on green
 - **Depends on:** Slice 4
 - **Risk:** data, shared protocol
@@ -367,7 +370,7 @@ New tests use made-up scenes, above all the format plan's `whole-game.json`. No 
 
 ### Slice 6: Edit pieces, shadows and sets
 
-- **Status:** proposed
+- **Status:** authorized on Dec 27, 2026
 - **Merge:** on green
 - **Depends on:** Slice 5, shared-scene-format/1
 - **Risk:** data, shared protocol
@@ -383,7 +386,7 @@ New tests use made-up scenes, above all the format plan's `whole-game.json`. No 
 
 ### Slice 7: Keep steps and tries
 
-- **Status:** proposed
+- **Status:** authorized on Dec 27, 2026
 - **Merge:** on green
 - **Depends on:** Slice 4, shared-scene-format/4
 - **Risk:** data, shared protocol
@@ -398,7 +401,7 @@ New tests use made-up scenes, above all the format plan's `whole-game.json`. No 
 
 ### Slice 8: Pick a try and ask for more
 
-- **Status:** proposed
+- **Status:** authorized on Dec 27, 2026
 - **Merge:** on green
 - **Depends on:** Slice 7
 - **Risk:** data, shared protocol
@@ -410,7 +413,7 @@ New tests use made-up scenes, above all the format plan's `whole-game.json`. No 
 
 ### Slice 9: Draw the guide, windows and overlay by code
 
-- **Status:** proposed
+- **Status:** authorized on Dec 27, 2026
 - **Merge:** on green
 - **Touches:** `libs/scenaria/reel-art/**`, `apps/scenaria/tests/reel-art.test.ts`
 
@@ -422,7 +425,7 @@ New tests use made-up scenes, above all the format plan's `whole-game.json`. No 
 
 ### Slice 10: Make the editor ready for the new parts
 
-- **Status:** proposed
+- **Status:** authorized on Dec 27, 2026
 - **Merge:** on green
 - **Depends on:** shared-scene-format/3, shared-scene-format/4, scenaria-shared-ui/3, scenaria-shared-ui/4
 - **Touches:** `apps/scenaria/studio/scene/**`, `apps/scenaria/studio/live/**`, `apps/scenaria/tests/browser/whole-game-editor.spec.ts`
@@ -437,7 +440,7 @@ New tests use made-up scenes, above all the format plan's `whole-game.json`. No 
 
 ### Slice 11: Copy a scene into a game's folder
 
-- **Status:** proposed
+- **Status:** authorized on Dec 27, 2026
 - **Merge:** on green
 - **Depends on:** shared-scene-format/2
 - **Touches:** `apps/scenaria/tools/export-scene.ts`, `libs/scenaria/scene/export.ts`, `libs/scenaria/provider/licenses.ts`, `apps/scenaria/tests/export-scene.test.ts`, `apps/scenaria/README.md`
