@@ -298,20 +298,36 @@ export function validatePiecesProvenance(tx: Snapshot, projectId: string, comman
     throw new RevisionMissing();
   }
   const elements = new Map(command.document.hierarchy.elements.map(e => [e.id, e]));
+  const checkStepOutput = (stepJobId: string, variantId: string) => {
+    const stepJob = getJob(tx, projectId, stepJobId);
+    const stepPayload = stepJob && JobPayload.safeParse(stepJob.payload).data;
+    if (!stepJob || stepPayload?.kind !== 'step') throw new RevisionMissing();
+    const row = tx.get('SELECT result FROM job_results WHERE project=? AND job=?', projectId, stepJobId);
+    const stepResult = row ? JobResult.parse(JSON.parse(String(row.result))) : undefined;
+    if (!stepResult || stepResult.kind !== 'tries'
+      || !stepResult.tries.some(t => t.status === 'ready' && t.variantId === variantId)) {
+      throw new RevisionMissing();
+    }
+  };
   for (const piece of command.pieces) {
     const element = elements.get(piece.elementId);
     if (!element || !('variantId' in element) || element.variantId !== piece.variantId) {
       throw new RevisionMissing();
     }
-    const stepJob = getJob(tx, projectId, piece.stepJobId);
-    const stepPayload = stepJob && JobPayload.safeParse(stepJob.payload).data;
-    if (!stepJob || stepPayload?.kind !== 'step') throw new RevisionMissing();
-    const row = tx.get('SELECT result FROM job_results WHERE project=? AND job=?', projectId, piece.stepJobId);
-    const stepResult = row ? JobResult.parse(JSON.parse(String(row.result))) : undefined;
-    if (!stepResult || stepResult.kind !== 'tries'
-      || !stepResult.tries.some(t => t.status === 'ready' && t.variantId === piece.variantId)) {
-      throw new RevisionMissing();
-    }
+    checkStepOutput(piece.stepJobId, piece.variantId);
+    const checkEffect = (effect: typeof piece.shadow, expectedKind: 'shadow' | 'glow') => {
+      if (!effect) return;
+      const target = elements.get(effect.elementId);
+      const isChild = 'children' in element && element.children.includes(effect.elementId);
+      const casts = target !== undefined && 'castBy' in target && target.castBy === piece.elementId;
+      if (!target || target.kind !== expectedKind || !('variantId' in target) || target.variantId !== effect.variantId
+        || (!isChild && !casts)) {
+        throw new RevisionMissing();
+      }
+      if (effect.stepJobId) checkStepOutput(effect.stepJobId, effect.variantId);
+    };
+    checkEffect(piece.shadow, 'shadow');
+    checkEffect(piece.light, 'glow');
   }
 }
 

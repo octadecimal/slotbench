@@ -107,10 +107,19 @@ export const TriesResult = z.strictObject({
 });
 export type TriesResult = z.infer<typeof TriesResult>;
 
+export const PieceEffectSource = z.strictObject({
+  elementId: Id,
+  variantId: Id,
+  stepJobId: Id.optional(),
+});
+export type PieceEffectSource = z.infer<typeof PieceEffectSource>;
+
 export const PieceSource = z.strictObject({
   elementId: Id,
   variantId: Id,
   stepJobId: Id,
+  shadow: PieceEffectSource.optional(),
+  light: PieceEffectSource.optional(),
 });
 export type PieceSource = z.infer<typeof PieceSource>;
 

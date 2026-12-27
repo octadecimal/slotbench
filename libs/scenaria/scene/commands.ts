@@ -184,6 +184,18 @@ export function initializeFromPieces(current: SceneDocument, input: InitializeFr
     if (!element || !('variantId' in element) || element.variantId !== piece.variantId) {
       throw new SceneConflict('Piece does not match an element in the scene');
     }
+    const checkEffect = (effect: typeof piece.shadow, expectedKind: 'shadow' | 'glow') => {
+      if (!effect) return;
+      const target = elements.get(effect.elementId);
+      const isChild = 'children' in element && element.children.includes(effect.elementId);
+      const casts = target !== undefined && 'castBy' in target && target.castBy === piece.elementId;
+      if (!target || target.kind !== expectedKind || !('variantId' in target) || target.variantId !== effect.variantId
+        || (!isChild && !casts)) {
+        throw new SceneConflict('Piece effect does not match an element in the scene');
+      }
+    };
+    checkEffect(piece.shadow, 'shadow');
+    checkEffect(piece.light, 'glow');
   }
   document.revisionId = revisionId;
   return { scene: document, actor, commandId };

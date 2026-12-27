@@ -713,6 +713,9 @@ void test('backup and recovery check tries, pick, first job, and name a missing 
           safeArea: { x: 0, y: 0, width: 64, height: 64 },
           placements: {
             bg: { position: { x: 0, y: 0 }, scaleX: 1, scaleY: 1, rotation: 0, opacity: 1, visible: true },
+            frame1: { position: { x: 8, y: 8 }, scaleX: 1, scaleY: 1, rotation: 0, opacity: 1, visible: true },
+            frameShadow: { position: { x: 10, y: 10 }, scaleX: 1, scaleY: 1, rotation: 0, opacity: 0.6, visible: true },
+            frameGlow: { position: { x: 8, y: 8 }, scaleX: 1, scaleY: 1, rotation: 0, opacity: 0.7, visible: true },
             prop1: { position: { x: 10, y: 10 }, scaleX: 1, scaleY: 1, rotation: 0, opacity: 1, visible: true },
             prop1Art: { position: { x: 0, y: 0 }, scaleX: 1, scaleY: 1, rotation: 0, opacity: 1, visible: true },
             prop1Shadow: { position: { x: 12, y: 12 }, scaleX: 1, scaleY: 1, rotation: 0, opacity: 0.6, visible: true },
@@ -723,12 +726,15 @@ void test('backup and recovery check tries, pick, first job, and name a missing 
       },
       grid: { columns: 5, rows: 3, opening: { x: 8, y: 8, width: 48, height: 48 }, symbols: Array(15).fill('sun') },
       hierarchy: {
-        roots: ['bg', 'prop1Shadow', 'prop1', 'reels'],
+        roots: ['bg', 'frameShadow', 'frame1', 'frameGlow', 'prop1', 'reels'],
         elements: [
           { kind: 'background', id: 'bg', name: 'Background', assetId: pickedTry.variantId, variantId: pickedTry.variantId },
-          { kind: 'shadow', id: 'prop1Shadow', name: 'Prop Shadow', tint: '#000000', assetId: pickedTry.variantId, variantId: pickedTry.variantId, castBy: 'prop1' },
-          { kind: 'prop', id: 'prop1', name: 'Lantern', children: ['prop1Art', 'prop1Glow'], assetId: pickedTry.variantId, variantId: pickedTry.variantId },
+          { kind: 'shadow', id: 'frameShadow', name: 'Frame Shadow', tint: '#000000', assetId: pickedTry.variantId, variantId: pickedTry.variantId, castBy: 'frame1' },
+          { kind: 'frame', id: 'frame1', name: 'Frame', assetId: pickedTry.variantId, variantId: pickedTry.variantId },
+          { kind: 'glow', id: 'frameGlow', name: 'Frame Light', tint: '#ffe0a0', assetId: pickedTry.variantId, variantId: pickedTry.variantId, castBy: 'frame1' },
+          { kind: 'prop', id: 'prop1', name: 'Lantern', children: ['prop1Art', 'prop1Shadow', 'prop1Glow'], assetId: pickedTry.variantId, variantId: pickedTry.variantId },
           { kind: 'artwork', id: 'prop1Art', name: 'Lantern Art' },
+          { kind: 'shadow', id: 'prop1Shadow', name: 'Lantern Shadow', tint: '#000000', assetId: pickedTry.variantId, variantId: pickedTry.variantId },
           { kind: 'glow', id: 'prop1Glow', name: 'Lantern Glow', tint: '#ffaa00', assetId: pickedTry.variantId, variantId: pickedTry.variantId },
           { kind: 'reels', id: 'reels', name: 'Reels' },
         ],
@@ -752,7 +758,20 @@ void test('backup and recovery check tries, pick, first job, and name a missing 
       plan: samplePlan,
       pieces: [
         { elementId: 'bg', variantId: pickedTry.variantId, stepJobId: secondJob.id },
-        { elementId: 'prop1', variantId: pickedTry.variantId, stepJobId: secondJob.id },
+        {
+          elementId: 'frame1',
+          variantId: pickedTry.variantId,
+          stepJobId: secondJob.id,
+          shadow: { elementId: 'frameShadow', variantId: pickedTry.variantId, stepJobId: secondJob.id },
+          light: { elementId: 'frameGlow', variantId: pickedTry.variantId, stepJobId: secondJob.id },
+        },
+        {
+          elementId: 'prop1',
+          variantId: pickedTry.variantId,
+          stepJobId: secondJob.id,
+          shadow: { elementId: 'prop1Shadow', variantId: pickedTry.variantId, stepJobId: secondJob.id },
+          light: { elementId: 'prop1Glow', variantId: pickedTry.variantId, stepJobId: secondJob.id },
+        },
       ],
       document: doc,
     }, firstJob.id, { wholeGame: true });
