@@ -397,8 +397,8 @@ export function applyRemoval(concept: Rgba, size: Dimensions, before: { bare: Rg
  * it has keep their own edges. Under the object, the Frame shows what the edit
  * shows inside the Frame's cover, and the background shows it outside.
  */
-export function removeLeftover(size: Dimensions, split: Split, bare: Rgba, edited: Rgba): Split {
-  const { gone, matched } = removed(bare, edited, size);
+export function removeLeftover(size: Dimensions, split: Split, concept: Rgba, edited: Rgba): Split {
+  const { gone, matched } = removed(concept, edited, size);
   if (!gone.includes(1)) return split;
   const full = (part: Picture, channels: 1 | 4) => scale(part, size, channels).slice();
   const foreground = full(split.foreground, 1), background = full(split.background, 4);

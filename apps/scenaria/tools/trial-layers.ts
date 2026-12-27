@@ -297,7 +297,7 @@ export async function runCandidate(arm: Exclude<Arm, 'today'>, run: RunJob, text
     } else {
       const name = next.stage === 'frame' ? `${arm}-frame` : `${arm}-object-${next.side ?? removals}`;
       if (next.stage === 'objects') removals++;
-      const { pictures } = await run(name, prefix => prepareEdit(bare, size, next.prompt!, seed, prefix));
+      const { pictures } = await run(name, prefix => prepareEdit(next.source === 'concept' ? concept : bare, size, next.prompt!, seed, prefix));
       if (!draw && next.stage === 'frame') return { bare };
       state = await applyStage(state, next.stage, concept, size, [picture(size, pictures[0]!)]);
     }

@@ -199,23 +199,23 @@ void test('a side counts as filled only by something at its lower part', () => {
 void test('taking off what a split left behind keeps the edges it has and fills the frame and the scenery apart', () => {
   const frame: Box = [60, 20, 180, 130], object: Box = [40, 90, 90, 140], other: Box = [200, 90, 230, 140];
   const concept = paintBoxes(60, [frame, 200], [object, 20], [other, 120]);
-  const bare = paintBoxes(60, [frame, 200], [object, 20]);
+  // The split already took the object's lower part, as well as all of the other one.
   const split: Split = {
-    foreground: cover([[198, 88, 232, 142], 70], [other, 255]),
+    foreground: cover([[198, 88, 232, 142], 70], [other, 255], [[40, 125, 90, 140], 255]),
     background: { ...small, pixels: paintBoxes(60, [object, 20]) },
     // The split's own frame shows the object where it stands in front.
     frame: { coverage: cover([frame, 255]), fill: { ...small, pixels: paintBoxes(60, [frame, 200], [object, 20]) } },
   };
-  const edited = paintBoxes(60, [frame, 200]);
-  const left = removeLeftover(small, split, bare, edited);
+  const edited = paintBoxes(60, [frame, 200], [other, 120]);
+  const left = removeLeftover(small, split, concept, edited);
   assert.deepEqual([valueAt(left.foreground, 60, 120), valueAt(left.foreground, 215, 110), valueAt(left.foreground, 199, 110)], [255, 255, 70]);
   assert.deepEqual(left.frame!.coverage.pixels, split.frame!.coverage.pixels);
   assert.deepEqual(pixel(left.frame!.fill.pixels, small.width, 75, 110), [200, 200, 200, 255]);
-  assert.deepEqual(pixel(left.background.pixels, small.width, 50, 110), [60, 60, 60, 255]);
+  for (const y of [110, 135]) assert.deepEqual(pixel(left.background.pixels, small.width, 50, y), [60, 60, 60, 255]);
   const layers = splitLayers({ concept: { ...small, pixels: concept }, ...left, reelMask: cover([[90, 45, 150, 100], 255]) });
   assert.equal(layers.measures.atRest.faults, 0);
   // Without a separate frame, all of it is background.
   const whole = { foreground: split.foreground, background: split.background };
-  assert.deepEqual(pixel(removeLeftover(small, whole, bare, edited).background.pixels, small.width, 75, 110), [200, 200, 200, 255]);
-  assert.equal(removeLeftover(small, split, bare, bare), split);
+  assert.deepEqual(pixel(removeLeftover(small, whole, concept, edited).background.pixels, small.width, 75, 110), [200, 200, 200, 255]);
+  assert.equal(removeLeftover(small, split, concept, concept), split);
 });

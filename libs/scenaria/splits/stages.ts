@@ -33,7 +33,8 @@ export function planStages(method: SplitMethod, words: StageWords): StageRequest
   const reels: StageRequest = { stage: 'reels', kind: 'reelArea', source: 'bare' };
   const frame: StageRequest = { stage: 'frame', kind: 'removeFrame', source: 'bare', prompt: words.frame };
   switch (method) {
-    case 'combined': return [split, ...words.named.map(object => ({ ...removal, ...object })), reels, frame];
+    // The split can have taken a part of the object already, so the edit gets the picture that shows all of it.
+    case 'combined': return [split, ...words.named.map(object => ({ ...removal, source: 'concept' as const, ...object })), reels, frame];
     case 'one-pass': return [split, reels];
     case 'step-by-step': return [...words.objects.map(prompt => ({ ...removal, prompt })), reels, frame];
   }
@@ -83,7 +84,7 @@ export async function applyStage(state: SplitState, stage: SplitStage, concept: 
     }
     case 'objects': {
       if (!state.gone) {
-        const left = removeLeftover(size, split, bare, first.pixels);
+        const left = removeLeftover(size, split, concept, first.pixels);
         return left === split ? state : splitState(left, concept, size, true);
       }
       const next = applyRemoval(concept, size, { bare, foreground: state.gone }, first.pixels);

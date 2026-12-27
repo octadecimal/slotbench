@@ -28,6 +28,8 @@ for (const splitsFrame of [true, false]) for (const [leaves, copies] of [[[0], [
       planned.add(JSON.stringify(SplitProgress.parse(f.job().checkpoint).planned?.map(({ stage, side }) => side ?? stage)));
     }
     assert.deepEqual(f.stages(), ['splitImage', ...leaves.map(() => 'removeForeground'), 'reelArea', ...splitsFrame ? [] : ['removeFrame']]);
+    // The split can hold a part of the object already, so the edit sees the whole of it.
+    for (const { operation } of f.calls) if (operation.kind === 'removeForeground') assert.equal(operation.sourceId, f.plan.conceptId);
     const sides = leaves.map(index => ['left', 'right'][index]!), end = splitsFrame ? [] : ['frame'];
     assert.deepEqual([...planned].map(json => JSON.parse(json) as unknown), [['split', 'left', 'right', 'reels', 'frame'],
       ...sides.map((_, i) => [...sides.slice(i), 'reels', ...end]), ['reels', ...end], ...splitsFrame ? [] : [end], []]);
