@@ -142,6 +142,8 @@ function player(box, id) {
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   /** @type {null | AbortController | string} */
   let clip = null;
+  /** @type {string | null} */
+  let clipFile = null;
   let current = 0;
   let held = still.matches;
   let visitorPaused = false;
@@ -184,7 +186,8 @@ function player(box, id) {
       const index = Math.min(Math.floor(time / SLIDE + 1e-4), slides.length - 1);
       if (index !== current) show(index);
     }
-    const progress = still.matches && video.paused ? 1 : Math.max(0, Math.min((time - current * SLIDE) / SLIDE, 1));
+    // Check video.paused first so still.matches is not read on every playing frame (Chromium drops its change event).
+    const progress = video.paused && still.matches ? 1 : Math.max(0, Math.min((time - current * SLIDE) / SLIDE, 1));
     tabs.forEach((tab, index) => tab.style.setProperty('--p', index === current ? progress.toFixed(4) : '0'));
   }
 
@@ -243,8 +246,9 @@ function player(box, id) {
   async function loadClip() {
     const controller = new AbortController();
     clip = controller;
+    clipFile ??= id + (matchMedia('(max-width: 699.98px)').matches ? '-phone' : '') + '.mp4';
     try {
-      const response = await fetch('/clips/'+id+'.mp4', { signal: controller.signal });
+      const response = await fetch('/clips/' + clipFile, { signal: controller.signal });
       if (!response.ok) throw new Error('Clip request failed');
       const bytes = await response.arrayBuffer();
       if (clip !== controller) return;
