@@ -16,7 +16,7 @@ import { findPassingRun } from './passing-run.mjs';
 import { describeUndeployed } from './undeployed.mjs';
 import { workspaceLinkRoots } from './workspace-links.mjs';
 import {
-  apiProject, deployPaths, documentPaths, emotiona, jobNames, jobPurposes, otherProjectsJob, productJobs, releasePaths,
+  apiProject, deployPaths, documentPaths, emotiona, hostedReleasePaths, jobNames, jobPurposes, otherProjectsJob, productJobs, releasePaths,
   scenariaCompanionJobs, scenariaReleasePaths, sharedPaths, studioProject, undividedPart, workspaceParts, workspaceTasks,
 } from './route-table.mjs';
 
@@ -203,6 +203,7 @@ function assignTasks(route) {
 }
 
 const affects = (projects) => `Affects ${projects.map(({ name }) => `\`${name}\``).join(', ')}`;
+const shipsHosted = (code) => code.some((path) => inList(path, hostedReleasePaths));
 const shipsScenaria = (code, answer) => [...code, ...(answer.importerPaths ?? [])].some((path) => inList(path, scenariaReleasePaths));
 
 // Turns what a change affects into the route, with the reason for each job that runs.
@@ -248,10 +249,12 @@ export function chooseRoute({ change, answer, rustReference = '', trusted = fals
   const studio = whole || (find(studioProject).length && affects(find(studioProject)));
   const releaseScripts = changes(releasePaths);
   const deploy = changes(deployPaths);
+  const hosted = changes(['libs/shared/hosted-app/', ...hostedReleasePaths]);
   // Rehearsals and the release script tests run on pull requests only.
   const release = push ? released && whole
     : whole || (find(apiProject).length && affects(find(apiProject))) || (releaseScripts && `\`${releaseScripts}\` changed`);
   Object.assign(reasons, {
+    hosted_release: all || (hosted && `\`${hosted}\` changed`),
     browser_api: studio,
     browser: studio,
     ...Object.fromEntries(scenariaCompanionJobs.map((job) => [job, reasons[productJobs['product:scenaria']]])),
@@ -269,8 +272,9 @@ export function chooseRoute({ change, answer, rustReference = '', trusted = fals
     rustReference,
     jobs: Object.fromEntries(jobNames.map((job) => [job, Boolean(reasons[job])])),
     projects: lists,
-    // Whether this push ships Scenaria. A pull request always rehearses the package. Without a usable
+    // Which products this push ships. A pull request always rehearses the package. Without a usable
     // base, an earlier commit of the push may have changed it. The server refuses an older release.
+    hostedRelease: push && (change.missingBase || shipsHosted(code)),
     scenariaRelease: push && (change.missingBase || shipsScenaria(code, answer)),
     // How the workspace job divides its projects and its own tests over runners.
     parts,
@@ -404,6 +408,8 @@ export function describeRoute({ change, answer, notes, route, reasons }) {
     ...(route.rustReference ? [`**Rust checks skipped:** no Rust changed since the live release \`${route.rustReference.slice(0, 12)}\`, which passed them.`] : []),
     `**Emotiona's version and release:** ${outcome}`,
     `**Scenaria:** ${scenaria}`,
+    '**Animatica and Mechanaria:** ' + ((event === 'push' ? route.hostedRelease : shipsHosted(code))
+      ? 'A green push to main deploys both login pages when `SLOTBENCH_APPS_DEPLOY_ENABLED` is on.' : 'No deployment.'),
     ...notes.filter(({ level }) => level).map(({ message }) => message),
     '',
   ].join('\n\n');

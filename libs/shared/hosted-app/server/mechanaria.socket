@@ -1,0 +1,7 @@
+[Unit]
+Description=Mechanaria loopback ingress
+PartOf=mechanaria.service
+
+[Socket]
+ListenStream=127.0.0.1:3201
+Accept=no

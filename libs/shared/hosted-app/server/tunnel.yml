@@ -1,0 +1,12 @@
+tunnel: TUNNEL_ID
+credentials-file: /run/credentials/slotbench-apps-tunnel.service/tunnel.json
+ingress:
+  - hostname: animatica.app
+    service: http://127.0.0.1:3200
+  - hostname: www.animatica.app
+    service: http://127.0.0.1:3200
+  - hostname: mechanaria.app
+    service: http://127.0.0.1:3201
+  - hostname: www.mechanaria.app
+    service: http://127.0.0.1:3201
+  - service: http_status:404

@@ -1,0 +1,7 @@
+[Unit]
+Description=Animatica loopback ingress
+PartOf=animatica.service
+
+[Socket]
+ListenStream=127.0.0.1:3200
+Accept=no

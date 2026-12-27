@@ -51,6 +51,8 @@ for (const [folder, expected] of [
   ['docs/emotiona/solar-ridge', [/project\.json: .*docs\/emotiona\/solar-ridge/]],
   ['deploy', [/route-table\.mjs: .*deploy/]],
   ['scripts/release', [/route-table\.mjs: .*scripts\/release/]],
+  ['libs/shared/hosted-app/src', [/route-table\.mjs: .*libs\/shared\/hosted-app\/src/]],
+  ['apps/login-pages', [/route-table\.mjs: .*apps\/login-pages/]],
   ['apps/scenaria', [/route-table\.mjs: .*apps\/scenaria/]],
   ['libs/scenaria', [/route-table\.mjs: .*libs\/scenaria/]],
   ['.github', [/route-table\.mjs: .*\.github/]],

@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ ${GITHUB_ACTIONS-} != true || ${RUNNER_ENVIRONMENT-} != github-hosted || $(uname -s) != Linux ]]; then
+  echo 'Refusing to run installer test outside the disposable GitHub-hosted runner' >&2
+  exit 1
+fi
+if [[ $EUID != 0 ]]; then
+  exec sudo -n --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT bash "$(realpath "$0")" \
+    "$(dirname "$(dirname "$(command -v node)")")" "$RUNNER_TEMP" "$GITHUB_SHA" "$1"
+fi
+
+node=$1
+archives=$2
+sha=$3
+order=$4
+cd "$(dirname "$0")"
+src=../server
+account=slotbench-apps-deploy
+helpers=/usr/local/lib/slotbench-apps
+root=/opt/slotbench-apps
+policy=/etc/sudoers.d/$account
+config=/etc/slotbench-apps
+units=(animatica.socket animatica.service mechanaria.socket mechanaria.service slotbench-apps-tunnel.service)
+paths=("$root" "$policy" "$helpers" "$config" "${units[@]/#//etc/systemd/system/}")
+absent() {
+  for path in "${paths[@]}"; do [[ ! -e $path && ! -L $path ]] || exit 1; done
+  if getent passwd "$account" || getent group "$account"; then exit 1; fi
+  for unit in "${units[@]}"; do
+    [[ $(systemctl show "$unit" -p LoadState --value) == not-found ]]
+  done
+}
+absent
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+ssh-keygen -q -t ed25519 -N '' -C fixture -f "$tmp/key"
+refused() {
+  if bash "$src/install.sh" "$@" >"$tmp/log" 2>&1; then echo "Unexpected install" >&2; exit 1; fi
+  grep -Fq 'Refusing installation' "$tmp/log" || { cat "$tmp/log"; exit 1; }
+}
+mkdir "$tmp/bin"
+ln -s /usr/bin/true "$tmp/bin/node"
+refused "$tmp/key.pub" "$tmp"
+grep -q 'wrong Node' "$tmp/log"
+# Occupied loopback ports must stop installation before anything is written.
+python3 -B - "$src/install.sh" "$tmp/key.pub" "$node" <<'PY'
+import socket, subprocess, sys
+for port in (3200, 3201, 3202):
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", port))
+        listener.listen()
+        result = subprocess.run(["bash", *sys.argv[1:]], capture_output=True)
+        assert result.returncode and b"port in use" in result.stderr, result
+PY
+cat "$tmp/key.pub" "$tmp/key.pub" > "$tmp/multiple"
+refused "$tmp/multiple" "$node"
+refused /dev/null "$node"
+absent
+for path in "${paths[@]}"; do
+  ln -s "$tmp/missing" "$path"
+  refused "$tmp/key.pub" "$node"
+  [[ $(readlink "$path") == "$tmp/missing" ]]
+  unlink "$path"
+done
+groupadd --system "$account"
+refused "$tmp/key.pub" "$node"
+getent group "$account"
+groupdel "$account"
+useradd --system --no-user-group --gid nogroup --no-create-home "$account"
+refused "$tmp/key.pub" "$node"
+getent passwd "$account"
+userdel "$account"
+absent
+
+# Fail the final command and make sure even the units and sudo policy disappear.
+printf '#!/bin/sh\nexit 42\n' > "$tmp/bin/useradd"
+chmod 755 "$tmp/bin/useradd"
+status=0
+PATH="$tmp/bin:$PATH" bash "$src/install.sh" "$tmp/key.pub" "$node" || status=$?
+[[ $status == 42 ]]
+absent
+
+bash "$src/install.sh" "$tmp/key.pub" "$node"
+refused "$tmp/key.pub" "$node"
+for unit in "${units[@]}"; do
+  [[ $(systemctl show "$unit" -p ActiveState --value) == inactive ]]
+  if [[ $unit == *.socket ]]; then
+    [[ $(systemctl show "$unit" -p UnitFileState --value) == static ]]
+  else
+    [[ $(systemctl show "$unit" -p UnitFileState --value) == disabled ]]
+  fi
+done
+systemd-analyze verify animatica.service mechanaria.service animatica.socket mechanaria.socket
+cmp "$node/bin/node" "$root/node/bin/node"
+cmp "$src/tunnel.yml" "$config/tunnel.yml"
+cmp "$src/activate.py" "$helpers/activate"
+cmp "$src/forced-command.sh" "$helpers/forced-command"
+[[ $(stat -c '%u:%a' "$policy") == 0:440 ]]
+[[ $(<"$policy") == "$account ALL=(root) NOPASSWD: $helpers/activate \"\"" ]]
+[[ $(<"$helpers/.ssh/authorized_keys") == "from=\"100.64.0.0/10\",restrict,command=\"$helpers/forced-command\" $(cut -d' ' -f1-2 "$tmp/key.pub")" ]]
+if sudo -u "$account" sudo -n -- "$helpers/activate" extra; then exit 1; fi
+receive() {
+  sudo -u "$account" env SSH_ORIGINAL_COMMAND=activate "$helpers/forced-command"
+}
+if receive </dev/null 2>"$tmp/error"; then exit 1; fi
+grep -Fxq 'invalid activation request' "$tmp/error"
+send() {
+  local digest
+  digest=$(sha256sum "$5")
+  { printf '%s %s %s %s %s\n' "$1" "$2" "$3" "$4" "${digest%% *}"; cat "$5"; } | receive
+}
+check_app() {
+  local url=http://127.0.0.1:$2
+  [[ $(curl -fsS "$url/healthz") == "{\"sha\":\"$sha\"}" ]]
+  curl -fsS "$url/" | cmp - "$root/$1/current/public/index.html"
+  systemctl is-enabled --quiet "$1.service"
+}
+send mechanaria "$sha" "$order" 11 "$archives/mechanaria.zip"
+check_app mechanaria 3201
+pid=$(systemctl show mechanaria -p MainPID --value)
+send animatica "$sha" "$order" 12 "$archives/animatica.zip"
+check_app animatica 3200
+
+bad=1111111111111111111111111111111111111111
+python3 -B - "$archives/animatica.zip" "$tmp/bad.zip" "$bad" "$((order+1))" <<'PY'
+import sys, zipfile
+from package_release import activate
+source, target, sha, order = sys.argv[1:]
+changes = {"REVISION": (sha + "\n").encode(), "PROVENANCE.json": activate.provenance("animatica", sha, order),
+           "server.ts": b"setInterval(() => {}, 10000)"}
+with zipfile.ZipFile(source) as src, zipfile.ZipFile(target, "x") as out:
+    for entry in src.infolist():
+        out.writestr(entry, changes.get(entry.filename, src.read(entry)))
+PY
+if send animatica "$bad" "$((order+1))" 13 "$tmp/bad.zip" 2>"$tmp/error"; then exit 1; fi
+grep -Fq 'new revision did not become healthy' "$tmp/error"
+check_app animatica 3200
+if send animatica "$bad" "$((order-1))" 14 "$tmp/bad.zip" 2>"$tmp/error"; then exit 1; fi
+grep -Fq 'stale or conflicting release' "$tmp/error"
+check_app animatica 3200
+check_app mechanaria 3201
+[[ $pid != 0 && $pid == "$(systemctl show mechanaria -p MainPID --value)" ]]
+
+# Rehearse the documented removal verbatim.
+sed -n '/Remove everything\./,$ { s/^  sudo /sudo /p; }' ../README.md > "$tmp/remove"
+[[ $(wc -l < "$tmp/remove") == 5 ]]
+bash -eu "$tmp/remove"
+absent

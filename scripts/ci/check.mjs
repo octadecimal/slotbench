@@ -41,9 +41,9 @@ export function readRoute(text, { eventName, versionState }) {
   } catch {
     fail('it is not JSON');
   }
-  const { jobs, projects, documentsOnly, version, rust, rustReference, scenariaRelease } = route ?? {};
+  const { jobs, projects, documentsOnly, version, rust, rustReference, hostedRelease, scenariaRelease } = route ?? {};
   if (Object.keys(jobs ?? {}).sort().join() !== [...jobNames].sort().join()) fail('it does not name every job');
-  if (![...Object.values(jobs), documentsOnly, rust, scenariaRelease].every((value) => typeof value === 'boolean')) fail('an answer is not true or false');
+  if (![...Object.values(jobs), documentsOnly, rust, hostedRelease, scenariaRelease].every((value) => typeof value === 'boolean')) fail('an answer is not true or false');
   if (!['off', 'counted', 'uncounted'].includes(version)) fail('it has no version state');
   if (version !== versionState) fail(`it says "${version}", but this commit is ${versionState}`);
   if (eventName !== 'push' && eventName !== 'pull_request') fail(`the event is "${eventName}"`);
@@ -59,6 +59,7 @@ export function readRoute(text, { eventName, versionState }) {
   if (jobs.release_studio_preview && (push || !jobs.browser_api)) fail('the release rehearsal cannot run');
   const scenaria = productJobs['product:scenaria'];
   if (scenariaCompanionJobs.some((job) => jobs[job] !== jobs[scenaria])) fail('the jobs of Scenaria do not run together');
+  if (hostedRelease && (!push || !jobs.hosted_release)) fail('the hosted release cannot be built');
   if (scenariaRelease && (!push || !jobs[scenaria])) fail('the release of Scenaria cannot be built');
   for (const job of [...Object.values(productJobs), otherProjectsJob]) {
     const runs = job === productJobs[emotiona] ? works : jobs[job];
