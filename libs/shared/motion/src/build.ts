@@ -300,8 +300,11 @@ export function refitRig(
   )
     throw new Error("Refitting requires one joint placement per bone name");
   const bones = previous.bones.map(({ id, name, parentId }) => {
-    const placement = byName.get(name.trim());
-    if (!placement) throw new Error("Missing refit joint: " + name);
+    const key = name.trim();
+    const placement = byName.get(key);
+    if (!placement)
+      throw new Error("Missing or ambiguous refit joint: " + name);
+    byName.delete(key);
     const { joint, tip } = placement;
     return {
       id,

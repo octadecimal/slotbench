@@ -217,7 +217,7 @@ it("uses interior paths rather than jumping a transparent gap", () => {
     expect(weights.find(([id]) => id === "hand")?.[1]).toBeGreaterThan(0.99);
 });
 
-it("refits named joints to a new variant while preserving existing clip IDs", () => {
+it("refits named joints to a new variant while preserving bone IDs used by clips", () => {
   const image = fixture("scarab");
   const original = buildRig({ target, variant, picture: image }).rig;
   const clip: Movement = {
@@ -255,6 +255,13 @@ it("refits named joints to a new variant while preserving existing clip IDs", ()
   expect(() =>
     refitRig(original, { variant: next, picture: image, joints: [] }),
   ).toThrow("one joint placement");
+  const ambiguous = {
+    ...original,
+    bones: original.bones.map((bone) => ({ ...bone, name: joints[0]!.name })),
+  };
+  expect(() =>
+    refitRig(ambiguous, { variant: next, picture: image, joints }),
+  ).toThrow("ambiguous refit joint");
 });
 
 it("rejects malformed pixel arrays, transparent inputs and invalid cut references", () => {
