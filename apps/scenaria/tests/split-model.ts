@@ -46,6 +46,8 @@ export type SplitModelOptions = {
   keepsObjects?: boolean;
   /** Finds the reels only while an object is still in the picture. */
   needsObjects?: boolean;
+  /** The color that a fill paints, everywhere or by place, when it isn't what belongs there. */
+  fills?: Color | ((x: number, y: number) => Color);
 };
 
 export const near = (a: ArrayLike<number>, b: readonly number[], by = 8) => b.every((value, i) => Math.abs(a[i]! - value) <= by);
@@ -101,6 +103,19 @@ export function splitModel(db: ReturnType<typeof openDatabase>, resolve: JobLaye
         layer: { ...evidence, original: first!.png, additionalPictures: rest } });
     }
     const size = operation.dimensions;
+    if (operation.kind === 'inpaint') {
+      const { prompt, regions } = operation;
+      const { fills } = options;
+      const at = fills ? typeof fills === 'function' ? fills : () => fills : prompt.startsWith('Complete ') ? (x: number, y: number) => within(x, y, outer) && !within(x, y, opening) ? rail : [128, 128, 128]
+        : prompt.includes('panel surface') ? () => panel : prompt.includes(' in it run on ') ? base() : scenery;
+      const painted = new Uint8Array(source), whole = paintSplit(size, at);
+      for (const { x, y, width, height } of regions) for (let row = y; row < y + height; row++) {
+        const from = (row * size.width + x) * 4;
+        painted.set(whole.subarray(from, from + width * 4), from);
+      }
+      const made = await picture(painted, size);
+      return OperationResult.parse({ ...identity, dimensions: size, rgba: made.rgba, layer: { ...evidence, original: made.png } });
+    }
     // An edit takes the object on the side it names, or else all of them.
     const side = operation.kind === 'removeForeground' ? ['left', 'right'].findIndex(name => operation.prompt.includes(` on the ${name},`)) : -1;
     const painted = operation.kind === 'removeFrame' ? options.keepsFrame ? new Uint8Array(source) : paintSplit(size, scenery)

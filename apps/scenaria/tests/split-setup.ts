@@ -55,6 +55,12 @@ export async function splitSetup(t: TestContext, options: SplitModelOptions & { 
 }
 export type SplitSetup = Awaited<ReturnType<typeof splitSetup>>;
 
+/** The file of a picture that the app saved. */
+export function savedFile(f: SplitSetup, id: string) {
+  const row = f.db.read(tx => tx.get('SELECT batch, slot FROM artwork_files WHERE project=? AND id=?', f.projectId, id))!;
+  return join(f.root, String(row.batch), String(row.slot));
+}
+
 export function builtScene(f: SplitSetup): BuiltScene {
   const scene = f.scene();
   assert.ok(scene.state === 'built');

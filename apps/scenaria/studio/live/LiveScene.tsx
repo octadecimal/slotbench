@@ -19,8 +19,8 @@ import { Thumbnail, useThumbnails } from './Thumbnail.tsx';
 import type { Access, DocumentSession, SceneClient } from './session.ts';
 import type { Splits } from '../concept/SplitChoice.tsx';
 import { useSplits } from './splits.tsx';
-import { edgeKey, markEdge, repairLayer, splitConcept } from './repair.tsx';
-import { shownLayers, type RepairLayer } from '../../../../libs/scenaria/splits/saved.ts';
+import { edgeKey, markEdge, markFill, repairLayer, shownArea, splitConcept } from './repair.tsx';
+import { isEdgeLayer, isFillLayer, repairLayerText, shownLayers, type RepairLayer } from '../../../../libs/scenaria/splits/saved.ts';
 import { tour } from '../tours/controls.ts';
 import { shapeRoom } from '../../../../libs/scenaria/shapes/index.ts';
 import { cutoutIn } from './cutout.ts';
@@ -36,8 +36,8 @@ export type LiveSceneProps = Pick<Access, 'project' | 'signal' | 'expire'> & {
 };
 type Props = LiveSceneProps;
 type Mask = { kind: 'mask'; id: string; marks: Mark[]; drawing?: boolean; confirmed?: Set<Mark>;
-  /** Set for a layer of a split concept, with the enlarged part of the picture from 0 to 1 on each axis. */
-  edge?: { layer: RepairLayer; at: Point } };
+  /** Set for a layer of a split concept, with the enlarged part of the picture from 0 to 1 on each axis. With `fill`, the marks paint a hidden area. */
+  edge?: { layer: RepairLayer; at: Point; fill?: true } };
 type Member = ComparisonReceipt['members'][number];
 type ComparisonTarget = { actionId: string; elementId: string; jobId?: string };
 type Redesign = { group: ComparisonReceipt; method: string };
@@ -222,6 +222,10 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       review({ kind: 'splits' });
     } });
   const edge = splits.known ? repairLayer(element) : undefined;
+  const filling = mode?.kind === 'mask' && mode.edge?.fill && edge === mode.edge.layer ? edge : undefined;
+  // The key names the layers, and their pictures never change.
+  const fillKey = filling && edgeKey(scene, filling, true);
+  const blocked = useMemo(() => filling && shownArea(scene, filling, document.artwork()), [fillKey]);
   const whole = { x: 0, y: 0, ...scene.layouts.landscape.size };
   // A drawn result: its request, and both versions placed in the room it was painted in.
   const drawn = mode?.kind === 'candidate' && !mode.redesign ? mode.item.artwork.settings?.operation : undefined;
@@ -235,7 +239,8 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const inspection: Inspection | undefined = shape.step ? { label: painting.has(shape.step.elementId) ? 'Painting' : 'Draw change', view: sceneView(scene), crop: whole, overlay: shape.overlay }
     : mode?.kind === 'splits' ? splits.inspection
     : mode?.kind === 'mask' && mode.edge
-    ? edge === mode.edge.layer && mode.id === edgeKey(scene, edge) ? markEdge(scene, edge, zoom, mode.edge.at, brush) : undefined
+    ? edge !== mode.edge.layer || mode.id !== edgeKey(scene, edge, mode.edge.fill) ? undefined
+      : mode.edge.fill ? markFill(scene, edge, zoom, mode.edge.at, brush, blocked) : markEdge(scene, edge, zoom, mode.edge.at, brush)
     : mode?.kind === 'mask'
     ? variant && mode.id === variant.id ? inspect(scene, selected, zoom, false, { kind: 'mask', variant, brush }) : undefined
     : pair?.original && pair.result && sideBySide ? { label: 'Original / Candidate', view: sceneView(scene), crop: whole,
@@ -406,7 +411,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       if (denied(error)) expire();
       else if (error instanceof JobHttpError && [400, 409].includes(error.status)) {
         requests.current.delete(key);
-        fail(error.status === 400 ? invalid : 'Check the latest artwork and active jobs before trying again.');
+        fail(error.status === 400 ? error.reason ?? invalid : 'Check the latest artwork and active jobs before trying again.');
       } else fail('Request not confirmed. Check progress before trying again.');
     } finally {
       if (!signal.aborted) await refresh();
@@ -504,7 +509,8 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     const payload = correction ? undefined : variant && { kind: 'refine', elementId: selected, variantId: variant.id,
       revisionId: scene.revisionId, change };
     const done = correction && change.kind === 'mask'
-      ? await send('/splits/repairs', { revisionId: scene.revisionId, layer: correction.layer, marks: change.marks }, edgeKey(scene, correction.layer))
+      ? await send('/splits/repairs', { revisionId: scene.revisionId, layer: correction.layer, ...correction.fill && { fill: correction.fill }, marks: change.marks },
+        edgeKey(scene, correction.layer, correction.fill))
       : await send('/refinements', { payload, ...(change.kind === 'mask' && { sourceId: variant?.sourceId, maskId: variant?.maskId }) });
     if (done) {
       if (change.kind === 'mask') {
@@ -515,7 +521,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
           if (!current.drawing && current.marks.length === change.marks.length) return;
           return { ...current, confirmed: new Set(current.confirmed).add(change.marks.at(-1)!) };
         });
-        if (correction) returnFocus();
+        if (correction) setLeaving(true);
         return;
       }
       write(previous => {
@@ -682,6 +688,13 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     setReturning(edgeInvoker.current?.control ?? 'scene');
     edgeInvoker.current = undefined;
   };
+  // Once its marks are sent, a review closes at once, or later when the artist has marked more in the meantime.
+  const [leaving, setLeaving] = useState(false);
+  useEffect(() => {
+    if (!leaving || mode?.kind === 'mask') return;
+    setLeaving(false);
+    if (edgeInvoker.current) returnFocus();
+  }, [leaving, mode]);
   const steady = !pending && controller.editable;
   useEffect(() => {
     if (returning === undefined || !steady) return;
@@ -807,18 +820,19 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
               review(current => current?.kind === 'mask' && current.edge
                 ? { ...current, edge: { ...current.edge, at: { ...current.edge.at, [axis]: value } } } : current);
             }} /></label>)}
+        {mode.edge?.fill && <p>Paint over what is wrong. The scene shows the shaded part, so it can’t be filled.</p>}
         <div className="scene-row">{(['keep', 'remove'] as const).map(name =>
           <Button key={name} {...tour(name)} data-review-start={mode.edge && tool === name ? '' : undefined} aria-pressed={tool === name} onClick={() => choose(name)}>
-            {name === 'keep' ? 'Keep' : 'Remove'}
+            {mode.edge?.fill ? name === 'keep' ? 'Fill' : 'Erase' : name === 'keep' ? 'Keep' : 'Remove'}
           </Button>)}</div>
         <label>Radius · {radius} source px<input {...tour('radius')} type="range" min="1" max="36" value={radius}
           onChange={e => resize(Number(e.target.value))} /></label>
         <div className="scene-row">
           <Button disabled={!marks.length || mode.drawing} onClick={() => paint(list => list.slice(0, -1))}>Undo mark</Button>
           <Button {...tour('refine-marks')} aria-busy={busy} disabled={!ready || !marks.length || mode.drawing || submitted(mode)} tone="primary"
-            onClick={() => { void refine({ kind: 'mask', marks }); }}>Refine marked area</Button>
+            onClick={() => { void refine({ kind: 'mask', marks }); }}>{mode.edge?.fill ? 'Fill' : 'Refine'} marked area</Button>
         </div>
-        {!mode.drawing && submitted(mode) && <p>These marks were submitted. Change them to refine again.</p>}
+        {!mode.drawing && submitted(mode) && <p>These marks were submitted. Change them to {mode.edge?.fill ? 'fill' : 'refine'} again.</p>}
       </>}
       {item && !redesign && (pair ? <div className="scene-row" role="group" aria-label="View" ref={pairView}>
         <Button {...tour('side-by-side')} aria-pressed={sideBySide} onClick={() => setSideBySide(true)}>Side by side</Button>
@@ -919,13 +933,17 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         onClick={() => compareCandidate(variantId, jobId)}>Compare candidate {i + 1}</Button>)}
     </>}
     {(!inspection || mode?.kind !== 'mask') && edge && <>
-      {!account.generationDisabled && <Button disabled={!controller.editable || pending} {...edgeControl('refine', () => {
+      {!account.generationDisabled && isEdgeLayer(edge) && <Button disabled={!controller.editable || pending} {...edgeControl('refine', () => {
         const concept = splitConcept(scene);
         if (concept) void show(selected, async () => {
           await document.image(concept, scene.layouts.landscape.size);
           return { kind: 'mask', id: edgeKey(scene, edge), marks: [], edge: { layer: edge, at: { x: .5, y: .5 } } };
         }, 1);
       })}>Refine</Button>}
+      {!account.generationDisabled && loadMethods && isFillLayer(edge) && <Button disabled={!controller.editable || pending} {...edgeControl('fill', () => {
+        choose('keep');
+        void show(selected, () => Promise.resolve({ kind: 'mask', id: edgeKey(scene, edge, true), marks: [], edge: { layer: edge, at: { x: .5, y: .5 }, fill: true } }), 1);
+      })}>Local fill</Button>}
       {splits.candidates(edge).map(({ repaired }, i) => <Button key={repaired.id} disabled={pending || !controller.editable}
         {...edgeControl(repaired.id, () => splits.compare(repaired.id))}>Compare candidate {i + 1}</Button>)}
       {splits.refined && <Button disabled={!ready || splits.restoring} onClick={splits.restore}>Restore Original</Button>}
@@ -1082,7 +1100,8 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       })()}
         {!account.generationDisabled && element?.kind !== 'prop' && !edge && <p>{scene.hierarchy.elements.some(e => e.kind === 'prop')
           ? 'Select a prop to refine it.' : splits.known ? `Select the Foreground${scene.hierarchy.elements.some(e => e.kind === 'frame')
-            ? ', the Frame' : ''} or Runtime reels to refine its edge.` : 'This scene has no props to refine.'}</p>}
+            ? ', the Frame' : ''} or Runtime reels to refine its edge.${loadMethods ? ` Local fill paints hidden areas of ${(['background', 'panel', 'frame'] as const)
+            .filter(kind => scene.hierarchy.elements.some(e => e.kind === kind)).map(kind => 'the ' + repairLayerText[kind]).join(', ').replace(/, (?=[^,]*$)/, ' and ')}.` : ''}` : 'This scene has no props to refine.'}</p>}
       </div>}</> : undefined,
       destination: navigation && { side: navigation.side, reveal: pane => {
         navigate(undefined);

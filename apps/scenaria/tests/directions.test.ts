@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { removalWords } from '../../../libs/scenaria/concept-layers/assembly.ts';
-import { propDirection, readDirection, sceneryDirection } from '../worker/directions.ts';
+import { fillDirection, propDirection, readDirection, sceneryDirection } from '../worker/directions.ts';
 
 type Layers = { setting?: string; finish?: string; left?: string; right?: string };
 const both = (prop: string) => ({ left: prop, right: prop });
@@ -297,6 +297,27 @@ void test('a removal asks for the whole object of a sentence, and never for scen
   assert.deepEqual(asked('On the left, there is a lamp with a mountain peak in the background.'), ['the lamp with a mountain peak in the background on the left']);
   assert.deepEqual(asked('On the left, there is a dancing family in front of the frame.'), ['the dancing family on the left']);
   assert.deepEqual(asked('On the left, a castle stands in the distance. On the right, there is a bird flying in front of the frame.'), []);
+});
+
+void test('a fill of the Frame asks for the frame alone, and the split’s own words keep all of it', () => {
+  const words = (frame: string) => /^Complete (.*?)\. Its missing part/.exec(fillDirection('frame', true, `Quiet harbor at night. ${frame}.`))![1];
+  const plain = 'the large frame';
+  for (const [text, wanted] of [
+    ['A gold frame with leaves covering the lower left corner', 'the gold frame'],
+    ['A carved oak frame with copper corners and ivy hanging over its left side', 'the carved oak frame with copper corners'],
+    ['A gold frame draped in snow', 'the gold frame'], ['A gold frame with a bear standing in front of it', 'the gold frame'],
+    ...['partly blocked by a polar bear', 'concealed by a barrel', 'overlapped by a coil of rope', 'half swallowed by sand', 'guarded by a stone lion']
+      .map(what => [`A gold frame ${what}`, 'the gold frame'] as const),
+    ['A gold frame with copper corners and a rail eclipsed by a bear', 'the gold frame with copper corners'],
+    ['An oak frame carved by hand', 'the oak frame carved by hand'], ['An iron frame forged by dwarves', 'the iron frame forged by dwarves'],
+    ['An ivy-covered gold frame', plain], ['A gold frame', 'the gold frame'],
+    ['A weathered driftwood frame bound with rope', 'the weathered driftwood frame bound with rope'],
+    ['A wide silver picture frame with carved snowflakes', 'the wide silver picture frame with carved snowflakes'],
+    ['A gold frame with carved leaves', 'the gold frame with carved leaves'],
+  ] as const) assert.equal(words(text), wanted, text);
+  for (const covered of ['with leaves covering the lower left corner', 'partly blocked by a polar bear']) {
+    assert.ok(removalWords(readDirection(`Quiet harbor at night. A gold frame ${covered}.`)).frame.startsWith(`Remove the gold frame ${covered} in the middle of the picture,`), covered);
+  }
 });
 
 void test('repetitive text of the maximum length parses quickly', () => {

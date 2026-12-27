@@ -122,6 +122,37 @@ can pass. The limit is that of the split itself, also after other corrections. T
 its own reel mask file, even when the mask is the same, because `grid.maskId`
 tells which layers a scene shows.
 
+### Filling a hidden area
+
+With `fill: true`, a `repairSplit` job paints what something in front of the
+Background, the Panel or the Frame hides. Only the local app's worker does it. The
+first step finds the marked pixels that the scene at rest doesn't show, with
+[fill-area.ts](../../../libs/scenaria/splits/fill-area.ts), which the studio and
+the API use too. It pins the workflow and the request in the checkpoint. The
+second runs the model, and [fill.ts](../../../libs/scenaria/splits/fill.ts) puts
+its picture into the saved `input`, only in those pixels. `splitLayers` then makes
+every layer again.
+
+- The Background and the Panel use Local fill's graph, `flux-layer-fill/v1`, on
+  the layer with everything behind it.
+- A Frame uses Kontext, `flux-frame-fill/v1`. Local fill paints scenery or the
+  object there. Kontext sees the Frame alone on gray, without what it has at the
+  marks, and completes it. Where it leaves the gray, a gap stays. A plain Frame of
+  the same middle gray could lose a part that way. The request names the frame
+  without what the concept's text says covers it or stands before it.
+
+A fill changes the hidden pixels under the brush and no other. Its edge is soft only
+on the inside.
+
+The model's picture is matched to the shade around the area. Behind the
+Foreground's soft edge a fill takes only colors that keep the scene at rest within
+one level, so a thin line of the old edge can stay. A result that changes less
+than 5% of the marked pixels stops the job and saves no candidate. When a Background
+gets a [smooth patch](../../../libs/scenaria/assessment/README.md) that it didn't have,
+Chat says so with the candidate. Each request
+has a new seed. The result is a repair with `fill: true`, and the model's own
+picture is saved as artwork `split-fill`, which the layers' records name.
+
 ## Build and review
 
 Without a way to split, confirmation pins `flux-scenery/v1` for the clean background and
@@ -224,7 +255,7 @@ artist inspects the result and observes the current locks at Apply.
 ## Synthetic verification
 
 In `apps/scenaria`, run `npm run build:scene` and
-`node --test tests/build.test.ts tests/split-build.test.ts tests/split-stops.test.ts tests/split-repair.test.ts tests/layer-publication.test.ts`
+`node --test tests/build.test.ts tests/split-build.test.ts tests/split-stops.test.ts tests/split-repair.test.ts tests/split-fill.test.ts tests/layer-publication.test.ts`
 with Node 24. To save the concept, registered composition, edited
 composition and review JSON, set `SCENARIA_BUILD_PROOF` to an existing
 empty test directory. The fixture uses the actual layer processor and

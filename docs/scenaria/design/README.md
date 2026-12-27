@@ -403,7 +403,9 @@ attempt. The artist can continue working elsewhere in the scene.
 for a single layer. Its layers come from one split and must agree at rest. The
 artist splits the whole scene again instead, once Slice 8a merges (D15).
 **Refine** corrects the edge of the foreground, the frame or the reel mask once
-Slice 9 merges. Scenes with props keep both actions as described above.
+Slice 9 merges. **Local fill** paints a marked hidden area of the background, the
+panel or the frame once Slice 9a merges. Scenes with props keep both actions as
+described above.
 
 **D2 · The artist has priority.** The art director can evaluate, retry and
 place artwork autonomously. Show concise progress with expandable detail.

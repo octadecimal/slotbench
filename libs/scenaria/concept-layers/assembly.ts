@@ -29,6 +29,11 @@ export function removalWords({ left, right, finish }: { left: string | undefined
     + `Fill the place where it was with the scenery that is behind it, continuing seamlessly from around it.${keep}` };
 }
 
+/** Asks an edit to paint the missing part of a frame that is shown alone. */
+export function completionWords(finish: string) {
+  return `Complete ${framePhrase(finish)}. Its missing part continues unbroken around the corner, with the same width, molding and material as the rest of it.${keep}`;
+}
+
 // ---------------------------------------------------------------- pixels
 
 type Rgba = Uint8Array;

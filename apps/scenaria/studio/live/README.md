@@ -80,7 +80,9 @@ and, for Combined and One pass, Qwen-Image-Layered in that ComfyUI. The choice
 names what is missing. The finished scene then offers **Split again** and, once
 that is done, **Compare splits**, both in [splits.tsx](splits.tsx). **Refine** on the
 Foreground, the Frame or Runtime reels corrects that layer's edge from marks on
-the concept, in [repair.tsx](repair.tsx). It needs no image model. Follow the material trial's notes on a private provider
+the concept, in [repair.tsx](repair.tsx). It needs no image model. **Local fill** on the Background, the Panel or the Frame
+paints a hidden area that the artist marks. A Frame needs FLUX.1 Kontext for it and
+the other two FLUX.1 dev. Follow the material trial's notes on a private provider
 and workspace. Its two trial flags turn the split off, because that trial needs
 separate props.
 

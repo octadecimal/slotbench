@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import type { BuiltScene, Dimensions, Point, Region, VariantRef } from '../../../../libs/scenaria/contracts/index.ts';
 import { conceptView, sceneView } from '../../../../libs/scenaria/renderer/index.ts';
 import { transformPoint, type Matrix } from '../../../../libs/scenaria/scene/drawing.ts';
@@ -16,9 +16,12 @@ export type Brush = {
   begin: () => void; cancel: () => void; commit: (mark: Mark) => void;
 };
 
-export function Strokes({ brush, matrix, source, crop }: {
+export function Strokes({ brush, matrix, source, crop, blocked }: {
   brush: Brush; matrix: Matrix; source: Dimensions; crop: Region;
+  /** A picture that is solid black where no mark counts. Marks don't show there. */
+  blocked?: string | undefined;
 }) {
+  const clip = useId();
   const pending = useRef<{ pointer: number; mark: Mark } | null>(null);
   // Pointers pressed here. A tour's own can't be captured, and draws all the same.
   const pressed = useRef(new Set<number>());
@@ -77,8 +80,15 @@ export function Strokes({ brush, matrix, source, crop }: {
     onPointerCancel={end} onLostPointerCapture={end}>
     {/* A press must not land on a line, because a stroke that it cancels takes the line away and the press with it. */}
     <g ref={group} pointerEvents="none" transform={'matrix(' + [a, b, c, d, tx, ty].join(' ') + ')'}>
+      {blocked && <>
+        <mask id={clip} maskUnits="userSpaceOnUse" x="0" y="0" width={source.width} height={source.height}>
+          <rect width={source.width} height={source.height} fill="white" />
+          <image href={blocked} width={source.width} height={source.height} />
+        </mask>
+        <image href={blocked} width={source.width} height={source.height} opacity=".55" />
+      </>}
       {[...brush.marks, ...draft ? [draft] : []].map(({ mode, points, radius }, i) =>
-        <polyline key={i} data-mark={i < brush.marks.length ? mode : undefined} fill="none" stroke={mode === 'keep' ? '#4cf7ca' : '#ff5478'}
+        <polyline key={i} mask={blocked && `url(#${clip})`} data-mark={i < brush.marks.length ? mode : undefined} fill="none" stroke={mode === 'keep' ? '#4cf7ca' : '#ff5478'}
           strokeWidth={2 * radius} strokeLinecap="round" strokeLinejoin="round" opacity=".8"
           points={[points[0]!, ...points].map(p => p.x + ',' + p.y).join(' ')} />)}
     </g>

@@ -13,14 +13,14 @@ import { creativeWorker } from '../worker/creative.ts';
 import { runTurn } from '../worker/runner.ts';
 import { conceptFixture } from './concept-fixture.ts';
 import { bodyOf } from './response.ts';
-import { splitModel } from './split-model.ts';
+import { splitModel, type SplitModelOptions } from './split-model.ts';
 import { splitSetup } from './split-setup.ts';
 
 const size = { width: 576, height: 336 };
 const layered = 'qwen_image_layered_fp8mixed.safetensors', kontext = 'flux1-dev-kontext_fp8_scaled.safetensors';
 
 /** The local or hosted app with a concept to confirm. `proposed` is whether its plan has the three layers. */
-async function setup(t: TestContext, { local = true, build = true, proposed = local }: { local?: boolean; build?: boolean; proposed?: boolean } = {}) {
+async function setup(t: TestContext, { local = true, build = true, proposed = local, ...model }: { local?: boolean; build?: boolean; proposed?: boolean } & SplitModelOptions = {}) {
   const missing = new Map<string, string[]>();
   let online = true;
   const check = ({ id }: { id: string }): Promise<WorkflowDependencies> => Promise.resolve({ missingFiles: missing.get(id) ?? [],
@@ -28,7 +28,7 @@ async function setup(t: TestContext, { local = true, build = true, proposed = lo
   const f = await conceptFixture(build, local ? check : undefined);
   t.after(() => f.close());
   const worker = creativeWorker(f.worker, f.artworkRoot, { localMaterialRouting: local });
-  const { provider, calls } = splitModel(f.worker, worker.resolve);
+  const { provider, calls } = splitModel(f.worker, worker.resolve, model);
   const turn = (active = worker) => runTurn(f.worker, provider, active.handler);
   const { project } = bodyOf(await f.request('/concepts', { requestId: 'new',
     payload: { kind: 'concept', prompt: 'A harbor', dimensions: size, references: [] } }), StartedConcept);
@@ -240,10 +240,63 @@ void test('an edge is corrected from marks on the scene as it is shown, without 
   assert.equal((await ask({ requestId: 'long', revisionId: (await scene()).revisionId, marks: [long] })).statusCode, 201);
 });
 
-void test('the hosted app refuses to split a scene again', async t => {
+void test('a fill is asked for where something is hidden, and refused with the reason before a job starts', async t => {
+  // The rail is whole behind the object, so a fill in its own color would change nothing.
+  const f = await setup(t, { fills: [250, 0, 200] });
+  const path = '/projects/' + f.project.projectId + '/splits';
+  const list = async () => bodyOf(await f.request(path), FinishedSplits);
+  assert.equal((await f.confirm('combined')).statusCode, 201);
+  while (!(await list()).splits.length) assert.ok(await f.turn());
+  const { scene: { revisionId } } = z.object({ scene: BuiltScene }).parse((await f.request('/projects/' + f.project.projectId + '/scene')).json());
+  const mark = (x: number, y: number) => ({ mode: 'keep', radius: 5, points: [{ x, y }, { x, y: y + 40 }] });
+  const marked = { requestId: 'fill', revisionId, layer: 'frame', fill: true, marks: [mark(122, 200)] };
+  const ask = (change: object) => f.request(path + '/repairs', { ...marked, ...change });
+  const jobs = () => f.worker.read(tx => tx.get('SELECT count(*) AS n FROM worker_jobs'))!.n;
+  const before = jobs();
+  const stranger = await f.signIn('other'), guest = await f.guest();
+  // Who asks is checked before what they ask.
+  for (const body of [marked, { nothing: true }]) {
+    assert.equal((await stranger.request(path + '/repairs', body)).statusCode, 404);
+    assert.equal((await guest(path + '/repairs', body)).statusCode, 401);
+  }
+  for (const wrong of [{ layer: 'foreground' }, { layer: 'reels' }, { layer: 'panel', fill: undefined }, { fill: 'yes' }]) assert.equal((await ask(wrong)).statusCode, 400);
+  // The left rail above the object shows in the scene. A Remove mark alone asks for nothing.
+  for (const marks of [[mark(122, 90)], [{ ...mark(122, 200), mode: 'remove' }]]) {
+    const refused = await ask({ marks });
+    assert.equal(refused.statusCode, 400);
+    assert.match(bodyOf(refused, refusal).message, /^Nothing hidden is marked\./);
+  }
+  assert.equal((await ask({ revisionId: 'gone' })).statusCode, 404);
+  // A Frame needs Kontext, and the Background doesn't.
+  f.missing.set('flux-frame-fill', ['flux1-dev-kontext_fp8_scaled.safetensors']);
+  const missing = await ask({});
+  assert.equal(missing.statusCode, 400);
+  assert.equal(bodyOf(missing, refusal).message, 'Needs FLUX.1 Kontext, which isn’t installed on the computer that runs ComfyUI.');
+  f.missing.set('flux-layer-fill', []);
+  assert.match(bodyOf(await ask({ layer: 'background' }), refusal).message, /^Needs the ComfyUI nodes for FLUX\.1 dev,/);
+  f.missing.clear();
+  assert.equal(jobs(), before);
+  const started = await ask({});
+  assert.equal(started.statusCode, 201);
+  assert.equal(bodyOf(await ask({}), JobView).id, bodyOf(started, JobView).id, 'a lost reply');
+  while (!(await list()).repairs.length) assert.ok(await f.turn());
+  const { repairs: [repair] } = await list();
+  assert.deepEqual([repair!.layer, repair!.fill], ['frame', true]);
+  // Once the scene shows other layers, marks from before say so first, and an answered request keeps its answer.
+  const scenePath = '/projects/' + f.project.projectId + '/scene';
+  const { scene } = z.object({ scene: BuiltScene }).parse((await f.request(scenePath)).json());
+  assert.equal((await f.request(scenePath + '/commands', { command: { target: 'reels', edit: swapTo(scene, repair!, {}), commandId: 'swap', expectedRevision: revisionId } })).statusCode, 201);
+  for (const change of [{}, { marks: [mark(122, 90)] }]) assert.equal((await ask({ requestId: 'late', ...change })).statusCode, 409);
+  assert.equal(bodyOf(await ask({}), JobView).id, bodyOf(started, JobView).id);
+});
+
+void test('the hosted app refuses to split a scene again or to fill a layer', async t => {
   const f = await setup(t, { local: false });
   const refused = await f.request('/projects/' + f.project.projectId + '/splits', { requestId: 'again', method: 'combined' });
   assert.equal(refused.statusCode, 400);
+  const fill = await f.request('/projects/' + f.project.projectId + '/splits/repairs', { requestId: 'fill', revisionId: 'any', layer: 'frame', fill: true,
+    marks: [{ mode: 'keep', radius: 5, points: [{ x: 1, y: 1 }] }] });
+  assert.deepEqual([fill.statusCode, bodyOf(fill, refusal).message], [400, 'This app can’t fill a layer of a split.']);
 });
 
 void test('an approval written before methods existed still parses and names none', () => {

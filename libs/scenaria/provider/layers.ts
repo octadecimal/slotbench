@@ -227,18 +227,20 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
   }
   const approved = processing === 'plate-v8' ? opening : undefined;
   const interior = approved && clearInterior(source, size, operation.regions, approved);
-  const boundary = processing === 'plate-v8' ? lightingGuide(source, size, operation.regions, interior || undefined) : undefined;
+  // A fill of a split's layer keeps the model's own picture. Its caller fits it to the layer.
+  const own = processing === 'layer-fill-v1' || processing === 'frame-fill-v1';
+  const boundary = processing === 'plate-v8' || processing === 'layer-fill-v1' ? lightingGuide(source, size, operation.regions, interior || undefined) : undefined;
   if (boundary && approved && !interior) {
     const frame = operation.regions[0]!;
     boundary.weak[frame.y * width + frame.x] = 1;
   }
-  const data = boundary?.guide ?? sceneryGuide(source, size, operation.regions);
+  const data = processing === 'frame-fill-v1' ? source : boundary?.guide ?? sceneryGuide(source, size, operation.regions);
   const bytes = await sharp(data, { raw: { ...size, channels: 4 } }).png().toBuffer();
   const graph = entry.graph({ seed, dimensions: size, model, settings, prompt: operation.prompt }, prefix);
   return {
     workflow, graph, output: '8', size, upload: { image, bytes },
     finish: finishSynchronously(rgba => {
-      const plate = boundary ? boundaryPlate(boundary, rgba, size, operation.regions)
+      const plate = own ? { pixels: rgba } : boundary ? boundaryPlate(boundary, rgba, size, operation.regions)
         : repairFlatRegions(rgba, size, operation.regions);
       const { pixels, ...inspection } = plate;
       return {

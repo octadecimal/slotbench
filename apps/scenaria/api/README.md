@@ -226,7 +226,7 @@ A finished scene that shows a split can be split again. Under `/projects/:projec
   above, and so does a second split while one is going. An app that doesn't split,
   or a scene without a split, answers 400. The scene stays as it is.
 - GET `/splits` returns `splits`, every finished one from the oldest, `repairs`,
-  the same for each corrected edge, and `last`, how the scene last showed its
+  the same for each corrected edge or filled area, and `last`, how the scene last showed its
   Frame and Panel.
 - POST `/splits/repairs` with `{ requestId, revisionId, layer, marks }` queues a
   `repairSplit` job that corrects the edge of the `foreground`, the `frame` or the
@@ -235,6 +235,10 @@ A finished scene that shows a split can be split again. Under `/projects/:projec
   409. Marks that cover too much, and a layer the split doesn't have, answer 400.
   Sign-in and ownership are checked first, with 401 and 404.
   It needs no image model, and the scene stays as it is.
+- With `fill: true`, `/splits/repairs` paints a hidden area of the `background`,
+  the `panel` or the `frame` instead. The Keep strokes mark it. Marks with
+  nothing hidden under them and a missing model answer 400 with the reason in
+  `message`, before a job starts. An app that doesn't split answers 400 too.
 
 To show one, send the `SwapSplit` edit that
 [swapTo](../../../libs/scenaria/scene/swap.ts) makes from that answer to

@@ -1839,7 +1839,9 @@ Slice 8, and for a plan with props that was approved before it.
 `split-again 1` to `7` those in
 [`split-again.spec.ts`](../../apps/scenaria/tests/browser/split-again.spec.ts).
 `split-repair 1` to `5` are those in
-[`split-repair.spec.ts`](../../apps/scenaria/tests/browser/split-repair.spec.ts).
+[`split-repair.spec.ts`](../../apps/scenaria/tests/browser/split-repair.spec.ts), and
+`split-fill 1` to `3` those in
+[`split-fill.spec.ts`](../../apps/scenaria/tests/browser/split-fill.spec.ts).
 
 ### Changed
 
@@ -1892,6 +1894,16 @@ New since Slice 9, on every three-layer scene:
 | `layer-refine-restore` | "Restore Original" goes back to the split's own layers. The candidates stay listed, also after reopening. | `split-repair 1` |
 | `layer-refine-other-split` | A candidate can be applied only while the scene shows its split. On another one, "Apply" is off and says to bring that split back first. The server refuses it too. Undo, Redo and History still work. | `split-repair 3`; `split-repair.test`: "applied only while" |
 
+New since Slice 9a, on every three-layer scene in the local app:
+
+| Name | What the artist can do | Proof |
+| --- | --- | --- |
+| `layer-fill` | "Local fill" on the Background, the Panel or the Frame shows that layer with the part that the scene shows shaded. "Fill" and "Erase" mark a hidden area, with a mouse or a finger. "Fill marked area" changes every hidden pixel that shows as marked and no other, and the scene at rest stays. | `split-fill 1`, `3`; `split-fill.test`: "changes every marked pixel", "changes only what is hidden", "a soft edge" |
+| `layer-fill-refused` | Marks with nothing hidden under them, and a missing model, are refused with the reason, and the marks stay. A result that leaves the area nearly as it was makes no candidate, and Chat says so. Another try uses another seed. | `split-fill 1`, `2`; `split-fill.test`: "marks on what the scene shows" |
+| `layer-fill-smooth` | A fill of the Background that leaves a smooth rectangle amid texture, where there was none, is ready all the same. Chat adds: "A part of the filled area is unusually smooth, so compare it with the scenery around it." | `split-fill.test`: "smoother than the scenery", "unusually smooth" |
+| `layer-fill-compare` | A filled candidate is compared, applied, undone, restored and reopened as a corrected edge is, and belongs to its split. | `split-fill 1`; `split-fill.test`: "a gap in the Frame", "belongs to its own split" |
+| `layer-fill-hosted` | An app that doesn't split offers no "Local fill" on a split's layer, and its server refuses one. | `split-fill 2`; `split-api.test`: "or to fill a layer" |
+
 ### Dropped
 
 | Name | Why | Source |
@@ -1907,12 +1919,12 @@ New since Slice 9, on every three-layer scene:
 
 A three-layer scene has no props, so these have nothing to work on. They stay on
 every scene with props (Plan, Owner): `scene-light`, `flag-tight-crop`,
-`flag-local-fill` until Slice 9a, `repair-retry-prop`, `repair-retry-rejected`,
+`flag-local-fill`, `repair-retry-prop`, `repair-retry-rejected`,
 `repair-retry-blocked`, `repair-cutout`, which `layer-refine` replaces, `repair-prompt`,
 `repair-color`, `repair-material`, `repair-shape`, `repair-shape-fallback`,
 `repair-shape-again`, `repair-compare-methods`, `repair-compare-apply` and
-`repair-upgrade`. `flag-smooth-patch` comes only from a background retry, so on a
-three-layer scene it returns with Slice 9a.
+`repair-upgrade`. `flag-smooth-patch` comes only from a background retry. On a
+three-layer scene, `layer-fill-smooth` replaces it.
 
 ### Kept
 

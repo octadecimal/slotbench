@@ -5,7 +5,7 @@ import { scale, type LayersInput, type Picture } from '../concept-layers/index.t
 import type { Dimensions, OperationInput } from '../contracts/index.ts';
 import { guidance, withinBrushBudget } from '../provider/masks.ts';
 import { tidyReels } from './reel-area.ts';
-import type { RepairLayer } from './saved.ts';
+import type { EdgeLayer } from './saved.ts';
 
 type Brush = Extract<OperationInput['operation'], { kind: 'refine' }>;
 export type Marks = Brush['marks'];
@@ -19,12 +19,18 @@ export function marksFit(size: Dimensions, marks: Marks) {
   return withinBrushBudget(brush(size, marks), whole(size), 'cutout-v2');
 }
 
-/** Where the marks keep and remove, with a soft edge. A later mark wins over an earlier one. */
-function paint(size: Dimensions, marks: Marks) {
+/** The pixels under the brush, 1 where the marks keep and where they remove. A later mark wins over an earlier one. */
+export function brushed(size: Dimensions, marks: Marks) {
   const alpha = new Uint8Array(size.width * size.height);
   const painted = guidance(brush(size, marks), { sourceId: 'concept', maskId: 'coverage', region: whole(size), alpha }, whole(size));
-  const channel = (c: number) => soften(alpha.map((_, i) => painted[i * 3 + c] ? 1 : 0), size);
+  const channel = (c: number) => alpha.map((_, i) => painted[i * 3 + c] ? 1 : 0);
   return { keep: channel(1), remove: channel(2) };
+}
+
+/** Where the marks keep and remove, with a soft edge. */
+export function paint(size: Dimensions, marks: Marks) {
+  const { keep, remove } = brushed(size, marks);
+  return { keep: soften(keep, size), remove: soften(remove, size) };
 }
 
 /** The Frame's coverage once the reel mask has cut it, as `splitLayers` does. */
@@ -33,7 +39,7 @@ const shownFrame = (coverage: number, reel: number) => reel >= 254 ? 0 : Math.ro
 const channelsOf = ({ width, height, pixels }: Picture) => pixels.length / (width * height);
 
 /** A picture as RGBA at the given size, for a copy that can be changed. */
-function colorsOf(picture: Picture, size: Dimensions) {
+export function colorsOf(picture: Picture, size: Dimensions) {
   const channels = channelsOf(picture), from = scale(picture, size, channels);
   if (channels === 4) return from.slice();
   return Uint8Array.from({ length: size.width * size.height * 4 }, (_, i) => i % 4 === 3 ? 255 : from[(i >> 2) * channels + i % 4]!);
@@ -43,7 +49,7 @@ function colorsOf(picture: Picture, size: Dimensions) {
  * What `splitLayers` is given once the marks have changed a layer's edge. The marks say what the concept
  * shows there, so what the Frame keeps is no longer the Foreground's. Nothing when the marks change no edge.
  */
-export function repairInput(input: LayersInput, layer: RepairLayer, marks: Marks): LayersInput | undefined {
+export function repairInput(input: LayersInput, layer: EdgeLayer, marks: Marks): LayersInput | undefined {
   const size = { width: input.concept.width, height: input.concept.height };
   const repaired = corrected(input, layer, size, paint(size, marks));
   // Where the marks changed what shows, the layers behind a soft edge take the concept's own color. Over
@@ -70,7 +76,7 @@ export function repairInput(input: LayersInput, layer: RepairLayer, marks: Marks
   return { ...repaired, background: behind(repaired.background), ...frame && { frame: { ...frame, fill: behind(frame.fill) } } };
 }
 
-function corrected(input: LayersInput, layer: RepairLayer, size: Dimensions, { keep, remove }: ReturnType<typeof paint>): LayersInput {
+function corrected(input: LayersInput, layer: EdgeLayer, size: Dimensions, { keep, remove }: ReturnType<typeof paint>): LayersInput {
   if (layer === 'frame') scale(input.reelMask, size, 1).forEach((value, i) => { if (value >= 254) keep[i] = remove[i] = 0; });
   const picture = (pixels: Uint8Array): Picture => ({ ...size, pixels });
   const mark = (coverage: Uint8Array) => coverage.map((value, i) => Math.min(Math.max(value, keep[i]!), 255 - remove[i]!));

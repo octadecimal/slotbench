@@ -56,17 +56,32 @@ export const SavedSplit = z.strictObject({
   'Expected a picture for each layer the split was given');
 export type SavedSplit = z.infer<typeof SavedSplit>;
 
-/** The layers of a split whose edge the artist can correct. For the reels it is the edge of the reel mask. */
-export const RepairLayer = z.enum(['foreground', 'frame', 'reels']);
+/** What the artist can correct in a split. For the reels it is the edge of the reel mask. */
+export const RepairLayer = z.enum(['foreground', 'frame', 'reels', 'panel', 'background']);
 export type RepairLayer = z.infer<typeof RepairLayer>;
-export const repairLayerText: Readonly<Record<RepairLayer, string>> = { foreground: 'Foreground', frame: 'Frame', reels: 'reel area' };
+export const repairLayerText: Readonly<Record<RepairLayer, string>> = {
+  foreground: 'Foreground', frame: 'Frame', reels: 'reel area', panel: 'Panel', background: 'Background',
+};
+/** The layers whose edge can be corrected, and those whose hidden areas can be painted again. */
+export const edgeLayers = ['foreground', 'frame', 'reels'] as const satisfies readonly RepairLayer[];
+export const fillLayers = ['background', 'panel', 'frame'] as const satisfies readonly RepairLayer[];
+export type EdgeLayer = typeof edgeLayers[number];
+export type FillLayer = typeof fillLayers[number];
+export const isFillLayer = (layer: RepairLayer | undefined): layer is FillLayer => fillLayers.some(name => name === layer);
+export const isEdgeLayer = (layer: RepairLayer | undefined): layer is EdgeLayer => edgeLayers.some(name => name === layer);
+
+/** What was asked of a layer: a hidden area painted again, or else a new edge. */
+export const repairKind = { layer: RepairLayer, fill: z.literal(true).exactOptional() };
+export function repairName({ layer, fill }: { layer: RepairLayer; fill?: true }) {
+  return fill ? `Local fill of the ${repairLayerText[layer]}` : `new edge of the ${repairLayerText[layer]}`;
+}
 
 /**
- * A split whose layers were made again after a correction. It has the form of a split, but it belongs
+ * A split whose layers were made again after a correction or a fill. It has the form of a split, but it belongs
  * to the split `of` that it corrects and is never listed as one. Its reel mask is always a file of its
  * own, so the mask still tells which layers a scene shows.
  */
-export const SplitRepair = z.strictObject({ of: Id, layer: RepairLayer, repaired: SavedSplit });
+export const SplitRepair = z.strictObject({ of: Id, ...repairKind, repaired: SavedSplit });
 export type SplitRepair = z.infer<typeof SplitRepair>;
 
 /** The split that a scene with this reel mask belongs to, and the layers it shows: that split's own or corrected ones. */

@@ -3,9 +3,12 @@ import { ChatPage, ComparisonReadiness, ComparisonReceipt, Id, SubmitComparison,
 
 export class JobHttpError extends Error {
   readonly status: number;
-  constructor(status: number) {
+  /** Why the server refused the request, in words for the artist. */
+  readonly reason: string | undefined;
+  constructor(status: number, reason?: string) {
     super('Job API returned ' + status);
     this.status = status;
+    this.reason = reason;
   }
 }
 

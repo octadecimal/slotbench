@@ -5,7 +5,7 @@ import { ConceptDraft } from '../../../libs/scenaria/contracts/concepts.ts';
 import { ConceptRequest, FrozenApproval, JobPayload, ProjectEvent, type JobResult } from '../../../libs/scenaria/contracts/jobs.ts';
 import { requestMessage, savedRepairs, savedSplits } from '../../../libs/scenaria/jobs/index.ts';
 import type { Snapshot } from '../../../libs/scenaria/persistence/src/index.ts';
-import { shownLayers, splitFiles } from '../../../libs/scenaria/splits/saved.ts';
+import { isEdgeLayer, isFillLayer, shownLayers, splitFiles } from '../../../libs/scenaria/splits/saved.ts';
 import { getJob, jobByRequest, type Job } from '../../../libs/scenaria/queue/index.ts';
 
 // Only fixed operator-facing messages belong here. Never include object keys,
@@ -35,14 +35,21 @@ export function validateRepair(tx: Snapshot, { projectId, payload }: Job, result
   const asked = JobPayload.parse(payload);
   const splits = savedSplits(tx, projectId), repairs = savedRepairs(tx, projectId), split = splits.find(({ id }) => id === result.of);
   const row = asked.kind === 'repairSplit' ? tx.get(`SELECT document ->> '$.grid.maskId' AS mask FROM scene_revisions WHERE id=?`, asked.revisionId) : undefined;
-  if (!split || !row || asked.kind !== 'repairSplit' || asked.layer !== result.layer
+  if (!split || !row || asked.kind !== 'repairSplit' || asked.layer !== result.layer || asked.fill !== result.fill
     || shownLayers(String(row.mask), splits, repairs)?.of !== split.id
     // The mask's ID tells which layers a scene shows, so no other split or correction can have it.
     || [...splits, ...repairs.map(({ repaired }) => repaired)].filter(({ input }) => input.reelMask === result.repaired.input.reelMask).length !== 1
-    || (result.layer === 'frame' && !split.layers.frame)
+    || ((result.layer === 'frame' || result.layer === 'panel') && !split.layers[result.layer])
+    || !(result.fill ? isFillLayer(result.layer) : isEdgeLayer(result.layer))
     || (['frame', 'panel'] as const).some(name => !result.repaired.layers[name] !== !split.layers[name])
     || result.repaired.conceptId !== split.conceptId || result.repaired.method !== split.method) {
     throw new RecoveryError('Corrected split does not match its job');
+  }
+  // Only the layers' records name the picture that the model painted for a fill.
+  const [named, ...others] = Object.values(result.repaired.layers).map(id => findArtwork(tx, projectId, id)?.settings.fill);
+  if (others.some(other => other !== named)
+    || (result.fill ? typeof named !== 'string' || findArtwork(tx, projectId, named)?.variant.assetId !== 'split-fill' : named !== undefined)) {
+    throw new RecoveryError('Filled split does not match its picture');
   }
 }
 
