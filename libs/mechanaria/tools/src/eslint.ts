@@ -43,6 +43,10 @@ const pixi = banImport(
   packageNamed("pixi.js"),
   "Only the engine frontend library may import pixi.js.",
 );
+const motionPixi = banImport(
+  packageNamed("@slotbench/motion/pixi"),
+  "Only the engine frontend library may import @slotbench/motion/pixi.",
+);
 const reader = banImport(
   packageNamed("@emotiona/consumer"),
   "The package reader must not reach players. Only a frontend test may import it.",
@@ -113,7 +117,9 @@ export function libraryLint(folder: string) {
   const always = [
     plainString,
     importType,
-    ...(library.name === "mechanaria-engine-frontend" ? [] : [pixi]),
+    ...(library.name === "mechanaria-engine-frontend"
+      ? []
+      : [pixi, motionPixi]),
     ...(reactTypes.includes(library.type) ? [] : react),
   ];
   const outsideTests = library.side === "frontend" ? [reader] : [];
