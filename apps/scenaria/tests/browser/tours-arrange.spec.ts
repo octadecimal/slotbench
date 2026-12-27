@@ -363,6 +363,19 @@ for (const way of ['a click into a field', 'Tab into the editor'] as const) {
   });
 }
 
+test('an opening card fits a small window, with its buttons and focus in view', async ({ page }) => {
+  await home(page, { width: 1100, height: 360, reduced: true });
+  await start(page);
+  const box = card(page);
+  await expect(box.locator('.tour-pair')).toBeVisible();
+  await expect(box.locator(':focus')).toBeInViewport({ ratio: 1 });
+  for (const [width, height] of [[1100, 360], [360, 640], [320, 568]] as const) {
+    await page.setViewportSize({ width, height });
+    for (const label of ['Back', 'Next']) await expect(box.getByRole('button', { name: label, exact: true })).toBeInViewport({ ratio: 1 });
+    expect(await box.evaluate(node => node.scrollWidth - node.clientWidth), `nothing wider than the card at ${width}px`).toBe(0);
+  }
+});
+
 test('clicking aria-disabled Back keeps focus in the tour card so Escape closes it', async ({ page }) => {
   await home(page, { reduced: true });
   await start(page);

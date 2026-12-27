@@ -688,6 +688,23 @@ for (const [width, height] of [[1440, 630], [640, 360], [320, 568]] as const) {
       // Nothing lies over it.
       await control.click({ trial: true });
     }
+    // What a person opens comes into view by itself, with the focus on it.
+    const focused = page.locator(':focus');
+    const show = chat.getByRole('button', { name: 'Show method' }).first();
+    await show.focus();
+    await page.keyboard.press('Enter');
+    await expect(focused).toHaveText('Compare Kontext');
+    await expect(focused).toBeInViewport({ ratio: 1 });
+    const find = chat.getByRole('searchbox', { name: 'Find in Chat' });
+    await find.fill('patina');
+    await expect(chat.getByRole('region', { name: 'Find results' })).toBeInViewport({ ratio: .99 });
+    await expect(find).toBeInViewport({ ratio: 1 });
+    await chat.getByRole('region', { name: 'Find results' }).getByRole('button', { name: /patina/ }).first().click();
+    await expect(focused).toBeInViewport({ ratio: 1 });
+    await chat.getByRole('button', { name: 'Back to latest' }).click();
+    await expect(find).toBeFocused();
+    await expect(find).toBeInViewport({ ratio: 1 });
+    await expect(chat.locator('.workbench-scroll')).toBeInViewport({ ratio: .99 });
   });
 }
 
