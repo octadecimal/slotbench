@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 import { frameOpeningFits, frameRailClearanceMessage } from '../../../../libs/scenaria/contracts/index.ts';
-import { Button, FieldError, PanelToggle } from '../../../../libs/scenaria/ui/index.tsx';
+import { Button, Field, FieldError, PanelToggle } from '../../../../libs/scenaria/ui/index.tsx';
 import { isSplitPlan } from '../../../../libs/scenaria/splits/saved.ts';
 import { tour, type Control } from '../tours/controls.ts';
 import { canGroup, group, regionOf, setRegion, siblings, ungroup, type Edit, type Plan } from './plan.ts';
@@ -21,7 +21,7 @@ type Props = {
 function NumberField({ label, name, value, onChange, onCommit }: {
   label: string; name?: Control | undefined; value: number; onChange: (value: number) => void; onCommit?: () => void;
 }) {
-  return <label>{label}<input {...name && tour(name)} type="number" step="1" value={Number.isFinite(value) ? value : ''}
+  return <label>{label}<Field {...name && tour(name)} type="number" step="1" value={Number.isFinite(value) ? value : ''}
     onBlur={onCommit} onKeyDown={event => {
       if (onCommit && event.key === 'Enter') event.currentTarget.blur();
     }}
@@ -107,7 +107,7 @@ export function PlanInspector({ plan, newBuild, editing, invalid, selected, sele
           {checked.length > 1 && !groupable && <p>Choose adjacent elements at the same level to preserve layer order.</p>}
           {active && <>
             <label>{split ? 'Layer name' : 'Element name'}
-              <input value={active.name} aria-describedby={example ? prefix + '-guide' : undefined} onChange={event => {
+              <Field value={active.name} aria-describedby={example ? prefix + '-guide' : undefined} onChange={event => {
                 const value = event.target.value;
                 edit(draft => { draft.elements.find(item => item.id === selected)!.name = value; });
               }} />

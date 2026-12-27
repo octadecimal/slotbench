@@ -15,7 +15,10 @@ import { Live } from '../live/Live.tsx';
 
 type Edit = { base: number; plan: Plan; submitted?: ReadonlySet<string> };
 type Confirmation = { plan: Plan; requestId: string; acknowledged: boolean };
-type Props = { id: string; session: Session; signal: AbortSignal; expire: () => void; status: ReactNode };
+type Props = {
+  id: string; session: Session; signal: AbortSignal; expire: () => void; status: ReactNode;
+  tours?: ReactNode; account?: ReactNode | { bar: ReactNode; menu: ReactNode };
+};
 
 // Keep distinct validated saves only for the current base. A timed-out write
 // can still arrive after a successful read of the unchanged revision.
@@ -42,7 +45,7 @@ export default function Review(props: Props) {
 
 type Loaded = ReturnType<typeof useProject>;
 
-function ProjectReview({ session, signal, expire, status, state, sceneUpdates, offline, client, refresh, path, liveProgress }:
+function ProjectReview({ session, signal, expire, status, tours, account, state, sceneUpdates, offline, client, refresh, path, liveProgress }:
   Props & Loaded & { state: NonNullable<Loaded['state']> }) {
   const csrf = session.csrfToken;
   const [edits, setEdits] = useState(new Map<string, Edit>());
@@ -195,7 +198,7 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
   if (current?.job || snapshot.jobs.some(job => job.result?.kind === 'build') ||
     (!directions.length && !snapshot.jobs.length)) {
     return <Live account={session} {...{ project, snapshot, sceneUpdates, current, client, signal, expire,
-      status, projectInfo, editPlan, chat, refresh, offline, pictures }} loadMethods={session.splitMethods && loadMethods} />;
+      status, tours, accountControls: account, projectInfo, editPlan, chat, refresh, offline, pictures }} loadMethods={session.splitMethods && loadMethods} />;
   }
 
   const info = projectInfo(editPlan);

@@ -1,6 +1,6 @@
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import type { ChatMessage, JobControl, JobSnapshot, JobView } from '../../../../libs/scenaria/contracts/index.ts';
-import { Button } from '../../../../libs/scenaria/ui/index.tsx';
+import { Button, ErrorState } from '../../../../libs/scenaria/ui/index.tsx';
 import { denied } from './http.ts';
 import type { jobClient } from '../../../../libs/scenaria/job-client/index.ts';
 import { repairLayerText, splitMethodText } from '../../../../libs/scenaria/splits/saved.ts';
@@ -113,9 +113,7 @@ export function HistoryControls({ reader, hideEarlier = false, earlierFallback }
   return <>
     {!hideEarlier && reader.history.before && <EarlierMessages reader={reader} fallback={earlierFallback} />}
     {reader.earlierFailed && <p role="alert">Could not load earlier messages. Try Earlier messages again.</p>}
-    {reader.failed && <p role="alert">Could not load new messages.
-      <Button onClick={reader.retry}>Retry Chat</Button>
-    </p>}
+    {reader.failed && <ErrorState title="Could not load new messages." onRetry={reader.retry} retryLabel="Retry Chat" />}
   </>;
 }
 

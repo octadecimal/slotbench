@@ -2,7 +2,7 @@ import { BrandMark } from './BrandMark.tsx';
 import { useEffect, useRef, useState } from 'react';
 import { SceneDocument, type Element } from '../../../libs/scenaria/contracts/index.ts';
 import { approval, scene, syntheticImages } from '../../../libs/scenaria/testing/index.ts';
-import { Button, Comparison, FieldError } from '../../../libs/scenaria/ui/index.tsx';
+import { Button, Comparison, FieldError, panelClassName, TextAreaField } from '../../../libs/scenaria/ui/index.tsx';
 import { Workspace } from './Workspace.tsx';
 import './workspace.css';
 
@@ -79,7 +79,7 @@ export function EmberApp() {
       <section>
         <h1 tabIndex={-1} ref={homeTitle}>What scene should we build?</h1>
         <p className="home-description">Describe the setting, mood and elements of your scene.</p>
-        <form className="prompt-card" onSubmit={event => {
+        <form className={panelClassName({ className: 'prompt-card' })} onSubmit={event => {
           event.preventDefault();
           if (!prompt.trim()) {
             setInvalid(true);
@@ -90,7 +90,7 @@ export function EmberApp() {
           setView('concept');
         }}>
           <label htmlFor="scene-prompt">Scene prompt</label>
-          <textarea ref={promptInput} id="scene-prompt" value={prompt} rows={4}
+          <TextAreaField ref={promptInput} id="scene-prompt" value={prompt} rows={4}
             placeholder="A moonlit garden with a gilded frame and lanterns on each side…"
             aria-invalid={invalid || undefined} aria-describedby={invalid ? 'scene-prompt-error' : undefined}
             onChange={event => {

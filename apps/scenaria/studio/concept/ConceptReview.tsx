@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { flushSync } from 'react-dom';
 import { Brand } from '../BrandMark.tsx';
 import { frameOpeningFits, frameRailClearanceMessage } from '../../../../libs/scenaria/contracts/index.ts';
-import { Button, Comparison, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
+import { Button, Comparison, dialogActionsClassName, dialogClassName, FieldError, TextAreaField } from '../../../../libs/scenaria/ui/index.tsx';
 import { isSplitPlan, type SplitMethod } from '../../../../libs/scenaria/splits/saved.ts';
 import { Workspace } from '../Workspace.tsx';
 import { BuildRefused, setGrid, stillCurrent, validated, type Edit, type Plan } from './plan.ts';
@@ -69,7 +69,7 @@ function Confirmation({ plan, title, newBuild, splits, refused, sent, modal, can
     dialog.current?.close();
     cancel();
   }
-  return <dialog {...tour('confirmation')} className="cr-confirm" ref={dialog} aria-labelledby={heading}
+  return <dialog {...tour('confirmation')} className={dialogClassName({ part: 'sheet', className: 'cr-confirm' })} ref={dialog} aria-labelledby={heading}
     aria-describedby={newBuild ? buildDescription : undefined} onCancel={dismiss}
     onKeyDown={event => {
       // The browser does this only for a modal dialog.
@@ -77,7 +77,7 @@ function Confirmation({ plan, title, newBuild, splits, refused, sent, modal, can
       event.stopPropagation();
       dismiss();
     }}>
-    <h2 id={heading}>Build scene from {title}?</h2>
+    <h2 id={heading} className={dialogClassName({ part: 'title' })}>Build scene from {title}?</h2>
     <p>{plan.source.width} × {plan.source.height} px · {plan.grid.columns} × {plan.grid.rows} reels</p>
     <p>{split ? '3 layers' : plan.elements.length + ' elements'} · Revision {plan.planRevision}</p>
     {newBuild && showGuide && <p id={guide} className="cr-note">
@@ -98,7 +98,7 @@ function Confirmation({ plan, title, newBuild, splits, refused, sent, modal, can
       The reel opening overlaps the artwork region for {overlappingProps.join(', ')}.
       Visible artwork over the reels can stop the build.
     </p>}
-    <div className="cr-row">
+    <div className={dialogActionsClassName()}>
       <Button onClick={dismiss}>Cancel</Button>
       <Button {...tour('confirm-build')} tone="primary" disabled={(split && !choice.ready) || (!split && !!splits)}
         onClick={() => approve(split ? choice.method : undefined)}>Confirm build</Button>
@@ -240,7 +240,7 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
           : `Review ${split ? 'where the reel grid sits' : 'the opening and subjects'}, or describe a variation. Only Build Scene opens confirmation.`}</p>}
         {build(false)}
         {error && <FieldError id={prefix + '-error'}>{error}</FieldError>}
-        <textarea aria-label="Variation request" maxLength={8192} disabled={sent || busy || pending} value={text} onChange={event => setText(event.target.value)}
+        <TextAreaField aria-label="Variation request" maxLength={8192} disabled={sent || busy || pending} value={text} onChange={event => setText(event.target.value)}
           rows={3} placeholder="Describe a variation…" />
         <Button disabled={!text.trim() || busy || pending || sent} onClick={() => { void explore(); }}>Send variation</Button>
       </div>}

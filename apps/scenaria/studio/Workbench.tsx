@@ -1,6 +1,16 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { buttonClassName } from '@slotbench/ui/button';
+import { MenuDivider } from '@slotbench/ui/menu';
 import { Button, Divider, FieldError } from '../../../libs/scenaria/ui/index.tsx';
 import { tour } from './tours/controls.ts';
+
+function useMedia(query: string) {
+  const [media] = useState(() => matchMedia(query));
+  return useSyncExternalStore(listener => {
+    media.addEventListener('change', listener);
+    return () => media.removeEventListener('change', listener);
+  }, () => media.matches);
+}
 
 type Side = 'Chat' | 'Inspector';
 
@@ -36,9 +46,16 @@ export function WorkbenchSection({ label, count, children, open, onToggle }: {
   </>;
 }
 
+type AccountControls = ReactNode | { bar: ReactNode; menu: ReactNode };
+
+function isAccountPair(value: AccountControls): value is { bar: ReactNode; menu: ReactNode } {
+  return typeof value === 'object' && value !== null && 'bar' in value && 'menu' in value;
+}
+
 type WorkbenchProps = {
   identity: ReactNode;
   status: ReactNode;
+  account?: AccountControls;
   toolbar: ReactNode;
   chat: ReactNode;
   chatHeader?: ReactNode;
@@ -65,13 +82,20 @@ function isField(target: EventTarget | null) {
 }
 
 export function Workbench({
-  identity, status, toolbar, chat, chatHeader, chatTop, chatFooter, chatRail, canvas, inspector, inspectorAttention, inspectorFooter,
+  identity, status, account, toolbar, chat, chatHeader, chatTop, chatFooter, chatRail, canvas, inspector, inspectorAttention, inspectorFooter,
   actionError, sceneActions, selection, onEscape, onUndo, onReviewControlsReady, destination, keepChatDuringReview,
 }: WorkbenchProps) {
   const prefix = useId();
   const root = useRef<HTMLDivElement>(null);
   const activeScene = useRef<HTMLElement>(null);
   const toolsMenu = useRef<HTMLDetailsElement>(null);
+  const barAccount = useRef<HTMLSpanElement>(null);
+  const accountFocus = useRef<'bar' | 'menu'>(undefined);
+  const pendingAccountFocus = useRef<'bar' | 'menu'>(undefined);
+  const phone = useMedia('(max-width: 640px)');
+  const wasPhone = useRef(phone);
+  const accountBar = isAccountPair(account) ? account.bar : account;
+  const accountMenu = isAccountPair(account) ? account.menu : account;
   const previousAttention = useRef<{ reason: WorkbenchProps['inspectorAttention']; narrow: boolean }>(null);
   const lastControl = useRef<Partial<Record<Side, HTMLElement>>>({});
   const focusRequest = useRef<{ side: Side; restore: boolean; find?: boolean }>(null);
@@ -111,9 +135,17 @@ export function Workbench({
       const divider = active?.closest('.workbench-side > [role="separator"]');
       const side = sides.find(item => divider?.getAttribute('aria-controls') === prefix + item);
       if (side && divider) resizing.current = { side, divider };
-      setWidth(entry.contentRect.width);
+      const loc = node.querySelector<HTMLElement>('.workbench-bar .app-location');
+      if (loc) {
+        const pad = parseFloat(getComputedStyle(loc).paddingLeft);
+        if (loc.clientWidth <= pad + 4) loc.dataset.empty = 'true';
+        else delete loc.dataset.empty;
+      }
+      if (entry.target === node) setWidth(entry.contentRect.width);
     });
     observer.observe(node);
+    const loc = node.querySelector<HTMLElement>('.workbench-bar .app-location');
+    if (loc) observer.observe(loc);
     return () => observer.disconnect();
   }, [prefix]);
 
@@ -165,6 +197,32 @@ export function Workbench({
   }, [narrow]);
 
   useLayoutEffect(() => {
+    const previousPhone = wasPhone.current;
+    wasPhone.current = phone;
+    if (previousPhone !== phone) {
+      if (phone && accountFocus.current === 'bar') {
+        pendingAccountFocus.current = 'menu';
+        accountFocus.current = undefined;
+      } else if (!phone && accountFocus.current === 'menu') {
+        pendingAccountFocus.current = 'bar';
+        accountFocus.current = undefined;
+      }
+    }
+  }, [phone]);
+
+  useLayoutEffect(() => {
+    if (pendingAccountFocus.current === 'menu' && toolsMenu.current) {
+      toolsMenu.current.querySelector<HTMLElement>('summary')?.focus({ preventScroll: true });
+      pendingAccountFocus.current = undefined;
+    } else if (pendingAccountFocus.current === 'bar' && barAccount.current) {
+      if (toolsMenu.current) toolsMenu.current.open = false;
+      barAccount.current.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
+      pendingAccountFocus.current = undefined;
+      accountFocus.current = 'bar';
+    }
+  });
+
+  useLayoutEffect(() => {
     const resize = resizing.current;
     const request = focusRequest.current ?? (resize && !resize.divider.isConnected
       ? { side: resize.side, restore: false } : null);
@@ -203,7 +261,7 @@ export function Workbench({
 
   useLayoutEffect(() => {
     function key(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.isComposing || event.altKey ||
+      if (event.defaultPrevented || event.isComposing || event.altKey || document.querySelector('dialog:modal') ||
         !root.current?.contains(document.activeElement) && document.activeElement !== document.body ||
         event.target instanceof Element && event.target.closest('dialog[open], [role="dialog"], [aria-expanded="true"][role="combobox"]')) return;
       if (event.key === 'Escape' && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
@@ -264,7 +322,7 @@ export function Workbench({
         }}>
         <header className="workbench-pane-header">
           <h2>{side}</h2>{header}
-          <Button tone="quiet" className="workbench-collapse" aria-label={'Collapse ' + side}
+          <Button tone="quiet" icon className="workbench-collapse" aria-label={'Collapse ' + side}
             aria-controls={id} aria-expanded={true} onClick={event => toggle(side, event.currentTarget)}>
             <WorkbenchIcon name={left ? 'left' : 'right'} />
           </Button>
@@ -285,7 +343,9 @@ export function Workbench({
     </div>;
   }
 
-  return <div className="workbench" ref={root}>
+  return <div className="workbench" ref={root} onFocusCapture={event => {
+    if (!event.target.closest('.workbench-account')) pendingAccountFocus.current = undefined;
+  }}>
     <header className="app-bar workbench-bar">
       {identity}
       <div className="workbench-tools">{narrow ? <details ref={toolsMenu} onKeyDown={event => {
@@ -294,13 +354,22 @@ export function Workbench({
           closeTools(event.currentTarget, true);
         }
       }}>
-        <summary>Tools</summary><div className="workbench-tool-menu" onClick={event => {
+        <summary className={buttonClassName({ variant: 'secondary' })}>Tools</summary><div className="workbench-tool-menu" onClick={event => {
           if (event.target instanceof Element && event.target.closest('button:enabled') && toolsMenu.current) {
             closeTools(toolsMenu.current, true);
           }
-        }}>{toolbar}</div>
+        }}>{toolbar}{phone && accountMenu && <div className="workbench-menu-account"
+          onFocusCapture={() => { accountFocus.current = 'menu'; }}
+          onBlurCapture={() => { accountFocus.current = undefined; }}>
+          <MenuDivider />{accountMenu}
+        </div>}</div>
       </details> : toolbar}</div>
       {status}
+      {!phone && accountBar && <span ref={barAccount} className="user-menu workbench-account"
+        onFocusCapture={() => { accountFocus.current = 'bar'; }}
+        onBlurCapture={() => { accountFocus.current = undefined; }}>
+        {accountBar}
+      </span>}
       {sides.map(side => <Button key={side} className="workbench-toggle" data-pane-toggle={side}
         aria-controls={prefix + side} aria-expanded={open[side]} aria-label={(open[side] ? 'Hide ' : 'Show ') + side}
         onClick={event => toggle(side, event.currentTarget)}>{side}</Button>)}
