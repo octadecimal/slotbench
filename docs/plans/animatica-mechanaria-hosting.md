@@ -1,10 +1,10 @@
 # Animatica and Mechanaria online
 
-**Status:** proposed
+**Status:** active
 **Area:** Shared
 **Affects:** Animatica, Mechanaria
 
-**On hold since Dec 26, 2026.** The owner's words: "Shared sign-in isn't a priority right now. I want non-functional login pages for now. Eventually, shared logins for all 4 products is definitely on the list, though!" Slice 1 is a working sign-in, and the other slices put things behind it. So all five wait until the owner ends the hold. Nothing was built. The [sign-in pages](#decisions) are separate work and go on.
+**Now: only the login pages.** Both apps go on the server and deploy as Scenaria does. Each shows [its login page](#decisions), which signs nobody in. That is [Slice 2](#slice-2-both-login-pages-online). Everything behind a login stays on hold: Slices 1, 3, 4 and 5 wait until the owner ends that hold. The owner's words, on Dec 26, 2026: "Shared sign-in isn't a priority right now. I want want non-functional login pages for now. Eventually, shared logins for all 4 products is definitely on the list, though!", then "yes, put the two login pages online asap", then "Animatica and Mechanaria will be hosted on the same OVHcloud VPS that Emotiona and Scenaria are. The setup, deploys, etc, should all be more or less identical."
 
 Proposed on Dec 26, 2026 at the owner's request. The owner approved the design and [the mockups](mockups/animatica-mechanaria-hosting/NOTES.md) on the same day, before the hold, and both stay approved. The five slices are code only. The plan authorizes no step on the server, in Cloudflare, in Tailscale or in GitHub's settings. Each of those is a [gate](#gates-the-owners-steps) that the owner approves on its own.
 
@@ -40,11 +40,33 @@ Decisions 11 to 13 came with [the approved mockups](mockups/animatica-mechanaria
 11. Download still gives the file when the browser cannot save, and says that nothing was saved.
 12. The mark and the name at the top left of the online studio lead back to the start page.
 13. For now, a downloaded file cannot be opened again in the online studio.
-14. All five slices are on hold, not cancelled (user, Dec 26, 2026, quoted at the top). When the hold ends, first check Decision 7 against the owner's wish for one login for all four products. That login may replace the short list of people, and with it part of Slices 1 and 2.
+14. The login pages go online now. Slices 1, 3, 4 and 5 are on hold, not cancelled (user, Dec 26, 2026, quoted at the top). When the hold ends, first check Decision 7 against the owner's wish for one login for all four products. That login may replace the short list of people, and with it part of Slice 1.
+
+## The login pages online
+
+This is what Slice 2 builds. It is a narrower version of the approved [design](#design). Where the two differ, this part counts for Slice 2.
+
+- **The pages** come from `apps/login-pages`, which has its own pull request. Its build writes `dist/animatica/` and `dist/mechanaria/`. Each has `index.html` and a favicon, and all other files below `assets/` with a hash in the name.
+- **The server,** `libs/shared/hosted-app/src`, is one TypeScript file without packages. Node runs it directly. It reads the folder once at start and serves only those files, with GET and HEAD. `/healthz` answers `{"sha":"<commit>"}`. Any other path gets 404 and any other method 405. There is no account, session, cookie, database or writing, and nothing is prepared for them.
+- **The policy** is `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'none'; connect-src 'none'; base-uri 'none'; frame-ancestors 'none'`. Other headers: `nosniff`, `no-referrer`, a closed `Permissions-Policy`, `X-Robots-Tag: noindex, nofollow`, and `Strict-Transport-Security` for a year without subdomains or preload. Files below `assets/` may be kept for a year, everything else gets `no-store`.
+- **On the server** it follows [the table](#on-the-server), without accounts and signing keys. The installer starts nothing. The units wait quietly for a release.
+- **CI** has one job, `hosted_release`, that tests the scripts, packs both apps and runs the pages' browser tests. One job, `deploy_hosted`, sends each app after `check` passes on `main`. Each app has its own queue. One switch, the repository variable `SLOTBENCH_APPS_DEPLOY_ENABLED`, turns both on.
+- **What deploys them:** a change in `apps/login-pages/` or `libs/shared/hosted-app/src/` that is not a document. Both apps go out together, because they share both folders.
+
+**The same as Scenaria:** the ZIP with its commit and origin, one receiver behind one SSH command, order and digest checks, one link to switch, a health check, going back by itself, a port that systemd owns, a closed-off service, and a tunnel of its own.
+
+**Different, and why:**
+
+| Difference | Reason |
+| --- | --- |
+| One deploy user, receiver and tunnel for two apps | Half as many server steps. The receiver knows only the two names |
+| No database, migration check or native packages | There is nothing to store |
+| The installer also installs Node, the units and the tunnel's configuration | Scenaria's are separate steps by hand |
+| The deploy job joins the tailnet with `tag:ci`, as Emotiona's does | That tag reaches only the server's SSH port, so the network policy needs no change |
 
 ## Design
 
-The owner approved this design by merging the plan.
+The owner approved this design by merging the plan. Except for what [the login pages](#the-login-pages-online) use, it waits with the hold.
 
 ### What a visitor sees
 
@@ -141,6 +163,8 @@ Mechanaria needs no new kind of library. Its server app may not import its studi
 
 ### CI
 
+This is for the apps behind the login. The present jobs are in [the login pages online](#the-login-pages-online).
+
 - **`hosted_release`** tests the receiver, the installer and the account command on a disposable Linux machine, when `libs/shared/hosted-app` changes. It never deploys.
 - **`mechanaria_release` and `animatica_release`** pack the app, start the packed app, and run its browser tests against it, in pull requests too. `other_projects` cannot do this, because it has no browser.
 - **`deploy_mechanaria` and `deploy_animatica`** send the release after `check` passes on `main`. Each has its own queue, `mechanaria` or `animatica`.
@@ -159,23 +183,24 @@ Mechanaria needs no new kind of library. Its server app may not import its studi
 
 | Slice | Waits for | Code lines, without tests |
 | --- | --- | --- |
-| 1. The shared server | Nothing | 300 |
-| 2. Pack, receive and install | 1 | 600, more than half of it adapted from Scenaria |
+| 1. Accounts and sessions | 2 | 350 |
+| 2. Both login pages online | The merged login pages | 600, more than half of it adapted from Scenaria |
 | 3. The studio saves in the browser | Nothing | 250 |
-| 4. Mechanaria online | 2, 3, and Mechanaria's sign-in page | 400 |
-| 5. Animatica online | 2, and Animatica's sign-in page | 150 |
+| 4. Mechanaria online | 1, 3 | 400 |
+| 5. Animatica online | 1 | 150 |
 
-When the hold ends, Slices 1 and 3 can start at once. Slice 2 follows Slice 1, because both write the shared project's files. Slices 4 and 5 can go in either order. Slices 3, 4 and 5 each follow an [approved mockup](mockups/animatica-mechanaria-hosting/NOTES.md).
+Slice 2 goes first and alone. When the hold ends, Slices 1 and 3 can start at once. Slices 4 and 5 can go in either order. Slices 3, 4 and 5 each follow an [approved mockup](mockups/animatica-mechanaria-hosting/NOTES.md).
 
 **Overlaps, none of them a dependency.** The held Animatica draft and [Scenaria's shared interface](scenaria-shared-ui.md) Slice 1 also edit `route-table.mjs`. [Mechanaria studio](mechanaria-studio.md) Slice 16 changes other parts of the studio. When Mechanaria starts to use `libs/shared/motion`, from [Animatica foundation](animatica-foundation.md) Slice 12, the graph test asks for it in the list.
 
-### Slice 1: The server that both apps share
+### Slice 1: Accounts and sessions
 
 - **Status:** proposed
 - **Merge:** after testing
+- **Depends on:** Slice 2
 - **Gates:** the owner ends the hold of Dec 26, 2026
 - **Risk:** security
-- **Touches:** `libs/shared/hosted-app/**`, `AGENTS.md`, `pnpm-lock.yaml`
+- **Touches:** `libs/shared/hosted-app/**`, `.github/workflows/ci.yml`, `scripts/ci/**`
 
 **Outcome** A small server lets a person sign in and out, and gives private files only to people who are signed in.
 
@@ -183,34 +208,34 @@ The slice covers:
 
 - [Accounts and sessions](#accounts-and-sessions) as above. `GET /session` answers `{"username":"<name>"}` or `{"username":null}`. `POST` signs in with 200, 401 or 429, and `DELETE` signs out.
 - A public and a private folder. File names are read once at start, so a request can never name another file.
+- The `account <app> <username>` command, an empty list and a session key for each app on the server. The command asks for a password twice, wants at least 15 characters, writes the line above, and restarts that app if it runs.
 - The security headers that Scenaria has: scripts only from the app itself, and pictures also from `data:` and `blob:`, because Vite puts small pictures into the code.
-- The visitor's address from Cloudflare's header, trusted only from this machine. The listener from systemd.
+- The visitor's address from Cloudflare's header, trusted only from this machine.
 - A local start with the account `test` and the password `test`. It listens only on this machine, uses a plain cookie without `Secure`, and refuses to run in production.
 
 **Verify** Tests cover each status, an unknown name that takes as long, the hash with its real numbers, a full queue, full tables, a changed and an old cookie, a changed password, a removed person, a missing and a wrong `Origin`, a path outside the folder, every private file without a session, and the cache header of every kind of file. An independent security review passes. The owner signs in and out of a stand-in page on a computer and a phone.
 
-### Slice 2: Pack, receive and install
+### Slice 2: Both login pages online
 
-- **Status:** proposed
-- **Merge:** after testing
-- **Depends on:** Slice 1
-- **Gates:** the owner ends the hold of Dec 26, 2026
+- **Status:** authorized on Dec 26, 2026
+- **Merge:** on green
+- **Depends on:** the merged login pages in `apps/login-pages`
 - **Risk:** security
-- **Touches:** `libs/shared/hosted-app/**`, `.github/workflows/ci.yml`, `scripts/ci/**`, `deploy/vps/README.md`, `pnpm-lock.yaml`
+- **Touches:** `libs/shared/hosted-app/**`, `.github/workflows/ci.yml`, `scripts/ci/**`, `AGENTS.md`, `deploy/vps/README.md`, `deploy/ci/README.md`, `pnpm-lock.yaml`
 
-**Outcome** A release of a stand-in app can be packed, sent, checked and taken back, on CI's disposable machine. Nothing runs on the real server.
+**Outcome** A merge can put both login pages on the server, as [described above](#the-login-pages-online). Until the owner approves the [steps](#gates-the-owners-steps) and deployment is switched on, nothing is sent.
 
 The slice covers:
 
-- Packing one server file and the pages into a ZIP, with the commit and its origin.
-- The receiver, from Scenaria's: lock, limits, digest, origin, order, switch, health and return. It drops the database and the native packages.
-- `install.sh <public key> [<Node folder>]`, which runs once, as Scenaria's does. It copies Node, makes an empty list and a session key for each app, refuses names that exist, and starts nothing. The units wait quietly until a release exists.
-- `account <app> <username>`, which asks for a password twice, wants at least 15 characters, writes the line above, and restarts that app if it runs. A test signs in with its line through Slice 1's code.
-- The deploy action beside these scripts, the `hosted_release` job, and an empty table in `route-table.mjs` with one row to come for each app.
+- The server for plain files, with a local start for previews.
+- Packing one app: the server file, the pages, the commit and the origin.
+- The receiver, from Scenaria's: lock, limits, digest, origin, order, switch, health and return. The first line of a request also names the app.
+- `install.sh <public key> [<Node folder>]`, which runs once. It copies Node, checks its version, installs the deploy user, the receiver, the units and the tunnel's configuration, refuses names that exist, and starts nothing.
+- Sending a release, skipping an older commit, the two CI jobs, the list of paths and their tests.
 - Unix line ends for scripts and units, also from a Windows checkout, set in this folder.
-- The guide, with the runbook from this plan and how to replace the receiver later. Rows for these apps in the [shared server's table](../../deploy/vps/README.md#shared-server).
+- The guide with the exact commands of the runbook, and rows for these apps in the [shared server's table](../../deploy/vps/README.md#shared-server).
 
-**Verify** In `hosted_release`: refuse a wrong Node, install, add a person, send a release, send a broken one and see the old one answer, send an older one and see it refused, activate one app while the other keeps its process, then remove everything with the guide's own lines and compare with before. Every refusal has a test. `corepack pnpm check` still works on Windows. An independent security review passes. The owner reads the runbook.
+**Verify** In `hosted_release`, on a disposable machine: refuse a wrong Node, install, send a release under the real units, send a broken one and see the old one answer, send an older one and see it refused, activate one app while the other keeps its process, then remove everything with the guide's own lines and compare with before. Every refusal has a test. Browser tests of both pages pass with the real headers. Routing tests show that documents, CI edits, Scenaria, Emotiona and the engine deploy neither app. `corepack pnpm check` still works on Windows. Two independent security reviews pass. "All threads may merge on green." (user, Dec 25, 2026) covers the merge. It does not cover the steps below.
 
 ### Slice 3: The studio saves in the browser
 
@@ -237,7 +262,7 @@ The slice covers:
 
 - **Status:** proposed
 - **Merge:** after testing
-- **Depends on:** Slice 1, Slice 2, Slice 3, the merged Mechanaria sign-in page
+- **Depends on:** Slice 1, Slice 3
 - **Gates:** the owner ends the hold of Dec 26, 2026
 - **Risk:** security
 - **Touches:** `apps/mechanaria/**`, `libs/mechanaria/engine/backend/**`, `libs/mechanaria/AGENTS.md`, `libs/shared/hosted-app/**`, `.github/workflows/ci.yml`, `scripts/ci/**`, `AGENTS.md`, `pnpm-lock.yaml`
@@ -260,7 +285,7 @@ The slice covers:
 
 - **Status:** proposed
 - **Merge:** after testing
-- **Depends on:** Slice 1, Slice 2, the merged Animatica sign-in page
+- **Depends on:** Slice 1
 - **Gates:** the owner ends the hold of Dec 26, 2026
 - **Risk:** security
 - **Touches:** `apps/animatica/hosted/**`, `apps/animatica/AGENTS.md`, `libs/shared/hosted-app/**`, `.github/workflows/ci.yml`, `scripts/ci/**`, `pnpm-lock.yaml`
@@ -275,22 +300,24 @@ The slice covers the start file, the public page, the two CI jobs, Animatica's r
 
 ## Gates: the owner's steps
 
-None of these is code, and merging a slice never does one. Each needs the owner's own yes. "The others" are Emotiona, Scenaria and the third app on the server.
+None of these is code. Merging a slice does none of them while deployment is switched off. Each needs the owner's own yes, and one yes can cover all of them. "The others" are Emotiona, Scenaria and the third app on the server.
 
 | Gate | In plain words | After | Can it hurt the others? | Way back |
 | --- | --- | --- | --- | --- |
-| 1. Server | Set up both apps, switched off, and add yourself | Slice 2 | Low. New names only, nothing restarts | The removal lines |
-| 2. Tunnel | Make a new Cloudflare tunnel and start it | Gate 1 | No. The existing tunnels stay as they are | Stop it and delete it |
-| 3. Tailscale | Let the deploy jobs reach the server's SSH port, and nothing else | Gate 1 | Medium. One policy covers every machine | Put the saved policy back |
+| 1. Server | Set up both apps, switched off | Slice 2 reviewed | Low. New names only, nothing restarts | The removal lines |
+| 2. Tunnel | Make a new Cloudflare tunnel and start it | Gate 1 for the start | No. The existing tunnels stay as they are | Stop it and delete it |
+| 3. Tailscale | Let the new deploy job join as `tag:ci`, which reaches only the server's SSH port | Nothing | No. The network policy does not change | Delete the identity |
 | 4. GitHub | Make the environment, its values and its key | Gates 1 and 3 | No | Delete the environment |
-| 5. Mechanaria | Point the domain at the tunnel, and switch deployment on | Gates 2 and 4, and Slice 4 ready to merge | Low. Memory and processor have a limit | Switch off, delete the records |
-| 6. Animatica | The same for `animatica.app` | Gates 2 and 4, and Slice 5 ready to merge | Low | The same |
+| 5. Deployment | Switch it on and send the first release of both | Gates 1 and 4, Slice 2 | Low. Memory and processor have a limit | Switch off, stop both |
+| 6. Domains | Point both domains at the tunnel | Gates 2 and 5 | No. Both domains have no records today | Delete the records |
+
+Accounts come later, with Slice 1. The owner allowed the Cloudflare part of gates 2 and 6 on Dec 26, 2026: "Let [the hosting build] do it. And see if it wants to do that now to get ahead". The tunnel's key goes to the server only with gate 1.
 
 ## Runbook
 
 Replace every `<...>` on your own machine, and keep the values out of files, chats and pull requests. `<server>` is the server's SSH name for an administrator. Use Git Bash. If the guide from Slice 2 differs from this text, the guide counts.
 
-**Proof that the others are untouched.** Run this before and after gates 1, 2, 5 and 6. `MainPID` and `NRestarts` must be the same both times. Hold merges meanwhile, because a normal deployment changes them too.
+**Proof that the others are untouched.** Run this before and after gates 1, 2 and 5. `MainPID` and `NRestarts` must be the same both times. Hold merges meanwhile, because a normal deployment changes them too.
 
 ```sh
 ssh <server> 'free -m; df -h /opt; systemctl show emotiona emotiona-dev scenaria-dev-api scenaria-dev-worker scenaria-tunnel cloudflared folkstead -p Id -p ActiveState -p MainPID -p NRestarts'
@@ -313,13 +340,6 @@ ssh <server> 'free -m; df -h /opt; systemctl show emotiona emotiona-dev scenaria
      ssh -t <server> "cd '$d/libs/shared/hosted-app/server' && sudo bash ./install.sh '$d/deploy.pub'; rc=\$?; rm -rf '$d'; exit \$rc"
    ```
 
-3. Add yourself. Use a new password from your password manager for each app, not `test`, because these addresses are public:
-
-   ```sh
-   ssh -t <server> 'sudo /usr/local/lib/slotbench-apps/account mechanaria <username>'
-   ssh -t <server> 'sudo /usr/local/lib/slotbench-apps/account animatica <username>'
-   ```
-
 - **Check:** a new administrator session still opens. The first command must show passwords off and no `AllowUsers` or `AllowGroups`. The second must show one command without arguments. The third must answer `invalid activation request`:
 
   ```sh
@@ -328,7 +348,7 @@ ssh <server> 'free -m; df -h /opt; systemctl show emotiona emotiona-dev scenaria
   ssh -n -i "<private folder>/slotbench-apps-deploy" -o IdentitiesOnly=yes "slotbench-apps-deploy@<server's Tailscale IP>" activate
   ```
 
-- **Way back:** [the removal lines](#take-an-app-offline-or-remove-everything). To remove one person, delete that line from `/etc/slotbench-apps/<app>/accounts` and restart the app.
+- **Way back:** [the removal lines](#take-an-app-offline-or-remove-everything).
 
 ### Gate 2: The tunnel
 
@@ -353,37 +373,19 @@ ssh <server> 'free -m; df -h /opt; systemctl show emotiona emotiona-dev scenaria
 
 ### Gate 3: Tailscale
 
-1. In the admin console, open **Access controls** and save a copy of the whole policy in your private folder.
-2. Add these entries to the parts that exist already. Change nothing else:
+The access policy stays as it is. `tag:ci` already [reaches only the server's SSH port](../../deploy/ci/README.md#2-add-the-ci-rule), and this job has its own SSH key and user.
 
-   ```jsonc
-   "tagOwners": { "tag:slotbench-apps-deploy": ["autogroup:admin"] },
-   "grants": [{ "src": ["tag:slotbench-apps-deploy"], "dst": ["<the server's name under hosts>"], "ip": ["tcp:22"] }],
-   "tests": [{
-     "src": "tag:slotbench-apps-deploy",
-     "accept": ["<server's Tailscale IP>:22"],
-     "deny": [
-       "<server's Tailscale IP>:3082", "<server's Tailscale IP>:3190",
-       "<server's Tailscale IP>:8080", "<server's Tailscale IP>:8090",
-       "<another machine's Tailscale IP>:22",
-     ],
-   }],
-   ```
-
-   Saving fails if a wider rule already lets the tag reach more. Then stop.
-
-3. Read `sub_claim_prefix`, and change nothing there:
+1. Read `sub_claim_prefix`, and change nothing there:
 
    ```sh
    gh api repos/octadecimal/slotbench/actions/oidc/customization/sub
    ```
 
-4. Under **Settings > Trust credentials**, create a federated identity for GitHub's issuer. Subject: `<sub_claim_prefix>:environment:slotbench-apps`. Custom claim `ref`: `refs/heads/main`. Scope: `auth_keys`, write. Tag: `tag:slotbench-apps-deploy`.
-5. Save it, open it again, and check the subject and the claim. The console has dropped a changed subject before.
+2. In the admin console, open **Access controls** and look only: `tag:ci` appears in one grant, to the server on `tcp:22`, and no wider rule covers it. If that is not so, stop.
+3. Under **Settings > Trust credentials**, create a federated identity for GitHub's issuer. Subject: `<sub_claim_prefix>:environment:slotbench-apps`. Custom claim `ref`: `refs/heads/main`. Scope: `auth_keys`, write. Tag: `tag:ci`.
+4. Save it, open it again, and check the subject and the claim. The console has dropped a changed subject before.
 
-- **Risk:** a mistake in the policy can cut off other machines. Keep the console open until the check is done.
-- **Check:** `ssh <server> true` still works, and so does a machine that you use every day.
-- **Way back:** paste the saved policy, and delete the identity.
+- **Way back:** delete the identity.
 
 ### Gate 4: GitHub
 
@@ -402,46 +404,53 @@ gh secret set DEPLOY_SSH_KEY --repo $repo --env slotbench-apps < "<private folde
 - **Check:** `gh variable list` and `gh secret list` with `--env slotbench-apps` show four variables and one secret. **Settings > Environments** shows `main` as the only branch, and the other environments are as before.
 - **Way back:** `gh api -X DELETE repos/octadecimal/slotbench/environments/slotbench-apps`.
 
-### Gates 5 and 6: Put an app online
+### Gate 5: Switch deployment on
 
-`<name>` is `mechanaria.app` for gate 5 and `animatica.app` for gate 6. Read the name twice. Do not use `cloudflared tunnel route dns`. Its sign-in belongs to one domain, and could write the other app's record into the wrong one.
+```sh
+gh variable set SLOTBENCH_APPS_DEPLOY_ENABLED --repo octadecimal/slotbench --body true
+```
 
-1. In the Cloudflare dashboard, **DNS > Records**: expect no record for `@` or `www`. If there is one, stop.
-2. Add two `CNAME` records, both **Proxied**: `@` to `<tunnel ID>.cfargotunnel.com`, and `www` to `<name>`.
-3. **Rules > Redirect Rules**, template **Redirect from WWW to root**, status 301, keep the query string. This must answer with 301 and `https://<name>/x?y=1`. A new certificate can take a while:
+Then merge Slice 2. That run sends the first release. If it was merged before, run all jobs of its `main` run again, with `gh run rerun <run ID>`.
 
-   ```sh
-   curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' 'https://www.<name>/x?y=1'
-   ```
+- **Check:** both deploy jobs are green, and both apps answer with the commit on the server:
 
-4. **SSL/TLS > Edge Certificates**: turn on **Always Use HTTPS**. This must answer with 301 and `https://<name>/x?y=1`:
+  ```sh
+  ssh <server> 'curl -fsS http://127.0.0.1:3200/healthz; curl -fsS http://127.0.0.1:3201/healthz'
+  ```
 
-   ```sh
-   curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' 'http://<name>/x?y=1'
-   ```
+- **Way back:** [take the apps offline](#take-an-app-offline-or-remove-everything).
 
-5. Set the switch, `MECHANARIA_DEPLOY_ENABLED` for gate 5 or `ANIMATICA_DEPLOY_ENABLED` for gate 6:
+### Gate 6: The domains
 
-   ```sh
-   gh variable set MECHANARIA_DEPLOY_ENABLED --repo octadecimal/slotbench --body true
-   ```
+Do this for `mechanaria.app` and then for `animatica.app`, here called `<name>`. Read the name twice. Do not use `cloudflared tunnel route dns`. Its sign-in belongs to one domain, and could write one app's record into the other's domain. Steps 1 and 2 can come early. The records come last, so that nobody sees an error page.
 
-6. Merge the slice that you have tested. That run sends the first release. If the slice was merged before, run all jobs of the newest `main` run that packed this app again, with `gh run rerun <run ID>`.
+1. In the Cloudflare dashboard, **Rules > Redirect Rules**, template **Redirect from WWW to root**, status 301, keep the query string.
+2. **SSL/TLS > Edge Certificates**: turn on **Always Use HTTPS**.
+3. **DNS > Records**: expect no record for `@` or `www`. If there is one, stop.
+4. Add two `CNAME` records, both **Proxied**: `@` to `<tunnel ID>.cfargotunnel.com`, and `www` to `<name>`.
 
-- **Check:** the deploy job is green, and `https://<name>/healthz` shows the commit. Sign in with a wrong password and then the right one, on a computer and a phone. Then read the memory in use:
+- **Check:** the page opens on a computer and a phone. `https://<name>/healthz` shows the commit. Each of the last two answers with 301 and `https://<name>/x?y=1`. A new certificate can take a while:
+
+  ```sh
+  curl -fsS 'https://<name>/healthz'
+  curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' 'https://www.<name>/x?y=1'
+  curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' 'http://<name>/x?y=1'
+  ```
+
+- **Then read the memory in use:**
 
   ```sh
   ssh <server> 'systemctl show mechanaria animatica slotbench-apps-tunnel -p Id -p MemoryCurrent -p MemoryPeak'
   ```
 
-- **Way back:** delete the switch and take the app offline, as below. Then delete the two records and the rule. **Always Use HTTPS** can stay on.
+- **Way back:** delete the two records and the rule. **Always Use HTTPS** can stay on.
 
 ### Take an app offline, or remove everything
 
-- **Send nothing new:** `gh variable delete MECHANARIA_DEPLOY_ENABLED --repo octadecimal/slotbench`
+- **Send nothing new:** `gh variable delete SLOTBENCH_APPS_DEPLOY_ENABLED --repo octadecimal/slotbench`
 - **One app offline:** `ssh -t <server> 'sudo systemctl stop mechanaria.socket mechanaria.service'`. The way back is `start` with the same names.
 - **Both offline:** `ssh -t <server> 'sudo systemctl stop slotbench-apps-tunnel.service'`
-- **Remove everything.** Delete both switches and the domains' records first. Then, on the server:
+- **Remove everything.** Delete the switch and the domains' records first. Then, on the server:
 
   ```sh
   sudo systemctl disable --now slotbench-apps-tunnel.service mechanaria.socket mechanaria.service animatica.socket animatica.service
@@ -465,8 +474,8 @@ gh secret set DEPLOY_SSH_KEY --repo $repo --env slotbench-apps < "<private folde
 
 ## Risks
 
-- **The sign-in is new code on a public address.** It is small, has no sign-up, gets its own review, and protects no private data yet.
+- **The sign-in of Slice 1 is new code on a public address.** It is small, has no sign-up, gets its own review, and protects no private data yet.
 - **Someone can lock a name out** by trying six wrong passwords a minute, as at Scenaria. A person who is signed in stays signed in.
 - **The server gets short of memory.** The limits add up to 640 MB, and real use should be about 150 MB, which is an estimate. Gate 1 looks again. This plan buys nothing.
 - **Changes in the online studio are lost** when the browser's data is cleared. The studio says "this browser", and Download is beside Save.
-- **The sign-in pages come late.** Slices 1, 2 and 3 and gates 1 to 4 do not need them.
+- **A login page that signs nobody in can confuse a visitor.** It says "Sign-in isn't open yet.", keeps nothing that is typed, and asks search engines not to list it.
