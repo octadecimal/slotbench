@@ -1519,12 +1519,8 @@ The splits have new seeds, so not every difference comes from this change.
 | Scene with branches over the corners | 37 s | 245 s | 0.28% | 0 |
 
 - All pass the reel rule at rest and mid-spin, and no stage was tried again.
-- Of the 6 named objects, none is there twice, and all stand in the Foreground. Part of
-  one, a rope coil beside a barrel, stays in the background. So do the foot of another
-  and a few blurred pumpkins of a third.
-- On the scene with ivy, small pumpkins that sit on the rail inside the opening went
-  to the Foreground with the pumpkins beside the frame. They now cover a part of the
-  symbols behind them. Before, they were behind the reels.
+- Of the 6 named objects, none is there twice, and all stand in the Foreground. A small
+  part of one object stays in the background on each scene.
 - The steps changed a little after this run. Its saved model pictures were put together
   again with the final steps. The third scene stayed exactly the same. On the other two,
   only the strip along the frame changed where an object was taken off: a light edge that

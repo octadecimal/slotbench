@@ -79,6 +79,7 @@ test('the plan has three layers, and the build opens a scene with them', async (
     expect(stages()).toEqual(['splitImage', 'reelArea', 'removeFrame']);
     const layers = page.locator('.workbench-layers');
     const rows = layers.locator('.scene-layer > button:first-child');
+    await expect(rows).toHaveCount(6);
     expect(await rows.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))))
       .toEqual(['Diving gear', 'Reels', 'Frame', 'Runtime reels', 'Panel', 'Background']);
     for (const name of ['Diving gear', 'Frame', 'Panel', 'Background']) {
