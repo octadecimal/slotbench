@@ -288,7 +288,7 @@ Rules:
 - **Status:** authorized on Dec 27, 2026
 - **Merge:** on green
 - **Risk:** data
-- **Touches:** `libs/scenaria/provider/**`, `libs/scenaria/concepts/**`, `libs/scenaria/splits/models.ts`, `apps/scenaria/worker/concepts.ts`, `apps/scenaria/worker/runner.ts`, `apps/scenaria/api/**`, `apps/scenaria/hosted/**`, `apps/scenaria/tools/**`, `apps/scenaria/README.md`, `libs/scenaria/concept-layers/**`, `docs/scenaria/design/README.md`, `docs/plans/scenaria-whole-game.md`, `apps/scenaria/tests/**`
+- **Touches:** `libs/scenaria/provider/**`, `libs/scenaria/concepts/**`, `libs/scenaria/splits/models.ts`, `apps/scenaria/worker/concepts.ts`, `apps/scenaria/worker/runner.ts`, `apps/scenaria/worker/build.md`, `apps/scenaria/api/**`, `apps/scenaria/hosted/**`, `apps/scenaria/tools/**`, `apps/scenaria/README.md`, `libs/scenaria/concept-layers/**`, `docs/scenaria/design/README.md`, `docs/plans/scenaria-whole-game.md`, `apps/scenaria/tests/**`
 
 **What waits.** The workflow, the words, the setting and the comparison tool can be built now.
 

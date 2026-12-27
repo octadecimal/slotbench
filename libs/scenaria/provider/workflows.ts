@@ -15,7 +15,7 @@ export class ProviderError extends Error {
 
 const model = 'flux1-dev-fp8.safetensors';
 const settings = { steps: 20, guidance: 3.5, cfg: 1, sampler: 'euler', scheduler: 'simple', denoise: 1 };
-const latest = { id: 'flux-concept', version: 'v1' };
+const latest = { id: 'flux-concept', version: 'v2' };
 const side = z.int().min(16).max(2048).multipleOf(16);
 const dimensions = z.strictObject({ width: side, height: side })
   .refine(size => size.width * size.height <= 1_572_864);
@@ -109,9 +109,55 @@ export function selectRepairWorkflow(choice?: 'latest') {
   return selectLayerWorkflow('regenerate', { id: 'flux-variant', version: 'v1' }, choice);
 }
 
+export type ConceptGuideSpec = {
+  readonly width: number;
+  readonly height: number;
+  readonly frame: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+  readonly opening: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+  readonly columns: number;
+  readonly rows: number;
+};
+
+export const conceptGuideSpec: ConceptGuideSpec = Object.freeze({
+  width: 1152, height: 672,
+  frame: Object.freeze({ x: 296, y: 150, width: 560, height: 360 }),
+  opening: Object.freeze({ x: 312, y: 166, width: 528, height: 328 }),
+  columns: 5, rows: 3,
+});
+
+export function conceptGuideSvg(guide: ConceptGuideSpec = conceptGuideSpec) {
+  const { width, height, frame, opening, columns, rows } = guide;
+  const rect = (r: { x: number; y: number; width: number; height: number }, fill: string) =>
+    `<rect x="${r.x}" y="${r.y}" width="${r.width}" height="${r.height}" fill="${fill}"/>`;
+  const cells = Array.from({ length: columns * rows }, (_, i) => {
+    const x = Math.round(opening.x + (i % columns) * opening.width / columns);
+    const y = Math.round(opening.y + Math.floor(i / columns) * opening.height / rows);
+    const w = Math.round(opening.width / columns);
+    const h = Math.round(opening.height / rows);
+    return rect({ x: x + 1, y: y + 1, width: w - 2, height: h - 2 }, '#707070');
+  }).join('');
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">`
+    + `${rect({ x: 0, y: 0, width, height }, '#444')}${rect(frame, '#aaa')}${rect(opening, '#222')}${cells}</svg>`;
+}
+
+const conceptInstructionsByVersion = {
+  v1: 'Landscape game painting, straight-on view. Center a large ornate rectangular frame '
+    + 'around a 5 by 3 reel opening. Put one distinct foreground object at each lower side. No text.',
+  v2: 'Straight-on landscape slot game illustration. The frame stands in the center with one side piece to its left and one to its right. '
+    + 'Keep all three pieces fully within the picture, each freestanding with a visible gap around it and completely separate. '
+    + 'Nothing overlaps them or obscures their feet or edges. The center is a wide flat dark board with exactly 5 columns and 3 rows of straight, '
+    + 'evenly spaced cells: five across and three down. Every cell is plain, dark and empty. Leave clear open scenery above the board. '
+    + 'No logo, text, letters or numbers anywhere.',
+} as const;
+
+export function conceptInstructions(workflow: Workflow) {
+  return workflow.version === 'v1' ? conceptInstructionsByVersion.v1 : conceptInstructionsByVersion.v2;
+}
+
 type Entry = {
   model: string;
   settings: typeof settings;
+  controlNet?: string;
   localRedesign?: { checkpoints: string; controlnet?: string; diffusion_models?: string };
   /** Model files of the concept-layer workflows, which have their own grant. */
   conceptLayers?: Readonly<Record<string, string>>;
@@ -156,6 +202,27 @@ const guidedVariant = { ...variant, settings: { ...settings, guidance: 4, denois
 const control = {
   ...settings, guidance: 4, checkpoint: model, controlNet: 'flux1-dev-controlnet-union-pro-2.0.safetensors',
   lowThreshold: 0.1, highThreshold: 0.3, strength: 0.7, startPercent: 0, endPercent: 0.8,
+};
+const conceptV2: Entry = {
+  model,
+  settings: { ...settings, guidance: 4 },
+  controlNet: control.controlNet,
+  nodes: [...concept.nodes, 'LoadImage', 'Canny', 'ControlNetLoader', 'ControlNetApplyAdvanced'],
+  graph: (record, prefix) => {
+    const graph = fluxV1(record, prefix);
+    graph['9'] = { class_type: 'LoadImage', inputs: { image: prefix + '.png' } };
+    graph['13'] = { class_type: 'ControlNetLoader', inputs: { control_net_name: control.controlNet } };
+    graph['14'] = { class_type: 'Canny', inputs: {
+      image: ['9', 0], low_threshold: control.lowThreshold, high_threshold: control.highThreshold,
+    } };
+    graph['15'] = { class_type: 'ControlNetApplyAdvanced', inputs: {
+      positive: ['3', 0], negative: ['4', 0], control_net: ['13', 0], image: ['14', 0], vae: ['1', 2],
+      strength: 0.45, start_percent: 0, end_percent: 0.5,
+    } };
+    graph['6']!.inputs.positive = ['15', 0];
+    graph['6']!.inputs.negative = ['15', 1];
+    return graph;
+  },
 };
 const kontext = {
   ...settings, guidance: 2.5, checkpoint: model, unet: 'flux1-dev-kontext_fp8_scaled.safetensors', weightDtype: 'default',
@@ -370,7 +437,10 @@ function referenceGraph(record: FluxInputs, prefix: string, masked: boolean) {
 }
 
 export function lookup(workflow: Workflow) {
-  return workflow.id === latest.id && workflow.version === latest.version ? concept : lookupLayer(workflow);
+  if (workflow.id === latest.id) {
+    return workflow.version === 'v1' ? concept : workflow.version === 'v2' ? conceptV2 : undefined;
+  }
+  return lookupLayer(workflow);
 }
 
 export function selectConceptWorkflow(recorded?: Workflow, choice?: 'latest'): Workflow {

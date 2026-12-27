@@ -28,6 +28,7 @@ import { composite, gridSprites, type Sprite } from '../../../libs/scenaria/scen
 import { fitGrid } from '../../../libs/scenaria/scene/fit-grid.ts';
 import { appPlan, assembleSplit, buildToday, cardTurn, conceptInstructions, conceptSize, findReels,
   framelessInstructions, JobFailed, runCandidate, savedJobs, splitter, Unfinished, views, type RunJob } from '../tools/trial-layers.ts';
+import { conceptInstructions as versionedInstructions } from '../../../libs/scenaria/provider/workflows.ts';
 import { conceptFixture } from './concept-fixture.ts';
 import { score, tally, type Marks, type Outcome } from './layer-scoring.ts';
 import { promiseOf } from '../../../libs/scenaria/testing/async.ts';
@@ -117,7 +118,8 @@ void test('the plan and the concept wording are the app\'s own', async t => {
     },
   };
   await runTurn(f.worker, provider, conceptHandler(f.worker, f.artworkRoot));
-  assert.equal(sent, conceptInstructions);
+  assert.equal(sent, versionedInstructions({ id: 'flux-concept', version: 'v2' }));
+  assert.equal(conceptInstructions, versionedInstructions({ id: 'flux-concept', version: 'v1' }));
   assert.equal(framelessInstructions, 'Landscape game painting, straight-on view. Put one distinct foreground object at each lower side. No text.');
   const { directions } = ConceptState.parse((await f.request('/projects/' + started.project.projectId + '/concepts')).json());
   const { grid, elements, roots, source } = directions[0]!.plan;

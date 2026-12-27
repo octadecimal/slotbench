@@ -35,7 +35,7 @@ export const conceptMigrations: readonly Migration[] = [{
   `,
 }];
 
-export function submitConcept(tx: Transaction, project: string, input: z.infer<typeof SubmitJob>, initial = false) {
+export function submitConcept(tx: Transaction, project: string, input: z.infer<typeof SubmitJob>, initial = false, guided = true) {
   const { requestId, payload } = input;
   if (tx.get('SELECT 1 FROM concept_approvals WHERE project = ? AND request = ?', project, requestId)) {
     throw new InvalidTransition();
@@ -43,7 +43,7 @@ export function submitConcept(tx: Transaction, project: string, input: z.infer<t
   const prior = jobByRequest(tx, project, requestId);
   const job = submitJob(tx, project, requestId, payload);
   if (!prior) tx.run('INSERT INTO concept_requests VALUES (?, ?, ?)',
-    job.id, JSON.stringify(selectConceptWorkflow()), initial ? project : null);
+    job.id, JSON.stringify(guided ? selectConceptWorkflow() : { id: 'flux-concept', version: 'v1' }), initial ? project : null);
   return job;
 }
 
@@ -54,7 +54,7 @@ export function conceptWorkflow(tx: Snapshot, jobId: string) {
     { id: 'flux-concept', version: 'v1' });
 }
 
-export function startConcept(tx: Transaction, owner: string, input: z.infer<typeof SubmitJob>) {
+export function startConcept(tx: Transaction, owner: string, input: z.infer<typeof SubmitJob>, guided = true) {
   const { requestId, payload } = input;
   const name = payload.prompt.toWellFormed().replace(/[\s\p{Cc}]+/gu, ' ').trim()
     .slice(0, 160).replace(/[\uD800-\uDBFF]$/, '').trim();
@@ -63,7 +63,7 @@ export function startConcept(tx: Transaction, owner: string, input: z.infer<type
   if (!created && !tx.get('SELECT 1 FROM concept_requests WHERE initial_project = ?', projectId)) {
     throw new InvalidTransition();
   }
-  return { project, job: submitConcept(tx, projectId, input, created) };
+  return { project, job: submitConcept(tx, projectId, input, created, guided) };
 }
 
 export function publishDirection(tx: Transaction, draft: ConceptDraft) {

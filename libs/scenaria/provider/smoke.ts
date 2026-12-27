@@ -9,7 +9,7 @@ import { createComfyProvider, selectConceptWorkflow } from './index.ts';
 const origin = process.env.SCENARIA_COMFY_ORIGIN;
 if (process.env.CI || !origin) throw new Error('Set a trusted local ComfyUI origin outside CI');
 const provider = createComfyProvider(origin);
-const workflow = selectConceptWorkflow();
+const workflow = selectConceptWorkflow({ id: 'flux-concept', version: 'v1' });
 assert.ok(await provider.available(workflow), 'Required nodes or model unavailable');
 const response = await fetch(new URL('/prompt', origin), { redirect: 'error', signal: AbortSignal.timeout(5000) });
 assert.ok(response.ok);

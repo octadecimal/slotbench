@@ -26,8 +26,11 @@ export async function journeyWire(host = '127.0.0.1', port = 0) {
       if (url.pathname.startsWith('/object_info/')) {
         const node = url.pathname.split('/').at(-1)!;
         const required = { image: [[]], ckpt_name: [[model]], model: [['BiRefNet-general']],
+          control_net_name: [['flux1-dev-controlnet-union-pro-2.0.safetensors']],
           sampler_name: [['euler']], scheduler: [['simple']] };
         res.end(JSON.stringify({ [node]: { input: { required } } }));
+      } else if (url.pathname === '/models/controlnet') {
+        res.end(JSON.stringify(['flux1-dev-controlnet-union-pro-2.0.safetensors']));
       } else if (url.pathname === '/models/rmbg') {
         res.end(JSON.stringify(['BiRefNet-general.safetensors', 'birefnet.py', 'BiRefNet_config.py', 'config.json']
           .map(file => 'BiRefNet/' + file)));
@@ -51,7 +54,9 @@ export async function journeyWire(host = '127.0.0.1', port = 0) {
         const text = String(prompt['2']?.inputs.text);
         const segmented = prompt['12']?.class_type === 'JoinImageWithAlpha';
         const kind = upload
-          ? segmented ? 'variant' : prompt['9'] ? 'plate'
+          ? segmented ? 'variant'
+            : prompt['13']?.class_type === 'ControlNetLoader' ? 'concept'
+            : prompt['9'] ? 'plate'
             : prompt['6']?.class_type === 'MaskComposite' ? 'marks' : size.width > 160 ? 'frame' : 'prop'
           : segmented
             ? text.startsWith('Paint one isolated, straight-on rectangular reel frame') ? 'studio-frame' : 'studio-prop'

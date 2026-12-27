@@ -8,9 +8,9 @@ const layered = 'Qwen-Image-Layered', kontext = 'FLUX.1 Kontext', checkpoint = '
 
 /** What a workflow is missing. A file that isn't one of the models we name keeps its own name. */
 export function missingNames({ id }: Workflow, files: readonly string[]) {
-  const names = files.map(file => /^qwen/.test(file) ? layered : /kontext/.test(file) ? kontext : /^flux1-dev/.test(file) ? checkpoint : file);
+  const names = files.map(file => /^qwen/.test(file) ? layered : /kontext/.test(file) ? kontext : /^flux1-dev/.test(file) && !/controlnet/.test(file) ? checkpoint : file);
   return names.length ? [...new Set(names)]
-    : [`the ComfyUI nodes for ${id === 'qwen-image-layered' ? layered : id === 'flux-layer-fill' ? checkpoint : kontext}`];
+    : [`the ComfyUI nodes for ${id === 'qwen-image-layered' ? layered : id === 'flux-layer-fill' || id === 'flux-concept' ? checkpoint : kontext}`];
 }
 
 /** Shown beside a method and in Chat. */

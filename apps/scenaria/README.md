@@ -53,6 +53,11 @@ five roles, a nested group and an unbuilt scene. Expand **Validated JSON** to
 inspect the selected document. Both screens use local fixtures. Stop the
 preview with Ctrl+C.
 
+For the guided concept comparison (`flux-concept/v1` vs `flux-concept/v2`),
+run `node tools/trial-concept-guide.ts --origin http://127.0.0.1:8188 --pond-prompt-file <prompt-file> --out <out-dir>`
+(with optional `--large-opening` for 55%x58% phone-width samples, or `--synthetic`
+against a stand-in host) to generate the comparison bundle outside the repository.
+
 ## Shared boundaries
 
 - [Contracts](../../libs/scenaria/contracts/index.ts) exports Zod values and inferred types

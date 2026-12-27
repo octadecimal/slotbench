@@ -3,7 +3,7 @@
 import sharp from 'sharp';
 import type { Dimensions } from '../contracts/index.ts';
 import {
-  applyRemoval, assemblyInput, assignLayers, carriesPanel, clearOpening, dropCopies, filledSides, frameFromEdit, removeLeftover, withoutForeground,
+  applyRemoval, assemblyInput, assignLayers, carriesPanel, clearOpening, dropCopies, filledSides, frameFromEdit, objectRemovalMask, removeLeftover, withoutForeground,
   type removalWords, type Split,
 } from '../concept-layers/assembly.ts';
 import { splitLayers, type Picture } from '../concept-layers/index.ts';
@@ -20,6 +20,8 @@ export type SplitState = {
   gone?: Uint8Array | undefined;
   /** `bare` before Combined took a named object off it, until the reel area is found. */
   before?: Rgba | undefined;
+  /** Accumulated pixel masks of named objects removed in Combined, preserved across stages. */
+  taken?: Uint8Array | undefined;
   split: Split;
   /** Where the symbols may show. */
   reel?: Uint8Array | undefined;
@@ -97,7 +99,10 @@ export async function applyStage(state: SplitState, { stage, side }: Pick<StageR
       if (!state.gone) {
         if (!side) throw new RangeError('Expected the side of the object');
         const left = removeLeftover(size, split, concept, first.pixels, side);
-        return left === split ? state : { ...splitState(left, concept, size, true), before: state.before ?? bare };
+        if (left === split) return state;
+        const mask = objectRemovalMask(concept, first.pixels, size, side);
+        const taken = state.taken ? state.taken.map((v, i) => (v || mask[i] ? 1 : 0)) : mask;
+        return { ...splitState(left, concept, size, true), before: state.before ?? bare, taken };
       }
       const next = applyRemoval(concept, size, { bare, foreground: state.gone }, first.pixels);
       return { bare: next.bare, gone: next.foreground,
@@ -105,8 +110,8 @@ export async function applyStage(state: SplitState, { stage, side }: Pick<StageR
     }
     case 'reels': {
       const reel = first.pixels.filter((_, i) => i % 4 === 0);
-      const clear = older || state.gone ? split : clearOpening(split, concept, size, reel, state.before && { before: state.before, after: bare });
-      return { ...state, ...(clear !== split && splitState(clear, concept, size, true)), before: undefined, reel, split: clear.frame
+      const clear = older || state.gone ? split : clearOpening(split, concept, size, reel, state.before && { before: state.before, after: bare }, state.taken);
+      return { ...state, ...(clear !== split && splitState(clear, concept, size, true)), before: undefined, taken: undefined, reel, split: clear.frame
         ? { ...clear, carriesPanel: carriesPanel(picture(size, concept), clear, reel) } : clear };
     }
     case 'frame': {

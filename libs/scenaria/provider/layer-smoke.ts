@@ -87,7 +87,7 @@ async function run(requestId: string, workflow: Workflow, operation: unknown, se
 
 for (const theme of themes) {
   const { id, seed, left, right, frame, opening } = theme;
-  const { rgba: source } = await run(id, selectConceptWorkflow(), {
+  const { rgba: source } = await run(id, selectConceptWorkflow({ id: 'flux-concept', version: 'v1' }), {
     kind: 'concept', prompt: theme.prompt, instructions, references: [], dimensions,
   }, seed);
   const base = { dimensions, sourceId: id };

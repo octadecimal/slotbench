@@ -614,20 +614,38 @@ export function dropCopies(concept: Rgba, size: Dimensions, foreground: Picture,
   return picture(size, coverage.map((value, i) => toCopy[i]! < toReal[i]! ? 0 : value));
 }
 
+/** The pixel mask of the object removed on `side` between `concept` and `edited`. */
+export function objectRemovalMask(concept: Rgba, edited: Rgba, size: Dimensions, side: 'left' | 'right') {
+  const diff = change(concept, edited, size);
+  return removed(concept, edited, size, side).gone.map((v, i) => (v && diff[i]! >= 25 ? 1 : 0));
+}
+
 /**
  * The split with scenery seen through the opening back in the background, where it
  * can't cut the symbols: solid pieces of the foreground that lie completely inside the
  * opening, away from its edge and from what reaches over it. A piece that fills a side
  * where a named object stands stays, and so does one that a removal took off, even in part:
- * there the picture without the foreground differs `before` the removals and `after` them.
+ * there the picture without the foreground differs `before` the removals and `after` them,
+ * or `taken` preserves the removal masks directly.
  */
-export function clearOpening(split: Split, concept: Rgba, size: Dimensions, reel: Uint8Array, removals?: { before: Rgba; after: Rgba }): Split {
+export function clearOpening(split: Split, concept: Rgba, size: Dimensions, reel: Uint8Array,
+  removals?: { before: Rgba; after: Rgba }, taken?: Uint8Array): Split {
   const foreground = scale(split.foreground, size, 1);
   // A tip of straw or a leaf can come loose from the rest, so what is close belongs together.
   const { labels, sizes } = parts(grow(foreground.map(value => value ? 1 : 0), size, rim), size);
   const inside = shrink(reel.map(value => value >= 128 ? 1 : 0), size, rim);
+  const nearReel = grow(reel.map(value => value >= 128 ? 1 : 0), size, 8);
+  const diff = !taken && removals ? change(removals.before, removals.after, size) : undefined;
+  const gone = !taken && removals ? removed(removals.before, removals.after, size).gone : undefined;
   const pieces = sizes.map(() => ({ count: 0, solid: 0, edge: 0, out: 0, left: 0, right: 0, taken: 0 }));
+  let reelCount = 0, takenInReel = 0, untakenInReel = 0;
+  const takenPixel = (i: number) => taken ? taken[i]! >= 1 : (gone !== undefined && gone[i] === 1 && diff![i]! >= 25);
   foreground.forEach((value, i) => {
+    if (reel[i]! >= 128) {
+      reelCount++;
+      if (takenPixel(i)) takenInReel++;
+      else if (value >= 128) untakenInReel++;
+    }
     const piece = value && pieces[labels[i]!];
     if (!piece) return;
     piece.count++;
@@ -636,15 +654,20 @@ export function clearOpening(split: Split, concept: Rgba, size: Dimensions, reel
     if (reel[i]! < 128) piece.out++;
     const side = value >= 128 && atSide(i, size);
     if (side) piece[side]++;
-    if (removals && gap(removals.before, removals.after, i) > visible) piece.taken++;
+    if (takenPixel(i) || (removals && gap(removals.before, removals.after, i) > visible)) piece.taken++;
   });
   const filled = filledSides({ ...size, pixels: foreground });
   const stands = (piece: (typeof pieces)[number]) => filled.some(side => piece[side] >= Math.min(piece.count / 2, fills * labels.length));
   const scenery = pieces.map(piece => piece.solid > 0 && !piece.out && piece.edge <= .01 * piece.count && piece.taken <= .01 * piece.count && !stands(piece));
-  if (!scenery.includes(true)) return split;
+  const availableReel = reelCount - takenInReel;
+  const hasBoard = reelCount > 0 && availableReel >= .25 * reelCount && untakenInReel >= .75 * availableReel;
+  if (!scenery.includes(true) && !hasBoard) return split;
   const background = scale(split.background, size, 4).slice(), left = foreground.slice();
   labels.forEach((label, i) => {
-    if (!foreground[i] || !scenery[label]) return;
+    if (!foreground[i]) return;
+    const boardPixel = hasBoard && !takenPixel(i) && (reel[i]! >= 128 || (nearReel[i] && (taken !== undefined || removals !== undefined || !atSide(i, size))));
+    const move = scenery[label] || boardPixel;
+    if (!move) return;
     left[i] = 0;
     background.set(concept.subarray(i * 4, i * 4 + 4), i * 4);
   });
@@ -663,11 +686,30 @@ const fills = .0033;
 
 /** The lower sides where the foreground already holds something, as the app asks for one object at each. */
 export function filledSides({ width, height, pixels }: Picture) {
-  const count = { left: 0, right: 0 };
+  const { labels } = parts(pixels.map(v => v >= 128 ? 1 : 0), { width, height });
+  const stats = new Map<number, { total: number; left: number; right: number; reachesCenter: boolean }>();
   pixels.forEach((value, i) => {
-    const side = value >= 128 && atSide(i, { width, height });
-    if (side) count[side]++;
+    const label = value >= 128 ? labels[i]! : 0;
+    if (!label) return;
+    let entry = stats.get(label);
+    if (!entry) {
+      entry = { total: 0, left: 0, right: 0, reachesCenter: false };
+      stats.set(label, entry);
+    }
+    entry.total++;
+    const x = i % width;
+    if (x >= width * .45 && x <= width * .55) entry.reachesCenter = true;
+    const side = atSide(i, { width, height });
+    if (side) entry[side]++;
   });
+  const count = { left: 0, right: 0 };
+  for (const entry of stats.values()) {
+    if (entry.reachesCenter) continue;
+    // Disconnected board columns or asymmetric halves mostly sit outside the side margins, unlike real side props.
+    if ((entry.left + entry.right) < 0.25 * entry.total) continue;
+    count.left += entry.left;
+    count.right += entry.right;
+  }
   return (['left', 'right'] as const).filter(side => count[side] >= fills * width * height);
 }
 

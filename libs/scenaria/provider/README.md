@@ -28,7 +28,7 @@ There is no alternate provider. The adapter supports the shared
    Cancellation stops polling and discards late output. It leaves the
    shared ComfyUI queue alone.
 
-## Curated workflow
+## Curated workflows
 
 [`flux-concept/v1`](workflows.ts) uses ComfyUI 0.25.0 core nodes and
 the single-file FLUX.1 dev FP8 checkpoint `flux1-dev-fp8.safetensors`
@@ -37,6 +37,14 @@ trusted host. No custom nodes, external inference or downloads are needed
 by the adapter. The workflow uses Euler with the simple schedule, 20 steps,
 guidance 3.5, CFG 1 and full denoise. A new graph or settings change needs
 a new version and a trusted run.
+
+[`flux-concept/v2`](workflows.ts) is the guided concept workflow. It uses
+the same FLUX.1 dev FP8 checkpoint together with
+`flux1-dev-controlnet-union-pro-2.0.safetensors` in `controlnet`, Canny
+edge detection (`0.1`/`0.3`), guidance 4, ControlNet strength `0.45` from step
+`0` to `0.5`, and no cutout. It uploads the immutable `1152 × 672` flat-gray
+5×3 grid guide (`frame` `560 × 360` at `296, 150`; `opening` `528 × 328` at
+`312, 166`) and requires no redesign or split permission.
 
 This text-only workflow rejects nonempty references. Each text field is
 limited to 8,192 UTF-16 code units. Each side must be a multiple of 16

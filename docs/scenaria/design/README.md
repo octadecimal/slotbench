@@ -302,6 +302,13 @@ merges.
   default) enable splitting for the private development account without widening
   redesign or comparison access. Where splitting is on, no new build paints
   from words (only the material trial's setting still builds separate props).
+- **Guided concept generation (`flux-concept/v2`).** New local concepts default
+  to `flux-concept/v2`, which pairs FLUX.1 dev with
+  `flux1-dev-controlnet-union-pro-2.0.safetensors` and an immutable
+  `1152 × 672` 5×3 grid guide (`frame` `560 × 360` at `296, 150`; `opening`
+  `528 × 328` at `312, 166`) so the reels are bounded on all four sides.
+  Hosted private-dev keeps `flux-concept/v1` until `SCENARIA_DEV_GUIDED_CONCEPTS=1`
+  is enabled after owner approval of the comparison.
 
 *Approved with the plan, 26 December 2026:*
 

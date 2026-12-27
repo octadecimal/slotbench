@@ -84,6 +84,8 @@ interface ApiOptions {
   checkModels?: CheckModels;
   /** Grants concept splitting without local model checks (for the hosted private-dev API). */
   splitConcepts?: boolean;
+  /** Pins new concept jobs to flux-concept/v2 with the grid guide. Defaults to off on hosted private-dev, on locally. */
+  guidedConcepts?: boolean;
   privateDevRoot?: string;
   privateDevGenerationUser?: string | undefined;
   buildEnabled?: boolean;
@@ -96,10 +98,11 @@ interface ApiOptions {
 export async function createApi({
   db, origin, key, artworkRoot, buildEnabled = false, privateDevRoot, privateDevGenerationUser,
   localDesign, localComparison = false, localControl = false, localMaterialRouting = false,
-  checkModels, splitConcepts,
+  checkModels, splitConcepts, guidedConcepts,
 }: ApiOptions) {
   const privateDev = privateDevRoot !== undefined;
   const splits = splitConcepts ?? !!checkModels;
+  const guided = guidedConcepts ?? !privateDev;
   const generationUser = privateDev ? Username.safeParse(privateDevGenerationUser).data : undefined;
   const canGenerate = (name: string | undefined) => generationUser !== undefined && generationUser === name;
   const canSplit = (name: string) => splits && (!privateDev || canGenerate(name));
@@ -247,8 +250,8 @@ export async function createApi({
 
   @Module({ controllers: [
     SessionController, ProjectsController, revisionController(db, requireAccount),
-    jobController(db, artworkRoot, requireCreativeAccount, localDesign, trial, localMaterialRouting),
-    conceptController(db, privateDev ? generationUser !== undefined : buildEnabled, requireCreativeAccount, checkModels, splits, canSplit),
+    jobController(db, artworkRoot, requireCreativeAccount, localDesign, trial, localMaterialRouting, guided),
+    conceptController(db, privateDev ? generationUser !== undefined : buildEnabled, requireCreativeAccount, checkModels, splits, canSplit, guided),
     splitController(db, artworkRoot, requireCreativeAccount, checkModels, splits),
     refinementController(db, requireCreativeAccount, localDesign, trial, localMaterialRouting),
   ] })

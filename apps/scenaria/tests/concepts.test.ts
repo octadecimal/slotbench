@@ -77,7 +77,7 @@ void test('pre-enqueue failure rolls back the project and allows the same reques
 });
 
 const provider: ImageOperations = {
-  available(workflow) { return promiseOf(() => { return workflow.id === 'flux-concept' && workflow.version === 'v1'; }); },
+  available(workflow) { return promiseOf(() => { return workflow.id === 'flux-concept' && (workflow.version === 'v1' || workflow.version === 'v2'); }); },
   async run({ requestId, workflow, operation }) {
     assert.equal(operation.kind, 'concept');
     const { dimensions, prompt, references, instructions } = operation;
