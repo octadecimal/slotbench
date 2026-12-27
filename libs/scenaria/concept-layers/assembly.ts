@@ -101,7 +101,7 @@ export function change(a: Rgba, b: Rgba, size: Dimensions) {
 }
 
 /** Labels of the parts of a mask joined side by side, from 1, and their sizes by label. */
-function parts(mask: Mask, { width, height }: Dimensions) {
+export function parts(mask: Mask, { width, height }: Dimensions) {
   const labels = new Int32Array(mask.length), sizes = [0];
   const stack: number[] = [];
   for (let start = 0; start < mask.length; start++) {
@@ -161,9 +161,37 @@ function distances(mask: Mask, { width, height }: Dimensions) {
 }
 
 const inverse = (mask: Mask) => mask.map(value => value ? 0 : 1);
-export const grow = (mask: Mask, size: Dimensions, radius: number): Mask =>
+const within = (mask: Mask, size: Dimensions, radius: number): Mask =>
   Uint8Array.from(distances(mask, size), value => value <= radius * radius ? 1 : 0);
-export const shrink = (mask: Mask, size: Dimensions, radius: number) => inverse(grow(inverse(mask), size, radius));
+
+/** Work on the part of a mask that holds everything set and a margin around it. The rest stays empty. */
+function around(mask: Mask, { width, height }: Dimensions, margin: number, work: (part: Mask, size: Dimensions) => Mask): Mask {
+  let left = width, right = -1, top = height, bottom = -1;
+  mask.forEach((value, i) => {
+    if (!value) return;
+    const x = i % width, y = (i - x) / width;
+    left = Math.min(left, x);
+    right = Math.max(right, x);
+    top = Math.min(top, y);
+    bottom = y;
+  });
+  const whole = new Uint8Array(mask.length);
+  if (right < 0) return whole;
+  left = Math.max(0, left - margin);
+  top = Math.max(0, top - margin);
+  const size = { width: Math.min(width, right + margin + 1) - left, height: Math.min(height, bottom + margin + 1) - top };
+  const part = new Uint8Array(size.width * size.height);
+  for (let y = 0; y < size.height; y++) part.set(mask.subarray((top + y) * width + left).subarray(0, size.width), y * size.width);
+  const done = work(part, size);
+  for (let y = 0; y < size.height; y++) whole.set(done.subarray(y * size.width, (y + 1) * size.width), (top + y) * width + left);
+  return whole;
+}
+
+export const grow = (mask: Mask, size: Dimensions, radius: number) =>
+  around(mask, size, Math.ceil(radius), (part, whole) => within(part, whole, radius));
+/** One empty pixel around the mask is enough, because nothing empty lies nearer than that. */
+export const shrink = (mask: Mask, size: Dimensions, radius: number) =>
+  around(mask, size, 1, (part, whole) => inverse(within(inverse(part), whole, radius)));
 const opened = (mask: Mask, size: Dimensions, radius: number) => grow(shrink(mask, size, radius), size, radius);
 const closed = (mask: Mask, size: Dimensions, radius: number) => shrink(grow(mask, size, radius), size, radius);
 
@@ -263,7 +291,7 @@ function changed(difference: Float32Array, size: Dimensions, holes: 'fill' | 'ke
 }
 
 /** Keep only components that touch at least one anchor pixel. */
-function connectedTo(mask: Mask, anchors: Mask, size: Dimensions): Mask {
+export function connectedTo(mask: Mask, anchors: Mask, size: Dimensions): Mask {
   const { labels, sizes } = parts(mask, size);
   const keep = new Uint8Array(sizes.length);
   anchors.forEach((value, i) => {
@@ -326,6 +354,9 @@ export type Split = {
   carriesPanel?: boolean | undefined;
 };
 
+/** How far past the reel area the Frame gets a strip of its own, in pixels, where the split first met a rail. */
+export const stripWidth = 5;
+
 /**
  * Prepare the inputs to splitLayers. `bare` is the
  * picture without the foreground. The reel mask and a frame's coverage never meet
@@ -339,7 +370,7 @@ export function assemblyInput(concept: Rgba, size: Dimensions, split: Split, bar
   if (split.frame) {
     const inside = reel.map(value => value ? 1 : 0);
     const own = splitLayers({ ...input, foreground: empty(size), reelMask: empty(size) }).frame!;
-    const edge = grow(inside, size, 5), beside = grow(inside.map((_, i) => own[i * 4 + 3]! > 128 ? 1 : 0), size, 9);
+    const edge = grow(inside, size, stripWidth), beside = grow(inside.map((_, i) => own[i * 4 + 3]! > 128 ? 1 : 0), size, 9);
     const coverage = inside.map((_, i) => Math.max(own[i * 4 + 3]!, edge[i] && beside[i] && reel[i]! < 255 ? 255 : 0));
     // A color picture any size becomes one of the concept's size where the foreground hides everything.
     const scaled = (fill: Picture) => splitLayers({ ...input, frame: undefined, foreground: picture(size, new Uint8Array(reel.length).fill(255)), background: fill, reelMask: empty(size) }).background;

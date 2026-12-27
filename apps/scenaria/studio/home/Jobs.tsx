@@ -3,7 +3,7 @@ import type { ChatMessage, JobControl, JobSnapshot, JobView } from '../../../../
 import { Button } from '../../../../libs/scenaria/ui/index.tsx';
 import { denied } from './http.ts';
 import type { jobClient } from '../../../../libs/scenaria/job-client/index.ts';
-import { splitMethodText } from '../../../../libs/scenaria/splits/saved.ts';
+import { repairLayerText, splitMethodText } from '../../../../libs/scenaria/splits/saved.ts';
 import { groupComparisonPrompts } from '../../../../libs/scenaria/job-client/index.ts';
 
 type Client = ReturnType<typeof jobClient>;
@@ -11,7 +11,8 @@ type Client = ReturnType<typeof jobClient>;
 export function messageText(message: ChatMessage) {
   switch (message.kind) {
     case 'prompt': return message.prompt;
-    case 'action': return message.action.kind === 'splitAgain' ? `Split again with ${splitMethodText[message.action.method].name}` : ({
+    case 'action': return message.action.kind === 'splitAgain' ? `Split again with ${splitMethodText[message.action.method].name}`
+      : message.action.kind === 'repairSplit' ? `New edge requested for the ${repairLayerText[message.action.layer]}` : ({
       cancel: 'Cancellation requested', pause: 'Pause requested', resume: 'Resume requested',
       retry: 'Retry requested', dismiss: 'Interruption dismissed', build: 'Build approved',
       refine: 'Refinement requested', retryElement: 'Element retry requested', select: 'Candidate selected',

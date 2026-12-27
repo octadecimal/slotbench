@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Motion rig demo</title>
+    <title>Motion player demo</title>
     <style>
       body {
         background: #1e1b26;
@@ -31,18 +31,23 @@
       input {
         width: 100%;
       }
+      #win {
+        max-width: 19rem;
+        margin: 1rem auto;
+      }
     </style>
   </head>
   <body>
-    <h1>Motion rig demo</h1>
+    <h1>Motion player demo</h1>
     <div id="rigs">
       <figure id="bent"><figcaption>Bent picture</figcaption></figure>
       <figure id="cut"><figcaption>Cut parts</figcaption></figure>
     </div>
     <p>
       <label for="time">Time <output id="elapsed">0 ms</output></label>
-      <input id="time" type="range" min="0" max="1200" value="0" disabled />
+      <input id="time" type="range" min="0" max="1500" value="0" disabled />
     </p>
+    <figure id="win"><figcaption>Big win</figcaption></figure>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>

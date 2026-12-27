@@ -1,12 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual as equal } from 'node:util';
-import sharp from 'sharp';
-import { Artwork, artworkStore, DamagedFile, UnknownFile } from '../../../libs/scenaria/artwork/index.ts';
+import { Artwork, artworkStore } from '../../../libs/scenaria/artwork/index.ts';
 import { reservedSplit } from '../../../libs/scenaria/concepts/index.ts';
 import { removalWords } from '../../../libs/scenaria/concept-layers/assembly.ts';
 import type { Picture } from '../../../libs/scenaria/concept-layers/index.ts';
 import {
-  FrozenApproval, OperationInput, SplitAgain, type ApprovedBreakdown, type OperationResult, type VariantRef,
+  FrozenApproval, OperationInput, SplitAgain, type ApprovedBreakdown, type OperationResult,
 } from '../../../libs/scenaria/contracts/index.ts';
 import { appendChat, publishResult, readJob, reportIssue } from '../../../libs/scenaria/jobs/index.ts';
 import type { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
@@ -25,11 +24,10 @@ import { advance, authorized, publishStep, scope, type Guard } from './build-ste
 import { readDirection } from './directions.ts';
 import type { JobLayerResolver } from './layer-provider.ts';
 import type { Handler } from './runner.ts';
+import { layerRecords, savedPictures } from './split-layers.ts';
 
 type Database = ReturnType<typeof openDatabase>;
 type Store = ReturnType<typeof artworkStore>;
-
-const assembly = { workflow: { id: 'concept-layers', version: 'v1' }, provider: 'local', model: 'none', prompt: '' };
 
 // The first build makes the scene. Splitting it again only saves a result for the artist to compare.
 const Task = FrozenApproval.or(SplitAgain);
@@ -68,15 +66,6 @@ function request(job: Job, plan: ApprovedBreakdown, progress: SplitProgress) {
   return { stage, ...(side && { side }), prompt, sourceId, input: { ...input, later: stages.length ? [] : Object.values(workflows).filter(other => !equal(other, workflow)) } };
 }
 
-/** Nothing when a saved picture is missing or damaged. Another try would only read it again. */
-async function savedPictures<T>(work: () => Promise<T>) {
-  try {
-    return await work();
-  } catch (error) {
-    if (error instanceof DamagedFile || error instanceof UnknownFile) return;
-    throw error;
-  }
-}
 const damaged: Decision = { kind: 'blocked', reason: 'invalid_artwork' };
 
 export function splitResolver(db: Database, root: string, guard: Guard): JobLayerResolver {
@@ -140,40 +129,12 @@ async function stageRecord(store: Store, job: Job, plan: ApprovedBreakdown, prog
     ...(progress.planned && { planned: stagesLeft(progress.planned, after) }) } };
 }
 
-/** Saves the split and each layer. The background's record also keeps every picture the split was given. */
+/** Saves the split and each layer. */
 async function saveLayers(store: Store, job: Job, plan: ApprovedBreakdown, progress: SplitProgress) {
   const { concept, state, files } = await before(store, job.projectId, plan, progress);
   const { input, layers } = assembleLayers(state, concept.pixels, plan.source);
   const split: SavedSplit = saveSplit(progress.method, plan.conceptId, input, layers, files);
-  const added = await files.files();
-  const { source, conceptId } = plan;
-  const crop = { source, output: source, region: { x: 0, y: 0, ...source } };
-  const pivot = { x: source.width / 2, y: source.height / 2 };
-  const names = (['background', 'panel', 'frame', 'foreground'] as const).filter(name => split.layers[name]);
-  const own = new Set(names.map(name => split.layers[name]!));
-  const inputs = added.filter(file => !own.has(file.id));
-  const inserts: Awaited<ReturnType<Store['stagePublication']>>[] = [];
-  const variants: VariantRef[] = [];
-  for (const name of names) {
-    const id = split.layers[name]!;
-    const mine = added.filter(file => file.id === id);
-    const variant: VariantRef = { id, assetId: layerElement(plan, name), sourceId: conceptId, crop, pivot };
-    const settings: Artwork['settings'] = { split: split.id, method: split.method, layer: name };
-    if (name === 'background') {
-      mine.push(...inputs);
-      settings.measures = layers.measures;
-    } else {
-      // The layer's coverage, as every cutout keeps it.
-      variant.maskId = randomUUID();
-      const alpha = layers[name]!.filter((_, i) => i % 4 === 3);
-      mine.push({ id: variant.maskId, bytes: await sharp(alpha, { raw: { ...source, channels: 1 } }).toColourspace('b-w').png().toBuffer() });
-    }
-    variants.push(variant);
-    inserts.push(await store.stagePublication(job.projectId, { ...assembly, variant, settings,
-      references: name === 'background' ? [...new Set([conceptId, ...files.reused()])] : [conceptId],
-      derivatives: name === 'background' ? inputs.map(file => file.id) : [] }, mine));
-  }
-  return { split, variants, publish: inserts };
+  return { split, ...await layerRecords(store, job.projectId, split, layers, files, name => layerElement(plan, name)) };
 }
 
 const unchanged = 'The scene hasn’t changed.';

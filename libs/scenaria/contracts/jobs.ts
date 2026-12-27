@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { Dimensions, Id, Point, Region } from './geometry.ts';
-import { SavedSplit, SplitMethod, SplitStage, StagePictures } from '../splits/saved.ts';
+import { RepairLayer, SavedSplit, SplitMethod, SplitRepair, SplitStage, StagePictures } from '../splits/saved.ts';
 import { ApprovedBreakdown } from './scene.ts';
 import { EventEnvelope, JobState, OperationSteps, ShapeDrawing } from './operations.ts';
 
@@ -33,17 +33,25 @@ export type FrozenApproval = z.infer<typeof FrozenApproval>;
 export const SplitAgain = z.strictObject({ kind: z.literal('splitAgain'), approval: ApprovedBreakdown, method: SplitMethod });
 export type SplitAgain = z.infer<typeof SplitAgain>;
 export const SubmitSplit = z.strictObject({ requestId, method: SplitMethod });
+const marks = z.array(z.strictObject({
+  mode: z.enum(['keep', 'remove']), radius: z.number().positive(), points: z.array(Point).min(1),
+})).min(1);
 export const Refinement = z.strictObject({
   kind: z.literal('refine'), ...target,
   change: z.discriminatedUnion('kind', [
     z.strictObject({ kind: z.literal('prompt'), prompt: text }),
-    z.strictObject({ kind: z.literal('mask'), marks: z.array(z.strictObject({
-      mode: z.enum(['keep', 'remove']), radius: z.number().positive(), points: z.array(Point).min(1),
-    })).min(1) }),
+    z.strictObject({ kind: z.literal('mask'), marks }),
     // A shape change the artist drew. The drawing travels with the request.
     z.strictObject({ kind: z.literal('shape'), prompt: text, drawing: ShapeDrawing }),
   ]),
 });
+/** Corrects the edge of one layer in the split that this revision shows. The marks are on the concept. */
+export const RepairSplit = z.strictObject({ kind: z.literal('repairSplit'), revisionId: Id, layer: RepairLayer, marks });
+export type RepairSplit = z.infer<typeof RepairSplit>;
+const fewPoints = (list: z.infer<typeof marks>) => list.reduce((n, m) => n + m.points.length, 0) <= 16384;
+export const SubmitRepair = z.strictObject({ requestId, ...RepairSplit.omit({ kind: true }).shape })
+  .refine(({ marks }) => fewPoints(marks));
+export type SubmitRepair = z.infer<typeof SubmitRepair>;
 export const SubmitComparison = z.strictObject({
   actionId: requestId, ...target, intent: z.enum(['appearance', 'material']), prompt: text,
 });
@@ -70,7 +78,7 @@ export const SubmitRefinement = z.strictObject({
   upgradeOf: Id.optional(),
   sourceId: Id.optional(), maskId: Id.optional(),
 }).refine(({ payload, sourceId, maskId }) => payload.change.kind === 'mask'
-  ? !!sourceId && !!maskId && payload.change.marks.reduce((n, m) => n + m.points.length, 0) <= 16384
+  ? !!sourceId && !!maskId && fewPoints(payload.change.marks)
   : !sourceId && !maskId);
 export const RetryElement = z.strictObject({
   kind: z.literal('retryElement'), jobId: Id, elementId: Id, issueId: Id,
@@ -79,7 +87,7 @@ export const RetryElement = z.strictObject({
   workflow: z.literal('latest').optional(),
 });
 export const JobPayload = z.discriminatedUnion('kind', [
-  ConceptRequest, FrozenApproval, SplitAgain, Refinement, RetryElement,
+  ConceptRequest, FrozenApproval, SplitAgain, RepairSplit, Refinement, RetryElement,
 ]);
 export type JobPayload = z.infer<typeof JobPayload>;
 export const JobControl = z.discriminatedUnion('kind', [
@@ -98,6 +106,8 @@ export const JobResult = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('build'), revisionId: Id, previews: z.array(Id), split: SavedSplit.optional() }),
   // One candidate for every layer and the reel mask at once.
   z.strictObject({ kind: z.literal('split'), split: SavedSplit }),
+  // The same for a split whose edge was corrected.
+  SplitRepair.extend({ kind: z.literal('repair') }),
   z.strictObject({ kind: z.literal('candidate'), elementId: Id, variantId: Id }),
 ]);
 export type JobResult = z.infer<typeof JobResult>;
@@ -119,6 +129,7 @@ export const ChatMessage = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('action'), action: z.union([
     JobControl, z.strictObject({ kind: z.literal('build'), approvalId: Id }),
     z.strictObject({ kind: z.literal('splitAgain'), method: SplitMethod }),
+    z.strictObject({ kind: z.literal('repairSplit'), revisionId: Id, layer: RepairLayer }),
     z.strictObject({ kind: z.literal('refine'), ...target }),
     SelectCandidate.extend({ kind: z.literal('select') }),
   ]) }),

@@ -1,5 +1,5 @@
 import type { LiveEffect, ParticleRecipe } from "./effect.js";
-import { frameIndex } from "./frames.js";
+import { frameIndex } from "./frames-sample.js";
 import type { PlacedAt } from "./place.js";
 
 export type Particle = {

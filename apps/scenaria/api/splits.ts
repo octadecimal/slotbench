@@ -1,11 +1,12 @@
 import { BadRequestException, ConflictException, Controller, Get, NotFoundException, Param, Post, Req } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import { splitAgain, SplitRefused } from '../../../libs/scenaria/concepts/index.ts';
-import { Id, SubmitSplit } from '../../../libs/scenaria/contracts/index.ts';
+import { Id, SubmitRepair, SubmitSplit } from '../../../libs/scenaria/contracts/index.ts';
 import type { openDatabase, Snapshot } from '../../../libs/scenaria/persistence/src/index.ts';
 import { ownedProject } from '../../../libs/scenaria/projects/index.ts';
 import { jobByRequest } from '../../../libs/scenaria/queue/index.ts';
-import { finishedSplits } from '../../../libs/scenaria/revisions/index.ts';
+import { finishedSplits, RevisionConflict, RevisionMissing } from '../../../libs/scenaria/revisions/index.ts';
+import { RepairRefused, repairSplit } from '../../../libs/scenaria/splits/repair-request.ts';
 import { checkMethod, type CheckModels } from '../../../libs/scenaria/splits/models.ts';
 import { command, parse } from './jobs.ts';
 
@@ -42,6 +43,23 @@ export function splitController(db: ReturnType<typeof openDatabase>,
         return command(() => db.write(tx => splitAgain(tx, project(tx, req, id), input, !!checkModels)));
       } catch (error) {
         if (error instanceof SplitRefused) throw new BadRequestException(error.message);
+        throw error;
+      }
+    }
+
+    @Post('repairs')
+    repair(@Req() req: FastifyRequest, @Param('project') id: string) {
+      db.read(tx => project(tx, req, id));
+      const input = parse(SubmitRepair, req.body);
+      try {
+        return command(() => db.write(tx => {
+          const { ownerId, projectId } = project(tx, req, id);
+          return repairSplit(tx, { ownerId, projectId }, input);
+        }));
+      } catch (error) {
+        if (error instanceof RepairRefused) throw new BadRequestException(error.message);
+        if (error instanceof RevisionMissing) throw new NotFoundException();
+        if (error instanceof RevisionConflict) throw new ConflictException();
         throw error;
       }
     }

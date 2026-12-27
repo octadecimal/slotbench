@@ -61,6 +61,7 @@ function buildLayer(view: View, images: Images, texture: (bytes: Uint8Array, siz
     sprite.alpha = item.opacity;
     sprite.tint = item.tint;
     if (!cell) {
+      if (clip) sprite.mask = layer.addChild(new Sprite(texture(rasterize(clip, view.size, images), view.size)));
       targets.push({ sprite, id: elementId, pixels });
       continue;
     }

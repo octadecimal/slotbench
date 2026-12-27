@@ -3,13 +3,14 @@ import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { getArtwork } from '../artwork/index.ts';
 import { ApprovedBreakdown, BuiltScene, EventEnvelope, Id, type SceneDocument } from '../contracts/index.ts';
-import { savedSplits } from '../jobs/index.ts';
+import { savedRepairs, savedSplits } from '../jobs/index.ts';
 import { appendEvent, latestSequence, type Snapshot, type Transaction } from '../persistence/src/index.ts';
 import { ownedProject, type Project } from '../projects/index.ts';
 import {
   applyEdit, Edit, EditCommand, initializeScene, InitializeScene, lastShown, LockError, SceneConflict, undoGuard,
   type FinishedSplits,
 } from '../scene/index.ts';
+import { shownLayers, type SavedSplit } from '../splits/saved.ts';
 import { historyEntries, independent, previousValue, restorable, restoreScene } from './changes.ts';
 import { SnapshotName } from './snapshot.ts';
 
@@ -70,16 +71,28 @@ function validateArtwork(tx: Snapshot, project: Project, scene: BuiltScene) {
   return scene;
 }
 
-/** The layers of two splits never mix, so a swap has to show exactly one finished split of this project. */
-function validateSwaps(tx: Snapshot, project: string, changes: Point['changes']) {
+/**
+ * The layers of two splits never mix, so a swap has to show exactly one finished split of this project, or one
+ * of its corrections. A correction is applied only from its own split. Undo, Redo and History can also bring
+ * back one that the scene has shown. `before` is the last revision before this change.
+ */
+function validateSwaps(tx: Snapshot, project: string, scene: string, { changes, kind }: Pick<Point, 'changes' | 'kind'>, request: unknown,
+  before: number) {
   const swaps = changes.flatMap(({ edit }) => edit.type === 'SwapSplit' ? [edit] : []);
   if (!swaps.length) return;
-  const splits = savedSplits(tx, project);
+  const splits = savedSplits(tx, project), repairs = savedRepairs(tx, project);
   const key = (mask: string, ids: (string | undefined)[]) => JSON.stringify([mask, ...ids.map(id => id ?? null)]);
-  const known = new Set(splits.map(({ input: { reelMask }, layers: { background, panel, frame, foreground } }) =>
+  const known = new Set([...splits, ...repairs.map(({ repaired }) => repaired)].map(({ input: { reelMask }, layers: { background, panel, frame, foreground } }) =>
     key(reelMask, [background, panel, frame, foreground])));
   for (const { maskId, layers: { background, panel, frame, foreground } } of swaps) {
     if (!known.has(key(maskId, [background.id, panel?.variant.id, frame?.variant.id, foreground.id]))) throw new RevisionMissing();
+    const repair = repairs.find(({ repaired }) => repaired.input.reelMask === maskId);
+    if (!repair) continue;
+    const back = kind === 'restore' || editRequest.parse(request).command.expected !== undefined;
+    const mask = "document ->> '$.grid.maskId'";
+    const row = back ? tx.get(`SELECT 1 FROM scene_revisions WHERE scene=? AND seq<=? AND ${mask}=? LIMIT 1`, scene, before, maskId)
+      : tx.get(`SELECT ${mask} AS mask FROM scene_revisions WHERE scene=? AND seq=?`, scene, before);
+    if (!row || (!back && shownLayers(String(row.mask), splits, repairs)?.of !== repair.of)) throw new RevisionMissing();
   }
 }
 
@@ -195,8 +208,9 @@ export function validateHistory(tx: Snapshot, revisionProjects: ReadonlyMap<stri
     // Each commit creates one revision and one receipt. Named snapshots only
     // refer to an existing revision and cannot replace its original receipt.
     if (entry.kind !== 'named' && !missing.delete(entry.revisionId)) throw new RevisionMissing();
-    validateSwaps(tx, String(row.id), entry.changes);
-    validateReplay(tx, entry, JSON.parse(String(row.request)), row.inverse, String(row.id), String(row.scene),
+    const request: unknown = JSON.parse(String(row.request));
+    validateSwaps(tx, String(row.id), String(row.scene), entry, request, parentRevision(tx, String(row.scene), entry.revisionId)?.seq ?? 0);
+    validateReplay(tx, entry, request, row.inverse, String(row.id), String(row.scene),
       { bases, before: Number(row.seq) });
     if (entry.kind !== 'named') bases.set(entry.revisionId, Number(row.seq));
   }
@@ -230,7 +244,8 @@ function commit(tx: Transaction, project: Project, scope: Scope, request: unknow
   details: Omit<Point, 'revisionId' | 'at'>) {
   const { scene, inverse } = result;
   const { projectId, sceneId, revisionId } = validateArtwork(tx, project, scene);
-  validateSwaps(tx, projectId, details.changes);
+  const last = tx.get('SELECT max(seq) AS seq FROM scene_revisions WHERE scene=?', sceneId);
+  validateSwaps(tx, projectId, sceneId, details, request, Number(last?.seq ?? 0));
   tx.run('INSERT INTO scene_revisions(scene,id,document) VALUES (?,?,?)', sceneId, revisionId, JSON.stringify(scene));
   receipt(tx, project, scope, request, { ...details, revisionId, at: Date.now() }, inverse);
   const event = EventEnvelope.shape.event.parse({ type: 'revision', sceneId, revisionId });
@@ -341,7 +356,7 @@ export function history(tx: Snapshot, scope: Scope) {
   return historyEntries(rows.map(row => parsePoint(row.point)), Date.now());
 }
 
-/** Every finished split that the scene can show, and how it last showed the layers that not every split has. */
+/** Every finished split and its corrections, and how it last showed the layers that not every split has. */
 export function finishedSplits(tx: Snapshot, scope: Scope): FinishedSplits {
   const project = owned(tx, scope);
   const variant = (id: string) => getArtwork(tx, project.projectId, id).variant;
@@ -351,10 +366,12 @@ export function finishedSplits(tx: Snapshot, scope: Scope): FinishedSplits {
     return row && lastShown(BuiltScene.parse(JSON.parse(String(row.document))), kind);
   };
   const frame = last('frame'), panel = last('panel');
+  const offer = ({ id, method, createdAt, input, layers }: SavedSplit) => ({ id, method, createdAt, maskId: input.reelMask,
+    layers: { background: variant(layers.background), ...layers.panel && { panel: variant(layers.panel) },
+      ...layers.frame && { frame: variant(layers.frame) }, foreground: variant(layers.foreground) } });
   return {
-    splits: savedSplits(tx, project.projectId).map(({ id, method, createdAt, input, layers }) => ({ id, method, createdAt, maskId: input.reelMask,
-      layers: { background: variant(layers.background), ...layers.panel && { panel: variant(layers.panel) },
-        ...layers.frame && { frame: variant(layers.frame) }, foreground: variant(layers.foreground) } })),
+    splits: savedSplits(tx, project.projectId).map(offer),
+    repairs: savedRepairs(tx, project.projectId).map(({ of, layer, repaired }) => ({ ...offer(repaired), of, layer })),
     last: { ...frame && { frame }, ...panel && { panel } },
   };
 }

@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { Id } from '../contracts/geometry.ts';
 import { Lock, Placement, VariantRef, type BuiltScene, type Element } from '../contracts/scene.ts';
-import { addedLayers, SavedSplit } from '../splits/saved.ts';
+import { addedLayers, SavedSplit, SplitRepair } from '../splits/saved.ts';
 
 /** What the scene keeps about a Frame or Panel that it doesn't show, so that it comes back as it was. */
 export const LayerSettings = z.strictObject({
@@ -96,8 +96,10 @@ export const FinishedSplit = OfferedSplit.extend({
   id: SavedSplit.shape.id, method: SavedSplit.shape.method, createdAt: SavedSplit.shape.createdAt,
 });
 export type FinishedSplit = z.infer<typeof FinishedSplit>;
+/** One of a split with a corrected edge, which only a scene that shows the split `of` can use. */
+export const FinishedRepair = FinishedSplit.extend({ of: SplitRepair.shape.of, layer: SplitRepair.shape.layer });
 /** Oldest first. */
-export const FinishedSplits = z.strictObject({ splits: z.array(FinishedSplit), last: LastLayers });
+export const FinishedSplits = z.strictObject({ splits: z.array(FinishedSplit), repairs: z.array(FinishedRepair), last: LastLayers });
 export type FinishedSplits = z.infer<typeof FinishedSplits>;
 
 /** The swap to a finished split. A Frame or Panel that comes back is as the scene last showed it. */

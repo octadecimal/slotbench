@@ -56,6 +56,26 @@ export const SavedSplit = z.strictObject({
   'Expected a picture for each layer the split was given');
 export type SavedSplit = z.infer<typeof SavedSplit>;
 
+/** The layers of a split whose edge the artist can correct. For the reels it is the edge of the reel mask. */
+export const RepairLayer = z.enum(['foreground', 'frame', 'reels']);
+export type RepairLayer = z.infer<typeof RepairLayer>;
+export const repairLayerText: Readonly<Record<RepairLayer, string>> = { foreground: 'Foreground', frame: 'Frame', reels: 'reel area' };
+
+/**
+ * A split whose layers were made again after a correction. It has the form of a split, but it belongs
+ * to the split `of` that it corrects and is never listed as one. Its reel mask is always a file of its
+ * own, so the mask still tells which layers a scene shows.
+ */
+export const SplitRepair = z.strictObject({ of: Id, layer: RepairLayer, repaired: SavedSplit });
+export type SplitRepair = z.infer<typeof SplitRepair>;
+
+/** The split that a scene with this reel mask belongs to, and the layers it shows: that split's own or corrected ones. */
+export function shownLayers(maskId: string | undefined, splits: readonly SavedSplit[], repairs: readonly SplitRepair[]) {
+  const shows = ({ input }: SavedSplit) => input.reelMask === maskId;
+  const split = splits.find(shows), repair = repairs.find(({ repaired }) => shows(repaired));
+  return split ? { of: split.id, shown: split } : repair && { of: repair.of, shown: repair.repaired };
+}
+
 /** Every picture a saved split needs. */
 export function splitFiles({ conceptId, input: { frame, ...input }, layers }: SavedSplit) {
   return [...new Set([conceptId, ...Object.values(input), ...Object.values(frame ?? {}), ...Object.values(layers)])];

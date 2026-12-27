@@ -1,4 +1,5 @@
 export { Clip } from "./clip.js";
+export { clipEnd } from "./clip-end.js";
 export { MotionDocument, motionChecksum, readMotion } from "./document.js";
 export { LiveEffect, type ParticleRecipe } from "./effect.js";
 export { type EffectMoment, type Particle } from "./effect-moment.js";
@@ -20,4 +21,5 @@ export {
 } from "./place.js";
 export { problems, type MotionProblem } from "./problems.js";
 export { Rig, RigTarget } from "./rig.js";
-export { Sequence, markersBetween, type SequenceMoment } from "./sequence.js";
+export { Sequence, type SequenceMoment } from "./sequence.js";
+export { markersBetween } from "./sequence-sample.js";

@@ -200,6 +200,46 @@ void test('the local app splits a finished scene again, one at a time, and names
   assert.equal((await scene()).grid.maskId, second!.maskId);
 });
 
+void test('an edge is corrected from marks on the scene as it is shown, without any image model', async t => {
+  const f = await setup(t);
+  const path = '/projects/' + f.project.projectId + '/splits', scenePath = '/projects/' + f.project.projectId + '/scene';
+  const list = async () => bodyOf(await f.request(path), FinishedSplits);
+  const scene = async () => z.object({ scene: BuiltScene }).parse((await f.request(scenePath)).json()).scene;
+  const swap = async (offer: FinishedSplits['splits'][number]) => f.request(scenePath + '/commands', { command: { target: 'reels',
+    edit: swapTo(await scene(), offer, {}), commandId: 'swap-' + offer.maskId, expectedRevision: (await scene()).revisionId } });
+  assert.equal((await f.confirm('one-pass')).statusCode, 201);
+  while (!(await list()).splits.length) assert.ok(await f.turn());
+
+  const { revisionId } = await scene(), calls = f.calls.length;
+  const mark = (x: number, y: number) => ({ mode: 'remove', radius: 5, points: [{ x, y }, { x: x + 20, y }] });
+  const marked = { requestId: 'edge', revisionId, layer: 'foreground', marks: [mark(60, 200)] };
+  const ask = (change: object) => f.request(path + '/repairs', { ...marked, ...change });
+  for (const bad of [{ layer: 'panel' }, { marks: [] }, { marks: [{ ...mark(60, 200), radius: 0 }] }]) assert.equal((await ask(bad)).statusCode, 400);
+  assert.equal((await ask({ revisionId: 'gone' })).statusCode, 404);
+  const stranger = await f.signIn('other');
+  // Who asks is checked before what they ask.
+  for (const body of [marked, { nothing: true }]) {
+    assert.equal((await stranger.request(path + '/repairs', body)).statusCode, 404);
+    assert.equal((await (await f.guest())(path + '/repairs', body)).statusCode, 401);
+  }
+
+  const started = await f.request(path + '/repairs', marked);
+  assert.equal(started.statusCode, 201);
+  assert.equal(bodyOf(await f.request(path + '/repairs', marked), JobView).id, bodyOf(started, JobView).id, 'a lost reply');
+  while (!(await list()).repairs.length) assert.ok(await f.turn());
+  assert.equal(f.calls.length, calls);
+  assert.equal((await scene()).revisionId, revisionId);
+  const { splits: [split, ...others], repairs: [repair] } = await list();
+  assert.deepEqual([others, repair!.of, repair!.layer], [[], split!.id, 'foreground']);
+  assert.equal((await swap(repair!)).statusCode, 201);
+  assert.equal((await scene()).grid.maskId, repair!.maskId);
+  // The marks were made on the layers from before the swap.
+  assert.equal((await ask({ requestId: 'late' })).statusCode, 409);
+  // A long stroke takes more than the usual 16 KB.
+  const long = { mode: 'remove', radius: 2, points: Array.from({ length: 2_000 }, (_, i) => ({ x: 60 + i % 40 + .123456, y: 200.123456 })) };
+  assert.equal((await ask({ requestId: 'long', revisionId: (await scene()).revisionId, marks: [long] })).statusCode, 201);
+});
+
 void test('the hosted app refuses to split a scene again', async t => {
   const f = await setup(t, { local: false });
   const refused = await f.request('/projects/' + f.project.projectId + '/splits', { requestId: 'again', method: 'combined' });

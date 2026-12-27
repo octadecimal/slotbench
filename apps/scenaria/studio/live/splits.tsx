@@ -3,7 +3,7 @@ import { JobView, type BuiltScene, type JobSnapshot } from '../../../../libs/sce
 import { JobHttpError } from '../../../../libs/scenaria/job-client/index.ts';
 import { createSceneRenderer, sceneView } from '../../../../libs/scenaria/renderer/index.ts';
 import { FinishedSplits, reelLength, shownSplit, showSplit, swapTo } from '../../../../libs/scenaria/scene/index.ts';
-import { splitMethodText, type SplitMethod } from '../../../../libs/scenaria/splits/saved.ts';
+import { repairLayerText, shownLayers, splitMethodText, type RepairLayer, type SplitMethod } from '../../../../libs/scenaria/splits/saved.ts';
 import { Button, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
 import { SplitChoice, useSplitChoice, type Splits } from '../concept/SplitChoice.tsx';
 import { BuildRefused } from '../concept/plan.ts';
@@ -118,11 +118,11 @@ function Ask({ load, inUse, start, cancel }: {
   </dialog>;
 }
 
-/** Splitting a finished scene's picture again, and comparing any finished split with the scene. */
-export function useSplits({ scene, controller, document, snapshot, entries, ready, load, open, show, close, signal, expire, refresh }: {
+/** Splitting a finished scene's picture again, correcting an edge, and comparing any of the results with the scene. */
+export function useSplits({ scene, controller, document, snapshot, entries, ready, load, open, show, close, applying: leaving, tell, signal, expire, refresh }: {
   scene: BuiltScene; controller: SceneController; document: DocumentSession; snapshot: JobSnapshot;
   entries: JobSnapshot['chat']['entries']; ready: boolean; load: Load | undefined;
-  open: boolean; show: () => void; close: () => void;
+  open: boolean; show: () => void; close: () => void; applying: () => void; tell: (problem: string) => void;
   signal: AbortSignal; expire: () => void; refresh: () => Promise<void>;
 }) {
   const [asking, ask] = useState(false);
@@ -136,6 +136,7 @@ export function useSplits({ scene, controller, document, snapshot, entries, read
   const [attempt, retry] = useState(0);
   const [drawn, draw] = useState<Shown>();
   const [applying, hold] = useState(false);
+  const [restoring, bringBack] = useState(false);
   // Read from handlers that an earlier render made.
   const saving = useRef(false);
   const request = useRef<{ method: SplitMethod; requestId: string }>(undefined);
@@ -150,14 +151,22 @@ export function useSplits({ scene, controller, document, snapshot, entries, read
 
   const { size } = scene.layouts.landscape;
   const { maskId } = scene.grid;
-  const offered = !!load && !!shownSplit(scene, {});
-  const saved = offered ? snapshot.jobs.flatMap(({ result }) => result && 'split' in result && result.split ? [result.split] : [])
+  const isSplit = !!shownSplit(scene, {});
+  const offered = !!load && isSplit;
+  const repairs = isSplit ? snapshot.jobs.flatMap(({ result }) => result?.kind === 'repair' ? [result] : [])
+    .sort((a, b) => a.repaired.createdAt.localeCompare(b.repaired.createdAt)) : [];
+  const saved = isSplit ? snapshot.jobs.flatMap(({ result }) => result && 'split' in result && result.split ? [result.split] : [])
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt)) : [];
-  const inUse = saved.find(split => split.input.reelMask === maskId);
+  // A scene that uses a corrected edge still belongs to the split it corrects.
+  const shown = shownLayers(maskId, saved, repairs);
+  const inUse = saved.find(split => split.id === shown?.of);
+  const refined = !!inUse && shown?.shown !== inUse;
+  /** The corrected edges of one layer that this scene can use, oldest first. */
+  const repairsOf = (layer: RepairLayer) => repairs.filter(repair => repair.of === inUse?.id && repair.layer === layer);
   const again = new Set(entries.flatMap(({ jobId, message }) => message.kind === 'action' && message.action.kind === 'splitAgain' ? [jobId] : []));
   if (started) again.add(started);
   const running = snapshot.jobs.some(job => again.has(job.id) && job.state !== 'completed' && !endedWithoutResult(job));
-  const comparing = open && offered;
+  const comparing = open && isSplit;
 
   // The scene can change while it is compared, here or in another tab.
   const revision = comparing && !controller.dirty ? scene.revisionId : undefined;
@@ -171,8 +180,9 @@ export function useSplits({ scene, controller, document, snapshot, entries, read
       else fail(true);
     });
     return () => { active = false; };
-  }, [document, revision, saved.length, attempt, signal, expire]);
-  const offer = comparing ? found?.splits.find(split => split.id === chosen) : undefined;
+  }, [document, revision, saved.length, repairs.length, attempt, signal, expire]);
+  const repair = repairs.find(({ repaired }) => repaired.id === chosen);
+  const offer = comparing ? [...found?.splits ?? [], ...found?.repairs ?? []].find(split => split.id === chosen) : undefined;
   const offerId = offer?.id;
   useEffect(() => {
     if (!offer) return;
@@ -189,7 +199,10 @@ export function useSplits({ scene, controller, document, snapshot, entries, read
     const copy = structuredClone(scene);
     if (showSplit(copy, swapTo(scene, offer, last))) return copy;
   }, [scene, offer, last, pictured]);
-  const label = offer && `${splitMethodText[offer.method].name} · ${when(offer.createdAt)}`;
+  const layerNames: Readonly<Record<RepairLayer, string>> = { ...repairLayerText, reels: 'Runtime reels' };
+  const name = (of: NonNullable<typeof repair>) => `${layerNames[of.layer]} candidate ${repairs.filter(other =>
+    other.of === of.of && other.layer === of.layer).indexOf(of) + 1}`;
+  const label = offer && `${repair ? name(repair) : splitMethodText[offer.method].name} · ${when(offer.createdAt)}`;
   const scenes = useMemo(() => {
     if (!next || !label) return;
     const without = (shown: BuiltScene) => {
@@ -232,11 +245,11 @@ export function useSplits({ scene, controller, document, snapshot, entries, read
     }
   }
   const current = !!found && found.revision === scene.revisionId;
-  function apply() {
-    const reels = scene.hierarchy.elements.find(e => e.kind === 'reels');
-    if (!offer || !last || !reels || !current) return;
-    const applied = controller.applyReviewed(scene.revisionId, { target: reels.id, edit: swapTo(scene, offer, last) });
+  // The server refuses it too. The layers of another split don't fit a corrected edge.
+  const foreign = !!repair && repair.of !== inUse?.id;
+  function finish(applied: Promise<boolean> | undefined) {
     if (!applied) return;
+    leaving();
     saving.current = true;
     hold(true);
     void applied.then(done => {
@@ -244,6 +257,29 @@ export function useSplits({ scene, controller, document, snapshot, entries, read
       hold(false);
       if (done && !signal.aborted) close();
     });
+  }
+  /** Shows the split's own layers again. */
+  async function restore() {
+    const reels = scene.hierarchy.elements.find(e => e.kind === 'reels');
+    if (!inUse || !reels || restoring) return;
+    bringBack(true);
+    try {
+      const { splits, last } = await document.read('/splits', FinishedSplits);
+      const own = splits.find(({ id }) => id === inUse.id);
+      if (!own) throw new Error('The split is missing');
+      await Promise.all([...Object.values(own.layers).map(document.variant), document.image(own.maskId, size)]);
+      if (!signal.aborted) finish(controller.applyReviewed(scene.revisionId, { target: reels.id, edit: swapTo(scene, own, last) }));
+    } catch (error) {
+      if (denied(error)) expire();
+      else if (!signal.aborted) tell('The original layers couldn’t be loaded. Try again.');
+    } finally {
+      if (!signal.aborted) bringBack(false);
+    }
+  }
+  function apply() {
+    const reels = scene.hierarchy.elements.find(e => e.kind === 'reels');
+    if (!offer || !last || !reels || !current || foreign) return;
+    finish(controller.applyReviewed(scene.revisionId, { target: reels.id, edit: swapTo(scene, offer, last) }));
   }
 
   /** Whether a layer, or a group it is in, is hidden where the layer is shown: in the scene, or in the split that adds it. */
@@ -257,24 +293,28 @@ export function useSplits({ scene, controller, document, snapshot, entries, read
     const layer = [scene, ...next ? [next] : []].map(({ hierarchy: { elements } }) => elements.find(e => e.kind === kind)).find(e => e !== undefined);
     return layer ? [layer] : [];
   });
-  const changes = offer && (['frame', 'panel'] as const).flatMap(kind => {
+  const changes = repair ? [] : offer && (['frame', 'panel'] as const).flatMap(kind => {
     const has = scene.hierarchy.elements.some(e => e.kind === kind), name = kind === 'frame' ? 'Frame' : 'Panel';
     return has === !!offer.layers[kind] ? [] : has ? [`${name} leaves the scene, because this split has none.`] : [`${name} is added.`];
   });
   const inspection: Inspection | undefined = comparing ? {
-    label: 'Compare splits', view: sceneView(scene), crop: { x: 0, y: 0, ...size },
+    label: repair ? 'Compare candidate' : 'Compare splits', view: sceneView(scene), crop: { x: 0, y: 0, ...size },
     overlay: scenes ? <Boards scenes={scenes} artwork={document.artwork} spinning={spinning} onDraw={draw} />
-      : <div className="split-boards"><p role="status">{failed ? 'The splits couldn’t be loaded.' : 'Loading splits…'}</p></div>,
+      : <div className="split-boards"><p role="status">{failed ? 'The layers couldn’t be loaded.' : 'Loading layers…'}</p></div>,
   } : undefined;
   const inspector = <>
-    <fieldset className="split-list" disabled={applying}>
+    {repair ? <>
+      <h3>{name(repair)}</h3>
+      <p>Applying it changes every layer together, because they are cut from one picture.</p>
+      {foreign && <p>This corrects another split. Bring that split back first, then apply this.</p>}
+    </> : <fieldset className="split-list" disabled={applying}>
       <legend>Finished splits</legend>
       {saved.map((split, i) => <label key={split.id} className="scene-choice">
         <input type="radio" name="finished-split" checked={split.id === chosen} onChange={() => choose(split.id)} />
         <span>{splitMethodText[split.method].name}<small>{when(split.createdAt)}{!i && ' · First build'}</small></span>
-        {split === inUse && <span className="conversation-chip live">In scene</span>}
+        {split === inUse && <span className="conversation-chip live">{refined ? 'In scene, refined' : 'In scene'}</span>}
       </label>)}
-    </fieldset>
+    </fieldset>}
     {failed && <Button onClick={() => { retry(attempt + 1); }}>Try again</Button>}
     {changes?.map(text => <p key={text}>{text}</p>)}
     <fieldset className="split-list">
@@ -300,12 +340,18 @@ export function useSplits({ scene, controller, document, snapshot, entries, read
       <WorkbenchIcon name={spinning ? 'stop' : 'spin'} small />
       <span className="spin-label"><span>Spin both</span><span>Stop both</span></span></Button>
     <div className="comparison-decision">
-      <Button tone="primary" disabled={!ready || !scenes || drawn !== scenes || !current || offer?.maskId === maskId} onClick={apply}>Apply</Button>
-      <Button disabled={applying} onClick={close}>Keep current scene</Button>
+      <Button tone="primary" disabled={!ready || !scenes || drawn !== scenes || !current || foreign || offer?.maskId === maskId} onClick={event => {
+        event.currentTarget.closest('.workbench')?.querySelector<HTMLElement>('.workbench-scene')?.focus({ preventScroll: true });
+        apply();
+      }}>Apply</Button>
+      <Button data-review-start disabled={applying} onClick={close}>Keep current scene</Button>
     </div>
   </div>;
   return {
     inspection, inspector, controls, compare, saving,
+    /** Whether the split that made the shown layers is saved, so that an edge can be corrected. */
+    known: !!inUse,
+    candidates: repairsOf, refined, restoring: restoring || applying, restore: () => { void restore(); },
     toolbar: offered && <>
       <Button disabled={!ready || running} title={running ? 'A split is still going. Follow it in Chat.' : 'Split the approved concept into layers again'}
         onClick={() => ask(true)}>Split again</Button>

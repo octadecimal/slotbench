@@ -1698,7 +1698,7 @@ Today's worker doesn't reach it. A build that runs out of retries is blocked.
 | `scene-artwork-variant` | "Artwork variant" switches a painted layer between its versions. | `journeys.spec`: "two independent concepts" |
 | `scene-pivot` | "Pivot X", "Pivot Y", "Reset pivot". | `live.spec`: "a lost Apply reply"; `scene.spec`: "drag and resize" |
 | `scene-light` | "Glow" and "Shadow" follow their prop and have "Opacity" and "Color". | `journeys.spec`: "two independent concepts"; `build-scene 2` |
-| `scene-tour` | Tours run on a sample scene with props. Since Slice 8, Redesign a prop, Draw a shape change and Fix a cutout open with "This works on scenes with separate props. Scenes split from a concept don’t have them." | `tours.spec`; `tours-home.spec` |
+| `scene-tour` | Tours run on a sample scene with props. Since Slice 8, Redesign a prop and Draw a shape change open with "This works on scenes with separate props. Scenes split from a concept don’t have them." Fix a cutout did too until Slice 9. | `tours.spec`; `tours-home.spec` |
 
 ### Flags
 
@@ -1838,6 +1838,8 @@ Slice 8, and for a plan with props that was approved before it.
 [`split-scene.spec.ts`](../../apps/scenaria/tests/browser/split-scene.spec.ts), and
 `split-again 1` to `7` those in
 [`split-again.spec.ts`](../../apps/scenaria/tests/browser/split-again.spec.ts).
+`split-repair 1` to `5` are those in
+[`split-repair.spec.ts`](../../apps/scenaria/tests/browser/split-repair.spec.ts).
 
 ### Changed
 
@@ -1878,6 +1880,18 @@ New since Slice 8a, only in the local app:
 | `split-layers` | A Frame or Panel that only the new split has comes in beside the reels, visible and unlocked. One it lacks leaves, and comes back later as the scene last showed it. | `split-again 2`; `split-again.test`: "a Frame and Panel" |
 | `split-words` | A scene painted from words can't be split again, and says so when nothing is selected. | `split-again 7` |
 
+New since Slice 9, on every three-layer scene:
+
+| Name | What the artist can do | Proof |
+| --- | --- | --- |
+| `layer-refine` | "Refine" on the Foreground, the Frame or Runtime reels opens the concept with everything outside that layer shaded. "Keep", "Remove", "Radius" and "Undo mark" work as on a prop, with a mouse or a finger, also on an enlarged part. "Refine marked area" needs no image model, and the scene stays. Marks that change nothing, leave no reel area or uncover a gap beside the reels stop with the reason in Chat. So do marks that leave the reel area in parts, with a hole, or out through the Frame. | `split-repair 1`, `2`, `4`; `split-repair.test`: "marks that can’t be used", "stays one whole opening" |
+| `layer-refine-compare` | "Compare candidate" shows the scene and the corrected one, as "Compare splits" does. "Apply" swaps every layer and the reel mask in one step, and Undo brings them all back. | `split-repair 1`; `split-repair.test`: "a Remove mark" |
+| `layer-refine-keyboard` | From the keyboard, "Refine" moves to the marks, "Compare candidate" to "Keep current scene", and closing goes back to where it was opened. "Apply" moves to the scene. | `split-repair 4` |
+| `layer-refine-lost` | When the answer to "Refine marked area" is lost, asking again on the same layers doesn't make a second candidate, also after a layer has moved. | `split-repair 5` |
+| `layer-refine-again` | A candidate in the scene can be corrected further. The next one still belongs to the same split. | `split-repair.test`: "Keep marks" |
+| `layer-refine-restore` | "Restore Original" goes back to the split's own layers. The candidates stay listed, also after reopening. | `split-repair 1` |
+| `layer-refine-other-split` | A candidate can be applied only while the scene shows its split. On another one, "Apply" is off and says to bring that split back first. The server refuses it too. Undo, Redo and History still work. | `split-repair 3`; `split-repair.test`: "applied only while" |
+
 ### Dropped
 
 | Name | Why | Source |
@@ -1887,14 +1901,14 @@ New since Slice 8a, only in the local app:
 | `review-rail-room`, and the part of `review-invalid-plan` about the frame's region | The plan has no frame region. | Owner |
 | `flag-rail-gap`, `flag-rail-restored`, `flag-rail-missing`, `flag-glow-clip` | The frame and objects are the concept's own. | Plan |
 | `scene-artwork-variant` | It would mix the layers of two splits. The server refuses it too (`split-stops.test`). `split-apply` swaps all of them instead. | Owner |
-| `repair-retry-frame`, `repair-retry-background` | One layer painted again wouldn't match the others. The server refuses it too (`split-stops.test`). `split-again` splits the whole picture again, and Slices 9 and 9a repair an edge or a hidden area. | Plan |
+| `repair-retry-frame`, `repair-retry-background` | One layer painted again wouldn't match the others. The server refuses it too (`split-stops.test`). `split-again` splits the whole picture again, `layer-refine` corrects an edge, and Slice 9a repairs a hidden area. | Plan |
 
 ### Only on scenes with props
 
 A three-layer scene has no props, so these have nothing to work on. They stay on
 every scene with props (Plan, Owner): `scene-light`, `flag-tight-crop`,
 `flag-local-fill` until Slice 9a, `repair-retry-prop`, `repair-retry-rejected`,
-`repair-retry-blocked`, `repair-cutout` until Slice 9, `repair-prompt`,
+`repair-retry-blocked`, `repair-cutout`, which `layer-refine` replaces, `repair-prompt`,
 `repair-color`, `repair-material`, `repair-shape`, `repair-shape-fallback`,
 `repair-shape-again`, `repair-compare-methods`, `repair-compare-apply` and
 `repair-upgrade`. `flag-smooth-patch` comes only from a background retry, so on a

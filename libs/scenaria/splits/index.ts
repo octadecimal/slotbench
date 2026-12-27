@@ -158,12 +158,18 @@ export function saveSplit(method: SplitMethod, conceptId: string, input: LayersI
   };
 }
 
-/** Exactly what `splitLayers` was given for a saved split. */
-export async function readSplit(store: Store, project: string, { conceptId, input }: SavedSplit): Promise<LayersInput> {
-  const read = (id: string) => readPicture(store, project, id);
-  return {
+/** Exactly what `splitLayers` was given for a saved split, with the pictures it was read from by ID. */
+export async function readSplit(store: Store, project: string, { conceptId, input }: SavedSplit) {
+  const pictures = new Map<string, Picture>();
+  const read = async (id: string) => {
+    const picture = pictures.get(id) ?? await readPicture(store, project, id);
+    pictures.set(id, picture);
+    return picture;
+  };
+  const given: LayersInput = {
     concept: await read(conceptId), foreground: await read(input.foreground), background: await read(input.background),
     ...(input.frame && { frame: { coverage: await read(input.frame.coverage), fill: await read(input.frame.fill) } }),
     ...(input.panel && { panel: await read(input.panel) }), panelFill: await read(input.panelFill), reelMask: await read(input.reelMask),
   };
+  return { input: given, pictures };
 }

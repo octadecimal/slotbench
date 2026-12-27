@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  applyRemoval, assemblyInput, assignLayers, clearOpening, dropCopies, filledSides, frameFromEdit, matchColors, removeLeftover, type Split,
+  applyRemoval, assemblyInput, assignLayers, clearOpening, dropCopies, filledSides, frameFromEdit, grow, matchColors, removeLeftover, shrink, type Split,
 } from '../../../libs/scenaria/concept-layers/assembly.ts';
 import { splitLayers, type Picture } from '../../../libs/scenaria/concept-layers/index.ts';
 import { applyStage } from '../../../libs/scenaria/splits/stages.ts';
@@ -411,4 +411,18 @@ void test('where an object was taken off, the background shows no outline of the
   const cleaned = removeLeftover(small, split, concept, edited, 'left');
   for (let y = 84; y < 126; y += 3) for (let x = 50; x < 80; x++)
     assert.ok(Math.abs(pixel(cleaned.background.pixels, small.width, x, y)[0]! - 60) <= 4, `background ${x},${y}`);
+});
+
+void test('a mask grows and shrinks by whole circles, also at the edge of the picture', () => {
+  const area = { width: 23, height: 17 }, places = Array.from({ length: area.width * area.height }, (_, i) => [i % area.width, Math.floor(i / area.width)] as const);
+  const boxes: [string, (x: number, y: number) => boolean][] = [
+    ['inside', (x, y) => x > 5 && x < 16 && y > 4 && y < 13], ['in a corner', (x, y) => x > 12 && y < 9],
+    ['two parts', (x, y) => (x < 7 && y < 7) || (x > 15 && y > 9)], ['nothing', () => false], ['everything', () => true],
+  ];
+  for (const [name, set] of boxes) for (const radius of [1, 3]) {
+    const mask = Uint8Array.from(places, ([x, y]) => set(x, y) ? 1 : 0);
+    const reaches = (value: number) => places.map(([x, y]) => places.some(([a, b], i) => mask[i] === value && Math.hypot(a - x, b - y) <= radius) ? 1 : 0);
+    assert.deepEqual([...grow(mask, area, radius)], reaches(1), `${name} grown by ${radius}`);
+    assert.deepEqual([...shrink(mask, area, radius)], reaches(0).map(value => 1 - value), `${name} shrunk by ${radius}`);
+  }
 });

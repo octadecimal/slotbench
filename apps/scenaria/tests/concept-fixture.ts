@@ -24,20 +24,19 @@ export async function conceptFixture(buildEnabled = true, checkModels?: CheckMod
   let api = await createApi({ db, ...config });
   const password = 'test';
   const passwordHash = await hash(password);
+  function requester(reply: Awaited<ReturnType<typeof api.inject>>) {
+    const headers = { origin, cookie: String(reply.headers['set-cookie']).split(';')[0]!,
+      'x-csrf-token': bodyOf(reply, SessionToken).csrfToken };
+    return (url: string, payload?: object) => api.inject({ url, headers,
+      ...(payload ? { method: 'POST' as const, payload } : {}) });
+  }
+  /** Someone who opened the app and hasn't signed in. */
+  const guest = async () => requester(await api.inject('/session'));
   async function signIn(username: string) {
     const owner = worker.write(tx => insertAccount(tx, username, passwordHash));
-    const guest = await api.inject('/session');
-    function headers(reply: typeof guest) {
-      return { origin, cookie: String(reply.headers['set-cookie']).split(';')[0]!,
-        'x-csrf-token': bodyOf(reply, SessionToken).csrfToken };
-    }
-    const login = await api.inject({ method: 'POST', url: '/session', headers: headers(guest),
-      payload: { username, password } });
+    const login = await (await guest())('/session', { username, password });
     assert.equal(login.statusCode, 200);
-    const session = headers(login);
-    const request = (url: string, payload?: object) => api.inject({ url, headers: session,
-      ...(payload ? { method: 'POST' as const, payload } : {}) });
-    return { request, owner };
+    return { request: requester(login), owner };
   }
   const disconnect = async () => {
     await api.close();
@@ -47,7 +46,7 @@ export async function conceptFixture(buildEnabled = true, checkModels?: CheckMod
       api = await createApi({ db, ...config, buildEnabled: enabled });
     };
   };
-  return { ...await signIn('artist'), signIn, worker, artworkRoot, dir, disconnect,
+  return { ...await signIn('artist'), signIn, guest, worker, artworkRoot, dir, disconnect,
     async close() {
       await disconnect();
       worker.close();

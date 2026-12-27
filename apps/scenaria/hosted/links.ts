@@ -3,10 +3,10 @@ import { findArtwork, hasFile } from '../../../libs/scenaria/artwork/index.ts';
 import { conceptWorkflow } from '../../../libs/scenaria/concepts/index.ts';
 import { ConceptDraft } from '../../../libs/scenaria/contracts/concepts.ts';
 import { ConceptRequest, FrozenApproval, JobPayload, ProjectEvent, type JobResult } from '../../../libs/scenaria/contracts/jobs.ts';
-import { requestMessage } from '../../../libs/scenaria/jobs/index.ts';
+import { requestMessage, savedRepairs, savedSplits } from '../../../libs/scenaria/jobs/index.ts';
 import type { Snapshot } from '../../../libs/scenaria/persistence/src/index.ts';
-import { splitFiles } from '../../../libs/scenaria/splits/saved.ts';
-import { getJob, jobByRequest } from '../../../libs/scenaria/queue/index.ts';
+import { shownLayers, splitFiles } from '../../../libs/scenaria/splits/saved.ts';
+import { getJob, jobByRequest, type Job } from '../../../libs/scenaria/queue/index.ts';
 
 // Only fixed operator-facing messages belong here. Never include object keys,
 // IDs, paths, validation input or subprocess output.
@@ -20,12 +20,29 @@ export function validateResult(tx: Snapshot, project: string, result: JobResult,
   }
   const links = result.kind === 'concept' ? [result.conceptId, result.thumbnailId]
     : result.kind === 'candidate' ? [result.variantId] : result.kind === 'splitStage' ? Object.values(result.pictures)
-    : result.kind === 'split' ? splitFiles(result.split)
+    : result.kind === 'split' ? splitFiles(result.split) : result.kind === 'repair' ? splitFiles(result.repaired)
     : result.kind === 'build' && result.split ? [...result.previews, ...splitFiles(result.split)] : result.previews;
   // Every finished split can be shown later, so each layer needs its record too.
-  const layers = 'split' in result && result.split ? Object.values(result.split.layers) : [];
+  const split = result.kind === 'repair' ? result.repaired : 'split' in result ? result.split : undefined;
+  const layers = split ? Object.values(split.layers) : [];
   if (links.some(id => id && !hasFile(tx, project, id)) || layers.some(id => !findArtwork(tx, project, id))) {
     throw new RecoveryError('Missing job output');
+  }
+}
+
+/** A corrected split belongs to the split that the marked revision shows, and keeps its concept and method. */
+export function validateRepair(tx: Snapshot, { projectId, payload }: Job, result: Extract<JobResult, { kind: 'repair' }>) {
+  const asked = JobPayload.parse(payload);
+  const splits = savedSplits(tx, projectId), repairs = savedRepairs(tx, projectId), split = splits.find(({ id }) => id === result.of);
+  const row = asked.kind === 'repairSplit' ? tx.get(`SELECT document ->> '$.grid.maskId' AS mask FROM scene_revisions WHERE id=?`, asked.revisionId) : undefined;
+  if (!split || !row || asked.kind !== 'repairSplit' || asked.layer !== result.layer
+    || shownLayers(String(row.mask), splits, repairs)?.of !== split.id
+    // The mask's ID tells which layers a scene shows, so no other split or correction can have it.
+    || [...splits, ...repairs.map(({ repaired }) => repaired)].filter(({ input }) => input.reelMask === result.repaired.input.reelMask).length !== 1
+    || (result.layer === 'frame' && !split.layers.frame)
+    || (['frame', 'panel'] as const).some(name => !result.repaired.layers[name] !== !split.layers[name])
+    || result.repaired.conceptId !== split.conceptId || result.repaired.method !== split.method) {
+    throw new RecoveryError('Corrected split does not match its job');
   }
 }
 
@@ -56,7 +73,7 @@ export function validateJournal(tx: Snapshot, projects: Index, revisions: Index)
     SELECT job FROM concept_requests
     UNION ALL SELECT job FROM concept_approvals WHERE job IS NOT NULL
     UNION ALL SELECT job FROM refinements
-    UNION ALL SELECT id FROM worker_jobs WHERE job ->> '$.payload.kind' IN ('retryElement','splitAgain')
+    UNION ALL SELECT id FROM worker_jobs WHERE job ->> '$.payload.kind' IN ('retryElement','splitAgain','repairSplit')
   `).map(row => String(row.job)));
   const latest = new Map<string, string>();
   // project_chat references (project, sequence). Compare its original entry with
@@ -126,7 +143,10 @@ export function validateJournal(tx: Snapshot, projects: Index, revisions: Index)
           throw new RecoveryError('Chat action does not match its job');
         }
       }
-      if (action.kind === 'splitAgain' && !opening) throw new RecoveryError('Chat action does not match its job');
+      if (action.kind === 'repairSplit' && revisions.get(action.revisionId) !== project) {
+        throw new RecoveryError('Chat artwork action outside its project');
+      }
+      if ((action.kind === 'splitAgain' || action.kind === 'repairSplit') && !opening) throw new RecoveryError('Chat action does not match its job');
       if (action.kind === 'retryElement') {
         if (!opening) throw new RecoveryError('Invalid retry opening');
         // The journal records creation order. Queue turns change on every transition.

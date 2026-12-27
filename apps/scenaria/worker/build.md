@@ -103,6 +103,25 @@ every finished split reads `savedSplits` in
 [the jobs library](../../../libs/scenaria/jobs/index.ts), which has the build's
 first.
 
+### Correcting an edge
+
+A `repairSplit` job changes one layer's coverage, or the reel mask, from the
+artist's Keep and Remove marks. [repair.ts](../../../libs/scenaria/splits/repair.ts)
+turns the saved `input` and the marks into a new one, and `splitLayers` makes
+every layer again. No image model runs, so the hosted worker does it too. A mask
+that would show a gap beside the reels stops the job, as in a build. So does a
+reel area in parts, with a new hole, or out through the Frame, which
+[reel-area.ts](../../../libs/scenaria/splits/reel-area.ts) checks. It first drops
+the scraps that a stroke leaves along an uneven edge, and never undoes a mark. A
+split without a Frame doesn't tell where the frame is, so only the first two are
+checked there. A Frame that is closed around the reel area lets nothing past it.
+Where leaves hide part of one, or a rail is under 6 px wide, a narrow way out
+can pass. The limit is that of the split itself, also after other corrections. The
+`{ kind: 'repair', of, layer, repaired }` result names the split it corrects, and
+`repaired` has the form of a split. `savedRepairs` reads them. Each repair saves
+its own reel mask file, even when the mask is the same, because `grid.maskId`
+tells which layers a scene shows.
+
 ## Build and review
 
 Without a way to split, confirmation pins `flux-scenery/v1` for the clean background and
@@ -205,7 +224,7 @@ artist inspects the result and observes the current locks at Apply.
 ## Synthetic verification
 
 In `apps/scenaria`, run `npm run build:scene` and
-`node --test tests/build.test.ts tests/split-build.test.ts tests/split-stops.test.ts tests/layer-publication.test.ts`
+`node --test tests/build.test.ts tests/split-build.test.ts tests/split-stops.test.ts tests/split-repair.test.ts tests/layer-publication.test.ts`
 with Node 24. To save the concept, registered composition, edited
 composition and review JSON, set `SCENARIA_BUILD_PROOF` to an existing
 empty test directory. The fixture uses the actual layer processor and
