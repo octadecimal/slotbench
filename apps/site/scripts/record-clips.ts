@@ -143,12 +143,6 @@ async function recordProduct(
       ffmpegFailure: null,
       leakedRequest: null,
     };
-    context.on("request", (request) => {
-      const url = request.url();
-      if (url.includes("static.cloudflareinsights.com") || url.includes("/cdn-cgi/")) {
-        state.leakedRequest ??= `${request.method()} ${url}`;
-      }
-    });
     context.on("requestfinished", (request) => {
       const url = request.url();
       if (
@@ -156,7 +150,7 @@ async function recordProduct(
         url.includes("static.cloudflareinsights.com") ||
         url.includes("/cdn-cgi/")
       ) {
-        state.leakedRequest ??= `completed ${request.method()} ${url}`;
+        state.leakedRequest ??= `${request.method()} ${url}`;
       }
     });
 
