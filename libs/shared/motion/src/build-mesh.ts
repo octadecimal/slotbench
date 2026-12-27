@@ -80,11 +80,14 @@ function split({ left, top, right, bottom }: Cell): Cell[] {
   ];
 }
 
-export function meshShape(
-  shape: Silhouette,
-  joints: readonly Point[],
-  region: Region,
-) {
+export type MeshInput = {
+  shape: Silhouette;
+  joints: readonly Point[];
+  region: Region;
+  weightAt: (point: Point) => [string, number][];
+};
+
+function meshPart({ shape, joints, region, weightAt }: MeshInput) {
   const { x, y, width, height } = region;
   const offsetX = shape.bounds.x - x;
   const offsetY = shape.bounds.y - y;
@@ -96,6 +99,13 @@ export function meshShape(
     return left < right && top < bottom
       ? shape.count(left, top, right, bottom)
       : 0;
+  };
+  const sampled = new Map<string, Map<string, number>>();
+  const sample = (x: number, y: number) => {
+    const key = x + ":" + y;
+    const weights = sampled.get(key) ?? new Map(weightAt({ x, y }));
+    sampled.set(key, weights);
+    return weights;
   };
   const score = (cell: Cell) => {
     const { left, top, right, bottom } = cell;
@@ -109,28 +119,72 @@ export function meshShape(
         point.y <= y + bottom + reach,
     );
     const edge = count(cell) < area;
-    return area * (1 + Number(edge) + Number(near) * 2);
+    const u = x + left;
+    const v = y + top;
+    const r = x + right;
+    const b = y + bottom;
+    const uMid = (u + r) / 2;
+    const vMid = (v + b) / 2;
+    const samples = [
+      [sample(uMid, v), sample(u, v), sample(r, v)],
+      [sample(u, vMid), sample(u, v), sample(u, b)],
+      [sample(r, vMid), sample(r, v), sample(r, b)],
+      [sample(uMid, b), sample(u, b), sample(r, b)],
+      [sample(uMid, vMid), sample(r, v), sample(u, b)],
+    ] as const;
+    let error = 0;
+    for (const [middle, a, b] of samples) {
+      for (const id of new Set([...middle.keys(), ...a.keys(), ...b.keys()])) {
+        error = Math.max(
+          error,
+          Math.abs(
+            (middle.get(id) ?? 0) - ((a.get(id) ?? 0) + (b.get(id) ?? 0)) / 2,
+          ),
+        );
+      }
+    }
+    return area * (1 + Number(edge) + Number(near) * 2 + error * 12);
   };
   const root = { left: 0, top: 0, right: width, bottom: height };
-  const cells = new Set([root]);
-  const pending = [{ cell: root, score: score(root) }];
-  let mesh = triangulate([root]);
+  return {
+    root,
+    count,
+    score,
+    cells: new Set([root]),
+    mesh: triangulate([root]),
+  };
+}
+
+export function meshShapes(inputs: readonly MeshInput[], limit: number) {
+  const parts = inputs.map(meshPart);
+  let points = parts.length * 4;
+  if (points > limit)
+    throw new RangeError("Too many cut parts for a 220-point rig");
+  const pending = parts.map((part) => ({
+    part,
+    cell: part.root,
+    score: part.score(part.root),
+  }));
   while (pending.length) {
     pending.sort((a, b) => b.score - a.score);
-    const { cell } = pending.shift()!;
+    const { part, cell } = pending.shift()!;
     if (cell.right - cell.left === 1 && cell.bottom - cell.top === 1) continue;
-    const children = split(cell).filter((candidate) => count(candidate) > 0);
-    cells.delete(cell);
-    for (const child of children) cells.add(child);
-    const next = triangulate([...cells]);
-    if (next.points.length > 220) {
-      for (const child of children) cells.delete(child);
-      cells.add(cell);
+    const children = split(cell).filter(
+      (candidate) => part.count(candidate) > 0,
+    );
+    part.cells.delete(cell);
+    for (const child of children) part.cells.add(child);
+    const next = triangulate([...part.cells]);
+    const total = points - part.mesh.points.length + next.points.length;
+    if (total > limit) {
+      for (const child of children) part.cells.delete(child);
+      part.cells.add(cell);
       continue;
     }
-    mesh = next;
+    points = total;
+    part.mesh = next;
     for (const child of children)
-      pending.push({ cell: child, score: score(child) });
+      pending.push({ part, cell: child, score: part.score(child) });
   }
-  return mesh;
+  return parts.map(({ mesh }) => mesh);
 }

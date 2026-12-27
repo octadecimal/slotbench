@@ -5,13 +5,13 @@ import {
   VariantRef,
   type Dimensions,
 } from "@slotbench/scene";
-import { meshShape } from "./build-mesh.js";
+import { meshShapes } from "./build-mesh.js";
 import {
   checkPixels,
   Silhouette,
   type PixelPicture,
 } from "./build-silhouette.js";
-import { weightVertices } from "./build-weights.js";
+import { findTips, weightSampler } from "./build-weights.js";
 import { problems } from "./problems.js";
 import { Rig, RigTarget, boneOrder } from "./rig.js";
 
@@ -23,7 +23,7 @@ type Effects<T> = { shadow: T; glow: T };
 
 export type CutPart = {
   id: string;
-  /** The placement of the part in the fitted variant's output. */
+  /** The caller's cropped rectangle in the fitted variant's output. */
   region: Region;
   picture: PixelPicture;
   effects?: Effects<PixelPicture>;
@@ -33,6 +33,7 @@ export type CutPart = {
 export type RigPictureInput = {
   variant: VariantRef;
   picture: PixelPicture;
+  effects?: Effects<PixelPicture>;
   cuts?: {
     /** Picture IDs assigned by the caller when it stores the returned pixels. */
     pictureId: string;
@@ -56,6 +57,7 @@ type DrawPart = {
   id: string;
   region: Region;
   silhouette: Silhouette;
+  coverage: Silhouette;
   bones?: readonly string[];
 };
 const boundsOf = ({ width, height }: Dimensions): Region => ({
@@ -73,12 +75,24 @@ function verifySize(picture: PixelPicture, size: Dimensions) {
 
 function createParts(input: RigPictureInput, output: Dimensions): DrawPart[] {
   verifySize(input.picture, output);
+  if (input.effects) {
+    if (!input.variant.effects)
+      throw new Error("Variant effects need picture IDs");
+    verifySize(input.effects.shadow, output);
+    verifySize(input.effects.glow, output);
+  }
   if (!input.cuts)
     return [
       {
         id: "body",
         region: boundsOf(output),
         silhouette: new Silhouette(input.picture),
+        coverage: new Silhouette(
+          input.picture,
+          boundsOf(output),
+          1,
+          input.effects ? [input.effects.shadow, input.effects.glow] : [],
+        ),
       },
     ];
   const { parts, pictureId, effects } = input.cuts;
@@ -105,6 +119,12 @@ function createParts(input: RigPictureInput, output: Dimensions): DrawPart[] {
         id: Id.parse(id),
         region,
         silhouette: new Silhouette(picture, region),
+        coverage: new Silhouette(
+          picture,
+          region,
+          1,
+          pixels ? [pixels.shadow, pixels.glow] : [],
+        ),
         ...(boneIds && { bones: boneIds }),
       };
     },
@@ -224,60 +244,78 @@ export function buildRig(input: RigBuildInput): RigBuild {
   const bones = Rig.shape.bones.parse(input.bones ?? jointsFor(parts));
   if (boneOrder(bones).length !== bones.length)
     throw new Error("Expected unique bones with an acyclic hierarchy");
-  const body = parts.reduce((largest, part) =>
-    part.silhouette.pixels.length > largest.silhouette.pixels.length
-      ? part
-      : largest,
-  );
-  const fitted = bones.map((bone) => {
-    if (bone.tip || bones.some(({ parentId }) => parentId === bone.id))
-      return bone;
-    const part =
-      parts.find(
-        ({ id, bones: ids }) => id === bone.id || ids?.includes(bone.id),
-      ) ?? body;
-    return { ...bone, tip: part.silhouette.farthest(bone.joint) };
+  const boneById = new Map(bones.map((bone) => [bone.id, bone]));
+  const eligibility = parts.map(({ id, bones: ids }) => {
+    const eligible = ids
+      ? ids.map((boneId) => {
+          const bone = boneById.get(boneId);
+          if (!bone) throw new Error("Unknown bone for " + id + ": " + boneId);
+          return bone;
+        })
+      : input.cuts && boneById.has(id)
+        ? [boneById.get(id)!]
+        : bones;
+    if (!eligible.length || new Set(eligible).size !== eligible.length)
+      throw new Error("Expected distinct bones for " + id);
+    return eligible;
   });
+  const tips = new Map<string, NonNullable<Bone["tip"]>>();
+  for (const { silhouette, index } of parts
+    .map(({ silhouette }, index) => ({ silhouette, index }))
+    .sort((a, b) => b.silhouette.pixels.length - a.silhouette.pixels.length)) {
+    const eligible = eligibility[index]!;
+    if (
+      eligible.some(
+        ({ id, tip }) =>
+          !tip &&
+          !tips.has(id) &&
+          !bones.some(({ parentId }) => parentId === id),
+      )
+    ) {
+      for (const [id, tip] of findTips(silhouette, bones, eligible)) {
+        if (!tips.has(id)) tips.set(id, tip);
+      }
+    }
+  }
+  const fitted = bones.map((bone) => {
+    const tip = tips.get(bone.id);
+    return tip ? { ...bone, tip } : bone;
+  });
+  const fittedById = new Map(fitted.map((bone) => [bone.id, bone]));
   const packed = input.cuts && pack(input.cuts);
-  const rigParts = parts.map(
-    ({ id, region, silhouette, bones: ids }, index): Part => {
-      const eligible = ids
-        ? ids.map((boneId) => {
-            const bone = fitted.find(({ id }) => id === boneId);
-            if (!bone)
-              throw new Error("Unknown bone for " + id + ": " + boneId);
-            return bone;
-          })
-        : input.cuts && fitted.some((bone) => bone.id === id)
-          ? fitted.filter((bone) => bone.id === id)
-          : fitted;
-      if (!eligible.length || new Set(eligible).size !== eligible.length)
-        throw new Error("Expected distinct bones for " + id);
-      const { points, indices } = meshShape(
-        silhouette,
-        eligible.flatMap(({ joint, tip }) => (tip ? [joint, tip] : [joint])),
-        region,
-      );
-      const placed = points.map(({ x, y }) => ({
-        x: x + region.x,
-        y: y + region.y,
-      }));
-      const weights = weightVertices(silhouette, placed, fitted, eligible);
-      return {
-        id,
-        region,
-        pictureId: input.cuts?.pictureId ?? variant.id,
-        ...(packed && {
-          packed: { size: packed.size, region: packed.regions[index]! },
-        }),
-        ...(input.cuts?.effects && { effects: input.cuts.effects }),
-        mesh: {
-          indices,
-          vertices: placed.map(({ x, y }, i) => [x, y, weights[i]!]),
-        },
-      };
-    },
-  );
+  const meshes = parts.map(({ region, silhouette, coverage }, index) => {
+    const eligible = eligibility[index]!.map(({ id }) => fittedById.get(id)!);
+    return {
+      shape: coverage,
+      region,
+      joints: eligible.flatMap(({ joint, tip }) =>
+        tip ? [joint, tip] : [joint],
+      ),
+      weightAt: weightSampler(silhouette, fitted, eligible),
+    };
+  });
+  const shapes = meshShapes(meshes, 220);
+  const rigParts = parts.map(({ id, region }, index): Part => {
+    const { points, indices } = shapes[index]!;
+    const weights = meshes[index]!.weightAt;
+    const placed = points.map(({ x, y }) => ({
+      x: x + region.x,
+      y: y + region.y,
+    }));
+    return {
+      id,
+      region,
+      pictureId: input.cuts?.pictureId ?? variant.id,
+      ...(packed && {
+        packed: { size: packed.size, region: packed.regions[index]! },
+      }),
+      ...(input.cuts?.effects && { effects: input.cuts.effects }),
+      mesh: {
+        indices,
+        vertices: placed.map((point) => [point.x, point.y, weights(point)]),
+      },
+    };
+  });
   const rig = Rig.parse({ target, variant, bones: fitted, parts: rigParts });
   const issue = problems({ schemaVersion: 1, rigs: [rig], clips: [] })[0];
   if (issue) throw new Error(issue.message);
@@ -314,5 +352,24 @@ export function refitRig(
       ...(tip && { tip }),
     };
   });
-  return buildRig({ ...input, target: previous.target, bones });
+  const cuts = input.cuts && {
+    ...input.cuts,
+    parts: input.cuts.parts.map((part) => {
+      const old = previous.parts.find(({ id }) => id === part.id);
+      if (part.boneIds || !old) return part;
+      const used = new Set(
+        old.mesh.vertices.flatMap(([, , weights]) => weights.map(([id]) => id)),
+      );
+      return {
+        ...part,
+        boneIds: bones.filter(({ id }) => used.has(id)).map(({ id }) => id),
+      };
+    }),
+  };
+  return buildRig({
+    ...input,
+    ...(cuts && { cuts }),
+    target: previous.target,
+    bones,
+  });
 }

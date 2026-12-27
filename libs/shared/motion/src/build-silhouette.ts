@@ -28,7 +28,14 @@ export class Silhouette {
   readonly center: Point;
   private readonly counts: Uint32Array;
 
-  constructor(picture: PixelPicture, offset: Point = { x: 0, y: 0 }) {
+  constructor(
+    picture: PixelPicture,
+    offset: Point = { x: 0, y: 0 },
+    minimum = picture.data.some((alpha, i) => i % 4 === 3 && alpha >= 8)
+      ? 8
+      : 1,
+    effects: readonly PixelPicture[] = [],
+  ) {
     const { width, height, data } = picture;
     let left = width,
       right = 0,
@@ -38,7 +45,12 @@ export class Silhouette {
       sumY = 0;
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
-        if (!data[(y * width + x) * 4 + 3]) continue;
+        const alpha = (y * width + x) * 4 + 3;
+        if (
+          data[alpha]! < minimum &&
+          !effects.some(({ data }) => data[alpha]! >= minimum)
+        )
+          continue;
         left = Math.min(left, x);
         top = Math.min(top, y);
         right = Math.max(right, x + 1);
@@ -100,6 +112,18 @@ export class Silhouette {
   }
 
   closest(point: Point): number {
+    const { x, y, width, height } = this.bounds;
+    const column = Math.floor(point.x - x);
+    const row = Math.floor(point.y - y);
+    if (
+      column >= 0 &&
+      column < width &&
+      row >= 0 &&
+      row < height &&
+      this.count(column, row, column + 1, row + 1)
+    ) {
+      return row * width + column;
+    }
     let nearest = this.pixels[0]!;
     let best = Infinity;
     for (const pixel of this.pixels) {

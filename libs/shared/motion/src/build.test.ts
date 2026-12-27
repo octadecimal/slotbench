@@ -9,6 +9,8 @@ import {
   type PixelPicture,
   type RigBuildInput,
 } from "./build.js";
+import { Silhouette } from "./build-silhouette.js";
+import { weightSampler } from "./build-weights.js";
 import {
   momentAt,
   problems,
@@ -28,6 +30,75 @@ const variant = {
   pivot: { x: 48, y: 48 },
   effects: { shadow: "variant-shadow", glow: "variant-glow" },
 };
+
+it.each([
+  {
+    name: "one visible pixel",
+    width: 9,
+    height: 7,
+    matte: (x: number, y: number) => x === 4 && y === 3,
+  },
+  { name: "1 x 1", width: 1, height: 1, matte: () => true },
+  {
+    name: "separate islands",
+    width: 16,
+    height: 12,
+    matte: (x: number, y: number) => y > 2 && (x < 4 || x > 11),
+  },
+  {
+    name: "joints outside the art",
+    width: 16,
+    height: 12,
+    matte: (x: number, y: number) => x > 7 && y > 4,
+    joints: [
+      { x: -7, y: -3 },
+      { x: 21, y: 14 },
+    ],
+  },
+  {
+    name: "more than four bones",
+    width: 16,
+    height: 12,
+    matte: () => true,
+    joints: Array.from({ length: 7 }, (_, i) => ({ x: 7 + i / 4, y: 6 })),
+  },
+  {
+    name: "empty margins",
+    width: 17,
+    height: 12,
+    matte: (x: number, y: number) => x >= 4 && x < 10 && y >= 2 && y < 9,
+  },
+])("builds a valid mesh with $name", ({ width, height, matte, ...options }) => {
+  const image = picture(width, height, (x, y) => (matte(x, y) ? 255 : 0));
+  const size = { width, height };
+  const crop = { source: size, output: size, region: { x: 0, y: 0, ...size } };
+  const bones = options.joints?.map((joint, i) => ({
+    id: "bone-" + i,
+    name: "Bone " + i,
+    joint,
+    tip: joint,
+  }));
+  const { rig } = buildRig({
+    target,
+    variant: { ...variant, crop },
+    picture: image,
+    ...(bones && { bones }),
+  });
+  const { mesh } = rig.parts[0]!;
+  coverage(mesh, image);
+  expect(
+    problems(readMotion({ schemaVersion: 1, rigs: [rig], clips: [] })),
+  ).toEqual([]);
+  for (const [, , weights] of mesh.vertices) {
+    expect(weights.length).toBeLessThanOrEqual(4);
+    expect(weights.reduce((sum, [, weight]) => sum + weight, 0)).toBeCloseTo(
+      1,
+      10,
+    );
+    for (const [, weight] of weights)
+      expect(weight * 10_000).toBeCloseTo(Math.round(weight * 10_000), 8);
+  }
+});
 
 function picture(
   width: number,
@@ -125,6 +196,9 @@ it.each(["fox", "scarab"] as const)(
     );
     expect(problems(file)).toEqual([]);
     expect(rig.parts).toHaveLength(arm ? 2 : 1);
+    expect(
+      rig.parts.reduce((sum, { mesh }) => sum + mesh.vertices.length, 0),
+    ).toBeLessThanOrEqual(220);
     rig.parts.forEach(({ mesh }, i) => {
       expect(mesh.vertices.length).toBeLessThanOrEqual(220);
       coverage(mesh, parts[i]!.picture);
@@ -184,6 +258,57 @@ it("packs registered effect pixels at the same coordinates and retains cut order
     }
   }
   coverage(limb.mesh, cut, late.x, late.y);
+});
+
+it.each(["whole", "cut"] as const)(
+  "covers lighting outside the %s artwork",
+  (mode) => {
+    const image = picture(96, 96, (x, y) =>
+      x >= 39 && x < 57 && y >= 30 && y < 61 ? 255 : 0,
+    );
+    const shadow = picture(96, 96, (x, y) =>
+      Math.max(0, 24 - Math.hypot(x - 48, y - 59) * 2),
+    );
+    const glow = picture(96, 96, (x, y) =>
+      !image.data[(y * 96 + x) * 4 + 3] &&
+      x >= 28 &&
+      x < 68 &&
+      y >= 20 &&
+      y < 68
+        ? 60
+        : 0,
+    );
+    const effects = { shadow, glow };
+    const input = { target, variant, picture: image };
+    const withLighting =
+      mode === "whole"
+        ? { ...input, effects }
+        : {
+            ...input,
+            cuts: {
+              pictureId: "atlas",
+              effects: { shadow: "shadow", glow: "glow" },
+              parts: [{ id: "body", picture: image, region, effects }],
+            },
+          };
+    const { rig } = buildRig(withLighting);
+    expect(rig.bones).toEqual(placeJoints(input));
+    for (const source of [image, shadow, glow])
+      coverage(rig.parts[0]!.mesh, source);
+  },
+);
+
+it("ignores faint matte noise for joints while still covering it", () => {
+  const clean = picture(96, 96, (x, y) =>
+    x > 35 && x < 51 && y > 27 && y < 70 ? 255 : 0,
+  );
+  const noisy = picture(96, 96, (x, y) =>
+    x === 95 && y === 0 ? 1 : clean.data[(y * 96 + x) * 4 + 3]!,
+  );
+  const input = { target, variant, picture: noisy };
+  const { rig } = buildRig(input);
+  expect(rig.bones).toEqual(placeJoints({ ...input, picture: clean }));
+  coverage(rig.parts[0]!.mesh, noisy);
 });
 
 it("uses interior paths rather than jumping a transparent gap", () => {
@@ -287,4 +412,139 @@ it("rejects malformed pixel arrays, transparent inputs and invalid cut reference
       },
     }),
   ).toThrow("Unknown bone");
+});
+
+it("keeps a 768-pixel figure's hand bound across the 15-pixel gap from its hip", () => {
+  const source = picture(768, 768, (x, y) =>
+    (x >= 310 && x < 445 && y >= 210 && y < 680) ||
+    (x >= 460 && x < 515 && y >= 210 && y < 450) ||
+    (x >= 445 && x < 460 && y >= 210 && y < 260)
+      ? 255
+      : 0,
+  );
+  const bones = [
+    {
+      id: "torso",
+      name: "Torso",
+      joint: { x: 380, y: 420 },
+      tip: { x: 380, y: 210 },
+    },
+    {
+      id: "arm",
+      name: "Arm",
+      joint: { x: 485, y: 230 },
+      tip: { x: 485, y: 420 },
+    },
+  ];
+  const at = weightSampler(new Silhouette(source), bones, bones);
+  expect(new Map(at({ x: 461, y: 435 })).get("arm")).toBeGreaterThanOrEqual(
+    0.99,
+  );
+});
+
+it("walks a one-pixel diagonal without crossing an empty pixel", () => {
+  const bones = [
+    {
+      id: "first",
+      name: "First",
+      joint: { x: 2.5, y: 2.5 },
+      tip: { x: 2.5, y: 2.5 },
+    },
+    {
+      id: "second",
+      name: "Second",
+      joint: { x: 4.5, y: 4.5 },
+      tip: { x: 4.5, y: 4.5 },
+    },
+  ];
+  const sample = (middle: boolean) => {
+    const image = picture(64, 64, (x, y) =>
+      x === y && (x === 2 || x === 4 || x === 63 || (x === 3 && middle))
+        ? 255
+        : 0,
+    );
+    return weightSampler(
+      new Silhouette(image),
+      bones,
+      bones,
+    )({ x: 4.5, y: 4.5 });
+  };
+  expect(new Map(sample(true)).get("first")).toBeGreaterThan(0);
+  expect(sample(false)).toEqual([["second", 1]]);
+});
+
+it("finds missing leaf tips in their own territory", () => {
+  const image = picture(96, 96, (x, y) =>
+    (x >= 43 && x < 55 && y >= 12 && y < 89) ||
+    (x >= 37 && x < 61 && y >= 8 && y < 25) ||
+    (x >= 53 && x < 87 && y >= 39 && y < 47)
+      ? 255
+      : 0,
+  );
+  const { rig } = buildRig({
+    target,
+    variant,
+    picture: image,
+    bones: [
+      { id: "torso", name: "Torso", joint: { x: 48, y: 55 } },
+      { id: "head", name: "Head", parentId: "torso", joint: { x: 48, y: 25 } },
+      { id: "arm", name: "Arm", parentId: "torso", joint: { x: 54, y: 42 } },
+    ],
+  });
+  expect(rig.bones.find(({ id }) => id === "head")?.tip?.y).toBeLessThan(25);
+  expect(rig.bones.find(({ id }) => id === "arm")?.tip?.x).toBeGreaterThan(80);
+});
+
+it("inherits two eligible bones per cut when refit omits their IDs", () => {
+  const image = picture(96, 96, () => 255);
+  const part = picture(24, 24, () => 255);
+  const placed = [
+    {
+      id: "left",
+      picture: part,
+      region: { x: 9, y: 12, width: 24, height: 24 },
+    },
+    {
+      id: "right",
+      picture: part,
+      region: { x: 58, y: 30, width: 24, height: 24 },
+    },
+  ];
+  const bones = placed.flatMap(({ id, region: { x, y } }) =>
+    [5, 18].map((offset, i) => {
+      const key = id + "-" + i;
+      return {
+        id: key,
+        name: key,
+        joint: { x: x + offset, y: y + 10 },
+        tip: { x: x + offset, y: y + 16 },
+      };
+    }),
+  );
+  const expected = [
+    ["left-0", "left-1"],
+    ["right-0", "right-1"],
+  ];
+  const input = { target, variant, picture: image };
+  const { rig } = buildRig({
+    ...input,
+    bones,
+    cuts: {
+      pictureId: "atlas",
+      parts: placed.map((part, i) => ({ ...part, boneIds: expected[i]! })),
+    },
+  });
+  const refitted = refitRig(rig, {
+    ...input,
+    joints: rig.bones,
+    cuts: { pictureId: "atlas", parts: placed },
+  }).rig;
+  expect(
+    refitted.parts.map(({ mesh }) =>
+      [
+        ...new Set(mesh.vertices.flatMap(([, , row]) => row.map(([id]) => id))),
+      ].sort(),
+    ),
+  ).toEqual(expected);
+  expect(refitted).toEqual(rig);
 });

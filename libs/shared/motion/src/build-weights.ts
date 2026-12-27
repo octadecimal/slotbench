@@ -23,40 +23,96 @@ function segmentDistance(point: Point, a: Point, b: Point): number {
   );
 }
 
-function distances(shape: Silhouette, start: Point, tips: readonly Point[]) {
+function field(shape: Silhouette, start: Point, tips: readonly Point[]) {
   const { width, height } = shape.bounds;
-  const distance = new Int32Array(width * height).fill(-2);
-  const queue = new Int32Array(shape.pixels.length);
-  let tail = 0;
+  const distance = new Float64Array(width * height).fill(-1);
+  const unit = 70;
+  const diagonal = 99;
+  const buckets: number[][] = Array.from({ length: diagonal + 1 }, () => []);
   for (const pixel of shape.pixels) {
-    const point = shape.point(pixel);
+    distance[pixel] = Infinity;
     if (
-      tips.some((tip) => segmentDistance(point, start, tip) <= Math.SQRT1_2)
+      tips.some(
+        (tip) =>
+          segmentDistance(shape.point(pixel), start, tip) <= Math.SQRT1_2,
+      )
     ) {
       distance[pixel] = 0;
-      queue[tail++] = pixel;
-    } else distance[pixel] = -1;
+      buckets[0]!.push(pixel);
+    }
   }
-  if (!tail) {
+  if (!buckets[0]!.length) {
     const seed = shape.closest(start);
     distance[seed] = 0;
-    queue[tail++] = seed;
+    buckets[0]!.push(seed);
   }
+  let queued = buckets[0]!.length;
   const visit = (pixel: number, steps: number) => {
-    if (distance[pixel] !== -1) return;
+    if (steps >= distance[pixel]!) return;
     distance[pixel] = steps;
-    queue[tail++] = pixel;
+    buckets[steps % buckets.length]!.push(pixel);
+    queued++;
   };
-  for (let head = 0; head < tail; head++) {
-    const pixel = queue[head]!;
-    const steps = distance[pixel]! + 1;
-    const column = pixel % width;
-    if (column) visit(pixel - 1, steps);
-    if (column + 1 < width) visit(pixel + 1, steps);
-    if (pixel >= width) visit(pixel - width, steps);
-    if (pixel < width * (height - 1)) visit(pixel + width, steps);
+  for (let step = 0; queued; step++) {
+    const bucket = buckets[step % buckets.length]!;
+    while (bucket.length) {
+      const pixel = bucket.pop()!;
+      queued--;
+      if (distance[pixel] !== step) continue;
+      const x = pixel % width;
+      const y = Math.floor(pixel / width);
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (
+            !(dx || dy) ||
+            x + dx < 0 ||
+            x + dx >= width ||
+            y + dy < 0 ||
+            y + dy >= height
+          )
+            continue;
+          visit(pixel + dy * width + dx, step + (dx && dy ? diagonal : unit));
+        }
+      }
+    }
   }
-  return distance;
+  return distance.map((steps) => steps / unit);
+}
+
+function tipPoints(bone: Bone, bones: readonly Bone[]) {
+  return bone.tip
+    ? [bone.tip]
+    : bones
+        .filter(({ parentId }) => parentId === bone.id)
+        .map(({ joint }) => joint);
+}
+
+export function findTips(
+  shape: Silhouette,
+  bones: readonly Bone[],
+  eligible: readonly Bone[],
+) {
+  const entries = eligible.map((bone) => {
+    const tips = tipPoints(bone, bones);
+    return { bone, tips, distance: field(shape, bone.joint, [bone.joint]) };
+  });
+  return new Map(
+    entries
+      .filter(({ tips }) => tips.length === 0)
+      .map(({ bone, distance }) => {
+        let tip = shape.closest(bone.joint);
+        let longest = 0;
+        for (const pixel of shape.pixels) {
+          const steps = distance[pixel]!;
+          if (!Number.isFinite(steps) || steps <= longest) continue;
+          if (entries.some(({ distance }) => distance[pixel]! < steps))
+            continue;
+          longest = steps;
+          tip = pixel;
+        }
+        return [bone.id, shape.point(tip)] as const;
+      }),
+  );
 }
 
 export function weightVertices(
@@ -65,44 +121,49 @@ export function weightVertices(
   bones: readonly Bone[],
   eligible: readonly Bone[],
 ): Weights[] {
-  if (eligible.length === 1) return points.map(() => [[eligible[0]!.id, 1]]);
+  return points.map(weightSampler(shape, bones, eligible));
+}
+
+export function weightSampler(
+  shape: Silhouette,
+  bones: readonly Bone[],
+  eligible: readonly Bone[],
+): (point: Point) => Weights {
+  if (eligible.length === 1) return () => [[eligible[0]!.id, 1]];
   const { width, height } = shape.bounds;
-  const fields = eligible.map(({ id, joint, tip }) => {
-    const tips = tip
-      ? [tip]
-      : bones
-          .filter(({ parentId }) => parentId === id)
-          .map((child) => child.joint);
-    return { id, joint, tips, field: distances(shape, joint, tips) };
+  const fields = eligible.map((bone) => {
+    const tips = tipPoints(bone, bones);
+    return { ...bone, tips, distance: field(shape, bone.joint, tips) };
   });
-  const spread = Math.max(1, Math.max(width, height) / 4);
-  return points.map((point) => {
+  const spread = Math.max(1, Math.max(width, height) / 13);
+  return (point) => {
     const pixel = shape.closest(point);
-    const reached = fields.filter(({ field }) => field[pixel]! >= 0);
+    const reached = fields.filter(({ distance }) =>
+      Number.isFinite(distance[pixel]),
+    );
     const ranked = (reached.length ? reached : fields)
-      .map(({ id, joint, tips, field }) => {
-        const direct = Math.min(
-          ...tips.map((tip) => segmentDistance(point, joint, tip)),
-        );
-        // Discount the grid's diagonal bias while charging for trips around transparent gaps.
-        const detour = reached.length
-          ? Math.max(0, field[pixel]! - direct * Math.SQRT2 - 1)
-          : 0;
-        return {
-          id,
-          distance: direct + detour / 4 + Math.max(0, detour - spread),
-        };
-      })
+      .map(({ id, joint, tips, distance }) => ({
+        id,
+        distance: reached.length
+          ? distance[pixel]!
+          : Math.min(...tips.map((tip) => segmentDistance(point, joint, tip))),
+      }))
       .sort((a, b) => a.distance - b.distance)
       .slice(0, 4);
     const nearest = ranked[0]!.distance / spread;
-    const weights = ranked.map(({ id, distance }): Weights[number] => [
-      id,
+    const strengths = ranked.map(({ distance }) =>
       Math.exp(nearest ** 2 - (distance / spread) ** 2),
-    ]);
-    const sum = weights.reduce((total, [, weight]) => total + weight, 0);
-    return weights
-      .filter(([, weight]) => weight > 0)
-      .map(([id, weight]) => [id, weight / sum]);
-  });
+    );
+    const sum = strengths.reduce((total, weight) => total + weight, 0);
+    const rounded = strengths.map((weight) =>
+      Math.round((weight / sum) * 10_000),
+    );
+    rounded[0] =
+      rounded[0]! +
+      10_000 -
+      rounded.reduce((total, weight) => total + weight, 0);
+    return ranked.flatMap(({ id }, i): Weights =>
+      rounded[i]! > 0 ? [[id, rounded[i]! / 10_000]] : [],
+    );
+  };
 }
