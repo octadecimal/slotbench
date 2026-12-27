@@ -287,7 +287,7 @@ export async function newProjectFromConcept(
       : { id: 'flux-concept', version: 'v1' } as const;
     const dimensions = draft.plan.source;
     const payload = ConceptRequest.parse({ kind: 'concept', prompt, references: [], dimensions });
-      const prior = tx.get(`SELECT p.id AS projectId, s.id AS sceneId, p.name
+    const prior = tx.get(`SELECT p.id AS projectId, s.id AS sceneId, p.name
       FROM projects p JOIN scenes s ON s.project_id = p.id WHERE p.owner_id = ? AND p.request_id = ?`,
     ownerId, requestId);
     if (prior) {

@@ -204,11 +204,10 @@ function ProjectReview({ session, signal, expire, status, tours, account, state,
     const { requestId } = projectCopy.current;
     try {
       const result = await read(base + '/project', Created, signal, csrf, { requestId, conceptId });
-      projectCopy.current = undefined;
       location.assign('/project/' + result.project.projectId);
     } catch (error) {
       if (denied(error)) expire();
-      else if (error instanceof JobHttpError && error.status === 400) throw new BuildRefused(error.message);
+      else if (error instanceof JobHttpError && error.status === 400) throw new BuildRefused(error.reason ?? 'Could not create a new project. Try again.');
       throw error;
     }
   }

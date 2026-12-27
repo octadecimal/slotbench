@@ -85,6 +85,67 @@ test('creates a new project from a finished scene and works on mobile', async ({
   }
 });
 
+test('shows server 400 refusal reason on both pages and deduplicates rapid second click after success', async ({ page }) => {
+  const stack = await journeyPreview(0, undefined, { split: {} });
+  try {
+    await startConcept(page, stack.origin);
+    const oldUrl = page.url();
+    const newBtn = button(page, 'New project from this concept');
+
+    // 400 refusal on concept page shows the server reason, not "Job API returned 400".
+    let fail400 = true;
+    const requestIds: string[] = [];
+    await page.route('**/concepts/project', async route => {
+      const body = z.object({ requestId: z.string() }).parse(route.request().postDataJSON());
+      requestIds.push(body.requestId);
+      if (fail400) {
+        await route.fulfill({
+          status: 400, contentType: 'application/json',
+          body: JSON.stringify({ message: 'A saved picture is missing or damaged.', error: 'Bad Request' }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+
+    await newBtn.click();
+    await expect(page.getByText('A saved picture is missing or damaged.')).toBeVisible();
+    await expect(page.getByText(/Job API returned 400/)).toHaveCount(0);
+
+    // Delayed navigation: button stays disabled after success and a second click sends no extra request.
+    fail400 = false;
+    requestIds.length = 0;
+    let releaseNav!: () => void;
+    const navHeld = new Promise<void>(resolve => { releaseNav = resolve; });
+    await page.route(/\/project\//, async route => {
+      if (route.request().isNavigationRequest() && route.request().url() !== oldUrl) {
+        await navHeld;
+      }
+      await route.continue();
+    });
+    await newBtn.click();
+    await expect.poll(() => requestIds.length).toBe(1);
+    await expect(newBtn).toBeDisabled();
+    await newBtn.click({ force: true, noWaitAfter: true });
+    releaseNav();
+    await page.waitForURL(url => url.href !== oldUrl);
+    await page.unroute(/\/project\//);
+    expect(requestIds).toHaveLength(1);
+
+    // Build scene and verify 400 refusal reason on finished scene too.
+    await button(page, 'Build Scene').first().click();
+    await page.getByRole('radio', { name: 'Combined', exact: true }).check();
+    await button(page, 'Confirm build').click();
+    await expect(chat(page)).toContainText('Scene ready for editing.', { timeout: 60_000 });
+    fail400 = true;
+    await button(page, 'New project from this concept').click();
+    await expect(page.getByText('A saved picture is missing or damaged.')).toBeVisible();
+    await expect(page.getByText(/Job API returned 400/)).toHaveCount(0);
+  } finally {
+    await stack.close();
+  }
+});
+
 test('hides New project from this concept when splitting is off', async ({ page }) => {
   const stack = await journeyPreview(0);
   try {

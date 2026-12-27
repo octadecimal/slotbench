@@ -7,10 +7,11 @@ import test, { type TestContext } from 'node:test';
 import sharp from 'sharp';
 import { z } from 'zod';
 import { artworkStore, getArtwork } from '../../../libs/scenaria/artwork/index.ts';
-import { currentApproval } from '../../../libs/scenaria/concepts/index.ts';
+import { concepts, currentApproval } from '../../../libs/scenaria/concepts/index.ts';
 import {
   ConceptDraft, ConceptState, JobSnapshot, StartedConcept, type ImageOperations,
 } from '../../../libs/scenaria/contracts/index.ts';
+import { replay, snapshot } from '../../../libs/scenaria/jobs/index.ts';
 import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { listProjects } from '../../../libs/scenaria/projects/index.ts';
 import { claimNext } from '../../../libs/scenaria/queue/index.ts';
@@ -90,6 +91,19 @@ void test('creates a new project from a concept with three-layer plan, preserved
   assert.equal(jobs.jobs.length, 1);
   assert.equal(jobs.chat.entries.length, 1);
   assert.deepEqual(jobs.chat.entries[0]?.message, { kind: 'prompt', prompt });
+
+  // Server-only new project ID: client-supplied projectId is rejected.
+  assert.equal((await f.request(`/projects/${f.source.projectId}/concepts/project`, {
+    requestId: 'reject-id', conceptId: f.conceptId, projectId: '00000000-0000-4000-8000-000000000099',
+  })).statusCode, 400);
+
+  // Event journal records standard job/chat/result events matching enqueueCompleted for older readers.
+  const events = f.worker.read(tx => replay(tx, project.projectId, 0));
+  assert.deepEqual(events?.map(e => e.event), [
+    { type: 'job', jobId: job.id, state: 'completed', progress: 1 },
+    { type: 'chat', jobId: job.id, requestId: 'again-1', attempt: 1, message: { kind: 'prompt', prompt } },
+    { type: 'result', jobId: job.id, result: { kind: 'concept', conceptId: draft.plan.conceptId } },
+  ]);
 
   const oldBytes = (await f.request(`/projects/${f.source.projectId}/files/${f.conceptId}`)).rawPayload;
   const newBytes = (await f.request(`/projects/${project.projectId}/files/${draft.plan.conceptId}`)).rawPayload;
@@ -216,7 +230,7 @@ void test('denies unauthenticated, cross-account, and split-disabled requests wi
   assert.equal(f.worker.read(tx => listProjects(tx, f.owner)).length, 1);
 });
 
-void test('private-dev rejects disabled generation user server-side without side effects', async t => {
+void test('private-dev enforces generation user (503), splitConcepts off (400), and splitConcepts on (201)', async t => {
   const { randomBytes } = await import('node:crypto');
   const { mkdirSync, writeFileSync } = await import('node:fs');
   const { hash } = await import('@node-rs/argon2');
@@ -234,9 +248,10 @@ void test('private-dev rejects disabled generation user server-side without side
   writeFileSync(join(editor, 'assets/app-Bz57_P9-.js'), 'export {}');
 
   const origin = 'https://dev.example';
-  const app = await createApi({
-    db, origin, key: randomBytes(32), artworkRoot,
-    privateDevRoot: dir, privateDevGenerationUser: 'other-user', splitConcepts: true,
+  const key = randomBytes(32);
+  let app = await createApi({
+    db, origin, key, artworkRoot,
+    privateDevRoot: dir, privateDevGenerationUser: 'editor', splitConcepts: true,
   });
   t.after(async () => {
     await app.close();
@@ -245,25 +260,62 @@ void test('private-dev rejects disabled generation user server-side without side
   });
 
   const passwordHash = await hash('test');
-  const ownerId = db.write(tx => insertAccount(tx, 'artist', passwordHash));
-  const guest = await app.inject('/session');
-  const login = await app.inject({
-    url: '/session', method: 'POST',
-    headers: { origin, cookie: String(guest.headers['set-cookie']).split(';')[0]!, 'x-csrf-token': bodyOf(guest, SessionToken).csrfToken },
-    payload: { username: 'artist', password: 'test' },
-  });
-  assert.equal(login.statusCode, 200);
-  const headers = { origin, cookie: String(login.headers['set-cookie']).split(';')[0]!, 'x-csrf-token': bodyOf(login, SessionToken).csrfToken };
+  const artistId = db.write(tx => insertAccount(tx, 'artist', passwordHash));
+  db.write(tx => insertAccount(tx, 'editor', passwordHash));
 
+  async function loginAs(username: string) {
+    const guest = await app.inject('/session');
+    const login = await app.inject({
+      url: '/session', method: 'POST',
+      headers: { origin, cookie: String(guest.headers['set-cookie']).split(';')[0]!, 'x-csrf-token': bodyOf(guest, SessionToken).csrfToken },
+      payload: { username, password: 'test' },
+    });
+    assert.equal(login.statusCode, 200);
+    return { origin, cookie: String(login.headers['set-cookie']).split(';')[0]!, 'x-csrf-token': bodyOf(login, SessionToken).csrfToken };
+  }
+
+  const editorHeaders = await loginAs('editor');
+  const started = bodyOf(await app.inject({
+    url: '/concepts', method: 'POST', headers: editorHeaders,
+    payload: { requestId: 'pd-seed', payload: conceptPayload },
+  }), StartedConcept);
+  await runTurn(db, provider, conceptHandler(db, artworkRoot, true));
+  const state = ConceptState.parse((await app.inject({
+    url: `/projects/${started.project.projectId}/concepts`, headers: editorHeaders,
+  })).json());
+  const pdConceptId = state.directions[0]!.plan.conceptId;
+
+  // Disabled account gets 503.
+  const artistHeaders = await loginAs('artist');
   const blocked = await app.inject({
-    url: `/projects/00000000-0000-4000-8000-000000000001/concepts/project`, method: 'POST',
-    headers, payload: { requestId: 'pd-off', conceptId: '00000000-0000-4000-8000-000000000002' },
+    url: `/projects/${started.project.projectId}/concepts/project`, method: 'POST',
+    headers: artistHeaders, payload: { requestId: 'pd-off', conceptId: pdConceptId },
   });
   assert.equal(blocked.statusCode, 503);
-  assert.equal(db.read(tx => listProjects(tx, ownerId)).length, 0);
+  assert.equal(db.read(tx => listProjects(tx, artistId)).length, 0);
+
+  // Allowed account with splitConcepts on gets 201.
+  const allowed = await app.inject({
+    url: `/projects/${started.project.projectId}/concepts/project`, method: 'POST',
+    headers: editorHeaders, payload: { requestId: 'pd-on', conceptId: pdConceptId },
+  });
+  assert.equal(allowed.statusCode, 201);
+
+  // Allowed account with splitConcepts off gets 400.
+  await app.close();
+  app = await createApi({
+    db, origin, key, artworkRoot,
+    privateDevRoot: dir, privateDevGenerationUser: 'editor', splitConcepts: false,
+  });
+  const editorOffHeaders = await loginAs('editor');
+  const refused = await app.inject({
+    url: `/projects/${started.project.projectId}/concepts/project`, method: 'POST',
+    headers: editorOffHeaders, payload: { requestId: 'pd-split-off', conceptId: pdConceptId },
+  });
+  assert.equal(refused.statusCode, 400);
 });
 
-void test('missing or damaged picture or failed commit leaves no orphan or partial project', async t => {
+void test('missing or damaged picture writes nothing and failed commit quarantines staged files with no partial project', async t => {
   const f = await setup(t, true);
   const row = f.worker.read(tx => tx.get('SELECT batch, slot FROM artwork_files WHERE project = ? AND id = ?',
     f.source.projectId, f.conceptId))!;
@@ -358,6 +410,17 @@ void test('deleting the original project preserves the new one and backup/restor
     validateInventory(restoredDb);
     const restoredArt = await artworkStore(restoredDb, join(restoreDir, 'art')).read(project.projectId, newConceptId);
     assert.ok(restoredArt.bytes.length > 0);
+    const restoredEvents = restoredDb.read(tx => replay(tx, project.projectId, 0));
+    assert.deepEqual(restoredEvents?.map(e => e.event), [
+      { type: 'job', jobId: bodyOf(created, StartedConcept).job.id, state: 'completed', progress: 1 },
+      { type: 'chat', jobId: bodyOf(created, StartedConcept).job.id, requestId: 'backup-req', attempt: 1, message: { kind: 'prompt', prompt } },
+      { type: 'result', jobId: bodyOf(created, StartedConcept).job.id, result: { kind: 'concept', conceptId: newConceptId } },
+    ]);
+    const restoredConcepts = restoredDb.read(tx => concepts(tx, project.projectId));
+    assert.equal(restoredConcepts.directions.length, 1);
+    const restoredSnap = restoredDb.read(tx => snapshot(tx, project.projectId));
+    assert.equal(restoredSnap.jobs.length, 1);
+    assert.equal(restoredSnap.jobs[0]!.state, 'completed');
   } finally {
     restoredDb.close();
   }

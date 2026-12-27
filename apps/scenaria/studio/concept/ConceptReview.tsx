@@ -217,10 +217,9 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
     try {
       await onNewProject(plan.conceptId);
     } catch (problem) {
-      setError(problem instanceof BuildRefused ? problem.message : 'Could not create a new project. Try again.');
-    } finally {
       locked.current = false;
       setPending(false);
+      setError(problem instanceof BuildRefused ? problem.message : 'Could not create a new project. Try again.');
     }
   }
 

@@ -7,6 +7,7 @@ import { sceneView } from '../../../../libs/scenaria/renderer/index.ts';
 import { Button, Chip, SelectField, segmentedClassName, TextAreaField } from '../../../../libs/scenaria/ui/index.tsx';
 import { controlJob, GenerationReady, JobStatus, useChatHistory, type IssueEntry } from '../home/Jobs.tsx';
 import { denied, type Session } from '../home/http.ts';
+import { BuildRefused } from '../concept/plan.ts';
 import type { SceneController } from '../scene/controller.ts';
 import type { Inspection } from '../scene/Canvas.tsx';
 import { SceneEditor } from '../scene/SceneEditor.tsx';
@@ -1128,13 +1129,13 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
         }
       }},
     }} chat={(_, canGenerate) => <>
-      <div className="conversation-project"><GenerationReady value={ready && canGenerate}>{info}</GenerationReady>{onNewProject && <Button disabled={!concept || pending || offline} onClick={() => {
-        if (!concept || pending || offline) return;
+      <div className="conversation-project"><GenerationReady value={ready && canGenerate}>{info}</GenerationReady>{onNewProject && conceptId && <Button disabled={pending || offline} onClick={() => {
+        if (pending || offline) return;
         setPending(true);
         fail('');
-        void onNewProject(concept).catch(err => {
+        void onNewProject(conceptId).catch(err => {
           if (denied(err)) expire();
-          else fail(err instanceof Error && err.message ? err.message : 'Could not create a new project. Try again.');
+          else fail(err instanceof BuildRefused ? err.message : 'Could not create a new project. Try again.');
         }).finally(() => setPending(false));
       }}>New project from this concept</Button>}</div>
       {!account.generationDisabled && snapshot.jobs.filter(job => job.state === 'blocked' && !job.comparisonId).map(job =>
