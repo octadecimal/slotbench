@@ -254,7 +254,7 @@ export async function createApi({
 
   @Module({ controllers: [
     SessionController, ProjectsController, revisionController(db, requireAccount, wholeGame),
-    jobController(db, artworkRoot, requireCreativeAccount, localDesign, trial, localMaterialRouting),
+    jobController(db, artworkRoot, requireCreativeAccount, localDesign, trial, localMaterialRouting, wholeGame),
     conceptController(db, privateDev ? generationUser !== undefined : buildEnabled, requireCreativeAccount, checkModels, splits, canSplit, artworkRoot),
     splitController(db, artworkRoot, requireCreativeAccount, checkModels, splits),
     refinementController(db, requireCreativeAccount, localDesign, trial, localMaterialRouting),

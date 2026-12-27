@@ -219,9 +219,12 @@ modifying the stored point, follow [the old-state carry guide](carry-state.md).
 
 Before anything writes a scene with the new shared-scene parts (`layouts.portrait`,
 `grid.symbolScale`, `symbols`, `looks`, `animation`, `overlay`, own-picture
-`shadow`/`glow`, or a `prop` without a plain shadow and glow), all of the
-following must run the release that includes Slices 1 to 4 of the shared scene
-format (or a later one):
+`shadow`/`glow`, or a `prop` without a plain shadow and glow) or stores any
+whole-game job, try, pick, chat action, or piece initialization record (`step`
+jobs with `GamePlan` and areas, `tries` results with measures and `pick`,
+`step` and `pickTry` chat actions, and `InitializeFromPieces` receipts), all of
+the following must run the release that includes Slices 1 to 4 of the shared
+scene format and Slices 4 to 8 of the whole-game plan (or a later one):
 
 - the hosted app;
 - the hosted worker, which runs from its own copy that no deployment replaces
