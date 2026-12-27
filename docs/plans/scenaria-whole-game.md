@@ -252,9 +252,15 @@ New tests use made-up scenes, above all the format plan's `whole-game.json`. No 
 
 - **Status:** authorized on Dec 27, 2026
 - **Merge:** on green
-- **Gates:** only for switching it on, not for building: the owner has seen the pond's splits and says that the live site counts as their own testing under the license; the owner's word for updating the hosted worker; the models are on the computer that makes its pictures
 - **Risk:** security, data
 - **Touches:** `apps/scenaria/api/http.ts`, `apps/scenaria/api/private-dev.ts`, `apps/scenaria/api/concepts.ts`, `apps/scenaria/api/splits.ts`, `apps/scenaria/worker/creative.ts`, `apps/scenaria/worker/server.ts`, `apps/scenaria/hosted/**`, `libs/scenaria/concepts/**`, `libs/scenaria/splits/**`, `apps/scenaria/studio/concept/ConceptReview.tsx`, `apps/scenaria/studio/concept/SplitChoice.tsx`, `docs/scenaria/design/README.md`, `docs/plans/concept-layers.md`, `apps/scenaria/tests/**`
+
+**Before it is switched on.** Building and merging wait for none of this, because the live settings are off. The switch needs all of it:
+
+- The owner has seen the pond's splits and says that the live site counts as their own testing under the license.
+- The owner's word for updating the hosted worker.
+- The models are on the computer that makes the live site's pictures.
+- One real build has shown that the worker stays below its 1 GB. This build and the pond's splits need the graphics card, after the brainstorm's run. If the slice merges before them, its pull request says that both are still open.
 
 **Outcome** A new scene on the live site is split from its concept, with the same three methods as in the local app (Decision 15). **Changes for members** On the live site nothing at merge, because its settings are off. In the local app, a plan with separate props can no longer be built. After the switch, Build Scene on the live site keeps the picture and offers the choice of methods, and Split again and the repairs work. New scenes have three layers, so a single prop cannot be redesigned there until the pieces come.
 
@@ -286,8 +292,12 @@ New tests use made-up scenes, above all the format plan's `whole-game.json`. No 
 
 - **Status:** authorized on Dec 27, 2026
 - **Merge:** on green
-- **Gates:** the graphics card is free, after the brainstorm's run; for the live site, the owner has seen the comparison and gives the word for the worker's update, which can be the one of Slice 1
 - **Touches:** `apps/scenaria/worker/concepts.ts`, `apps/scenaria/tools/**`, `libs/scenaria/concept-layers/**`, `docs/scenaria/design/README.md`, `docs/plans/scenaria-whole-game.md`, `apps/scenaria/tests/**`
+
+**What waits.** The words and the comparison tool can be built now.
+
+- **For its pictures:** the graphics card is free, after the brainstorm's run. The slice merges only after its pictures have decided the words.
+- **For the live site:** the owner has seen the comparison and gives the word for the worker's update, which can be the one of Slice 1.
 
 **Outcome** Today's concept request asks for a reel area with a clear edge on all four sides (Decision 19). **Changes for members** New concepts have a plain, empty panel where the reels go. Finished concepts stay as they are.
 
@@ -305,8 +315,12 @@ New tests use made-up scenes, above all the format plan's `whole-game.json`. No 
 - **Status:** authorized on Dec 27, 2026
 - **Merge:** on green
 - **Depends on:** Slice 2a
-- **Gates:** Slice 2a's new words became the default; for the live site, the owner's word for the worker's update, which can be the one of Slice 1
 - **Touches:** `apps/scenaria/worker/concepts.ts`, `libs/scenaria/concepts/**`, `apps/scenaria/studio/home/**`, `apps/scenaria/studio/concept/**`, `docs/plans/scenaria-whole-game.md`, `apps/scenaria/tests/reel-edge.test.ts`, `apps/scenaria/tests/browser/**`
+
+**What waits.**
+
+- **Before any work starts:** Slice 2a's new words became the default.
+- **For the live site:** the owner's word for the worker's update, which can be the one of Slice 1.
 
 **Outcome** A concept can be approved only when something bounds its reels on all four sides (Decision 19). **Changes for members** If nothing does, the concept is made again once, and Chat says why. If the second fails too, the job stops with the reason, and the user can start another.
 
@@ -322,8 +336,9 @@ New tests use made-up scenes, above all the format plan's `whole-game.json`. No 
 
 - **Status:** authorized on Dec 27, 2026
 - **Merge:** on green
-- **Gates:** the graphics card is free, after the brainstorm's run
 - **Touches:** `apps/scenaria/tools/trial-whole-game.ts`, `docs/plans/scenaria-whole-game.md`
+
+**What waits.** The tool can be built now, against a stand-in for the image host. For every real picture, the graphics card is free, after the brainstorm's run. The slice is done only when its results are in this plan.
 
 **Outcome** The owner sees on one page whether models with a fitting license can make a whole game, and one set is proposed. **Changes for members** None. The app never imports the tool.
 
