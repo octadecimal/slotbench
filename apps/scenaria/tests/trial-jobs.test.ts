@@ -234,6 +234,18 @@ void test('the check only reads, and names just the files that are missing', asy
   await assert.rejects(readListed(folder, { file: 'none', sha256: '' }, 'a test'), /Can't open none, needed for a test/);
 });
 
+void test('inputs that name a case or a seed twice are refused', async t => {
+  const { folder, raw } = await setup(t);
+  for (const twice of [raw.replace('[101,202]', '[101,202,101]'), raw.replace(/"cases":\[(.+)\]/, '"cases":[$1,$1]')]) {
+    assert.notEqual(twice, raw);
+    await assert.rejects(splitEdits(join(folder, 'inputs.json'), twice), /a case or a seed twice: (101, 202, 101|large, large)$/);
+  }
+});
+
+void test('an opening outside its concept is refused', async t => {
+  await assert.rejects(setup(t, { opening: [.2, .2, 1.01, .8] }), /The opening of large lies outside its concept/);
+});
+
 void test('the measured difference is known on made-up pictures', () => {
   const a = Uint8Array.of(10, 10, 10, 255, 0, 0, 0, 255), b = Uint8Array.of(13, 10, 7, 0, 90, 0, 0, 255);
   assert.deepEqual([difference(a, b), difference(a, b, pixel => pixel === 0), difference(a, b, () => false)], [16, 2, null]);

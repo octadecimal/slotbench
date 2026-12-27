@@ -6,7 +6,7 @@ import { fillDirection, readDirection } from '../worker/directions.ts';
 import { unchanged } from '../worker/split-repair.ts';
 import { removalWords } from '../../../libs/scenaria/concept-layers/assembly.ts';
 import type { Layers, Picture } from '../../../libs/scenaria/concept-layers/index.ts';
-import { Region, type Dimensions } from '../../../libs/scenaria/contracts/index.ts';
+import { contains, Region, type Dimensions } from '../../../libs/scenaria/contracts/index.ts';
 import { prepareLayer, ReelAreaRefused } from '../../../libs/scenaria/provider/layers.ts';
 import { chooseKeyColor, measureReelArea, reelAreaLimits as limits } from '../../../libs/scenaria/provider/reel-area.ts';
 import { lookupConceptLayerStage, selectFillWorkflow, selectLayerWorkflow, type Graph } from '../../../libs/scenaria/provider/workflows.ts';
@@ -200,10 +200,13 @@ function jobsOf({ name: game, text, concept, size, opening }: Case, seed: number
 
 export async function splitEdits(file: string, raw: string): Promise<JobList> {
   const { criteria, seeds, cases } = Inputs.parse(JSON.parse(raw)), size = { width: 64, height: 64 }, blank = new Uint8Array(size.width * size.height * 4).fill(255);
+  // Two jobs with one name would share a folder.
+  for (const names of [seeds, cases.map(({ name }) => name)]) if (new Set<unknown>(names).size < names.length) throw new Error('The inputs name a case or a seed twice: ' + names.join(', '));
   const read = await Promise.all(cases.map(async ({ picture, regions, ...rest }) => {
     const bytes = await readListed(file, picture, 'the concept of ' + rest.name);
     const { opening } = Regions.parse(JSON.parse((await readListed(file, regions, 'the opening of ' + rest.name)).toString('utf8')));
     const { data, info } = await sharp(bytes).toColourspace('srgb').ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    if (!contains(info, opening)) throw new Error(`The opening of ${rest.name} lies outside its concept`);
     return { ...rest, bytes, concept: new Uint8Array(data), size: { width: info.width, height: info.height }, opening };
   }));
   const tries = read.flatMap(one => seeds.map(seed => jobsOf(one, seed)));
