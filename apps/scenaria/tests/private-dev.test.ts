@@ -304,11 +304,19 @@ void test('the private dev socket is the only host listener and the service has 
   assert.match(service, /^WorkingDirectory=\/opt\/scenaria-dev\/current$/m);
   assert.match(service, /^EnvironmentFile=\/etc\/scenaria-dev\/api.env$/m);
   assert.match(service, /^ExecStart=\/opt\/scenaria-dev\/node\/bin\/node dist\/node\/apps\/hosted\/dev\/server.js$/m);
+  assert.match(service, /^TimeoutStopSec=30s$/m);
+  assert.match(service, /^ReadOnlyPaths=\/run$/m);
+  assert.match(service, /^PrivateTmp=yes$/m);
+  assert.match(service, /^InaccessiblePaths=-\/dev\/shm -\/dev\/mqueue -\/run\/lock -\/run\/shm$/m);
+  assert.match(service, /^PrivateIPC=yes$/m);
   assert.match(service, /^ReadWritePaths=\/var\/lib\/scenaria-dev$/m);
   assert.match(service, /^PrivateNetwork=yes$/m);
   assert.match(service, /^SystemCallArchitectures=native$/m);
   assert.match(service, /^RestrictAddressFamilies=AF_INET$/m);
-  assert.match(service, /^SystemCallFilter=~connect$/m);
+  assert.match(
+    service,
+    /^SystemCallFilter=~bind connect sendto sendmsg sendmmsg flock io_uring_setup io_uring_enter io_uring_register$/m,
+  );
   assert.doesNotMatch(service, /policy\.js|iptables|worker|provider\.env/);
   assert.doesNotMatch(service, oldOwnedNames);
 

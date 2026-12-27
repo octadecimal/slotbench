@@ -40,7 +40,14 @@ Manage the service unit. It requires the matching socket and stopping it
 stops the socket too. Systemd binds the single host listener and passes it
 directly to Node as file descriptor 3. The process can accept requests and
 stream replies while its own network namespace has only private loopback.
-New sockets are limited to IPv4 and outbound connect calls are denied.
+New sockets are limited to IPv4, and `bind`, `connect`, `sendto`, `sendmsg`,
+`sendmmsg`, `flock`, and `io_uring_*` system calls are denied with `EPERM`.
+`/run` is read-only, IPC is isolated (`PrivateIPC=yes`), `/dev/shm`,
+`/dev/mqueue`, `/run/lock`, and `/run/shm` are inaccessible, and
+`TimeoutStopSec=30s` keeps restarts within the receiver's 60-second limit.
+Private `/tmp` and `/var/tmp` (`PrivateTmp=yes`) remain writable because
+SQLite may write temporary files (such as transient sort, materialization, or
+vacuum files) there, alongside `/var/lib/scenaria-dev`.
 No proxy process, second port or host-wide rule is needed.
 
 The service reads the editor bundle and SHA from its working directory on
