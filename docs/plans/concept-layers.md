@@ -111,7 +111,9 @@ or when a layer is hidden or moved, and no screen was free of them.
    "having just a separate background, reels, and foreground for a game that
    looks great would be a huge win", and that an object such as a vase "can
    just be part of a foreground". Separately movable props are outside this
-   plan.
+   plan. [A whole game from one concept](scenaria-whole-game.md) now follows
+   this decision with separate pieces for new games. Scenes with three layers
+   stay as they are.
 3. **Stay open about technique** (25 Dec 2026). The owner asked for creative and
    open-minded solutions, without "getting hung up on any particular
    technique".
@@ -139,7 +141,10 @@ or when a layer is hidden or moved, and no screen was free of them.
    another way, compare the two and keep one. Today's method isn't a choice.
 8. **The hosted app keeps today's Build Scene** (26 Dec 2026, "Keep today's
    method"). www.scenaria.app says why, until a license review allows Kontext
-   there. Slice 10 keeps waiting.
+   there. Slice 10 keeps waiting. On 27 Dec 2026 the owner called the look of a
+   scene that the hosted app built "absolutely not acceptable". So
+   [Slice 1 of a whole game from one concept](scenaria-whole-game.md#slice-1-keep-the-concept-on-the-live-site)
+   proposes to split there too. This decision holds until the owner agrees to that switch.
 9. **Partial symbols show at rest** (25 Dec 2026, "Yes"), wherever the reel area
    is taller than the grid.
 10. **Every slice merges on green** (25 Dec 2026, "Merge all on green", confirmed
@@ -750,7 +755,7 @@ Independent review: two reviews and three rechecks, 9 findings, 8 accepted.
 - **Merge:** on green
 - **Depends on:** Slice 8
 - **Gates:** the hosted app no longer builds scenes with today's method, which
-  needs the license review in Decision 8
+  is proposed in [Slice 1 of a whole game from one concept](scenaria-whole-game.md#slice-1-keep-the-concept-on-the-live-site)
 - **Risk:** data
 - **Touches:** `apps/scenaria/worker/**`, `apps/scenaria/studio/live/**`, `apps/scenaria/hosted/recovery.ts`, `apps/scenaria/hosted/refinements.ts`, `libs/scenaria/provider/**`, `libs/scenaria/assessment/**`, `libs/scenaria/refinements/**`, `libs/scenaria/concepts/**`, `apps/scenaria/tools/trial-requests.ts`, `apps/scenaria/tools/trial-props.ts`, `apps/scenaria/tools/trial-layers.ts`, `apps/scenaria/tests/**`
 
@@ -789,15 +794,19 @@ unchanged.
 
 ## Later work
 
-- **The new build in the hosted app.** After a license review allows Kontext
-  there (Decision 8). It also needs the layer-splitting model on the computer
+- **The new build in the hosted app.** Now
+  [Slice 1 of a whole game from one concept](scenaria-whole-game.md#slice-1-keep-the-concept-on-the-live-site).
+  It needs the layer-splitting model on the computer
   that runs the hosted app's ComfyUI, or a build that offers only Step by step.
-- **Portrait.** A later plan. In the exploration, one more staged-removal edit
+- **Portrait.** Now
+  [Slice 25 of a whole game from one concept](scenaria-whole-game.md#slice-25-make-the-upright-layout).
+  In the exploration, one more staged-removal edit
   repainted the background tall and a fixed rule refitted the reels and
   foreground. 7 of 8 looked right, though the rule placed them roughly.
-- **Separate props from the foreground.** A later plan can cut the concept's
-  foreground objects again and bring back moving, hiding and redesigning a
-  single prop (Decision 2).
+- **Separate props from the foreground.** Now
+  [Slices 15 to 17 of a whole game from one concept](scenaria-whole-game.md#slice-15-find-and-cut-the-pieces),
+  for new games. They cut the concept's host and side piece again, so that each
+  can be moved and hidden by itself (Decision 2).
 - **A prompted change to the whole foreground or background.** Not planned.
 
 ## Considered and set aside
