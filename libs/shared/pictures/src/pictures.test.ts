@@ -13,7 +13,9 @@ import { buildRig } from "@slotbench/motion/build";
 import {
   createImageHost,
   ImageHostError,
+  type ImageHost,
   type ImageHostGraph,
+  type ImageHostPicture,
 } from "@slotbench/image-host";
 import sharp from "sharp";
 import { afterEach, describe, expect, it } from "vitest";
@@ -81,6 +83,50 @@ async function makePng(
   return { png, rgba };
 }
 
+function createGetterBurstPictures(
+  width: number,
+  height: number,
+  cancelOnRead: number,
+  controller: AbortController,
+  reason: Error,
+): {
+  readonly pictures: readonly ImageHostPicture[];
+  readonly getReads: () => number;
+} {
+  const buf = new Uint8Array(width * height * 4);
+  const startX = Math.floor(width / 4);
+  const endX = Math.floor((width * 3) / 4);
+  const startY = Math.floor(height / 4);
+  const endY = Math.floor((height * 3) / 4);
+  for (let y = startY; y < endY; y++) {
+    for (let x = startX; x < endX; x++) {
+      const off = (y * width + x) * 4;
+      buf[off] = 200;
+      buf[off + 1] = 120;
+      buf[off + 2] = 40;
+      buf[off + 3] = 255;
+    }
+  }
+  let reads = 0;
+  const pictures: readonly ImageHostPicture[] = Array.from(
+    { length: 25 },
+    (_, i) => ({
+      bytes: new Uint8Array(),
+      get rgba(): Uint8Array {
+        reads++;
+        if (reads === cancelOnRead) {
+          setTimeout(() => controller.abort(reason), 0);
+        }
+        return buf;
+      },
+      format: "png" as const,
+      size: { width, height },
+      filename: `r${String(i)}.png`,
+    }),
+  );
+  return { pictures, getReads: () => reads };
+}
+
 interface DoubleOptions {
   missingFiles?: ReadonlySet<string>;
   failStatus?: boolean;
@@ -89,7 +135,6 @@ interface DoubleOptions {
   historyDelayMs?: number;
   interruptDelayMs?: number;
   onHistory?: () => void;
-  onAllViewsServed?: () => void;
   burstFrames?: readonly Uint8Array[];
   partsByPrompt?: ReadonlyMap<string, Uint8Array>;
 }
@@ -132,7 +177,6 @@ async function startComfyDouble(options: DoubleOptions = {}) {
   let submittedClientId = "";
   let uploadCount = 0;
   let promptCount = 0;
-  let viewsServed = 0;
   let outputFiles: { filename: string; bytes: Uint8Array }[] = [];
   let memoryCallCount = 0;
   const openMemorySockets = new Set<ServerResponse>();
@@ -256,7 +300,6 @@ async function startComfyDouble(options: DoubleOptions = {}) {
 
         const outW = options.outputSize?.width ?? 16;
         const outH = options.outputSize?.height ?? 16;
-        viewsServed = 0;
         outputFiles = [];
         const samPrompts = Object.values(body.prompt)
           .filter((n) => n.class_type === "SAM3_Detect")
@@ -367,10 +410,6 @@ async function startComfyDouble(options: DoubleOptions = {}) {
         }
         res.writeHead(200, { "Content-Type": "image/png" });
         res.end(found.bytes);
-        viewsServed++;
-        if (viewsServed === outputFiles.length) {
-          options.onAllViewsServed?.();
-        }
         return;
       }
       res.writeHead(404);
@@ -1262,6 +1301,17 @@ describe("pure job builders and parsers", () => {
     expect(burstJob.output.maxPictures).toBe(25);
     const burstGraph = burstJob.buildGraph("burst_run");
     expect(burstGraph["6"]?.inputs.length).toBe(25);
+
+    const smallBurstJob = buildMakeFramesBurstJob({
+      prompt: "fire burst",
+      size: { width: 16, height: 16 },
+      count: 3,
+      fps: 24,
+    });
+    expect(smallBurstJob.output.minPictures).toBe(25);
+    expect(smallBurstJob.output.maxPictures).toBe(25);
+    const smallGraph = smallBurstJob.buildGraph("small_burst");
+    expect(smallGraph["6"]?.inputs.length).toBe(25);
   });
 
   it("buildMakeFramesBurstJob refuses non-16 picture sides", () => {
@@ -1425,43 +1475,24 @@ describe("pure job builders and parsers", () => {
   });
 
   const runBurstResizeCancelCase = async (cancelOnRead: number) => {
-    const srcW = 128;
-    const srcH = 128;
-    const buf = new Uint8Array(srcW * srcH * 4);
-    for (let y = 32; y < 96; y++) {
-      for (let x = 32; x < 96; x++) {
-        const off = (y * srcW + x) * 4;
-        buf[off] = 200;
-        buf[off + 1] = 120;
-        buf[off + 2] = 40;
-        buf[off + 3] = 255;
-      }
-    }
     const controller = new AbortController();
     const reason = new Error(
       `caller-resize-cancel-read-${String(cancelOnRead)}`,
     );
-    let reads = 0;
-    const pictures = Array.from({ length: 25 }, (_, i) => ({
-      bytes: new Uint8Array(),
-      get rgba(): Uint8Array {
-        reads++;
-        if (reads === cancelOnRead) {
-          setTimeout(() => controller.abort(reason), 0);
-        }
-        return buf;
-      },
-      format: "png" as const,
-      size: { width: srcW, height: srcH },
-      filename: `r${String(i)}.png`,
-    }));
+    const { pictures, getReads } = createGetterBurstPictures(
+      128,
+      128,
+      cancelOnRead,
+      controller,
+      reason,
+    );
 
     const caught = await parseMakeFramesBurstResult(
       { promptId: PROMPT_ID, clientId: "c1", pictures },
       { count: 16, frameSize: { width: 64, height: 64 } },
       controller.signal,
     ).catch((err: unknown) => err);
-    return { caught, reason, reads };
+    return { caught, reason, reads: getReads() };
   };
 
   it("parseMakeFramesBurstResult rejects with caller reason when cancelled during 2nd resized picture (pass 1)", async () => {
@@ -1541,6 +1572,28 @@ describe("pure job builders and parsers", () => {
       r0.y + r0.height + 1 <= r1.y ||
       r1.y + r1.height + 1 <= r0.y;
     expect(disjoint).toBe(true);
+  });
+
+  it("packCutParts keeps each part's source region", () => {
+    const packed = packCutParts([
+      {
+        id: "ring",
+        region: { x: 1, y: 1, width: 6, height: 6 },
+        picture: { width: 6, height: 6, data: new Uint8Array(6 * 6 * 4) },
+      },
+    ]);
+    expect(packed.parts[0]?.sourceRegion).toEqual({
+      x: 1,
+      y: 1,
+      width: 6,
+      height: 6,
+    });
+    expect(packed.parts[0]?.packedRegion).toEqual({
+      x: 2,
+      y: 2,
+      width: 6,
+      height: 6,
+    });
   });
 
   it("cuts shadow and glow with an outline that has a hole", () => {
@@ -2699,30 +2752,36 @@ describe("host integration and Desktop CLI against loopback double", () => {
     }
   }, 15_000);
 
-  it("makeFramesBurst rejects with caller reason when cancelled from a timer without resizing", async () => {
+  it("makeFramesBurst passes signal into burst parsing and rejects with caller reason", async () => {
     const controller = new AbortController();
     const reason = new Error("caller-burst-noresize-host-cancel");
-    const dbl = await startComfyDouble({
-      outputSize: { width: 32, height: 32 },
-      onAllViewsServed: () => {
-        setTimeout(() => controller.abort(reason), 0);
+    const { pictures, getReads } = createGetterBurstPictures(
+      32,
+      32,
+      2,
+      controller,
+      reason,
+    );
+    const host: ImageHost = {
+      checkDependencies: () =>
+        Promise.resolve({ status: "ready", missingFiles: [] }),
+      probe: () => Promise.resolve("ready"),
+      run: () =>
+        Promise.resolve({ promptId: PROMPT_ID, clientId: "c1", pictures }),
+    };
+
+    const caught = await makeFramesBurst(
+      host,
+      {
+        prompt: "fire",
+        size: { width: 32, height: 32 },
+        count: 16,
       },
-    });
-    try {
-      const host = createImageHost(dbl.origin);
-      const caught = await makeFramesBurst(
-        host,
-        {
-          prompt: "fire",
-          size: { width: 32, height: 32 },
-          count: 16,
-        },
-        controller.signal,
-      ).catch((err: unknown) => err);
-      expect(caught instanceof Error ? caught : "resolved").toBe(reason);
-    } finally {
-      await dbl.close();
-    }
+      controller.signal,
+    ).catch((err: unknown) => err);
+    expect(caught instanceof Error ? caught : "resolved").toBe(reason);
+    expect(getReads()).toBeGreaterThanOrEqual(2);
+    expect(getReads()).toBeLessThan(32);
   });
 
   it("refuses a non-empty output folder before running any job", async () => {
