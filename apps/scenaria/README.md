@@ -54,10 +54,9 @@ inspect the selected document. Both screens use local fixtures. Stop the
 preview with Ctrl+C.
 
 For the guided concept comparison (`flux-concept/v1` vs `flux-concept/v2`),
-run `node --import tsx tools/trial-concept-guide.ts --plan-only` (or with
-`--origin http://127.0.0.1:8188` against a local ComfyUI host, and optional
-`--large-opening` for 55%x58% phone-width samples) to generate the comparison
-bundle.
+run `node tools/trial-concept-guide.ts --origin http://127.0.0.1:8188 --pond-prompt-file <prompt-file> --out <out-dir>`
+(with optional `--large-opening` for 55%x58% phone-width samples, or `--synthetic`
+against a stand-in host) to generate the comparison bundle outside the repository.
 
 ## Shared boundaries
 

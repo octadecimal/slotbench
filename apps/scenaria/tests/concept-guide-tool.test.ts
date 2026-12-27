@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdtempDisposableSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempDisposableSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,12 +16,13 @@ import { largerGuide, planComparison, renderComparisonHtml, sha256Hex, writeComp
 const exec = promisify(execFile);
 
 void test('comparison tool plans 24 paired images, 3 separate judgments, 3x3 split evidence, and optional 6 larger-opening samples', async () => {
-  const manifest = planComparison({ includeLargeOpening: true });
+  const syntheticPond = 'A synthetic lotus pond at twilight with a carved slate frame and two brass lanterns.';
+  const manifest = planComparison({ includeLargeOpening: true, pondPrompt: syntheticPond });
   assert.equal(manifest.games.length, 4);
   assert.equal(manifest.games.filter(g => g.kind === 'baseline').length, 1);
   assert.equal(manifest.games.filter(g => g.kind === 'new-bright').length, 1);
   assert.equal(manifest.games.filter(g => g.prompt.includes('observatory') || g.prompt.includes('temple chamber')).length, 0);
-  assert.equal(manifest.games.find(g => g.id === 'pond')?.prompt, 'A garden pond at dusk with two copper lanterns and a carved dark wood frame.');
+  assert.equal(manifest.games.find(g => g.id === 'pond')?.prompt, syntheticPond);
   assert.equal(manifest.seeds.length, 3);
   assert.equal(manifest.conceptJobs.length, 24);
   assert.equal(manifest.conceptJobs.filter(j => j.version === 'v1').length, 12);
@@ -96,6 +97,8 @@ void test('Windows CLI child process runs full 24 concepts, 9 splits, and 6 larg
   const uploads: Buffer[] = [];
   const prompts = new Map<string, { prompt: Record<string, { class_type: string; inputs: Record<string, unknown> }>; clientId: string; files: Buffer[] }>();
   let seq = 0;
+  const promptTexts: string[] = [];
+  let failOneSplitPrompt = false;
 
   const server = createServer((req, res) => { void handle(req, res); });
   async function handle(req: IncomingMessage, res: ServerResponse) {
@@ -135,6 +138,12 @@ void test('Windows CLI child process runs full 24 concepts, 9 splits, and 6 larg
       const id = `00000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`;
       const isSplit = Object.values(body.prompt).some(n => n.class_type === 'EmptyQwenImageLayeredLatentImage');
       const textInput = body.prompt['2']?.inputs.text;
+      if (typeof textInput === 'string') promptTexts.push(textInput);
+      if (failOneSplitPrompt && typeof textInput === 'string' && textInput.includes('Remove the pearl-inlaid frame')) {
+        failOneSplitPrompt = false;
+        res.writeHead(400).end(JSON.stringify({ error: { type: 'failed' } }));
+        return;
+      }
       const isReels = typeof textInput === 'string' && textInput.includes('Fill the whole area inside the frame');
       const files = isSplit ? [splitConceptPng, bgPng, framePng, fgPng] : isReels ? [reelMaskPng] : [conceptPng];
       prompts.set(id, { prompt: body.prompt, clientId: body.client_id, files });
@@ -165,8 +174,28 @@ void test('Windows CLI child process runs full 24 concepts, 9 splits, and 6 larg
 
   const outDir = mkdtempDisposableSync(join(tmpdir(), 'scenaria-cli-dryrun-'));
   t.after(() => outDir.remove());
+  const promptDir = mkdtempDisposableSync(join(tmpdir(), 'scenaria-cli-prompt-'));
+  t.after(() => promptDir.remove());
+  const promptFile = join(promptDir.path, 'pond.txt');
+  writeFileSync(promptFile, 'A synthetic lotus pond at twilight with two brass lanterns.');
 
-  await exec(process.execPath, ['tools/trial-concept-guide.ts', '--origin', origin, '--out', outDir.path, '--large-opening']);
+  // 1. Run without --large-opening first (24 concepts + 9 splits).
+  await exec(process.execPath, ['tools/trial-concept-guide.ts', '--origin', origin, '--out', outDir.path, '--pond-prompt-file', promptFile]);
+
+  // Verify app removalWords(readDirection) were sent (left/right named removals + short frame phrase).
+  assert.ok(promptTexts.some(t => t.includes('cheerful sea turtle on the left')));
+  assert.ok(promptTexts.some(t => t.includes('treasure chest on the right')));
+  assert.ok(promptTexts.some(t => t.includes('Remove the pearl-inlaid frame in the middle of the picture')));
+
+  // 2. Resume with --large-opening added -> generates the 6 larger-opening samples without repeating concepts/splits.
+  const beforeLarge = prompts.size;
+  await exec(process.execPath, ['tools/trial-concept-guide.ts', '--origin', origin, '--out', outDir.path, '--pond-prompt-file', promptFile, '--large-opening']);
+  assert.equal(prompts.size - beforeLarge, 6);
+
+  // 3. Resume with a different --pond-prompt-file -> must fail instead of silently reusing.
+  const otherPrompt = join(promptDir.path, 'other.txt');
+  writeFileSync(otherPrompt, 'A completely different pond prompt.');
+  await assert.rejects(exec(process.execPath, ['tools/trial-concept-guide.ts', '--origin', origin, '--out', outDir.path, '--pond-prompt-file', otherPrompt]));
 
   const manifest = z.object({
     conceptJobs: z.array(z.unknown()),
@@ -174,6 +203,10 @@ void test('Windows CLI child process runs full 24 concepts, 9 splits, and 6 larg
       status: z.string(),
       reason: z.string().optional(),
       files: z.object({ assembled: z.string().optional() }),
+      measures: z.object({
+        foregroundInReelShare: z.number(),
+        guideDistance: z.object({ left: z.number(), top: z.number(), right: z.number(), bottom: z.number() }),
+      }).optional(),
     })),
   }).parse(JSON.parse(readFileSync(join(outDir.path, 'manifest.json'), 'utf8')));
   assert.equal(manifest.conceptJobs.length, 24);
@@ -181,6 +214,7 @@ void test('Windows CLI child process runs full 24 concepts, 9 splits, and 6 larg
   for (const outcome of Object.values(manifest.splitOutcomes)) {
     assert.equal(outcome.status, 'completed', outcome.reason);
     assert.ok(existsSync(join(outDir.path, outcome.files.assembled!)));
+    assert.equal(outcome.measures?.foregroundInReelShare, 0);
   }
 
   // 12 v2 concept uploads + 6 larger-opening uploads = 18 guide uploads (plus split uploads).
@@ -196,6 +230,19 @@ void test('Windows CLI child process runs full 24 concepts, 9 splits, and 6 larg
 
   // Resume on an already-complete outDir must do zero extra /prompt requests.
   const countBefore = prompts.size;
-  await exec(process.execPath, ['tools/trial-concept-guide.ts', '--origin', origin, '--out', outDir.path, '--large-opening']);
+  await exec(process.execPath, ['tools/trial-concept-guide.ts', '--origin', origin, '--out', outDir.path, '--pond-prompt-file', promptFile, '--large-opening']);
   assert.equal(prompts.size, countBefore);
+
+  // 4. A failed split stage records status 'failed' and continues running remaining splits.
+  const failDir = mkdtempDisposableSync(join(tmpdir(), 'scenaria-cli-fail-'));
+  t.after(() => failDir.remove());
+  failOneSplitPrompt = true;
+  await exec(process.execPath, ['tools/trial-concept-guide.ts', '--origin', origin, '--out', failDir.path, '--pond-prompt-file', promptFile]);
+  const failManifest = z.object({
+    splitOutcomes: z.record(z.string(), z.object({ status: z.string() })),
+  }).parse(JSON.parse(readFileSync(join(failDir.path, 'manifest.json'), 'utf8')));
+  const statuses = Object.values(failManifest.splitOutcomes).map(o => o.status);
+  assert.equal(statuses.length, 9);
+  assert.equal(statuses.filter(s => s === 'failed').length, 1);
+  assert.equal(statuses.filter(s => s === 'completed').length, 8);
 });

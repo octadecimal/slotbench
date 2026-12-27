@@ -9,12 +9,14 @@ import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import sharp from 'sharp';
 import { z } from 'zod';
+import { readDirection } from '../worker/directions.ts';
 import { removalWords } from '../../../libs/scenaria/concept-layers/assembly.ts';
 import { type Picture } from '../../../libs/scenaria/concept-layers/index.ts';
-import { OperationInput, type Dimensions } from '../../../libs/scenaria/contracts/index.ts';
+import { OperationInput, type Dimensions, type Region } from '../../../libs/scenaria/contracts/index.ts';
 import { createComfyProvider, ProviderError, ReelAreaRefused, selectLayerWorkflow } from '../../../libs/scenaria/provider/index.ts';
 import { conceptGuideSpec, conceptInstructions, type ConceptGuideSpec } from '../../../libs/scenaria/provider/workflows.ts';
 import { composite, gridSprites, provisionalSymbols, type Sprite } from '../../../libs/scenaria/scene/index.ts';
+import { fitGrid } from '../../../libs/scenaria/scene/fit-grid.ts';
 import { SplitMethod } from '../../../libs/scenaria/splits/index.ts';
 import { applyStage, assembleLayers, planStages, stagesLeft, startState, withoutReels } from '../../../libs/scenaria/splits/stages.ts';
 
@@ -26,13 +28,13 @@ export const ConceptGame = z.strictObject({
 });
 export type ConceptGame = z.infer<typeof ConceptGame>;
 
-/** Four games: the pond baseline (e14.mjs) + three new made-up outdoor/place games (one bright, no buildings/machines). */
+/** Four games: one baseline pond (overridden by --pond-prompt-file for actual runs) + three new made-up outdoor/place games (one bright, no buildings/machines). */
 export const comparisonGames: readonly ConceptGame[] = [
   {
     id: 'pond',
     title: 'Garden Pond',
     kind: 'baseline',
-    prompt: 'A garden pond at dusk with two copper lanterns and a carved dark wood frame.',
+    prompt: 'A quiet lotus pond at twilight with a carved slate frame and two brass lanterns.',
   },
   {
     id: 'sunlit-reef',
@@ -97,7 +99,7 @@ export type SplitEvidenceJob = {
 };
 
 export type SplitOutcome = {
-  status: 'completed' | 'refused';
+  status: 'completed' | 'refused' | 'failed';
   reason?: string;
   files: {
     assembled?: string;
@@ -110,6 +112,9 @@ export type SplitOutcome = {
     over10: number;
     faults: number;
     frameInReelArea: number;
+    foregroundInReelShare: number;
+    fittedOpening: Region;
+    guideDistance: { left: number; top: number; right: number; bottom: number };
   };
 };
 
@@ -134,6 +139,38 @@ export type ComparisonManifest = {
   checksums: Record<string, string>;
 };
 
+export function largeOpeningJobsFor(games: readonly ConceptGame[]): LargeOpeningJob[] {
+  const jobs: LargeOpeningJob[] = [];
+  // 2 games x 3 seeds = 6 pairs: reuse starting 46%x49% v2 concept and pair with new 55%x58% image.
+  for (const game of games.slice(0, 2)) {
+    for (const seed of comparisonSeeds) {
+      const baseId = `${game.id}-${seed}-v2`;
+      jobs.push({
+        id: `${game.id}-${seed}-46x49`,
+        gameId: game.id,
+        seed,
+        opening: '46x49',
+        file: `concepts/${baseId}.png`,
+        reusedFrom: baseId,
+        prompt: game.prompt,
+        instructions: conceptInstructions({ id: 'flux-concept', version: 'v2' }),
+        guide: startingGuide,
+      });
+      jobs.push({
+        id: `${game.id}-${seed}-55x58`,
+        gameId: game.id,
+        seed,
+        opening: '55x58',
+        file: `large-opening/${game.id}-${seed}-55x58.png`,
+        prompt: game.prompt,
+        instructions: conceptInstructions({ id: 'flux-concept', version: 'v2' }),
+        guide: largerGuide,
+      });
+    }
+  }
+  return jobs;
+}
+
 export function planComparison({ includeLargeOpening = false, pondPrompt }: { includeLargeOpening?: boolean; pondPrompt?: string } = {}): ComparisonManifest {
   const games = comparisonGames.map(g => g.id === 'pond' && pondPrompt ? { ...g, prompt: pondPrompt } : g);
   const conceptJobs: ConceptComparisonJob[] = [];
@@ -154,36 +191,7 @@ export function planComparison({ includeLargeOpening = false, pondPrompt }: { in
     }
   }
 
-  const largeOpeningJobs: LargeOpeningJob[] = [];
-  if (includeLargeOpening) {
-    // 2 games x 3 seeds = 6 pairs: reuse starting 46%x49% v2 concept and pair with new 55%x58% image.
-    for (const game of games.slice(0, 2)) {
-      for (const seed of comparisonSeeds) {
-        const baseId = `${game.id}-${seed}-v2`;
-        largeOpeningJobs.push({
-          id: `${game.id}-${seed}-46x49`,
-          gameId: game.id,
-          seed,
-          opening: '46x49',
-          file: `concepts/${baseId}.png`,
-          reusedFrom: baseId,
-          prompt: game.prompt,
-          instructions: conceptInstructions({ id: 'flux-concept', version: 'v2' }),
-          guide: startingGuide,
-        });
-        largeOpeningJobs.push({
-          id: `${game.id}-${seed}-55x58`,
-          gameId: game.id,
-          seed,
-          opening: '55x58',
-          file: `large-opening/${game.id}-${seed}-55x58.png`,
-          prompt: game.prompt,
-          instructions: conceptInstructions({ id: 'flux-concept', version: 'v2' }),
-          guide: largerGuide,
-        });
-      }
-    }
-  }
+  const largeOpeningJobs = includeLargeOpening ? largeOpeningJobsFor(games) : [];
 
   const splitJobs: SplitEvidenceJob[] = [];
   for (const game of games.filter(g => g.kind !== 'baseline')) {
@@ -317,7 +325,7 @@ export function renderComparisonHtml(manifest: ComparisonManifest) {
       return `
     <div class="split-card">
       <strong>${escapeHtml(s.gameId)} &middot; ${escapeHtml(s.method)}</strong>
-      <p class="note">${outcome ? `Status: ${escapeHtml(outcome.status)}${outcome.reason ? ` (${escapeHtml(outcome.reason)})` : ''}${outcome.measures ? `<br/>over10: ${(outcome.measures.over10 * 100).toFixed(2)}% &middot; faults: ${outcome.measures.faults} &middot; frameInReelArea: ${outcome.measures.frameInReelArea}` : ''}` : 'Not run yet'}</p>
+      <p class="note">${outcome ? `Status: ${escapeHtml(outcome.status)}${outcome.reason ? ` (${escapeHtml(outcome.reason)})` : ''}${outcome.measures ? `<br/>fgInReel: ${(outcome.measures.foregroundInReelShare * 100).toFixed(1)}% &middot; over10: ${(outcome.measures.over10 * 100).toFixed(2)}% &middot; faults: ${outcome.measures.faults} &middot; frameInReel: ${outcome.measures.frameInReelArea}<br/>guideDelta(l,t,r,b): ${outcome.measures.guideDistance.left},${outcome.measures.guideDistance.top},${outcome.measures.guideDistance.right},${outcome.measures.guideDistance.bottom}` : ''}` : 'Not run yet'}</p>
       ${outcome?.files.assembled ? `<img src="${escapeHtml(outcome.files.assembled)}" alt="${escapeHtml(s.id)} assembled" />` : ''}
       ${outcome?.files.foreground ? `<img src="${escapeHtml(outcome.files.foreground)}" alt="${escapeHtml(s.id)} foreground" />` : ''}
       ${outcome?.files.reelMask ? `<img src="${escapeHtml(outcome.files.reelMask)}" alt="${escapeHtml(s.id)} reel mask" />` : ''}
@@ -430,8 +438,8 @@ async function drawSplitPreview(
   layers: ReturnType<typeof assembleLayers>['layers'],
   reelMask: Uint8Array,
   size: Dimensions,
+  opening: Region,
 ) {
-  const opening = { x: startingGuide.opening.x, y: startingGuide.opening.y, width: startingGuide.opening.width, height: startingGuide.opening.height };
   const symbols = Array.from({ length: 15 }, (_, i) => provisionalSymbols[i % provisionalSymbols.length]!);
   const grid = { opening, columns: 5, rows: 3, symbols, maskId: 'reel-mask' };
   const maskRgba = new Uint8Array(size.width * size.height * 4);
@@ -483,13 +491,14 @@ async function runSplitJob(
   });
 
   const game = manifest.games.find(g => g.id === job.gameId)!;
-  const words = { ...removalWords({ left: undefined, right: undefined, finish: game.prompt }), named: [], concept: game.prompt };
+  const words = { ...removalWords(readDirection(game.prompt)), concept: game.prompt };
   let planned = planStages(job.method, words);
   let state = startState(concept, size);
   let stepIndex = 0;
 
-  try {
-    for (let next = planned[0]; next; next = planned[0]) {
+  while (planned.length) {
+    const next = planned[0]!;
+    try {
       const sourceId = `step-${stepIndex}`;
       store.set(sourceId, next.source === 'concept' ? concept : next.source === 'before' ? (state.before ?? state.bare) : state.bare);
       const workflow = selectLayerWorkflow(next.kind);
@@ -512,25 +521,37 @@ async function runSplitJob(
       state = await applyStage(state, next, concept, size, pics);
       planned = stagesLeft(planned, state);
       stepIndex++;
-    }
-  } catch (error) {
-    if (error instanceof ReelAreaRefused) {
-      const again = withoutReels(planned, state.before !== undefined);
-      if (!again) {
+    } catch (error) {
+      if (error instanceof ReelAreaRefused) {
+        const again = withoutReels(planned, state.before !== undefined);
+        if (again) {
+          planned = again;
+          stepIndex++;
+          continue;
+        }
         manifest.splitOutcomes[job.id] = { status: 'refused', reason: error.message, files: {} };
         return;
       }
+      throw error;
     }
-    throw error;
   }
 
   const { layers } = assembleLayers(state, concept, size);
+  const symbols = Array.from({ length: 15 }, (_, i) => provisionalSymbols[i % provisionalSymbols.length]!);
+  const fitted = fitGrid(state.reel!, size, { opening: startingGuide.opening, columns: 5, rows: 3, symbols });
+  let reelPixels = 0, fgInReel = 0;
+  for (let i = 0; i < state.reel!.length; i++) {
+    if (state.reel![i]! >= 128) {
+      reelPixels++;
+      if (layers.foreground[i * 4 + 3]! >= 128) fgInReel++;
+    }
+  }
   const files: SplitOutcome['files'] = {};
   const saveLayer = async (name: keyof SplitOutcome['files'], rel: string, png: Uint8Array) => {
     await savePng(outDir, rel, png, manifest);
     files[name] = rel;
   };
-  await saveLayer('assembled', `${job.outDir}/assembled.png`, await drawSplitPreview(layers, state.reel!, size));
+  await saveLayer('assembled', `${job.outDir}/assembled.png`, await drawSplitPreview(layers, state.reel!, size, fitted.opening));
   await saveLayer('background', `${job.outDir}/background.png`, await rgbaToPng(layers.background, size));
   await saveLayer('foreground', `${job.outDir}/foreground.png`, await rgbaToPng(layers.foreground, size));
   await saveLayer('reelMask', `${job.outDir}/reel-mask.png`, await rgbaToPng(state.reel!.reduce((rgba, v, i) => {
@@ -546,6 +567,14 @@ async function runSplitJob(
       over10: layers.measures.atRest.over10,
       faults: layers.measures.atRest.faults,
       frameInReelArea: layers.measures.frameInReelArea,
+      foregroundInReelShare: reelPixels ? fgInReel / reelPixels : 0,
+      fittedOpening: fitted.opening,
+      guideDistance: {
+        left: fitted.opening.x - startingGuide.opening.x,
+        top: fitted.opening.y - startingGuide.opening.y,
+        right: (fitted.opening.x + fitted.opening.width) - (startingGuide.opening.x + startingGuide.opening.width),
+        bottom: (fitted.opening.y + fitted.opening.height) - (startingGuide.opening.y + startingGuide.opening.height),
+      },
     },
   };
 }
@@ -566,19 +595,35 @@ if (import.meta.main) {
       origin: { type: 'string' },
       'large-opening': { type: 'boolean', default: false },
       'pond-prompt-file': { type: 'string' },
+      synthetic: { type: 'boolean', default: false },
     },
   });
   if (!values.origin) {
     throw new Error('Set --origin <http://127.0.0.1:8188> for the image host.');
   }
-  const pondPrompt = values['pond-prompt-file'] ? (await readFile(values['pond-prompt-file'], 'utf8')).trim() : undefined;
   const manifestPath = join(values.out, 'manifest.json');
+  const pondPrompt = values['pond-prompt-file'] ? (await readFile(values['pond-prompt-file'], 'utf8')).trim() : undefined;
   let manifest: ComparisonManifest;
   if (existsSync(manifestPath)) {
     const raw: unknown = JSON.parse(await readFile(manifestPath, 'utf8'));
     manifest = z.custom<ComparisonManifest>(v => typeof v === 'object' && v !== null && 'runId' in v && 'conceptJobs' in v).parse(raw);
     await verifyExistingChecksums(values.out, manifest);
+    if (pondPrompt !== undefined && manifest.games.find(g => g.id === 'pond')?.prompt !== pondPrompt) {
+      throw new Error('Saved comparison uses a different pond prompt; use a new --out directory.');
+    }
+    if (values['large-opening'] && manifest.largeOpeningJobs.length === 0) {
+      manifest.largeOpeningJobs = largeOpeningJobsFor(manifest.games);
+      for (const job of manifest.largeOpeningJobs) {
+        if (job.opening === '55x58' && !manifest.judgments[job.id]) {
+          manifest.judgments[job.id] = { boundedAllFourSides: null, sidePiecesWholeAndClear: null, look: null };
+        }
+      }
+      await writeComparisonBundle(values.out, manifest);
+    }
   } else {
+    if (!values['pond-prompt-file'] && !values.synthetic) {
+      throw new Error('Provide --pond-prompt-file <path> with the private baseline prompt (or pass --synthetic for stand-in tests).');
+    }
     manifest = planComparison({ includeLargeOpening: values['large-opening'], ...(pondPrompt ? { pondPrompt } : {}) });
     await writeComparisonBundle(values.out, manifest);
   }
@@ -628,7 +673,15 @@ if (import.meta.main) {
 
   for (const job of manifest.splitJobs) {
     if (manifest.splitOutcomes[job.id]) continue;
-    await runSplitJob(values.out, job, values.origin, manifest);
+    try {
+      await runSplitJob(values.out, job, values.origin, manifest);
+    } catch (error) {
+      manifest.splitOutcomes[job.id] = {
+        status: 'failed',
+        reason: error instanceof Error ? error.message : String(error),
+        files: {},
+      };
+    }
     await writeComparisonBundle(values.out, manifest);
   }
 }

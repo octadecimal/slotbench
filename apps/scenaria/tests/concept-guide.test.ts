@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { cpSync, existsSync, mkdtempDisposableSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readDirection } from '../worker/directions.ts';
+import { removalWords } from '../../../libs/scenaria/concept-layers/assembly.ts';
+import { planStages, stagesLeft, startState } from '../../../libs/scenaria/splits/stages.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -438,4 +441,118 @@ void test('clearOpening handles board in two halves, Combined overlapping lanter
   for (let y = opening[1]; y < opening[3]; y++) for (let x = opening[0]; x < 48 + 86; x++) v1Obj[y * size.width + x] = 255;
   const clearedV1 = clearOpening({ foreground: { ...size, pixels: v1Obj }, background: { ...size, pixels: bg } }, concept, size, reel);
   assert.equal(clearedV1.foreground.pixels[80 * size.width + 80], 255);
+});
+
+void test('full Combined stage loop at 1152x672 keeps both side removals when board is on its own layer', async () => {
+  const full = { width: 1152, height: 672 };
+  const fill = (rgba: Uint8Array, [x0, y0, x1, y1]: readonly [number, number, number, number], [r, g, b]: readonly [number, number, number], a = 255) => {
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+      const i = (y * full.width + x) * 4;
+      rgba[i] = r; rgba[i + 1] = g; rgba[i + 2] = b; rgba[i + 3] = a;
+    }
+  };
+  const prompt = 'A bright sunlit tropical coral reef with a pearl-inlaid frame, a cheerful sea turtle on the left and a treasure chest on the right.';
+  const words = { ...removalWords(readDirection(prompt)), concept: prompt };
+  let planned = planStages('combined', words);
+  assert.equal(planned.filter(s => s.stage === 'objects').length, 2);
+
+  const concept = new Uint8Array(full.width * full.height * 4);
+  fill(concept, [0, 0, full.width, full.height], [40, 80, 110]);
+  fill(concept, [296, 150, 856, 510], [180, 160, 120]);
+  fill(concept, [312, 166, 840, 494], [25, 35, 45]);
+  const leftProp: readonly [number, number, number, number] = [60, 340, 260, 620];
+  const rightProp: readonly [number, number, number, number] = [890, 340, 1090, 620];
+  fill(concept, leftProp, [220, 120, 40]);
+  fill(concept, rightProp, [230, 190, 50]);
+
+  const bg = new Uint8Array(concept.length);
+  fill(bg, [0, 0, full.width, full.height], [40, 80, 110]);
+  const frameLayer = new Uint8Array(concept.length);
+  fill(frameLayer, [296, 150, 856, 510], [180, 160, 120]);
+  fill(frameLayer, [312, 166, 840, 494], [0, 0, 0], 0);
+  const boardLayer = new Uint8Array(concept.length);
+  fill(boardLayer, [312, 166, 840, 494], [25, 35, 45]);
+
+  let state = startState(concept, full);
+  state = await applyStage(state, planned[0]!, concept, full, [
+    { ...full, pixels: concept },
+    { ...full, pixels: bg },
+    { ...full, pixels: frameLayer },
+    { ...full, pixels: boardLayer },
+  ]);
+  planned = stagesLeft(planned, state);
+  // Both left and right removals MUST remain in planned!
+  assert.deepEqual(planned.filter(s => s.stage === 'objects').map(s => s.side), ['left', 'right']);
+
+  // Run left and right removals, then reels.
+  const noLeft = concept.slice(); fill(noLeft, leftProp, [40, 80, 110]);
+  state = await applyStage(state, planned[0]!, concept, full, [{ ...full, pixels: noLeft }]);
+  planned = stagesLeft(planned, state);
+  const noRight = noLeft.slice(); fill(noRight, rightProp, [40, 80, 110]);
+  state = await applyStage(state, planned[0]!, concept, full, [{ ...full, pixels: noRight }]);
+  planned = stagesLeft(planned, state);
+  const reelMask = new Uint8Array(concept.length); fill(reelMask, [312, 166, 840, 494], [255, 255, 255]);
+  state = await applyStage(state, planned[0]!, concept, full, [{ ...full, pixels: reelMask }]);
+  const { layers } = assembleLayers(state, concept, full);
+  // Board center clear, both side pieces in foreground.
+  assert.equal(layers.foreground[(330 * full.width + 576) * 4 + 3], 0);
+  assert.equal(layers.foreground[(450 * full.width + 160) * 4 + 3], 255);
+  assert.equal(layers.foreground[(450 * full.width + 990) * 4 + 3], 255);
+});
+
+void test('clearOpening handles 13% side overlaps, lantern light across board, and 6px board ring', async () => {
+  const size = { width: 240, height: 160 };
+  const fillBox = (rgba: Uint8Array, [x0, y0, x1, y1]: readonly [number, number, number, number], c: number, a = 255) => {
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+      const i = (y * size.width + x) * 4;
+      rgba[i] = c; rgba[i + 1] = c; rgba[i + 2] = c; rgba[i + 3] = a;
+    }
+  };
+  const opening: readonly [number, number, number, number] = [48, 28, 192, 132];
+  const reel = new Uint8Array(size.width * size.height);
+  for (let y = opening[1]; y < opening[3]; y++) for (let x = opening[0]; x < opening[2]; x++) reel[y * size.width + x] = 255;
+  const reelPic = { ...size, pixels: reel.reduce((rgba, v, i) => { rgba.fill(v, i * 4, i * 4 + 4); return rgba; }, new Uint8Array(reel.length * 4)) };
+
+  const concept = new Uint8Array(size.width * size.height * 4);
+  fillBox(concept, [0, 0, size.width, size.height], 60);
+  fillBox(concept, [36, 16, 204, 144], 150);
+  fillBox(concept, opening, 30);
+  const bg = new Uint8Array(concept.length);
+  fillBox(bg, [0, 0, size.width, size.height], 60);
+  const frameLayer = new Uint8Array(concept.length);
+  fillBox(frameLayer, [36, 16, 204, 144], 150);
+  fillBox(frameLayer, opening, 0, 0);
+
+  // 1. Two side pieces overlapping ~14% each (28% total) + 60px soft lantern light on board.
+  const leftObj: readonly [number, number, number, number] = [10, 60, 74, 132]; // 26x72 inside opening (~13%)
+  const rightObj: readonly [number, number, number, number] = [166, 60, 230, 132]; // 26x72 inside opening (~13%)
+  const c1 = concept.slice();
+  fillBox(c1, leftObj, 220);
+  fillBox(c1, rightObj, 220);
+  // Soft warm glow (+16 levels) across 150px of the board.
+  for (let y = 40; y < 120; y++) for (let x = 50; x < 190; x++) {
+    const i = (y * size.width + x) * 4;
+    if (x >= 74 && x < 166) { c1[i] = 46; c1[i + 1] = 46; c1[i + 2] = 46; }
+  }
+  const boardLayer = new Uint8Array(concept.length);
+  // Board extends 6px outside opening (creating a 6px ring if reel area is 6px smaller).
+  fillBox(boardLayer, [42, 22, 198, 138], 30);
+  fillBox(boardLayer, leftObj, 220);
+  fillBox(boardLayer, rightObj, 220);
+  const { split } = assignLayers([c1, bg, frameLayer, boardLayer], size, c1);
+  const bare = concept.slice();
+  fillBox(bare, [10, 60, 48, 132], 60);
+  fillBox(bare, [192, 60, 230, 132], 60);
+  const st = await applyStage({ bare, before: c1, split }, { stage: 'reels' }, c1, size, [reelPic]);
+  const { layers } = assembleLayers(st, c1, size);
+  assert.equal(layers.foreground[(80 * size.width + 120) * 4 + 3], 0, 'board center should be 0% in foreground despite 26% overlap + light');
+  assert.equal(layers.foreground[(25 * size.width + 120) * 4 + 3], 0, '6px board ring outside reel area should be 0% in foreground');
+  assert.equal(layers.foreground[(90 * size.width + 60) * 4 + 3], 255, 'left overlapping prop kept');
+  assert.equal(layers.foreground[(90 * size.width + 180) * 4 + 3], 255, 'right overlapping prop kept');
+});
+
+void test('hosted/dev/server.ts wires SCENARIA_DEV_GUIDED_CONCEPTS', () => {
+  const src = readFileSync('hosted/dev/server.ts', 'utf8');
+  assert.match(src, /SCENARIA_DEV_GUIDED_CONCEPTS:\s*guidedConcepts/);
+  assert.match(src, /guidedConcepts:\s*guidedConcepts\s*===\s*'1'/);
 });

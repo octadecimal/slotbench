@@ -61,12 +61,14 @@ again.
 - **Scenery in the opening.** Once the reel area is known, `clearOpening` moves
   solid pieces of the Foreground that lie wholly inside it to the background, where
   they can't cut the symbols. When a split returns the reel board in Foreground
-  (covering at least three-quarters of the opening), it moves the board's pixels
-  inside the opening to the background while keeping any pixels that a removal
-  took off or that stand in front. What reaches over the edge of a non-board piece
-  stays, however little. So does what fills a side where a named object stands,
-  and what a removal took off. A named object that stands in front of the opening
-  in the concept is meant to cover part of a symbol there.
+  (covering at least three-quarters of the untaken opening), it moves the board's
+  pixels inside the opening to the background while keeping pixels that a removal
+  took off. In One pass, where no removal ran, overlapping side-piece pixels inside
+  the opening move with the board while the part outside stays in Foreground. What
+  reaches over the edge of a non-board piece stays, however little. So does what fills
+  a side where a named object stands, and what a removal took off. A named object that
+  stands in front of the opening in the concept is meant to cover part of a symbol
+  there.
 - **Older builds.** A checkpoint without `planned` began before these rules.
   It keeps the words it was read with then, runs no extra removal and keeps its
   copies, so it ends as it would have ended.
