@@ -1495,9 +1495,9 @@ export async function runColdBenchmark(args: {
       for (let v = 0; v < 4; v++) {
         const t0 = now();
         const res = await provider.complete({
-          prompt: `Warm-up motion clip version ${v + 1} for a hanging paper lantern swaying gently in the breeze. Bones: housing, tassel. Return valid JSON.`,
+          prompt: `Warm-up motion clip version ${v + 1} for a standing fox wagging its tail gently. Bones: body, tail. Return valid JSON.`,
           seed: 9000 + v,
-          jsonSchema: directMovementJsonSchema(["housing", "tassel"]),
+          jsonSchema: directMovementJsonSchema(["body", "tail"]),
           ...(args.requestTimeoutMs !== undefined
             ? { timeoutMs: args.requestTimeoutMs }
             : {}),
@@ -1511,7 +1511,7 @@ export async function runColdBenchmark(args: {
           modelFileHash: provider.modelFileHash,
           modelSettings: args.modelSettings,
           way: "direct",
-          caseId: "warmup-lantern",
+          caseId: "warmup-fox",
           versionIndex: v,
           batchSize: 4,
           seed: 9000 + v,

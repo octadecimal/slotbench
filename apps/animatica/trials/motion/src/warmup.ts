@@ -1,11 +1,18 @@
 import { execSync, spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import sharp from "sharp";
 import { z } from "zod";
 import { readMotion, type Movement } from "@slotbench/motion";
-import { buildRig } from "@slotbench/motion/build";
+import { buildRig, type PixelPicture } from "@slotbench/motion/build";
 import {
   buildChangePrompt,
   buildDirectGenerationPrompt,
@@ -13,6 +20,7 @@ import {
   buildMoveSelectionPrompt,
   buildPairDiffPrompt,
 } from "./prompts.js";
+import { measureClipDifference, type FrameBuffer } from "./rasterizer.js";
 import {
   buildLlamaServerArgs,
   getModelSettingsForModel,
@@ -24,24 +32,11 @@ import {
   moveSelectionJsonSchema,
   pictureDiffJsonSchema,
 } from "./schemas.js";
-import {
-  scoreFourVersionsDifferVisibly,
-  validateAndRepairClip,
-} from "./scoring.js";
-import { preloadWebpPixels } from "./subjects.js";
-import type { FrameBuffer } from "./rasterizer.js";
+import { validateAndRepairClip } from "./scoring.js";
 import type { ModelSettings, SubjectDef } from "./types.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = join(HERE, "..", "..", "..", "..", "..");
-const EVIDENCE_DIR = join(
-  REPO_ROOT,
-  "docs",
-  "plans",
-  "evidence",
-  "animatica-foundation",
-  "motion-trial",
-);
+const WARMUP_ASSETS_DIR = join(HERE, "..", "warmup-assets");
 
 const { values } = parseArgs({
   options: {
@@ -54,6 +49,7 @@ const { values } = parseArgs({
       default: "C:/code/animatica-models/llama-b13368/llama-server.exe",
     },
     "state-dir": { type: "string", required: true },
+    "budget-minutes": { type: "string", default: "10" },
   },
 });
 
@@ -62,6 +58,7 @@ const modelPath = values["model-path"] ?? "";
 const mmprojPath = values["mmproj-path"];
 const baseUrl = values["base-url"];
 const stateDir = values["state-dir"] ?? "";
+const budgetMinutes = Number(values["budget-minutes"]);
 if (!modelId || !modelPath || !stateDir) {
   throw new Error("--model, --model-path, and --state-dir are required");
 }
@@ -141,10 +138,10 @@ async function callChat(args: {
   prompt: string;
   seed: number;
   temperature: number;
-  jsonSchema: Record<string, unknown>;
+  maxTokens?: number;
+  jsonSchema?: Record<string, unknown>;
   imagePaths?: string[];
 }) {
-  const sharp = (await import("sharp")).default;
   const contentParts: (
     | { type: "image_url"; image_url: { url: string } }
     | { type: "text"; text: string }
@@ -167,13 +164,21 @@ async function callChat(args: {
       model: modelId,
       seed: args.seed,
       temperature: args.temperature,
-      max_tokens: modelSettings.maxTokens,
+      max_tokens: args.maxTokens ?? modelSettings.maxTokens,
       chat_template_kwargs: { enable_thinking: modelSettings.thinking },
       messages: [{ role: "user", content: contentParts }],
-      response_format: {
-        type: "json_schema",
-        json_schema: { name: "answer", strict: true, schema: args.jsonSchema },
-      },
+      ...(args.jsonSchema
+        ? {
+            response_format: {
+              type: "json_schema",
+              json_schema: {
+                name: "answer",
+                strict: true,
+                schema: args.jsonSchema,
+              },
+            },
+          }
+        : {}),
     }),
   });
   const elapsedMs = Date.now() - t0;
@@ -185,7 +190,12 @@ async function callChat(args: {
       .array(
         z.object({
           finish_reason: z.string().optional(),
-          message: z.object({ content: z.string().optional() }).optional(),
+          message: z
+            .object({
+              content: z.string().optional(),
+              reasoning_content: z.string().optional(),
+            })
+            .optional(),
         }),
       )
       .optional(),
@@ -198,18 +208,47 @@ async function callChat(args: {
     usage: z.object({ completion_tokens: z.number().optional() }).optional(),
   });
   const data = RespSchema.parse(await res.json());
-  const content = data.choices?.[0]?.message?.content ?? "";
-  const finishReason = data.choices?.[0]?.finish_reason ?? "unknown";
+  const first = data.choices?.[0];
+  const content = first?.message?.content ?? "";
+  const reasoningContent = first?.message?.reasoning_content ?? "";
+  const finishReason = first?.finish_reason ?? "unknown";
   const tps =
     data.timings?.predicted_per_second ??
     (data.usage?.completion_tokens && elapsedMs > 0
       ? (data.usage.completion_tokens * 1000) / elapsedMs
       : null);
-  return { content, finishReason, elapsedMs, tps };
+  return { content, reasoningContent, finishReason, elapsedMs, tps };
 }
 
+const WarmupRecordSchema = z.object({
+  taskId: z.string(),
+  prompt: z.string(),
+  rawResponse: z.string(),
+  finishReason: z.string(),
+  elapsedMs: z.number(),
+  tps: z.number().nullable(),
+  error: z.string().nullable(),
+  valid: z.boolean(),
+});
+type WarmupRecord = z.infer<typeof WarmupRecordSchema>;
+
 mkdirSync(stateDir, { recursive: true });
-const tLoad0 = Date.now();
+const resultsLogPath = join(stateDir, "warmup-results.jsonl");
+const existingRecords: WarmupRecord[] = existsSync(resultsLogPath)
+  ? readFileSync(resultsLogPath, "utf8")
+      .split(/\r?\n/)
+      .filter((l) => l.trim().length > 0)
+      .map((l) => WarmupRecordSchema.parse(JSON.parse(l)))
+  : [];
+const existingById = new Map(existingRecords.map((r) => [r.taskId, r]));
+
+function saveRecord(rec: WarmupRecord) {
+  appendFileSync(resultsLogPath, JSON.stringify(rec) + "\n", "utf8");
+  existingById.set(rec.taskId, rec);
+}
+
+const turnStartMs = Date.now();
+const deadlineMs = turnStartMs + budgetMinutes * 60_000;
 
 try {
   const proc = spawn(values["llama-bin"], serverArgs, {
@@ -223,7 +262,7 @@ try {
     serverLog += c.toString("utf8");
   });
   await waitForReady(proc);
-  const loadMs = Date.now() - tLoad0;
+  const loadMs = Date.now() - turnStartMs;
   writeFileSync(join(stateDir, "llama-server.log"), serverLog, "utf8");
   const verification = await verifyLlamaServerState({
     baseUrl,
@@ -232,220 +271,396 @@ try {
   });
   const vramMb = queryGpuMemMb();
 
-  // Build calibration lantern subject (outside the fixed set).
-  const lanternPx = await preloadWebpPixels("gen-lantern");
+  // Point 3: verify thinking is actually off by asking one short question.
+  const thinkingProbe = await callChat({
+    prompt: "Reply with the single word: ready.",
+    seed: 7999,
+    temperature: 0,
+    maxTokens: 32,
+  });
+  const thinkingCheck = {
+    passed:
+      thinkingProbe.content.trim().length > 0 &&
+      thinkingProbe.reasoningContent.trim().length === 0 &&
+      !/<think>/i.test(thinkingProbe.content) &&
+      thinkingProbe.finishReason === "stop",
+    content: thinkingProbe.content,
+    reasoningContent: thinkingProbe.reasoningContent,
+    finishReason: thinkingProbe.finishReason,
+    offloadedLayers: verification.offloadedLayers,
+  };
+  if (!thinkingCheck.passed) {
+    throw new Error(
+      `Thinking-off check failed for ${modelId}: ${JSON.stringify(thinkingCheck)}`,
+    );
+  }
+
+  // Point 1: warm-up fox subject (outside fixed set, from warmup-assets/fox.webp).
+  const foxImgPath = join(WARMUP_ASSETS_DIR, "fox.webp");
+  const { data: foxRaw, info: foxInfo } = await sharp(foxImgPath)
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const foxPx: PixelPicture = {
+    width: foxInfo.width,
+    height: foxInfo.height,
+    data: new Uint8Array(foxRaw),
+  };
   const rigBuild = buildRig({
     variant: {
-      id: "gen-lantern:base",
-      assetId: "gen-lantern",
-      sourceId: "gen-lantern",
+      id: "warmup-fox:base",
+      assetId: "warmup-fox",
+      sourceId: "warmup-fox",
       crop: {
-        source: { width: lanternPx.width, height: lanternPx.height },
-        region: {
-          x: 0,
-          y: 0,
-          width: lanternPx.width,
-          height: lanternPx.height,
-        },
-        output: { width: lanternPx.width, height: lanternPx.height },
+        source: { width: foxPx.width, height: foxPx.height },
+        region: { x: 0, y: 0, width: foxPx.width, height: foxPx.height },
+        output: { width: foxPx.width, height: foxPx.height },
       },
-      pivot: { x: lanternPx.width / 2, y: lanternPx.height / 2 },
+      pivot: { x: foxPx.width / 2, y: foxPx.height / 2 },
     },
-    picture: lanternPx,
-    target: { kind: "symbol", id: "gen-lantern" },
+    picture: foxPx,
+    target: { kind: "symbol", id: "warmup-fox" },
     bones: [
       {
-        id: "housing",
-        name: "Lantern Housing",
-        joint: { x: 256, y: 120 },
-        tip: { x: 256, y: 310 },
+        id: "body",
+        name: "Fox Body",
+        joint: { x: 256, y: 260 },
+        tip: { x: 256, y: 180 },
       },
       {
-        id: "tassel",
-        name: "Lantern Tassel",
-        parentId: "housing",
-        joint: { x: 256, y: 330 },
-        tip: { x: 256, y: 450 },
+        id: "tail",
+        name: "Fox Tail",
+        parentId: "body",
+        joint: { x: 320, y: 310 },
+        tip: { x: 420, y: 270 },
       },
     ],
   });
   const rig = rigBuild.rig;
-  const lanternSubj: SubjectDef = {
-    id: "gen-lantern",
-    name: "Paper Lantern",
-    kind: "prop",
-    source: "comfyui",
-    sourceDetail: "calibration-outside-fixed-set",
-    imageRelPath: "subjects/gen-lantern.webp",
-    bbox: { x: 128, y: 60, width: 256, height: 400 },
+  const foxSubj: SubjectDef = {
+    id: "warmup-fox",
+    name: "Fox",
+    kind: "character",
+    source: "trial",
+    sourceDetail: "warmup-outside-fixed-set",
+    imageRelPath: "warmup-assets/fox.webp",
+    bbox: { x: 96, y: 80, width: 320, height: 340 },
     markedJoints: [
       {
-        id: "housing",
-        name: "Lantern Housing",
-        description: "top loop",
-        joint: { x: 256, y: 120 },
-        tip: { x: 256, y: 310 },
+        id: "body",
+        name: "Fox Body",
+        description: "torso center",
+        joint: { x: 256, y: 260 },
+        tip: { x: 256, y: 180 },
       },
       {
-        id: "tassel",
-        name: "Lantern Tassel",
-        description: "bottom tassel",
-        parentId: "housing",
-        joint: { x: 256, y: 330 },
-        tip: { x: 256, y: 450 },
+        id: "tail",
+        name: "Fox Tail",
+        description: "base of tail",
+        parentId: "body",
+        joint: { x: 320, y: 310 },
+        tip: { x: 420, y: 270 },
       },
     ],
     rig,
   };
   const textures = new Map<string, FrameBuffer>([
     [
-      "gen-lantern:base",
-      {
-        width: lanternPx.width,
-        height: lanternPx.height,
-        data: lanternPx.data,
-      },
+      "warmup-fox:base",
+      { width: foxPx.width, height: foxPx.height, data: foxPx.data },
     ],
   ]);
   const boneIds = rig.bones.map((b) => b.id);
 
-  // 1) Direct way: temp 0.2 vs temp 0.7 (4 versions each)
-  const runBatch = async (way: "direct" | "moves", temp: number) => {
+  // Point 2: three distinct requests (loop, single move, part-specific)
+  const motionRequests = [
+    {
+      id: "loop",
+      text: "looping idle breathing and gentle tail sway",
+    },
+    {
+      id: "single-move",
+      text: "hop forward once with a crisp landing",
+    },
+    {
+      id: "part-only",
+      text: "wag the Fox Tail briskly while keeping the Fox Body steady",
+    },
+  ] as const;
+
+  let stoppedByBudget = false;
+
+  const runBatch = async (
+    reqId: string,
+    reqText: string,
+    way: "direct" | "moves",
+    temp: number,
+  ) => {
     const clips: Movement[] = [];
     const tpsList: number[] = [];
     let validCount = 0;
+
     for (let v = 0; v < 4; v++) {
+      const taskId = `warmup:${modelId}:${way}:t${temp}:${reqId}:v${v}`;
       const prompt =
         way === "direct"
-          ? buildDirectGenerationPrompt(
-              lanternSubj,
-              "sway gently in a warm evening breeze",
-              v,
-            )
-          : buildMoveSelectionPrompt(
-              lanternSubj,
-              "sway gently in a warm evening breeze",
-              v,
-            );
-      const schema =
-        way === "direct"
-          ? directMovementJsonSchema(boneIds)
-          : moveSelectionJsonSchema(boneIds);
-      const r = await callChat({
-        prompt,
-        seed: 8000 + v,
-        temperature: temp,
-        jsonSchema: schema,
-      });
-      if (r.tps !== null) tpsList.push(r.tps);
-      const val = validateAndRepairClip(
-        r.content,
-        rig,
-        `w-${v}`,
-        `w-${v}`,
-        way,
-      );
-      if (val.valid && val.clip?.kind === "movement") {
-        validCount++;
-        clips.push(val.clip);
+          ? buildDirectGenerationPrompt(foxSubj, reqText, v)
+          : buildMoveSelectionPrompt(foxSubj, reqText, v);
+
+      const prev = existingById.get(taskId);
+      let rawResponse = prev?.rawResponse ?? "";
+      if (!prev) {
+        if (Date.now() >= deadlineMs) {
+          stoppedByBudget = true;
+          break;
+        }
+        const schema =
+          way === "direct"
+            ? directMovementJsonSchema(boneIds)
+            : moveSelectionJsonSchema(boneIds);
+        try {
+          const r = await callChat({
+            prompt,
+            seed: 8000 + v,
+            temperature: temp,
+            jsonSchema: schema,
+          });
+          rawResponse = r.content;
+          if (r.tps !== null) tpsList.push(r.tps);
+          const val = validateAndRepairClip(
+            r.content,
+            rig,
+            `w-${reqId}-${v}`,
+            `w-${reqId}-${v}`,
+            way,
+          );
+          const valid =
+            r.finishReason !== "length" &&
+            val.valid &&
+            val.clip?.kind === "movement";
+          saveRecord({
+            taskId,
+            prompt,
+            rawResponse: r.content,
+            finishReason: r.finishReason,
+            elapsedMs: r.elapsedMs,
+            tps: r.tps,
+            error:
+              r.finishReason === "length" ? "truncated" : (val.error ?? null),
+            valid,
+          });
+          if (valid && val.clip?.kind === "movement") {
+            validCount++;
+            clips.push(val.clip);
+          }
+        } catch (err) {
+          saveRecord({
+            taskId,
+            prompt,
+            rawResponse: "",
+            finishReason: "error",
+            elapsedMs: 0,
+            tps: null,
+            error: err instanceof Error ? err.message : "request error",
+            valid: false,
+          });
+        }
+      } else {
+        if (prev.tps !== null) tpsList.push(prev.tps);
+        const val = validateAndRepairClip(
+          rawResponse,
+          rig,
+          `w-${reqId}-${v}`,
+          `w-${reqId}-${v}`,
+          way,
+        );
+        if (prev.valid && val.valid && val.clip?.kind === "movement") {
+          validCount++;
+          clips.push(val.clip);
+        }
       }
     }
-    const differ =
-      clips.length === 4
-        ? scoreFourVersionsDifferVisibly(rig, clips, textures)
-        : { passed: false, minR: 0, minFloor: 0, pairsDiffering: 0 };
+
+    // Point 7: report R of all six pairs, not only whether they passed.
+    const pairMetrics: {
+      pair: string;
+      r: number;
+      maxFloor: number;
+      differ: boolean;
+    }[] = [];
+    if (clips.length === 4) {
+      for (let i = 0; i < 4; i++) {
+        for (let j = i + 1; j < 4; j++) {
+          const m = measureClipDifference(rig, clips[i]!, clips[j]!, textures);
+          pairMetrics.push({ pair: `${i}-${j}`, ...m });
+        }
+      }
+    }
     const meanTps =
       tpsList.length > 0
         ? tpsList.reduce((a, b) => a + b, 0) / tpsList.length
         : null;
-    return { validCount, differ, meanTps };
+    return {
+      reqId,
+      way,
+      temperature: temp,
+      validCount,
+      allSixDiffer:
+        pairMetrics.length === 6 && pairMetrics.every((p) => p.differ),
+      pairMetrics,
+      meanTps,
+    };
   };
 
-  const direct02 = await runBatch("direct", 0.2);
-  const direct07 = await runBatch("direct", 0.7);
-  const moves02 = await runBatch("moves", 0.2);
+  // Point 7: run temp 0.2 and temp 0.7 for BOTH direct and moves across all 3 requests.
+  const batches = [];
+  for (const way of ["direct", "moves"] as const) {
+    for (const temp of [0.2, 0.7]) {
+      for (const req of motionRequests) {
+        if (Date.now() >= deadlineMs) {
+          stoppedByBudget = true;
+          break;
+        }
+        batches.push(await runBatch(req.id, req.text, way, temp));
+      }
+      if (stoppedByBudget) break;
+    }
+    if (stoppedByBudget) break;
+  }
 
-  // 2) Change request (outside fixed set)
-  const baseClip: Movement = {
-    kind: "movement",
-    id: "warmup-sway",
-    name: "warmup-sway",
-    target: rig.target,
-    length: 1000,
-    strength: 1,
-    hold: 0,
-    easing: "soft",
-    bones: [
-      {
-        boneId: "tassel",
-        keys: [
-          { at: 0, pose: [0, 0, 0, 1, 1] },
-          { at: 0.5, pose: [0, 0, 0.3, 1, 1] },
-          { at: 1, pose: [0, 0, 0, 1, 1] },
-        ],
-      },
-    ],
-  };
-  const chgRes = await callChat({
-    prompt: buildChangePrompt(
-      baseClip,
-      "Make this lantern sway twice as long.",
-    ),
-    seed: 8100,
-    temperature: 0.2,
-    jsonSchema: { type: "object" },
-  });
+  // Change request (outside fixed set)
   let changeValid = false;
-  try {
-    const parsed: unknown = JSON.parse(chgRes.content);
-    const doc = readMotion({ schemaVersion: 1, rigs: [rig], clips: [parsed] });
-    const c = doc.clips[0];
-    changeValid =
-      c?.kind === "movement" && c.length >= 1800 && c.length <= 2200;
-  } catch {
-    changeValid = false;
+  const chgTaskId = `warmup:${modelId}:change`;
+  if (!existingById.has(chgTaskId) && Date.now() < deadlineMs) {
+    const baseClip: Movement = {
+      kind: "movement",
+      id: "warmup-wag",
+      name: "warmup-wag",
+      target: rig.target,
+      length: 1000,
+      strength: 1,
+      hold: 0,
+      easing: "soft",
+      bones: [
+        {
+          boneId: "tail",
+          keys: [
+            { at: 0, pose: [0, 0, 0, 1, 1] },
+            { at: 0.5, pose: [0, 0, 0.3, 1, 1] },
+            { at: 1, pose: [0, 0, 0, 1, 1] },
+          ],
+        },
+      ],
+    };
+    const chgPrompt = buildChangePrompt(
+      baseClip,
+      "Make the fox wag its tail twice as long.",
+    );
+    const chgRes = await callChat({
+      prompt: chgPrompt,
+      seed: 8100,
+      temperature: 0.2,
+      jsonSchema: { type: "object" },
+    });
+    try {
+      const parsed: unknown = JSON.parse(chgRes.content);
+      const doc = readMotion({
+        schemaVersion: 1,
+        rigs: [rig],
+        clips: [parsed],
+      });
+      const c = doc.clips[0];
+      changeValid =
+        c?.kind === "movement" && c.length >= 1800 && c.length <= 2200;
+    } catch {
+      changeValid = false;
+    }
+    saveRecord({
+      taskId: chgTaskId,
+      prompt: chgPrompt,
+      rawResponse: chgRes.content,
+      finishReason: chgRes.finishReason,
+      elapsedMs: chgRes.elapsedMs,
+      tps: chgRes.tps,
+      error: changeValid ? null : "change check failed",
+      valid: changeValid,
+    });
+  } else {
+    changeValid = existingById.get(chgTaskId)?.valid ?? false;
   }
 
-  // 3) Joints picture (outside fixed set)
-  const lanternImgPath = join(EVIDENCE_DIR, "subjects", "gen-lantern.webp");
-  const jointsRes = await callChat({
-    prompt: buildJointsPrompt(lanternSubj),
-    seed: 8200,
-    temperature: 0.2,
-    jsonSchema: jointsJsonSchema(rig.bones.map((b) => b.name)),
-    imagePaths: [lanternImgPath],
-  });
+  // Joints picture (outside fixed set: fox.webp)
   let jointsValid = false;
-  try {
-    const jParsed = z
-      .object({
-        joints: z.array(
-          z.object({ name: z.string(), x: z.number(), y: z.number() }),
-        ),
-      })
-      .parse(JSON.parse(jointsRes.content));
-    jointsValid = jParsed.joints.length >= 1;
-  } catch {
-    jointsValid = false;
+  const jointsTaskId = `warmup:${modelId}:joints`;
+  if (!existingById.has(jointsTaskId) && Date.now() < deadlineMs) {
+    const jPrompt = buildJointsPrompt(foxSubj);
+    const jointsRes = await callChat({
+      prompt: jPrompt,
+      seed: 8200,
+      temperature: 0.2,
+      jsonSchema: jointsJsonSchema(rig.bones.map((b) => b.name)),
+      imagePaths: [foxImgPath],
+    });
+    try {
+      const jParsed = z
+        .object({
+          joints: z.array(
+            z.object({ name: z.string(), x: z.number(), y: z.number() }),
+          ),
+        })
+        .parse(JSON.parse(jointsRes.content));
+      jointsValid = jParsed.joints.length >= 1;
+    } catch {
+      jointsValid = false;
+    }
+    saveRecord({
+      taskId: jointsTaskId,
+      prompt: jPrompt,
+      rawResponse: jointsRes.content,
+      finishReason: jointsRes.finishReason,
+      elapsedMs: jointsRes.elapsedMs,
+      tps: jointsRes.tps,
+      error: jointsValid ? null : "joints check failed",
+      valid: jointsValid,
+    });
+  } else {
+    jointsValid = existingById.get(jointsTaskId)?.valid ?? false;
   }
 
-  // 4) Picture pair (outside fixed set)
-  const palmImgPath = join(EVIDENCE_DIR, "subjects", "gen-palm.webp");
-  const pairRes = await callChat({
-    prompt: buildPairDiffPrompt("calibration pair"),
-    seed: 8300,
-    temperature: 0.2,
-    jsonSchema: pictureDiffJsonSchema,
-    imagePaths: [lanternImgPath, palmImgPath],
-  });
+  // Picture pair (outside fixed set: mascot-before.webp vs mascot-after.webp)
   let pairValid = false;
-  try {
-    const pParsed = z
-      .object({ changes: z.array(z.string()) })
-      .parse(JSON.parse(pairRes.content));
-    pairValid = pParsed.changes.length >= 1;
-  } catch {
-    pairValid = false;
+  const pairTaskId = `warmup:${modelId}:pair`;
+  if (!existingById.has(pairTaskId) && Date.now() < deadlineMs) {
+    const mascotBeforePath = join(WARMUP_ASSETS_DIR, "mascot-before.webp");
+    const mascotAfterPath = join(WARMUP_ASSETS_DIR, "mascot-after.webp");
+    const pPrompt = buildPairDiffPrompt("Mascot");
+    const pairRes = await callChat({
+      prompt: pPrompt,
+      seed: 8300,
+      temperature: 0.2,
+      jsonSchema: pictureDiffJsonSchema,
+      imagePaths: [mascotBeforePath, mascotAfterPath],
+    });
+    try {
+      const pParsed = z
+        .object({ changes: z.array(z.string()) })
+        .parse(JSON.parse(pairRes.content));
+      pairValid = pParsed.changes.length >= 1;
+    } catch {
+      pairValid = false;
+    }
+    saveRecord({
+      taskId: pairTaskId,
+      prompt: pPrompt,
+      rawResponse: pairRes.content,
+      finishReason: pairRes.finishReason,
+      elapsedMs: pairRes.elapsedMs,
+      tps: pairRes.tps,
+      error: pairValid ? null : "pair check failed",
+      valid: pairValid,
+    });
+  } else {
+    pairValid = existingById.get(pairTaskId)?.valid ?? false;
   }
 
   const report = {
@@ -453,10 +668,9 @@ try {
     loaded: true,
     loadMs,
     vramMb,
-    verification,
-    direct02,
-    direct07,
-    moves02,
+    thinkingCheck,
+    stoppedByBudget,
+    batches,
     changeValid,
     jointsValid,
     pairValid,
