@@ -1004,9 +1004,9 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
           </div>}
         </div>
         {open && <div className="conversation-card-links">
-          <Button tone="quiet" onClick={() => jump('Inspector', pair, viewedMethod?.member.jobId)}>Method details</Button>
+          <Button tone="quiet" size="small" onClick={() => jump('Inspector', pair, viewedMethod?.member.jobId)}>Method details</Button>
           {scene.hierarchy.elements.some(layer => layer.id === group.request.elementId) &&
-            <Button tone="quiet" onClick={() => {
+            <Button tone="quiet" size="small" onClick={() => {
               if (selected !== group.request.elementId) select(group.request.elementId);
             }}>Select {scene.hierarchy.elements.find(layer => layer.id === group.request.elementId)?.name}</Button>}
         </div>}

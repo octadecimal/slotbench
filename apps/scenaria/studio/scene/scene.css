@@ -164,16 +164,18 @@
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: flex-start;
   gap: 10px;
   color: var(--muted);
   background: var(--chrome);
   border: 0;
   border-inline: 1px solid var(--line);
   border-radius: 0;
+  line-height: 20px;
   overflow: hidden;
 }
 .workbench-rail.button:hover { background: var(--row-hover); color: var(--text); }
-.workbench-rail:hover span { color: var(--color-muted); }
+.workbench-rail.button:hover span { color: var(--color-muted); }
 .workbench-rail > :is(strong, span) { writing-mode: vertical-rl; }
 .workbench-rail strong { letter-spacing: .02em; }
 .workbench-rail-attention {
@@ -210,9 +212,12 @@
   gap: 8px;
   padding: 10px 14px;
   border-radius: 0;
+  color: var(--color-foreground);
   font-weight: 700;
+  line-height: 20px;
   text-align: left;
 }
+.workbench-section.button:hover { background: var(--color-raised-hover); }
 .workbench-section.placement {
   border: 0;
   border-top: 1px solid var(--line);
@@ -323,7 +328,8 @@
   .workbench-bar .brand-mark { display: none; }
   .workbench-bar .button, .workbench-tools summary { padding-inline: 4px; }
 }
-.workbench .comparison-return { min-height: 28px; padding: 0 8px; font-size: 12px; }
+@media (min-width: 641px) { .comparison-return.button { --control-height: 28px; } }
+.workbench .comparison-return.button { padding: 0 var(--space-12); font-size: var(--text-body); }
 .comparison-return kbd {
   margin-left: 2px;
   padding: 0 5px;

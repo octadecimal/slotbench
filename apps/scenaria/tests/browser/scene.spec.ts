@@ -922,3 +922,29 @@ test('phone workbench bar keeps every control inside the viewport and uncovered'
     }
   }
 });
+
+test('layer rows align left without clipping and mark selection on the left', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const row = page.locator('.layer-list .scene-layer > .button').first();
+  await row.click();
+  await expect(row).toHaveAttribute('aria-pressed', 'true');
+  const metrics = await row.evaluate(node => {
+    const rowBox = node.getBoundingClientRect();
+    const mark = node.querySelector('.layer-mark')!;
+    const markBox = mark.getBoundingClientRect();
+    const name = node.querySelector('.workbench-layer-name')!;
+    const nameStyle = getComputedStyle(name);
+    return {
+      iconOffset: markBox.left - rowBox.left,
+      lineHeight: parseFloat(nameStyle.lineHeight),
+      scrollHeight: name.scrollHeight,
+      clientHeight: name.clientHeight,
+      boxShadow: getComputedStyle(node).boxShadow,
+    };
+  });
+  expect(metrics.iconOffset).toBeLessThanOrEqual(12);
+  expect(metrics.lineHeight).toBeGreaterThanOrEqual(18);
+  expect(metrics.scrollHeight).toBeLessThanOrEqual(metrics.clientHeight + 1);
+  expect(metrics.boxShadow).toContain('2px 0px');
+  expect(metrics.boxShadow).not.toContain('-2px');
+});

@@ -134,6 +134,10 @@ body:has(.scenaria) { margin: 0; }
 }
 .layer-list { list-style: none; padding: 3px 7px; margin: 0; }
 .layer-list .layer-list { padding: 0 0 0 13px; }
+.layer-list .button {
+  justify-content: flex-start;
+  line-height: 20px;
+}
 .layer-list button {
   width: 100%;
   display: flex;

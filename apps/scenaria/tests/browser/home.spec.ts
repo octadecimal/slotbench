@@ -1786,6 +1786,7 @@ test('phone home keeps Generate concept and its caption on single lines', async 
     const caption = page.locator('.prompt-actions > span');
     await expect(generate).toBeInViewport({ ratio: 1 });
     expect((await generate.boundingBox())!.height, `button at ${width}px`).toBeLessThanOrEqual(45);
+    expect(await generate.evaluate(node => getComputedStyle(node).opacity)).toBe('1');
     expect((await caption.boundingBox())!.height, `caption at ${width}px`).toBeLessThanOrEqual(24);
   }
 });

@@ -188,7 +188,8 @@ test('corrects an opening and a subject in source pixels at two zoom levels', as
   }
 });
 
-test('phone concept review keeps signed-in header on one 48px row at 390px and keeps focus clearance at 360px', async ({ page }) => {
+// 44px phone buttons (Slice 2) + 6px top/bottom focus-ring padding (Slice 1) + 1px border = 57px; Slice 5 redraws this bar.
+test('phone concept review keeps signed-in header on one 57px row at 390px and keeps focus clearance at 360px', async ({ page }) => {
   const demo = await homePreview(0);
   try {
     await page.setViewportSize({ width: 390, height: 844 });
