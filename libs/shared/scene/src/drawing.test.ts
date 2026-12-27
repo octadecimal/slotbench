@@ -255,12 +255,6 @@ describe("worked hand calculations", () => {
     });
     s.layouts.portrait!.placements["reels"] = place(0, 0);
 
-    const variantBySym = {
-      "sym.dot": "sym-dot-1",
-      sym_tall: "sym-tall-1",
-      "sym-big": "sym-big-1",
-      sym_scatter: "sym-scatter-1",
-    } as const;
     const expectedIdsByOffset = [
       [
         "sym-dot-1",
@@ -334,6 +328,9 @@ describe("worked hand calculations", () => {
       expect(ownReels).toHaveLength(9);
       expect(ownShadows).toHaveLength(9);
       expect(ownReels.map((sp) => sp.imageId)).toEqual(expectedIdsByOffset[oi]);
+      expect(ownShadows.map((sp) => sp.imageId)).toEqual(
+        expectedIdsByOffset[oi]!.map((id) => id.replace(/-1$/, "-sh-1")),
+      );
       for (let row = 0; row < 3; row++) {
         for (let col = 0; col < 3; col++) {
           const sp = ownReels[row * 3 + col]!;
@@ -345,9 +342,15 @@ describe("worked hand calculations", () => {
           });
           expect(pivot.x).toBeCloseTo(cx, 10);
           expect(pivot.y).toBeCloseTo(cy, 10);
+          const shadow = ownShadows[row * 3 + col]!;
+          const shadowPivot = transformPoint(
+            shadow.transform,
+            s.variants.find((v) => v.id === shadow.imageId)!.pivot,
+          );
+          expect(shadowPivot.x).toBeCloseTo(cx, 10);
+          expect(shadowPivot.y).toBeCloseTo(cy, 10);
         }
       }
-      expect(variantBySym["sym.dot"]).toBe("sym-dot-1");
 
       // Mask keeps landscape size (320x180) and takes the same relative transform
       const firstReel = ownReels[0]!;
@@ -529,9 +532,11 @@ describe("picture order, tints, and warnings", () => {
     expect(
       spinBonus.sprites.find((sp) => sp.elementId === "frame-shadow")!.tint,
     ).toBe("#101820");
-    for (const sh of spinBonus.sprites.filter(
+    const bonusShadows = spinBonus.sprites.filter(
       (sp) => sp.kind === "symbolShadow",
-    )) {
+    );
+    expect(bonusShadows.filter((sp) => !sp.extra)).toHaveLength(9);
+    for (const sh of bonusShadows) {
       expect(sh.tint).toBe("#ffffff");
     }
 
