@@ -219,6 +219,20 @@ in `missing`, and the editor then asks again. A repeated confirmation that start
 nothing isn't checked, so a lost reply can be recovered. One that names another
 method than the approval is refused with 409.
 
+A finished scene that shows a split can be split again. Under `/projects/:project`:
+
+- POST `/splits` with `{ requestId, method }` queues a `splitAgain` job for the
+  scene's approved concept and returns it. A missing model answers 409 as
+  above, and so does a second split while one is going. An app that doesn't split,
+  or a scene without a split, answers 400. The scene stays as it is.
+- GET `/splits` returns `splits`, every finished one from the oldest, and `last`,
+  how the scene last showed its Frame and Panel.
+
+To show one, send the `SwapSplit` edit that
+[swapTo](../../../libs/scenaria/scene/swap.ts) makes from that answer to
+`/commands`. The server refuses it unless every layer and the mask are those of
+one finished split of this project.
+
 Dispatch concept jobs to [conceptHandler](../worker/concepts.ts) with the
 trusted concept provider. Use the layer provider only for layer operations.
 In the build handler call [currentApproval](../../../libs/scenaria/concepts/index.ts)

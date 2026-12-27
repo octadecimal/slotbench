@@ -59,6 +59,15 @@ the pictures it was given, so backup and restore carry them. The scene's
 `grid.maskId` is the reel mask. It also marks a split scene, where the server
 refuses to change one layer's artwork alone.
 
+### Splitting again
+
+A `splitAgain` job runs the same stages with the same checks and retries on a
+finished scene's concept, with new seeds. Its last step saves the layers and a
+`{ kind: 'split', split }` result, and never changes the scene. Whatever needs
+every finished split reads `savedSplits` in
+[the jobs library](../../../libs/scenaria/jobs/index.ts), which has the build's
+first.
+
 ## Build and review
 
 Without a way to split, confirmation pins `flux-scenery/v1` for the clean background and

@@ -1736,7 +1736,9 @@ Everything stays as recorded above in the hosted app, on scenes built before
 Slice 8, and for a plan with props that was approved before it.
 
 `split-scene 1` to `8` are the journeys, in order, in
-[`split-scene.spec.ts`](../../apps/scenaria/tests/browser/split-scene.spec.ts).
+[`split-scene.spec.ts`](../../apps/scenaria/tests/browser/split-scene.spec.ts), and
+`split-again 1` to `5` those in
+[`split-again.spec.ts`](../../apps/scenaria/tests/browser/split-again.spec.ts).
 
 ### Changed
 
@@ -1758,10 +1760,24 @@ Slice 8, and for a plan with props that was approved before it.
 | `build-stopped-after-save` | The scene stays. "Review incomplete. Keep editing, and compare the layers with the approved concept." Cancelling there still leaves only "Cancellation requested". | Owner | `split-stops.test` |
 | `scene-layers` | "Foreground", "Reels" with "Frame", "Runtime reels" and "Panel", and "Background". Without a separate frame, "Frame" and "Panel" are missing and the background is flagged. | Plan | `split-scene 1`, `4` |
 | `scene-reels` | Only the reel mask cuts the symbols. | Plan | `split-build.test`; `reels.test` |
-| `flag-stays` | Stays for every flag. The warning that the grid doesn't fit isn't a flag, and goes once it fits. | Owner | `reels.spec` |
+| `flag-stays` | Stays for every flag, as long as the scene shows the split that raised it. The warning that the grid doesn't fit isn't a flag, and goes once it fits. | Owner, Plan | `reels.spec`; `split-again 2` |
+| `scene-lock` | Also asks before another split is used, if a layer's or group's artwork is locked, or if a Frame or Panel that would leave has any lock. | Plan | `split-again 3`; `split-again.test`: "settings, locks and pivots" |
+| `scene-undo` | Using another split is one step. | Plan | `split-again 1`; `split-again.test`: "a scene is split again" |
+| `scene-history` | A version that shows another split starts with "Every layer · Use another split of the picture". | Plan | `split-again 3`; `split-again.test`: "settings, locks and pivots" |
+| `scene-save-reopen` | Every finished split stays listed too, and can be brought back. | Plan | `split-again 2` |
 
 One new flag, on the background: "The frame couldn’t be separated, so it stays in
 the background. The reels still play inside it." (`split-scene 4`).
+
+New since Slice 8a, only in the local app:
+
+| Name | What the artist can do | Proof |
+| --- | --- | --- |
+| `split-again` | "Split again" asks "How to split the picture", with the way in use chosen. The scene stays, and can be edited, while Chat shows the stages. A refused, failed or cancelled split changes nothing, and Chat says why. One runs at a time. | `split-again 1`, `4`; `split-again.test`: "a refused, failed, cancelled or interrupted split"; `split-api.test`: "the local app splits a finished scene again" |
+| `split-compare` | "Compare splits" shows the scene and any finished split, both with the artist's placement. "Spin both" and "Show in both" change only this view. They go one above the other where that makes them larger. | `split-again 1`, `2`, `4` |
+| `split-apply` | "Apply" swaps every layer and the reel mask at once. Names, places, sizes, pivots, order, visibility, locks and the grid stay. It works only on the scene that was compared. | `split-again 1`, `3`; `split-again.test`: "a swap has to be one finished split" |
+| `split-layers` | A Frame or Panel that only the new split has comes in beside the reels, visible and unlocked. One it lacks leaves, and comes back later as the scene last showed it. | `split-again 2`; `split-again.test`: "a Frame and Panel" |
+| `split-words` | A scene painted from words can't be split again, and says so when nothing is selected. | `split-again 5` |
 
 ### Dropped
 
@@ -1771,8 +1787,8 @@ the background. The reels still play inside it." (`split-scene 4`).
 | `review-prop-overlap` | No prop has a region. | Owner |
 | `review-rail-room`, and the part of `review-invalid-plan` about the frame's region | The plan has no frame region. | Owner |
 | `flag-rail-gap`, `flag-rail-restored`, `flag-rail-missing`, `flag-glow-clip` | The frame and objects are the concept's own. | Plan |
-| `scene-artwork-variant` | It would mix the layers of two splits. The server refuses it too (`split-stops.test`). | Owner |
-| `repair-retry-frame`, `repair-retry-background` | One layer painted again wouldn't match the others. The server refuses it too (`split-stops.test`). Slice 8a splits the whole picture again, and Slices 9 and 9a repair an edge or a hidden area. | Plan |
+| `scene-artwork-variant` | It would mix the layers of two splits. The server refuses it too (`split-stops.test`). `split-apply` swaps all of them instead. | Owner |
+| `repair-retry-frame`, `repair-retry-background` | One layer painted again wouldn't match the others. The server refuses it too (`split-stops.test`). `split-again` splits the whole picture again, and Slices 9 and 9a repair an edge or a hidden area. | Plan |
 
 ### Only on scenes with props
 
@@ -1791,6 +1807,5 @@ three-layer scene it returns with Slice 9a.
 other checks of `review-invalid-plan`, `build-first-scene`,
 `build-scene-unavailable`, `build-controls`, `build-interrupted`,
 `build-chat-requests`, `build-states`, `build-edit-plan`, `build-once`,
-`scene-select`, `scene-move-resize`, `scene-hide-order`, `scene-lock`,
-`scene-undo`, `scene-solo`, `scene-compare-concept`, `scene-save-reopen`,
-`scene-history`, `scene-pivot`, `scene-tour` and `flag-compare`.
+`scene-select`, `scene-move-resize`, `scene-hide-order`, `scene-solo`,
+`scene-compare-concept`, `scene-pivot`, `scene-tour` and `flag-compare`.

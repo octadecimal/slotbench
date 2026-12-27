@@ -1,5 +1,6 @@
 // Splitting a finished scene's picture again, comparing the splits and swapping them.
 import { expect, test, type Page } from '@playwright/test';
+import { z } from 'zod';
 import { journeyPreview } from '../journey-preview.ts';
 
 type Stack = Awaited<ReturnType<typeof journeyPreview>>;
@@ -12,13 +13,17 @@ test.use({ viewport: { width: 1680, height: 1000 }, actionTimeout: 30_000 });
 test.setTimeout(150_000);
 test.describe.configure({ mode: 'parallel' });
 
-async function builtScene(page: Page, stack: Stack, method = 'Combined') {
+async function concept(page: Page, stack: Stack) {
   await page.goto(stack.origin);
   await page.getByLabel('Username').fill('artist');
   await page.getByLabel('Password').fill('test');
   await button(page, 'Sign in').click();
   await page.getByLabel('Scene prompt').fill('A harbor at night. On the left, a diving bell. On the right, a coil of rope.');
   await button(page, 'Generate concept').click();
+}
+
+async function builtScene(page: Page, stack: Stack, method = 'Combined') {
+  await concept(page, stack);
   await button(page, 'Build Scene').first().click();
   await page.getByRole('radio', { name: method, exact: true }).check();
   await button(page, 'Confirm build').click();
@@ -204,6 +209,27 @@ test('a missing model and a refused split say why, and the scene stays', async (
     await button(page, 'Show Inspector').click();
     await button(page, 'Apply').first().click();
     await expect.poll(() => maskOf(stack)).not.toBe(first);
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});
+
+test('a scene painted from words says why its picture can’t be split again', async ({ page }) => {
+  const stack = await journeyPreview();
+  try {
+    // The local app also opens scenes from before the split.
+    await page.route('**/session', async route => {
+      const response = await route.fetch();
+      if (route.request().method() === 'DELETE') return route.fulfill({ response });
+      await route.fulfill({ response, json: { ...z.looseObject({}).parse(await response.json()), splitMethods: true } });
+    });
+    await concept(page, stack);
+    await button(page, 'Build Scene').first().click();
+    await button(page, 'Confirm build').click();
+    await expect(page.getByText('This scene’s layers were painted from words, so its picture can’t be split again. A new project can use the new build.'))
+      .toBeVisible({ timeout: 60_000 });
+    for (const name of ['Split again', 'Compare splits']) await expect(button(page, name)).toHaveCount(0);
   } finally {
     await page.close();
     await stack.close();
