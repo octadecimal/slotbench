@@ -1,6 +1,6 @@
 # Slotbench landing page: a page for each product
 
-**Status:** active
+**Status:** complete
 **Area:** Shared
 
 Proposed on Dec 26, 2026 from a prototype the owner approved. Merging this plan authorized Slice 1. The owner authorized Slice 2 on Dec 27, 2026.
@@ -38,16 +38,18 @@ Rules:
 
 ### Slice 2: Phone-sized clips and a recording script
 
-- **Status:** authorized on Dec 27, 2026
+- **Status:** merged in #768
 - **Merge:** on green
 - **Depends on:** Slice 1
 - **Touches:** `apps/site/**`
 
-Picked for a build by the user on Dec 27, 2026.
+Screens narrower than 700 px load a phone-sized poster and clip for each product, recorded at a 444 px viewport. `site:record` makes the clips frame by frame from the public sign-in pages, without counting as a visit. The slice also fixed a player bug from the first release: in Chromium, turning on reduced motion while a clip played didn't stop it.
 
-**Outcome** The carousel text is readable on a phone, and the clips can be made again when a product's carousel changes.
+Rules:
 
-A script records each product's public sign-in page, without signing in, at a wide and a phone size. The page serves the phone set to narrow screens. The first release's clips are recordings of the wide carousels, whose text is small at 390 px. The build keeps pictures of the first release beside the phone set for the owner.
+- Serve phone-sized clips (`<id>-phone.mp4`) and posters (`<id>-phone.jpg`) at `max-width: 699.98px`, and choose the clip size once per page visit when first needed.
+- Don't read the reduced-motion setting while a clip plays. Chromium then drops its change event.
+- Keep the approved wide clips (`<id>.mp4`) untouched and exclude only the 390 px picture rectangles in `site:compare`.
 
 ## Considered and set aside
 
