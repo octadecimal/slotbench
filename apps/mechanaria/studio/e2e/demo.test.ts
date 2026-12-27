@@ -25,6 +25,8 @@ declare global {
 }
 
 const client = join(repository, "apps/mechanaria/client");
+/** CI has no graphics card, so a page takes longer than the usual five seconds. */
+const slow = expect.configure({ timeout: 30_000 });
 
 /** The game's server, on the copy. It plays one losing round after each start. */
 async function startGameServer(copy: string, data: string, port: number) {
@@ -95,8 +97,8 @@ async function startClient(copy: string, serverPort: number) {
 
 /** Waits for the client to run the game, which it does only after its checks. */
 async function runs(page: Page) {
-  await expect(page.getByRole("progressbar")).toHaveCount(0);
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  await slow(page.getByRole("progressbar")).toHaveCount(0);
+  await slow(page.getByRole("alert")).toHaveCount(0);
   // The same module as the page's own, so the same game. After a change of a file, the
   // page names it with a time.
   const entry = await page
@@ -171,11 +173,11 @@ test("a setting saved with edit shows in the demo client after a reload", async 
     const stagger = studioPage
       .getByRole("complementary", { name: "Inspector" })
       .getByRole("spinbutton", { name: "Time between stops" });
-    await expect(stagger).toHaveValue("140");
+    await slow(stagger).toHaveValue("140");
     await stagger.fill("2000");
     await stagger.press("Enter");
     await studioPage.keyboard.press("Control+s");
-    await expect(
+    await slow(
       studioPage.getByRole("status").filter({ hasText: /^Saved$/ }),
     ).toBeVisible();
 
