@@ -47,7 +47,7 @@ You describe a game, its grid and its symbols. Scenaria paints three concepts an
 
 ### What starts first
 
-**You released Slices 1 to 11, with 2a and 2b,** on Dec 27. They can be built without another answer. Slices 1, 2a and 2b come first. The live site changes only after your answer to question 1. The local app stops painting from words when Slice 1 merges. The pond's test in Slice 1, and Slices 2a and 3, wait until the graphics card is free, and Slice 2b waits for 2a's pictures. The brainstorm's run goes first.
+**You released Slices 1 to 11, with 2a and 2b,** on Dec 27. They can be built without another answer. Slices 1, 2a and 2b come first. The live site changes only after your answer to question 1. The local app stops painting from words when Slice 1 merges. The pond's splits and the memory check of Slice 1, and the real pictures of Slices 2a and 3, wait until the graphics card is free. The brainstorm's run goes first. Their tools can be built now. Slice 2b waits until 2a's new words are the default.
 
 ### What you must decide, in this order
 
@@ -235,7 +235,7 @@ Licenses were read on Dec 27, 2026. This is a reading, not legal advice. Sizes a
 
 ## What can start together
 
-- **At once:** Slices 1 and 9, and Slices 2a and 3 when the graphics card is free. **After Slice 1:** Slice 2. **After Slice 2a:** Slice 2b. Slices 2a and 2b touch the worker's concepts, and Slices 1, 2 and 2b share pages with Slice 5 of the shared interface. The later one rebases, and the live fix waits for none of them.
+- **At once:** Slices 1, 2a, 3 and 9. The real pictures of Slices 1, 2a and 3 wait until the graphics card is free. **After Slice 1:** Slice 2. **After Slice 2a:** Slice 2b. Slices 2a and 2b touch the worker's concepts, and Slices 1, 2 and 2b share pages with Slice 5 of the shared interface. The later one rebases, and the live fix waits for none of them.
 - **After the format plan's Slice 2:** Slice 11. **After its Slice 4 as well:** Slice 4. Then Slices 5 and 6 in order, with Slices 7 and 8 beside them. Both lines touch `libs/scenaria/revisions/index.ts`, and the later one rebases.
 - **After the shared interface's Slices 3 and 4:** Slice 10. All screens wait for those two as well. They own `apps/scenaria/studio`, and new tests here are new files.
 - **After Slice 3:** Slices 12 and 13. **The main line** is then Slices 14, 15, 16 and 17. It comes before every slice on logo, symbols, panels and looks.
@@ -271,7 +271,7 @@ New tests use made-up scenes, above all the format plan's `whole-game.json`. No 
 - **Before the switch, the owner sees the garden pond.** `apps/scenaria/tools/trial-layers.ts` takes an existing concept and runs today's way and all three splits, with no new code. Nothing bounds the pond's reels at the bottom, which today's reel area allows. Its opening is close to the smallest that is accepted, so a refusal is possible, and it is written down.
 - D15, D55 and Decision 8 of the earlier plan are updated. The switch is a server step: worker first, then the API. If something goes wrong later, picture making there is switched off with today's setting. It does not go back to painting from words, and every scene stays.
 
-**Verify** With the settings off, the live site is as today. With them on and a stand-in for the image host: all three methods, a missing model, a rejected reel area, a waiting job without a method, and backup and recovery. A guest and a second account see no split and are refused. The words for an unchecked model are right in both apps. Turning on the split turns on no redesign. The test that a plan with props still builds from words in the local app is turned around. The worker stays below its 1 GB with one real build. After the switch the owner makes one garden scene on the live site.
+**Verify** With the settings off, the live site is as today. With them on and a stand-in for the image host: all three methods, a missing model, a rejected reel area, a waiting job without a method, and backup and recovery. A guest and a second account see no split and are refused. The words for an unchecked model are right in both apps. Turning on the split turns on no redesign. The test that a plan with props still builds from words in the local app is turned around. Before the switch, one real build shows that the worker stays below its 1 GB. After the switch the owner makes one garden scene on the live site.
 
 ### Slice 2: Start again from a finished concept
 
@@ -296,7 +296,7 @@ New tests use made-up scenes, above all the format plan's `whole-game.json`. No 
 
 **What waits.** The words and the comparison tool can be built now.
 
-- **For its pictures:** the graphics card is free, after the brainstorm's run. The slice merges only after its pictures have decided the words.
+- **For its pictures:** the graphics card is free, after the brainstorm's run. The slice merges only after its pictures and real splits have made the new words the default.
 - **For the live site:** the owner has seen the comparison and gives the word for the worker's update, which can be the one of Slice 1.
 
 **Outcome** Today's concept request asks for a reel area with a clear edge on all four sides (Decision 19). **Changes for members** New concepts have a plain, empty panel where the reels go. Finished concepts stay as they are.
@@ -338,7 +338,7 @@ New tests use made-up scenes, above all the format plan's `whole-game.json`. No 
 - **Merge:** on green
 - **Touches:** `apps/scenaria/tools/trial-whole-game.ts`, `docs/plans/scenaria-whole-game.md`
 
-**What waits.** The tool can be built now, against a stand-in for the image host. For every real picture, the graphics card is free, after the brainstorm's run. The slice is done only when its results are in this plan.
+**What waits.** The tool can be built now, against a stand-in for the image host. For every real picture, the graphics card is free, after the brainstorm's run. The slice merges only with its results in this plan.
 
 **Outcome** The owner sees on one page whether models with a fitting license can make a whole game, and one set is proposed. **Changes for members** None. The app never imports the tool.
 
