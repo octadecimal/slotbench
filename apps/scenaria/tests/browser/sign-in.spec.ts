@@ -185,10 +185,14 @@ test('carousel keeps the outgoing scene playing through the fade and replays it 
   expect(await sway.evaluate(node => node.isConnected)).toBe(true);
   expect(await animations()).toEqual(['running']);
   expect(await idle.evaluate(node => node.isConnected)).toBe(false);
-  await expect.poll(animations).toEqual([]);
+  // Once the fade ends, a still copy waits for the slide's next turn.
+  await expect.poll(() => sway.evaluate(node => node.isConnected)).toBe(false);
+  const waiting = await layers.locator('.scn-sway').elementHandle();
+  expect(await waiting.evaluate(node => node.getAnimations().length)).toBe(0);
 
   await tab(page, 2).click();
-  expect(await sway.evaluate(node => node.isConnected)).toBe(false);
+  expect(await waiting.evaluate(node => node.isConnected)).toBe(false);
+  expect(await layers.locator('.scn-sway').evaluate(node => node.getAnimations().length)).toBe(1);
   await expectSlide(page, 2);
   await expect(layers).toHaveCSS('opacity', '1');
 

@@ -100,16 +100,19 @@ describe("SignInCarousel", () => {
     );
   });
 
-  it("keeps the outgoing scene playing through the fade and replays it on return", () => {
+  it("keeps the outgoing scene playing through the fade and replays it on return", async () => {
     vi.useFakeTimers();
     createControllableReducedMotion(false);
 
     const { container } = render(<SignInCarousel />);
     const reels = container.querySelector('.car-slide[data-slide="0"]')!;
     const targets = container.querySelector('.car-slide[data-slide="1"]')!;
+    let endFade = () => {};
     const fade = {
       transitionProperty: "opacity",
-      finished: new Promise<void>(() => {}),
+      finished: new Promise<void>((resolve) => {
+        endFade = resolve;
+      }),
     };
     Object.assign(reels, { getAnimations: () => [fade] });
     Object.assign(targets, { getAnimations: () => [fade] });
@@ -128,6 +131,15 @@ describe("SignInCarousel", () => {
     expect(reels).toHaveClass("on");
     expect(reels).not.toHaveClass("leaving");
     expect(container.querySelectorAll(".car-slide.leaving")).toHaveLength(1);
+
+    const leaving = targets.firstElementChild;
+    await act(async () => {
+      endFade();
+      await fade.finished;
+    });
+
+    expect(container.querySelectorAll(".car-slide.leaving")).toHaveLength(0);
+    expect(targets.firstElementChild).not.toBe(leaving);
   });
 
   it("supports tab clicks and Arrow/Home/End keys with polite manual announcements", () => {
