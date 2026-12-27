@@ -217,7 +217,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       select(selected);
       review({ kind: 'splits' });
     } });
-  const edge = splits.isSplit ? repairLayer(element) : undefined;
+  const edge = splits.known ? repairLayer(element) : undefined;
   const whole = { x: 0, y: 0, ...scene.layouts.landscape.size };
   // A drawn result: its request, and both versions placed in the room it was painted in.
   const drawn = mode?.kind === 'candidate' && !mode.redesign ? mode.item.artwork.settings?.operation : undefined;
@@ -1038,7 +1038,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       </>;
       })()}
         {!account.generationDisabled && element?.kind !== 'prop' && <p>{scene.hierarchy.elements.some(e => e.kind === 'prop')
-          ? 'Select a prop to refine it.' : splits.isSplit ? `Select the Foreground${scene.hierarchy.elements.some(e => e.kind === 'frame')
+          ? 'Select a prop to refine it.' : splits.known ? `Select the Foreground${scene.hierarchy.elements.some(e => e.kind === 'frame')
             ? ', the Frame' : ''} or Runtime reels to refine its edge.` : 'This scene has no props to refine.'}</p>}
       </div>}</> : undefined,
       destination: navigation && { side: navigation.side, reveal: pane => {

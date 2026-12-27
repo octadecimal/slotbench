@@ -344,7 +344,9 @@ export function useSplits({ scene, controller, document, snapshot, entries, read
     </div>
   </div>;
   return {
-    inspection, inspector, controls, compare, saving, isSplit,
+    inspection, inspector, controls, compare, saving,
+    /** Whether the split that made the shown layers is saved, so that an edge can be corrected. */
+    known: !!inUse,
     candidates: repairsOf, refined, restoring: restoring || applying, restore: () => { void restore(); },
     toolbar: offered && <>
       <Button disabled={!ready || running} title={running ? 'A split is still going. Follow it in Chat.' : 'Split the approved concept into layers again'}
