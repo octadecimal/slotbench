@@ -3,6 +3,7 @@ import { findArtwork, hasFile } from '../../../libs/scenaria/artwork/index.ts';
 import { conceptWorkflow } from '../../../libs/scenaria/concepts/index.ts';
 import { ConceptDraft } from '../../../libs/scenaria/contracts/concepts.ts';
 import { ConceptRequest, FrozenApproval, JobPayload, JobResult, ProjectEvent } from '../../../libs/scenaria/contracts/jobs.ts';
+import type { PickChoice } from '../../../libs/scenaria/contracts/tries.ts';
 import {
   MissingReference, requestMessage, savedRepairs, savedSplits, validateTriesResult,
 } from '../../../libs/scenaria/jobs/index.ts';
@@ -97,6 +98,9 @@ export function validateJournal(tx: Snapshot, projects: Index, revisions: Index)
     UNION ALL SELECT id FROM worker_jobs WHERE job ->> '$.payload.kind' IN ('retryElement','splitAgain','repairSplit','step')
   `).map(row => String(row.job)));
   const latest = new Map<string, string>();
+  const stepPicks = new Map<string, PickChoice | null>();
+  const publishedPicks = new Map<string, PickChoice>();
+  const chatPicks = new Map<string, PickChoice>();
   // project_chat references (project, sequence). Compare its original entry with
   // the typed event so neither copy can silently redirect a retry or selection.
   for (const row of tx.all(`SELECT e.project,e.sequence,e.payload,c.entry FROM event_journal e
@@ -135,6 +139,13 @@ export function validateJournal(tx: Snapshot, projects: Index, revisions: Index)
       if (event.type === 'result') {
         validateResult(tx, project, event.result, revisions, getJob(tx, project, event.jobId));
         results.set(event.jobId, event.result);
+        if (event.result.kind === 'tries' && event.result.pick) {
+          if (!isDeepStrictEqual(event.result.pick.replaces, stepPicks.get(event.jobId) ?? null)) {
+            throw new RecoveryError('Pick replacement does not match prior pick');
+          }
+          stepPicks.set(event.jobId, event.result.pick.choice);
+          publishedPicks.set(`${event.jobId}:${event.result.pick.requestId}`, event.result.pick.choice);
+        }
       }
       if (event.type !== 'chat') continue;
       const job = getJob(tx, project, event.jobId)!;
@@ -196,6 +207,7 @@ export function validateJournal(tx: Snapshot, projects: Index, revisions: Index)
             throw new RecoveryError('Chat artwork action outside its project');
           }
         }
+        chatPicks.set(`${action.firstJobId}:${action.requestId}`, action.choice);
       }
       if (action.kind === 'retryElement') {
         if (!opening) throw new RecoveryError('Invalid retry opening');
@@ -226,6 +238,16 @@ export function validateJournal(tx: Snapshot, projects: Index, revisions: Index)
     latest.delete(key);
   }
   if (latest.size) throw new RecoveryError('Missing issue retry pointer');
+  for (const [key, choice] of chatPicks) {
+    if (!isDeepStrictEqual(publishedPicks.get(key), choice)) {
+      throw new RecoveryError('Chat pick action does not match published pick');
+    }
+  }
+  for (const [key, choice] of publishedPicks) {
+    if (!isDeepStrictEqual(chatPicks.get(key), choice)) {
+      throw new RecoveryError('Published pick missing matching chat action');
+    }
+  }
 }
 
 export function validateConcepts(tx: Snapshot, projects: Index) {

@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { getArtwork } from '../artwork/index.ts';
-import { ApprovedBreakdown, BuiltScene, EventEnvelope, Id, JobPayload, WholeGameDisabled, type SceneDocument } from '../contracts/index.ts';
+import {
+  ApprovedBreakdown, BuiltScene, EventEnvelope, Id, JobPayload, JobResult, WholeGameDisabled, type SceneDocument,
+} from '../contracts/index.ts';
 import { savedRepairs, savedSplits } from '../jobs/index.ts';
 import { appendEvent, latestSequence, type Snapshot, type Transaction } from '../persistence/src/index.ts';
 import { ownedProject, type Project } from '../projects/index.ts';
@@ -287,6 +289,32 @@ export function initialize(tx: Transaction, scope: Scope, approval: ApprovedBrea
   return commit(tx, project, scope, request, { scene }, { actor, commandId, kind: 'prompt', promptId, changes: [] });
 }
 
+export function validatePiecesProvenance(tx: Snapshot, projectId: string, command: InitializeFromPieces) {
+  const conceptJob = getJob(tx, projectId, command.conceptJobId);
+  const conceptPayload = conceptJob && JobPayload.safeParse(conceptJob.payload).data;
+  if (!conceptJob || conceptPayload?.kind !== 'step' || conceptPayload.step !== 'concept'
+    || conceptPayload.firstJobId !== undefined || !conceptPayload.plan
+    || !isDeepStrictEqual(conceptPayload.plan, command.plan)) {
+    throw new RevisionMissing();
+  }
+  const elements = new Map(command.document.hierarchy.elements.map(e => [e.id, e]));
+  for (const piece of command.pieces) {
+    const element = elements.get(piece.elementId);
+    if (!element || !('variantId' in element) || element.variantId !== piece.variantId) {
+      throw new RevisionMissing();
+    }
+    const stepJob = getJob(tx, projectId, piece.stepJobId);
+    const stepPayload = stepJob && JobPayload.safeParse(stepJob.payload).data;
+    if (!stepJob || stepPayload?.kind !== 'step') throw new RevisionMissing();
+    const row = tx.get('SELECT result FROM job_results WHERE project=? AND job=?', projectId, piece.stepJobId);
+    const stepResult = row ? JobResult.parse(JSON.parse(String(row.result))) : undefined;
+    if (!stepResult || stepResult.kind !== 'tries'
+      || !stepResult.tries.some(t => t.status === 'ready' && t.variantId === piece.variantId)) {
+      throw new RevisionMissing();
+    }
+  }
+}
+
 export function initializeFromPieces(tx: Transaction, scope: Scope, input: InitializeFromPieces,
   promptId: string, options?: { wholeGame?: boolean }) {
   const project = owned(tx, scope);
@@ -299,17 +327,7 @@ export function initializeFromPieces(tx: Transaction, scope: Scope, input: Initi
   if (prior) return prior.result;
   if (!options?.wholeGame) throw new WholeGameDisabled('wholeGame is disabled');
   if (hasScene(tx, project)) throw new RevisionConflict(load(tx, project));
-  const conceptJob = getJob(tx, projectId, command.conceptJobId);
-  const conceptPayload = conceptJob && JobPayload.safeParse(conceptJob.payload).data;
-  if (!conceptJob || conceptPayload?.kind !== 'step'
-    || (conceptPayload.plan && !isDeepStrictEqual(conceptPayload.plan, command.plan))) {
-    throw new RevisionMissing();
-  }
-  for (const piece of command.pieces) {
-    const stepJob = getJob(tx, projectId, piece.stepJobId);
-    const stepPayload = stepJob && JobPayload.safeParse(stepJob.payload).data;
-    if (!stepJob || stepPayload?.kind !== 'step') throw new RevisionMissing();
-  }
+  validatePiecesProvenance(tx, projectId, command);
   const { scene, commandId, actor } = applyInitializeFromPieces({ state: 'unbuilt', projectId, sceneId },
     command, { actor: 'director', revisionId: randomUUID() });
   return commit(tx, project, scope, request, { scene }, { actor, commandId, kind: 'prompt', promptId, changes: [] });

@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual as equal } from 'node:util';
 import sharp from 'sharp';
 import { z } from 'zod';
-import { artworkStore, DamagedFile, UnknownFile } from '../../../libs/scenaria/artwork/index.ts';
-import { StepJob, type OperationResult } from '../../../libs/scenaria/contracts/index.ts';
+import { artworkStore, DamagedFile, findArtwork, UnknownFile } from '../../../libs/scenaria/artwork/index.ts';
+import { StepJob, type Dimensions, type OperationResult, type Region } from '../../../libs/scenaria/contracts/index.ts';
 import { publishResult } from '../../../libs/scenaria/jobs/index.ts';
 import type { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { ProviderError } from '../../../libs/scenaria/provider/index.ts';
@@ -26,6 +26,29 @@ async function stripMetadata(result: OperationResult): Promise<Buffer> {
   }).png().toBuffer();
 }
 
+async function extractMaskAlpha(
+  store: ReturnType<typeof artworkStore>,
+  project: string,
+  maskId: string,
+  source: Dimensions,
+  region: Region,
+  output: Dimensions,
+) {
+  const { bytes, width, height } = await store.read(project, maskId);
+  let image = sharp(bytes);
+  if (width === source.width && height === source.height && (width !== output.width || height !== output.height)) {
+    image = image.extract({ left: region.x, top: region.y, width: region.width, height: region.height });
+  } else if (width === output.width && height === output.height) {
+    image = image.resize(region.width, region.height, { fit: 'fill' });
+  } else if (width === region.width && height === region.height) {
+    // Already region-sized.
+  } else {
+    throw new DamagedFile('Wrong mask size');
+  }
+  const { hasAlpha } = await image.metadata();
+  return new Uint8Array(await image.extractChannel(hasAlpha ? 'alpha' : 0).raw().toBuffer());
+}
+
 export function stepResolver(db: Database, root: string, wholeGame: boolean): JobLayerResolver {
   const store = artworkStore(db, root);
   return async (job, operation, signal) => {
@@ -36,14 +59,27 @@ export function stepResolver(db: Database, root: string, wholeGame: boolean): Jo
     }
     try {
       const image = await readImage(store, job.projectId, operation.sourceId);
-      const prior = operation.kind === 'refine'
-        ? {
-          maskId: operation.maskId,
-          sourceId: operation.sourceId,
+      let prior;
+      if (operation.kind === 'refine') {
+        const art = db.read(tx => findArtwork(tx, job.projectId, operation.sourceId));
+        const crop = art?.variant.crop ?? {
+          source: operation.dimensions,
           region: { x: 0, y: 0, ...operation.dimensions },
-          alpha: new Uint8Array(await sharp((await store.read(job.projectId, operation.maskId)).bytes).greyscale().raw().toBuffer()),
+          output: operation.dimensions,
+        };
+        const alpha = await extractMaskAlpha(store, job.projectId, operation.maskId, crop.source, crop.region, crop.output);
+        prior = { maskId: operation.maskId, sourceId: operation.sourceId, region: crop.region, alpha };
+      } else if (operation.kind === 'regenerate') {
+        const art = db.read(tx => findArtwork(tx, job.projectId, operation.sourceId));
+        const maskId = art?.variant.maskId;
+        if (maskId) {
+          const crop = art.variant.crop;
+          const alpha = await extractMaskAlpha(store, job.projectId, maskId, crop.source, operation.region, crop.output);
+          prior = { maskId, sourceId: operation.sourceId, region: operation.region, alpha };
+        } else if (payload.workflow.id === 'flux-variant') {
+          throw new InvalidLayerArtwork();
         }
-        : undefined;
+      }
       signal.throwIfAborted();
       return { source: image.rgba, ...(prior && { prior }) };
     } catch (error) {
@@ -131,11 +167,19 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
 
       const seed = trySeed(job.id, tryIndex);
       const strippedPng = await stripMetadata(result);
-      const sourceRgba = 'sourceId' in payload.operation
-        ? (await readImage(store, job.projectId, payload.operation.sourceId)).rgba
+      const rawSource = 'sourceId' in payload.operation
+        ? (await readImage(store, job.projectId, payload.operation.sourceId))
         : undefined;
-      const regions = 'region' in payload.operation
-        ? [payload.operation.region]
+      const cropMeta = result.layer?.variant?.crop;
+      const sourceRgba = rawSource && cropMeta
+        ? new Uint8Array(await sharp(rawSource.rgba, { raw: { ...rawSource.dimensions, channels: 4 } })
+          .extract({ left: cropMeta.region.x, top: cropMeta.region.y, width: cropMeta.region.width, height: cropMeta.region.height })
+          .resize(cropMeta.output.width, cropMeta.output.height, { fit: 'fill' })
+          .raw().toBuffer())
+        : rawSource?.rgba;
+      const regions = cropMeta
+        ? [{ x: 0, y: 0, ...cropMeta.output }]
+        : 'region' in payload.operation ? [payload.operation.region]
         : 'regions' in payload.operation ? payload.operation.regions : undefined;
       const measures = measureTry({
         dimensions: result.dimensions,
@@ -185,6 +229,8 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
     },
 
     maxStepRetries: () => 0,
+
+    refused: () => ({ kind: 'reject' }),
 
     exhausted(job) {
       return recordFailure(job, 'The image model did not return a usable picture.');

@@ -18,12 +18,15 @@ import { appMigrations } from '../../../libs/scenaria/migrations/index.ts';
 import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { createProject, insertAccount, projectMigrations } from '../../../libs/scenaria/projects/index.ts';
 import { ProviderError } from '../../../libs/scenaria/provider/index.ts';
-import { controlJob, getJob } from '../../../libs/scenaria/queue/index.ts';
+import { designGuide } from '../../../libs/scenaria/provider/design.ts';
+import { ReelAreaRefused } from '../../../libs/scenaria/provider/layers.ts';
+import { controlJob, getJob, InvalidTransition } from '../../../libs/scenaria/queue/index.ts';
 import { initializeFromPieces, openScene, RevisionMissing, WholeGameDisabled } from '../../../libs/scenaria/revisions/index.ts';
 import 'tsx/esm';
 import { backupPoint, RecoveryError, restorePoint, validateInventory, type PrivateStore } from '../hosted/recovery.ts';
 import { creativeWorker } from '../worker/creative.ts';
 import { runTurn } from '../worker/runner.ts';
+import { stepResolver } from '../worker/tries.ts';
 
 const { createApi } = await import('../api/http.ts');
 
@@ -491,6 +494,179 @@ void test('cropped extract step keeps region-sized output dimensions', async t =
   assert.equal(view.state, 'completed');
   assert.equal(view.result?.kind, 'tries');
   assert.deepEqual(view.result.tries.map(x => x.status), ['ready', 'ready', 'ready']);
+  // Cropped try has measures computed against the cropped source region (not empty {}).
+  const firstTry = view.result.tries[0]!;
+  assert.equal(firstTry.status, 'ready');
+  assert.equal(firstTry.measures.hardlyChanged, false);
+
+  // Alpha-only change is not reported as hardlyChanged: true.
+  const alphaOnlyStep = StepJob.parse({
+    kind: 'step',
+    step: 'cut-alpha',
+    workflow: { id: 'biref-cut', version: 'v4' },
+    operation: {
+      kind: 'extract',
+      sourceId: srcId,
+      dimensions: { width: 64, height: 64 },
+      region: { x: 8, y: 8, width: 24, height: 32 },
+    },
+  });
+  const alphaJob = db.write(tx => submitJob(tx, projectId, 'req-alpha', alphaOnlyStep, null, undefined, { wholeGame: true }));
+  const alphaProvider = fakeProvider(async () => {
+    const out = await pngWithWorkflowChunk(24, 32, [100, 120, 140, 0], 'alpha-diff');
+    return { ...out, dimensions: { width: 24, height: 32 } };
+  });
+  assert.equal(await runTurn(db, alphaProvider, worker.handler), true);
+  const alphaView = db.read(tx => readJob(tx, projectId, alphaJob.id));
+  assert.equal(alphaView.result?.kind, 'tries');
+  assert.equal(alphaView.result.tries[0]!.status, 'ready');
+  assert.equal(alphaView.result.tries[0]!.measures.hardlyChanged, false);
+});
+
+void test('regression: reelArea refusal records failed try, step checkpoints/plans/artwork provenance, and cancelled-first-job pick recovery', async t => {
+  const { dir, db, artRoot, ownerId, projectId } = setupDb(t);
+  const worker = creativeWorker(db, artRoot, { wholeGame: true });
+
+  // 1. Fresh step submission with non-null checkpoint is refused.
+  assert.throws(
+    () => db.write(tx => submitJob(tx, projectId, 'req-bad-cp', conceptStepInput(), { tries: [] }, undefined, { wholeGame: true })),
+    InvalidTransition,
+  );
+
+  // 2. ReelAreaRefused records a failed try and completes all 3.
+  const reelJob = db.write(tx => submitJob(tx, projectId, 'req-reel-refused', conceptStepInput(), null, undefined, { wholeGame: true }));
+  const reelProvider: ImageOperations = {
+    available: () => Promise.resolve(true),
+    run: () => Promise.reject(new ReelAreaRefused('missing', 'No reel area', new Uint8Array(4))),
+  };
+  for (let i = 0; i < 3; i++) assert.equal(await runTurn(db, reelProvider, worker.handler), true);
+  const reelView = db.read(tx => readJob(tx, projectId, reelJob.id));
+  assert.equal(reelView.state, 'completed');
+  assert.equal(reelView.result?.kind, 'tries');
+  assert.deepEqual(reelView.result.tries.map(x => x.status), ['failed', 'failed', 'failed']);
+
+  // 3. Additional tries cannot change the frozen plan, and cancelled first job + pick on first job passes backup/recovery.
+  const firstConcept = db.write(tx => submitJob(tx, projectId, 'req-c1', conceptStepInput(), null, undefined, { wholeGame: true }));
+  db.write(tx => controlJob(tx, projectId, firstConcept.id, { kind: 'cancel' }));
+  assert.throws(
+    () => db.write(tx => submitJob(tx, projectId, 'req-c2-bad-plan', {
+      ...conceptStepInput({ ...samplePlan, title: 'Different Title' }),
+      firstJobId: firstConcept.id,
+    }, null, undefined, { wholeGame: true })),
+    InvalidTransition,
+  );
+  const secondConcept = db.write(tx => submitJob(tx, projectId, 'req-c2', {
+    ...conceptStepInput(),
+    firstJobId: firstConcept.id,
+  }, null, undefined, { wholeGame: true }));
+  const okProvider = fakeProvider(async (_input, i) => pngWithWorkflowChunk(64, 64, [i * 30, 90, 120, 255], 'wf'));
+  for (let i = 0; i < 3; i++) assert.equal(await runTurn(db, okProvider, worker.handler), true);
+  const secondView = db.read(tx => readJob(tx, projectId, secondConcept.id));
+  assert.equal(secondView.result?.kind, 'tries');
+  const chosen = secondView.result.tries[0]!;
+  assert.equal(chosen.status, 'ready');
+
+  // Unrelated artwork cannot be claimed by another step job.
+  assert.throws(() => db.write(tx => {
+    publishResult(tx, projectId, firstConcept.id, {
+      kind: 'tries',
+      step: 'concept',
+      firstJobId: firstConcept.id,
+      tries: [{ index: 1, status: 'ready', variantId: chosen.variantId, seed: 1, measures: {} }],
+    });
+  }), InvalidTransition);
+
+  // Publish pick on cancelled first job (empty local tries) + matching chat action.
+  const choice = { kind: 'try' as const, jobId: secondConcept.id, variantId: chosen.variantId };
+  db.write(tx => {
+    publishResult(tx, projectId, firstConcept.id, {
+      kind: 'tries',
+      step: 'concept',
+      firstJobId: firstConcept.id,
+      tries: [],
+      pick: { requestId: 'pick-empty-1', choice, replaces: null, pickedAt: new Date().toISOString() },
+    });
+    appendChat(tx, projectId, firstConcept.id, {
+      kind: 'action',
+      action: { kind: 'pickTry', requestId: 'pick-empty-1', firstJobId: firstConcept.id, choice },
+    });
+  });
+
+  // Backup and restore pass with empty-checkpoint + pick on cancelled first job.
+  const store = memoryStore();
+  const pointId = await backupPoint(dir, store);
+  const restored = mkdtempSync(join(tmpdir(), 'scenaria-empty-pick-'));
+  await restorePoint(pointId, restored, store);
+  const restoredDb = openDatabase(join(restored, 'scenaria.sqlite'));
+  t.after(() => {
+    restoredDb.close();
+    rmSync(restored, { recursive: true, force: true });
+  });
+  assert.equal(restoredDb.read(tx => readJob(tx, projectId, firstConcept.id).result?.kind), 'tries');
+
+  // 4. flux-variant/v4 regeneration requires registered maskId at submission and resolves cropped RGBA alpha mask.
+  const artStore = artworkStore(db, artRoot);
+  const unmaskedId = randomUUID();
+  const { png: srcPng } = await pngWithWorkflowChunk(64, 64, [80, 90, 100, 255], 'unmasked');
+  await artStore.publish(projectId, {
+    variant: {
+      id: unmaskedId, assetId: unmaskedId, sourceId: unmaskedId, pivot: { x: 32, y: 32 },
+      crop: { source: { width: 64, height: 64 }, region: { x: 0, y: 0, width: 64, height: 64 }, output: { width: 64, height: 64 } },
+    },
+    prompt: 'unmasked', provider: 'comfyui', model: 'test', workflow: { id: 'flux-concept', version: 'v1' },
+    settings: {}, references: [], derivatives: [],
+  }, [{ id: unmaskedId, bytes: srcPng }]);
+  assert.throws(() => db.write(tx => submitJob(tx, projectId, 'req-regen-nomask', StepJob.parse({
+    kind: 'step',
+    step: 'regen-prop',
+    workflow: { id: 'flux-variant', version: 'v4' },
+    operation: {
+      kind: 'regenerate',
+      sourceId: unmaskedId,
+      dimensions: { width: 64, height: 64 },
+      region: { x: 8, y: 8, width: 24, height: 24 },
+      prompt: 'new prop',
+    },
+  }), null, undefined, { wholeGame: true })), InvalidTransition);
+
+  // With a cropped RGBA maskId (RGB=0, A=255), stepResolver extracts alpha channel (not RGB luminance) and designGuide accepts it.
+  const maskedId = randomUUID();
+  const maskId = randomUUID();
+  const { png: maskPng } = await pngWithWorkflowChunk(24, 24, [0, 0, 0, 255], 'rgba-mask');
+  await artStore.publish(projectId, {
+    variant: {
+      id: maskedId, assetId: maskedId, sourceId: unmaskedId, maskId, pivot: { x: 12, y: 12 },
+      crop: { source: { width: 64, height: 64 }, region: { x: 8, y: 8, width: 24, height: 24 }, output: { width: 24, height: 24 } },
+    },
+    prompt: 'masked', provider: 'comfyui', model: 'test', workflow: { id: 'biref-cut', version: 'v4' },
+    settings: {}, references: [], derivatives: [],
+  }, [{ id: maskedId, bytes: (await pngWithWorkflowChunk(24, 24, [120, 140, 160, 255], 'crop')).png }, { id: maskId, bytes: maskPng }]);
+
+  const regenJob = db.write(tx => submitJob(tx, projectId, 'req-regen-masked', StepJob.parse({
+    kind: 'step',
+    step: 'regen-prop',
+    workflow: { id: 'flux-variant', version: 'v4' },
+    operation: {
+      kind: 'regenerate',
+      sourceId: maskedId,
+      dimensions: { width: 64, height: 64 },
+      region: { x: 8, y: 8, width: 24, height: 24 },
+      prompt: 'new prop',
+    },
+  }), null, undefined, { wholeGame: true }));
+  const resolver = stepResolver(db, artRoot, true);
+  const storedRegen = db.read(tx => getJob(tx, projectId, regenJob.id)!);
+  const regenOp = StepJob.parse(storedRegen.payload).operation;
+  assert.equal(regenOp.kind, 'regenerate');
+  const resolved = await resolver(
+    storedRegen,
+    regenOp,
+    new AbortController().signal,
+  );
+  assert.ok(resolved.prior);
+  assert.equal(resolved.prior.alpha.every(v => v === 255), true);
+  assert.doesNotThrow(() => designGuide(new Uint8Array(24 * 24 * 4).fill(128), maskedId, { x: 8, y: 8, width: 24, height: 24 }, resolved.prior));
+  void ownerId;
 });
 
 void test('backup and recovery check tries, pick, first job, and name a missing picture', async t => {

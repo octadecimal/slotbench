@@ -59,7 +59,8 @@ export function measureTry(input: {
         Math.abs(rgba[i]! - sourceRgba[i]!)
         + Math.abs(rgba[i + 1]! - sourceRgba[i + 1]!)
         + Math.abs(rgba[i + 2]! - sourceRgba[i + 2]!)
-      ) / 3;
+        + Math.abs(rgba[i + 3]! - sourceRgba[i + 3]!)
+      ) / 4;
       totalDiff += diff;
       if (activeRegions && activeRegions.length > 0 && !insideAny(x, y, activeRegions)) {
         outsideDiff += diff;

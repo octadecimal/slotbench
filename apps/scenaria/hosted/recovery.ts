@@ -12,7 +12,7 @@ import { JobPayload, JobResult } from '../../../libs/scenaria/contracts/jobs.ts'
 import { appMigrations } from '../../../libs/scenaria/migrations/index.ts';
 import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { controlJob, getJob, settle } from '../../../libs/scenaria/queue/index.ts';
-import { openRevision, validateHistory } from '../../../libs/scenaria/revisions/index.ts';
+import { openRevision, RevisionMissing, validateHistory, validatePiecesProvenance } from '../../../libs/scenaria/revisions/index.ts';
 import { InitializeFromPieces } from '../../../libs/scenaria/scene/index.ts';
 import { parseTriesCheckpoint } from '../../../libs/scenaria/tries/index.ts';
 import { RecoveryError, validateConcepts, validateJournal, validateRepair, validateResult } from './links.ts';
@@ -111,7 +111,8 @@ export function validateInventory(db: ReturnType<typeof openDatabase>) {
         if (payload.firstJobId) {
           const first = getJob(tx, project, payload.firstJobId);
           const firstPayload = first && JobPayload.safeParse(first.payload).data;
-          if (!first || firstPayload?.kind !== 'step' || firstPayload.step !== payload.step || firstPayload.firstJobId !== undefined) {
+          if (!first || firstPayload?.kind !== 'step' || firstPayload.step !== payload.step || firstPayload.firstJobId !== undefined
+            || (payload.plan !== undefined && !isDeepStrictEqual(payload.plan, firstPayload.plan))) {
             throw new RecoveryError('Step job missing first job in project');
           }
         }
@@ -134,7 +135,13 @@ export function validateInventory(db: ReturnType<typeof openDatabase>) {
         }
         const resultRow = tx.get('SELECT result FROM job_results WHERE project=? AND job=?', project, job.id);
         if (tries.length === 0) {
-          if (resultRow) throw new RecoveryError('Unexpected result for empty step checkpoint');
+          if (resultRow) {
+            const emptyResult = JobResult.parse(JSON.parse(String(resultRow.result)));
+            if (emptyResult.kind !== 'tries' || emptyResult.firstJobId !== job.id
+              || emptyResult.tries.length !== 0 || !emptyResult.pick) {
+              throw new RecoveryError('Unexpected result for empty step checkpoint');
+            }
+          }
         } else {
           if (!resultRow) throw new RecoveryError('Missing result for step checkpoint');
           const result = JobResult.parse(JSON.parse(String(resultRow.result)));
@@ -168,18 +175,13 @@ export function validateInventory(db: ReturnType<typeof openDatabase>) {
       JOIN scenes s ON s.id=r.scene WHERE r.request ->> '$.command.type' = 'InitializeFromPieces'`)) {
       const project = String(row.project);
       const parsed = z.strictObject({ command: InitializeFromPieces, promptId: z.string() }).parse(JSON.parse(String(row.request)));
-      const conceptJob = getJob(tx, project, parsed.command.conceptJobId);
-      const conceptPayload = conceptJob && JobPayload.safeParse(conceptJob.payload).data;
-      if (!conceptJob || conceptPayload?.kind !== 'step'
-        || (conceptPayload.plan && !isDeepStrictEqual(conceptPayload.plan, parsed.command.plan))) {
-        throw new RecoveryError('Piece initialization missing concept step job');
-      }
-      for (const piece of parsed.command.pieces) {
-        const stepJob = getJob(tx, project, piece.stepJobId);
-        const stepPayload = stepJob && JobPayload.safeParse(stepJob.payload).data;
-        if (!stepJob || stepPayload?.kind !== 'step') {
-          throw new RecoveryError('Piece initialization missing step job');
+      try {
+        validatePiecesProvenance(tx, project, parsed.command);
+      } catch (error) {
+        if (error instanceof RevisionMissing) {
+          throw new RecoveryError('Piece initialization provenance mismatch');
         }
+        throw error;
       }
     }
     return files;
