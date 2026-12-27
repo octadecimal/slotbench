@@ -18,7 +18,7 @@ Shared scene format, geometry, rest drawing (`drawScene`), reel cells and masks,
 - **`symbols`**: Optional list of stored symbols (`id`, `name`, `assetId`, `variantId`, optional `shadow`, optional `scale`). When present, `grid.symbols` may only reference listed symbols or the three built-in shapes (`sun`, `moon`, `star`).
 - **`looks`**: Optional list of alternate looks (`id`, `name`, `pictures`, `portraitPictures`, `tints` for `prop`/`background`/`frame`/`foreground`/`panel`/`overlay`/`reels`, and `symbols` overrides with either a picture or a tint).
 - **`animation`**: Optional motion document checksum (`motion`), referenced `pictures`, and `fitted` variant records (form-checked only).
-- **Elements**: `overlay` (at most one, in the reels' group before `reels`) and `shadow` / `glow` with their own `assetId` and `variantId` (which may stand anywhere in the tree; plain `shadow`/`glow` still come as a pair on a `prop` with `effects`).
+- **Elements**: `overlay` (at most one, in the reels' group before `reels`) and `shadow` / `glow` with their own `assetId`, `variantId`, and optional `castBy` (which may stand anywhere in the tree and name the `prop`, `background`, `frame`, `foreground`, or `panel` that casts them when outside a `prop`; plain `shadow`/`glow` still come as a pair on a `prop` with `effects`).
 
 ## Runtime dependencies
 

@@ -148,6 +148,7 @@ const ownPictureEffect = z.strictObject({
   kind: z.enum(["shadow", "glow"]),
   tint: Color,
   ...binding,
+  castBy: Id.optional(),
 });
 
 export const Element = z.union([todayElements, ownPictureEffect]);
@@ -195,7 +196,39 @@ export const Hierarchy = z
         (e.kind !== "artwork" &&
           ((e.kind !== "shadow" && e.kind !== "glow") || "variantId" in e)),
     );
-  }, "Each prop must own one artwork, glow and shadow sprite");
+  }, "Each prop must own one artwork, glow and shadow sprite")
+  .superRefine(({ elements }, ctx) => {
+    const byId = new Map(elements.map((e) => [e.id, e]));
+    const propChildren = new Set<string>();
+    for (const e of elements) {
+      if (e.kind === "prop") {
+        for (const childId of e.children) propChildren.add(childId);
+      }
+    }
+    const castableKinds = new Set([
+      "prop",
+      "background",
+      "frame",
+      "foreground",
+      "panel",
+    ]);
+    for (const e of elements) {
+      if (!("castBy" in e) || e.castBy === undefined) continue;
+      if (propChildren.has(e.id)) {
+        ctx.addIssue({
+          code: "custom",
+          message: `castBy cannot be set on a child of a prop (${e.id})`,
+        });
+      }
+      const target = byId.get(e.castBy);
+      if (!target || !castableKinds.has(target.kind)) {
+        ctx.addIssue({
+          code: "custom",
+          message: `castBy on ${e.id} must name a prop, background, frame, foreground, or panel (${e.castBy})`,
+        });
+      }
+    }
+  });
 export type Hierarchy = z.infer<typeof Hierarchy>;
 
 export const Placement = Transform.extend({
@@ -329,7 +362,7 @@ export const BuiltScene = SceneIdentity.extend({
       (!layouts.portrait || check(layouts.portrait.placements))
     );
   }, "Expected one placement for each element")
-  .refine(({ hierarchy, layouts, grid, variants, symbols, looks }) => {
+  .refine(({ hierarchy, variants, symbols }) => {
     const byId = new Map(variants.map((v) => [v.id, v]));
     if (byId.size !== variants.length) return false;
     const elementsById = new Map(hierarchy.elements.map((e) => [e.id, e]));
@@ -360,106 +393,143 @@ export const BuiltScene = SceneIdentity.extend({
       if (e.kind === "foreground" || e.kind === "panel") cutouts.add(e.assetId);
     }
 
-    const symbolsById = new Map<string, SceneSymbol>();
-    if (symbols !== undefined) {
-      for (const sym of symbols) {
-        if (symbolsById.has(sym.id)) return false;
-        symbolsById.set(sym.id, sym);
-        if (byId.get(sym.variantId)?.assetId !== sym.assetId) return false;
-        assets.add(sym.assetId);
-        if (sym.shadow) {
-          if (byId.get(sym.shadow.variantId)?.assetId !== sym.shadow.assetId) {
-            return false;
+    for (const sym of symbols ?? []) {
+      assets.add(sym.assetId);
+      if (sym.shadow) assets.add(sym.shadow.assetId);
+    }
+
+    return variants.every(
+      (v) =>
+        assets.has(v.assetId) &&
+        (!plainProps.has(v.assetId) || v.effects !== undefined) &&
+        (!cutouts.has(v.assetId) ||
+          (v.maskId !== undefined && v.effects === undefined)),
+    );
+  }, "Invalid variant binding or masks")
+  .superRefine(
+    ({ hierarchy, layouts, grid, variants, symbols, looks }, ctx) => {
+      const byId = new Map(variants.map((v) => [v.id, v]));
+      const elementsById = new Map(hierarchy.elements.map((e) => [e.id, e]));
+      const fail = (message: string) =>
+        ctx.addIssue({ code: "custom", message });
+
+      const symbolsById = new Map<string, SceneSymbol>();
+      if (symbols !== undefined) {
+        for (const sym of symbols) {
+          if (symbolsById.has(sym.id)) {
+            fail(`Duplicate symbol id: ${sym.id}`);
+            continue;
           }
-          assets.add(sym.shadow.assetId);
+          symbolsById.set(sym.id, sym);
+          if (byId.get(sym.variantId)?.assetId !== sym.assetId) {
+            fail(
+              `Symbol ${sym.id} variantId ${sym.variantId} does not match assetId ${sym.assetId}`,
+            );
+          }
+          if (
+            sym.shadow &&
+            byId.get(sym.shadow.variantId)?.assetId !== sym.shadow.assetId
+          ) {
+            fail(
+              `Symbol ${sym.id} shadow variantId ${sym.shadow.variantId} does not match assetId ${sym.shadow.assetId}`,
+            );
+          }
         }
-      }
-      if (
-        grid.symbols.some(
-          (id) => !symbolsById.has(id) && !provisionalSymbols.includes(id),
-        )
-      ) {
-        return false;
-      }
-    }
-
-    if (
-      !variants.every(
-        (v) =>
-          assets.has(v.assetId) &&
-          (!plainProps.has(v.assetId) || v.effects !== undefined) &&
-          (!cutouts.has(v.assetId) ||
-            (v.maskId !== undefined && v.effects === undefined)),
-      )
-    ) {
-      return false;
-    }
-
-    const validPictures = (pictures: Pictures | undefined) => {
-      if (!pictures) return true;
-      return Object.entries(pictures).every(([elementId, variantId]) => {
-        const el = elementsById.get(elementId);
-        return (
-          el !== undefined &&
-          "variantId" in el &&
-          byId.get(variantId)?.assetId === el.assetId
-        );
-      });
-    };
-
-    if (!validPictures(layouts.portrait?.pictures)) return false;
-
-    if (looks !== undefined) {
-      const lookIds = new Set<string>();
-      for (const look of looks) {
-        if (lookIds.has(look.id)) return false;
-        lookIds.add(look.id);
-        if (
-          !validPictures(look.pictures) ||
-          !validPictures(look.portraitPictures)
-        ) {
-          return false;
-        }
-        if (
-          look.tints &&
-          Object.keys(look.tints).some((elementId) => {
-            const el = elementsById.get(elementId);
-            return !el || !tintableKinds.has(el.kind);
-          })
-        ) {
-          return false;
-        }
-        if (look.symbols) {
-          const seen = new Set<string>();
-          for (const entry of look.symbols) {
-            if (seen.has(entry.id)) return false;
-            seen.add(entry.id);
-            const sym = symbolsById.get(entry.id);
-            if (!sym) return false;
-            const hasPicture =
-              entry.variantId !== undefined ||
-              entry.shadowVariantId !== undefined;
-            if (hasPicture && entry.tint !== undefined) return false;
-            if (
-              entry.variantId !== undefined &&
-              byId.get(entry.variantId)?.assetId !== sym.assetId
-            ) {
-              return false;
-            }
-            if (
-              entry.shadowVariantId !== undefined &&
-              (!sym.shadow ||
-                byId.get(entry.shadowVariantId)?.assetId !== sym.shadow.assetId)
-            ) {
-              return false;
-            }
+        for (const id of grid.symbols) {
+          if (!symbolsById.has(id) && !provisionalSymbols.includes(id)) {
+            fail(`Grid symbol ${id} is neither listed in symbols nor built in`);
           }
         }
       }
-    }
 
-    return true;
-  }, "Invalid variant binding or masks");
+      const checkPictures = (pictures: Pictures | undefined, label: string) => {
+        if (!pictures) return;
+        for (const [elementId, variantId] of Object.entries(pictures)) {
+          const el = elementsById.get(elementId);
+          if (
+            el === undefined ||
+            !("variantId" in el) ||
+            byId.get(variantId)?.assetId !== el.assetId
+          ) {
+            fail(
+              `${label} for ${elementId} must reference a variant of its own asset`,
+            );
+          }
+        }
+      };
+
+      checkPictures(layouts.portrait?.pictures, "Portrait picture");
+
+      if (looks !== undefined) {
+        const lookIds = new Set<string>();
+        for (const look of looks) {
+          if (lookIds.has(look.id)) {
+            fail(`Duplicate look id: ${look.id}`);
+            continue;
+          }
+          lookIds.add(look.id);
+          checkPictures(look.pictures, `Look ${look.id} picture`);
+          checkPictures(
+            look.portraitPictures,
+            `Look ${look.id} portrait picture`,
+          );
+          if (look.tints) {
+            for (const elementId of Object.keys(look.tints)) {
+              const el = elementsById.get(elementId);
+              if (!el || !tintableKinds.has(el.kind)) {
+                fail(
+                  `Look ${look.id} tint target ${elementId} cannot be tinted`,
+                );
+              }
+            }
+          }
+          if (look.symbols) {
+            const seen = new Set<string>();
+            for (const entry of look.symbols) {
+              if (seen.has(entry.id)) {
+                fail(`Look ${look.id} has duplicate symbol entry ${entry.id}`);
+                continue;
+              }
+              seen.add(entry.id);
+              const sym = symbolsById.get(entry.id);
+              if (!sym) {
+                fail(
+                  `Look ${look.id} symbol ${entry.id} is not listed in symbols`,
+                );
+                continue;
+              }
+              const hasPicture =
+                entry.variantId !== undefined ||
+                entry.shadowVariantId !== undefined;
+              if (hasPicture && entry.tint !== undefined) {
+                fail(
+                  `Look ${look.id} symbol ${entry.id} cannot have both a picture and a tint`,
+                );
+              }
+              if (
+                entry.variantId !== undefined &&
+                byId.get(entry.variantId)?.assetId !== sym.assetId
+              ) {
+                fail(
+                  `Look ${look.id} symbol ${entry.id} variantId ${entry.variantId} does not match assetId ${sym.assetId}`,
+                );
+              }
+              if (
+                entry.shadowVariantId !== undefined &&
+                (!sym.shadow ||
+                  byId.get(entry.shadowVariantId)?.assetId !==
+                    sym.shadow.assetId)
+              ) {
+                fail(
+                  `Look ${look.id} symbol ${entry.id} shadowVariantId ${entry.shadowVariantId} does not match shadow assetId`,
+                );
+              }
+            }
+          }
+        }
+      }
+    },
+  );
 export type BuiltScene = z.infer<typeof BuiltScene>;
 
 export const SceneDocument = z.discriminatedUnion("state", [

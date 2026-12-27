@@ -313,6 +313,7 @@ const wholeGame = {
         tint: "#101820",
         assetId: "frame-shadow",
         variantId: "frame-shadow-1",
+        castBy: "frame",
       },
       {
         id: "bg",

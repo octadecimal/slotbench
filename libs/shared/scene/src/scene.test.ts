@@ -169,6 +169,15 @@ function addVariant(
   });
 }
 
+function expectError(scene: BuiltScene, pattern: RegExp) {
+  const res = BuiltScene.safeParse(scene);
+  expect(res.success).toBe(false);
+  if (!res.success) {
+    const messages = res.error.issues.map((i) => i.message).join("\n");
+    expect(messages).toMatch(pattern);
+  }
+}
+
 const p0 = {
   position: { x: 0, y: 0 },
   scaleX: 1,
@@ -375,17 +384,26 @@ describe("shared scene format and rest drawing", () => {
       ...clone(s1.layouts.landscape),
       pictures: { bg: "frame-1" },
     };
-    expect(BuiltScene.safeParse(s1).success).toBe(false);
+    expectError(
+      s1,
+      /Portrait picture for bg must reference a variant of its own asset/,
+    );
 
     const s2 = minimalScene();
     s2.looks = [{ id: "bonus", name: "Bonus", pictures: { bg: "frame-1" } }];
-    expect(BuiltScene.safeParse(s2).success).toBe(false);
+    expectError(
+      s2,
+      /Look bonus picture for bg must reference a variant of its own asset/,
+    );
 
     const s3 = minimalScene();
     s3.looks = [
       { id: "bonus", name: "Bonus", portraitPictures: { bg: "frame-1" } },
     ];
-    expect(BuiltScene.safeParse(s3).success).toBe(false);
+    expectError(
+      s3,
+      /Look bonus portrait picture for bg must reference a variant of its own asset/,
+    );
   });
 
   it("refuses a missing upright placement", () => {
@@ -393,7 +411,7 @@ describe("shared scene format and rest drawing", () => {
     const portrait = clone(s.layouts.landscape);
     delete portrait.placements["bg"];
     s.layouts.portrait = portrait;
-    expect(BuiltScene.safeParse(s).success).toBe(false);
+    expectError(s, /Expected one placement for each element/);
   });
 
   it("refuses an overlay behind the reels and refuses two overlays", () => {
@@ -409,7 +427,7 @@ describe("shared scene format and rest drawing", () => {
     const grp1 = s1.hierarchy.elements.find((e) => e.id === "reels-group");
     if (grp1 && "children" in grp1) grp1.children.push("ov"); // after reels -> behind reels
     s1.layouts.landscape.placements["ov"] = p0;
-    expect(BuiltScene.safeParse(s1).success).toBe(false);
+    expectError(s1, /overlay before reels/);
 
     const s2 = minimalScene();
     addVariant(s2, "ov-1", "ov1");
@@ -434,7 +452,7 @@ describe("shared scene format and rest drawing", () => {
     if (grp2 && "children" in grp2) grp2.children.unshift("ov1", "ov2");
     s2.layouts.landscape.placements["ov1"] = p0;
     s2.layouts.landscape.placements["ov2"] = p0;
-    expect(BuiltScene.safeParse(s2).success).toBe(false);
+    expectError(s2, /overlay before reels/);
   });
 
   it("refuses a shadow or glow with only half of its two fields", () => {
@@ -474,7 +492,7 @@ describe("shared scene format and rest drawing", () => {
     s1.layouts.landscape.placements["prop-art"] = p0;
     s1.layouts.landscape.placements["prop-sh"] = p0;
     s1.layouts.landscape.placements["prop-gl"] = p0;
-    expect(BuiltScene.safeParse(s1).success).toBe(false);
+    expectError(s1, /Invalid variant binding or masks/);
 
     // Plain shadow without plain glow
     const s2 = minimalScene();
@@ -495,7 +513,7 @@ describe("shared scene format and rest drawing", () => {
     s2.layouts.landscape.placements["prop"] = p0;
     s2.layouts.landscape.placements["prop-art"] = p0;
     s2.layouts.landscape.placements["prop-sh"] = p0;
-    expect(BuiltScene.safeParse(s2).success).toBe(false);
+    expectError(s2, /Each prop must own one artwork, glow and shadow sprite/);
   });
 
   it("refuses two symbols with one id and refuses an unlisted/non-builtin grid id", () => {
@@ -505,7 +523,7 @@ describe("shared scene format and rest drawing", () => {
       { id: "dup", name: "A", assetId: "sym", variantId: "sym-1" },
       { id: "dup", name: "B", assetId: "sym", variantId: "sym-1" },
     ];
-    expect(BuiltScene.safeParse(s1).success).toBe(false);
+    expectError(s1, /Duplicate symbol id: dup/);
 
     const s2 = minimalScene();
     addVariant(s2, "sym-1", "sym");
@@ -513,7 +531,10 @@ describe("shared scene format and rest drawing", () => {
       { id: "cherry", name: "Cherry", assetId: "sym", variantId: "sym-1" },
     ];
     s2.grid.symbols[0] = "not-listed";
-    expect(BuiltScene.safeParse(s2).success).toBe(false);
+    expectError(
+      s2,
+      /Grid symbol not-listed is neither listed in symbols nor built in/,
+    );
   });
 
   it("refuses a tint for each kind of element that cannot have one", () => {
@@ -562,10 +583,10 @@ describe("shared scene format and rest drawing", () => {
       s.looks = [
         { id: "bonus", name: "Bonus", tints: { [badTarget]: "#ff0000" } },
       ];
-      expect(
-        BuiltScene.safeParse(s).success,
-        `tint on ${badTarget} should be refused`,
-      ).toBe(false);
+      expectError(
+        s,
+        new RegExp(`Look bonus tint target ${badTarget} cannot be tinted`),
+      );
     }
 
     // Valid tints on prop, frame, bg, reels
@@ -608,7 +629,10 @@ describe("shared scene format and rest drawing", () => {
         symbols: [{ id: "cherry", variantId: "sym-2", tint: "#ff0000" }],
       },
     ];
-    expect(BuiltScene.safeParse(s1).success).toBe(false);
+    expectError(
+      s1,
+      /Look bonus symbol cherry cannot have both a picture and a tint/,
+    );
 
     const s2 = clone(base);
     s2.looks = [
@@ -620,7 +644,114 @@ describe("shared scene format and rest drawing", () => {
         ],
       },
     ];
-    expect(BuiltScene.safeParse(s2).success).toBe(false);
+    expectError(
+      s2,
+      /Look bonus symbol cherry cannot have both a picture and a tint/,
+    );
+  });
+
+  it("validates castBy on own-picture shadow and glow", () => {
+    const base = minimalScene();
+    addVariant(base, "ov-1", "ov");
+    addVariant(base, "sh-1", "sh");
+    addVariant(base, "sh-2", "sh2");
+    addVariant(base, "prop-1", "prop");
+    base.hierarchy.roots.push("prop");
+    base.hierarchy.elements.push(
+      {
+        id: "ov",
+        name: "Overlay",
+        kind: "overlay",
+        assetId: "ov",
+        variantId: "ov-1",
+      },
+      {
+        id: "sh",
+        name: "Frame shadow",
+        kind: "shadow",
+        tint: "#000000",
+        assetId: "sh",
+        variantId: "sh-1",
+        castBy: "frame",
+      },
+      {
+        id: "sh2",
+        name: "Other shadow",
+        kind: "shadow",
+        tint: "#000000",
+        assetId: "sh2",
+        variantId: "sh-2",
+      },
+      {
+        id: "prop",
+        name: "Prop",
+        kind: "prop",
+        assetId: "prop",
+        variantId: "prop-1",
+        children: ["prop-art"],
+      },
+      { id: "prop-art", name: "Art", kind: "artwork" },
+    );
+    const grp = base.hierarchy.elements.find((e) => e.id === "reels-group");
+    if (grp && "children" in grp) grp.children.unshift("ov");
+    if (grp && "children" in grp) grp.children.push("sh", "sh2");
+    for (const id of ["ov", "sh", "sh2", "prop", "prop-art"]) {
+      base.layouts.landscape.placements[id] = p0;
+    }
+
+    // Good case
+    expect(BuiltScene.safeParse(base).success).toBe(true);
+    expect(FrozenBuiltScene.safeParse(base).success).toBe(false);
+
+    // Unknown id
+    const sUnknown = clone(base);
+    const shUnknown = sUnknown.hierarchy.elements.find((e) => e.id === "sh");
+    if (shUnknown && "castBy" in shUnknown) shUnknown.castBy = "missing";
+    expectError(
+      sUnknown,
+      /castBy on sh must name a prop, background, frame, foreground, or panel \(missing\)/,
+    );
+
+    // Overlay as target
+    const sOv = clone(base);
+    const shOv = sOv.hierarchy.elements.find((e) => e.id === "sh");
+    if (shOv && "castBy" in shOv) shOv.castBy = "ov";
+    expectError(
+      sOv,
+      /castBy on sh must name a prop, background, frame, foreground, or panel \(ov\)/,
+    );
+
+    // Another shadow as target
+    const sSh = clone(base);
+    const shSh = sSh.hierarchy.elements.find((e) => e.id === "sh");
+    if (shSh && "castBy" in shSh) shSh.castBy = "sh2";
+    expectError(
+      sSh,
+      /castBy on sh must name a prop, background, frame, foreground, or panel \(sh2\)/,
+    );
+
+    // Inside a prop
+    const sInProp = clone(base);
+    const propEl = sInProp.hierarchy.elements.find((e) => e.id === "prop");
+    if (propEl && "children" in propEl) propEl.children.push("sh");
+    const grpInProp = sInProp.hierarchy.elements.find(
+      (e) => e.id === "reels-group",
+    );
+    if (grpInProp && "children" in grpInProp) {
+      grpInProp.children = grpInProp.children.filter((id) => id !== "sh");
+    }
+    expectError(sInProp, /castBy cannot be set on a child of a prop \(sh\)/);
+
+    // Plain shape cannot have castBy
+    expect(
+      Element.safeParse({
+        id: "plain-sh",
+        name: "Plain",
+        kind: "shadow",
+        tint: "#000000",
+        castBy: "frame",
+      }).success,
+    ).toBe(false);
   });
 
   it("accepts an animation that names a missing look, element, and picture", () => {
