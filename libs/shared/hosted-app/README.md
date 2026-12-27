@@ -48,7 +48,8 @@ commit, order, artifact ID and ZIP SHA-256, separated by spaces. A newline and
 the ZIP follow. The authenticated publisher is trusted to supply the tested
 build. The receiver checks the digest and provenance and stages ordinary
 files under a per-app lock. It rejects older or conflicting releases.
-Retrying the active commit checks health and leaves the installed bytes alone.
+Retrying the active commit leaves the installed bytes alone. It restarts an
+unhealthy service, verifies the commit, then ensures the service is enabled.
 
 The receiver switches `/opt/slotbench-apps/<app>/current` atomically and checks
 the exact commit at the loopback health endpoint for up to 25 seconds. A

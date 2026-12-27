@@ -74,20 +74,47 @@ cat "$tmp/key.pub" "$tmp/key.pub" > "$tmp/multiple"
 refused "$tmp/multiple" "$node"
 refused /dev/null "$node"
 absent
-for path in "${paths[@]}"; do
+runtime=/run/systemd/system
+wants=$runtime/hosting-test.target.wants
+mkdir "$wants"
+for path in "${paths[@]}" "$runtime/animatica.service" "$wants/animatica.socket"; do
   ln -s "$tmp/missing" "$path"
   refused "$tmp/key.pub" "$node"
   [[ $(readlink "$path") == "$tmp/missing" ]]
   unlink "$path"
 done
-groupadd --system "$account"
+rmdir "$wants"
+dropin=$runtime/mechanaria.socket.d
+mkdir "$dropin"
+touch "$dropin/local.conf"
 refused "$tmp/key.pub" "$node"
-getent group "$account"
-groupdel "$account"
-useradd --system --no-user-group --gid nogroup --no-create-home "$account"
-refused "$tmp/key.pub" "$node"
-getent passwd "$account"
-userdel "$account"
+rm "$dropin/local.conf"
+rmdir "$dropin"
+for name in "$account" animatica mechanaria slotbench-apps-tunnel; do
+  groupadd --system "$name"
+  refused "$tmp/key.pub" "$node"
+  getent group "$name"
+  groupdel "$name"
+  useradd --system --no-user-group --gid nogroup --no-create-home "$name"
+  refused "$tmp/key.pub" "$node"
+  getent passwd "$name"
+  userdel "$name"
+done
+(
+  exec 8</opt
+  flock -n 8
+  refused "$tmp/key.pub" "$node"
+  grep -Fq 'installation in progress' "$tmp/log"
+)
+(
+  mkdir -p "$tmp/tree/libs/shared/hosted-app"
+  cp "$src/../../../../.nvmrc" "$tmp/tree/"
+  cp -r "$src" "$tmp/tree/libs/shared/hosted-app/"
+  src=$tmp/tree/libs/shared/hosted-app/server
+  rm "$src/app.service"
+  refused "$tmp/key.pub" "$node"
+  grep -Fq 'missing or invalid app.service' "$tmp/log"
+)
 absent
 
 # Fail the final command and make sure even the units and sudo policy disappear.
@@ -153,7 +180,7 @@ check_app() {
   local url=http://127.0.0.1:$2
   expect_mode 755 "$root/$1/current/." "$root/$1/current/public"
   expect_mode 644 "$root/$1/current/server.ts" "$root/$1/current/public/index.html"
-  [[ $(curl -fsS "$url/healthz") == "{\"sha\":\"$sha\"}" ]]
+  [[ $(curl -fsS "$url/healthz") == "{\"sha\":\"${3:-$sha}\"}" ]]
   curl -fsS "$url/" | cmp - "$root/$1/current/public/index.html"
   systemctl is-enabled --quiet "$1.service"
 }
@@ -162,16 +189,30 @@ check_app mechanaria 3201
 pid=$(systemctl show mechanaria -p MainPID --value)
 
 bad=1111111111111111111111111111111111111111
-python3 -B - "$archives/animatica.zip" "$tmp" "$bad" "$((order+1))" <<'PY'
-import sys, zipfile
+probe_sha=2222222222222222222222222222222222222222
+python3 -B - "$archives/animatica.zip" "$tmp" "$bad" "$order" "$probe_sha" <<'PY'
+import json, sys, zipfile
+from pathlib import Path
 from package_release import activate
-source, target, sha, order = sys.argv[1:]
-changes = {"REVISION": (sha + "\n").encode(), "PROVENANCE.json": activate.provenance("animatica", sha, order)}
-for name, code in [("crash", b"process.exit(1)"), ("bad", b"setInterval(() => {}, 10000)")]:
-    changes["server.ts"] = code
+source, target, bad, order, probe = sys.argv[1:]
+
+def fixture(name, sha, number, changes):
+    changes["REVISION"] = (sha + "\n").encode()
+    changes["PROVENANCE.json"] = activate.provenance("animatica", sha, number)
     with zipfile.ZipFile(source) as src, zipfile.ZipFile(f"{target}/{name}.zip", "x") as out:
         for entry in src.infolist():
             out.writestr(entry, changes.get(entry.filename, src.read(entry)))
+
+fixture("crash", bad, int(order)+1, {"server.ts": b"process.exit(1)"})
+fixture("bad", bad, int(order)+1, {"server.ts": b"setInterval(() => {}, 10000)"})
+test = json.dumps(Path("sandbox_probe.py").read_text())
+prefix = f"""import {{ execFileSync }} from "node:child_process";
+execFileSync("/usr/bin/python3", ["-I", "-c", {test}], {{stdio: ["ignore", "inherit", "inherit", 3]}});
+process.on("SIGTERM", () => {{}});
+"""
+with zipfile.ZipFile(source) as src:
+    fixture("probe", probe, int(order)-1, {"server.ts": prefix.encode() + src.read("server.ts"),
+                                          "public/index.html": b"x" * (2 << 20)})
 PY
 if send animatica "$bad" "$((order+1))" 10 "$tmp/crash.zip" 2>"$tmp/error"; then exit 1; fi
 grep -Fq 'new revision did not become healthy' "$tmp/error"
@@ -180,7 +221,18 @@ for unit in animatica.service animatica.socket; do
 done
 [[ $(systemctl show animatica.service -p UnitFileState --value) == disabled ]]
 [[ ! -L $root/animatica/current ]]
+if ! send animatica "$probe_sha" "$((order-1))" 15 "$tmp/probe.zip"; then
+  journalctl -u animatica.service --no-pager -n 60
+  exit 1
+fi
+check_app animatica 3200 "$probe_sha"
+curl -fsSI http://127.0.0.1:3200/ | tr -d '\r' | grep -ix 'Content-Length: 2097152'
+[[ $(systemctl show animatica.service -p TimeoutStopUSec --value) == 10s ]]
+# The probe ignores SIGTERM. Replacing it must finish inside the receiver's timeout.
 send animatica "$sha" "$order" 12 "$archives/animatica.zip"
+check_app animatica 3200
+if send animatica "$bad" "$((order+1))" 16 "$tmp/crash.zip" 2>"$tmp/error"; then exit 1; fi
+grep -Fq 'new revision did not become healthy' "$tmp/error"
 check_app animatica 3200
 if send animatica "$bad" "$((order+1))" 13 "$tmp/bad.zip" 2>"$tmp/error"; then exit 1; fi
 grep -Fq 'new revision did not become healthy' "$tmp/error"

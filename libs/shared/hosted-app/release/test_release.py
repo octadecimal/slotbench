@@ -8,13 +8,26 @@ import stat
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 import warnings
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
 import activate
 from package_release import package
+
+
+class HealthTests(unittest.TestCase):
+    def test_wrong_commit_times_out_after_25_seconds(self):
+        with patch.object(activate.http.client, "HTTPConnection") as http, \
+             patch.object(activate.signal, "alarm") as alarm, \
+             patch.object(activate.time, "sleep", side_effect=activate.Deadline):
+            response = http.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = json.dumps({"sha": "b"*40}, separators=(",", ":")).encode()
+            self.assertFalse(activate.healthy("animatica", "a"*40))
+            self.assertEqual(alarm.call_args_list, [call(25), call(0)])
+            self.assertTrue(activate.healthy("animatica", "b"*40))
 
 
 class ReleaseTests(unittest.TestCase):
@@ -155,14 +168,52 @@ class ReleaseTests(unittest.TestCase):
             self.send()
         self.service.assert_not_called()
 
+    def test_unmanaged_current_and_existing_release_are_preserved(self):
+        link = self.app / "current"
+        link.mkdir()
+        with self.assertRaisesRegex(ValueError, "unmanaged current"):
+            self.send()
+        link.rmdir()
+        digest = self.build().split(b"\n", 1)[0].split()[-1].decode()
+        existing = self.app / "releases" / f"1-{'a'*40}-11-{digest}"
+        existing.mkdir()
+        with self.assertRaisesRegex(ValueError, "release already exists"):
+            self.send()
+        self.assertTrue(existing.is_dir())
+        self.service.assert_not_called()
+
+    def test_retry_after_exit_at_switch_or_before_enable(self):
+        for app, interrupted in [("animatica", "restart"), ("mechanaria", "enable")]:
+            with self.subTest(interrupted=interrupted):
+                self.health.side_effect = None
+                pid = os.fork()
+                if not pid:
+                    # A hard exit skips the receiver's exception rollback.
+                    self.service.side_effect = lambda _, action: os._exit(42) if action == interrupted else None
+                    try:
+                        self.send(app=app)
+                    finally:
+                        os._exit(1)
+                self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), 42)
+                target = activate.current(self.root / app)
+                self.assertIsNotNone(target)
+                self.service.reset_mock()
+                self.health.side_effect = [False, True] if interrupted == "restart" else [True]
+                self.assertIn("already-active", self.send(app=app))
+                expected = [call(app, "restart")] if interrupted == "restart" else []
+                self.assertEqual(self.service.call_args_list, expected + [call(app, "enable")])
+                self.assertEqual(activate.current(self.root / app), target)
+
     def test_retry_conflicts_and_pruning(self):
         self.send(order=2)
         first = activate.current(self.app)
         self.assertIn("already-active", self.send(order=2, artifact=14))
         self.assertEqual(first, activate.current(self.app))
+        self.service.reset_mock()
         self.health.return_value = False
         with self.assertRaisesRegex(ValueError, "unhealthy"):
             self.send(order=2)
+        self.service.assert_called_once_with("animatica", "restart")
         self.health.return_value = True
         for order, sha, artifact in [(1, "b", 13), (2, "b", 13), (3, "a", 13), (3, "b", 11)]:
             with self.assertRaises(ValueError):
@@ -192,6 +243,8 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(activate.current(self.app), before)
         self.assertEqual(activate.current(self.root / "mechanaria"), other)
         self.health.assert_called_with("animatica", "a"*40)
+        self.assertEqual(self.service.call_args_list[-2:], [
+            call("animatica", "reset-failed"), call("animatica", "restart")])
         self.assertTrue(all(c.args[0] == "animatica" for c in self.service.call_args_list))
         self.assertEqual(len(list((self.app / "releases").iterdir())), 1)
         self.health.side_effect = [False, False]

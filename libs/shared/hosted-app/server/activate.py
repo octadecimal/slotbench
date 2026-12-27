@@ -179,7 +179,10 @@ def activate(stream, root, app, sha, order, artifact, digest):
             unpack(archive, stage, app, sha, order)
         signal.alarm(0)
         if retry:
-            require(healthy(app, sha), "active revision is unhealthy")
+            if not healthy(app, sha):
+                service(app, "restart")
+                require(healthy(app, sha), "active revision is unhealthy")
+            service(app, "enable")
             return "already-active"
         require(not os.path.lexists(root / target), "release already exists")
         (stage / ".installed").write_text(target)
