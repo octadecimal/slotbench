@@ -95,12 +95,12 @@ export function picturesFor(
   ]);
 }
 
-export async function openPanel() {
+export async function openPanel(resolution = 1) {
   const app = new Application();
   await app.init({
     ...panel,
     preference: "webgl",
-    resolution: 1,
+    resolution,
     autoStart: false,
     antialias: false,
     preserveDrawingBuffer: true,

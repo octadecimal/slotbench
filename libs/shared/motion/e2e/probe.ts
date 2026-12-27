@@ -1,4 +1,5 @@
 import {
+  CanvasSource,
   Container,
   Matrix,
   Mesh,
@@ -9,7 +10,13 @@ import {
 import { momentAt } from "@slotbench/motion";
 import { createRigDrawing } from "@slotbench/motion/pixi";
 import { openPanel, openRig, picture, picturesFor } from "../demo/drawing.js";
-import { fixture, panel, sceneLayers, size } from "../demo/fixture.js";
+import {
+  fixture,
+  packedTorso,
+  panel,
+  sceneLayers,
+  size,
+} from "../demo/fixture.js";
 
 function canvas(width: number, height: number) {
   const result = document.createElement("canvas");
@@ -36,38 +43,62 @@ export async function sheet(cut: boolean, times: readonly number[]) {
   return moments;
 }
 
-export async function restDifference(cut: boolean, outline = false) {
+export async function restDifference(
+  cut: boolean,
+  outline = false,
+  resolution = 1,
+) {
   const layers = sceneLayers(cut);
   const { motion, rig, clip } = fixture(cut, outline);
-  const app = await openPanel();
+  const app = await openPanel(resolution);
   const textures = picturesFor(cut, 1, outline);
-  const context = canvas(panel.width, panel.height).getContext("2d")!;
+  const { width, height } = app.canvas;
+  const context = canvas(width, height).getContext("2d")!;
   const pixels = () => {
     app.render();
     context.drawImage(app.canvas, 0, 0);
-    return context.getImageData(0, 0, panel.width, panel.height).data;
+    return context.getImageData(0, 0, width, height).data;
   };
   for (const layer of layers) {
     let texture = textures.get(layer.imageId);
     if (cut) {
-      const flat = canvas(size.width, size.height);
-      const art = picture(true, layer.kind === "artwork", 1);
+      const flat = canvas(size.width * resolution, size.height * resolution);
+      const art = picture(true, layer.kind === "artwork", resolution);
+      const first = rig.parts[0]!;
+      const id =
+        layer.kind === "artwork" ? first.pictureId : first.effects![layer.kind];
+      if (layer.kind === "artwork" && resolution === 2) {
+        const detail = art.getContext("2d")!;
+        // Alternate device-pixel columns inside the opaque torso.
+        detail.fillStyle = "#21170a";
+        for (let x = 16; x < 28; x++)
+          detail.fillRect(packedTorso.x + x, 22, 0.5, 8);
+      }
+      textures.set(
+        id,
+        new Texture({
+          source: new CanvasSource({ resource: art, resolution }),
+        }),
+      );
       const ctx = flat.getContext("2d")!;
+      ctx.scale(resolution, resolution);
       for (const { region, packed } of rig.parts) {
         const source = packed!.region;
         ctx.drawImage(
           art,
-          source.x,
-          source.y,
-          source.width,
-          source.height,
+          source.x * resolution,
+          source.y * resolution,
+          source.width * resolution,
+          source.height * resolution,
           region.x,
           region.y,
           region.width,
           region.height,
         );
       }
-      texture = Texture.from(flat);
+      texture = new Texture({
+        source: new CanvasSource({ resource: flat, resolution }),
+      });
     }
     const sprite = new Sprite(texture);
     const { a, b, c, d, tx, ty } = layer.transform;
@@ -162,8 +193,8 @@ export function atlasCoordinates(scale: number) {
   return { coordinates, width };
 }
 
-export async function releaseResources() {
-  const app = await openPanel();
+export async function releaseResources(resolution: number) {
+  const app = await openPanel(resolution);
   const { rig, clip } = fixture(true);
   // Get one batched part and one with dedicated GPU buffers.
   const { mesh } = rig.parts[0]!;

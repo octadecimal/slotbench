@@ -48,27 +48,40 @@ test("matches scene drawing at rest and keeps atlas coordinates at half size", a
   expect(half.coordinates.length).toBeGreaterThan(0);
 });
 
-test("releases GPU buffers and vertex arrays across 40 draws", async ({
+test("matches a translucent cut rig at rest at renderer density 2", async ({
   page,
 }) => {
-  const result = await page.evaluate(() =>
-    window.motionProbe.releaseResources(),
-  );
-  expect(result).toEqual({
-    peakBuffers: 3,
-    peakArrays: 1,
-    buffers: 0,
-    arrays: 0,
-    warmTextures: expect.any(Number),
-    warmFramebuffers: expect.any(Number),
-    newTextures: 0,
-    newFramebuffers: 0,
-    children: 0,
-    texturesIntact: true,
-  });
-  expect(result.warmFramebuffers).toBeGreaterThan(0);
-  expect(result.warmTextures).toBeGreaterThan(3);
+  expect(
+    await page.evaluate(() =>
+      window.motionProbe.restDifference(true, false, 2),
+    ),
+  ).toBeLessThanOrEqual(4);
 });
+
+for (const resolution of [1, 2]) {
+  test(`releases GPU buffers and vertex arrays across 40 draws at renderer density ${resolution}`, async ({
+    page,
+  }) => {
+    const result = await page.evaluate(
+      (density) => window.motionProbe.releaseResources(density),
+      resolution,
+    );
+    expect(result).toEqual({
+      peakBuffers: 3,
+      peakArrays: 1,
+      buffers: 0,
+      arrays: 0,
+      warmTextures: expect.any(Number),
+      warmFramebuffers: expect.any(Number),
+      newTextures: 0,
+      newFramebuffers: 0,
+      children: 0,
+      texturesIntact: true,
+    });
+    expect(result.warmFramebuffers).toBeGreaterThan(0);
+    expect(result.warmTextures).toBeGreaterThan(3);
+  });
+}
 
 test("handles hidden layers, invalid moments, missing effects and a destroyed parent", async ({
   page,

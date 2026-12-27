@@ -53,7 +53,11 @@ export function createRigDrawing(
   const bands = layers.map(({ opacity }) => {
     const band = root.addChild(new Container());
     if (parts.length > 1 && opacity > 0 && opacity < 1) {
-      const filter = new AlphaFilter({ alpha: opacity });
+      const filter = new AlphaFilter({
+        alpha: opacity,
+        resolution: "inherit",
+        antialias: "inherit",
+      });
       filters.push(filter);
       band.filters = [filter];
     } else {
