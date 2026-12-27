@@ -66,11 +66,18 @@ void test('gray that the model leaves inside the Frame stays a gap, and the pict
   const before = splitLayers(input).frame!, marks = [stroke('keep', 4, [32, 22])];
   const same = fillLayer(input, 'frame', marks, fillRequest(input, 'frame', marks)!.source)!;
   assert.deepEqual([pixel(same.layers.frame!, 32, 21)[3], places(before, same.layers.frame!), same.share], [0, [], 0]);
+  // The whole picture comes back a shade lighter, which matching takes away again.
+  const lighter = fillRequest(input, 'frame', marks)!.source.map((value, i) => i % 4 === 3 ? value : value + 5);
+  const light = fillLayer(input, 'frame', marks, lighter)!;
+  assert.deepEqual([pixel(light.layers.frame!, 32, 21)[3], places(before, light.layers.frame!), light.share], [0, [], 0]);
   // With a model's own noise, and the rail completed all round.
   const picture = each(4, (x, y) => inGap(x, y) ? [128 + x % 4, 125 + y % 6, 127, 255] : inRail(y) ? [...rail, 255] : [128, 128, 128, 255]).pixels;
   const { layers } = fillLayer(input, 'frame', [stroke('keep', 9, [32, 22])], picture)!;
   for (const [x, y] of [[29, 19], [32, 21], [35, 24]] as const) assert.equal(pixel(layers.frame!, x, y)[3], 0, `${x},${y}`);
   assert.deepEqual(pixel(layers.frame!, 26, 21), [...rail, 255]);
+  // A silver rail can have that gray too. One such pixel with painted frame all round is the frame's.
+  const dotted = each(4, (x, y) => inRail(y) && !(x === 32 && y === 21) ? [...rail, 255] : [128, 128, 128, 255]).pixels;
+  assert.equal(pixel(fillLayer(input, 'frame', [stroke('keep', 9, [32, 22])], dotted)!.layers.frame!, 32, 21)[3], 255);
 });
 
 void test('a fill changes every marked pixel that is hidden and no other, for thin strokes, taps and Erase too', () => {

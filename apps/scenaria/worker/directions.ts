@@ -551,15 +551,17 @@ export function propDirection({ name, region }: Pick<Subject, 'name' | 'region'>
     + (!identity && direction.setting ? ` It is a keepsake that symbolizes this theme: ${direction.setting}` : '');
 }
 
-// What hangs over a frame or stands before it. A part such as "bound with rope" or "with carved leaves" is the frame's own.
+// What hangs over a frame, stands before it or does something to it. A part such as "bound with rope" or "with carved leaves" is the frame's own.
 const covering = new RegExp('\\b(?:cover|overgrow|drap|hang|hung|hid|obscur|cloak|cling|climb|creep|trail|twin|wrap|spill|dangl|droop|lean|perch|sit|stand|rest|lie|lying|grow|peek|buried|dusted)'
   + '|\\b(?:in front|over|across|atop|on top|behind|beneath|under|before|between)\\b', 'i');
 const loose = /\b(?:leaves|foliage|ivy|vines?|moss|snow|icicles?|branch(?:es)?|flowers?|blossoms?|seaweed|cobwebs?)\b/i;
 const shaped = /\b(?:carved|engraved|etched|sculpted|embossed|painted|inlaid|cast)\b/i;
+// "Blocked by a bear" says what something does to the frame. Only "carved by hand" and the like say how it was made.
+const doneTo = / (?!(?:made|built|crafted|forged|wrought|woven|hewn|bound|carved|engraved|etched|sculpted|embossed|painted|inlaid|cast) )[^ ]+ by /i;
 
 /** What the concept's text calls the frame, without what isn't a part of it. Nothing when even its name says that something covers it. */
 function bareFrame(finish: string) {
-  const foreign = (part: string) => covering.test(part) || (loose.test(part) && !shaped.test(part))
+  const foreign = (part: string) => covering.test(part) || doneTo.test(part) || (loose.test(part) && !shaped.test(part))
     || (new RegExp(`^ (?:with|and|featuring) ${newObject}`, 'i').test(part) && !finishDetail(part.trim()));
   const [, name = '', details = ''] = /^(.*?\bframe\b)(.*)$/i.exec(namedFrame(finish)) ?? [];
   if (foreign(name)) return '';

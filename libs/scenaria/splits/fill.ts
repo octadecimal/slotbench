@@ -49,12 +49,16 @@ export function fillRequest(input: LayersInput, layer: FillLayer, marks: Marks) 
 }
 
 /**
- * Where the model painted no frame. Every cleared pixel that kept the backdrop's gray is empty. So is the blurred rim
- * around an even patch of them, or around the backdrop outside the marks. A silver rail has some of that rim's grays too.
+ * Where the model painted no frame. Every cleared pixel that kept the backdrop's gray is empty, as the model gave it
+ * or once its shade is `matched`, because a model can shift the whole picture. So is the blurred rim
+ * around an even patch of them, or around the backdrop outside the marks. A silver rail has some of those grays too,
+ * so a single pixel with painted frame on every side is the frame's.
  */
-function leftEmpty(painted: Uint8Array, frame: Uint8Array, cleared: Uint8Array, inside: Uint8Array, size: Dimensions) {
-  const gray = (by: number) => Uint8Array.from(cleared, (_, i) => [0, 1, 2].every(c => Math.abs(painted[i * 4 + c]! - empty) <= by) ? 1 : 0);
-  const kept = gray(4).map((value, i) => value && cleared[i] ? 1 : 0), even = shrink(kept, size, 1), plain = gray(14);
+function leftEmpty(painted: Uint8Array, matched: Uint8Array, frame: Uint8Array, cleared: Uint8Array, inside: Uint8Array, size: Dimensions) {
+  const gray = (by: number, picture = painted) => Uint8Array.from(cleared, (_, i) => [0, 1, 2].every(c => Math.abs(picture[i * 4 + c]! - empty) <= by) ? 1 : 0);
+  const shifted = gray(4, matched), near = gray(4).map((value, i) => (value || shifted[i]) && cleared[i] ? 1 : 0), { width } = size;
+  const around = [-width - 1, -width, -width + 1, -1, 1, width - 1, width, width + 1];
+  const kept = near.map((value, i) => value && !around.every(by => cleared[i + by] && !near[i + by]) ? 1 : 0), even = shrink(kept, size, 1), plain = gray(14);
   const anchors = plain.map((value, i) => even[i] || (value && !inside[i] && !frame[i * 4 + 3]) ? 1 : 0);
   return grow(connectedTo(plain, anchors, size), size, 2).map((value, i) => value || kept[i] ? 1 : 0);
 }
@@ -86,7 +90,7 @@ export function fillLayer(input: LayersInput, layer: FillLayer, marks: Marks, pi
   // A model repaints the whole picture a little, so its shade is matched to what is around the areas.
   const painted = matchColors(picture, request.source, inside, size);
   const marked = wanted(before, scale(input.reelMask, size, 1), layer, marks);
-  const bare = layer === 'frame' ? leftEmpty(picture, before.frame!, marked.map(value => value ? 1 : 0), inside, size) : undefined;
+  const bare = layer === 'frame' ? leftEmpty(picture, painted, before.frame!, marked.map(value => value ? 1 : 0), inside, size) : undefined;
   const weight = marked.map((value, i) => bare?.[i] ? 0 : value);
   const rest = drawn(before, 'foreground');
   const after = drawn(splitLayers(withFill(input, before, layer, weight, painted, size)), 'foreground');
