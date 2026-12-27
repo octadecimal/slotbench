@@ -273,7 +273,7 @@ stream_conn.request(
 )
 stream_resp = stream_conn.getresponse()
 assert stream_resp.status == 200, stream_resp.status
-first_line = stream_resp.fp.readline()
+first_line = stream_resp.readline()
 stream_conn.close()
 assert first_line == b": connected\n", first_line
 
