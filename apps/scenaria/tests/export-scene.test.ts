@@ -1016,3 +1016,86 @@ void test('exports whole-game.json fixture with all layouts, looks, symbols, and
   assert.equal(exported.looks?.length, doc.looks?.length);
   assert.equal(exported.symbols?.length, doc.symbols?.length);
 });
+
+void test('Rule 1: updates existing ID when current file inside game folder matches stored project artwork under any ID', async t => {
+  const f = await setupFixture(t);
+  const leftStored = await artworkStore(f.db, f.artworkRoot).read(f.projectId, 'left-1');
+  await fs.mkdir(join(f.gameDir, 'assets', 'legacy'), { recursive: true });
+  await fs.writeFile(join(f.gameDir, 'assets', 'legacy', 'old-left.png'), leftStored.bytes);
+  await fs.writeFile(
+    join(f.gameDir, 'assets', 'manifest.json'),
+    JSON.stringify({
+      images: { 'plate-1': { levels: [{ file: 'legacy/old-left.png' }] } },
+      sounds: {},
+    }),
+  );
+  await gitCommitAll(f.gameDir, 'prior owned file under different ID');
+
+  const res = await exportScene({
+    db: f.db,
+    artworkRoot: f.artworkRoot,
+    scope: { ownerId: f.ownerId, projectId: f.projectId },
+    gameDir: f.gameDir,
+  });
+  assert.ok(res.unreferencedFiles.includes('legacy/old-left.png'));
+});
+
+void test('Rule 2: does not list file as unused if another retained live entry shares its bytes', async t => {
+  const f = await setupFixture(t);
+  const plateStored = await artworkStore(f.db, f.artworkRoot).read(f.projectId, 'plate-1');
+  const plateDigest = sha256(plateStored.bytes);
+  // Publish an unused owned ID that has the exact same bytes as plate-1
+  await artworkStore(f.db, f.artworkRoot).publish(f.projectId, {
+    variant: {
+      id: 'shared-bytes-old',
+      assetId: 'old',
+      sourceId: 'shared-bytes-old',
+      crop: { source: { width: 320, height: 180 }, region: { x: 0, y: 0, width: 320, height: 180 }, output: { width: 320, height: 180 } },
+      pivot: { x: 160, y: 90 },
+    },
+    prompt: 'shared',
+    provider: 'local',
+    model: 'none',
+    workflow: { id: 'test', version: 'v1' },
+    settings: {},
+    references: [],
+    derivatives: [],
+  }, [{ id: 'shared-bytes-old', bytes: plateStored.bytes }]);
+
+  await fs.mkdir(join(f.gameDir, 'assets', 'images'), { recursive: true });
+  await fs.writeFile(join(f.gameDir, 'assets', 'images', `${plateDigest}.png`), plateStored.bytes);
+  await fs.writeFile(
+    join(f.gameDir, 'assets', 'manifest.json'),
+    JSON.stringify({
+      images: { 'shared-bytes-old': { levels: [{ file: `images/${plateDigest}.png` }] } },
+      sounds: {},
+    }),
+  );
+  await gitCommitAll(f.gameDir, 'shared bytes');
+
+  const res = await exportScene({
+    db: f.db,
+    artworkRoot: f.artworkRoot,
+    scope: { ownerId: f.ownerId, projectId: f.projectId },
+    gameDir: f.gameDir,
+  });
+  assert.ok(!res.staleImages.includes('shared-bytes-old'));
+});
+
+void test('Rule 3: refuses uncommitted identical picture in Git game folder', async t => {
+  const f = await setupFixture(t);
+  const plateStored = await artworkStore(f.db, f.artworkRoot).read(f.projectId, 'plate-1');
+  const plateDigest = sha256(plateStored.bytes);
+  await fs.mkdir(join(f.gameDir, 'assets', 'images'), { recursive: true });
+  await fs.writeFile(join(f.gameDir, 'assets', 'images', `${plateDigest}.png`), plateStored.bytes);
+
+  await assert.rejects(
+    exportScene({
+      db: f.db,
+      artworkRoot: f.artworkRoot,
+      scope: { ownerId: f.ownerId, projectId: f.projectId },
+      gameDir: f.gameDir,
+    }),
+    /dirty or untracked/i,
+  );
+});

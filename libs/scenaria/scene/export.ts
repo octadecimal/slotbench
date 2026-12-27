@@ -608,18 +608,17 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
     if (prior) {
       const priorFile = prior.levels[0]!.file;
       if (priorFile !== img.manifestFile) {
-        // Allow updating only if priorFile is an owned project artwork file; refuse entries from elsewhere.
+        // Allow updating only if priorFile is inside the game folder and matches bytes of this project's stored artwork under ANY ID.
         let ownedPrior = false;
-        if (priorFile.startsWith('images/')) {
-          try {
-            const priorBytes = await fs.readFile(join(assetsDir, ...priorFile.split('/')));
-            if (ownedDigests.has(sha256(priorBytes))) {
-              ownedPrior = true;
-            }
-          } catch (error) {
-            if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
-              throw error;
-            }
+        try {
+          const priorPath = await assertSafePath(gameDir, ['assets', ...priorFile.split('/')], true);
+          const priorBytes = await fs.readFile(priorPath);
+          if (ownedDigests.has(sha256(priorBytes))) {
+            ownedPrior = true;
+          }
+        } catch (error) {
+          if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
+            throw error;
           }
         }
         if (!ownedPrior) {
@@ -708,12 +707,17 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
 
   // 5. Compute manifest updates and list unused owned entries / unreferenced files for manual cleanup
   const usedIdSet = new Set(imageIds);
+  const liveFilesLower = new Set<string>([
+    ...[...loadedImages.values()].map(img => img.manifestFile.toLowerCase()),
+    ...Object.values(existingManifest.sounds).map(e => e.levels[0]!.file.toLowerCase()),
+  ]);
   const staleImages: string[] = [];
   for (const [id, entry] of existingImagesMap) {
     if (usedIdSet.has(id)) continue;
     const owned = artworkFilesMap.get(id);
     if (!owned) continue;
     const file = entry.levels[0]!.file;
+    if (liveFilesLower.has(file.toLowerCase())) continue;
     try {
       const diskBytes = await fs.readFile(join(assetsDir, ...file.split('/')));
       if (sha256(diskBytes) === owned.sha256) {
