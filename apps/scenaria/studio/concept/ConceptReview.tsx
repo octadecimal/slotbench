@@ -9,6 +9,7 @@ import { BuildRefused, setGrid, stillCurrent, validated, type Edit, type Plan } 
 import { PlanInspector } from './PlanInspector.tsx';
 import { Regions } from './Regions.tsx';
 import { SplitChoice, useSplitChoice, type Splits } from './SplitChoice.tsx';
+import { tour } from '../tours/controls.ts';
 import '../workspace.css';
 import './concept.css';
 
@@ -67,7 +68,7 @@ function Confirmation({ plan, title, newBuild, splits, refused, modal, cancel, a
     dialog.current?.close();
     cancel();
   }
-  return <dialog className="cr-confirm" ref={dialog} aria-labelledby={heading}
+  return <dialog {...tour('confirmation')} className="cr-confirm" ref={dialog} aria-labelledby={heading}
     aria-describedby={newBuild ? buildDescription : undefined} onCancel={dismiss}
     onKeyDown={event => {
       // The browser does this only for a modal dialog.
@@ -99,7 +100,7 @@ function Confirmation({ plan, title, newBuild, splits, refused, modal, cancel, a
     </p>}
     <div className="cr-row">
       <Button onClick={dismiss}>Cancel</Button>
-      <Button tone="primary" disabled={split && !choice.ready}
+      <Button {...tour('confirm-build')} tone="primary" disabled={split && !choice.ready}
         onClick={() => approve(split ? choice.method : undefined)}>Confirm build</Button>
     </div>
   </dialog>;
@@ -193,7 +194,7 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
     opener.current?.focus({ preventScroll: true });
   }
 
-  const build = (primary: boolean) => <Button {...(primary && { tone: 'primary' })}
+  const build = (primary: boolean) => <Button {...tour('build-scene')} {...(primary && { tone: 'primary' })}
     disabled={!valid || busy || pending || complete || current.conflict} onClick={({ currentTarget }) => {
       opener.current = currentTarget;
       commitGrid();
@@ -220,7 +221,7 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
         {other && <Button aria-pressed={compare} onClick={() => {
           setCompare(!compare); setEditing(false); setExact(false);
         }}>Compare</Button>}
-        <Button aria-pressed={exact} onClick={() => { setExact(!exact); setCompare(false); }}>
+        <Button {...tour('exact-grid')} aria-pressed={exact} onClick={() => { setExact(!exact); setCompare(false); }}>
           {exact ? 'Original' : 'Exact grid'}
         </Button>
         <div className="cr-row">

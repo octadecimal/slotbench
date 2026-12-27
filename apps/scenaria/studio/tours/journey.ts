@@ -7,6 +7,7 @@ import { SplitMethod, splitMethodText, type MethodStatus } from '../../../../lib
 import { assembleSplitScene, layerElement } from '../../../../libs/scenaria/splits/scene.ts';
 import { stillCurrent, validated, type Plan } from '../concept/plan.ts';
 import type { SceneClient } from '../live/session.ts';
+import type { Page } from './player.ts';
 import { quayReelArea, quaySize, quaySplit } from './quay-split.ts';
 import { chatPage, controlled, createSample, type Sample, type SampleInput } from './sample.ts';
 
@@ -47,7 +48,8 @@ export function createJourney(pictures: SampleInput['pictures'], { confirm, step
   function read() {
     const current: ConceptState['current'] = approved
       ? { frozen: approved.frozen, job: jobs.find(job => job.id === approved!.jobId)!, canEdit: false } : null;
-    return { sample, snapshot: JobSnapshot.parse({ projectId, jobs, chat: chatPage(rows), cursor: rows.length }),
+    const page: Page = sample ? 'scene' : !jobs.length ? 'home' : approved ? 'build' : draft ? 'review' : 'wait';
+    return { page, sample, snapshot: JobSnapshot.parse({ projectId, jobs, chat: chatPage(rows), cursor: rows.length }),
       concepts: { directions: draft ? [draft] : [], current } };
   }
   let state = read();

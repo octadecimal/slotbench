@@ -26,7 +26,9 @@ function Page() {
   const [exits, exit] = useState(0);
   const stage = useRef<HTMLDivElement>(null);
   const [hands] = useState(() => createHands({ stage: () => stage.current, cursor: () => null,
-    sample: () => journey.state().sample!, reduced: () => true }));
+    reduced: () => true,
+    // It only presses buttons of its own, so the hands never ask about the sample.
+    opened: () => ({ page: journey.state().page, sample: journey.state().sample, jobs: [] }) }));
   useEffect(() => {
     for (const kind of focusEvents) addEventListener(kind, hands.watchFocus, true);
     window.scenariaTestOpening = () => journey.state().sample?.controller.scene.grid.opening;

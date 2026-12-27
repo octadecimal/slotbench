@@ -2,6 +2,7 @@ import { useId, useState } from 'react';
 import { frameOpeningFits, frameRailClearanceMessage } from '../../../../libs/scenaria/contracts/index.ts';
 import { Button, FieldError, PanelToggle } from '../../../../libs/scenaria/ui/index.tsx';
 import { isSplitPlan } from '../../../../libs/scenaria/splits/saved.ts';
+import { tour, type Control } from '../tours/controls.ts';
 import { canGroup, group, regionOf, setRegion, siblings, ungroup, type Edit, type Plan } from './plan.ts';
 
 type Props = {
@@ -17,10 +18,10 @@ type Props = {
   toggleEdit: () => void;
 };
 
-function NumberField({ label, value, onChange, onCommit }: {
-  label: string; value: number; onChange: (value: number) => void; onCommit?: () => void;
+function NumberField({ label, name, value, onChange, onCommit }: {
+  label: string; name?: Control | undefined; value: number; onChange: (value: number) => void; onCommit?: () => void;
 }) {
-  return <label>{label}<input type="number" step="1" value={Number.isFinite(value) ? value : ''}
+  return <label>{label}<input {...name && tour(name)} type="number" step="1" value={Number.isFinite(value) ? value : ''}
     onBlur={onCommit} onKeyDown={event => {
       if (onCommit && event.key === 'Enter') event.currentTarget.blur();
     }}
@@ -72,10 +73,11 @@ export function PlanInspector({ plan, newBuild, editing, invalid, selected, sele
   }
 
   return <>
-    <div className="cr-heading">
+    {/* Being edited, or another layer than the reels chosen: a tour can't fit the grid from here. */}
+    <div {...(editing || active?.kind !== 'reels') && tour('plan-moved')} className="cr-heading">
       <PanelToggle label="Build plan" controls={prefix} expanded={open} onToggle={() => setOpen(!open)} />
       <span>{split ? '3 layers' : elements.length + ' elements'}</span>
-      <Button onClick={() => { setOpen(true); check([]); toggleEdit(); }}>{editing ? 'Done' : 'Edit'}</Button>
+      <Button {...tour('edit-plan')} onClick={() => { setOpen(true); check([]); toggleEdit(); }}>{editing ? 'Done' : 'Edit'}</Button>
     </div>
     {invalid && <FieldError id={prefix + '-invalid'}>{!frameOpeningFits(plan)
       ? 'Keep the entire reel opening inside the frame. Adjust the opening or the frame region.'
@@ -122,6 +124,7 @@ export function PlanInspector({ plan, newBuild, editing, invalid, selected, sele
               <div className="cr-numbers">
                 {(['x', 'y', 'width', 'height'] as const).map(key => <NumberField key={key}
                   label={key[0]!.toUpperCase() + key.slice(1)} value={region[key]}
+                  name={active.kind === 'reels' ? `grid-${key}` : undefined}
                   onChange={value => edit(setRegion(selected, { ...region, [key]: value }))} />)}
               </div>
             </>}

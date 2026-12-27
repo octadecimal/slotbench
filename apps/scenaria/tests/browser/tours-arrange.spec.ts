@@ -263,8 +263,9 @@ test('Play all runs every tour in the list, stops for a person, resumes and ends
     const state = box.getByRole('status');
     await expect(box).toContainText(`Tour ${index + 1} of ${tours.length} · ${tour.name}`);
     await expect(state).toHaveText(/^Playing/);
-    // A new sample, untouched by the tour before.
-    await expect(button(page, 'Undo')).toBeDisabled();
+    // A new sample, untouched by the tour before. The one that starts before its scene has no Undo yet.
+    if (tour.id === 'prompt') await expect(page.locator('.tour-stage').getByRole('textbox', { name: 'Scene prompt' })).toHaveValue('');
+    else await expect(button(page, 'Undo')).toBeDisabled();
     // A person takes over in the middle, then resumes.
     await page.locator('.tour-stage .brand').click();
     await expect(state).toHaveText(/^Your turn/);
