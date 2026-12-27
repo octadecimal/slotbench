@@ -25,13 +25,16 @@ export type Outcome<T> = {
   numbers: Record<string, number | null>;
   notes: string[];
 };
-/** Stored beside every picture. `version` says which models or which words made it. */
-export type Identity = { role: string; version: string; game: string; seed: number };
+/** Stored beside every picture. `version` says which models or which words made it. A job named by the seed `first` gets the seed of the job it chooses. */
+export type Identity = { role: string; version: string; game: string; seed: number | 'first' };
 /** The job can't be done because of what an earlier step gave. */
 export class Skipped extends Error {}
 
-/** Asks the models under a name for each request, and uses what the jobs it needs made. */
-type Make<T> = (ask: RunJob, given: <U>(job: Job<U>) => Promise<U>) => Promise<Outcome<T>>;
+type Choose = <U>(among: readonly Job<U>[]) => Promise<Job<U>>;
+/** Asks the models under a name for each request, and uses what other jobs made. `first` gives the first job that is done, and the same one in every later run. */
+type Make<T> = (ask: RunJob, given: <U>(job: Job<U>) => Promise<U>, first: Choose) => Promise<Outcome<T>>;
+/** What a job is made with. */
+type Host = { askFor: (job: Job) => RunJob; first: Choose };
 
 export class Job<T = unknown> {
   readonly id: string;
@@ -43,21 +46,21 @@ export class Job<T = unknown> {
   constructor(identity: Identity, needs: readonly Job[], make: Make<T>) {
     const { version, role, game, seed } = identity;
     this.id = [version, role, game, seed].join('/');
-    if (!/^(?:[a-z0-9-]+\/){3}\d+$/.test(this.id)) throw new Error('Unusable job name ' + this.id);
+    if (!/^(?:[a-z0-9-]+\/){3}(?:\d+|first)$/.test(this.id)) throw new Error('Unusable job name ' + this.id);
     this.identity = identity;
     this.needs = needs;
     this.#make = make;
   }
 
-  async run(askFor: (job: Job) => RunJob) {
-    const outcome = await this.#make(askFor(this), job => job.value(askFor));
+  async run(host: Host) {
+    const outcome = await this.#make(host.askFor(this), job => job.value(host), host.first);
     this.#made = Promise.resolve(outcome.made);
     return outcome;
   }
 
   /** What the job made, worked out again from its saved pictures when it was finished in an earlier run. */
-  value(askFor: (job: Job) => RunJob): Promise<T> {
-    return this.#made ??= this.run(askFor).then(({ made }) => made);
+  value(host: Host): Promise<T> {
+    return this.#made ??= this.run(host).then(({ made }) => made);
   }
 }
 
@@ -124,7 +127,7 @@ const History = z.record(z.string(), z.object({
   outputs: z.record(z.string(), z.object({ images: z.array(z.record(z.string(), z.string())).default([]) })),
 }));
 const Queue = z.object({ queue_running: z.array(z.array(z.unknown())), queue_pending: z.array(z.array(z.unknown())) });
-const Pending = z.object({ id: z.uuid(), request: z.string() });
+const Pending = z.object({ id: z.uuid(), request: z.string(), uploadedAs: z.string().optional() });
 export type Prepared = Awaited<ReturnType<Parameters<RunJob>[1]>>;
 
 /** Queues one request and waits for its pictures. `file` remembers the request, so that a run cut off here waits for it and never paints it twice. */
@@ -137,16 +140,17 @@ async function paint(origin: string, { graph, output, upload }: Prepared, reques
   };
   const before = await recordOf(Pending, file), sent = before?.request === request && await look(before.id);
   const resumed = sent && (sent.waiting || sent.entry !== undefined), id = resumed ? before.id : randomUUID();
+  let uploadedAs = resumed ? before.uploadedAs : undefined;
   if (!resumed) {
     const prompt = structuredClone(graph);
     if (upload) {
       // A name that no other picture can have. ComfyUI may still store it under another one.
       const body = new FormData();
       body.set('image', new Blob([new Uint8Array(upload.bytes)], { type: 'image/png' }), upload.image.replace('.png', `-${sha256(upload.bytes).slice(0, 12)}.png`));
-      const { name } = await read(z.object({ name: z.string().min(1), subfolder: z.literal('') }), origin, '/upload/image', { method: 'POST', body });
-      for (const node of Object.values(prompt)) if (node.class_type === 'LoadImage') node.inputs.image = name;
+      uploadedAs = (await read(z.object({ name: z.string().min(1), subfolder: z.literal('') }), origin, '/upload/image', { method: 'POST', body })).name;
+      for (const node of Object.values(prompt)) if (node.class_type === 'LoadImage') node.inputs.image = uploadedAs;
     }
-    await writeFile(file, JSON.stringify({ id, request }));
+    await save(file, JSON.stringify({ id, request, uploadedAs }));
     await read(z.object({ prompt_id: z.literal(id) }), origin, '/prompt',
       { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ client_id: id, prompt_id: id, prompt }) });
   }
@@ -167,18 +171,19 @@ async function paint(origin: string, { graph, output, upload }: Prepared, reques
     if (!images.length) throw new JobFailed('ComfyUI returned no picture');
     const start = event('execution_start')?.timestamp, done = event('execution_success')?.timestamp;
     const pngs = await Promise.all(images.map(async image => Buffer.from(await (await call(origin, '/view?' + new URLSearchParams(image).toString())).arrayBuffer())));
-    return { pngs, peak, seconds: typeof start === 'number' && typeof done === 'number' ? (done - start) / 1000 : null };
+    return { pngs, uploadedAs, peak, seconds: typeof start === 'number' && typeof done === 'number' ? (done - start) / 1000 : null };
   }
 }
 
 // ---------------------------------------------------------------- what is kept
 
 const File = z.object({ label: z.string(), file: z.string(), sha256: z.string() });
-const Step = z.object({ step: z.string(), request: z.string(), input: File.optional(), raw: z.array(File), seconds: z.number().nullable(), peak: z.number().nullable() });
+const Step = z.object({ step: z.string(), /** Identifies the graph with the placeholder name of its picture, which ComfyUI got as `uploadedAs`. */ request: z.string(), uploadedAs: z.string().optional(),
+  input: File.optional(), raw: z.array(File), seconds: z.number().nullable(), peak: z.number().nullable() });
 export const Result = z.object({
-  state: z.enum(['done', 'failed', 'skipped']), reason: z.string().optional(),
-  /** Why earlier tries of this job failed. */
-  earlier: z.array(z.string()),
+  state: z.enum(['done', 'failed', 'skipped']), reason: z.string().optional(), seed: z.number().or(z.literal('first')),
+  /** Tries of this job that failed, with the last pictures each one got. */
+  earlier: z.array(z.object({ reason: z.string(), raw: z.array(File) })),
   steps: z.array(Step), numbers: z.record(z.string(), z.number().nullable()), notes: z.array(z.string()), pictures: z.array(File),
 });
 export type Result = z.infer<typeof Result>;
@@ -196,29 +201,43 @@ async function keep(out: string, label: string, file: string, bytes: Uint8Array)
 const recordOf = async <T>(schema: z.ZodType<T>, file: string) => existsSync(file) ? schema.parse(JSON.parse(await readFile(file, 'utf8'))) : undefined;
 export const readResult = (out: string, { id }: Job) => recordOf(Result, join(out, id, 'result.json'));
 
-/** Answers a job's requests from its folder. `send` gets what is not there yet, for the job whose turn it is. `used` collects them. */
-function saved(list: JobList, out: string, job: Job, used: z.infer<typeof Step>[], send?: (job: Prepared, request: string, pending: string) => ReturnType<typeof paint>): RunJob {
+/** The pixels of a picture from ComfyUI. The job fails when nothing can read it, or when it isn't the size that was asked for. */
+async function decode(bytes: Uint8Array, { width, height }: Dimensions) {
+  const { data, info } = await sharp(bytes).toColourspace('srgb').ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+    .catch((error: unknown) => { throw new JobFailed('ComfyUI gave a picture that can’t be read: ' + message(error)); });
+  if (info.width !== width || info.height !== height) throw new JobFailed(`ComfyUI gave a picture of ${info.width} by ${info.height} pixels instead of ${width} by ${height}`);
+  return new Uint8Array(data);
+}
+/** A graph paints at the size of its empty latent picture, or else at the size of the picture it gets. */
+const sizeOf = async ({ graph, upload }: Prepared) => z.object({ width: z.number(), height: z.number() })
+  .parse(Object.values(graph).find(node => node.class_type.startsWith('Empty'))?.inputs ?? await sharp(upload?.bytes).metadata());
+
+/** Answers a job's requests from its folder. `send` gets what is not there yet, for the job whose turn it is. `used` collects them, also one that fails. */
+function saved(list: JobList, out: string, job: Job, own: Identity, used: z.infer<typeof Step>[], send?: (job: Prepared, request: string, pending: string) => ReturnType<typeof paint>): RunJob {
   return async (step, prepare) => {
     const at = (name: string) => `${job.id}/${name}`, record = join(out, at(step + '.json')), pending = join(out, at(step + '.pending'));
     const prepared = await prepare('scenaria_trial_' + sha256([list.inputs, job.id, step].join()).slice(0, 24));
-    const { graph, upload } = prepared, request = sha256(JSON.stringify(graph) + (upload ? sha256(upload.bytes) : ''));
+    const { graph, upload } = prepared, size = await sizeOf(prepared), request = sha256(JSON.stringify(graph) + (upload ? sha256(upload.bytes) : ''));
     let made = await recordOf(Step, record);
     if (!made) {
       if (!send) throw new Skipped(job.id + ' isn’t done.');
-      const input = upload && await keep(out, 'Given to the model', at(step + '-input.png'), upload.bytes);
-      const { pngs, seconds, peak } = await send(prepared, request, pending);
-      const raw = [];
-      for (const [i, bytes] of pngs.entries()) raw.push(await keep(out, 'As the model gave it', at(`${step}-raw-${i}.png`), bytes));
-      made = { step, request, ...(input && { input }), raw, seconds, peak };
-      await save(record, JSON.stringify({ list: list.name, job: job.id, ...job.identity, ...made, graph }, null, 1));
+      made = { step, request, raw: [], seconds: null, peak: null };
+      used.push(made);
+      if (upload) made.input = await keep(out, 'Given to the model', at(step + '-input.png'), upload.bytes);
+      const { pngs, ...measured } = await send(prepared, request, pending);
+      Object.assign(made, measured);
+      // Named by content, so that another try never replaces it.
+      for (const [i, bytes] of pngs.entries()) made.raw.push(await keep(out, 'As the model gave it', at(`${step}-raw-${i}-${sha256(bytes).slice(0, 8)}.png`), bytes));
+      // Only good pictures get the record that later runs use. After a bad one the next run asks again.
+      await Promise.all(pngs.map(bytes => decode(bytes, size))).catch(async (error: unknown) => { await rm(pending); throw error; });
+      await save(record, JSON.stringify({ list: list.name, job: job.id, ...own, ...made, graph }, null, 1));
       await rm(pending);
-    }
+    } else used.push(made);
     if (made.request !== request) throw new Unfinished(`${at(step)} was made by another request. Use a new folder.`);
-    used.push(made);
     return { seconds: made.seconds ?? undefined, pictures: await Promise.all(made.raw.map(async ({ file, sha256: sum }) => {
       const bytes = await readFile(join(out, file));
       if (sha256(bytes) !== sum) throw new Unfinished(file + ' has changed since it was made');
-      return new Uint8Array(await sharp(bytes).toColourspace('srgb').ensureAlpha().raw().toBuffer());
+      return decode(bytes, size);
     })) };
   };
 }
@@ -244,14 +263,25 @@ export async function runJobs(list: JobList, origin: string, out: string, show: 
       done.add(job);
       continue;
     }
-    const folder = join(out, job.id), steps: Result['steps'] = [];
+    const folder = join(out, job.id), steps: Result['steps'] = [], own = { ...job.identity };
+    const host: Host = {
+      askFor: other => other === job ? saved(list, out, job, own, steps, (...asked) => paint(origin, ...asked, poll)) : saved(list, out, other, other.identity, []),
+      // Jobs with the same choice share it, and keep it when an earlier candidate works after all.
+      first: async among => {
+        const ids = among.map(({ id }) => id), file = join(out, `first-${sha256(ids.join()).slice(0, 16)}.json`), before = await recordOf(z.object({ chosen: z.string() }), file);
+        const chosen = among.find(other => before ? other.id === before.chosen : done.has(other));
+        if (!chosen) throw new Skipped('Its input is missing, because none of its candidates is done.');
+        if (!before) await save(file, JSON.stringify({ chosen: chosen.id, among: ids }));
+        if (own.seed === 'first') own.seed = chosen.identity.seed;
+        return chosen;
+      },
+    };
     await mkdir(folder, { recursive: true });
     let result: Pick<Result, 'state' | 'reason'> & Partial<Result>;
     try {
       const lost = job.needs.find(needed => !done.has(needed));
       if (lost) throw new Skipped(`Its input is missing, because ${lost.id} isn’t done.`);
-      const { pictures, numbers, notes } = await job.run(other => other !== job ? saved(list, out, other, [])
-        : saved(list, out, job, steps, (...asked) => paint(origin, ...asked, poll)));
+      const { pictures, numbers, notes } = await job.run(host);
       const files = [];
       for (const [i, { label, pixels, size }] of pictures.entries()) {
         const image = sharp(pixels, { raw: { ...size, channels: pixels.length === size.width * size.height ? 1 : 4 } });
@@ -263,8 +293,8 @@ export async function runJobs(list: JobList, origin: string, out: string, show: 
       if (error instanceof Unfinished || (error instanceof Error && 'syscall' in error)) throw error;
       result = { state: error instanceof Skipped ? 'skipped' : 'failed', reason: message(error) };
     }
-    const earlier = [...before?.earlier ?? [], ...(before?.state === 'failed' && before.reason ? [before.reason] : [])];
-    await save(join(folder, 'result.json'), JSON.stringify({ list: list.name, job: job.id, ...job.identity,
+    const earlier = [...before?.earlier ?? [], ...(before?.state === 'failed' && before.reason ? [{ reason: before.reason, raw: before.steps.at(-1)?.raw ?? [] }] : [])];
+    await save(join(folder, 'result.json'), JSON.stringify({ list: list.name, job: job.id, ...own,
       earlier, steps, numbers: {}, notes: [], pictures: [], ...result }, null, 1));
     say(`${job.id} ${result.state}${result.reason ? ': ' + result.reason : ''}`);
     await show(list, out);

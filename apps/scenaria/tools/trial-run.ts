@@ -15,15 +15,16 @@ const value = (number: number | null, unit = '') => number === null ? 'not measu
 
 function cell(result: Result | undefined) {
   if (!result) return '<p>Not run yet</p>';
-  const { state, reason, earlier, steps, numbers, notes, pictures } = result;
+  const { state, reason, seed, earlier, steps, numbers, notes, pictures } = result;
+  const files = [...steps.flatMap(({ input, raw }) => [...(input ? [input] : []), ...raw]), ...pictures, ...earlier.flatMap(({ raw }) => raw.map(file => ({ ...file, label: 'From a try that failed' })))];
   // One request that wasn't measured leaves the whole job without a number.
   const all = (key: 'seconds' | 'peak', join: (a: number, b: number) => number) => steps.map(step => step[key]).reduce((a, b) => a === null || b === null ? null : join(a, b), 0);
   const peak = all('peak', Math.max), rows = state !== 'done' ? [['Numbers', value(null)]] : [...Object.entries(numbers).map(([name, number]) => [name, value(number)]),
     ['Time', value(all('seconds', (a, b) => a + b), ' s')], ['Most graphics memory seen in use on the whole card', value(peak && peak / 2 ** 30, ' GiB')]];
-  return `<p><strong>${state === 'done' ? 'Finished' : state === 'failed' ? 'Failed' : 'Skipped'}</strong>${reason ? ': ' + escape(reason) : ''}</p>`
-    + [...earlier.map(text => 'Failed before: ' + text), ...notes].map(text => `<p>${escape(text)}</p>`).join('')
+  return `<p><strong>${state === 'done' ? 'Finished' : state === 'failed' ? 'Failed' : 'Skipped'}</strong>, seed ${seed}${reason ? ': ' + escape(reason) : ''}</p>`
+    + [...earlier.map(before => 'Failed before: ' + before.reason), ...notes].map(text => `<p>${escape(text)}</p>`).join('')
     + `<dl>${rows.map(([name, text]) => `<dt>${name}</dt><dd>${text}</dd>`).join('')}</dl>`
-    + `<div class="pictures">${[...steps.flatMap(({ input, raw }) => [...(input ? [input] : []), ...raw]), ...pictures].map(figure).join('')}</div>`;
+    + `<div class="pictures">${files.filter(({ file }, i) => files.findIndex(other => other.file === file) === i).map(figure).join('')}</div>`;
 }
 
 /** One table for each game and step. Each row is a seed, with every version of it side by side. */

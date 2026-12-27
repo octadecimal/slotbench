@@ -5,7 +5,8 @@ import { z } from 'zod';
 import type { Graph } from '../../../libs/scenaria/provider/workflows.ts';
 
 export type Painting = { size: { width: number; height: number }; rgba: Uint8Array };
-export type Paint = (graph: Graph, input: Painting | undefined) => Painting[] | Promise<Painting[]>;
+/** Gives pictures to encode, or the bytes of a file as they are. */
+export type Paint = (graph: Graph, input: Painting | undefined) => (Painting | Buffer)[];
 const Prompt = z.object({ prompt_id: z.uuid(), prompt: z.custom<Graph>(value => typeof value === 'object') });
 
 export async function trialHost(info: object, paint: Paint) {
@@ -41,10 +42,10 @@ export async function trialHost(info: object, paint: Paint) {
     if (name && !given) throw new Error('The graph names a picture that was not uploaded');
     try {
       const { data, info: size } = given ? await sharp(given).ensureAlpha().raw().toBuffer({ resolveWithObject: true }) : { data: undefined, info: undefined };
-      const made = await paint(prompt, data && { size: { width: size.width, height: size.height }, rgba: new Uint8Array(data) });
-      const images = await Promise.all(made.map(async ({ size: { width, height }, rgba }, i) => {
+      const made = paint(prompt, data && { size: { width: size.width, height: size.height }, rgba: new Uint8Array(data) });
+      const images = await Promise.all(made.map(async (one, i) => {
         const filename = `${id}_${i}.png`;
-        pictures.set(filename, await sharp(rgba, { raw: { width, height, channels: 4 } }).png().toBuffer());
+        pictures.set(filename, Buffer.isBuffer(one) ? one : await sharp(one.rgba, { raw: { ...one.size, channels: 4 } }).png().toBuffer());
         return { filename, subfolder: '', type: 'output' };
       }));
       history.set(id, { status: { status_str: 'success', completed: true, messages: [['execution_start', { timestamp: 1000 }], ['execution_success', { timestamp: 3500 }]] }, outputs: { 8: { images } } });

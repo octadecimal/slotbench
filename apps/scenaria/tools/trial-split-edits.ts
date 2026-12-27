@@ -3,6 +3,7 @@
 import sharp from 'sharp';
 import { z } from 'zod';
 import { fillDirection, readDirection } from '../worker/directions.ts';
+import { unchanged } from '../worker/split-repair.ts';
 import { removalWords } from '../../../libs/scenaria/concept-layers/assembly.ts';
 import type { Layers, Picture } from '../../../libs/scenaria/concept-layers/index.ts';
 import { Region, type Dimensions } from '../../../libs/scenaria/contracts/index.ts';
@@ -13,7 +14,7 @@ import { composite } from '../../../libs/scenaria/scene/index.ts';
 import { fillLayer, fillRequest } from '../../../libs/scenaria/splits/fill.ts';
 import { applyStage, assembleLayers, planStages, startState, type SplitState } from '../../../libs/scenaria/splits/stages.ts';
 import { Job, readListed, sha256, Skipped, type JobList, type Outcome, type Prepared, type Shown } from './trial-jobs.ts';
-import { JobFailed, layerSprite, type RunJob } from './trial-layers.ts';
+import { layerSprite, type RunJob } from './trial-layers.ts';
 
 const Listed = z.strictObject({ file: z.string(), sha256: z.string().regex(/^[0-9a-fA-F]{64}$/) });
 const Inputs = z.strictObject({
@@ -97,7 +98,7 @@ async function layer(version: Version, operation: Operation, source: Uint8Array,
 // ---------------------------------------------------------------- measures
 
 const outside = 'Change outside the mask, of 255', reassembled = 'Pieces put back against the concept, of 255';
-const share = 'Marked area that changed, in percent. The app refuses less than 5';
+const share = `Marked area that changed, in percent. The app refuses less than ${unchanged * 100}`;
 
 /** The mean difference of two pictures over the pixels that count, or null when none does. */
 export function difference(a: Uint8Array, b: Uint8Array, counts: (pixel: number) => boolean = () => true) {
@@ -129,11 +130,9 @@ function jobsOf({ name: game, text, concept, size, opening }: Case, seed: number
   const whole = (pixels: Uint8Array): Picture => ({ ...size, pixels });
   const shown = (label: string, pixels: Uint8Array): Shown => ({ label, size, pixels });
   const marks = [{ mode: 'keep' as const, radius: size.width + size.height, points: [{ x: size.width / 2, y: size.height / 2 }] }];
-  const ask = async (run: RunJob, step: string, prepare: Parameters<RunJob>[1]) => {
-    const [raw] = (await run(step, prepare)).pictures;
-    if (raw?.length !== concept.length) throw new JobFailed('The model gave a picture of another size');
-    return raw;
-  };
+  const ask = async (run: RunJob, step: string, prepare: Parameters<RunJob>[1]) => (await run(step, prepare)).pictures[0]!;
+  /** The background alone and under every other piece, as the app puts them together. A refused one never gets into a scene. */
+  const together = (layers: Layers, refused = false) => [shown(`Background the app ${refused ? 'refuses' : 'keeps'}`, layers.background), shown(refused ? 'Pieces on the refused background' : 'Pieces put back', putBack(layers))];
   const layersOf = (state: SplitState) => assembleLayers({ ...state, reel: state.reel ?? new Uint8Array(size.width * size.height) }, concept, size);
 
   const objects = (version: Version) => new Job({ role: 'objects', version, game, seed }, [], async (run): Promise<Outcome<SplitState>> => {
@@ -144,8 +143,9 @@ function jobsOf({ name: game, text, concept, size, opening }: Case, seed: number
       const change = difference(raw, bare, pixel => !state.gone![pixel]);
       if (change !== null) most = Math.max(most ?? 0, change);
     }
-    return { made: state, numbers: { [outside]: most, [reassembled]: difference(putBack(layersOf(state).layers), concept) }, notes: [],
-      pictures: [shown('Background the app keeps', state.bare), shown('Mask of what was removed', state.split.foreground.pixels)] };
+    const { layers } = layersOf(state);
+    return { made: state, numbers: { [outside]: most, [reassembled]: difference(putBack(layers), concept) }, notes: [],
+      pictures: [...together(layers), shown('Mask of what was removed', state.split.foreground.pixels)] };
   });
   // Both sets get what today's models made of the step before, so they are compared on the same picture.
   const cleaned = objects('today');
@@ -174,11 +174,11 @@ function jobsOf({ name: game, text, concept, size, opening }: Case, seed: number
     const raw = await ask(run, 'frame', prefix => removal(version, 'removeFrame', before.bare, size, prompt!, seed, prefix));
     // The marked opening stands for the reel area, so a refused one doesn't cost this step.
     const state = await applyStage({ ...before, reel: maskOf([opening], size) }, { stage: 'frame' }, concept, size, [whole(raw)]);
-    const cover = state.split.frame?.coverage.pixels;
+    const cover = state.split.frame?.coverage.pixels, { layers } = layersOf(state);
     return { made: state, numbers: { [outside]: cover ? difference(raw, before.bare, pixel => !cover[pixel]) : null,
-      [reassembled]: cover ? difference(putBack(layersOf(state).layers), concept) : null },
+      [reassembled]: cover ? difference(putBack(layers), concept) : null },
     notes: cover ? [] : ['The app can’t tell a frame around the reels from this edit, so the background keeps the frame.'],
-    pictures: [shown('Background the app keeps', state.split.background.pixels), ...(cover ? [shown('Mask of the frame', cover)] : [])] };
+    pictures: [...together(layers), ...(cover ? [shown('Mask of the frame', cover)] : [])] };
   });
   const emptied = frame('today');
 
@@ -189,11 +189,11 @@ function jobsOf({ name: game, text, concept, size, opening }: Case, seed: number
     if (!request) throw new Skipped('Nothing hides the background, because no piece was taken off it.');
     const raw = await ask(run, 'fill', prefix => layer(version, { kind: 'inpaint', regions: request.regions,
       prompt: fillDirection('background', !!state.split.frame, text) }, request.source, size, seed, prefix));
-    const filled = fillLayer(input, 'background', marks, raw)!, painted = maskOf(request.regions, size);
+    const filled = fillLayer(input, 'background', marks, raw)!, painted = maskOf(request.regions, size), refused = filled.share < unchanged;
     return { made: undefined, numbers: { [outside]: difference(raw, request.source, pixel => !painted[pixel]),
       [reassembled]: difference(putBack(filled.layers), concept), [share]: filled.share * 100 },
-    notes: filled.smooth ? ['The app finds a part of the filled area unusually smooth.'] : [],
-    pictures: [shown('Background the app keeps', filled.layers.background), shown('Pieces put back', putBack(filled.layers)), shown('Where to paint', painted)] };
+    notes: [...(refused ? ['The app refuses this fill, because it left the marked area nearly as it was.'] : []), ...(filled.smooth ? ['The app finds a part of the filled area unusually smooth.'] : [])],
+    pictures: [...together(filled.layers, refused), shown('Where to paint', painted)] };
   });
   return { today: [cleaned, reels('today'), emptied, fill('today')], 'set-1': [objects('set-1'), reels('set-1'), frame('set-1'), fill('set-1')] };
 }
