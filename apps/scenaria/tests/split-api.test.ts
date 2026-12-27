@@ -3,10 +3,10 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { z } from 'zod';
-import { ConceptApproval, ConceptState, FrozenApproval, JobView, StartedConcept, type WorkflowDependencies } from '../../../libs/scenaria/contracts/index.ts';
+import { BuiltScene, ConceptApproval, ConceptState, FrozenApproval, JobView, StartedConcept, type WorkflowDependencies } from '../../../libs/scenaria/contracts/index.ts';
 import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { getJob } from '../../../libs/scenaria/queue/index.ts';
-import { FinishedSplits } from '../../../libs/scenaria/scene/index.ts';
+import { FinishedSplits, swapTo, type EditCommand } from '../../../libs/scenaria/scene/index.ts';
 import { MethodStatuses, type SavedSplit } from '../../../libs/scenaria/splits/index.ts';
 import { backupPoint, restorePoint, validateInventory, type PrivateStore } from '../hosted/recovery.ts';
 import { creativeWorker } from '../worker/creative.ts';
@@ -184,6 +184,20 @@ void test('the local app splits a finished scene again, one at a time, and names
   while ((await list()).length < 2) assert.ok(await f.turn());
   const [first, second] = await list();
   assert.notEqual(first!.maskId, second!.maskId);
+
+  // A swap of a locked layer sends its confirmation too, which can take more than the usual 16 KB.
+  const scenePath = '/projects/' + f.project.projectId + '/scene';
+  const scene = async () => z.object({ scene: BuiltScene }).parse((await f.request(scenePath)).json()).scene;
+  const send = async (change: Pick<EditCommand, 'target' | 'edit'>, commandId: string, confirmation?: string) => f.request(scenePath + '/commands',
+    { command: { ...change, commandId, expectedRevision: (await scene()).revisionId }, ...confirmation && { confirmation } });
+  const front = (await scene()).hierarchy.elements.find(e => e.kind === 'foreground')!;
+  assert.equal((await send({ target: front.id, edit: { type: 'SetLock', lock: 'artwork' } }, 'lock')).statusCode, 201);
+  const swap = { target: 'reels', edit: swapTo(await scene(), second!, {}) };
+  const asked = await send(swap, 'swap', 'x'.repeat(20 * 1024));
+  assert.equal(asked.statusCode, 409);
+  const { confirmation } = z.object({ code: z.literal('locked'), confirmation: z.string() }).parse(asked.json());
+  assert.equal((await send(swap, 'swap', confirmation)).statusCode, 201);
+  assert.equal((await scene()).grid.maskId, second!.maskId);
 });
 
 void test('the hosted app refuses to split a scene again', async t => {

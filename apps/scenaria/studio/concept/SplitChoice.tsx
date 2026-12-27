@@ -22,7 +22,12 @@ export function useSplitChoice(splits: Splits | undefined) {
   useEffect(() => {
     if (!load) return;
     let active = true;
-    void load().then(found => { if (active) setMethods(found); });
+    void load().then(found => {
+      if (!active) return;
+      setMethods(found);
+      // A way that has gone since doesn't stay chosen.
+      pick(chosen => found.some(({ method, status }) => method === chosen && status === 'missing') ? undefined : chosen);
+    });
     return () => { active = false; };
   }, [load, checks]);
   const missing = (method: SplitMethod) => methods?.find(found => found.method === method && found.status === 'missing');

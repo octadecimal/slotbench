@@ -1757,7 +1757,7 @@ Slice 8, and for a plan with props that was approved before it.
 
 `split-scene 1` to `8` are the journeys, in order, in
 [`split-scene.spec.ts`](../../apps/scenaria/tests/browser/split-scene.spec.ts), and
-`split-again 1` to `5` those in
+`split-again 1` to `7` those in
 [`split-again.spec.ts`](../../apps/scenaria/tests/browser/split-again.spec.ts).
 
 ### Changed
@@ -1774,7 +1774,7 @@ Slice 8, and for a plan with props that was approved before it.
 | `build-unavailable` | The saved approval keeps its way to split. Another one needs "Edit plan", and is refused if another tab asks for it. | Plan | `split-scene 3`, `7`; `split-api.test`: "an approval saved while builds are off", "a confirmation that competes" |
 | `build-previews` | "Without the objects" and "Reel area" appear as those stages finish. The finished layers, named "Background", "Panel", "Frame" and "Foreground", come together at the end, because none is finished before the last stage. | Plan | `split-scene 1`; `split-build.test` |
 | `build-retries` | A failed stage still gets two retries, and a build six. A concept with no reel area stops at the first refusal. | Plan, Owner | `split-stops.test` |
-| `build-stopped` | Chat and the heading say at which stage and why, then "Try another way to split the picture, or edit the plan. Finished steps are saved." "Try another way to split" opens the choice. A lost or damaged saved picture stops it too, and Chat says so. | Owner | `split-scene 4`; `split-stops.test` |
+| `build-stopped` | Chat and the heading say at which stage and why, then "Try another way to split the picture, or edit the plan. Finished steps are saved." "Try another way to split" opens the choice. A lost or damaged saved picture stops it too, and so do three results that can't be used. Chat says which. | Owner | `split-scene 4`; `split-stops.test` |
 | `build-missing-dependency` | Names the missing model, then "Restore it, or choose another way to split the picture. Finished steps are saved." | Owner | `split-stops.test` |
 | `build-ready-message` | "Scene ready for editing. Spin the reels and compare the layers with the approved concept." | Owner | `split-scene 1` |
 | `build-stopped-after-save` | The scene stays. "Review incomplete. Keep editing, and compare the layers with the approved concept." Cancelling there still leaves only "Cancellation requested". | Owner | `split-stops.test` |
@@ -1783,7 +1783,7 @@ Slice 8, and for a plan with props that was approved before it.
 | `flag-stays` | Stays for every flag, as long as the scene shows the split that raised it. The warning that the grid doesn't fit isn't a flag, and goes once it fits. | Owner, Plan | `reels.spec`; `split-again 2` |
 | `scene-lock` | Also asks before another split is used, if a layer's or group's artwork is locked, or if a Frame or Panel that would leave has any lock. | Plan | `split-again 3`; `split-again.test`: "settings, locks and pivots" |
 | `scene-undo` | Using another split is one step. | Plan | `split-again 1`; `split-again.test`: "a scene is split again" |
-| `scene-history` | A version that shows another split starts with "Every layer · Use another split of the picture". | Plan | `split-again 3`; `split-again.test`: "settings, locks and pivots" |
+| `scene-history` | A version that shows another split starts with "Every layer · Use another split of the picture". A Frame or Panel that comes back this way is unlocked. | Plan | `split-again 3`; `split-again.test`: "settings, locks and pivots", "restoring a version" |
 | `scene-save-reopen` | Every finished split stays listed too, and can be brought back. | Plan | `split-again 2` |
 
 One new flag, on the background: "The frame couldn’t be separated, so it stays in
@@ -1793,11 +1793,11 @@ New since Slice 8a, only in the local app:
 
 | Name | What the artist can do | Proof |
 | --- | --- | --- |
-| `split-again` | "Split again" asks "How to split the picture", with the way in use chosen. The scene stays, and can be edited, while Chat shows the stages. A refused, failed or cancelled split changes nothing, and Chat says why. One runs at a time. | `split-again 1`, `4`; `split-again.test`: "a refused, failed, cancelled or interrupted split"; `split-api.test`: "the local app splits a finished scene again" |
-| `split-compare` | "Compare splits" shows the scene and any finished split, both with the artist's placement. "Spin both" and "Show in both" change only this view. They go one above the other where that makes them larger. | `split-again 1`, `2`, `4` |
-| `split-apply` | "Apply" swaps every layer and the reel mask at once. Names, places, sizes, pivots, order, visibility, locks and the grid stay. It works only on the scene that was compared. | `split-again 1`, `3`; `split-again.test`: "a swap has to be one finished split" |
+| `split-again` | "Split again" asks "How to split the picture", with the way in use chosen. The scene stays, and can be edited, while Chat shows the stages. A refused, failed or cancelled split changes nothing, and Chat says why. One runs at a time, and one whose answer was lost still counts as started. | `split-again 1`, `4`, `5`; `split-again.test`: "a refused, failed, cancelled or interrupted split"; `split-api.test`: "the local app splits a finished scene again" |
+| `split-compare` | "Compare splits" shows the scene and any finished split, both with the artist's placement. "Spin both" and "Show in both" change only this view. A layer in a hidden group shows as hidden. They go one above the other where that makes them larger. | `split-again 1`, `2`, `4`, `5` |
+| `split-apply` | "Apply" swaps every layer and the reel mask at once. Names, places, sizes, pivots, order, visibility, locks and the grid stay. It works only on the scene that was compared, once both are drawn, and the comparison stays open until it is saved. If the grid doesn't fit the new reel area, "Fit grid" is offered. | `split-again 1`, `3`, `5`, `6`; `split-again.test`: "a swap has to be one finished split" |
 | `split-layers` | A Frame or Panel that only the new split has comes in beside the reels, visible and unlocked. One it lacks leaves, and comes back later as the scene last showed it. | `split-again 2`; `split-again.test`: "a Frame and Panel" |
-| `split-words` | A scene painted from words can't be split again, and says so when nothing is selected. | `split-again 5` |
+| `split-words` | A scene painted from words can't be split again, and says so when nothing is selected. | `split-again 7` |
 
 ### Dropped
 

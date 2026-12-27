@@ -80,6 +80,8 @@ function splitChange(current: BuiltScene, target: BuiltScene) {
   const { frame, panel } = shownSplit(current, {})?.layers ?? {};
   const edit = shownSplit(target, { frame, panel });
   const scene = structuredClone(current);
+  // Locks stay as they are now, and a layer that isn't there has none.
+  for (const layer of [edit?.layers.frame, edit?.layers.panel]) if (layer?.settings) delete layer.settings.lock;
   if (!edit || !showSplit(scene, edit)) incompatible();
   return { scene, change: { target: scene.hierarchy.elements.find(e => e.kind === 'reels')!.id, edit } };
 }

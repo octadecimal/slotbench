@@ -2,13 +2,14 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
+import { isDeepStrictEqual } from 'node:util';
 import { splitAgain, SplitRefused } from '../../../libs/scenaria/concepts/index.ts';
 import { JobPayload, JobResult, type BuiltScene } from '../../../libs/scenaria/contracts/index.ts';
 import { readJob } from '../../../libs/scenaria/jobs/index.ts';
 import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { controlJob, getJob, InvalidTransition } from '../../../libs/scenaria/queue/index.ts';
 import { compareRevision, editScene, finishedSplits, restore, RevisionConflict, RevisionMissing } from '../../../libs/scenaria/revisions/index.ts';
-import type { Change } from '../../../libs/scenaria/revisions/changes.ts';
+import { restoreScene, type Change } from '../../../libs/scenaria/revisions/changes.ts';
 import { lastShown, LockError, showSplit, swapTo, type SwapSplit } from '../../../libs/scenaria/scene/index.ts';
 import { backupPoint, restorePoint, validateInventory, type PrivateStore } from '../hosted/recovery.ts';
 import type { SplitMethod } from '../../../libs/scenaria/splits/saved.ts';
@@ -145,6 +146,10 @@ void test('settings, locks and pivots stay with each layer through swaps, Undo, 
   s.edit({ target: front.id, edit: { type: 'SetLock', lock: 'artwork' } });
   assert.throws(() => s.edit(s.swap(1)), LockError);
   s.edit({ target: front.id, edit: { type: 'SetLock', lock: null } });
+  const group = original.hierarchy.elements.find(e => e.kind === 'group')!;
+  s.edit({ target: group.id, edit: { type: 'SetLock', lock: 'artwork' } });
+  assert.throws(() => s.edit(s.swap(1)), LockError, 'the group of the reels too');
+  s.edit({ target: group.id, edit: { type: 'SetLock', lock: null } });
 
   // History restores each side from the other, first the split and then the rest.
   const go = (revisionId: string) => {
@@ -182,6 +187,44 @@ void test('settings, locks and pivots stay with each layer through swaps, Undo, 
     db.write(tx => tx.run('DELETE FROM job_results WHERE job=?', id));
     assert.throws(() => validateInventory(db), RevisionMissing);
   } finally { db.close(); }
+});
+
+void test('recovery needs the record of every layer, also of a split the scene never showed', async t => {
+  const f = await splitSetup(t);
+  await f.until(() => f.job().state === 'completed');
+  const s = again(f);
+  await s.finish(s.start('combined'));
+  validateInventory(f.db);
+  const { foreground } = s.list().splits[1]!.layers;
+  f.db.write(tx => tx.run('DELETE FROM artwork_variants WHERE project=? AND id=?', f.projectId, foreground.id));
+  assert.throws(() => validateInventory(f.db), /Missing job output/);
+});
+
+void test('restoring a version leaves out the locks its Frame and Panel had then', async t => {
+  const f = await splitSetup(t);
+  await f.until(() => f.job().state === 'completed');
+  const s = again(f);
+  await s.finish(s.start('one-pass'));
+  s.edit({ target: 'frame', edit: { type: 'ReorderElement', siblings: ['frame', 'panel', 'reels'] } });
+  const old = s.edit({ target: 'panel', edit: { type: 'SetLock', lock: 'layout' } }).scene;
+  s.edit({ target: 'panel', edit: { type: 'SetLock', lock: null } });
+  s.edit({ target: 'frame', edit: { type: 'ReorderElement', siblings: ['reels', 'frame', 'panel'] } });
+  s.edit(s.swap(1));
+  // The layers that come back keep no lock, so nothing stands in the way of their old order.
+  const { revisionId } = builtScene(f);
+  f.db.write(tx => restore(tx, s.scope, { commandId: 'restore', expectedRevision: revisionId, revisionId: old.revisionId }));
+  const { elements } = builtScene(f).hierarchy;
+  assert.deepEqual(elements.flatMap(e => 'children' in e ? e.children : []), ['frame', 'panel', 'reels']);
+  assert.ok(elements.every(e => e.lock === undefined));
+
+  // A Panel that was locked comes back past a Frame that stayed, in another order.
+  const now = structuredClone(old), { layers: { background, frame, foreground } } = s.list().splits[0]!;
+  delete now.hierarchy.elements.find(e => e.id === 'panel')!.lock;
+  assert.ok(showSplit(now, swapTo(now, { maskId: 'other', layers: { background, frame: frame!, foreground } }, {})));
+  for (const e of now.hierarchy.elements) if ('children' in e && e.children.includes('reels')) e.children = ['reels', 'frame'];
+  let count = 0;
+  const back = restoreScene(now, old, isDeepStrictEqual, 'back', () => 'back-' + ++count).scene;
+  assert.deepEqual(back.hierarchy.elements.flatMap(e => 'children' in e ? e.children : []), ['frame', 'panel', 'reels']);
 });
 
 void test('a swap has to be one finished split of this project, and only on the version compared', async t => {
@@ -250,6 +293,7 @@ void test('a refused, failed, cancelled or interrupted split leaves the scene, a
   };
   assert.equal((await s.finish(s.start('one-pass'))).state, 'blocked');
   assert.equal(new Set(seeds).size, 3);
+  assert.match(f.said()!, /^Splitting again stopped at “Splitting the picture”\. The image model didn’t return pictures that can be used\. Try again,/);
 
   f.provider.run = () => Promise.reject(Object.assign(new Error('Lost reply'), { kind: 'interrupted' }));
   const lost = s.start('one-pass');

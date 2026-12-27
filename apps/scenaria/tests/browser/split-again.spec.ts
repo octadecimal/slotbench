@@ -30,6 +30,27 @@ async function builtScene(page: Page, stack: Stack, method = 'Combined') {
   await expect(chat(page)).toContainText('Scene ready for editing.', { timeout: 60_000 });
 }
 
+const boards = (page: Page) => page.locator('.split-boards figure');
+/** What both sides show, once it differs from `before` on each of them. */
+async function pictures(page: Page, before: readonly Buffer[] = []) {
+  let shown: Buffer[] = [];
+  await expect.poll(async () => {
+    shown = await Promise.all((await boards(page).locator('canvas').all()).map(canvas => canvas.screenshot()));
+    return shown.length === 2 && shown.every((picture, i) => !before[i]?.equals(picture));
+  }).toBe(true);
+  return shown;
+}
+
+/** Holds every request to a path back until it is let go. */
+async function hold(page: Page, path: string) {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  await page.route(path, async route => {
+    if (route.request().method() === 'POST') await promise;
+    await route.continue();
+  });
+  return resolve;
+}
+
 async function splitAgain(page: Page, method?: string) {
   await button(page, 'Split again').click();
   const dialog = page.getByRole('dialog');
@@ -40,28 +61,36 @@ async function splitAgain(page: Page, method?: string) {
 
 test('the same way again gives a second split to compare, apply, undo and redo', async ({ page }) => {
   const stack = await journeyPreview(0, undefined, { split: {} });
+  const { provider } = stack.models!, { run } = provider;
+  const gate = Promise.withResolvers<void>();
   try {
     await builtScene(page, stack);
     await layer(page, 'Foreground').click();
+    provider.run = async (input, signal) => { await gate.promise; return run(input, signal); };
     await button(page, 'Split again').click();
     const dialog = page.getByRole('dialog', { name: 'Split the picture again?' });
     await expect(dialog.getByRole('group', { name: 'How to split the picture' })).toBeVisible();
     await expect(dialog.getByRole('radio', { name: 'Combined', exact: true })).toBeChecked();
     await expect(dialog.locator('label').filter({ hasText: 'Combined' }).first()).toContainText('In use now.');
     await dialog.getByRole('button', { name: 'Split again' }).click();
+    await expect(chat(page)).toContainText('Splitting the picture');
     // An edit made while it runs is kept.
     await button(page, 'Hide').click();
+    gate.resolve();
     await expect(chat(page)).toContainText('The split with Combined is ready. The scene hasn’t changed. Compare the splits to use this one.', { timeout: 60_000 });
     await button(page, 'Compare splits').click();
-    const boards = page.locator('.split-boards figure');
-    await expect(boards).toHaveCount(2);
+    await expect(boards(page)).toHaveCount(2);
     await expect(page.getByRole('group', { name: 'Finished splits' }).getByRole('radio')).toHaveCount(2);
     await expect(page.getByRole('checkbox', { name: /^Foreground/ })).toBeDisabled();
+    await expect(button(page, 'Apply').first()).toBeEnabled();
+    const whole = await pictures(page);
     await page.getByRole('checkbox', { name: 'Frame' }).uncheck();
+    const frameless = await pictures(page, whole);
     await button(page, 'Spin both').first().click();
+    await pictures(page, frameless);
     await button(page, 'Stop both').first().click();
     await button(page, 'Apply').first().click();
-    await expect(boards).toHaveCount(0);
+    await expect(boards(page)).toHaveCount(0);
     await expect(layer(page, 'Frame')).toBeVisible();
     await expect(layer(page, 'Foreground')).toContainText('Hidden');
     await expect(layer(page, 'Frame')).not.toContainText('Hidden');
@@ -72,6 +101,7 @@ test('the same way again gives a second split to compare, apply, undo and redo',
     await button(page, 'Redo').click();
     await expect.poll(revision).toBe(second);
   } finally {
+    gate.resolve();
     await page.close();
     await stack.close();
   }
@@ -172,10 +202,12 @@ test('a missing model and a refused split say why, and the scene stays', async (
     await button(page, 'Split again').click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('radio', { name: 'Combined', exact: true })).toBeChecked();
+    // A way that was picked and then lost its model gives way to one that is ready.
+    await dialog.getByRole('radio', { name: 'One pass', exact: true }).check();
     missing.set('qwen-image-layered', ['qwen_image_layered_fp8mixed.safetensors']);
     await dialog.getByRole('button', { name: 'Split again' }).click();
     await expect(dialog.getByRole('alert')).toHaveText('The split didn’t start. Needs Qwen-Image-Layered, which isn’t installed on the computer that runs ComfyUI.');
-    await expect(dialog.getByRole('radio', { name: 'Combined', exact: true })).toBeDisabled();
+    await expect(dialog.getByRole('radio', { name: 'One pass', exact: true })).toBeDisabled();
     await expect(dialog.getByRole('radio', { name: 'Step by step', exact: true })).toBeChecked();
     options.frameless = true;
     await dialog.getByRole('button', { name: 'Split again' }).click();
@@ -193,6 +225,9 @@ test('a missing model and a refused split say why, and the scene stays', async (
       await button(page, name).click();
     };
     await tool('Split again');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.locator('summary').filter({ hasText: 'Tools' })).toBeFocused();
+    await tool('Split again');
     // Outside the editor's own styles it would be see-through.
     await expect(dialog).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await dialog.getByRole('radio', { name: 'One pass', exact: true }).check();
@@ -202,15 +237,105 @@ test('a missing model and a refused split say why, and the scene stays', async (
     await expect(page.getByRole('radio', { name: /One pass/ })).toBeChecked();
     await expect(button(page, 'Apply').first()).toBeEnabled();
     await button(page, 'Hide Inspector').click();
-    const boards = page.locator('.split-boards figure');
-    await expect(boards).toHaveCount(2);
-    for (const board of await boards.all()) await expect(board).toBeInViewport({ ratio: 1 });
-    const [above, below] = await Promise.all([boards.nth(0).boundingBox(), boards.nth(1).boundingBox()]);
+    await expect(boards(page)).toHaveCount(2);
+    for (const board of await boards(page).all()) await expect(board).toBeInViewport({ ratio: 1 });
+    const [above, below] = await Promise.all([0, 1].map(i => boards(page).nth(i).boundingBox()));
     expect(below!.y).toBeGreaterThanOrEqual(above!.y + above!.height);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await button(page, 'Show Inspector').click();
     await button(page, 'Apply').first().click();
     await expect.poll(() => maskOf(stack)).not.toBe(first);
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});
+
+test('a lost reply, a slow save and a board that can’t draw don’t leave a split half chosen', async ({ page }) => {
+  const stack = await journeyPreview(0, undefined, { split: {} });
+  try {
+    await builtScene(page, stack);
+    const first = maskOf(stack);
+    const dialog = page.getByRole('dialog');
+    for (const leave of [() => dialog.getByRole('button', { name: 'Cancel' }).click(), () => page.keyboard.press('Escape')]) {
+      await button(page, 'Split again').click();
+      await leave();
+      await expect(dialog).toHaveCount(0);
+      await expect(button(page, 'Split again')).toBeFocused();
+    }
+
+    // The server takes this one, but its answer never arrives.
+    await page.route('**/splits', async route => {
+      if (route.request().method() !== 'POST') return route.continue();
+      await route.fetch();
+      await route.abort();
+    });
+    await splitAgain(page);
+    await expect(chat(page).getByText('The split with Combined is ready.')).toHaveCount(1, { timeout: 60_000 });
+    await page.unroute('**/splits');
+    // The same way again is a new split.
+    await splitAgain(page);
+    await expect(chat(page).getByText('The split with Combined is ready.')).toHaveCount(2, { timeout: 60_000 });
+
+    // Everything inside a hidden group is hidden too.
+    await layer(page, 'Reels').click();
+    await button(page, 'Hide').click();
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    await button(page, 'Compare splits').click();
+    await expect(page.getByRole('group', { name: 'Finished splits' }).getByRole('radio')).toHaveCount(3);
+    for (const name of [/^Frame/, /^Runtime reels/, /^Panel/]) {
+      const choice = page.getByRole('checkbox', { name });
+      await expect(choice).not.toBeChecked();
+      await expect(choice).toBeDisabled();
+    }
+    await expect(page.getByRole('checkbox', { name: /^Background/ })).toBeChecked();
+
+    // While it saves, nothing closes the comparison.
+    await expect(button(page, 'Apply').first()).toBeEnabled();
+    const letGo = await hold(page, '**/scene/commands');
+    await button(page, 'Apply').first().click();
+    await expect(button(page, 'Keep current scene').first()).toBeDisabled();
+    for (const radio of await page.getByRole('group', { name: 'Finished splits' }).getByRole('radio').all()) await expect(radio).toBeDisabled();
+    await page.locator('section.workbench-scene').focus();
+    await page.keyboard.press('Escape');
+    await layer(page, 'Foreground').click();
+    await expect(boards(page)).toHaveCount(2);
+    expect(maskOf(stack)).toBe(first);
+    letGo();
+    await expect(boards(page)).toHaveCount(0);
+    expect(maskOf(stack)).not.toBe(first);
+
+    // Without WebGL neither side can be judged, so nothing can be applied.
+    await page.evaluate(() => {
+      const { prototype } = HTMLCanvasElement;
+      prototype.getContext = new Proxy(prototype.getContext, {
+        apply: (get, canvas, args: unknown[]) => String(args[0]).startsWith('webgl') ? null : Reflect.apply(get, canvas, args) as unknown,
+      });
+    });
+    await button(page, 'Compare splits').click();
+    await expect(page.locator('.split-boards').getByRole('alert')).toContainText('WebGL is unavailable');
+    await expect(button(page, 'Apply').first()).toBeDisabled();
+    await expect(button(page, 'Keep current scene').first()).toBeEnabled();
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});
+
+test('a split with a smaller reel area brings up the grid warning, and Fit grid fits it', async ({ page }) => {
+  const stack = await journeyPreview(0, undefined, { split: {} });
+  try {
+    await builtScene(page, stack);
+    const warning = page.getByText('The symbol grid doesn’t fit the frame’s opening.');
+    await expect(warning).toHaveCount(0);
+    stack.models!.options.area = [.245, .225, .755, .64];
+    await splitAgain(page);
+    await expect(chat(page)).toContainText('The split with Combined is ready.', { timeout: 60_000 });
+    await button(page, 'Compare splits').click();
+    await button(page, 'Apply').first().click();
+    await expect(warning).toBeVisible();
+    await button(page, 'Fit grid').click();
+    await expect(warning).toHaveCount(0);
   } finally {
     await page.close();
     await stack.close();

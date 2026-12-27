@@ -259,7 +259,8 @@ export function splitHandler(db: Database, root: string, guard: Guard, allowed: 
         return;
       }
       const where = result?.kind === 'splitStage' ? ` at “${splitStageText[result.stage]}”` : '';
-      const why = message ?? (reason === 'invalid_artwork' ? 'A saved picture is missing or damaged.' : '');
+      const why = message ?? (reason === 'invalid_artwork' ? 'A saved picture is missing or damaged.'
+        : reason === 'rejected_output' ? 'The image model didn’t return pictures that can be used.' : '');
       const lost = reason === 'missing_dependency' || reason === 'unknown_workflow';
       const rebuilding = Task.parse(job.payload).kind === 'splitAgain';
       say(`${rebuilding ? 'Splitting again' : 'Build'} stopped${where}. ` + (why && why + ' ')

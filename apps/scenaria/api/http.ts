@@ -143,7 +143,7 @@ export async function createApi({
     if (route.method === 'POST' && route.url === '/projects/:project/refinements') {
       route.bodyLimit = 1024 * 1024;
     }
-    if (route.method === 'POST' && ['/projects/:project/jobs', '/projects/:project/commands', '/projects/:project/comparisons', '/concepts',
+    if (route.method === 'POST' && ['/projects/:project/jobs', '/projects/:projectId/scene/commands', '/projects/:project/comparisons', '/concepts',
       '/projects/:project/concepts/draft'].includes(route.url)) {
       route.bodyLimit = 96 * 1024;
     }

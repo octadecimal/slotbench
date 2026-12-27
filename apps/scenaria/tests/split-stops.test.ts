@@ -64,7 +64,7 @@ void test('rejected results are tried twice more with new seeds, then the build 
   await f.until(() => f.job().state === 'blocked');
   assert.equal(new Set(seeds).size, 3);
   assert.equal(seeds.length, 3);
-  assert.match(f.said()!, /^Build stopped at “Splitting the picture”\. Try another way/);
+  assert.match(f.said()!, /^Build stopped at “Splitting the picture”\. The image model didn’t return pictures that can be used\. Try another way/);
 });
 
 void test('an interrupted stage resumes with its own seed, and no finished stage runs again', async t => {

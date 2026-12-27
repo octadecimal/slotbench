@@ -24,9 +24,13 @@ function when(createdAt: string) {
   return new Date(createdAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 }
 
+type Shown = readonly { label: string; scene: BuiltScene }[];
+
 /** Two scenes next to each other, with their reels turning together. */
-function Boards({ scenes, artwork, spinning }: {
-  scenes: readonly { label: string; scene: BuiltScene }[]; artwork: DocumentSession['artwork']; spinning: boolean;
+function Boards({ scenes, artwork, spinning, onDraw }: {
+  scenes: Shown; artwork: DocumentSession['artwork']; spinning: boolean;
+  /** Told what both boards show, or nothing when either couldn't be drawn. */
+  onDraw: (scenes: Shown | undefined) => void;
 }) {
   const hosts = useRef<(HTMLDivElement | null)[]>([]);
   const [renderers, setRenderers] = useState<Renderer[]>();
@@ -56,12 +60,15 @@ function Boards({ scenes, artwork, spinning }: {
           renderer.render(sceneView(scenes[i]!.scene, undefined, turn.current.offset), artwork());
         }
         fail('');
+        onDraw(scenes);
       } catch {
         fail('Artwork unavailable. Check the loaded scene.');
+        onDraw(undefined);
       }
     };
     paint.current();
-  }, [renderers, scenes, artwork]);
+  }, [renderers, scenes, artwork, onDraw]);
+  useEffect(() => () => onDraw(undefined), [onDraw]);
   useSpin({ turn, paint, spinning, length: reelLength(scenes[0]!.scene.grid) });
   return <div className="split-boards">
     {scenes.map(({ label }, i) => <figure key={i} aria-label={label}>
@@ -81,7 +88,8 @@ function Ask({ load, inUse, start, cancel }: {
   const choice = useSplitChoice(splits);
   const [refused, refuse] = useState('');
   const [busy, wait] = useState(false);
-  useEffect(() => {
+  // A layout effect ends before the dialog is removed, so closing it returns the focus to what opened it.
+  useLayoutEffect(() => {
     const element = dialog.current!;
     element.showModal();
     return () => element.close();
@@ -126,7 +134,19 @@ export function useSplits({ scene, controller, document, snapshot, entries, read
   const [pictured, picture] = useState<string>();
   const [failed, fail] = useState(false);
   const [attempt, retry] = useState(0);
+  const [drawn, draw] = useState<Shown>();
+  const [applying, hold] = useState(false);
+  // Read from handlers that an earlier render made.
+  const saving = useRef(false);
   const request = useRef<{ method: SplitMethod; requestId: string }>(undefined);
+  // The server has it, so it started even if the reply was lost. The next one is a new split.
+  useEffect(() => {
+    const job = snapshot.jobs.find(({ requestId }) => requestId === request.current?.requestId);
+    if (!job) return;
+    request.current = undefined;
+    follow(job.id);
+    ask(false);
+  }, [snapshot]);
 
   const { size } = scene.layouts.landscape;
   const { maskId } = scene.grid;
@@ -185,6 +205,7 @@ export function useSplits({ scene, controller, document, snapshot, entries, read
 
   /** Compares one finished split, or the latest that the scene doesn't show. */
   function compare(id = (saved.findLast(split => split !== inUse) ?? inUse)?.id) {
+    if (saving.current) return;
     choose(id);
     hide(new Set());
     spin(false);
@@ -214,11 +235,24 @@ export function useSplits({ scene, controller, document, snapshot, entries, read
   function apply() {
     const reels = scene.hierarchy.elements.find(e => e.kind === 'reels');
     if (!offer || !last || !reels || !current) return;
-    void controller.applyReviewed(scene.revisionId, { target: reels.id, edit: swapTo(scene, offer, last) })
-      ?.then(done => { if (done && !signal.aborted) close(); });
+    const applied = controller.applyReviewed(scene.revisionId, { target: reels.id, edit: swapTo(scene, offer, last) });
+    if (!applied) return;
+    saving.current = true;
+    hold(true);
+    void applied.then(done => {
+      saving.current = false;
+      hold(false);
+      if (done && !signal.aborted) close();
+    });
   }
 
-  const placements = scene.layouts.landscape.placements;
+  /** Whether a layer, or a group it is in, is hidden where the layer is shown: in the scene, or in the split that adds it. */
+  const hiddenInScene = (id: string): boolean => {
+    const shown = scene.hierarchy.elements.some(e => e.id === id) ? scene : next;
+    if (!shown) return false;
+    const group = shown.hierarchy.elements.find(e => 'children' in e && e.children.includes(id));
+    return shown.layouts.landscape.placements[id]?.visible === false || (!!group && hiddenInScene(group.id));
+  };
   const layers = (['foreground', 'frame', 'reels', 'panel', 'background'] as const).flatMap(kind => {
     const layer = [scene, ...next ? [next] : []].map(({ hierarchy: { elements } }) => elements.find(e => e.kind === kind)).find(e => e !== undefined);
     return layer ? [layer] : [];
@@ -229,11 +263,11 @@ export function useSplits({ scene, controller, document, snapshot, entries, read
   });
   const inspection: Inspection | undefined = comparing ? {
     label: 'Compare splits', view: sceneView(scene), crop: { x: 0, y: 0, ...size },
-    overlay: scenes ? <Boards scenes={scenes} artwork={document.artwork} spinning={spinning} />
+    overlay: scenes ? <Boards scenes={scenes} artwork={document.artwork} spinning={spinning} onDraw={draw} />
       : <div className="split-boards"><p role="status">{failed ? 'The splits couldn’t be loaded.' : 'Loading splits…'}</p></div>,
   } : undefined;
   const inspector = <>
-    <fieldset className="split-list">
+    <fieldset className="split-list" disabled={applying}>
       <legend>Finished splits</legend>
       {saved.map((split, i) => <label key={split.id} className="scene-choice">
         <input type="radio" name="finished-split" checked={split.id === chosen} onChange={() => choose(split.id)} />
@@ -246,7 +280,7 @@ export function useSplits({ scene, controller, document, snapshot, entries, read
     <fieldset className="split-list">
       <legend>Show in both</legend>
       {layers.map(({ id, name }) => {
-        const off = (placements[id] ?? next?.layouts.landscape.placements[id])?.visible === false;
+        const off = hiddenInScene(id);
         return <label key={id} className="scene-choice">
           <input type="checkbox" checked={!off && !hidden.has(id)} disabled={off} onChange={event => {
             const rest = new Set(hidden);
@@ -266,12 +300,12 @@ export function useSplits({ scene, controller, document, snapshot, entries, read
       <WorkbenchIcon name={spinning ? 'stop' : 'spin'} small />
       <span className="spin-label"><span>Spin both</span><span>Stop both</span></span></Button>
     <div className="comparison-decision">
-      <Button tone="primary" disabled={!ready || !next || !current || offer?.maskId === maskId} onClick={apply}>Apply</Button>
-      <Button onClick={close}>Keep current scene</Button>
+      <Button tone="primary" disabled={!ready || !scenes || drawn !== scenes || !current || offer?.maskId === maskId} onClick={apply}>Apply</Button>
+      <Button disabled={applying} onClick={close}>Keep current scene</Button>
     </div>
   </div>;
   return {
-    inspection, inspector, controls, compare,
+    inspection, inspector, controls, compare, saving,
     toolbar: offered && <>
       <Button disabled={!ready || running} title={running ? 'A split is still going. Follow it in Chat.' : 'Split the approved concept into layers again'}
         onClick={() => ask(true)}>Split again</Button>

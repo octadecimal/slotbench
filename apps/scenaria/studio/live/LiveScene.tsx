@@ -241,7 +241,9 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     setPending(false);
     review(cancelStroke);
   }, []);
+  // A split being applied stays in view until the server answers.
   function select(id: string) {
+    if (splits.saving.current) return;
     generation.current++;
     setPending(false);
     // Leaving the drawing step keeps the drawing in this browser.
@@ -257,6 +259,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     isolate(false);
   }
   async function show(id: string, load: () => Promise<Mode>, magnification = 2, preserve = false) {
+    if (splits.saving.current) return;
     if (preserve) {
       generation.current++;
       fail('');
@@ -464,6 +467,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     }
     const route = planRefinementRoute(text, scene.hierarchy.elements.find(node => node.id === elementId)?.name ?? '',
       { maskId: 'm', effects: {}, crop: { region: { width: 1, height: 1 }, output: { width: 1, height: 1 } } }, true, true);
+    if (splits.saving.current) return;
     if (elementId !== selected) select(elementId);
     else generation.current++;
     const token = generation.current;

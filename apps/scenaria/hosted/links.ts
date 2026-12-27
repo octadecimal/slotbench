@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { hasFile } from '../../../libs/scenaria/artwork/index.ts';
+import { findArtwork, hasFile } from '../../../libs/scenaria/artwork/index.ts';
 import { conceptWorkflow } from '../../../libs/scenaria/concepts/index.ts';
 import { ConceptDraft } from '../../../libs/scenaria/contracts/concepts.ts';
 import { ConceptRequest, FrozenApproval, JobPayload, ProjectEvent, type JobResult } from '../../../libs/scenaria/contracts/jobs.ts';
@@ -22,7 +22,11 @@ export function validateResult(tx: Snapshot, project: string, result: JobResult,
     : result.kind === 'candidate' ? [result.variantId] : result.kind === 'splitStage' ? Object.values(result.pictures)
     : result.kind === 'split' ? splitFiles(result.split)
     : result.kind === 'build' && result.split ? [...result.previews, ...splitFiles(result.split)] : result.previews;
-  if (links.some(id => id && !hasFile(tx, project, id))) throw new RecoveryError('Missing job output');
+  // Every finished split can be shown later, so each layer needs its record too.
+  const layers = 'split' in result && result.split ? Object.values(result.split.layers) : [];
+  if (links.some(id => id && !hasFile(tx, project, id)) || layers.some(id => !findArtwork(tx, project, id))) {
+    throw new RecoveryError('Missing job output');
+  }
 }
 
 export function validateJournal(tx: Snapshot, projects: Index, revisions: Index) {

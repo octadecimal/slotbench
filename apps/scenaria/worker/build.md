@@ -40,7 +40,8 @@ again.
   pins, then each stage's own before it runs. A missing model stops the build
   and Chat names it.
 - **Retries.** Each stage has two and the job six, each with a new seed. An
-  interrupted stage keeps its seed.
+  interrupted stage keeps its seed. When none is left, Chat says that the model
+  didn't return pictures that can be used.
 - **No reel area.** `ReelAreaRefused` stops the build at once with its own
   reason. The worker never changes the method. The editor offers the choice.
 - **Lost pictures.** A saved picture that is missing or damaged stops the build at
