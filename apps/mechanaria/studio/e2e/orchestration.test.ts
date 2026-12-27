@@ -161,13 +161,12 @@ test("the rail and the board open an orchestration", async ({ page }) => {
   }
 });
 
-// The game's own three answer an event with nothing. The rail does not list them and the
+// Two of the game's own answer an event with nothing. The rail does not list them and the
 // mode map says only that the answer is nothing, so the round is what names them.
 test("the game's own orchestrations open from the round", async ({ page }) => {
   await page.goto("/");
   const dock = page.getByRole("region", { name: "Dock" });
   for (const [step, title, by] of [
-    [/round started/, "Round started", "pointer"],
     [/stop drawn/, "Stops drawn", "keyboard"],
     [/round completed/, "Round completed", "pointer"],
   ] as const) {
@@ -188,6 +187,17 @@ test("the game's own orchestrations open from the round", async ({ page }) => {
         .getByRole("heading", { name: title, exact: true }),
     ).toBeVisible();
   }
+});
+
+// The game's own third one starts outside the round, so the mode map is what names it.
+test("the mode map opens what starts outside the round", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("tab", { name: "Mode map" }).click();
+  const name = page
+    .getByRole("tabpanel", { name: "Mode map" })
+    .getByRole("button", { name: "Go on with the bet of the last round" });
+  await opens(page, name, "Go on with the bet of the last round", "pointer");
+  await opens(page, name, "Go on with the bet of the last round", "keyboard");
 });
 
 test("the mode map opens what answers an event", async ({ page }) => {

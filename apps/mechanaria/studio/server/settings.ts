@@ -11,7 +11,7 @@ export const copies = join(app, ".copy");
 export const file = resolve(
   repository,
   process.env["MECHANARIA_STUDIO_FILE"] ||
-    "apps/mechanaria/studio/sample/pocket-lines.json",
+    "libs/mechanaria/games/pocket-lines/game.json",
 );
 
 /** The port of a command, and the setting that moves it. */
@@ -60,7 +60,7 @@ function portOf(setting: string, standard: number): CommandPort {
  * joins the list when the page needs it. The server's own code and the copies do not.
  */
 export const served = [
-  ...["index.html", "src", "e2e", "sample", "node_modules"].map((path) =>
+  ...["index.html", "src", "e2e", "node_modules"].map((path) =>
     join(app, path),
   ),
   join(repository, "node_modules"),

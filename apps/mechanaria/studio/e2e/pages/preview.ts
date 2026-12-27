@@ -1,9 +1,9 @@
-// The preview by itself, with the sample game. The test drives it from outside.
+// The preview by itself, with Pocket Lines. The test drives it from outside.
 import { mustPass } from "mechanaria-engine-core/contract";
 import { checkGame, type Game } from "mechanaria-engine-core/document";
 import type { SampleRound } from "mechanaria-studio-editing/rounds";
 import { createPreview, type PagePreview } from "mechanaria-studio-preview";
-import sample from "../../sample/pocket-lines.json" with { type: "json" };
+import pocketLines from "mechanaria-pocket-lines/game.json" with { type: "json" };
 import { manifest, rounds, scenes } from "../../src/pocket-lines.ts";
 import { registry } from "../../src/registry.ts";
 import { tryOutlines } from "./try-outlines.ts";
@@ -34,7 +34,7 @@ declare global {
     /** Nothing in it draws, so the only drawing is that of the scene. */
     bareGame: Game;
     rounds: Record<string, SampleRound>;
-    /** The sample game with another word for the bet, which is drawn. */
+    /** The game with another word for the bet, which is drawn. */
     gameWith: (word: string) => Game;
     /** The canvas as it was at each moment that one was shown. */
     appeared: Picture[];
@@ -70,10 +70,19 @@ window.openPreview = (editScene) => {
   });
 };
 window.preview = window.openPreview();
-window.game = mustPass("The sample game", checkGame(sample));
+window.game = mustPass("The game", checkGame(pocketLines));
 window.bareGame = {
   ...window.game,
-  frontend: { ...window.game.frontend, children: {} },
+  frontend: {
+    ...window.game.frontend,
+    children: {},
+    // This one sets a field that the HUD declares.
+    orchestrations: Object.fromEntries(
+      Object.entries(window.game.frontend.orchestrations).filter(
+        ([id]) => id !== "takeLastBet",
+      ),
+    ),
+  },
 };
 window.rounds = Object.fromEntries(rounds.map((round) => [round.id, round]));
 window.gameWith = (word) => {

@@ -279,7 +279,7 @@ test("manifest lengths are available before there is a game or round", async ({
   expect(
     await page.evaluate(() => [
       window.preview.sounds.seconds("line-win"),
-      window.preview.sounds.seconds("table-music"),
+      window.preview.sounds.seconds("no-such-sound"),
     ]),
   ).toEqual([0.4, undefined]);
 });
