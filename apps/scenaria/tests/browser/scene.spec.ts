@@ -903,8 +903,12 @@ test('a moved resize handle cannot resize from its old anchor', async ({ page })
 });
 
 test('phone workbench bar keeps every control inside the viewport and uncovered', async ({ page }) => {
-  for (const width of [360, 390, 430]) {
+  for (const width of [360, 390, 430, 520, 640]) {
     await page.setViewportSize({ width, height: 844 });
+    if (width === 640) {
+      const bar = (await page.locator('.workbench-bar').boundingBox())!;
+      expect(bar.height, 'unwrapped workbench bar height at 640px').toBeLessThanOrEqual(49);
+    }
     for (const name of ['Switch demo account', /(Hide|Show) Chat/, /(Hide|Show) Inspector/]) {
       const control = page.locator('.workbench-bar').getByRole('button', { name, exact: true });
       await expect(control).toBeInViewport({ ratio: 1 });

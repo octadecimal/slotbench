@@ -301,19 +301,19 @@
 /* Offline scenes add a Retry button; tighten gaps and padding until 1300 px so Sign out stays clear of Chat. */
 @media (1100px <= width < 1300px) {
   .workbench-bar:has(> .app-status + .ember-button + .user-menu) { gap: 4px; padding-inline: 8px; }
-  .workbench-bar:has(> .app-status + .ember-button + .user-menu) .app-location { display: none; }
   .workbench-bar:has(> .app-status + .ember-button + .user-menu) .app-status { margin: 0 2px; }
   .workbench-bar:has(> .app-status + .ember-button + .user-menu) .user-menu { margin-left: 2px; gap: 4px; }
   .workbench-bar:has(> .app-status + .ember-button + .user-menu) .ember-button { padding-inline: 7px; }
 }
 @media (width < 760px) {
+  .workbench-bar.app-bar { padding-block: 4px; }
   .workbench-bar .app-location { display: none; }
   .workbench-bar .app-status { margin: 0; }
   .workbench { grid-template-rows: auto minmax(0, 1fr) auto; }
 }
 
 @media (width < 520px) {
-  .workbench-bar.app-bar { padding: 4px 6px; gap: 3px; }
+  .workbench-bar.app-bar { padding-inline: 6px; gap: 3px; }
   .workbench-bar .user-menu { margin-left: 0; }
   .workbench-bar .brand-mark { display: none; }
   .workbench-bar .ember-button, .workbench-tools summary { padding-inline: 4px; }
