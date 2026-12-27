@@ -127,7 +127,8 @@ Slice 1 comes first, then Slice 2. Slices 3, 4 and 5 can then run side by side. 
 - **Shared files between 3, 4 and 5.** Slices 3 and 4 both edit `LiveScene.tsx`, in different places: Slice 3 the account controls and the bar, Slice 4 the comparison. Slices 3 and 5 both edit `home/Editor.tsx`, `home/Review.tsx`, `live/Live.tsx` and `workspace.css`. Slices 4 and 5 both edit `live.css`, where the build page has a few rules. The later one rebases.
 - **[Layers from the concept](concept-layers.md)** Slices 8a, 9, 9a and 10 change `live`, `scene` and `tours`. Expect conflicts with Slices 3 to 6. Slice 8b edits nothing in `studio`.
 - **[Guided tours](guided-tours.md)** Slices 6a and 7 change `home`, `concept`, `live`, `tours`, `Inspector.tsx` and `SceneEditor.tsx`, and add new files for the prompt form and the build progress. Expect conflicts with Slices 3, 5 and 6. Slice 5 restyles those two parts wherever they are when it starts.
-- **Animatica** changes Scenaria later. [Foundation](animatica-foundation.md) Slice 7 changes `studio`. Its Slice 8 also edits the deploy list, the routing tests and the root `AGENTS.md`, as Slice 1 here does. [Studio](animatica-studio.md) Slices 18 and 19 change `studio`. The later one rebases.
+- **Animatica** changes Scenaria later. [Foundation](animatica-foundation.md) Slice 8 also edits the deploy list, the routing tests and the root `AGENTS.md`, as Slice 1 here does. [Studio](animatica-studio.md) Slices 18 and 19 change `studio`. The later one rebases.
+- **[The shared scene format](shared-scene-format.md)** Slices 1 to 4 change Scenaria's libraries, but no file in `studio` or `libs/scenaria/ui`. They add new files in `apps/scenaria/tests`.
 - **None of that work is a dependency.** A new screen that uses Scenaria's `Button` and the old color names gets the new look by itself until Slice 6. If those slices are about to merge, it is cheaper to let them go first.
 
 | Slice | Waits for | About how many changed lines |

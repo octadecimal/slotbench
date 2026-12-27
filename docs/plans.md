@@ -22,7 +22,7 @@ Read the plan for the work and its explicit dependencies. Follow the repository'
 
 | Plan | Read when |
 | --- | --- |
-| [Animatica foundation](plans/animatica-foundation.md) | Changing how a scene holds animations or symbol pictures, the shared motion format and player, the shared connection to the image host, how Mechanaria plays clips, or finding what the animation trial proved and which decisions the owner made |
+| [Animatica foundation](plans/animatica-foundation.md) | Changing the shared motion format and player, the shared connection to the image host, how Mechanaria plays clips, or finding what the animation trial proved and which decisions the owner made |
 | [Animatica studio](plans/animatica-studio.md) | Building or changing Animatica's editor: its approved mockup and how to follow it, opening and saving a scene, making and adjusting clips, effects, sequences, moments, cutting and correcting parts, or what happens when artwork changes |
 
 ## Emotiona
@@ -112,5 +112,6 @@ Read the plan for the work and its explicit dependencies. Follow the repository'
 | [CI and test reliability](plans/ci-reliability.md) | Splitting Vitest node/jsdom environments, tuning timeouts and act cleanup, prebundling Vite E2E dev dependencies, decoupling tour CTA test helpers, or burning down flaky browser specs |
 | [Slotbench monorepo](plans/slotbench-monorepo.md) | Renaming the repository, moving Emotiona into `apps/emotiona` and `libs/emotiona`, bringing in the landing page, choosing which checks CI runs for each product, or changing which merges get an Emotiona version |
 | [Slotbench shared interface library](plans/slotbench-shared-ui.md) | Adding or changing a shared React part, a product color theme, the shared styles or Storybook in `libs/shared/ui`, or moving Emotiona's screens onto the shared parts |
+| [The shared scene format for a whole game](plans/shared-scene-format.md) | Changing what a scene can hold or how it is drawn in Scenaria, Animatica or Mechanaria: two layouts, separate pieces, shadows with their own picture, the reel overlay, symbol pictures, looks such as the bonus, or its field for animations, or finding which Scenaria release a rollback must not pass |
 | [Animatica and Mechanaria online](plans/animatica-mechanaria-hosting.md) | Putting Animatica or Mechanaria online at animatica.app and mechanaria.app: their sign-in and accounts, the online studio and game, their place on the server, what deploys them, or the owner's steps on the server, in Cloudflare, Tailscale and GitHub |
 | [Slotbench landing page: a page for each product](plans/landing-product-pages.md) | Changing the landing page at slotbench.com: its home page, the page for each product, the carousels and their clips, the moves between pages, or its page weight limits |
