@@ -7,12 +7,26 @@ import { isConceptLayerOperation, OperationInput, OperationResult, Workflow, typ
   type Dimensions, type ImageOperations, type ReportOperationSteps, type WorkflowDependencies } from '../contracts/index.ts';
 import { prepareLayer, readLayerSource, type LayerResolver } from './layers.ts';
 import { observeSampler } from './progress.ts';
-import { lookup, lookupConceptLayerStage, lookupLayer, outlineId, prepareConcept, ProviderError, segmenter, selectLayerWorkflow } from './workflows.ts';
+import {
+  conceptGuideSpec, conceptGuideSvg, lookup, lookupConceptLayerStage, lookupLayer, outlineId, prepareConcept, ProviderError,
+  segmenter, selectLayerWorkflow, type ConceptGuideSpec,
+} from './workflows.ts';
 
 export { ReelAreaRefused } from './layers.ts';
 export { chooseKeyColor, findReelArea, keyColors, reelAreaLimits,
   type KeyColor, type ReelArea, type ReelAreaRefusal } from './reel-area.ts';
-export { ConceptProvenance, ProviderError, selectConceptWorkflow, selectLayerWorkflow, selectRepairWorkflow } from './workflows.ts';
+export {
+  conceptGuideSpec, conceptGuideSvg, conceptInstructions, ConceptProvenance, guidedConceptWorkflow, ProviderError,
+  selectConceptWorkflow, selectLayerWorkflow, selectRepairWorkflow, type ConceptGuideSpec,
+} from './workflows.ts';
+
+export async function conceptGuidePng(guide: ConceptGuideSpec = conceptGuideSpec, dimensions?: Dimensions) {
+  const image = sharp(Buffer.from(conceptGuideSvg(guide)));
+  if (dimensions && (dimensions.width !== guide.width || dimensions.height !== guide.height)) {
+    image.resize({ ...dimensions, fit: 'fill' });
+  }
+  return image.png().toBuffer();
+}
 
 const jsonLimit = 512 * 1024;
 const pngLimit = 8 * 1024 * 1024;
@@ -175,7 +189,8 @@ export function createComfyProvider(endpoint: string, {
         };
         if (name === 'CheckpointLoaderSimple') checkFile('ckpt_name', modelFiles?.checkpoints ?? entry.model);
         if (name === 'ControlNetLoader') {
-          if (modelFiles?.controlnet) checkFile('control_net_name', modelFiles.controlnet);
+          const net = modelFiles?.controlnet ?? ('controlNet' in entry ? entry.controlNet : undefined);
+          if (net) checkFile('control_net_name', net);
           else missingNode = true;
         }
         if (name === 'UNETLoader') {
@@ -197,7 +212,9 @@ export function createComfyProvider(endpoint: string, {
           }
         }
       }
-      for (const [folder, file] of Object.entries(modelFiles ?? {})) {
+      const allModelFiles: [string, string][] = Object.entries(modelFiles ?? {});
+      if ('controlNet' in entry && entry.controlNet) allModelFiles.push(['controlnet', entry.controlNet]);
+      for (const [folder, file] of allModelFiles) {
         const files = z.array(z.string()).parse(await catalog('/models/' + folder) ?? []);
         if (!files.includes(file)) missingFiles.add(file);
       }
@@ -277,13 +294,17 @@ export function createComfyProvider(endpoint: string, {
     }
   }
 
-  async function runWithProvenance(raw: unknown, signal: AbortSignal, report?: ReportOperationSteps) {
+  async function runWithProvenance(raw: unknown, signal: AbortSignal, report?: ReportOperationSteps, guide?: ConceptGuideSpec) {
     signal.throwIfAborted();
     const client = randomUUID();
-    const concept = prepareConcept(raw, 'scenaria_' + client);
+    const prefix = 'scenaria_' + client;
+    const concept = prepareConcept(raw, prefix);
     const { provenance } = concept;
     const { requestId, provider, model, workflow, dimensions } = provenance;
-    const { first: { rgba, png } } = await execute(client, concept, dimensions, signal, undefined, report);
+    const upload = workflow.id === 'flux-concept' && workflow.version === 'v2'
+      ? { image: prefix + '.png', bytes: await conceptGuidePng(guide ?? conceptGuideSpec, dimensions) }
+      : undefined;
+    const { first: { rgba, png } } = await execute(client, concept, dimensions, signal, upload, report);
     const result = OperationResult.parse({ requestId, provider, model, workflow, dimensions, rgba, png, provenance });
     return { result, provenance, png };
   }

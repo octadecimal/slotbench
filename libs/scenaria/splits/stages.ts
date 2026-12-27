@@ -3,8 +3,8 @@
 import sharp from 'sharp';
 import type { Dimensions } from '../contracts/index.ts';
 import {
-  applyRemoval, assemblyInput, assignLayers, carriesPanel, clearOpening, dropCopies, filledSides, frameFromEdit, removeLeftover, withoutForeground,
-  type removalWords, type Split,
+  applyRemoval, assemblyInput, assignLayers, carriesPanel, clearOpening, dropCopies, filledSides, frameFromEdit,
+  hasForegroundBoard, removeLeftoverWithMask, withoutForeground, type removalWords, type Split,
 } from '../concept-layers/assembly.ts';
 import { splitLayers, type Picture } from '../concept-layers/index.ts';
 import type { StageRequest } from './index.ts';
@@ -20,6 +20,8 @@ export type SplitState = {
   gone?: Uint8Array | undefined;
   /** `bare` before Combined took a named object off it, until the reel area is found. */
   before?: Rgba | undefined;
+  /** Accumulated unblurred masks of named objects removed in Combined when a separate board is in Foreground. */
+  taken?: Uint8Array | undefined;
   split: Split;
   /** Where the symbols may show. */
   reel?: Uint8Array | undefined;
@@ -44,7 +46,7 @@ export function planStages(method: SplitMethod, words: StageWords): StageRequest
 
 /** What is left to do after the first of the planned stages gave `state`. Nothing means that the layers can be assembled. */
 export function stagesLeft([finished, ...later]: readonly StageRequest[], { split }: SplitState) {
-  const filled = finished?.stage === 'split' ? filledSides(split.foreground) : [];
+  const filled = finished?.stage === 'split' && !hasForegroundBoard(split) ? filledSides(split.foreground) : [];
   return later.filter(({ stage, side }) => stage === 'frame' ? !split.frame : !side || !filled.includes(side));
 }
 
@@ -96,8 +98,13 @@ export async function applyStage(state: SplitState, { stage, side }: Pick<StageR
     case 'objects': {
       if (!state.gone) {
         if (!side) throw new RangeError('Expected the side of the object');
-        const left = removeLeftover(size, split, concept, first.pixels, side);
-        return left === split ? state : { ...splitState(left, concept, size, true), before: state.before ?? bare };
+        const trackBoard = state.taken !== undefined || hasForegroundBoard(split);
+        const { split: left, taken: mask } = removeLeftoverWithMask(size, split, concept, first.pixels, side, trackBoard);
+        if (left === split) return state;
+        const taken = mask
+          ? (state.taken ? state.taken.map((v, i) => (v || mask[i] ? 1 : 0)) : mask)
+          : state.taken;
+        return { ...splitState(left, concept, size, true), before: state.before ?? bare, ...(taken && { taken }) };
       }
       const next = applyRemoval(concept, size, { bare, foreground: state.gone }, first.pixels);
       return { bare: next.bare, gone: next.foreground,
@@ -105,7 +112,7 @@ export async function applyStage(state: SplitState, { stage, side }: Pick<StageR
     }
     case 'reels': {
       const reel = first.pixels.filter((_, i) => i % 4 === 0);
-      const clear = older || state.gone ? split : clearOpening(split, concept, size, reel, state.before && { before: state.before, after: bare });
+      const clear = older || state.gone ? split : clearOpening(split, concept, size, reel, state.before && { before: state.before, after: bare }, state.taken);
       return { ...state, ...(clear !== split && splitState(clear, concept, size, true)), before: undefined, reel, split: clear.frame
         ? { ...clear, carriesPanel: carriesPanel(picture(size, concept), clear, reel) } : clear };
     }

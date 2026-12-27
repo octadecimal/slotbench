@@ -323,7 +323,7 @@ Rules:
 - **Status:** authorized on Dec 27, 2026
 - **Merge:** on green
 - **Risk:** data
-- **Touches:** `libs/scenaria/provider/**`, `libs/scenaria/concepts/**`, `libs/scenaria/splits/models.ts`, `apps/scenaria/worker/concepts.ts`, `apps/scenaria/worker/runner.ts`, `apps/scenaria/worker/build.md`, `apps/scenaria/api/**`, `apps/scenaria/hosted/**`, `apps/scenaria/README.md`, `libs/scenaria/concept-layers/**`, `docs/scenaria/design/README.md`, `docs/plans/scenaria-whole-game.md`, `apps/scenaria/tests/**`
+- **Touches:** `libs/scenaria/provider/**`, `libs/scenaria/concepts/**`, `libs/scenaria/splits/**`, `apps/scenaria/worker/concepts.ts`, `apps/scenaria/worker/runner.ts`, `apps/scenaria/worker/build.md`, `apps/scenaria/api/**`, `apps/scenaria/tools/local.ts`, `apps/scenaria/hosted/**`, `apps/scenaria/README.md`, `libs/scenaria/concept-layers/**`, `docs/scenaria/design/README.md`, `docs/plans/scenaria-whole-game.md`, `apps/scenaria/tests/**`
 
 **What waits.** Nothing. It needs no real picture and no graphics card. For the live site, the switch stays off until all of these are true: the line guide is on the computer that makes its pictures, its worker is updated, which can be the update of Slice 1, version 2 has passed in Slice 2c, and the owner has seen that comparison and says yes.
 

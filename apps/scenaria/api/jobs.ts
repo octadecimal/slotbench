@@ -45,7 +45,7 @@ export function command<T>(work: () => T) {
 export function jobController(
   db: ReturnType<typeof openDatabase>, artworkRoot: string | undefined,
   requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string }, local?: LocalDesign, trial?: Trial,
-  defaultMaterialRouting = false, wholeGame = false,
+  defaultMaterialRouting = false, wholeGame = false, guidedConcepts = false,
 ) {
   const store = artworkRoot && artworkStore(db, artworkRoot);
   const streams = new Set<() => void>();
@@ -67,7 +67,7 @@ export function jobController(
       const input = parse(SubmitJob, req.body);
       return command(() => db.write(tx => {
         authorize(tx, req, project);
-        return submitConcept(tx, project, input);
+        return submitConcept(tx, project, input, false, guidedConcepts);
       }));
     }
 

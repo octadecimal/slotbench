@@ -11,7 +11,7 @@ import {
 import { appendChat, MissingReference, publishResult, readJob, requestMessage, submitJob } from '../jobs/index.ts';
 import { appendEvent, type Migration, type openDatabase, type Snapshot, type Transaction } from '../persistence/src/index.ts';
 import { createProject, ownedProject, Project, RequestConflict } from '../projects/index.ts';
-import { selectConceptWorkflow } from '../provider/workflows.ts';
+import { guidedConceptWorkflow, selectConceptWorkflow } from '../provider/workflows.ts';
 import { shownSplit } from '../scene/index.ts';
 import { isSplitPlan, startProgress } from '../splits/index.ts';
 import { currentClaim, enqueueCompleted, getJob, InvalidTransition, jobByRequest, projectJobs, type Job } from '../queue/index.ts';
@@ -38,7 +38,7 @@ export const conceptMigrations: readonly Migration[] = [{
   `,
 }];
 
-export function submitConcept(tx: Transaction, project: string, input: z.infer<typeof SubmitJob>, initial = false) {
+export function submitConcept(tx: Transaction, project: string, input: z.infer<typeof SubmitJob>, initial = false, guided = false) {
   const { requestId, payload } = input;
   if (tx.get('SELECT 1 FROM concept_approvals WHERE project = ? AND request = ?', project, requestId)) {
     throw new InvalidTransition();
@@ -46,7 +46,7 @@ export function submitConcept(tx: Transaction, project: string, input: z.infer<t
   const prior = jobByRequest(tx, project, requestId);
   const job = submitJob(tx, project, requestId, payload);
   if (!prior) tx.run('INSERT INTO concept_requests VALUES (?, ?, ?)',
-    job.id, JSON.stringify(selectConceptWorkflow()), initial ? project : null);
+    job.id, JSON.stringify(guided ? guidedConceptWorkflow : selectConceptWorkflow()), initial ? project : null);
   return job;
 }
 
@@ -62,14 +62,14 @@ function projectName(prompt: string) {
     .slice(0, 160).replace(/[\uD800-\uDBFF]$/, '').trim() || 'New project';
 }
 
-export function startConcept(tx: Transaction, owner: string, input: z.infer<typeof SubmitJob>) {
+export function startConcept(tx: Transaction, owner: string, input: z.infer<typeof SubmitJob>, guided = false) {
   const { requestId, payload } = input;
   const { project, created } = createProject(tx, owner, { name: projectName(payload.prompt), requestId });
   const { projectId } = project;
   if (!created && !tx.get('SELECT 1 FROM concept_requests WHERE initial_project = ?', projectId)) {
     throw new InvalidTransition();
   }
-  return { project, job: submitConcept(tx, projectId, input, created) };
+  return { project, job: submitConcept(tx, projectId, input, created, guided) };
 }
 
 export function publishDirection(tx: Transaction, draft: ConceptDraft) {

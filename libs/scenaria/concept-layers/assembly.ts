@@ -477,8 +477,17 @@ export function applyRemoval(concept: Rgba, size: Dimensions, before: { bare: Rg
  * shows inside the Frame's cover, and the background shows it outside.
  */
 export function removeLeftover(size: Dimensions, split: Split, concept: Rgba, edited: Rgba, side: 'left' | 'right'): Split {
+  return applyLeftover(size, split, concept, edited, side, false).split;
+}
+
+/** Same as `removeLeftover`, also returning the unblurred object mask (excluding soft board illumination) when requested. */
+export function removeLeftoverWithMask(size: Dimensions, split: Split, concept: Rgba, edited: Rgba, side: 'left' | 'right', withMask = true) {
+  return applyLeftover(size, split, concept, edited, side, withMask);
+}
+
+function applyLeftover(size: Dimensions, split: Split, concept: Rgba, edited: Rgba, side: 'left' | 'right', withMask: boolean): { split: Split; taken?: Mask } {
   const { gone, matched } = removed(concept, edited, size, side);
-  if (!gone.includes(1)) return split;
+  if (!gone.includes(1)) return { split };
   const full = (part: Picture, channels: 1 | 4) => scale(part, size, channels).slice();
   const foreground = full(split.foreground, 1), background = full(split.background, 4);
   const coverage = split.frame && full(split.frame.coverage, 1), fill = split.frame && full(split.frame.fill, 4);
@@ -508,8 +517,9 @@ export function removeLeftover(size: Dimensions, split: Split, concept: Rgba, ed
       if (share > 0) scenery(i).forEach((color, c) => { background[i * 4 + c] = Math.round(background[i * 4 + c]! * (1 - share) + color * share); });
     });
   }
-  return { ...split, foreground: picture(size, foreground), background: picture(size, background),
+  const next: Split = { ...split, foreground: picture(size, foreground), background: picture(size, background),
     ...(coverage && fill && { frame: { coverage: picture(size, coverage), fill: picture(size, fill) } }) };
+  return withMask ? { split: next, taken: extractObjectMask(concept, matched, gone, size, coverage) } : { split: next };
 }
 
 /**
@@ -614,20 +624,120 @@ export function dropCopies(concept: Rgba, size: Dimensions, foreground: Picture,
   return picture(size, coverage.map((value, i) => toCopy[i]! < toReal[i]! ? 0 : value));
 }
 
+// A +16 RGB illumination shift has unblurred Lab distance <= 21.91 across the whole RGB cube;
+// actual foreground objects exceed 25 even for dark materials on dark boards.
+const objectDelta = 25;
+
+/** Per-pixel Lab distance without blur, so strong object differences never bleed into adjacent illumination. */
+function exactChange(a: Rgba, b: Rgba, size: Dimensions) {
+  const before = lab(a, size, 0), after = lab(b, size, 0);
+  return before[0]!.map((value, i) =>
+    Math.hypot(value - after[0]![i]!, before[1]![i]! - after[1]![i]!, before[2]![i]! - after[2]![i]!));
+}
+
+function extractObjectMask(concept: Rgba, matched: Rgba, gone: Mask, size: Dimensions, coverage: Uint8Array | undefined): Mask {
+  const exact = exactChange(concept, matched, size);
+  const core = gone.map((value, i) => value && exact[i]! >= objectDelta ? 1 : 0);
+  const seen = parts(core, size);
+  const filled = fillHoles(Uint8Array.from(seen.labels, label => label && seen.sizes[label]! >= 60 ? 1 : 0), size);
+  const clear = openHoles(filled.map((value, i) => value && !seen.labels[i] ? 1 : 0), size, i => gap(concept, matched, i), coverage);
+  return filled.map((value, i) => value && !clear[i] ? 1 : 0);
+}
+
+/** The unblurred pixel mask of the object removed on `side` between `concept` and `edited`, excluding soft board illumination. */
+export function objectRemovalMask(concept: Rgba, edited: Rgba, size: Dimensions, side: 'left' | 'right', frameCoverage?: Picture): Mask {
+  const { gone, matched } = removed(concept, edited, size, side);
+  if (!gone.includes(1)) return new Uint8Array(gone.length);
+  return extractObjectMask(concept, matched, gone, size, frameCoverage && scale(frameCoverage, size, 1));
+}
+
+/** Whether the split's foreground carries a reel board (whole, shifted, disconnected, or sharing a layer with side objects). */
+export function hasForegroundBoard(split: Split): boolean {
+  const size = { width: split.foreground.width, height: split.foreground.height };
+  const { width, height } = size;
+  const fg = split.foreground.pixels;
+  const opening = split.frame && frameOpening(scale(split.frame.coverage, size, 1), size);
+  if (opening) {
+    let minX = width, maxX = -1;
+    opening.forEach((value, i) => {
+      if (!value) return;
+      const x = i % width;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+    });
+    if (maxX < minX) return false;
+    const midX = (minX + maxX) / 2;
+    let total = 0, covered = 0, leftTotal = 0, leftCovered = 0, rightTotal = 0, rightCovered = 0;
+    opening.forEach((value, i) => {
+      if (!value) return;
+      const isSolid = fg[i]! >= 128;
+      total++;
+      if (isSolid) covered++;
+      if (i % width <= midX) {
+        leftTotal++;
+        if (isSolid) leftCovered++;
+      } else {
+        rightTotal++;
+        if (isSolid) rightCovered++;
+      }
+    });
+    return total > 0 && covered >= .65 * total
+      && leftTotal > 0 && leftCovered >= .5 * leftTotal
+      && rightTotal > 0 && rightCovered >= .5 * rightTotal;
+  }
+  const x0 = Math.round(width * .3), xMid = Math.round(width * .5), x1 = Math.round(width * .7);
+  const leftW = xMid - x0, rightW = x1 - xMid;
+  const bandH = Math.max(1, Math.round(height * .4));
+  const yStart = Math.round(height * .15), yEnd = Math.min(height, Math.round(height * .85));
+  if (leftW <= 0 || rightW <= 0 || yEnd - yStart < bandH) return false;
+  const leftPrefix = new Int32Array(height + 1);
+  const rightPrefix = new Int32Array(height + 1);
+  for (let y = yStart; y < yEnd; y++) {
+    let lc = 0, rc = 0;
+    const row = y * width;
+    for (let x = x0; x < xMid; x++) if (fg[row + x]! >= 128) lc++;
+    for (let x = xMid; x < x1; x++) if (fg[row + x]! >= 128) rc++;
+    leftPrefix[y + 1] = leftPrefix[y]! + lc;
+    rightPrefix[y + 1] = rightPrefix[y]! + rc;
+  }
+  const leftArea = leftW * bandH, rightArea = rightW * bandH, totalArea = leftArea + rightArea;
+  for (let y = yStart; y + bandH <= yEnd; y++) {
+    const lc = leftPrefix[y + bandH]! - leftPrefix[y]!;
+    const rc = rightPrefix[y + bandH]! - rightPrefix[y]!;
+    if (lc + rc >= .65 * totalArea && lc >= .5 * leftArea && rc >= .5 * rightArea) return true;
+  }
+  return false;
+}
+
 /**
  * The split with scenery seen through the opening back in the background, where it
  * can't cut the symbols: solid pieces of the foreground that lie completely inside the
  * opening, away from its edge and from what reaches over it. A piece that fills a side
  * where a named object stands stays, and so does one that a removal took off, even in part:
- * there the picture without the foreground differs `before` the removals and `after` them.
+ * there the picture without the foreground differs `before` the removals and `after` them,
+ * or `taken` preserves the unblurred removal masks directly. When the foreground carries a
+ * separate reel board (whole, disconnected, or sharing a layer with side objects), the board
+ * moves behind the reels while non-board art and removed object overlaps stay in Foreground.
+ * Splits without such a board behave identically to before.
  */
-export function clearOpening(split: Split, concept: Rgba, size: Dimensions, reel: Uint8Array, removals?: { before: Rgba; after: Rgba }): Split {
+export function clearOpening(split: Split, concept: Rgba, size: Dimensions, reel: Uint8Array,
+  removals?: { before: Rgba; after: Rgba }, taken?: Uint8Array): Split {
   const foreground = scale(split.foreground, size, 1);
   // A tip of straw or a leaf can come loose from the rest, so what is close belongs together.
   const { labels, sizes } = parts(grow(foreground.map(value => value ? 1 : 0), size, rim), size);
-  const inside = shrink(reel.map(value => value >= 128 ? 1 : 0), size, rim);
+  const reelMask = reel.map(value => value >= 128 ? 1 : 0);
+  const inside = shrink(reelMask, size, rim);
   const pieces = sizes.map(() => ({ count: 0, solid: 0, edge: 0, out: 0, left: 0, right: 0, taken: 0 }));
+  const { width } = size;
+  let reelCount = 0, fgInReel = 0, minX = width, maxX = -1;
   foreground.forEach((value, i) => {
+    if (reelMask[i]) {
+      reelCount++;
+      if (value >= 128) fgInReel++;
+      const x = i % width;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+    }
     const piece = value && pieces[labels[i]!];
     if (!piece) return;
     piece.count++;
@@ -641,10 +751,54 @@ export function clearOpening(split: Split, concept: Rgba, size: Dimensions, reel
   const filled = filledSides({ ...size, pixels: foreground });
   const stands = (piece: (typeof pieces)[number]) => filled.some(side => piece[side] >= Math.min(piece.count / 2, fills * labels.length));
   const scenery = pieces.map(piece => piece.solid > 0 && !piece.out && piece.edge <= .01 * piece.count && piece.taken <= .01 * piece.count && !stands(piece));
-  if (!scenery.includes(true)) return split;
+
+  let hasBoard = false;
+  let takenPixel: (i: number) => boolean = () => false;
+  if (reelCount > 0 && maxX >= minX && (taken !== undefined || fgInReel >= .25 * reelCount)) {
+    if (taken) {
+      takenPixel = i => taken[i]! >= 1;
+    } else if (removals) {
+      const { gone, matched } = removed(removals.before, removals.after, size);
+      const mask = gone.includes(1) ? extractObjectMask(removals.before, matched, gone, size, split.frame && scale(split.frame.coverage, size, 1)) : undefined;
+      takenPixel = mask ? i => mask[i]! >= 1 : () => false;
+    }
+    const midX = (minX + maxX) / 2;
+    let takenInReel = 0, untakenInReel = 0, leftAvailable = 0, leftUntaken = 0, rightAvailable = 0, rightUntaken = 0;
+    reelMask.forEach((inReel, i) => {
+      if (!inReel) return;
+      if (takenPixel(i)) {
+        takenInReel++;
+        return;
+      }
+      const isSolid = foreground[i]! >= 128;
+      if (isSolid) untakenInReel++;
+      if (i % width <= midX) {
+        leftAvailable++;
+        if (isSolid) leftUntaken++;
+      } else {
+        rightAvailable++;
+        if (isSolid) rightUntaken++;
+      }
+    });
+    const availableReel = reelCount - takenInReel;
+    hasBoard = availableReel >= .25 * reelCount && untakenInReel >= .65 * availableReel
+      && (leftAvailable === 0 || leftUntaken >= .5 * leftAvailable)
+      && (rightAvailable === 0 || rightUntaken >= .5 * rightAvailable);
+  }
+  if (!scenery.includes(true) && !hasBoard) return split;
+
+  let nearReel: Mask | undefined;
+  let keepOutside: Mask | undefined;
+  if (hasBoard) {
+    nearReel = grow(reelMask, size, 8);
+    const bulk = foreground.map((value, i) => value >= 128 && !reelMask[i] && !nearReel![i] ? 1 : 0);
+    keepOutside = grow(bulk, size, 9);
+  }
   const background = scale(split.background, size, 4).slice(), left = foreground.slice();
   labels.forEach((label, i) => {
-    if (!foreground[i] || !scenery[label]) return;
+    if (!foreground[i]) return;
+    const boardPixel = hasBoard && !takenPixel(i) && (reelMask[i] === 1 || (nearReel![i] === 1 && !keepOutside![i]));
+    if (!scenery[label] && !boardPixel) return;
     left[i] = 0;
     background.set(concept.subarray(i * 4, i * 4 + 4), i * 4);
   });
@@ -693,25 +847,39 @@ function central(mask: Mask, { width, height }: Dimensions) {
   return share > .07 && share < .75 && count > .6 * (x1 - x0 + 1) * (y1 - y0 + 1) && Math.abs(sum / count - width / 2) < .15 * width ? count : 0;
 }
 
-/** The clear area that a layer encloses. */
-function holeIn(alpha: Uint8Array, size: Dimensions, openBottom: boolean) {
-  const solid = closed(alpha.map(value => value > 110 ? 1 : 0), size, 2);
+function holeMask(solid: Mask, size: Dimensions, openBottom: boolean) {
   if (!openBottom) {
     const inside = fillHoles(solid, size);
-    return central(largest(opened(inside.map((value, i) => value && !solid[i] ? 1 : 0), size, 5), size), size);
+    return largest(opened(inside.map((value, i) => value && !solid[i] ? 1 : 0), size, 5), size);
   }
   // Close a frame that misses its bottom rail level with the shorter side rail.
   const { width } = size;
   let count = 0, x0 = width, x1 = -1;
   solid.forEach((value, i) => { if (value) { count++; x0 = Math.min(x0, i % width); x1 = Math.max(x1, i % width); } });
-  if (count < .003 * solid.length) return 0;
+  if (count < .003 * solid.length) return undefined;
   const wide = Math.max(5, Math.floor((x1 - x0) / 8));
   const foot = (from: number) => solid.findLastIndex((value, i) => !!value && i % width >= from && i % width < from + wide);
   const end = Math.floor(Math.min(foot(x0), foot(x1 - wide + 1)) / width);
   const shut = solid.slice();
   for (let x = x0; x <= x1; x++) shut[end * width + x] = 1;
   const inside = fillHoles(shut, size);
-  return central(largest(opened(inside.map((value, i) => value && !shut[i] ? 1 : 0), size, 8), size), size);
+  return largest(opened(inside.map((value, i) => value && !shut[i] ? 1 : 0), size, 8), size);
+}
+
+function frameOpening(coverage: Uint8Array, size: Dimensions): Mask | undefined {
+  const solid = closed(coverage.map(value => value >= 128 ? 1 : 0), size, 2);
+  for (const openBottom of [false, true]) {
+    const hole = holeMask(solid, size, openBottom);
+    if (hole && central(hole, size)) return hole;
+  }
+  return undefined;
+}
+
+/** The clear area that a layer encloses. */
+function holeIn(alpha: Uint8Array, size: Dimensions, openBottom: boolean) {
+  const solid = closed(alpha.map(value => value > 110 ? 1 : 0), size, 2);
+  const hole = holeMask(solid, size, openBottom);
+  return hole ? central(hole, size) : 0;
 }
 
 /** The large plain area in the middle of a solid layer. */
