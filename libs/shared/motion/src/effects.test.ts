@@ -1,13 +1,68 @@
 import { gzipSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
 import {
+  defaultSeed,
   momentAt,
   problems,
   readMotion,
   type Movement,
   type LiveEffect,
   type Frames,
+  type Sequence,
 } from "./index.js";
+
+it("resolves effect and frames game places and seeds standalone and block effects alike", () => {
+  const game = { kind: "game" } as const;
+  const position = { column: 1, row: 2 };
+  const reel = { kind: "reel", ...position } as const;
+  const effect = { ...coins, place: game };
+  const animation = { ...frames, place: game };
+  const refusal = { kind: "refused", reason: "missing-position" };
+  expect(momentAt(motion, effect, 800)).toEqual(refusal);
+  expect(momentAt(motion, animation, 50)).toEqual(refusal);
+  const effectMoment = momentAt(motion, effect, 800, { position });
+  expect(effectMoment).toMatchObject({ kind: "effect", place: reel });
+  expect(effectMoment).toEqual(
+    momentAt(motion, effect, 800, {
+      position,
+      seed: defaultSeed(effect.id, game, position),
+    }),
+  );
+  expect(momentAt(motion, animation, 50, { position })).toMatchObject({
+    kind: "frames",
+    place: reel,
+  });
+
+  const sequence: Sequence = {
+    kind: "sequence",
+    id: "win",
+    name: "win",
+    length: 6000,
+    markers: [],
+    blocks: [
+      { id: "effect", clipId: coins.id, start: 100, length: 5000, place: game },
+      {
+        id: "frames",
+        clipId: frames.id,
+        start: 100,
+        length: 5000,
+        place: game,
+      },
+    ],
+  };
+  const input = { ...motion, clips: [coins, frames] };
+  expect(momentAt(input, sequence, 0)).toEqual(refusal);
+  expect(momentAt(input, sequence, 900, { position })).toMatchObject({
+    blocks: [
+      { place: reel, moment: effectMoment },
+      { place: reel, moment: { kind: "frames", place: reel } },
+    ],
+  });
+  expect(momentAt(input, sequence, 4300, { position })).toEqual({
+    kind: "sequence",
+    blocks: [],
+  });
+});
 
 const place = { kind: "screen" } as const;
 const frames: Frames = {
@@ -86,8 +141,13 @@ const recipe = {
 };
 const embers: LiveEffect = { ...coins, length: null, recipe };
 
+function frameAt(clip: Frames, time: number) {
+  const result = momentAt(motion, clip, time);
+  return result?.kind === "frames" ? result.frame : undefined;
+}
 function particles(clip: LiveEffect, time: number, seed = 0) {
-  const result = momentAt(motion, clip, time, { seed })?.recipe;
+  const sampled = momentAt(motion, clip, time, { seed });
+  const result = sampled?.kind === "effect" ? sampled.recipe : undefined;
   if (result?.kind !== "particles") throw new Error("Expected particles");
   return result;
 }
@@ -102,7 +162,7 @@ describe("live effects", () => {
     const at = (time: number, seed = 123) =>
       momentAt(parsed, coins, time, { seed });
     const expected = times.map((time) => at(time));
-    expect(expected[2]?.recipe.kind).toBe("particles");
+    expect(expected[2]).toMatchObject({ recipe: { kind: "particles" } });
     expect([2400, 400, 4100, 0, 800].map((time) => at(time))).toEqual([
       expected[3],
       expected[1],
@@ -293,7 +353,8 @@ describe("live effects", () => {
         drag: 2,
       },
     };
-    const result = momentAt(motion, sparkle, 250)?.recipe;
+    const sampled = momentAt(motion, sparkle, 250);
+    const result = sampled?.kind === "effect" ? sampled.recipe : undefined;
     if (result?.kind !== "particles") throw new Error("Expected particles");
     expect(result.sprite).toEqual({ kind: "shape", shape: "star" });
     expect(result.particles).toHaveLength(22);
@@ -310,19 +371,21 @@ describe("live effects", () => {
         period: 1000,
       },
     };
-    expect(momentAt(motion, sheen, 1500)?.recipe).toEqual({
-      kind: "sheen",
-      angle: 1,
-      width: 0.2,
-      color: 0xffffff,
-      opacity: 0.5,
-      progress: 0.5,
+    expect(momentAt(motion, sheen, 1500)).toMatchObject({
+      recipe: {
+        kind: "sheen",
+        angle: 1,
+        width: 0.2,
+        color: 0xffffff,
+        opacity: 0.5,
+        progress: 0.5,
+      },
     });
     const glow: LiveEffect = {
       ...coins,
       recipe: { kind: "glow", color: 0xff0000, opacity: 0.7, radius: 20 },
     };
-    expect(momentAt(motion, glow, 500)?.recipe).toEqual(glow.recipe);
+    expect(momentAt(motion, glow, 500)).toMatchObject({ recipe: glow.recipe });
     for (const clip of [sheen, glow]) {
       expect(momentAt(motion, clip, -1)).toBeUndefined();
       expect(momentAt(motion, clip, 4000)).toBeUndefined();
@@ -381,7 +444,7 @@ describe("live effects", () => {
 describe("frames", () => {
   it("selects frames at exact boundaries and wraps only when requested", () => {
     const at = (time: number, repeat: boolean) =>
-      momentAt(motion, { ...frames, repeat }, time)?.frame;
+      frameAt({ ...frames, repeat }, time);
     expect(
       [-1, 0, 62.499, 62.5, 499.999, 500, 562.5].map((time) => at(time, true)),
     ).toEqual([undefined, 0, 0, 1, 7, 0, 1]);
@@ -397,8 +460,8 @@ describe("frames", () => {
     [100, 290],
   ])("advances at the exact final boundary at %i fps", (fps, end) => {
     const clip = { ...frames, count: 29, fps, length: 2000 };
-    expect(momentAt(motion, clip, end - 1)?.frame).toBe(28);
-    expect(momentAt(motion, clip, end)?.frame).toBe(0);
+    expect(frameAt(clip, end - 1)).toBe(28);
+    expect(frameAt(clip, end)).toBe(0);
     expect(momentAt(motion, { ...clip, repeat: false }, end)).toBeUndefined();
   });
 

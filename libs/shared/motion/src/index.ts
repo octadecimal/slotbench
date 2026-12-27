@@ -10,6 +10,14 @@ export {
   type MovementMoment,
 } from "./moment.js";
 export { Movement, type Pose } from "./movement.js";
-export { Place } from "./place.js";
+export {
+  defaultSeed,
+  Place,
+  ReelPosition,
+  resolvePlace,
+  type PlaceBox,
+  type ResolvedPlace,
+} from "./place.js";
 export { problems, type MotionProblem } from "./problems.js";
 export { Rig, RigTarget } from "./rig.js";
+export { Sequence, markersBetween, type SequenceMoment } from "./sequence.js";

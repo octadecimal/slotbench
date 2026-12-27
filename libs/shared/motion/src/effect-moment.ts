@@ -1,6 +1,6 @@
 import type { LiveEffect, ParticleRecipe } from "./effect.js";
 import { frameIndex } from "./frames.js";
-import type { Place } from "./place.js";
+import type { PlacedAt } from "./place.js";
 
 export type Particle = {
   id: number;
@@ -16,7 +16,7 @@ export type Particle = {
 type Sheen = Extract<LiveEffect["recipe"], { kind: "sheen" }>;
 export type EffectMoment = {
   kind: "effect";
-  place: Place;
+  place: PlacedAt;
   recipe:
     | {
         kind: "particles";
@@ -137,7 +137,7 @@ function particlesAt(
 }
 
 export function effectAt(
-  clip: LiveEffect,
+  clip: LiveEffect & { place: PlacedAt },
   time: number,
   seed: number,
 ): EffectMoment | undefined {
