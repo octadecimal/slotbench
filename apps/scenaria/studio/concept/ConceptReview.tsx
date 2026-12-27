@@ -1,5 +1,6 @@
-import { BrandMark } from '../BrandMark.tsx';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
+import { Brand } from '../BrandMark.tsx';
 import { frameOpeningFits, frameRailClearanceMessage } from '../../../../libs/scenaria/contracts/index.ts';
 import { Button, Comparison, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
 import { isSplitPlan, type SplitMethod } from '../../../../libs/scenaria/splits/saved.ts';
@@ -10,6 +11,8 @@ import { Regions } from './Regions.tsx';
 import { SplitChoice, useSplitChoice, type Splits } from './SplitChoice.tsx';
 import '../workspace.css';
 import './concept.css';
+
+export const conceptTitle = (index: number) => 'Concept ' + (index + 1);
 
 export type Direction = {
   title: string; image: ReactNode; plan: Plan; conflict?: boolean; serverApprovalId?: string;
@@ -32,11 +35,16 @@ type Props = {
   splits?: Splits | undefined;
   /** Open the confirmation at once, to choose another way to split. */
   confirming?: boolean;
+  /** Whether the confirmation holds the whole page. In a tour's sample it holds only the workspace. */
+  modal?: boolean;
 };
 
-function Confirmation({ plan, title, newBuild, splits, refused, cancel, approve }: {
-  plan: Plan; title: string; newBuild: boolean; splits: Splits | undefined; refused: string | undefined; cancel: () => void; approve: (method?: SplitMethod) => void;
+function Confirmation({ plan, title, newBuild, splits, refused, modal, cancel, approve }: {
+  plan: Plan; title: string; newBuild: boolean; splits: Splits | undefined; refused: string | undefined; modal: boolean;
+  cancel: () => void; approve: (method?: SplitMethod) => void;
 }) {
+  const prefix = useId();
+  const [heading, guide, words, overlap] = ['heading', 'guide', 'words', 'overlap'].map(part => `${prefix}-${part}`);
   const dialog = useRef<HTMLDialogElement>(null);
   const split = isSplitPlan(plan);
   const choice = useSplitChoice(split ? splits : undefined);
@@ -47,37 +55,45 @@ function Confirmation({ plan, title, newBuild, splits, refused, cancel, approve 
     return x < opening.x + opening.width && opening.x < x + width
       && y < opening.y + opening.height && opening.y < y + height;
   }).map(element => element.name) : [];
-  const buildDescription = ['cr-build-guide', ...split ? [] : ['cr-build-split'], ...overlappingProps.length ? ['cr-prop-overlap'] : []].join(' ');
-  useEffect(() => {
+  const buildDescription = [guide, ...split ? [] : [words], ...overlappingProps.length ? [overlap] : []].join(' ');
+  // At once, so a tour that opens it can keep focus in its card.
+  useLayoutEffect(() => {
     const element = dialog.current!;
-    element.showModal();
+    if (modal) element.showModal();
+    else element.show();
     return () => element.close();
-  }, []);
+  }, [modal]);
   function dismiss() {
     dialog.current?.close();
     cancel();
   }
-  return <dialog className="cr-confirm" ref={dialog} aria-labelledby="cr-approve"
-    aria-describedby={newBuild ? buildDescription : undefined} onCancel={dismiss}>
-    <h2 id="cr-approve">Build scene from {title}?</h2>
+  return <dialog className="cr-confirm" ref={dialog} aria-labelledby={heading}
+    aria-describedby={newBuild ? buildDescription : undefined} onCancel={dismiss}
+    onKeyDown={event => {
+      // The browser does this only for a modal dialog.
+      if (modal || event.key !== 'Escape') return;
+      event.stopPropagation();
+      dismiss();
+    }}>
+    <h2 id={heading}>Build scene from {title}?</h2>
     <p>{plan.source.width} × {plan.source.height} px · {plan.grid.columns} × {plan.grid.rows} reels</p>
     <p>{split ? '3 layers' : plan.elements.length + ' elements'} · Revision {plan.planRevision}</p>
-    {newBuild && <p id="cr-build-guide">
+    {newBuild && <p id={guide} className="cr-note">
       {split && !splits ? 'This plan splits the concept into layers, and this app isn’t set up for that, so it can’t build the plan. '
         + 'Explore variations to get a concept that it can build.'
         : split ? 'The build splits this picture into layers, so the scene keeps the concept’s look.'
         : 'New builds generate the background first, then generate the frame and props as separate layers. '
         + 'The concept sets the visual direction. Final layers may differ.'}
     </p>}
-    {newBuild && !split && <p id="cr-build-split">
+    {newBuild && !split && <p id={words} className="cr-note">
       {splits ? 'This plan is from before the app could split a concept, so the build paints each layer again from words. '
         + 'To split one, explore variations or start a new project.'
         : 'This build paints each layer again from words. Splitting the concept itself works only in the local app for now, '
         + 'because the hosted app isn’t licensed for one of its image models yet.'}
     </p>}
-    {refused && <FieldError id="cr-refused">{`The build didn’t start. ${refused}`}</FieldError>}
+    {refused && <FieldError id={prefix + '-refused'}>{`The build didn’t start. ${refused}`}</FieldError>}
     {split && splits && <SplitChoice splits={splits} choice={choice} />}
-    {overlappingProps.length > 0 && <p id="cr-prop-overlap">
+    {overlappingProps.length > 0 && <p id={overlap} className="cr-note">
       The reel opening overlaps the artwork region for {overlappingProps.join(', ')}.
       Visible artwork over the reels can stop the build.
     </p>}
@@ -90,7 +106,9 @@ function Confirmation({ plan, title, newBuild, splits, refused, cancel, approve 
 }
 
 export function ConceptReview({ directions, project, prompt, onExplore, onChange, onApprove,
-  exactPreview, status, chat, frozen = false, newBuild = false, canReconfirm = false, busy = false, splits, confirming = false }: Props) {
+  exactPreview, status, chat, frozen = false, newBuild = false, canReconfirm = false, busy = false, splits, confirming = false,
+  modal = true }: Props) {
+  const prefix = useId();
   const [choice, choose] = useState(directions[0].plan.conceptId);
   const current = directions.find(d => d.plan.conceptId === choice) ?? directions[0];
   const { plan, image, title } = current;
@@ -112,6 +130,7 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
   const sent = frozen || submitted === (current.serverApprovalId ?? plan.approvalId);
   const complete = sent && !canReconfirm;
   const locked = useRef(false);
+  const opener = useRef<HTMLButtonElement>(null);
   const gridInput = useRef<{ initial: string[]; staged: string[] } | null>(null);
   const valid = validated(plan, newBuild);
   const needsRailClearance = canReconfirm && newBuild && !frameOpeningFits(plan, 1);
@@ -167,8 +186,20 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
     }
   }
 
+  function dismiss() {
+    if (modal) return confirm(null);
+    // The button can't take focus until the workspace is back in use.
+    flushSync(() => confirm(null));
+    opener.current?.focus({ preventScroll: true });
+  }
+
   const build = (primary: boolean) => <Button {...(primary && { tone: 'primary' })}
-    disabled={!valid || busy || pending || complete || current.conflict} onClick={() => { commitGrid(); setError(undefined); confirm(valid); }}>
+    disabled={!valid || busy || pending || complete || current.conflict} onClick={({ currentTarget }) => {
+      opener.current = currentTarget;
+      commitGrid();
+      setError(undefined);
+      confirm(valid);
+    }}>
     {pending ? 'Submitting…' : complete ? 'Scene approved' : 'Build Scene'}
   </Button>;
   const active = selected || plan.elements.find(item => item.kind === 'reels')?.id || '';
@@ -178,10 +209,10 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
 
   return <main className="ember scenaria concept-review">
     <header className="app-bar">
-      <a className="brand" href="/" aria-label="Scenaria Home"><BrandMark />Scenaria</a>
+      <Brand />
       <span className="app-location">{title}</span><span className="app-status">{status}</span>
     </header>
-    <Workspace
+    <Workspace inert={!modal && !!confirmation && !stale}
       project={project}
       hierarchy={<p className="panel-copy">Review the build plan in Inspector. Layers appear after assembly.</p>}
       toolbar={<>
@@ -202,12 +233,12 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
       chat={<div className="chat-content">
         {chat ?? <p className="chat-prompt">{prompt}</p>}
         <strong>Art director</strong>
-        {needsRailClearance ? <FieldError id="cr-reconfirm-rails">
+        {needsRailClearance ? <FieldError id={prefix + '-rails'}>
           {`${frameRailClearanceMessage} Choose Edit plan to adjust the opening.`}
         </FieldError> : <p>{canReconfirm ? 'Choose Build Scene to confirm the saved plan again when builds are available.'
           : `Review ${split ? 'where the reel grid sits' : 'the opening and subjects'}, or describe a variation. Only Build Scene opens confirmation.`}</p>}
         {build(false)}
-        {error && <FieldError id="cr-submit-error">{error}</FieldError>}
+        {error && <FieldError id={prefix + '-error'}>{error}</FieldError>}
         <textarea aria-label="Variation request" maxLength={8192} disabled={sent || busy || pending} value={text} onChange={event => setText(event.target.value)}
           rows={3} placeholder="Describe a variation…" />
         <Button disabled={!text.trim() || busy || pending || sent} onClick={() => { void explore(); }}>Send variation</Button>
@@ -241,7 +272,7 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
         toggleEdit={() => { setEditing(!editing); setCompare(false); }}
         invalid={!valid} selected={active} select={select} edit={edit} /></div>}
     />
-    {confirmation && !stale && <Confirmation plan={confirmation} title={title} newBuild={newBuild} splits={splits} refused={error}
-      cancel={() => confirm(null)} approve={method => { void approve(method); }} />}
+    {confirmation && !stale && <Confirmation plan={confirmation} title={title} newBuild={newBuild} splits={splits} refused={error} modal={modal}
+      cancel={dismiss} approve={method => { void approve(method); }} />}
   </main>;
 }

@@ -4,7 +4,11 @@ import type { createSceneRenderer } from '../../../../libs/scenaria/renderer/ind
 import { JobHttpError } from '../../../../libs/scenaria/job-client/index.ts';
 import { denied, Project, read, request } from './http.ts';
 
-type Source = { url: string; projectPath: string; signal: AbortSignal; expire: () => void };
+/** Where a page gets its pictures. A project asks the server, and a tour's sample holds them. */
+export type Pictures = {
+  picture: (id: string, signal: AbortSignal) => Promise<Blob>; signal: AbortSignal; expire: () => void;
+};
+type Source = Pictures & { id: string };
 
 export async function artwork(url: string, projectPath: string, signal: AbortSignal) {
   try {
@@ -20,12 +24,12 @@ export async function artwork(url: string, projectPath: string, signal: AbortSig
 export function Painting({ source, name }: { source: Source; name: string }) {
   const [url, setUrl] = useState('');
   const [failed, fail] = useState(false);
-  const { url: file, projectPath, signal, expire } = source;
+  const { id, picture, signal, expire } = source;
   useEffect(() => {
     const scope = new AbortController();
     const active = AbortSignal.any([signal, scope.signal]);
     let objectUrl = '';
-    void artwork(file, projectPath, active).then(response => response.blob()).then(blob => {
+    void picture(id, active).then(blob => {
       if (!active.aborted) {
         objectUrl = URL.createObjectURL(blob);
         setUrl(objectUrl);
@@ -40,7 +44,7 @@ export function Painting({ source, name }: { source: Source; name: string }) {
       scope.abort();
       URL.revokeObjectURL(objectUrl);
     };
-  }, [file, projectPath, signal, expire]);
+  }, [id, picture, signal, expire]);
   if (failed) return <span role="alert">Artwork unavailable</span>;
   return url ? <img src={url} alt={name} onError={() => fail(true)} /> : <span>Loading artwork…</span>;
 }
@@ -51,7 +55,7 @@ export function ExactPainting({ plan, source }: { plan: Plan; source: Source }) 
   const host = useRef<HTMLDivElement>(null);
   const [draw, setDraw] = useState<(plan: Plan) => void>();
   const [failed, fail] = useState(false);
-  const { url, projectPath, signal, expire } = source;
+  const { id, picture, signal, expire } = source;
   const { width, height } = plan.source;
 
   useEffect(() => {
@@ -61,8 +65,7 @@ export function ExactPainting({ plan, source }: { plan: Plan; source: Source }) 
     let renderer: Renderer | undefined;
     async function start() {
       const { conceptView, createSceneRenderer } = await import('../../../../libs/scenaria/renderer/index.ts');
-      const response = await artwork(url, projectPath, active);
-      const bitmap = await createImageBitmap(await response.blob());
+      const bitmap = await createImageBitmap(await picture(id, active));
       const scratch = document.createElement('canvas');
       try {
         active.throwIfAborted();
@@ -94,7 +97,7 @@ export function ExactPainting({ plan, source }: { plan: Plan; source: Source }) 
       renderer?.destroy();
       canvas.remove();
     };
-  }, [url, projectPath, signal, expire, width, height]);
+  }, [id, picture, signal, expire, width, height]);
 
   useEffect(() => {
     try { draw?.(plan); } catch { fail(true); }

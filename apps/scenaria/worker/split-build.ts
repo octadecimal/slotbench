@@ -6,8 +6,7 @@ import { reservedApproval } from '../../../libs/scenaria/concepts/index.ts';
 import { removalWords } from '../../../libs/scenaria/concept-layers/assembly.ts';
 import type { Picture } from '../../../libs/scenaria/concept-layers/index.ts';
 import {
-  BuiltScene, FrozenApproval, OperationInput, type ApprovedBreakdown, type Element, type OperationResult,
-  type Placement, type VariantRef,
+  FrozenApproval, OperationInput, type ApprovedBreakdown, type OperationResult, type VariantRef,
 } from '../../../libs/scenaria/contracts/index.ts';
 import { appendChat, publishResult, readJob, reportIssue } from '../../../libs/scenaria/jobs/index.ts';
 import type { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
@@ -17,8 +16,9 @@ import type { Decision, Job } from '../../../libs/scenaria/queue/index.ts';
 import { initialize, openScene } from '../../../libs/scenaria/revisions/index.ts';
 import { provisionalSymbols } from '../../../libs/scenaria/scene/index.ts';
 import {
-  addedLayers, isSplitPlan, pictureFiles, readState, saveSplit, saveState, SplitProgress, splitStageText, stagePictures, type SavedSplit,
+  isSplitPlan, pictureFiles, readState, saveSplit, saveState, SplitProgress, splitStageText, stagePictures, type SavedSplit,
 } from '../../../libs/scenaria/splits/index.ts';
+import { assembleSplitScene, layerElement } from '../../../libs/scenaria/splits/scene.ts';
 import { applyStage, assembleLayers, nextStage, stageCount, startState } from '../../../libs/scenaria/splits/stages.ts';
 import { layerSeed, readImage } from './build-art.ts';
 import { advance, authorized, publishStep, scope, type Guard } from './build-step.ts';
@@ -128,45 +128,6 @@ async function stageRecord(store: Store, job: Job, plan: ApprovedBreakdown, prog
   return { insert, progress: { ...progress, stages: [...progress.stages, { stage, artworkId: id }], pictures: saved } };
 }
 
-function placement(x = 0, y = 0): Placement {
-  return { position: { x, y }, scaleX: 1, scaleY: 1, rotation: 0, visible: true, opacity: 1 };
-}
-
-const layerNames = { background: 'Background', panel: 'Panel', frame: 'Frame', foreground: 'Foreground' } as const;
-type LayerName = keyof typeof layerNames;
-
-/** The layer's element: the approved one, or the one the build adds beside the reels. */
-function elementId(plan: ApprovedBreakdown, name: LayerName) {
-  return name === 'frame' || name === 'panel' ? addedLayers[name] : plan.elements.find(e => e.kind === name)!.id;
-}
-
-/** The three-layer scene. Every layer is a full picture at the concept's size, so they agree at rest. */
-export function assembleSplitScene(plan: ApprovedBreakdown, variants: VariantRef[], maskId: string) {
-  const { projectId, sceneId, roots, grid, source } = plan;
-  const has = (id: string) => variants.some(v => v.assetId === id);
-  const placements: Record<string, Placement> = {};
-  const bound = (id: string, name: string, kind: LayerName): Element => {
-    const variant = variants.find(v => v.assetId === id)!;
-    placements[id] = placement(variant.pivot.x, variant.pivot.y);
-    return { id, name, kind, assetId: id, variantId: variant.id };
-  };
-  const elements = plan.elements.flatMap((node): Element[] => {
-    if ('region' in node) return node.kind === 'prop' ? [] : [bound(node.id, node.name, node.kind)];
-    placements[node.id] = placement();
-    if (node.kind === 'group') {
-      return [{ ...node, children: [...has(addedLayers.frame) ? [addedLayers.frame] : [], ...node.children,
-        ...has(addedLayers.panel) ? [addedLayers.panel] : []] }];
-    }
-    return [node];
-  });
-  for (const name of ['frame', 'panel'] as const) {
-    if (has(addedLayers[name])) elements.push(bound(addedLayers[name], layerNames[name], name));
-  }
-  return BuiltScene.parse({ projectId, sceneId, state: 'built', schemaVersion: 1, revisionId: randomUUID(),
-    hierarchy: { roots, elements }, variants, grid: { ...grid, maskId },
-    layouts: { landscape: { size: source, safeArea: { x: 0, y: 0, ...source }, placements } } });
-}
-
 /** Saves the split and each layer. The background's record also keeps every picture the split was given. */
 async function saveLayers(store: Store, job: Job, plan: ApprovedBreakdown, progress: SplitProgress) {
   const { concept, state, files } = await before(store, job.projectId, plan, progress);
@@ -184,7 +145,7 @@ async function saveLayers(store: Store, job: Job, plan: ApprovedBreakdown, progr
   for (const name of names) {
     const id = split.layers[name]!;
     const mine = added.filter(file => file.id === id);
-    const variant: VariantRef = { id, assetId: elementId(plan, name), sourceId: conceptId, crop, pivot };
+    const variant: VariantRef = { id, assetId: layerElement(plan, name), sourceId: conceptId, crop, pivot };
     const settings: Artwork['settings'] = { split: split.id, method: split.method, layer: name };
     if (name === 'background') {
       mine.push(...inputs);
@@ -232,7 +193,7 @@ export function splitHandler(db: Database, root: string, guard: Guard, allowed: 
     const whole = result.split.layers.frame !== undefined;
     return advance(progress, 1, (tx, { projectId, id }) => {
       if (!whole) {
-        reportIssue(tx, projectId, id, { elementId: elementId(plan, 'background'), region: plan.grid.opening,
+        reportIssue(tx, projectId, id, { elementId: layerElement(plan, 'background'), region: plan.grid.opening,
           text: 'The frame couldn’t be separated, so it stays in the background. The reels still play inside it.' });
       }
       appendChat(tx, projectId, id, { kind: 'summary',

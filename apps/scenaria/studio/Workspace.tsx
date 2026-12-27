@@ -8,13 +8,14 @@ export type WorkspaceSlots = {
   canvas: ReactNode;
   inspector: ReactNode;
   toolbar?: ReactNode;
+  inert?: boolean;
 };
 
 function focusCanvas(node: HTMLElement | null) {
   node?.focus();
 }
 
-export function Workspace({ project, hierarchy, chat, canvas, inspector, toolbar }: WorkspaceSlots) {
+export function Workspace({ project, hierarchy, chat, canvas, inspector, toolbar, inert = false }: WorkspaceSlots) {
   const prefix = useId();
   const left = `${prefix}-left`;
   const right = `${prefix}-right`;
@@ -39,7 +40,7 @@ export function Workspace({ project, hierarchy, chat, canvas, inspector, toolbar
     return () => observer.disconnect();
   }, []);
   const upperHeight = Math.min(preferredUpperHeight, maxUpperHeight);
-  return <div className="workspace">
+  return <div className="workspace" inert={inert}>
     <div className="workspace-toolbar">
       <PanelToggle label="left panel" expanded={leftOpen} controls={left} onToggle={() => showLeft(!leftOpen)} />
       <div className="workspace-tools">{toolbar}</div>

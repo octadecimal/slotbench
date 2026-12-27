@@ -55,6 +55,13 @@ export function chatPage(rows: readonly ChatEntry[], before = Number.MAX_SAFE_IN
   return ChatPage.parse({ entries, before: window.length > 50 ? entries[0]!.sequence : null });
 }
 
+/** The state a control leaves a job in, or nothing when it comes too late. */
+export function controlled(state: JobView['state'] | undefined, { kind }: JobControl) {
+  const active = state === 'queued' || state === 'running';
+  return kind === 'cancel' && (active || state === 'paused') ? 'cancelled'
+    : kind === 'pause' && active ? 'paused' : kind === 'resume' && state === 'paused' ? 'queued' : undefined;
+}
+
 const steps = 5;
 const refused = (error: unknown) => error instanceof SceneConflict || error instanceof LockError;
 
@@ -208,10 +215,7 @@ export function createSample(input: SampleInput, { confirm, stepMs = () => 480 }
     });
   }
   function control(id: string, action: JobControl) {
-    const { state } = jobs.find(job => job.id === id) ?? {};
-    const active = state === 'queued' || state === 'running';
-    const next = action.kind === 'cancel' && (active || state === 'paused') ? 'cancelled'
-      : action.kind === 'pause' && active ? 'paused' : action.kind === 'resume' && state === 'paused' ? 'queued' : undefined;
+    const next = controlled(jobs.find(job => job.id === id)?.state, action);
     if (!next) throw new JobHttpError(409);
     if (running?.id === id) halt();
     say(id, { kind: 'action', action });
