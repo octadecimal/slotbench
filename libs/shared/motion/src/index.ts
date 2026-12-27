@@ -21,4 +21,5 @@ export {
 } from "./place.js";
 export { problems, type MotionProblem } from "./problems.js";
 export { Rig, RigTarget } from "./rig.js";
-export { Sequence, markersBetween, type SequenceMoment } from "./sequence.js";
+export { Sequence, type SequenceMoment } from "./sequence.js";
+export { markersBetween } from "./sequence-sample.js";

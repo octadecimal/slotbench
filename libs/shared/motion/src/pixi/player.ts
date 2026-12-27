@@ -9,6 +9,7 @@ import {
   drawMovement,
   leafAt,
   movementStarts,
+  rigKey,
   type MovementMoment,
   type MomentOptions,
 } from "../moment.js";
@@ -29,7 +30,9 @@ export type MotionScene = {
   /** In a transformed group, give this slot the inverse of the group's rest
    * world transform so that its local coordinates are scene pixels. */
   front(elementId?: string): Container | undefined;
+  /** Local coordinates are artwork output pixels. A half-size texture uses resolution 0.5. */
   artwork(place: PlacedAt): Container | undefined;
+  /** For a symbol without a position, return the slot for its isolated rig. */
   rig(
     rig: Rig,
     position?: ReelPosition,
@@ -96,7 +99,7 @@ export function playMotion(
 
   function bind(rig: Rig, position?: ReelPosition) {
     const target = targetKey(rig.target);
-    const key = target + ":" + position?.column + "," + position?.row;
+    const key = rigKey(rig.target, position);
     const cached = rigs.get(key);
     if (cached) return cached;
     const binding = scene.rig(rig, position);
@@ -325,6 +328,7 @@ export function playMotion(
       if (lastTime !== undefined) draw(lastTime);
     },
     forget(time) {
+      checkTime(time);
       for (const [id, play] of plays) {
         const blend =
           play.clip.kind === "movement" || play.clip.kind === "sequence"

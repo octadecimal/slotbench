@@ -37,19 +37,9 @@ export const Sequence = z
   });
 export type Sequence = z.infer<typeof Sequence>;
 
-/** Markers in (from, to], in time order. Start below zero to include a marker at zero. */
-export function markersBetween(
-  sequence: Sequence,
-  from: number,
-  to: number,
-): Sequence["markers"] {
-  return sequence.markers
-    .filter(({ at }) => from < at && at <= to)
-    .sort((a, b) => a.at - b.at);
-}
-
 export {
   blockPlace,
+  markersBetween,
   sequenceEntries,
   type LeafClip,
   type SequenceMoment,

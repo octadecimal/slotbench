@@ -492,6 +492,14 @@ describe("momentAt", () => {
     expect(pointAt(moving, 0, 0, { earlier: [a, b] })).toEqual([4, 2]);
     expect(pointAt(moving, 0, 0, { earlier: [b, a] })).toEqual([4, 2]);
     expect(pointAt(moving, -1, 0, { earlier: [a, b] })).toEqual([4, 2]);
+    const earlyA = { ...a, start: -60 };
+    const earlyB = { ...b, start: -60 };
+    expect(pointAt(moving, 0, 0, { earlier: [earlyA, earlyB] })).toEqual([
+      14, 2,
+    ]);
+    expect(pointAt(moving, 0, 0, { earlier: [earlyB, earlyA] })).toEqual([
+      9, 2,
+    ]);
   });
 
   it("interpolates and blends stored angles across more than a full turn", () => {
@@ -645,7 +653,7 @@ describe("sequences", () => {
     });
   });
 
-  it("blends a symbol played without a cell in either direction and isolates fixed cells", () => {
+  it("isolates the cell-less symbol and fixed cells while blending within a cell", () => {
     const motion = document();
     const target = { kind: "symbol", id: "bee" } as const;
     motion.rigs.push({ ...motion.rigs[0]!, target });
@@ -670,9 +678,11 @@ describe("sequences", () => {
     const idlePose = momentAt(motion, idle, 0);
     const winPose = momentAt(motion, win, 0);
     expect(momentAt(motion, fixed, 0, { earlier: earlierIdle })).toMatchObject({
-      blocks: [{ moment: idlePose }],
+      blocks: [{ moment: winPose }],
     });
-    expect(momentAt(motion, idle, 0, { earlier: earlierWin })).toEqual(winPose);
+    expect(momentAt(motion, idle, 0, { earlier: earlierWin })).toEqual(
+      idlePose,
+    );
     expect(
       momentAt(motion, fixed, 0, { earlier: earlierIdle, position: otherCell }),
     ).toMatchObject({ blocks: [{ moment: winPose }] });
@@ -702,6 +712,12 @@ describe("sequences", () => {
       momentAt(motion, fixed, 0, {
         earlier: [{ clip: idle, start: -125, position: undefined }],
         position: otherCell,
+      }),
+    ).toMatchObject({ blocks: [{ moment: winPose }] });
+    expect(
+      momentAt(motion, fixed, 0, {
+        earlier: earlierIdle,
+        position: { column: 1, row: 1 },
       }),
     ).toMatchObject({ blocks: [{ moment: idlePose }] });
   });
@@ -852,6 +868,47 @@ describe("sequences", () => {
       expect(() => readMotion(input(invalid))).toThrow();
     }
   });
+});
+
+it("keeps movement handovers continuous with up to four distinct playings", () => {
+  const motion = document();
+  const rig = motion.rigs[0]!;
+  const playing = (x: number, start: number, end: number) => ({
+    clip: clip(String(x), x),
+    start,
+    end,
+  });
+  const idle = playing(0, 0, 800);
+  const check = (plays: readonly ReturnType<typeof playing>[]) => {
+    const starts = movementStarts(clipIndex(motion), plays);
+    for (const time of plays.flatMap(({ start, end }) => [start, end])) {
+      if (
+        !plays.some(({ start, end }) => start < time && time <= end) ||
+        !plays.some(({ start, end }) => start <= time && time < end)
+      )
+        continue;
+      const x = (at: number) =>
+        drawMovement(rig, starts, at)!.parts[0]!.points[0]![0];
+      expect(
+        x(time),
+        JSON.stringify({
+          time,
+          plays: plays.map(({ start, end }) => [start, end]),
+        }),
+      ).toBeCloseTo(x(time - 0.00001), 3);
+    }
+  };
+  check([idle, playing(300, 184, 205), playing(150, 231, 244)]);
+  check([idle, playing(300, 65, 158), playing(150, 76, 105)]);
+  let seed = 481;
+  const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0);
+  for (let round = 0; round < 240; round++) {
+    const plays = Array.from({ length: (random() % 3) + 1 }, (_, index) => {
+      const start = random() % 300;
+      return playing(100 * (index + 1), start, start + 1 + (random() % 140));
+    });
+    check([idle, ...plays]);
+  }
 });
 
 it("interrupts one of four rigs and returns at the same moments in either seek direction", () => {

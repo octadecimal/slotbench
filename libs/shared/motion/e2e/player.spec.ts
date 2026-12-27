@@ -79,6 +79,23 @@ test("batches 28 coins of different frames in one draw", async ({ page }) => {
   );
 });
 
+test("keeps a symbol in two cells and in isolation independent", async ({
+  page,
+}) => {
+  const { positions, restored } = await page.evaluate(() =>
+    window.motionProbe.symbolCells(),
+  );
+  expect(positions).toEqual([100, 10, 100]);
+  expect(restored).toBe(true);
+});
+
+test("forget refuses non-finite times", async ({ page }) => {
+  const { rejects } = await page.evaluate(() =>
+    window.motionProbe.symbolCells(),
+  );
+  expect(rejects).toEqual([true, true, true]);
+});
+
 test("edits a playing clip, keeps a timed stop seekable and forgets 2,000 rounds", async ({
   page,
 }) => {
@@ -113,15 +130,16 @@ test("runs both product examples and renders a 128-pixel mipmapped shape", async
 test("glows at a translucent square's edges without coloring its center", async ({
   page,
 }) => {
-  for (const [density, scale] of [
-    [1, 1],
-    [2, 0.5],
+  for (const [density, scale, resolution] of [
+    [1, 1, 1],
+    [2, 0.5, 1],
+    [2, 0.5, 0.5],
   ] as const) {
     expect(
       await page.evaluate(
-        ({ density, scale }) =>
-          window.motionProbe.translucentGlow(density, scale),
-        { density, scale },
+        ({ density, scale, resolution }) =>
+          window.motionProbe.translucentGlow(density, scale, resolution),
+        { density, scale, resolution },
       ),
     ).toEqual({ changed: 6, center: true });
   }

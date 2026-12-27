@@ -14,6 +14,10 @@ the scene layout, pictures, and slots for rigs, unrigged artwork and foreground
 draws. Call `update(motion)` after changing the document or scene bindings.
 Clip instances keep their IDs and times across changes.
 
+Glow radius uses artwork output pixels. Return artwork in those same local
+coordinates. A half-size texture uses resolution `0.5` so its local dimensions
+still match the artwork output.
+
 Pack each sheet on a grid with at least two transparent pixels on all four
 edges of every picture at full size. Full-size and half-size sheet dimensions
 must both divide evenly into whole cells.

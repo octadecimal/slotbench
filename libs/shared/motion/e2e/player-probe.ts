@@ -1,4 +1,5 @@
 import {
+  CanvasSource,
   Container,
   Matrix,
   Mesh,
@@ -8,6 +9,7 @@ import {
 } from "pixi.js";
 import { moments, openBigWin } from "../demo/big-win.js";
 import { previewProof, stageProof } from "../demo/examples.js";
+import type { Movement, Pose } from "@slotbench/motion";
 
 export async function winFrames(density: number, scale: number) {
   const win = await openBigWin(density, scale);
@@ -196,6 +198,63 @@ export async function productExamples() {
   return { finished, missing, mipmaps, size };
 }
 
+export async function symbolCells() {
+  const win = await openBigWin();
+  const target = { kind: "symbol", id: "kite" } as const;
+  const rig = { ...win.motion.rigs[0]!, target };
+  const source = win.motion.clips.find(
+    (clip): clip is Movement => clip.kind === "movement",
+  )!;
+  const movement = (name: string, x: number): Movement => ({
+    ...source,
+    id: name,
+    name,
+    target,
+    length: 200,
+    bones: [],
+    whole: [{ at: 0, pose: [x, 0, 0, 1, 1] satisfies Pose }],
+  });
+  const idle = { ...movement("idle", 10), loop: { start: 0, end: 200 } };
+  const slots = Array.from({ length: 3 }, () => {
+    const parent = win.app.stage.addChild(new Container());
+    return { parent, rest: parent.addChild(new Container()) };
+  });
+  const layers = win.bindings.rig(win.motion.rigs[0]!)!.layers;
+  win.bindings.rig = (_, position) => ({
+    ...slots[position?.column ?? 2]!,
+    layers,
+  });
+  const player = win.player();
+  player.update({
+    ...win.motion,
+    rigs: [rig],
+    clips: [movement("win", 100), idle],
+  });
+  player.play("win", 0, { target, position: { column: 0, row: 0 } });
+  player.play("idle", 0, { target, position: { column: 1, row: 0 } });
+  player.play("win", 50, { target });
+  player.draw(100);
+  const positions = slots.map(({ parent }) => {
+    const mesh = parent.children[1]?.children[0]?.children[0];
+    return mesh instanceof Mesh && mesh.geometry instanceof MeshGeometry
+      ? mesh.geometry.positions[0]
+      : undefined;
+  });
+  player.draw(300);
+  const restored = slots[2]!.rest.renderable;
+  const rejects = [NaN, Infinity, -Infinity].map((time) => {
+    try {
+      player.forget(time);
+      return false;
+    } catch (error) {
+      return error instanceof RangeError;
+    }
+  });
+  player.destroy();
+  win.destroy();
+  return { positions, restored, rejects };
+}
+
 export async function releasePlayer(density: number) {
   const win = await openBigWin(density);
   const gl = win.app.canvas.getContext("webgl2")!;
@@ -343,14 +402,20 @@ export async function outlineCheck(density: number, name: "Sheen" | "Glow") {
   };
 }
 
-export async function translucentGlow(density: number, scale: number) {
+export async function translucentGlow(
+  density: number,
+  scale: number,
+  resolution = 1,
+) {
   const win = await openBigWin(density);
   const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 32;
+  canvas.width = canvas.height = 32 * resolution;
   const context = canvas.getContext("2d")!;
   context.fillStyle = "#bbb";
-  context.fillRect(0, 0, 32, 32);
-  const texture = Texture.from(canvas, true);
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  const texture = new Texture({
+    source: new CanvasSource({ resource: canvas, resolution }),
+  });
   const art = win.app.stage.addChild(new Sprite(texture));
   art.alpha = 0.5;
   art.position.set(44, 32);

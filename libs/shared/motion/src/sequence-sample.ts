@@ -3,6 +3,17 @@ import type { LeafMoment } from "./moment.js";
 import type { Place, PlacedAt, ReelPosition } from "./place.js";
 import type { Sequence } from "./sequence.js";
 
+/** Markers in (from, to], in time order. Start below zero to include a marker at zero. */
+export function markersBetween(
+  sequence: Sequence,
+  from: number,
+  to: number,
+): Sequence["markers"] {
+  return sequence.markers
+    .filter(({ at }) => from < at && at <= to)
+    .sort((a, b) => a.at - b.at);
+}
+
 export type LeafClip = Exclude<Clip, Sequence>;
 export type SequenceMoment = {
   kind: "sequence";

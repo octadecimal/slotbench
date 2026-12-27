@@ -116,9 +116,15 @@ function movementStart(
 }
 
 function movementKey({ clip, position }: MovementStart) {
+  return rigKey(clip.target, position);
+}
+
+export function rigKey(target: RigTarget, position?: ReelPosition) {
   return (
-    targetKey(clip.target) +
-    (position ? placeKey({ kind: "reel", ...position }) : "")
+    targetKey(target) +
+    (target.kind === "symbol" && position
+      ? placeKey({ kind: "reel", ...position })
+      : "")
   );
 }
 
@@ -136,11 +142,11 @@ function blendedPose(starts: readonly MovementStart[], time: number) {
   }
   const current = winner(time);
   if (current < 0) return;
+  const included = new Set([current]);
 
-  function at(index: number, boundary: number, depth: number): Sample {
+  function at(index: number, boundary: number): Sample {
     const entry = ordered[index]!;
     const to = sample(entry);
-    if (!depth) return to;
     let change = entry.start;
     for (const other of ordered.slice(index + 1)) {
       if (other.end <= boundary && other.end > change) {
@@ -149,12 +155,13 @@ function blendedPose(starts: readonly MovementStart[], time: number) {
     }
     if (time - change >= blendMs) return to;
     const previous = winner(change, true);
-    return previous < 0
-      ? to
-      : blend(at(previous, change, depth - 1), to, (time - change) / blendMs);
+    if (previous < 0 || (included.size === 4 && !included.has(previous)))
+      return to;
+    included.add(previous);
+    return blend(at(previous, change), to, (time - change) / blendMs);
   }
 
-  return at(current, time, 3);
+  return at(current, time);
 }
 
 export function clipIndex(motion: MotionDocument) {
@@ -386,15 +393,9 @@ export function drawMovement(
   ) {
     return undefined;
   }
-  const target = targetKey(rig.target);
+  const key = rigKey(rig.target, position);
   const candidates = starts.filter(
-    (entry) =>
-      targetKey(entry.clip.target) === target &&
-      (!position ||
-        !entry.position ||
-        (position.column === entry.position.column &&
-          position.row === entry.position.row)) &&
-      validTracks(entry.clip, boneIds),
+    (entry) => movementKey(entry) === key && validTracks(entry.clip, boneIds),
   );
   const pose = blendedPose(candidates, time);
   if (!pose && rig.target.kind === "symbol") return;
