@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2560 220" preserveAspectRatio="xMidYMax slice" focusable="false">
+            <defs>
+              <radialGradient id="bounce-halo">
+                <stop stop-color="#ff8fb4" stop-opacity=".4"></stop>
+                <stop offset=".35" stop-color="#de6d9d" stop-opacity=".17"></stop>
+                <stop offset="1" stop-color="#7a2148" stop-opacity="0"></stop>
+              </radialGradient>
+              <linearGradient id="bounce-disc" x2="0" y2="1">
+                <stop stop-color="#fff4e6"></stop>
+                <stop offset="1" stop-color="#ffc7d8"></stop>
+              </linearGradient>
+              <radialGradient id="bounce-rim" gradientUnits="userSpaceOnUse" cx="1520" cy="110" r="620">
+                <stop stop-color="#ffc7d8" stop-opacity=".95"></stop>
+                <stop offset=".3" stop-color="#ff6f9f" stop-opacity=".5"></stop>
+                <stop offset="1" stop-color="#ff6f9f" stop-opacity=".07"></stop>
+              </radialGradient>
+              <radialGradient id="bounce-far" gradientUnits="userSpaceOnUse" cx="1520" cy="100" r="900">
+                <stop stop-color="#7a2148"></stop>
+                <stop offset=".45" stop-color="#45192d"></stop>
+                <stop offset="1" stop-color="#1f1518"></stop>
+              </radialGradient>
+              <radialGradient id="bounce-middle" gradientUnits="userSpaceOnUse" cx="1520" cy="120" r="900">
+                <stop stop-color="#4f1a33"></stop>
+                <stop offset=".5" stop-color="#2c161f"></stop>
+                <stop offset="1" stop-color="#191314"></stop>
+              </radialGradient>
+              <linearGradient id="bounce-near" x2="0" y2="1">
+                <stop stop-color="#1e1217"></stop>
+                <stop offset="1" stop-color="#130e10"></stop>
+              </linearGradient>
+            </defs>
+            
+            
+            <g fill="none" stroke="url(#bounce-rim)">
+              <path d="M-120 194Q90 78 300 194Q510 46 720 194Q950 18 1180 194Q1520 -6 1860 194Q2090 22 2320 194Q2540 54 2760 194" opacity=".3"></path>
+              <path d="M-120 204Q90 88 300 204Q510 56 720 204Q950 28 1180 204Q1520 4 1860 204Q2090 32 2320 204Q2540 64 2760 204" opacity=".5"></path>
+              <path d="M-120 222Q90 106 300 222Q510 74 720 222Q950 46 1180 222Q1520 22 1860 222Q2090 50 2320 222Q2540 82 2760 222V220H-300Z" fill="url(#bounce-far)" stroke="none"></path>
+              <path d="M-120 222Q90 106 300 222Q510 74 720 222Q950 46 1180 222Q1520 22 1860 222Q2090 50 2320 222Q2540 82 2760 222" stroke-width="1.5"></path>
+              <path d="M-260 222Q-40 142 180 222Q410 114 640 222Q860 126 1080 222Q1250 142 1420 222Q1690 98 1960 222Q2190 122 2420 222Q2640 138 2860 222V220H-300Z" fill="url(#bounce-middle)" stroke="none"></path>
+              <path d="M-260 222Q-40 142 180 222Q410 114 640 222Q860 126 1080 222Q1250 142 1420 222Q1690 98 1960 222Q2190 122 2420 222Q2640 138 2860 222" stroke-width="1.25" opacity=".75"></path>
+              <path d="M0 192Q640 164 1280 186T2560 180V220H0Z" fill="url(#bounce-near)" stroke="none"></path>
+              <path d="M0 192Q640 164 1280 186T2560 180" opacity=".45"></path>
+            </g>
+          </svg>

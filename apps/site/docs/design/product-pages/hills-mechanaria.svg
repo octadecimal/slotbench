@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2560 220" preserveAspectRatio="xMidYMax slice" focusable="false">
+            <defs>
+              <radialGradient id="fan-halo">
+                <stop stop-color="#b9a9ff" stop-opacity=".42"></stop>
+                <stop offset=".35" stop-color="#7f6cf0" stop-opacity=".17"></stop>
+                <stop offset="1" stop-color="#3d2f94" stop-opacity="0"></stop>
+              </radialGradient>
+              <linearGradient id="fan-disc" x2="0" y2="1">
+                <stop stop-color="#fff4e6"></stop>
+                <stop offset="1" stop-color="#d6ccff"></stop>
+              </linearGradient>
+              <radialGradient id="fan-rim" gradientUnits="userSpaceOnUse" cx="1520" cy="150" r="700">
+                <stop stop-color="#e3dcff" stop-opacity=".95"></stop>
+                <stop offset=".3" stop-color="#a594ff" stop-opacity=".5"></stop>
+                <stop offset="1" stop-color="#a594ff" stop-opacity=".07"></stop>
+              </radialGradient>
+              <radialGradient id="fan-far" gradientUnits="userSpaceOnUse" cx="1520" cy="170" r="900">
+                <stop stop-color="#3d2f94"></stop>
+                <stop offset=".45" stop-color="#231d4c"></stop>
+                <stop offset="1" stop-color="#15132a"></stop>
+              </radialGradient>
+              <radialGradient id="fan-middle" gradientUnits="userSpaceOnUse" cx="1520" cy="180" r="900">
+                <stop stop-color="#2b2461"></stop>
+                <stop offset=".5" stop-color="#1a1735"></stop>
+                <stop offset="1" stop-color="#12101f"></stop>
+              </radialGradient>
+              <linearGradient id="fan-near" gradientUnits="userSpaceOnUse" x1="0" y1="186" x2="0" y2="222">
+                <stop stop-color="#141125"></stop>
+                <stop offset="1" stop-color="#0e0c17"></stop>
+              </linearGradient>
+            </defs>
+            
+            <g transform="rotate(-5.5 420 370)">
+              <rect x="-900" y="186" width="4400" height="500" fill="none" stroke="url(#fan-rim)" stroke-width="1" opacity="0.3"></rect>
+            </g>
+            <g transform="rotate(-4.6 420 370)">
+              <rect x="-900" y="186" width="4400" height="500" fill="none" stroke="url(#fan-rim)" stroke-width="1" opacity="0.5"></rect>
+            </g>
+            
+            <g transform="rotate(-3.65 420 370)">
+              <rect x="-900" y="186" width="4400" height="500" fill="url(#fan-far)" stroke="url(#fan-rim)" stroke-width="1.5" opacity="1"></rect>
+            </g>
+            <g transform="rotate(-3.65 420 370)" stroke="url(#fan-rim)" stroke-width="1.25">
+              <path d="M640 186v10M684 186v5M728 186v5M772 186v5M816 186v5M860 186v10M904 186v5M948 186v5M992 186v5M1036 186v5M1080 186v10M1124 186v5M1168 186v5M1212 186v5M1256 186v5M1300 186v10M1344 186v5M1388 186v5M1432 186v5M1476 186v5M1520 186v10M1564 186v5M1608 186v5M1652 186v5M1696 186v5M1740 186v10M1784 186v5M1828 186v5M1872 186v5M1916 186v5M1960 186v10M2004 186v5M2048 186v5M2092 186v5M2136 186v5M2180 186v10M2224 186v5M2268 186v5M2312 186v5M2356 186v5"></path>
+            </g>
+            <g transform="rotate(-1.8 420 370)">
+              <rect x="-900" y="186" width="4400" height="500" fill="url(#fan-middle)" stroke="url(#fan-rim)" stroke-width="1.25" opacity="1"></rect>
+            </g>
+            <g transform="rotate(0 420 370)">
+              <rect x="-900" y="186" width="4400" height="500" fill="url(#fan-near)" stroke="url(#fan-rim)" stroke-width="1" opacity="1"></rect>
+            </g>
+          </svg>
