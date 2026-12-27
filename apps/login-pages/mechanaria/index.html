@@ -1,0 +1,2704 @@
+<!doctype html>
+<html lang="en" data-theme="mechanaria">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="description" content="Open your game and play a round." />
+    <title>Sign in to Mechanaria</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="../shared/page.css" />
+    <link rel="stylesheet" href="./scenes.css" />
+    <script type="module" src="../shared/page.ts"></script>
+  </head>
+  <body>
+    <div class="sign-in-page">
+      <header class="sign-in-top">
+        <a class="brand" href="/" aria-label="Mechanaria Home"
+          ><img
+            class="brand-mark"
+            aria-hidden="true"
+            alt=""
+            width="19"
+            height="19"
+            src="/favicon.svg"
+          />Mechanaria</a
+        >
+      </header>
+      <div class="sign-in-body">
+        <div class="sign-in-backdrop" aria-hidden="true">
+          <svg
+            viewBox="0 0 2560 220"
+            preserveAspectRatio="xMidYMax slice"
+            focusable="false"
+          >
+            <defs>
+              <radialGradient id="fan-halo">
+                <stop stop-color="#b9a9ff" stop-opacity=".42" />
+                <stop offset=".35" stop-color="#7f6cf0" stop-opacity=".17" />
+                <stop offset="1" stop-color="#3d2f94" stop-opacity="0" />
+              </radialGradient>
+              <linearGradient id="fan-disc" x2="0" y2="1">
+                <stop stop-color="#fff4e6" />
+                <stop offset="1" stop-color="#d6ccff" />
+              </linearGradient>
+              <radialGradient
+                id="fan-rim"
+                gradientUnits="userSpaceOnUse"
+                cx="1520"
+                cy="150"
+                r="700"
+              >
+                <stop stop-color="#e3dcff" stop-opacity=".95" />
+                <stop offset=".3" stop-color="#a594ff" stop-opacity=".5" />
+                <stop offset="1" stop-color="#a594ff" stop-opacity=".07" />
+              </radialGradient>
+              <radialGradient
+                id="fan-far"
+                gradientUnits="userSpaceOnUse"
+                cx="1520"
+                cy="170"
+                r="900"
+              >
+                <stop stop-color="#3d2f94" />
+                <stop offset=".45" stop-color="#231d4c" />
+                <stop offset="1" stop-color="#15132a" />
+              </radialGradient>
+              <radialGradient
+                id="fan-middle"
+                gradientUnits="userSpaceOnUse"
+                cx="1520"
+                cy="180"
+                r="900"
+              >
+                <stop stop-color="#2b2461" />
+                <stop offset=".5" stop-color="#1a1735" />
+                <stop offset="1" stop-color="#12101f" />
+              </radialGradient>
+              <linearGradient
+                id="fan-near"
+                gradientUnits="userSpaceOnUse"
+                x1="0"
+                y1="186"
+                x2="0"
+                y2="222"
+              >
+                <stop stop-color="#141125" />
+                <stop offset="1" stop-color="#0e0c17" />
+              </linearGradient>
+            </defs>
+            <ellipse
+              cx="1520"
+              cy="112"
+              rx="620"
+              ry="124"
+              fill="url(#fan-halo)"
+            />
+            <g transform="rotate(-5.5 420 370)">
+              <rect
+                x="-900"
+                y="186"
+                width="4400"
+                height="500"
+                fill="none"
+                stroke="url(#fan-rim)"
+                stroke-width="1"
+                opacity="0.3"
+              />
+            </g>
+            <g transform="rotate(-4.6 420 370)">
+              <rect
+                x="-900"
+                y="186"
+                width="4400"
+                height="500"
+                fill="none"
+                stroke="url(#fan-rim)"
+                stroke-width="1"
+                opacity="0.5"
+              />
+            </g>
+            <circle cx="1520" cy="96" r="36" fill="url(#fan-disc)" />
+            <g transform="rotate(-3.65 420 370)">
+              <rect
+                x="-900"
+                y="186"
+                width="4400"
+                height="500"
+                fill="url(#fan-far)"
+                stroke="url(#fan-rim)"
+                stroke-width="1.5"
+                opacity="1"
+              />
+            </g>
+            <g
+              transform="rotate(-3.65 420 370)"
+              stroke="url(#fan-rim)"
+              stroke-width="1.25"
+            >
+              <path
+                d="M640 186v10M684 186v5M728 186v5M772 186v5M816 186v5M860 186v10M904 186v5M948 186v5M992 186v5M1036 186v5M1080 186v10M1124 186v5M1168 186v5M1212 186v5M1256 186v5M1300 186v10M1344 186v5M1388 186v5M1432 186v5M1476 186v5M1520 186v10M1564 186v5M1608 186v5M1652 186v5M1696 186v5M1740 186v10M1784 186v5M1828 186v5M1872 186v5M1916 186v5M1960 186v10M2004 186v5M2048 186v5M2092 186v5M2136 186v5M2180 186v10M2224 186v5M2268 186v5M2312 186v5M2356 186v5"
+              />
+            </g>
+            <g transform="rotate(-1.8 420 370)">
+              <rect
+                x="-900"
+                y="186"
+                width="4400"
+                height="500"
+                fill="url(#fan-middle)"
+                stroke="url(#fan-rim)"
+                stroke-width="1.25"
+                opacity="1"
+              />
+            </g>
+            <g transform="rotate(0 420 370)">
+              <rect
+                x="-900"
+                y="186"
+                width="4400"
+                height="500"
+                fill="url(#fan-near)"
+                stroke="url(#fan-rim)"
+                stroke-width="1"
+                opacity="1"
+              />
+            </g>
+          </svg>
+        </div>
+        <main class="sign-in-layout">
+          <div class="sign-in-panel ui-panel">
+            <div>
+              <h1 class="sign-in-heading">
+                <span class="sign-in-heading-lead">Sign in to</span>
+                <span class="sign-in-heading-brand">Mechanaria</span>
+              </h1>
+              <p class="sign-in-lead">Open your game and play a round.</p>
+            </div>
+            <form class="sign-in-form" autocomplete="off" novalidate>
+              <div class="sign-in-field">
+                <label for="sign-in-username">Username</label
+                ><input
+                  id="sign-in-username"
+                  class="ui-field"
+                  autocomplete="off"
+                  data-1p-ignore
+                  data-lpignore="true"
+                  data-bwignore
+                  autocapitalize="none"
+                  spellcheck="false"
+                  maxlength="64"
+                />
+              </div>
+              <div class="sign-in-field">
+                <label for="sign-in-password">Password</label
+                ><input
+                  id="sign-in-password"
+                  class="ui-field"
+                  type="password"
+                  autocomplete="off"
+                  data-1p-ignore
+                  data-lpignore="true"
+                  data-bwignore
+                />
+              </div>
+              <p
+                id="login-error"
+                class="ui-field-error"
+                role="alert"
+                aria-atomic="true"
+              ></p>
+              <button
+                type="button"
+                class="button button-primary sign-in-submit"
+              >
+                Sign in
+              </button>
+            </form>
+          </div>
+          <section
+            class="sign-in-carousel"
+            aria-roledescription="carousel"
+            aria-label="Mechanaria feature highlights"
+          >
+            <div id="car-panel" role="tabpanel" aria-labelledby="car-tab-0">
+              <div class="car-head">
+                <span class="car-eyebrow">01 · Modules</span
+                ><span class="car-chip">Every part linked</span>
+              </div>
+              <div class="car-stage" aria-hidden="true">
+                <svg class="scn-art" width="0" height="0" focusable="false">
+                  <defs>
+                    <linearGradient id="art-sky" x2="0" y2="1">
+                      <stop offset="0" stop-color="#0e0b22" />
+                      <stop offset="0.34" stop-color="#231b52" />
+                      <stop offset="0.6" stop-color="#4a3a9c" />
+                      <stop offset="0.84" stop-color="#a99bff" />
+                    </linearGradient>
+                    <radialGradient id="art-halo">
+                      <stop
+                        offset="0"
+                        stop-color="#f3ecff"
+                        stop-opacity="0.85"
+                      />
+                      <stop
+                        offset="0.4"
+                        stop-color="#b9a9ff"
+                        stop-opacity="0.34"
+                      />
+                      <stop offset="1" stop-color="#7f6cf0" stop-opacity="0" />
+                    </radialGradient>
+                    <linearGradient id="art-disc" x2="0" y2="1">
+                      <stop offset="0" stop-color="#fff4e6" />
+                      <stop offset="1" stop-color="#d6ccff" />
+                    </linearGradient>
+                    <linearGradient id="art-far" x2="0" y2="1">
+                      <stop offset="0" stop-color="#3d2f94" />
+                      <stop offset="0.5" stop-color="#5a46c8" />
+                    </linearGradient>
+                    <linearGradient id="art-middle" x2="0" y2="1">
+                      <stop offset="0" stop-color="#231a56" />
+                      <stop offset="0.6" stop-color="#3a2d86" />
+                    </linearGradient>
+                    <linearGradient id="art-near" x2="0" y2="1">
+                      <stop offset="0" stop-color="#15112e" />
+                      <stop offset="1" stop-color="#0b0918" />
+                    </linearGradient>
+                    <linearGradient id="art-gilt" x2="0" y2="1">
+                      <stop offset="0" stop-color="#e6e0ff" />
+                      <stop offset="0.3" stop-color="#8f80e0" />
+                      <stop offset="1" stop-color="#3b2f7c" />
+                    </linearGradient>
+                    <linearGradient id="art-post">
+                      <stop offset="0" stop-color="#2b2458" />
+                      <stop offset="0.45" stop-color="#8778d8" />
+                      <stop offset="1" stop-color="#2b2458" />
+                    </linearGradient>
+                    <linearGradient id="art-stone">
+                      <stop offset="0" stop-color="#37325a" />
+                      <stop offset="0.42" stop-color="#a39dcc" />
+                      <stop offset="1" stop-color="#28233f" />
+                    </linearGradient>
+                    <linearGradient id="art-flame" x2="0" y2="1">
+                      <stop offset="0" stop-color="#fff1d2" />
+                      <stop offset="1" stop-color="#ffa463" />
+                    </linearGradient>
+                    <radialGradient id="art-glow">
+                      <stop
+                        offset="0"
+                        stop-color="#ffd9a8"
+                        stop-opacity="0.75"
+                      />
+                      <stop
+                        offset="0.45"
+                        stop-color="#ff9d6a"
+                        stop-opacity="0.24"
+                      />
+                      <stop offset="1" stop-color="#ff9d6a" stop-opacity="0" />
+                    </radialGradient>
+                    <radialGradient id="art-shadow">
+                      <stop
+                        offset="0"
+                        stop-color="#05020a"
+                        stop-opacity="0.8"
+                      />
+                      <stop offset="1" stop-color="#05020a" stop-opacity="0" />
+                    </radialGradient>
+                    <linearGradient id="sym-gold" x2="0" y2="1">
+                      <stop offset="0" stop-color="#ffe9ae" />
+                      <stop offset="1" stop-color="#e39a3c" />
+                    </linearGradient>
+                    <g id="sym-sun">
+                      <circle r="7.4" fill="url(#sym-gold)" />
+                      <circle
+                        r="4.6"
+                        fill="none"
+                        stroke="#a8622a"
+                        stroke-width=".9"
+                      />
+                    </g>
+                    <path
+                      id="sym-moon"
+                      d="M3.4-7.2A7.6 7.6 0 1 0 6.6 4.2A6.4 6.4 0 0 1 3.4-7.2Z"
+                      fill="#e6e0ff"
+                    />
+                    <g id="sym-leaf">
+                      <path
+                        d="M-6.4 6.2C-7.4-2.6-1.6-7.6 7-7.4C7.6 1.4 2.4 7.2-6.4 6.2Z"
+                        fill="#4fbfa8"
+                      />
+                      <path
+                        d="M-6 6L4-4.4"
+                        stroke="#c9fff0"
+                        stroke-width=".9"
+                      />
+                    </g>
+                    <g id="sym-gem">
+                      <path
+                        d="M-7.4-2L-3.8-7H3.8L7.4-2L0 7.6Z"
+                        fill="#a594ff"
+                      />
+                      <path
+                        d="M-7.4-2H7.4M-3-2L0 7.6L3-2L0-7Z"
+                        fill="none"
+                        stroke="#efeaff"
+                        stroke-width=".7"
+                      />
+                    </g>
+                    <g id="art-background">
+                      <path fill="url(#art-sky)" d="M0 0H384V180H0Z" />
+                      <g fill="#efeaff">
+                        <circle cx="24" cy="18" r=".9" />
+                        <circle cx="62" cy="34" r=".6" />
+                        <circle cx="104" cy="14" r=".8" />
+                        <circle cx="146" cy="10" r=".6" />
+                        <circle cx="186" cy="20" r=".9" />
+                        <circle cx="226" cy="12" r=".6" />
+                        <circle cx="262" cy="30" r=".7" />
+                        <circle cx="308" cy="16" r=".8" />
+                        <circle cx="12" cy="48" r=".6" />
+                        <circle cx="82" cy="52" r=".5" />
+                      </g>
+                      <circle cx="282" cy="66" r="62" fill="url(#art-halo)" />
+                      <circle cx="282" cy="64" r="19" fill="url(#art-disc)" />
+                      <g fill="#b9acff" opacity=".5">
+                        <rect x="238" y="66" width="46" height="2.4" rx="1.2" />
+                        <rect x="262" y="72" width="44" height="1.8" rx=".9" />
+                        <rect x="16" y="58" width="52" height="2" rx="1" />
+                        <rect x="44" y="64" width="34" height="1.6" rx=".8" />
+                      </g>
+                      <path
+                        fill="url(#art-far)"
+                        d="M0 112C32 92 66 86 100 98C140 112 190 104 224 95C262 85 292 90 320 82S368 74 384 78V180H0Z"
+                      />
+                      <g fill="#1a1442">
+                        <path
+                          d="M39 66h2l1 8h-4zM29 82Q36 79 38 73h4Q44 79 51 82L49 84H31ZM27 97Q34 94 36 89h8Q46 94 53 97L51 99H29ZM25 112Q32 109 34 104h12Q48 109 55 112L53 114H27Z"
+                        />
+                        <path
+                          d="M34 84h12v7H34zM32 99h16v7H32zM30 114h20v12H30z"
+                        />
+                      </g>
+                      <path
+                        d="M38 86h4v3h-4zM37 101h6v3.4h-6zM37 117h6v7h-6z"
+                        fill="#ffd9a3"
+                      />
+                      <path
+                        fill="url(#art-middle)"
+                        d="M0 138C40 118 82 120 122 133C170 148 220 140 258 125C286 114 306 116 320 121S364 136 384 130V180H0Z"
+                      />
+                      <path
+                        fill="url(#art-near)"
+                        d="M0 160C50 146 110 150 160 156C220 163 276 152 320 147S368 144 384 146V180H0Z"
+                      />
+                      <path
+                        d="M0 160C50 146 110 150 160 156C220 163 276 152 320 147S368 144 384 146"
+                        fill="none"
+                        stroke="#a594ff"
+                        stroke-opacity=".55"
+                      />
+                    </g>
+                    <path
+                      id="art-well"
+                      fill="#0b0918"
+                      d="M101 54H219V143H101Z"
+                    />
+                    <g id="art-frame">
+                      <path
+                        fill="url(#art-post)"
+                        d="M90 46h12v104H90zM218 46h12v104h-12z"
+                      />
+                      <path fill="url(#art-gilt)" d="M86 142H234V151H86Z" />
+                      <path
+                        fill="url(#art-gilt)"
+                        d="M76 39C104 36 130 27 160 23C190 27 216 36 244 39C240 43 238 46 237 50H83C82 46 80 43 76 39Z"
+                      />
+                      <path
+                        d="M84 44.4C110 41 134 33 160 29C186 33 210 41 236 44.4"
+                        fill="none"
+                        stroke="#fff"
+                        stroke-opacity=".5"
+                        stroke-width=".9"
+                      />
+                      <path
+                        d="M102 54H218V142H102Z"
+                        fill="none"
+                        stroke="#e6e0ff"
+                        stroke-width="1.1"
+                      />
+                      <g fill="#e6e0ff">
+                        <path
+                          d="M96 62l3 5-3 5-3-5zM96 92l3 5-3 5-3-5zM96 122l3 5-3 5-3-5zM224 62l3 5-3 5-3-5zM224 92l3 5-3 5-3-5zM224 122l3 5-3 5-3-5z"
+                        />
+                      </g>
+                      <path
+                        d="M150 27L160 14L170 27L160 38Z"
+                        fill="#3d2f94"
+                        stroke="#e6e0ff"
+                      />
+                      <circle cx="160" cy="26" r="4.4" fill="url(#art-disc)" />
+                    </g>
+                    <g id="art-light">
+                      <ellipse rx="24" ry="5" fill="url(#art-shadow)" />
+                      <circle cy="-50" r="46" fill="url(#art-glow)" />
+                    </g>
+                    <g id="art-lantern">
+                      <path
+                        fill="url(#art-stone)"
+                        d="M-15 0L-12-6H12L15 0ZM-10-6V-10H10V-6ZM-5-10L-4-33H4L5-10ZM-13-33L-17-39H17L13-33Z"
+                      />
+                      <path fill="url(#art-flame)" d="M-12-58H12V-39H-12Z" />
+                      <path
+                        d="M-12-58V-39M-4-58V-39M4-58V-39M12-58V-39M-12-49H12"
+                        fill="none"
+                        stroke="#28233f"
+                        stroke-width="1.7"
+                      />
+                      <path
+                        fill="url(#art-stone)"
+                        d="M-24-55C-15-59-9-66-6-73H6C9-66 15-59 24-55L21-52H-21ZM-3.6-73C-5-79-2-81 0-87C2-81 5-79 3.6-73Z"
+                      />
+                      <path
+                        d="M-22-55.4C-14-59-8-66-5.4-72.4"
+                        fill="none"
+                        stroke="#fff"
+                        stroke-opacity=".45"
+                      />
+                    </g>
+                    <clipPath id="m-well">
+                      <path d="M101.8 54.6H218.2V142H101.8Z" />
+                    </clipPath>
+                    <path
+                      id="m-cells"
+                      fill="#1c1838"
+                      d="M106.4 57.0h16.2a2.4 2.4 0 0 1 2.4 2.4v22a2.4 2.4 0 0 1-2.4 2.4h-16.2a2.4 2.4 0 0 1-2.4-2.4v-22a2.4 2.4 0 0 1 2.4-2.4zM129.0 57.0h16.2a2.4 2.4 0 0 1 2.4 2.4v22a2.4 2.4 0 0 1-2.4 2.4h-16.2a2.4 2.4 0 0 1-2.4-2.4v-22a2.4 2.4 0 0 1 2.4-2.4zM151.6 57.0h16.2a2.4 2.4 0 0 1 2.4 2.4v22a2.4 2.4 0 0 1-2.4 2.4h-16.2a2.4 2.4 0 0 1-2.4-2.4v-22a2.4 2.4 0 0 1 2.4-2.4zM174.2 57.0h16.2a2.4 2.4 0 0 1 2.4 2.4v22a2.4 2.4 0 0 1-2.4 2.4h-16.2a2.4 2.4 0 0 1-2.4-2.4v-22a2.4 2.4 0 0 1 2.4-2.4zM196.8 57.0h16.2a2.4 2.4 0 0 1 2.4 2.4v22a2.4 2.4 0 0 1-2.4 2.4h-16.2a2.4 2.4 0 0 1-2.4-2.4v-22a2.4 2.4 0 0 1 2.4-2.4zM106.4 85.4h16.2a2.4 2.4 0 0 1 2.4 2.4v22a2.4 2.4 0 0 1-2.4 2.4h-16.2a2.4 2.4 0 0 1-2.4-2.4v-22a2.4 2.4 0 0 1 2.4-2.4zM129.0 85.4h16.2a2.4 2.4 0 0 1 2.4 2.4v22a2.4 2.4 0 0 1-2.4 2.4h-16.2a2.4 2.4 0 0 1-2.4-2.4v-22a2.4 2.4 0 0 1 2.4-2.4zM151.6 85.4h16.2a2.4 2.4 0 0 1 2.4 2.4v22a2.4 2.4 0 0 1-2.4 2.4h-16.2a2.4 2.4 0 0 1-2.4-2.4v-22a2.4 2.4 0 0 1 2.4-2.4zM174.2 85.4h16.2a2.4 2.4 0 0 1 2.4 2.4v22a2.4 2.4 0 0 1-2.4 2.4h-16.2a2.4 2.4 0 0 1-2.4-2.4v-22a2.4 2.4 0 0 1 2.4-2.4zM196.8 85.4h16.2a2.4 2.4 0 0 1 2.4 2.4v22a2.4 2.4 0 0 1-2.4 2.4h-16.2a2.4 2.4 0 0 1-2.4-2.4v-22a2.4 2.4 0 0 1 2.4-2.4zM106.4 113.8h16.2a2.4 2.4 0 0 1 2.4 2.4v22a2.4 2.4 0 0 1-2.4 2.4h-16.2a2.4 2.4 0 0 1-2.4-2.4v-22a2.4 2.4 0 0 1 2.4-2.4zM129.0 113.8h16.2a2.4 2.4 0 0 1 2.4 2.4v22a2.4 2.4 0 0 1-2.4 2.4h-16.2a2.4 2.4 0 0 1-2.4-2.4v-22a2.4 2.4 0 0 1 2.4-2.4zM151.6 113.8h16.2a2.4 2.4 0 0 1 2.4 2.4v22a2.4 2.4 0 0 1-2.4 2.4h-16.2a2.4 2.4 0 0 1-2.4-2.4v-22a2.4 2.4 0 0 1 2.4-2.4zM174.2 113.8h16.2a2.4 2.4 0 0 1 2.4 2.4v22a2.4 2.4 0 0 1-2.4 2.4h-16.2a2.4 2.4 0 0 1-2.4-2.4v-22a2.4 2.4 0 0 1 2.4-2.4zM196.8 113.8h16.2a2.4 2.4 0 0 1 2.4 2.4v22a2.4 2.4 0 0 1-2.4 2.4h-16.2a2.4 2.4 0 0 1-2.4-2.4v-22a2.4 2.4 0 0 1 2.4-2.4z"
+                    />
+                  </defs>
+                </svg>
+                <div
+                  class="car-slide on"
+                  data-tab="Modules"
+                  data-chip="Every part linked"
+                  data-title="Assemble the game from modules"
+                  data-text="Reels, wins and controls each take hold of their part of the scene."
+                >
+                  <div class="scn" data-scene="modules">
+                    <div class="scn-split m-modules">
+                      <ol class="m-list">
+                        <li class="scene-style-1">
+                          <div>
+                            <svg class="m-icon" viewBox="0 0 16 16">
+                              <path
+                                d="M8 1.8 13.5 5v6L8 14.2 2.5 11V5z M2.5 5 8 8.2 13.5 5 M8 8.2v6"
+                              /></svg
+                            ><b>Reels</b><em>Reel area</em>
+                          </div>
+                        </li>
+                        <li class="scene-style-2">
+                          <div>
+                            <svg class="m-icon" viewBox="0 0 16 16">
+                              <path
+                                d="M8 1.8 13.5 5v6L8 14.2 2.5 11V5z M2.5 5 8 8.2 13.5 5 M8 8.2v6"
+                              /></svg
+                            ><b>Win highlight</b><em>Win lines</em>
+                          </div>
+                        </li>
+                        <li class="scene-style-3">
+                          <div>
+                            <svg class="m-icon" viewBox="0 0 16 16">
+                              <path
+                                d="M8 1.8 13.5 5v6L8 14.2 2.5 11V5z M2.5 5 8 8.2 13.5 5 M8 8.2v6"
+                              /></svg
+                            ><b>Spin button</b><em>Spin</em>
+                          </div>
+                        </li>
+                        <li class="scene-style-4">
+                          <div>
+                            <svg class="m-icon" viewBox="0 0 16 16">
+                              <path
+                                d="M8 1.8 13.5 5v6L8 14.2 2.5 11V5z M2.5 5 8 8.2 13.5 5 M8 8.2v6"
+                              /></svg
+                            ><b>Counter</b><em>Win plate</em>
+                          </div>
+                        </li>
+                      </ol>
+                      <div class="scn-board m-board">
+                        <svg viewBox="0 8 320 166">
+                          <use href="#art-background" />
+                          <g transform="translate(52 158) scale(0.8)">
+                            <use href="#art-light" class="scn-flicker" />
+                            <use href="#art-lantern" />
+                          </g>
+                          <g transform="translate(272 158) scale(0.8)">
+                            <use href="#art-light" class="scn-flicker" />
+                            <use href="#art-lantern" />
+                          </g>
+                          <use href="#art-well" />
+                          <use href="#m-cells" />
+                          <g clip-path="url(#m-well)">
+                            <g transform="translate(114.5 70.4)">
+                              <g class="scene-style-5 m-reel m-spin-1">
+                                <g transform="translate(0 0.0)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 28.4)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 56.8)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 85.2)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 113.6)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 142.0)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 170.4)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 198.8)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 227.2)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 255.6)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 284.0)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                              </g>
+                            </g>
+                            <g transform="translate(137.1 70.4)">
+                              <g class="scene-style-6 m-reel m-spin-1">
+                                <g transform="translate(0 0.0)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 28.4)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 56.8)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 85.2)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 113.6)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 142.0)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 170.4)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 198.8)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 227.2)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 255.6)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 284.0)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 312.4)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 340.8)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 369.2)">
+                                  <use href="#sym-moon" />
+                                </g>
+                              </g>
+                            </g>
+                            <g transform="translate(159.7 70.4)">
+                              <g class="scene-style-7 m-reel m-spin-1">
+                                <g transform="translate(0 0.0)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 28.4)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 56.8)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 85.2)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 113.6)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 142.0)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 170.4)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 198.8)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 227.2)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 255.6)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 284.0)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 312.4)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 340.8)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 369.2)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 397.6)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 426.0)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 454.4)">
+                                  <use href="#sym-sun" />
+                                </g>
+                              </g>
+                            </g>
+                            <g transform="translate(182.3 70.4)">
+                              <g class="scene-style-8 m-reel m-spin-1">
+                                <g transform="translate(0 0.0)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 28.4)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 56.8)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 85.2)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 113.6)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 142.0)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 170.4)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 198.8)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 227.2)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 255.6)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 284.0)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 312.4)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 340.8)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 369.2)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 397.6)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 426.0)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 454.4)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 482.8)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 511.2)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 539.6)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                              </g>
+                            </g>
+                            <g transform="translate(204.9 70.4)">
+                              <g class="scene-style-9 m-reel m-spin-1">
+                                <g transform="translate(0 0.0)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 28.4)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 56.8)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 85.2)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 113.6)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 142.0)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 170.4)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 198.8)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 227.2)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 255.6)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 284.0)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 312.4)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 340.8)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 369.2)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 397.6)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 426.0)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 454.4)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 482.8)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 511.2)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 539.6)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 568.0)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 596.4)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 624.8)">
+                                  <use href="#sym-moon" />
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                          <path
+                            class="m-dim"
+                            d="M104.0 57.0h21v26.8h-21zM126.6 57.0h21v26.8h-21zM149.2 57.0h21v26.8h-21zM171.8 57.0h21v26.8h-21zM171.8 85.4h21v26.8h-21zM171.8 113.8h21v26.8h-21zM194.4 57.0h21v26.8h-21zM194.4 85.4h21v26.8h-21zM194.4 113.8h21v26.8h-21z"
+                          />
+                          <g class="m-win m-win-1">
+                            <rect
+                              x="104.0"
+                              y="85.4"
+                              width="21"
+                              height="26.8"
+                              rx="2.4"
+                            />
+                            <rect
+                              x="126.6"
+                              y="85.4"
+                              width="21"
+                              height="26.8"
+                              rx="2.4"
+                            />
+                            <rect
+                              x="149.2"
+                              y="85.4"
+                              width="21"
+                              height="26.8"
+                              rx="2.4"
+                            />
+                          </g>
+                          <g class="m-win m-win-2">
+                            <rect
+                              x="104.0"
+                              y="113.8"
+                              width="21"
+                              height="26.8"
+                              rx="2.4"
+                            />
+                            <rect
+                              x="126.6"
+                              y="113.8"
+                              width="21"
+                              height="26.8"
+                              rx="2.4"
+                            />
+                            <rect
+                              x="149.2"
+                              y="113.8"
+                              width="21"
+                              height="26.8"
+                              rx="2.4"
+                            />
+                          </g>
+                          <use href="#art-frame" />
+                          <rect
+                            class="m-plate"
+                            x="96"
+                            y="154"
+                            width="80"
+                            height="17"
+                            rx="3.5"
+                          />
+                          <text class="m-word" x="103" y="166">WIN</text>
+                          <g class="scene-style-10 m-count">
+                            <text class="scene-style-1" x="169" y="166.4">
+                              0.00
+                            </text>
+                            <text class="scene-style-2" x="169" y="166.4">
+                              0.75
+                            </text>
+                            <text class="scene-style-3" x="169" y="166.4">
+                              2.00
+                            </text>
+                            <text class="scene-style-4" x="169" y="166.4">
+                              3.75
+                            </text>
+                            <text class="scene-style-11" x="169" y="166.4">
+                              5.50
+                            </text>
+                            <text class="scene-style-12" x="169" y="166.4">
+                              7.50
+                            </text>
+                            <text class="scene-style-13" x="169" y="166.4">
+                              9.25
+                            </text>
+                            <text class="scene-style-14" x="169" y="166.4">
+                              10.75
+                            </text>
+                            <text class="scene-style-15" x="169" y="166.4">
+                              11.75
+                            </text>
+                            <text class="scene-style-16" x="169" y="166.4">
+                              12.50
+                            </text>
+                          </g>
+                          <g class="m-spin-button">
+                            <circle cx="206" cy="161.5" r="11.6" />
+                            <path
+                              d="M200.4 161.5a5.6 5.6 0 0 1 10-3.5M211.6 161.5a5.6 5.6 0 0 1-10 3.5M210.8 154.6v3.6h-3.6M201.2 168.4v-3.6h3.6"
+                            />
+                          </g>
+                          <g class="scene-style-1 m-link">
+                            <path
+                              d="M0 28.75H80C90 28.75 86 60 100 60"
+                              class="m-wire-edge"
+                            />
+                            <path
+                              d="M0 28.75H80C90 28.75 86 60 100 60"
+                              class="m-wire"
+                              pathLength="1"
+                            />
+                            <g class="m-outline">
+                              <rect
+                                x="100"
+                                y="53"
+                                width="120"
+                                height="91"
+                                rx="2"
+                              />
+                            </g>
+                          </g>
+                          <g class="scene-style-2 m-link">
+                            <path
+                              d="M0 70.25H80C90 70.25 88 98.8 103 98.8"
+                              class="m-wire-edge"
+                            />
+                            <path
+                              d="M0 70.25H80C90 70.25 88 98.8 103 98.8"
+                              class="m-wire"
+                              pathLength="1"
+                            />
+                            <g class="m-outline">
+                              <rect
+                                x="103"
+                                y="84.4"
+                                width="68.4"
+                                height="57.2"
+                                rx="3"
+                              />
+                            </g>
+                          </g>
+                          <g class="scene-style-3 m-link">
+                            <path
+                              d="M0 111.75H78C88 111.75 80 147.4 92 147.4H198Q206 147.4 206 150"
+                              class="m-wire-edge"
+                            />
+                            <path
+                              d="M0 111.75H78C88 111.75 80 147.4 92 147.4H198Q206 147.4 206 150"
+                              class="m-wire"
+                              pathLength="1"
+                            />
+                            <g class="m-outline">
+                              <circle cx="206" cy="161.5" r="13.4" />
+                            </g>
+                          </g>
+                          <g class="scene-style-4 m-link">
+                            <path
+                              d="M0 153.25H80C88 153.25 86 162.5 95 162.5"
+                              class="m-wire-edge"
+                            />
+                            <path
+                              d="M0 153.25H80C88 153.25 86 162.5 95 162.5"
+                              class="m-wire"
+                              pathLength="1"
+                            />
+                            <g class="m-outline">
+                              <rect
+                                x="94.4"
+                                y="152.4"
+                                width="83.2"
+                                height="20.2"
+                                rx="5"
+                              />
+                            </g>
+                          </g>
+                        </svg>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div
+                  class="car-slide"
+                  data-tab="Tune"
+                  data-chip="One undo away"
+                  data-title="Tune it while it runs"
+                  data-text="Change a setting and the preview follows at once, with undo."
+                >
+                  <div class="scn" data-scene="tune">
+                    <div class="scn-split m-tune">
+                      <div class="scn-board m-board">
+                        <svg viewBox="0 8 320 166">
+                          <use href="#art-background" />
+                          <g transform="translate(52 158) scale(0.8)">
+                            <use href="#art-light" class="scn-flicker" />
+                            <use href="#art-lantern" />
+                          </g>
+                          <g transform="translate(272 158) scale(0.8)">
+                            <use href="#art-light" class="scn-flicker" />
+                            <use href="#art-lantern" />
+                          </g>
+                          <use href="#art-well" />
+                          <use href="#m-cells" />
+                          <g clip-path="url(#m-well)">
+                            <g transform="translate(114.5 70.4)">
+                              <g class="scene-style-17 m-reel m-spin-2">
+                                <g class="scene-style-5 m-reel m-spin-1">
+                                  <g transform="translate(0 0.0)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 28.4)">
+                                    <use href="#sym-gem" />
+                                  </g>
+                                  <g transform="translate(0 56.8)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 85.2)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 113.6)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 142.0)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 170.4)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 198.8)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 227.2)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 255.6)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 284.0)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 312.4)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 340.8)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 369.2)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 397.6)">
+                                    <use href="#sym-gem" />
+                                  </g>
+                                  <g transform="translate(0 426.0)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 454.4)">
+                                    <use href="#sym-gem" />
+                                  </g>
+                                  <g transform="translate(0 482.8)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 511.2)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 539.6)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 568.0)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                </g>
+                              </g>
+                            </g>
+                            <g transform="translate(137.1 70.4)">
+                              <g class="scene-style-18 m-reel m-spin-2">
+                                <g class="scene-style-19 m-reel m-spin-1">
+                                  <g transform="translate(0 0.0)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 28.4)">
+                                    <use href="#sym-gem" />
+                                  </g>
+                                  <g transform="translate(0 56.8)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 85.2)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 113.6)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 142.0)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 170.4)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 198.8)">
+                                    <use href="#sym-gem" />
+                                  </g>
+                                  <g transform="translate(0 227.2)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 255.6)">
+                                    <use href="#sym-gem" />
+                                  </g>
+                                  <g transform="translate(0 284.0)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 312.4)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 340.8)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 369.2)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 397.6)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 426.0)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 454.4)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 482.8)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 511.2)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 539.6)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 568.0)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 596.4)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 624.8)">
+                                    <use href="#sym-gem" />
+                                  </g>
+                                  <g transform="translate(0 653.2)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 681.6)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 710.0)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 738.4)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                </g>
+                              </g>
+                            </g>
+                            <g transform="translate(159.7 70.4)">
+                              <g class="scene-style-20 m-reel m-spin-2">
+                                <g class="scene-style-21 m-reel m-spin-1">
+                                  <g transform="translate(0 0.0)">
+                                    <use href="#sym-gem" />
+                                  </g>
+                                  <g transform="translate(0 28.4)">
+                                    <use href="#sym-gem" />
+                                  </g>
+                                  <g transform="translate(0 56.8)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 85.2)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 113.6)">
+                                    <use href="#sym-gem" />
+                                  </g>
+                                  <g transform="translate(0 142.0)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 170.4)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 198.8)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 227.2)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 255.6)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 284.0)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 312.4)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 340.8)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 369.2)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 397.6)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 426.0)">
+                                    <use href="#sym-gem" />
+                                  </g>
+                                  <g transform="translate(0 454.4)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 482.8)">
+                                    <use href="#sym-gem" />
+                                  </g>
+                                  <g transform="translate(0 511.2)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 539.6)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 568.0)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 596.4)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 624.8)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 653.2)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 681.6)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 710.0)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 738.4)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 766.8)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 795.2)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 823.6)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 852.0)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 880.4)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 908.8)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                </g>
+                              </g>
+                            </g>
+                            <g transform="translate(182.3 70.4)">
+                              <g class="scene-style-22 m-reel m-spin-2">
+                                <g class="scene-style-23 m-reel m-spin-1">
+                                  <g transform="translate(0 0.0)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 28.4)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 56.8)">
+                                    <use href="#sym-gem" />
+                                  </g>
+                                  <g transform="translate(0 85.2)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 113.6)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 142.0)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 170.4)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 198.8)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 227.2)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 255.6)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 284.0)">
+                                    <use href="#sym-gem" />
+                                  </g>
+                                  <g transform="translate(0 312.4)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 340.8)">
+                                    <use href="#sym-gem" />
+                                  </g>
+                                  <g transform="translate(0 369.2)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 397.6)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 426.0)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 454.4)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 482.8)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 511.2)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 539.6)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 568.0)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 596.4)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 624.8)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 653.2)">
+                                    <use href="#sym-gem" />
+                                  </g>
+                                  <g transform="translate(0 681.6)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 710.0)">
+                                    <use href="#sym-gem" />
+                                  </g>
+                                  <g transform="translate(0 738.4)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 766.8)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 795.2)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 823.6)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 852.0)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 880.4)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 908.8)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 937.2)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 965.6)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 994.0)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 1022.4)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 1050.8)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 1079.2)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                </g>
+                              </g>
+                            </g>
+                            <g transform="translate(204.9 70.4)">
+                              <g class="scene-style-24 m-reel m-spin-2">
+                                <g class="scene-style-25 m-reel m-spin-1">
+                                  <g transform="translate(0 0.0)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 28.4)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 56.8)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 85.2)">
+                                    <use href="#sym-gem" />
+                                  </g>
+                                  <g transform="translate(0 113.6)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 142.0)">
+                                    <use href="#sym-gem" />
+                                  </g>
+                                  <g transform="translate(0 170.4)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 198.8)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 227.2)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 255.6)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 284.0)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 312.4)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 340.8)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 369.2)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 397.6)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 426.0)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 454.4)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 482.8)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 511.2)">
+                                    <use href="#sym-gem" />
+                                  </g>
+                                  <g transform="translate(0 539.6)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 568.0)">
+                                    <use href="#sym-gem" />
+                                  </g>
+                                  <g transform="translate(0 596.4)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 624.8)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 653.2)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 681.6)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 710.0)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 738.4)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 766.8)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 795.2)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 823.6)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 852.0)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 880.4)">
+                                    <use href="#sym-gem" />
+                                  </g>
+                                  <g transform="translate(0 908.8)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 937.2)">
+                                    <use href="#sym-gem" />
+                                  </g>
+                                  <g transform="translate(0 965.6)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 994.0)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 1022.4)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 1050.8)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                  <g transform="translate(0 1079.2)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 1107.6)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 1136.0)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 1164.4)">
+                                    <use href="#sym-sun" />
+                                  </g>
+                                  <g transform="translate(0 1192.8)">
+                                    <use href="#sym-gem" />
+                                  </g>
+                                  <g transform="translate(0 1221.2)">
+                                    <use href="#sym-leaf" />
+                                  </g>
+                                  <g transform="translate(0 1249.6)">
+                                    <use href="#sym-moon" />
+                                  </g>
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                          <path
+                            class="m-dim"
+                            d="M104.0 57.0h21v26.8h-21zM126.6 57.0h21v26.8h-21zM149.2 57.0h21v26.8h-21zM171.8 57.0h21v26.8h-21zM171.8 85.4h21v26.8h-21zM171.8 113.8h21v26.8h-21zM194.4 57.0h21v26.8h-21zM194.4 85.4h21v26.8h-21zM194.4 113.8h21v26.8h-21z"
+                          />
+                          <g class="m-win m-win-1">
+                            <rect
+                              x="104.0"
+                              y="85.4"
+                              width="21"
+                              height="26.8"
+                              rx="2.4"
+                            />
+                            <rect
+                              x="126.6"
+                              y="85.4"
+                              width="21"
+                              height="26.8"
+                              rx="2.4"
+                            />
+                            <rect
+                              x="149.2"
+                              y="85.4"
+                              width="21"
+                              height="26.8"
+                              rx="2.4"
+                            />
+                          </g>
+                          <g class="m-win m-win-2">
+                            <rect
+                              x="104.0"
+                              y="113.8"
+                              width="21"
+                              height="26.8"
+                              rx="2.4"
+                            />
+                            <rect
+                              x="126.6"
+                              y="113.8"
+                              width="21"
+                              height="26.8"
+                              rx="2.4"
+                            />
+                            <rect
+                              x="149.2"
+                              y="113.8"
+                              width="21"
+                              height="26.8"
+                              rx="2.4"
+                            />
+                          </g>
+                          <use href="#art-frame" />
+                          <rect
+                            class="m-plate"
+                            x="96"
+                            y="154"
+                            width="80"
+                            height="17"
+                            rx="3.5"
+                          />
+                          <text class="m-word" x="103" y="166">WIN</text>
+                          <g class="scene-style-10 m-count">
+                            <text class="scene-style-1" x="169" y="166.4">
+                              0.00
+                            </text>
+                            <text class="scene-style-2" x="169" y="166.4">
+                              0.75
+                            </text>
+                            <text class="scene-style-3" x="169" y="166.4">
+                              2.00
+                            </text>
+                            <text class="scene-style-4" x="169" y="166.4">
+                              3.75
+                            </text>
+                            <text class="scene-style-11" x="169" y="166.4">
+                              5.50
+                            </text>
+                            <text class="scene-style-12" x="169" y="166.4">
+                              7.50
+                            </text>
+                            <text class="scene-style-13" x="169" y="166.4">
+                              9.25
+                            </text>
+                            <text class="scene-style-14" x="169" y="166.4">
+                              10.75
+                            </text>
+                            <text class="scene-style-15" x="169" y="166.4">
+                              11.75
+                            </text>
+                            <text class="scene-style-16" x="169" y="166.4">
+                              12.50
+                            </text>
+                          </g>
+                          <g class="m-spin-button">
+                            <circle cx="206" cy="161.5" r="11.6" />
+                            <path
+                              d="M200.4 161.5a5.6 5.6 0 0 1 10-3.5M211.6 161.5a5.6 5.6 0 0 1-10 3.5M210.8 154.6v3.6h-3.6M201.2 168.4v-3.6h3.6"
+                            />
+                          </g>
+                        </svg>
+                      </div>
+                      <div class="m-inspector">
+                        <strong
+                          ><svg class="m-icon" viewBox="0 0 16 16">
+                            <path
+                              d="M8 1.8 13.5 5v6L8 14.2 2.5 11V5z M2.5 5 8 8.2 13.5 5 M8 8.2v6"
+                            /></svg
+                          >Reels</strong
+                        >
+                        <div class="m-slider m-speed">
+                          <span>Spin speed</span><b>28 cells/s</b><i><u></u></i>
+                        </div>
+                        <div class="m-slider m-gap">
+                          <span>Time between stops</span
+                          ><b><s>120 ms</s><em>300 ms</em></b
+                          ><i><u></u></i>
+                        </div>
+                        <div class="m-slider m-bounce">
+                          <span>Stop bounce</span><b>0.12 cells</b
+                          ><i><u></u></i>
+                        </div>
+                        <div class="m-stops">
+                          <span>Reels stop</span>
+                          <div>
+                            <i class="scene-style-1"></i
+                            ><i class="scene-style-2"></i
+                            ><i class="scene-style-3"></i
+                            ><i class="scene-style-4"></i
+                            ><i class="scene-style-11"></i>
+                          </div>
+                        </div>
+                        <span class="scn-pill m-undo"
+                          ><svg class="m-icon" viewBox="0 0 16 16">
+                            <path
+                              d="M4 6.5h5.5a3 3 0 1 1 0 6H6 M4 6.5 6.5 4 M4 6.5 6.5 9"
+                            /></svg
+                          >Undo</span
+                        >
+                        <svg class="m-hand" viewBox="0 0 13 18">
+                          <path
+                            class="scn-pointer"
+                            d="M0 0V15.4L4.1 11.7L6.8 17.6L9.6 16.3L7 10.6H12.4Z"
+                          />
+                        </svg>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div
+                  class="car-slide"
+                  data-tab="Events"
+                  data-chip="Every event answered"
+                  data-title="Every event gets an answer"
+                  data-text="Blocks say what happens: mark each win, then count it up."
+                >
+                  <div class="scn" data-scene="events">
+                    <div class="scn-split m-events">
+                      <div class="m-flow">
+                        <span class="m-start m-start-1"
+                          ><svg class="m-icon" viewBox="0 0 16 16">
+                            <path d="M9 1.8 4 9h3.5L7 14.2 12 7H8.5z" /></svg
+                          >wins evaluated</span
+                        >
+                        <div class="m-each">
+                          <span
+                            ><svg class="m-icon" viewBox="0 0 16 16">
+                              <path
+                                d="M3.5 8a4.5 4.5 0 0 1 8-2.8 M12.5 8a4.5 4.5 0 0 1-8 2.8 M11.5 2.5v2.7H8.8 M4.5 13.5v-2.7h2.7"
+                              /></svg
+                            >For each win</span
+                          >
+                          <div class="m-block m-mark">
+                            <svg class="m-icon" viewBox="0 0 16 16">
+                              <path
+                                d="M8 1.8 13.5 5v6L8 14.2 2.5 11V5z M2.5 5 8 8.2 13.5 5 M8 8.2v6"
+                              /></svg
+                            ><b>Win highlight</b><em>mark</em>
+                          </div>
+                          <div class="m-block m-play">
+                            <svg class="m-icon" viewBox="0 0 16 16">
+                              <path
+                                d="M6 11.5V3.5l6-1.2v8 M6 11.5a1.8 1.5 0 1 1-3.6 0 1.8 1.5 0 0 1 3.6 0z M12 10.3a1.8 1.5 0 1 1-3.6 0 1.8 1.5 0 0 1 3.6 0z"
+                              /></svg
+                            ><b>Line win</b><em>play</em>
+                          </div>
+                        </div>
+                        <span class="m-start m-start-2"
+                          ><svg class="m-icon" viewBox="0 0 16 16">
+                            <path d="M9 1.8 4 9h3.5L7 14.2 12 7H8.5z" /></svg
+                          >award applied</span
+                        >
+                        <div class="m-block m-count-to">
+                          <svg class="m-icon" viewBox="0 0 16 16">
+                            <path
+                              d="M8 1.8 13.5 5v6L8 14.2 2.5 11V5z M2.5 5 8 8.2 13.5 5 M8 8.2v6"
+                            /></svg
+                          ><b>Counter</b><em>count to</em>
+                        </div>
+                      </div>
+                      <div class="scn-board m-board">
+                        <svg viewBox="0 8 320 166">
+                          <use href="#art-background" />
+                          <g transform="translate(52 158) scale(0.8)">
+                            <use href="#art-light" class="scn-flicker" />
+                            <use href="#art-lantern" />
+                          </g>
+                          <g transform="translate(272 158) scale(0.8)">
+                            <use href="#art-light" class="scn-flicker" />
+                            <use href="#art-lantern" />
+                          </g>
+                          <use href="#art-well" />
+                          <use href="#m-cells" />
+                          <g clip-path="url(#m-well)">
+                            <g transform="translate(114.5 70.4)">
+                              <g class="scene-style-5 m-reel m-spin-1">
+                                <g transform="translate(0 0.0)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 28.4)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 56.8)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 85.2)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 113.6)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 142.0)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 170.4)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 198.8)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 227.2)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 255.6)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 284.0)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                              </g>
+                            </g>
+                            <g transform="translate(137.1 70.4)">
+                              <g class="scene-style-6 m-reel m-spin-1">
+                                <g transform="translate(0 0.0)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 28.4)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 56.8)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 85.2)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 113.6)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 142.0)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 170.4)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 198.8)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 227.2)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 255.6)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 284.0)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 312.4)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 340.8)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 369.2)">
+                                  <use href="#sym-moon" />
+                                </g>
+                              </g>
+                            </g>
+                            <g transform="translate(159.7 70.4)">
+                              <g class="scene-style-7 m-reel m-spin-1">
+                                <g transform="translate(0 0.0)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 28.4)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 56.8)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 85.2)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 113.6)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 142.0)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 170.4)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 198.8)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 227.2)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 255.6)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 284.0)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 312.4)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 340.8)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 369.2)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 397.6)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 426.0)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 454.4)">
+                                  <use href="#sym-sun" />
+                                </g>
+                              </g>
+                            </g>
+                            <g transform="translate(182.3 70.4)">
+                              <g class="scene-style-8 m-reel m-spin-1">
+                                <g transform="translate(0 0.0)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 28.4)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 56.8)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 85.2)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 113.6)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 142.0)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 170.4)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 198.8)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 227.2)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 255.6)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 284.0)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 312.4)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 340.8)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 369.2)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 397.6)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 426.0)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 454.4)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 482.8)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 511.2)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 539.6)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                              </g>
+                            </g>
+                            <g transform="translate(204.9 70.4)">
+                              <g class="scene-style-9 m-reel m-spin-1">
+                                <g transform="translate(0 0.0)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 28.4)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 56.8)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 85.2)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 113.6)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 142.0)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 170.4)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 198.8)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 227.2)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 255.6)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 284.0)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 312.4)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 340.8)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 369.2)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 397.6)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 426.0)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 454.4)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 482.8)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 511.2)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 539.6)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 568.0)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 596.4)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 624.8)">
+                                  <use href="#sym-moon" />
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                          <path
+                            class="m-dim"
+                            d="M104.0 57.0h21v26.8h-21zM126.6 57.0h21v26.8h-21zM149.2 57.0h21v26.8h-21zM171.8 57.0h21v26.8h-21zM171.8 85.4h21v26.8h-21zM171.8 113.8h21v26.8h-21zM194.4 57.0h21v26.8h-21zM194.4 85.4h21v26.8h-21zM194.4 113.8h21v26.8h-21z"
+                          />
+                          <g class="m-win m-win-1">
+                            <rect
+                              x="104.0"
+                              y="85.4"
+                              width="21"
+                              height="26.8"
+                              rx="2.4"
+                            />
+                            <rect
+                              x="126.6"
+                              y="85.4"
+                              width="21"
+                              height="26.8"
+                              rx="2.4"
+                            />
+                            <rect
+                              x="149.2"
+                              y="85.4"
+                              width="21"
+                              height="26.8"
+                              rx="2.4"
+                            />
+                          </g>
+                          <g class="m-win m-win-2">
+                            <rect
+                              x="104.0"
+                              y="113.8"
+                              width="21"
+                              height="26.8"
+                              rx="2.4"
+                            />
+                            <rect
+                              x="126.6"
+                              y="113.8"
+                              width="21"
+                              height="26.8"
+                              rx="2.4"
+                            />
+                            <rect
+                              x="149.2"
+                              y="113.8"
+                              width="21"
+                              height="26.8"
+                              rx="2.4"
+                            />
+                          </g>
+                          <use href="#art-frame" />
+                          <rect
+                            class="m-plate"
+                            x="96"
+                            y="154"
+                            width="80"
+                            height="17"
+                            rx="3.5"
+                          />
+                          <text class="m-word" x="103" y="166">WIN</text>
+                          <g class="scene-style-10 m-count">
+                            <text class="scene-style-1" x="169" y="166.4">
+                              0.00
+                            </text>
+                            <text class="scene-style-2" x="169" y="166.4">
+                              0.75
+                            </text>
+                            <text class="scene-style-3" x="169" y="166.4">
+                              2.00
+                            </text>
+                            <text class="scene-style-4" x="169" y="166.4">
+                              3.75
+                            </text>
+                            <text class="scene-style-11" x="169" y="166.4">
+                              5.50
+                            </text>
+                            <text class="scene-style-12" x="169" y="166.4">
+                              7.50
+                            </text>
+                            <text class="scene-style-13" x="169" y="166.4">
+                              9.25
+                            </text>
+                            <text class="scene-style-14" x="169" y="166.4">
+                              10.75
+                            </text>
+                            <text class="scene-style-15" x="169" y="166.4">
+                              11.75
+                            </text>
+                            <text class="scene-style-16" x="169" y="166.4">
+                              12.50
+                            </text>
+                          </g>
+                          <g class="m-spin-button">
+                            <circle cx="206" cy="161.5" r="11.6" />
+                            <path
+                              d="M200.4 161.5a5.6 5.6 0 0 1 10-3.5M211.6 161.5a5.6 5.6 0 0 1-10 3.5M210.8 154.6v3.6h-3.6M201.2 168.4v-3.6h3.6"
+                            />
+                          </g>
+                        </svg>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div
+                  class="car-slide"
+                  data-tab="Rounds"
+                  data-chip="Shown equals settled"
+                  data-title="Scrub a real round, step by step"
+                  data-text="The math recorded it. Step forward or back to any event."
+                >
+                  <div class="scn" data-scene="rounds">
+                    <div class="m-rounds">
+                      <div class="scn-board m-board">
+                        <svg viewBox="0 8 320 166">
+                          <use href="#art-background" />
+                          <g transform="translate(52 158) scale(0.8)">
+                            <use href="#art-light" class="scn-flicker" />
+                            <use href="#art-lantern" />
+                          </g>
+                          <g transform="translate(272 158) scale(0.8)">
+                            <use href="#art-light" class="scn-flicker" />
+                            <use href="#art-lantern" />
+                          </g>
+                          <use href="#art-well" />
+                          <use href="#m-cells" />
+                          <g clip-path="url(#m-well)">
+                            <g transform="translate(114.5 70.4)">
+                              <g class="scene-style-5 m-reel m-spin-1">
+                                <g transform="translate(0 0.0)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 28.4)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 56.8)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 85.2)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 113.6)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 142.0)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 170.4)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 198.8)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 227.2)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 255.6)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 284.0)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                              </g>
+                            </g>
+                            <g transform="translate(137.1 70.4)">
+                              <g class="scene-style-6 m-reel m-spin-1">
+                                <g transform="translate(0 0.0)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 28.4)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 56.8)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 85.2)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 113.6)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 142.0)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 170.4)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 198.8)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 227.2)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 255.6)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 284.0)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 312.4)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 340.8)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 369.2)">
+                                  <use href="#sym-moon" />
+                                </g>
+                              </g>
+                            </g>
+                            <g transform="translate(159.7 70.4)">
+                              <g class="scene-style-7 m-reel m-spin-1">
+                                <g transform="translate(0 0.0)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 28.4)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 56.8)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 85.2)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 113.6)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 142.0)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 170.4)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 198.8)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 227.2)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 255.6)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 284.0)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 312.4)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 340.8)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 369.2)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 397.6)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 426.0)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 454.4)">
+                                  <use href="#sym-sun" />
+                                </g>
+                              </g>
+                            </g>
+                            <g transform="translate(182.3 70.4)">
+                              <g class="scene-style-8 m-reel m-spin-1">
+                                <g transform="translate(0 0.0)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 28.4)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 56.8)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 85.2)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 113.6)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 142.0)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 170.4)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 198.8)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 227.2)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 255.6)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 284.0)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 312.4)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 340.8)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 369.2)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 397.6)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 426.0)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 454.4)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 482.8)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 511.2)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 539.6)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                              </g>
+                            </g>
+                            <g transform="translate(204.9 70.4)">
+                              <g class="scene-style-9 m-reel m-spin-1">
+                                <g transform="translate(0 0.0)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 28.4)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 56.8)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 85.2)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 113.6)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 142.0)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 170.4)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 198.8)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 227.2)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 255.6)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 284.0)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 312.4)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 340.8)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 369.2)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 397.6)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 426.0)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 454.4)">
+                                  <use href="#sym-moon" />
+                                </g>
+                                <g transform="translate(0 482.8)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 511.2)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 539.6)">
+                                  <use href="#sym-sun" />
+                                </g>
+                                <g transform="translate(0 568.0)">
+                                  <use href="#sym-gem" />
+                                </g>
+                                <g transform="translate(0 596.4)">
+                                  <use href="#sym-leaf" />
+                                </g>
+                                <g transform="translate(0 624.8)">
+                                  <use href="#sym-moon" />
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                          <path
+                            class="m-dim"
+                            d="M104.0 57.0h21v26.8h-21zM126.6 57.0h21v26.8h-21zM149.2 57.0h21v26.8h-21zM171.8 57.0h21v26.8h-21zM171.8 85.4h21v26.8h-21zM171.8 113.8h21v26.8h-21zM194.4 57.0h21v26.8h-21zM194.4 85.4h21v26.8h-21zM194.4 113.8h21v26.8h-21z"
+                          />
+                          <g class="m-win m-win-1">
+                            <rect
+                              x="104.0"
+                              y="85.4"
+                              width="21"
+                              height="26.8"
+                              rx="2.4"
+                            />
+                            <rect
+                              x="126.6"
+                              y="85.4"
+                              width="21"
+                              height="26.8"
+                              rx="2.4"
+                            />
+                            <rect
+                              x="149.2"
+                              y="85.4"
+                              width="21"
+                              height="26.8"
+                              rx="2.4"
+                            />
+                          </g>
+                          <g class="m-win m-win-2">
+                            <rect
+                              x="104.0"
+                              y="113.8"
+                              width="21"
+                              height="26.8"
+                              rx="2.4"
+                            />
+                            <rect
+                              x="126.6"
+                              y="113.8"
+                              width="21"
+                              height="26.8"
+                              rx="2.4"
+                            />
+                            <rect
+                              x="149.2"
+                              y="113.8"
+                              width="21"
+                              height="26.8"
+                              rx="2.4"
+                            />
+                          </g>
+                          <use href="#art-frame" />
+                          <rect
+                            class="m-plate"
+                            x="96"
+                            y="154"
+                            width="80"
+                            height="17"
+                            rx="3.5"
+                          />
+                          <text class="m-word" x="103" y="166">WIN</text>
+                          <g class="m-count">
+                            <text x="169" y="166.4" class="m-not-yet">
+                              0.00
+                            </text>
+                            <text x="169" y="166.4" class="m-now">12.50</text>
+                          </g>
+                          <g class="m-spin-button">
+                            <circle cx="206" cy="161.5" r="11.6" />
+                            <path
+                              d="M200.4 161.5a5.6 5.6 0 0 1 10-3.5M211.6 161.5a5.6 5.6 0 0 1-10 3.5M210.8 154.6v3.6h-3.6M201.2 168.4v-3.6h3.6"
+                            />
+                          </g>
+                        </svg>
+                      </div>
+                      <div class="m-model">
+                        <span></span><span>Win</span><span>Balance</span
+                        ><span>Settled</span><b>12.50</b><b>1,011.50</b
+                        ><span>Shown</span
+                        ><b class="m-shown"><s>0.00</s><em>12.50</em></b
+                        ><b class="m-shown"><s>999.00</s><em>1,011.50</em></b>
+                      </div>
+                      <div class="m-track">
+                        <span class="m-mode">Base game</span>
+                        <ol>
+                          <li class="scene-style-1">
+                            <svg class="m-icon" viewBox="0 0 16 16">
+                              <path
+                                d="M8 8v.01 M5.2 10.8a4 4 0 0 1 0-5.6 M10.8 5.2a4 4 0 0 1 0 5.6 M3.2 12.8a6.8 6.8 0 0 1 0-9.6 M12.8 3.2a6.8 6.8 0 0 1 0 9.6"
+                              /></svg
+                            ><b>begin</b>
+                          </li>
+                          <li class="scene-style-2">
+                            <svg class="m-icon" viewBox="0 0 16 16">
+                              <path
+                                d="M3.5 8a4.5 4.5 0 0 1 8-2.8 M12.5 8a4.5 4.5 0 0 1-8 2.8 M11.5 2.5v2.7H8.8 M4.5 13.5v-2.7h2.7"
+                              /></svg
+                            ><b>spin</b>
+                          </li>
+                          <li class="scene-style-3">
+                            <svg class="m-icon" viewBox="0 0 16 16">
+                              <path
+                                d="M8 1.5v3 M8 11.5v3 M1.5 8h3 M11.5 8h3 M8 4.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z"
+                              /></svg
+                            ><b>draw</b>
+                          </li>
+                          <li class="scene-style-4">
+                            <svg class="m-icon" viewBox="0 0 16 16">
+                              <path
+                                d="M2.5 3h11v10h-11z M6.2 3v10 M9.8 3v10 M2.5 6.3h11 M2.5 9.7h11"
+                              /></svg
+                            ><b>grid</b>
+                          </li>
+                          <li class="scene-style-11">
+                            <svg class="m-icon" viewBox="0 0 16 16">
+                              <path
+                                d="M4 13.5V2.5 M4 3h8l-2 2.75L12 8.5H4"
+                              /></svg
+                            ><b>wins</b>
+                          </li>
+                          <li class="scene-style-12">
+                            <svg class="m-icon" viewBox="0 0 16 16">
+                              <path d="M8 3.5v9 M3.5 8h9" /></svg
+                            ><b>award</b>
+                          </li>
+                          <li class="scene-style-13">
+                            <svg class="m-icon" viewBox="0 0 16 16">
+                              <path d="M3.5 8.5 6.5 11.5 12.5 4.5" /></svg
+                            ><b>end</b>
+                          </li>
+                          <i class="m-here"></i>
+                        </ol>
+                        <div class="m-scrub">
+                          <i><u></u></i
+                          ><svg class="m-hand" viewBox="0 0 13 18">
+                            <path
+                              class="scn-pointer"
+                              d="M0 0V15.4L4.1 11.7L6.8 17.6L9.6 16.3L7 10.6H12.4Z"
+                            />
+                          </svg>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="car-foot">
+                <div class="car-captions">
+                  <div class="car-caption" aria-live="off" aria-atomic="true">
+                    <strong>Assemble the game from modules</strong>
+                    <span
+                      >Reels, wins and controls each take hold of their part of
+                      the scene.</span
+                    >
+                  </div>
+                  <div class="car-caption-space" aria-hidden="true">
+                    <strong>Assemble the game from modules</strong
+                    ><span
+                      >Reels, wins and controls each take hold of their part of
+                      the scene.</span
+                    >
+                  </div>
+                  <div class="car-caption-space" aria-hidden="true">
+                    <strong>Tune it while it runs</strong
+                    ><span
+                      >Change a setting and the preview follows at once, with
+                      undo.</span
+                    >
+                  </div>
+                  <div class="car-caption-space" aria-hidden="true">
+                    <strong>Every event gets an answer</strong
+                    ><span
+                      >Blocks say what happens: mark each win, then count it
+                      up.</span
+                    >
+                  </div>
+                  <div class="car-caption-space" aria-hidden="true">
+                    <strong>Scrub a real round, step by step</strong
+                    ><span
+                      >The math recorded it. Step forward or back to any
+                      event.</span
+                    >
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  class="button button-secondary car-playback"
+                  aria-label="Pause carousel"
+                  disabled
+                >
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M8 5v14M16 5v14"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.8"
+                      stroke-linecap="round"
+                    />
+                  </svg></button
+                ><span id="car-reason" hidden
+                  >Playback is disabled because reduced motion is enabled.</span
+                >
+              </div>
+            </div>
+            <div
+              class="car-tabs"
+              role="tablist"
+              aria-label="Feature highlights"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected="true"
+                tabindex="0"
+                id="car-tab-0"
+                class="car-tab"
+                aria-controls="car-panel"
+              >
+                <span class="car-tab-number">01</span> Modules<i
+                  class="car-progress"
+                  aria-hidden="true"
+                ></i></button
+              ><button
+                type="button"
+                role="tab"
+                aria-selected="false"
+                tabindex="-1"
+                id="car-tab-1"
+                class="car-tab"
+                aria-controls="car-panel"
+              >
+                <span class="car-tab-number">02</span> Tune<i
+                  class="car-progress"
+                  aria-hidden="true"
+                ></i></button
+              ><button
+                type="button"
+                role="tab"
+                aria-selected="false"
+                tabindex="-1"
+                id="car-tab-2"
+                class="car-tab"
+                aria-controls="car-panel"
+              >
+                <span class="car-tab-number">03</span> Events<i
+                  class="car-progress"
+                  aria-hidden="true"
+                ></i></button
+              ><button
+                type="button"
+                role="tab"
+                aria-selected="false"
+                tabindex="-1"
+                id="car-tab-3"
+                class="car-tab"
+                aria-controls="car-panel"
+              >
+                <span class="car-tab-number">04</span> Rounds<i
+                  class="car-progress"
+                  aria-hidden="true"
+                ></i>
+              </button>
+            </div>
+          </section>
+        </main>
+        <footer class="sign-in-footer">© 2026 Dylan Heyes</footer>
+      </div>
+    </div>
+  </body>
+</html>

@@ -1,0 +1,2493 @@
+<!doctype html>
+<html lang="en" data-theme="animatica">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta
+      name="description"
+      content="Open your scenes or bring a still one to life."
+    />
+    <title>Sign in to Animatica</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="../shared/page.css" />
+    <link rel="stylesheet" href="./scenes.css" />
+    <script type="module" src="../shared/page.ts"></script>
+  </head>
+  <body>
+    <div class="sign-in-page">
+      <header class="sign-in-top">
+        <a class="brand" href="/" aria-label="Animatica Home"
+          ><img
+            class="brand-mark"
+            aria-hidden="true"
+            alt=""
+            width="19"
+            height="19"
+            src="/favicon.svg"
+          />Animatica</a
+        >
+      </header>
+      <div class="sign-in-body">
+        <div class="sign-in-backdrop" aria-hidden="true">
+          <svg
+            viewBox="0 0 2560 220"
+            preserveAspectRatio="xMidYMax slice"
+            focusable="false"
+          >
+            <defs>
+              <radialGradient id="bounce-halo">
+                <stop stop-color="#ff8fb4" stop-opacity=".4" />
+                <stop offset=".35" stop-color="#de6d9d" stop-opacity=".17" />
+                <stop offset="1" stop-color="#7a2148" stop-opacity="0" />
+              </radialGradient>
+              <linearGradient id="bounce-disc" x2="0" y2="1">
+                <stop stop-color="#fff4e6" />
+                <stop offset="1" stop-color="#ffc7d8" />
+              </linearGradient>
+              <radialGradient
+                id="bounce-rim"
+                gradientUnits="userSpaceOnUse"
+                cx="1520"
+                cy="110"
+                r="620"
+              >
+                <stop stop-color="#ffc7d8" stop-opacity=".95" />
+                <stop offset=".3" stop-color="#ff6f9f" stop-opacity=".5" />
+                <stop offset="1" stop-color="#ff6f9f" stop-opacity=".07" />
+              </radialGradient>
+              <radialGradient
+                id="bounce-far"
+                gradientUnits="userSpaceOnUse"
+                cx="1520"
+                cy="100"
+                r="900"
+              >
+                <stop stop-color="#7a2148" />
+                <stop offset=".45" stop-color="#45192d" />
+                <stop offset="1" stop-color="#1f1518" />
+              </radialGradient>
+              <radialGradient
+                id="bounce-middle"
+                gradientUnits="userSpaceOnUse"
+                cx="1520"
+                cy="120"
+                r="900"
+              >
+                <stop stop-color="#4f1a33" />
+                <stop offset=".5" stop-color="#2c161f" />
+                <stop offset="1" stop-color="#191314" />
+              </radialGradient>
+              <linearGradient id="bounce-near" x2="0" y2="1">
+                <stop stop-color="#1e1217" />
+                <stop offset="1" stop-color="#130e10" />
+              </linearGradient>
+            </defs>
+            <ellipse
+              cx="1520"
+              cy="124"
+              rx="620"
+              ry="124"
+              fill="url(#bounce-halo)"
+            />
+            <g>
+              <circle
+                cx="1262"
+                cy="166"
+                r="35"
+                fill="#ff8fb4"
+                fill-opacity=".07"
+                stroke="#ffb3c9"
+                stroke-width="1.25"
+                opacity="0.22"
+              />
+              <circle
+                cx="1316"
+                cy="144"
+                r="35"
+                fill="#ff8fb4"
+                fill-opacity=".07"
+                stroke="#ffb3c9"
+                stroke-width="1.25"
+                opacity="0.34"
+              />
+              <circle
+                cx="1377"
+                cy="126"
+                r="35"
+                fill="#ff8fb4"
+                fill-opacity=".07"
+                stroke="#ffb3c9"
+                stroke-width="1.25"
+                opacity="0.5"
+              />
+              <circle
+                cx="1445"
+                cy="113"
+                r="35"
+                fill="#ff8fb4"
+                fill-opacity=".07"
+                stroke="#ffb3c9"
+                stroke-width="1.25"
+                opacity="0.72"
+              />
+              <circle fill="url(#bounce-disc)" cx="1520" cy="108" r="36" />
+            </g>
+            <g fill="none" stroke="url(#bounce-rim)">
+              <path
+                d="M-120 194Q90 78 300 194Q510 46 720 194Q950 18 1180 194Q1520 -6 1860 194Q2090 22 2320 194Q2540 54 2760 194"
+                opacity=".3"
+              />
+              <path
+                d="M-120 204Q90 88 300 204Q510 56 720 204Q950 28 1180 204Q1520 4 1860 204Q2090 32 2320 204Q2540 64 2760 204"
+                opacity=".5"
+              />
+              <path
+                d="M-120 222Q90 106 300 222Q510 74 720 222Q950 46 1180 222Q1520 22 1860 222Q2090 50 2320 222Q2540 82 2760 222V220H-300Z"
+                fill="url(#bounce-far)"
+                stroke="none"
+              />
+              <path
+                d="M-120 222Q90 106 300 222Q510 74 720 222Q950 46 1180 222Q1520 22 1860 222Q2090 50 2320 222Q2540 82 2760 222"
+                stroke-width="1.5"
+              />
+              <path
+                d="M-260 222Q-40 142 180 222Q410 114 640 222Q860 126 1080 222Q1250 142 1420 222Q1690 98 1960 222Q2190 122 2420 222Q2640 138 2860 222V220H-300Z"
+                fill="url(#bounce-middle)"
+                stroke="none"
+              />
+              <path
+                d="M-260 222Q-40 142 180 222Q410 114 640 222Q860 126 1080 222Q1250 142 1420 222Q1690 98 1960 222Q2190 122 2420 222Q2640 138 2860 222"
+                stroke-width="1.25"
+                opacity=".75"
+              />
+              <path
+                d="M0 192Q640 164 1280 186T2560 180V220H0Z"
+                fill="url(#bounce-near)"
+                stroke="none"
+              />
+              <path d="M0 192Q640 164 1280 186T2560 180" opacity=".45" />
+            </g>
+          </svg>
+        </div>
+        <main class="sign-in-layout">
+          <div class="sign-in-panel ui-panel">
+            <div>
+              <h1 class="sign-in-heading">
+                <span class="sign-in-heading-lead">Sign in to</span>
+                <span class="sign-in-heading-brand">Animatica</span>
+              </h1>
+              <p class="sign-in-lead">
+                Open your scenes or bring a still one to life.
+              </p>
+            </div>
+            <form class="sign-in-form" autocomplete="off" novalidate>
+              <div class="sign-in-field">
+                <label for="sign-in-username">Username</label
+                ><input
+                  id="sign-in-username"
+                  class="ui-field"
+                  autocomplete="off"
+                  data-1p-ignore
+                  data-lpignore="true"
+                  data-bwignore
+                  autocapitalize="none"
+                  spellcheck="false"
+                  maxlength="64"
+                />
+              </div>
+              <div class="sign-in-field">
+                <label for="sign-in-password">Password</label
+                ><input
+                  id="sign-in-password"
+                  class="ui-field"
+                  type="password"
+                  autocomplete="off"
+                  data-1p-ignore
+                  data-lpignore="true"
+                  data-bwignore
+                />
+              </div>
+              <p
+                id="login-error"
+                class="ui-field-error"
+                role="alert"
+                aria-atomic="true"
+              ></p>
+              <button
+                type="button"
+                class="button button-primary sign-in-submit"
+              >
+                Sign in
+              </button>
+            </form>
+          </div>
+          <section
+            class="sign-in-carousel"
+            aria-roledescription="carousel"
+            aria-label="Animatica feature highlights"
+          >
+            <div id="car-panel" role="tabpanel" aria-labelledby="car-tab-0">
+              <div class="car-head">
+                <span class="car-eyebrow">01 · Describe</span
+                ><span class="car-chip">4 versions made</span>
+              </div>
+              <div class="car-stage" aria-hidden="true">
+                <svg class="scn-art" width="0" height="0" focusable="false">
+                  <defs>
+                    <linearGradient id="art-sky" x2="0" y2="1">
+                      <stop offset="0" stop-color="#1c1230" />
+                      <stop offset="0.34" stop-color="#4d2048" />
+                      <stop offset="0.58" stop-color="#a93f6c" />
+                      <stop offset="0.8" stop-color="#ffb0a6" />
+                    </linearGradient>
+                    <radialGradient id="art-halo">
+                      <stop
+                        offset="0"
+                        stop-color="#ffe4dc"
+                        stop-opacity="0.85"
+                      />
+                      <stop
+                        offset="0.4"
+                        stop-color="#ff9db4"
+                        stop-opacity="0.34"
+                      />
+                      <stop offset="1" stop-color="#ff6f9f" stop-opacity="0" />
+                    </radialGradient>
+                    <linearGradient id="art-disc" x2="0" y2="1">
+                      <stop offset="0" stop-color="#fff4e6" />
+                      <stop offset="1" stop-color="#ffc7d8" />
+                    </linearGradient>
+                    <linearGradient id="art-far" x2="0" y2="1">
+                      <stop offset="0" stop-color="#7a2148" />
+                      <stop offset="0.5" stop-color="#b04b78" />
+                    </linearGradient>
+                    <linearGradient id="art-middle" x2="0" y2="1">
+                      <stop offset="0" stop-color="#4a1533" />
+                      <stop offset="0.6" stop-color="#7a2a50" />
+                    </linearGradient>
+                    <linearGradient id="art-near" x2="0" y2="1">
+                      <stop offset="0" stop-color="#2a0f20" />
+                      <stop offset="1" stop-color="#170912" />
+                    </linearGradient>
+                    <linearGradient id="art-gilt" x2="0" y2="1">
+                      <stop offset="0" stop-color="#ffdccb" />
+                      <stop offset="0.3" stop-color="#dd7f8f" />
+                      <stop offset="1" stop-color="#6c2342" />
+                    </linearGradient>
+                    <linearGradient id="art-post">
+                      <stop offset="0" stop-color="#5c1f38" />
+                      <stop offset="0.45" stop-color="#d3758a" />
+                      <stop offset="1" stop-color="#5c1f38" />
+                    </linearGradient>
+                    <linearGradient id="art-stone">
+                      <stop offset="0" stop-color="#4b3240" />
+                      <stop offset="0.42" stop-color="#b8919f" />
+                      <stop offset="1" stop-color="#3a2431" />
+                    </linearGradient>
+                    <linearGradient id="art-flame" x2="0" y2="1">
+                      <stop offset="0" stop-color="#fff1d2" />
+                      <stop offset="1" stop-color="#ffa463" />
+                    </linearGradient>
+                    <radialGradient id="art-glow">
+                      <stop
+                        offset="0"
+                        stop-color="#ffd0a0"
+                        stop-opacity="0.75"
+                      />
+                      <stop
+                        offset="0.45"
+                        stop-color="#ff8f7c"
+                        stop-opacity="0.24"
+                      />
+                      <stop offset="1" stop-color="#ff8f7c" stop-opacity="0" />
+                    </radialGradient>
+                    <radialGradient id="art-shadow">
+                      <stop
+                        offset="0"
+                        stop-color="#05020a"
+                        stop-opacity="0.8"
+                      />
+                      <stop offset="1" stop-color="#05020a" stop-opacity="0" />
+                    </radialGradient>
+                    <linearGradient id="sym-gold" x2="0" y2="1">
+                      <stop offset="0" stop-color="#ffe9ae" />
+                      <stop offset="1" stop-color="#e39a3c" />
+                    </linearGradient>
+                    <g id="sym-sun">
+                      <circle r="7.4" fill="url(#sym-gold)" />
+                      <circle
+                        r="4.6"
+                        fill="none"
+                        stroke="#a8622a"
+                        stroke-width=".9"
+                      />
+                    </g>
+                    <path
+                      id="sym-moon"
+                      d="M3.4-7.2A7.6 7.6 0 1 0 6.6 4.2A6.4 6.4 0 0 1 3.4-7.2Z"
+                      fill="#f6dfe6"
+                    />
+                    <g id="sym-leaf">
+                      <path
+                        d="M-6.4 6.2C-7.4-2.6-1.6-7.6 7-7.4C7.6 1.4 2.4 7.2-6.4 6.2Z"
+                        fill="#d85a86"
+                      />
+                      <path
+                        d="M-6 6L4-4.4"
+                        stroke="#ffc2d2"
+                        stroke-width=".9"
+                      />
+                    </g>
+                    <g id="sym-gem">
+                      <path
+                        d="M-7.4-2L-3.8-7H3.8L7.4-2L0 7.6Z"
+                        fill="#ff6f9f"
+                      />
+                      <path
+                        d="M-7.4-2H7.4M-3-2L0 7.6L3-2L0-7Z"
+                        fill="none"
+                        stroke="#ffdbe6"
+                        stroke-width=".7"
+                      />
+                    </g>
+                    <g id="art-background">
+                      <path fill="url(#art-sky)" d="M0 0H384V180H0Z" />
+                      <g fill="#ffe9ea">
+                        <circle cx="24" cy="18" r=".9" />
+                        <circle cx="62" cy="34" r=".6" />
+                        <circle cx="104" cy="14" r=".8" />
+                        <circle cx="146" cy="10" r=".6" />
+                        <circle cx="186" cy="20" r=".9" />
+                        <circle cx="226" cy="12" r=".6" />
+                        <circle cx="262" cy="30" r=".7" />
+                        <circle cx="308" cy="16" r=".8" />
+                        <circle cx="12" cy="48" r=".6" />
+                        <circle cx="82" cy="52" r=".5" />
+                      </g>
+                      <circle cx="282" cy="82" r="62" fill="url(#art-halo)" />
+                      <circle cx="282" cy="80" r="19" fill="url(#art-disc)" />
+                      <g fill="#ffc0c4" opacity=".5">
+                        <rect x="238" y="66" width="46" height="2.4" rx="1.2" />
+                        <rect x="262" y="72" width="44" height="1.8" rx=".9" />
+                        <rect x="16" y="58" width="52" height="2" rx="1" />
+                        <rect x="44" y="64" width="34" height="1.6" rx=".8" />
+                      </g>
+                      <path
+                        fill="url(#art-far)"
+                        d="M0 112C32 92 66 86 100 98C140 112 190 104 224 95C262 85 292 90 320 82S368 74 384 78V180H0Z"
+                      />
+                      <g fill="#3a1129">
+                        <path
+                          d="M39 66h2l1 8h-4zM29 82Q36 79 38 73h4Q44 79 51 82L49 84H31ZM27 97Q34 94 36 89h8Q46 94 53 97L51 99H29ZM25 112Q32 109 34 104h12Q48 109 55 112L53 114H27Z"
+                        />
+                        <path
+                          d="M34 84h12v7H34zM32 99h16v7H32zM30 114h20v12H30z"
+                        />
+                      </g>
+                      <path
+                        d="M38 86h4v3h-4zM37 101h6v3.4h-6zM37 117h6v7h-6z"
+                        fill="#ffd9a3"
+                      />
+                      <path
+                        fill="url(#art-middle)"
+                        d="M0 138C40 118 82 120 122 133C170 148 220 140 258 125C286 114 306 116 320 121S364 136 384 130V180H0Z"
+                      />
+                      <path
+                        fill="url(#art-near)"
+                        d="M0 160C50 146 110 150 160 156C220 163 276 152 320 147S368 144 384 146V180H0Z"
+                      />
+                      <path
+                        d="M0 160C50 146 110 150 160 156C220 163 276 152 320 147S368 144 384 146"
+                        fill="none"
+                        stroke="#ff8fb4"
+                        stroke-opacity=".55"
+                      />
+                    </g>
+                    <path
+                      id="art-well"
+                      fill="#1a0a14"
+                      d="M101 54H219V143H101Z"
+                    />
+                    <g id="art-frame">
+                      <path
+                        fill="url(#art-post)"
+                        d="M90 46h12v104H90zM218 46h12v104h-12z"
+                      />
+                      <path fill="url(#art-gilt)" d="M86 142H234V151H86Z" />
+                      <path
+                        fill="url(#art-gilt)"
+                        d="M76 39C104 36 130 27 160 23C190 27 216 36 244 39C240 43 238 46 237 50H83C82 46 80 43 76 39Z"
+                      />
+                      <path
+                        d="M84 44.4C110 41 134 33 160 29C186 33 210 41 236 44.4"
+                        fill="none"
+                        stroke="#fff"
+                        stroke-opacity=".5"
+                        stroke-width=".9"
+                      />
+                      <path
+                        d="M102 54H218V142H102Z"
+                        fill="none"
+                        stroke="#ffdccb"
+                        stroke-width="1.1"
+                      />
+                      <g fill="#ffe3d6">
+                        <path
+                          d="M96 62l3 5-3 5-3-5zM96 92l3 5-3 5-3-5zM96 122l3 5-3 5-3-5zM224 62l3 5-3 5-3-5zM224 92l3 5-3 5-3-5zM224 122l3 5-3 5-3-5z"
+                        />
+                      </g>
+                      <path
+                        d="M150 27L160 14L170 27L160 38Z"
+                        fill="#7a2148"
+                        stroke="#ffdccb"
+                      />
+                      <circle cx="160" cy="26" r="4.4" fill="url(#art-disc)" />
+                    </g>
+                    <g id="art-light">
+                      <ellipse rx="24" ry="5" fill="url(#art-shadow)" />
+                      <circle cy="-50" r="46" fill="url(#art-glow)" />
+                    </g>
+                    <g id="art-lantern">
+                      <path
+                        fill="url(#art-stone)"
+                        d="M-15 0L-12-6H12L15 0ZM-10-6V-10H10V-6ZM-5-10L-4-33H4L5-10ZM-13-33L-17-39H17L13-33Z"
+                      />
+                      <path fill="url(#art-flame)" d="M-12-58H12V-39H-12Z" />
+                      <path
+                        d="M-12-58V-39M-4-58V-39M4-58V-39M12-58V-39M-12-49H12"
+                        fill="none"
+                        stroke="#3a2431"
+                        stroke-width="1.7"
+                      />
+                      <path
+                        fill="url(#art-stone)"
+                        d="M-24-55C-15-59-9-66-6-73H6C9-66 15-59 24-55L21-52H-21ZM-3.6-73C-5-79-2-81 0-87C2-81 5-79 3.6-73Z"
+                      />
+                      <path
+                        d="M-22-55.4C-14-59-8-66-5.4-72.4"
+                        fill="none"
+                        stroke="#fff"
+                        stroke-opacity=".45"
+                      />
+                    </g>
+                    <radialGradient id="cat-fur" cx=".38" cy=".3" r=".8">
+                      <stop stop-color="#fffaf3" />
+                      <stop offset=".6" stop-color="#ffe6df" />
+                      <stop offset="1" stop-color="#e3a4b0" />
+                    </radialGradient>
+                    <g id="cat-tail" fill="none" stroke-linecap="round">
+                      <path
+                        d="M27 -9C50 -5 60 -24 50 -42"
+                        stroke="#d995a4"
+                        stroke-width="13"
+                      />
+                      <path
+                        d="M27 -9C50 -5 60 -24 50 -42"
+                        stroke="#ffe3dc"
+                        stroke-width="10"
+                      />
+                      <path
+                        d="M53 -31C53 -35 52 -39 50 -42"
+                        stroke="#d5637f"
+                        stroke-width="10"
+                      />
+                    </g>
+                    <g id="cat-body">
+                      <path
+                        d="M-33 -3C-47 -18 -42 -52 -24 -67H24C42 -52 47 -18 33 -3C18 5 -18 5 -33 -3Z"
+                        fill="url(#cat-fur)"
+                      />
+                      <path
+                        d="M-41 -26C-41 -44 -36 -58 -24 -67H-15C-24 -55 -30 -42 -41 -26Z"
+                        fill="#e58a9f"
+                      />
+                      <ellipse
+                        cy="-25"
+                        rx="21"
+                        ry="21"
+                        fill="#fffaf4"
+                        opacity=".75"
+                      />
+                      <path
+                        d="M-29 -1a13 7 0 0 1 25 0zM4 -1a13 7 0 0 1 25 0z"
+                        fill="#fff6ef"
+                        stroke="#dc9cab"
+                        stroke-width="1.2"
+                      />
+                      <path
+                        d="M-20 -5v3M-14 -5v3M13 -5v3M19 -5v3"
+                        stroke="#dc9cab"
+                        stroke-width="1.2"
+                        stroke-linecap="round"
+                      />
+                    </g>
+                    <g id="cat-head">
+                      <path
+                        d="M-37 -86C-38 -96 -35 -104 -31 -109L-33 -127C-33 -131 -29 -132 -26 -129L-13 -116C-5 -118 5 -118 13 -116L26 -129C29 -132 33 -131 33 -127L31 -109C35 -104 38 -96 37 -86C36 -68 20 -59 0 -59C-20 -59 -36 -68 -37 -86Z"
+                        fill="url(#cat-fur)"
+                      />
+                      <path
+                        d="M7 -117.4L13 -116L26 -129C29 -132 33 -131 33 -127L31 -109C35 -104 38 -96 37 -88C24 -88 12 -100 7 -117.4Z"
+                        fill="#e58a9f"
+                      />
+                      <path
+                        d="M-28 -123L-27 -111L-17 -116ZM28 -123L27 -111L17 -116Z"
+                        fill="#b84a6b"
+                      />
+                      <g fill="#ff9db6" opacity=".55">
+                        <circle cx="-23" cy="-79" r="5.4" />
+                        <circle cx="23" cy="-79" r="5.4" />
+                      </g>
+                      <g
+                        fill="none"
+                        stroke="#43182b"
+                        stroke-width="2.6"
+                        stroke-linecap="round"
+                      >
+                        <path d="M-20 -87q6 -7.5 12 0M8 -87q6 -7.5 12 0" />
+                        <path
+                          d="M-6 -76q3 4.4 6 0q3 4.4 6 0"
+                          stroke-width="2"
+                        />
+                      </g>
+                      <path d="M-3 -81.4h6l-3 3.4z" fill="#d5637f" />
+                      <path
+                        d="M-27 -83l-13 -2M-27 -78l-13 2M27 -83l13 -2M27 -78l13 2"
+                        stroke="#c98796"
+                        stroke-width="1"
+                        stroke-linecap="round"
+                      />
+                    </g>
+                    <g id="cat-collar">
+                      <path
+                        d="M-25 -65Q0 -51 25 -65L25 -58Q0 -44 -25 -58Z"
+                        fill="#c2336b"
+                      />
+                      <circle
+                        cy="-49"
+                        r="6"
+                        fill="#ffcf73"
+                        stroke="#a65c26"
+                        stroke-width="1"
+                      />
+                      <path
+                        d="M-5 -50h10M0 -48v4"
+                        stroke="#a65c26"
+                        stroke-width="1.1"
+                      />
+                    </g>
+                    <g id="cat-arm" fill="none" stroke-linecap="round">
+                      <path
+                        d="M0 0C13 -5 19 -17 18 -34"
+                        stroke="#d995a4"
+                        stroke-width="20"
+                      />
+                      <path
+                        d="M0 0C13 -5 19 -17 18 -34"
+                        stroke="#ffeee7"
+                        stroke-width="17"
+                      />
+                      <circle
+                        cx="17"
+                        cy="-43"
+                        r="12"
+                        fill="#fff6ef"
+                        stroke="#d995a4"
+                        stroke-width="1.5"
+                      />
+                      <ellipse
+                        cx="17"
+                        cy="-41"
+                        rx="4.6"
+                        ry="3.8"
+                        fill="#f28fac"
+                      />
+                      <g fill="#f28fac">
+                        <circle cx="10.4" cy="-46.6" r="1.8" />
+                        <circle cx="15" cy="-49.6" r="1.8" />
+                        <circle cx="20.4" cy="-49.4" r="1.8" />
+                        <circle cx="24.6" cy="-46" r="1.8" />
+                      </g>
+                    </g>
+                    <g id="cat-hold">
+                      <g transform="translate(16 28) rotate(-8)">
+                        <ellipse
+                          rx="12.5"
+                          ry="18"
+                          fill="url(#sym-gold)"
+                          stroke="#a8622a"
+                          stroke-width="1.3"
+                        />
+                        <ellipse
+                          rx="8.6"
+                          ry="13.6"
+                          fill="none"
+                          stroke="#b8702f"
+                          stroke-width=".9"
+                        />
+                        <path
+                          d="M-3.6 -5h7.2M-3.6 0h7.2M0 -9V8"
+                          stroke="#a8622a"
+                          stroke-width="1.4"
+                          stroke-linecap="round"
+                        />
+                      </g>
+                      <g fill="none" stroke-linecap="round">
+                        <path
+                          d="M0 0C-7 13 -1 24 12 27"
+                          stroke="#d995a4"
+                          stroke-width="18"
+                        />
+                        <path
+                          d="M0 0C-7 13 -1 24 12 27"
+                          stroke="#ffeee7"
+                          stroke-width="15"
+                        />
+                      </g>
+                      <circle
+                        cx="13"
+                        cy="27"
+                        r="9.6"
+                        fill="#fff6ef"
+                        stroke="#d995a4"
+                        stroke-width="1.3"
+                      />
+                    </g>
+                    <radialGradient id="an-spot">
+                      <stop stop-color="#de6d9d" stop-opacity=".34" />
+                      <stop offset="1" stop-color="#de6d9d" stop-opacity="0" />
+                    </radialGradient>
+                    <g id="an-bell">
+                      <path
+                        d="M-4 -13C-7 -19 -3 -23 0 -19C3 -23 7 -19 4 -13Z"
+                        fill="#c2336b"
+                      />
+                      <circle
+                        r="14"
+                        fill="url(#sym-gold)"
+                        stroke="#a8622a"
+                        stroke-width="1.4"
+                      />
+                      <path
+                        d="M-13.6 -2H13.6M-13.6 1.4H13.6"
+                        stroke="#a8622a"
+                        stroke-width="1.1"
+                      />
+                      <circle cy="7" r="2.6" fill="#6b3218" />
+                      <path d="M0 7V13.4" stroke="#6b3218" stroke-width="1.8" />
+                      <path
+                        d="M-9 -6C-7 -10 -3 -11.4 0 -11.4"
+                        stroke="#fff8e2"
+                        stroke-width="2"
+                        fill="none"
+                        stroke-linecap="round"
+                        opacity=".8"
+                      />
+                    </g>
+                    <g id="an-koban">
+                      <ellipse
+                        rx="6"
+                        ry="8.4"
+                        fill="url(#sym-gold)"
+                        stroke="#9c5a22"
+                        stroke-width=".9"
+                      />
+                      <path
+                        d="M-2.2 -2.6h4.4M-2.2 .4h4.4M0 -5V4"
+                        stroke="#a8622a"
+                        stroke-width=".9"
+                        stroke-linecap="round"
+                      />
+                    </g>
+                    <g id="an-sign">
+                      <path
+                        d="M-78 -19Q0 -33 78 -19L83 18Q0 31 -83 18Z"
+                        fill="url(#an-sign-face)"
+                        stroke="#ffdccb"
+                        stroke-width="2.6"
+                        stroke-linejoin="round"
+                      />
+                      <path
+                        d="M-72 -14.6Q0 -27.6 72 -14.6L76.4 13.8Q0 25.6 -76.4 13.8Z"
+                        fill="none"
+                        stroke="#ffb0c6"
+                        stroke-opacity=".6"
+                        stroke-width=".9"
+                      />
+                      <text
+                        text-anchor="middle"
+                        y="10.6"
+                        font-size="31"
+                        font-weight="900"
+                        letter-spacing="1"
+                        fill="#fff4e6"
+                        stroke="#4a0f2c"
+                        stroke-width="3.4"
+                        paint-order="stroke"
+                        stroke-linejoin="round"
+                      >
+                        BIG WIN
+                      </text>
+                    </g>
+                    <linearGradient id="an-sign-face" x2="0" y2="1">
+                      <stop stop-color="#e2578b" />
+                      <stop offset="1" stop-color="#7a2148" />
+                    </linearGradient>
+                  </defs>
+                </svg>
+                <div
+                  class="car-slide on"
+                  data-tab="Describe"
+                  data-chip="4 versions made"
+                  data-title="Say how it should move"
+                  data-text="Write the motion in your own words, then keep the best of four."
+                >
+                  <div class="scn" data-scene="describe">
+                    <div class="an-describe">
+                      <div class="an-ask">
+                        <p>
+                          <b><i class="scene-style-1">A</i></b>
+                          <b
+                            ><i class="scene-style-2">s</i
+                            ><i class="scene-style-3">l</i
+                            ><i class="scene-style-4">o</i
+                            ><i class="scene-style-5">w</i></b
+                          >
+                          <b
+                            ><i class="scene-style-6">w</i
+                            ><i class="scene-style-7">a</i
+                            ><i class="scene-style-8">v</i
+                            ><i class="scene-style-9">e</i></b
+                          >
+                          <b
+                            ><i class="scene-style-10">h</i
+                            ><i class="scene-style-11">e</i
+                            ><i class="scene-style-12">l</i
+                            ><i class="scene-style-13">l</i
+                            ><i class="scene-style-14">o</i
+                            ><i class="scene-style-15">,</i></b
+                          >
+                          <b
+                            ><i class="scene-style-16">t</i
+                            ><i class="scene-style-17">h</i
+                            ><i class="scene-style-18">e</i
+                            ><i class="scene-style-19">n</i></b
+                          >
+                          <b
+                            ><i class="scene-style-20">s</i
+                            ><i class="scene-style-21">e</i
+                            ><i class="scene-style-22">t</i
+                            ><i class="scene-style-23">t</i
+                            ><i class="scene-style-24">l</i
+                            ><i class="scene-style-25">e</i></b
+                          ><u></u>
+                        </p>
+                        <span class="scn-button an-make">Make 4</span>
+                      </div>
+                      <div class="an-versions">
+                        <div class="scene-style-1 an-version an-picked">
+                          <svg
+                            viewBox="-64 -140 128 150"
+                            preserveAspectRatio="xMidYMax meet"
+                          >
+                            <circle cy="-72" r="64" fill="url(#an-spot)" />
+                            <g class="cat v-gentle">
+                              <ellipse
+                                rx="44"
+                                ry="6"
+                                cy="1"
+                                fill="url(#art-shadow)"
+                              />
+                              <g class="cat-all">
+                                <use href="#cat-tail" />
+                                <use href="#cat-body" />
+                                <g transform="translate(-26,-53)">
+                                  <use href="#cat-hold" />
+                                </g>
+                                <use href="#cat-collar" />
+                                <g transform="translate(0,-62)">
+                                  <g class="cat-head">
+                                    <g transform="translate(0 62)">
+                                      <use href="#cat-head" />
+                                    </g>
+                                  </g>
+                                </g>
+                                <g transform="translate(25,-55)">
+                                  <use
+                                    href="#cat-arm"
+                                    class="an-echo"
+                                    transform="rotate(-34)"
+                                  />
+                                  <use
+                                    href="#cat-arm"
+                                    class="an-echo"
+                                    transform="rotate(-17)"
+                                  />
+                                  <g class="cat-arm"><use href="#cat-arm" /></g>
+                                </g>
+                              </g>
+                            </g>
+                          </svg>
+                          <span><strong>Gentle</strong><em>1.2 KB</em></span
+                          ><span class="an-mark"
+                            ><svg class="an-icon" viewBox="0 0 16 16">
+                              <path d="M3 8.5l3.2 3.2L13 5" /></svg
+                          ></span>
+                        </div>
+                        <div class="scene-style-26 an-version">
+                          <svg
+                            viewBox="-64 -140 128 150"
+                            preserveAspectRatio="xMidYMax meet"
+                          >
+                            <circle cy="-72" r="64" fill="url(#an-spot)" />
+                            <g class="cat v-big">
+                              <ellipse
+                                rx="44"
+                                ry="6"
+                                cy="1"
+                                fill="url(#art-shadow)"
+                              />
+                              <g class="cat-all">
+                                <use href="#cat-tail" />
+                                <use href="#cat-body" />
+                                <g transform="translate(-26,-53)">
+                                  <use href="#cat-hold" />
+                                </g>
+                                <use href="#cat-collar" />
+                                <g transform="translate(0,-62)">
+                                  <g class="cat-head">
+                                    <g transform="translate(0 62)">
+                                      <use href="#cat-head" />
+                                    </g>
+                                  </g>
+                                </g>
+                                <g transform="translate(25,-55)">
+                                  <use
+                                    href="#cat-arm"
+                                    class="an-echo"
+                                    transform="rotate(96)"
+                                  />
+                                  <use
+                                    href="#cat-arm"
+                                    class="an-echo"
+                                    transform="rotate(62)"
+                                  />
+                                  <use
+                                    href="#cat-arm"
+                                    class="an-echo"
+                                    transform="rotate(30)"
+                                  />
+                                  <g class="cat-arm"><use href="#cat-arm" /></g>
+                                </g>
+                              </g>
+                            </g>
+                          </svg>
+                          <span><strong>Big</strong><em>1.4 KB</em></span>
+                        </div>
+                        <div class="scene-style-2 an-version">
+                          <svg
+                            viewBox="-64 -140 128 150"
+                            preserveAspectRatio="xMidYMax meet"
+                          >
+                            <circle cy="-72" r="64" fill="url(#an-spot)" />
+                            <g class="cat v-shy">
+                              <ellipse
+                                rx="44"
+                                ry="6"
+                                cy="1"
+                                fill="url(#art-shadow)"
+                              />
+                              <g class="cat-all">
+                                <use href="#cat-tail" />
+                                <use href="#cat-body" />
+                                <g transform="translate(-26,-53)">
+                                  <use href="#cat-hold" />
+                                </g>
+                                <use href="#cat-collar" />
+                                <g transform="translate(0,-62)">
+                                  <g class="cat-head">
+                                    <g transform="translate(0 62)">
+                                      <use href="#cat-head" />
+                                    </g>
+                                  </g>
+                                </g>
+                                <g transform="translate(25,-55)">
+                                  <use
+                                    href="#cat-arm"
+                                    class="an-echo"
+                                    transform="rotate(18)"
+                                  />
+                                  <g class="cat-arm"><use href="#cat-arm" /></g>
+                                </g>
+                              </g>
+                            </g>
+                          </svg>
+                          <span><strong>Shy</strong><em>0.9 KB</em></span>
+                        </div>
+                        <div class="scene-style-3 an-version">
+                          <svg
+                            viewBox="-64 -140 128 150"
+                            preserveAspectRatio="xMidYMax meet"
+                          >
+                            <circle cy="-72" r="64" fill="url(#an-spot)" />
+                            <g class="cat v-quick">
+                              <ellipse
+                                rx="44"
+                                ry="6"
+                                cy="1"
+                                fill="url(#art-shadow)"
+                              />
+                              <g class="cat-all">
+                                <use href="#cat-tail" />
+                                <use href="#cat-body" />
+                                <g transform="translate(-26,-53)">
+                                  <use href="#cat-hold" />
+                                </g>
+                                <use href="#cat-collar" />
+                                <g transform="translate(0,-62)">
+                                  <g class="cat-head">
+                                    <g transform="translate(0 62)">
+                                      <use href="#cat-head" />
+                                    </g>
+                                  </g>
+                                </g>
+                                <g transform="translate(25,-55)">
+                                  <use
+                                    href="#cat-arm"
+                                    class="an-echo"
+                                    transform="rotate(-12)"
+                                  />
+                                  <use
+                                    href="#cat-arm"
+                                    class="an-echo"
+                                    transform="rotate(12)"
+                                  />
+                                  <g class="cat-arm"><use href="#cat-arm" /></g>
+                                </g>
+                              </g>
+                            </g>
+                          </svg>
+                          <span><strong>Quick</strong><em>1.3 KB</em></span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div
+                  class="car-slide"
+                  data-tab="Adjust"
+                  data-chip="No keyframes"
+                  data-title="Adjust it by hand or by chat"
+                  data-text="Strength, feel, hold and loop change while the clip plays."
+                >
+                  <div class="scn" data-scene="adjust">
+                    <div class="an-adjust">
+                      <div class="an-solo">
+                        <svg class="an-hops" viewBox="0 0 310 140">
+                          <path
+                            d="M0 132H310"
+                            stroke="var(--color-line-strong)"
+                          />
+                          <path
+                            d="M18 118Q68 22 118 118Q157 60 196 118Q223 92 250 118"
+                            class="an-was"
+                          />
+                          <path
+                            d="M18 118Q68 -74 118 118Q157 2 196 118Q223 66 250 118"
+                            class="an-path"
+                            pathLength="1"
+                          />
+                          <g class="an-ghosts">
+                            <g
+                              transform="translate(40.0 52.1) rotate(-31)"
+                              opacity="0.12"
+                            >
+                              <use href="#an-bell" />
+                            </g>
+                            <g
+                              transform="translate(68.0 22.0) rotate(-20)"
+                              opacity="0.19"
+                            >
+                              <use href="#an-bell" />
+                            </g>
+                            <g
+                              transform="translate(96.0 52.1) rotate(-9)"
+                              opacity="0.26"
+                            >
+                              <use href="#an-bell" />
+                            </g>
+                            <g
+                              transform="translate(141.4 69.3) rotate(32)"
+                              opacity="0.33"
+                            >
+                              <use href="#an-bell" />
+                            </g>
+                            <g
+                              transform="translate(172.6 69.3) rotate(48)"
+                              opacity="0.40"
+                            >
+                              <use href="#an-bell" />
+                            </g>
+                          </g>
+                          <g class="an-first">
+                            <g class="an-x">
+                              <g class="scene-style-27 an-y">
+                                <use href="#an-bell" />
+                              </g>
+                            </g>
+                          </g>
+                          <g class="an-second">
+                            <g class="an-x">
+                              <g class="scene-style-28 an-y">
+                                <use href="#an-bell" />
+                              </g>
+                            </g>
+                          </g>
+                        </svg>
+                      </div>
+                      <div class="an-strip">
+                        <svg viewBox="0 0 310 54" preserveAspectRatio="none">
+                          <rect
+                            class="an-held"
+                            x="250"
+                            width="54"
+                            height="54"
+                          />
+                          <g transform="translate(0 46)">
+                            <path
+                              d="M18 0Q68 -40.32 118 0Q157 -24.36 196 0Q223 -10.92 250 0H304"
+                              class="an-was"
+                            />
+                            <path
+                              d="M18 0Q68 -80.64 118 0Q157 -48.72 196 0Q223 -21.84 250 0H304"
+                              class="an-line"
+                            />
+                          </g></svg
+                        ><span class="an-held-text">held</span
+                        ><i class="an-end"></i><i class="an-head"></i>
+                      </div>
+                      <div class="an-panel">
+                        <strong>bounce in</strong>
+                        <div class="an-slider an-strength">
+                          <span>Strength</span><b><s>80%</s><em>160%</em></b
+                          ><i><u></u></i>
+                        </div>
+                        <div class="an-slider an-hold">
+                          <span>Hold the end</span
+                          ><b><s>0.2 s</s><em>1.0 s</em></b
+                          ><i><u></u></i>
+                        </div>
+                        <div class="an-feel"><span>Feel</span><b>Soft</b></div>
+                        <p class="scn-bubble an-say">Hold the landing longer</p>
+                        <svg class="an-hand" viewBox="0 0 13 18">
+                          <path
+                            class="scn-pointer"
+                            d="M0 0V15.4L4.1 11.7L6.8 17.6L9.6 16.3L7 10.6H12.4Z"
+                          />
+                        </svg>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div
+                  class="car-slide"
+                  data-tab="Parts"
+                  data-chip="One cut, five parts"
+                  data-title="Bend first, cut when needed"
+                  data-text="Bones bend one picture. Cut a part only when it must cross."
+                >
+                  <div class="scn" data-scene="parts">
+                    <div class="scn-split an-parts">
+                      <div class="an-solo">
+                        <svg
+                          viewBox="-90 -138 180 150"
+                          preserveAspectRatio="xMidYMax meet"
+                        >
+                          <g class="cat v-free">
+                            <ellipse
+                              rx="44"
+                              ry="6"
+                              cy="1"
+                              fill="url(#art-shadow)"
+                            />
+                            <g class="cat-all">
+                              <use href="#cat-tail" />
+                              <g class="scene-style-29 an-tint">
+                                <path
+                                  d="M27 -9C50 -5 60 -24 50 -42"
+                                  fill="none"
+                                  stroke="var(--tint)"
+                                  stroke-width="13"
+                                  stroke-linecap="round"
+                                />
+                              </g>
+                              <use href="#cat-body" />
+                              <g class="scene-style-30 an-tint">
+                                <path
+                                  d="M-33 -3C-47 -18 -42 -52 -24 -67H24C42 -52 47 -18 33 -3C18 5 -18 5 -33 -3Z"
+                                  fill="var(--tint)"
+                                />
+                              </g>
+                              <g class="an-smear">
+                                <path
+                                  d="M-8 -30C6 -42 18 -54 26 -64C38 -66 50 -74 52 -88C60 -60 48 -20 22 -8C6 -4 -8 -14 -8 -30Z"
+                                  fill="url(#cat-fur)"
+                                  stroke="#d995a4"
+                                  stroke-width="1.5"
+                                />
+                              </g>
+                              <g transform="translate(-26,-53)">
+                                <use href="#cat-hold" />
+                                <g class="scene-style-31 an-tint">
+                                  <path
+                                    d="M0 0C-7 13 -1 24 12 27"
+                                    fill="none"
+                                    stroke="var(--tint)"
+                                    stroke-width="18"
+                                    stroke-linecap="round"
+                                  />
+                                </g>
+                              </g>
+                              <g class="an-cut">
+                                <path
+                                  d="M30 -66C44 -52 40 -32 20 -16C8 -6 -12 -6 -14 -18C-15 -30 0 -32 10 -42C15 -50 18 -64 30 -66Z"
+                                  pathLength="60"
+                                />
+                              </g>
+                              <use href="#cat-collar" />
+                              <g transform="translate(0,-62)">
+                                <g class="cat-head">
+                                  <g transform="translate(0 62)">
+                                    <use href="#cat-head" />
+                                    <g class="scene-style-32 an-tint">
+                                      <path
+                                        d="M-37 -86C-38 -96 -35 -104 -31 -109L-33 -127C-33 -131 -29 -132 -26 -129L-13 -116C-5 -118 5 -118 13 -116L26 -129C29 -132 33 -131 33 -127L31 -109C35 -104 38 -96 37 -86C36 -68 20 -59 0 -59C-20 -59 -36 -68 -37 -86Z"
+                                        fill="var(--tint)"
+                                      />
+                                    </g>
+                                  </g>
+                                </g>
+                              </g>
+                              <g transform="translate(25,-55)">
+                                <g class="cat-arm">
+                                  <use href="#cat-arm" />
+                                  <g class="scene-style-33 an-tint">
+                                    <path
+                                      d="M0 0C13 -5 19 -17 18 -34"
+                                      fill="none"
+                                      stroke="var(--tint)"
+                                      stroke-width="20"
+                                      stroke-linecap="round"
+                                    />
+                                    <circle
+                                      cx="17"
+                                      cy="-43"
+                                      r="12.7"
+                                      fill="var(--tint)"
+                                    />
+                                  </g>
+                                  <g class="scene-style-34 an-bones">
+                                    <path d="M0 0L17 -17L17 -43" />
+                                    <circle cx="0" cy="0" r="4" />
+                                    <circle cx="17" cy="-17" r="4" />
+                                    <circle cx="17" cy="-43" r="4" />
+                                  </g>
+                                </g>
+                              </g>
+                              <g class="scene-style-35 an-bones">
+                                <path d="M0 -6V-58V-104" />
+                                <circle cx="0" cy="-6" r="4" />
+                                <circle cx="0" cy="-58" r="4" />
+                                <circle cx="0" cy="-104" r="4" />
+                              </g>
+                            </g>
+                          </g>
+                        </svg>
+                        <span class="an-note"
+                          ><svg class="an-icon" viewBox="0 0 16 16">
+                            <path d="M8 2l6.5 12h-13zM8 6.5v3.5M8 12v.3" /></svg
+                          >The belly drags along</span
+                        >
+                      </div>
+                      <ol>
+                        <li class="scene-style-32"><i></i>Head</li>
+                        <li class="scene-style-30"><i></i>Body</li>
+                        <li class="scene-style-33"><i></i>Right arm</li>
+                        <li class="scene-style-31"><i></i>Left arm</li>
+                        <li class="scene-style-29"><i></i>Tail</li>
+                      </ol>
+                    </div>
+                  </div>
+                </div>
+                <div
+                  class="car-slide"
+                  data-tab="Effects"
+                  data-chip="228-byte recipe"
+                  data-title="Effects that play live"
+                  data-text="Coins, sparkles and embers are worked out as they play."
+                >
+                  <div class="scn" data-scene="effects">
+                    <div class="an-effects">
+                      <svg
+                        class="an-full"
+                        viewBox="0 6 320 137.4"
+                        preserveAspectRatio="xMidYMid slice"
+                      >
+                        <use href="#art-background" />
+                        <use href="#art-well" />
+                        <g transform="translate(114.5 70.4)">
+                          <rect
+                            x="-10.5"
+                            y="-13.4"
+                            width="21"
+                            height="26.8"
+                            rx="2.4"
+                            class="reel-cell"
+                          />
+                          <use href="#sym-leaf" />
+                        </g>
+                        <g transform="translate(137.1 70.4)">
+                          <rect
+                            x="-10.5"
+                            y="-13.4"
+                            width="21"
+                            height="26.8"
+                            rx="2.4"
+                            class="reel-cell"
+                          />
+                          <use href="#sym-moon" />
+                        </g>
+                        <g transform="translate(159.7 70.4)">
+                          <rect
+                            x="-10.5"
+                            y="-13.4"
+                            width="21"
+                            height="26.8"
+                            rx="2.4"
+                            class="reel-cell"
+                          />
+                          <use href="#sym-gem" />
+                        </g>
+                        <g transform="translate(182.3 70.4)">
+                          <rect
+                            x="-10.5"
+                            y="-13.4"
+                            width="21"
+                            height="26.8"
+                            rx="2.4"
+                            class="reel-cell"
+                          />
+                          <use href="#sym-leaf" />
+                        </g>
+                        <g transform="translate(204.9 70.4)">
+                          <rect
+                            x="-10.5"
+                            y="-13.4"
+                            width="21"
+                            height="26.8"
+                            rx="2.4"
+                            class="reel-cell"
+                          />
+                          <use href="#sym-sun" />
+                        </g>
+                        <g transform="translate(114.5 98.80000000000001)">
+                          <rect
+                            x="-10.5"
+                            y="-13.4"
+                            width="21"
+                            height="26.8"
+                            rx="2.4"
+                            class="reel-cell"
+                          />
+                          <use href="#sym-moon" />
+                        </g>
+                        <g transform="translate(137.1 98.80000000000001)">
+                          <rect
+                            x="-10.5"
+                            y="-13.4"
+                            width="21"
+                            height="26.8"
+                            rx="2.4"
+                            class="reel-cell"
+                          />
+                          <use href="#sym-sun" />
+                        </g>
+                        <g transform="translate(159.7 98.80000000000001)">
+                          <rect
+                            x="-10.5"
+                            y="-13.4"
+                            width="21"
+                            height="26.8"
+                            rx="2.4"
+                            class="reel-cell"
+                          />
+                          <use href="#sym-leaf" />
+                        </g>
+                        <g transform="translate(182.3 98.80000000000001)">
+                          <rect
+                            x="-10.5"
+                            y="-13.4"
+                            width="21"
+                            height="26.8"
+                            rx="2.4"
+                            class="reel-cell"
+                          />
+                          <use href="#sym-gem" />
+                        </g>
+                        <g transform="translate(204.9 98.80000000000001)">
+                          <rect
+                            x="-10.5"
+                            y="-13.4"
+                            width="21"
+                            height="26.8"
+                            rx="2.4"
+                            class="reel-cell"
+                          />
+                          <use href="#sym-moon" />
+                        </g>
+                        <g transform="translate(114.5 127.2)">
+                          <rect
+                            x="-10.5"
+                            y="-13.4"
+                            width="21"
+                            height="26.8"
+                            rx="2.4"
+                            class="reel-cell"
+                          />
+                          <use href="#sym-gem" />
+                        </g>
+                        <g transform="translate(137.1 127.2)">
+                          <rect
+                            x="-10.5"
+                            y="-13.4"
+                            width="21"
+                            height="26.8"
+                            rx="2.4"
+                            class="reel-cell"
+                          />
+                          <use href="#sym-leaf" />
+                        </g>
+                        <g transform="translate(159.7 127.2)">
+                          <rect
+                            x="-10.5"
+                            y="-13.4"
+                            width="21"
+                            height="26.8"
+                            rx="2.4"
+                            class="reel-cell"
+                          />
+                          <use href="#sym-sun" />
+                        </g>
+                        <g transform="translate(182.3 127.2)">
+                          <rect
+                            x="-10.5"
+                            y="-13.4"
+                            width="21"
+                            height="26.8"
+                            rx="2.4"
+                            class="reel-cell"
+                          />
+                          <use href="#sym-moon" />
+                        </g>
+                        <g transform="translate(204.9 127.2)">
+                          <rect
+                            x="-10.5"
+                            y="-13.4"
+                            width="21"
+                            height="26.8"
+                            rx="2.4"
+                            class="reel-cell"
+                          />
+                          <use href="#sym-leaf" />
+                        </g>
+                        <use href="#art-frame" />
+                        <g transform="translate(48 152) scale(0.92)">
+                          <use href="#art-light" class="scn-flicker" />
+                          <use href="#art-lantern" />
+                        </g>
+                        <g class="an-cat">
+                          <g class="cat v-idle">
+                            <ellipse
+                              rx="44"
+                              ry="6"
+                              cy="1"
+                              fill="url(#art-shadow)"
+                            />
+                            <g class="cat-all">
+                              <use href="#cat-tail" />
+                              <use href="#cat-body" />
+                              <g transform="translate(-26,-53)">
+                                <use href="#cat-hold" />
+                              </g>
+                              <use href="#cat-collar" />
+                              <g transform="translate(0,-62)">
+                                <g class="cat-head">
+                                  <g transform="translate(0 62)">
+                                    <use href="#cat-head" />
+                                  </g>
+                                </g>
+                              </g>
+                              <g transform="translate(25,-55)">
+                                <g class="cat-arm"><use href="#cat-arm" /></g>
+                              </g>
+                            </g>
+                          </g>
+                        </g>
+                        <g class="an-place">
+                          <rect x="72" y="10" width="176" height="42" rx="4" />
+                        </g>
+                        <g transform="translate(160 26)">
+                          <g class="scene-style-36 an-coin">
+                            <g>
+                              <g>
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(0.72)"
+                                  />
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                          <g class="scene-style-37 an-coin">
+                            <g>
+                              <g>
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(0.69)"
+                                  />
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                          <g class="scene-style-38 an-coin">
+                            <g>
+                              <g>
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(0.90)"
+                                  />
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                          <g class="scene-style-39 an-coin">
+                            <g>
+                              <g>
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(0.79)"
+                                  />
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                          <g class="scene-style-40 an-coin">
+                            <g>
+                              <g>
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(0.67)"
+                                  />
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                          <g class="scene-style-41 an-coin">
+                            <g>
+                              <g>
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(0.88)"
+                                  />
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                          <g class="scene-style-42 an-coin">
+                            <g>
+                              <g>
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(0.89)"
+                                  />
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                          <g class="scene-style-43 an-coin">
+                            <g>
+                              <g>
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(0.67)"
+                                  />
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                          <g class="scene-style-44 an-coin">
+                            <g>
+                              <g>
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(0.80)"
+                                  />
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                          <g class="scene-style-45 an-coin">
+                            <g>
+                              <g>
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(0.77)"
+                                  />
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                          <g class="scene-style-46 an-coin">
+                            <g>
+                              <g>
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(0.80)"
+                                  />
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                          <g class="scene-style-47 an-coin">
+                            <g>
+                              <g>
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(0.87)"
+                                  />
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                          <g class="scene-style-48 an-coin">
+                            <g>
+                              <g>
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(0.81)"
+                                  />
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                          <g class="scene-style-49 an-coin">
+                            <g>
+                              <g>
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(0.89)"
+                                  />
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                          <g class="scene-style-50 an-coin">
+                            <g>
+                              <g>
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(0.64)"
+                                  />
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                          <g class="scene-style-51 an-coin">
+                            <g>
+                              <g>
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(0.69)"
+                                  />
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                          <g class="scene-style-52 an-coin">
+                            <g>
+                              <g>
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(0.62)"
+                                  />
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                          <g class="scene-style-53 an-coin">
+                            <g>
+                              <g>
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(0.91)"
+                                  />
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                          <g class="scene-style-54 an-coin">
+                            <g>
+                              <g>
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(0.64)"
+                                  />
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                          <g class="scene-style-55 an-coin">
+                            <g>
+                              <g>
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(0.90)"
+                                  />
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                          <g class="scene-style-56 an-coin">
+                            <g>
+                              <g>
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(0.92)"
+                                  />
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                          <g class="scene-style-57 an-coin">
+                            <g>
+                              <g>
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(0.74)"
+                                  />
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                          <g class="scene-style-58 an-coin">
+                            <g>
+                              <g>
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(0.84)"
+                                  />
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                          <g class="scene-style-59 an-coin">
+                            <g>
+                              <g>
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(0.92)"
+                                  />
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                          <g class="scene-style-60 an-coin">
+                            <g>
+                              <g>
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(0.77)"
+                                  />
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                          <g class="scene-style-61 an-coin">
+                            <g>
+                              <g>
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(0.67)"
+                                  />
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                          <g class="scene-style-62 an-coin">
+                            <g>
+                              <g>
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(0.85)"
+                                  />
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                          <g class="scene-style-63 an-coin">
+                            <g>
+                              <g>
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(0.69)"
+                                  />
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                          <g class="scene-style-64 an-coin">
+                            <g>
+                              <g>
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(0.89)"
+                                  />
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                          <g class="scene-style-65 an-coin">
+                            <g>
+                              <g>
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(0.89)"
+                                  />
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                        </g>
+                      </svg>
+                      <span class="an-tag"
+                        ><svg class="an-icon" viewBox="0 0 16 16">
+                          <path
+                            d="M8 14.5S3 9.6 3 6.4a5 5 0 0 1 10 0c0 3.2-5 8.1-5 8.1M8 4.8a1.6 1.6 0 1 0 0 3.2 1.6 1.6 0 0 0 0-3.2"
+                          /></svg
+                        >Carved gate</span
+                      >
+                      <div class="an-recipe">
+                        <strong
+                          ><svg class="an-icon" viewBox="0 0 16 16">
+                            <path
+                              d="M5 2v6M2 5h6M11 7v6M8 10h6M12 2v2M3 12v2"
+                            /></svg
+                          >coin shower</strong
+                        >
+                        <div class="an-slider an-amount">
+                          <span>Amount</span><b><s>9</s><em>30</em></b
+                          ><i><u></u></i>
+                        </div>
+                        <svg class="an-hand" viewBox="0 0 13 18">
+                          <path
+                            class="scn-pointer"
+                            d="M0 0V15.4L4.1 11.7L6.8 17.6L9.6 16.3L7 10.6H12.4Z"
+                          />
+                        </svg>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div
+                  class="car-slide"
+                  data-tab="Timing"
+                  data-chip="5 clips, 2 markers"
+                  data-title="Arrange a big win"
+                  data-text="Line up your clips, with markers that the sounds can follow."
+                >
+                  <div class="scn" data-scene="sequence">
+                    <div class="scn-split an-sequence">
+                      <div class="scn-board an-show">
+                        <svg
+                          viewBox="62 6 208 146"
+                          preserveAspectRatio="xMidYMid slice"
+                        >
+                          <g class="an-shake">
+                            <use href="#art-background" />
+                            <g transform="translate(74 152) scale(0.7)">
+                              <use href="#art-light" class="scn-flicker" />
+                              <use href="#art-lantern" />
+                            </g>
+                            <use href="#art-well" />
+                            <g transform="translate(114.5 70.4)">
+                              <rect
+                                x="-10.5"
+                                y="-13.4"
+                                width="21"
+                                height="26.8"
+                                rx="2.4"
+                                class="reel-cell"
+                              />
+                              <use href="#sym-leaf" />
+                            </g>
+                            <g transform="translate(137.1 70.4)">
+                              <rect
+                                x="-10.5"
+                                y="-13.4"
+                                width="21"
+                                height="26.8"
+                                rx="2.4"
+                                class="reel-cell"
+                              />
+                              <use href="#sym-moon" />
+                            </g>
+                            <g transform="translate(159.7 70.4)">
+                              <rect
+                                x="-10.5"
+                                y="-13.4"
+                                width="21"
+                                height="26.8"
+                                rx="2.4"
+                                class="reel-cell"
+                              />
+                              <use href="#sym-gem" />
+                            </g>
+                            <g transform="translate(182.3 70.4)">
+                              <rect
+                                x="-10.5"
+                                y="-13.4"
+                                width="21"
+                                height="26.8"
+                                rx="2.4"
+                                class="reel-cell"
+                              />
+                              <use href="#sym-leaf" />
+                            </g>
+                            <g transform="translate(204.9 70.4)">
+                              <rect
+                                x="-10.5"
+                                y="-13.4"
+                                width="21"
+                                height="26.8"
+                                rx="2.4"
+                                class="reel-cell"
+                              />
+                              <use href="#sym-sun" />
+                            </g>
+                            <g transform="translate(114.5 98.80000000000001)">
+                              <rect
+                                x="-10.5"
+                                y="-13.4"
+                                width="21"
+                                height="26.8"
+                                rx="2.4"
+                                class="reel-cell"
+                              />
+                              <use href="#sym-moon" />
+                            </g>
+                            <g transform="translate(137.1 98.80000000000001)">
+                              <rect
+                                x="-10.5"
+                                y="-13.4"
+                                width="21"
+                                height="26.8"
+                                rx="2.4"
+                                class="reel-cell"
+                              />
+                              <use href="#sym-sun" />
+                            </g>
+                            <g transform="translate(159.7 98.80000000000001)">
+                              <rect
+                                x="-10.5"
+                                y="-13.4"
+                                width="21"
+                                height="26.8"
+                                rx="2.4"
+                                class="reel-cell"
+                              />
+                              <use href="#sym-leaf" />
+                            </g>
+                            <g transform="translate(182.3 98.80000000000001)">
+                              <rect
+                                x="-10.5"
+                                y="-13.4"
+                                width="21"
+                                height="26.8"
+                                rx="2.4"
+                                class="reel-cell"
+                              />
+                              <use href="#sym-gem" />
+                            </g>
+                            <g transform="translate(204.9 98.80000000000001)">
+                              <rect
+                                x="-10.5"
+                                y="-13.4"
+                                width="21"
+                                height="26.8"
+                                rx="2.4"
+                                class="reel-cell"
+                              />
+                              <use href="#sym-moon" />
+                            </g>
+                            <g transform="translate(114.5 127.2)">
+                              <rect
+                                x="-10.5"
+                                y="-13.4"
+                                width="21"
+                                height="26.8"
+                                rx="2.4"
+                                class="reel-cell"
+                              />
+                              <use href="#sym-gem" />
+                            </g>
+                            <g transform="translate(137.1 127.2)">
+                              <rect
+                                x="-10.5"
+                                y="-13.4"
+                                width="21"
+                                height="26.8"
+                                rx="2.4"
+                                class="reel-cell"
+                              />
+                              <use href="#sym-leaf" />
+                            </g>
+                            <g transform="translate(159.7 127.2)">
+                              <rect
+                                x="-10.5"
+                                y="-13.4"
+                                width="21"
+                                height="26.8"
+                                rx="2.4"
+                                class="reel-cell"
+                              />
+                              <use href="#sym-sun" />
+                            </g>
+                            <g transform="translate(182.3 127.2)">
+                              <rect
+                                x="-10.5"
+                                y="-13.4"
+                                width="21"
+                                height="26.8"
+                                rx="2.4"
+                                class="reel-cell"
+                              />
+                              <use href="#sym-moon" />
+                            </g>
+                            <g transform="translate(204.9 127.2)">
+                              <rect
+                                x="-10.5"
+                                y="-13.4"
+                                width="21"
+                                height="26.8"
+                                rx="2.4"
+                                class="reel-cell"
+                              />
+                              <use href="#sym-leaf" />
+                            </g>
+                            <use href="#art-frame" />
+                            <g class="an-dim">
+                              <path
+                                d="M101 54H219V143H101Z"
+                                fill="#12060e"
+                                opacity=".6"
+                              />
+                            </g>
+                            <g class="an-burst" transform="translate(160 98)">
+                              <path d="M0 -44V-72" transform="rotate(0) " />
+                              <path
+                                d="M0 -44V-62"
+                                transform="rotate(25.714285714285715) "
+                              />
+                              <path
+                                d="M0 -44V-72"
+                                transform="rotate(51.42857142857143) "
+                              />
+                              <path
+                                d="M0 -44V-62"
+                                transform="rotate(77.14285714285714) "
+                              />
+                              <path
+                                d="M0 -44V-72"
+                                transform="rotate(102.85714285714286) "
+                              />
+                              <path
+                                d="M0 -44V-62"
+                                transform="rotate(128.57142857142858) "
+                              />
+                              <path
+                                d="M0 -44V-72"
+                                transform="rotate(154.28571428571428) "
+                              />
+                              <path d="M0 -44V-62" transform="rotate(180) " />
+                              <path
+                                d="M0 -44V-72"
+                                transform="rotate(205.71428571428572) "
+                              />
+                              <path
+                                d="M0 -44V-62"
+                                transform="rotate(231.42857142857142) "
+                              />
+                              <path
+                                d="M0 -44V-72"
+                                transform="rotate(257.14285714285717) "
+                              />
+                              <path
+                                d="M0 -44V-62"
+                                transform="rotate(282.85714285714283) "
+                              />
+                              <path
+                                d="M0 -44V-72"
+                                transform="rotate(308.57142857142856) "
+                              />
+                              <path
+                                d="M0 -44V-62"
+                                transform="rotate(334.2857142857143) "
+                              />
+                            </g>
+                            <g class="an-sign-at">
+                              <g class="an-sign"><use href="#an-sign" /></g>
+                            </g>
+                            <g transform="translate(160 30)">
+                              <g class="scene-style-66 an-drop">
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(.72)"
+                                  />
+                                </g>
+                              </g>
+                              <g class="scene-style-67 an-drop">
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(.72)"
+                                  />
+                                </g>
+                              </g>
+                              <g class="scene-style-68 an-drop">
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(.72)"
+                                  />
+                                </g>
+                              </g>
+                              <g class="scene-style-69 an-drop">
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(.72)"
+                                  />
+                                </g>
+                              </g>
+                              <g class="scene-style-70 an-drop">
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(.72)"
+                                  />
+                                </g>
+                              </g>
+                              <g class="scene-style-71 an-drop">
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(.72)"
+                                  />
+                                </g>
+                              </g>
+                              <g class="scene-style-72 an-drop">
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(.72)"
+                                  />
+                                </g>
+                              </g>
+                              <g class="scene-style-73 an-drop">
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(.72)"
+                                  />
+                                </g>
+                              </g>
+                              <g class="scene-style-74 an-drop">
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(.72)"
+                                  />
+                                </g>
+                              </g>
+                              <g class="scene-style-75 an-drop">
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(.72)"
+                                  />
+                                </g>
+                              </g>
+                              <g class="scene-style-76 an-drop">
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(.72)"
+                                  />
+                                </g>
+                              </g>
+                              <g class="scene-style-77 an-drop">
+                                <g>
+                                  <use
+                                    href="#an-koban"
+                                    transform="scale(.72)"
+                                  />
+                                </g>
+                              </g>
+                            </g>
+                            <g>
+                              <g class="scene-style-1 an-fallen">
+                                <g transform="translate(104 147) scale(.62 .3)">
+                                  <use href="#an-koban" />
+                                </g>
+                              </g>
+                              <g class="scene-style-26 an-fallen">
+                                <g transform="translate(112 148) scale(.62 .3)">
+                                  <use href="#an-koban" />
+                                </g>
+                              </g>
+                              <g class="scene-style-2 an-fallen">
+                                <g transform="translate(121 147) scale(.62 .3)">
+                                  <use href="#an-koban" />
+                                </g>
+                              </g>
+                              <g class="scene-style-3 an-fallen">
+                                <g
+                                  transform="translate(116 143.6) scale(.62 .3)"
+                                >
+                                  <use href="#an-koban" />
+                                </g>
+                              </g>
+                              <g class="scene-style-4 an-fallen">
+                                <g transform="translate(198 147) scale(.62 .3)">
+                                  <use href="#an-koban" />
+                                </g>
+                              </g>
+                              <g class="scene-style-5 an-fallen">
+                                <g transform="translate(207 148) scale(.62 .3)">
+                                  <use href="#an-koban" />
+                                </g>
+                              </g>
+                              <g class="scene-style-78 an-fallen">
+                                <g transform="translate(216 147) scale(.62 .3)">
+                                  <use href="#an-koban" />
+                                </g>
+                              </g>
+                              <g class="scene-style-6 an-fallen">
+                                <g
+                                  transform="translate(211 143.6) scale(.62 .3)"
+                                >
+                                  <use href="#an-koban" />
+                                </g>
+                              </g>
+                              <g class="scene-style-7 an-fallen">
+                                <g
+                                  transform="translate(203 143.4) scale(.62 .3)"
+                                >
+                                  <use href="#an-koban" />
+                                </g>
+                              </g>
+                              <g class="scene-style-8 an-fallen">
+                                <g transform="translate(226 148) scale(.62 .3)">
+                                  <use href="#an-koban" />
+                                </g>
+                              </g>
+                              <g class="scene-style-9 an-fallen">
+                                <g transform="translate(130 148) scale(.62 .3)">
+                                  <use href="#an-koban" />
+                                </g>
+                              </g>
+                              <g class="scene-style-79 an-fallen">
+                                <g transform="translate(190 148) scale(.62 .3)">
+                                  <use href="#an-koban" />
+                                </g>
+                              </g>
+                            </g>
+                            <g class="an-cat">
+                              <g class="cat v-cheer">
+                                <ellipse
+                                  rx="44"
+                                  ry="6"
+                                  cy="1"
+                                  fill="url(#art-shadow)"
+                                />
+                                <g class="cat-all">
+                                  <use href="#cat-tail" />
+                                  <use href="#cat-body" />
+                                  <g transform="translate(-26,-53)">
+                                    <use href="#cat-hold" />
+                                  </g>
+                                  <use href="#cat-collar" />
+                                  <g transform="translate(0,-62)">
+                                    <g class="cat-head">
+                                      <g transform="translate(0 62)">
+                                        <use href="#cat-head" />
+                                      </g>
+                                    </g>
+                                  </g>
+                                  <g transform="translate(25,-55)">
+                                    <g class="cat-arm">
+                                      <use href="#cat-arm" />
+                                    </g>
+                                  </g>
+                                </g>
+                              </g>
+                            </g>
+                          </g>
+                        </svg>
+                      </div>
+                      <div class="an-time">
+                        <div class="an-time-head">
+                          <strong>big win</strong><span>5.0 s</span>
+                        </div>
+                        <div class="an-flags">
+                          <i class="scene-style-80">impact</i
+                          ><i class="scene-style-81 an-late">settle</i>
+                        </div>
+                        <div class="an-rows">
+                          <div class="an-row">
+                            <span
+                              class="scene-style-82 an-block"
+                              title="Lanterns"
+                              ><svg class="an-icon" viewBox="0 0 16 16">
+                                <path
+                                  d="M5 2v6M2 5h6M11 7v6M8 10h6M12 2v2M3 12v2"
+                                /></svg
+                              ><b>glow</b></span
+                            >
+                          </div>
+                          <div class="an-row">
+                            <span class="scene-style-83 an-block" title="Sign"
+                              ><svg class="an-icon" viewBox="0 0 16 16">
+                                <path d="M2 11c2-7 4-7 6-3s4 4 6-3" /></svg
+                              ><b>drop in</b></span
+                            >
+                          </div>
+                          <div class="an-row">
+                            <span
+                              class="scene-style-84 an-block an-tiny"
+                              title="The scene"
+                              ><svg class="an-icon" viewBox="0 0 16 16">
+                                <path d="M2 3h12v10H2zM6 3v10M10 3v10" /></svg
+                              ><b>burst</b></span
+                            >
+                          </div>
+                          <div class="an-row">
+                            <span
+                              class="scene-style-85 an-block"
+                              title="The scene"
+                              ><svg class="an-icon" viewBox="0 0 16 16">
+                                <path
+                                  d="M5 2v6M2 5h6M11 7v6M8 10h6M12 2v2M3 12v2"
+                                /></svg
+                              ><b>coins</b></span
+                            >
+                          </div>
+                          <div class="an-row">
+                            <span
+                              class="scene-style-86 an-block"
+                              title="Lucky cat"
+                              ><svg class="an-icon" viewBox="0 0 16 16">
+                                <path d="M2 11c2-7 4-7 6-3s4 4 6-3" /></svg
+                              ><b>cheer</b></span
+                            >
+                          </div>
+                          <i class="scene-style-80 an-line-at"></i
+                          ><i class="scene-style-81 an-line-at"></i
+                          ><i class="an-head"></i>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="car-foot">
+                <div class="car-captions">
+                  <div class="car-caption" aria-live="off" aria-atomic="true">
+                    <strong>Say how it should move</strong>
+                    <span
+                      >Write the motion in your own words, then keep the best of
+                      four.</span
+                    >
+                  </div>
+                  <div class="car-caption-space" aria-hidden="true">
+                    <strong>Say how it should move</strong
+                    ><span
+                      >Write the motion in your own words, then keep the best of
+                      four.</span
+                    >
+                  </div>
+                  <div class="car-caption-space" aria-hidden="true">
+                    <strong>Adjust it by hand or by chat</strong
+                    ><span
+                      >Strength, feel, hold and loop change while the clip
+                      plays.</span
+                    >
+                  </div>
+                  <div class="car-caption-space" aria-hidden="true">
+                    <strong>Bend first, cut when needed</strong
+                    ><span
+                      >Bones bend one picture. Cut a part only when it must
+                      cross.</span
+                    >
+                  </div>
+                  <div class="car-caption-space" aria-hidden="true">
+                    <strong>Effects that play live</strong
+                    ><span
+                      >Coins, sparkles and embers are worked out as they
+                      play.</span
+                    >
+                  </div>
+                  <div class="car-caption-space" aria-hidden="true">
+                    <strong>Arrange a big win</strong
+                    ><span
+                      >Line up your clips, with markers that the sounds can
+                      follow.</span
+                    >
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  class="button button-secondary car-playback"
+                  aria-label="Pause carousel"
+                  disabled
+                >
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M8 5v14M16 5v14"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.8"
+                      stroke-linecap="round"
+                    />
+                  </svg></button
+                ><span id="car-reason" hidden
+                  >Playback is disabled because reduced motion is enabled.</span
+                >
+              </div>
+            </div>
+            <div
+              class="car-tabs"
+              role="tablist"
+              aria-label="Feature highlights"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected="true"
+                tabindex="0"
+                id="car-tab-0"
+                class="car-tab"
+                aria-controls="car-panel"
+              >
+                <span class="car-tab-number">01</span> Describe<i
+                  class="car-progress"
+                  aria-hidden="true"
+                ></i></button
+              ><button
+                type="button"
+                role="tab"
+                aria-selected="false"
+                tabindex="-1"
+                id="car-tab-1"
+                class="car-tab"
+                aria-controls="car-panel"
+              >
+                <span class="car-tab-number">02</span> Adjust<i
+                  class="car-progress"
+                  aria-hidden="true"
+                ></i></button
+              ><button
+                type="button"
+                role="tab"
+                aria-selected="false"
+                tabindex="-1"
+                id="car-tab-2"
+                class="car-tab"
+                aria-controls="car-panel"
+              >
+                <span class="car-tab-number">03</span> Parts<i
+                  class="car-progress"
+                  aria-hidden="true"
+                ></i></button
+              ><button
+                type="button"
+                role="tab"
+                aria-selected="false"
+                tabindex="-1"
+                id="car-tab-3"
+                class="car-tab"
+                aria-controls="car-panel"
+              >
+                <span class="car-tab-number">04</span> Effects<i
+                  class="car-progress"
+                  aria-hidden="true"
+                ></i></button
+              ><button
+                type="button"
+                role="tab"
+                aria-selected="false"
+                tabindex="-1"
+                id="car-tab-4"
+                class="car-tab"
+                aria-controls="car-panel"
+              >
+                <span class="car-tab-number">05</span> Timing<i
+                  class="car-progress"
+                  aria-hidden="true"
+                ></i>
+              </button>
+            </div>
+          </section>
+        </main>
+        <footer class="sign-in-footer">© 2026 Dylan Heyes</footer>
+      </div>
+    </div>
+  </body>
+</html>

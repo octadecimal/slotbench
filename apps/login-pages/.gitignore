@@ -1,0 +1,10 @@
+/.preview/
+node_modules/
+dist/
+.cloudflare/
+.browser-state/
+test-results/
+.env*
+.dev.vars*
+*.tsbuildinfo
+.DS_Store
