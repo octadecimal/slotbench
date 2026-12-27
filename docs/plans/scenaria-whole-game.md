@@ -250,28 +250,19 @@ New tests use made-up scenes, above all the format plan's `whole-game.json`. No 
 
 ### Slice 1: Keep the concept on the live site
 
-- **Status:** authorized on Dec 27, 2026
+- **Status:** merged in #778
 - **Merge:** on green
 - **Risk:** security, data
 - **Touches:** `apps/scenaria/api/http.ts`, `apps/scenaria/api/private-dev.ts`, `apps/scenaria/api/concepts.ts`, `apps/scenaria/api/splits.ts`, `apps/scenaria/api/README.md`, `apps/scenaria/worker/creative.ts`, `apps/scenaria/worker/concepts.ts`, `apps/scenaria/worker/build.ts`, `apps/scenaria/worker/build.md`, `apps/scenaria/worker/split-build.ts`, `apps/scenaria/worker/split-repair.ts`, `apps/scenaria/worker/server.ts`, `apps/scenaria/hosted/**`, `libs/scenaria/concepts/**`, `libs/scenaria/splits/**`, `libs/scenaria/provider/README.md`, `apps/scenaria/studio/concept/ConceptReview.tsx`, `apps/scenaria/studio/concept/SplitChoice.tsx`, `apps/scenaria/studio/home/Review.tsx`, `apps/scenaria/studio/live/LiveScene.tsx`, `apps/scenaria/studio/tours/prompt-steps.ts`, `docs/scenaria/design/README.md`, `docs/scenaria/journey-verification.md`, `docs/plans/concept-layers.md`, `apps/scenaria/tests/**`
 
-**Before it is switched on.** Building and merging wait for none of this, because the live settings are off. The switch needs all of it:
+Build Scene can split the approved concept using the three existing methods. A worker restart can finish review of a scene that was already saved. To pause picture making, follow the full pause procedure and stop the worker.
 
-- The owner has seen the pond's splits and says that the live site counts as their own testing under the license.
-- The owner's word for updating the hosted worker.
-- The models are on the computer that makes the live site's pictures.
-- One real build has shown that the worker stays below its 1 GB. This build and the pond's splits need the graphics card, after the brainstorm's run. If the slice merges before them, its pull request says that both are still open.
+Rules:
 
-**Outcome** A new scene on the live site is split from its concept, with the same three methods as in the local app (Decision 15). **Changes for members** On the live site nothing at merge, because its settings are off. In the local app, a plan with separate props can no longer be built. After the switch, Build Scene on the live site keeps the picture and offers the choice of methods, and Split again and the repairs work. New scenes have three layers, so a single prop cannot be redesigned there until the pieces come.
-
-- One hosted setting for the API and one for the worker, both off, and both in `apps/scenaria/hosted/dev/README.md`. They allow the split and nothing else. In the worker the split no longer hangs on `localMaterialRouting`, which stays local with redesign and comparisons.
-- The hosted API has no network, so it cannot ask which models are there, and reports `unknown`. Today's text for that, "ComfyUI doesn't answer", would show on every build. There it says that the models are checked when the build starts. The worker already stops and names a missing one.
-- Only the account that may make pictures is told about the split. That holds for the session, for `GET /concepts/methods` and for the split's own requests.
-- **Where splitting is on, no new build paints from words,** also in the local app. `confirm()` and the worker refuse a build without a method, also for a plan that was approved earlier and for a job that waits. The message says what to do: Explore variations, and once Slice 2 is there, New project from this concept. The plan itself is not changed. Only the material trial's own setting still builds separate props. If a step has no good result, the build stops and says so.
-- **Before the switch, the owner sees the garden pond.** `apps/scenaria/tools/trial-layers.ts` takes an existing concept and runs today's way and all three splits, with no new code. Nothing bounds the pond's reels at the bottom, which today's reel area allows. Its opening is close to the smallest that is accepted, so a refusal is possible, and it is written down.
-- D15, D55 and Decision 8 of the earlier plan are updated. The switch is a server step: worker first, then the API. If something goes wrong later, picture making there is switched off with today's setting. It does not go back to painting from words, and every scene stays.
-
-**Verify** With the settings off, the live site is as today. With them on and a stand-in for the image host: all three methods, a missing model, a rejected reel area, a waiting job without a method, and backup and recovery. A guest and a second account see no split and are refused. The words for an unchecked model are right in both apps. Turning on the split turns on no redesign. The test that a plan with props still builds from words in the local app is turned around. Before the switch, one real build shows that the worker stays below its 1 GB. After the switch the owner makes one garden scene on the live site.
+- The hosted API and worker have separate opt-ins, `SCENARIA_DEV_SPLIT_CONCEPTS` and `SCENARIA_SPLIT_CONCEPTS`. Both default to off. They grant splitting only.
+- Only the account allowed to make pictures gets split methods, split requests and repairs. When the hosted API cannot check models, the interface explains that the worker checks them at build time.
+- Confirmation and worker checks prevent a methodless build from repainting the scene when splitting is enabled. The material trial retains its separate-prop workflow.
+- The design decisions and hosted development guide describe activation and rollback.
 
 ### Slice 2: Start again from a finished concept
 
