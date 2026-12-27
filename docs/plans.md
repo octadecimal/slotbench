@@ -102,7 +102,7 @@ Read the plan for the work and its explicit dependencies. Follow the repository'
 | [Scenaria rename](plans/scenaria-rename.md) | Finding why the earlier product name remains somewhere, or restoring data or the installation from before the rename |
 | [Scenaria's move](plans/scenaria-move.md) | Bringing Scenaria into this repository, carrying over its open branches, deploying www.scenaria.app from here, changing its CI jobs, or sharing the scene format and drawing with Mechanaria |
 | [Scenaria: the shared interface library](plans/scenaria-shared-ui.md) | Changing Scenaria's colors, typeface, buttons, fields, dialog or phone top bar, moving one of its screens onto the shared parts, or changing which library changes check and deploy Scenaria |
-| [Scenaria: a whole game from one concept](plans/scenaria-whole-game.md) | Making a game's separate pieces, logo, symbols, shadows, reel windows, upright layout or bonus look in Scenaria, picking one of three tries, choosing image models whose license allows a sold game, or copying a scene into a game's folder |
+| [Scenaria: a whole game from one concept](plans/scenaria-whole-game.md) | Keeping the concept's look on the live site, making a game's separate pieces, logo, symbols, shadows, reel windows, upright layout or bonus look in Scenaria, picking one of three tries, choosing image models whose license allows a sold game, or copying a scene into a game's folder |
 
 ## Shared
 
