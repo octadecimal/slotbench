@@ -351,7 +351,7 @@ Nothing was built from it. Symbol pictures are part of the same change. Slices 2
 
 - **Status:** authorized on Dec 26, 2026
 - **Merge:** on green
-- **Depends on:** Slice 3, shared-scene-format/2
+- **Depends on:** Slice 3, Slice 5, shared-scene-format/2
 - **Gates:** the owner resumes Animatica
 - **Touches:** `libs/shared/motion/**`
 
@@ -367,8 +367,8 @@ The slice adds to `problems(scene, motion)`:
 It also brings the motion library up to [the shared scene format](shared-scene-format.md):
 
 - One rig for each picture of a subject, in place of one for each subject. The player picks the rig by the picture on screen.
-- A symbol's id in a rig, clip or place can be any id that the math allows.
-- Places in both layouts, and with symbols of the scene.
+- The symbol that a rig or clip belongs to can have any id that the math allows.
+- Places in both layouts. A place on the reels still names a reel and a row, never a symbol.
 - A moment also gives the movement of the whole piece, for a shadow with its own picture.
 
 **Verify** Tests cover each problem alone, all of them together, and a scene without any. They cover a character with one picture in both layouts, with two, and with a second picture that has no rig, two rigs for one picture, a clip for a bone that only one rig has, a place on a cell in the upright layout, and a symbol with a dot in its id. An element and a symbol with the same id are never mixed up.
@@ -523,7 +523,7 @@ The slice covers:
 
 - **Status:** authorized on Dec 26, 2026
 - **Merge:** after testing
-- **Depends on:** Slice 12, shared-scene-format/6
+- **Depends on:** Slice 12, shared-scene-format/8
 - **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/modules/symbols/**`, `libs/mechanaria/modules/reels/**`, `libs/mechanaria/groups/reel-set/**`, `libs/mechanaria/games/pocket-lines/**`, `apps/mechanaria/client/**`
 
 **Outcome** Pocket Lines' symbols move when they land and win. They are pictures since [Slice 6 of the shared scene format](shared-scene-format.md#slice-6-symbol-pictures-on-moving-reels).
