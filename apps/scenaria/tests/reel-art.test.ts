@@ -186,7 +186,7 @@ void test('a space so large that a window would vanish produces an empty valid m
   assert.equal(check.passes, true);
   assert.equal(check.fits, false);
 
-  const share = measureOpenShare(settings, reelLimits);
+  const share = measureOpenShare(settings, size, reelLimits);
   assert.equal(share.warns, true);
   assert.equal(share.widthShare, 0);
   assert.equal(share.heightShare, 0);
@@ -310,7 +310,7 @@ void test('measureOpening and measureOpenShare match the plan thresholds and 390
     gapX: 30, // (140 - 30) / 140 = 78.6% < 80%
     gapY: 10,
     radius: 6,
-  });
+  }, size);
   assert.equal(narrow.warns, true);
   assert.equal(Math.round(narrow.phoneCellWidth), 72);
   assert.ok(narrow.phoneWindowWidth < 58);
@@ -324,7 +324,7 @@ void test('measureOpening and measureOpenShare match the plan thresholds and 390
     gapX: 18, // 82%
     gapY: 23, // 77%
     radius: 6,
-  });
+  }, size);
   assert.equal(dec9.warns, false);
 });
 
@@ -527,7 +527,7 @@ void test('measureOpenShare handles single mode with gap and measureMask reports
     gapX: 200,
     gapY: 0,
     radius: 0,
-  });
+  }, { width: 600, height: 400 });
   assert.equal(share.widthShare, 0);
   assert.equal(share.warns, true);
 
@@ -669,6 +669,76 @@ void test('measureWindows handles partial-axis failure, lit openings with bars, 
     }
   }
   assert.equal(measureWindows({ rgba: darkBarsWithRail, size, opening, columns: 5, rows: 3 }).measured, false);
+
+  // 6. 1 px transparent-opening bars -> measured: true (not ignored by alpha mix threshold)
+  const onePxBars = makeFrameCutout(size, opening, 5, 3, 2);
+  const r6 = measureWindows({ rgba: onePxBars, size, opening, columns: 5, rows: 3 });
+  assert.equal(r6.measured, true);
+  assert.equal(r6.settings.mode, 'cells');
+  assert.ok(r6.settings.gapX >= 1 && r6.settings.gapX <= 3);
+  assert.ok(r6.settings.gapY >= 1 && r6.settings.gapY <= 3);
+
+  // 7. Opaque 5x3, openings 20, faint 10 px col bars (42) and bright row bars (160) -> fallback (never 0/10)
+  const faintCol = makeFrameCutout(size, opening, 5, 3, 10);
+  for (let y = 0; y < size.height; y++) {
+    for (let x = 0; x < size.width; x++) {
+      const i = (y * size.width + x) * 4;
+      if (faintCol[i + 3] === 0) {
+        faintCol[i] = 20; faintCol[i + 1] = 20; faintCol[i + 2] = 20; faintCol[i + 3] = 255;
+      } else {
+        const nearColBar = [1, 2, 3, 4].some(c => Math.abs(x - (opening.x + (c * opening.width) / 5)) <= 6);
+        const v = nearColBar ? 42 : 160;
+        faintCol[i] = v; faintCol[i + 1] = v; faintCol[i + 2] = v; faintCol[i + 3] = 255;
+      }
+    }
+  }
+  const r7 = measureWindows({ rgba: faintCol, size, opening, columns: 5, rows: 3 });
+  assert.equal(r7.measured, false);
+
+  // 8. Opaque 5x3, openings 20, bright 10 px col bars (160) and faint row bars (42) -> fallback (never 10/0)
+  const faintRow = makeFrameCutout(size, opening, 5, 3, 10);
+  for (let y = 0; y < size.height; y++) {
+    for (let x = 0; x < size.width; x++) {
+      const i = (y * size.width + x) * 4;
+      if (faintRow[i + 3] === 0) {
+        faintRow[i] = 20; faintRow[i + 1] = 20; faintRow[i + 2] = 20; faintRow[i + 3] = 255;
+      } else {
+        const nearRowBar = [1, 2].some(r => Math.abs(y - (opening.y + (r * opening.height) / 3)) <= 6);
+        const v = nearRowBar ? 42 : 160;
+        faintRow[i] = v; faintRow[i + 1] = v; faintRow[i + 2] = v; faintRow[i + 3] = 255;
+      }
+    }
+  }
+  const r8 = measureWindows({ rgba: faintRow, size, opening, columns: 5, rows: 3 });
+  assert.equal(r8.measured, false);
+
+  // 9. Opaque 5x3, openings lit 35..185 top-to-bottom, all bars 20 px at 110 -> 20/20 or fallback (never 0/20)
+  const litVertical = makeFrameCutout(size, opening, 5, 3, 20);
+  for (let y = 0; y < size.height; y++) {
+    for (let x = 0; x < size.width; x++) {
+      const i = (y * size.width + x) * 4;
+      if (litVertical[i + 3] === 0) {
+        const v = Math.round(35 + ((y - opening.y) / opening.height) * 150);
+        litVertical[i] = v; litVertical[i + 1] = v; litVertical[i + 2] = v; litVertical[i + 3] = 255;
+      } else {
+        litVertical[i] = 110; litVertical[i + 1] = 110; litVertical[i + 2] = 110; litVertical[i + 3] = 255;
+      }
+    }
+  }
+  const r9 = measureWindows({ rgba: litVertical, size, opening, columns: 5, rows: 3 });
+  assert.ok(!r9.measured || (Math.abs(r9.settings.gapX - 20) <= 2 && Math.abs(r9.settings.gapY - 20) <= 2));
+});
+
+void test('upright guide scales both sides uniformly when a tall requested opening hits height cap', () => {
+  const size = reelLimits.uprightConcept; // 672 x 1152
+  const guide = drawConceptGuide({
+    size,
+    columns: 5,
+    rows: 3,
+    opening: { x: 186, y: 76, width: 300, height: 1000 },
+  });
+  assert.equal(guide.opening.height, size.height);
+  assert.ok(Math.abs(guide.opening.width / guide.opening.height - 300 / 1000) < 0.01);
 });
 
 void test('upright 618 and 500 px openings compute phone cell width and warning accurately', () => {
@@ -689,7 +759,7 @@ void test('upright 618 and 500 px openings compute phone cell width and warning 
     gapX: 0,
     gapY: 0,
     radius: 8,
-  }, reelLimits, size);
+  }, size);
   assert.ok(Math.abs(share500.phoneCellWidth - 58.04) < 0.5);
 });
 
@@ -705,7 +775,7 @@ void test('single mode with 60px gap and Decision 9 rounded corners agree betwee
     gapY: 0,
     radius: 0,
   };
-  const sShare = measureOpenShare(single60);
+  const sShare = measureOpenShare(single60, size);
   const sMask = measureMask(drawReelMask(single60, size), size, { opening, columns: 5, rows: 3 });
   assert.ok(Math.abs(sShare.widthShare - 0.625) < 0.02);
   assert.ok(Math.abs(sMask.widthShare - 0.625) < 0.02);

@@ -348,6 +348,7 @@ export function measureWindows({
 
   let isColBar: (col: number, x: number, y: number) => boolean;
   let isRowBar: (row: number, x: number, y: number) => boolean;
+  let isOpaqueMode = false;
   const transparentShare = transparentCount / totalPixels;
   const opaqueShare = opaqueCount / totalPixels;
 
@@ -361,6 +362,7 @@ export function measureWindows({
       settings: { mode: 'single', opening, columns, rows, gapX: 0, gapY: 0, radius },
     };
   } else {
+    isOpaqueMode = true;
     // Opaque image: compare each divider against its adjacent cell centers so soft light across openings still works.
     const cellCenter = (col: number, row: number) => {
       const cx = Math.min(xEnd - 1, Math.max(xStart, Math.round(opening.x + ((col + 0.5) * opening.width) / columns)));
@@ -430,10 +432,10 @@ export function measureWindows({
   if (colResult.kind === 'invalid' || rowResult.kind === 'invalid') {
     return fallback('Could not measure consistent bounded bars');
   }
+  if (isOpaqueMode && ((columns > 1 && colResult.kind === 'none') || (rows > 1 && rowResult.kind === 'none'))) {
+    return fallback('Could not distinguish bars from openings on both axes');
+  }
   if (colResult.kind === 'none' && rowResult.kind === 'none') {
-    if (opaqueShare >= 1 - limits.minAlphaMixShare) {
-      return fallback('Bars are indistinguishable from openings');
-    }
     return {
       measured: true,
       settings: { mode: 'single', opening, columns, rows, gapX: 0, gapY: 0, radius },

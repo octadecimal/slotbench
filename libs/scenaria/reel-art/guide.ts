@@ -73,9 +73,12 @@ function clampOpening(
   let width: number;
   let height: number;
   if (requested && size.height > size.width && requested.width < min.width && requested.width > 0) {
-    const scale = min.width / requested.width;
-    width = Math.min(size.width, min.width);
-    height = Math.min(size.height, Math.round(requested.height * scale));
+    let scale = min.width / requested.width;
+    if (requested.height * scale > size.height && requested.height > 0) {
+      scale = size.height / requested.height;
+    }
+    width = Math.max(columns, Math.min(size.width, Math.round(requested.width * scale)));
+    height = Math.max(rows, Math.min(size.height, Math.round(requested.height * scale)));
   } else if (!requested && size.height > size.width) {
     width = def.width;
     height = def.height;

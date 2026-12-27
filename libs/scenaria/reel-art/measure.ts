@@ -104,8 +104,8 @@ function shareReport(
 /** Measure how open a window is relative to its cell and on a 390 px wide phone. */
 export function measureOpenShare(
   settings: ReelWindowSettings,
+  size: Dimensions,
   limits: ReelLimits = reelLimits,
-  size?: Dimensions,
 ): OpenShareMeasurement {
   const { mode, opening, columns, rows, gapX, gapY } = settings;
   const cellW = opening.width / columns;
