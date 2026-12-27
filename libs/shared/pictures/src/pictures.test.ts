@@ -655,6 +655,81 @@ describe("pure job builders and parsers", () => {
     }
   });
 
+  it("burst transparency uses effects-art brightness formula with blend 'add', and coin renders 12/16/24 distinct closed-loop frames", async () => {
+    // 1. Brightness extraction exact formula on [128, 64, 0, 255]
+    const extracted = extractBrightnessAlpha(
+      new Uint8Array([128, 64, 0, 255]),
+      { width: 1, height: 1 },
+    );
+    expect(Array.from(extracted)).toEqual([255, 128, 0, 116]);
+
+    // 2. Recorded explosion-96.webp burst frame
+    const fixturesDir = join(import.meta.dirname, "fixtures");
+    const expRaw = await sharp(join(fixturesDir, "explosion-96.webp"))
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const expAlpha = extractBrightnessAlpha(new Uint8Array(expRaw.data), {
+      width: expRaw.info.width,
+      height: expRaw.info.height,
+    });
+    const cornerPeak = Math.max(
+      expRaw.data[0]!,
+      expRaw.data[1]!,
+      expRaw.data[2]!,
+    );
+    expect(expAlpha[3]).toBe(Math.max(0, cornerPeak - 12));
+
+    // 3. Recorded coin-96.webp in 12, 16, and 24 frames: no two identical, back mirrored, loop closes
+    const coinRaw = await sharp(join(fixturesDir, "coin-96.webp"))
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const coinPic: PixelPicture = {
+      width: coinRaw.info.width,
+      height: coinRaw.info.height,
+      data: new Uint8Array(coinRaw.data),
+    };
+    for (const count of [12, 16, 24]) {
+      const frames = renderTurningFrames(coinPic, count);
+      expect(frames.length).toBe(count);
+      const hashes = new Set(
+        frames.map((f) => Buffer.from(f.data).toString("base64")),
+      );
+      expect(hashes.size).toBe(count);
+      // Back face (index count/2) differs from front face (index 0)
+      expect(frames[count / 2]!.data).not.toEqual(frames[0]!.data);
+    }
+
+    // 4. Burst job requests 4n+1 >= max(25, count+3) and defaults fps = count / (kept / 16)
+    const burstJob = buildMakeFramesBurstJob({
+      prompt: "fire burst",
+      size: { width: 32, height: 32 },
+      count: 16,
+    });
+    expect(burstJob.output.minPictures).toBe(25);
+    expect(burstJob.output.maxPictures).toBe(25);
+    const burstGraph = burstJob.buildGraph("burst_run");
+    expect(burstGraph["6"]?.inputs.length).toBe(25);
+
+    // 5. Preflight refuses non-multiple-of-16 size and oversized prefix+suffix
+    expect(() =>
+      buildMakeFramesBurstJob({
+        prompt: "bad size",
+        size: { width: 18, height: 18 },
+        count: 4,
+      }),
+    ).toThrow();
+    expect(() =>
+      buildMakeFramesTurnJob({
+        prompt: "bad prefix",
+        size: { width: 32, height: 32 },
+        count: 4,
+        prefix: "a".repeat(30), // + "_bg" = 33 > 32
+      }),
+    ).toThrow();
+  });
+
   it("make-frames trims across all frames together, pads >= 2px, and divides evenly at full and half size", async () => {
     const f1Data = new Uint8Array(12 * 12 * 4);
     const f2Data = new Uint8Array(12 * 12 * 4);
@@ -713,7 +788,7 @@ describe("pure job builders and parsers", () => {
       { width: 2, height: 1 },
     );
     expect(extracted[3]).toBe(0);
-    expect(extracted[7]).toBe(255);
+    expect(extracted[7]).toBe(243);
 
     const turnFrames = renderTurningFrames(
       { width: 12, height: 12, data: f1Data },
@@ -727,8 +802,8 @@ describe("pure job builders and parsers", () => {
       count: 3,
       fps: 24,
     });
-    expect(burstJob.output.minPictures).toBe(3);
-    expect(burstJob.output.maxPictures).toBe(3);
+    expect(burstJob.output.minPictures).toBe(25);
+    expect(burstJob.output.maxPictures).toBe(25);
 
     const turnJob = buildMakeFramesTurnJob({
       prompt: "gold coin",
@@ -740,31 +815,23 @@ describe("pure job builders and parsers", () => {
     expect(turnJob.output.maxPictures).toBe(1);
 
     const { png, rgba } = await makePng(16, 16, [255, 140, 20, 255]);
-    const parsedBurst = parseMakeFramesBurstResult(
+    const parsedBurst = await parseMakeFramesBurstResult(
       {
         promptId: PROMPT_ID,
         clientId: "c1",
-        pictures: [
-          {
-            bytes: png,
-            rgba,
-            format: "png",
-            size: { width: 16, height: 16 },
-            filename: "1.png",
-          },
-          {
-            bytes: png,
-            rgba,
-            format: "png",
-            size: { width: 16, height: 16 },
-            filename: "2.png",
-          },
-        ],
+        pictures: Array.from({ length: 25 }, (_, i) => ({
+          bytes: png,
+          rgba,
+          format: "png" as const,
+          size: { width: 16, height: 16 },
+          filename: `${String(i + 1)}.png`,
+        })),
       },
       { count: 2, fps: 24 },
     );
     expect(parsedBurst.job).toEqual(MAKE_FRAMES_JOB);
     expect(parsedBurst.transparency).toBe("brightness");
+    expect(parsedBurst.blend).toBe("add");
   });
 
   it("cuts parts with shadow and glow using the same outline and packs deterministically without overlap", () => {

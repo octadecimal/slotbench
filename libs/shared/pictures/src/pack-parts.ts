@@ -1,6 +1,7 @@
 import { ImageHostError, type ImageSize } from "@slotbench/image-host";
 import {
   assertRgbaPicture,
+  assertSheetFitsLimits,
   type Effects,
   type PixelPicture,
   type Region,
@@ -223,6 +224,7 @@ export function packCutParts(parts: readonly CutPartPixels[]): PackedCutParts {
   });
 
   const size: ImageSize = { width, height };
+  assertSheetFitsLimits(width, height);
   const blit = (
     select: (part: CutPartPixels) => PixelPicture,
   ): PixelPicture => {

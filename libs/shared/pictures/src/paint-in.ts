@@ -11,7 +11,9 @@ import {
 } from "@slotbench/image-host";
 import {
   assertMaskPicture,
+  assertPrefixWithSuffixes,
   assertRgbaPicture,
+  assertValidSeed,
   assertValidSize,
   DEFAULT_MAX_FILE_BYTES,
   encodeMaskPng,
@@ -173,9 +175,9 @@ export async function buildPaintInJob(
     throw new ImageHostError("failed", "Paint-in requires a non-empty prompt");
   }
   const seed = input.seed ?? 441301;
-  if (!Number.isInteger(seed) || seed < 0) {
-    throw new ImageHostError("failed", "Invalid paint-in seed");
-  }
+  assertValidSeed(seed, "paint-in seed");
+  const prefix = input.prefix ?? "animatica_paint";
+  assertPrefixWithSuffixes(prefix, ["_mask"]);
   const denoise = input.denoise ?? 0.55;
   if (!Number.isFinite(denoise) || denoise <= 0 || denoise > 1) {
     throw new ImageHostError("failed", "Invalid paint-in denoise");
@@ -191,7 +193,7 @@ export async function buildPaintInJob(
   ]);
 
   return defineImageHostJob({
-    prefix: input.prefix ?? "animatica_paint",
+    prefix,
     requirements: paintInRequirements,
     output: {
       node: "8",

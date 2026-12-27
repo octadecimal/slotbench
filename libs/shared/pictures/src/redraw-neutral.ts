@@ -11,7 +11,9 @@ import {
 } from "@slotbench/image-host";
 import { z } from "zod";
 import {
+  assertGeneratedSize,
   assertRgbaPicture,
+  assertValidSeed,
   DEFAULT_MAX_FILE_BYTES,
   encodeModelPngOnBackdrop,
   ensureHostDependencies,
@@ -79,7 +81,6 @@ const MovePartsSchema = z
   .array(z.string().trim().min(1).max(64))
   .min(1)
   .max(16);
-const SeedsSchema = z.tuple([z.int().nonnegative(), z.int().nonnegative()]);
 
 export interface RedrawNeutralInput {
   readonly picture: PixelPicture;
@@ -127,6 +128,7 @@ export async function buildRedrawNeutralJob(
 ): Promise<ImageHostJob> {
   assertRgbaPicture(input.picture, "redraw-neutral picture");
   const size = { width: input.picture.width, height: input.picture.height };
+  assertGeneratedSize(size);
   const moveParts = MovePartsSchema.safeParse(input.moveParts);
   if (!moveParts.success) {
     throw new ImageHostError(
@@ -134,15 +136,12 @@ export async function buildRedrawNeutralJob(
       "Redraw neutral requires at least one moving part name",
     );
   }
-  const seeds = SeedsSchema.safeParse(
-    input.seeds ?? REDRAW_NEUTRAL_DEFAULT_SEEDS,
-  );
-  if (!seeds.success) {
-    throw new ImageHostError("failed", "Invalid redraw seeds");
-  }
+  const seeds = input.seeds ?? REDRAW_NEUTRAL_DEFAULT_SEEDS;
+  assertValidSeed(seeds[0], "redraw seed 0");
+  assertValidSeed(seeds[1], "redraw seed 1");
   const prompt = buildRedrawNeutralPrompt(moveParts.data, input.promptSuffix);
   const maxFileBytes = input.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
-  const [seedA, seedB] = seeds.data;
+  const [seedA, seedB] = seeds;
   const png = await encodeModelPngOnBackdrop(input.picture);
 
   return defineImageHostJob({
@@ -154,7 +153,6 @@ export async function buildRedrawNeutralJob(
       format: "png",
       size,
       maxFileBytes,
-      maxTotalBytes: maxFileBytes * 2,
     },
     ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
     samplerNode: "6",

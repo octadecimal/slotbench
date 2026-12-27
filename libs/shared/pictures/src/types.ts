@@ -64,6 +64,52 @@ export function assertValidSize(size: ImageSize): void {
   }
 }
 
+export function assertGeneratedSize(size: ImageSize): void {
+  assertValidSize(size);
+  if (
+    size.width < 16 ||
+    size.height < 16 ||
+    size.width % 16 !== 0 ||
+    size.height % 16 !== 0
+  ) {
+    throw new ImageHostError(
+      "failed",
+      "Generated picture dimensions must be multiples of 16 and at least 16",
+    );
+  }
+}
+
+export function assertValidSeed(seed: number, label = "seed"): void {
+  if (
+    !Number.isSafeInteger(seed) ||
+    seed < 0 ||
+    seed > Number.MAX_SAFE_INTEGER
+  ) {
+    throw new ImageHostError("failed", `Invalid ${label}`);
+  }
+}
+
+export function assertPrefixWithSuffixes(
+  prefix: string,
+  suffixes: readonly string[],
+): void {
+  if (prefix.length > IMAGE_HOST_LIMITS.maxPrefixLength) {
+    throw new ImageHostError("failed", "Prefix exceeds 32 characters");
+  }
+  for (const suffix of suffixes) {
+    if (prefix.length + suffix.length > IMAGE_HOST_LIMITS.maxPrefixLength) {
+      throw new ImageHostError(
+        "failed",
+        `Prefix with suffix ${suffix} exceeds 32 characters`,
+      );
+    }
+  }
+}
+
+export function assertSheetFitsLimits(width: number, height: number): void {
+  assertValidSize({ width, height });
+}
+
 export function assertRgbaPicture(
   picture: PixelPicture,
   label = "picture",

@@ -15,6 +15,7 @@ import {
 import { z } from "zod";
 import {
   assertMaskPicture,
+  assertPrefixWithSuffixes,
   assertRgbaPicture,
   assertValidSize,
   DEFAULT_MAX_FILE_BYTES,
@@ -195,10 +196,14 @@ export async function buildFindPartsJob(
 
   const maxFileBytes = input.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
   const parts = parsedParts.data;
+  const prefix = input.prefix ?? "animatica_parts";
+  if (!input.foregroundMask && !hasAnyTransparency(input.picture)) {
+    assertPrefixWithSuffixes(prefix, ["_fg"]);
+  }
   const png = await encodeModelPngOnBackdrop(input.picture);
 
   return defineImageHostJob({
-    prefix: input.prefix ?? "animatica_parts",
+    prefix,
     requirements: findPartsRequirements,
     output: {
       node: "99",
