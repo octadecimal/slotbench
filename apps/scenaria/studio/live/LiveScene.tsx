@@ -89,6 +89,7 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
   const [error, fail] = useState('');
   const [busy, wait] = useState(false);
   const [pending, setPending] = useState(false);
+  const [creatingProject, setCreatingProject] = useState(false);
   const [strategies, setStrategies] = useState(new Map<string, string>());
   const requests = useRef(new Map<string, object>());
   const generation = useRef(0);
@@ -1129,12 +1130,35 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
         }
       }},
     }} chat={(_, canGenerate) => <>
-      <div className="conversation-project"><GenerationReady value={ready && canGenerate}>{info}</GenerationReady>{onNewProject && conceptId && <Button disabled={pending || offline} onClick={() => {
-        if (pending || offline) return;
-        setPending(true);
+      <div className="conversation-project"><GenerationReady value={ready && canGenerate}>{info}</GenerationReady>{onNewProject && conceptId && <Button disabled={creatingProject || offline} onClick={() => {
+        if (creatingProject || offline) return;
+        setCreatingProject(true);
         fail('');
+        let unloaded = false;
+        let stayTimer: ReturnType<typeof setTimeout> | undefined;
+        const cleanup = () => {
+          window.removeEventListener('beforeunload', onBeforeUnload);
+          window.removeEventListener('pagehide', onPageHide);
+        };
+        const onPageHide = () => {
+          unloaded = true;
+          clearTimeout(stayTimer);
+          cleanup();
+        };
+        const onBeforeUnload = (event: BeforeUnloadEvent) => {
+          if (event.defaultPrevented) {
+            stayTimer = setTimeout(() => {
+              cleanup();
+              if (!unloaded) setCreatingProject(false);
+            }, 0);
+          }
+        };
+        window.addEventListener('beforeunload', onBeforeUnload);
+        window.addEventListener('pagehide', onPageHide);
         void onNewProject(conceptId).catch(err => {
-          setPending(false);
+          clearTimeout(stayTimer);
+          cleanup();
+          setCreatingProject(false);
           if (denied(err)) expire();
           else fail(err instanceof BuildRefused ? err.message : 'Could not create a new project. Try again.');
         });

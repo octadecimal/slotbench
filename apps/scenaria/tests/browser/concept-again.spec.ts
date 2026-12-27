@@ -112,27 +112,39 @@ test('shows server 400 refusal reason on both pages and deduplicates rapid secon
     await expect(page.getByText('A saved picture is missing or damaged.')).toBeVisible();
     await expect(page.getByText(/Job API returned 400/)).toHaveCount(0);
 
-    // Delayed navigation: button stays disabled after success and a second click sends no extra request.
+    // Delayed navigation: sample disabled state inside page AFTER response received while navigation is held.
     fail400 = false;
     requestIds.length = 0;
-    let releaseNav!: () => void;
-    const navHeld = new Promise<void>(resolve => { releaseNav = resolve; });
     await page.route(/\/project\//, async route => {
       if (route.request().isNavigationRequest() && route.request().url() !== oldUrl) {
-        await navHeld;
+        await new Promise(resolve => setTimeout(resolve, 600));
       }
       await route.continue();
     });
+    await page.evaluate(() => {
+      sessionStorage.removeItem('__sampledConcept');
+      const origFetch = window.fetch.bind(window);
+      window.fetch = async (...args) => {
+        const res = await origFetch(...args);
+        if (typeof args[0] === 'string' && args[0].endsWith('/concepts/project') && res.status === 201) {
+          setTimeout(() => {
+            const btn = [...document.querySelectorAll('button')].find(b => b.textContent?.trim() === 'New project from this concept');
+            if (btn) {
+              sessionStorage.setItem('__sampledConcept', JSON.stringify({ disabled: btn.disabled }));
+              btn.click();
+            }
+          }, 50);
+        }
+        return res;
+      };
+    });
     await newBtn.click();
-    await expect.poll(() => requestIds.length).toBe(1);
-    await expect(newBtn).toBeDisabled();
-    await newBtn.click({ force: true, noWaitAfter: true });
-    releaseNav();
     await page.waitForURL(url => url.href !== oldUrl);
     await page.unroute(/\/project\//);
+    expect(JSON.parse(await page.evaluate(() => sessionStorage.getItem('__sampledConcept') ?? 'null'))).toEqual({ disabled: true });
     expect(requestIds).toHaveLength(1);
 
-    // Build scene and verify 400 refusal reason, 14px inset, recovery, and delayed second click on finished scene too.
+    // Build scene and verify 400 refusal reason, 14px inset, recovery, delayed navigation + Background select, and Stay after unsaved changes.
     await button(page, 'Build Scene').first().click();
     await page.getByRole('radio', { name: 'Combined', exact: true }).check();
     await button(page, 'Confirm build').click();
@@ -154,22 +166,57 @@ test('shows server 400 refusal reason on both pages and deduplicates rapid secon
     fail400 = false;
     requestIds.length = 0;
     const sceneUrl = page.url();
-    let releaseSceneNav!: () => void;
-    const sceneNavHeld = new Promise<void>(resolve => { releaseSceneNav = resolve; });
+    // Make an unsaved edit (hold save so controller.dirty stays true) so beforeunload prompts; Stay must re-enable retry.
+    let releaseSave!: () => void;
+    const saveHeld = new Promise<void>(resolve => { releaseSave = resolve; });
+    await page.route('**/scene/commands', async route => {
+      await saveHeld;
+      await route.continue();
+    });
+    await page.locator('.workbench-layers button', { hasText: 'Background' }).click();
+    await button(page, 'Hide').click();
+    page.once('dialog', dialog => dialog.dismiss());
+    await sceneBtn.click();
+    await expect.poll(() => requestIds.length).toBe(1);
+    await expect(sceneBtn).toBeEnabled();
+    releaseSave();
+    await page.unroute('**/scene/commands');
+
+    // Retry after Stay: accept leave prompt if still dirty, hold navigation, select Background, and verify button stays disabled.
+    page.once('dialog', dialog => dialog.accept());
     await page.route(/\/project\//, async route => {
       if (route.request().isNavigationRequest() && route.request().url() !== sceneUrl) {
-        await sceneNavHeld;
+        await new Promise(resolve => setTimeout(resolve, 600));
       }
       await route.continue();
     });
+    await page.evaluate(() => {
+      sessionStorage.removeItem('__sampledScene');
+      const origFetch = window.fetch.bind(window);
+      window.fetch = async (...args) => {
+        const res = await origFetch(...args);
+        if (typeof args[0] === 'string' && args[0].endsWith('/concepts/project') && res.status === 201) {
+          setTimeout(() => {
+            const bg = [...document.querySelectorAll<HTMLButtonElement>('.workbench-layers button')].find(b => b.textContent?.trim() === 'Background');
+            bg?.click();
+            setTimeout(() => {
+              const btn = [...document.querySelectorAll('button')].find(b => b.textContent?.trim() === 'New project from this concept');
+              if (btn) {
+                sessionStorage.setItem('__sampledScene', JSON.stringify({ disabled: btn.disabled }));
+                btn.click();
+              }
+            }, 50);
+          }, 50);
+        }
+        return res;
+      };
+    });
     await sceneBtn.click();
-    await expect.poll(() => requestIds.length).toBe(1);
-    await expect(sceneBtn).toBeDisabled();
-    await sceneBtn.click({ force: true, noWaitAfter: true });
-    releaseSceneNav();
     await page.waitForURL(url => url.href !== sceneUrl);
     await page.unroute(/\/project\//);
-    expect(requestIds).toHaveLength(1);
+    expect(JSON.parse(await page.evaluate(() => sessionStorage.getItem('__sampledScene') ?? 'null'))).toEqual({ disabled: true });
+    expect(new Set(requestIds).size).toBe(1);
+    expect(requestIds).toHaveLength(2);
   } finally {
     await stack.close();
   }
