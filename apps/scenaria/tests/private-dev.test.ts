@@ -57,11 +57,13 @@ void test('private dev serves only the packaged editor and reports the running r
     assert.equal(health.statusCode, 200);
     assert.deepEqual(health.json(), { sha });
     assert.equal(health.headers['cache-control'], 'no-store');
+    const expectedCsp =
+      "default-src 'self';base-uri 'self';font-src 'self' https: data:;form-action 'self';frame-ancestors 'self';img-src 'self' data: blob:;object-src 'none';script-src 'self' https://static.cloudflareinsights.com/beacon.min.js/;script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests";
     for (const url of ['/', '/project/tea', '/project/tea/']) {
       const response = await app.inject(url);
       assert.equal(response.body, html);
       assert.match(String(response.headers['content-type']), /^text\/html/);
-      assert.ok(response.headers['content-security-policy']);
+      assert.equal(response.headers['content-security-policy'], expectedCsp);
       assert.equal(response.headers['cache-control'], 'no-store');
     }
     const script = await app.inject('/assets/index-test.js');
@@ -81,7 +83,11 @@ void test('private dev serves only the packaged editor and reports the running r
       if (url.endsWith('.woff2')) assert.match(String(response.headers['content-type']), /^font\/woff2/);
     }
     for (const url of ['/session', '/projects', '/assets/missing-aBCdEfGh.js']) {
-      assert.equal((await app.inject(url)).headers['cache-control'], 'no-store', url);
+      const response = await app.inject(url);
+      assert.equal(response.headers['cache-control'], 'no-store', url);
+      if (url === '/session' || url === '/projects') {
+        assert.equal(response.headers['content-security-policy'], expectedCsp, url);
+      }
     }
     for (const url of ['/scene.html', '/contracts', '/assets/index-test.js.map', '/REVISION',
       '/assets/..%2f..%2f..%2fREVISION', '/assets/missing.js', '/projects/tea/unknown']) {

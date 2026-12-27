@@ -152,7 +152,7 @@ void test("only known files and health are public, with the policy even on error
     const headers = res.headers;
     assert.equal(
       headers.get("content-security-policy"),
-      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'none'; connect-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+      "default-src 'none'; script-src 'self' https://static.cloudflareinsights.com/beacon.min.js/; style-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'none'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
     );
     assert.equal(headers.get("strict-transport-security"), "max-age=31536000");
     assert.equal(headers.get("x-content-type-options"), "nosniff");
