@@ -1790,3 +1790,32 @@ test('phone home keeps Generate concept and its caption on single lines', async 
     expect((await caption.boundingBox())!.height, `caption at ${width}px`).toBeLessThanOrEqual(24);
   }
 });
+
+test('home shows skeleton without icons while loading, empty state, and wraps 64+ char names from 1440 to 320px', async ({ page }) => {
+  await page.route('**/projects', async route => {
+    await new Promise(resolve => setTimeout(resolve, 450));
+    await route.fulfill({
+      json: [
+        { projectId: 'p1', sceneId: 's1', name: 'A'.repeat(68) },
+        { projectId: 'p2', sceneId: 's2', name: 'Moonlit harbor lantern festival with gilded frames and glowing lanterns' },
+      ],
+    });
+  });
+  await page.goto(url);
+  await signIn(page, 'artist_' + 'x'.repeat(58), 'test');
+  await expect(page.getByRole('status')).toHaveText('Connecting to Scenaria…');
+  await expect(page.locator('.ui-skeleton-icon')).toHaveCount(0);
+  await expect(page.locator('.project-row')).toHaveCount(2);
+
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 768, height: 1024 }, { width: 390, height: 844 }, { width: 320, height: 640 }, { width: 640, height: 360 }]) {
+    await page.setViewportSize(viewport);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    expect(overflow, `no horizontal overflow at ${viewport.width}x${viewport.height}`).toBeLessThanOrEqual(0);
+    await expect(button(page, 'Sign out')).toBeInViewport({ ratio: 1 });
+    if (viewport.width <= 390) {
+      await page.keyboard.press('Tab');
+      await button(page, 'Sign out').focus();
+      await expect(button(page, 'Sign out')).toHaveCSS('outline-offset', '-2px');
+    }
+  }
+});

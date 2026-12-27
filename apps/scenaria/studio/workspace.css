@@ -33,35 +33,19 @@ body:has(.scenaria) { margin: 0; }
   padding: 56px 3px 32px;
   overflow: auto;
 }
-.workspace-home h1 { font-size: 28px; line-height: 34px; letter-spacing: -.6px; }
-.workspace-home .home-description { color: var(--secondary); margin-top: 6px; }
+.workspace-home h1 { font-size: var(--text-display); line-height: 34px; letter-spacing: -.6px; }
+.workspace-home .home-description { color: var(--color-secondary); margin-top: 6px; }
 .prompt-card {
   display: grid;
   gap: 10px;
   margin: 22px 0 34px;
-  padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--panel);
+  padding: var(--space-16);
 }
-.prompt-card label { font-weight: 600; }
-.prompt-card textarea {
-  width: 100%;
-  min-height: 105px;
-  resize: vertical;
-  padding: 10px;
-  border: 1px solid var(--line-strong);
-  border-radius: 8px;
-  background: var(--well);
-  color: var(--text);
-  font: inherit;
-  font-size: 15px;
-}
-.prompt-card textarea::placeholder { color: var(--muted); }
-.prompt-card textarea[aria-invalid="true"] { border-color: var(--danger); }
-.prompt-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; color: var(--muted); }
+.prompt-card label { font-weight: var(--font-weight-medium); }
+.prompt-card textarea { width: 100%; min-height: 105px; resize: vertical; }
+.prompt-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; color: var(--color-muted); }
 .prompt-actions > button { flex: none; white-space: nowrap; margin-left: auto; }
-.workspace-home section > h2 { font-size: 16px; margin-bottom: 12px; }
+.workspace-home section > h2 { font-size: var(--text-heading); margin-bottom: 12px; }
 .project-row.button {
   display: flex;
   align-items: center;
@@ -70,14 +54,15 @@ body:has(.scenaria) { margin: 0; }
   width: 100%;
   height: auto;
   padding: 10px 14px 10px 10px;
+  border-radius: var(--radius-control);
   text-align: left;
-  background: var(--panel);
-  border-color: var(--line);
-  color: var(--text);
+  background: var(--color-card);
+  border-color: var(--color-line);
+  color: var(--color-foreground);
   font-weight: 400;
   line-height: 20px;
 }
-.project-row.button:hover { background: var(--row-hover); }
+.project-row.button:is(:hover) { background: var(--color-row-hover); }
 .project-row strong { font-weight: var(--font-weight-medium); }
 .project-thumb { width: 88px; overflow: hidden; border-radius: 6px; outline: 1px solid var(--line); }
 .project-details { display: grid; gap: 2px; flex: 1; }
@@ -204,8 +189,13 @@ body:has(.scenaria) { margin: 0; }
   .app-location { padding-left: 8px; }
   .app-bar:not(.workbench-bar) .user-menu { gap: 8px; }
   .app-bar:not(.workbench-bar) .user-menu .button { padding-inline: 8px; }
-  .workspace { grid-template-rows: auto minmax(0, 1fr); }
+  .workspace, .workspace:has(.live-build-status) { grid-template-rows: auto minmax(0, 1fr); }
   .workspace-toolbar { gap: 6px; padding: 6px 8px; }
   .workspace-toolbar > :last-child { grid-column: 3; grid-row: 1; }
   .workspace-toolbar > .workspace-tools { grid-column: 1 / -1; flex-wrap: wrap; gap: 6px; }
+}
+@media (max-width: 640px) {
+  .app-bar { padding-block: 0; }
+  .app-bar :is(.brand, .button, summary.button):focus-visible { outline-offset: -2px; }
+  .app-bar .brand { min-height: 44px; }
 }

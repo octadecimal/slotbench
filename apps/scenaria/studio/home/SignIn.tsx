@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { BrandMark } from '../BrandMark.tsx';
-import { Button, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
+import { Button, Field, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
 import { JobHttpError } from '../../../../libs/scenaria/job-client/index.ts';
 import { read, readSession, Session } from './http.ts';
 import { SignInBackdrop } from './SignInBackdrop.tsx';
@@ -99,12 +99,12 @@ export function SignIn({ session, signal, updateSession, phase, setPhase }: {
   }}>
     <div className="sign-in-field">
       <label htmlFor="sign-in-username">Username</label>
-      <input id="sign-in-username" name="username" autoComplete="username" autoCapitalize="none" spellCheck={false}
+      <Field id="sign-in-username" name="username" autoComplete="username" autoCapitalize="none" spellCheck={false}
         required maxLength={64} />
     </div>
     <div className="sign-in-field">
       <label htmlFor="sign-in-password">Password</label>
-      <input id="sign-in-password" name="password" type="password" autoComplete="current-password" required
+      <Field id="sign-in-password" name="password" type="password" autoComplete="current-password" required
         aria-invalid={feedback === rejectedCredentials} aria-describedby={feedback && 'login-error'} />
     </div>
     {feedback && <FieldError id="login-error">{feedback.message}</FieldError>}

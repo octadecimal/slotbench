@@ -188,8 +188,8 @@ test('corrects an opening and a subject in source pixels at two zoom levels', as
   }
 });
 
-// 44px phone buttons (Slice 2) + 6px top/bottom focus-ring padding (Slice 1) + 1px border = 57px; Slice 5 redraws this bar.
-test('phone concept review keeps signed-in header on one 57px row at 390px and keeps focus clearance at 360px', async ({ page }) => {
+// 44px phone buttons + 2px top/bottom padding + 1px border = 49px; focus rings draw inside (.app-bar :focus-visible outline-offset: -2px).
+test('phone concept review keeps signed-in header on one 49px row at 390px and draws focus rings inside controls', async ({ page }) => {
   const demo = await homePreview(0);
   try {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -203,9 +203,13 @@ test('phone concept review keeps signed-in header on one 57px row at 390px and k
     for (const width of [390, 360]) {
       await page.setViewportSize({ width, height: 844 });
       const bar = (await page.locator('.concept-review .app-bar').boundingBox())!;
-      const brand = (await page.locator('.concept-review .app-bar .brand').boundingBox())!;
-      expect(brand.y, `signed-in brand top clearance at ${width}px`).toBeGreaterThanOrEqual(4);
-      if (width === 390) expect(bar.height, 'signed-in concept review bar height at 390px').toBeLessThanOrEqual(57);
+      const brand = page.locator('.concept-review .app-bar .brand');
+      expect((await brand.boundingBox())!.y, `signed-in brand top at ${width}px`).toBeGreaterThanOrEqual(0);
+      await page.keyboard.press('Tab');
+      if (await brand.evaluate(node => node === document.activeElement)) {
+        await expect(brand).toHaveCSS('outline-offset', '-2px');
+      }
+      if (width === 390) expect(bar.height, 'signed-in concept review bar height at 390px').toBeLessThanOrEqual(49);
       for (const name of ['Tours', 'Sign out']) {
         const control = button(page, name);
         await expect(control, `${name} in viewport at ${width}px`).toBeInViewport({ ratio: 1 });
@@ -223,8 +227,8 @@ test('phone concept review keeps signed-in header on one 57px row at 390px and k
     await page.setViewportSize({ width, height: 844 });
     await page.goto('/concept-review');
     await expect(page.getByRole('heading', { name: 'Concept review' })).toBeVisible();
-    const brand = (await page.locator('.concept-review .app-bar .brand').boundingBox())!;
-    expect(brand.y, `/concept-review brand top clearance at ${width}px`).toBeGreaterThanOrEqual(4);
+    const brand = page.locator('.concept-review .app-bar .brand');
+    expect((await brand.boundingBox())!.y, `/concept-review brand top at ${width}px`).toBeGreaterThanOrEqual(0);
   }
 });
 
@@ -249,4 +253,27 @@ test('long concept layer name wraps without blocking its checkbox and tray thumb
   const checkbox = page.getByRole('checkbox', { name: 'Group ' + longName });
   await checkbox.click();
   await expect(checkbox).toBeChecked();
+});
+
+test('confirmation dialog opens, cancels, and confirms by keyboard at 1440px and 390px without taking space when closed', async ({ page }) => {
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(viewport);
+    await page.goto('/concept-review');
+    await expect(page.locator('dialog.cr-confirm')).toHaveCount(0);
+    const build = button(page, 'Build Scene').first();
+    await build.focus();
+    await page.keyboard.press('Enter');
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toHaveCSS('display', 'flex');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(build).toBeFocused();
+
+    await page.keyboard.press('Enter');
+    await expect(dialog).toBeVisible();
+    await button(page, 'Confirm build').focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByLabel('Confirmed request')).toHaveCount(1);
+  }
 });

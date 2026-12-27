@@ -182,11 +182,15 @@ test('loads shared UI styles before screen styles on every built entry', async (
   await expect(canvas).toHaveCSS('outline-offset', '-3px');
 });
 
-test('phone workspace scene header keeps focus clearance at 360px', async ({ page }) => {
+test('phone workspace scene header draws focus rings inside controls at 360px', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 844 });
   await page.goto('/workspace');
   await page.getByRole('button', { name: 'Open Moonlit Garden' }).click();
   await expect(page.getByRole('region', { name: 'Scene canvas' })).toBeVisible();
-  const brand = (await page.locator('.app-bar .brand').boundingBox())!;
-  expect(brand.y, '/workspace brand top clearance at 360px').toBeGreaterThanOrEqual(4);
+  const brand = page.locator('.app-bar .brand');
+  expect((await brand.boundingBox())!.y, '/workspace brand top at 360px').toBeGreaterThanOrEqual(0);
+  await page.keyboard.press('Tab');
+  await brand.focus();
+  await expect(brand).toBeFocused();
+  await expect(brand).toHaveCSS('outline-offset', '-2px');
 });

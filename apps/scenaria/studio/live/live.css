@@ -1,7 +1,7 @@
 .live-board img { display: block; width: 100%; max-height: calc(100dvh - 180px); object-fit: contain; }
 .workspace:has(.live-build-status) { grid-template-rows: minmax(44px, auto) minmax(0, 1fr); }
 .live-build-status { min-width: 0; display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px 14px; padding: 7px 0; }
-.live-build-status p { margin: 0; color: var(--muted); font-size: var(--text-body); overflow-wrap: anywhere; }
+.live-build-status p { margin: 0; color: var(--color-muted); font-size: var(--text-body); overflow-wrap: anywhere; }
 .scene-editor .chat-content .project-info { padding: 0; }
 .scene-editor .user-menu { margin-left: 14px; }
 .live-marks { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
