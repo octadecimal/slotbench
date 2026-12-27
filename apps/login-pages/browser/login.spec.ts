@@ -96,7 +96,7 @@ test("serves static files with the hosting headers and rejects other paths and m
   const headers = (await request.get("/")).headers();
   expect(headers).toMatchObject({
     "content-security-policy":
-      "default-src 'none'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'none'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+      "default-src 'none'; script-src 'self' https://static.cloudflareinsights.com/beacon.min.js/; style-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'none'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
     "x-robots-tag": "noindex, nofollow",
     "x-content-type-options": "nosniff",
     "referrer-policy": "no-referrer",
@@ -125,6 +125,7 @@ test("permits Cloudflare Web Analytics while blocking other external scripts and
   page,
 }) => {
   const beaconUrl = "https://static.cloudflareinsights.com/beacon.min.js/test";
+  const blockedSameHostUrl = "https://static.cloudflareinsights.com/other.js";
   const blockedScriptUrl = "https://elsewhere.example/beacon.js";
   const blockedConnectUrl = "https://elsewhere.example/collect";
   const seen: string[] = [];
@@ -136,6 +137,10 @@ test("permits Cloudflare Web Analytics while blocking other external scripts and
       contentType: "text/javascript; charset=utf-8",
       body: "await fetch('/cdn-cgi/rum', { method: 'POST', body: '{}' });",
     });
+  });
+  await page.route(blockedSameHostUrl, (route) => {
+    seen.push(`other:${route.request().url()}`);
+    return route.abort();
   });
   await page.route("**/cdn-cgi/rum", (route) => {
     seen.push(
@@ -175,29 +180,39 @@ test("permits Cloudflare Web Analytics while blocking other external scripts and
   await expect(page.locator("html")).not.toHaveAttribute("data-csp-list");
 
   await page.evaluate(
-    async ({ scriptSrc, connectUrl }) => {
-      const script = document.createElement("script");
-      script.type = "module";
-      script.src = scriptSrc;
-      document.head.append(script);
+    async ({ sameHostSrc, scriptSrc, connectUrl }) => {
+      for (const src of [sameHostSrc, scriptSrc]) {
+        const script = document.createElement("script");
+        script.type = "module";
+        script.src = src;
+        document.head.append(script);
+      }
       await fetch(connectUrl, { method: "POST" }).catch(() => undefined);
     },
-    { scriptSrc: blockedScriptUrl, connectUrl: blockedConnectUrl },
+    {
+      sameHostSrc: blockedSameHostUrl,
+      scriptSrc: blockedScriptUrl,
+      connectUrl: blockedConnectUrl,
+    },
   );
 
-  await expect
-    .poll(() =>
-      page
-        .locator("html")
-        .getAttribute("data-csp-list")
-        .then((value) => (value ? value.split("\n") : [])),
-    )
-    .toEqual([
+  const getViolations = () =>
+    page
+      .locator("html")
+      .getAttribute("data-csp-list")
+      .then((value) => (value ? value.split("\n") : []));
+  await expect.poll(getViolations).toHaveLength(3);
+  expect(await getViolations()).toEqual(
+    expect.arrayContaining([
+      expect.stringMatching(
+        new RegExp(`^script-src(-elem)?\\|${blockedSameHostUrl}$`),
+      ),
       expect.stringMatching(
         new RegExp(`^script-src(-elem)?\\|${blockedScriptUrl}$`),
       ),
       `connect-src|${blockedConnectUrl}`,
-    ]);
+    ]),
+  );
   expect(seen).toEqual([`script:GET:${beaconUrl}`, "rum:POST:/cdn-cgi/rum"]);
 });
 

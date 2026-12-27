@@ -58,7 +58,7 @@ void test('private dev serves only the packaged editor and reports the running r
     assert.deepEqual(health.json(), { sha });
     assert.equal(health.headers['cache-control'], 'no-store');
     const expectedCsp =
-      "default-src 'self';base-uri 'self';font-src 'self' https: data:;form-action 'self';frame-ancestors 'self';img-src 'self' data: blob:;object-src 'none';script-src 'self' https://static.cloudflareinsights.com;script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests";
+      "default-src 'self';base-uri 'self';font-src 'self' https: data:;form-action 'self';frame-ancestors 'self';img-src 'self' data: blob:;object-src 'none';script-src 'self' https://static.cloudflareinsights.com/beacon.min.js/;script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests";
     for (const url of ['/', '/project/tea', '/project/tea/']) {
       const response = await app.inject(url);
       assert.equal(response.body, html);

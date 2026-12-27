@@ -254,7 +254,7 @@ export async function createApi({
     contentSecurityPolicy: {
       directives: {
         'img-src': ["'self'", 'data:', 'blob:'],
-        'script-src': ["'self'", 'https://static.cloudflareinsights.com'],
+        'script-src': ["'self'", 'https://static.cloudflareinsights.com/beacon.min.js/'],
       },
     },
   } : undefined);
