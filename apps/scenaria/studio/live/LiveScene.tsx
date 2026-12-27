@@ -549,8 +549,8 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     const split = elsewhere.get(jobId);
     return <>
       <strong className="conversation-issue-title"><WorkbenchIcon name="warning" small />{target.name} · {message.text}</strong>
-      {split ? <Button aria-label={'Compare splits · ' + message.text} disabled={!controller.editable} onClick={() => splits.compare(split)}>Compare splits</Button>
-        : <Button aria-label={'Compare ' + target.name + ' · ' + message.text}
+      {split ? <Button wrap aria-label={'Compare splits · ' + message.text} disabled={!controller.editable} onClick={() => splits.compare(split)}>Compare splits</Button>
+        : <Button wrap aria-label={'Compare ' + target.name + ' · ' + message.text}
           disabled={!controller.editable} onClick={() => compareIssue(message, jobId)}>Compare {target.name}</Button>}
     </>;
   }
@@ -665,7 +665,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         {job?.state === 'failed' && <p>No usable image returned. Check the local worker.</p>}
         {job?.state === 'cancelled' && <p>Stopped without a result.</p>}
         {reviewMethod !== method && warning(method)}
-        {candidate && <Button aria-pressed={viewed} aria-describedby={description}
+        {candidate && <Button wrap aria-pressed={viewed} aria-describedby={description}
           disabled={unavailable} onClick={onCompare}>{label}</Button>}
       </div>
     </div>;
@@ -1006,7 +1006,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         {open && <div className="conversation-card-links">
           <Button tone="quiet" size="small" onClick={() => jump('Inspector', pair, viewedMethod?.member.jobId)}>Method details</Button>
           {scene.hierarchy.elements.some(layer => layer.id === group.request.elementId) &&
-            <Button tone="quiet" size="small" onClick={() => {
+            <Button tone="quiet" size="small" wrap onClick={() => {
               if (selected !== group.request.elementId) select(group.request.elementId);
             }}>Select {scene.hierarchy.elements.find(layer => layer.id === group.request.elementId)?.name}</Button>}
         </div>}

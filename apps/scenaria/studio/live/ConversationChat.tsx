@@ -322,7 +322,7 @@ export function useConversationChat({ conversation, reader, selected, select, re
           const name = method.member.workflow.id === 'flux-control' ? 'Structure Control' : 'Kontext';
           return <li key={method.member.jobId}><WorkbenchIcon name="warning" small />
             <span><strong>{targetName(pair)}</strong><small>{name} · {method.availability === 'blocked' ? 'Blocked' : 'Warning'}</small></span>
-            <Button onClick={() => reveal('method:' + method.member.jobId, pair)}>Show method</Button></li>;
+            <Button wrap onClick={() => reveal('method:' + method.member.jobId, pair)}>Show method</Button></li>;
         })}</ul>}
       </div>}
       <div className="conversation-find" onBlur={event => {

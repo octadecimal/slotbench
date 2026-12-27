@@ -31,6 +31,22 @@
   button { transition: none; }
 }
 .button[aria-pressed="true"] { box-shadow: inset 0 -2px var(--accent); }
+.button[aria-disabled="true"]:not(:disabled) {
+  pointer-events: auto;
+  cursor: default;
+}
+.button[aria-disabled="true"]:not(:disabled):hover {
+  background: none;
+  color: var(--color-secondary);
+}
+.button-secondary[aria-disabled="true"]:not(:disabled):hover {
+  background: var(--color-raised);
+  color: var(--color-foreground);
+}
+.button-primary[aria-disabled="true"]:not(:disabled):hover {
+  background: var(--color-raised);
+  color: var(--color-muted);
+}
 .panel-toggle { position: relative; display: inline-flex; }
 .panel-toggle [aria-expanded="false"] { color: var(--muted); }
 .panel-hint {

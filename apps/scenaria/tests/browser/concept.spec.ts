@@ -227,3 +227,26 @@ test('phone concept review keeps signed-in header on one 57px row at 390px and k
     expect(brand.y, `/concept-review brand top clearance at ${width}px`).toBeGreaterThanOrEqual(4);
   }
 });
+
+test('long concept layer name wraps without blocking its checkbox and tray thumbnail sits above caption', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/concept-review');
+  await expect(page.getByRole('heading', { name: 'Concept review' })).toBeVisible();
+
+  // R5: concept tray thumbnail sits above its caption.
+  const trayBtn = page.locator('.cr-tray .button').first();
+  const traySpan = trayBtn.locator('> span').first();
+  const trayBox = (await trayBtn.boundingBox())!;
+  const spanBox = (await traySpan.boundingBox())!;
+  expect(trayBox.height).toBeGreaterThanOrEqual(spanBox.height + 16);
+  expect(trayBox.width).toBeLessThan(160);
+
+  // R1: long layer name wraps without covering the grouping checkbox.
+  await button(page, 'Edit').click();
+  await page.locator('.layer-list').getByRole('button', { name: /Left lantern/ }).click();
+  const longName = 'Golden lantern with red silk tassels and a painted porcelain shade';
+  await page.getByLabel('Name').fill(longName);
+  const checkbox = page.getByRole('checkbox', { name: 'Group ' + longName });
+  await checkbox.click();
+  await expect(checkbox).toBeChecked();
+});

@@ -87,7 +87,7 @@ export function Blocked({ document, signal, expire, jobId, jobs, scene, ready, s
     <p>{details.warning ?? 'Workflow blocked.'}</p>
     {recovery}
     {!released && !failed && details.canUpgrade && !next && <p>Select the original artwork to upgrade this request.</p>}
-    {next && <Button disabled={!ready} onClick={() => {
+    {next && <Button wrap disabled={!ready} onClick={() => {
       void (async () => {
         if (!window.confirm('Run this request again with the latest workflow for ' + element.name + '?')) return;
         const upgradedBy = await send(next.path, { ...next.body, upgradeOf: jobId });
@@ -95,8 +95,8 @@ export function Blocked({ document, signal, expire, jobId, jobs, scene, ready, s
       })();
     }}>Use latest workflow</Button>}
     {drawing && redraw && operation.kind === 'regenerate' && <div className="scene-row">
-      <Button disabled={!ready || painting?.(elementId)} onClick={() => redraw(elementId, operation.prompt, drawing, true)}>Try again</Button>
-      <Button disabled={painting?.(elementId)} onClick={() => redraw(elementId, operation.prompt, drawing, false)}>Edit the drawing</Button>
+      <Button wrap disabled={!ready || painting?.(elementId)} onClick={() => redraw(elementId, operation.prompt, drawing, true)}>Try again</Button>
+      <Button wrap disabled={painting?.(elementId)} onClick={() => redraw(elementId, operation.prompt, drawing, false)}>Edit the drawing</Button>
     </div>}
   </div>;
 }

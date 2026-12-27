@@ -59,7 +59,7 @@ export function PlanInspector({ plan, newBuild, editing, invalid, selected, sele
           {editing && !split && <input type="checkbox" aria-label={'Group ' + item.name}
             checked={checked.includes(id)} disabled={!!checked.length && !ids.includes(checked[0]!)}
             onChange={event => check(event.target.checked ? [...checked, id] : checked.filter(key => key !== id))} />}
-          <Button tone="quiet" aria-pressed={editing && selected === id} onClick={() => {
+          <Button tone="quiet" wrap aria-pressed={editing && selected === id} onClick={() => {
             if (!editing) toggleEdit();
             select(id);
           }}>

@@ -109,7 +109,7 @@
 .conversation-find kbd { background: var(--raised); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; font: 11px/16px monospace; }
 .conversation-phase-heading strong { font-size: 12px; text-transform: uppercase; letter-spacing: .07em; }
 .conversation-issue-title { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
-.conversation-entry.issue .button { height: auto; min-height: 28px; font-size: 12px; }
+.conversation-entry.issue .button { font-size: 12px; }
 .conversation-method-controls:not([hidden]) { position: relative; flex: 1; }
 .conversation-method-status { position: absolute; right: 0; top: 0; }
 

@@ -137,6 +137,7 @@ body:has(.scenaria) { margin: 0; }
 .layer-list .button {
   justify-content: flex-start;
   line-height: 20px;
+  text-align: left;
 }
 .layer-list button {
   width: 100%;

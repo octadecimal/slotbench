@@ -150,9 +150,9 @@
 .workbench-collapse.button {
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
-  min-height: 0;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
   margin-left: auto;
   padding: 0;
   color: var(--muted);

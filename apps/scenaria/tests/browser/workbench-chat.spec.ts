@@ -634,12 +634,25 @@ test('comparison bar stays on one line at 1440px and card links and status surfa
   await expect(cardLink).toHaveCSS('color', 'rgb(235, 226, 218)');
   await cardLink.hover();
   await expect(cardLink).toHaveCSS('color', 'rgb(255, 250, 245)');
+  // R2: card buttons do not clip horizontally.
+  for (const btn of await group.locator('.button').all()) {
+    const fits = await btn.evaluate(node => node.scrollWidth <= node.clientWidth + 2);
+    expect(fits).toBe(true);
+  }
   await group.getByRole('button', { name: 'Compare Kontext' }).click();
   await expect(page.getByRole('button', { name: 'Keep original', exact: true })).toBeVisible();
+  // R9: Return to current scene is 28px high at 1440px.
+  const returnBtn = (await page.locator('.comparison-return.button').boundingBox())!;
+  expect(returnBtn.height).toBe(28);
   const tops = await page.locator('.workbench-scene-status > *').evaluateAll(nodes =>
     nodes.map(node => Math.round(node.getBoundingClientRect().top)),
   );
   expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(6);
+  // R9: issue card comparison button is >= 32px at 390px.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const issueBtn = (await issue.locator('.button').first().boundingBox())!;
+  expect(issueBtn.height).toBeGreaterThanOrEqual(32);
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole('button', { name: 'Collapse Chat', exact: true }).click();
   await expect(page.locator('.workbench-rail-attention')).toHaveCSS('background-color', 'rgb(58, 48, 32)');
 });

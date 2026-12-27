@@ -947,4 +947,15 @@ test('layer rows align left without clipping and mark selection on the left', as
   expect(metrics.scrollHeight).toBeLessThanOrEqual(metrics.clientHeight + 1);
   expect(metrics.boxShadow).toContain('2px 0px');
   expect(metrics.boxShadow).not.toContain('-2px');
+
+  // R7: panel heading collapse buttons are 28x28 until Slice 3.
+  const collapseBox = (await page.locator('.workbench-collapse.button').first().boundingBox())!;
+  expect(collapseBox.width).toBe(28);
+  expect(collapseBox.height).toBe(28);
+
+  // R6: collapsed rail icon starts at the top of the rail at 768px.
+  await page.setViewportSize({ width: 768, height: 900 });
+  await page.getByRole('button', { name: 'Collapse Chat', exact: true }).click();
+  const railIcon = (await page.locator('.workbench-rail[data-pane-rail="Chat"] svg').boundingBox())!;
+  expect(railIcon.y).toBeLessThan(120);
 });
