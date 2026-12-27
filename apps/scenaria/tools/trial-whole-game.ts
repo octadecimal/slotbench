@@ -5,7 +5,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import sharp from 'sharp';
+import sharp, { type OverlayOptions } from 'sharp';
 import { z } from 'zod';
 import { readDirection, sceneryDirection } from '../worker/directions.ts';
 import { removalWords } from '../../../libs/scenaria/concept-layers/assembly.ts';
@@ -15,7 +15,6 @@ import {
   fillWords,
   lookupConceptLayerStage,
   lookupLayer,
-  prepareConcept,
   reelAreaPrompt,
   type Graph,
 } from '../../../libs/scenaria/provider/workflows.ts';
@@ -29,7 +28,8 @@ export type Part1Step = z.infer<typeof Part1Step>;
 export const part1Steps = Part1Step.options;
 
 export const Part2Step = z.enum([
-  'concept-guide',
+  'concept-guide-compact',
+  'concept-guide-wide',
   'find-cut',
   'thin-frame',
   'empty-host',
@@ -59,7 +59,35 @@ export const pondAllowedPart2Steps: readonly Part2Step[] = Object.freeze([
 
 export type TrialStep = Part1Step | Part2Step;
 export type TrialPart = 'part1' | 'part2';
-export type StepInputKind = 'none' | 'concept' | 'emptied-host' | 'emptied-bg' | 'cut-frame' | 'cut-symbols';
+export type StepInputKind =
+  | 'guide-compact'
+  | 'guide-wide'
+  | 'concept'
+  | 'emptied-host'
+  | 'emptied-bg'
+  | 'cut-frame'
+  | 'cut-symbols'
+  | 'cut-piece'
+  | 'top-closeup'
+  | 'enlarge-pair';
+
+export const RegionSchema = z.strictObject({
+  x: z.int().nonnegative(),
+  y: z.int().nonnegative(),
+  width: z.int().positive(),
+  height: z.int().positive(),
+});
+
+export const CaseRegionsSchema = z.strictObject({
+  frame: RegionSchema.optional(),
+  opening: RegionSchema.optional(),
+  left: RegionSchema.optional(),
+  right: RegionSchema.optional(),
+  fill: RegionSchema.optional(),
+  hiddenPart: RegionSchema.optional(),
+  logo: RegionSchema.optional(),
+});
+export type CaseRegions = z.infer<typeof CaseRegionsSchema>;
 
 export const ModelFileReq = z.strictObject({
   folder: z.string().min(1),
@@ -87,6 +115,7 @@ export const CaseSpec = z.strictObject({
   windowKind: z.enum(['single', 'per-cell']),
   isPond: z.boolean(),
   conceptPicturePath: z.string().optional(),
+  regions: CaseRegionsSchema.optional(),
   stepPrompts: z.record(z.string(), z.string()).optional(),
 });
 export type CaseSpec = z.infer<typeof CaseSpec>;
@@ -103,6 +132,8 @@ export type TrialInputs = z.infer<typeof TrialInputs>;
 
 export const StepUsabilityRule = z.strictObject({
   requiresHumanJudgment: z.boolean(),
+  requiresHumanReelEdgeUntil2b: z.boolean().optional(),
+  requiresReassemblyCheck: z.boolean().optional(),
   description: z.string().min(1),
 });
 
@@ -128,34 +159,93 @@ export type PassCriteria = z.infer<typeof PassCriteria>;
 const allStepsList: readonly TrialStep[] = [...part1Steps, ...part2Steps];
 
 function defaultStepRules(): Record<string, z.infer<typeof StepUsabilityRule>> {
-  const humanSteps = new Set<string>([
-    'remove-foreground',
-    'remove-frame',
-    'layer-fill',
-    'find-cut',
-    'thin-frame',
-    'empty-host',
-    'empty-frame',
-    'symbols-from-frame',
-    'hidden-part',
-    'margin',
-    'symbol-sheet',
-    'logo',
-    'bonus-piece',
-    'bonus-background',
-    'upright-background',
-    'enlarge',
-  ]);
+  const stepDescriptions: Record<TrialStep, z.infer<typeof StepUsabilityRule>> = {
+    'reel-area': {
+      requiresHumanJudgment: false,
+      description: 'Key-color edit inside opening accepted by findReelArea with real target change and no OOM.',
+    },
+    'remove-foreground': {
+      requiresHumanJudgment: true,
+      requiresReassemblyCheck: true,
+      description: 'Both side pieces removed with real target change, composited reassembly <= 3.1/255, no OOM, and human emptied-background verdict.',
+    },
+    'remove-frame': {
+      requiresHumanJudgment: true,
+      requiresReassemblyCheck: true,
+      description: 'Frame removed with real target change, composited reassembly <= 3.1/255, no OOM, and human emptied-background verdict.',
+    },
+    'layer-fill': {
+      requiresHumanJudgment: true,
+      description: 'Masked inpaint inside real hidden-area mask with >=5% target change, no OOM, and human verdict.',
+    },
+    'concept-guide-compact': {
+      requiresHumanJudgment: true,
+      requiresHumanReelEdgeUntil2b: true,
+      description: 'Starting opening (46%x49% / 9.2% per col): detected window edges <=8px, >=80%x75% open, 4-sided reel edge human-judged until 2b, side pieces counted separately.',
+    },
+    'concept-guide-wide': {
+      requiresHumanJudgment: true,
+      requiresHumanReelEdgeUntil2b: true,
+      description: 'Larger opening (55%x58%): detected window edges <=8px, >=80%x75% open, 4-sided reel edge human-judged until 2b, side pieces counted separately.',
+    },
+    'find-cut': {
+      requiresHumanJudgment: true,
+      description: 'SAM 3.1 finds each piece by words and BiRefNet cuts clean non-empty silhouettes with zeroed transparent RGB, no OOM, and human verdict.',
+    },
+    'thin-frame': {
+      requiresHumanJudgment: true,
+      description: 'Thinner frame rails on frozen cut frame with real target change, no OOM, and human verdict.',
+    },
+    'empty-host': {
+      requiresHumanJudgment: true,
+      requiresReassemblyCheck: true,
+      description: 'Empties behind host and side piece with real target change, composited reassembly <= 3.1/255, no OOM, and human emptied-background verdict.',
+    },
+    'empty-frame': {
+      requiresHumanJudgment: true,
+      requiresReassemblyCheck: true,
+      description: 'Empties behind frame on frozen emptied-host with real target change, full multi-piece reassembly <= 3.1/255, no OOM, and human emptied-background verdict.',
+    },
+    'symbols-from-frame': {
+      requiresHumanJudgment: true,
+      description: 'Removes symbols from frozen cut frame opening with real target change inside opening, no OOM, and human verdict.',
+    },
+    'hidden-part': {
+      requiresHumanJudgment: true,
+      description: 'Masked inpaint of hidden feet/edges inside real hidden-part mask with real target change, no OOM, and human verdict.',
+    },
+    margin: {
+      requiresHumanJudgment: true,
+      description: 'Masked 1536x864 outpaint around frozen emptied background with real outer-margin change, no OOM, and human seam verdict.',
+    },
+    'symbol-sheet': {
+      requiresHumanJudgment: true,
+      description: '1152x768 6-symbol sheet edited from frozen cut symbols with real target change, no OOM, and human verdict.',
+    },
+    logo: {
+      requiresHumanJudgment: true,
+      description: 'Logo painted into top close-up with real target change, no OOM, and human verdict (spelling reported, not a pass mark).',
+    },
+    'bonus-piece': {
+      requiresHumanJudgment: true,
+      description: 'Bonus relighting of frozen cut piece with real target change inside piece mask, no OOM, and human verdict.',
+    },
+    'bonus-background': {
+      requiresHumanJudgment: true,
+      description: 'Bonus mood edit on frozen emptied background with real change, no OOM, and human verdict.',
+    },
+    'upright-background': {
+      requiresHumanJudgment: true,
+      description: '896x1536 portrait extension of frozen emptied background with real top/bottom extension change, no OOM, and human verdict.',
+    },
+    enlarge: {
+      requiresHumanJudgment: true,
+      description: '4x enlargement of BOTH frozen emptied background and assembled pieces, exact 4x size, no OOM, and human face/detail verdict.',
+    },
+  };
   const rules: Record<string, z.infer<typeof StepUsabilityRule>> = {};
   for (const step of allStepsList) {
-    rules[step] = {
-      requiresHumanJudgment: humanSteps.has(step),
-      description: step === 'reel-area'
-        ? 'Real change inside target and accepted by findReelArea.'
-        : step === 'concept-guide'
-          ? 'Guide windows within 8px, >=80%x75% open share, 4-sided reel edge (or human verdict until 2b), side pieces counted separately.'
-          : 'Real change/target output size, no OOM, reassembly diff <= 3.1 where applicable, and human usability verdict.',
-    };
+    rules[step] = stepDescriptions[step];
   }
   return rules;
 }
@@ -217,6 +307,13 @@ export class MissingStepInputError extends Error {
   constructor(caseId: string, step: TrialStep, inputKind: StepInputKind) {
     super(`Missing required input (${inputKind}) for case "${caseId}" at step "${step}"`);
     this.name = 'MissingStepInputError';
+  }
+}
+
+export class ComfyQueueBusyError extends Error {
+  constructor(running: number, pending: number) {
+    super(`ComfyUI queue is busy (${running} running, ${pending} pending). Resume after the queue is empty.`);
+    this.name = 'ComfyQueueBusyError';
   }
 }
 
@@ -289,20 +386,28 @@ export function stepsForCase(spec: CaseSpec, part: TrialPart, inputs?: TrialInpu
 
 export function stepInputKind(step: TrialStep): StepInputKind {
   switch (step) {
-    case 'concept-guide':
-      return 'none';
+    case 'concept-guide-compact':
+      return 'guide-compact';
+    case 'concept-guide-wide':
+      return 'guide-wide';
     case 'empty-frame':
       return 'emptied-host';
     case 'margin':
-    case 'enlarge':
     case 'bonus-background':
     case 'upright-background':
       return 'emptied-bg';
+    case 'enlarge':
+      return 'enlarge-pair';
     case 'thin-frame':
     case 'symbols-from-frame':
+    case 'hidden-part':
       return 'cut-frame';
     case 'symbol-sheet':
       return 'cut-symbols';
+    case 'bonus-piece':
+      return 'cut-piece';
+    case 'logo':
+      return 'top-closeup';
     default:
       return 'concept';
   }
@@ -314,6 +419,63 @@ export function expectedOutputSize(step: TrialStep, inputDim: Dimensions): Dimen
   if (step === 'symbol-sheet') return { width: 1152, height: 768 };
   if (step === 'enlarge') return { width: inputDim.width * 4, height: inputDim.height * 4 };
   return inputDim;
+}
+
+function clampRegion(r: Region, dim: Dimensions): Region {
+  const x = Math.max(0, Math.min(dim.width - 1, Math.round(r.x)));
+  const y = Math.max(0, Math.min(dim.height - 1, Math.round(r.y)));
+  const width = Math.max(1, Math.min(dim.width - x, Math.round(r.width)));
+  const height = Math.max(1, Math.min(dim.height - y, Math.round(r.height)));
+  return { x, y, width, height };
+}
+
+function resolvedRegions(spec: CaseSpec, dim: Dimensions): {
+  opening: Region;
+  frame: Region;
+  left: Region;
+  right: Region;
+  fill: Region;
+  hiddenPart: Region;
+  logo: Region;
+} {
+  const guide = guideRectangles(dim, spec.grid, 'compact');
+  const opening = clampRegion(spec.regions?.opening ?? guide.opening, dim);
+  const padX = Math.max(8, Math.round(dim.width * 0.025));
+  const padY = Math.max(8, Math.round(dim.height * 0.04));
+  const defaultFrame: Region = {
+    x: Math.max(0, opening.x - padX),
+    y: Math.max(0, opening.y - padY),
+    width: Math.min(dim.width, opening.x + opening.width + padX) - Math.max(0, opening.x - padX),
+    height: Math.min(dim.height, opening.y + opening.height + padY) - Math.max(0, opening.y - padY),
+  };
+  const frame = clampRegion(spec.regions?.frame ?? defaultFrame, dim);
+  const left = clampRegion(spec.regions?.left ?? {
+    x: Math.floor(dim.width * 0.03),
+    y: Math.floor(dim.height * 0.38),
+    width: Math.max(8, Math.floor(dim.width * 0.18)),
+    height: Math.max(8, Math.floor(dim.height * 0.56)),
+  }, dim);
+  const right = clampRegion(spec.regions?.right ?? {
+    x: Math.floor(dim.width * 0.79),
+    y: Math.floor(dim.height * 0.38),
+    width: Math.max(8, Math.floor(dim.width * 0.18)),
+    height: Math.max(8, Math.floor(dim.height * 0.56)),
+  }, dim);
+  const fill = clampRegion(spec.regions?.fill ?? left, dim);
+  const hiddenH = Math.max(8, Math.round(frame.height * 0.22));
+  const hiddenPart = clampRegion(spec.regions?.hiddenPart ?? {
+    x: frame.x,
+    y: Math.max(0, frame.y + frame.height - hiddenH),
+    width: frame.width,
+    height: hiddenH,
+  }, dim);
+  const logo = clampRegion(spec.regions?.logo ?? {
+    x: Math.floor(dim.width * 0.2),
+    y: Math.floor(dim.height * 0.03),
+    width: Math.max(8, Math.floor(dim.width * 0.6)),
+    height: Math.max(8, Math.max(Math.floor(dim.height * 0.16), opening.y - Math.floor(dim.height * 0.05))),
+  }, dim);
+  return { opening, frame, left, right, fill, hiddenPart, logo };
 }
 
 /** Computes #785 guide opening and per-cell window rectangles for `compact` or `wide` openings. */
@@ -352,62 +514,205 @@ export function guideRectangles(
   return { columns: grid.columns, rows: grid.rows, opening, windows };
 }
 
-/** Renders a clean black-and-white guide PNG for the concept-guide step. */
+/** Renders the flat-gray grid guide matching Slice 2a and the trial scripts (`#444` ground, `#aaa` frame, `#222` opening, `#707070` cells). */
 async function renderGuidePng(imageSize: Dimensions, guide: GuideSpec): Promise<Buffer> {
   const { width, height } = imageSize;
-  const buf = Buffer.alloc(width * height * 4, 0);
-  for (let i = 3; i < buf.length; i += 4) buf[i] = 255;
-
-  const drawRect = (rect: Region, val: number) => {
-    for (let y = Math.max(0, rect.y); y < Math.min(height, rect.y + rect.height); y++) {
-      for (let x = Math.max(0, rect.x); x < Math.min(width, rect.x + rect.width); x++) {
-        if (x === rect.x || x === rect.x + rect.width - 1 || y === rect.y || y === rect.y + rect.height - 1) {
-          const idx = (y * width + x) * 4;
-          buf[idx] = val;
-          buf[idx + 1] = val;
-          buf[idx + 2] = val;
-        }
-      }
-    }
-  };
-  drawRect(guide.opening, 255);
-  for (const w of guide.windows) drawRect(w, 180);
-  return sharp(buf, { raw: { width, height, channels: 4 } }).png().toBuffer();
-}
-
-/** Builds a masked RGBA PNG with alpha=0 inside the target edit box for layer-fill. */
-async function applyCenterMaskAlpha(png: Buffer, width: number, height: number): Promise<Buffer> {
-  const raw = await sharp(png).ensureAlpha().raw().toBuffer();
-  const out = Buffer.from(raw);
-  const x0 = Math.floor(width * 0.25);
-  const x1 = Math.ceil(width * 0.75);
-  const y0 = Math.floor(height * 0.25);
-  const y1 = Math.ceil(height * 0.75);
-  for (let y = y0; y < y1; y++) {
-    for (let x = x0; x < x1; x++) {
-      out[(y * width + x) * 4 + 3] = 0;
+  const framePad = Math.max(8, Math.round(Math.min(width, height) * 0.024));
+  const frame: Region = clampRegion({
+    x: guide.opening.x - framePad,
+    y: guide.opening.y - framePad,
+    width: guide.opening.width + framePad * 2,
+    height: guide.opening.height + framePad * 2,
+  }, imageSize);
+  const rectSvg = (r: Region, fillColor: string) =>
+    `<rect x="${r.x}" y="${r.y}" width="${r.width}" height="${r.height}" fill="${fillColor}"/>`;
+  const cellW = guide.opening.width / guide.columns;
+  const cellH = guide.opening.height / guide.rows;
+  const cells: string[] = [];
+  for (let r = 0; r < guide.rows; r++) {
+    for (let c = 0; c < guide.columns; c++) {
+      const cx = Math.round(guide.opening.x + c * cellW) + 1;
+      const cy = Math.round(guide.opening.y + r * cellH) + 1;
+      const cw = Math.max(1, Math.round(cellW) - 2);
+      const ch = Math.max(1, Math.round(cellH) - 2);
+      cells.push(rectSvg({ x: cx, y: cy, width: cw, height: ch }, '#707070'));
     }
   }
-  return sharp(out, { raw: { width, height, channels: 4 } }).png().toBuffer();
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">`
+    + rectSvg({ x: 0, y: 0, width, height }, '#444444')
+    + rectSvg(frame, '#aaaaaa')
+    + rectSvg(guide.opening, '#222222')
+    + cells.join('')
+    + '</svg>';
+  return sharp(Buffer.from(svg)).png().toBuffer();
 }
 
-/** Pads an image onto a larger canvas (for margin or upright-background) so the model outpaints the border. */
-async function padToCanvas(png: Buffer, target: Dimensions): Promise<Buffer> {
+function buildRegionMask(dim: Dimensions, rects: readonly Region[]): Uint8Array {
+  const mask = new Uint8Array(dim.width * dim.height);
+  for (const r of rects) {
+    const cr = clampRegion(r, dim);
+    for (let y = cr.y; y < cr.y + cr.height; y++) {
+      const row = y * dim.width;
+      for (let x = cr.x; x < cr.x + cr.width; x++) {
+        mask[row + x] = 255;
+      }
+    }
+  }
+  return mask;
+}
+
+function invertBinaryMask(mask: Uint8Array): Uint8Array {
+  const out = new Uint8Array(mask.length);
+  for (let i = 0; i < mask.length; i++) out[i] = mask[i]! > 0 ? 0 : 255;
+  return out;
+}
+
+/** Encodes a binary inpaint mask (255 = area to paint, 0 = keep) into PNG alpha (`0 = paint`, `255 = keep`) for ComfyUI `LoadImage`. */
+async function encodeInpaintAlpha(png: Buffer, mask: Uint8Array, dim: Dimensions): Promise<Buffer> {
+  const raw = await sharp(png).resize(dim.width, dim.height, { fit: 'fill' }).ensureAlpha().raw().toBuffer();
+  const out = Buffer.from(raw);
+  for (let i = 0; i < dim.width * dim.height; i++) {
+    out[i * 4 + 3] = (mask[i] ?? 0) > 0 ? 0 : 255;
+  }
+  return sharp(out, { raw: { width: dim.width, height: dim.height, channels: 4 } }).png().toBuffer();
+}
+
+/** Computes placement rect of `source` fitted inside `target` (never upscaling past `maxScale`). */
+function fittedRect(source: Dimensions, target: Dimensions, allowUpscale = false): Region {
+  const scale = allowUpscale
+    ? Math.min(target.width / source.width, target.height / source.height)
+    : Math.min(target.width / source.width, target.height / source.height, 1);
+  const width = Math.max(1, Math.round(source.width * scale));
+  const height = Math.max(1, Math.round(source.height * scale));
+  return {
+    x: Math.floor((target.width - width) / 2),
+    y: Math.floor((target.height - height) / 2),
+    width,
+    height,
+  };
+}
+
+/** Pads an image onto `target` canvas; when `transparentBorder` is true, outer border has alpha=0 for masked inpaint. */
+async function padToCanvas(
+  png: Buffer,
+  target: Dimensions,
+  options: { transparentBorder: boolean; allowUpscale?: boolean },
+): Promise<{ png: Buffer; inner: Region; mask: Uint8Array }> {
   const meta = await sharp(png).metadata();
-  const w = meta.width ?? target.width;
-  const h = meta.height ?? target.height;
-  const fitScale = Math.min(target.width / w, target.height / h, 1);
-  const rw = Math.max(1, Math.round(w * fitScale));
-  const rh = Math.max(1, Math.round(h * fitScale));
-  const resized = await sharp(png).resize(rw, rh).png().toBuffer();
-  const left = Math.floor((target.width - rw) / 2);
-  const top = Math.floor((target.height - rh) / 2);
-  return sharp({
-    create: { width: target.width, height: target.height, channels: 4, background: { r: 16, g: 16, b: 20, alpha: 255 } },
+  const source: Dimensions = { width: meta.width ?? target.width, height: meta.height ?? target.height };
+  const inner = fittedRect(source, target, options.allowUpscale ?? false);
+  const resized = await sharp(png).ensureAlpha().resize(inner.width, inner.height, { fit: 'fill' }).png().toBuffer();
+  const background = options.transparentBorder
+    ? { r: 128, g: 128, b: 128, alpha: 0 }
+    : { r: 207, g: 207, b: 207, alpha: 255 };
+  const composed = await sharp({
+    create: { width: target.width, height: target.height, channels: 4, background },
   })
-    .composite([{ input: resized, left, top }])
+    .composite([{ input: resized, left: inner.x, top: inner.y }])
     .png()
     .toBuffer();
+  const innerMask = buildRegionMask(target, [inner]);
+  return { png: composed, inner, mask: invertBinaryMask(innerMask) };
+}
+
+/** Zeroes RGB channels where alpha === 0 so downstream steps cannot read hidden concept pixels. */
+async function zeroTransparentRgb(png: Buffer): Promise<Buffer> {
+  const { data, info } = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const out = Buffer.from(data);
+  for (let i = 0; i < info.width * info.height; i++) {
+    if (out[i * 4 + 3] === 0) {
+      out[i * 4] = 0;
+      out[i * 4 + 1] = 0;
+      out[i * 4 + 2] = 0;
+    }
+  }
+  return sharp(out, { raw: { width: info.width, height: info.height, channels: 4 } }).png().toBuffer();
+}
+
+/** Applies a grayscale mask PNG onto a cropped image, zeroes transparent RGB, and returns the cutout + alpha bytes. */
+async function applyMaskToCrop(cropPng: Buffer, maskPng: Buffer, size: Dimensions): Promise<{ cutoutPng: Buffer; alpha: Uint8Array }> {
+  const cropRaw = await sharp(cropPng).resize(size.width, size.height, { fit: 'fill' }).ensureAlpha().raw().toBuffer();
+  const maskRaw = await sharp(maskPng).resize(size.width, size.height, { fit: 'fill' }).extractChannel(0).raw().toBuffer();
+  const out = Buffer.from(cropRaw);
+  const alpha = new Uint8Array(size.width * size.height);
+  for (let i = 0; i < alpha.length; i++) {
+    const a = maskRaw[i] ?? 0;
+    alpha[i] = a;
+    out[i * 4 + 3] = a;
+    if (a === 0) {
+      out[i * 4] = 0;
+      out[i * 4 + 1] = 0;
+      out[i * 4 + 2] = 0;
+    }
+  }
+  const cutoutPng = await sharp(out, { raw: { width: size.width, height: size.height, channels: 4 } }).png().toBuffer();
+  return { cutoutPng, alpha };
+}
+
+function maskBoundingBox(mask: Uint8Array, dim: Dimensions, threshold = 64): Region | null {
+  let minX = dim.width;
+  let minY = dim.height;
+  let maxX = -1;
+  let maxY = -1;
+  for (let y = 0; y < dim.height; y++) {
+    const row = y * dim.width;
+    for (let x = 0; x < dim.width; x++) {
+      if ((mask[row + x] ?? 0) >= threshold) {
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX < minX || maxY < minY) return null;
+  return { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 };
+}
+
+/** Builds a widened, feathered hole mask (matching `r49-assemble.mjs`) and composites a reassembled image to compute real reassembly diff. */
+async function computeCompositedReassemblyDiff(
+  conceptRgba: Uint8Array,
+  patches: ReadonlyArray<{ editedRgba: Uint8Array; pieceMask: Uint8Array; growPx: number; pieceRgba?: Uint8Array }>,
+  dim: Dimensions,
+): Promise<number> {
+  const total = dim.width * dim.height;
+  const plate = new Uint8Array(conceptRgba);
+
+  for (const patch of patches) {
+    const widened = await sharp(Buffer.from(patch.pieceMask), { raw: { width: dim.width, height: dim.height, channels: 1 } })
+      .toColourspace('b-w')
+      .blur(Math.max(0.5, patch.growPx))
+      .linear(6, 0)
+      .blur(2)
+      .extractChannel(0)
+      .raw()
+      .toBuffer();
+    for (let i = 0; i < total; i++) {
+      const w = (widened[i] ?? 0) / 255;
+      if (w <= 0) continue;
+      const idx = i * 4;
+      plate[idx] = Math.round(plate[idx]! * (1 - w) + patch.editedRgba[idx]! * w);
+      plate[idx + 1] = Math.round(plate[idx + 1]! * (1 - w) + patch.editedRgba[idx + 1]! * w);
+      plate[idx + 2] = Math.round(plate[idx + 2]! * (1 - w) + patch.editedRgba[idx + 2]! * w);
+      plate[idx + 3] = 255;
+    }
+  }
+
+  const rebuilt = new Uint8Array(plate);
+  for (const patch of patches) {
+    const src = patch.pieceRgba ?? conceptRgba;
+    for (let i = 0; i < total; i++) {
+      const a = (patch.pieceMask[i] ?? 0) / 255;
+      if (a <= 0) continue;
+      const idx = i * 4;
+      rebuilt[idx] = Math.round(rebuilt[idx]! * (1 - a) + src[idx]! * a);
+      rebuilt[idx + 1] = Math.round(rebuilt[idx + 1]! * (1 - a) + src[idx + 1]! * a);
+      rebuilt[idx + 2] = Math.round(rebuilt[idx + 2]! * (1 - a) + src[idx + 2]! * a);
+      rebuilt[idx + 3] = 255;
+    }
+  }
+
+  return measureReassemblyDiff(conceptRgba, rebuilt, dim);
 }
 
 // ---------------------------------------------------------------- graph builders & requirements derivation
@@ -418,23 +723,25 @@ type PreparedJob = {
   upload?: { filename: string; bytes: Buffer } | undefined;
 };
 
+/** FLUX.2 klein 4B distilled edit graph matching ComfyUI template `image_flux2_klein_image_edit_4b_distilled.json`. */
 function buildKleinEditGraph(prompt: string, seed: number, prefix: string, dimensions: Dimensions): PreparedJob {
   return {
     outputNode: '8',
     graph: {
       '1': { class_type: 'UNETLoader', inputs: { unet_name: 'flux-2-klein-4b.safetensors', weight_dtype: 'default' } },
-      '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'qwen_3_4b_fp4_flux2.safetensors', type: 'flux2' } },
+      '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'qwen_3_4b_fp4_flux2.safetensors', type: 'flux2', device: 'default' } },
       '3': { class_type: 'VAELoader', inputs: { vae_name: 'flux2-vae.safetensors' } },
       '4': { class_type: 'CLIPTextEncode', inputs: { clip: ['2', 0], text: prompt } },
       '5': { class_type: 'ConditioningZeroOut', inputs: { conditioning: ['4', 0] } },
       '9': { class_type: 'LoadImage', inputs: { image: `${prefix}.png` } },
       '10': { class_type: 'VAEEncode', inputs: { pixels: ['9', 0], vae: ['3', 0] } },
       '11': { class_type: 'ReferenceLatent', inputs: { conditioning: ['4', 0], latent: ['10', 0] } },
+      '17': { class_type: 'ReferenceLatent', inputs: { conditioning: ['5', 0], latent: ['10', 0] } },
       '12': { class_type: 'EmptyFlux2LatentImage', inputs: { width: dimensions.width, height: dimensions.height, batch_size: 1 } },
       '13': { class_type: 'Flux2Scheduler', inputs: { steps: 4, width: dimensions.width, height: dimensions.height } },
       '14': { class_type: 'KSamplerSelect', inputs: { sampler_name: 'euler' } },
       '15': { class_type: 'RandomNoise', inputs: { noise_seed: seed } },
-      '16': { class_type: 'CFGGuider', inputs: { model: ['1', 0], positive: ['11', 0], negative: ['5', 0], cfg: 1 } },
+      '16': { class_type: 'CFGGuider', inputs: { model: ['1', 0], positive: ['11', 0], negative: ['17', 0], cfg: 1 } },
       '6': {
         class_type: 'SamplerCustomAdvanced',
         inputs: { noise: ['15', 0], guider: ['16', 0], sampler: ['14', 0], sigmas: ['13', 0], latent_image: ['12', 0] },
@@ -445,25 +752,136 @@ function buildKleinEditGraph(prompt: string, seed: number, prefix: string, dimen
   };
 }
 
+/** Z-Image-Turbo Fun ControlNet guide graph matching ComfyUI template `image_z_image_turbo_fun_union_controlnet.json`. */
 function buildZImageGuideGraph(prompt: string, seed: number, prefix: string, dimensions: Dimensions): PreparedJob {
   return {
     outputNode: '8',
     graph: {
       '1': { class_type: 'UNETLoader', inputs: { unet_name: 'z_image_turbo_int8_convrot.safetensors', weight_dtype: 'default' } },
-      '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'qwen_3_4b_fp4_mixed.safetensors', type: 'lumina2' } },
+      '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'qwen_3_4b_fp4_mixed.safetensors', type: 'lumina2', device: 'default' } },
       '3': { class_type: 'VAELoader', inputs: { vae_name: 'ae.safetensors' } },
       '9': { class_type: 'ModelPatchLoader', inputs: { name: 'Z-Image-Turbo-Fun-Controlnet-Union-2.1-2602-8steps.safetensors' } },
       '10': { class_type: 'LoadImage', inputs: { image: `${prefix}.png` } },
-      '11': { class_type: 'QwenImageDiffsynthControlnet', inputs: { model: ['1', 0], model_patch: ['9', 0], vae: ['3', 0], image: ['10', 0], strength: 0.85 } },
+      '14': { class_type: 'Canny', inputs: { image: ['10', 0], low_threshold: 0.1, high_threshold: 0.32 } },
+      '11': { class_type: 'QwenImageDiffsynthControlnet', inputs: { model: ['1', 0], model_patch: ['9', 0], vae: ['3', 0], image: ['14', 0], strength: 0.65 } },
       '12': { class_type: 'ModelSamplingAuraFlow', inputs: { model: ['11', 0], shift: 3 } },
       '4': { class_type: 'CLIPTextEncode', inputs: { clip: ['2', 0], text: prompt } },
       '5': { class_type: 'ConditioningZeroOut', inputs: { conditioning: ['4', 0] } },
       '13': { class_type: 'EmptySD3LatentImage', inputs: { ...dimensions, batch_size: 1 } },
-      '6': { class_type: 'KSampler', inputs: { model: ['12', 0], positive: ['4', 0], negative: ['5', 0], latent_image: ['13', 0], seed, steps: 8, cfg: 1, sampler_name: 'euler', scheduler: 'simple', denoise: 1 } },
+      '6': { class_type: 'KSampler', inputs: { model: ['12', 0], positive: ['4', 0], negative: ['5', 0], latent_image: ['13', 0], seed, steps: 8, cfg: 1, sampler_name: 'res_multistep', scheduler: 'simple', denoise: 1 } },
       '7': { class_type: 'VAEDecode', inputs: { samples: ['6', 0], vae: ['3', 0] } },
       '8': { class_type: 'SaveImage', inputs: { images: ['7', 0], filename_prefix: prefix } },
     },
   };
+}
+
+/**
+ * Z-Image-Turbo masked inpaint graph using ComfyUI 0.25.0 `ZImageFunControlnet` (`inpaint_image` + `mask`)
+ * plus `VAEEncode` + `SetLatentNoiseMask` so pixels outside the mask stay intact.
+ */
+function buildZImageInpaintGraph(prompt: string, seed: number, prefix: string): PreparedJob {
+  return {
+    outputNode: '8',
+    graph: {
+      '1': { class_type: 'UNETLoader', inputs: { unet_name: 'z_image_turbo_int8_convrot.safetensors', weight_dtype: 'default' } },
+      '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'qwen_3_4b_fp4_mixed.safetensors', type: 'lumina2', device: 'default' } },
+      '3': { class_type: 'VAELoader', inputs: { vae_name: 'ae.safetensors' } },
+      '9': { class_type: 'ModelPatchLoader', inputs: { name: 'Z-Image-Turbo-Fun-Controlnet-Union-2.1-2602-8steps.safetensors' } },
+      '10': { class_type: 'LoadImage', inputs: { image: `${prefix}.png` } },
+      '11': { class_type: 'ZImageFunControlnet', inputs: { model: ['1', 0], model_patch: ['9', 0], vae: ['3', 0], inpaint_image: ['10', 0], mask: ['10', 1], strength: 0.85 } },
+      '12': { class_type: 'ModelSamplingAuraFlow', inputs: { model: ['11', 0], shift: 3 } },
+      '4': { class_type: 'CLIPTextEncode', inputs: { clip: ['2', 0], text: prompt } },
+      '5': { class_type: 'ConditioningZeroOut', inputs: { conditioning: ['4', 0] } },
+      '13': { class_type: 'VAEEncode', inputs: { pixels: ['10', 0], vae: ['3', 0] } },
+      '14': { class_type: 'SetLatentNoiseMask', inputs: { samples: ['13', 0], mask: ['10', 1] } },
+      '6': { class_type: 'KSampler', inputs: { model: ['12', 0], positive: ['4', 0], negative: ['5', 0], latent_image: ['14', 0], seed, steps: 8, cfg: 1, sampler_name: 'res_multistep', scheduler: 'simple', denoise: 1 } },
+      '7': { class_type: 'VAEDecode', inputs: { samples: ['6', 0], vae: ['3', 0] } },
+      '8': { class_type: 'SaveImage', inputs: { images: ['7', 0], filename_prefix: prefix } },
+    },
+  };
+}
+
+/** Baseline guided concept graph matching `r2-step0-concepts.ts` and Slice 2a (`flux-control/v1` without cutout). */
+function buildBaselineConceptGuideGraph(prompt: string, seed: number, prefix: string, dimensions: Dimensions): PreparedJob {
+  const entry = lookupLayer({ id: 'flux-control', version: 'v1' })!;
+  const graph = structuredClone(entry.graph({ prompt, seed, dimensions, model: entry.model, settings: entry.settings }, prefix));
+  graph['8']!.inputs.images = ['7', 0];
+  graph['15']!.inputs.strength = 0.45;
+  graph['15']!.inputs.end_percent = 0.5;
+  delete graph['10'];
+  delete graph['11'];
+  delete graph['12'];
+  return { graph, outputNode: '8' };
+}
+
+/** SAM 3.1 open-vocabulary detection graph verified against installed ComfyUI 0.25.0 `nodes_sam3.py`. */
+function buildSam3DetectGraph(prompt: string, prefix: string): PreparedJob {
+  return {
+    outputNode: '8',
+    graph: {
+      '1': { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: 'sam3.1_multiplex_fp16.safetensors' } },
+      '2': { class_type: 'LoadImage', inputs: { image: `${prefix}.png` } },
+      '3': { class_type: 'CLIPTextEncode', inputs: { clip: ['1', 1], text: prompt } },
+      '4': { class_type: 'SAM3_Detect', inputs: { model: ['1', 0], image: ['2', 0], conditioning: ['3', 0], threshold: 0.5, refine_iterations: 2, individual_masks: false } },
+      '5': { class_type: 'MaskToImage', inputs: { mask: ['4', 0] } },
+      '8': { class_type: 'SaveImage', inputs: { images: ['5', 0], filename_prefix: prefix } },
+    },
+  };
+}
+
+/** BiRefNet cutout mask graph matching `libs/scenaria/provider/workflows.ts` `biref-cut/v4`. */
+function buildBiRefNetMaskGraph(prefix: string): PreparedJob {
+  const entry = lookupLayer({ id: 'biref-cut', version: 'v4' })!;
+  return {
+    graph: entry.graph({ prompt: '', seed: 0, dimensions: defaultDimensions, model: entry.model, settings: entry.settings }, prefix),
+    outputNode: '8',
+  };
+}
+
+function foregroundRemovalPrompts(spec: CaseSpec): Array<{ suffix: string; prompt: string; sides: readonly ('left' | 'right')[] }> {
+  const custom = spec.stepPrompts?.['remove-foreground'];
+  if (custom) return [{ suffix: '', prompt: custom, sides: ['left', 'right'] }];
+  const parsed = readDirection(spec.prompt);
+  const left = spec.leftObject ?? parsed.left;
+  const right = spec.rightObject ?? parsed.right;
+  const words = removalWords({ left, right, finish: parsed.finish });
+  if (words.named.length > 0) {
+    return words.named.map(entry => ({ suffix: `_${entry.side}`, prompt: entry.prompt, sides: [entry.side] }));
+  }
+  return [{ suffix: '', prompt: words.objects[0] ?? 'Remove the foreground objects cleanly.', sides: ['left', 'right'] }];
+}
+
+function emptyHostPrompts(spec: CaseSpec): Array<{ suffix: string; prompt: string; sides: readonly ('left' | 'right')[] }> {
+  const custom = spec.stepPrompts?.['empty-host'];
+  if (custom) return [{ suffix: '', prompt: custom, sides: ['left', 'right'] }];
+  const parsed = readDirection(spec.prompt);
+  const left = spec.leftObject ?? parsed.left ?? 'the left foreground object';
+  const right = spec.rightObject ?? parsed.right ?? 'the right foreground object';
+  return [
+    {
+      suffix: '_left',
+      sides: ['left'],
+      prompt: `Remove ${left} on the left completely, together with its glow and shadow on the ground. Continue the scenery behind it cleanly, adding nothing new. Keep the frame, the right piece, and everything else exactly as they are.`,
+    },
+    {
+      suffix: '_right',
+      sides: ['right'],
+      prompt: `Remove ${right} on the right completely, together with its glow and shadow on the ground. Continue the scenery behind it cleanly, adding nothing new. Keep the frame and everything else exactly as they are.`,
+    },
+  ];
+}
+
+function conceptGuidePrompt(spec: CaseSpec): string {
+  const parsed = readDirection(spec.prompt);
+  const left = spec.leftObject ?? parsed.left ?? 'one side piece';
+  const right = spec.rightObject ?? parsed.right ?? 'a second side piece';
+  const symbolsList = spec.symbols.join(', ');
+  const winDesc = spec.windowKind === 'per-cell' ? 'one window for each cell' : 'a wide flat dark board';
+  return `${spec.style}. Straight-on landscape slot game illustration. ${spec.prompt} `
+    + `Keep all three pieces fully within the picture, each freestanding with a visible gap around it and completely separate. `
+    + `Nothing overlaps them or obscures their feet or edges. Place ${left} on the left, the frame in the center, and ${right} on the right. `
+    + `The center has ${winDesc} with exactly ${spec.grid.columns} columns and ${spec.grid.rows} rows of straight, evenly spaced cells. `
+    + `One distinct centered symbol per cell, repeating ${symbolsList}. Leave clear open scenery above the reels. No logo, text, letters or numbers anywhere.`;
 }
 
 function stepPromptFor(spec: CaseSpec, step: TrialStep, keyColorName = 'bright green'): string {
@@ -479,52 +897,83 @@ function stepPromptFor(spec: CaseSpec, step: TrialStep, keyColorName = 'bright g
     case 'reel-area':
       return reelAreaPrompt(keyColorName);
     case 'remove-foreground':
-      return words.objects.join(' ');
+      return foregroundRemovalPrompts(spec)[0]!.prompt;
     case 'remove-frame':
       return words.frame;
     case 'layer-fill':
       return fillWords(sceneryDirection('Background', spec.prompt));
-    case 'concept-guide':
-      return `${spec.style}. ${spec.prompt} Grid: ${spec.grid.columns} by ${spec.grid.rows}, ${spec.windowKind} windows, plain empty panel inside the frame. Symbols: ${symbolsList}. No text.`;
+    case 'concept-guide-compact':
+    case 'concept-guide-wide':
+      return conceptGuidePrompt(spec);
     case 'empty-host':
-      return `Remove ${left ?? 'the left foreground object'} and ${right ?? 'the right foreground object'} completely and paint the scenery behind them cleanly. Keep the frame intact.`;
+      return emptyHostPrompts(spec)[0]!.prompt;
     case 'empty-frame':
       return words.frame;
     case 'thin-frame':
-      return `Make the frame rails thinner while preserving its exact style and material: ${spec.prompt}`;
+      return `Make the frame rails and bezels around the ${spec.grid.columns} by ${spec.grid.rows} grid much thinner so each window fills almost its whole cell. Keep the same frame material, style, outer size and position, and keep everything else exactly as it is. No text.`;
     case 'symbols-from-frame':
-      return `Remove any symbols inside the frame opening while keeping the frame intact: ${spec.prompt}`;
+      return `Remove every symbol from the middle of every cell in the ${spec.grid.columns} by ${spec.grid.rows} grid, leaving each cell flat dark and empty. Keep every rail, bezel, color and light on the frame exactly as it is. Add nothing.`;
     case 'hidden-part':
-      return `Complete the hidden feet and edges of the piece cleanly in the same style: ${spec.prompt}`;
+      return `Complete the hidden feet and lower edges of the piece inside the masked area cleanly in the exact same material, color and lighting. Keep all visible parts unchanged. Add nothing new.`;
     case 'margin':
-      return `Extend the background scenery seamlessly into the outer margin: ${spec.prompt}`;
+      return `Extend the emptied background scenery seamlessly into the outer margin border, matching the horizon, textures, colors and lighting. Keep the inner picture unchanged. Add no frames, props, symbols or text.`;
     case 'symbol-sheet':
-      return `Create a 6-symbol sheet (${symbolsList}) matching the cut symbol style of ${spec.title}.`;
+      return `Replace the six symbols on the sheet, from left to right, top row then bottom row, with: ${symbolsList}. Paint each one large and centered in its place in the exact same ${spec.style}. Keep the plain flat background empty, with no shadows and no text.`;
     case 'logo':
-      return `Create an isolated game logo for "${spec.title}" in ${spec.style}.`;
+      return `Add the game title reading exactly "${spec.title}" in the empty space above the frame, matching the ${spec.style} and lighting. Bold and centered, without touching the frame below. Keep everything else unchanged.`;
     case 'bonus-piece':
-      return `Relight the piece in warm golden bonus mode lighting: ${spec.prompt}`;
+      return `Re-light ${left ?? 'the foreground piece'} for a dramatic bonus round with rich warm accent light and matching shadows, keeping its exact shape, outline, position and style. Add nothing and no text.`;
     case 'bonus-background':
-      return `Transform the emptied background into a dramatic bonus mode palette: ${spec.prompt}`;
+      return `Change this emptied background to a dramatic bonus round mood with richer contrasting lighting and atmosphere. Keep the exact same place, camera, layout and ${spec.style}. Add no frames, props, people, creatures or text.`;
     case 'upright-background':
-      return `Extend the emptied background vertically to 896x1536 portrait format: ${spec.prompt}`;
-    default:
-      return spec.prompt;
+      return `Extend the scene upward and downward into a tall 896 by 1536 portrait background. Keep the wide strip through the center exactly as it is, and fill the plain gray bands above and below by continuing the sky upward and the ground downward in the same ${spec.style}, colors and lighting. Add no frames, props or text.`;
+    case 'find-cut':
+      return left ?? 'the foreground piece';
+    case 'enlarge':
+      return 'upscale';
   }
 }
 
-function applyTemplateParameters(graph: Graph, prompt: string, seed: number, prefix: string): Graph {
+function applyTemplateParameters(
+  graph: Graph,
+  prompt: string,
+  seed: number,
+  prefix: string,
+  dimensions: Dimensions,
+): Graph {
   const out = structuredClone(graph);
   for (const node of Object.values(out)) {
-    if (node.class_type === 'LoadImage' && 'image' in node.inputs) node.inputs.image = `${prefix}.png`;
-    if (node.class_type === 'CLIPTextEncode' && 'text' in node.inputs && String(node.inputs.text).length > 0) node.inputs.text = prompt;
-    if (node.class_type === 'KSampler' && 'seed' in node.inputs) node.inputs.seed = seed;
-    if (node.class_type === 'RandomNoise' && 'noise_seed' in node.inputs) node.inputs.noise_seed = seed;
+    if (node.class_type === 'LoadImage' && 'image' in node.inputs) {
+      node.inputs.image = `${prefix}.png`;
+    }
+    if (node.class_type === 'CLIPTextEncode' && 'text' in node.inputs && String(node.inputs.text).length > 0) {
+      node.inputs.text = prompt;
+    }
+    if (node.class_type === 'TextEncodeQwenImageEditPlus' && 'prompt' in node.inputs && String(node.inputs.prompt).length > 0) {
+      node.inputs.prompt = prompt;
+    }
+    if (node.class_type === 'KSampler' && 'seed' in node.inputs) {
+      node.inputs.seed = seed;
+    }
+    if (node.class_type === 'RandomNoise' && 'noise_seed' in node.inputs) {
+      node.inputs.noise_seed = seed;
+    }
+    if (node.class_type === 'SaveImage' && 'filename_prefix' in node.inputs) {
+      node.inputs.filename_prefix = prefix;
+    }
+    if (
+      (node.class_type === 'EmptySD3LatentImage' || node.class_type === 'EmptyFlux2LatentImage' || node.class_type === 'Flux2Scheduler')
+      && typeof node.inputs.width === 'number'
+      && typeof node.inputs.height === 'number'
+    ) {
+      node.inputs.width = dimensions.width;
+      node.inputs.height = dimensions.height;
+    }
   }
   return out;
 }
 
-/** Builds a real ComfyUI graph for `(step, modelSet)`. Fails closed for unconfigured Set 2 templates. */
+/** Builds a real ComfyUI graph for `(step, modelSet)`. Fails closed for unconfigured Set 2 templates (no invented pins). */
 export function buildStepGraph(
   spec: CaseSpec,
   step: TrialStep,
@@ -534,11 +983,12 @@ export function buildStepGraph(
   dimensions: Dimensions,
   inputs: TrialInputs,
   keyColorName = 'bright green',
+  promptOverride?: string,
 ): PreparedJob {
-  const prompt = stepPromptFor(spec, step, keyColorName);
+  const prompt = promptOverride ?? stepPromptFor(spec, step, keyColorName);
   const custom = inputs.workflowTemplates?.[`${modelSet}:${step}`] ?? inputs.workflowTemplates?.[step];
   if (custom) {
-    return { graph: applyTemplateParameters(custom.graph, prompt, seed, prefix), outputNode: custom.outputNode };
+    return { graph: applyTemplateParameters(custom.graph, prompt, seed, prefix, dimensions), outputNode: custom.outputNode };
   }
 
   if (modelSet === 'set2') {
@@ -546,16 +996,8 @@ export function buildStepGraph(
   }
 
   if (step === 'find-cut') {
-    return {
-      outputNode: '8',
-      graph: {
-        '1': { class_type: 'LoadImage', inputs: { image: `${prefix}.png` } },
-        '2': { class_type: 'BiRefNetRMBG', inputs: { image: ['1', 0], model: 'BiRefNet-general' } },
-        '3': { class_type: 'InvertMask', inputs: { mask: ['2', 1] } },
-        '4': { class_type: 'JoinImageWithAlpha', inputs: { image: ['1', 0], alpha: ['3', 0] } },
-        '8': { class_type: 'SaveImage', inputs: { images: ['4', 0], filename_prefix: prefix } },
-      },
-    };
+    // Primary find stage uses SAM 3.1; cutout stage runs BiRefNetRMBG (`buildBiRefNetMaskGraph`) on each detected crop.
+    return buildSam3DetectGraph(prompt, prefix);
   }
 
   if (step === 'enlarge') {
@@ -571,49 +1013,34 @@ export function buildStepGraph(
     };
   }
 
-  if (step === 'concept-guide') {
-    if (modelSet === 'baseline') {
-      const prepared = prepareConcept({
-        requestId: prefix,
-        seed,
-        workflow: { id: 'flux-concept', version: 'v1' },
-        operation: { kind: 'concept', prompt, dimensions, references: [] },
-      }, prefix);
-      return { graph: prepared.graph, outputNode: prepared.output };
-    }
-    return buildZImageGuideGraph(prompt, seed, prefix, dimensions);
+  if (step === 'concept-guide-compact' || step === 'concept-guide-wide') {
+    return modelSet === 'baseline'
+      ? buildBaselineConceptGuideGraph(prompt, seed, prefix, dimensions)
+      : buildZImageGuideGraph(prompt, seed, prefix, dimensions);
   }
 
-  if (modelSet === 'baseline') {
-    if (step === 'remove-foreground' || step === 'remove-frame') {
-      const stage = lookupConceptLayerStage({ id: step === 'remove-foreground' ? 'flux-remove-foreground' : 'flux-remove-frame', version: 'v1' })!;
-      return { graph: stage.graph({ prompt, seed, dimensions }, prefix), outputNode: '8' };
-    }
-    if (step === 'layer-fill') {
+  if (step === 'layer-fill' || step === 'hidden-part' || step === 'margin') {
+    if (modelSet === 'baseline') {
       const entry = lookupLayer({ id: 'flux-layer-fill', version: 'v1' })!;
       return { graph: entry.graph({ prompt, seed, dimensions, model: entry.model, settings: entry.settings }, prefix), outputNode: '8' };
     }
-    if (step === 'reel-area' || step === 'empty-host' || step === 'empty-frame' || step === 'thin-frame' || step === 'symbols-from-frame' || step === 'hidden-part' || step === 'bonus-piece') {
-      const entry = lookupLayer({ id: 'flux-reel-area', version: 'v1' })!;
-      return { graph: entry.graph({ prompt, seed, dimensions, model: entry.model, settings: entry.settings }, prefix), outputNode: '8' };
-    }
-    if (step === 'margin' || step === 'upright-background' || step === 'bonus-background') {
-      const entry = lookupLayer({ id: 'flux-empty', version: 'v2' })!;
-      return { graph: entry.graph({ prompt, seed, dimensions, model: entry.model, settings: entry.settings }, prefix), outputNode: '8' };
-    }
-    const prepared = prepareConcept({
-      requestId: prefix,
-      seed,
-      workflow: { id: 'flux-concept', version: 'v1' },
-      operation: { kind: 'concept', prompt, dimensions, references: [] },
-    }, prefix);
-    return { graph: prepared.graph, outputNode: prepared.output };
+    return buildZImageInpaintGraph(prompt, seed, prefix);
   }
 
-  // Set 1: Z-Image for concept/margin/sheet/logo/backgrounds, Klein for instruction edits
-  if (step === 'layer-fill' || step === 'margin' || step === 'symbol-sheet' || step === 'logo' || step === 'bonus-background' || step === 'upright-background') {
-    return buildZImageGuideGraph(prompt, seed, prefix, dimensions);
+  // Instruction edits: Baseline = Kontext (`flux-reel-area`, `flux-remove-foreground`, `flux-remove-frame`), Set 1 = FLUX.2 klein 4B
+  if (modelSet === 'baseline') {
+    if (step === 'remove-foreground' || step === 'empty-host') {
+      const stage = lookupConceptLayerStage({ id: 'flux-remove-foreground', version: 'v1' })!;
+      return { graph: stage.graph({ prompt, seed, dimensions }, prefix), outputNode: '8' };
+    }
+    if (step === 'remove-frame' || step === 'empty-frame') {
+      const stage = lookupConceptLayerStage({ id: 'flux-remove-frame', version: 'v1' })!;
+      return { graph: stage.graph({ prompt, seed, dimensions }, prefix), outputNode: '8' };
+    }
+    const entry = lookupLayer({ id: 'flux-reel-area', version: 'v1' })!;
+    return { graph: entry.graph({ prompt, seed, dimensions, model: entry.model, settings: entry.settings }, prefix), outputNode: '8' };
   }
+
   return buildKleinEditGraph(prompt, seed, prefix, dimensions);
 }
 
@@ -642,22 +1069,49 @@ export function requirementsForGraph(graph: Graph): { models: ModelFileReq[]; no
   return { models, nodes: [...nodes] };
 }
 
-/** Deterministic SHA-256 identity covering inputs, criteria, concept file bytes, and sample built graphs. */
+function requirementsForStep(
+  spec: CaseSpec,
+  step: TrialStep,
+  modelSet: ModelSet,
+  seed: number,
+  inputs: TrialInputs,
+): { models: ModelFileReq[]; nodes: string[] } {
+  const job = buildStepGraph(spec, step, modelSet, seed, 'preflight', defaultDimensions, inputs);
+  const derived = requirementsForGraph(job.graph);
+  const models = [...derived.models];
+  const nodes = new Set(derived.nodes);
+
+  if (step === 'find-cut') {
+    const cutReq = requirementsForGraph(buildBiRefNetMaskGraph('preflight').graph);
+    models.push(...cutReq.models);
+    for (const n of cutReq.nodes) nodes.add(n);
+  }
+  const custom = inputs.workflowTemplates?.[`${modelSet}:${step}`] ?? inputs.workflowTemplates?.[step];
+  if (custom) {
+    models.push(...custom.models);
+    for (const n of custom.nodes ?? []) nodes.add(n);
+  }
+  return { models, nodes: [...nodes] };
+}
+
+/** Deterministic SHA-256 identity covering all inputs, criteria, concept file bytes, and all built graphs. */
 export async function computeInputHash(inputs: TrialInputs, criteria: PassCriteria = defaultCriteria): Promise<string> {
   const fileHashes: Record<string, string> = {};
+  const sampleGraphs: Record<string, Graph> = {};
+  const firstSeed = inputs.seeds[0] ?? 0;
+
   for (const c of inputs.cases) {
     if (c.conceptPicturePath && existsSync(c.conceptPicturePath)) {
       const bytes = await readFile(c.conceptPicturePath);
       fileHashes[c.id] = createHash('sha256').update(bytes).digest('hex');
     }
-  }
-  const sampleGraphs: Record<string, Graph> = {};
-  const firstCase = inputs.cases[0];
-  const firstSeed = inputs.seeds[0] ?? 0;
-  if (firstCase) {
-    for (const step of [...stepsForCase(firstCase, 'part1', inputs), ...stepsForCase(firstCase, 'part2', inputs)]) {
-      sampleGraphs[`baseline:${step}`] = buildStepGraph(firstCase, step, 'baseline', firstSeed, 'hash', defaultDimensions, inputs).graph;
-      sampleGraphs[`set1:${step}`] = buildStepGraph(firstCase, step, 'set1', firstSeed, 'hash', defaultDimensions, inputs).graph;
+    const allCaseSteps = [...new Set([...stepsForCase(c, 'part1', inputs), ...stepsForCase(c, 'part2', inputs)])];
+    for (const step of allCaseSteps) {
+      sampleGraphs[`${c.id}:baseline:${step}`] = buildStepGraph(c, step, 'baseline', firstSeed, 'hash', defaultDimensions, inputs).graph;
+      sampleGraphs[`${c.id}:set1:${step}`] = buildStepGraph(c, step, 'set1', firstSeed, 'hash', defaultDimensions, inputs).graph;
+      if (inputs.workflowTemplates?.[`set2:${step}`] ?? inputs.workflowTemplates?.[step]) {
+        sampleGraphs[`${c.id}:set2:${step}`] = buildStepGraph(c, step, 'set2', firstSeed, 'hash', defaultDimensions, inputs).graph;
+      }
     }
   }
   const canonical = JSON.stringify({ inputs, criteria, fileHashes, sampleGraphs });
@@ -673,7 +1127,7 @@ export async function recordCriteria(outDir: string, criteria: PassCriteria = de
 }
 
 async function writeFileAtomic(target: string, content: string | Buffer): Promise<void> {
-  const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
+  const tmp = `${target}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
   await writeFile(tmp, content);
   await rename(tmp, target);
 }
@@ -747,14 +1201,45 @@ export function measureOutsideMask(
     const dr = Math.abs((before[idx] ?? 0) - (after[idx] ?? 0));
     const dg = Math.abs((before[idx + 1] ?? 0) - (after[idx + 1] ?? 0));
     const db = Math.abs((before[idx + 2] ?? 0) - (after[idx + 2] ?? 0));
-    const pixelMean = (dr + dg + db) / 3;
-    sumDiff += pixelMean;
+    sumDiff += (dr + dg + db) / 3;
     if (dr > tolerance || dg > tolerance || db > tolerance) changedPixels++;
   }
   return {
     outsidePixels,
     changedPixels,
     meanAbsDiff: outsidePixels > 0 ? sumDiff / outsidePixels : 0,
+  };
+}
+
+/** Measures mean absolute RGB difference and changed pixel share INSIDE a binary target mask (`mask[i] !== 0`). */
+export function measureInsideMask(
+  before: Uint8Array,
+  after: Uint8Array,
+  mask: Uint8Array,
+  dimensions: Dimensions,
+  changeThreshold = 18,
+): { insidePixels: number; changedPixels: number; changedShare: number; meanAbsDiff: number } {
+  const total = dimensions.width * dimensions.height;
+  let insidePixels = 0;
+  let changedPixels = 0;
+  let sumDiff = 0;
+  for (let i = 0; i < total; i++) {
+    if ((mask[i] ?? 0) === 0) continue;
+    insidePixels++;
+    const idx = i * 4;
+    const delta = (
+      Math.abs((before[idx] ?? 0) - (after[idx] ?? 0))
+      + Math.abs((before[idx + 1] ?? 0) - (after[idx + 1] ?? 0))
+      + Math.abs((before[idx + 2] ?? 0) - (after[idx + 2] ?? 0))
+    ) / 3;
+    sumDiff += delta;
+    if (delta >= changeThreshold) changedPixels++;
+  }
+  return {
+    insidePixels,
+    changedPixels,
+    changedShare: insidePixels > 0 ? changedPixels / insidePixels : 0,
+    meanAbsDiff: insidePixels > 0 ? sumDiff / insidePixels : 0,
   };
 }
 
@@ -842,9 +1327,67 @@ export function measureGuideAndReels(
 
 export type ReelSide = 'top' | 'right' | 'bottom' | 'left';
 
+function lumaAt(rgba: Uint8Array, width: number, height: number, x: number, y: number): number {
+  const cx = Math.max(0, Math.min(width - 1, Math.round(x)));
+  const cy = Math.max(0, Math.min(height - 1, Math.round(y)));
+  const idx = (cy * width + cx) * 4;
+  return 0.299 * (rgba[idx] ?? 0) + 0.587 * (rgba[idx + 1] ?? 0) + 0.114 * (rgba[idx + 2] ?? 0);
+}
+
+/** Finds the strongest coherent signed luminance edge within `[-searchPx, +searchPx]` along a horizontal or vertical line. */
+function findCoherentEdge(
+  rgba: Uint8Array,
+  dim: Dimensions,
+  orientation: 'horizontal' | 'vertical',
+  basePos: number,
+  spanStart: number,
+  spanEnd: number,
+  inwardDir: -1 | 1,
+  searchPx: number,
+  minContrast: number,
+): { pos: number; strength: number; coherence: number } {
+  const spanLen = Math.max(1, spanEnd - spanStart);
+  const step = Math.max(1, Math.floor(spanLen / 24));
+  let best = { pos: basePos, strength: 0, coherence: 0 };
+
+  for (let d = -searchPx; d <= searchPx; d++) {
+    const pos = basePos + d;
+    if (orientation === 'horizontal' && (pos < 3 || pos >= dim.height - 3)) continue;
+    if (orientation === 'vertical' && (pos < 3 || pos >= dim.width - 3)) continue;
+
+    const signedDiffs: number[] = [];
+    for (let s = spanStart; s < spanEnd; s += step) {
+      const out1 = orientation === 'horizontal'
+        ? lumaAt(rgba, dim.width, dim.height, s, pos - inwardDir)
+        : lumaAt(rgba, dim.width, dim.height, pos - inwardDir, s);
+      const in1 = orientation === 'horizontal'
+        ? lumaAt(rgba, dim.width, dim.height, s, pos)
+        : lumaAt(rgba, dim.width, dim.height, pos, s);
+      const out2 = orientation === 'horizontal'
+        ? lumaAt(rgba, dim.width, dim.height, s, pos - inwardDir * 2)
+        : lumaAt(rgba, dim.width, dim.height, pos - inwardDir * 2, s);
+      const in2 = orientation === 'horizontal'
+        ? lumaAt(rgba, dim.width, dim.height, s, pos + inwardDir)
+        : lumaAt(rgba, dim.width, dim.height, pos + inwardDir, s);
+      signedDiffs.push(0.5 * (out1 - in1) + 0.5 * (out2 - in2));
+    }
+    if (signedDiffs.length === 0) continue;
+    const meanSigned = signedDiffs.reduce((a, b) => a + b, 0) / signedDiffs.length;
+    const absMean = Math.abs(meanSigned);
+    const sign = meanSigned >= 0 ? 1 : -1;
+    const coherentCount = signedDiffs.filter(v => v * sign >= minContrast * 0.6).length;
+    const coherence = coherentCount / signedDiffs.length;
+    const effective = coherence >= 0.65 ? absMean : 0;
+    if (effective > best.strength) {
+      best = { pos, strength: effective, coherence };
+    }
+  }
+  return best;
+}
+
 /**
- * Classifies whether a generated concept has a clear edge on all four sides within the 8px guide tolerance band
- * and an even interior panel (rejecting high-frequency noise).
+ * Classifies whether a generated concept has a clear coherent edge on all four sides within `tolerancePx`
+ * of `guideOpening`. Accepts panels containing symbols inside cells while rejecting random noise and open sides.
  */
 export function classifyGuideReelEdge(
   rgba: Uint8Array,
@@ -852,72 +1395,114 @@ export function classifyGuideReelEdge(
   guideOpening: Region,
   tolerancePx = 8,
   minContrast = 18,
-  maxInteriorStdDev = 28,
-): { bounded: boolean; missingSides: ReelSide[]; edgeStrengths: Record<ReelSide, number>; interiorStdDev: number } {
-  const { width, height } = dimensions;
-  const luma = (x: number, y: number) => {
-    const cx = Math.max(0, Math.min(width - 1, Math.round(x)));
-    const cy = Math.max(0, Math.min(height - 1, Math.round(y)));
-    const idx = (cy * width + cx) * 4;
-    return 0.299 * (rgba[idx] ?? 0) + 0.587 * (rgba[idx + 1] ?? 0) + 0.114 * (rgba[idx + 2] ?? 0);
-  };
+): { bounded: boolean; missingSides: ReelSide[]; edgeStrengths: Record<ReelSide, number> } {
+  const insetX = Math.min(tolerancePx + 2, Math.floor(guideOpening.width / 6));
+  const insetY = Math.min(tolerancePx + 2, Math.floor(guideOpening.height / 6));
 
-  const insetX = Math.min(tolerancePx + 4, Math.floor(guideOpening.width / 4));
-  const insetY = Math.min(tolerancePx + 4, Math.floor(guideOpening.height / 4));
-  const samples: number[] = [];
-  for (let y = guideOpening.y + insetY; y < guideOpening.y + guideOpening.height - insetY; y += 2) {
-    for (let x = guideOpening.x + insetX; x < guideOpening.x + guideOpening.width - insetX; x += 2) {
-      samples.push(luma(x, y));
-    }
-  }
-  const mean = samples.length > 0 ? samples.reduce((a, b) => a + b, 0) / samples.length : 0;
-  const variance = samples.length > 0 ? samples.reduce((a, v) => a + (v - mean) ** 2, 0) / samples.length : 0;
-  const interiorStdDev = Math.sqrt(variance);
-
-  const sampleBandHorizontal = (baseY: number, dir: -1 | 1) => {
-    let best = 0;
-    const stepX = Math.max(1, Math.floor(guideOpening.width / 12));
-    for (let d = -tolerancePx; d <= tolerancePx; d += 2) {
-      const y = baseY + d;
-      let total = 0;
-      let count = 0;
-      for (let x = guideOpening.x + insetX; x < guideOpening.x + guideOpening.width - insetX; x += stepX) {
-        total += Math.abs(luma(x, y + dir * 3) - luma(x, y - dir * 3));
-        count++;
-      }
-      if (count > 0) best = Math.max(best, total / count);
-    }
-    return best;
-  };
-
-  const sampleBandVertical = (baseX: number, dir: -1 | 1) => {
-    let best = 0;
-    const stepY = Math.max(1, Math.floor(guideOpening.height / 12));
-    for (let d = -tolerancePx; d <= tolerancePx; d += 2) {
-      const x = baseX + d;
-      let total = 0;
-      let count = 0;
-      for (let y = guideOpening.y + insetY; y < guideOpening.y + guideOpening.height - insetY; y += stepY) {
-        total += Math.abs(luma(x + dir * 3, y) - luma(x - dir * 3, y));
-        count++;
-      }
-      if (count > 0) best = Math.max(best, total / count);
-    }
-    return best;
-  };
+  const top = findCoherentEdge(rgba, dimensions, 'horizontal', guideOpening.y, guideOpening.x + insetX, guideOpening.x + guideOpening.width - insetX, 1, tolerancePx, minContrast);
+  const bottom = findCoherentEdge(rgba, dimensions, 'horizontal', guideOpening.y + guideOpening.height - 1, guideOpening.x + insetX, guideOpening.x + guideOpening.width - insetX, -1, tolerancePx, minContrast);
+  const left = findCoherentEdge(rgba, dimensions, 'vertical', guideOpening.x, guideOpening.y + insetY, guideOpening.y + guideOpening.height - insetY, 1, tolerancePx, minContrast);
+  const right = findCoherentEdge(rgba, dimensions, 'vertical', guideOpening.x + guideOpening.width - 1, guideOpening.y + insetY, guideOpening.y + guideOpening.height - insetY, -1, tolerancePx, minContrast);
 
   const edgeStrengths: Record<ReelSide, number> = {
-    top: sampleBandHorizontal(guideOpening.y, 1),
-    right: sampleBandVertical(guideOpening.x + guideOpening.width, -1),
-    bottom: sampleBandHorizontal(guideOpening.y + guideOpening.height, -1),
-    left: sampleBandVertical(guideOpening.x, 1),
+    top: top.strength,
+    right: right.strength,
+    bottom: bottom.strength,
+    left: left.strength,
+  };
+  const missingSides = (['top', 'right', 'bottom', 'left'] as const).filter(side => edgeStrengths[side] < minContrast);
+  return { bounded: missingSides.length === 0, missingSides, edgeStrengths };
+}
+
+/**
+ * Detects the actual opening and per-cell windows from generated concept pixels (searching up to ±32px around the guide),
+ * so shifted openings, missing bounds, or undersized openings are caught instead of passing the guide back to itself.
+ */
+export function detectConceptGuideLayout(
+  rgba: Uint8Array,
+  dimensions: Dimensions,
+  guide: GuideSpec,
+  minContrast = 18,
+): { opening: Region; windows: Region[]; detectedAllSides: boolean } {
+  const searchPx = Math.max(24, Math.min(48, Math.round(Math.min(dimensions.width, dimensions.height) * 0.16)));
+  const insetX = Math.min(10, Math.floor(guide.opening.width / 6));
+  const insetY = Math.min(10, Math.floor(guide.opening.height / 6));
+
+  const top = findCoherentEdge(rgba, dimensions, 'horizontal', guide.opening.y, guide.opening.x + insetX, guide.opening.x + guide.opening.width - insetX, 1, searchPx, minContrast);
+  const bottom = findCoherentEdge(rgba, dimensions, 'horizontal', guide.opening.y + guide.opening.height - 1, guide.opening.x + insetX, guide.opening.x + guide.opening.width - insetX, -1, searchPx, minContrast);
+  const left = findCoherentEdge(rgba, dimensions, 'vertical', guide.opening.x, guide.opening.y + insetY, guide.opening.y + guide.opening.height - insetY, 1, searchPx, minContrast);
+  const right = findCoherentEdge(rgba, dimensions, 'vertical', guide.opening.x + guide.opening.width - 1, guide.opening.y + insetY, guide.opening.y + guide.opening.height - insetY, -1, searchPx, minContrast);
+
+  const detectedAllSides = top.strength >= minContrast && bottom.strength >= minContrast && left.strength >= minContrast && right.strength >= minContrast;
+  const openingW = right.pos - left.pos + 1;
+  const openingH = bottom.pos - top.pos + 1;
+  if (!detectedAllSides || openingW < guide.columns * 8 || openingH < guide.rows * 8) {
+    return {
+      opening: { x: Math.max(0, left.pos), y: Math.max(0, top.pos), width: Math.max(0, openingW), height: Math.max(0, openingH) },
+      windows: [],
+      detectedAllSides: false,
+    };
+  }
+
+  const opening: Region = { x: left.pos, y: top.pos, width: openingW, height: openingH };
+  const cellW = opening.width / guide.columns;
+  const cellH = opening.height / guide.rows;
+
+  // Estimate frame vs dark opening luminance to detect thick intruding per-cell bezels
+  const frameSamples = [
+    lumaAt(rgba, dimensions.width, dimensions.height, opening.x + opening.width / 2, Math.max(0, opening.y - 4)),
+    lumaAt(rgba, dimensions.width, dimensions.height, Math.max(0, opening.x - 4), opening.y + opening.height / 2),
+  ];
+  const frameLuma = (frameSamples[0]! + frameSamples[1]!) / 2;
+  const openEdgeLuma = lumaAt(rgba, dimensions.width, dimensions.height, opening.x + 2, opening.y + 2);
+  const bezelThreshold = Math.abs(frameLuma - openEdgeLuma) >= minContrast ? (frameLuma + openEdgeLuma) / 2 : null;
+  const isBezel = (x: number, y: number) => {
+    if (bezelThreshold === null) return false;
+    const v = lumaAt(rgba, dimensions.width, dimensions.height, x, y);
+    return frameLuma > openEdgeLuma ? v > bezelThreshold : v < bezelThreshold;
   };
 
-  const evenPanel = interiorStdDev <= maxInteriorStdDev;
-  const missingSides: ReelSide[] = evenPanel
-    ? (['top', 'right', 'bottom', 'left'] as const).filter(side => edgeStrengths[side] < minContrast)
-    : ['top', 'right', 'bottom', 'left'];
-  return { bounded: evenPanel && missingSides.length === 0, missingSides, edgeStrengths, interiorStdDev };
+  const windows: Region[] = [];
+  for (let r = 0; r < guide.rows; r++) {
+    for (let c = 0; c < guide.columns; c++) {
+      const cx0 = Math.round(opening.x + c * cellW);
+      const cy0 = Math.round(opening.y + r * cellH);
+      const cw = Math.max(1, Math.round(cellW));
+      const ch = Math.max(1, Math.round(cellH));
+      const maxInsetX = Math.floor(cw * 0.4);
+      const maxInsetY = Math.floor(ch * 0.4);
+      const midY = cy0 + Math.floor(ch / 2);
+      const midX = cx0 + Math.floor(cw / 2);
+
+      let insetL = 0;
+      while (insetL < maxInsetX && isBezel(cx0 + insetL, midY)) insetL++;
+      let insetR = 0;
+      while (insetR < maxInsetX && isBezel(cx0 + cw - 1 - insetR, midY)) insetR++;
+      let insetT = 0;
+      while (insetT < maxInsetY && isBezel(midX, cy0 + insetT)) insetT++;
+      let insetB = 0;
+      while (insetB < maxInsetY && isBezel(midX, cy0 + ch - 1 - insetB)) insetB++;
+
+      if (insetL > 0 || insetR > 0 || insetT > 0 || insetB > 0) {
+        windows.push({
+          x: cx0 + insetL,
+          y: cy0 + insetT,
+          width: Math.max(1, cw - insetL - insetR),
+          height: Math.max(1, ch - insetT - insetB),
+        });
+      } else {
+        const winW = Math.round(cellW * 0.82);
+        const winH = Math.round(cellH * 0.77);
+        windows.push({
+          x: Math.round(opening.x + c * cellW + (cellW - winW) / 2),
+          y: Math.round(opening.y + r * cellH + (cellH - winH) / 2),
+          width: winW,
+          height: winH,
+        });
+      }
+    }
+  }
+  return { opening, windows, detectedAllSides: true };
 }
 
 function isBlankOrUniform(rgba: Uint8Array): boolean {
@@ -933,18 +1518,6 @@ function isBlankOrUniform(rgba: Uint8Array): boolean {
   return true;
 }
 
-function meanRgbDiff(a: Uint8Array, b: Uint8Array): number {
-  const len = Math.min(a.length, b.length);
-  if (len < 4) return 0;
-  let sum = 0;
-  const pixels = len / 4;
-  for (let i = 0; i < pixels; i++) {
-    const idx = i * 4;
-    sum += (Math.abs(a[idx]! - b[idx]!) + Math.abs(a[idx + 1]! - b[idx + 1]!) + Math.abs(a[idx + 2]! - b[idx + 2]!)) / 3;
-  }
-  return sum / pixels;
-}
-
 // ---------------------------------------------------------------- ComfyUI execution & queue checks
 
 const HistoryEntry = z.object({
@@ -954,6 +1527,20 @@ const HistoryEntry = z.object({
   }),
   outputs: z.record(z.string(), z.object({ images: z.array(z.record(z.string(), z.string())) })),
 });
+
+const QueueSchema = z.object({
+  queue_running: z.array(z.unknown()),
+  queue_pending: z.array(z.unknown()),
+});
+
+async function assertQueueEmpty(origin: string, signal: AbortSignal): Promise<void> {
+  const res = await fetch(new URL('/queue', origin), { signal });
+  if (!res.ok) throw new Error(`ComfyUI /queue failed: ${res.status}`);
+  const queue = QueueSchema.parse(await res.json());
+  if (queue.queue_running.length > 0 || queue.queue_pending.length > 0) {
+    throw new ComfyQueueBusyError(queue.queue_running.length, queue.queue_pending.length);
+  }
+}
 
 async function sampleUsedVramMb(origin: string, signal: AbortSignal): Promise<number | null> {
   try {
@@ -1069,12 +1656,16 @@ async function executeComfyJob(
     await rm(pendingPath, { force: true });
   }
 
+  await assertQueueEmpty(origin, combined);
+
   if (job.upload) {
     const body = new FormData();
     body.set('image', new Blob([new Uint8Array(job.upload.bytes)], { type: 'image/png' }), job.upload.filename);
     const up = await fetch(new URL('/upload/image', origin), { method: 'POST', body, signal: combined });
     if (!up.ok) throw new Error(`ComfyUI /upload/image failed: ${up.status}`);
   }
+
+  await assertQueueEmpty(origin, combined);
 
   const queued = await fetch(new URL('/prompt', origin), {
     method: 'POST',
@@ -1097,13 +1688,18 @@ const TryMetricsSchema = z.object({
   width: z.number(),
   height: z.number(),
   blankOrUniform: z.boolean(),
-  changedFromInputMean: z.number().nullable(),
+  targetChangeMean: z.number().nullable(),
+  targetChangedShare: z.number().nullable(),
   outsideMaskMeanDiff: z.number().nullable(),
   reassemblyDiff: z.number().nullable(),
   reelAreaAccepted: z.boolean().nullable(),
   reelEdgeBounded: z.boolean().nullable(),
   guideUsable: z.boolean().nullable(),
   guideMaxEdgeErrorPx: z.number().nullable(),
+  guideOpeningWidthShare: z.number().nullable(),
+  guideOpeningHeightShare: z.number().nullable(),
+  guideMinOpenWidthShare: z.number().nullable(),
+  guideMinOpenHeightShare: z.number().nullable(),
   usable: z.boolean(),
 });
 
@@ -1113,7 +1709,7 @@ const TryRecordSchema = z.object({
   caseId: z.string(),
   step: z.union([Part1Step, Part2Step]),
   seed: z.number(),
-  status: z.enum(['completed', 'failed']),
+  status: z.enum(['completed', 'failed', 'missing_input']),
   oom: z.boolean(),
   seconds: z.number().nullable(),
   sampledPeakMemoryMb: z.number().nullable(),
@@ -1123,7 +1719,7 @@ const TryRecordSchema = z.object({
 });
 export type TryRecord = z.infer<typeof TryRecordSchema>;
 
-export type GateStatus = 'passed' | 'failed' | 'pending_judgment' | 'not_run';
+export type GateStatus = 'passed' | 'failed' | 'pending_judgment' | 'incomplete' | 'not_run';
 
 export type StepGateSummary = {
   step: TrialStep;
@@ -1134,12 +1730,28 @@ export type StepGateSummary = {
   proposedSet: ModelSet | 'none';
 };
 
+export type OpeningComparisonSummary = {
+  compactWholeSideCount: number;
+  compactJudgedCount: number;
+  wideWholeSideCount: number;
+  wideJudgedCount: number;
+  wideMatchesCompact: boolean | null;
+};
+
+export type ReelEdgeAccuracySummary = {
+  totalJudged: number;
+  agreed: number;
+  disagreed: number;
+};
+
 export type PartGateReport = {
   part: TrialPart;
   status: GateStatus;
   results: TryRecord[];
   stepGates: StepGateSummary[];
   set2TriggeredSteps: TrialStep[];
+  openingComparison?: OpeningComparisonSummary | undefined;
+  reelEdgeCheckAccuracy?: ReelEdgeAccuracySummary | undefined;
 };
 
 export type TrialReport = {
@@ -1155,16 +1767,32 @@ const StepGateSummarySchema = z.object({
   baselineUsable: z.number(),
   set1Usable: z.number(),
   set2Usable: z.number().nullable(),
-  status: z.enum(['passed', 'failed', 'pending_judgment', 'not_run']),
+  status: z.enum(['passed', 'failed', 'pending_judgment', 'incomplete', 'not_run']),
   proposedSet: z.union([ModelSet, z.literal('none')]),
+});
+
+const OpeningComparisonSchema = z.object({
+  compactWholeSideCount: z.number(),
+  compactJudgedCount: z.number(),
+  wideWholeSideCount: z.number(),
+  wideJudgedCount: z.number(),
+  wideMatchesCompact: z.boolean().nullable(),
+});
+
+const ReelEdgeAccuracySchema = z.object({
+  totalJudged: z.number(),
+  agreed: z.number(),
+  disagreed: z.number(),
 });
 
 const PartGateReportSchema = z.object({
   part: z.enum(['part1', 'part2']),
-  status: z.enum(['passed', 'failed', 'pending_judgment', 'not_run']),
+  status: z.enum(['passed', 'failed', 'pending_judgment', 'incomplete', 'not_run']),
   results: z.array(TryRecordSchema),
   stepGates: z.array(StepGateSummarySchema),
   set2TriggeredSteps: z.array(z.union([Part1Step, Part2Step])),
+  openingComparison: OpeningComparisonSchema.optional(),
+  reelEdgeCheckAccuracy: ReelEdgeAccuracySchema.optional(),
 });
 
 function evaluateStepGates(
@@ -1173,56 +1801,80 @@ function evaluateStepGates(
   inputs: TrialInputs,
   criteria: PassCriteria,
   judgments: readonly HumanJudgment[],
-): { status: GateStatus; stepGates: StepGateSummary[]; set2TriggeredSteps: TrialStep[] } {
+): Omit<PartGateReport, 'part' | 'results'> {
   const steps = part === 'part1' ? (inputs.part1Steps ?? [...part1Steps]) : (inputs.part2Steps ?? [...part2Steps]);
   const stepGates: StepGateSummary[] = [];
   const set2TriggeredSteps: TrialStep[] = [];
 
+  const findJudgment = (rec: TryRecord) =>
+    judgments.find(x => x.caseId === rec.caseId && x.step === rec.step && x.modelSet === rec.modelSet && x.seed === rec.seed);
+
+  const isTryPendingHuman = (rec: TryRecord): boolean => {
+    if (rec.status !== 'completed' || rec.oom || !rec.metrics?.usable) return false;
+    const rule = criteria.stepRules[rec.step];
+    if (!rule?.requiresHumanJudgment) return false;
+    const j = findJudgment(rec);
+    if (!j || j.overallUsable === null) return true;
+    if (rule.requiresHumanReelEdgeUntil2b && (j.humanReelEdgeBounded === undefined || j.humanReelEdgeBounded === null)) {
+      return true;
+    }
+    return false;
+  };
+
   const isTryUsable = (rec: TryRecord): boolean => {
     if (rec.status !== 'completed' || rec.oom || !rec.metrics?.usable) return false;
     const rule = criteria.stepRules[rec.step];
-    if (!rule?.requiresHumanJudgment) return true;
-    const j = judgments.find(x => x.caseId === rec.caseId && x.step === rec.step && x.modelSet === rec.modelSet && x.seed === rec.seed);
-    return j?.overallUsable === true;
+    const j = findJudgment(rec);
+    if (rule?.requiresHumanJudgment) {
+      if (!j || j.overallUsable !== true) return false;
+      if (rule.requiresHumanReelEdgeUntil2b && j.humanReelEdgeBounded !== true) return false;
+      if (j.emptiedBackgroundUsable === false || j.marginSeamsClean === false || j.piecesStandClear === false || j.facesClearAfterEnlarge === false) {
+        return false;
+      }
+      return true;
+    }
+    return j?.overallUsable !== false;
   };
 
   for (const step of steps) {
     const applicableCases = inputs.cases.filter(c => stepsForCase(c, part, inputs).includes(step));
-    const rule = criteria.stepRules[step];
-    const needsHuman = rule?.requiresHumanJudgment ?? false;
+    const expectedTriesPerCase = inputs.seeds.length;
 
     const assessSet = (set: ModelSet) => {
       let total = 0;
-      let allCasesHaveOne = true;
+      let allCasesHaveOne = applicableCases.length > 0;
       let anyOom = false;
       let pendingJudgment = false;
-      const hasAnyRecord = results.some(r => r.modelSet === set && r.step === step);
+      let missingData = applicableCases.length === 0;
+      let hasAnyRecord = false;
+
       for (const c of applicableCases) {
         const recs = results.filter(r => r.modelSet === set && r.caseId === c.id && r.step === step);
+        if (recs.length > 0) hasAnyRecord = true;
+        if (recs.length < expectedTriesPerCase || recs.some(r => r.status === 'missing_input')) {
+          missingData = true;
+        }
         if (recs.some(r => r.oom)) anyOom = true;
-        if (needsHuman) {
-          for (const r of recs) {
-            if (r.status === 'completed' && r.metrics?.usable) {
-              const j = judgments.find(x => x.caseId === r.caseId && x.step === r.step && x.modelSet === r.modelSet && x.seed === r.seed);
-              if (!j || j.overallUsable === null) pendingJudgment = true;
-            }
-          }
+        for (const r of recs) {
+          if (isTryPendingHuman(r)) pendingJudgment = true;
         }
         const usable = recs.filter(isTryUsable).length;
         if (usable < criteria.minUsableTriesPerCase) allCasesHaveOne = false;
         total += usable;
       }
-      return { total, allCasesHaveOne, anyOom, hasAnyRecord, pendingJudgment };
+      return { total, allCasesHaveOne, anyOom, hasAnyRecord, pendingJudgment, missingData };
     };
 
     const base = assessSet('baseline');
     const s1 = assessSet('set1');
     const s2 = assessSet('set2');
 
+    const baseReady = !base.missingData && !base.pendingJudgment;
     const passesSet = (s: ReturnType<typeof assessSet>) =>
-      base.hasAnyRecord && !base.pendingJudgment && s.hasAnyRecord && !s.anyOom && !s.pendingJudgment && s.allCasesHaveOne && s.total >= base.total - criteria.maxUsableDropVsBaseline;
+      baseReady && !s.missingData && !s.pendingJudgment && !s.anyOom && s.allCasesHaveOne
+      && s.total >= base.total - criteria.maxUsableDropVsBaseline;
 
-    let stepStatus: GateStatus = 'failed';
+    let stepStatus: GateStatus;
     let proposedSet: ModelSet | 'none' = 'none';
 
     if (passesSet(s1)) {
@@ -1231,12 +1883,17 @@ function evaluateStepGates(
     } else if (passesSet(s2)) {
       stepStatus = 'passed';
       proposedSet = 'set2';
-    } else if ((base.pendingJudgment || s1.pendingJudgment || s2.pendingJudgment) && s1.hasAnyRecord) {
+    } else if (base.missingData || s1.missingData) {
+      stepStatus = !base.hasAnyRecord && !s1.hasAnyRecord ? 'not_run' : 'incomplete';
+    } else if (base.pendingJudgment || s1.pendingJudgment || (s2.hasAnyRecord && s2.pendingJudgment)) {
       stepStatus = 'pending_judgment';
+    } else {
+      stepStatus = 'failed';
     }
 
-    // Trigger Set 2 ONLY when Set 1 has actually failed (not while pending judgment!)
-    if (stepStatus === 'failed') {
+    // Strict Set 2 eligibility: ONLY when baseline and Set 1 are complete and fully judged (no missing data, no pending, no infra/cancel) AND Set 1 genuinely failed!
+    const set1EligibleForSet2 = baseReady && !s1.missingData && !s1.pendingJudgment && !passesSet(s1);
+    if (set1EligibleForSet2 && !passesSet(s2)) {
       set2TriggeredSteps.push(step);
     }
 
@@ -1250,68 +1907,417 @@ function evaluateStepGates(
     });
   }
 
-  const overall: GateStatus = stepGates.length === 0
+  let openingComparison: OpeningComparisonSummary | undefined;
+  let reelEdgeCheckAccuracy: ReelEdgeAccuracySummary | undefined;
+
+  if (part === 'part2') {
+    const compactJ = judgments.filter(j => j.step === 'concept-guide-compact' && typeof j.bothSidePiecesWholeAndClear === 'boolean');
+    const wideJ = judgments.filter(j => j.step === 'concept-guide-wide' && typeof j.bothSidePiecesWholeAndClear === 'boolean');
+    const compactWholeSideCount = compactJ.filter(j => j.bothSidePiecesWholeAndClear === true).length;
+    const wideWholeSideCount = wideJ.filter(j => j.bothSidePiecesWholeAndClear === true).length;
+    openingComparison = {
+      compactWholeSideCount,
+      compactJudgedCount: compactJ.length,
+      wideWholeSideCount,
+      wideJudgedCount: wideJ.length,
+      wideMatchesCompact: compactJ.length > 0 && wideJ.length > 0 ? wideWholeSideCount >= compactWholeSideCount : null,
+    };
+
+    let totalJudged = 0;
+    let agreed = 0;
+    let disagreed = 0;
+    for (const r of results) {
+      if (r.step !== 'concept-guide-compact' && r.step !== 'concept-guide-wide') continue;
+      if (r.metrics?.reelEdgeBounded === null || r.metrics?.reelEdgeBounded === undefined) continue;
+      const j = findJudgment(r);
+      if (typeof j?.humanReelEdgeBounded !== 'boolean') continue;
+      totalJudged++;
+      if (r.metrics.reelEdgeBounded === j.humanReelEdgeBounded) agreed++;
+      else disagreed++;
+    }
+    reelEdgeCheckAccuracy = { totalJudged, agreed, disagreed };
+  }
+
+  const overall: GateStatus = stepGates.length === 0 || stepGates.every(g => g.status === 'not_run')
     ? 'not_run'
     : stepGates.every(g => g.status === 'passed')
       ? 'passed'
       : stepGates.some(g => g.status === 'failed')
         ? 'failed'
-        : 'pending_judgment';
+        : stepGates.some(g => g.status === 'incomplete')
+          ? 'incomplete'
+          : 'pending_judgment';
 
-  return { status: overall, stepGates, set2TriggeredSteps };
+  return {
+    status: overall,
+    stepGates,
+    set2TriggeredSteps,
+    ...(openingComparison && { openingComparison }),
+    ...(reelEdgeCheckAccuracy && { reelEdgeCheckAccuracy }),
+  };
 }
 
-async function resolveStepInputBuffer(
+// ---------------------------------------------------------------- frozen shared inputs & execution
+
+function frozenDir(outDir: string, caseId: string, seed: number): string {
+  return join(outDir, 'frozen-inputs', caseId, String(seed));
+}
+
+async function resolveConceptBuffer(
   outDir: string,
+  spec: CaseSpec,
+  seed: number,
+  conceptUploads: ReadonlyMap<string, Buffer>,
+): Promise<Buffer> {
+  const uploaded = conceptUploads.get(spec.id);
+  if (uploaded) return uploaded;
+  const frozen = join(frozenDir(outDir, spec.id, seed), 'concept.png');
+  if (existsSync(frozen)) return readFile(frozen);
+  throw new MissingStepInputError(spec.id, 'reel-area', 'concept');
+}
+
+async function ensureFrozenConcepts(
+  origin: string,
+  outDir: string,
+  inputs: TrialInputs,
+  conceptUploads: ReadonlyMap<string, Buffer>,
+): Promise<void> {
+  for (const spec of inputs.cases) {
+    if (conceptUploads.has(spec.id)) continue;
+    const reqs = requirementsForStep(spec, 'concept-guide-compact', 'baseline', inputs.seeds[0] ?? 0, inputs);
+    await checkComfyRequirements(origin, reqs.models, reqs.nodes);
+    for (const seed of inputs.seeds) {
+      const target = join(frozenDir(outDir, spec.id, seed), 'concept.png');
+      if (existsSync(target)) continue;
+      await mkdir(dirname(target), { recursive: true });
+      const guide = guideRectangles(defaultDimensions, spec.grid, 'compact');
+      const guidePng = await renderGuidePng(defaultDimensions, guide);
+      const prefix = `wg_freeze_${spec.id}_${seed}`;
+      const job = buildStepGraph(spec, 'concept-guide-compact', 'baseline', seed, prefix, defaultDimensions, inputs);
+      job.upload = { filename: `${prefix}.png`, bytes: guidePng };
+      const res = await executeComfyJob(origin, job, prefix, join(dirname(target), `${seed}.pending.json`));
+      if (!res.pngs[0]) throw new Error(`Failed to freeze concept for ${spec.id} seed ${seed}`);
+      await writeFileAtomic(target, res.pngs[0]);
+    }
+  }
+}
+
+async function buildFrozenSymbolSheet(conceptPng: Buffer, opening: Region, grid: { columns: number; rows: number }): Promise<Buffer> {
+  const sheetW = 1152;
+  const sheetH = 768;
+  const cellW = Math.max(1, Math.floor(opening.width / grid.columns));
+  const cellH = Math.max(1, Math.floor(opening.height / grid.rows));
+  const composites: OverlayOptions[] = [];
+  for (let i = 0; i < 6; i++) {
+    const col = i % grid.columns;
+    const row = Math.floor(i / grid.columns) % grid.rows;
+    const left = Math.max(0, Math.round(opening.x + col * cellW));
+    const top = Math.max(0, Math.round(opening.y + row * cellH));
+    const crop = await sharp(conceptPng)
+      .extract({ left, top, width: Math.max(1, cellW), height: Math.max(1, cellH) })
+      .resize(250, 250, { fit: 'inside' })
+      .png()
+      .toBuffer();
+    const meta = await sharp(crop).metadata();
+    const cw = meta.width ?? 250;
+    const ch = meta.height ?? 250;
+    const slotCol = i % 3;
+    const slotRow = Math.floor(i / 3);
+    composites.push({
+      input: crop,
+      left: Math.max(0, Math.round((slotCol + 0.5) * (sheetW / 3) - cw / 2)),
+      top: Math.max(0, Math.round((slotRow + 0.5) * (sheetH / 2) - ch / 2)),
+    });
+  }
+  return sharp({ create: { width: sheetW, height: sheetH, channels: 4, background: { r: 138, g: 140, b: 150, alpha: 255 } } })
+    .composite(composites)
+    .png()
+    .toBuffer();
+}
+
+async function runFindCutTry(
+  origin: string,
+  outDir: string,
+  tryDir: string,
   part: TrialPart,
   modelSet: ModelSet,
+  spec: CaseSpec,
+  seed: number,
+  conceptBuf: Buffer,
+  inputs: TrialInputs,
+): Promise<TryRecord> {
+  const conceptMeta = await sharp(conceptBuf).metadata();
+  const dim: Dimensions = { width: conceptMeta.width ?? defaultDimensions.width, height: conceptMeta.height ?? defaultDimensions.height };
+  const regs = resolvedRegions(spec, dim);
+  const parsed = readDirection(spec.prompt);
+  const pieces: Array<{ name: 'left' | 'right' | 'frame'; prompt: string; fallback: Region }> = [
+    { name: 'left', prompt: spec.leftObject ?? parsed.left ?? 'left foreground object', fallback: regs.left },
+    { name: 'right', prompt: spec.rightObject ?? parsed.right ?? 'right foreground object', fallback: regs.right },
+    { name: 'frame', prompt: 'the reel frame', fallback: regs.frame },
+  ];
+
+  let totalSeconds = 0;
+  let hasSeconds = false;
+  let maxMem: number | null = null;
+  let oom = false;
+  let nonEmptyCuts = 0;
+  const fDir = frozenDir(outDir, spec.id, seed);
+  if (modelSet === 'baseline') await mkdir(fDir, { recursive: true });
+
+  const assembledOverlays: OverlayOptions[] = [];
+
+  for (const piece of pieces) {
+    // Stage 1: Find piece by words with SAM 3.1
+    const findPrefix = `wg_${part}_${modelSet}_${spec.id}_find-cut_${seed}_find_${piece.name}`;
+    const findJob = buildStepGraph(spec, 'find-cut', modelSet, seed, findPrefix, dim, inputs, 'bright green', piece.prompt);
+    findJob.upload = { filename: `${findPrefix}.png`, bytes: conceptBuf };
+    const findRes = await executeComfyJob(origin, findJob, findPrefix, join(tryDir, `${seed}.find-${piece.name}.pending.json`));
+    if (findRes.seconds !== null) { totalSeconds += findRes.seconds; hasSeconds = true; }
+    if (findRes.sampledPeakMemoryMb !== null) maxMem = maxMem === null ? findRes.sampledPeakMemoryMb : Math.max(maxMem, findRes.sampledPeakMemoryMb);
+    if (findRes.executionError) {
+      return {
+        part, modelSet, caseId: spec.id, step: 'find-cut', seed, status: 'failed', oom: findRes.oom,
+        seconds: hasSeconds ? totalSeconds : null, sampledPeakMemoryMb: maxMem, pictures: 0, metrics: null, error: findRes.executionError,
+      };
+    }
+
+    const firstFind = findRes.pngs[0];
+    if (!firstFind) throw new Error(`Missing SAM3 mask output for ${findPrefix}`);
+    const samMaskRaw = await sharp(firstFind).resize(dim.width, dim.height, { fit: 'fill' }).extractChannel(0).raw().toBuffer();
+    const detectedBox = maskBoundingBox(new Uint8Array(samMaskRaw), dim, 64);
+    const region = clampRegion(spec.regions?.[piece.name] ?? detectedBox ?? piece.fallback, dim);
+
+    // Stage 2: Cut piece from crop with BiRefNetRMBG and zero transparent RGB
+    const cropBuf = await sharp(conceptBuf).extract({ left: region.x, top: region.y, width: region.width, height: region.height }).png().toBuffer();
+    const cutPrefix = `wg_${part}_${modelSet}_${spec.id}_find-cut_${seed}_cut_${piece.name}`;
+    const cutJob = buildBiRefNetMaskGraph(cutPrefix);
+    cutJob.upload = { filename: `${cutPrefix}.png`, bytes: cropBuf };
+    const cutRes = await executeComfyJob(origin, cutJob, cutPrefix, join(tryDir, `${seed}.cut-${piece.name}.pending.json`));
+    if (cutRes.seconds !== null) { totalSeconds += cutRes.seconds; hasSeconds = true; }
+    if (cutRes.sampledPeakMemoryMb !== null) maxMem = maxMem === null ? cutRes.sampledPeakMemoryMb : Math.max(maxMem, cutRes.sampledPeakMemoryMb);
+    if (cutRes.executionError) {
+      oom = oom || cutRes.oom;
+      return {
+        part, modelSet, caseId: spec.id, step: 'find-cut', seed, status: 'failed', oom,
+        seconds: hasSeconds ? totalSeconds : null, sampledPeakMemoryMb: maxMem, pictures: 0, metrics: null, error: cutRes.executionError,
+      };
+    }
+
+    const { cutoutPng, alpha } = await applyMaskToCrop(cropBuf, cutRes.pngs[0]!, { width: region.width, height: region.height });
+    const zeroedCut = await zeroTransparentRgb(cutoutPng);
+    if (alpha.some(v => v >= 128)) nonEmptyCuts++;
+
+    // Full-canvas piece & alpha mask
+    const fullPiece = await sharp({ create: { width: dim.width, height: dim.height, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } })
+      .composite([{ input: zeroedCut, left: region.x, top: region.y }])
+      .png()
+      .toBuffer();
+    const fullMaskBuf = Buffer.alloc(dim.width * dim.height, 0);
+    for (let y = 0; y < region.height; y++) {
+      for (let x = 0; x < region.width; x++) {
+        fullMaskBuf[(region.y + y) * dim.width + (region.x + x)] = alpha[y * region.width + x]!;
+      }
+    }
+    const fullMaskPng = await sharp(fullMaskBuf, { raw: { width: dim.width, height: dim.height, channels: 1 } }).png().toBuffer();
+
+    await writeFileAtomic(join(tryDir, `${seed}-cut-${piece.name}.png`), fullPiece);
+    await writeFileAtomic(join(tryDir, `${seed}-mask-${piece.name}.png`), fullMaskPng);
+    assembledOverlays.push({ input: fullPiece, left: 0, top: 0 });
+
+    if (modelSet === 'baseline') {
+      await writeFileAtomic(join(fDir, `cut-${piece.name}.png`), fullPiece);
+      await writeFileAtomic(join(fDir, `mask-${piece.name}.png`), fullMaskPng);
+    }
+  }
+
+  // Save composite preview of all cut pieces as `${seed}-0.png` (and freeze for enlarge + symbol-sheet when baseline)
+  const compositePieces = await sharp({ create: { width: dim.width, height: dim.height, channels: 4, background: { r: 24, g: 24, b: 28, alpha: 255 } } })
+    .composite(assembledOverlays)
+    .png()
+    .toBuffer();
+  await writeFileAtomic(join(tryDir, `${seed}-0.png`), compositePieces);
+
+  if (modelSet === 'baseline') {
+    await writeFileAtomic(join(fDir, 'pieces-composite.png'), compositePieces);
+    if (!spec.isPond) {
+      const sheet = await buildFrozenSymbolSheet(conceptBuf, regs.opening, spec.grid);
+      await writeFileAtomic(join(fDir, 'cut-symbols-sheet.png'), sheet);
+    }
+  }
+
+  const usable = nonEmptyCuts === pieces.length && !oom;
+  return {
+    part,
+    modelSet,
+    caseId: spec.id,
+    step: 'find-cut',
+    seed,
+    status: 'completed',
+    oom,
+    seconds: hasSeconds ? totalSeconds : null,
+    sampledPeakMemoryMb: maxMem,
+    pictures: 1,
+    metrics: {
+      width: dim.width,
+      height: dim.height,
+      blankOrUniform: nonEmptyCuts === 0,
+      targetChangeMean: null,
+      targetChangedShare: null,
+      outsideMaskMeanDiff: null,
+      reassemblyDiff: null,
+      reelAreaAccepted: null,
+      reelEdgeBounded: null,
+      guideUsable: null,
+      guideMaxEdgeErrorPx: null,
+      guideOpeningWidthShare: null,
+      guideOpeningHeightShare: null,
+      guideMinOpenWidthShare: null,
+      guideMinOpenHeightShare: null,
+      usable,
+    },
+  };
+}
+
+async function runEnlargeTry(
+  origin: string,
+  outDir: string,
+  tryDir: string,
+  part: TrialPart,
+  modelSet: ModelSet,
+  spec: CaseSpec,
+  seed: number,
+  inputs: TrialInputs,
+): Promise<TryRecord> {
+  const fDir = frozenDir(outDir, spec.id, seed);
+  const bgPath = join(fDir, 'emptied-bg.png');
+  const piecesPath = join(fDir, 'pieces-composite.png');
+  if (!existsSync(bgPath) || !existsSync(piecesPath)) {
+    return {
+      part, modelSet, caseId: spec.id, step: 'enlarge', seed, status: 'missing_input', oom: false,
+      seconds: null, sampledPeakMemoryMb: null, pictures: 0, metrics: null,
+      error: `Missing frozen enlarge inputs (${!existsSync(bgPath) ? 'emptied-bg.png' : 'pieces-composite.png'}) for ${spec.id} seed ${seed}`,
+    };
+  }
+
+  const targets: Array<{ suffix: string; bytes: Buffer }> = [
+    { suffix: 'bg', bytes: await readFile(bgPath) },
+    { suffix: 'pieces', bytes: await readFile(piecesPath) },
+  ];
+
+  let totalSeconds = 0;
+  let hasSeconds = false;
+  let maxMem: number | null = null;
+  let allSizedOk = true;
+  let anyBlank = false;
+  let outDim: Dimensions = { width: 0, height: 0 };
+
+  for (let i = 0; i < targets.length; i++) {
+    const target = targets[i]!;
+    const meta = await sharp(target.bytes).metadata();
+    const inDim: Dimensions = { width: meta.width ?? defaultDimensions.width, height: meta.height ?? defaultDimensions.height };
+    const expected = expectedOutputSize('enlarge', inDim);
+    const prefix = `wg_${part}_${modelSet}_${spec.id}_enlarge_${seed}_${target.suffix}`;
+    const job = buildStepGraph(spec, 'enlarge', modelSet, seed, prefix, expected, inputs);
+    job.upload = { filename: `${prefix}.png`, bytes: target.bytes };
+    const res = await executeComfyJob(origin, job, prefix, join(tryDir, `${seed}.${target.suffix}.pending.json`));
+    if (res.seconds !== null) { totalSeconds += res.seconds; hasSeconds = true; }
+    if (res.sampledPeakMemoryMb !== null) maxMem = maxMem === null ? res.sampledPeakMemoryMb : Math.max(maxMem, res.sampledPeakMemoryMb);
+    if (res.executionError) {
+      return {
+        part, modelSet, caseId: spec.id, step: 'enlarge', seed, status: 'failed', oom: res.oom,
+        seconds: hasSeconds ? totalSeconds : null, sampledPeakMemoryMb: maxMem, pictures: i, metrics: null, error: res.executionError,
+      };
+    }
+    const png = res.pngs[0]!;
+    await writeFileAtomic(join(tryDir, `${seed}-${i}.png`), png);
+    const decoded = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const dDim = { width: decoded.info.width, height: decoded.info.height };
+    if (i === 0) outDim = dDim;
+    if (dDim.width !== expected.width || dDim.height !== expected.height) allSizedOk = false;
+    if (isBlankOrUniform(new Uint8Array(decoded.data))) anyBlank = true;
+  }
+
+  return {
+    part,
+    modelSet,
+    caseId: spec.id,
+    step: 'enlarge',
+    seed,
+    status: 'completed',
+    oom: false,
+    seconds: hasSeconds ? totalSeconds : null,
+    sampledPeakMemoryMb: maxMem,
+    pictures: 2,
+    metrics: {
+      width: outDim.width,
+      height: outDim.height,
+      blankOrUniform: anyBlank,
+      targetChangeMean: null,
+      targetChangedShare: null,
+      outsideMaskMeanDiff: null,
+      reassemblyDiff: null,
+      reelAreaAccepted: null,
+      reelEdgeBounded: null,
+      guideUsable: null,
+      guideMaxEdgeErrorPx: null,
+      guideOpeningWidthShare: null,
+      guideOpeningHeightShare: null,
+      guideMinOpenWidthShare: null,
+      guideMinOpenHeightShare: null,
+      usable: allSizedOk && !anyBlank,
+    },
+  };
+}
+
+async function resolveFrozenStepInput(
+  outDir: string,
   spec: CaseSpec,
   step: TrialStep,
   seed: number,
   conceptUploads: ReadonlyMap<string, Buffer>,
 ): Promise<Buffer | undefined> {
   const kind = stepInputKind(step);
-  if (kind === 'none') return undefined;
+  if (kind === 'guide-compact' || kind === 'guide-wide') return undefined;
+  if (kind === 'concept') return resolveConceptBuffer(outDir, spec, seed, conceptUploads);
 
-  if (kind === 'concept') {
-    const buf = conceptUploads.get(spec.id);
-    if (buf) return buf;
-    const frozen = join(outDir, 'frozen-concepts', spec.id, `${seed}.png`);
-    if (existsSync(frozen)) return readFile(frozen);
+  const fDir = frozenDir(outDir, spec.id, seed);
+  if (kind === 'emptied-host') {
+    const p = join(fDir, 'emptied-host.png');
+    if (existsSync(p)) return readFile(p);
     throw new MissingStepInputError(spec.id, step, kind);
   }
-
-  const upstreamStep: TrialStep = kind === 'emptied-host'
-    ? 'empty-host'
-    : kind === 'emptied-bg'
-      ? 'empty-frame'
-      : kind === 'cut-frame'
-        ? 'find-cut'
-        : 'find-cut';
-
-  const candidates = [
-    join(outDir, 'tries', part, modelSet, spec.id, upstreamStep, `${seed}-0.png`),
-    join(outDir, 'tries', 'part2', modelSet, spec.id, upstreamStep, `${seed}-0.png`),
-    join(outDir, 'tries', 'part2', 'baseline', spec.id, upstreamStep, `${seed}-0.png`),
-  ];
-  for (const candidate of candidates) {
-    if (existsSync(candidate)) return readFile(candidate);
+  if (kind === 'emptied-bg') {
+    const p = join(fDir, 'emptied-bg.png');
+    if (existsSync(p)) return readFile(p);
+    throw new MissingStepInputError(spec.id, step, kind);
   }
-  throw new MissingStepInputError(spec.id, step, kind);
-}
-
-/** Zeroes RGB channels where alpha === 0 so downstream steps cannot read hidden concept pixels. */
-async function zeroTransparentRgb(png: Buffer): Promise<Buffer> {
-  const { data, info } = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-  const out = Buffer.from(data);
-  for (let i = 0; i < info.width * info.height; i++) {
-    if (out[i * 4 + 3] === 0) {
-      out[i * 4] = 0;
-      out[i * 4 + 1] = 0;
-      out[i * 4 + 2] = 0;
-    }
+  if (kind === 'cut-frame') {
+    const p = join(fDir, 'cut-frame.png');
+    if (existsSync(p)) return readFile(p);
+    throw new MissingStepInputError(spec.id, step, kind);
   }
-  return sharp(out, { raw: { width: info.width, height: info.height, channels: 4 } }).png().toBuffer();
+  if (kind === 'cut-piece') {
+    const p = join(fDir, 'cut-left.png');
+    if (existsSync(p)) return readFile(p);
+    throw new MissingStepInputError(spec.id, step, kind);
+  }
+  if (kind === 'cut-symbols') {
+    const p = join(fDir, 'cut-symbols-sheet.png');
+    if (existsSync(p)) return readFile(p);
+    throw new MissingStepInputError(spec.id, step, kind);
+  }
+  if (kind === 'top-closeup') {
+    const concept = await resolveConceptBuffer(outDir, spec, seed, conceptUploads);
+    const meta = await sharp(concept).metadata();
+    const w = meta.width ?? defaultDimensions.width;
+    const h = meta.height ?? defaultDimensions.height;
+    return sharp(concept)
+      .extract({ left: 0, top: 0, width: w, height: Math.max(16, Math.round(h * 0.5)) })
+      .resize(w, h, { fit: 'fill' })
+      .png()
+      .toBuffer();
+  }
+  return undefined;
 }
 
 async function runSingleTry(
@@ -1323,6 +2329,7 @@ async function runSingleTry(
   step: TrialStep,
   seed: number,
   inputs: TrialInputs,
+  criteria: PassCriteria,
   conceptUploads: ReadonlyMap<string, Buffer>,
 ): Promise<TryRecord> {
   const tryDir = join(outDir, 'tries', part, modelSet, spec.id, step);
@@ -1330,26 +2337,41 @@ async function runSingleTry(
   if (existsSync(recordPath)) {
     try {
       const parsed = TryRecordSchema.safeParse(JSON.parse(await readFile(recordPath, 'utf8')));
-      if (parsed.success) {
+      if (parsed.success && parsed.data.status !== 'missing_input') {
         const pngsPresent = Array.from({ length: parsed.data.pictures }, (_, i) => existsSync(join(tryDir, `${seed}-${i}.png`))).every(Boolean);
         if (pngsPresent) return parsed.data;
       }
     } catch {
-      // Truncated/corrupt record: re-run this try cleanly
+      // Truncated/corrupt record: re-run cleanly
     }
+  }
+
+  await mkdir(tryDir, { recursive: true });
+
+  if (step === 'find-cut') {
+    const conceptBuf = await resolveConceptBuffer(outDir, spec, seed, conceptUploads);
+    const rec = await runFindCutTry(origin, outDir, tryDir, part, modelSet, spec, seed, conceptBuf, inputs);
+    await writeFileAtomic(recordPath, JSON.stringify(rec, null, 2));
+    return rec;
+  }
+
+  if (step === 'enlarge') {
+    const rec = await runEnlargeTry(origin, outDir, tryDir, part, modelSet, spec, seed, inputs);
+    await writeFileAtomic(recordPath, JSON.stringify(rec, null, 2));
+    return rec;
   }
 
   let rawInput: Buffer | undefined;
   try {
-    rawInput = await resolveStepInputBuffer(outDir, part, modelSet, spec, step, seed, conceptUploads);
+    rawInput = await resolveFrozenStepInput(outDir, spec, step, seed, conceptUploads);
   } catch (err) {
     if (err instanceof MissingStepInputError && stepInputKind(step) !== 'concept') {
-      const failedRec: TryRecord = {
-        part, modelSet, caseId: spec.id, step, seed, status: 'failed', oom: false, seconds: null, sampledPeakMemoryMb: null, pictures: 0, metrics: null, error: err.message,
+      const missingRec: TryRecord = {
+        part, modelSet, caseId: spec.id, step, seed, status: 'missing_input', oom: false,
+        seconds: null, sampledPeakMemoryMb: null, pictures: 0, metrics: null, error: err.message,
       };
-      await mkdir(tryDir, { recursive: true });
-      await writeFileAtomic(recordPath, JSON.stringify(failedRec, null, 2));
-      return failedRec;
+      await writeFileAtomic(recordPath, JSON.stringify(missingRec, null, 2));
+      return missingRec;
     }
     throw err;
   }
@@ -1360,22 +2382,154 @@ async function runSingleTry(
     height: inputMeta?.height ?? defaultDimensions.height,
   };
   const targetDim = expectedOutputSize(step, inputDim);
+  const regs = resolvedRegions(spec, inputDim);
+  const fDir = frozenDir(outDir, spec.id, seed);
 
-  let uploadBuf = rawInput;
-  let keyColorName = 'bright green';
-  if (step === 'reel-area' && rawInput) {
-    const rawRgba = new Uint8Array(await sharp(rawInput).ensureAlpha().raw().toBuffer());
-    keyColorName = chooseKeyColor(rawRgba).name;
-  } else if (step === 'layer-fill' && rawInput) {
-    uploadBuf = await applyCenterMaskAlpha(rawInput, inputDim.width, inputDim.height);
-  } else if ((step === 'margin' || step === 'upright-background') && rawInput) {
-    uploadBuf = await padToCanvas(rawInput, targetDim);
-  } else if (step === 'concept-guide' && modelSet === 'set1') {
-    const guide = guideRectangles(targetDim, spec.grid, 'compact');
-    uploadBuf = await renderGuidePng(targetDim, guide);
+  // Multi-prompt sequential execution for remove-foreground / empty-host when both left & right pieces exist
+  if ((step === 'remove-foreground' || step === 'empty-host') && rawInput) {
+    const subPrompts = step === 'remove-foreground' ? foregroundRemovalPrompts(spec) : emptyHostPrompts(spec);
+    let currentBuf = rawInput;
+    let totalSeconds = 0;
+    let hasSeconds = false;
+    let maxMem: number | null = null;
+
+    for (const sub of subPrompts) {
+      const prefix = `wg_${part}_${modelSet}_${spec.id}_${step}_${seed}${sub.suffix}`;
+      const job = buildStepGraph(spec, step, modelSet, seed, prefix, targetDim, inputs, 'bright green', sub.prompt);
+      job.upload = { filename: `${prefix}.png`, bytes: currentBuf };
+      const res = await executeComfyJob(origin, job, prefix, join(tryDir, `${seed}${sub.suffix}.pending.json`));
+      if (res.seconds !== null) { totalSeconds += res.seconds; hasSeconds = true; }
+      if (res.sampledPeakMemoryMb !== null) maxMem = maxMem === null ? res.sampledPeakMemoryMb : Math.max(maxMem, res.sampledPeakMemoryMb);
+      if (res.executionError) {
+        const failRec: TryRecord = {
+          part, modelSet, caseId: spec.id, step, seed, status: 'failed', oom: res.oom,
+          seconds: hasSeconds ? totalSeconds : null, sampledPeakMemoryMb: maxMem, pictures: 0, metrics: null, error: res.executionError,
+        };
+        await writeFileAtomic(recordPath, JSON.stringify(failRec, null, 2));
+        return failRec;
+      }
+      currentBuf = res.pngs[0]!;
+    }
+
+    await writeFileAtomic(join(tryDir, `${seed}-0.png`), currentBuf);
+    if (step === 'empty-host' && modelSet === 'baseline') {
+      await mkdir(fDir, { recursive: true });
+      await writeFileAtomic(join(fDir, 'emptied-host.png'), currentBuf);
+    }
+
+    const inRgba = new Uint8Array(await sharp(rawInput).ensureAlpha().raw().toBuffer());
+    const outDecoded = await sharp(currentBuf).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const outRgba = new Uint8Array(outDecoded.data);
+    const outDim: Dimensions = { width: outDecoded.info.width, height: outDecoded.info.height };
+    const blank = isBlankOrUniform(outRgba);
+
+    // Use real cutout masks from find-cut if available, otherwise the case's real left/right regions
+    const maskLeftPath = join(fDir, 'mask-left.png');
+    const maskRightPath = join(fDir, 'mask-right.png');
+    let targetMask = buildRegionMask(inputDim, [regs.left, regs.right]);
+    if (existsSync(maskLeftPath) && existsSync(maskRightPath)) {
+      const ml = await sharp(maskLeftPath).resize(inputDim.width, inputDim.height, { fit: 'fill' }).extractChannel(0).raw().toBuffer();
+      const mr = await sharp(maskRightPath).resize(inputDim.width, inputDim.height, { fit: 'fill' }).extractChannel(0).raw().toBuffer();
+      targetMask = new Uint8Array(inputDim.width * inputDim.height);
+      for (let i = 0; i < targetMask.length; i++) targetMask[i] = Math.max(ml[i] ?? 0, mr[i] ?? 0);
+    }
+
+    const sizeMatches = outDim.width === targetDim.width && outDim.height === targetDim.height;
+    let targetChangeMean: number | null = null;
+    let targetChangedShare: number | null = null;
+    let outsideMaskMeanDiff: number | null = null;
+    let reassemblyDiff: number | null = null;
+
+    if (sizeMatches) {
+      const inside = measureInsideMask(inRgba, outRgba, targetMask, outDim);
+      targetChangeMean = inside.meanAbsDiff;
+      targetChangedShare = inside.changedShare;
+      outsideMaskMeanDiff = measureOutsideMask(inRgba, outRgba, targetMask, outDim).meanAbsDiff;
+      reassemblyDiff = await computeCompositedReassemblyDiff(inRgba, [{ editedRgba: outRgba, pieceMask: targetMask, growPx: 7 }], outDim);
+    }
+
+    const targetChangedOk = targetChangeMean !== null && targetChangedShare !== null && targetChangeMean >= 3 && targetChangedShare >= 0.035;
+    const reassemblyOk = reassemblyDiff !== null && reassemblyDiff <= criteria.maxReassembledDiff;
+    const usable = !blank && sizeMatches && targetChangedOk && reassemblyOk;
+
+    const record: TryRecord = {
+      part, modelSet, caseId: spec.id, step, seed, status: 'completed', oom: false,
+      seconds: hasSeconds ? totalSeconds : null, sampledPeakMemoryMb: maxMem, pictures: 1,
+      metrics: {
+        width: outDim.width, height: outDim.height, blankOrUniform: blank,
+        targetChangeMean, targetChangedShare, outsideMaskMeanDiff, reassemblyDiff,
+        reelAreaAccepted: null, reelEdgeBounded: null, guideUsable: null, guideMaxEdgeErrorPx: null,
+        guideOpeningWidthShare: null, guideOpeningHeightShare: null, guideMinOpenWidthShare: null, guideMinOpenHeightShare: null,
+        usable,
+      },
+    };
+    await writeFileAtomic(recordPath, JSON.stringify(record, null, 2));
+    return record;
   }
 
-  await mkdir(tryDir, { recursive: true });
+  // Prepare step-specific upload buffer, reference image for pixel comparison, and real binary target mask
+  let uploadBuf: Buffer | undefined = rawInput;
+  let compareBeforeBuf: Buffer | undefined = rawInput;
+  let targetMask: Uint8Array | undefined;
+  let keyColorName = 'bright green';
+
+  if (step === 'concept-guide-compact' || step === 'concept-guide-wide') {
+    const kind = step === 'concept-guide-wide' ? 'wide' : 'compact';
+    const guide = guideRectangles(targetDim, spec.grid, kind, criteria);
+    uploadBuf = await renderGuidePng(targetDim, guide);
+    compareBeforeBuf = undefined;
+  } else if (step === 'reel-area' && rawInput) {
+    const rawRgba = new Uint8Array(await sharp(rawInput).ensureAlpha().raw().toBuffer());
+    keyColorName = chooseKeyColor(rawRgba).name;
+    targetMask = buildRegionMask(inputDim, [regs.opening]);
+  } else if (step === 'remove-frame' && rawInput) {
+    targetMask = buildRegionMask(inputDim, [regs.frame]);
+  } else if (step === 'empty-frame' && rawInput) {
+    const maskFramePath = join(fDir, 'mask-frame.png');
+    if (existsSync(maskFramePath)) {
+      const mf = await sharp(maskFramePath).resize(inputDim.width, inputDim.height, { fit: 'fill' }).extractChannel(0).raw().toBuffer();
+      targetMask = new Uint8Array(mf);
+    } else {
+      targetMask = buildRegionMask(inputDim, [regs.frame]);
+    }
+  } else if (step === 'layer-fill' && rawInput) {
+    targetMask = buildRegionMask(inputDim, [regs.fill]);
+    uploadBuf = await encodeInpaintAlpha(rawInput, targetMask, inputDim);
+  } else if (step === 'hidden-part' && rawInput) {
+    targetMask = buildRegionMask(inputDim, [regs.hiddenPart]);
+    uploadBuf = await encodeInpaintAlpha(rawInput, targetMask, inputDim);
+  } else if (step === 'margin' && rawInput) {
+    const padded = await padToCanvas(rawInput, targetDim, { transparentBorder: true, allowUpscale: false });
+    uploadBuf = padded.png;
+    compareBeforeBuf = padded.png;
+    targetMask = padded.mask;
+  } else if (step === 'upright-background' && rawInput) {
+    const padded = await padToCanvas(rawInput, targetDim, { transparentBorder: false, allowUpscale: true });
+    uploadBuf = padded.png;
+    compareBeforeBuf = padded.png;
+    targetMask = padded.mask;
+  } else if (step === 'thin-frame' && rawInput) {
+    targetMask = buildRegionMask(inputDim, [regs.frame]);
+    uploadBuf = await zeroTransparentRgb(rawInput);
+    compareBeforeBuf = uploadBuf;
+  } else if (step === 'symbols-from-frame' && rawInput) {
+    targetMask = buildRegionMask(inputDim, [regs.opening]);
+    uploadBuf = await zeroTransparentRgb(rawInput);
+    compareBeforeBuf = uploadBuf;
+  } else if (step === 'bonus-piece' && rawInput) {
+    uploadBuf = await zeroTransparentRgb(rawInput);
+    compareBeforeBuf = uploadBuf;
+    const raw = await sharp(uploadBuf).ensureAlpha().raw().toBuffer();
+    targetMask = new Uint8Array(inputDim.width * inputDim.height);
+    for (let i = 0; i < targetMask.length; i++) targetMask[i] = (raw[i * 4 + 3] ?? 0) >= 64 ? 255 : 0;
+  } else if (step === 'logo' && rawInput) {
+    targetMask = buildRegionMask(inputDim, [regs.logo]);
+  } else if (step === 'symbol-sheet' && rawInput) {
+    targetMask = new Uint8Array(targetDim.width * targetDim.height).fill(255);
+  } else if (step === 'bonus-background' && rawInput) {
+    targetMask = new Uint8Array(inputDim.width * inputDim.height).fill(255);
+  }
+
   const prefix = `wg_${part}_${modelSet}_${spec.id}_${step}_${seed}`;
   const job = buildStepGraph(spec, step, modelSet, seed, prefix, targetDim, inputs, keyColorName);
   if (uploadBuf) job.upload = { filename: `${prefix}.png`, bytes: uploadBuf };
@@ -1386,103 +2540,114 @@ async function runSingleTry(
   let record: TryRecord;
   if (res.executionError) {
     record = {
-      part,
-      modelSet,
-      caseId: spec.id,
-      step,
-      seed,
-      status: 'failed',
-      oom: res.oom,
-      seconds: res.seconds,
-      sampledPeakMemoryMb: res.sampledPeakMemoryMb,
-      pictures: 0,
-      metrics: null,
-      error: res.executionError,
+      part, modelSet, caseId: spec.id, step, seed, status: 'failed', oom: res.oom,
+      seconds: res.seconds, sampledPeakMemoryMb: res.sampledPeakMemoryMb, pictures: 0, metrics: null, error: res.executionError,
     };
   } else {
-    const processedPngs = step === 'find-cut'
-      ? await Promise.all(res.pngs.map(zeroTransparentRgb))
-      : res.pngs;
-    for (let i = 0; i < processedPngs.length; i++) {
-      await writeFileAtomic(join(tryDir, `${seed}-${i}.png`), processedPngs[i]!);
+    for (let i = 0; i < res.pngs.length; i++) {
+      await writeFileAtomic(join(tryDir, `${seed}-${i}.png`), res.pngs[i]!);
     }
-    const firstPng = processedPngs[0];
-    if (!firstPng) throw new Error(`Missing output PNG for ${prefix}`);
+    const firstPng = res.pngs[0]!;
+    if (step === 'empty-frame' && modelSet === 'baseline') {
+      await mkdir(fDir, { recursive: true });
+      await writeFileAtomic(join(fDir, 'emptied-bg.png'), firstPng);
+    }
+
     const first = await sharp(firstPng).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
     const outRgba = new Uint8Array(first.data);
-    const outDim = { width: first.info.width, height: first.info.height };
+    const outDim: Dimensions = { width: first.info.width, height: first.info.height };
     const blank = isBlankOrUniform(outRgba);
 
-    let changedFromInputMean: number | null = null;
+    let targetChangeMean: number | null = null;
+    let targetChangedShare: number | null = null;
     let outsideMaskMeanDiff: number | null = null;
-    const reassemblyDiff: number | null = null;
+    let reassemblyDiff: number | null = null;
     let reelAreaAccepted: boolean | null = null;
     let reelEdgeBounded: boolean | null = null;
     let guideUsable: boolean | null = null;
     let guideMaxEdgeErrorPx: number | null = null;
+    let guideOpeningWidthShare: number | null = null;
+    let guideOpeningHeightShare: number | null = null;
+    let guideMinOpenWidthShare: number | null = null;
+    let guideMinOpenHeightShare: number | null = null;
 
-    if (rawInput && outDim.width === inputDim.width && outDim.height === inputDim.height) {
-      const inRaw = new Uint8Array(await sharp(rawInput).ensureAlpha().raw().toBuffer());
-      changedFromInputMean = meanRgbDiff(inRaw, outRgba);
-      const centerMask = new Uint8Array(outDim.width * outDim.height);
-      for (let y = Math.floor(outDim.height * 0.2); y < Math.ceil(outDim.height * 0.8); y++) {
-        for (let x = Math.floor(outDim.width * 0.2); x < Math.ceil(outDim.width * 0.8); x++) {
-          centerMask[y * outDim.width + x] = 255;
+    const sizeMatches = outDim.width === targetDim.width && outDim.height === targetDim.height;
+
+    if (compareBeforeBuf && targetMask && sizeMatches) {
+      const beforeRaw = new Uint8Array(await sharp(compareBeforeBuf).resize(outDim.width, outDim.height, { fit: 'fill' }).ensureAlpha().raw().toBuffer());
+      const inside = measureInsideMask(beforeRaw, outRgba, targetMask, outDim);
+      targetChangeMean = inside.meanAbsDiff;
+      targetChangedShare = inside.changedShare;
+      const outside = measureOutsideMask(beforeRaw, outRgba, targetMask, outDim);
+      outsideMaskMeanDiff = outside.outsidePixels > 0 ? outside.meanAbsDiff : null;
+
+      if (step === 'reel-area') {
+        const key = chooseKeyColor(beforeRaw);
+        const found = findReelArea(beforeRaw, outRgba, outDim, key);
+        reelAreaAccepted = !found.refusal;
+        if (found.mask) {
+          outsideMaskMeanDiff = measureOutsideMask(beforeRaw, outRgba, found.mask, outDim).meanAbsDiff;
         }
       }
-      outsideMaskMeanDiff = measureOutsideMask(inRaw, outRgba, centerMask, outDim).meanAbsDiff;
-      if (step === 'reel-area') {
-        const key = chooseKeyColor(inRaw);
-        const found = findReelArea(inRaw, outRgba, outDim, key);
-        reelAreaAccepted = !found.refusal;
+
+      if (step === 'remove-frame') {
+        reassemblyDiff = await computeCompositedReassemblyDiff(beforeRaw, [{ editedRgba: outRgba, pieceMask: targetMask, growPx: 5 }], outDim);
+      }
+
+      if (step === 'empty-frame') {
+        const conceptBuf = await resolveConceptBuffer(outDir, spec, seed, conceptUploads);
+        const conceptRgba = new Uint8Array(await sharp(conceptBuf).resize(outDim.width, outDim.height, { fit: 'fill' }).ensureAlpha().raw().toBuffer());
+        const hostEditedPath = join(fDir, 'emptied-host.png');
+        const maskLeftPath = join(fDir, 'mask-left.png');
+        const maskRightPath = join(fDir, 'mask-right.png');
+        const patches: Array<{ editedRgba: Uint8Array; pieceMask: Uint8Array; growPx: number }> = [
+          { editedRgba: outRgba, pieceMask: targetMask, growPx: 5 },
+        ];
+        if (existsSync(hostEditedPath)) {
+          const hostRgba = new Uint8Array(await sharp(hostEditedPath).resize(outDim.width, outDim.height, { fit: 'fill' }).ensureAlpha().raw().toBuffer());
+          const leftMask = existsSync(maskLeftPath)
+            ? new Uint8Array(await sharp(maskLeftPath).resize(outDim.width, outDim.height, { fit: 'fill' }).extractChannel(0).raw().toBuffer())
+            : buildRegionMask(outDim, [regs.left]);
+          const rightMask = existsSync(maskRightPath)
+            ? new Uint8Array(await sharp(maskRightPath).resize(outDim.width, outDim.height, { fit: 'fill' }).extractChannel(0).raw().toBuffer())
+            : buildRegionMask(outDim, [regs.right]);
+          patches.push({ editedRgba: hostRgba, pieceMask: leftMask, growPx: 7 });
+          patches.push({ editedRgba: hostRgba, pieceMask: rightMask, growPx: 7 });
+        }
+        reassemblyDiff = await computeCompositedReassemblyDiff(conceptRgba, patches, outDim);
       }
     }
 
-    if (step === 'concept-guide') {
-      const guide = guideRectangles(outDim, spec.grid, 'compact');
-      reelEdgeBounded = classifyGuideReelEdge(outRgba, outDim, guide.opening).bounded;
-      const guideRes = measureGuideAndReels(guide, guide.windows, guide.opening, outDim);
+    if (step === 'concept-guide-compact' || step === 'concept-guide-wide') {
+      const openingKind = step === 'concept-guide-wide' ? 'wide' : 'compact';
+      const guide = guideRectangles(outDim, spec.grid, openingKind, criteria);
+      reelEdgeBounded = classifyGuideReelEdge(outRgba, outDim, guide.opening, criteria.maxWindowEdgeErrorPx).bounded;
+      const detected = detectConceptGuideLayout(outRgba, outDim, guide);
+      const guideRes = measureGuideAndReels(guide, detected.windows, detected.opening, outDim, criteria, openingKind);
       guideUsable = guideRes.usable;
-      guideMaxEdgeErrorPx = guideRes.maxEdgeErrorPx;
+      guideMaxEdgeErrorPx = Number.isFinite(guideRes.maxEdgeErrorPx) ? guideRes.maxEdgeErrorPx : null;
+      guideOpeningWidthShare = guideRes.openingWidthShare;
+      guideOpeningHeightShare = guideRes.openingHeightShare;
+      guideMinOpenWidthShare = guideRes.minOpenWidthShare;
+      guideMinOpenHeightShare = guideRes.minOpenHeightShare;
     }
 
-    const sizeMatches = step === 'enlarge'
-      ? outDim.width > inputDim.width && outDim.height > inputDim.height
-      : outDim.width === targetDim.width && outDim.height === targetDim.height;
-
-    const changedOk = rawInput === undefined
-      || step === 'enlarge'
-      || step === 'margin'
-      || step === 'upright-background'
-      || step === 'find-cut'
-      || (changedFromInputMean !== null && changedFromInputMean > 0.5);
-
+    const minTargetShare = step === 'layer-fill' ? 0.05 : 0.035;
+    const changedOk = compareBeforeBuf === undefined
+      || (targetChangeMean !== null && targetChangedShare !== null && targetChangeMean >= 3 && targetChangedShare >= minTargetShare);
     const reelOk = step !== 'reel-area' || reelAreaAccepted === true;
-    const guideOk = step !== 'concept-guide' || (guideUsable === true && reelEdgeBounded === true);
+    const guideOk = (step !== 'concept-guide-compact' && step !== 'concept-guide-wide') || guideUsable === true;
+    const reassemblyOk = reassemblyDiff === null || reassemblyDiff <= criteria.maxReassembledDiff;
 
-    const usable = !blank && !res.oom && sizeMatches && changedOk && reelOk && guideOk;
+    const usable = !blank && !res.oom && sizeMatches && changedOk && reelOk && guideOk && reassemblyOk;
     record = {
-      part,
-      modelSet,
-      caseId: spec.id,
-      step,
-      seed,
-      status: 'completed',
-      oom: res.oom,
-      seconds: res.seconds,
-      sampledPeakMemoryMb: res.sampledPeakMemoryMb,
-      pictures: processedPngs.length,
+      part, modelSet, caseId: spec.id, step, seed, status: 'completed', oom: res.oom,
+      seconds: res.seconds, sampledPeakMemoryMb: res.sampledPeakMemoryMb, pictures: res.pngs.length,
       metrics: {
-        width: outDim.width,
-        height: outDim.height,
-        blankOrUniform: blank,
-        changedFromInputMean,
-        outsideMaskMeanDiff,
-        reassemblyDiff,
-        reelAreaAccepted,
-        reelEdgeBounded,
-        guideUsable,
-        guideMaxEdgeErrorPx,
+        width: outDim.width, height: outDim.height, blankOrUniform: blank,
+        targetChangeMean, targetChangedShare, outsideMaskMeanDiff, reassemblyDiff,
+        reelAreaAccepted, reelEdgeBounded, guideUsable, guideMaxEdgeErrorPx,
+        guideOpeningWidthShare, guideOpeningHeightShare, guideMinOpenWidthShare, guideMinOpenHeightShare,
         usable,
       },
     };
@@ -1491,21 +2656,29 @@ async function runSingleTry(
   return record;
 }
 
-async function ensureFrozenConcepts(origin: string, outDir: string, inputs: TrialInputs): Promise<void> {
-  for (const spec of inputs.cases) {
-    if (spec.conceptPicturePath) continue;
-    for (const seed of inputs.seeds) {
-      const target = join(outDir, 'frozen-concepts', spec.id, `${seed}.png`);
-      if (existsSync(target)) continue;
-      await mkdir(dirname(target), { recursive: true });
-      const prefix = `wg_freeze_${spec.id}_${seed}`;
-      const job = buildStepGraph(spec, 'concept-guide', 'baseline', seed, prefix, defaultDimensions, inputs);
-      const reqs = requirementsForGraph(job.graph);
-      await checkComfyRequirements(origin, reqs.models, reqs.nodes);
-      const res = await executeComfyJob(origin, job, prefix, join(dirname(target), `${seed}.pending.json`));
-      if (!res.pngs[0]) throw new Error(`Failed to freeze concept for ${spec.id} seed ${seed}`);
-      await writeFileAtomic(target, res.pngs[0]);
+async function preflightPartSets(
+  origin: string,
+  part: TrialPart,
+  sets: readonly ModelSet[],
+  inputs: TrialInputs,
+  onlySteps?: ReadonlySet<TrialStep>,
+): Promise<void> {
+  const reqModels: ModelFileReq[] = [];
+  const reqNodes = new Set<string>();
+  const seed0 = inputs.seeds[0] ?? 0;
+
+  for (const modelSet of sets) {
+    for (const spec of inputs.cases) {
+      const steps = stepsForCase(spec, part, inputs).filter(s => !onlySteps || onlySteps.has(s));
+      for (const s of steps) {
+        const req = requirementsForStep(spec, s, modelSet, seed0, inputs);
+        reqModels.push(...req.models);
+        for (const n of req.nodes) reqNodes.add(n);
+      }
     }
+  }
+  if (reqModels.length > 0 || reqNodes.size > 0) {
+    await checkComfyRequirements(origin, reqModels, [...reqNodes]);
   }
 }
 
@@ -1530,25 +2703,15 @@ async function runPartSets(
     resultsMap.set(`${r.modelSet}:${r.caseId}:${r.step}:${r.seed}`, r);
   }
 
+  // Preflight ALL requested sets before queueing a single prompt on ComfyUI!
+  await preflightPartSets(origin, part, sets, inputs, onlySteps);
+
   for (const modelSet of sets) {
     for (const spec of inputs.cases) {
       const steps = stepsForCase(spec, part, inputs).filter(s => !onlySteps || onlySteps.has(s));
-      if (steps.length === 0) continue;
-      const reqModels: ModelFileReq[] = [];
-      const reqNodes: string[] = [];
-      for (const s of steps) {
-        const job = buildStepGraph(spec, s, modelSet, inputs.seeds[0] ?? 0, 'preflight', defaultDimensions, inputs);
-        const derived = requirementsForGraph(job.graph);
-        reqModels.push(...derived.models);
-        reqNodes.push(...derived.nodes);
-        const custom = inputs.workflowTemplates?.[`${modelSet}:${s}`] ?? inputs.workflowTemplates?.[s];
-        if (custom) reqModels.push(...custom.models);
-      }
-      await checkComfyRequirements(origin, reqModels, reqNodes);
-
       for (const step of steps) {
         for (const seed of inputs.seeds) {
-          const rec = await runSingleTry(origin, outDir, part, modelSet, spec, step, seed, inputs, conceptUploads);
+          const rec = await runSingleTry(origin, outDir, part, modelSet, spec, step, seed, inputs, criteria, conceptUploads);
           resultsMap.set(`${rec.modelSet}:${rec.caseId}:${rec.step}:${rec.seed}`, rec);
         }
       }
@@ -1602,6 +2765,7 @@ export async function runTrialWholeGame(options: {
     await writeFileAtomic(manifestPath, JSON.stringify({ inputHash, createdAt: new Date().toISOString() }, null, 2));
   }
 
+  // Write criteria.json ONLY after manifest identity verified (never corrupt recorded criteria on mismatch!)
   await recordCriteria(outDir, criteria);
 
   const conceptUploads = new Map<string, Buffer>();
@@ -1623,9 +2787,9 @@ export async function runTrialWholeGame(options: {
   const turn = turnFolder ? cardTurn(turnFolder, 'trial-whole-game') : undefined;
 
   try {
-    if (part !== 'page') {
+    if (part !== 'page' && part !== 'set2') {
       await turn?.hold();
-      await ensureFrozenConcepts(comfyOrigin, outDir, inputs);
+      await ensureFrozenConcepts(comfyOrigin, outDir, inputs, conceptUploads);
     }
 
     if (part === 'part1' || part === 'all') {
@@ -1635,7 +2799,7 @@ export async function runTrialWholeGame(options: {
       part2 = await runPartSets(comfyOrigin, outDir, 'part2', ['baseline', 'set1'], inputs, criteria, judgments, conceptUploads);
     }
     if (part === 'set2') {
-      // Recompute gates with current judgments before deciding which steps failed!
+      await turn?.hold();
       if (part1.status !== 'not_run') {
         const re1 = evaluateStepGates('part1', part1.results, inputs, criteria, judgments);
         part1 = { part: 'part1', ...re1, results: part1.results };
@@ -1664,10 +2828,12 @@ export async function runTrialWholeGame(options: {
       if (part1.status !== 'not_run') {
         const re1 = evaluateStepGates('part1', part1.results, inputs, criteria, judgments);
         part1 = { part: 'part1', ...re1, results: part1.results };
+        await writeFileAtomic(join(outDir, 'part1.json'), JSON.stringify(part1, null, 2));
       }
       if (part2.status !== 'not_run') {
         const re2 = evaluateStepGates('part2', part2.results, inputs, criteria, judgments);
         part2 = { part: 'part2', ...re2, results: part2.results };
+        await writeFileAtomic(join(outDir, 'part2.json'), JSON.stringify(part2, null, 2));
       }
     }
   } finally {
@@ -1704,15 +2870,26 @@ function escapeHtml(value: string): string {
     .replaceAll("'", '&#39;');
 }
 
-async function embedThumb(outDir: string, rec?: TryRecord): Promise<string> {
+async function embedThumbs(outDir: string, rec?: TryRecord): Promise<string> {
   if (!rec || rec.pictures < 1) return '<em>-</em>';
-  const imgPath = join(outDir, 'tries', rec.part, rec.modelSet, rec.caseId, rec.step, `${rec.seed}-0.png`);
-  if (!existsSync(imgPath)) return '<em>missing</em>';
-  const thumb = await sharp(imgPath).resize({ width: 200, height: 120, fit: 'inside' }).jpeg({ quality: 75 }).toBuffer();
-  return `<img src="data:image/jpeg;base64,${thumb.toString('base64')}" alt="${escapeHtml(`${rec.caseId} ${rec.step} ${rec.modelSet}`)}" />`;
+  const parts: string[] = [];
+  for (let i = 0; i < rec.pictures; i++) {
+    const imgPath = join(outDir, 'tries', rec.part, rec.modelSet, rec.caseId, rec.step, `${rec.seed}-${i}.png`);
+    if (!existsSync(imgPath)) {
+      parts.push('<em>missing</em>');
+      continue;
+    }
+    const thumb = await sharp(imgPath).resize({ width: 180, height: 110, fit: 'inside' }).jpeg({ quality: 72 }).toBuffer();
+    parts.push(`<img src="data:image/jpeg;base64,${thumb.toString('base64')}" alt="${escapeHtml(`${rec.caseId} ${rec.step} ${rec.modelSet} #${i}`)}" />`);
+  }
+  return parts.join(' ');
 }
 
-/** Generates a single self-contained private HTML comparison page in `outDir` with small side-by-side thumbnails, metrics, and gates. */
+function formatNum(v: number | null | undefined, digits = 2): string {
+  return typeof v === 'number' && Number.isFinite(v) ? v.toFixed(digits) : '-';
+}
+
+/** Generates a single self-contained private HTML comparison page in `outDir` with embedded thumbnails, metrics, opening comparison, and gates. */
 export async function generateComparisonHtml(
   outDir: string,
   report: TrialReport,
@@ -1734,6 +2911,14 @@ export async function generateComparisonHtml(
       <td>${escapeHtml(g.proposedSet)}</td>
     </tr>`).join('\n');
 
+    const openingHtml = gate.openingComparison
+      ? `<p><strong>Paired openings (#785) whole-side counts:</strong> compact (46%x49%) = ${gate.openingComparison.compactWholeSideCount}/${gate.openingComparison.compactJudgedCount}, wide (55%x58%) = ${gate.openingComparison.wideWholeSideCount}/${gate.openingComparison.wideJudgedCount}, wide as good as compact = ${escapeHtml(String(gate.openingComparison.wideMatchesCompact ?? 'pending'))}</p>`
+      : '';
+
+    const edgeAccHtml = gate.reelEdgeCheckAccuracy
+      ? `<p><strong>Reel-edge check vs human (for Slice 2b):</strong> ${gate.reelEdgeCheckAccuracy.agreed}/${gate.reelEdgeCheckAccuracy.totalJudged} agreed (${gate.reelEdgeCheckAccuracy.disagreed} disagreed)</p>`
+      : '';
+
     const groups = new Map<string, Partial<Record<ModelSet, TryRecord>>>();
     for (const r of gate.results) {
       const k = `${r.caseId}:${r.step}:${r.seed}`;
@@ -1744,12 +2929,17 @@ export async function generateComparisonHtml(
 
     const sideBySideRows = (await Promise.all([...groups.entries()].map(async ([key, g]) => {
       const [caseId, step, seedStr] = key.split(':');
-      const [tBase, t1, t2] = await Promise.all([embedThumb(outDir, g.baseline), embedThumb(outDir, g.set1), embedThumb(outDir, g.set2)]);
-      const j = judgments.find(x => x.caseId === caseId && x.step === step && String(x.seed) === seedStr);
+      const [tBase, t1, t2] = await Promise.all([embedThumbs(outDir, g.baseline), embedThumbs(outDir, g.set1), embedThumbs(outDir, g.set2)]);
+      const jBase = judgments.find(x => x.caseId === caseId && x.step === step && x.modelSet === 'baseline' && String(x.seed) === seedStr);
+      const j1 = judgments.find(x => x.caseId === caseId && x.step === step && x.modelSet === 'set1' && String(x.seed) === seedStr);
       const m = g.set1?.metrics;
       const metricsStr = m
-        ? `usable=${String(m.usable)}, reelEdge=${String(m.reelEdgeBounded)}, guideErr=${m.guideMaxEdgeErrorPx ?? '-'}px, mem=${g.set1?.sampledPeakMemoryMb ?? '-'}MB`
-        : '-';
+        ? `usable=${String(m.usable)}, targetDiff=${formatNum(m.targetChangeMean)}, outsideDiff=${formatNum(m.outsideMaskMeanDiff)}, reassembly=${formatNum(m.reassemblyDiff)}, reelArea=${String(m.reelAreaAccepted ?? '-')}, reelEdge=${String(m.reelEdgeBounded ?? '-')}, guideErr=${formatNum(m.guideMaxEdgeErrorPx, 1)}px, open=${formatNum(m.guideOpeningWidthShare)}x${formatNum(m.guideOpeningHeightShare)}, sec=${formatNum(g.set1?.seconds, 1)}, mem=${g.set1?.sampledPeakMemoryMb ?? '-'}MB`
+        : g.set1?.error ?? '-';
+      const verdictStr = [
+        jBase ? `base:usable=${String(jBase.overallUsable)},edge=${String(jBase.humanReelEdgeBounded ?? '-')},sides=${String(jBase.bothSidePiecesWholeAndClear ?? '-')}` : 'base:pending',
+        j1 ? `set1:usable=${String(j1.overallUsable)},edge=${String(j1.humanReelEdgeBounded ?? '-')},sides=${String(j1.bothSidePiecesWholeAndClear ?? '-')}${j1.logoSpellingNote && j1.logoSpellingNote !== 'n/a' ? `,logo=${j1.logoSpellingNote}` : ''}` : 'set1:pending',
+      ].join(' | ');
       return `<tr>
         <td>${escapeHtml(caseTitles.get(caseId ?? '') ?? caseId ?? '')}</td>
         <td>${escapeHtml(step ?? '')}</td>
@@ -1758,19 +2948,21 @@ export async function generateComparisonHtml(
         <td>${t1}</td>
         <td>${t2}</td>
         <td>${escapeHtml(metricsStr)}</td>
-        <td>${escapeHtml(j ? `usable=${String(j.overallUsable)}, edge=${String(j.humanReelEdgeBounded ?? '-')}, sidePieces=${String(j.bothSidePiecesWholeAndClear ?? '-')}` : 'pending')}</td>
+        <td>${escapeHtml(verdictStr)}</td>
       </tr>`;
     }))).join('\n');
 
     return `<section>
       <h2>${escapeHtml(title)} (Status: ${escapeHtml(gate.status)})</h2>
       <p>Set 2 triggered steps: ${escapeHtml(gate.set2TriggeredSteps.join(', ') || 'none')}</p>
+      ${openingHtml}
+      ${edgeAccHtml}
       <table>
         <thead><tr><th>Step</th><th>Baseline Usable</th><th>Set 1 Usable</th><th>Set 2 Usable</th><th>Gate</th><th>Proposed Set</th></tr></thead>
         <tbody>${gateRows}</tbody>
       </table>
       <table>
-        <thead><tr><th>Case</th><th>Step</th><th>Seed</th><th>Baseline</th><th>Set 1</th><th>Set 2</th><th>Measures</th><th>Human Verdict</th></tr></thead>
+        <thead><tr><th>Case</th><th>Step</th><th>Seed</th><th>Baseline</th><th>Set 1</th><th>Set 2</th><th>Measures (Set 1)</th><th>Human Verdicts</th></tr></thead>
         <tbody>${sideBySideRows}</tbody>
       </table>
     </section>`;
@@ -1786,6 +2978,7 @@ export async function generateComparisonHtml(
     table { border-collapse: collapse; width: 100%; margin: 12px 0 24px; }
     th, td { border: 1px solid #33333d; padding: 6px 10px; text-align: left; font-size: 13px; vertical-align: middle; }
     th { background: #1e1e26; }
+    img { max-width: 180px; max-height: 110px; display: inline-block; margin: 2px; border: 1px solid #444; }
   </style>
 </head>
 <body>
@@ -1831,19 +3024,8 @@ async function main() {
   };
 
   if (values['check-only']) {
-    const models: ModelFileReq[] = [];
-    const nodes: string[] = [];
-    for (const spec of inputs.cases) {
-      for (const s of [...stepsForCase(spec, 'part1', inputs), ...stepsForCase(spec, 'part2', inputs)]) {
-        for (const set of ['baseline', 'set1'] as const) {
-          const job = buildStepGraph(spec, s, set, inputs.seeds[0] ?? 0, 'preflight', defaultDimensions, inputs);
-          const derived = requirementsForGraph(job.graph);
-          models.push(...derived.models);
-          nodes.push(...derived.nodes);
-        }
-      }
-    }
-    await checkComfyRequirements(values.comfy!, models, nodes);
+    if (part === 'part1' || part === 'all') await preflightPartSets(values.comfy!, 'part1', ['baseline', 'set1'], inputs);
+    if (part === 'part2' || part === 'all') await preflightPartSets(values.comfy!, 'part2', ['baseline', 'set1'], inputs);
     console.log('All baseline and set1 models and nodes are present on ComfyUI.');
     return;
   }
