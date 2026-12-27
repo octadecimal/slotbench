@@ -1,3 +1,5 @@
+import { useId } from "react";
+
 // Payout curves in the spirit of the brand mark: each rises quickly and has a long
 // tail, and a low sun rests on the slope. It shares its size, layers and line weights
 // with the sign-in graphics of Scenaria, Animatica and Mechanaria.
@@ -66,6 +68,7 @@ const bars = Array.from({ length: WIDTH / 20 }, (_, index) => {
 const ground = "V220H0Z";
 
 export function PayoutLandscape() {
+  const id = useId();
   return (
     <svg
       viewBox={`0 0 ${WIDTH} 220`}
@@ -73,17 +76,17 @@ export function PayoutLandscape() {
       focusable="false"
     >
       <defs>
-        <radialGradient id="payout-halo">
+        <radialGradient id={`${id}-halo`}>
           <stop stopColor="#8af3dc" stopOpacity=".36" />
           <stop offset=".35" stopColor="#3fc7aa" stopOpacity=".16" />
           <stop offset="1" stopColor="#1d5759" stopOpacity="0" />
         </radialGradient>
-        <linearGradient id="payout-sun" x2="0" y2="1">
+        <linearGradient id={`${id}-sun`} x2="0" y2="1">
           <stop stopColor="#fff4e6" />
           <stop offset="1" stopColor="#c9f5ea" />
         </linearGradient>
         <radialGradient
-          id="payout-rim"
+          id={`${id}-rim`}
           gradientUnits="userSpaceOnUse"
           cx="1520"
           cy="120"
@@ -94,7 +97,7 @@ export function PayoutLandscape() {
           <stop offset="1" stopColor="#68e5ca" stopOpacity=".08" />
         </radialGradient>
         <radialGradient
-          id="payout-far"
+          id={`${id}-far`}
           gradientUnits="userSpaceOnUse"
           cx="1460"
           cy="130"
@@ -105,7 +108,7 @@ export function PayoutLandscape() {
           <stop offset="1" stopColor="#101c26" />
         </radialGradient>
         <radialGradient
-          id="payout-bar"
+          id={`${id}-bar`}
           gradientUnits="userSpaceOnUse"
           cx="1460"
           cy="130"
@@ -116,7 +119,7 @@ export function PayoutLandscape() {
           <stop offset="1" stopColor="#68e5ca" stopOpacity=".03" />
         </radialGradient>
         <radialGradient
-          id="payout-middle"
+          id={`${id}-middle`}
           gradientUnits="userSpaceOnUse"
           cx="1520"
           cy="160"
@@ -127,7 +130,7 @@ export function PayoutLandscape() {
           <stop offset="1" stopColor="#0e1720" />
         </radialGradient>
         <linearGradient
-          id="payout-near"
+          id={`${id}-near`}
           gradientUnits="userSpaceOnUse"
           x1="0"
           y1="176"
@@ -138,8 +141,8 @@ export function PayoutLandscape() {
           <stop offset="1" stopColor="#0c131b" />
         </linearGradient>
       </defs>
-      <ellipse cx="1520" cy="124" rx="620" ry="124" fill="url(#payout-halo)" />
-      <g fill="none" stroke="url(#payout-rim)">
+      <ellipse cx="1520" cy="124" rx="620" ry="124" fill={`url(#${id}-halo)`} />
+      <g fill="none" stroke={`url(#${id}-rim)`}>
         <path d={farLine} opacity=".3" transform="translate(0 -20)" />
         <path d={farLine} opacity=".5" transform="translate(0 -10)" />
       </g>
@@ -147,19 +150,19 @@ export function PayoutLandscape() {
         cx="1520"
         cy={round(far(1520) - 16)}
         r="36"
-        fill="url(#payout-sun)"
+        fill={`url(#${id}-sun)`}
       />
-      <g fill="none" stroke="url(#payout-rim)">
-        <path d={farLine + ground} fill="url(#payout-far)" stroke="none" />
-        <path d={bars} fill="url(#payout-bar)" stroke="none" />
+      <g fill="none" stroke={`url(#${id}-rim)`}>
+        <path d={farLine + ground} fill={`url(#${id}-far)`} stroke="none" />
+        <path d={bars} fill={`url(#${id}-bar)`} stroke="none" />
         <path d={farLine} strokeWidth="1.5" />
         <path
           d={middleLine + ground}
-          fill="url(#payout-middle)"
+          fill={`url(#${id}-middle)`}
           stroke="none"
         />
         <path d={middleLine} strokeWidth="1.25" opacity=".75" />
-        <path d={nearLine + ground} fill="url(#payout-near)" stroke="none" />
+        <path d={nearLine + ground} fill={`url(#${id}-near)`} stroke="none" />
         <path d={nearLine} opacity=".45" />
       </g>
     </svg>

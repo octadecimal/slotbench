@@ -34,6 +34,7 @@ test("keeps the heading on one line and the verifier link in the top bar", async
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/sign-in");
 
+    await expect(page).toHaveTitle("Sign in to Emotiona");
     const brand = page.locator(".sign-in-heading-brand");
     await expect(brand).toHaveText("Emotiona");
     expect(
@@ -47,6 +48,10 @@ test("keeps the heading on one line and the verifier link in the top bar", async
       .getByRole("banner")
       .getByRole("link", { name: "Verify an archive offline" });
     await expect(verify).toBeInViewport({ ratio: 1 });
+    const name = await page.locator(".sign-in-top .brand").boundingBox();
+    const link = await verify.boundingBox();
+    if (!name || !link) throw new Error("The top bar is not drawn.");
+    expect(name.x + name.width).toBeLessThanOrEqual(link.x);
     const overflow = await page.evaluate(
       () =>
         document.documentElement.scrollWidth -

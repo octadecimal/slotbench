@@ -7,6 +7,6 @@ test("uses the payout curves by default even in the animated frame", () => {
 
   expect(container.querySelector(".ridge-meteor")).not.toBeInTheDocument();
   expect(
-    container.querySelector('[data-landscape="payout"] > svg'),
+    container.querySelector('[data-landscape="payout"] > svg path[d*="C"]'),
   ).toBeInTheDocument();
 });

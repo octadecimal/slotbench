@@ -39,7 +39,7 @@ Rules:
 - **Status:** merged in #101
 - **Merge:** on green
 
-[Landscape](../../apps/emotiona/studio/src/showcase/landscape.tsx) draws the band behind the sign-in page. It shows [payout curves](../../apps/emotiona/studio/src/showcase/payout-landscape.tsx) with a sun, taken from Emotiona's mark. Home uses `SkylineArt` directly for C2. The C2 skyline, original mountain scene, uninterrupted 03C-1b skyline and plain particles remain available.
+[Landscape](../../apps/emotiona/studio/src/showcase/landscape.tsx) draws the band behind the sign-in page. It shows [payout curves](../../apps/emotiona/studio/src/showcase/payout-landscape.tsx) with a sun, taken from Emotiona's mark. Home and the offline verifier use `SkylineArt` directly for C2. The C2 skyline, original mountain scene, uninterrupted 03C-1b skyline and plain particles remain available.
 
 Rules:
 

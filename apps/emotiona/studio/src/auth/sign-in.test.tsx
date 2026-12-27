@@ -103,6 +103,7 @@ describe("sign-in page", () => {
     expect(verifyLink).toBeVisible();
     expect(verifyLink).toHaveAttribute("href", "/verify");
     expect(screen.getByRole("banner")).toContainElement(verifyLink);
+    expect(screen.getByText("© 2026 Dylan Heyes")).toBeVisible();
     expect(screen.queryByRole("status")).toBeNull();
   });
 
