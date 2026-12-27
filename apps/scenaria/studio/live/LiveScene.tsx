@@ -622,6 +622,10 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
   }
   function compareMethod(group: ComparisonReceipt, member: Member) {
     const { actionId, elementId } = group.request;
+    if (!canChangePicture(scene, elementId)) {
+      fail(pictureProtectionReason(scene, elementId) ?? 'This piece can’t be redesigned on its own.');
+      return;
+    }
     if (!resolveTarget({ actionId, elementId, jobId: member.jobId })) {
       fail('This saved comparison or method is no longer available.');
       return;
@@ -644,7 +648,7 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
       compareMethod(group, member);
     }
     const description = method.warnings.length ? 'comparison-warnings-' + member.jobId : undefined;
-    const unavailable = viewed || group.request.elementId !== selected || !pair.original.live;
+    const unavailable = viewed || group.request.elementId !== selected || !pair.original.live || !canChangePicture(scene, group.request.elementId);
     if (!inChat) return <Button key={member.jobId} tone="quiet" wrap
       className={'conversation-method comparison-choice' + (live ? ' in-scene' : '') + (viewed ? ' viewed' : '') +
         (candidate && !live && !pair.original.live ? ' requires-original' : '')}
@@ -778,7 +782,7 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
         Compare latest placement</Button>
       : item.superseded && <p>Another version is selected. This candidate is preserved.</p>}
     <div className="comparison-decision">
-      <Button tone="primary" disabled={!ready || pending || !originalActive || !!outdated || item.superseded || item.current === item.artwork.variant.id}
+      <Button tone="primary" disabled={!ready || pending || !originalActive || !!outdated || item.superseded || item.current === item.artwork.variant.id || !canRedesign}
         aria-describedby={reviewMethod?.warnings.length ? 'comparison-warnings-' + item.jobId : undefined}
         onClick={event => {
           event.currentTarget.closest('.workbench')?.querySelector<HTMLElement>('.workbench-scene')?.focus({ preventScroll: true });
@@ -910,11 +914,12 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
           {displayedPair.original.live ? 'In scene' : 'Saved'}
         </Chip>
       </div>
-      {!inspection && !originalActive && <Button disabled={!controller.editable} onClick={() =>
+      {!inspection && !originalActive && canRedesign && <Button disabled={!controller.editable} onClick={() =>
         controller.edit({ target: selected, edit: { type: 'SelectVariant', variantId: displayedPair.original.variantId } })
       }>Restore Original</Button>}
+      {!inspection && !canRedesign && protectionReason && <p>{protectionReason}</p>}
       {displayedPair.methods.map(method => methodRow(displayedPair, method, false, true))}
-      {!inspection && !originalActive && displayedPair.methods.length > 1 &&
+      {!inspection && !originalActive && canRedesign && displayedPair.methods.length > 1 &&
         <p>Restore Original and compare again to apply another result. Ready results stay saved.</p>}
       {methodDetails(displayedPair)}
     </section>}
@@ -945,7 +950,7 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
           await document.image(variant.sourceId, variant.crop.source);
           return { kind: 'mask', id: variant.id, marks: [] };
         }); }}>Refine cutout</Button>}
-      {candidates.map(({ variantId, jobId }, i) => <Button key={jobId} {...!i && tour('candidate')} disabled={pending}
+      {canRedesign && candidates.map(({ variantId, jobId }, i) => <Button key={jobId} {...!i && tour('candidate')} disabled={pending}
         onClick={() => compareCandidate(variantId, jobId)}>Compare candidate {i + 1}</Button>)}
     </>}
     {(!inspection || mode?.kind !== 'mask') && edge && <>
@@ -1007,6 +1012,7 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
             <strong>Original</strong><Chip variant={pair.original.live ? 'good' : undefined} className={pair.original.live ? 'live' : undefined}>{pair.original.live ? 'In scene' : 'Saved original'}</Chip>
           </div>
           {pair.methods.map(method => methodRow(pair, method, true, open || (actionable && !method.candidate)))}
+          {open && !canChangePicture(scene, group.request.elementId) && <p>{pictureProtectionReason(scene, group.request.elementId)}</p>}
           {open && single && needsRecovery && <p>Original and your prompt are saved. Check the issue before trying a new prompt.</p>}
           {open && !single && group === displayedGroup && needsRecovery && advertisement?.intent === 'appearance' && <div>
             <p>Check the selected prop and Original after any local repair. A new comparison runs both methods
@@ -1114,11 +1120,13 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
         </div>}
       </>;
       })()}
-        {!account.generationDisabled && !canRedesign && protectionReason && !edge ? <p>{protectionReason}</p>
-          : !account.generationDisabled && element?.kind !== 'prop' && !edge && <p>{scene.hierarchy.elements.some(e => e.kind === 'prop')
-          ? 'Select a prop to refine it.' : splits.known ? `Select the Foreground${scene.hierarchy.elements.some(e => e.kind === 'frame')
+        {!account.generationDisabled && !edge && (!scene.hierarchy.elements.some(e => e.kind === 'prop') && !splits.known
+          ? <p>This scene has no props to refine.</p>
+          : !canRedesign && protectionReason ? <p>{protectionReason}</p>
+          : element?.kind !== 'prop' && <p>{scene.hierarchy.elements.some(e => e.kind === 'prop')
+            ? 'Select a prop to refine it.' : `Select the Foreground${scene.hierarchy.elements.some(e => e.kind === 'frame')
             ? ', the Frame' : ''} or Runtime reels to refine its edge.${loadMethods ? ` Local fill paints hidden areas of ${(['background', 'panel', 'frame'] as const)
-            .filter(kind => scene.hierarchy.elements.some(e => e.kind === kind)).map(kind => 'the ' + repairLayerText[kind]).join(', ').replace(/, (?=[^,]*$)/, ' and ')}.` : ''}` : 'This scene has no props to refine.'}</p>}
+            .filter(kind => scene.hierarchy.elements.some(e => e.kind === kind)).map(kind => 'the ' + repairLayerText[kind]).join(', ').replace(/, (?=[^,]*$)/, ' and ')}.` : ''}`}</p>)}
       </div>}</> : undefined,
       destination: navigation && { side: navigation.side, reveal: pane => {
         navigate(undefined);
