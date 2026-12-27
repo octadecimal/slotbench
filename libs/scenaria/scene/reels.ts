@@ -1,7 +1,7 @@
 import type { Dimensions, Grid } from '../contracts/index.ts';
 import { composite } from './composite.ts';
 import { gridSprites, type Sprite } from './drawing.ts';
-import { symbolSize } from './symbols.ts';
+import { provisionalSymbols, symbolSize } from './symbols.ts';
 
 export type ReelEdge = { reel: number; side: 'above' | 'below' | 'left' | 'right' };
 
@@ -10,7 +10,9 @@ export type ReelCell = { reel: number; row: number };
 /**
  * Whether only the reel mask cuts the symbols, measured on the pixels the worker
  * would draw. `mask` holds one coverage value for each pixel of the picture. Pass
- * `sprites` to check another drawing of the same reels at the same offset.
+ * `sprites` to check another drawing of the same reels at the same offset; only
+ * built-in symbol sprites are accepted (passing `stored` or `symbolShadow` sprites
+ * throws a `RangeError`).
  */
 export function checkReels({ grid, size, mask, offset = 0, sprites }: {
   grid: Grid; size: Dimensions; mask: Uint8Array; offset?: number; sprites?: readonly Sprite[];
@@ -29,7 +31,14 @@ export function checkReels({ grid, size, mask, offset = 0, sprites }: {
     delete whole.clip;
     return whole;
   };
-  const strip = gridSprites({ ...grid, maskId }, size, 'reels', offset);
+  const provisional = (symbol: string) => (provisionalSymbols.includes(symbol) ? symbol : provisionalSymbols[0]!);
+  const strip = gridSprites({ ...grid, maskId, symbols: grid.symbols.map(provisional) }, size, 'reels', offset);
+  if (sprites?.some(s => s.stored)) {
+    throw new RangeError('checkReels does not accept stored symbol sprites');
+  }
+  if (sprites?.some(s => s.kind === 'symbolShadow')) {
+    throw new RangeError('checkReels does not accept symbolShadow sprites');
+  }
   const checked = sprites ?? strip;
   // Solid tiles show how far a reel's strip reaches. A symbol's own artwork has gaps.
   const tiles = composite(size, checked.map((sprite): Sprite => ({ ...sprite, kind: 'frame', imageId: tile, opacity: 1 })), images);

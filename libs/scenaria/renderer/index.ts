@@ -1,6 +1,6 @@
 import { BufferImageSource, Container, Graphics, Matrix, Sprite, Texture, WebGLRenderer } from 'pixi.js';
 import { contains, Region, type Dimensions, type Point } from '../contracts/index.ts';
-import { coveragePicture, pixelAt, symbolImage, type Clip } from '../scene/index.ts';
+import { coveragePicture, pixelAt, symbolImage, type Clip, type Matrix as SceneMatrix } from '../scene/index.ts';
 import { layerPath, type View } from './views.ts';
 
 export { conceptView, sceneView, type View } from './views.ts';
@@ -14,28 +14,46 @@ export type RenderOptions = {
 type Images = ReadonlyMap<string, Uint8Array>;
 type Hit = { sprite: Sprite; id: string; pixels: Uint8Array; cell?: (point: Point) => boolean };
 type Rasterize = (clip: Clip, size: Dimensions, images: Images) => Uint8Array;
+type TextureLookup = (bytes: Uint8Array, size: Dimensions, smooth: boolean) => Texture;
 
 // How far to move a clipped reel's symbols, in picture pixels, so that a pixel center
 // between two symbol pixels falls clearly on the one the worker picks. Graphics cards
 // round corners, to 1/16 of a pixel at worst, so a smaller step could be lost.
 const nudge = 1 / 16;
 
-function buildLayer(view: View, images: Images, texture: (bytes: Uint8Array, size: Dimensions) => Texture,
+function pointInCell(m: SceneMatrix) {
+  const det = m.a * m.d - m.b * m.c;
+  if (!det || !Number.isFinite(det)) throw new RangeError('Invalid transform');
+  return (point: Point, size: Dimensions, columnOnly: boolean) => {
+    const dx = point.x - m.tx;
+    const dy = point.y - m.ty;
+    const u = (m.d * dx - m.c * dy) / det;
+    if (u < 0 || u >= size.width) return false;
+    if (columnOnly) return true;
+    const v = (m.a * dy - m.b * dx) / det;
+    return v >= 0 && v < size.height;
+  };
+}
+
+function buildLayer(view: View, images: Images, texture: TextureLookup,
   symbols: Map<string, Uint8Array>, rasterize: Rasterize) {
   const layer = new Container();
   const targets: Hit[] = [];
+  const smooth = Boolean(view.smooth);
   let reels: Container | undefined;
   let coverage: Uint8Array | undefined;
+  let reelsHitAdded = false;
   for (const item of view.sprites) {
     const { elementId, imageId, size, transform: m, clip } = item;
     const cell = item.kind === 'reels';
-    if (cell && !reels) {
+    const inReels = cell || item.kind === 'symbolShadow';
+    if (inReels && !reels) {
       const window = layer.addChild(new Container());
       if (clip) {
         // The worker's own coverage, one pixel for each picture pixel. Placed without a
         // fraction, every graphics card reads it back exactly, so no symbol can show outside.
         coverage = rasterize(clip, view.size, images);
-        window.mask = layer.addChild(new Sprite(texture(coverage, view.size)));
+        window.mask = layer.addChild(new Sprite(texture(coverage, view.size, false)));
       }
       // Hide the baked-in symbols only for the exact concept overlay.
       if (view.cover) {
@@ -44,15 +62,16 @@ function buildLayer(view: View, images: Images, texture: (bytes: Uint8Array, siz
       }
       reels = window.addChild(new Container({ label: view.reelName ?? elementId }));
     }
-    if (cell && !symbols.has(imageId)) symbols.set(imageId, symbolImage(imageId).rgba);
-    const pixels = (cell ? symbols : images).get(imageId);
+    const isProvisional = cell && !item.stored;
+    if (isProvisional && !symbols.has(imageId)) symbols.set(imageId, symbolImage(imageId).rgba);
+    const pixels = (isProvisional ? symbols : images).get(imageId);
     if (!pixels || pixels.length !== size.width * size.height * 4) {
       throw new RangeError('Missing or incorrectly sized RGBA image ' + imageId);
     }
-    const parent = cell ? reels! : layer;
-    const sprite = parent.addChild(new Sprite({ texture: texture(pixels, size), label: cell ? imageId : elementId }));
+    const parent = inReels ? reels! : layer;
+    const sprite = parent.addChild(new Sprite({ texture: texture(pixels, size, smooth), label: inReels ? imageId : elementId }));
     const matrix = new Matrix(m.a, m.b, m.c, m.d, m.tx, m.ty);
-    if (cell && clip) {
+    if (!smooth && cell && clip) {
       const x = -nudge / Math.hypot(m.a, m.b);
       const y = -nudge / Math.hypot(m.c, m.d);
       matrix.translate(m.a * x + m.c * y, m.b * x + m.d * y);
@@ -60,14 +79,26 @@ function buildLayer(view: View, images: Images, texture: (bytes: Uint8Array, siz
     sprite.setFromMatrix(matrix);
     sprite.alpha = item.opacity;
     sprite.tint = item.tint;
+    if (item.kind === 'symbolShadow') continue;
     if (!cell) {
-      if (clip) sprite.mask = layer.addChild(new Sprite(texture(rasterize(clip, view.size, images), view.size)));
+      if (clip) sprite.mask = layer.addChild(new Sprite(texture(rasterize(clip, view.size, images), view.size, false)));
       targets.push({ sprite, id: elementId, pixels });
+      continue;
+    }
+    const shown = coverage;
+    if (smooth && view.cells) {
+      if (reelsHitAdded) continue;
+      reelsHitAdded = true;
+      const cellTests = (shown ? view.cells.filter(c => c.row === 0) : view.cells)
+        .map(c => ({ size: c.size, test: pointInCell(c.transform) }));
+      targets.push({ sprite, id: elementId, pixels, cell(point) {
+        if (shown && !shown[(Math.floor(point.y) * view.size.width + Math.floor(point.x)) * 4]) return false;
+        return cellTests.some(({ size: s, test }) => test(point, s, Boolean(shown)));
+      } });
       continue;
     }
     // A reel owns its full cell, as far as its mask shows it.
     const locate = pixelAt(m);
-    const shown = coverage;
     targets.push({ sprite, id: elementId, pixels, cell(point) {
       const { u, v } = locate(point);
       return u >= 0 && v >= 0 && u < size.width && v < size.height
@@ -104,7 +135,8 @@ export async function createSceneRenderer(canvas: HTMLCanvasElement) {
   const renderer = new WebGLRenderer();
   await renderer.init({ canvas, backgroundAlpha: 0, antialias: false, resolution: 1 });
   const symbols = new Map<string, Uint8Array>();
-  const textures = new Map<Uint8Array, Texture>();
+  const nearestTextures = new Map<Uint8Array, Texture>();
+  const smoothTextures = new Map<Uint8Array, Texture>();
   // A spin reuses its coverage, because only the symbols move.
   let rasters = new Map<string, { mask: Uint8Array | undefined; coverage: Uint8Array }>();
   let stage = new Container();
@@ -118,19 +150,24 @@ export async function createSceneRenderer(canvas: HTMLCanvasElement) {
       throw new RangeError('Crop exceeds view');
     }
     if (compare && !(compare.split >= 0 && compare.split <= 1)) throw new RangeError('Invalid split');
-    const used = new Set<Uint8Array>();
-    function texture(bytes: Uint8Array, size: Dimensions) {
+    const usedNearest = new Set<Uint8Array>();
+    const usedSmooth = new Set<Uint8Array>();
+    const texture: TextureLookup = (bytes, size, smooth) => {
+      const cache = smooth ? smoothTextures : nearestTextures;
+      const used = smooth ? usedSmooth : usedNearest;
       used.add(bytes);
-      const cached = textures.get(bytes);
+      const cached = cache.get(bytes);
       if (cached) {
         if (cached.width !== size.width || cached.height !== size.height) throw new RangeError('Image dimensions changed');
         return cached;
       }
-      const source = new BufferImageSource({ ...size, resource: bytes, format: 'rgba8unorm', scaleMode: 'nearest' });
+      const source = smooth
+        ? new BufferImageSource({ ...size, resource: bytes, format: 'rgba8unorm', scaleMode: 'linear', autoGenerateMipmaps: true })
+        : new BufferImageSource({ ...size, resource: bytes, format: 'rgba8unorm', scaleMode: 'nearest' });
       const result = new Texture({ source });
-      textures.set(bytes, result);
+      cache.set(bytes, result);
       return result;
-    }
+    };
 
     const kept: typeof rasters = new Map();
     const rasterize: Rasterize = (clip, size, images) => {
@@ -161,10 +198,12 @@ export async function createSceneRenderer(canvas: HTMLCanvasElement) {
     attach(current.layer, split, crop.width - split);
     if (canvas.width !== crop.width || canvas.height !== crop.height) renderer.resize(crop.width, crop.height);
     renderer.render(stage);
-    for (const [bytes, cached] of textures) {
-      if (used.has(bytes)) continue;
-      cached.destroy(true);
-      textures.delete(bytes);
+    for (const [cache, used] of [[nearestTextures, usedNearest], [smoothTextures, usedSmooth]] as const) {
+      for (const [bytes, cached] of cache) {
+        if (used.has(bytes)) continue;
+        cached.destroy(true);
+        cache.delete(bytes);
+      }
     }
     return {
       reels: current.reels,
@@ -181,8 +220,10 @@ export async function createSceneRenderer(canvas: HTMLCanvasElement) {
     if (destroyed) return;
     destroyed = true;
     stage.destroy({ children: true });
-    for (const texture of textures.values()) texture.destroy(true);
-    textures.clear();
+    for (const texture of nearestTextures.values()) texture.destroy(true);
+    for (const texture of smoothTextures.values()) texture.destroy(true);
+    nearestTextures.clear();
+    smoothTextures.clear();
     renderer.destroy();
   }
   return { render, destroy };
