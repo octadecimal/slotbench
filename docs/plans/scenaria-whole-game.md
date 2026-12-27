@@ -225,7 +225,7 @@ A 2560 × 1440 window and a 1290 pixel wide phone are the largest screens this p
 
 - **Symbols from the concept** are about 420 pixels wide after enlarging, enough for every row above. One that is small in its cell looks softer than the frame beside it. No later step cured that in the trial.
 - **Symbol sheets.** Six on 1152 × 768 gives symbols of about 300 pixels, enough for the first two rows. Four on 1024 × 1024 gives about 400, for a grid that needs more. A 4K screen draws a 5 by 3 symbol at about 400, so it looks a little soft there.
-- **Pieces** are painted at 1152 × 672. A finished background is 3072 × 1728, or 1792 × 3072 in upright. That is more than a picture may have today, so the limits rise for the enlarger's results only ([Slice 13](#slice-13-add-the-models-for-a-whole-game)).
+- **Pieces** are painted at 1152 × 672. A finished background is 3072 × 1728, or 1792 × 3072 in upright. That is more than a picture may have today, so the limits rise, but only for the enlarger's results and the cutout of the enlarged board ([Slice 13](#slice-13-add-the-models-for-a-whole-game)).
 - **The margins** fill the window by [the format's rule](shared-scene-format.md#layouts) from 4:3 to a long phone in landscape, and from 3:4 to a long phone in upright.
 - **Memory.** Today's drawing code needs about 170 MB for one such background, and the editor keeps every picture decoded. The limit for a whole game is 400 MB of decoded pictures in the browser and 700 MB for the worker, which may use 1 GB on the live site. The means are simple: load only the layout and look on screen, and never hold three full pictures at once.
 
@@ -779,7 +779,7 @@ Rules:
 - **Depends on:** Slice 21, Slice 25
 - **Gates:** the owner approves mockup revision 6, screen 8
 - **Risk:** data
-- **Touches:** `apps/scenaria/worker/bonus/**`, `apps/scenaria/worker/creative.ts`, `apps/scenaria/api/**`, `apps/scenaria/studio/bonus/**`, `apps/scenaria/studio/live/**`, `libs/scenaria/scene/looks.ts`, `apps/scenaria/tests/bonus.test.ts`, `apps/scenaria/tests/browser/bonus.spec.ts`
+- **Touches:** `apps/scenaria/worker/bonus/**`, `apps/scenaria/worker/creative.ts`, `apps/scenaria/api/**`, `apps/scenaria/studio/bonus/**`, `apps/scenaria/studio/live/**`, `libs/scenaria/scene/looks.ts`, `libs/scenaria/scene/needs.ts`, `libs/scenaria/scene/upright.ts`, `apps/scenaria/tests/bonus.test.ts`, `apps/scenaria/tests/browser/bonus.spec.ts`
 
 **Outcome** The game has a second mood, with every piece in its place (Decision 10). **Changes for members** Tries for the background in the bonus mood. For each piece and for the symbols: same picture, a tint, or another picture.
 
