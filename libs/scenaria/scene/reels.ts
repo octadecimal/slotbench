@@ -31,12 +31,24 @@ export function checkReels({ grid, size, mask, offset = 0, sprites }: {
   };
   const provisional = (symbol: string) => (provisionalSymbols.includes(symbol) ? symbol : provisionalSymbols[0]!);
   const strip = gridSprites({ ...grid, maskId, symbols: grid.symbols.map(provisional) }, size, 'reels', offset);
-  const checked = sprites?.map((s): Sprite => {
+  const normalize = (s: Sprite): Sprite => {
     if (!s.stored) return s;
-    const copy: Sprite = { ...s, imageId: provisionalSymbols[0]! };
+    const copy: Sprite = {
+      ...s,
+      imageId: provisionalSymbols[0]!,
+      size: symbolSize,
+      transform: {
+        ...s.transform,
+        a: (s.transform.a * s.size.width) / symbolSize.width,
+        b: (s.transform.b * s.size.width) / symbolSize.width,
+        c: (s.transform.c * s.size.height) / symbolSize.height,
+        d: (s.transform.d * s.size.height) / symbolSize.height,
+      },
+    };
     delete copy.stored;
     return copy;
-  }) ?? strip;
+  };
+  const checked = sprites?.filter(s => s.kind === 'reels').map(normalize) ?? strip;
   // Solid tiles show how far a reel's strip reaches. A symbol's own artwork has gaps.
   const tiles = composite(size, checked.map((sprite): Sprite => ({ ...sprite, kind: 'frame', imageId: tile, opacity: 1 })), images);
   const drawn = composite(size, checked, images);

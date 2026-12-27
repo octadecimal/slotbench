@@ -24,12 +24,14 @@ const nudge = 1 / 16;
 function pointInCell(m: SceneMatrix) {
   const det = m.a * m.d - m.b * m.c;
   if (!det || !Number.isFinite(det)) throw new RangeError('Invalid transform');
-  return (point: Point, size: Dimensions) => {
+  return (point: Point, size: Dimensions, columnOnly: boolean) => {
     const dx = point.x - m.tx;
     const dy = point.y - m.ty;
     const u = (m.d * dx - m.c * dy) / det;
+    if (u < 0 || u >= size.width) return false;
+    if (columnOnly) return true;
     const v = (m.a * dy - m.b * dx) / det;
-    return u >= 0 && v >= 0 && u < size.width && v < size.height;
+    return v >= 0 && v < size.height;
   };
 }
 
@@ -87,10 +89,11 @@ function buildLayer(view: View, images: Images, texture: TextureLookup,
     if (view.cells) {
       if (reelsHitAdded) continue;
       reelsHitAdded = true;
-      const cellTests = view.cells.map(c => ({ size: c.size, test: pointInCell(c.transform) }));
+      const cellTests = (shown ? view.cells.filter(c => c.row === 0) : view.cells)
+        .map(c => ({ size: c.size, test: pointInCell(c.transform) }));
       targets.push({ sprite, id: elementId, pixels, cell(point) {
         if (shown && !shown[(Math.floor(point.y) * view.size.width + Math.floor(point.x)) * 4]) return false;
-        return cellTests.some(({ size: s, test }) => test(point, s));
+        return cellTests.some(({ size: s, test }) => test(point, s, Boolean(shown)));
       } });
       continue;
     }

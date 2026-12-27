@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { composite, drawScene } from '../../../../libs/scenaria/scene/index.ts';
 import { scene, syntheticImages } from '../../../../libs/scenaria/testing/index.ts';
+import { slotImages, slotPictures, slotScene, slotSize } from '../slot-fixture.ts';
 import { bundleRenderer, loadWholeGameFixture } from './whole-game-page.ts';
 
 declare const SceneRenderer: typeof import('../../../../libs/scenaria/renderer/index.ts');
@@ -35,9 +36,11 @@ test('browser and worker agree within limits across both layouts, both looks, at
     { layout: 'landscape' as const, look: undefined, offset: 0 },
     { layout: 'landscape' as const, look: undefined, offset: 0.35 },
     { layout: 'landscape' as const, look: 'bonus', offset: 0 },
+    { layout: 'landscape' as const, look: 'bonus', offset: 0.35 },
     { layout: 'portrait' as const, look: undefined, offset: 0 },
     { layout: 'portrait' as const, look: undefined, offset: 0.35 },
     { layout: 'portrait' as const, look: 'bonus', offset: 0 },
+    { layout: 'portrait' as const, look: 'bonus', offset: 0.35 },
   ];
 
   const rendered = await page.evaluate(async ({ doc, images, cases }) => {
@@ -230,6 +233,64 @@ test('picking selects reels anywhere in a cell, beside small symbols, between ce
   expect(hits.portMovingCenter).toEqual(['reels-group', 'reels']);
   expect(hits.isoReelsMiss).toEqual([]);
   expect(hits.outsideMask).toEqual([]);
+});
+
+test('picking selects reels wherever a mask reaches above or below the grid in today scenes and portrait whole-game', async ({ page }) => {
+  const pictures = await slotPictures('curved');
+  const sDoc = slotScene();
+  const maskId = sDoc.grid.maskId!;
+  const maskB64 = Buffer.from(slotImages(pictures).get(maskId)!).toString('base64');
+  const { doc: wgDoc, images: wgImages } = await loadWholeGameFixture();
+  // Extend wg-reel-mask 12px above and below the opening in portrait to verify picking past the opening.
+  const wgMask = wgImages['wg-reel-mask']!.slice();
+  for (let y = 22; y < 34; y++) {
+    for (let x = 67; x < 110; x++) {
+      const i = (y * 320 + x) * 4;
+      wgMask[i] = 255; wgMask[i + 1] = 255; wgMask[i + 2] = 255; wgMask[i + 3] = 255;
+    }
+  }
+  const wgPortraitImages = { ...wgImages, 'wg-reel-mask': wgMask };
+
+  const result = await page.evaluate(async ({ sDoc, maskId, maskB64, slotSize, wgDoc, wgPortraitImages }) => {
+    const raw = atob(maskB64);
+    const maskBytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) maskBytes[i] = raw.charCodeAt(i);
+    const canvas = document.createElement('canvas');
+    const renderer = await SceneRenderer.createSceneRenderer(canvas);
+    try {
+      const sMap = new Map([[maskId, maskBytes]]);
+      const { opening } = sDoc.grid;
+      let mismatchCount = 0;
+      const mismatches: { offset: number; x: number; y: number; got: string[] }[] = [];
+      for (const offset of [0, 0.5]) {
+        const { hitTest } = renderer.render(SceneRenderer.sceneView(sDoc, 'reels', offset), sMap);
+        for (let y = 0; y < slotSize.height; y++) {
+          for (let x = 0; x < slotSize.width; x++) {
+            const inCol = x >= opening.x && x < opening.x + opening.width;
+            const shown = maskBytes[(y * slotSize.width + x) * 4]! > 0;
+            const expectedReels = inCol && shown;
+            const got = hitTest({ x, y });
+            if ((got.length > 0) !== expectedReels) {
+              mismatchCount++;
+              if (mismatches.length < 5) mismatches.push({ offset, x, y, got });
+            }
+          }
+        }
+      }
+
+      const wgMap = new Map(Object.entries(wgPortraitImages).map(([k, v]) => [k, Uint8Array.from(v)]));
+      const { hitTest: wgHit } = renderer.render(SceneRenderer.sceneView(wgDoc, 'reels', 0, { layout: 'portrait' }), wgMap);
+      // Point (35, 89) is in portrait column 0, above the opening (which starts at y=95.6) inside the extended mask.
+      const aboveOpeningHit = wgHit({ x: 35, y: 89 });
+      return { mismatchCount, mismatches, aboveOpeningHit };
+    } finally {
+      renderer.destroy();
+    }
+  }, { sDoc, maskId, maskB64, slotSize, wgDoc, wgPortraitImages });
+
+  expect(result.mismatchCount).toBe(0);
+  expect(result.mismatches).toEqual([]);
+  expect(result.aboveOpeningHit).toEqual(['reels-group', 'reels']);
 });
 
 test('measure one drag frame in whole-game and in a scene of today', async ({ page }) => {

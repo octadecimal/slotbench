@@ -113,24 +113,13 @@ function sampleLod(m: Matrix, source: Dimensions) {
 export function composite(size: Dimensions, sprites: readonly Sprite[], images: ReadonlyMap<string, Uint8Array>, smooth = false) {
   const { width, height } = Dimensions.parse(size);
   const buffer = new Float64Array(width * height * 4);
-  const symbols = smooth ? undefined : new Map<string, Uint8Array>();
   // One reel's symbols share a clip.
   const clips = new Map<Clip, ReturnType<typeof clipCoverage>>();
   const s0 = new Float64Array(4);
   const s1 = new Float64Array(4);
   for (const sprite of sprites) {
     const { imageId, transform: m, size: source } = sprite;
-    const isProvisional = sprite.kind === 'reels' && !sprite.stored;
-    let pixels: Uint8Array | undefined;
-    if (isProvisional) {
-      if (smooth) pixels = getProvisional(imageId);
-      else {
-        if (!symbols!.has(imageId)) symbols!.set(imageId, symbolImage(imageId).rgba);
-        pixels = symbols!.get(imageId);
-      }
-    } else {
-      pixels = images.get(imageId);
-    }
+    const pixels = sprite.kind === 'reels' && !sprite.stored ? getProvisional(imageId) : images.get(imageId);
     if (!pixels || pixels.length !== source.width * source.height * 4) {
       throw new RangeError('Missing or incorrectly sized RGBA image ' + imageId);
     }

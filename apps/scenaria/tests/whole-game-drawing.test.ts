@@ -163,4 +163,28 @@ void test('checkReels gives the same answer for listed symbols (including dot id
   const today = checkReels({ grid, size: slotSize, mask, offset: 0.25 });
   assert.equal(today.passes, true);
   assert.equal(today.fits, true);
+
+  // Passing sprites from drawScene of a whole-game scene (with stored symbols of non-32x32 size and symbolShadow) works.
+  const { doc } = await loadWholeGame();
+  const landSize = doc.layouts.landscape.size;
+  const { data: maskRgba } = await sharp(fixturePath('whole-game/reel-mask.png')).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const wgMask = new Uint8Array(landSize.width * landSize.height);
+  for (let i = 0; i < wgMask.length; i++) wgMask[i] = maskRgba[i * 4]!;
+  const wgSprites = drawScene(doc, 0.25).sprites.filter(s => s.kind === 'reels' || s.kind === 'symbolShadow');
+  const wgResult = checkReels({ grid: doc.grid, size: landSize, mask: wgMask, offset: 0.25, sprites: wgSprites });
+  assert.equal(wgResult.outside, 0);
+  // Also verify full-cell stored sprites pass checkReels when all symbols match cell size.
+  const fullDoc = structuredClone(doc);
+  delete fullDoc.grid.symbolScale;
+  const dotVariant = fullDoc.variants.find(v => v.id === 'sym-dot-1')!;
+  dotVariant.crop = {
+    source: { width: 50, height: 36 }, region: { x: 0, y: 0, width: 50, height: 36 }, output: { width: 50, height: 36 },
+  };
+  dotVariant.pivot = { x: 25, y: 18 };
+  fullDoc.grid.symbols = Array.from({ length: 9 }, () => 'sym.dot');
+  const fullSprites = drawScene(fullDoc, 0).sprites.filter(s => s.kind === 'reels' || s.kind === 'symbolShadow');
+  const fullResult = checkReels({ grid: fullDoc.grid, size: landSize, mask: wgMask, offset: 0, sprites: fullSprites });
+  assert.equal(fullResult.uncovered, 0);
+  assert.equal(fullResult.outside, 0);
+  assert.equal(fullResult.passes, true);
 });
