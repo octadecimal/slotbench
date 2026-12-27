@@ -1,0 +1,73 @@
+{
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "name": "shared-motion",
+  "tags": ["product:shared"],
+  "namedInputs": {
+    "motionWorkspace": [
+      "{workspaceRoot}/package.json",
+      "{workspaceRoot}/pnpm-workspace.yaml",
+      "{workspaceRoot}/.nvmrc",
+      {
+        "runtime": "node -v"
+      },
+      "{workspaceRoot}/pnpm-lock.yaml"
+    ],
+    "motionSources": ["{projectRoot}/**/*", "!{projectRoot}/dist/**/*"],
+    "motionCheck": ["motionWorkspace", "motionSources"]
+  },
+  "targets": {
+    "format": {
+      "command": "prettier --check .",
+      "cache": true,
+      "inputs": ["motionCheck"],
+      "outputs": [],
+      "options": {
+        "cwd": "libs/shared/motion"
+      }
+    },
+    "lint": {
+      "command": "eslint .",
+      "cache": true,
+      "inputs": [
+        "motionCheck",
+        "{workspaceRoot}/libs/shared/lint/**/*",
+        "^default"
+      ],
+      "outputs": [],
+      "options": {
+        "cwd": "libs/shared/motion"
+      },
+      "dependsOn": ["^build"]
+    },
+    "typecheck": {
+      "command": "tsc --noEmit",
+      "cache": true,
+      "inputs": ["motionCheck", "^default"],
+      "outputs": [],
+      "options": {
+        "cwd": "libs/shared/motion"
+      },
+      "dependsOn": ["^build"]
+    },
+    "test": {
+      "command": "vitest run && node --test compiled.test.mjs",
+      "cache": true,
+      "inputs": ["motionCheck", "^default"],
+      "outputs": [],
+      "options": {
+        "cwd": "libs/shared/motion"
+      },
+      "dependsOn": ["build"]
+    },
+    "build": {
+      "command": "tsc -p tsconfig.build.json",
+      "cache": true,
+      "inputs": ["motionCheck", "^default"],
+      "outputs": ["{projectRoot}/dist"],
+      "options": {
+        "cwd": "libs/shared/motion"
+      },
+      "dependsOn": ["^build"]
+    }
+  }
+}
