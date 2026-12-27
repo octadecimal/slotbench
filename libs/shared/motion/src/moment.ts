@@ -149,8 +149,10 @@ export function momentAt(
 ): Moment | undefined {
   if (!Number.isFinite(time))
     throw new RangeError("Motion time must be finite");
-  if (clip.kind === "effect")
-    return effectAt(motion.clips, clip, time, options.seed ?? 0);
+  const { seed = 0 } = options;
+  if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff)
+    throw new RangeError("Motion seed must be an unsigned 32-bit integer");
+  if (clip.kind === "effect") return effectAt(clip, time, seed);
   if (clip.kind === "frames") return framesAt(clip, time);
   const target = targetKey(clip.target);
   const rigs = motion.rigs.filter((rig) => targetKey(rig.target) === target);

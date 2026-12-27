@@ -1,12 +1,15 @@
 import { Id } from "@slotbench/scene";
 import { z } from "zod";
+import { maxDuration, maxMagnitude } from "./effect-limits.js";
+import { columnsFit, sheetFields } from "./frames.js";
 import { Place } from "./place.js";
 
 export const particleLimit = 400;
-const opacity = z.number().min(0).max(1);
-const color = z.int().min(0).max(0xffffff);
-const positive = z.number().positive();
-const nonnegative = z.number().nonnegative();
+const opacity = z.number().min(0).max(1); // fraction
+const color = z.int().min(0).max(0xffffff); // packed RGB
+const duration = z.number().max(maxDuration);
+const nonnegative = z.number().nonnegative().max(maxMagnitude);
+const signed = z.number().min(-maxMagnitude).max(maxMagnitude);
 
 function range(value: z.ZodNumber) {
   return z
@@ -15,6 +18,7 @@ function range(value: z.ZodNumber) {
 }
 
 function ramp(value: z.ZodNumber | z.ZodInt) {
+  // Each key starts with a fraction of the particle's lifetime.
   return z
     .array(z.tuple([opacity, value]))
     .min(1)
@@ -32,22 +36,22 @@ const particles = z
         kind: z.literal("burst"),
         count: z.int().positive().max(particleLimit),
         // Spread the burst over this many milliseconds, or emit it at once.
-        duration: nonnegative.optional(),
+        duration: duration.nonnegative().optional(),
       }),
       z.strictObject({
         kind: z.literal("stream"),
-        rate: positive, // births per second
-        duration: positive.optional(), // exclusive emission cutoff in milliseconds
+        rate: z.number().positive().max(maxMagnitude), // births per second
+        duration: duration.positive().optional(), // exclusive emission cutoff in milliseconds
       }),
     ]),
-    life: range(positive), // milliseconds
+    life: range(duration.positive()), // milliseconds
     speed: range(nonnegative), // pixels per second
-    angle: range(z.number()), // radians
+    angle: range(signed), // radians
     drag: nonnegative, // per second
-    gravity: z.number(), // pixels per second squared, along +Y
-    spin: range(z.number()), // radians per second
+    gravity: signed, // pixels per second squared, along +Y
+    spin: range(signed), // radians per second
     spread: z.tuple([nonnegative, nonnegative]).optional(), // output pixel width and height
-    size: ramp(nonnegative),
+    size: ramp(nonnegative), // longer side in scene pixels
     opacity: ramp(opacity),
     color: ramp(color),
     sprite: z.discriminatedUnion("kind", [
@@ -56,17 +60,20 @@ const particles = z
         shape: z.enum(["circle", "star"]),
       }),
       z.strictObject({ kind: z.literal("picture"), pictureId: Id }),
-      z.strictObject({
-        kind: z.literal("frames"),
-        clipId: Id,
-        speed: nonnegative.optional(),
-      }),
+      z
+        .strictObject({ kind: z.literal("frames"), ...sheetFields })
+        .refine(columnsFit, {
+          path: ["columns"],
+          message: "Columns must not exceed frame count",
+        }),
     ]),
   })
   .refine(
     ({ emission, life }) =>
       emission.kind === "burst" ||
-      life[1] / (1000 / emission.rate) <= particleLimit,
+      (Math.min(life[1], emission.duration ?? Infinity) * emission.rate) /
+        1000 <=
+        particleLimit,
     {
       path: ["emission"],
       message: "An effect may have at most 400 live particles",
@@ -76,18 +83,18 @@ export type ParticleRecipe = z.infer<typeof particles>;
 
 const sheen = z.strictObject({
   kind: z.literal("sheen"),
-  angle: z.number(),
-  width: positive,
+  angle: signed, // radians
+  width: z.number().positive().max(1), // fraction of the sweep's travel
   color,
   opacity,
-  period: positive, // milliseconds per sweep
+  period: duration.positive(), // milliseconds per sweep
 });
 
 const glow = z.strictObject({
   kind: z.literal("glow"),
   color,
   opacity,
-  radius: positive, // output pixels
+  radius: nonnegative.positive(), // output pixels
 });
 
 export const LiveEffect = z.strictObject({
@@ -95,7 +102,7 @@ export const LiveEffect = z.strictObject({
   id: Id,
   name: z.string().trim().min(1),
   place: Place,
-  length: positive.nullable(), // null runs indefinitely
+  length: duration.positive().nullable(), // milliseconds, or null to run indefinitely
   recipe: z.discriminatedUnion("kind", [particles, sheen, glow]),
 });
 export type LiveEffect = z.infer<typeof LiveEffect>;

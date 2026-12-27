@@ -1,10 +1,5 @@
-import type { Clip } from "./clip.js";
-import {
-  particleLimit,
-  type LiveEffect,
-  type ParticleRecipe,
-} from "./effect.js";
-import { frameIndex, type Frames } from "./frames.js";
+import type { LiveEffect, ParticleRecipe } from "./effect.js";
+import { frameIndex } from "./frames.js";
 import type { Place } from "./place.js";
 
 export type Particle = {
@@ -18,31 +13,22 @@ export type Particle = {
   frame: number;
 };
 
-type ParticleSprite =
-  | Exclude<ParticleRecipe["sprite"], { kind: "frames" }>
-  | { kind: "frames"; sheet: string; count: number };
-
 type Sheen = Extract<LiveEffect["recipe"], { kind: "sheen" }>;
 export type EffectMoment = {
   kind: "effect";
   place: Place;
   recipe:
-    | { kind: "particles"; sprite: ParticleSprite; particles: Particle[] }
+    | {
+        kind: "particles";
+        sprite: ParticleRecipe["sprite"];
+        particles: Particle[];
+      }
     | (Omit<Sheen, "period"> & { progress: number })
     | Extract<LiveEffect["recipe"], { kind: "glow" }>;
 };
 
-export function particleFrames(
-  clips: readonly Clip[],
-  id: string,
-): Frames | undefined {
-  const matches = clips.filter((clip) => clip.id === id);
-  const clip = matches[0];
-  return matches.length === 1 && clip?.kind === "frames" ? clip : undefined;
-}
-
 function mix(a: number, b: number, t: number): number {
-  return a * (1 - t) + b * t;
+  return a === b ? a : a * (1 - t) + b * t;
 }
 
 function mixColor(a: number, b: number, t: number): number {
@@ -67,7 +53,7 @@ function random(seed: number, index: number, channel: number): number {
     seed ^
     Math.imul(index, 0x9e3779b1) ^
     Math.imul(Math.floor(index / 2 ** 32), 0x85ebca6b) ^
-    Math.imul(channel, 0xc2b2ae35);
+    Math.imul(channel + 1, 0xc2b2ae35);
   bits = Math.imul(bits ^ (bits >>> 16), 0x7feb352d);
   bits = Math.imul(bits ^ (bits >>> 15), 0x846ca68b);
   return ((bits ^ (bits >>> 16)) >>> 0) / 2 ** 32;
@@ -77,43 +63,47 @@ function particlesAt(
   recipe: ParticleRecipe,
   time: number,
   seed: number,
-  frames?: Frames,
 ): Particle[] {
   const { emission, life, speed, spin, angle, drag, gravity, sprite } = recipe;
-  const interval = emission.kind === "stream" ? 1000 / emission.rate : 0;
+  const rate = emission.kind === "stream" ? emission.rate : 0;
   const end =
     emission.kind === "stream"
       ? Math.min(time, emission.duration ?? time)
       : time;
   const last =
-    emission.kind === "burst" ? emission.count - 1 : Math.floor(end / interval);
+    emission.kind === "burst"
+      ? emission.count - 1
+      : Math.floor((end * rate) / 1000) + 1;
   if (!Number.isSafeInteger(last))
     throw new RangeError("Particle index exceeds safe integer precision");
   const first =
     emission.kind === "burst"
       ? 0
-      : Math.max(
-          0,
-          last - particleLimit + 1,
-          Math.floor((time - life[1]) / interval),
-        );
+      : Math.max(0, Math.floor(((time - life[1]) * rate) / 1000) - 1);
   const [width, height] = recipe.spread ?? [0, 0];
   const result: Particle[] = [];
   for (let id = first; id <= last; id += 1) {
     const birth =
       emission.kind === "burst"
         ? random(seed, id, 0) * (emission.duration ?? 0)
-        : id === 0
-          ? 0
-          : id * interval;
+        : (id * 1000) / emission.rate;
+    if (birth > time) {
+      if (emission.kind === "stream") break;
+      continue;
+    }
     if (emission.kind === "stream" && birth >= (emission.duration ?? Infinity))
       break;
     const age = time - birth;
     const between = ([a, b]: [number, number], channel: number) =>
       mix(a, b, random(seed, id, channel));
     const lifetime = between(life, 1);
-    if (age < 0 || age >= lifetime) continue;
-    const t = age / lifetime;
+    // At the cap an old particle can expire at exactly the next birth.
+    const expired =
+      emission.kind === "stream" && id > 0
+        ? time >= (id * 1000 + lifetime * rate) / rate
+        : age >= lifetime;
+    if (age > 0 && expired) continue;
+    const t = Math.min(1, age / lifetime);
     const seconds = age / 1000;
     const friction = drag * seconds;
     // The series preserves the acceleration term when the drag is near zero.
@@ -140,17 +130,13 @@ function particlesAt(
       size: ramp(recipe.size, t),
       opacity: ramp(recipe.opacity, t),
       color: ramp(recipe.color, t, mixColor),
-      frame:
-        frames && sprite.kind === "frames"
-          ? frameIndex(frames, age, sprite.speed)
-          : 0,
+      frame: sprite.kind === "frames" ? frameIndex(sprite, age, true) : 0,
     });
   }
   return result;
 }
 
 export function effectAt(
-  clips: readonly Clip[],
   clip: LiveEffect,
   time: number,
   seed: number,
@@ -166,23 +152,13 @@ export function effectAt(
       recipe: { ...shader, progress: (time % period) / period },
     };
   }
-  const source = recipe.sprite;
-  let frames: Frames | undefined;
-  let sprite: ParticleSprite;
-  if (source.kind === "frames") {
-    frames = particleFrames(clips, source.clipId);
-    if (!frames) return undefined;
-    sprite = { kind: "frames", sheet: frames.sheet, count: frames.count };
-  } else {
-    sprite = source;
-  }
   return {
     kind: "effect",
     place,
     recipe: {
       kind: "particles",
-      sprite,
-      particles: particlesAt(recipe, time, seed, frames),
+      sprite: recipe.sprite,
+      particles: particlesAt(recipe, time, seed),
     },
   };
 }

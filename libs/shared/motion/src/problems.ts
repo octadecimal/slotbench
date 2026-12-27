@@ -1,5 +1,4 @@
 import type { MotionDocument } from "./document.js";
-import { particleFrames } from "./effect-moment.js";
 import { boneOrder, normalized, targetKey, type Rig } from "./rig.js";
 
 const messages = {
@@ -17,8 +16,6 @@ const messages = {
   "missing-rig": "The movement's subject has no rig.",
   "missing-track-bone": "The movement refers to a missing bone.",
   "duplicate-track": "The movement already has a track for this bone.",
-  "invalid-particle-frames":
-    "The particle source must refer to one frames clip.",
 };
 
 export type MotionProblem = {
@@ -94,38 +91,13 @@ export function problems(motion: MotionDocument): MotionProblem[] {
   for (const [index, clip] of motion.clips.entries()) {
     if (clipIds.has(clip.id)) add("duplicate-clip", "clips", index, "id");
     clipIds.add(clip.id);
-    const subject = clip.kind === "movement" ? clip.target : clip.place;
-    const scope =
-      "id" in subject
-        ? targetKey(subject)
-        : subject.kind === "reel"
-          ? `reel:${subject.column}:${subject.row}`
-          : subject.kind;
+    const scope = clip.kind === "movement" ? targetKey(clip.target) : "scene";
     const name = `${scope}:${clip.name.trim()}`;
     if (names.has(name)) add("duplicate-clip-name", "clips", index, "name");
     names.add(name);
 
-    if (clip.kind !== "movement") {
-      if (clip.kind === "effect" && clip.recipe.kind === "particles") {
-        const sprite = clip.recipe.sprite;
-        if (
-          sprite.kind === "frames" &&
-          !particleFrames(motion.clips, sprite.clipId)
-        ) {
-          add(
-            "invalid-particle-frames",
-            "clips",
-            index,
-            "recipe",
-            "sprite",
-            "clipId",
-          );
-        }
-      }
-      continue;
-    }
-    const target = targetKey(clip.target);
-    const rig = rigs.get(target);
+    if (clip.kind !== "movement") continue;
+    const rig = rigs.get(scope);
     if (!rig) {
       add("missing-rig", "clips", index, "target");
       continue;
