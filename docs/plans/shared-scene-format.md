@@ -112,7 +112,7 @@ type OwnShadow = { kind: "shadow" | "glow"; id; name; lock?; tint; assetId; vari
 - **A host, a side piece and a logo are props.** A prop owns exactly one artwork, at most one shadow and at most one glow. Today it must own all three.
 - **A shadow or glow is one of two shapes.** The plain one uses its prop's `effects`, as today. The other has `assetId` and `variantId`, and with them its own picture, rectangle, pivot and record. The two fields come together or not at all.
 - **`effects` stays a pair of a shadow and a glow.** So the plain shapes also come as a pair, and only a prop with that pair needs `effects`. A prop with only one of them, or with one of each shape, uses pictures of their own.
-- **A shadow with its own picture may stand anywhere in the tree,** such as beside the frame in the reels' group. `castBy` names the piece that casts it when it stands outside that piece. Drawing ignores it. Edits and animations use it to keep the two together. It then moves with that group, and not with the frame alone. `tint` still colors it, and `#ffffff` leaves it as painted.
+- **A shadow with its own picture may stand anywhere in the tree,** such as beside the frame in the reels' group. It then moves with that group, and not with the frame alone. `tint` still colors it, and `#ffffff` leaves it as painted. `castBy` names the piece that casts it when it stands outside that piece. Drawing ignores it. Edits and animations use it to keep the two together.
 - In an animation such a shadow follows the movement of the whole piece. Bones do not bend it.
 - **No `role` on a prop.** Mechanaria and Animatica refer to elements by id, and Scenaria's build has its own records. Nothing would read it.
 

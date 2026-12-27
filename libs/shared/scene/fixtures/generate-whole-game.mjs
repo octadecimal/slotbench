@@ -96,6 +96,9 @@ writePng("wg-reel-mask", "reel-mask.png", 320, 180, (x, y) =>
   inNineWindows(x, y) ? [255, 255, 255, 255] : [0, 0, 0, 255],
 );
 writePng("overlay-1", "overlay.png", opening.width, opening.height, (x, y) => {
+  if (x < 2 || x >= opening.width - 2 || y < 2 || y >= opening.height - 2) {
+    return [0, 0, 0, 0];
+  }
   const lx = x % cellW;
   const ly = y % cellH;
   const edge = lx < 6 || lx >= cellW - 6 || ly < 6 || ly >= cellH - 6;
@@ -104,18 +107,21 @@ writePng("overlay-1", "overlay.png", opening.width, opening.height, (x, y) => {
 
 // 3. Frame (166x124) & Frame shadow (176x132)
 writePng("frame-1", "frame.png", 166, 124, (x, y) => {
+  if (x < 2 || x >= 164 || y < 2 || y >= 122) return [0, 0, 0, 0];
   const inner = x >= 8 && x < 158 && y >= 8 && y < 116;
   if (inner) return [0, 0, 0, 0];
-  const border = x < 2 || x >= 164 || y < 2 || y >= 122;
+  const border = x < 4 || x >= 162 || y < 4 || y >= 120;
   return border ? [230, 190, 90, 255] : [140, 82, 34, 255];
 });
 writePng("frame-shadow-1", "frame-shadow.png", 176, 132, (x, y) => {
+  if (x < 2 || x >= 174 || y < 2 || y >= 130) return [0, 0, 0, 0];
   const inner = x >= 14 && x < 162 && y >= 14 && y < 118;
   return inner ? [0, 0, 0, 0] : [0, 0, 0, 140];
 });
 
 // 4. Host prop (44x72) + landscape shadow (56x28) + portrait shadow (40x48) + bonus portrait shadow (40x48)
 writePng("host-1", "host.png", 44, 72, (x, y) => {
+  if (x < 2 || x >= 42 || y < 2 || y >= 70) return [0, 0, 0, 0];
   const dx = x - 22;
   const dy = y - 22;
   if (dx * dx + dy * dy <= 14 * 14) return [240, 195, 150, 255];
@@ -123,13 +129,15 @@ writePng("host-1", "host.png", 44, 72, (x, y) => {
   return [0, 0, 0, 0];
 });
 writePng("host-shadow-land-1", "host-shadow-land.png", 56, 28, (x, y) => {
-  const dx = (x - 28) / 26;
-  const dy = (y - 14) / 12;
+  if (x < 2 || x >= 54 || y < 2 || y >= 26) return [0, 0, 0, 0];
+  const dx = (x - 27.5) / 25;
+  const dy = (y - 13.5) / 11;
   return dx * dx + dy * dy <= 1 ? [12, 16, 24, 170] : [0, 0, 0, 0];
 });
 writePng("host-shadow-port-1", "host-shadow-port.png", 40, 48, (x, y) => {
-  const dx = (x - 20) / 18;
-  const dy = (y - 24) / 22;
+  if (x < 2 || x >= 38 || y < 2 || y >= 46) return [0, 0, 0, 0];
+  const dx = (x - 19.5) / 17;
+  const dy = (y - 23.5) / 21;
   return dx * dx + dy * dy <= 1 ? [16, 12, 28, 185] : [0, 0, 0, 0];
 });
 writePng(
@@ -138,15 +146,17 @@ writePng(
   40,
   48,
   (x, y) => {
-    const dx = (x - 20) / 18;
-    const dy = (y - 24) / 22;
+    if (x < 2 || x >= 38 || y < 2 || y >= 46) return [0, 0, 0, 0];
+    const dx = (x - 19.5) / 17;
+    const dy = (y - 23.5) / 21;
     return dx * dx + dy * dy <= 1 ? [48, 14, 36, 190] : [0, 0, 0, 0];
   },
 );
 
 // 5. Logo prop (96x28, no shadow, no glow)
 writePng("logo-1", "logo.png", 96, 28, (x, y) => {
-  const border = x < 2 || x >= 94 || y < 2 || y >= 26;
+  if (x < 2 || x >= 94 || y < 2 || y >= 26) return [0, 0, 0, 0];
+  const border = x < 4 || x >= 92 || y < 4 || y >= 24;
   return border ? [255, 224, 128, 255] : [180, 44, 64, 255];
 });
 
@@ -155,16 +165,16 @@ function inCircle(x, y, cx, cy, r) {
   return (x - cx) ** 2 + (y - cy) ** 2 <= r * r;
 }
 writePng("spin-1", "spin.png", 36, 36, (x, y) =>
-  inCircle(x, y, 18, 18, 16) ? [60, 195, 110, 255] : [0, 0, 0, 0],
+  inCircle(x, y, 17.5, 17.5, 14) ? [60, 195, 110, 255] : [0, 0, 0, 0],
 );
 writePng("spin-mask", "spin-mask.png", 36, 36, (x, y) =>
-  inCircle(x, y, 18, 18, 16) ? [255, 255, 255, 255] : [0, 0, 0, 255],
+  inCircle(x, y, 17.5, 17.5, 14) ? [255, 255, 255, 255] : [0, 0, 0, 255],
 );
 writePng("spin-shadow-1", "spin-shadow.png", 36, 36, (x, y) =>
-  inCircle(x, y, 18, 18, 17) ? [255, 255, 255, 180] : [0, 0, 0, 0],
+  inCircle(x, y, 17.5, 17.5, 15) ? [255, 255, 255, 180] : [0, 0, 0, 0],
 );
 writePng("spin-glow-1", "spin-glow.png", 36, 36, (x, y) =>
-  inCircle(x, y, 18, 18, 17) ? [255, 255, 255, 140] : [0, 0, 0, 0],
+  inCircle(x, y, 17.5, 17.5, 15) ? [255, 255, 255, 140] : [0, 0, 0, 0],
 );
 
 // 7. Four symbols + shadows (clear borders, one with dot, one non-square, one huge, one not in grid)
@@ -179,7 +189,7 @@ writePng("sym-dot-bonus-1", "sym-dot-bonus.png", 48, 48, (x, y) =>
   inCircle(x, y, 24, 24, 20) ? [250, 200, 50, 255] : [0, 0, 0, 0],
 );
 writePng("sym-dot-sh-1", "sym-dot-shadow.png", 48, 48, (x, y) =>
-  inCircle(x, y, 24, 24, 22) ? [0, 0, 0, 140] : [0, 0, 0, 0],
+  inCircle(x, y, 23.5, 23.5, 21) ? [0, 0, 0, 140] : [0, 0, 0, 0],
 );
 
 writePng("sym-tall-1", "sym-tall.png", 32, 64, (x, y) => {
@@ -475,11 +485,37 @@ const wholeGame = {
   },
 };
 
-writeFileSync(
-  join(here, "whole-game.json"),
-  JSON.stringify(wholeGame, null, 2) + "\n",
-);
+function formatJson(value, indent = 0) {
+  if (Array.isArray(value)) {
+    const inline = `[${value.map((item) => JSON.stringify(item)).join(", ")}]`;
+    if (
+      value.every((item) => typeof item !== "object" || item === null) &&
+      indent + inline.length <= 80
+    ) {
+      return inline;
+    }
+    const pad = " ".repeat(indent + 2);
+    const close = " ".repeat(indent);
+    return `[\n${value.map((item) => `${pad}${formatJson(item, indent + 2)}`).join(",\n")}\n${close}]`;
+  }
+  if (value !== null && typeof value === "object") {
+    const entries = Object.entries(value);
+    const inline = `{ ${entries.map(([k, v]) => `${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(", ")} }`;
+    if (
+      entries.every(([, v]) => typeof v !== "object" || v === null) &&
+      indent + inline.length <= 80
+    ) {
+      return inline;
+    }
+    const pad = " ".repeat(indent + 2);
+    const close = " ".repeat(indent);
+    return `{\n${entries.map(([k, v]) => `${pad}${JSON.stringify(k)}: ${formatJson(v, indent + 2)}`).join(",\n")}\n${close}}`;
+  }
+  return JSON.stringify(value);
+}
+
+writeFileSync(join(here, "whole-game.json"), formatJson(wholeGame) + "\n");
 writeFileSync(
   join(here, "whole-game-images.json"),
-  JSON.stringify(imageMap, null, 2) + "\n",
+  formatJson(imageMap) + "\n",
 );

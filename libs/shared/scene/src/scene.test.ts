@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { inflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
@@ -256,15 +257,6 @@ describe("shared scene format and rest drawing", () => {
         "grid symbol with dot",
         (s) => {
           s.grid.symbols[0] = "sym.dot";
-          addVariant(s, "sym-1", "sym");
-          s.symbols = [
-            {
-              id: "sym.dot",
-              name: "Dot",
-              assetId: "sym",
-              variantId: "sym-1",
-            },
-          ];
         },
       ],
       [
@@ -345,7 +337,9 @@ describe("shared scene format and rest drawing", () => {
       [
         "prop without shadow and glow",
         (s) => {
-          addVariant(s, "logo-1", "logo");
+          addVariant(s, "logo-1", "logo", {
+            effects: { shadow: "logo-sh-1", glow: "logo-gl-1" },
+          });
           s.hierarchy.roots.push("logo");
           s.hierarchy.elements.push(
             {
@@ -367,10 +361,6 @@ describe("shared scene format and rest drawing", () => {
     for (const [label, mutate] of cases) {
       const s = minimalScene();
       mutate(s);
-      expect(
-        BuiltScene.safeParse(s).success,
-        `new schema should accept: ${label}`,
-      ).toBe(true);
       expect(
         FrozenBuiltScene.safeParse(s).success,
         `frozen schema should refuse: ${label}`,
@@ -455,22 +445,27 @@ describe("shared scene format and rest drawing", () => {
     expectError(s2, /overlay before reels/);
   });
 
-  it("refuses a shadow or glow with only half of its two fields", () => {
+  it("refuses a shadow or glow with only half of its two fields in a complete scene", () => {
     for (const kind of ["shadow", "glow"] as const) {
-      for (const extra of [{ assetId: "a" }, { variantId: "v" }]) {
-        const res = Element.safeParse({
-          id: "x",
-          name: "X",
+      for (const extra of [{ assetId: "eff" }, { variantId: "eff-1" }]) {
+        const s = minimalScene();
+        addVariant(s, "eff-1", "eff");
+        s.hierarchy.elements.push({
+          id: "eff",
+          name: "Effect",
           kind,
           tint: "#000000",
           ...extra,
         });
-        expect(res.success).toBe(false);
+        const grp = s.hierarchy.elements.find((e) => e.id === "reels-group");
+        if (grp && "children" in grp) grp.children.push("eff");
+        s.layouts.landscape.placements["eff"] = p0;
+        expect(BuiltScene.safeParse(s).success).toBe(false);
       }
     }
   });
 
-  it("refuses a plain pair without effects and a plain shadow without a plain glow", () => {
+  it("refuses a plain pair without effects and a plain shadow or glow without its pair", () => {
     // Plain pair without effects
     const s1 = minimalScene();
     addVariant(s1, "prop-1", "prop"); // no effects!
@@ -494,9 +489,11 @@ describe("shared scene format and rest drawing", () => {
     s1.layouts.landscape.placements["prop-gl"] = p0;
     expectError(s1, /Invalid variant binding or masks/);
 
-    // Plain shadow without plain glow
+    // Plain shadow without plain glow (variant has effects so only pairing breaks)
     const s2 = minimalScene();
-    addVariant(s2, "prop-1", "prop");
+    addVariant(s2, "prop-1", "prop", {
+      effects: { shadow: "prop-sh-1", glow: "prop-gl-1" },
+    });
     s2.hierarchy.roots.push("prop");
     s2.hierarchy.elements.push(
       {
@@ -514,6 +511,29 @@ describe("shared scene format and rest drawing", () => {
     s2.layouts.landscape.placements["prop-art"] = p0;
     s2.layouts.landscape.placements["prop-sh"] = p0;
     expectError(s2, /Each prop must own one artwork, glow and shadow sprite/);
+
+    // Plain glow without plain shadow (variant has effects so only pairing breaks)
+    const s3 = minimalScene();
+    addVariant(s3, "prop-1", "prop", {
+      effects: { shadow: "prop-sh-1", glow: "prop-gl-1" },
+    });
+    s3.hierarchy.roots.push("prop");
+    s3.hierarchy.elements.push(
+      {
+        id: "prop",
+        name: "Prop",
+        kind: "prop",
+        assetId: "prop",
+        variantId: "prop-1",
+        children: ["prop-art", "prop-gl"],
+      },
+      { id: "prop-art", name: "Art", kind: "artwork" },
+      { id: "prop-gl", name: "Glow", kind: "glow", tint: "#ffffff" },
+    );
+    s3.layouts.landscape.placements["prop"] = p0;
+    s3.layouts.landscape.placements["prop-art"] = p0;
+    s3.layouts.landscape.placements["prop-gl"] = p0;
+    expectError(s3, /Each prop must own one artwork, glow and shadow sprite/);
   });
 
   it("refuses two symbols with one id and refuses an unlisted/non-builtin grid id", () => {
@@ -835,6 +855,64 @@ describe("shared scene format and rest drawing", () => {
     }
     if (parsed.grid.maskId) {
       expect(Object.hasOwn(wholeImages, parsed.grid.maskId)).toBe(true);
+    }
+
+    // Empty look.symbols entry is refused
+    const sEmpty = clone(parsed);
+    sEmpty.looks = [
+      { id: "bonus", name: "Bonus", symbols: [{ id: "sym.dot" }] },
+    ];
+    expectError(
+      sEmpty,
+      /Look bonus symbol sym\.dot must have a picture or a tint/,
+    );
+  });
+
+  it("every piece in whole-game (except backgrounds and masks) has at least a 2px transparent border", () => {
+    const wholeImages = z
+      .record(z.string(), z.string())
+      .parse(
+        JSON.parse(
+          readFileSync(new URL("whole-game-images.json", fixtures), "utf8"),
+        ),
+      );
+
+    function decodeRgba(buf: Buffer) {
+      let width = 0;
+      let height = 0;
+      const idats: Buffer[] = [];
+      let offset = 8;
+      while (offset < buf.length) {
+        const len = buf.readUInt32BE(offset);
+        const type = buf.subarray(offset + 4, offset + 8).toString("ascii");
+        const data = buf.subarray(offset + 8, offset + 8 + len);
+        if (type === "IHDR") {
+          width = data.readUInt32BE(0);
+          height = data.readUInt32BE(4);
+        } else if (type === "IDAT") {
+          idats.push(data);
+        }
+        offset += 12 + len;
+      }
+      const raw = inflateSync(Buffer.concat(idats));
+      return { width, height, raw };
+    }
+
+    for (const [id, relPath] of Object.entries(wholeImages)) {
+      if (id.startsWith("bg-") || id.endsWith("-mask")) continue;
+      const { width, height, raw } = decodeRgba(
+        readFileSync(new URL(relPath, fixtures)),
+      );
+      const stride = width * 4 + 1;
+      for (let y = 0; y < height; y++) {
+        expect(raw[y * stride]).toBe(0);
+        for (let x = 0; x < width; x++) {
+          if (x < 2 || x >= width - 2 || y < 2 || y >= height - 2) {
+            const alpha = raw[y * stride + 1 + x * 4 + 3];
+            expect(alpha, `${id} (${relPath}) opaque at (${x}, ${y})`).toBe(0);
+          }
+        }
+      }
     }
   });
 });

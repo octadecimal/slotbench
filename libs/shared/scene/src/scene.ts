@@ -501,6 +501,11 @@ export const BuiltScene = SceneIdentity.extend({
               const hasPicture =
                 entry.variantId !== undefined ||
                 entry.shadowVariantId !== undefined;
+              if (!hasPicture && entry.tint === undefined) {
+                fail(
+                  `Look ${look.id} symbol ${entry.id} must have a picture or a tint`,
+                );
+              }
               if (hasPicture && entry.tint !== undefined) {
                 fail(
                   `Look ${look.id} symbol ${entry.id} cannot have both a picture and a tint`,
