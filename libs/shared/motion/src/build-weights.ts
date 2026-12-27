@@ -1,0 +1,173 @@
+import type { Point } from "@slotbench/scene";
+import type { Rig } from "./rig.js";
+import type { Silhouette } from "./build-silhouette.js";
+
+type Bone = Rig["bones"][number];
+type Weights = Rig["parts"][number]["mesh"]["vertices"][number][2];
+
+function segmentDistance(point: Point, a: Point, b: Point): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const length = Math.hypot(dx, dy);
+  if (!length) return Math.hypot(point.x - a.x, point.y - a.y);
+  const along = Math.max(
+    0,
+    Math.min(
+      length,
+      (point.x - a.x) * (dx / length) + (point.y - a.y) * (dy / length),
+    ),
+  );
+  return Math.hypot(
+    point.x - a.x - along * (dx / length),
+    point.y - a.y - along * (dy / length),
+  );
+}
+
+function field(shape: Silhouette, start: Point, tips: readonly Point[]) {
+  const { width, height } = shape.bounds;
+  const distance = new Float64Array(width * height).fill(-1);
+  const unit = 70;
+  const diagonal = 99;
+  const buckets: number[][] = Array.from({ length: diagonal + 1 }, () => []);
+  for (const pixel of shape.pixels) {
+    distance[pixel] = Infinity;
+    if (
+      tips.some(
+        (tip) =>
+          segmentDistance(shape.point(pixel), start, tip) <= Math.SQRT1_2,
+      )
+    ) {
+      distance[pixel] = 0;
+      buckets[0]!.push(pixel);
+    }
+  }
+  if (!buckets[0]!.length) {
+    const seed = shape.closest(start);
+    distance[seed] = 0;
+    buckets[0]!.push(seed);
+  }
+  let queued = buckets[0]!.length;
+  const visit = (pixel: number, steps: number) => {
+    if (steps >= distance[pixel]!) return;
+    distance[pixel] = steps;
+    buckets[steps % buckets.length]!.push(pixel);
+    queued++;
+  };
+  for (let step = 0; queued; step++) {
+    const bucket = buckets[step % buckets.length]!;
+    while (bucket.length) {
+      const pixel = bucket.pop()!;
+      queued--;
+      if (distance[pixel] !== step) continue;
+      const x = pixel % width;
+      const y = Math.floor(pixel / width);
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (
+            !(dx || dy) ||
+            x + dx < 0 ||
+            x + dx >= width ||
+            y + dy < 0 ||
+            y + dy >= height
+          )
+            continue;
+          visit(pixel + dy * width + dx, step + (dx && dy ? diagonal : unit));
+        }
+      }
+    }
+  }
+  return distance.map((steps) => steps / unit);
+}
+
+function tipPoints(bone: Bone, bones: readonly Bone[]) {
+  return bone.tip
+    ? [bone.tip]
+    : bones
+        .filter(({ parentId }) => parentId === bone.id)
+        .map(({ joint }) => joint);
+}
+
+export function findTips(
+  shape: Silhouette,
+  bones: readonly Bone[],
+  eligible: readonly Bone[],
+) {
+  const entries = eligible.map((bone) => {
+    const tips = tipPoints(bone, bones);
+    return {
+      bone,
+      tips,
+      distance: field(shape, bone.joint, [bone.tip ?? bone.joint]),
+    };
+  });
+  return new Map(
+    entries
+      .filter(({ tips }) => tips.length === 0)
+      .map(({ bone, distance }) => {
+        let tip = shape.closest(bone.joint);
+        let longest = 0;
+        for (const pixel of shape.pixels) {
+          const steps = distance[pixel]!;
+          if (!Number.isFinite(steps) || steps <= longest) continue;
+          if (entries.some(({ distance }) => distance[pixel]! < steps))
+            continue;
+          longest = steps;
+          tip = pixel;
+        }
+        return [bone.id, shape.point(tip)] as const;
+      }),
+  );
+}
+
+export function weightVertices(
+  shape: Silhouette,
+  points: readonly Point[],
+  bones: readonly Bone[],
+  eligible: readonly Bone[],
+): Weights[] {
+  return points.map(weightSampler(shape, bones, eligible));
+}
+
+export function weightSampler(
+  shape: Silhouette,
+  bones: readonly Bone[],
+  eligible: readonly Bone[],
+): (point: Point) => Weights {
+  if (eligible.length === 1) return () => [[eligible[0]!.id, 1]];
+  const { width, height } = shape.bounds;
+  const fields = eligible.map((bone) => {
+    const tips = tipPoints(bone, bones);
+    return { ...bone, tips, distance: field(shape, bone.joint, tips) };
+  });
+  const spread = Math.max(1, Math.max(width, height) / 13);
+  return (point) => {
+    const pixel = shape.closest(point);
+    const reached = fields.filter(({ distance }) =>
+      Number.isFinite(distance[pixel]),
+    );
+    const ranked = (reached.length ? reached : fields)
+      .map(({ id, joint, tips, distance }) => ({
+        id,
+        distance: reached.length
+          ? distance[pixel]!
+          : Math.min(...tips.map((tip) => segmentDistance(point, joint, tip))),
+      }))
+      .sort((a, b) => a.distance - b.distance)
+      .slice(0, 4);
+    const nearest = ranked[0]!.distance / spread;
+    const strengths = ranked.map(({ distance }) =>
+      Math.exp(nearest ** 2 - (distance / spread) ** 2),
+    );
+    const sum = strengths.reduce((total, weight) => total + weight, 0);
+    const rounded = strengths.map((weight) =>
+      Math.round((weight / sum) * 10_000),
+    );
+    rounded[0] =
+      rounded[0]! +
+      10_000 -
+      rounded.reduce((total, weight) => total + weight, 0);
+    return ranked.flatMap(({ id }, i): Weights =>
+      rounded[i]! > 0 ? [[id, rounded[i]! / 10_000]] : [],
+    );
+  };
+}

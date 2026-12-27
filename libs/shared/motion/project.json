@@ -50,7 +50,7 @@
       "dependsOn": ["^build"]
     },
     "test": {
-      "command": "vitest run && node --test compiled.test.mjs",
+      "command": "vitest run && node --test compiled.test.mjs mesh-quality.test.mjs",
       "cache": true,
       "inputs": ["motionCheck", "^default"],
       "outputs": [],
