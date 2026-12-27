@@ -7,6 +7,8 @@ export {
   DELIVERY_AVIF_OPTIONS,
   DELIVERY_WEBP_OPTIONS,
   encodeDeliveryVariants,
+  encodePackedPartsDeliveryVariants,
+  encodeSheetDeliveryVariants,
   type DeliveryVariants,
   type EncodedDeliverySize,
 } from "./delivery.js";

@@ -250,7 +250,7 @@ const cases = {
     runs: [...scenaria, 'other_projects'],
     checks: {
       scenaria: 'scenaria,scenaria-libs',
-      other_projects: 'shared-image-host',
+      other_projects: 'shared-image-host,shared-pictures',
     },
     rust: false,
   },
@@ -266,7 +266,7 @@ const cases = {
   },
   'the shared lint rule': {
     changes: { 'libs/shared/lint/src/product-boundaries.ts': edit }, runs: ['site', 'mechanaria', ...scenaria, ...studio, 'other_projects'],
-    checks: { site: 'site', scenaria: 'scenaria,scenaria-libs', workspace: 'emotiona-studio', other_projects: 'emotiona-consumer,hosted-app,login-pages,shared-image-host,shared-lint,shared-motion,shared-scene,shared-ui' }, rust: false,
+    checks: { site: 'site', scenaria: 'scenaria,scenaria-libs', workspace: 'emotiona-studio', other_projects: 'emotiona-consumer,hosted-app,login-pages,shared-image-host,shared-lint,shared-motion,shared-pictures,shared-scene,shared-ui' }, rust: false,
   },
   'a crate': {
     changes: { 'libs/emotiona/core/src/lib.rs': edit },
@@ -467,7 +467,7 @@ const cases = {
   'a push of a Scenaria library': { event: 'push', changes: { 'libs/scenaria/scene/index.ts': edit }, version: 'uncounted', runs: scenaria, ships: true },
   'a push of the shared image-host library': {
     event: 'push', changes: { 'libs/shared/image-host/src/client.ts': edit }, version: 'uncounted',
-    runs: [...scenaria, 'other_projects'], checks: { scenaria: 'scenaria,scenaria-libs', other_projects: 'shared-image-host' }, ships: true,
+    runs: [...scenaria, 'other_projects'], checks: { scenaria: 'scenaria,scenaria-libs', other_projects: 'shared-image-host,shared-pictures' }, ships: true,
   },
   "a push of the shared image-host library's documents": {
     event: 'push', changes: { 'libs/shared/image-host/README.md': edit }, version: 'uncounted', runs: [], ships: false,

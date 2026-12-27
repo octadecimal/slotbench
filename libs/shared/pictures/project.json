@@ -43,7 +43,11 @@
     "test": {
       "command": "vitest run && node --test routing.test.mjs",
       "cache": true,
-      "inputs": ["picturesCheck", "^default"],
+      "inputs": [
+        "picturesCheck",
+        "{workspaceRoot}/scripts/ci/route-table.mjs",
+        "^default"
+      ],
       "outputs": [],
       "options": { "cwd": "libs/shared/pictures" },
       "dependsOn": ["build"]

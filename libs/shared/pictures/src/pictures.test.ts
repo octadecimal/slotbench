@@ -13,6 +13,7 @@ import {
   ImageHostError,
   type ImageHostGraph,
 } from "@slotbench/image-host";
+import { buildRig } from "@slotbench/motion/build";
 import sharp from "sharp";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -27,11 +28,13 @@ import {
   cutPartsWithEffects,
   encodeDeliveryVariants,
   encodeModelPngOnBackdrop,
+  encodeSheetDeliveryVariants,
   extractBrightnessAlpha,
   FIND_PARTS_JOB,
   findParts,
   MAKE_FRAMES_JOB,
   makeFramesBurst,
+  makeFramesTurn,
   packCutParts,
   packFrameSheet,
   PAINT_IN_JOB,
@@ -879,6 +882,72 @@ describe("pure job builders and parsers", () => {
     expect(disjoint).toBe(true);
   });
 
+  it("cuts shadow and glow with an outline that has a hole and packed parts pass motion buildRig", () => {
+    const picData = new Uint8Array(8 * 8 * 4).fill(200);
+    const shadowData = new Uint8Array(8 * 8 * 4).fill(80);
+    const glowData = new Uint8Array(8 * 8 * 4).fill(240);
+    const holeMask = new Uint8Array(64);
+    for (let y = 1; y <= 6; y++) {
+      for (let x = 1; x <= 6; x++) {
+        if (x >= 3 && x <= 4 && y >= 3 && y <= 4) continue;
+        holeMask[y * 8 + x] = 255;
+      }
+    }
+    const cut = cutPartsWithEffects(
+      {
+        picture: { width: 8, height: 8, data: picData },
+        effects: {
+          shadow: { width: 8, height: 8, data: shadowData },
+          glow: { width: 8, height: 8, data: glowData },
+        },
+      },
+      [{ id: "ring", mask: holeMask }],
+    );
+    const ring = cut[0]!;
+    expect(ring.region).toEqual({ x: 1, y: 1, width: 6, height: 6 });
+    const holeLocalOff = (2 * 6 + 2) * 4 + 3;
+    expect(ring.picture.data[holeLocalOff]).toBe(0);
+    expect(ring.effects?.shadow.data[holeLocalOff]).toBe(0);
+    expect(ring.effects?.glow.data[holeLocalOff]).toBe(0);
+
+    const packed = packCutParts(cut);
+    expect(packed.parts[0]?.sourceRegion).toEqual(ring.region);
+
+    const rigBuild = buildRig({
+      target: { kind: "element", id: "ring_el" },
+      variant: {
+        id: "v1",
+        assetId: "p1",
+        sourceId: "s0",
+        crop: {
+          source: { width: 8, height: 8 },
+          region: { x: 0, y: 0, width: 8, height: 8 },
+          output: { width: 8, height: 8 },
+        },
+        pivot: { x: 4, y: 4 },
+        effects: { shadow: "s1", glow: "g1" },
+      },
+      picture: { width: 8, height: 8, data: picData },
+      effects: {
+        shadow: { width: 8, height: 8, data: shadowData },
+        glow: { width: 8, height: 8, data: glowData },
+      },
+      cuts: {
+        pictureId: "packed_p",
+        effects: { shadow: "packed_s", glow: "packed_g" },
+        parts: cut.map((part) => ({
+          id: part.id,
+          region: part.region,
+          picture: part.picture,
+          ...(part.effects ? { effects: part.effects } : {}),
+        })),
+      },
+    });
+    expect(rigBuild.rig.parts[0]?.packed?.region).toEqual(
+      packed.parts[0]?.packedRegion,
+    );
+  });
+
   it("encodes WebP and AVIF delivery variants at full and half size without mutating the original", async () => {
     const { rgba } = await makePng(16, 16, [180, 90, 40, 255]);
     const snapshot = Uint8Array.from(rgba);
@@ -892,6 +961,59 @@ describe("pure job builders and parsers", () => {
     expect(variants.full.avif.byteLength).toBeGreaterThan(0);
     expect(variants.half.webp.byteLength).toBeGreaterThan(0);
     expect(variants.half.avif.byteLength).toBeGreaterThan(0);
+  });
+
+  it("shrinks each sheet cell individually so an opaque cell never leaks into an empty neighbor and outer rows stay empty", async () => {
+    // 2 frames of 16x16: frame 0 opaque interior (with 2px transparent border -> 20x20 cell -> 10x10 half cell),
+    // frame 1 completely transparent (except 1 alpha pixel? No, frame 1 empty cell!)
+    // Actually packFrameSheet packs 2 frames into 2 columns x 1 row.
+    // Frame 0 has opaque 12x12 block in center; frame 1 has 1x1 pixel at center (so union trim is 12x12, cell 16x16, half cell 8x8).
+    const f0 = new Uint8Array(16 * 16 * 4);
+    for (let y = 2; y < 14; y++) {
+      for (let x = 2; x < 14; x++) {
+        const off = (y * 16 + x) * 4;
+        f0[off] = 255;
+        f0[off + 1] = 200;
+        f0[off + 2] = 100;
+        f0[off + 3] = 255;
+      }
+    }
+    const f1 = new Uint8Array(16 * 16 * 4); // completely empty frame 1
+    const sheet = packFrameSheet(
+      [
+        { width: 16, height: 16, data: f0 },
+        { width: 16, height: 16, data: f1 },
+      ],
+      { columns: 2, fps: 24, repeat: false },
+    );
+
+    const delivery = await encodeSheetDeliveryVariants({
+      width: sheet.width,
+      height: sheet.height,
+      data: sheet.rgba,
+      columns: sheet.columns,
+      rows: sheet.rows,
+      cellSize: sheet.cellSize,
+    });
+    const halfRaw = await sharp(delivery.half.webp)
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const hw = halfRaw.info.width;
+    const hh = halfRaw.info.height;
+    const halfCellW = hw / 2;
+
+    // Empty neighbor cell (column 1) must have alpha 0 everywhere
+    for (let y = 0; y < hh; y++) {
+      for (let x = halfCellW; x < hw; x++) {
+        expect(halfRaw.data[(y * hw + x) * 4 + 3]).toBe(0);
+      }
+    }
+    // Outer rows of half-size cell 0 must be empty (alpha 0)
+    for (let x = 0; x < halfCellW; x++) {
+      expect(halfRaw.data[x * 4 + 3]).toBe(0);
+      expect(halfRaw.data[((hh - 1) * hw + x) * 4 + 3]).toBe(0);
+    }
   });
 });
 
@@ -1018,6 +1140,21 @@ describe("host integration and Desktop CLI against loopback double", () => {
           "--host",
           dbl.origin,
         ],
+        [
+          "coin",
+          "--count",
+          "4",
+          "--width",
+          "16",
+          "--height",
+          "16",
+          "--frame-size",
+          "16",
+          "--out",
+          join(scratch, "out-coin"),
+          "--host",
+          dbl.origin,
+        ],
       ];
 
       for (const args of commands) {
@@ -1081,8 +1218,113 @@ describe("host integration and Desktop CLI against loopback double", () => {
         AbortSignal.timeout(5000),
       );
       expect(framesRes.job.id).toBe("make-frames");
+
+      const turnRes = await makeFramesTurn(
+        host,
+        {
+          prompt: "coin",
+          size: { width: 16, height: 16 },
+          frameSize: { width: 16, height: 16 },
+          count: 4,
+        },
+        AbortSignal.timeout(5000),
+      );
+      expect(turnRes.job.id).toBe("make-frames");
+      expect(turnRes.blend).toBe("normal");
+
+      const preAborted = new AbortController();
+      preAborted.abort();
+      await expect(
+        runPicturesCli(
+          [
+            "coin",
+            "--count",
+            "4",
+            "--width",
+            "16",
+            "--height",
+            "16",
+            "--out",
+            join(scratch, "out-abort"),
+            "--host",
+            dbl.origin,
+          ],
+          preAborted.signal,
+        ),
+      ).rejects.toThrow();
     } finally {
       await dbl.close();
+    }
+  });
+
+  it("checks every model of every job before uploading anything", async () => {
+    const cases: readonly {
+      model: string;
+      run: (
+        host: ReturnType<typeof createImageHost>,
+        rgba: Uint8Array,
+      ) => Promise<unknown>;
+    }[] = [
+      {
+        model: "flux1-dev-kontext_fp8_scaled.safetensors",
+        run: (host, rgba) =>
+          redrawNeutral(
+            host,
+            {
+              picture: { width: 16, height: 16, data: rgba },
+              moveParts: ["arm"],
+            },
+            AbortSignal.timeout(5000),
+          ),
+      },
+      {
+        model: "flux1-dev-fp8.safetensors",
+        run: (host, rgba) =>
+          paintIn(
+            host,
+            {
+              picture: { width: 16, height: 16, data: rgba },
+              mask: {
+                width: 16,
+                height: 16,
+                data: new Uint8Array(256).fill(255),
+              },
+              prompt: "fill",
+            },
+            AbortSignal.timeout(5000),
+          ),
+      },
+      {
+        model: "wan2.1_t2v_1.3B_fp16.safetensors",
+        run: (host) =>
+          makeFramesBurst(
+            host,
+            { prompt: "burst", size: { width: 16, height: 16 }, count: 2 },
+            AbortSignal.timeout(5000),
+          ),
+      },
+      {
+        model: "BiRefNet/BiRefNet-general.safetensors",
+        run: (host) =>
+          makeFramesTurn(
+            host,
+            { prompt: "coin", size: { width: 16, height: 16 }, count: 4 },
+            AbortSignal.timeout(5000),
+          ),
+      },
+    ];
+    for (const c of cases) {
+      const dbl = await startComfyDouble({ missingFiles: new Set([c.model]) });
+      try {
+        const host = createImageHost(dbl.origin);
+        const { rgba } = await makePng(16, 16, [255, 255, 255, 255]);
+        await expect(c.run(host, rgba)).rejects.toMatchObject({
+          kind: "missing_dependency",
+        });
+        expect(dbl.getSubmittedGraph()).toBeNull();
+      } finally {
+        await dbl.close();
+      }
     }
   });
 });

@@ -1,13 +1,21 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
+import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
-import { createImageHost, IMAGE_HOST_LIMITS } from "@slotbench/image-host";
+import {
+  createImageHost,
+  IMAGE_HOST_LIMITS,
+  ImageHostError,
+} from "@slotbench/image-host";
 import sharp from "sharp";
 import { z } from "zod";
-import { encodeDeliveryVariants } from "./delivery.js";
+import {
+  encodeDeliveryVariants,
+  encodeSheetDeliveryVariants,
+} from "./delivery.js";
 import { findParts, PART_SIDE_CONVENTION } from "./find-parts.js";
-import { makeFramesBurst } from "./make-frames.js";
+import { makeFramesBurst, makeFramesTurn } from "./make-frames.js";
 import { paintIn } from "./paint-in.js";
 import { redrawNeutral } from "./redraw-neutral.js";
 import type { MaskPicture, PixelPicture } from "./types.js";
@@ -29,6 +37,10 @@ export interface CliMemorySample {
   readonly vramFreeBeforeBytes: number | null;
   readonly vramFreeAfterBytes: number | null;
   readonly vramUsedDeltaBytes: number | null;
+  readonly highestSeenInSamplesBytes: number | null;
+  readonly sampleCount: number;
+  readonly failedSamples: number;
+  readonly note?: string;
 }
 
 export interface CliRunReport {
@@ -41,24 +53,104 @@ export interface CliRunReport {
   readonly files: readonly string[];
 }
 
-async function readVramStats(
-  hostOrigin: string,
+function validateCheckedOrigin(endpoint: string): URL {
+  if (
+    typeof endpoint !== "string" ||
+    endpoint.includes("\\") ||
+    !/^https?:\/\/[^/?#@\\\s]+\/?$/i.test(endpoint)
+  ) {
+    throw new ImageHostError("failed", "Expected a trusted image host origin");
+  }
+  const parsed = new URL(endpoint);
+  if (
+    !["http:", "https:"].includes(parsed.protocol) ||
+    parsed.username ||
+    parsed.password ||
+    parsed.pathname !== "/" ||
+    parsed.search ||
+    parsed.hash
+  ) {
+    throw new ImageHostError("failed", "Expected a trusted image host origin");
+  }
+  return new URL(parsed.origin);
+}
+
+async function readBoundedJson(
+  url: URL,
   signal: AbortSignal,
-): Promise<{ total: number | null; free: number | null }> {
+): Promise<unknown> {
+  const response = await fetch(url, {
+    signal,
+    redirect: "error",
+  });
+  if (!response.ok || !response.body) {
+    await response.body?.cancel();
+    throw new Error(`HTTP ${String(response.status)}`);
+  }
+  const limit = IMAGE_HOST_LIMITS.maxJsonBytes;
+  const contentLength = response.headers.get("content-length");
+  if (contentLength !== null && Number(contentLength) > limit) {
+    await response.body.cancel();
+    throw new Error("Memory sample exceeded 512 KiB limit");
+  }
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = response.body.getReader();
   try {
-    const response = await fetch(new URL("/system_stats", hostOrigin), {
-      signal,
-      redirect: "error",
-    });
-    if (!response.ok) return { total: null, free: null };
-    const parsed = SystemStatsSchema.safeParse(await response.json());
+    for (;;) {
+      const next = await reader.read();
+      if (next.done) break;
+      const chunk: unknown = next.value;
+      if (!(chunk instanceof Uint8Array)) {
+        await reader.cancel();
+        throw new Error("Unexpected stream chunk");
+      }
+      size += chunk.byteLength;
+      if (size > limit) {
+        await reader.cancel();
+        throw new Error("Memory sample exceeded 512 KiB limit");
+      }
+      chunks.push(chunk);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return JSON.parse(Buffer.concat(chunks, size).toString("utf8"));
+}
+
+async function readVramStats(
+  origin: URL,
+  signal: AbortSignal,
+): Promise<{
+  ok: boolean;
+  total: number | null;
+  free: number | null;
+  used: number | null;
+}> {
+  signal.throwIfAborted();
+  try {
+    const raw = await readBoundedJson(new URL("/system_stats", origin), signal);
+    const parsed = SystemStatsSchema.safeParse(raw);
     const dev = parsed.success ? parsed.data.devices?.[0] : undefined;
+    if (
+      dev?.vram_total === undefined ||
+      dev.vram_free === undefined ||
+      !Number.isFinite(dev.vram_total) ||
+      !Number.isFinite(dev.vram_free)
+    ) {
+      return { ok: false, total: null, free: null, used: null };
+    }
     return {
-      total: dev?.vram_total ?? null,
-      free: dev?.vram_free ?? null,
+      ok: true,
+      total: dev.vram_total,
+      free: dev.vram_free,
+      used: dev.vram_total - dev.vram_free,
     };
-  } catch {
-    return { total: null, free: null };
+  } catch (error: unknown) {
+    if (signal.aborted) {
+      throw error;
+    }
+    return { ok: false, total: null, free: null, used: null };
   }
 }
 
@@ -100,185 +192,293 @@ export async function runPicturesCli(
   argv: readonly string[],
   signal: AbortSignal = AbortSignal.timeout(900_000),
 ): Promise<CliRunReport> {
+  signal.throwIfAborted();
   const command = argv[0];
   const outDir = parseFlag(argv, "--out");
   const hostOrigin = parseFlag(argv, "--host") ?? "http://127.0.0.1:8188";
   if (!command || !outDir) {
     throw new Error(
-      "Usage: <redraw-neutral|find-parts|paint-in|make-frames> --out <dir> [--host <url>] [--input <png>] [--mask <png>]",
+      "Usage: <redraw-neutral|find-parts|paint-in|make-frames|coin> --out <dir> [--host <url>] [--input <png>] [--mask <png>] [--foreground <png>]",
     );
   }
 
+  const origin = validateCheckedOrigin(hostOrigin);
+  const host = createImageHost(origin.origin, { timeoutMs: 900_000 });
   await mkdir(outDir, { recursive: true });
-  const host = createImageHost(hostOrigin, { timeoutMs: 900_000 });
-  const beforeMem = await readVramStats(hostOrigin, signal);
+
+  let highestSeenInSamplesBytes: number | null = null;
+  let sampleCount = 0;
+  let failedSamples = 0;
+
+  const recordSample = (sample: { ok: boolean; used: number | null }): void => {
+    sampleCount++;
+    if (!sample.ok || sample.used === null) {
+      failedSamples++;
+      return;
+    }
+    if (
+      highestSeenInSamplesBytes === null ||
+      sample.used > highestSeenInSamplesBytes
+    ) {
+      highestSeenInSamplesBytes = sample.used;
+    }
+  };
+
+  const beforeMem = await readVramStats(origin, signal);
+  recordSample(beforeMem);
+
+  const samplerController = new AbortController();
+  const samplerSignal = AbortSignal.any([signal, samplerController.signal]);
+  const samplerLoop = (async () => {
+    while (!samplerSignal.aborted) {
+      try {
+        await delay(1000, undefined, { signal: samplerSignal });
+      } catch {
+        break;
+      }
+      if (samplerSignal.aborted) break;
+      const sample = await readVramStats(origin, samplerSignal);
+      recordSample(sample);
+    }
+  })();
+
   const startedAt = performance.now();
   const files: string[] = [];
   let jobId: string;
   let jobVersion: number;
   let promptId: string;
 
-  if (command === "redraw-neutral") {
-    const inputPath = parseFlag(argv, "--input");
-    if (!inputPath) throw new Error("redraw-neutral requires --input <png>");
-    const picture = await readDecodedPicture(inputPath);
-    const partsRaw =
-      parseFlag(argv, "--parts") ??
-      "head,left arm,right arm,left leg,right leg,tail";
-    const result = await redrawNeutral(
-      host,
-      {
-        picture,
-        moveParts: partsRaw
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean),
-      },
-      signal,
-    );
-    jobId = result.job.id;
-    jobVersion = result.job.version;
-    promptId = result.promptId;
-    for (const candidate of result.candidates) {
-      const name = `redraw-seed-${String(candidate.seed)}.png`;
-      await writeFile(join(outDir, name), candidate.picture.bytes);
-      files.push(name);
-    }
-  } else if (command === "find-parts") {
-    const inputPath = parseFlag(argv, "--input");
-    if (!inputPath) throw new Error("find-parts requires --input <png>");
-    const picture = await readDecodedPicture(inputPath);
-    const fgPath = parseFlag(argv, "--foreground");
-    const foregroundMask = fgPath ? await readDecodedMask(fgPath) : undefined;
-    if (
-      foregroundMask &&
-      (foregroundMask.width !== picture.width ||
-        foregroundMask.height !== picture.height)
-    ) {
-      throw new Error(
-        `Foreground mask dimensions (${String(foregroundMask.width)}x${String(foregroundMask.height)}) do not match picture dimensions (${String(picture.width)}x${String(picture.height)})`,
+  try {
+    if (command === "redraw-neutral") {
+      const inputPath = parseFlag(argv, "--input");
+      if (!inputPath) throw new Error("redraw-neutral requires --input <png>");
+      const picture = await readDecodedPicture(inputPath);
+      const partsRaw =
+        parseFlag(argv, "--parts") ??
+        "head,left arm,right arm,left leg,right leg,tail";
+      const result = await redrawNeutral(
+        host,
+        {
+          picture,
+          moveParts: partsRaw
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean),
+        },
+        signal,
       );
-    }
-    const partsRaw =
-      parseFlag(argv, "--parts") ??
-      "head,torso,left-arm,right-arm,left-leg,right-leg,tail";
-    const queries = partsRaw
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .map((name) => ({ name }));
-    const result = await findParts(
-      host,
-      {
-        picture,
-        parts: queries,
-        sideConvention: PART_SIDE_CONVENTION,
-        ...(foregroundMask ? { foregroundMask } : {}),
-      },
-      signal,
-    );
-    jobId = result.job.id;
-    jobVersion = result.job.version;
-    promptId = result.promptId;
-    for (const part of result.parts) {
-      const name = `part-${part.name}.png`;
-      const buf = await sharp(part.claimedMask, {
-        raw: { width: picture.width, height: picture.height, channels: 1 },
+      jobId = result.job.id;
+      jobVersion = result.job.version;
+      promptId = result.promptId;
+      for (const candidate of result.candidates) {
+        const name = `redraw-seed-${String(candidate.seed)}.png`;
+        await writeFile(join(outDir, name), candidate.picture.bytes);
+        files.push(name);
+      }
+    } else if (command === "find-parts") {
+      const inputPath = parseFlag(argv, "--input");
+      if (!inputPath) throw new Error("find-parts requires --input <png>");
+      const picture = await readDecodedPicture(inputPath);
+      const fgPath = parseFlag(argv, "--foreground");
+      const foregroundMask = fgPath ? await readDecodedMask(fgPath) : undefined;
+      if (
+        foregroundMask &&
+        (foregroundMask.width !== picture.width ||
+          foregroundMask.height !== picture.height)
+      ) {
+        throw new Error(
+          `Foreground mask dimensions (${String(foregroundMask.width)}x${String(foregroundMask.height)}) do not match picture dimensions (${String(picture.width)}x${String(picture.height)})`,
+        );
+      }
+      const partsRaw =
+        parseFlag(argv, "--parts") ??
+        "head,torso,left-arm,right-arm,left-leg,right-leg,tail";
+      const queries = partsRaw
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .map((name) => ({ name }));
+      const result = await findParts(
+        host,
+        {
+          picture,
+          parts: queries,
+          sideConvention: PART_SIDE_CONVENTION,
+          ...(foregroundMask ? { foregroundMask } : {}),
+        },
+        signal,
+      );
+      jobId = result.job.id;
+      jobVersion = result.job.version;
+      promptId = result.promptId;
+      for (const part of result.parts) {
+        const name = `part-${part.name}.png`;
+        const buf = await sharp(part.claimedMask, {
+          raw: { width: picture.width, height: picture.height, channels: 1 },
+        })
+          .png()
+          .toBuffer();
+        await writeFile(join(outDir, name), buf);
+        files.push(name);
+      }
+    } else if (command === "paint-in") {
+      const inputPath = parseFlag(argv, "--input");
+      const maskPath = parseFlag(argv, "--mask");
+      if (!inputPath || !maskPath) {
+        throw new Error("paint-in requires --input <png> and --mask <png>");
+      }
+      const picture = await readDecodedPicture(inputPath);
+      const mask = await readDecodedMask(maskPath);
+      if (mask.width !== picture.width || mask.height !== picture.height) {
+        throw new Error(
+          `Mask dimensions (${String(mask.width)}x${String(mask.height)}) do not match picture dimensions (${String(picture.width)}x${String(picture.height)})`,
+        );
+      }
+      const prompt =
+        parseFlag(argv, "--prompt") ??
+        "Continue the adjacent clothing fabric and shading behind the removed part.";
+      const result = await paintIn(
+        host,
+        {
+          picture,
+          mask,
+          prompt,
+        },
+        signal,
+      );
+      jobId = result.job.id;
+      jobVersion = result.job.version;
+      promptId = result.promptId;
+      const outPng = await sharp(result.rgba, {
+        raw: {
+          width: result.size.width,
+          height: result.size.height,
+          channels: 4,
+        },
       })
         .png()
         .toBuffer();
-      await writeFile(join(outDir, name), buf);
-      files.push(name);
-    }
-  } else if (command === "paint-in") {
-    const inputPath = parseFlag(argv, "--input");
-    const maskPath = parseFlag(argv, "--mask");
-    if (!inputPath || !maskPath) {
-      throw new Error("paint-in requires --input <png> and --mask <png>");
-    }
-    const picture = await readDecodedPicture(inputPath);
-    const mask = await readDecodedMask(maskPath);
-    if (mask.width !== picture.width || mask.height !== picture.height) {
-      throw new Error(
-        `Mask dimensions (${String(mask.width)}x${String(mask.height)}) do not match picture dimensions (${String(picture.width)}x${String(picture.height)})`,
+      await writeFile(join(outDir, "paint-in.png"), outPng);
+      files.push("paint-in.png");
+    } else if (command === "make-frames") {
+      const count = Number(parseFlag(argv, "--count") ?? "16");
+      const fpsArg = parseFlag(argv, "--fps");
+      const width = Number(parseFlag(argv, "--width") ?? "320");
+      const height = Number(parseFlag(argv, "--height") ?? "320");
+      const prompt =
+        parseFlag(argv, "--prompt") ??
+        "A single stylized fantasy arcade fire explosion effect on a perfectly pure black background. Static front view, locked camera, centered and contained in frame.";
+      const result = await makeFramesBurst(
+        host,
+        {
+          prompt,
+          size: { width, height },
+          count,
+          ...(fpsArg !== undefined ? { fps: Number(fpsArg) } : {}),
+        },
+        signal,
       );
-    }
-    const prompt =
-      parseFlag(argv, "--prompt") ??
-      "Continue the adjacent clothing fabric and shading behind the removed part.";
-    const result = await paintIn(
-      host,
-      {
-        picture,
-        mask,
-        prompt,
-      },
-      signal,
-    );
-    jobId = result.job.id;
-    jobVersion = result.job.version;
-    promptId = result.promptId;
-    const outPng = await sharp(result.rgba, {
-      raw: {
-        width: result.size.width,
-        height: result.size.height,
-        channels: 4,
-      },
-    })
-      .png()
-      .toBuffer();
-    await writeFile(join(outDir, "paint-in.png"), outPng);
-    files.push("paint-in.png");
-  } else if (command === "make-frames") {
-    const count = Number(parseFlag(argv, "--count") ?? "16");
-    const fps = Number(parseFlag(argv, "--fps") ?? "24");
-    const width = Number(parseFlag(argv, "--width") ?? "320");
-    const height = Number(parseFlag(argv, "--height") ?? "320");
-    const prompt =
-      parseFlag(argv, "--prompt") ??
-      "A single stylized fantasy arcade fire explosion effect on a perfectly pure black background. Static front view, locked camera, centered and contained in frame.";
-    const result = await makeFramesBurst(
-      host,
-      {
-        prompt,
-        size: { width, height },
-        count,
-        fps,
-      },
-      signal,
-    );
-    jobId = result.job.id;
-    jobVersion = result.job.version;
-    promptId = result.promptId;
-    const sheetPng = await sharp(result.rgba, {
-      raw: { width: result.width, height: result.height, channels: 4 },
-    })
-      .png()
-      .toBuffer();
-    await writeFile(join(outDir, "frames-sheet.png"), sheetPng);
-    files.push("frames-sheet.png");
+      jobId = result.job.id;
+      jobVersion = result.job.version;
+      promptId = result.promptId;
+      const sheetPng = await sharp(result.rgba, {
+        raw: { width: result.width, height: result.height, channels: 4 },
+      })
+        .png()
+        .toBuffer();
+      await writeFile(join(outDir, "frames-sheet.png"), sheetPng);
+      files.push("frames-sheet.png");
 
-    const delivery = await encodeDeliveryVariants({
-      width: result.width,
-      height: result.height,
-      data: result.rgba,
-    });
-    await writeFile(join(outDir, "frames-sheet-full.webp"), delivery.full.webp);
-    await writeFile(join(outDir, "frames-sheet-full.avif"), delivery.full.avif);
-    await writeFile(join(outDir, "frames-sheet-half.webp"), delivery.half.webp);
-    await writeFile(join(outDir, "frames-sheet-half.avif"), delivery.half.avif);
-    files.push(
-      "frames-sheet-full.webp",
-      "frames-sheet-full.avif",
-      "frames-sheet-half.webp",
-      "frames-sheet-half.avif",
-    );
-  } else {
-    throw new Error(`Unknown command: ${command}`);
+      const delivery = await encodeSheetDeliveryVariants({
+        width: result.width,
+        height: result.height,
+        data: result.rgba,
+        columns: result.columns,
+        rows: result.rows,
+        cellSize: result.cellSize,
+      });
+      await writeFile(
+        join(outDir, "frames-sheet-full.webp"),
+        delivery.full.webp,
+      );
+      await writeFile(
+        join(outDir, "frames-sheet-full.avif"),
+        delivery.full.avif,
+      );
+      await writeFile(
+        join(outDir, "frames-sheet-half.webp"),
+        delivery.half.webp,
+      );
+      await writeFile(
+        join(outDir, "frames-sheet-half.avif"),
+        delivery.half.avif,
+      );
+      files.push(
+        "frames-sheet-full.webp",
+        "frames-sheet-full.avif",
+        "frames-sheet-half.webp",
+        "frames-sheet-half.avif",
+      );
+    } else if (command === "coin") {
+      const count = Number(parseFlag(argv, "--count") ?? "12");
+      const fpsArg = parseFlag(argv, "--fps");
+      const width = Number(parseFlag(argv, "--width") ?? "768");
+      const height = Number(parseFlag(argv, "--height") ?? "768");
+      const side = Number(parseFlag(argv, "--frame-size") ?? "64");
+      const prompt =
+        parseFlag(argv, "--prompt") ??
+        "A single round thick gold casino coin seen perfectly face-on, embossed original eight-point sun in relief, bright metallic highlights and ridged rim, isolated on a uniform flat dark slate background.";
+      const result = await makeFramesTurn(
+        host,
+        {
+          prompt,
+          size: { width, height },
+          frameSize: { width: side, height: side },
+          count,
+          ...(fpsArg !== undefined ? { fps: Number(fpsArg) } : {}),
+        },
+        signal,
+      );
+      jobId = result.job.id;
+      jobVersion = result.job.version;
+      promptId = result.promptId;
+      const sheetPng = await sharp(result.rgba, {
+        raw: { width: result.width, height: result.height, channels: 4 },
+      })
+        .png()
+        .toBuffer();
+      await writeFile(join(outDir, "coin-sheet.png"), sheetPng);
+      files.push("coin-sheet.png");
+
+      const delivery = await encodeDeliveryVariants({
+        width: result.width,
+        height: result.height,
+        data: result.rgba,
+      });
+      await writeFile(join(outDir, "coin-sheet-full.webp"), delivery.full.webp);
+      await writeFile(join(outDir, "coin-sheet-full.avif"), delivery.full.avif);
+      await writeFile(join(outDir, "coin-sheet-half.webp"), delivery.half.webp);
+      await writeFile(join(outDir, "coin-sheet-half.avif"), delivery.half.avif);
+      files.push(
+        "coin-sheet-full.webp",
+        "coin-sheet-full.avif",
+        "coin-sheet-half.webp",
+        "coin-sheet-half.avif",
+      );
+    } else {
+      throw new Error(`Unknown command: ${command}`);
+    }
+  } finally {
+    samplerController.abort();
+    await samplerLoop;
   }
 
+  signal.throwIfAborted();
   const durationMs = Math.round(performance.now() - startedAt);
-  const afterMem = await readVramStats(hostOrigin, signal);
+  const afterMem = await readVramStats(origin, signal);
+  recordSample(afterMem);
+  signal.throwIfAborted();
+
   const vramUsedDeltaBytes =
     beforeMem.free !== null && afterMem.free !== null
       ? beforeMem.free - afterMem.free
@@ -295,6 +495,14 @@ export async function runPicturesCli(
       vramFreeBeforeBytes: beforeMem.free,
       vramFreeAfterBytes: afterMem.free,
       vramUsedDeltaBytes,
+      highestSeenInSamplesBytes,
+      sampleCount,
+      failedSamples,
+      ...(failedSamples > 0
+        ? {
+            note: `${String(failedSamples)} of ${String(sampleCount)} memory samples failed`,
+          }
+        : {}),
     },
     files,
   };
