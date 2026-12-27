@@ -93,7 +93,7 @@ function corrected(input: LayersInput, layer: RepairLayer, size: Dimensions, { k
       frame: extended(frame, own, mark(own), withoutForeground({ concept: input.concept, foreground: front, background, frame })) };
   }
 
-  const before = scale(input.reelMask, size, 1), reel = tidyReels(mark(before), before, size), reelMask = picture(reel);
+  const before = scale(input.reelMask, size, 1), reel = tidyReels(mark(before), before, { keep, remove }, size), reelMask = picture(reel);
   const changed = reel.map((value, i) => value === before[i] ? 0 : 1);
   const bare = withoutForeground({ concept: input.concept, foreground: input.foreground, background, frame });
   let repaired: LayersInput = { ...input, reelMask };

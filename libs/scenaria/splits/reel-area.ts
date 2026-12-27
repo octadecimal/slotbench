@@ -27,28 +27,31 @@ function addedHole(reel: Mask, old: Mask, size: Dimensions) {
   return holes.some((value, i) => value && !kept[i]);
 }
 
+/** Where the artist painted, also where that changed nothing. */
+type Painted = { keep: Mask; remove: Mask };
+
 /**
  * The marked mask without the scraps that a stroke along an uneven edge leaves: slivers that Remove cut off, and
- * gaps that Keep closed in. It never undoes a mark, so a stroke in the wrong place is refused with its
- * reason instead.
+ * gaps that Keep closed in. It never undoes a mark, so what can't be both tidy and as marked is refused with
+ * its reason instead.
  */
-export function tidyReels(marked: Mask, before: Mask, size: Dimensions): Mask {
-  const tidy = withoutScraps(marked, before, size), old = holesOf(before, size);
+export function tidyReels(marked: Mask, before: Mask, painted: Painted, size: Dimensions): Mask {
+  const tidy = withoutScraps(marked, before, painted, size), old = holesOf(before, size);
   if (!addedHole(tidy, old, size)) return tidy;
   // A Remove stroke just inside the edge leaves a thin strip that is still joined at its ends. It goes too.
   const depth = scrapDepth(size), area = least(marked, 128), wide = grow(shrink(area, size, depth), size, depth);
   const strip = connectedTo(area.map((value, i) => value && !wide[i] && marked[i] === before[i] ? 1 : 0),
     grow(marked.map((value, i) => value < before[i]! ? 1 : 0), size, 2), size);
   const around = grow(strip, size, 3);
-  const cut = withoutScraps(marked.map((value, i) => around[i] && !wide[i] && value <= before[i]! ? 0 : value), before, size);
+  const cut = withoutScraps(marked.map((value, i) => around[i] && !wide[i] && !painted.keep[i] ? 0 : value), before, painted, size);
   return addedHole(cut, old, size) ? tidy : cut;
 }
 
-function withoutScraps(marked: Mask, before: Mask, size: Dimensions): Mask {
+function withoutScraps(marked: Mask, before: Mask, { keep, remove }: Painted, size: Dimensions): Mask {
   const depth = scrapDepth(size);
-  const kept = marked.map((value, i) => value > before[i]! ? 1 : 0), removed = marked.map((value, i) => value < before[i]! ? 1 : 0);
+  const removed = marked.map((value, i) => value < before[i]! ? 1 : 0);
   const most = least(before, 128).reduce((sum, value) => sum + value, 0) / 100;
-  /** The thin or small parts of a mask beside the marks that made them, without those the other marks are part of. */
+  /** The thin or small parts of a mask beside the changes that made them, without those that a mark asked for. */
   const scraps = (mask: Mask, made: Mask, meant: Mask) => {
     if (!mask.includes(1) || !made.includes(1)) return new Uint8Array(mask.length);
     const { labels, sizes } = parts(mask, size);
@@ -61,25 +64,26 @@ function withoutScraps(marked: Mask, before: Mask, size: Dimensions): Mask {
     if (sizes.some((_, label) => large(label))) for (const label of at(shrink(mask, size, depth))) if (large(label)) found[label] = false;
     return mask.map((_, i) => found[labels[i]!] ? 1 : 0);
   };
-  const loose = scraps(least(marked, 128), removed, kept);
+  const loose = scraps(least(marked, 128), removed, keep);
   let reel = marked.map((value, i) => loose[i] ? 0 : value);
   // A soft edge goes with what it was the edge of.
   if (removed.includes(1)) {
     const clear = grow(least(reel, 128), size, 3);
-    const faint = connectedTo(reel.map((value, i) => value && !clear[i] && !kept[i] ? 1 : 0), grow(removed, size, 3), size);
+    const faint = connectedTo(reel.map((value, i) => value && !clear[i] && !keep[i] ? 1 : 0), grow(removed, size, 3), size);
     reel = reel.map((value, i) => faint[i] ? 0 : value);
   }
   // Filling a gap can close in a dim spot beside it, so look again until there is none.
   for (;;) {
-    const gaps = scraps(holesOf(reel, size), reel.map((value, i) => value > before[i]! ? 1 : 0), removed);
+    const gaps = scraps(holesOf(reel, size), reel.map((value, i) => value > before[i]! ? 1 : 0), remove);
     if (!gaps.includes(1)) return reel;
     const filled = grow(gaps, size, 1);
-    reel = reel.map((value, i) => gaps[i] || (filled[i] && value >= 128) ? 255 : value);
+    reel = reel.map((value, i) => gaps[i] || (filled[i] && value >= 128 && !remove[i]) ? 255 : value);
   }
 }
 
 /**
- * Whether the marks took the reel area out through the frame. A column or row counts where the frame stood on the
+ * Whether the marks took the reel area out through the frame. One that is closed around the reel area tells what is
+ * outside. Where the Foreground hides part of it, it doesn't. Then a column or row counts where the frame stood on the
  * way out before and nothing of it is left, by how far the reel area now goes past the frame's last pixel. Where
  * the Foreground hides the frame, nobody knows where it ends, so what is behind the Foreground doesn't count.
  * Nor do a few pixels, because the frame may be open or thin in places.
@@ -89,6 +93,14 @@ function breaksOut(before: LayersInput, was: Mask, is: Mask, size: Dimensions) {
   const { width, height } = size, depth = scrapDepth(size);
   const own = least(scale(before.frame.coverage, size, 1), 128);
   // The split adds a thin strip along the reel area, which is no rail. The Frame can go on under the symbols.
+  const beside = grow(least(was, 1), size, 6), enclosed = fillHoles(own.map((value, i) => value && !beside[i] ? 1 : 0), size);
+  if (was.every((value, i) => value < 128 || enclosed[i])) {
+    // The frame is closed around the reel area, so only the soft edge of a mark can be past it. A frame can reach the
+    // edge of the picture. Going out there would still cut it open.
+    const inside = fillHoles(own, size).map((value, i) => value && i >= width && i < width * (height - 1) && i % width && (i + 1) % width ? 1 : 0);
+    const rim = grow(inside, size, 1);
+    return is.some((value, i) => value > was[i]! && !inside[i] && (value >= 128 || !rim[i]));
+  }
   const outside = own.map((value, i) => value && was[i]! < 128 ? 1 : 0);
   const rail = grow(shrink(outside, size, depth), size, depth).map((value, i) => value && outside[i] ? 1 : 0);
   const hidden = least(scale(before.foreground, size, 1), 128);

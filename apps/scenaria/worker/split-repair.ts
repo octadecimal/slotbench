@@ -1,7 +1,7 @@
 import { artworkStore, getArtwork } from '../../../libs/scenaria/artwork/index.ts';
 import { splitLayers } from '../../../libs/scenaria/concept-layers/index.ts';
 import { RepairSplit } from '../../../libs/scenaria/contracts/index.ts';
-import { appendChat, publishResult } from '../../../libs/scenaria/jobs/index.ts';
+import { appendChat, publishResult, savedSplits } from '../../../libs/scenaria/jobs/index.ts';
 import type { openDatabase, Snapshot } from '../../../libs/scenaria/persistence/src/index.ts';
 import { currentClaim, type Decision, type Job } from '../../../libs/scenaria/queue/index.ts';
 import { checkReels } from '../../../libs/scenaria/scene/index.ts';
@@ -30,7 +30,11 @@ export function repairHandler(db: ReturnType<typeof openDatabase>, root: string)
     if (layer === 'reels') {
       const mask = input.reelMask.pixels;
       if (!mask.some(value => value >= 128)) return { kind: 'blocked', message: 'The marks leave no reel area.' };
-      const fault = reelAreaFault(saved.input, input);
+      // Measured from the split itself, or one correction after another could take the reel area out of the frame.
+      const split = db.read(tx => savedSplits(tx, projectId)).find(({ id }) => id === of)!;
+      const first = shown === split ? saved : await savedPictures(() => readSplit(store, projectId, split));
+      if (!first) return { kind: 'blocked', reason: 'invalid_artwork' };
+      const fault = reelAreaFault(first.input, input);
       if (fault) return { kind: 'blocked', message: fault };
       const rest = checkReels({ grid, size, mask }), middle = checkReels({ grid, size, mask, offset: .5 });
       if (!rest.passes || !middle.passes) return { kind: 'blocked', message: 'The reel area wouldn’t cut the symbols cleanly there.' };

@@ -13,6 +13,7 @@ import { checkReels, swapTo } from '../../../libs/scenaria/scene/index.ts';
 import { readPicture } from '../../../libs/scenaria/splits/index.ts';
 import type { SavedSplit } from '../../../libs/scenaria/splits/saved.ts';
 import { RepairRefused, repairSplit } from '../../../libs/scenaria/splits/repair-request.ts';
+import { RecoveryError, validateRepair } from '../hosted/links.ts';
 import { backupPoint, restorePoint, validateInventory, type PrivateStore } from '../hosted/recovery.ts';
 import { renderBuild } from '../worker/build.ts';
 import { builtScene, splitSetup, splitSize as size, type SplitSetup } from './split-setup.ts';
@@ -173,6 +174,8 @@ void test('a corrected reel area stays one whole opening inside the frame', asyn
     ['a speck above the frame', stroke('keep', 2, [290, 30]), /in separate parts/],
     ['a thin line well inside', stroke('remove', 2, [200, 100], [380, 100]), /a hole in the reel area/],
     ['a way out over the rail', stroke('keep', 8, [290, 85], [290, 20]), /break through the frame\. Leave some of the frame/],
+    ['a narrow way out over the rail', stroke('keep', 8, [290, 85], [290, 51]), /break through the frame\. Leave some of the frame/],
+    ['a thin line out over the rail', stroke('keep', 1, [290, 85], [290, 40]), /break through the frame\. Leave some of the frame/],
     ['the whole width of the rail', stroke('keep', 14, [290, 80], [290, 56]), /break through the frame\. Leave some of the frame/],
   ];
   for (const [name, mark, reason] of stops) {
@@ -194,6 +197,37 @@ void test('a corrected reel area stays one whole opening inside the frame', asyn
   }
   // What was cut off can be filled in the same correction.
   await r.correct('reels', stroke('keep', 4, [200, 62], [380, 62]), stroke('keep', 6, [200, 70], [380, 70]));
+});
+
+void test('corrections one after another don’t take the reel area out of the frame', async t => {
+  const { f, r } = await ready(t), [split] = f.db.read(tx => savedSplits(tx, f.projectId)), was = await look(f, split!);
+  let refused = 0;
+  for (let y = 70; y > 30; y -= 6) {
+    const { job, result } = await r.finish(r.ask('reels', [stroke('keep', 5, [290, y + 12], [290, y])]));
+    if (result?.kind !== 'repair') {
+      assert.equal(job.state, 'blocked');
+      assert.match(f.said()!, /break through the frame/);
+      refused++;
+      continue;
+    }
+    r.edit(r.use(result.repaired.id));
+    const is = await look(f, result.repaired);
+    for (let row = 0; row < 76; row++) if (is.mask[row * size.width + 290]! >= 128) assert.ok(was.at('frame', 290, row)[3]! >= 128, `row ${row} after ${y}`);
+  }
+  assert.ok(refused > 2);
+});
+
+void test('a mark is never undone without saying so', async t => {
+  const { f, r } = await ready(t);
+  const stops: [string, Marks, RegExp][] = [
+    ['a Keep line inside what Remove cut off', [stroke('remove', 2, [180, 83], [380, 83]), stroke('keep', 2, [240, 79], [350, 79])], /in separate parts\. Join them with Keep/],
+    ['a Remove spot in what Keep closed in', [stroke('keep', 2, [280, 77], [280, 57], [300, 57], [300, 77]), stroke('remove', 2, [290, 62])], /a hole in the reel area\. Fill it with Keep/],
+  ];
+  for (const [name, marks, reason] of stops) {
+    const { job } = await r.finish(r.ask('reels', marks));
+    assert.equal(job.state, 'blocked', name);
+    assert.match(f.said()!, reason, name);
+  }
 });
 
 void test('what a smaller opening gives up moves with a Frame that has no Panel', async t => {
@@ -304,7 +338,6 @@ void test('a correction is applied only while its own split is shown, and Histor
   const wrong = /Corrected split does not match its job/;
   const setMask = `UPDATE job_results SET result=json_set(result,'$.repaired.input.reelMask',?) WHERE result ->> '$.repaired.id'='${spare.id}'`;
   const damages: [string, string, string, RegExp?][] = [
-    ['its split’s mask', setMask, r.list().splits[0]!.maskId],
     ['another correction’s mask', setMask, second.repaired.input.reelMask, wrong],
     ['no Frame, though its split has one', `UPDATE job_results SET result=json_remove(result,'$.repaired.layers.frame','$.repaired.input.frame')
       WHERE result ->> '$.repaired.id'=?`, spare.id, wrong],
@@ -317,6 +350,19 @@ void test('a correction is applied only while its own split is shown, and Histor
     ['the record of a layer', 'DELETE FROM artwork_variants WHERE id=?', second.repaired.layers.frame!],
     ['its result', `DELETE FROM job_results WHERE result ->> '$.repaired.id'=?`, repaired.id],
   ];
+  // The scene has shown its split's own mask, so History refuses that one too, before this check.
+  const shared = join(target, 'shared.sqlite');
+  await copyFile(file, shared);
+  open(shared, db => {
+    const check = () => db.read(tx => {
+      const id = String(tx.get(`SELECT job FROM job_results WHERE result ->> '$.repaired.id'=?`, spare.id)!.job), { result } = readJob(tx, f.projectId, id);
+      assert.ok(result?.kind === 'repair');
+      validateRepair(tx, getJob(tx, f.projectId, id)!, result);
+    });
+    check();
+    db.write(tx => tx.run(setMask, r.list().splits[0]!.maskId));
+    assert.throws(check, RecoveryError);
+  });
   for (const [name, sql, value, reason] of damages) {
     const copy = join(target, 'damaged.sqlite');
     await copyFile(file, copy);
