@@ -1,6 +1,16 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { buttonClassName } from '@slotbench/ui/button';
+import { MenuDivider } from '@slotbench/ui/menu';
 import { Button, Divider, FieldError } from '../../../libs/scenaria/ui/index.tsx';
 import { tour } from './tours/controls.ts';
+
+function useMedia(query: string) {
+  const [media] = useState(() => matchMedia(query));
+  return useSyncExternalStore(listener => {
+    media.addEventListener('change', listener);
+    return () => media.removeEventListener('change', listener);
+  }, () => media.matches);
+}
 
 type Side = 'Chat' | 'Inspector';
 
@@ -36,9 +46,16 @@ export function WorkbenchSection({ label, count, children, open, onToggle }: {
   </>;
 }
 
+type AccountControls = ReactNode | { bar: ReactNode; menu: ReactNode };
+
+function isAccountPair(value: AccountControls): value is { bar: ReactNode; menu: ReactNode } {
+  return typeof value === 'object' && value !== null && 'bar' in value && 'menu' in value;
+}
+
 type WorkbenchProps = {
   identity: ReactNode;
   status: ReactNode;
+  account?: AccountControls;
   toolbar: ReactNode;
   chat: ReactNode;
   chatHeader?: ReactNode;
@@ -65,13 +82,19 @@ function isField(target: EventTarget | null) {
 }
 
 export function Workbench({
-  identity, status, toolbar, chat, chatHeader, chatTop, chatFooter, chatRail, canvas, inspector, inspectorAttention, inspectorFooter,
+  identity, status, account, toolbar, chat, chatHeader, chatTop, chatFooter, chatRail, canvas, inspector, inspectorAttention, inspectorFooter,
   actionError, sceneActions, selection, onEscape, onUndo, onReviewControlsReady, destination, keepChatDuringReview,
 }: WorkbenchProps) {
   const prefix = useId();
   const root = useRef<HTMLDivElement>(null);
   const activeScene = useRef<HTMLElement>(null);
   const toolsMenu = useRef<HTMLDetailsElement>(null);
+  const barAccount = useRef<HTMLSpanElement>(null);
+  const accountFocus = useRef<'bar' | 'menu'>(undefined);
+  const phone = useMedia('(max-width: 640px)');
+  const wasPhone = useRef(phone);
+  const accountBar = isAccountPair(account) ? account.bar : account;
+  const accountMenu = isAccountPair(account) ? account.menu : account;
   const previousAttention = useRef<{ reason: WorkbenchProps['inspectorAttention']; narrow: boolean }>(null);
   const lastControl = useRef<Partial<Record<Side, HTMLElement>>>({});
   const focusRequest = useRef<{ side: Side; restore: boolean; find?: boolean }>(null);
@@ -163,6 +186,21 @@ export function Workbench({
     document.addEventListener('click', outside);
     return () => document.removeEventListener('click', outside);
   }, [narrow]);
+
+  useLayoutEffect(() => {
+    const previousPhone = wasPhone.current;
+    wasPhone.current = phone;
+    if (previousPhone !== phone) {
+      if (phone && accountFocus.current === 'bar') {
+        toolsMenu.current?.querySelector<HTMLElement>('summary')?.focus({ preventScroll: true });
+        accountFocus.current = undefined;
+      } else if (!phone && accountFocus.current === 'menu') {
+        if (toolsMenu.current) toolsMenu.current.open = false;
+        barAccount.current?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
+        accountFocus.current = 'bar';
+      }
+    }
+  }, [phone]);
 
   useLayoutEffect(() => {
     const resize = resizing.current;
@@ -264,7 +302,7 @@ export function Workbench({
         }}>
         <header className="workbench-pane-header">
           <h2>{side}</h2>{header}
-          <Button tone="quiet" className="workbench-collapse" aria-label={'Collapse ' + side}
+          <Button tone="quiet" icon className="workbench-collapse" aria-label={'Collapse ' + side}
             aria-controls={id} aria-expanded={true} onClick={event => toggle(side, event.currentTarget)}>
             <WorkbenchIcon name={left ? 'left' : 'right'} />
           </Button>
@@ -294,13 +332,22 @@ export function Workbench({
           closeTools(event.currentTarget, true);
         }
       }}>
-        <summary>Tools</summary><div className="workbench-tool-menu" onClick={event => {
+        <summary className={buttonClassName({ variant: 'secondary' })}>Tools</summary><div className="workbench-tool-menu" onClick={event => {
           if (event.target instanceof Element && event.target.closest('button:enabled') && toolsMenu.current) {
             closeTools(toolsMenu.current, true);
           }
-        }}>{toolbar}</div>
+        }}>{toolbar}{phone && accountMenu && <div className="workbench-menu-account"
+          onFocusCapture={() => { accountFocus.current = 'menu'; }}
+          onBlurCapture={() => { accountFocus.current = undefined; }}>
+          <MenuDivider />{accountMenu}
+        </div>}</div>
       </details> : toolbar}</div>
       {status}
+      {!phone && accountBar && <span ref={barAccount} className="user-menu workbench-account"
+        onFocusCapture={() => { accountFocus.current = 'bar'; }}
+        onBlurCapture={() => { accountFocus.current = undefined; }}>
+        {accountBar}
+      </span>}
       {sides.map(side => <Button key={side} className="workbench-toggle" data-pane-toggle={side}
         aria-controls={prefix + side} aria-expanded={open[side]} aria-label={(open[side] ? 'Hide ' : 'Show ') + side}
         onClick={event => toggle(side, event.currentTarget)}>{side}</Button>)}

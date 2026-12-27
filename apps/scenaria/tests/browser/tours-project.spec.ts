@@ -409,10 +409,12 @@ test('a scroll by touch, or a release the page never sees, does not hold a tour 
 
 /** Each control in the bar is whole and uncovered at every width, and the menu says why no tour can start. */
 async function fits(page: Page, ...panels: RegExp[]) {
-  for (const width of [1440, 1100, 1099, 800, 760, 759, 720, 520, 519, 412, 390, 320]) {
+  for (const width of [1440, 1100, 1099, 800, 760, 759, 720, 641, 640, 520, 519, 412, 390, 320]) {
     await test.step(width + ' px', async () => {
       await page.setViewportSize({ width, height: 720 });
-      for (const name of ['Tours', 'Sign out', ...panels]) {
+      const phoneScene = panels.length > 0 && width <= 640;
+      const barControls = phoneScene ? ['Tours', ...panels] : ['Tours', 'Sign out', ...panels];
+      for (const name of barControls) {
         const control = page.locator('.app-bar').getByRole('button', { name, exact: true });
         await expect(control).toBeInViewport({ ratio: 1 });
         // Nothing covers either end of it.
@@ -420,6 +422,17 @@ async function fits(page: Page, ...panels: RegExp[]) {
           const { left, right, top, height } = node.getBoundingClientRect();
           return [left + 3, right - 3].map(x => node.contains(document.elementFromPoint(x, top + height / 2)));
         }), String(name)).toEqual([true, true]);
+      }
+      if (phoneScene) {
+        await page.locator('.workbench-tools summary').click();
+        const signOut = page.locator('.workbench-tool-menu').getByRole('button', { name: 'Sign out', exact: true });
+        await expect(signOut).toBeVisible();
+        await expect(signOut).toBeInViewport({ ratio: 1 });
+        expect(await signOut.evaluate(node => {
+          const { left, right, top, height } = node.getBoundingClientRect();
+          return [left + 3, right - 3].map(x => node.contains(document.elementFromPoint(x, top + height / 2)));
+        })).toEqual([true, true]);
+        await page.keyboard.press('Escape');
       }
       if (width >= 1100) return;
       await button(page, 'Tours').press('Enter');
@@ -455,6 +468,85 @@ test('in a project, Tours stays in reach at every width, and never at the cost o
     await expect(page.getByText('Offline · unsaved')).toBeVisible();
     await fits(page, ...panels);
     page.once('dialog', dialog => dialog.accept());
+  });
+});
+
+test('phone bar stays one row at 390 and 360 px, moves Sign out at 640 px, and keeps focus across the boundary', async ({ page }) => {
+  await withLantern(page, async () => {
+    const bar = page.locator('.workbench-bar');
+    const tools = page.locator('.workbench-tools summary');
+    const menuSignOut = page.locator('.workbench-tool-menu').getByRole('button', { name: 'Sign out', exact: true });
+    const barSignOut = bar.locator('> .workbench-account').getByRole('button', { name: 'Sign out', exact: true });
+
+    // 641 vs 640 boundary and focus handoff in both directions.
+    await page.setViewportSize({ width: 641, height: 720 });
+    await expect(barSignOut).toBeVisible();
+    await expect(menuSignOut).toHaveCount(0);
+    await barSignOut.focus();
+    await page.setViewportSize({ width: 640, height: 720 });
+    await expect(tools).toBeFocused();
+    await expect(barSignOut).toHaveCount(0);
+
+    await tools.click();
+    await expect(menuSignOut).toBeVisible();
+    await menuSignOut.focus();
+    await page.setViewportSize({ width: 641, height: 720 });
+    await expect(barSignOut).toBeFocused();
+
+    // One row at 390 and 360 px with generation disabled and a 32-letter username.
+    await page.route('**/session', async route => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const response = await route.fetch();
+      const session = Session.parse(await response.json());
+      if (!session.account) return route.fulfill({ response, json: session });
+      await route.fulfill({ response, json: { ...session, generationDisabled: true,
+        account: { ...session.account, username: 'a'.repeat(32) } } });
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.reload();
+
+    // At 1100 and 1300 px with offline unsaved changes, the project name keeps room for text.
+    await button(page, 'Left lantern').click();
+    await page.route('**/scene/commands', route => route.abort());
+    await button(page, 'Hide').click();
+    await expect(page.getByText('Offline · unsaved')).toBeVisible();
+    for (const width of [1100, 1300]) {
+      await page.setViewportSize({ width, height: 900 });
+      const loc = bar.locator('.app-location');
+      expect(await loc.evaluate(n => n.getBoundingClientRect().width - parseFloat(getComputedStyle(n).paddingLeft))).toBeGreaterThan(20);
+      expect(await bar.evaluate(n => n.scrollWidth - n.clientWidth)).toBe(0);
+    }
+
+    // With Retry at 360 px, the bar may take two rows without overflowing sideways, and Cancel returns focus to Tools.
+    await page.setViewportSize({ width: 360, height: 720 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+    await tools.click();
+    await expect(menuSignOut).toBeVisible();
+    page.once('dialog', dialog => dialog.dismiss());
+    await menuSignOut.click();
+    await expect(tools).toBeFocused();
+
+    // Sign out with unsaved changes accepted.
+    await tools.click();
+    page.once('dialog', dialog => dialog.accept());
+    await menuSignOut.click();
+    await expect(page.getByLabel('Username')).toBeVisible();
+  });
+});
+
+test('phone bar is one row at 390 and 360 px without Retry, and Sign out from Tools works without unsaved changes', async ({ page }) => {
+  await withLantern(page, async () => {
+    const bar = page.locator('.workbench-bar');
+    const tools = page.locator('.workbench-tools summary');
+    const menuSignOut = page.locator('.workbench-tool-menu').getByRole('button', { name: 'Sign out', exact: true });
+    for (const width of [390, 360]) {
+      await page.setViewportSize({ width, height: 720 });
+      expect(await bar.evaluate(n => n.getBoundingClientRect().height)).toBeLessThanOrEqual(48);
+      expect(await bar.evaluate(n => n.scrollWidth - n.clientWidth)).toBe(0);
+    }
+    await tools.click();
+    await menuSignOut.click();
+    await expect(page.getByLabel('Username')).toBeVisible();
   });
 });
 

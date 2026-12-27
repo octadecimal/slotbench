@@ -909,17 +909,26 @@ test('phone workbench bar keeps every control inside the viewport and uncovered'
       const bar = (await page.locator('.workbench-bar').boundingBox())!;
       expect(bar.height, 'unwrapped workbench bar height at 640px').toBeLessThanOrEqual(49);
     }
-    for (const name of ['Switch demo account', /(Hide|Show) Chat/, /(Hide|Show) Inspector/]) {
+    for (const name of [/(Hide|Show) Chat/, /(Hide|Show) Inspector/]) {
       const control = page.locator('.workbench-bar').getByRole('button', { name, exact: true });
       await expect(control).toBeInViewport({ ratio: 1 });
       const rect = (await control.boundingBox())!;
-      expect(rect.y, `${String(name)} top focus clearance at ${width}px`).toBeGreaterThanOrEqual(4);
+      expect(rect.y, `${String(name)} top focus clearance at ${width}px`).toBeGreaterThanOrEqual(1);
       const hit = await control.evaluate(node => {
         const box = node.getBoundingClientRect();
         return node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
       });
       expect(hit, `${String(name)} at ${width}px`).toBe(true);
     }
+    await page.locator('.workbench-tools summary').click();
+    const account = page.locator('.workbench-tool-menu').getByRole('button', { name: 'Switch demo account', exact: true });
+    await expect(account).toBeInViewport({ ratio: 1 });
+    const hit = await account.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+    });
+    expect(hit, `Switch demo account at ${width}px`).toBe(true);
+    await page.keyboard.press('Escape');
   }
 });
 

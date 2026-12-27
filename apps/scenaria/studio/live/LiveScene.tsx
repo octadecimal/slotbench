@@ -29,7 +29,7 @@ import { drawingRoom, savedDrawing, SideBySide, useShapeStep, type ShapeRequest 
 export type LiveSceneProps = Pick<Access, 'project' | 'signal' | 'expire'> & {
   account: Omit<Session, 'csrfToken'>; client: SceneClient;
   controller: SceneController; document: DocumentSession; snapshot: JobSnapshot;
-  status: ReactNode; info: ReactNode; conceptId: string | undefined;
+  status: ReactNode; tours?: ReactNode; accountControls?: ReactNode | { bar: ReactNode; menu: ReactNode }; info: ReactNode; conceptId: string | undefined;
   offline: boolean; refresh: () => Promise<void>;
   /** Asks which ways to split a picture can run now. Only the local app splits one. */
   loadMethods?: Splits['load'] | undefined;
@@ -68,7 +68,7 @@ function cancelStroke(current: Mode | undefined): Mode | undefined {
   return { ...current, drawing: false };
 }
 
-export function LiveScene({ controller, document, project, snapshot, status, info, client, conceptId,
+export function LiveScene({ controller, document, project, snapshot, status, tours, accountControls, info, client, conceptId,
   signal, account, expire, offline, refresh, loadMethods }: Props) {
   useSyncExternalStore(controller.subscribe, controller.snapshot);
   const [selected, setSelected] = useState('');
@@ -1014,7 +1014,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     },
   });
   return <SceneEditor controller={controller} title={project.name} session={document.session}
-    artwork={document.artwork} controls={status} production={{
+    artwork={document.artwork} controls={tours ?? status} account={accountControls} production={{
       selected, currentArtwork, keepChatDuringReview: !!redesign && pointerChatPreview.current,
       inspection: redesign && inspection && element ? {
         ...inspection,
@@ -1028,7 +1028,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         // A drag reselects its target even while the mask is suspended.
         if (id !== selected || mode?.kind !== 'mask') select(id);
       },
-      toolbar: <><Button disabled={!concept} onClick={() => compare('')}>Compare concept</Button>{splits.toolbar}</>,
+      toolbar: <><Button tone="quiet" disabled={!concept} onClick={() => compare('')}>Compare concept</Button>{splits.toolbar}</>,
       dialog: splits.dialog,
       flag: id => {
         const issue = issues.findLast(issue => issue.elementId === id);

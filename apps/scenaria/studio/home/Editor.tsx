@@ -225,11 +225,21 @@ export function Editor() {
     flushSync(() => setTour(undefined));
     document.querySelector<HTMLElement>('.tour-button')?.focus();
   }
+  const account = {
+    bar: <>
+      {session.generationDisabled && <span>Generation is disabled</span>}
+      <span>{username}</span>
+      <Button tone="quiet" onClick={() => { void signOut(); }}>Sign out</Button>
+    </>,
+    menu: <>
+      {session.generationDisabled && <span className="account-name">Generation is disabled</span>}
+      <span className="account-name">{username}</span>
+      <Button tone="quiet" onClick={() => { void signOut(); }}>Sign out</Button>
+    </>,
+  };
   const status = (creating = false) => <span className="user-menu">
     {tours(creating)}
-    {session.generationDisabled && <span>Generation is disabled</span>}
-    <span>{username}</span>
-    <Button tone="quiet" onClick={() => { void signOut(); }}>Sign out</Button></span>;
+    {account.bar}</span>;
   return <>
     {privacy && <Frame>{privacy.resume ? <div className="workspace-home">
       <p role="status">Sign-out is unconfirmed. Your session is still active.</p>
@@ -238,7 +248,7 @@ export function Editor() {
     <OpenScene.Provider value={scene}><Activity mode={privacy || tour ? 'hidden' : 'visible'}>
       {route.success
         ? <Suspense fallback={<Frame>{loading}</Frame>}><ProjectReview id={route.data} session={session}
-            signal={signal} expire={expire} status={status()} /></Suspense>
+            signal={signal} expire={expire} status={status()} tours={tours()} account={account} /></Suspense>
         // Home moves to a new project by itself, so no tour can start while it creates one.
         : <Home session={session} signal={signal} expire={expire} status={status} />}
     </Activity></OpenScene.Provider>

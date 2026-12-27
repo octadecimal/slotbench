@@ -12,7 +12,7 @@ import type { Review } from './revisions.ts';
 import { tour } from '../tours/controls.ts';
 import './scene.css';
 
-export function SceneEditor({ controller, session, artwork, title, chat, controls, production }: {
+export function SceneEditor({ controller, session, artwork, title, chat, controls, account, production }: {
   production?: {
     chatHeader?: ReactNode; chatTop?: ReactNode; chatFooter?: ((canGenerate: boolean) => ReactNode) | undefined;
     chatRail?: { entries: number; attention: number };
@@ -27,6 +27,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
   };
   controller: SceneController; session: Session; artwork: Artwork; title: string;
   chat: (selected: string, canGenerate: boolean) => ReactNode; controls?: ReactNode;
+  account?: ReactNode | { bar: ReactNode; menu: ReactNode };
 }) {
   useSyncExternalStore(controller.subscribe, controller.snapshot);
   const [local, setLocal] = useState('');
@@ -144,10 +145,12 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
     })}</ul>;
   }
 
+  const accountBar = typeof account === 'object' && account !== null && 'bar' in account ? account.bar : account;
   // A folded Placement hides its controls, and a tour can't open it.
   return <main {...!placementOpen && tour('folded')} className="ember scenaria scene-editor">
     {!owner ? <>
-      <header className="app-bar"><Brand /><span className="app-status" role="status">Account changed · paused</span>{controls}</header>
+      <header className="app-bar"><Brand /><span className="app-status" role="status">Account changed · paused</span>
+        {(controls || accountBar) && <span className="user-menu">{controls}{accountBar}</span>}</header>
       <p className="panel-copy">Return to the original account to resume this scene.</p>
     </> : <Workbench
         identity={<><Brand /><span className="app-location">{title}</span></>}
@@ -160,6 +163,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
           {offline && <Button onClick={controller.retry}>Retry</Button>}
           {controls}
         </>}
+        account={account}
         onEscape={escape}
         destination={history && !conflict ? undefined : production?.destination}
         keepChatDuringReview={production?.keepChatDuringReview}
@@ -171,16 +175,16 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
         }}
         {...(element && { selection: element.name })}
         toolbar={<>
-          <Button {...tour('undo')} disabled={!controller.canUndo || !editable} onClick={() => controller.step('undo')}>Undo</Button>
-          <Button {...tour('redo')} disabled={!controller.canRedo || !editable} onClick={() => controller.step('redo')}>Redo</Button>
-          <Button disabled={!element || !!current || !!conflict || !!inspection} aria-pressed={solo && !!element}
+          <Button tone="quiet" {...tour('undo')} disabled={!controller.canUndo || !editable} onClick={() => controller.step('undo')}>Undo</Button>
+          <Button tone="quiet" {...tour('redo')} disabled={!controller.canRedo || !editable} onClick={() => controller.step('redo')}>Redo</Button>
+          <Button tone="quiet" disabled={!element || !!current || !!conflict || !!inspection} aria-pressed={solo && !!element}
             onClick={() => isolate(!solo)}>Solo</Button>
-          <Button {...tour(spin ? 'stop' : 'spin')} className={'spin-button' + (spin ? ' spinning' : '')} aria-label={spin ? 'Stop' : 'Spin'} disabled={!canSpin}
+          <Button tone="quiet" {...tour(spin ? 'stop' : 'spin')} className={'spin-button' + (spin ? ' spinning' : '')} aria-label={spin ? 'Stop' : 'Spin'} disabled={!canSpin}
             title={spin ? 'Stop the reels' : 'Spin the reels to preview them. Nothing is saved.'} onClick={() => turn(!spin)}>
             <WorkbenchIcon name={spin ? 'stop' : 'spin'} small />
             {/* Both words hold their place, so the button keeps its width. */}
             <span className="spin-label"><span>Spin</span><span>Stop</span></span></Button>
-          <Button {...tour('history')} disabled={!!conflict || !!inspection || production?.pending} aria-pressed={history}
+          <Button tone="quiet" {...tour('history')} disabled={!!conflict || !!inspection || production?.pending} aria-pressed={history}
             onClick={() => { show(!history); compare(undefined); }}>History</Button>
           {!conflict && !history && production?.toolbar}
         </>}
