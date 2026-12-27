@@ -473,9 +473,9 @@ export function removeLeftover(size: Dimensions, split: Split, concept: Rgba, ed
  */
 function openHoles(spots: Mask, size: Dimensions, off: (i: number) => number, coverage: Uint8Array | undefined): Mask {
   const frame = coverage?.map(value => value >= 128 ? 1 : 0);
-  const opening = frame && fillHoles(frame, size).map((value, i) => value && !frame[i] ? 1 : 0);
-  // Without a separate frame, the opening isn't known yet. In saved splits it left at least 11% of the width on each side.
-  const known = opening?.includes(1) ? opening : undefined;
+  const opening = frame && largest(fillHoles(frame, size).map((value, i) => value && !frame[i] ? 1 : 0), size);
+  // Without a closed frame, the opening isn't known yet. In saved splits it left at least 11% of the width on each side.
+  const known = opening && central(opening, size) ? opening : undefined;
   const over = (i: number) => known ? known[i] : Math.abs((i % size.width + .5) / size.width - .5) < .35;
   const { labels, sizes } = parts(spots, size), holes = sizes.map(() => ({ off: 0, over: false }));
   labels.forEach((label, i) => {

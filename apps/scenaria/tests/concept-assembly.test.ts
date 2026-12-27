@@ -342,6 +342,10 @@ void test('symbols seen through a hole in a removed object are not covered', () 
   for (let y = 86; y < 114; y += 3) for (let x = 42; x < 68; x += 3) assert.equal(valueAt(cleaned.foreground, x, y), 0, `${x},${y}`);
   // A spot of the object that has the color behind it is no hole.
   for (const [x, y] of [[78, 102], [28, 100], [80, 90], [55, 74]] as const) assert.equal(valueAt(cleaned.foreground, x, y), 255, `${x},${y}`);
+  // A gap in the frame's ornament is not its opening, also when the frame is open below.
+  const broken = cover([frame, 255], [opening, 0], [[100, 119, 140, 140], 0], [[210, 30, 214, 34], 0]);
+  const open = removeLeftover(small, { ...split, frame: { ...split.frame!, coverage: broken } }, concept, plain, 'left');
+  assert.equal(valueAt(open.foreground, 55, 100), 0);
 });
 
 void test('a thin piece stays when it is lighter than the picture behind it in one half and darker in the other', () => {
