@@ -55,7 +55,6 @@ export {
   packFrameSheet,
   parseMakeFramesBurstResult,
   pickBurstFrameIndices,
-  renderCoinFrame,
   SHEET_EDGE_PADDING,
   type CoinEdgeColor,
   type FrameBlendMode,
@@ -82,6 +81,7 @@ export {
   type CutPartPixels,
   type PackedCutParts,
   type PackedPartPlacement,
+  type PackedRigPartRef,
   type PartOutlineInput,
 } from "./pack-parts.js";
 export {

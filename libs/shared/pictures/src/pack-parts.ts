@@ -29,9 +29,15 @@ export interface PackedPartPlacement {
   readonly packedRegion: Region;
 }
 
+export interface PackedRigPartRef {
+  readonly size: ImageSize;
+  readonly region: Region;
+}
+
 export interface PackedCutParts {
   readonly size: ImageSize;
   readonly parts: readonly PackedPartPlacement[];
+  readonly packedById: Readonly<Record<string, PackedRigPartRef>>;
   readonly picture: PixelPicture;
   readonly effects?: Effects<PixelPicture>;
 }
@@ -99,7 +105,14 @@ export function cutPartsWithEffects(
   }
 
   const pixelCount = width * height;
-  return outlines.map(({ id, mask }) => {
+  const pending: {
+    readonly id: string;
+    readonly mask: Uint8Array;
+    readonly region: Region;
+  }[] = [];
+  let totalBoxPixels = 0;
+
+  for (const { id, mask } of outlines) {
     if (mask.byteLength !== pixelCount) {
       throw new ImageHostError(
         "failed",
@@ -129,6 +142,19 @@ export function cutPartsWithEffects(
       width: maxX - minX + 1,
       height: maxY - minY + 1,
     };
+    totalBoxPixels += region.width * region.height;
+    pending.push({ id, mask, region });
+  }
+
+  const budgetMultiplier = source.effects ? 3 : 1;
+  if (totalBoxPixels * budgetMultiplier > IMAGE_HOST_LIMITS.maxTotalPixels) {
+    throw new ImageHostError(
+      "failed",
+      "Total cut part pixels exceed 33,554,432 pixel limit",
+    );
+  }
+
+  return pending.map(({ id, mask, region }) => {
     const picture = cutRegionFromPicture(source.picture, mask, region);
     const effects = source.effects
       ? {
@@ -271,10 +297,18 @@ export function packCutParts(parts: readonly CutPartPixels[]): PackedCutParts {
         glow: blit((part) => part.effects!.glow),
       }
     : undefined;
+  const packedById: Record<string, PackedRigPartRef> = {};
+  for (const placement of placements) {
+    packedById[placement.id] = {
+      size,
+      region: placement.packedRegion,
+    };
+  }
 
   return {
     size,
     parts: placements,
+    packedById,
     picture,
     ...(effects ? { effects } : {}),
   };

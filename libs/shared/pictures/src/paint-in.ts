@@ -188,10 +188,10 @@ export async function buildPaintInJob(
     throw new ImageHostError("failed", "Invalid paint-in denoise");
   }
   const guidance = input.guidance ?? 3.5;
-  if (!Number.isFinite(guidance) || guidance <= 0 || guidance > 100) {
+  if (!Number.isFinite(guidance) || guidance < 0 || guidance > 100) {
     throw new ImageHostError(
       "failed",
-      "Paint-in guidance must be greater than 0 and at most 100",
+      "Paint-in guidance must be between 0 and 100",
     );
   }
   const maxFileBytes = input.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;

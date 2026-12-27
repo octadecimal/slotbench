@@ -38,6 +38,8 @@ Every job takes decoded pixels (`PixelPicture`) and masks (`MaskPicture`) of the
 
 ## Delivery encoding settings and trial sizes
 
+`packCutParts` packs cut parts onto even coordinates with 2 px borders for half-size encoding and returns `packedById[part.id]` (`{ size, region }`) for every part. `@slotbench/motion/build`'s `buildRig` uses its own tighter packer, so whoever stores our packed picture and effects puts `packed.packedById[part.id]` into each rig part's `packed` field in place of the values from `buildRig`.
+
 `encodeDeliveryVariants`, `encodeSheetDeliveryVariants`, and `encodePackedPartsDeliveryVariants` encode WebP (`quality: 82`, `alphaQuality: 90`, `effort: 4`) and AVIF (`quality: 55`, `effort: 4`) at full size and half size (`lanczos3` resize, per-cell/per-part to prevent neighbor bleed) without modifying or replacing originals:
 
 | Trial picture          | Dimensions | Original PNG | Full WebP | Full AVIF | Half WebP | Half AVIF |

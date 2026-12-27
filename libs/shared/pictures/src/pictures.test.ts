@@ -8,6 +8,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { json } from "node:stream/consumers";
+import { readMotion } from "@slotbench/motion";
 import { buildRig } from "@slotbench/motion/build";
 import {
   createImageHost,
@@ -17,6 +18,7 @@ import {
 import sharp from "sharp";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
+import * as PicturesApi from "./index.js";
 import {
   assemblePartMasks,
   buildFindPartsJob,
@@ -31,6 +33,7 @@ import {
   defaultBurstFps,
   encodeDeliveryVariants,
   encodeModelPngOnBackdrop,
+  encodePackedPartsDeliveryVariants,
   encodeSheetDeliveryVariants,
   extractBrightnessAlpha,
   FIND_PARTS_JOB,
@@ -84,6 +87,7 @@ interface DoubleOptions {
   outputSize?: { width: number; height: number };
   hangMemoryOnCall?: number;
   historyDelayMs?: number;
+  interruptDelayMs?: number;
   onHistory?: () => void;
   partsByPrompt?: ReadonlyMap<string, Uint8Array>;
 }
@@ -329,6 +333,14 @@ async function startComfyDouble(options: DoubleOptions = {}) {
             },
           }),
         );
+        return;
+      }
+      if (url.pathname === "/interrupt" && req.method === "POST") {
+        if (options.interruptDelayMs) {
+          await new Promise((r) => setTimeout(r, options.interruptDelayMs));
+        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end("{}");
         return;
       }
       if (url.pathname === "/view") {
@@ -621,17 +633,28 @@ describe("pure job builders and parsers", () => {
     ).rejects.toThrow();
   });
 
-  it("paint-in refuses guidance outside 0..100", async () => {
+  it("paint-in accepts guidance 0 and 100 and refuses values outside 0..100", async () => {
     const rgba16 = new Uint8Array(16 * 16 * 4).fill(255);
-    for (const badGuidance of [-1, 0, 101]) {
+    const mask16 = {
+      width: 16,
+      height: 16,
+      data: new Uint8Array(16 * 16).fill(255),
+    };
+    for (const validGuidance of [0, 100]) {
+      const job = await buildPaintInJob({
+        picture: { width: 16, height: 16, data: rgba16 },
+        mask: mask16,
+        prompt: "fill",
+        guidance: validGuidance,
+      });
+      const graph = job.buildGraph("paint_g");
+      expect(graph["3"]?.inputs.guidance).toBe(validGuidance);
+    }
+    for (const badGuidance of [-1, 101]) {
       await expect(
         buildPaintInJob({
           picture: { width: 16, height: 16, data: rgba16 },
-          mask: {
-            width: 16,
-            height: 16,
-            data: new Uint8Array(16 * 16).fill(255),
-          },
+          mask: mask16,
           prompt: "fill",
           guidance: badGuidance,
         }),
@@ -2276,5 +2299,357 @@ describe("host integration and Desktop CLI against loopback double", () => {
     } finally {
       await dbl.close();
     }
+  });
+
+  it("cutPartsWithEffects refuses three overlapping 2048x2048 boxes with shadow and glow before allocating", () => {
+    const w = 2048;
+    const h = 2048;
+    const pic = { width: w, height: h, data: new Uint8Array(w * h * 4) };
+    const shadow = { width: w, height: h, data: new Uint8Array(w * h * 4) };
+    const glow = { width: w, height: h, data: new Uint8Array(w * h * 4) };
+    const makeCornerMask = () => {
+      const m = new Uint8Array(w * h);
+      m[0] = 255;
+      m[w * h - 1] = 255;
+      return m;
+    };
+    expect(() =>
+      cutPartsWithEffects({ picture: pic, effects: { shadow, glow } }, [
+        { id: "a", mask: makeCornerMask() },
+        { id: "b", mask: makeCornerMask() },
+        { id: "c", mask: makeCornerMask() },
+      ]),
+    ).toThrow(/33,554,432/);
+  });
+
+  it("packCutParts returns rig packed refs accepted by readMotion and matching picture, shadow, and glow bytes", () => {
+    const w = 16;
+    const h = 16;
+    const picData = new Uint8Array(w * h * 4);
+    const shadowData = new Uint8Array(w * h * 4);
+    const glowData = new Uint8Array(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const off = (y * w + x) * 4;
+        picData[off] = (x * 13 + y * 5 + 10) & 255;
+        picData[off + 1] = (x * 7 + y * 11 + 20) & 255;
+        picData[off + 2] = (x * 3 + y * 17 + 30) & 255;
+        picData[off + 3] = 255;
+
+        shadowData[off] = (x * 5 + y * 3 + 40) & 255;
+        shadowData[off + 1] = 20;
+        shadowData[off + 2] = 60;
+        shadowData[off + 3] = 200;
+
+        glowData[off] = 250;
+        glowData[off + 1] = (x * 11 + y * 13 + 50) & 255;
+        glowData[off + 2] = 180;
+        glowData[off + 3] = 230;
+      }
+    }
+    // Odd-sized ring 5x7 at (1, 1) with a hole at (3, 3..4)
+    const ringMask = new Uint8Array(w * h);
+    for (let y = 1; y < 8; y++) {
+      for (let x = 1; x < 6; x++) {
+        if (x === 3 && (y === 3 || y === 4)) continue;
+        ringMask[y * w + x] = 255;
+      }
+    }
+    // Odd-sized limb 3x5 at (9, 2)
+    const limbMask = new Uint8Array(w * h);
+    for (let y = 2; y < 7; y++) {
+      for (let x = 9; x < 12; x++) {
+        limbMask[y * w + x] = 255;
+      }
+    }
+
+    const cut = cutPartsWithEffects(
+      {
+        picture: { width: w, height: h, data: picData },
+        effects: {
+          shadow: { width: w, height: h, data: shadowData },
+          glow: { width: w, height: h, data: glowData },
+        },
+      },
+      [
+        { id: "ring", mask: ringMask },
+        { id: "limb", mask: limbMask },
+      ],
+    );
+    const packed = packCutParts(cut);
+    assert.ok(packed.effects);
+
+    const rigBuild = buildRig({
+      target: { kind: "element", id: "char_el" },
+      variant: {
+        id: "v1",
+        assetId: "p1",
+        sourceId: "s0",
+        crop: {
+          source: { width: w, height: h },
+          region: { x: 0, y: 0, width: w, height: h },
+          output: { width: w, height: h },
+        },
+        pivot: { x: 8, y: 8 },
+        effects: { shadow: "s1", glow: "g1" },
+      },
+      picture: { width: w, height: h, data: picData },
+      effects: {
+        shadow: { width: w, height: h, data: shadowData },
+        glow: { width: w, height: h, data: glowData },
+      },
+      cuts: {
+        pictureId: "packed_p",
+        effects: { shadow: "packed_s", glow: "packed_g" },
+        parts: cut.map((part) => ({
+          id: part.id,
+          region: part.region,
+          picture: part.picture,
+          ...(part.effects ? { effects: part.effects } : {}),
+        })),
+      },
+    });
+
+    const rigWithOurPacked = {
+      ...rigBuild.rig,
+      parts: rigBuild.rig.parts.map((part) => ({
+        ...part,
+        packed: packed.packedById[part.id],
+      })),
+    };
+    const motionDoc = readMotion({
+      schemaVersion: 1,
+      rigs: [rigWithOurPacked],
+      clips: [],
+    });
+    const acceptedRig = motionDoc.rigs[0]!;
+
+    const extractRect = (
+      buf: Uint8Array,
+      strideW: number,
+      r: { x: number; y: number; width: number; height: number },
+    ) => {
+      const out = new Uint8Array(r.width * r.height * 4);
+      for (let ty = 0; ty < r.height; ty++) {
+        const src = ((r.y + ty) * strideW + r.x) * 4;
+        out.set(buf.subarray(src, src + r.width * 4), ty * r.width * 4);
+      }
+      return out;
+    };
+
+    for (const orig of cut) {
+      const rigPart = acceptedRig.parts.find((p) => p.id === orig.id);
+      assert.ok(rigPart?.packed);
+      expect(rigPart.packed.size).toEqual(packed.size);
+      const r = rigPart.packed.region;
+      expect(extractRect(packed.picture.data, packed.size.width, r)).toEqual(
+        orig.picture.data,
+      );
+      expect(
+        extractRect(packed.effects.shadow.data, packed.size.width, r),
+      ).toEqual(orig.effects!.shadow.data);
+      expect(
+        extractRect(packed.effects.glow.data, packed.size.width, r),
+      ).toEqual(orig.effects!.glow.data);
+    }
+  });
+
+  it("encodePackedPartsDeliveryVariants rejects with caller reason when cancelled", async () => {
+    const p1 = new Uint8Array(8 * 8 * 4).fill(255);
+    const packed = packCutParts([
+      {
+        id: "p1",
+        region: { x: 0, y: 0, width: 8, height: 8 },
+        picture: { width: 8, height: 8, data: p1 },
+      },
+      {
+        id: "p2",
+        region: { x: 0, y: 0, width: 8, height: 8 },
+        picture: { width: 8, height: 8, data: p1 },
+      },
+    ]);
+    const controller = new AbortController();
+    const reason = new Error("caller-packed-cancel");
+    controller.abort(reason);
+    const caught = await encodePackedPartsDeliveryVariants(
+      packed,
+      controller.signal,
+    ).catch((err: unknown) => err);
+    expect(caught).toBe(reason);
+  });
+
+  it("packCoinFramesIntoSheet rejects with caller reason when cancelled from a timer", async () => {
+    const fixturesDir = join(import.meta.dirname, "fixtures");
+    const coinRaw = await sharp(join(fixturesDir, "coin-96.webp"))
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const coinPic: PixelPicture = {
+      width: coinRaw.info.width,
+      height: coinRaw.info.height,
+      data: new Uint8Array(coinRaw.data),
+    };
+    const controller = new AbortController();
+    const reason = new Error("caller-coin-timer-cancel");
+    // Fire after prepareCoinSource (~5ms) while inside the coin frame loop
+    setTimeout(() => controller.abort(reason), 25);
+    const caught = await packCoinFramesIntoSheet(
+      coinPic,
+      PROMPT_ID,
+      "c1",
+      { count: 60, side: 192 },
+      controller.signal,
+    ).catch((err: unknown) => err);
+    expect(caught).toBe(reason);
+  });
+
+  it("parseMakeFramesBurstResult rejects with caller reason when cancelled from a timer without resizing", async () => {
+    const pictures = Array.from({ length: 25 }, (_, idx) => {
+      const rgba = new Uint8Array(16 * 16 * 4);
+      rgba[0] = (idx * 9 + 40) & 255;
+      rgba[1] = 100;
+      rgba[2] = 50;
+      rgba[3] = 255;
+      return {
+        bytes: new Uint8Array(),
+        rgba,
+        format: "png" as const,
+        size: { width: 16, height: 16 },
+        filename: `f${String(idx)}.png`,
+      };
+    });
+    const controller = new AbortController();
+    const reason = new Error("caller-burst-noresize-cancel");
+    setTimeout(() => controller.abort(reason), 0);
+    const caught = await parseMakeFramesBurstResult(
+      { promptId: PROMPT_ID, clientId: "c1", pictures },
+      { count: 16 },
+      controller.signal,
+    ).catch((err: unknown) => err);
+    expect(caught).toBe(reason);
+  });
+
+  it("runPicturesCli rejects with caller reason and emits no unhandledRejection when cancelled during a hung memory sample", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    const dbl = await startComfyDouble({
+      hangMemoryOnCall: 2,
+      historyDelayMs: 3000,
+      interruptDelayMs: 80,
+    });
+    try {
+      const scratch = mkdtempSync(join(tmpdir(), "pictures-mem-cancel-"));
+      cleanupDirs.push(scratch);
+      const { png } = await makePng(16, 16, [120, 80, 40, 255]);
+      const inputPng = join(scratch, "fox.png");
+      await sharp(png).toFile(inputPng);
+
+      const controller = new AbortController();
+      const reason = new Error("caller-cli-cancel");
+      setTimeout(() => controller.abort(reason), 1200);
+
+      const caught = await runPicturesCli(
+        [
+          "redraw-neutral",
+          "--input",
+          inputPng,
+          "--out",
+          join(scratch, "out"),
+          "--host",
+          dbl.origin,
+        ],
+        controller.signal,
+      ).catch((err: unknown) => err);
+      await new Promise((r) => setTimeout(r, 50));
+      expect(caught).toBe(reason);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      await dbl.close();
+    }
+  }, 15_000);
+
+  it("buildHalfSheetPixels refuses non-integer or zero columns and rows", async () => {
+    for (const bad of [
+      { columns: 0, rows: 1, width: 0, height: 6 },
+      { columns: 0.5, rows: 1, width: 6, height: 6, cellW: 12 },
+      { columns: 1, rows: 0, width: 6, height: 0 },
+      { columns: 1, rows: 1.5, width: 6, height: 9 },
+    ]) {
+      const cellW = bad.cellW ?? 6;
+      await expect(
+        buildHalfSheetPixels({
+          width: bad.width,
+          height: bad.height,
+          data: new Uint8Array(Math.max(0, bad.width * bad.height * 4)),
+          columns: bad.columns,
+          rows: bad.rows,
+          cellSize: { width: cellW, height: 6 },
+        }),
+      ).rejects.toThrow();
+    }
+  });
+
+  it("buildHalfPackedPartsPixels refuses mismatched atlas size and out-of-bounds part regions", async () => {
+    const pic8 = { width: 8, height: 8, data: new Uint8Array(8 * 8 * 4) };
+    await expect(
+      buildHalfPackedPartsPixels({
+        size: { width: 10, height: 8 },
+        parts: [
+          {
+            id: "a",
+            sourceRegion: { x: 0, y: 0, width: 4, height: 4 },
+            packedRegion: { x: 2, y: 2, width: 4, height: 4 },
+          },
+        ],
+        packedById: {
+          a: {
+            size: { width: 10, height: 8 },
+            region: { x: 2, y: 2, width: 4, height: 4 },
+          },
+        },
+        picture: pic8,
+      }),
+    ).rejects.toThrow();
+
+    await expect(
+      buildHalfPackedPartsPixels({
+        size: { width: 8, height: 8 },
+        parts: [
+          {
+            id: "oob",
+            sourceRegion: { x: 0, y: 0, width: 8, height: 4 },
+            packedRegion: { x: 2, y: 2, width: 8, height: 4 },
+          },
+        ],
+        packedById: {
+          oob: {
+            size: { width: 8, height: 8 },
+            region: { x: 2, y: 2, width: 8, height: 4 },
+          },
+        },
+        picture: pic8,
+      }),
+    ).rejects.toThrow();
+  });
+
+  it("buildMakeFramesTurnJob refuses coin side outside 16..512 or non-integer", () => {
+    for (const badSide of [15, 513, 32.5, 0, -16]) {
+      expect(() =>
+        buildMakeFramesTurnJob({
+          prompt: "coin",
+          size: { width: 32, height: 32 },
+          count: 4,
+          side: badSide,
+        }),
+      ).toThrow();
+    }
+  });
+
+  it("library index does not export renderCoinFrame", () => {
+    expect("renderCoinFrame" in PicturesApi).toBe(false);
   });
 });

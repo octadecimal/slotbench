@@ -408,7 +408,27 @@ async function prepareCoinSource(
  * Render one coin turning frame at `2 * side` and downsample `2x2` to `side`
  * using premultiplied alpha everywhere.
  */
-export function renderCoinFrame(
+const MIN_COIN_SIDE = 16;
+const MAX_COIN_SIDE = 512;
+
+function assertValidCoinSide(side: number): void {
+  if (!Number.isInteger(side) || side < MIN_COIN_SIDE || side > MAX_COIN_SIDE) {
+    throw new ImageHostError(
+      "failed",
+      `Coin side must be an integer between ${String(MIN_COIN_SIDE)} and ${String(MAX_COIN_SIDE)}`,
+    );
+  }
+}
+
+async function yieldToEventLoop(signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
+  await new Promise<void>((resolve) => {
+    globalThis.setTimeout(resolve, 0);
+  });
+  signal?.throwIfAborted();
+}
+
+function renderCoinFrame(
   src2x: PixelPicture,
   side: number,
   t: number,
@@ -760,6 +780,7 @@ export function buildMakeFramesTurnJob(
 ): ImageHostJob {
   assertGeneratedSize(input.size);
   const side = input.side ?? 64;
+  assertValidCoinSide(side);
   const fps = input.fps ?? Math.min(MAX_FPS, input.count * 2);
   validateSheetParams(
     input.count,
@@ -906,12 +927,13 @@ export async function parseMakeFramesBurstResult(
   let maxX = -1;
   let maxY = -1;
   for (const idx of indices) {
-    signal?.throwIfAborted();
+    await yieldToEventLoop(signal);
     const pic = result.pictures[idx];
     if (!pic) {
       throw new ImageHostError("failed", `Missing burst frame ${String(idx)}`);
     }
     const frame = await extractBurstFrame(pic, input.frameSize, floor);
+    signal?.throwIfAborted();
     for (let y = 0; y < frame.height; y++) {
       for (let x = 0; x < frame.width; x++) {
         if (frame.data[(y * frame.width + x) * 4 + 3]! > 0) {
@@ -948,9 +970,10 @@ export async function parseMakeFramesBurstResult(
 
   // Pass 2: extract each chosen frame and write straight into the sheet
   for (let i = 0; i < indices.length; i++) {
-    signal?.throwIfAborted();
+    await yieldToEventLoop(signal);
     const pic = result.pictures[indices[i]!]!;
     const frame = await extractBurstFrame(pic, input.frameSize, floor);
+    signal?.throwIfAborted();
     const col = i % columns;
     const row = Math.floor(i / columns);
     const dstOriginX = col * cellWidth + padLeft;
@@ -1002,6 +1025,7 @@ export async function packCoinFramesIntoSheet(
 ): Promise<MakeFramesResult> {
   signal?.throwIfAborted();
   const side = input.side ?? 64;
+  assertValidCoinSide(side);
   const fps = input.fps ?? Math.min(MAX_FPS, input.count * 2);
   validateSheetParams(
     input.count,
@@ -1020,7 +1044,7 @@ export async function packCoinFramesIntoSheet(
   let maxX = -1;
   let maxY = -1;
   for (let idx = 0; idx < input.count; idx++) {
-    signal?.throwIfAborted();
+    await yieldToEventLoop(signal);
     const frame = renderCoinFrame(src2x, side, idx / input.count, edgeColor);
     for (let y = 0; y < side; y++) {
       for (let x = 0; x < side; x++) {
@@ -1057,7 +1081,7 @@ export async function packCoinFramesIntoSheet(
 
   // Pass 2: render each frame straight into the sheet
   for (let idx = 0; idx < input.count; idx++) {
-    signal?.throwIfAborted();
+    await yieldToEventLoop(signal);
     const frame = renderCoinFrame(src2x, side, idx / input.count, edgeColor);
     const col = idx % columns;
     const row = Math.floor(idx / columns);
@@ -1103,6 +1127,7 @@ export async function makeFramesBurst(
   const job = buildMakeFramesBurstJob(input);
   await ensureHostDependencies(host, makeFramesBurstRequirements, signal);
   const result = await host.run(job, signal, report);
+  signal.throwIfAborted();
   return parseMakeFramesBurstResult(result, input, signal);
 }
 
@@ -1117,6 +1142,7 @@ export async function makeFramesTurn(
   await ensureHostDependencies(host, makeFramesTurnRequirements, signal);
   await ensureHostDependencies(host, backgroundRemovalRequirements, signal);
   const result = await host.run(job, signal, report);
+  signal.throwIfAborted();
   const picture = result.pictures[0];
   if (result.pictures.length !== 1 || !picture) {
     throw new ImageHostError("failed", "Expected 1 generated turn picture");

@@ -177,9 +177,9 @@ async function readVramStats(
       free: dev.vram_free,
       used: dev.vram_total - dev.vram_free,
     };
-  } catch (error: unknown) {
+  } catch {
     if (signal.aborted) {
-      throw error;
+      throw signal.reason;
     }
     return { ok: false, total: null, free: null, used: null };
   }
@@ -296,14 +296,12 @@ export async function runPicturesCli(
       try {
         const sample = await readVramStats(origin, samplerSignal);
         recordSample(sample);
-      } catch (error: unknown) {
-        if (signal.aborted) {
-          throw error;
-        }
+      } catch {
         break;
       }
     }
   })();
+  void samplerLoop.catch(() => undefined);
 
   const startedAt = performance.now();
   const files: string[] = [];
@@ -585,6 +583,11 @@ export async function runPicturesCli(
     } else {
       throw new Error(`Unknown command: ${command}`);
     }
+  } catch (error: unknown) {
+    if (signal.aborted) {
+      throw signal.reason;
+    }
+    throw error;
   } finally {
     samplerController.abort();
     await samplerLoop;

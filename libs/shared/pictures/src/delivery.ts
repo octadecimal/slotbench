@@ -1,7 +1,19 @@
 import { ImageHostError, type ImageSize } from "@slotbench/image-host";
 import sharp from "sharp";
 import type { PackedCutParts } from "./pack-parts.js";
-import { assertRgbaPicture, type PixelPicture } from "./types.js";
+import {
+  assertRgbaPicture,
+  assertSheetFitsLimits,
+  type PixelPicture,
+} from "./types.js";
+
+async function yieldToEventLoop(signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
+  await new Promise<void>((resolve) => {
+    globalThis.setTimeout(resolve, 0);
+  });
+  signal?.throwIfAborted();
+}
 
 export const DELIVERY_WEBP_OPTIONS = Object.freeze({
   quality: 82,
@@ -51,7 +63,9 @@ async function encodePair(
  */
 export async function encodeDeliveryVariants(
   picture: PixelPicture,
+  signal?: AbortSignal,
 ): Promise<DeliveryVariants> {
+  signal?.throwIfAborted();
   assertRgbaPicture(picture, "delivery source");
   const fullSize: ImageSize = {
     width: picture.width,
@@ -72,11 +86,13 @@ export async function encodeDeliveryVariants(
     })
     .raw()
     .toBuffer();
+  signal?.throwIfAborted();
 
   const [full, half] = await Promise.all([
     encodePair(picture.data, fullSize),
     encodePair(new Uint8Array(halfRaw), halfSize),
   ]);
+  signal?.throwIfAborted();
 
   return { full, half };
 }
@@ -114,21 +130,43 @@ function blitSubRect(
   }
 }
 
-export async function buildHalfSheetPixels(sheet: {
-  readonly width: number;
-  readonly height: number;
-  readonly data: Uint8Array;
-  readonly columns: number;
-  readonly rows: number;
-  readonly cellSize: ImageSize;
-}): Promise<PixelPicture> {
+export async function buildHalfSheetPixels(
+  sheet: {
+    readonly width: number;
+    readonly height: number;
+    readonly data: Uint8Array;
+    readonly columns: number;
+    readonly rows: number;
+    readonly cellSize: ImageSize;
+  },
+  signal?: AbortSignal,
+): Promise<PixelPicture> {
+  signal?.throwIfAborted();
   assertRgbaPicture(
     { width: sheet.width, height: sheet.height, data: sheet.data },
     "delivery sheet",
   );
+  if (
+    !Number.isInteger(sheet.columns) ||
+    sheet.columns < 1 ||
+    !Number.isInteger(sheet.rows) ||
+    sheet.rows < 1
+  ) {
+    throw new ImageHostError(
+      "failed",
+      "Sheet columns and rows must be whole numbers of at least 1",
+    );
+  }
   const cellW = sheet.cellSize.width;
   const cellH = sheet.cellSize.height;
-  if (cellW < 6 || cellW % 2 !== 0 || cellH < 6 || cellH % 2 !== 0) {
+  if (
+    !Number.isInteger(cellW) ||
+    !Number.isInteger(cellH) ||
+    cellW < 6 ||
+    cellW % 2 !== 0 ||
+    cellH < 6 ||
+    cellH % 2 !== 0
+  ) {
     throw new ImageHostError(
       "failed",
       "Sheet cell dimensions must be even and at least 6",
@@ -147,6 +185,7 @@ export async function buildHalfSheetPixels(sheet: {
   const halfCellH = cellH / 2;
   const halfWidth = sheet.columns * halfCellW;
   const halfHeight = sheet.rows * halfCellH;
+  assertSheetFitsLimits(halfWidth, halfHeight);
   const halfRgba = new Uint8Array(halfWidth * halfHeight * 4);
 
   const innerW = cellW - 4;
@@ -156,6 +195,7 @@ export async function buildHalfSheetPixels(sheet: {
 
   for (let row = 0; row < sheet.rows; row++) {
     for (let col = 0; col < sheet.columns; col++) {
+      await yieldToEventLoop(signal);
       const srcX = col * cellW;
       const srcY = row * cellH;
       const dstX = col * halfCellW;
@@ -177,6 +217,7 @@ export async function buildHalfSheetPixels(sheet: {
         })
         .raw()
         .toBuffer();
+      signal?.throwIfAborted();
       blitSubRect(
         halfRgba,
         halfWidth,
@@ -188,6 +229,7 @@ export async function buildHalfSheetPixels(sheet: {
       );
     }
   }
+  signal?.throwIfAborted();
   return { width: halfWidth, height: halfHeight, data: halfRgba };
 }
 
@@ -207,7 +249,7 @@ export async function encodeSheetDeliveryVariants(
   signal?: AbortSignal,
 ): Promise<DeliveryVariants> {
   signal?.throwIfAborted();
-  const half = await buildHalfSheetPixels(sheet);
+  const half = await buildHalfSheetPixels(sheet, signal);
   signal?.throwIfAborted();
   const [fullEncoded, halfEncoded] = await Promise.all([
     encodePair(sheet.data, { width: sheet.width, height: sheet.height }),
@@ -219,26 +261,67 @@ export async function encodeSheetDeliveryVariants(
 
 export async function buildHalfPackedPartsPixels(
   packed: PackedCutParts,
+  signal?: AbortSignal,
 ): Promise<PixelPicture> {
+  signal?.throwIfAborted();
   assertRgbaPicture(packed.picture, "delivery packed parts");
+  if (
+    packed.picture.width !== packed.size.width ||
+    packed.picture.height !== packed.size.height
+  ) {
+    throw new ImageHostError(
+      "failed",
+      "Packed parts picture dimensions must match stated atlas size",
+    );
+  }
   if (packed.size.width % 2 !== 0 || packed.size.height % 2 !== 0) {
     throw new ImageHostError(
       "failed",
       "Packed parts atlas dimensions must be even",
     );
   }
-  const halfWidth = packed.size.width / 2;
-  const halfHeight = packed.size.height / 2;
-  const halfRgba = new Uint8Array(halfWidth * halfHeight * 4);
-
   for (const part of packed.parts) {
     const r = part.packedRegion;
+    if (
+      !Number.isInteger(r.x) ||
+      !Number.isInteger(r.y) ||
+      !Number.isInteger(r.width) ||
+      !Number.isInteger(r.height) ||
+      r.x < 0 ||
+      r.y < 0 ||
+      r.width < 1 ||
+      r.height < 1
+    ) {
+      throw new ImageHostError(
+        "failed",
+        `Packed part ${part.id} region must have valid non-negative coordinates and positive size`,
+      );
+    }
     if (r.x % 2 !== 0 || r.y % 2 !== 0) {
       throw new ImageHostError(
         "failed",
         `Packed part ${part.id} position must be even`,
       );
     }
+    if (
+      r.x + r.width > packed.size.width ||
+      r.y + r.height > packed.size.height
+    ) {
+      throw new ImageHostError(
+        "failed",
+        `Packed part ${part.id} region exceeds atlas bounds`,
+      );
+    }
+  }
+
+  const halfWidth = packed.size.width / 2;
+  const halfHeight = packed.size.height / 2;
+  assertSheetFitsLimits(halfWidth, halfHeight);
+  const halfRgba = new Uint8Array(halfWidth * halfHeight * 4);
+
+  for (const part of packed.parts) {
+    await yieldToEventLoop(signal);
+    const r = part.packedRegion;
     const paddedW = r.width % 2 === 0 ? r.width : r.width + 1;
     const paddedH = r.height % 2 === 0 ? r.height : r.height + 1;
     const partRaw = extractSubRect(
@@ -265,6 +348,7 @@ export async function buildHalfPackedPartsPixels(
       })
       .raw()
       .toBuffer();
+    signal?.throwIfAborted();
     blitSubRect(
       halfRgba,
       halfWidth,
@@ -275,6 +359,7 @@ export async function buildHalfPackedPartsPixels(
       new Uint8Array(shrunk),
     );
   }
+  signal?.throwIfAborted();
   return { width: halfWidth, height: halfHeight, data: halfRgba };
 }
 
@@ -284,11 +369,15 @@ export async function buildHalfPackedPartsPixels(
  */
 export async function encodePackedPartsDeliveryVariants(
   packed: PackedCutParts,
+  signal?: AbortSignal,
 ): Promise<DeliveryVariants> {
-  const half = await buildHalfPackedPartsPixels(packed);
+  signal?.throwIfAborted();
+  const half = await buildHalfPackedPartsPixels(packed, signal);
+  signal?.throwIfAborted();
   const [fullEncoded, halfEncoded] = await Promise.all([
     encodePair(packed.picture.data, packed.size),
     encodePair(half.data, { width: half.width, height: half.height }),
   ]);
+  signal?.throwIfAborted();
   return { full: fullEncoded, half: halfEncoded };
 }
