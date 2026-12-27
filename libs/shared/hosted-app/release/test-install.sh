@@ -53,7 +53,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 ssh-keygen -q -t ed25519 -N '' -C fixture -f "$tmp/key"
 refused() {
-  if bash "$src/install.sh" "$@" >"$tmp/log" 2>&1; then echo "Unexpected install" >&2; exit 1; fi
+  if bash "${3:-$src/install.sh}" "$1" "$2" >"$tmp/log" 2>&1; then echo "Unexpected install" >&2; exit 1; fi
   grep -Fq 'Refusing installation' "$tmp/log" || { cat "$tmp/log"; exit 1; }
 }
 mkdir "$tmp/bin"
@@ -110,9 +110,9 @@ done
   mkdir -p "$tmp/tree/libs/shared/hosted-app"
   cp "$src/../../../../.nvmrc" "$tmp/tree/"
   cp -r "$src" "$tmp/tree/libs/shared/hosted-app/"
-  src=$tmp/tree/libs/shared/hosted-app/server
-  rm "$src/app.service"
-  refused "$tmp/key.pub" "$node"
+  copy=$tmp/tree/libs/shared/hosted-app/server
+  rm "$copy/app.service"
+  refused "$tmp/key.pub" "$node" "$copy/install.sh"
   grep -Fq 'missing or invalid app.service' "$tmp/log"
 )
 absent
