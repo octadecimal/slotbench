@@ -18,6 +18,7 @@ async function assetsReady(page: Page) {
     await Promise.all([
       ...[...document.images].map((image) => image.decode()),
       ...[...document.querySelectorAll("video")].map((video) => {
+        if (!video.poster) return Promise.resolve();
         const poster = new Image();
         poster.src = video.poster;
         return poster.decode();
@@ -36,24 +37,37 @@ try {
       const page = await context.newPage();
       let failed = false;
 
-      async function capture(url: string, name: string) {
+      async function capture(url: string, name: string, excludePictures: boolean) {
         await page.goto(url);
         await assetsReady(page);
         const height = await page.evaluate(() => document.documentElement.scrollHeight);
+        const boxes = excludePictures
+          ? await page.evaluate(() =>
+              [...document.querySelectorAll(".card .pic, .player .screen")].map((element) => {
+                const rect = element.getBoundingClientRect();
+                return {
+                  x: Math.floor(rect.left + scrollX),
+                  y: Math.floor(rect.top + scrollY),
+                  w: Math.ceil(rect.width),
+                  h: Math.ceil(rect.height),
+                };
+              }),
+            )
+          : [];
         const image = await page.screenshot({ path: join(output, name + ".png"), fullPage: true });
-        return { height, image: image.toString("base64") };
+        return { height, boxes, image: image.toString("base64") };
       }
 
       for (const width of WIDTHS) {
         await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
         for (const id of ["", ...PRODUCTS]) {
           const name = (id || "home") + "-" + width;
-          const expected = await capture(mockup.url + "/" + (id ? id + ".html" : ""), "mockup-" + name);
-          const actual = await capture(built.url + "/" + id, "built-" + name);
+          const expected = await capture(mockup.url + "/" + (id ? id + ".html" : ""), "mockup-" + name, false);
+          const actual = await capture(built.url + "/" + id, "built-" + name, width === 390);
           const result = await page.evaluate(
-            async (images) => {
+            async ([aData, bData, ignoreBoxes]) => {
               const [a, b] = await Promise.all(
-                images.map(async (data) => {
+                [aData, bData].map(async (data) => {
                   const image = new Image();
                   image.src = `data:image/png;base64,${data}`;
                   await image.decode();
@@ -75,12 +89,18 @@ try {
               const second = read(b!);
               const diff = context.createImageData(width, height);
               let differing = 0;
-              for (let i = 0; i < first.length; i += 4) {
-                const same = [0, 1, 2, 3].every((c) => first[i + c] === second[i + c]);
-                if (!same) differing += 1;
-                // Matching pixels are a faint copy of the page; differing ones are red.
-                for (const c of [0, 1, 2]) diff.data[i + c] = same ? 200 + first[i + c]! * 0.2 : c === 0 ? 255 : 0;
-                diff.data[i + 3] = 255;
+              for (let y = 0; y < height; y += 1) {
+                for (let x = 0; x < width; x += 1) {
+                  const i = (y * width + x) * 4;
+                  const ignored = ignoreBoxes.some(
+                    (box) => x >= box.x && x < box.x + box.w && y >= box.y && y < box.y + box.h,
+                  );
+                  const same = ignored || [0, 1, 2, 3].every((c) => first[i + c] === second[i + c]);
+                  if (!same) differing += 1;
+                  // Matching pixels are a faint copy of the page; differing ones are red.
+                  for (const c of [0, 1, 2]) diff.data[i + c] = same ? 200 + first[i + c]! * 0.2 : c === 0 ? 255 : 0;
+                  diff.data[i + 3] = 255;
+                }
               }
               context.putImageData(diff, 0, 0);
               return {
@@ -89,7 +109,7 @@ try {
                 image: canvas.toDataURL("image/png").split(",")[1]!,
               };
             },
-            [expected.image, actual.image],
+            [expected.image, actual.image, actual.boxes] as const,
           );
 
           writeFileSync(join(output, "diff-" + name + ".png"), Buffer.from(result.image, "base64"));

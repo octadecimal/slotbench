@@ -148,7 +148,7 @@ function status(product: Product) {
 function card(product: Product) {
   const { id, mark, tag, name } = product;
   return `<a class="card" data-product="${id}" href="/${id}">
-          <img class="pic" src="/posters/${id}.jpg" alt="" width="1100" height="472">
+          <picture><source media="(max-width: 699.98px)" srcset="/posters/${id}-phone.jpg" width="1146" height="492"><img class="pic" src="/posters/${id}.jpg" alt="" width="1100" height="472"></picture>
           <span class="who"><img class="mark" src="/assets/${mark}" alt=""><span><span class="tagc">${tag}</span><h3>${name}</h3></span></span>
           <p>${product.card}</p>
           <span class="foot">${status(product)}<span class="arrow" aria-hidden="true">→</span></span>
@@ -188,8 +188,9 @@ function productPage(product: Product, index: number) {
   <section class="player col" id="player" aria-label="${name} in ${slides.length} short clips" data-slides="${escapeHtml(JSON.stringify(slides))}">
     <div class="phead"><span class="n">01 · ${escapeHtml(tab)}</span><span class="chip">${escapeHtml(chip)}</span></div>
     <div class="view" id="view" role="tabpanel" aria-labelledby="tab-0">
-      <div class="screen" style="--poster: url('/posters/${id}.jpg')">
-        <video poster="/posters/${id}.jpg" width="1100" height="472" muted playsinline loop preload="none" aria-label="Recording: ${escapeHtml(title)}"></video>
+      <div class="screen">
+        <picture class="poster"><source media="(max-width: 699.98px)" srcset="/posters/${id}-phone.jpg" width="1146" height="492"><img src="/posters/${id}.jpg" alt="" width="1100" height="472"></picture>
+        <video width="1100" height="472" muted playsinline loop preload="none" aria-label="Recording: ${escapeHtml(title)}"></video>
       </div>
       <div class="cap"><p><strong>${escapeHtml(title)}</strong><span>${escapeHtml(caption)}</span></p><button type="button" class="pause" aria-label="Play"></button></div>
     </div>

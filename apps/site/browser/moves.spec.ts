@@ -133,10 +133,12 @@ test("page transfers and original clip bytes stay within budget", async ({ page,
 
     if (id) {
       const clip = await readFile(path.join(sitePath, "clips", id + ".mp4"));
+      const phoneClip = await readFile(path.join(sitePath, "clips", id + "-phone.mp4"));
       const approved = await readFile(path.join(sitePath, "../docs/design/product-pages/kit", id + ".mp4"));
       expect(clip.length).toBeLessThanOrEqual(1_800_000);
       expect(clip.equals(approved)).toBe(true);
-      console.log("/" + id + " " + size + " bytes; clip " + clip.length + " bytes");
+      expect(phoneClip.length).toBeLessThanOrEqual(clip.length);
+      console.log("/" + id + " " + size + " bytes; clip " + clip.length + " bytes; phone " + phoneClip.length + " bytes");
     } else {
       console.log("/ " + size + " bytes");
     }
