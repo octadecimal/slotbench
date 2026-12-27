@@ -715,16 +715,9 @@
     transform: translateY(calc((var(--t) + 6px) * -6));
     filter: blur(1.5px);
   }
-  70% {
-    filter: blur(0.4px);
-  }
-  90% {
-    transform: translateY(5px);
-    filter: none;
-  }
   to {
     transform: none;
-    filter: none;
+    filter: blur(0);
   }
 }
 
@@ -733,7 +726,6 @@
     border-color: var(--color-line);
     background: var(--color-row-hover);
     box-shadow: none;
-    transform: scale(0.92);
   }
 }
 
