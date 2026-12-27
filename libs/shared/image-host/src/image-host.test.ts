@@ -1473,7 +1473,35 @@ describe("image-host job limits, formats, multi-picture, multi-upload, progress,
       expect(result.pictures[0]!.rgba.byteLength).toBe(64 * 48 * 4);
     }
 
-    // PNG bytes returned for a WebP job must be rejected by the WebP signature check
+    // Valid lossless WebP with byte 0 altered must be rejected by the WebP signature check
+    // (keeping the VP8L chunk and valid dimensions intact so only !isWebpMagic catches it).
+    {
+      const corruptedMagic = Buffer.from(lossless);
+      corruptedMagic[0] = 0x58; // 'X' instead of 'R'
+      const server = await startFakeHost([corruptedMagic], "webp");
+      const host = createImageHost(server.origin);
+      const job = defineImageHostJob({
+        prefix: "sheet_",
+        requirements: simpleRequirements,
+        output: {
+          node: "8",
+          pictures: 1,
+          format: "webp",
+          size: { width: 64, height: 48 },
+          maxFileBytes: 1024 * 1024,
+        },
+        graph: (runPrefix) => simpleGraph(runPrefix),
+      });
+      await expect(
+        host.run(job, new AbortController().signal),
+      ).rejects.toMatchObject({
+        name: "ImageHostError",
+        kind: "failed",
+        message: "Unexpected workflow format or dimensions",
+      });
+    }
+
+    // PNG bytes returned for a WebP job must also be rejected before decode
     {
       const pngBytes = await makePng(64, 48);
       const server = await startFakeHost([pngBytes], "webp");
@@ -1525,32 +1553,39 @@ describe("image-host job limits, formats, multi-picture, multi-upload, progress,
       });
     }
 
-    // Animated WebP must be refused in the header check
+    // Animated WebP must be refused both by the VP8X animation flag and by the ANIM/ANMF chunk scan
     {
       const animated = await makeAnimatedWebp(32, 32);
       expect(animated.subarray(12, 16).toString()).toBe("VP8X");
       expect((animated[20]! & 0x02) !== 0).toBe(true);
-      const server = await startFakeHost([animated], "webp");
-      const host = createImageHost(server.origin);
-      const job = defineImageHostJob({
-        prefix: "sheet_",
-        requirements: simpleRequirements,
-        output: {
-          node: "8",
-          pictures: 1,
-          format: "webp",
-          size: { width: 32, height: 32 },
-          maxFileBytes: 1024 * 1024,
-        },
-        graph: (runPrefix) => simpleGraph(runPrefix),
-      });
-      await expect(
-        host.run(job, new AbortController().signal),
-      ).rejects.toMatchObject({
-        name: "ImageHostError",
-        kind: "failed",
-        message: "Unexpected workflow format or dimensions",
-      });
+      const animatedWithoutFlag = Buffer.from(animated);
+      animatedWithoutFlag[20] = animatedWithoutFlag[20]! & ~0x02;
+      expect((animatedWithoutFlag[20] & 0x02) === 0).toBe(true);
+      expect(animatedWithoutFlag.includes(Buffer.from("ANIM"))).toBe(true);
+
+      for (const sample of [animated, animatedWithoutFlag]) {
+        const server = await startFakeHost([sample], "webp");
+        const host = createImageHost(server.origin);
+        const job = defineImageHostJob({
+          prefix: "sheet_",
+          requirements: simpleRequirements,
+          output: {
+            node: "8",
+            pictures: 1,
+            format: "webp",
+            size: { width: 32, height: 32 },
+            maxFileBytes: 1024 * 1024,
+          },
+          graph: (runPrefix) => simpleGraph(runPrefix),
+        });
+        await expect(
+          host.run(job, new AbortController().signal),
+        ).rejects.toMatchObject({
+          name: "ImageHostError",
+          kind: "failed",
+          message: "Unexpected workflow format or dimensions",
+        });
+      }
     }
   });
 
@@ -1681,7 +1716,38 @@ describe("image-host job limits, formats, multi-picture, multi-upload, progress,
       }),
     ).toThrowError("Job upload byte budget exceeded");
 
-    // Graph JSON too large to fit inside /history maxJsonBytes with envelope room
+    // Graph JSON too large to fit inside /history maxJsonBytes with envelope room:
+    // 440 KiB of plain ASCII is accepted; 200 KiB of Cyrillic UTF-8 (~600 KiB ASCII-escaped as \uXXXX) is refused.
+    expect(() =>
+      defineImageHostJob({
+        prefix: "job_",
+        requirements: simpleRequirements,
+        output: baseOutput,
+        graph: (runPrefix) => ({
+          ...simpleGraph(runPrefix),
+          "2": {
+            class_type: "CLIPTextEncode",
+            inputs: { text: "a".repeat(440 * 1024) },
+          },
+        }),
+      }),
+    ).not.toThrow();
+
+    expect(() =>
+      defineImageHostJob({
+        prefix: "job_",
+        requirements: simpleRequirements,
+        output: baseOutput,
+        graph: (runPrefix) => ({
+          ...simpleGraph(runPrefix),
+          "2": {
+            class_type: "CLIPTextEncode",
+            inputs: { text: "ж".repeat(100 * 1024) }, // 200 KiB UTF-8, 600 KiB ASCII-escaped
+          },
+        }),
+      }),
+    ).toThrowError("Workflow graph exceeds size limit");
+
     expect(() =>
       defineImageHostJob({
         prefix: "job_",

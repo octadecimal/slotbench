@@ -19,7 +19,7 @@ export const IMAGE_HOST_LIMITS = Object.freeze({
   maxTotalUploadBytes: 64 * 1024 * 1024,
   /** Maximum JSON reply size for control, history, and standard node info calls (512 KiB). */
   maxJsonBytes: 512 * 1024,
-  /** Maximum UTF-8 JSON byte size of one submitted graph (448 KiB), leaving 64 KiB for the history envelope. */
+  /** Maximum ASCII-escaped JSON byte size (\uXXXX per non-ASCII UTF-16 unit) of one submitted graph (448 KiB), leaving 64 KiB for the history envelope. */
   maxGraphJsonBytes: 448 * 1024,
   /** Maximum JSON reply size for LoadImage discovery, which enumerates input files (16 MiB). */
   loadImageInfoBytes: 16 * 1024 * 1024,

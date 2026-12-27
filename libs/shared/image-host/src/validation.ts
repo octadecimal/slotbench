@@ -366,6 +366,15 @@ export async function decodePicture(
   return new Uint8Array(data.buffer, data.byteOffset, data.length);
 }
 
+function asciiEscapedJsonBytes(serialized: string): number {
+  let bytes = 0;
+  for (let i = 0; i < serialized.length; i++) {
+    // ComfyUI's JSON serializer escapes every non-ASCII UTF-16 code unit as \uXXXX (6 bytes).
+    bytes += serialized.charCodeAt(i) > 0x7f ? 6 : 1;
+  }
+  return bytes;
+}
+
 export function validateGraph(
   graph: unknown,
   outputNode: string,
@@ -416,9 +425,7 @@ export function validateGraph(
   } catch {
     throw new ImageHostError("failed", "Invalid workflow graph");
   }
-  if (
-    Buffer.byteLength(serialized, "utf8") > IMAGE_HOST_LIMITS.maxGraphJsonBytes
-  ) {
+  if (asciiEscapedJsonBytes(serialized) > IMAGE_HOST_LIMITS.maxGraphJsonBytes) {
     throw new ImageHostError("failed", "Workflow graph exceeds size limit");
   }
   return validated;

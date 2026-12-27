@@ -39,8 +39,9 @@ Call `defineImageHostJob(input)` to validate every job parameter before contacti
   `dataNode` for structured non-image output (such as detection scores).
 - `uploads`: optional array of PNG/WebP byte buffers with distinct safe suffixes (`_mask`, etc.).
 - `graph`: `(runPrefix: string) => ImageHostGraph` builder that writes `filename_prefix: runPrefix`
-  on the declared output node. Serialized UTF-8 graph JSON is capped at 448 KiB so the echoed graph
-  and `/history` envelope fit inside the 512 KiB JSON reply ceiling.
+  on the declared output node. ASCII-escaped graph JSON (`\uXXXX` per non-ASCII UTF-16 code unit,
+  matching ComfyUI's history reply) is capped at 448 KiB so the echoed graph and `/history`
+  envelope fit inside the 512 KiB JSON reply ceiling.
 - `timeoutMs`: optional deadline up to 900,000 ms (default 300,000 ms).
 - `samplerNode`: optional node ID for WebSocket step progress (defaults to the first `KSampler`).
 
@@ -55,7 +56,7 @@ Call `defineImageHostJob(input)` to validate every job parameter before contacti
 | Pixels per picture                          | 16,777,216 px (64 MiB RGBA)             |
 | Cumulative decoded pixels per job           | 33,554,432 px (128 MiB RGBA)            |
 | Uploads per job                             | 8 (32 MiB each, 64 MiB total)           |
-| Submitted graph JSON                        | 448 KiB                                 |
+| Submitted graph JSON (ASCII-escaped)        | 448 KiB                                 |
 | Control/history JSON reply                  | 512 KiB (`LoadImage` discovery: 16 MiB) |
 
 **Memory footprint per active job:**
