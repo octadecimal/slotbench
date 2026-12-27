@@ -1,0 +1,419 @@
+import { gzipSync } from "node:zlib";
+import { describe, expect, it, vi } from "vitest";
+import {
+  momentAt,
+  problems,
+  readMotion,
+  type Movement,
+  type LiveEffect,
+  type Frames,
+} from "./index.js";
+
+const place = { kind: "screen" } as const;
+const frames: Frames = {
+  kind: "frames",
+  id: "coin-spin",
+  name: "Coin spin",
+  place,
+  length: 1000,
+  sheet: "coin-sheet",
+  count: 8,
+  columns: 4,
+  fps: 16,
+  repeat: true,
+};
+const coins: LiveEffect = {
+  kind: "effect",
+  id: "coins",
+  name: "Coin shower",
+  place,
+  length: 4000,
+  recipe: {
+    kind: "particles",
+    emission: { kind: "stream", rate: 60, duration: 2300 },
+    life: [800, 1600],
+    speed: [160, 330],
+    angle: [-2, -1],
+    drag: 0.25,
+    gravity: 560,
+    spin: [-2, 2],
+    spread: [150, 20],
+    size: [
+      [0, 10],
+      [0.2, 24],
+      [1, 20],
+    ],
+    opacity: [
+      [0, 1],
+      [1, 0],
+    ],
+    color: [
+      [0, 0xfff6d8],
+      [1, 0xffb52e],
+    ],
+    sprite: {
+      kind: "frames",
+      sheet: "coin-sheet",
+      count: 8,
+      columns: 4,
+      fps: 16,
+    },
+  },
+};
+const motion = { schemaVersion: 1 as const, rigs: [], clips: [coins, frames] };
+const recipe = {
+  kind: "particles" as const,
+  emission: { kind: "stream" as const, rate: 200 },
+  life: [2000, 2000] as [number, number],
+  speed: [10, 10] as [number, number],
+  angle: [0, 0] as [number, number],
+  spin: [0, 0] as [number, number],
+  drag: 0,
+  gravity: 0,
+  size: [
+    [0, 2],
+    [1, 6],
+  ] as [number, number][],
+  opacity: [
+    [0, 1],
+    [1, 0],
+  ] as [number, number][],
+  color: [
+    [0, 0x000000],
+    [1, 0xffffff],
+  ] as [number, number][],
+  sprite: { kind: "shape" as const, shape: "star" as const },
+};
+const embers: LiveEffect = { ...coins, length: null, recipe };
+
+function particles(clip: LiveEffect, time: number, seed = 0) {
+  const result = momentAt(motion, clip, time, { seed })?.recipe;
+  if (result?.kind !== "particles") throw new Error("Expected particles");
+  return result;
+}
+
+describe("live effects", () => {
+  it("round-trips one compact coin recipe and seeks with an explicit seed", () => {
+    const parsed = readMotion(JSON.stringify(motion));
+    expect(parsed).toEqual(motion);
+    expect(problems(parsed)).toEqual([]);
+    expect(gzipSync(JSON.stringify(coins.recipe)).byteLength).toBeLessThan(400);
+    const times = [0, 400, 800, 2400, 4100];
+    const at = (time: number, seed = 123) =>
+      momentAt(parsed, coins, time, { seed });
+    const expected = times.map((time) => at(time));
+    expect(expected[2]?.recipe.kind).toBe("particles");
+    expect([2400, 400, 4100, 0, 800].map((time) => at(time))).toEqual([
+      expected[3],
+      expected[1],
+      undefined,
+      expected[0],
+      expected[2],
+    ]);
+    expect(at(800, 456)).not.toEqual(expected[2]);
+    expect(at(800, 0xffffffff)).not.toEqual(at(800, 0));
+    for (const seed of [0.5, -1, 2 ** 32, NaN, Infinity]) {
+      expect(() => at(800, seed)).toThrow(RangeError);
+    }
+  });
+
+  it("samples only living births, with the same work after a day", () => {
+    const sin = vi.spyOn(Math, "sin");
+    try {
+      for (const time of [60_000, 86_400_000]) {
+        sin.mockClear();
+        const result = particles(embers, time);
+        expect(result.particles).toHaveLength(400);
+        expect(sin).toHaveBeenCalledTimes(400);
+        const last = result.particles.at(-1);
+        expect(last).toMatchObject({ id: time / 5, x: 0, y: 0 });
+        expect(result.particles[199]).toMatchObject({
+          x: 10,
+          size: 4,
+          opacity: 0.5,
+          color: 0x808080,
+        });
+      }
+    } finally {
+      sin.mockRestore();
+    }
+  });
+
+  it("rejects recipes exceeding the live cap and invalid ranges or ramps", () => {
+    for (const invalid of [
+      { emission: { kind: "burst", count: 401 } },
+      { emission: { kind: "stream", rate: 200.01 } },
+      { life: [20, 10] },
+      {
+        opacity: [
+          [0, 1],
+          [0, 0],
+        ],
+      },
+    ]) {
+      expect(() =>
+        readMotion({
+          ...motion,
+          clips: [{ ...embers, recipe: { ...recipe, ...invalid } }],
+        }),
+      ).toThrow();
+    }
+    expect(readMotion({ ...motion, clips: [embers] }).clips).toHaveLength(1);
+  });
+
+  it("shares the scene name scope across all places and sheet clips", () => {
+    const fox = { kind: "element", id: "fox" } as const;
+    const movement: Movement = {
+      kind: "movement",
+      id: "fox-move",
+      name: coins.name,
+      target: fox,
+      length: 1000,
+      strength: 1,
+      hold: 0,
+      easing: "even",
+      bones: [],
+    };
+    const atFox = { ...coins, place: fox };
+    const input = { ...motion, clips: [atFox, movement] };
+    expect(problems(input).map(({ code }) => code)).toEqual(["missing-rig"]);
+    expect(
+      problems({
+        ...input,
+        clips: [
+          ...input.clips,
+          { ...coins, id: "other-coins" },
+          { ...frames, name: coins.name },
+        ],
+      }).map(({ code }) => code),
+    ).toEqual(["missing-rig", "duplicate-clip-name", "duplicate-clip-name"]);
+  });
+
+  it("includes exact births, excludes the cutoff, and keeps the oldest live particle after a day", () => {
+    const stream = (
+      rate: number,
+      life: number,
+      duration?: number,
+    ): LiveEffect => ({
+      ...embers,
+      recipe: {
+        ...recipe,
+        emission: {
+          kind: "stream",
+          rate,
+          ...(duration === undefined ? {} : { duration }),
+        },
+        life: [life, life],
+      },
+    });
+    expect(particles(stream(3, 3000), 7000 / 3).particles.at(-1)).toMatchObject(
+      { id: 7, x: 0 },
+    );
+    expect(
+      particles(stream(19, 2000, 1000), 1000).particles.map(({ id }) => id),
+    ).toEqual(Array.from({ length: 19 }, (_, id) => id));
+    const capped = stream(60, 400_000 / 60);
+    for (const [time, last] of [
+      [86_400_033.33333331, 5_184_001],
+      [86_400_033.33333333, 5_184_002],
+    ] as const) {
+      expect(particles(capped, time).particles.map(({ id }) => id)).toEqual(
+        Array.from({ length: 400 }, (_, i) => last - 399 + i),
+      );
+    }
+
+    const short = stream(1000, 2000, 200);
+    expect(readMotion({ ...motion, clips: [short] }).clips).toEqual([short]);
+    expect(particles(short, 500).particles).toHaveLength(200);
+    expect(particles(short, 2200).particles).toHaveLength(0);
+  });
+
+  it("spreads a seeded burst and advances a picture from birth", () => {
+    const burst: LiveEffect = {
+      ...embers,
+      recipe: {
+        ...recipe,
+        emission: { kind: "burst", count: 32, duration: 100 },
+        sprite: { kind: "picture", pictureId: "petal" },
+        angle: [Math.PI / 2, Math.PI / 2],
+        spin: [2, 2],
+        spread: [20, 30],
+      },
+    };
+    expect(particles(burst, 0).particles).toEqual([]);
+    expect(particles(burst, 50).particles.length).toBeGreaterThan(0);
+    expect(particles(burst, 50).particles.length).toBeLessThan(32);
+    const born = particles(burst, 100);
+    const later = particles(burst, 350);
+    expect(born.sprite).toEqual({ kind: "picture", pictureId: "petal" });
+    expect(born.particles).toHaveLength(32);
+    expect(born.particles.some(({ x }) => x !== 0)).toBe(true);
+    for (const [i, { x, y, angle }] of born.particles.entries()) {
+      const particle = later.particles[i]!;
+      expect(particle.x).toBeCloseTo(x);
+      expect(particle.y).toBeCloseTo(y + 2.5);
+      expect(particle.angle).toBeCloseTo(angle + 0.5);
+    }
+  });
+
+  it("repeats a particle sheet over the particle's own age", () => {
+    const sheet = {
+      kind: "frames",
+      sheet: "coin-sheet",
+      count: 8,
+      columns: 4,
+      fps: 50,
+    } as const;
+    const clip: LiveEffect = {
+      ...embers,
+      recipe: {
+        ...recipe,
+        emission: { kind: "stream", rate: 10 },
+        sprite: sheet,
+      },
+    };
+    expect(particles(clip, 120).sprite).toEqual(sheet);
+    expect(particles(clip, 120).particles.map(({ frame }) => frame)).toEqual([
+      6, 1,
+    ]);
+    expect(particles(clip, 160).particles.map(({ frame }) => frame)).toEqual([
+      0, 3,
+    ]);
+  });
+
+  it("plays a burst from birth and returns shader numbers without pictures", () => {
+    const sparkle: LiveEffect = {
+      ...coins,
+      length: 500,
+      recipe: {
+        ...recipe,
+        emission: { kind: "burst", count: 22 },
+        life: [500, 500],
+        gravity: 4,
+        drag: 2,
+      },
+    };
+    const result = momentAt(motion, sparkle, 250)?.recipe;
+    if (result?.kind !== "particles") throw new Error("Expected particles");
+    expect(result.sprite).toEqual({ kind: "shape", shape: "star" });
+    expect(result.particles).toHaveLength(22);
+    expect(result.particles[0]?.x).toBeCloseTo(1.9673467);
+    expect(result.particles[0]?.y).toBeCloseTo(0.1065307);
+    const sheen: LiveEffect = {
+      ...coins,
+      recipe: {
+        kind: "sheen",
+        angle: 1,
+        width: 0.2,
+        color: 0xffffff,
+        opacity: 0.5,
+        period: 1000,
+      },
+    };
+    expect(momentAt(motion, sheen, 1500)?.recipe).toEqual({
+      kind: "sheen",
+      angle: 1,
+      width: 0.2,
+      color: 0xffffff,
+      opacity: 0.5,
+      progress: 0.5,
+    });
+    const glow: LiveEffect = {
+      ...coins,
+      recipe: { kind: "glow", color: 0xff0000, opacity: 0.7, radius: 20 },
+    };
+    expect(momentAt(motion, glow, 500)?.recipe).toEqual(glow.recipe);
+    for (const clip of [sheen, glow]) {
+      expect(momentAt(motion, clip, -1)).toBeUndefined();
+      expect(momentAt(motion, clip, 4000)).toBeUndefined();
+    }
+  });
+
+  it("bounds numeric inputs and samples finite values after a year", () => {
+    const extreme = {
+      ...recipe,
+      emission: { kind: "stream", rate: 100_000 },
+      life: [4, 4],
+      gravity: -100_000,
+      drag: 100_000,
+      speed: [100_000, 100_000],
+      spin: [-100_000, -100_000],
+    };
+    const input = (fields: object) => ({
+      ...motion,
+      clips: [{ ...embers, recipe: { ...extreme, ...fields } }],
+    });
+    const clip = readMotion(input({})).clips[0];
+    if (clip?.kind !== "effect") throw new Error("Expected effect");
+    const result = particles(clip, 365 * 24 * 60 * 60 * 1000);
+    expect(result.particles).toHaveLength(400);
+    expect(
+      result.particles.every((p) => Object.values(p).every(Number.isFinite)),
+    ).toBe(true);
+    for (const fields of [
+      { gravity: -100_001 },
+      { drag: 100_001 },
+      { life: [1, 3_600_001] },
+      { angle: [0, 100_001] },
+      { emission: { kind: "stream", rate: 100_001 } },
+      {
+        sprite: {
+          kind: "frames",
+          sheet: "coin-sheet",
+          count: 4,
+          columns: 5,
+          fps: 60,
+        },
+      },
+      {
+        kind: "sheen",
+        angle: 0,
+        width: 1.01,
+        color: 0xffffff,
+        opacity: 1,
+        period: 1000,
+      },
+    ])
+      expect(() => readMotion(input(fields))).toThrow();
+  });
+});
+
+describe("frames", () => {
+  it("selects frames at exact boundaries and wraps only when requested", () => {
+    const at = (time: number, repeat: boolean) =>
+      momentAt(motion, { ...frames, repeat }, time)?.frame;
+    expect(
+      [-1, 0, 62.499, 62.5, 499.999, 500, 562.5].map((time) => at(time, true)),
+    ).toEqual([undefined, 0, 0, 1, 7, 0, 1]);
+    expect(at(500, false)).toBeUndefined();
+    expect(at(499.999, false)).toBe(7);
+    expect(at(1000, true)).toBeUndefined();
+    expect(momentAt(motion, frames, 62.5)).toMatchObject({ columns: 4 });
+  });
+
+  it.each([
+    [25, 1160],
+    [50, 580],
+    [100, 290],
+  ])("advances at the exact final boundary at %i fps", (fps, end) => {
+    const clip = { ...frames, count: 29, fps, length: 2000 };
+    expect(momentAt(motion, clip, end - 1)?.frame).toBe(28);
+    expect(momentAt(motion, clip, end)?.frame).toBe(0);
+    expect(momentAt(motion, { ...clip, repeat: false }, end)).toBeUndefined();
+  });
+
+  it("validates sheet geometry and playback limits", () => {
+    for (const fields of [
+      { columns: 0 },
+      { columns: 9 },
+      { columns: 1.5 },
+      { count: 1025 },
+      { fps: 121 },
+      { length: 3_600_001 },
+    ]) {
+      expect(() =>
+        readMotion({ ...motion, clips: [{ ...frames, ...fields }] }),
+      ).toThrow();
+    }
+  });
+});

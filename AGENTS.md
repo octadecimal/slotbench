@@ -23,6 +23,7 @@ These rules apply to every product. Before changing a product, also read its ins
 | Animatica | `apps/animatica`, `libs/animatica` | [Animation tool and its approved mockups](apps/animatica/AGENTS.md) |
 | Slotbench landing page | `apps/site` | [Landing page](apps/site/AGENTS.md) |
 | Every product | `libs/shared/emotiona-consumer` | [Package reader](libs/shared/emotiona-consumer/README.md). It ships in Studio, so a change to it is an Emotiona version |
+| Shared sign-in pages | `apps/login-pages` | [Animatica and Mechanaria sign-in pages](apps/login-pages/AGENTS.md) |
 | Every product | `libs/shared/lint` | The lint rule for product boundaries |
 
 `scripts/ci` serves the whole workspace. `docs/plans` holds the plans for every product.
