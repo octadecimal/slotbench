@@ -10,7 +10,7 @@ import type { Handler } from './runner.ts';
 const instructions = 'Landscape game painting, straight-on view. Center a large ornate rectangular frame ' +
   'around a 5 by 3 reel opening. Put one distinct foreground object at each lower side. No text.';
 
-/** `layers` proposes the three layers of a split, which only the local app can build. */
+/** `layers` proposes the three layers of a split when splitting is enabled. */
 export function conceptHandler(db: ReturnType<typeof openDatabase>, artworkRoot: string, layers = false): Handler {
   const store = artworkStore(db, artworkRoot);
   // Keep staged file handles out of the serializable queue checkpoint.

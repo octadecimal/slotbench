@@ -40,8 +40,8 @@ type Props = {
   modal?: boolean;
 };
 
-function Confirmation({ plan, title, newBuild, splits, refused, modal, cancel, approve }: {
-  plan: Plan; title: string; newBuild: boolean; splits: Splits | undefined; refused: string | undefined; modal: boolean;
+function Confirmation({ plan, title, newBuild, splits, refused, sent, modal, cancel, approve }: {
+  plan: Plan; title: string; newBuild: boolean; splits: Splits | undefined; refused: string | undefined; sent: boolean; modal: boolean;
   cancel: () => void; approve: (method?: SplitMethod) => void;
 }) {
   const prefix = useId();
@@ -56,7 +56,8 @@ function Confirmation({ plan, title, newBuild, splits, refused, modal, cancel, a
     return x < opening.x + opening.width && opening.x < x + width
       && y < opening.y + opening.height && opening.y < y + height;
   }).map(element => element.name) : [];
-  const buildDescription = [guide, ...split ? [] : [words], ...overlappingProps.length ? [overlap] : []].join(' ');
+  const showGuide = split || !splits;
+  const buildDescription = [...showGuide ? [guide] : [], ...split ? [] : [words], ...overlappingProps.length ? [overlap] : []].join(' ');
   // At once, so a tour that opens it can keep focus in its card.
   useLayoutEffect(() => {
     const element = dialog.current!;
@@ -79,7 +80,7 @@ function Confirmation({ plan, title, newBuild, splits, refused, modal, cancel, a
     <h2 id={heading}>Build scene from {title}?</h2>
     <p>{plan.source.width} × {plan.source.height} px · {plan.grid.columns} × {plan.grid.rows} reels</p>
     <p>{split ? '3 layers' : plan.elements.length + ' elements'} · Revision {plan.planRevision}</p>
-    {newBuild && <p id={guide} className="cr-note">
+    {newBuild && showGuide && <p id={guide} className="cr-note">
       {split && !splits ? 'This plan splits the concept into layers, and this app isn’t set up for that, so it can’t build the plan. '
         + 'Explore variations to get a concept that it can build.'
         : split ? 'The build splits this picture into layers, so the scene keeps the concept’s look.'
@@ -87,8 +88,7 @@ function Confirmation({ plan, title, newBuild, splits, refused, modal, cancel, a
         + 'The concept sets the visual direction. Final layers may differ.'}
     </p>}
     {newBuild && !split && <p id={words} className="cr-note">
-      {splits ? 'This plan is from before the app could split a concept, so the build paints each layer again from words. '
-        + 'To split one, explore variations or start a new project.'
+      {splits ? `This plan has separate props from before the app could split a concept, so it can’t be built here. ${sent ? 'Choose Edit plan first, then ' : ''}Explore variations to get a concept that splits.`
         : 'This build paints each layer again from words. Splitting the concept itself works only in the local app for now, '
         + 'because the hosted app isn’t licensed for one of its image models yet.'}
     </p>}
@@ -100,7 +100,7 @@ function Confirmation({ plan, title, newBuild, splits, refused, modal, cancel, a
     </p>}
     <div className="cr-row">
       <Button onClick={dismiss}>Cancel</Button>
-      <Button {...tour('confirm-build')} tone="primary" disabled={split && !choice.ready}
+      <Button {...tour('confirm-build')} tone="primary" disabled={(split && !choice.ready) || (!split && !!splits)}
         onClick={() => approve(split ? choice.method : undefined)}>Confirm build</Button>
     </div>
   </dialog>;
@@ -273,7 +273,7 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
         toggleEdit={() => { setEditing(!editing); setCompare(false); }}
         invalid={!valid} selected={active} select={select} edit={edit} /></div>}
     />
-    {confirmation && !stale && <Confirmation plan={confirmation} title={title} newBuild={newBuild} splits={splits} refused={error} modal={modal}
+    {confirmation && !stale && <Confirmation plan={confirmation} title={title} newBuild={newBuild} splits={splits} refused={error} sent={sent} modal={modal}
       cancel={dismiss} approve={method => { void approve(method); }} />}
   </main>;
 }

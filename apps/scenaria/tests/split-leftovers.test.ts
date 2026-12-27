@@ -25,7 +25,7 @@ for (const splitsFrame of [true, false]) for (const [leaves, copies] of [[[0], [
     const planned = new Set<string>();
     // A new worker for each turn, as after a restart.
     for (let i = 0; i < 24 && f.job().state !== 'completed'; i++) {
-      assert.ok(await f.turn(creativeWorker(f.db, f.root, { localMaterialRouting: true })));
+      assert.ok(await f.turn(creativeWorker(f.db, f.root, { localMaterialRouting: true, splitConcepts: true })));
       planned.add(JSON.stringify(SplitProgress.parse(f.job().checkpoint).planned?.map(({ stage, side }) => side ?? stage)));
     }
     assert.deepEqual(f.stages(), ['splitImage', ...leaves.map(() => 'removeForeground'), 'reelArea', ...splitsFrame ? [] : ['removeFrame']]);
@@ -68,7 +68,7 @@ for (const splitsFrame of [true, false]) {
     const f = await splitSetup(t, { splitsFrame, leaves: [0, 1], needsObjects: true });
     let uncleaned: string | undefined;
     for (let i = 0; i < 24 && f.job().state !== 'completed'; i++) {
-      assert.ok(await f.turn(creativeWorker(f.db, f.root, { localMaterialRouting: true })), f.job().state);
+      assert.ok(await f.turn(creativeWorker(f.db, f.root, { localMaterialRouting: true, splitConcepts: true })), f.job().state);
       const { stages, pictures } = SplitProgress.parse(f.job().checkpoint);
       if (stages.length === 1) uncleaned = pictures!.bare;
       // Only until the reels are found.

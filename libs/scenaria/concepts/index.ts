@@ -185,7 +185,7 @@ export class NoFrameRailSpace extends Error {
 /** The approval names a method that this app can't use, or none where the plan needs one. */
 export class SplitRefused extends Error {}
 
-/** `splits` is the local app's grant to split a concept. Without it a build paints each layer from words. */
+/** `splits` grants concept splitting. Without it a build paints each layer from words. */
 export function confirm(tx: Transaction, project: Project, command: z.infer<typeof ConfirmPlan>, enabled: boolean, splits = false) {
   const { projectId, sceneId } = project;
   const { conceptId, planRevision, requestId, source, method } = command;
@@ -200,6 +200,13 @@ export function confirm(tx: Transaction, project: Project, command: z.infer<type
   if (method && !splits) throw new SplitRefused('This app can’t split a concept into layers.');
   // Choosing another method goes through Edit plan. An answer must never name one that wasn't asked for.
   if (current && current.frozen.method !== method) throw new InvalidTransition();
+  if (splits && !method) {
+    throw new SplitRefused(isSplitPlan(plan)
+      ? 'Choose how to split the picture.'
+      : current
+        ? 'This plan has separate props, so it can’t be built here. Choose Edit plan first, then Explore variations to get a concept that splits.'
+        : 'This plan has separate props, so it can’t be built here. Explore variations to get a concept that splits.');
+  }
   if (current) {
     if (current.frozen.approval.approvalId !== plan.approvalId) throw new InvalidTransition();
     if (current.jobId || !enabled) return approvalView(tx, projectId)!;

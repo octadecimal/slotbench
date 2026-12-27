@@ -78,7 +78,7 @@ export async function journeyPreview(port = 0, comfyOrigin?: string, { split, fo
     await migrateApiDatabase(workerDb);
     const digest = await hash('test');
     const owner = workerDb.write(tx => credentials(tx, 'artist')?.id ?? insertAccount(tx, 'artist', digest));
-    const worker = creativeWorker(workerDb, artworkRoot, { localMaterialRouting });
+    const worker = creativeWorker(workerDb, artworkRoot, { localMaterialRouting, splitConcepts: localMaterialRouting });
     const models = split && splitModel(workerDb, worker.resolve, split);
     const fixture = comfyOrigin || split ? undefined : journeyProvider(workerDb, worker.resolve);
     const provider = (models ?? fixture)?.provider ?? worker.provider(comfyOrigin!);

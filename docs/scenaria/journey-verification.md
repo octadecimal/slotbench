@@ -1831,8 +1831,9 @@ scenes. "Plan" cites
 [the plan's table](../plans/concept-layers.md#todays-behavior-and-what-happens-to-it).
 "Owner" cites the owner's "Yes" of 26 December 2026 to
 [the list in Slice 8](../plans/concept-layers.md#slice-8-build-scenes-from-the-concept).
-Everything stays as recorded above in the hosted app, on scenes built before
-Slice 8, and for a plan with props that was approved before it.
+Everything stays as recorded above on scenes built before Slice 8, and in
+the hosted app while its split settings are off. Where splitting is on, plans
+with props are refused instead of building from words.
 
 `split-scene 1` to `8` are the journeys, in order, in
 [`split-scene.spec.ts`](../../apps/scenaria/tests/browser/split-scene.spec.ts), and
