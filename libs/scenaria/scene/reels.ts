@@ -1,7 +1,7 @@
 import type { Dimensions, Grid } from '../contracts/index.ts';
 import { composite } from './composite.ts';
 import { gridSprites, type Sprite } from './drawing.ts';
-import { symbolSize } from './symbols.ts';
+import { provisionalSymbols, symbolSize } from './symbols.ts';
 
 export type ReelEdge = { reel: number; side: 'above' | 'below' | 'left' | 'right' };
 
@@ -29,8 +29,14 @@ export function checkReels({ grid, size, mask, offset = 0, sprites }: {
     delete whole.clip;
     return whole;
   };
-  const strip = gridSprites({ ...grid, maskId }, size, 'reels', offset);
-  const checked = sprites ?? strip;
+  const provisional = (symbol: string) => (provisionalSymbols.includes(symbol) ? symbol : provisionalSymbols[0]!);
+  const strip = gridSprites({ ...grid, maskId, symbols: grid.symbols.map(provisional) }, size, 'reels', offset);
+  const checked = sprites?.map((s): Sprite => {
+    if (!s.stored) return s;
+    const copy: Sprite = { ...s, imageId: provisionalSymbols[0]! };
+    delete copy.stored;
+    return copy;
+  }) ?? strip;
   // Solid tiles show how far a reel's strip reaches. A symbol's own artwork has gaps.
   const tiles = composite(size, checked.map((sprite): Sprite => ({ ...sprite, kind: 'frame', imageId: tile, opacity: 1 })), images);
   const drawn = composite(size, checked, images);

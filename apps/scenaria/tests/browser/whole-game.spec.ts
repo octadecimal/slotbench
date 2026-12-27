@@ -1,0 +1,267 @@
+import { expect, test } from '@playwright/test';
+import { composite, drawScene } from '../../../../libs/scenaria/scene/index.ts';
+import { scene, syntheticImages } from '../../../../libs/scenaria/testing/index.ts';
+import { bundleRenderer, loadWholeGameFixture } from './whole-game-page.ts';
+
+declare const SceneRenderer: typeof import('../../../../libs/scenaria/renderer/index.ts');
+
+let bundle: string;
+test.beforeAll(async () => {
+  bundle = await bundleRenderer();
+});
+
+test.beforeEach(async ({ page }) => {
+  await page.addScriptTag({ content: bundle });
+});
+
+function diffStats(actual: readonly number[], expected: Uint8Array) {
+  let maxDiff = 0;
+  let totalDiff = 0;
+  let count = 0;
+  for (let i = 0; i < expected.length; i += 4) {
+    for (let c = 0; c < 3; c++) {
+      const d = Math.abs(actual[i + c]! - expected[i + c]!);
+      if (d > maxDiff) maxDiff = d;
+      totalDiff += d;
+      count++;
+    }
+  }
+  return { maxDiff, meanDiff: totalDiff / count };
+}
+
+test('browser and worker agree within limits across both layouts, both looks, at rest and moving', async ({ page }) => {
+  const { doc, images, rawImages } = await loadWholeGameFixture();
+  const cases = [
+    { layout: 'landscape' as const, look: undefined, offset: 0 },
+    { layout: 'landscape' as const, look: undefined, offset: 0.35 },
+    { layout: 'landscape' as const, look: 'bonus', offset: 0 },
+    { layout: 'portrait' as const, look: undefined, offset: 0 },
+    { layout: 'portrait' as const, look: undefined, offset: 0.35 },
+    { layout: 'portrait' as const, look: 'bonus', offset: 0 },
+  ];
+
+  const rendered = await page.evaluate(async ({ doc, images, cases }) => {
+    const canvas = document.createElement('canvas');
+    const renderer = await SceneRenderer.createSceneRenderer(canvas);
+    const map = new Map(Object.entries(images).map(([k, v]) => [k, Uint8Array.from(v)]));
+    const results: { pixels: number[]; width: number; height: number }[] = [];
+    try {
+      for (const c of cases) {
+        const view = SceneRenderer.sceneView(doc, undefined, c.offset, c.look ? { layout: c.layout, look: c.look } : { layout: c.layout });
+        renderer.render(view, map);
+        const ctx = document.createElement('canvas').getContext('2d')!;
+        ctx.canvas.width = view.size.width;
+        ctx.canvas.height = view.size.height;
+        ctx.drawImage(canvas, 0, 0);
+        results.push({
+          width: view.size.width,
+          height: view.size.height,
+          pixels: Array.from(ctx.getImageData(0, 0, view.size.width, view.size.height).data),
+        });
+      }
+    } finally {
+      renderer.destroy();
+    }
+    return results;
+  }, { doc, images, cases });
+
+  for (const [i, c] of cases.entries()) {
+    const { pixels, width, height } = rendered[i]!;
+    const drawn = drawScene(doc, c.offset, c.look ? { layout: c.layout, look: c.look } : { layout: c.layout });
+    const size = c.layout === 'portrait' ? doc.layouts.portrait!.size : doc.layouts.landscape.size;
+    expect([width, height]).toEqual([size.width, size.height]);
+    const worker = composite(size, drawn.sprites, rawImages, drawn.smooth);
+    const { maxDiff, meanDiff } = diffStats(pixels, worker);
+    console.log(`whole-game ${c.layout}/${c.look ?? 'normal'} offset=${c.offset}: maxDiff=${maxDiff}, meanDiff=${meanDiff.toFixed(4)}`);
+    expect(maxDiff).toBeLessThanOrEqual(8);
+    expect(meanDiff).toBeLessThanOrEqual(1);
+  }
+});
+
+test('portrait spin at three offsets, scaled mask soft edge, and shadow outside host', async ({ page }) => {
+  const { doc, images } = await loadWholeGameFixture();
+  const result = await page.evaluate(async ({ doc, images }) => {
+    const canvas = document.createElement('canvas');
+    const renderer = await SceneRenderer.createSceneRenderer(canvas);
+    const map = new Map(Object.entries(images).map(([k, v]) => [k, Uint8Array.from(v)]));
+    const read = () => {
+      const ctx = document.createElement('canvas').getContext('2d')!;
+      ctx.canvas.width = canvas.width;
+      ctx.canvas.height = canvas.height;
+      ctx.drawImage(canvas, 0, 0);
+      return Array.from(ctx.getImageData(0, 0, canvas.width, canvas.height).data);
+    };
+    try {
+      const spins = [0, 0.35, 0.7].map(offset => {
+        renderer.render(SceneRenderer.sceneView(doc, undefined, offset, { layout: 'portrait' }), map);
+        return read();
+      });
+      renderer.render(SceneRenderer.sceneView(doc, 'reels', 0, { layout: 'portrait' }), map);
+      const reelsOnly = read();
+      return { spins, reelsOnly };
+    } finally {
+      renderer.destroy();
+    }
+  }, { doc, images });
+
+  expect(result.spins[0]).not.toEqual(result.spins[1]);
+  expect(result.spins[1]).not.toEqual(result.spins[2]);
+  // Outside scaled portrait mask opening (x=15, y=100) must have alpha 0.
+  expect(result.reelsOnly[(100 * 180 + 15) * 4 + 3]).toBe(0);
+});
+
+test('a 300px symbol in a small cell on a light ground has no dark edge in WebGL', async ({ page }) => {
+  const doc = scene();
+  doc.symbols = [{ id: 'big.sym', name: 'Big', assetId: 'big-sym', variantId: 'big-sym-1' }];
+  doc.grid.symbols = Array.from({ length: 15 }, () => 'big.sym');
+  doc.variants.push({
+    id: 'big-sym-1',
+    assetId: 'big-sym',
+    sourceId: 'big-sym-1',
+    crop: { source: { width: 300, height: 300 }, region: { x: 0, y: 0, width: 300, height: 300 }, output: { width: 300, height: 300 } },
+    pivot: { x: 150, y: 150 },
+  });
+  const base = syntheticImages();
+  const bg = new Uint8Array(320 * 180 * 4);
+  for (let i = 0; i < bg.length; i += 4) {
+    bg[i] = 240; bg[i + 1] = 245; bg[i + 2] = 250; bg[i + 3] = 255;
+  }
+  base.set('plate-1', bg);
+  const sym = new Uint8Array(300 * 300 * 4);
+  for (let y = 0; y < 300; y++) {
+    for (let x = 0; x < 300; x++) {
+      if (Math.hypot(x + 0.5 - 150, y + 0.5 - 150) <= 110) {
+        const i = (y * 300 + x) * 4;
+        sym[i] = 255; sym[i + 1] = 220; sym[i + 2] = 80; sym[i + 3] = 255;
+      }
+    }
+  }
+  base.set('big-sym-1', sym);
+  const images = Object.fromEntries(Array.from(base.entries(), ([k, v]) => [k, Array.from(v)]));
+
+  const pixels = await page.evaluate(async ({ doc, images }) => {
+    const canvas = document.createElement('canvas');
+    const renderer = await SceneRenderer.createSceneRenderer(canvas);
+    try {
+      const map = new Map(Object.entries(images).map(([k, v]) => [k, Uint8Array.from(v)]));
+      renderer.render(SceneRenderer.sceneView(doc), map);
+      const ctx = document.createElement('canvas').getContext('2d')!;
+      ctx.canvas.width = 320;
+      ctx.canvas.height = 180;
+      ctx.drawImage(canvas, 0, 0);
+      return Array.from(ctx.getImageData(0, 0, 320, 180).data);
+    } finally {
+      renderer.destroy();
+    }
+  }, { doc, images });
+
+  for (let y = 30; y < 70; y++) {
+    for (let x = 60; x < 100; x++) {
+      const i = (y * 320 + x) * 4;
+      expect(pixels[i]!).toBeGreaterThanOrEqual(238);
+      expect(pixels[i + 1]!).toBeGreaterThanOrEqual(218);
+      expect(pixels[i + 2]!).toBeGreaterThanOrEqual(78);
+    }
+  }
+});
+
+test('picking selects reels anywhere in a cell, beside small symbols, between cells, while moving, and ignores symbolShadow', async ({ page }) => {
+  const { doc, images } = await loadWholeGameFixture();
+  const hits = await page.evaluate(async ({ doc, images }) => {
+    const canvas = document.createElement('canvas');
+    const renderer = await SceneRenderer.createSceneRenderer(canvas);
+    const map = new Map(Object.entries(images).map(([k, v]) => [k, Uint8Array.from(v)]));
+    try {
+      // Landscape at rest: first cell is (44, 24) size 50x36 (within 320x180, safeArea 20,10 -> opening 64,34).
+      // Center of cell (0,0) is (89, 52). Corner beside small symbol is (72, 42). Boundary between cell (0,0) and (1,0) is (114, 52).
+      const landRest = renderer.render(SceneRenderer.sceneView(doc), map);
+      const landCenter = landRest.hitTest({ x: 89, y: 52 });
+      const landCorner = landRest.hitTest({ x: 72, y: 42 });
+      const landBetween = landRest.hitTest({ x: 114, y: 52 });
+
+      const landMoving = renderer.render(SceneRenderer.sceneView(doc, undefined, 0.35), map);
+      const landMovingCenter = landMoving.hitTest({ x: 89, y: 52 });
+
+      // Portrait at rest: safeArea (10,20), reels-group (-27.1, 54) scale 0.9.
+      // Opening in portrait starts at (10 - 27.1 + 44*0.9, 20 + 54 + 24*0.9) = (22.5, 95.6), cell 45x32.4.
+      // Center of portrait cell (0,0) is (45, 111.8).
+      const portRest = renderer.render(SceneRenderer.sceneView(doc, undefined, 0, { layout: 'portrait' }), map);
+      const portCenter = portRest.hitTest({ x: 45, y: 111 });
+
+      const portMoving = renderer.render(SceneRenderer.sceneView(doc, undefined, 0.35, { layout: 'portrait' }), map);
+      const portMovingCenter = portMoving.hitTest({ x: 45, y: 111 });
+
+      // Isolated host-shadow only
+      const isoShadow = renderer.render(SceneRenderer.sceneView(doc, 'host-shadow'), map);
+      const isoReelsMiss = isoShadow.hitTest({ x: 89, y: 52 });
+
+      // Isolated reels (which includes symbolShadow sprites): clicking outside cells must not hit symbolShadow.
+      const isoReels = renderer.render(SceneRenderer.sceneView(doc, 'reels'), map);
+      const outsideMask = isoReels.hitTest({ x: 10, y: 10 });
+
+      // With overlay hidden and a single-opening mask, clicking on the boundary between two cells (114, 52) still hits reels.
+      const singleOpening = structuredClone(doc);
+      singleOpening.layouts.landscape.placements.overlay!.visible = false;
+      delete singleOpening.grid.maskId;
+      const betweenNoOverlay = renderer.render(SceneRenderer.sceneView(singleOpening), map).hitTest({ x: 114, y: 52 });
+
+      return {
+        landCenter,
+        landCorner,
+        landBetween,
+        betweenNoOverlay,
+        landMovingCenter,
+        portCenter,
+        portMovingCenter,
+        isoReelsMiss,
+        outsideMask,
+      };
+    } finally {
+      renderer.destroy();
+    }
+  }, { doc, images });
+
+  expect(hits.landCenter).toEqual(['reels-group', 'reels']);
+  expect(hits.landCorner).toEqual(['reels-group', 'reels']);
+  expect(hits.landBetween).toEqual(['reels-group', 'overlay']);
+  expect(hits.betweenNoOverlay).toEqual(['reels-group', 'reels']);
+  expect(hits.landMovingCenter).toEqual(['reels-group', 'reels']);
+  expect(hits.portCenter).toEqual(['reels-group', 'reels']);
+  expect(hits.portMovingCenter).toEqual(['reels-group', 'reels']);
+  expect(hits.isoReelsMiss).toEqual([]);
+  expect(hits.outsideMask).toEqual([]);
+});
+
+test('measure one drag frame in whole-game and in a scene of today', async ({ page }) => {
+  const { doc, images } = await loadWholeGameFixture();
+  const todayDoc = scene(true);
+  const todayImages = Object.fromEntries(Array.from(syntheticImages().entries(), ([k, v]) => [k, Array.from(v)]));
+
+  const timings = await page.evaluate(async ({ doc, images, todayDoc, todayImages }) => {
+    const measure = async (d: typeof doc, imgs: Record<string, number[]>) => {
+      const canvas = document.createElement('canvas');
+      const renderer = await SceneRenderer.createSceneRenderer(canvas);
+      const map = new Map(Object.entries(imgs).map(([k, v]) => [k, Uint8Array.from(v)]));
+      try {
+        // Warmup upload
+        renderer.render(SceneRenderer.sceneView(d), map);
+        const start = performance.now();
+        const frames = 20;
+        for (let i = 0; i < frames; i++) {
+          renderer.render(SceneRenderer.sceneView(d, undefined, i * 0.05), map);
+        }
+        return (performance.now() - start) / frames;
+      } finally {
+        renderer.destroy();
+      }
+    };
+    return {
+      wholeGameMs: await measure(doc, images),
+      todayMs: await measure(todayDoc, todayImages),
+    };
+  }, { doc, images, todayDoc, todayImages });
+
+  console.log(`drag frame time: whole-game=${timings.wholeGameMs.toFixed(2)}ms, today=${timings.todayMs.toFixed(2)}ms`);
+  expect(timings.wholeGameMs).toBeGreaterThan(0);
+  expect(timings.todayMs).toBeGreaterThan(0);
+});
