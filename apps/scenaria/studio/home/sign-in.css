@@ -168,13 +168,16 @@ body:has(.sign-in-page) { margin: 0; }
 @media (max-width: 640px) {
   .sign-in-page { --sign-in-text: 14px; --sign-in-control: 44px; }
   .sign-in-top { height: 52px; padding-inline: 14px 6px; }
-  .sign-in-backdrop { display: none; }
+  /* A smaller, dimmer drawing, moved so the sun (x 1520 of 2560) stays in view. */
+  .sign-in-backdrop { height: 160px; opacity: .5; }
+  .sign-in-backdrop svg { width: calc(160px * 2560 / 220); margin-left: calc(70% - 160px * 1520 / 220); }
   .sign-in-layout { width: 100%; margin: 0; padding: 14px; gap: 16px; }
   .sign-in-panel { padding: 20px; gap: 14px; }
   .sign-in-carousel-loading { height: 333px; }
   .sign-in-heading-brand { font-size: 22px; line-height: 30px; }
   .sign-in-form { gap: 14px; }
-  .sign-in-footer { padding: 2px 14px 16px; }
+  /* The footer stays at the bottom, with room for the backdrop under the carousel. */
+  .sign-in-footer { margin-top: auto; padding: 56px 14px 14px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .sign-in-form * { transition: none !important; }
