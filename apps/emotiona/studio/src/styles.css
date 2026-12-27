@@ -789,8 +789,15 @@ h2[tabindex="-1"]:focus {
     height: 22px;
   }
 
+  /* A smaller, dimmer drawing, moved so the sun (x 1520 of 2560) stays in view. */
   .sign-in-landscape {
-    display: none;
+    height: 160px;
+    opacity: 0.5;
+  }
+
+  .sign-in-landscape .landscape-art > svg {
+    width: calc(160px * 2560 / 220);
+    margin-left: calc(70% - 160px * 1520 / 220);
   }
 
   .sign-in-layout {
@@ -817,8 +824,11 @@ h2[tabindex="-1"]:focus {
   }
 
   .sign-in-footer {
-    position: static;
-    padding: 2px var(--space-gutter-phone) var(--space-16);
+    /* Stays at the bottom, with room for the landscape under the carousel. */
+    position: relative;
+    bottom: auto;
+    margin-top: auto;
+    padding: 56px var(--space-gutter-phone) 14px;
   }
 }
 
