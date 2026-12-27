@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdtempDisposableSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempDisposableSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -179,6 +179,15 @@ void test('Windows CLI child process runs full 24 concepts, 9 splits, and 6 larg
   const promptFile = join(promptDir.path, 'pond.txt');
   writeFileSync(promptFile, 'A synthetic lotus pond at twilight with two brass lanterns.');
 
+  // 0. Whitespace-only pond prompt file must fail before submitting any host request.
+  const blankPrompt = join(promptDir.path, 'blank.txt');
+  writeFileSync(blankPrompt, '   \n\t  ');
+  const blankDir = mkdtempDisposableSync(join(tmpdir(), 'scenaria-cli-blank-'));
+  t.after(() => blankDir.remove());
+  const beforeBlank = prompts.size;
+  await assert.rejects(exec(process.execPath, ['tools/trial-concept-guide.ts', '--origin', origin, '--out', blankDir.path, '--pond-prompt-file', blankPrompt]));
+  assert.equal(prompts.size, beforeBlank);
+
   // 1. Run without --large-opening first (24 concepts + 9 splits).
   await exec(process.execPath, ['tools/trial-concept-guide.ts', '--origin', origin, '--out', outDir.path, '--pond-prompt-file', promptFile]);
 
@@ -228,10 +237,31 @@ void test('Windows CLI child process runs full 24 concepts, 9 splits, and 6 larg
   }
   assert.equal(foundLargerGuide, 6, `expected 6 uploads with ${largerGuide.opening.width}x${largerGuide.opening.height} larger guide`);
 
-  // Resume on an already-complete outDir must do zero extra /prompt requests.
+  // Resume on an already-complete outDir must do zero extra /prompt requests, and regenerate missing index.html / SHA256.txt.
+  rmSync(join(outDir.path, 'index.html'));
+  rmSync(join(outDir.path, 'SHA256.txt'));
   const countBefore = prompts.size;
   await exec(process.execPath, ['tools/trial-concept-guide.ts', '--origin', origin, '--out', outDir.path, '--pond-prompt-file', promptFile, '--large-opening']);
   assert.equal(prompts.size, countBefore);
+  assert.ok(existsSync(join(outDir.path, 'index.html')));
+  assert.ok(existsSync(join(outDir.path, 'SHA256.txt')));
+
+  // Offline reassembly from saved raw split pictures/masks (no --origin, no server).
+  rmSync(join(outDir.path, 'splits', 'sunlit-reef', 'combined', 'assembled.png'));
+  await exec(process.execPath, ['tools/trial-concept-guide.ts', '--out', outDir.path, '--pond-prompt-file', promptFile, '--large-opening', '--reassemble']);
+  assert.ok(existsSync(join(outDir.path, 'splits', 'sunlit-reef', 'combined', 'assembled.png')));
+
+  // Resume must reject a stale manifest whose saved instructions/games differ from the requested plan.
+  const staleDir = mkdtempDisposableSync(join(tmpdir(), 'scenaria-cli-stale-'));
+  t.after(() => staleDir.remove());
+  const staleManifest = z.looseObject({
+    conceptJobs: z.array(z.looseObject({ instructions: z.string() })),
+    checksums: z.record(z.string(), z.string()),
+  }).parse(JSON.parse(readFileSync(join(outDir.path, 'manifest.json'), 'utf8')));
+  staleManifest.conceptJobs[0]!.instructions = 'stale instructions';
+  staleManifest.checksums = {};
+  writeFileSync(join(staleDir.path, 'manifest.json'), JSON.stringify(staleManifest));
+  await assert.rejects(exec(process.execPath, ['tools/trial-concept-guide.ts', '--origin', origin, '--out', staleDir.path, '--pond-prompt-file', promptFile]));
 
   // 4. A failed split stage records status 'failed' and continues running remaining splits.
   const failDir = mkdtempDisposableSync(join(tmpdir(), 'scenaria-cli-fail-'));

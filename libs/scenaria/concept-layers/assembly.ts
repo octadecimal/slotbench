@@ -614,24 +614,31 @@ export function dropCopies(concept: Rgba, size: Dimensions, foreground: Picture,
   return picture(size, coverage.map((value, i) => toCopy[i]! < toReal[i]! ? 0 : value));
 }
 
+/** The pixel mask of the object removed on `side` between `concept` and `edited`. */
+export function objectRemovalMask(concept: Rgba, edited: Rgba, size: Dimensions, side: 'left' | 'right') {
+  return removed(concept, edited, size, side).gone;
+}
+
 /**
  * The split with scenery seen through the opening back in the background, where it
  * can't cut the symbols: solid pieces of the foreground that lie completely inside the
  * opening, away from its edge and from what reaches over it. A piece that fills a side
  * where a named object stands stays, and so does one that a removal took off, even in part:
- * there the picture without the foreground differs `before` the removals and `after` them.
+ * there the picture without the foreground differs `before` the removals and `after` them,
+ * or `taken` preserves the removal masks directly.
  */
-export function clearOpening(split: Split, concept: Rgba, size: Dimensions, reel: Uint8Array, removals?: { before: Rgba; after: Rgba }): Split {
+export function clearOpening(split: Split, concept: Rgba, size: Dimensions, reel: Uint8Array,
+  removals?: { before: Rgba; after: Rgba }, taken?: Uint8Array): Split {
   const foreground = scale(split.foreground, size, 1);
   // A tip of straw or a leaf can come loose from the rest, so what is close belongs together.
   const { labels, sizes } = parts(grow(foreground.map(value => value ? 1 : 0), size, rim), size);
   const inside = shrink(reel.map(value => value >= 128 ? 1 : 0), size, rim);
   const nearReel = grow(reel.map(value => value >= 128 ? 1 : 0), size, 8);
-  const diff = removals ? change(removals.before, removals.after, size) : undefined;
-  const gone = removals ? removed(removals.before, removals.after, size).gone : undefined;
+  const diff = !taken && removals ? change(removals.before, removals.after, size) : undefined;
+  const gone = !taken && removals ? removed(removals.before, removals.after, size).gone : undefined;
   const pieces = sizes.map(() => ({ count: 0, solid: 0, edge: 0, out: 0, left: 0, right: 0, taken: 0 }));
   let reelCount = 0, takenInReel = 0, untakenInReel = 0;
-  const takenPixel = (i: number) => gone !== undefined && gone[i] === 1 && diff![i]! >= 25;
+  const takenPixel = (i: number) => taken ? taken[i]! >= 1 : (gone !== undefined && gone[i] === 1 && diff![i]! >= 25);
   foreground.forEach((value, i) => {
     if (reel[i]! >= 128) {
       reelCount++;
@@ -646,7 +653,7 @@ export function clearOpening(split: Split, concept: Rgba, size: Dimensions, reel
     if (reel[i]! < 128) piece.out++;
     const side = value >= 128 && atSide(i, size);
     if (side) piece[side]++;
-    if (removals && gap(removals.before, removals.after, i) > visible) piece.taken++;
+    if (takenPixel(i) || (removals && gap(removals.before, removals.after, i) > visible)) piece.taken++;
   });
   const filled = filledSides({ ...size, pixels: foreground });
   const stands = (piece: (typeof pieces)[number]) => filled.some(side => piece[side] >= Math.min(piece.count / 2, fills * labels.length));
@@ -657,7 +664,7 @@ export function clearOpening(split: Split, concept: Rgba, size: Dimensions, reel
   const background = scale(split.background, size, 4).slice(), left = foreground.slice();
   labels.forEach((label, i) => {
     if (!foreground[i]) return;
-    const boardPixel = hasBoard && !takenPixel(i) && (reel[i]! >= 128 || (nearReel[i] && (removals !== undefined || !atSide(i, size))));
+    const boardPixel = hasBoard && !takenPixel(i) && (reel[i]! >= 128 || (nearReel[i] && (taken !== undefined || removals !== undefined || !atSide(i, size))));
     const move = scenery[label] || boardPixel;
     if (!move) return;
     left[i] = 0;
@@ -679,21 +686,17 @@ const fills = .0033;
 /** The lower sides where the foreground already holds something, as the app asks for one object at each. */
 export function filledSides({ width, height, pixels }: Picture) {
   const { labels } = parts(pixels.map(v => v >= 128 ? 1 : 0), { width, height });
-  const spans = new Map<number, { left: boolean; right: boolean }>();
+  const center = new Set<number>();
   pixels.forEach((value, i) => {
     const label = value >= 128 ? labels[i]! : 0;
     if (!label) return;
     const x = i % width;
-    let s = spans.get(label);
-    if (!s) { s = { left: false, right: false }; spans.set(label, s); }
-    if (x < width * .3) s.left = true;
-    if (x > width * .7) s.right = true;
+    if (x >= width * .45 && x <= width * .55) center.add(label);
   });
   const count = { left: 0, right: 0 };
   pixels.forEach((value, i) => {
     const label = value >= 128 ? labels[i]! : 0;
-    const s = label ? spans.get(label) : undefined;
-    if (s && s.left && s.right) return;
+    if (label && center.has(label)) return;
     const side = value >= 128 && atSide(i, { width, height });
     if (side) count[side]++;
   });

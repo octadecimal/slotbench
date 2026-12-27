@@ -556,3 +556,76 @@ void test('hosted/dev/server.ts wires SCENARIA_DEV_GUIDED_CONCEPTS', () => {
   assert.match(src, /SCENARIA_DEV_GUIDED_CONCEPTS:\s*guidedConcepts/);
   assert.match(src, /guidedConcepts:\s*guidedConcepts\s*===\s*'1'/);
 });
+
+void test('shifted and disconnected boards keep both side removals, and Combined preserves overlapping objects returned with board', async () => {
+  const full = { width: 1152, height: 672 };
+  const fill = (rgba: Uint8Array, [x0, y0, x1, y1]: readonly [number, number, number, number], [r, g, b]: readonly [number, number, number], a = 255) => {
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+      const i = (y * full.width + x) * 4;
+      rgba[i] = r; rgba[i + 1] = g; rgba[i + 2] = b; rgba[i + 3] = a;
+    }
+  };
+  const prompt = 'A bright sunlit tropical coral reef with a pearl-inlaid frame, a cheerful sea turtle on the left and a treasure chest on the right.';
+  const words = { ...removalWords(readDirection(prompt)), concept: prompt };
+
+  const concept = new Uint8Array(full.width * full.height * 4);
+  fill(concept, [0, 0, full.width, full.height], [40, 80, 110]);
+  fill(concept, [296, 150, 856, 510], [180, 160, 120]);
+  fill(concept, [312, 166, 840, 494], [25, 35, 45]);
+  // Both objects overlap the opening by ~40px on each side!
+  const leftProp: readonly [number, number, number, number] = [60, 340, 352, 620];
+  const rightProp: readonly [number, number, number, number] = [800, 340, 1090, 620];
+  fill(concept, leftProp, [220, 120, 40]);
+  fill(concept, rightProp, [230, 190, 50]);
+
+  const bg = new Uint8Array(concept.length);
+  fill(bg, [0, 0, full.width, full.height], [40, 80, 110]);
+  const frameLayer = new Uint8Array(concept.length);
+  fill(frameLayer, [296, 150, 856, 510], [180, 160, 120]);
+  fill(frameLayer, [312, 166, 840, 494], [0, 0, 0], 0);
+
+  // 1. Shifted 40px left, shifted 40px right, and disconnected two-half boards all keep both side removals.
+  for (const boxes of [
+    [[272, 166, 800, 494]] as const,
+    [[352, 166, 880, 494]] as const,
+    [[312, 166, 566, 494], [586, 166, 840, 494]] as const,
+  ]) {
+    const board = new Uint8Array(concept.length);
+    for (const box of boxes) fill(board, box, [25, 35, 45]);
+    let planned = planStages('combined', words);
+    let state = startState(concept, full);
+    state = await applyStage(state, planned[0]!, concept, full, [
+      { ...full, pixels: concept }, { ...full, pixels: bg }, { ...full, pixels: frameLayer }, { ...full, pixels: board },
+    ]);
+    planned = stagesLeft(planned, state);
+    assert.deepEqual(planned.filter(s => s.stage === 'objects').map(s => s.side), ['left', 'right']);
+  }
+
+  // 2. Both overlapping objects AND the board returned together in splitImage -> 100% of both overlaps survive in Foreground.
+  const boardAndObjects = new Uint8Array(concept.length);
+  fill(boardAndObjects, [312, 166, 840, 494], [25, 35, 45]);
+  fill(boardAndObjects, leftProp, [220, 120, 40]);
+  fill(boardAndObjects, rightProp, [230, 190, 50]);
+
+  let planned = planStages('combined', words);
+  let state = startState(concept, full);
+  state = await applyStage(state, planned[0]!, concept, full, [
+    { ...full, pixels: concept }, { ...full, pixels: bg }, { ...full, pixels: frameLayer }, { ...full, pixels: boardAndObjects },
+  ]);
+  planned = stagesLeft(planned, state);
+  assert.deepEqual(planned.filter(s => s.stage === 'objects').map(s => s.side), ['left', 'right']);
+
+  const noLeft = concept.slice(); fill(noLeft, [60, 340, 312, 620], [40, 80, 110]); fill(noLeft, [312, 340, 352, 620], [25, 35, 45]);
+  state = await applyStage(state, planned[0]!, concept, full, [{ ...full, pixels: noLeft }]);
+  planned = stagesLeft(planned, state);
+  const noRight = concept.slice(); fill(noRight, [840, 340, 1090, 620], [40, 80, 110]); fill(noRight, [800, 340, 840, 620], [25, 35, 45]);
+  state = await applyStage(state, planned[0]!, concept, full, [{ ...full, pixels: noRight }]);
+  planned = stagesLeft(planned, state);
+  const reelMask = new Uint8Array(concept.length); fill(reelMask, [312, 166, 840, 494], [255, 255, 255]);
+  state = await applyStage(state, planned[0]!, concept, full, [{ ...full, pixels: reelMask }]);
+  const { layers } = assembleLayers(state, concept, full);
+
+  assert.equal(layers.foreground[(250 * full.width + 576) * 4 + 3], 0, 'board center clear');
+  assert.equal(layers.foreground[(450 * full.width + 332) * 4 + 3], 255, 'left overlapping object inside opening preserved');
+  assert.equal(layers.foreground[(450 * full.width + 820) * 4 + 3], 255, 'right overlapping object inside opening preserved');
+});

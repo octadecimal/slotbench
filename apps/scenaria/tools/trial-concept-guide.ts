@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { parseArgs } from 'node:util';
+import { isDeepStrictEqual, parseArgs } from 'node:util';
 import sharp from 'sharp';
 import { z } from 'zod';
 import { readDirection } from '../worker/directions.ts';
@@ -98,9 +98,19 @@ export type SplitEvidenceJob = {
   outDir: string;
 };
 
+export type SplitStageRaw = {
+  requestId: string;
+  seed: number;
+  stage: 'split' | 'objects' | 'reels' | 'frame';
+  kind: string;
+  side?: 'left' | 'right';
+  files: string[];
+};
+
 export type SplitOutcome = {
   status: 'completed' | 'refused' | 'failed';
   reason?: string;
+  flags?: string[];
   files: {
     assembled?: string;
     background?: string;
@@ -133,6 +143,7 @@ export type ComparisonManifest = {
   conceptJobs: ConceptComparisonJob[];
   largeOpeningJobs: LargeOpeningJob[];
   splitJobs: SplitEvidenceJob[];
+  splitRaw: Record<string, SplitStageRaw[]>;
   splitOutcomes: Record<string, SplitOutcome>;
   judgments: Record<string, HumanJudgment>;
   gameVerdicts: Record<string, 'better' | 'same' | 'worse' | null>;
@@ -221,6 +232,7 @@ export function planComparison({ includeLargeOpening = false, pondPrompt }: { in
     conceptJobs,
     largeOpeningJobs,
     splitJobs,
+    splitRaw: {},
     splitOutcomes: {},
     judgments,
     gameVerdicts,
@@ -325,7 +337,7 @@ export function renderComparisonHtml(manifest: ComparisonManifest) {
       return `
     <div class="split-card">
       <strong>${escapeHtml(s.gameId)} &middot; ${escapeHtml(s.method)}</strong>
-      <p class="note">${outcome ? `Status: ${escapeHtml(outcome.status)}${outcome.reason ? ` (${escapeHtml(outcome.reason)})` : ''}${outcome.measures ? `<br/>fgInReel: ${(outcome.measures.foregroundInReelShare * 100).toFixed(1)}% &middot; over10: ${(outcome.measures.over10 * 100).toFixed(2)}% &middot; faults: ${outcome.measures.faults} &middot; frameInReel: ${outcome.measures.frameInReelArea}<br/>guideDelta(l,t,r,b): ${outcome.measures.guideDistance.left},${outcome.measures.guideDistance.top},${outcome.measures.guideDistance.right},${outcome.measures.guideDistance.bottom}` : ''}` : 'Not run yet'}</p>
+      <p class="note">${outcome ? `Status: ${escapeHtml(outcome.status)}${outcome.reason ? ` (${escapeHtml(outcome.reason)})` : ''}${outcome.flags?.length ? `<br/><strong>Attention:</strong> ${escapeHtml(outcome.flags.join('; '))}` : ''}${outcome.measures ? `<br/>fgInReel: ${(outcome.measures.foregroundInReelShare * 100).toFixed(1)}% &middot; over10: ${(outcome.measures.over10 * 100).toFixed(2)}% &middot; faults: ${outcome.measures.faults} &middot; frameInReel: ${outcome.measures.frameInReelArea}<br/>guideDelta(l,t,r,b): ${outcome.measures.guideDistance.left},${outcome.measures.guideDistance.top},${outcome.measures.guideDistance.right},${outcome.measures.guideDistance.bottom}` : ''}` : 'Not run yet'}</p>
       ${outcome?.files.assembled ? `<img src="${escapeHtml(outcome.files.assembled)}" alt="${escapeHtml(s.id)} assembled" />` : ''}
       ${outcome?.files.foreground ? `<img src="${escapeHtml(outcome.files.foreground)}" alt="${escapeHtml(s.id)} foreground" />` : ''}
       ${outcome?.files.reelMask ? `<img src="${escapeHtml(outcome.files.reelMask)}" alt="${escapeHtml(s.id)} reel mask" />` : ''}
@@ -470,6 +482,64 @@ async function drawSplitPreview(
   return rgbaToPng(out, size);
 }
 
+async function finishSplitAssembly(
+  outDir: string,
+  job: SplitEvidenceJob,
+  state: ReturnType<typeof startState>,
+  concept: Uint8Array,
+  size: Dimensions,
+  manifest: ComparisonManifest,
+) {
+  const { layers } = assembleLayers(state, concept, size);
+  const symbols = Array.from({ length: 15 }, (_, i) => provisionalSymbols[i % provisionalSymbols.length]!);
+  const fitted = fitGrid(state.reel!, size, { opening: startingGuide.opening, columns: 5, rows: 3, symbols });
+  let reelPixels = 0, fgInReel = 0;
+  for (let i = 0; i < state.reel!.length; i++) {
+    if (state.reel![i]! >= 128) {
+      reelPixels++;
+      if (layers.foreground[i * 4 + 3]! >= 128) fgInReel++;
+    }
+  }
+  const files: SplitOutcome['files'] = {};
+  const saveLayer = async (name: keyof SplitOutcome['files'], rel: string, png: Uint8Array) => {
+    await savePng(outDir, rel, png, manifest);
+    files[name] = rel;
+  };
+  await saveLayer('assembled', `${job.outDir}/assembled.png`, await drawSplitPreview(layers, state.reel!, size, fitted.opening));
+  await saveLayer('background', `${job.outDir}/background.png`, await rgbaToPng(layers.background, size));
+  await saveLayer('foreground', `${job.outDir}/foreground.png`, await rgbaToPng(layers.foreground, size));
+  await saveLayer('reelMask', `${job.outDir}/reel-mask.png`, await rgbaToPng(state.reel!.reduce((rgba, v, i) => {
+    rgba[i * 4] = v; rgba[i * 4 + 1] = v; rgba[i * 4 + 2] = v; rgba[i * 4 + 3] = 255; return rgba;
+  }, new Uint8Array(size.width * size.height * 4)), size));
+  if (layers.frame) {
+    await saveLayer('frame', `${job.outDir}/frame.png`, await rgbaToPng(layers.frame, size));
+  }
+  const foregroundInReelShare = reelPixels ? fgInReel / reelPixels : 0;
+  const flags: string[] = [];
+  if (foregroundInReelShare > 0.01) flags.push(`foreground covers ${(foregroundInReelShare * 100).toFixed(1)}% of reel area`);
+  if (layers.measures.frameInReelArea > 0) flags.push(`frame overlaps reel area (${layers.measures.frameInReelArea} px)`);
+  if (layers.measures.atRest.over10 > 0.02) flags.push(`at-rest diff >10 on ${(layers.measures.atRest.over10 * 100).toFixed(1)}% of outside pixels`);
+  if (layers.measures.atRest.faults > 0) flags.push(`${layers.measures.atRest.faults} unexplainable at-rest pixel faults`);
+  manifest.splitOutcomes[job.id] = {
+    status: 'completed',
+    ...(flags.length && { flags }),
+    files,
+    measures: {
+      over10: layers.measures.atRest.over10,
+      faults: layers.measures.atRest.faults,
+      frameInReelArea: layers.measures.frameInReelArea,
+      foregroundInReelShare,
+      fittedOpening: fitted.opening,
+      guideDistance: {
+        left: fitted.opening.x - startingGuide.opening.x,
+        top: fitted.opening.y - startingGuide.opening.y,
+        right: (fitted.opening.x + fitted.opening.width) - (startingGuide.opening.x + startingGuide.opening.width),
+        bottom: (fitted.opening.y + fitted.opening.height) - (startingGuide.opening.y + startingGuide.opening.height),
+      },
+    },
+  };
+}
+
 async function runSplitJob(
   outDir: string,
   job: SplitEvidenceJob,
@@ -495,6 +565,7 @@ async function runSplitJob(
   let planned = planStages(job.method, words);
   let state = startState(concept, size);
   let stepIndex = 0;
+  const rawStages: SplitStageRaw[] = [];
 
   while (planned.length) {
     const next = planned[0]!;
@@ -502,10 +573,12 @@ async function runSplitJob(
       const sourceId = `step-${stepIndex}`;
       store.set(sourceId, next.source === 'concept' ? concept : next.source === 'before' ? (state.before ?? state.bare) : state.bare);
       const workflow = selectLayerWorkflow(next.kind);
+      const seed = comparisonSeeds[0] + stepIndex;
+      const requestId = `${job.id}-${stepIndex}`;
       const input = OperationInput.parse({
-        requestId: `${job.id}-${stepIndex}`,
+        requestId,
         workflow,
-        seed: comparisonSeeds[0] + stepIndex,
+        seed,
         operation: {
           kind: next.kind,
           sourceId,
@@ -518,6 +591,15 @@ async function runSplitJob(
         { ...result.dimensions, pixels: result.rgba },
         ...(result.layer?.additionalPictures ?? []).map(p => ({ ...result.dimensions, pixels: p.rgba })),
       ];
+      const rawFiles: string[] = [];
+      for (const [idx, pic] of pics.entries()) {
+        const rel = `${job.outDir}/raw/stage-${stepIndex}-${next.stage}-${idx}.png`;
+        await savePng(outDir, rel, await rgbaToPng(pic.pixels, { width: pic.width, height: pic.height }), manifest);
+        rawFiles.push(rel);
+      }
+      rawStages.push({
+        requestId, seed, stage: next.stage, kind: next.kind, ...(next.side && { side: next.side }), files: rawFiles,
+      });
       state = await applyStage(state, next, concept, size, pics);
       planned = stagesLeft(planned, state);
       stepIndex++;
@@ -529,6 +611,7 @@ async function runSplitJob(
           stepIndex++;
           continue;
         }
+        manifest.splitRaw[job.id] = rawStages;
         manifest.splitOutcomes[job.id] = { status: 'refused', reason: error.message, files: {} };
         return;
       }
@@ -536,51 +619,32 @@ async function runSplitJob(
     }
   }
 
-  const { layers } = assembleLayers(state, concept, size);
-  const symbols = Array.from({ length: 15 }, (_, i) => provisionalSymbols[i % provisionalSymbols.length]!);
-  const fitted = fitGrid(state.reel!, size, { opening: startingGuide.opening, columns: 5, rows: 3, symbols });
-  let reelPixels = 0, fgInReel = 0;
-  for (let i = 0; i < state.reel!.length; i++) {
-    if (state.reel![i]! >= 128) {
-      reelPixels++;
-      if (layers.foreground[i * 4 + 3]! >= 128) fgInReel++;
-    }
-  }
-  const files: SplitOutcome['files'] = {};
-  const saveLayer = async (name: keyof SplitOutcome['files'], rel: string, png: Uint8Array) => {
-    await savePng(outDir, rel, png, manifest);
-    files[name] = rel;
-  };
-  await saveLayer('assembled', `${job.outDir}/assembled.png`, await drawSplitPreview(layers, state.reel!, size, fitted.opening));
-  await saveLayer('background', `${job.outDir}/background.png`, await rgbaToPng(layers.background, size));
-  await saveLayer('foreground', `${job.outDir}/foreground.png`, await rgbaToPng(layers.foreground, size));
-  await saveLayer('reelMask', `${job.outDir}/reel-mask.png`, await rgbaToPng(state.reel!.reduce((rgba, v, i) => {
-    rgba[i * 4] = v; rgba[i * 4 + 1] = v; rgba[i * 4 + 2] = v; rgba[i * 4 + 3] = 255; return rgba;
-  }, new Uint8Array(size.width * size.height * 4)), size));
-  if (layers.frame) {
-    await saveLayer('frame', `${job.outDir}/frame.png`, await rgbaToPng(layers.frame, size));
-  }
-  manifest.splitOutcomes[job.id] = {
-    status: 'completed',
-    files,
-    measures: {
-      over10: layers.measures.atRest.over10,
-      faults: layers.measures.atRest.faults,
-      frameInReelArea: layers.measures.frameInReelArea,
-      foregroundInReelShare: reelPixels ? fgInReel / reelPixels : 0,
-      fittedOpening: fitted.opening,
-      guideDistance: {
-        left: fitted.opening.x - startingGuide.opening.x,
-        top: fitted.opening.y - startingGuide.opening.y,
-        right: (fitted.opening.x + fitted.opening.width) - (startingGuide.opening.x + startingGuide.opening.width),
-        bottom: (fitted.opening.y + fitted.opening.height) - (startingGuide.opening.y + startingGuide.opening.height),
-      },
-    },
-  };
+  manifest.splitRaw[job.id] = rawStages;
+  await finishSplitAssembly(outDir, job, state, concept, size, manifest);
 }
 
-async function verifyExistingChecksums(outDir: string, manifest: ComparisonManifest) {
+async function reassembleSplitJob(outDir: string, job: SplitEvidenceJob, manifest: ComparisonManifest) {
+  const rawStages = manifest.splitRaw[job.id];
+  if (!rawStages?.length) throw new Error(`No saved raw stages for ${job.id}`);
+  const conceptBytes = await readFile(join(outDir, job.conceptFile));
+  const { data, info } = await sharp(conceptBytes).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const size = { width: info.width, height: info.height };
+  const concept = new Uint8Array(data.buffer, data.byteOffset, data.length);
+  let state = startState(concept, size);
+  for (const stage of rawStages) {
+    const pics: Picture[] = [];
+    for (const rel of stage.files) {
+      const raw = await sharp(await readFile(join(outDir, rel))).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+      pics.push({ width: raw.info.width, height: raw.info.height, pixels: new Uint8Array(raw.data.buffer, raw.data.byteOffset, raw.data.length) });
+    }
+    state = await applyStage(state, { stage: stage.stage, ...(stage.side && { side: stage.side }) }, concept, size, pics);
+  }
+  await finishSplitAssembly(outDir, job, state, concept, size, manifest);
+}
+
+async function verifyExistingChecksums(outDir: string, manifest: ComparisonManifest, rawOnly = false) {
   for (const [relPath, expected] of Object.entries(manifest.checksums)) {
+    if (rawOnly && relPath.startsWith('splits/') && !relPath.includes('/raw/')) continue;
     const full = join(outDir, relPath);
     if (!existsSync(full)) throw new Error(`Missing recorded comparison file: ${relPath}`);
     const actual = sha256Hex(await readFile(full));
@@ -596,92 +660,116 @@ if (import.meta.main) {
       'large-opening': { type: 'boolean', default: false },
       'pond-prompt-file': { type: 'string' },
       synthetic: { type: 'boolean', default: false },
+      reassemble: { type: 'boolean', default: false },
     },
   });
-  if (!values.origin) {
-    throw new Error('Set --origin <http://127.0.0.1:8188> for the image host.');
+  let pondPrompt: string | undefined;
+  if (values['pond-prompt-file'] !== undefined) {
+    pondPrompt = (await readFile(values['pond-prompt-file'], 'utf8')).trim();
+    if (!pondPrompt) throw new Error('Pond prompt file is empty: ' + values['pond-prompt-file']);
+  }
+  if (!values.reassemble && !values.origin) {
+    throw new Error('Set --origin <http://127.0.0.1:8188> for the image host (or --reassemble for offline reassembly).');
   }
   const manifestPath = join(values.out, 'manifest.json');
-  const pondPrompt = values['pond-prompt-file'] ? (await readFile(values['pond-prompt-file'], 'utf8')).trim() : undefined;
   let manifest: ComparisonManifest;
   if (existsSync(manifestPath)) {
     const raw: unknown = JSON.parse(await readFile(manifestPath, 'utf8'));
     manifest = z.custom<ComparisonManifest>(v => typeof v === 'object' && v !== null && 'runId' in v && 'conceptJobs' in v).parse(raw);
-    await verifyExistingChecksums(values.out, manifest);
-    if (pondPrompt !== undefined && manifest.games.find(g => g.id === 'pond')?.prompt !== pondPrompt) {
-      throw new Error('Saved comparison uses a different pond prompt; use a new --out directory.');
+    await verifyExistingChecksums(values.out, manifest, values.reassemble);
+    const requested = planComparison({
+      includeLargeOpening: values['large-opening'] || manifest.largeOpeningJobs.length > 0,
+      ...(pondPrompt ? { pondPrompt } : {}),
+    });
+    if (!isDeepStrictEqual(manifest.dimensions, requested.dimensions)
+      || !isDeepStrictEqual(manifest.games, requested.games)
+      || !isDeepStrictEqual(manifest.seeds, requested.seeds)
+      || !isDeepStrictEqual(manifest.conceptJobs, requested.conceptJobs)
+      || !isDeepStrictEqual(manifest.splitJobs, requested.splitJobs)
+      || (manifest.largeOpeningJobs.length > 0 && !isDeepStrictEqual(manifest.largeOpeningJobs, requested.largeOpeningJobs))) {
+      throw new Error('Saved comparison plan differs from the requested options; use a new --out directory.');
     }
     if (values['large-opening'] && manifest.largeOpeningJobs.length === 0) {
-      manifest.largeOpeningJobs = largeOpeningJobsFor(manifest.games);
+      manifest.largeOpeningJobs = requested.largeOpeningJobs;
       for (const job of manifest.largeOpeningJobs) {
         if (job.opening === '55x58' && !manifest.judgments[job.id]) {
           manifest.judgments[job.id] = { boundedAllFourSides: null, sidePiecesWholeAndClear: null, look: null };
         }
       }
-      await writeComparisonBundle(values.out, manifest);
     }
+    await writeComparisonBundle(values.out, manifest);
   } else {
-    if (!values['pond-prompt-file'] && !values.synthetic) {
+    if (values.reassemble) throw new Error('Cannot --reassemble without an existing manifest.json in ' + values.out);
+    if (pondPrompt === undefined && !values.synthetic) {
       throw new Error('Provide --pond-prompt-file <path> with the private baseline prompt (or pass --synthetic for stand-in tests).');
     }
     manifest = planComparison({ includeLargeOpening: values['large-opening'], ...(pondPrompt ? { pondPrompt } : {}) });
     await writeComparisonBundle(values.out, manifest);
   }
 
-  const provider = createComfyProvider(values.origin);
-  for (const job of manifest.conceptJobs) {
-    if (manifest.checksums[job.file]) continue;
-    const { png } = await provider.runWithProvenance({
-      requestId: job.id,
-      workflow: { id: 'flux-concept', version: job.version },
-      seed: job.seed,
-      operation: {
-        kind: 'concept',
-        dimensions: manifest.dimensions,
-        prompt: job.prompt,
-        instructions: job.instructions,
-        references: [],
-      },
-    }, new AbortController().signal);
-    if (!png) throw new Error(`Missing PNG output for ${job.id}`);
-    await savePng(values.out, job.file, png, manifest);
-    await writeComparisonBundle(values.out, manifest);
-  }
-
-  for (const job of manifest.largeOpeningJobs) {
-    if (job.reusedFrom) {
-      if (!manifest.checksums[job.file]) throw new Error(`Missing starting v2 image to reuse: ${job.file}`);
-      continue;
+  if (values.reassemble) {
+    for (const job of manifest.splitJobs) {
+      if (manifest.splitRaw[job.id]?.length) {
+        await reassembleSplitJob(values.out, job, manifest);
+        await writeComparisonBundle(values.out, manifest);
+      }
     }
-    if (manifest.checksums[job.file]) continue;
-    const { png } = await provider.runWithProvenance({
-      requestId: job.id,
-      workflow: { id: 'flux-concept', version: 'v2' },
-      seed: job.seed,
-      operation: {
-        kind: 'concept',
-        dimensions: manifest.dimensions,
-        prompt: job.prompt,
-        instructions: job.instructions,
-        references: [],
-      },
-    }, new AbortController().signal, undefined, job.guide);
-    if (!png) throw new Error(`Missing PNG output for ${job.id}`);
-    await savePng(values.out, job.file, png, manifest);
-    await writeComparisonBundle(values.out, manifest);
-  }
-
-  for (const job of manifest.splitJobs) {
-    if (manifest.splitOutcomes[job.id]) continue;
-    try {
-      await runSplitJob(values.out, job, values.origin, manifest);
-    } catch (error) {
-      manifest.splitOutcomes[job.id] = {
-        status: 'failed',
-        reason: error instanceof Error ? error.message : String(error),
-        files: {},
-      };
+  } else {
+    const provider = createComfyProvider(values.origin!);
+    for (const job of manifest.conceptJobs) {
+      if (manifest.checksums[job.file]) continue;
+      const { png } = await provider.runWithProvenance({
+        requestId: job.id,
+        workflow: { id: 'flux-concept', version: job.version },
+        seed: job.seed,
+        operation: {
+          kind: 'concept',
+          dimensions: manifest.dimensions,
+          prompt: job.prompt,
+          instructions: job.instructions,
+          references: [],
+        },
+      }, new AbortController().signal);
+      if (!png) throw new Error(`Missing PNG output for ${job.id}`);
+      await savePng(values.out, job.file, png, manifest);
+      await writeComparisonBundle(values.out, manifest);
     }
-    await writeComparisonBundle(values.out, manifest);
+
+    for (const job of manifest.largeOpeningJobs) {
+      if (job.reusedFrom) {
+        if (!manifest.checksums[job.file]) throw new Error(`Missing starting v2 image to reuse: ${job.file}`);
+        continue;
+      }
+      if (manifest.checksums[job.file]) continue;
+      const { png } = await provider.runWithProvenance({
+        requestId: job.id,
+        workflow: { id: 'flux-concept', version: 'v2' },
+        seed: job.seed,
+        operation: {
+          kind: 'concept',
+          dimensions: manifest.dimensions,
+          prompt: job.prompt,
+          instructions: job.instructions,
+          references: [],
+        },
+      }, new AbortController().signal, undefined, job.guide);
+      if (!png) throw new Error(`Missing PNG output for ${job.id}`);
+      await savePng(values.out, job.file, png, manifest);
+      await writeComparisonBundle(values.out, manifest);
+    }
+
+    for (const job of manifest.splitJobs) {
+      if (manifest.splitOutcomes[job.id]) continue;
+      try {
+        await runSplitJob(values.out, job, values.origin!, manifest);
+      } catch (error) {
+        manifest.splitOutcomes[job.id] = {
+          status: 'failed',
+          reason: error instanceof Error ? error.message : String(error),
+          files: {},
+        };
+      }
+      await writeComparisonBundle(values.out, manifest);
+    }
   }
 }
