@@ -1,0 +1,844 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  createServer,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { json } from "node:stream/consumers";
+import {
+  createImageHost,
+  ImageHostError,
+  type ImageHostGraph,
+} from "@slotbench/image-host";
+import sharp from "sharp";
+import { afterEach, describe, expect, it } from "vitest";
+import { z } from "zod";
+import {
+  assemblePartMasks,
+  buildFindPartsJob,
+  buildMakeFramesBurstJob,
+  buildMakeFramesTurnJob,
+  buildPaintInJob,
+  buildRedrawNeutralJob,
+  composePaintIn,
+  cutPartsWithEffects,
+  encodeDeliveryVariants,
+  extractBrightnessAlpha,
+  FIND_PARTS_JOB,
+  findParts,
+  MAKE_FRAMES_JOB,
+  makeFramesBurst,
+  packCutParts,
+  packFrameSheet,
+  PAINT_IN_JOB,
+  paintIn,
+  parseFindPartsResult,
+  parseMakeFramesBurstResult,
+  parsePaintInResult,
+  parseRedrawNeutralResult,
+  REDRAW_NEUTRAL_JOB,
+  redrawNeutral,
+  renderTurningFrames,
+  runPicturesCli,
+  type PixelPicture,
+} from "./index.js";
+
+const PROMPT_ID = "d83b2e11-396c-45c0-b919-a448e999aab9";
+
+async function makePng(
+  width: number,
+  height: number,
+  fill: readonly [number, number, number, number],
+): Promise<{ png: Uint8Array; rgba: Uint8Array }> {
+  const rgba = new Uint8Array(width * height * 4);
+  for (let i = 0; i < width * height; i++) {
+    rgba[i * 4] = fill[0];
+    rgba[i * 4 + 1] = fill[1];
+    rgba[i * 4 + 2] = fill[2];
+    rgba[i * 4 + 3] = fill[3];
+  }
+  const png = new Uint8Array(
+    await sharp(rgba, { raw: { width, height, channels: 4 } })
+      .png()
+      .toBuffer(),
+  );
+  return { png, rgba };
+}
+
+interface DoubleOptions {
+  missingFiles?: ReadonlySet<string>;
+  failStatus?: boolean;
+  outputSize?: { width: number; height: number };
+}
+
+async function startComfyDouble(options: DoubleOptions = {}) {
+  const files = new Map<string, string[]>([
+    [
+      "checkpoints",
+      ["flux1-dev-fp8.safetensors", "sam3.1_multiplex_fp16.safetensors"],
+    ],
+    [
+      "diffusion_models",
+      [
+        "flux1-dev-kontext_fp8_scaled.safetensors",
+        "wan2.1_t2v_1.3B_fp16.safetensors",
+      ],
+    ],
+    ["text_encoders", ["umt5_xxl_fp8_e4m3fn_scaled.safetensors"]],
+    ["vae", ["wan_2.1_vae.safetensors"]],
+  ]);
+  if (options.missingFiles) {
+    for (const [folder, list] of files) {
+      files.set(
+        folder,
+        list.filter((f) => !options.missingFiles!.has(f)),
+      );
+    }
+  }
+
+  let submittedGraph: ImageHostGraph | null = null;
+  let submittedClientId = "";
+  let outputFiles: { filename: string; bytes: Uint8Array }[] = [];
+
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    void (async () => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      if (url.pathname === "/system_stats") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            devices: [
+              {
+                name: "RTX 4070",
+                vram_total: 12_884_901_888,
+                vram_free: 10_000_000_000,
+              },
+            ],
+          }),
+        );
+        return;
+      }
+      if (url.pathname.startsWith("/object_info/")) {
+        const node = url.pathname.slice("/object_info/".length);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            [node]: {
+              input: {
+                required: {
+                  ckpt_name: [
+                    [
+                      "flux1-dev-fp8.safetensors",
+                      "sam3.1_multiplex_fp16.safetensors",
+                    ],
+                  ],
+                  unet_name: [
+                    [
+                      "flux1-dev-kontext_fp8_scaled.safetensors",
+                      "wan2.1_t2v_1.3B_fp16.safetensors",
+                    ],
+                  ],
+                  clip_name: [["umt5_xxl_fp8_e4m3fn_scaled.safetensors"]],
+                  vae_name: [["wan_2.1_vae.safetensors"]],
+                  image: [["example.png"]],
+                },
+              },
+            },
+          }),
+        );
+        return;
+      }
+      if (url.pathname.startsWith("/models/")) {
+        const folder = url.pathname.slice("/models/".length);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(files.get(folder) ?? []));
+        return;
+      }
+      if (url.pathname === "/upload/image" && req.method === "POST") {
+        const chunks: Uint8Array[] = [];
+        for await (const chunk of req) {
+          if (chunk instanceof Uint8Array) chunks.push(chunk);
+        }
+        const bodyText = Buffer.concat(chunks).toString("latin1");
+        const match = /filename="([^"]+)"/.exec(bodyText);
+        const uploadedName = match?.[1] ?? "uploaded.png";
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            name: uploadedName,
+            subfolder: "",
+            type: "input",
+          }),
+        );
+        return;
+      }
+      if (url.pathname === "/prompt" && req.method === "POST") {
+        const body = z
+          .object({
+            client_id: z.string(),
+            prompt: z.record(
+              z.string(),
+              z.object({
+                class_type: z.string(),
+                inputs: z.record(z.string(), z.unknown()),
+              }),
+            ),
+          })
+          .parse(await json(req));
+        submittedGraph = body.prompt;
+        submittedClientId = body.client_id;
+        const saveEntry = Object.entries(body.prompt).find(
+          ([, node]) => node.class_type === "SaveImage",
+        );
+        const rawPrefix = saveEntry?.[1].inputs.filename_prefix;
+        const prefix = typeof rawPrefix === "string" ? rawPrefix : "out";
+        let count = 1;
+        if (
+          Object.values(body.prompt).some((n) => n.class_type === "ImageBatch")
+        ) {
+          const batchNodes = Object.values(body.prompt).filter(
+            (n) => n.class_type === "ImageBatch",
+          ).length;
+          count = batchNodes + 1;
+        }
+        const latentVideo = Object.values(body.prompt).find(
+          (n) => n.class_type === "EmptyHunyuanLatentVideo",
+        );
+        if (latentVideo && typeof latentVideo.inputs.length === "number") {
+          count = latentVideo.inputs.length;
+        }
+
+        const outW = options.outputSize?.width ?? 16;
+        const outH = options.outputSize?.height ?? 16;
+        outputFiles = [];
+        for (let i = 0; i < count; i++) {
+          const { png } = await makePng(outW, outH, [200, 120, 40, 255]);
+          outputFiles.push({
+            filename: `${prefix}_0000${String(i + 1)}_.png`,
+            bytes: png,
+          });
+        }
+
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ prompt_id: PROMPT_ID, number: 1 }));
+        return;
+      }
+      if (url.pathname === `/history/${PROMPT_ID}`) {
+        const saveEntry = submittedGraph
+          ? Object.entries(submittedGraph).find(
+              ([, n]) => n.class_type === "SaveImage",
+            )
+          : undefined;
+        const outNodeId = saveEntry?.[0] ?? "8";
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            [PROMPT_ID]: {
+              prompt: [
+                1,
+                PROMPT_ID,
+                submittedGraph,
+                { client_id: submittedClientId },
+                [outNodeId],
+              ],
+              status: {
+                completed: true,
+                status_str: options.failStatus ? "error" : "success",
+              },
+              outputs: {
+                [outNodeId]: {
+                  images: outputFiles.map((f) => ({
+                    type: "output",
+                    subfolder: "",
+                    filename: f.filename,
+                  })),
+                },
+              },
+            },
+          }),
+        );
+        return;
+      }
+      if (url.pathname === "/view") {
+        const filename = url.searchParams.get("filename");
+        const found = outputFiles.find((f) => f.filename === filename);
+        if (!found) {
+          res.writeHead(404);
+          res.end();
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "image/png" });
+        res.end(found.bytes);
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    })();
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  return {
+    origin: `http://127.0.0.1:${String(address.port)}`,
+    getSubmittedGraph: () => submittedGraph,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+const cleanupDirs: string[] = [];
+afterEach(() => {
+  while (cleanupDirs.length > 0) {
+    rmSync(cleanupDirs.pop()!, { recursive: true, force: true });
+  }
+});
+
+describe("pure job builders and parsers", () => {
+  it("builds and parses redraw-neutral with id, version, and two seeds", async () => {
+    const { png } = await makePng(16, 16, [10, 20, 30, 255]);
+    const job = buildRedrawNeutralJob({
+      png,
+      size: { width: 16, height: 16 },
+      moveParts: ["left arm", "right arm", "tail"],
+      seeds: [101, 202],
+    });
+    expect(job.prefix).toBe("animatica_redraw");
+    expect(job.output.minPictures).toBe(2);
+    expect(job.output.maxPictures).toBe(2);
+    const graph = job.buildGraph("test_run");
+    expect(graph["6"]?.inputs.seed).toBe(101);
+    expect(graph["16"]?.inputs.seed).toBe(202);
+
+    const parsed = parseRedrawNeutralResult(
+      {
+        promptId: PROMPT_ID,
+        clientId: "c1",
+        pictures: [
+          {
+            bytes: png,
+            rgba: new Uint8Array(16 * 16 * 4),
+            format: "png",
+            size: { width: 16, height: 16 },
+            filename: "a.png",
+          },
+          {
+            bytes: png,
+            rgba: new Uint8Array(16 * 16 * 4),
+            format: "png",
+            size: { width: 16, height: 16 },
+            filename: "b.png",
+          },
+        ],
+      },
+      { seeds: [101, 202] },
+    );
+    expect(parsed.job).toEqual(REDRAW_NEUTRAL_JOB);
+    expect(parsed.candidates.map((c) => c.seed)).toEqual([101, 202]);
+  });
+
+  it("builds find-parts with SAM3_Detect positive/negative points and viewer-side convention", async () => {
+    const { png } = await makePng(32, 32, [0, 0, 0, 255]);
+    const job = buildFindPartsJob({
+      png,
+      size: { width: 32, height: 32 },
+      parts: [
+        {
+          name: "left-arm",
+          positivePoints: [{ x: 6, y: 14 }],
+          negativePoints: [{ x: 24, y: 14 }],
+        },
+        { name: "right-arm", positivePoints: [{ x: 24, y: 14 }] },
+      ],
+    });
+    const graph = job.buildGraph("parts_run");
+    expect(graph["11"]?.class_type).toBe("SAM3_Detect");
+    expect(graph["11"]?.inputs.positive_coords).toBe('[{"x":6,"y":14}]');
+    expect(graph["11"]?.inputs.negative_coords).toBe('[{"x":24,"y":14}]');
+    expect(graph["21"]?.inputs.positive_coords).toBe('[{"x":24,"y":14}]');
+  });
+
+  it("keeps doubt as doubt in assemblePartMasks: unclaimed, overlapping, same-area, and not-found", () => {
+    const size = { width: 4, height: 2 }; // 8 pixels
+    const fgAlpha = new Uint8Array([255, 255, 255, 255, 255, 255, 255, 0]); // 7 foreground pixels
+
+    const makeMask = (indices: readonly number[]) => {
+      const rgba = new Uint8Array(8 * 4);
+      for (const i of indices) {
+        rgba[i * 4] = 255;
+        rgba[i * 4 + 3] = 255;
+      }
+      return rgba;
+    };
+
+    const assembly = assemblePartMasks(
+      [
+        { name: "left-arm", rgba: makeMask([0, 1]) }, // 2 px (overlaps right-arm on px 1)
+        { name: "right-arm", rgba: makeMask([1, 2]) }, // 2 px (same area as left-arm!)
+        { name: "head", rgba: makeMask([3, 4]) }, // 2 px (also same area, 0 overlap with arms)
+        { name: "tail", rgba: makeMask([]) }, // 0 px (not found)
+      ],
+      size,
+      fgAlpha,
+    );
+
+    expect(assembly.sideConvention).toBe("viewer");
+    expect(assembly.foregroundArea).toBe(7);
+    expect(assembly.notFound).toEqual([
+      { name: "tail", rawArea: 0, foregroundArea: 0 },
+    ]);
+    expect(assembly.unclaimed.area).toBe(2); // pixels 5 and 6 are never guessed
+    expect(assembly.ambiguous.area).toBe(1); // pixel 1 claimed by both arms
+    expect(assembly.sameAreaPairs).toEqual([
+      { parts: ["left-arm", "right-arm"], area: 2, overlapArea: 1 },
+      { parts: ["left-arm", "head"], area: 2, overlapArea: 0 },
+      { parts: ["right-arm", "head"], area: 2, overlapArea: 0 },
+    ]);
+
+    const parsed = parseFindPartsResult(
+      {
+        promptId: PROMPT_ID,
+        clientId: "c1",
+        pictures: [
+          {
+            bytes: new Uint8Array(),
+            rgba: makeMask([0, 1]),
+            format: "png",
+            size,
+            filename: "1.png",
+          },
+          {
+            bytes: new Uint8Array(),
+            rgba: makeMask([1, 2]),
+            format: "png",
+            size,
+            filename: "2.png",
+          },
+          {
+            bytes: new Uint8Array(),
+            rgba: makeMask([3, 4]),
+            format: "png",
+            size,
+            filename: "3.png",
+          },
+          {
+            bytes: new Uint8Array(),
+            rgba: makeMask([]),
+            format: "png",
+            size,
+            filename: "4.png",
+          },
+        ],
+      },
+      {
+        parts: [
+          { name: "left-arm" },
+          { name: "right-arm" },
+          { name: "head" },
+          { name: "tail" },
+        ],
+        size,
+        foregroundAlpha: fgAlpha,
+      },
+    );
+    expect(parsed.job).toEqual(FIND_PARTS_JOB);
+  });
+
+  it("paint-in preserves every byte outside the mask, including soft edges and transparent pixels", async () => {
+    const size = { width: 4, height: 2 };
+    // Pixel 0: transparent with non-zero RGB (outside mask)
+    // Pixel 1: soft alpha edge (outside mask)
+    // Pixel 2: opaque (outside mask)
+    // Pixel 3: opaque (inside mask 255)
+    // Pixel 4: soft alpha edge (inside mask 128)
+    // Pixels 5-7: transparent/opaque outside mask
+    const sourceRgba = new Uint8Array([
+      11, 22, 33, 0, 44, 55, 66, 120, 77, 88, 99, 255, 10, 20, 30, 255, 100,
+      100, 100, 180, 1, 2, 3, 0, 4, 5, 6, 64, 7, 8, 9, 255,
+    ]);
+    const mask = new Uint8Array([0, 0, 0, 255, 128, 0, 0, 0]);
+    const modelOutputRgba = new Uint8Array(8 * 4).fill(250);
+
+    const { rgba, maskedPixels } = composePaintIn(
+      sourceRgba,
+      mask,
+      modelOutputRgba,
+      size,
+    );
+    expect(maskedPixels).toBe(2);
+
+    // Proof over ALL pixels
+    for (let i = 0; i < 8; i++) {
+      const off = i * 4;
+      if (mask[i] === 0) {
+        expect(rgba[off]).toBe(sourceRgba[off]);
+        expect(rgba[off + 1]).toBe(sourceRgba[off + 1]);
+        expect(rgba[off + 2]).toBe(sourceRgba[off + 2]);
+        expect(rgba[off + 3]).toBe(sourceRgba[off + 3]);
+      } else {
+        expect(rgba[off + 3]).toBe(sourceRgba[off + 3]);
+      }
+    }
+    expect(rgba[3 * 4]).toBe(250);
+
+    const { png } = await makePng(4, 2, [0, 0, 0, 255]);
+    const job = buildPaintInJob({
+      sourcePng: png,
+      sourceRgba,
+      maskPng: png,
+      mask,
+      size,
+      prompt: "fill seam",
+    });
+    expect(job.uploads.length).toBe(2);
+    const parsed = parsePaintInResult(
+      {
+        promptId: PROMPT_ID,
+        clientId: "c1",
+        pictures: [
+          {
+            bytes: png,
+            rgba: modelOutputRgba,
+            format: "png",
+            size,
+            filename: "p.png",
+          },
+        ],
+      },
+      { sourceRgba, mask, size },
+    );
+    expect(parsed.job).toEqual(PAINT_IN_JOB);
+  });
+
+  it("make-frames trims across all frames together, pads >= 2px, and divides evenly at full and half size", async () => {
+    const f1Data = new Uint8Array(12 * 12 * 4);
+    const f2Data = new Uint8Array(12 * 12 * 4);
+    // Frame 1 has pixel at (3, 3); frame 2 has pixel at (7, 8)
+    f1Data[(3 * 12 + 3) * 4] = 200;
+    f1Data[(3 * 12 + 3) * 4 + 3] = 255;
+    f2Data[(8 * 12 + 7) * 4 + 1] = 220;
+    f2Data[(8 * 12 + 7) * 4 + 3] = 255;
+
+    const sheet = packFrameSheet(
+      [
+        { width: 12, height: 12, data: f1Data },
+        { width: 12, height: 12, data: f2Data },
+        { width: 12, height: 12, data: f1Data },
+      ],
+      { columns: 2, fps: 24, repeat: false },
+    );
+
+    expect(sheet.trimBounds).toEqual({ x: 3, y: 3, width: 5, height: 6 });
+    expect(sheet.cellSize.width % 2).toBe(0);
+    expect(sheet.cellSize.height % 2).toBe(0);
+    expect(sheet.cellSize.width).toBeGreaterThanOrEqual(
+      sheet.trimBounds.width + 4,
+    );
+    expect(sheet.cellSize.height).toBeGreaterThanOrEqual(
+      sheet.trimBounds.height + 4,
+    );
+    expect((sheet.width / 2) % sheet.columns).toBe(0);
+    expect((sheet.height / 2) % sheet.rows).toBe(0);
+
+    // Check 2px transparent border around every cell
+    for (let row = 0; row < sheet.rows; row++) {
+      for (let col = 0; col < sheet.columns; col++) {
+        const ox = col * sheet.cellSize.width;
+        const oy = row * sheet.cellSize.height;
+        for (let y = 0; y < sheet.cellSize.height; y++) {
+          for (let x = 0; x < sheet.cellSize.width; x++) {
+            if (
+              x < 2 ||
+              x >= sheet.cellSize.width - 2 ||
+              y < 2 ||
+              y >= sheet.cellSize.height - 2
+            ) {
+              const alpha =
+                sheet.rgba[((oy + y) * sheet.width + (ox + x)) * 4 + 3];
+              expect(alpha).toBe(0);
+            }
+          }
+        }
+      }
+    }
+
+    // Brightness extraction and turning frames
+    const extracted = extractBrightnessAlpha(
+      new Uint8Array([0, 0, 0, 255, 255, 128, 0, 255]),
+      { width: 2, height: 1 },
+    );
+    expect(extracted[3]).toBe(0);
+    expect(extracted[7]).toBe(255);
+
+    const turnFrames = renderTurningFrames(
+      { width: 12, height: 12, data: f1Data },
+      4,
+    );
+    expect(turnFrames.length).toBe(4);
+
+    const burstJob = buildMakeFramesBurstJob({
+      prompt: "fire burst",
+      size: { width: 16, height: 16 },
+      count: 3,
+      fps: 24,
+    });
+    expect(burstJob.output.minPictures).toBe(3);
+    expect(burstJob.output.maxPictures).toBe(3);
+
+    const turnJob = buildMakeFramesTurnJob({
+      prompt: "gold coin",
+      size: { width: 16, height: 16 },
+      count: 4,
+      fps: 12,
+    });
+    expect(turnJob.output.minPictures).toBe(1);
+    expect(turnJob.output.maxPictures).toBe(1);
+
+    const { png, rgba } = await makePng(16, 16, [255, 140, 20, 255]);
+    const parsedBurst = parseMakeFramesBurstResult(
+      {
+        promptId: PROMPT_ID,
+        clientId: "c1",
+        pictures: [
+          {
+            bytes: png,
+            rgba,
+            format: "png",
+            size: { width: 16, height: 16 },
+            filename: "1.png",
+          },
+          {
+            bytes: png,
+            rgba,
+            format: "png",
+            size: { width: 16, height: 16 },
+            filename: "2.png",
+          },
+        ],
+      },
+      { count: 2, fps: 24 },
+    );
+    expect(parsedBurst.job).toEqual(MAKE_FRAMES_JOB);
+    expect(parsedBurst.transparency).toBe("brightness");
+  });
+
+  it("cuts parts with shadow and glow using the same outline and packs deterministically without overlap", () => {
+    const picData = new Uint8Array(6 * 6 * 4).fill(200);
+    const shadowData = new Uint8Array(6 * 6 * 4).fill(80);
+    const glowData = new Uint8Array(6 * 6 * 4).fill(255);
+    const maskA = new Uint8Array(36);
+    const maskB = new Uint8Array(36);
+    maskA[1 * 6 + 1] = 255;
+    maskA[1 * 6 + 2] = 255;
+    maskB[4 * 6 + 4] = 255;
+    maskB[4 * 6 + 5] = 255;
+
+    const cut = cutPartsWithEffects(
+      {
+        picture: { width: 6, height: 6, data: picData },
+        effects: {
+          shadow: { width: 6, height: 6, data: shadowData },
+          glow: { width: 6, height: 6, data: glowData },
+        },
+      },
+      [
+        { id: "a", mask: maskA },
+        { id: "b", mask: maskB },
+      ],
+    );
+    expect(cut[0]?.region).toEqual({ x: 1, y: 1, width: 2, height: 1 });
+    expect(cut[0]?.effects?.shadow.data).toEqual(new Uint8Array(8).fill(80));
+
+    const packed1 = packCutParts(cut);
+    const packed2 = packCutParts(cut);
+    expect(packed1.parts).toEqual(packed2.parts);
+    expect(packed1.picture.data).toEqual(packed2.picture.data);
+    expect(packed1.effects?.shadow.data).toEqual(packed2.effects?.shadow.data);
+    expect(packed1.effects?.glow.data).toEqual(packed2.effects?.glow.data);
+
+    // Verify no overlap between packed regions
+    const [r0, r1] = packed1.parts.map((p) => p.packedRegion);
+    assert.ok(r0 && r1);
+    const disjoint =
+      r0.x + r0.width + 1 <= r1.x ||
+      r1.x + r1.width + 1 <= r0.x ||
+      r0.y + r0.height + 1 <= r1.y ||
+      r1.y + r1.height + 1 <= r0.y;
+    expect(disjoint).toBe(true);
+  });
+
+  it("encodes WebP and AVIF delivery variants at full and half size without mutating the original", async () => {
+    const { rgba } = await makePng(16, 16, [180, 90, 40, 255]);
+    const snapshot = Uint8Array.from(rgba);
+    const pic: PixelPicture = { width: 16, height: 16, data: rgba };
+    const variants = await encodeDeliveryVariants(pic);
+
+    expect(rgba).toEqual(snapshot);
+    expect(variants.full.size).toEqual({ width: 16, height: 16 });
+    expect(variants.half.size).toEqual({ width: 8, height: 8 });
+    expect(variants.full.webp.byteLength).toBeGreaterThan(0);
+    expect(variants.full.avif.byteLength).toBeGreaterThan(0);
+    expect(variants.half.webp.byteLength).toBeGreaterThan(0);
+    expect(variants.half.avif.byteLength).toBeGreaterThan(0);
+  });
+});
+
+describe("host integration and Desktop CLI against loopback double", () => {
+  it("reports missing models before submitting any prompt", async () => {
+    const dbl = await startComfyDouble({
+      missingFiles: new Set(["sam3.1_multiplex_fp16.safetensors"]),
+    });
+    try {
+      const host = createImageHost(dbl.origin);
+      const { png } = await makePng(16, 16, [255, 255, 255, 255]);
+      const err = await findParts(
+        host,
+        { png, size: { width: 16, height: 16 }, parts: [{ name: "head" }] },
+        AbortSignal.timeout(5000),
+      ).catch((error: unknown) => error);
+      assert.ok(err instanceof ImageHostError);
+      expect(err.kind).toBe("missing_dependency");
+      expect(err.message).toContain("sam3.1_multiplex_fp16.safetensors");
+      expect(dbl.getSubmittedGraph()).toBeNull();
+    } finally {
+      await dbl.close();
+    }
+  });
+
+  it("rejects a failed job and a wrong-size picture", async () => {
+    const failDbl = await startComfyDouble({ failStatus: true });
+    try {
+      const host = createImageHost(failDbl.origin);
+      const { png } = await makePng(16, 16, [255, 255, 255, 255]);
+      await expect(
+        redrawNeutral(
+          host,
+          { png, size: { width: 16, height: 16 }, moveParts: ["left arm"] },
+          AbortSignal.timeout(5000),
+        ),
+      ).rejects.toBeInstanceOf(ImageHostError);
+    } finally {
+      await failDbl.close();
+    }
+
+    const sizeDbl = await startComfyDouble({
+      outputSize: { width: 32, height: 32 },
+    });
+    try {
+      const host = createImageHost(sizeDbl.origin);
+      const { png } = await makePng(16, 16, [255, 255, 255, 255]);
+      await expect(
+        redrawNeutral(
+          host,
+          { png, size: { width: 16, height: 16 }, moveParts: ["left arm"] },
+          AbortSignal.timeout(5000),
+        ),
+      ).rejects.toMatchObject({ kind: "failed" });
+    } finally {
+      await sizeDbl.close();
+    }
+  });
+
+  it("runs all four Desktop CLI commands against the loopback double and writes outputs, times, and memory", async () => {
+    const dbl = await startComfyDouble();
+    try {
+      const scratch = mkdtempSync(join(tmpdir(), "pictures-cli-"));
+      cleanupDirs.push(scratch);
+      const { png } = await makePng(16, 16, [120, 80, 40, 255]);
+      const inputPng = join(scratch, "fox.png");
+      const maskPng = join(scratch, "mask.png");
+      await sharp(png).toFile(inputPng);
+      await sharp(png).toFile(maskPng);
+
+      const commands: readonly (readonly string[])[] = [
+        [
+          "redraw-neutral",
+          "--input",
+          inputPng,
+          "--out",
+          join(scratch, "out-redraw"),
+          "--host",
+          dbl.origin,
+        ],
+        [
+          "find-parts",
+          "--input",
+          inputPng,
+          "--parts",
+          "head,torso",
+          "--out",
+          join(scratch, "out-parts"),
+          "--host",
+          dbl.origin,
+        ],
+        [
+          "paint-in",
+          "--input",
+          inputPng,
+          "--mask",
+          maskPng,
+          "--out",
+          join(scratch, "out-paint"),
+          "--host",
+          dbl.origin,
+        ],
+        [
+          "make-frames",
+          "--count",
+          "4",
+          "--fps",
+          "24",
+          "--width",
+          "16",
+          "--height",
+          "16",
+          "--out",
+          join(scratch, "out-frames"),
+          "--host",
+          dbl.origin,
+        ],
+      ];
+
+      for (const args of commands) {
+        const report = await runPicturesCli(args, AbortSignal.timeout(10_000));
+        expect(report.durationMs).toBeGreaterThanOrEqual(0);
+        expect(report.memory.vramTotalBytes).toBe(12_884_901_888);
+        expect(report.files.length).toBeGreaterThan(0);
+
+        const outIdx = args.indexOf("--out");
+        const outDir = args[outIdx + 1]!;
+        const written = z
+          .object({ jobId: z.string() })
+          .parse(JSON.parse(readFileSync(join(outDir, "report.json"), "utf8")));
+        expect(written.jobId).toBe(report.jobId);
+      }
+
+      // Also test paintIn & makeFramesBurst directly
+      const host = createImageHost(dbl.origin);
+      const paintRes = await paintIn(
+        host,
+        {
+          sourcePng: png,
+          sourceRgba: new Uint8Array(16 * 16 * 4),
+          maskPng: png,
+          mask: new Uint8Array(16 * 16).fill(255),
+          size: { width: 16, height: 16 },
+          prompt: "fill",
+        },
+        AbortSignal.timeout(5000),
+      );
+      expect(paintRes.job.id).toBe("paint-in");
+
+      const framesRes = await makeFramesBurst(
+        host,
+        { prompt: "burst", size: { width: 16, height: 16 }, count: 2, fps: 24 },
+        AbortSignal.timeout(5000),
+      );
+      expect(framesRes.job.id).toBe("make-frames");
+    } finally {
+      await dbl.close();
+    }
+  });
+});

@@ -1,0 +1,290 @@
+import {
+  defineImageHostJob,
+  ImageHostError,
+  type ImageHost,
+  type ImageHostGraph,
+  type ImageHostJob,
+  type ImageHostPicture,
+  type ImageHostRequirements,
+  type ImageHostResult,
+  type ImageSize,
+  type ReportImageHostProgress,
+} from "@slotbench/image-host";
+import { z } from "zod";
+import {
+  assertValidSize,
+  DEFAULT_MAX_FILE_BYTES,
+  ensureHostDependencies,
+  type JobMetadata,
+} from "./types.js";
+
+export const REDRAW_NEUTRAL_JOB: JobMetadata<"redraw-neutral"> = Object.freeze({
+  id: "redraw-neutral",
+  version: 1,
+});
+
+export const REDRAW_NEUTRAL_DEFAULT_SEEDS: readonly [number, number] =
+  Object.freeze([441101, 441102]);
+
+export const REDRAW_NEUTRAL_MODELS = Object.freeze({
+  checkpoint: "flux1-dev-fp8.safetensors",
+  unet: "flux1-dev-kontext_fp8_scaled.safetensors",
+});
+
+export const redrawNeutralRequirements: ImageHostRequirements = Object.freeze({
+  nodes: Object.freeze([
+    "LoadImage",
+    "CheckpointLoaderSimple",
+    "UNETLoader",
+    "CLIPTextEncode",
+    "FluxGuidance",
+    "VAEEncode",
+    "ReferenceLatent",
+    "EmptySD3LatentImage",
+    "KSampler",
+    "VAEDecode",
+    "ImageBatch",
+    "SaveImage",
+  ]),
+  menuChecks: Object.freeze([
+    Object.freeze({
+      node: "CheckpointLoaderSimple",
+      input: "ckpt_name",
+      value: REDRAW_NEUTRAL_MODELS.checkpoint,
+      kind: "file" as const,
+    }),
+    Object.freeze({
+      node: "UNETLoader",
+      input: "unet_name",
+      value: REDRAW_NEUTRAL_MODELS.unet,
+      kind: "file" as const,
+    }),
+  ]),
+  modelFiles: Object.freeze([
+    Object.freeze({
+      folder: "checkpoints",
+      file: REDRAW_NEUTRAL_MODELS.checkpoint,
+      node: "CheckpointLoaderSimple",
+    }),
+    Object.freeze({
+      folder: "diffusion_models",
+      file: REDRAW_NEUTRAL_MODELS.unet,
+      node: "UNETLoader",
+    }),
+  ]),
+});
+
+const MovePartsSchema = z
+  .array(z.string().trim().min(1).max(64))
+  .min(1)
+  .max(16);
+const SeedsSchema = z.tuple([z.int().nonnegative(), z.int().nonnegative()]);
+
+export interface RedrawNeutralInput {
+  readonly png: Uint8Array;
+  readonly size: ImageSize;
+  readonly moveParts: readonly string[];
+  readonly seeds?: readonly [number, number];
+  readonly promptSuffix?: string;
+  readonly prefix?: string;
+  readonly maxFileBytes?: number;
+  readonly timeoutMs?: number;
+}
+
+export interface RedrawNeutralCandidate {
+  readonly seed: number;
+  readonly picture: ImageHostPicture;
+}
+
+export interface RedrawNeutralResult {
+  readonly job: JobMetadata<"redraw-neutral">;
+  readonly promptId: string;
+  readonly clientId: string;
+  readonly candidates: readonly [
+    RedrawNeutralCandidate,
+    RedrawNeutralCandidate,
+  ];
+}
+
+export function buildRedrawNeutralPrompt(
+  moveParts: readonly string[],
+  promptSuffix?: string,
+): string {
+  const parts = MovePartsSchema.parse(moveParts);
+  const base =
+    "Redraw this very same character in a full-body straight front view suitable as a rig reference. " +
+    `Keep these moving parts clearly separated with open space between them and the torso: ${parts.join(", ")}. ` +
+    "Preserve the original expression, face markings, headwear, body proportions, clothing colors, trim, footwear, and painterly lighting. " +
+    "Same character scale with a full silhouette and margins, uniform neutral gray backdrop.";
+  if (promptSuffix === undefined || promptSuffix.trim() === "") {
+    return base;
+  }
+  return `${base} ${promptSuffix.trim()}`;
+}
+
+export function buildRedrawNeutralJob(input: RedrawNeutralInput): ImageHostJob {
+  assertValidSize(input.size);
+  const moveParts = MovePartsSchema.safeParse(input.moveParts);
+  if (!moveParts.success) {
+    throw new ImageHostError(
+      "failed",
+      "Redraw neutral requires at least one moving part name",
+    );
+  }
+  const seeds = SeedsSchema.safeParse(
+    input.seeds ?? REDRAW_NEUTRAL_DEFAULT_SEEDS,
+  );
+  if (!seeds.success) {
+    throw new ImageHostError("failed", "Invalid redraw seeds");
+  }
+  const prompt = buildRedrawNeutralPrompt(moveParts.data, input.promptSuffix);
+  const maxFileBytes = input.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
+  const [seedA, seedB] = seeds.data;
+
+  return defineImageHostJob({
+    prefix: input.prefix ?? "animatica_redraw",
+    requirements: redrawNeutralRequirements,
+    output: {
+      node: "18",
+      pictures: 2,
+      format: "png",
+      size: input.size,
+      maxFileBytes,
+      maxTotalBytes: maxFileBytes * 2,
+    },
+    ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
+    samplerNode: "6",
+    uploads: [{ bytes: input.png, format: "png" }],
+    graph: (runPrefix: string): ImageHostGraph => ({
+      "1": {
+        class_type: "CheckpointLoaderSimple",
+        inputs: { ckpt_name: REDRAW_NEUTRAL_MODELS.checkpoint },
+      },
+      "2": {
+        class_type: "CLIPTextEncode",
+        inputs: { clip: ["1", 1], text: prompt },
+      },
+      "3": {
+        class_type: "FluxGuidance",
+        inputs: { conditioning: ["2", 0], guidance: 2.5 },
+      },
+      "4": {
+        class_type: "CLIPTextEncode",
+        inputs: { clip: ["1", 1], text: "" },
+      },
+      "5": {
+        class_type: "EmptySD3LatentImage",
+        inputs: {
+          width: input.size.width,
+          height: input.size.height,
+          batch_size: 1,
+        },
+      },
+      "6": {
+        class_type: "KSampler",
+        inputs: {
+          model: ["13", 0],
+          positive: ["15", 0],
+          negative: ["4", 0],
+          latent_image: ["5", 0],
+          seed: seedA,
+          steps: 20,
+          cfg: 1,
+          sampler_name: "euler",
+          scheduler: "simple",
+          denoise: 1,
+        },
+      },
+      "7": {
+        class_type: "VAEDecode",
+        inputs: { samples: ["6", 0], vae: ["1", 2] },
+      },
+      "9": {
+        class_type: "LoadImage",
+        inputs: { image: `${runPrefix}.png` },
+      },
+      "13": {
+        class_type: "UNETLoader",
+        inputs: {
+          unet_name: REDRAW_NEUTRAL_MODELS.unet,
+          weight_dtype: "default",
+        },
+      },
+      "14": {
+        class_type: "VAEEncode",
+        inputs: { pixels: ["9", 0], vae: ["1", 2] },
+      },
+      "15": {
+        class_type: "ReferenceLatent",
+        inputs: { conditioning: ["3", 0], latent: ["14", 0] },
+      },
+      "16": {
+        class_type: "KSampler",
+        inputs: {
+          model: ["13", 0],
+          positive: ["15", 0],
+          negative: ["4", 0],
+          latent_image: ["5", 0],
+          seed: seedB,
+          steps: 20,
+          cfg: 1,
+          sampler_name: "euler",
+          scheduler: "simple",
+          denoise: 1,
+        },
+      },
+      "17": {
+        class_type: "VAEDecode",
+        inputs: { samples: ["16", 0], vae: ["1", 2] },
+      },
+      "19": {
+        class_type: "ImageBatch",
+        inputs: { image1: ["7", 0], image2: ["17", 0] },
+      },
+      "18": {
+        class_type: "SaveImage",
+        inputs: { images: ["19", 0], filename_prefix: runPrefix },
+      },
+    }),
+  });
+}
+
+export function parseRedrawNeutralResult(
+  result: ImageHostResult,
+  input: Pick<RedrawNeutralInput, "seeds">,
+): RedrawNeutralResult {
+  const [seedA, seedB] = input.seeds ?? REDRAW_NEUTRAL_DEFAULT_SEEDS;
+  if (result.pictures.length !== 2) {
+    throw new ImageHostError(
+      "failed",
+      `Expected 2 redraw pictures, received ${String(result.pictures.length)}`,
+    );
+  }
+  const first = result.pictures[0];
+  const second = result.pictures[1];
+  if (!first || !second) {
+    throw new ImageHostError("failed", "Missing redraw picture output");
+  }
+  return {
+    job: REDRAW_NEUTRAL_JOB,
+    promptId: result.promptId,
+    clientId: result.clientId,
+    candidates: [
+      { seed: seedA, picture: first },
+      { seed: seedB, picture: second },
+    ],
+  };
+}
+
+export async function redrawNeutral(
+  host: ImageHost,
+  input: RedrawNeutralInput,
+  signal: AbortSignal,
+  report?: ReportImageHostProgress,
+): Promise<RedrawNeutralResult> {
+  signal.throwIfAborted();
+  const job = buildRedrawNeutralJob(input);
+  await ensureHostDependencies(host, redrawNeutralRequirements, signal);
+  const result = await host.run(job, signal, report);
+  return parseRedrawNeutralResult(result, input);
+}

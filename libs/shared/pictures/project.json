@@ -1,0 +1,60 @@
+{
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "name": "shared-pictures",
+  "tags": ["product:shared"],
+  "namedInputs": {
+    "picturesWorkspace": [
+      "{workspaceRoot}/package.json",
+      "{workspaceRoot}/pnpm-workspace.yaml",
+      "{workspaceRoot}/.nvmrc",
+      { "runtime": "node -v" }
+    ],
+    "picturesSources": ["{projectRoot}/**/*", "!{projectRoot}/dist/**/*"],
+    "picturesCheck": ["picturesWorkspace", "picturesSources"]
+  },
+  "targets": {
+    "format": {
+      "command": "prettier --check .",
+      "cache": true,
+      "inputs": ["picturesCheck"],
+      "outputs": [],
+      "options": { "cwd": "libs/shared/pictures" }
+    },
+    "lint": {
+      "command": "eslint .",
+      "cache": true,
+      "inputs": [
+        "picturesCheck",
+        "{workspaceRoot}/libs/shared/lint/**/*",
+        "^default"
+      ],
+      "outputs": [],
+      "options": { "cwd": "libs/shared/pictures" },
+      "dependsOn": ["^build"]
+    },
+    "typecheck": {
+      "command": "tsc --noEmit",
+      "cache": true,
+      "inputs": ["picturesCheck", "^default"],
+      "outputs": [],
+      "options": { "cwd": "libs/shared/pictures" },
+      "dependsOn": ["^build"]
+    },
+    "test": {
+      "command": "vitest run && node --test routing.test.mjs",
+      "cache": true,
+      "inputs": ["picturesCheck", "^default"],
+      "outputs": [],
+      "options": { "cwd": "libs/shared/pictures" },
+      "dependsOn": ["build"]
+    },
+    "build": {
+      "command": "tsc -p tsconfig.build.json",
+      "cache": true,
+      "inputs": ["picturesCheck", "^default"],
+      "outputs": ["{projectRoot}/dist"],
+      "options": { "cwd": "libs/shared/pictures" },
+      "dependsOn": ["^build"]
+    }
+  }
+}
