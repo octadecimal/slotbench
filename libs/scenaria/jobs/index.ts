@@ -195,7 +195,8 @@ export function publishResult(tx: Transaction, project: string, jobId: string, i
         if (historical) {
           const histEvent = ProjectEvent.shape.event.parse(JSON.parse(String(historical.payload)));
           if (histEvent.type !== 'result' || histEvent.result.kind !== 'tries' || !histEvent.result.pick
-            || !isDeepStrictEqual(histEvent.result.pick.choice, result.pick.choice)) {
+            || !isDeepStrictEqual(histEvent.result.pick.choice, result.pick.choice)
+            || !isDeepStrictEqual(histEvent.result.pick.replaces, result.pick.replaces)) {
             throw new InvalidTransition();
           }
           return;

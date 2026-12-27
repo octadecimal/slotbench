@@ -889,12 +889,12 @@ void test('regression: reelArea refusal records failed try, step checkpoints/pla
       kind: 'action', action: { kind: 'pickTry', requestId: 'pick-empty-3', firstJobId: firstConcept.id, choice: choiceA2 },
     });
   });
-  // Stale replay of B (full transaction: publishResult + appendChat) does not overwrite A2 or duplicate events.
+  // Stale replay of B (full transaction: publishResult + appendChat, even with regenerated pickedAt) does not overwrite A2 or duplicate events.
   const beforeStale = db.read(tx => Number(tx.get('SELECT count(*) AS n FROM event_journal WHERE project=?', projectId)?.n));
   db.write(tx => {
     publishResult(tx, projectId, firstConcept.id, {
       kind: 'tries', step: 'concept', firstJobId: firstConcept.id, tries: [],
-      pick: { requestId: 'pick-empty-2', choice: choiceB, replaces: choice, pickedAt: new Date().toISOString() },
+      pick: { requestId: 'pick-empty-2', choice: choiceB, replaces: choice, pickedAt: new Date(Date.now() + 1000).toISOString() },
     });
     appendChat(tx, projectId, firstConcept.id, {
       kind: 'action', action: { kind: 'pickTry', requestId: 'pick-empty-2', firstJobId: firstConcept.id, choice: choiceB },
@@ -905,11 +905,23 @@ void test('regression: reelArea refusal records failed try, step checkpoints/pla
     db.read(tx => TriesResult.parse(readJob(tx, projectId, firstConcept.id).result).pick?.choice),
     choiceA2,
   );
-  // Conflicting reuse of pick-empty-2 with a different choice is refused.
+  // Conflicting reuse of historical or current requestId (different choice OR different replaces) is refused.
   assert.throws(() => db.write(tx => {
     publishResult(tx, projectId, firstConcept.id, {
       kind: 'tries', step: 'concept', firstJobId: firstConcept.id, tries: [],
       pick: { requestId: 'pick-empty-2', choice: choiceA2, replaces: choice, pickedAt: new Date().toISOString() },
+    });
+  }), InvalidTransition);
+  assert.throws(() => db.write(tx => {
+    publishResult(tx, projectId, firstConcept.id, {
+      kind: 'tries', step: 'concept', firstJobId: firstConcept.id, tries: [],
+      pick: { requestId: 'pick-empty-2', choice: choiceB, replaces: null, pickedAt: new Date().toISOString() },
+    });
+  }), InvalidTransition);
+  assert.throws(() => db.write(tx => {
+    publishResult(tx, projectId, firstConcept.id, {
+      kind: 'tries', step: 'concept', firstJobId: firstConcept.id, tries: [],
+      pick: { requestId: 'pick-empty-3', choice: choiceA2, replaces: choice, pickedAt: new Date().toISOString() },
     });
   }), InvalidTransition);
   assert.doesNotThrow(() => validateInventory(db));
