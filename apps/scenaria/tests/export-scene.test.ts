@@ -1262,20 +1262,23 @@ void test('Review5 Critical: core.ignorecase=true refuses mixed-case untracked, 
   const f = await setupFixture(t);
   await execFileAsync('git', ['-C', f.gameDir, 'config', 'core.ignorecase', 'true']);
 
-  // 1. Untracked Game.json
+  // 1. Untracked Game.json (only when the underlying filesystem is case-insensitive)
   await fs.writeFile(
     join(f.gameDir, 'Game.json'),
     JSON.stringify({ schemaVersion: 1, title: 'T', scenes: { [f.sceneId]: { revision: '1' } } }),
   );
-  await assert.rejects(
-    exportScene({
-      db: f.db,
-      artworkRoot: f.artworkRoot,
-      scope: { ownerId: f.ownerId, projectId: f.projectId },
-      gameDir: f.gameDir,
-    }),
-    /dirty, staged, or untracked/i,
-  );
+  const caseInsensitiveFs = await fs.stat(join(f.gameDir, 'game.json')).then(() => true, () => false);
+  if (caseInsensitiveFs) {
+    await assert.rejects(
+      exportScene({
+        db: f.db,
+        artworkRoot: f.artworkRoot,
+        scope: { ownerId: f.ownerId, projectId: f.projectId },
+        gameDir: f.gameDir,
+      }),
+      /dirty, staged, or untracked/i,
+    );
+  }
   await fs.unlink(join(f.gameDir, 'Game.json'));
 
   // 2. Untracked Scene/scene.json
@@ -1383,5 +1386,24 @@ void test('Review5 Planner decision: checks schemaVersion, scenes object, and ch
   assert.equal(
     await fs.readFile(join(f.gameDir, 'game.json'), 'utf8'),
     rawWeird.replace('"revision": "1"', `"revision": "${f.revisionId}"`),
+  );
+
+  // 5. Preserves UTF-8 BOM and unrelated __proto__ sibling in game.json
+  const bom = Buffer.from([0xef, 0xbb, 0xbf]);
+  const bomText = `{"schemaVersion":1,"scenes":{"__proto__":null,"${f.sceneId}":{"revision":"1"}}}`;
+  await fs.writeFile(join(f.gameDir, 'game.json'), Buffer.concat([bom, Buffer.from(bomText, 'utf8')]));
+  await gitCommitAll(f.gameDir, 'bom and proto sibling');
+  const bomRes = await exportScene({
+    db: f.db,
+    artworkRoot: f.artworkRoot,
+    scope: { ownerId: f.ownerId, projectId: f.projectId },
+    gameDir: f.gameDir,
+  });
+  assert.equal(bomRes.gameJsonUpdated, true);
+  const afterBomBytes = await fs.readFile(join(f.gameDir, 'game.json'));
+  assert.ok(afterBomBytes.subarray(0, 3).equals(bom));
+  assert.equal(
+    afterBomBytes.subarray(3).toString('utf8'),
+    bomText.replace('"revision":"1"', `"revision":"${f.revisionId}"`),
   );
 });

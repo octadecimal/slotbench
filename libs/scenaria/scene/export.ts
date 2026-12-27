@@ -73,7 +73,7 @@ function sha256(bytes: Uint8Array) {
 
 async function readUtf8Strict(filePath: string): Promise<string> {
   const bytes = await fs.readFile(filePath);
-  return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
 }
 
 async function formatJsonPrettier(value: unknown): Promise<string> {
@@ -250,7 +250,11 @@ function findSceneRevisionSpan(rawText: string, sceneKey: string): { start: numb
   const len = rawText.length;
 
   const skipWs = () => {
-    while (pos < len && (rawText[pos] === ' ' || rawText[pos] === '\t' || rawText[pos] === '\n' || rawText[pos] === '\r')) {
+    while (
+      pos < len &&
+      (rawText[pos] === ' ' || rawText[pos] === '\t' || rawText[pos] === '\n' || rawText[pos] === '\r' ||
+        (pos === 0 && rawText[pos] === '\uFEFF'))
+    ) {
       pos++;
     }
   };
@@ -380,7 +384,7 @@ function replaceSceneRevisionInRawGameJson(
   const span = findSceneRevisionSpan(rawText, sceneKey);
   if (!span) return undefined;
   const candidate = rawText.slice(0, span.start) + JSON.stringify(newRevision) + rawText.slice(span.end);
-  const parsed: unknown = JSON.parse(candidate);
+  const parsed: unknown = JSON.parse(candidate.replace(/^\uFEFF/, ''));
   if (!isPlainRecord(parsed) || !isPlainRecord(parsed.scenes)) return undefined;
   const entry = parsed.scenes[sceneKey];
   if (!isPlainRecord(entry) || entry.revision !== newRevision) return undefined;
@@ -614,7 +618,7 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
   let protoImageEntry: { levels: { file: string }[] } | undefined;
   try {
     const rawManifest = await readUtf8Strict(manifestPath);
-    const parsedRaw: unknown = JSON.parse(rawManifest);
+    const parsedRaw: unknown = JSON.parse(rawManifest.replace(/^\uFEFF/, ''));
     if (isPlainRecord(parsedRaw) && isPlainRecord(parsedRaw.sounds) && Object.hasOwn(parsedRaw.sounds, '__proto__')) {
       throw new Error('Invalid sound id "__proto__" in assets/manifest.json');
     }
@@ -698,12 +702,9 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
   let targetGameSceneKey: string | undefined;
   try {
     rawGameJson = await readUtf8Strict(gameJsonPath);
-    const parsedGame: unknown = JSON.parse(rawGameJson);
+    const parsedGame: unknown = JSON.parse(rawGameJson.replace(/^\uFEFF/, ''));
     if (!isPlainRecord(parsedGame) || parsedGame.schemaVersion !== 1 || !isPlainRecord(parsedGame.scenes)) {
       throw new Error('game.json must be a JSON object with schemaVersion 1 and a scenes object');
-    }
-    if (Object.hasOwn(parsedGame.scenes, '__proto__')) {
-      throw new Error('Invalid scene id "__proto__" in game.json');
     }
     existingGameJson = parsedGame;
     const scenesObj = parsedGame.scenes;
@@ -713,6 +714,9 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
       }
     } else if (Object.hasOwn(scenesObj, scene.sceneId)) {
       targetGameSceneKey = scene.sceneId;
+    }
+    if (targetGameSceneKey === '__proto__') {
+      throw new Error('Invalid scene id "__proto__" in game.json');
     }
     if (targetGameSceneKey !== undefined) {
       GameSceneEntry.parse(scenesObj[targetGameSceneKey]);
