@@ -191,8 +191,6 @@ body:has(.scenaria) { margin: 0; }
 .comparison-label.end { right: 8px; }
 @media (width < 760px) {
   .app-bar { flex-wrap: wrap; }
-}
-@media (max-width: 760px) {
   .workspace { grid-template-rows: auto minmax(0, 1fr); }
   .workspace-toolbar { gap: 6px; padding: 6px 8px; }
   .workspace-toolbar > :last-child { grid-column: 3; grid-row: 1; }

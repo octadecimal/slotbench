@@ -622,6 +622,10 @@ test('comparison bar stays on one line at 1440px and card links and status surfa
   await open(page, 1440, 900);
   await expect(page.getByRole('region', { name: 'Scene canvas' })).toBeVisible();
   const chat = page.getByRole('region', { name: 'Chat', exact: true });
+  const issue = chat.locator('.conversation-entry.issue').first();
+  await expect(issue).toBeVisible();
+  await expect(issue).toHaveCSS('background-color', 'rgb(58, 48, 32)');
+  await expect(issue).toHaveCSS('border-top-color', 'rgb(99, 86, 51)');
   const find = chat.getByRole('searchbox', { name: 'Find in Chat' });
   await find.fill('oxblood');
   await chat.getByRole('region', { name: 'Find results' }).getByRole('button', { name: /oxblood/ }).click();
@@ -636,11 +640,6 @@ test('comparison bar stays on one line at 1440px and card links and status surfa
     nodes.map(node => Math.round(node.getBoundingClientRect().top)),
   );
   expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(6);
-  const issue = page.locator('.conversation-entry.issue').first();
-  if (await issue.count()) {
-    await expect(issue).toHaveCSS('background-color', 'rgb(58, 48, 32)');
-    await expect(issue).toHaveCSS('border-top-color', 'rgb(99, 86, 51)');
-  }
   await page.getByRole('button', { name: 'Collapse Chat', exact: true }).click();
   await expect(page.locator('.workbench-rail-attention')).toHaveCSS('background-color', 'rgb(58, 48, 32)');
 });

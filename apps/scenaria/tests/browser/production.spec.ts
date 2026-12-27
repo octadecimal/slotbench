@@ -240,8 +240,18 @@ test('a pending prompt stays with its target through selection, compare and rest
 });
 
 test('phone toolbars keep controls inside the viewport and uncovered', async ({ page }) => {
-  for (const width of [360, 390, 430]) {
+  for (const width of [360, 390, 430, 759, 760, 761]) {
     await page.setViewportSize({ width, height: 844 });
+    const bar = page.locator('.production .app-bar');
+    expect(await bar.evaluate(node => node.scrollWidth), `bar overflow at ${width}px`).toBeLessThanOrEqual(width);
+    const brand = (await bar.locator('.brand').boundingBox())!;
+    const replay = (await button(page, 'Replay build').boundingBox())!;
+    expect(replay.y, `Replay build top clearance at ${width}px`).toBeGreaterThanOrEqual(4);
+    expect(replay.height, `Replay build single line at ${width}px`).toBeLessThanOrEqual(34);
+    if (width < 760) {
+      expect(Math.abs(replay.y - brand.y), `Replay build row at ${width}px`).toBeLessThanOrEqual(8);
+      expect(replay.x + replay.width, `Replay build right alignment at ${width}px`).toBeGreaterThanOrEqual(width - 16);
+    }
     for (const name of ['Scene', 'Detail', 'Compare concept', 'Hide Inspector', 'Replay build']) {
       const control = button(page, name);
       await expect(control).toBeInViewport({ ratio: 1 });
