@@ -54,10 +54,55 @@ async function hold(page: Page, path: string) {
 async function splitAgain(page: Page, method?: string) {
   await button(page, 'Split again').click();
   const dialog = page.getByRole('dialog');
+  await expect(dialog).toHaveClass(/ui-dialog-sheet/);
+  await expect(dialog).toHaveCSS('border-top-width', '1px');
   if (method) await dialog.getByRole('radio', { name: method, exact: true }).check();
   await dialog.getByRole('button', { name: 'Split again' }).click();
   await expect(dialog).toHaveCount(0);
 }
+
+test('on a small phone the dialog keeps its focused button in view above the reasons for what’s missing', async ({ page }) => {
+  const stack = await journeyPreview(0, undefined, { split: {} });
+  try {
+    await builtScene(page, stack);
+    stack.models!.missing.set('qwen-image-layered', ['qwen_image_layered_fp8mixed.safetensors']);
+    await page.setViewportSize({ width: 360, height: 640 });
+    await page.locator('.workbench-tools summary').click();
+    await button(page, 'Split again').click();
+    const dialog = page.getByRole('dialog', { name: 'Split the picture again?' });
+    const cancel = dialog.getByRole('button', { name: 'Cancel' });
+    await expect(dialog.locator('em').first()).toBeVisible();
+    expect(await dialog.evaluate(node => node.scrollHeight - node.clientHeight), 'the choices are longer than the window').toBeGreaterThan(0);
+    await expect(cancel).toBeFocused();
+    await expect(cancel).toBeInViewport({ ratio: 1 });
+    const choice = dialog.getByRole('radio', { name: 'Step by step', exact: true });
+    await choice.focus();
+    expect(await choice.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) === node;
+    }), 'a focused choice stays clear of the buttons').toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+
+    // The model goes while the dialog is open, so the app chooses another way. The artist must see it before trying again.
+    stack.models!.missing.clear();
+    await page.locator('.workbench-tools summary').click();
+    await button(page, 'Split again').click();
+    await expect(dialog.getByRole('radio', { name: 'Combined', exact: true })).toBeChecked();
+    stack.models!.missing.set('qwen-image-layered', ['qwen_image_layered_fp8mixed.safetensors']);
+    await dialog.getByRole('button', { name: 'Split again' }).click();
+    await expect(choice).toBeChecked();
+    for (const shown of [choice, dialog.getByText('Step by step is chosen, because')]) {
+      await expect.poll(() => shown.evaluate(node => {
+        const box = node.getBoundingClientRect();
+        return node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+      }), 'the new choice and its reason are clear of the buttons').toBe(true);
+    }
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});
 
 test('the same way again gives a second split to compare, apply, undo and redo', async ({ page }) => {
   const stack = await journeyPreview(0, undefined, { split: {} });
@@ -209,6 +254,14 @@ test('a missing model and a refused split say why, and the scene stays', async (
     await expect(dialog.getByRole('alert')).toHaveText('The split didn’t start. Needs Qwen-Image-Layered, which isn’t installed on the computer that runs ComfyUI.');
     await expect(dialog.getByRole('radio', { name: 'One pass', exact: true })).toBeDisabled();
     await expect(dialog.getByRole('radio', { name: 'Step by step', exact: true })).toBeChecked();
+    // The keyboard stays in the dialog after a refusal, and Escape closes the dialog and not Chat behind it.
+    await expect(dialog.getByRole('button', { name: 'Split again' })).toBeFocused();
+    await dialog.getByRole('heading').click();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(chat(page)).toBeVisible();
+    await button(page, 'Split again').click();
+    await expect(dialog.getByRole('radio', { name: 'Step by step', exact: true })).toBeChecked();
     options.frameless = true;
     await dialog.getByRole('button', { name: 'Split again' }).click();
     await expect(chat(page)).toContainText(/Splitting again stopped at “Finding the reel area”\..+The scene hasn’t changed\./, { timeout: 60_000 });
@@ -345,18 +398,77 @@ test('a split with a smaller reel area brings up the grid warning, and Fit grid 
 test('a scene painted from words says why its picture can’t be split again', async ({ page }) => {
   const stack = await journeyPreview();
   try {
+    await concept(page, stack);
+    await button(page, 'Build Scene').first().click();
+    await button(page, 'Confirm build').click();
+    await expect(page.getByText('Scene ready for editing.')).toBeVisible({ timeout: 60_000 });
     // The local app also opens scenes from before the split.
     await page.route('**/session', async route => {
       const response = await route.fetch();
       if (route.request().method() === 'DELETE') return route.fulfill({ response });
       await route.fulfill({ response, json: { ...z.looseObject({}).parse(await response.json()), splitMethods: true } });
     });
-    await concept(page, stack);
-    await button(page, 'Build Scene').first().click();
-    await button(page, 'Confirm build').click();
+    await page.reload();
     await expect(page.getByText('This scene’s layers were painted from words, so its picture can’t be split again. A new project can use the new build.'))
       .toBeVisible({ timeout: 60_000 });
     for (const name of ['Split again', 'Compare splits']) await expect(button(page, name)).toHaveCount(0);
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});
+
+test('two splits with a 76-character name keep every bar control uncovered and 12px spare, saved and offline', async ({ page }) => {
+  const stack = await journeyPreview(0, undefined, { split: {} });
+  const longName = 'Very long project name '.padEnd(76, 'x');
+  try {
+    await builtScene(page, stack, 'Combined', longName);
+    await splitAgain(page);
+    await expect(chat(page)).toContainText('The split with Combined is ready.', { timeout: 60_000 });
+    await expect(page.locator('.workbench-bar .app-location')).toHaveText(longName);
+    await page.addStyleTag({ content: '.workbench-bar { letter-spacing: .3px; }' });
+    const widths = [1440, 1400, 1340, 1320, 1300, 1299, 1279, 1200, 1120, 1100, 1099, 768, 641];
+    const checkAll = async (offline: boolean) => {
+      for (const width of widths) {
+        const controls = width >= 1100
+          ? ['Undo', 'Redo', 'Solo', 'Spin', 'History', 'Compare concept', 'Split again', 'Compare splits',
+            ...(offline ? ['Retry'] : []), 'Tours', 'Sign out', /(Hide|Show) Chat/, /(Hide|Show) Inspector/]
+          : ['Tools', ...(offline ? ['Retry'] : []), 'Tours', 'Sign out', /(Hide|Show) Chat/, /(Hide|Show) Inspector/];
+        // Check with 12px less width to confirm >= 12px spare on Linux-wider fonts.
+        // At 1100px narrow the bar itself so it stays above the 1100px Tools-menu breakpoint.
+        if (width === 1100) {
+          await page.setViewportSize({ width, height: 720 });
+          await expect(page.locator('.workbench-tools summary')).toHaveCount(0);
+          await page.locator('.workbench-bar').evaluate((n, w) => { n.style.width = `${w}px`; }, width - 12);
+          expect(await page.locator('.workbench-bar').evaluate(n => n.scrollWidth - n.clientWidth), `spare 12px at ${width}px`).toBe(0);
+          await page.locator('.workbench-bar').evaluate(n => { n.style.width = ''; });
+        } else {
+          await page.setViewportSize({ width: width - 12, height: 720 });
+          if (width - 12 < 1100) await expect(page.locator('.workbench-tools summary')).toBeVisible();
+          expect(await page.locator('.workbench-bar').evaluate(n => n.scrollWidth - n.clientWidth), `spare 12px at ${width}px`).toBe(0);
+          await page.setViewportSize({ width, height: 720 });
+          if (width >= 1100) await expect(page.locator('.workbench-tools summary')).toHaveCount(0);
+        }
+        for (const name of controls) {
+          const control = name === 'Tools' ? page.locator('.workbench-tools summary') : page.locator('.workbench-bar').getByRole('button', { name, exact: true });
+          await expect(control, `${name} in viewport at ${width}px`).toBeInViewport({ ratio: 1 });
+          expect(await control.evaluate(node => {
+            const box = node.getBoundingClientRect();
+            return [box.left + 3, box.left + box.width / 2, box.right - 3].every(x => {
+              const hit = document.elementFromPoint(x, box.top + box.height / 2);
+              return node.contains(hit) || (node.matches(':disabled') && hit === node.parentElement);
+            });
+          }), `${name} uncovered at ${width}px`).toBe(true);
+        }
+      }
+    };
+    await checkAll(false);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.context().setOffline(true);
+    await button(page, 'Lock Foreground').click();
+    await expect(page.getByText('Offline · unsaved')).toBeVisible();
+    await checkAll(true);
+    page.once('dialog', dialog => dialog.accept());
   } finally {
     await page.close();
     await stack.close();

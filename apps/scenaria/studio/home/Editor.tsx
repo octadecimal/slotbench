@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom';
 import { Frame } from './Frame.tsx';
 import { PromptForm } from './PromptForm.tsx';
 import { Id } from '../../../../libs/scenaria/contracts/index.ts';
-import { Button, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
+import { Button, EmptyState, FieldError, Skeleton } from '../../../../libs/scenaria/ui/index.tsx';
 import { conceptRequest, Created, denied, Project, read, readSession, request, Session } from './http.ts';
 import { SignIn, type SignInPhase } from './SignIn.tsx';
 import type { Listing } from '../tours/list.ts';
@@ -63,8 +63,9 @@ function Home({ status, session, signal, expire }: {
     <section>
       <h2>Recent projects</h2>
       {listError && <FieldError id="list-error">{listError}</FieldError>}
-      {!projects ? !listError && loading : projects.length === 0 ? <p>{session.generationDisabled
-        ? 'No saved projects for this account.' : 'Your first project will appear here.'}</p> :
+      {!projects ? !listError && <Skeleton rows={3} showIcon={false} label="Connecting to Scenaria…" />
+        : projects.length === 0 ? <EmptyState align="start" title={session.generationDisabled
+          ? 'No saved projects for this account.' : 'Your first project will appear here.'} /> :
         projects.map(project => <Button key={project.projectId} className="project-row" wrap
           onClick={() => location.assign('/project/' + project.projectId)}>
           <span className="project-details"><strong>{project.name}</strong><span>Landscape · 1 scene</span></span>
@@ -225,11 +226,21 @@ export function Editor() {
     flushSync(() => setTour(undefined));
     document.querySelector<HTMLElement>('.tour-button')?.focus();
   }
+  const account = {
+    bar: <>
+      {session.generationDisabled && <span>Generation is disabled</span>}
+      <span>{username}</span>
+      <Button tone="quiet" onClick={() => { void signOut(); }}>Sign out</Button>
+    </>,
+    menu: <>
+      {session.generationDisabled && <span className="account-name">Generation is disabled</span>}
+      <span className="account-name">{username}</span>
+      <Button tone="quiet" onClick={() => { void signOut(); }}>Sign out</Button>
+    </>,
+  };
   const status = (creating = false) => <span className="user-menu">
     {tours(creating)}
-    {session.generationDisabled && <span>Generation is disabled</span>}
-    <span>{username}</span>
-    <Button tone="quiet" onClick={() => { void signOut(); }}>Sign out</Button></span>;
+    {account.bar}</span>;
   return <>
     {privacy && <Frame>{privacy.resume ? <div className="workspace-home">
       <p role="status">Sign-out is unconfirmed. Your session is still active.</p>
@@ -238,7 +249,7 @@ export function Editor() {
     <OpenScene.Provider value={scene}><Activity mode={privacy || tour ? 'hidden' : 'visible'}>
       {route.success
         ? <Suspense fallback={<Frame>{loading}</Frame>}><ProjectReview id={route.data} session={session}
-            signal={signal} expire={expire} status={status()} /></Suspense>
+            signal={signal} expire={expire} status={status()} tours={tours()} account={account} /></Suspense>
         // Home moves to a new project by itself, so no tour can start while it creates one.
         : <Home session={session} signal={signal} expire={expire} status={status} />}
     </Activity></OpenScene.Provider>

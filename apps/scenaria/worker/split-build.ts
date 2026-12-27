@@ -142,7 +142,7 @@ const unseparated = (plan: ApprovedBreakdown) => ({ elementId: layerElement(plan
   text: 'The frame couldn’t be separated, so it stays in the background. The reels still play inside it.' });
 const again = 'Try another way to split the picture, or edit the plan. Finished steps are saved.';
 
-/** Splits the concept with the chosen method, for a first scene or again for a finished one. `allowed` is the local app's grant. */
+/** Splits the concept with the chosen method, for a first scene or again for a finished one. `allowed` is the worker's split grant. */
 export function splitHandler(db: Database, root: string, guard: Guard, allowed: boolean): Handler {
   const store = artworkStore(db, root);
   const stop = (message?: string): { local(): Promise<Decision> } =>
@@ -184,7 +184,7 @@ export function splitHandler(db: Database, root: string, guard: Guard, allowed: 
   return {
     input(job) {
       const { approval, method } = Task.parse(job.payload);
-      if (!allowed) return stop('Splitting a concept works only in the local app, and this worker isn’t set up for it.');
+      if (!allowed) return stop('Splitting a concept isn’t enabled on this worker.');
       const checkpoint = SplitProgress.safeParse(job.checkpoint);
       if (!checkpoint.success || checkpoint.data.method !== method || !canSplit(approval)) return stop();
       const progress = checkpoint.data;

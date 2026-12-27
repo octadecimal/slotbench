@@ -1,6 +1,21 @@
 import { useEffect, useRef, useState, type ComponentPropsWithRef, type PointerEvent } from 'react';
 import { Button as SharedButton } from '@slotbench/ui/button';
+import { Chip, chipClassName, Dot, dotClassName } from '@slotbench/ui/chip';
+import { dialogActionsClassName, dialogClassName } from '@slotbench/ui/dialog';
+import { EmptyState } from '@slotbench/ui/empty-state';
+import { ErrorState } from '@slotbench/ui/error-state';
+import { Field, fieldClassName, SelectField, TextAreaField } from '@slotbench/ui/field';
 import { FieldError as SharedFieldError } from '@slotbench/ui/field-error';
+import { MenuKey, menuKeyClassName } from '@slotbench/ui/menu';
+import { panelClassName } from '@slotbench/ui/panel';
+import { segmentedClassName } from '@slotbench/ui/segmented';
+import { Skeleton } from '@slotbench/ui/skeleton';
+
+export {
+  Chip, chipClassName, dialogActionsClassName, dialogClassName, Dot, dotClassName, EmptyState,
+  ErrorState, Field, fieldClassName, MenuKey, menuKeyClassName, panelClassName, SelectField,
+  segmentedClassName, Skeleton, TextAreaField,
+};
 
 type ButtonProps = Omit<ComponentPropsWithRef<typeof SharedButton>, 'variant'> & {
   tone?: 'primary' | 'quiet' | undefined;

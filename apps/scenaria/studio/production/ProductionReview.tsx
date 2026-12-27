@@ -1,6 +1,6 @@
 import { BrandMark } from '../BrandMark.tsx';
 import { useEffect, useRef, useState } from 'react';
-import { Button, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
+import { Button, Field, FieldError, TextAreaField } from '../../../../libs/scenaria/ui/index.tsx';
 import { Workspace } from '../Workspace.tsx';
 import { ReviewCanvas, type Brush } from './ReviewCanvas.tsx';
 import { assets, exampleMarks, garden, generate, names, originals,
@@ -213,7 +213,7 @@ export function ProductionReview({ onRequest = generate, onApply }: {
         }}>
           {target ? <Button aria-label={'Remove ' + names[target] + ' target'} onClick={() => setTarget(null)}>
             {names[target]} ×</Button> : <span>Select a lantern to target it.</span>}
-          <textarea aria-label="Variant prompt" value={prompt} placeholder="Describe a change…" rows={3}
+          <TextAreaField aria-label="Variant prompt" value={prompt} placeholder="Describe a change…" rows={3}
             onChange={e => setPrompt(e.target.value)} />
           <p>This demo generates blue glass.</p>
           <Button tone="primary" type="submit" disabled={!target || !prompt.trim()}>Generate variant</Button>
@@ -259,7 +259,7 @@ export function ProductionReview({ onRequest = generate, onApply }: {
               <h3>Placement</h3>
               <div className="production-row">
                 {(['x', 'y'] as const).map(axis => <label key={axis}>Position {axis.toUpperCase()}
-                  <input type="number" min="0" max={axis === 'x' ? 320 : 180} value={placement.position[axis]}
+                  <Field type="number" min="0" max={axis === 'x' ? 320 : 180} value={placement.position[axis]}
                     onChange={e => { if (e.target.validity.valid) adjust(axis, e.target.valueAsNumber); }} />
                 </label>)}
               </div>

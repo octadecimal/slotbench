@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from 'react';
-import { Button, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
+import { Button, FieldError, panelClassName, TextAreaField } from '../../../../libs/scenaria/ui/index.tsx';
 import { tour } from '../tours/controls.ts';
 
 /**
@@ -14,7 +14,7 @@ export function PromptForm({ busy, create }: { busy: boolean; create: (prompt: s
   return <section>
     <h1>What scene should we build?</h1>
     <p className="home-description">Describe the setting, mood and elements of your scene.</p>
-    <form className="prompt-card" onSubmit={event => {
+    <form className={panelClassName({ className: 'prompt-card' })} onSubmit={event => {
       void (async () => {
         event.preventDefault();
         if (busy || !prompt.trim()) return;
@@ -28,7 +28,7 @@ export function PromptForm({ busy, create }: { busy: boolean; create: (prompt: s
       })();
     }}>
       <label htmlFor={field}>Scene prompt</label>
-      <textarea {...tour('scene-prompt')} id={field} rows={4} value={prompt} required maxLength={8192} disabled={busy}
+      <TextAreaField {...tour('scene-prompt')} id={field} rows={4} value={prompt} required maxLength={8192} disabled={busy}
         placeholder="A moonlit garden with a gilded frame and lanterns on each side…"
         onChange={event => { id.current = ''; setPrompt(event.target.value); }} />
       <div className="prompt-actions"><span>Landscape · One direction</span>

@@ -1,3 +1,4 @@
+import { Field } from '@slotbench/ui/field';
 import { useEffect, useState } from 'react';
 import type { BuiltScene } from '../../../../libs/scenaria/contracts/index.ts';
 import { Button, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
@@ -117,7 +118,7 @@ export function History({ controller, api, review, compare }: {
         onClick={() => controller.restore(review)}>Restore scene</Button>
       <Button onClick={() => { select(undefined); compare(); }}>Back to history</Button>
     </> : <>
-      <label>Snapshot name<input value={name} maxLength={160} onChange={e => controller.draftName(e.target.value)} /></label>
+      <label>Snapshot name<Field value={name} maxLength={160} onChange={e => controller.draftName(e.target.value)} /></label>
       <Button disabled={!ready || !name.trim()} onClick={() => controller.name(name)}>Save snapshot</Button>
       <p>Manual edits appear after 30 seconds idle.</p>
       {entries.map(point => <Button key={point.commandId} className="history-entry" wrap disabled={!canBrowse}

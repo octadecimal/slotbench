@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ConfirmPlan } from '../../../../libs/scenaria/contracts/index.ts';
-import { MethodStatuses, SplitMethod, splitStageText, type MethodStatus } from '../../../../libs/scenaria/splits/saved.ts';
+import { MethodStatuses, SplitMethod, splitStageText } from '../../../../libs/scenaria/splits/saved.ts';
 import { Button } from '../../../../libs/scenaria/ui/index.tsx';
 import { conceptTitle, ConceptReview, type Direction } from '../concept/ConceptReview.tsx';
 import { BuildRefused, stillCurrent, validated, type Plan } from '../concept/plan.ts';
@@ -15,7 +15,10 @@ import { Live } from '../live/Live.tsx';
 
 type Edit = { base: number; plan: Plan; submitted?: ReadonlySet<string> };
 type Confirmation = { plan: Plan; requestId: string; acknowledged: boolean };
-type Props = { id: string; session: Session; signal: AbortSignal; expire: () => void; status: ReactNode };
+type Props = {
+  id: string; session: Session; signal: AbortSignal; expire: () => void; status: ReactNode;
+  tours?: ReactNode; account?: ReactNode | { bar: ReactNode; menu: ReactNode };
+};
 
 // Keep distinct validated saves only for the current base. A timed-out write
 // can still arrive after a successful read of the unchanged revision.
@@ -42,7 +45,7 @@ export default function Review(props: Props) {
 
 type Loaded = ReturnType<typeof useProject>;
 
-function ProjectReview({ session, signal, expire, status, state, sceneUpdates, offline, client, refresh, path, liveProgress }:
+function ProjectReview({ session, signal, expire, status, tours, account, state, sceneUpdates, offline, client, refresh, path, liveProgress }:
   Props & Loaded & { state: NonNullable<Loaded['state']> }) {
   const csrf = session.csrfToken;
   const [edits, setEdits] = useState(new Map<string, Edit>());
@@ -135,12 +138,13 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
     });
   }
 
-  const loadMethods = useCallback(async (): Promise<MethodStatus[]> => {
+  const loadMethods = useCallback(async () => {
     try {
-      return (await read('/concepts/methods', MethodStatuses, AbortSignal.any([signal, AbortSignal.timeout(8000)]))).methods;
+      return await read('/concepts/methods', MethodStatuses, AbortSignal.any([signal, AbortSignal.timeout(8000)]));
     } catch (error) {
       if (denied(error)) expire();
-      return SplitMethod.options.map(method => ({ method, status: 'unknown' }));
+      return { methods: SplitMethod.options.map(method => ({ method, status: 'unknown' as const })),
+        ...(!session.localMaterialRouting && { checked: false }) };
     }
   }, [signal, expire]);
 
@@ -194,7 +198,7 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
   if (current?.job || snapshot.jobs.some(job => job.result?.kind === 'build') ||
     (!directions.length && !snapshot.jobs.length)) {
     return <Live account={session} {...{ project, snapshot, sceneUpdates, current, client, signal, expire,
-      status, projectInfo, editPlan, chat, refresh, offline, pictures }} loadMethods={session.splitMethods && loadMethods} />;
+      status, tours, accountControls: account, projectInfo, editPlan, chat, refresh, offline, pictures }} loadMethods={session.splitMethods && loadMethods} />;
   }
 
   const info = projectInfo(editPlan);

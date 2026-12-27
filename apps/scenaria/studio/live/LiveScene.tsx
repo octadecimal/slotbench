@@ -4,7 +4,7 @@ import { JobControl, SubmitRefinement, SubmitRepair, type ComparisonReceipt,
 import { JobHttpError } from '../../../../libs/scenaria/job-client/index.ts';
 import { planRefinementRoute, workflowMethodLabel } from '../../../../libs/scenaria/refinements/routing.ts';
 import { sceneView } from '../../../../libs/scenaria/renderer/index.ts';
-import { Button } from '../../../../libs/scenaria/ui/index.tsx';
+import { Button, Chip, SelectField, segmentedClassName, TextAreaField } from '../../../../libs/scenaria/ui/index.tsx';
 import { controlJob, GenerationReady, JobStatus, useChatHistory, type IssueEntry } from '../home/Jobs.tsx';
 import { denied, type Session } from '../home/http.ts';
 import type { SceneController } from '../scene/controller.ts';
@@ -29,9 +29,9 @@ import { drawingRoom, savedDrawing, SideBySide, useShapeStep, type ShapeRequest 
 export type LiveSceneProps = Pick<Access, 'project' | 'signal' | 'expire'> & {
   account: Omit<Session, 'csrfToken'>; client: SceneClient;
   controller: SceneController; document: DocumentSession; snapshot: JobSnapshot;
-  status: ReactNode; info: ReactNode; conceptId: string | undefined;
+  status: ReactNode; tours?: ReactNode; accountControls?: ReactNode | { bar: ReactNode; menu: ReactNode }; info: ReactNode; conceptId: string | undefined;
   offline: boolean; refresh: () => Promise<void>;
-  /** Asks which ways to split a picture can run now. Only the local app splits one. */
+  /** Asks which ways to split a picture can run now. Undefined when splitting isn't enabled. */
   loadMethods?: Splits['load'] | undefined;
 };
 type Props = LiveSceneProps;
@@ -68,7 +68,7 @@ function cancelStroke(current: Mode | undefined): Mode | undefined {
   return { ...current, drawing: false };
 }
 
-export function LiveScene({ controller, document, project, snapshot, status, info, client, conceptId,
+export function LiveScene({ controller, document, project, snapshot, status, tours, accountControls, info, client, conceptId,
   signal, account, expire, offline, refresh, loadMethods }: Props) {
   useSyncExternalStore(controller.subscribe, controller.snapshot);
   const [selected, setSelected] = useState('');
@@ -137,7 +137,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       return <>
         <div className="comparison-target">
           <h3>Painting {scene.hierarchy.elements.find(node => node.id === elementId)?.name}</h3>
-          <span className="conversation-chip">Structure Control</span>
+          <Chip>Structure Control</Chip>
         </div>
         <progress max={1} value={paintJob?.progress ?? 0} aria-label="Progress" />
         {paintJob?.state === 'waiting' && <p className="shape-quiet">Waiting for the local generator. Painting starts when it can be reached.</p>}
@@ -636,9 +636,9 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       aria-label={candidate ? label : name + ' · ' + methodStateLabel(method)} aria-pressed={viewed}
       aria-describedby={description} disabled={!candidate || unavailable} onClick={onCompare}>
       {thumb(candidate?.variantId, name)}
-      <span>{name}{method.warnings.length > 0 && <small>{method.warnings.length} {method.warnings.length === 1 ? 'warning' : 'warnings'}</small>}</span>
-      <span className={'conversation-chip' + (live ? ' live' : viewed ? ' viewing' :
-        method.availability === 'blocked' ? ' blocked' : description ? ' warning' : '')}>{methodStateLabel(method)}</span>
+      <span><strong>{name}</strong>{method.warnings.length > 0 && <small>{method.warnings.length} {method.warnings.length === 1 ? 'warning' : 'warnings'}</small>}</span>
+      <Chip variant={live ? 'good' : method.availability === 'blocked' ? 'danger' : description ? 'attention' : undefined}
+        className={live ? 'live' : viewed ? 'viewing' : undefined}>{methodStateLabel(method)}</Chip>
     </Button>;
     return <div key={member.jobId} className={'conversation-method' + (live ? ' in-scene' : '') +
       (viewed ? ' viewed' : '')} role="group" aria-label={name}
@@ -647,8 +647,9 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       {open && <div className="conversation-method-art">{thumb(candidate?.variantId, name)}</div>}
       <div className="conversation-method-controls" hidden={!open}>
         <strong>{name}</strong>
-        {candidate ? <span className={'conversation-chip conversation-method-status' + (viewed ? ' viewing' : live ? ' live' : '')}
-          role="status">{methodStateLabel(method)}</span> : job
+        {candidate ? <Chip variant={live ? 'good' : undefined}
+          className={['conversation-method-status', viewed ? 'viewing' : live ? 'live' : undefined].filter(Boolean).join(' ')}
+          role="status">{methodStateLabel(method)}</Chip> : job
           ? <JobStatus job={job} production busy={busy || offline || !!account.generationDisabled}
             control={(target, action) => {
               void (async () => {
@@ -749,9 +750,9 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   };
   const reviewControls = redesign && inspection && item && <div className="comparison-controls" ref={reviewControlsNode}>
     <div className="comparison-view-controls">
-      <div className="comparison-view-switch" role="group" aria-label="View">
-        <Button aria-pressed={isolated} onClick={() => isolate(true)}>Isolated</Button>
-        <Button aria-pressed={!isolated} onClick={() => isolate(false)}>In scene</Button>
+      <div className={segmentedClassName('comparison-view-switch')} role="group" aria-label="View">
+        <button type="button" aria-pressed={isolated} onClick={() => isolate(true)}>Isolated</button>
+        <button type="button" aria-pressed={!isolated} onClick={() => isolate(false)}>In scene</button>
       </div>
       <label>Zoom · {zoom}×<input type="range" min="1" max="5" step=".5" value={zoom}
         aria-label="Zoom" onChange={event => scale(Number(event.target.value))} /></label>
@@ -806,8 +807,8 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     {!element && !inspection && splits.note}
     {inspection && <>
       <div className="comparison-target"><h3>{element?.name ?? 'Whole scene'}</h3>
-        {redesign && element && <span className="conversation-chip">{element.kind}</span>}
-        {!redesign && method && <span className="conversation-chip">{method}</span>}
+        {redesign && element && <Chip>{element.kind}</Chip>}
+        {!redesign && method && <Chip>{method}</Chip>}
       </div>
       {inspection.revealed && <p>Hidden artwork is visible only during review.</p>}
       {!redesign && !(pair && sideBySide) && <label>Zoom · {zoom}×<input {...tour('zoom')} type="range" min="1" max="5" step=".5" value={zoom}
@@ -876,7 +877,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         <h4>Artwork · comparison #{selectedGroups.indexOf(displayedPair.receipt) + 1}</h4>{showInChat(displayedPair)}
       </div>
       {!inspection && selectedGroups.length > 1 && <label>Saved comparisons
-        <select value={displayedPair.receipt.request.actionId} onChange={e => {
+        <SelectField value={displayedPair.receipt.request.actionId} onChange={e => {
           setDetailsTarget(undefined);
           showDetails(undefined);
           chooseGroup(e.target.value);
@@ -884,15 +885,15 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
           {selectedGroups.map((group, index) => <option key={group.request.actionId} value={group.request.actionId}>
             {index + 1} · {group.request.prompt.slice(0, 60)}
           </option>)}
-        </select>
+        </SelectField>
       </label>}
       <blockquote>{displayedPair.receipt.request.prompt}</blockquote>
       <div className={'comparison-original conversation-method' + (displayedPair.original.live ? ' in-scene' : '')}>
         {thumb(displayedPair.original.variantId, 'Original')}
         <strong>Original</strong>
-        <span className={'conversation-chip' + (displayedPair.original.live ? ' live' : '')}>
+        <Chip variant={displayedPair.original.live ? 'good' : undefined} className={displayedPair.original.live ? 'live' : undefined}>
           {displayedPair.original.live ? 'In scene' : 'Saved'}
-        </span>
+        </Chip>
       </div>
       {!inspection && !originalActive && <Button disabled={!controller.editable} onClick={() =>
         controller.edit({ target: selected, edit: { type: 'SelectVariant', variantId: displayedPair.original.variantId } })
@@ -910,7 +911,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       {flags.map(flag => <div key={flag.issueId} className="live-issue">
         <p>{flag.text}</p>
         {!account.generationDisabled && repaintable &&
-          <label>Retry method<select value={strategies.get(flag.issueId) ?? ''}
+          <label>Retry method<SelectField value={strategies.get(flag.issueId) ?? ''}
             onChange={e => setStrategies(new Map(strategies).set(flag.issueId, e.target.value))}>
             <option value="">Saved method</option>
             {repaintable.kind !== 'background' ? <>
@@ -919,7 +920,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
             </> : <>
               <option value="reconstruct">Local fill</option><option value="inpaint">Regenerate entire background</option>
             </>}
-          </select></label>}
+          </SelectField></label>}
         {repaintable && <Button disabled={!ready || account.generationDisabled} onClick={() => { void send('/jobs/' + flag.jobId + '/control', {
           kind: 'retryElement', issueId: flag.issueId, elementId: selected, strategy: strategies.get(flag.issueId) || undefined,
         }); }}>Retry element</Button>}
@@ -975,20 +976,20 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       const blocked = pair.methods.filter(method => method.availability === 'blocked').length;
       return <>
         <div className="conversation-chips">
-          <span className={'conversation-chip' + (liveMethod ? ' live' : '')}>
+          <Chip variant={liveMethod ? 'good' : undefined} className={liveMethod ? 'live' : undefined}>
             {pair.original.live ? 'Original in scene' : liveMethod
               ? methodName(liveMethod.member) + ' in scene' : 'Original saved'}
-          </span>
-          <span className="conversation-chip">{readyCount} ready</span>
-          {warningCount > 0 && <span className="conversation-chip warning"><WorkbenchIcon name="warning" small />{warningCount} {warningCount === 1 ? 'warning' : 'warnings'}</span>}
-          {blocked > 0 && <span className="conversation-chip blocked">{blocked} blocked</span>}
-          {viewedMethod && <span className="conversation-chip viewing">Viewing {methodName(viewedMethod.member)}</span>}
+          </Chip>
+          <Chip>{readyCount} ready</Chip>
+          {warningCount > 0 && <Chip variant="attention"><WorkbenchIcon name="warning" small />{warningCount} {warningCount === 1 ? 'warning' : 'warnings'}</Chip>}
+          {blocked > 0 && <Chip variant="danger">{blocked} blocked</Chip>}
+          {viewedMethod && <Chip className="viewing">Viewing {methodName(viewedMethod.member)}</Chip>}
         </div>
         {bothBlocked && <p className="conversation-card-prompt" role="status">Both methods are blocked. Original and your prompt are saved.</p>}
         <div className="conversation-card-body" hidden={!open && !actionable}>
           <div className={'conversation-method conversation-original' + (pair.original.live ? ' in-scene' : '')} hidden={!open}>
             {open && thumb(pair.original.variantId, 'Original')}
-            <strong>Original</strong><span className={'conversation-chip' + (pair.original.live ? ' live' : '')}>{pair.original.live ? 'In scene' : 'Saved original'}</span>
+            <strong>Original</strong><Chip variant={pair.original.live ? 'good' : undefined} className={pair.original.live ? 'live' : undefined}>{pair.original.live ? 'In scene' : 'Saved original'}</Chip>
           </div>
           {pair.methods.map(method => methodRow(pair, method, true, open || (actionable && !method.candidate)))}
           {open && single && needsRecovery && <p>Original and your prompt are saved. Check the issue before trying a new prompt.</p>}
@@ -1014,7 +1015,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     },
   });
   return <SceneEditor controller={controller} title={project.name} session={document.session}
-    artwork={document.artwork} controls={status} production={{
+    artwork={document.artwork} controls={tours ?? status} account={accountControls} production={{
       selected, currentArtwork, keepChatDuringReview: !!redesign && pointerChatPreview.current,
       inspection: redesign && inspection && element ? {
         ...inspection,
@@ -1028,7 +1029,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         // A drag reselects its target even while the mask is suspended.
         if (id !== selected || mode?.kind !== 'mask') select(id);
       },
-      toolbar: <><Button disabled={!concept} onClick={() => compare('')}>Compare concept</Button>{splits.toolbar}</>,
+      toolbar: <><Button tone="quiet" disabled={!concept} onClick={() => compare('')}>Compare concept</Button>{splits.toolbar}</>,
       dialog: splits.dialog,
       flag: id => {
         const issue = issues.findLast(issue => issue.elementId === id);
@@ -1051,7 +1052,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         const plannedRoute = account.localMaterialRouting || fallback ? planned : undefined;
         const draws = plannedRoute?.kind === 'shape';
         return <>
-        <label>Refine {element.name}<textarea {...tour('prompt')} className="live-prompt" aria-label="Refinement prompt" rows={2}
+        <label>Refine {element.name}<TextAreaField {...tour('prompt')} className="live-prompt" aria-label="Refinement prompt" rows={2}
           placeholder="Describe how the finished prop should look…"
           value={prompt} maxLength={8192} onChange={e => {
             const text = e.target.value;

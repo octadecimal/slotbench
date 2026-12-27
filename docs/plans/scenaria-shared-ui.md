@@ -1,6 +1,6 @@
 # Scenaria on the shared interface library
 
-**Status:** active
+**Status:** complete
 **Area:** Scenaria
 **Follows:** [Slotbench shared interface library](slotbench-shared-ui.md)
 
@@ -146,164 +146,111 @@ Slice 1 comes first, then Slice 2. Slices 3, 4 and 5 can then run side by side. 
 
 ### Slice 1: Colors, typeface and CI
 
-- **Status:** authorized on Dec 26, 2026
+- **Status:** merged in #735
 - **Merge:** after testing
 - **Risk:** shared protocol
 - **Touches:** `libs/scenaria/ui/**`, `libs/scenaria/package.json`, `apps/scenaria/studio/*.html`, `apps/scenaria/studio/public/**`, `apps/scenaria/package.json`, `apps/scenaria/project.json`, `apps/scenaria/tsconfig.build.json`, `apps/scenaria/api/private-dev.ts`, `apps/scenaria/studio/**/*.css`, `apps/scenaria/studio/live/shape.tsx`, `apps/scenaria/tests/**`, `apps/scenaria/**/*.md`, `scripts/ci/**`, `AGENTS.md`, `pnpm-lock.yaml`
 
-Scenaria gets its theme and Inter, and CI learns that Scenaria uses the library. The risk is the rule for which pushes deploy a release.
+Scenaria adopts the shared interface library's warm color tokens and self-hosted Inter Variable typeface, ensures shared styles load before every screen stylesheet on every built entry, removes duplicate theme color/font/focus-ring declarations from `ember.css` and `.workbench`, updates translucent/direct status colors and card links to match the mockup, fixes Inter-metric wrapping and phone bar collisions so Slice 1 stands cleanly on its own (including rebased #720 split-scene controls), and wires Scenaria's checks and release routing to `libs/shared/ui`.
 
-Mockup: [Scenaria on the shared library](mockups/scenaria-shared-ui/1.html). Only the colors and the typeface, in entries Project home, Open scene, Comparison, Dialog, States, Sign-in, Build page, Production review and Guided tour. The parts keep their present shape until their own slice.
+Rules:
 
-**Outcome** Every screen has the approved colors and typeface. A change to the library's code runs Scenaria's checks and deploys it.
-
-**Changes for members** The text is in Inter, the page is slightly darker, and field outlines are easier to see.
-
-The slice covers:
-
-- The theme, Scenaria's eight own colors, the file that imports the shared styles in order, and the test for the color names.
-- `data-theme` on the two pages and in the test pages: `workbench-preview.ts` and those built in `workbench-chat.spec.ts`, `tours.spec.ts` and `production-callbacks.spec.ts`. The last one joins every built file that is not a script as CSS. It must take only `.css` files and put the font inside them, as the other two do. `workbench-chat.tsx` must import the parts before the chat's own styles.
-- The rules that undo parts of the reset, [listed above](#what-the-shared-reset-changes).
-- The old color names as links to the new ones, `--workbench-quiet`, `--workbench-preview` and `--workbench-warning` included. **Removed:** the Workbench's own values for `--canvas`, `--well` and `--muted`, which equal the theme's, and `ember.css`'s color values, font and focus ring.
-- The colors and the typeface that the shape drawing sets in code, in `shape.tsx`.
-- The page color in the two pages, `renderer.html`, the app manifest and the sign-in page (Proposal 1).
-- Fonts in the private development server, the packages, the server build and the inputs of Scenaria's check.
-- The deploy list in `route-table.mjs`. In the routing tests, the case for a library change now expects Scenaria's jobs. The case that adds a link from Scenaria to the library needs another target, because that link now exists. `route.test.mjs` checks that the library's code deploys and its Storybook settings do not.
-- The three places that say what deploys Scenaria: the root `AGENTS.md`, the app's `AGENTS.md` and the release guide.
-
-**Verify** The theme test and the routing tests. `private-dev.test.ts` and `private-dev.spec.ts` with a font file. `icons.spec.ts` with the new page color, and the exact colors in `workbench-chat.spec.ts`. The release package has no `@slotbench/ui` in it, and the server build has no `libs/scenaria/ui`. `sign-in.spec.ts` and `tours-project.spec.ts` still fit, because Inter is wider than Segoe UI in places. Pictures of every screen before and after, to find anything that moved. Text and outline contrast on the changed pairs.
+- Scenaria owns its `[data-theme="scenaria"]` palette in `libs/scenaria/ui/scenaria.css` and its 8 product-only colors in `libs/scenaria/ui/product-colors.css`, validated against `@slotbench/ui/color-names`.
+- `libs/scenaria/ui/styles.ts` fixes the stylesheet import order (`@fontsource-variable/inter/index.css`, `@slotbench/ui/base.css`, `@slotbench/ui/styles.css`, `./scenaria.css`, `./product-colors.css`) and is imported first by `libs/scenaria/ui/index.tsx`, which both `main.tsx` and `scene/demo.tsx` import first so screen rules always win over shared defaults of equal specificity.
+- `@slotbench/ui` and `@fontsource-variable/inter` stay `devDependencies` and `libs/scenaria/ui` stays excluded from `apps/scenaria/tsconfig.build.json`, keeping the production Node release package free of browser UI dependencies.
+- Changes to `libs/shared/ui/src/` or `libs/shared/ui/package.json` run Scenaria's checks and deploy Scenaria on `main`, while `libs/shared/ui/.storybook/` changes check without deploying and Scenaria changes do not trigger Emotiona's tests.
 
 ### Slice 2: Buttons and error messages
 
-- **Status:** authorized on Dec 26, 2026
-- **Merge:** after testing
+- **Status:** merged in #771
+- **Merge:** on green
 - **Depends on:** Slice 1
 - **Touches:** `libs/scenaria/ui/**`, `apps/scenaria/studio/**`, `apps/scenaria/tests/**`
 
-Scenaria's `Button` and `FieldError` draw the shared parts, and the old button and error styles go.
+Scenaria's `Button` and `FieldError` in `libs/scenaria/ui/controls.tsx` draw `@slotbench/ui/button` and `@slotbench/ui/field-error`. The old button and error styles are gone, and so is every screen's own rule for disabled buttons.
 
-Mockup: [Scenaria on the shared library](mockups/scenaria-shared-ui/2.html). The buttons and error messages in entries Project home, Open scene, Comparison, Dialog, Sign-in, Build page, Production review and Guided tour, except the phone width of Open scene's top bar. Also all of States apart from its fields, empty state and skeleton.
+Rules:
 
-**Outcome** Every button and error message on every screen has the shared look, with no change to what it does.
-
-**Changes for members** Buttons fade when disabled and keep one shape everywhere. Errors lose their pink box. On a phone, buttons are 44px high, except in the open scene's top bar, which follows in Slice 3.
-
-The slice covers:
-
-- The two parts, with [the three new props](#parts). A shared button has a fixed height and keeps its content on one line, so a button whose label wraps today asks for `wrap`.
-- Buttons that hold more than one line keep their layout: project rows, the concept tray's pictures, History's snapshots and the comparison's choices. So do the handles that move and resize a region in concept review. The mockup does not draw those handles and leaves out part of their rule.
-- `PanelToggle` writes **Left panel** with its capital letter itself. The style that does it today has no effect on a shared button.
-- The pressed look: an orange line inside the bottom edge, which wins over the shared hover style.
-- The one plain button that uses the old class, **Earlier messages** in `Jobs.tsx`. The other 11 plain buttons are tiles, tabs, handles and rows and keep their own look, apart from the filters in Slice 4.
-- The Workbench bar and the panel headings stay at 28px on every width until Slice 3. Taller buttons would otherwise push the phone bar to more rows.
-- The hint on the sign-in page's disabled play button (Proposal 4). No other disabled button gives its reason only in a hint.
-- **Removed:** `.ember-button` and its tones, `.ember-error`, and every screen's own rules for disabled buttons, the tour card's included. One stays: a choice in the comparison looks bright while disabled, unless it first needs the original back. The mockup's CSS leaves out that exception, and today's behavior wins. The rules that place or size a button on one screen stay under a new class name until that screen's slice.
-
-**Verify** A unit test that `Button` still has `type="button"` and passes on its attributes, and that an empty `FieldError` draws nothing. All of Scenaria's browser tests, since every screen changes. `sign-in.spec.ts` keeps its exact positions. `tours-project.spec.ts` keeps the bar on one row at 1100px. `reels.spec.ts` keeps the Spin button's width. Pictures of the listed entries at the three widths, and before and after pictures of the buttons the mockup does not draw. Focus ring, pressed, hover, disabled and busy, each with the keyboard and the pointer.
+- `Button` without a tone is the shared `secondary` button. It keeps `type="button"` and takes `size`, `wrap` and `icon`. A button whose label can be long, such as one with a layer's name, asks for `wrap`, and then breaks anywhere so that it stays inside its card.
+- Screen rules select the shared class `.button`. The shared height is fixed, so a rule that sets only `min-height` no longer changes it.
+- Rows that hold an icon and a name set `justify-content: flex-start` and `line-height: 20px`. Without the line height, a clipped name loses the bottom of its letters.
+- `libs/scenaria/ui/ember.css` holds what the shared button has no state for: the orange line of a pressed button, and `aria-disabled` buttons, which keep the pointer so that focus and Escape still work.
+- The play button on the sign-in page keeps its hint while it is disabled. A comparison choice stays bright while disabled, unless it first needs the original back.
 
 ### Slice 3: Open scene
 
-- **Status:** authorized on Dec 26, 2026
-- **Merge:** after testing
+- **Status:** merged in #780
+- **Merge:** on green
 - **Depends on:** Slice 2
 - **Touches:** `apps/scenaria/studio/scene/**`, `apps/scenaria/studio/Workbench.tsx`, `apps/scenaria/studio/workspace.css`, `apps/scenaria/studio/home/Editor.tsx`, `apps/scenaria/studio/home/Review.tsx`, `apps/scenaria/studio/live/Live.tsx`, `apps/scenaria/studio/live/LiveScene.tsx`, `apps/scenaria/studio/tours/tour.css`, `apps/scenaria/tests/**`
 
-The open scene's frame, top bar, Layers, Inspector and History take the shared look, and the phone bar becomes one row.
+The open scene's frame, top bar, Layers, Inspector and History use the shared buttons, fields, chips and key hint. Their own rules for these are gone.
 
-Mockup: [Scenaria on the shared library](mockups/scenaria-shared-ui/3.html). Entry Open scene in both states, Menu closed and Tools menu open: everything except the Chat panel. Also the fields in entry States.
+Rules:
 
-**Outcome** The open scene matches the mockup at every width, and on a phone its bar is one row.
-
-**Changes for members** On a phone, the scene gets more room, and Sign out is in the Tools menu. Fields in the Inspector have the shared look.
-
-The slice covers:
-
-- [The phone bar](#the-phone-top-bar): Tours and the account controls passed separately, the account at the bottom of the Tools menu, and the mark that hides. The scene demo's **Switch demo account** counts as an account control. The account is a new optional value beside `status`, so a tour's sample scene, which has none, needs no change.
-- The focus rule in Proposal 2. Escape still closes the menu and returns to Tools, and there are still no arrow keys in it.
-- The Inspector's number fields, lists and checkboxes, the Layers rows and the History list. The color field keeps a box of its own when the general field rule goes.
-- The label above the scene, such as **Current scene**, as a `Chip` with its dot.
-- The six buttons in the bar's tools and the Tools menu use the `quiet` tone, as drawn.
-- A tour's **Sample scene** label gets small corners and hides on a phone.
-- The 28px height for the bar and the panel headings, now only above 640px.
-- **Removed from `scene.css`:** the field rule, the bar's own button and Tools sizes, the rules below 520px, which hide the mark, the scene label's box, the key hint rule and the 14px text. From `workspace.css`: the panel heading's button sizes.
-
-**Verify** `tours-project.spec.ts` checks the bar at widths from 1440 to 320, and expects Sign out in it. In an open scene at 640px and below it now looks in the Tools menu, with a long account name, generation disabled and a failed save. Home and concept review keep the present check. A new test covers one row at 390 and 360px, the two-row limits, the change between 640 and 641px, Sign out from the menu with and without unsaved changes, and the focus rule in both directions. `scene.spec.ts`, `reels.spec.ts` and the Sign out steps in `live.spec.ts` still pass. Pictures at the three widths, with the menu closed and open.
+- `Workbench` and `SceneEditor` take `tours` and `account` apart from `status`. `account` is optional: a tour's sample scene has none. At 640px and below the account is at the bottom of the Tools menu, and Tours stays in the bar.
+- `Workbench` decides this with `matchMedia('(max-width: 640px)')`, the same limit as the styles. The bar's own measured width is 2px smaller, so it must not be used for it.
+- When the account moves, keyboard focus moves with it: from the bar to Tools, and from the menu back to the bar. Cancel in the unsaved changes question returns focus to Tools.
+- The bar and the panel headings are 28px high only above 640px. Below that, controls are 44px, and focus rings in the bar are drawn inside the control.
+- The phone bar may take two rows at 320px, at 360px with Retry, and at 390px with Retry in a tour.
+- A bar with Retry, or with the tools of two splits, uses tighter spacing, so that Sign out and Inspector stay in the window. The bar is checked from 1440 to 320px, saved and offline, with a 76-letter project name and two splits.
+- The Tools menu never grows past the window. It scrolls, and long account names break.
+- The color field has a box of its own.
 
 ### Slice 4: Chat and comparison
 
-- **Status:** authorized on Dec 26, 2026
-- **Merge:** after testing
+- **Status:** merged in #779
+- **Merge:** on green
 - **Depends on:** Slice 2
 - **Touches:** `apps/scenaria/studio/live/**`, `libs/scenaria/ui/**`, `apps/scenaria/tests/**`
 
-The Chat panel, the shape drawing and the comparison take the shared look.
+The Chat panel, the shape drawing and the comparison use the shared chips, fields, joined buttons, key hint and error text. Their own rules for these are gone, and their text sizes and corners come from the theme.
 
-Mockup: [Scenaria on the shared library](mockups/scenaria-shared-ui/4.html). The Chat panel in entry Open scene, and entry Comparison.
+Rules:
 
-**Outcome** Chat and the comparison match the mockup, and filters, search and tours work as before.
-
-**Changes for members** The chat's filters are one joined bar.
-
-The slice covers:
-
-- The filters and the comparison's two-way switch with the shared segmented style. They keep their buttons, their pressed state and their keys.
-- Chips, the find field, the prompt field, the list for a retry method and the sliders.
-- The other plain error lines in `live`, with the shared error text.
-- The comparison's divider and labels, in the theme's colors.
-- **Removed from `conversation.css` and `live.css`:** the prompt field, chip, filter, find label, key hint and two-way switch rules.
-
-**Verify** `workbench-chat.spec.ts`, with its exact colors and its dashed border. `live.spec.ts`, `redesign.spec.ts` and the tours that filter the chat or open a comparison: `tours-arrange.spec.ts` keeps the card clear of the ring and the board. A keyboard walk through filters, find, a candidate and the comparison's divider. Pictures at the three widths, with a search that finds nothing.
+- `libs/scenaria/ui` hands on the shared `Chip`, `Dot`, `Field`, `SelectField`, `TextAreaField`, `MenuKey` and the class names for the joined buttons. Screens import them from there.
+- Joined buttons keep their label on one line. When they don't fit, whole buttons move to a second row. Text is wider on Linux than on Windows, so a test of a tight fit also runs with wider letters.
+- A row or card that shows a layer's name sets `min-width: 0` on the way down and breaks the name anywhere. Chat is checked at 260px, its smallest width.
+- Product rules for paragraphs leave `.ui-field-error` out, so that an error keeps the shared look.
+- Sliders in `live` have their own size rule and don't depend on the editor's field rule.
 
 ### Slice 5: Home, sign-in, concept review and build page
 
-- **Status:** authorized on Dec 26, 2026
-- **Merge:** after testing
+- **Status:** merged in #786
+- **Merge:** on green
 - **Depends on:** Slice 2
 - **Touches:** `apps/scenaria/studio/home/**`, `apps/scenaria/studio/concept/**`, `apps/scenaria/studio/live/Live.tsx`, `apps/scenaria/studio/live/live.css`, `apps/scenaria/studio/EmberApp.tsx`, `apps/scenaria/studio/workspace.css`, `apps/scenaria/tests/**`
 
-The pages before a scene take the shared look, along with the concept dialog.
+Home, sign-in, concept review and the build page use the shared card, fields, empty state, loading rows, error message and dialog. Their own rules for these are gone.
 
-Mockup: [Scenaria on the shared library](mockups/scenaria-shared-ui/5.html). Entries Project home, Dialog, Sign-in in all three states and Build page in both states, and the empty state and skeleton in entry States.
+Rules:
 
-**Outcome** Every page before the editor matches the mockup.
-
-**Changes for members** Cards, fields and the sign-in form have the shared look. The dialog slides up on a phone. Gray rows show where projects will be while the list loads. Two messages with a way to try again show the button under the text.
-
-The slice covers:
-
-- Home: the prompt card as a panel, its fields, the project rows, the empty state and the loading rows. A screen reader still hears the same loading message. The loading rows have no icon, as drawn. The copy of Home in `EmberApp.tsx`, a development page, changes with it.
-- Sign-in: the shared fields and error, with the form's controls at 44px. The carousel changes only its colors.
-- Concept review: its fields and the dialog, with the library's class names on the browser's own element. Escape, the focus it opens with and the radio choices stay.
-- "Could not load new messages." in `Jobs.tsx`, which the Chat panel also shows, and "Scene unavailable." on the build page, as `ErrorState` with the same words and buttons.
-- The build page: its message, buttons and progress. At 760px and below its tools move under the panel buttons, as concept review's do today.
-- **Removed:** the prompt card's frame and text field in `home.css` and `workspace.css`, the concept field rule and the dialog's frame in `concept.css`, and the field, error and submit rules in `sign-in.css`. `sign-in.css` also loses its own page background and its text size variable.
-
-**Verify** `sign-in.spec.ts`: exact positions at 1440 and below, no tab cut off at 320px, and no fade with reduced motion. `home.spec.ts`, `concept.spec.ts`, `journeys.spec.ts`, `tours-home.spec.ts` and `build-scene.spec.ts` for the build page. The closed dialog does not show and takes no space. The dialog opened, cancelled and confirmed with the keyboard at 1440 and 390px. Pictures at the three widths for each entry and state.
+- `libs/scenaria/ui` also hands on `EmptyState`, `ErrorState`, `Skeleton`, `panelClassName`, `dialogClassName` and `dialogActionsClassName`. It hands on only what Scenaria uses.
+- Every dialog takes its frame from `dialogClassName`. The confirmation in concept review and Split again in the open scene share `.cr-confirm`, which only adds spacing and text. In a tour's sample the confirmation isn't modal, and it moves 48px to the left from 641 to 1199px to leave room for the tour's card.
+- At 640px and below every top bar is 49px high, its buttons are at least 44px wide, and focus rings are drawn inside the control.
+- In a top bar below 760px the account name gives way first, with an ellipsis, so that the bar is one row and Sign out stays in the window. "Generation is disabled" takes a second row. A long project name breaks anywhere.
+- A dialog's buttons stay in view when its content is longer than the window.
+- The tools of concept review and the build page move under the panel buttons at 760px and below.
+- On the sign-in page the phone scenery from #753 and #770 stays, although the mockup hides it.
+- When a class loses a rule, search for every user of that class, not only the screens of the slice. Split again lost its frame that way.
 
 ### Slice 6: Tours, production review and the last old styles
 
-- **Status:** authorized on Dec 26, 2026
-- **Merge:** after testing
+- **Status:** merged in #787
+- **Merge:** on green
 - **Depends on:** Slice 3, Slice 4, Slice 5
 - **Touches:** `apps/scenaria/studio/tours/**`, `apps/scenaria/studio/production/**`, `apps/scenaria/studio/**/*.css`, `libs/scenaria/ui/**`, `libs/scenaria/AGENTS.md`, `apps/scenaria/tests/**`
 
-The tour card, the Tours menu and production review take the shared look. Nothing uses the old names after that, so they go.
+The tour card, the Tours menu and production review use the shared look, and the old color names and button classes are gone. A test fails if a Scenaria style uses one of them again. Chat, the tour card and Split again also work in small windows.
 
-Mockup: [Scenaria on the shared library](mockups/scenaria-shared-ui/6.html). Entry Guided tour in states Step, Opening card and End card, and entry Production review in states Review, Refine cutout and Compare.
+Rules:
 
-**Outcome** Every screen matches the mockup, and no old button class, error class or color name is left.
-
-**Changes for members** The tour card and the Tours menu have the shared look. Production review is only on the development server, so members do not see it.
-
-The slice covers:
-
-- The tour card's panel, buttons, progress and end card, and the rows of the Tours menu.
-- Production review's fields, buttons and compare view. At 760px and below its tools move under the panel buttons, as drawn.
-- **Removed:** production review's field rules and the round ends of its layer label, the old color names in `ember.css`, and any button sizing left over from Slice 2. The dividers, the comparison and the panel buttons stay in `ember.css`, because the library has none of them.
-- A small test that fails if a Scenaria style uses an old class or an old color name.
-- A short section in `libs/scenaria/AGENTS.md`: where the theme is, when to use a shared part, and which rules are Scenaria's own.
-
-**Verify** All tour tests, with the card's place, its keys, and playing with reduced motion. `production-callbacks.spec.ts`. The new test for old names. A last pass over every entry in the mockup at 1440, 768 and 390px, and over every screen at 360px, as the owner's test list.
+- Scenaria's styles use only `--color-*` and the shared text, corner and spacing names. `theme.test.ts` in `libs/scenaria/ui` rejects the old names and classes. `libs/scenaria/AGENTS.md` says when to use a shared part.
+- When Chat is taller than its panel, the whole panel scrolls. The attention toggle and one of its rows never shrink away, and the messages keep 160px.
+- The tour's card is never wider or taller than the window. It scrolls inside when it must, and its buttons stay in view.
+- While a modal dialog is open, the workbench's keys do nothing. The button that starts a split uses `aria-disabled`, so it keeps the focus when the split is refused.
+- A label on a button needs 4.5:1, also under the pointer. Production review's Remove is therefore lighter than the mark it stands for.
+- The browser tests use the built page. Build `apps/scenaria` before running them after a style change.
 
 ## Considered and set aside
 

@@ -41,9 +41,10 @@ export async function conceptFixture(buildEnabled = true, checkModels?: CheckMod
   const disconnect = async () => {
     await api.close();
     db.close();
-    return async (enabled = buildEnabled) => {
+    return async (enabled = buildEnabled, splitConcepts?: boolean) => {
       db = openDatabase(path);
-      api = await createApi({ db, ...config, buildEnabled: enabled });
+      api = await createApi({ db, ...config, buildEnabled: enabled,
+        ...(splitConcepts !== undefined && { splitConcepts }) });
     };
   };
   return { ...await signIn('artist'), signIn, guest, worker, artworkRoot, dir, disconnect,

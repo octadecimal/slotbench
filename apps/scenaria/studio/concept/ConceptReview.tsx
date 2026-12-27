@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { flushSync } from 'react-dom';
 import { Brand } from '../BrandMark.tsx';
 import { frameOpeningFits, frameRailClearanceMessage } from '../../../../libs/scenaria/contracts/index.ts';
-import { Button, Comparison, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
+import { Button, Comparison, dialogActionsClassName, dialogClassName, FieldError, TextAreaField } from '../../../../libs/scenaria/ui/index.tsx';
 import { isSplitPlan, type SplitMethod } from '../../../../libs/scenaria/splits/saved.ts';
 import { Workspace } from '../Workspace.tsx';
 import { BuildRefused, setGrid, stillCurrent, validated, type Edit, type Plan } from './plan.ts';
@@ -40,8 +40,8 @@ type Props = {
   modal?: boolean;
 };
 
-function Confirmation({ plan, title, newBuild, splits, refused, modal, cancel, approve }: {
-  plan: Plan; title: string; newBuild: boolean; splits: Splits | undefined; refused: string | undefined; modal: boolean;
+function Confirmation({ plan, title, newBuild, splits, refused, sent, modal, cancel, approve }: {
+  plan: Plan; title: string; newBuild: boolean; splits: Splits | undefined; refused: string | undefined; sent: boolean; modal: boolean;
   cancel: () => void; approve: (method?: SplitMethod) => void;
 }) {
   const prefix = useId();
@@ -56,7 +56,8 @@ function Confirmation({ plan, title, newBuild, splits, refused, modal, cancel, a
     return x < opening.x + opening.width && opening.x < x + width
       && y < opening.y + opening.height && opening.y < y + height;
   }).map(element => element.name) : [];
-  const buildDescription = [guide, ...split ? [] : [words], ...overlappingProps.length ? [overlap] : []].join(' ');
+  const showGuide = split || !splits;
+  const buildDescription = [...showGuide ? [guide] : [], ...split ? [] : [words], ...overlappingProps.length ? [overlap] : []].join(' ');
   // At once, so a tour that opens it can keep focus in its card.
   useLayoutEffect(() => {
     const element = dialog.current!;
@@ -68,7 +69,7 @@ function Confirmation({ plan, title, newBuild, splits, refused, modal, cancel, a
     dialog.current?.close();
     cancel();
   }
-  return <dialog {...tour('confirmation')} className="cr-confirm" ref={dialog} aria-labelledby={heading}
+  return <dialog {...tour('confirmation')} className={dialogClassName({ part: 'sheet', className: 'cr-confirm' })} ref={dialog} aria-labelledby={heading}
     aria-describedby={newBuild ? buildDescription : undefined} onCancel={dismiss}
     onKeyDown={event => {
       // The browser does this only for a modal dialog.
@@ -76,10 +77,10 @@ function Confirmation({ plan, title, newBuild, splits, refused, modal, cancel, a
       event.stopPropagation();
       dismiss();
     }}>
-    <h2 id={heading}>Build scene from {title}?</h2>
+    <h2 id={heading} className={dialogClassName({ part: 'title' })}>Build scene from {title}?</h2>
     <p>{plan.source.width} × {plan.source.height} px · {plan.grid.columns} × {plan.grid.rows} reels</p>
     <p>{split ? '3 layers' : plan.elements.length + ' elements'} · Revision {plan.planRevision}</p>
-    {newBuild && <p id={guide} className="cr-note">
+    {newBuild && showGuide && <p id={guide} className="cr-note">
       {split && !splits ? 'This plan splits the concept into layers, and this app isn’t set up for that, so it can’t build the plan. '
         + 'Explore variations to get a concept that it can build.'
         : split ? 'The build splits this picture into layers, so the scene keeps the concept’s look.'
@@ -87,8 +88,7 @@ function Confirmation({ plan, title, newBuild, splits, refused, modal, cancel, a
         + 'The concept sets the visual direction. Final layers may differ.'}
     </p>}
     {newBuild && !split && <p id={words} className="cr-note">
-      {splits ? 'This plan is from before the app could split a concept, so the build paints each layer again from words. '
-        + 'To split one, explore variations or start a new project.'
+      {splits ? `This plan has separate props from before the app could split a concept, so it can’t be built here. ${sent ? 'Choose Edit plan first, then ' : ''}Explore variations to get a concept that splits.`
         : 'This build paints each layer again from words. Splitting the concept itself works only in the local app for now, '
         + 'because the hosted app isn’t licensed for one of its image models yet.'}
     </p>}
@@ -98,9 +98,9 @@ function Confirmation({ plan, title, newBuild, splits, refused, modal, cancel, a
       The reel opening overlaps the artwork region for {overlappingProps.join(', ')}.
       Visible artwork over the reels can stop the build.
     </p>}
-    <div className="cr-row">
+    <div className={dialogActionsClassName()}>
       <Button onClick={dismiss}>Cancel</Button>
-      <Button {...tour('confirm-build')} tone="primary" disabled={split && !choice.ready}
+      <Button {...tour('confirm-build')} tone="primary" disabled={(split && !choice.ready) || (!split && !!splits)}
         onClick={() => approve(split ? choice.method : undefined)}>Confirm build</Button>
     </div>
   </dialog>;
@@ -240,7 +240,7 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
           : `Review ${split ? 'where the reel grid sits' : 'the opening and subjects'}, or describe a variation. Only Build Scene opens confirmation.`}</p>}
         {build(false)}
         {error && <FieldError id={prefix + '-error'}>{error}</FieldError>}
-        <textarea aria-label="Variation request" maxLength={8192} disabled={sent || busy || pending} value={text} onChange={event => setText(event.target.value)}
+        <TextAreaField aria-label="Variation request" maxLength={8192} disabled={sent || busy || pending} value={text} onChange={event => setText(event.target.value)}
           rows={3} placeholder="Describe a variation…" />
         <Button disabled={!text.trim() || busy || pending || sent} onClick={() => { void explore(); }}>Send variation</Button>
       </div>}
@@ -273,7 +273,7 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
         toggleEdit={() => { setEditing(!editing); setCompare(false); }}
         invalid={!valid} selected={active} select={select} edit={edit} /></div>}
     />
-    {confirmation && !stale && <Confirmation plan={confirmation} title={title} newBuild={newBuild} splits={splits} refused={error} modal={modal}
+    {confirmation && !stale && <Confirmation plan={confirmation} title={title} newBuild={newBuild} splits={splits} refused={error} sent={sent} modal={modal}
       cancel={dismiss} approve={method => { void approve(method); }} />}
   </main>;
 }
