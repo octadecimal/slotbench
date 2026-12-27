@@ -30,9 +30,6 @@ export function measureOpening(
   const widthShare = opening.width / size.width;
   const heightShare = opening.height / size.height;
   const isUpright = size.height > size.width;
-  const tooSmall = isUpright
-    ? opening.width < min.width
-    : opening.width < min.width || opening.height < min.height;
   const maxGuideInset = guide
     ? Math.max(
         0,
@@ -43,6 +40,11 @@ export function measureOpening(
       )
     : 0;
   const tooFarInsideGuide = guide !== undefined && maxGuideInset > limits.maxGuideInsetPx;
+  const tooSmall = guide !== undefined
+    ? tooFarInsideGuide
+    : isUpright
+      ? opening.width < min.width
+      : opening.width < min.width || opening.height < min.height;
 
   const scale1080 = Math.min(
     limits.referenceDesktopScreen.width / size.width,

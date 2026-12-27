@@ -1,6 +1,6 @@
 import type { Dimensions } from '../contracts/index.ts';
 
-export type OpeningPreset = 'default' | 'slice3';
+export type OpeningPreset = 'default' | 'large';
 
 /**
  * All reel sizing, opening, window, measurement, and screen limits from the
@@ -10,9 +10,9 @@ export const reelLimits = {
   minOpeningHeightShare: 0.49,
   minOpeningColumnWidthShare: 0.092,
   maxMinOpeningWidthShare: 0.46,
-  slice3OpeningHeightShare: 0.58,
-  slice3OpeningColumnWidthShare: 0.11,
-  slice3MaxOpeningWidthShare: 0.55,
+  largeOpeningHeightShare: 0.58,
+  largeOpeningColumnWidthShare: 0.11,
+  largeMaxOpeningWidthShare: 0.55,
   maxGuideInsetPx: 8,
   defaultOpeningWidthShare: 0.60,
   defaultOpeningHeightShare: 0.66,
@@ -53,9 +53,9 @@ export function minOpeningSize(
       height: 1,
     };
   }
-  const colShare = preset === 'slice3' ? limits.slice3OpeningColumnWidthShare : limits.minOpeningColumnWidthShare;
-  const maxWidthShare = preset === 'slice3' ? limits.slice3MaxOpeningWidthShare : limits.maxMinOpeningWidthShare;
-  const heightShare = preset === 'slice3' ? limits.slice3OpeningHeightShare : limits.minOpeningHeightShare;
+  const colShare = preset === 'large' ? limits.largeOpeningColumnWidthShare : limits.minOpeningColumnWidthShare;
+  const maxWidthShare = preset === 'large' ? limits.largeMaxOpeningWidthShare : limits.maxMinOpeningWidthShare;
+  const heightShare = preset === 'large' ? limits.largeOpeningHeightShare : limits.minOpeningHeightShare;
   const widthShare = Math.min(maxWidthShare, columns * colShare);
   return {
     width: Math.ceil(size.width * widthShare),

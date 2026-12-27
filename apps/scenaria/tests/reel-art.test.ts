@@ -75,9 +75,9 @@ void test('all reel limits live in one setting matching the plan', () => {
   assert.equal(reelLimits.minOpeningHeightShare, 0.49);
   assert.equal(reelLimits.minOpeningColumnWidthShare, 0.092);
   assert.equal(reelLimits.maxMinOpeningWidthShare, 0.46);
-  assert.equal(reelLimits.slice3OpeningHeightShare, 0.58);
-  assert.equal(reelLimits.slice3OpeningColumnWidthShare, 0.11);
-  assert.equal(reelLimits.slice3MaxOpeningWidthShare, 0.55);
+  assert.equal(reelLimits.largeOpeningHeightShare, 0.58);
+  assert.equal(reelLimits.largeOpeningColumnWidthShare, 0.11);
+  assert.equal(reelLimits.largeMaxOpeningWidthShare, 0.55);
   assert.equal(reelLimits.maxGuideInsetPx, 8);
   assert.equal(reelLimits.minWindowWidthShare, 0.80);
   assert.equal(reelLimits.minWindowHeightShare, 0.75);
@@ -299,22 +299,70 @@ void test('measureOpening and measureOpenShare match the plan thresholds and 390
   assert.ok(Math.round(ok.desktop1080Cell.width) >= 170);
   assert.ok(Math.round(ok.phoneSidewaysCellWidth) >= 61 && Math.round(ok.phoneSidewaysCellWidth) <= 62);
 
-  // Slice 3 size: 55% width = 634, 58% height = 390 -> cell ~127 x 130, 1080p >= 200, sideways phone ~73
-  const slice3 = measureOpening({ x: 259, y: 141, width: 634, height: 390 }, size, 5, 3, reelLimits, 'slice3');
-  assert.equal(slice3.tooSmall, false);
-  assert.equal(Math.round(slice3.conceptCell.width), 127);
-  assert.equal(Math.round(slice3.conceptCell.height), 130);
-  assert.ok(Math.round(slice3.desktop1080Cell.width) >= 200);
-  assert.ok(Math.round(slice3.phoneSidewaysCellWidth) === 74 || Math.round(slice3.phoneSidewaysCellWidth) === 73);
+  // Large preset: 55% width = 634, 58% height = 390 -> cell ~127 x 130, 1080p >= 200, sideways phone ~73
+  const large = measureOpening({ x: 259, y: 141, width: 634, height: 390 }, size, 5, 3, reelLimits, 'large');
+  assert.equal(large.tooSmall, false);
+  assert.equal(Math.round(large.conceptCell.width), 127);
+  assert.equal(Math.round(large.conceptCell.height), 130);
+  assert.ok(Math.round(large.desktop1080Cell.width) >= 200);
+  assert.ok(Math.round(large.phoneSidewaysCellWidth) === 74 || Math.round(large.phoneSidewaysCellWidth) === 73);
 
-  // Guide inset warning: <= 8px inside guide is ok, > 8px warns
+  // Guide inset warning: <= 8px inside guide is ok, > 8px warns on both tooSmall and tooFarInsideGuide
   const guide = { x: 311, y: 171, width: 530, height: 330 };
-  assert.equal(measureOpening({ x: 319, y: 171, width: 522, height: 330 }, size, 5, 3, reelLimits, 'default', guide).tooFarInsideGuide, false);
-  assert.equal(measureOpening({ x: 320, y: 171, width: 521, height: 330 }, size, 5, 3, reelLimits, 'default', guide).tooFarInsideGuide, true);
+  const insetSides = [
+    ['left', (px: number) => ({ x: guide.x + px, y: guide.y, width: guide.width - px, height: guide.height })],
+    ['top', (px: number) => ({ x: guide.x, y: guide.y + px, width: guide.width, height: guide.height - px })],
+    ['right', (px: number) => ({ x: guide.x, y: guide.y, width: guide.width - px, height: guide.height })],
+    ['bottom', (px: number) => ({ x: guide.x, y: guide.y, width: guide.width, height: guide.height - px })],
+  ] as const;
+  for (const [side, makeOpening] of insetSides) {
+    const at8 = measureOpening(makeOpening(8), size, 5, 3, reelLimits, 'default', guide);
+    assert.equal(at8.tooFarInsideGuide, false, `${side} 8px inset tooFarInsideGuide`);
+    assert.equal(at8.tooSmall, false, `${side} 8px inset tooSmall`);
+    const at9 = measureOpening(makeOpening(9), size, 5, 3, reelLimits, 'default', guide);
+    assert.equal(at9.tooFarInsideGuide, true, `${side} 9px inset tooFarInsideGuide`);
+    assert.equal(at9.tooSmall, true, `${side} 9px inset tooSmall`);
+  }
+  const allSides8 = measureOpening(
+    { x: guide.x + 8, y: guide.y + 8, width: guide.width - 16, height: guide.height - 16 },
+    size,
+    5,
+    3,
+    reelLimits,
+    'default',
+    guide,
+  );
+  assert.equal(allSides8.tooFarInsideGuide, false);
+  assert.equal(allSides8.tooSmall, false);
 
-  // Pond-like opening: 39% width, 52% height -> tooSmall, sideways phone cell ~ 52 px
+  // Exact Slice 2a guide (528x328) measured against itself has no warning
+  const guide2a = { x: 312, y: 166, width: 528, height: 328 };
+  const exact2a = measureOpening(guide2a, size, 5, 3, reelLimits, 'default', guide2a);
+  assert.equal(exact2a.tooFarInsideGuide, false);
+  assert.equal(exact2a.tooSmall, false);
+
+  // Upright guide inset: 8px ok, 9px warns on each side for both warning fields
+  const uprightSize = reelLimits.uprightConcept;
+  const uprightGuide = drawConceptGuide({ size: uprightSize, columns: 5, rows: 3 }).opening;
+  const uprightSides = [
+    ['left', (px: number) => ({ x: uprightGuide.x + px, y: uprightGuide.y, width: uprightGuide.width - px, height: uprightGuide.height })],
+    ['top', (px: number) => ({ x: uprightGuide.x, y: uprightGuide.y + px, width: uprightGuide.width, height: uprightGuide.height - px })],
+    ['right', (px: number) => ({ x: uprightGuide.x, y: uprightGuide.y, width: uprightGuide.width - px, height: uprightGuide.height })],
+    ['bottom', (px: number) => ({ x: uprightGuide.x, y: uprightGuide.y, width: uprightGuide.width, height: uprightGuide.height - px })],
+  ] as const;
+  for (const [side, makeOpening] of uprightSides) {
+    const at8 = measureOpening(makeOpening(8), uprightSize, 5, 3, reelLimits, 'default', uprightGuide);
+    assert.equal(at8.tooFarInsideGuide, false, `upright ${side} 8px inset tooFarInsideGuide`);
+    assert.equal(at8.tooSmall, false, `upright ${side} 8px inset tooSmall`);
+    const at9 = measureOpening(makeOpening(9), uprightSize, 5, 3, reelLimits, 'default', uprightGuide);
+    assert.equal(at9.tooFarInsideGuide, true, `upright ${side} 9px inset tooFarInsideGuide`);
+    assert.equal(at9.tooSmall, true, `upright ${side} 9px inset tooSmall`);
+  }
+
+  // Pond-like opening without guide: 39% width, 52% height -> tooSmall, sideways phone cell ~ 52 px
   const pond = measureOpening({ x: 350, y: 160, width: 450, height: 350 }, size, 5, 3);
   assert.equal(pond.tooSmall, true);
+  assert.equal(pond.tooFarInsideGuide, false);
   assert.equal(Math.round(pond.heightShare * 100), 52);
   assert.equal(Math.round(pond.phoneSidewaysCellWidth), 52);
 
@@ -432,15 +480,15 @@ void test('upright guide keeps landscape cell proportions at 92% width without 5
   }
 });
 
-void test('minOpeningSize rounds up for 3 columns of 1152 and supports slice3 preset', () => {
+void test('minOpeningSize rounds up for 3 columns of 1152 and supports large preset', () => {
   const min = minOpeningSize(reelLimits.landscapeConcept, 3);
   assert.ok(min.width >= reelLimits.landscapeConcept.width * 0.276);
   assert.equal(min.width, 318);
   assert.equal(min.height, 330);
 
-  const slice3Guide = drawConceptGuide({ size: reelLimits.landscapeConcept, columns: 5, rows: 3, preset: 'slice3' });
-  assert.equal(slice3Guide.opening.width, 634);
-  assert.equal(slice3Guide.opening.height, 390);
+  const largeGuide = drawConceptGuide({ size: reelLimits.landscapeConcept, columns: 5, rows: 3, preset: 'large' });
+  assert.equal(largeGuide.opening.width, 634);
+  assert.equal(largeGuide.opening.height, 390);
 });
 
 void test('measureWindows rejects gradients, stray pixels, and 70px bars, and measures opaque frames', () => {
