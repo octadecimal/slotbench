@@ -236,6 +236,7 @@ function player(box, id) {
       if (clip !== controller) return;
       clip = URL.createObjectURL(new Blob([bytes], { type: 'video/mp4' }));
       video.src = clip;
+      sync();
     } catch {
       if (clip !== controller) return;
       clip = null;
@@ -253,17 +254,17 @@ function player(box, id) {
     }
     if (held) pause();
     if (clip === null && !failed && (!held || requested)) void loadClip();
-    if (typeof clip !== 'string' || video.readyState < HTMLMediaElement.HAVE_METADATA) return;
+    if (typeof clip !== 'string') return;
 
-    if (seek !== null) {
+    // Some browsers defer metadata until play() is called. Only the seek waits.
+    if (seek !== null && video.readyState >= HTMLMediaElement.HAVE_METADATA) {
       if (!video.classList.contains('painted')) revealFrame(seek);
       video.currentTime = seek;
       seek = null;
-      if (video.seeking) return;
     }
     if (held) {
       paint();
-    } else if (!playPending && video.paused && !video.seeking) {
+    } else if (!playPending && video.paused) {
       const attempt = ++playAttempt;
       playPending = true;
       video.play().then(() => {
@@ -320,7 +321,7 @@ function player(box, id) {
     held = true;
     seek = current === 0 ? POSTER : current * SLIDE;
     video.classList.remove('painted');
-    label();
+    sync();
   });
 
   still.addEventListener('change', () => {

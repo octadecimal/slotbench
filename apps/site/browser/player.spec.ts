@@ -14,6 +14,83 @@ test.afterAll(async () => {
   await site.stop();
 });
 
+for (const behavior of ["autoplay", "refused", "pending"] as const) {
+  test("metadata waits for play: " + behavior, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.addInitScript((first) => {
+      document.addEventListener("DOMContentLoaded", () => {
+        const video = document.querySelector("video");
+        if (!video) throw new Error("Missing media element");
+        const nativeReadyState = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "readyState")?.get?.bind(video);
+        if (!nativeReadyState) throw new Error("Missing media readyState");
+        const play = video.play.bind(video);
+        let allowed = false;
+        let calls = 0;
+        const button = document.querySelector(".pause");
+        const events = new Set<string>();
+        Object.defineProperty(video, "readyState", {
+          get: (): unknown => allowed ? nativeReadyState() : 0,
+        });
+        for (const kind of ["loadedmetadata", "loadeddata"]) {
+          video.addEventListener(kind, (event) => {
+            if (allowed) return;
+            events.add(kind);
+            event.stopImmediatePropagation();
+          }, { capture: true });
+        }
+        video.play = () => {
+          calls += 1;
+          video.dataset.playCalls = String(calls);
+          if (calls === 1) {
+            if (first === "refused") return Promise.reject(new DOMException("Blocked", "NotAllowedError"));
+            if (first === "pending") return new Promise<void>((_, reject) => {
+              document.addEventListener("reject-first-play", () => {
+                reject(new DOMException("Late refusal", "NotAllowedError"));
+              }, { once: true });
+            });
+          }
+          video.dataset.playInPress = String(window.event?.type === "click" && window.event.target === button);
+          video.dataset.readyAtPlay = String(video.readyState);
+          video.dataset.posterAtPlay = String(!video.classList.contains("painted"));
+          allowed = true;
+          queueMicrotask(() => {
+            for (const kind of events) video.dispatchEvent(new Event(kind));
+            events.clear();
+          });
+          return play();
+        };
+      });
+    }, behavior);
+
+    await page.goto(site.url + "/emotiona");
+    const video = page.locator("video");
+    await expect(video).toHaveAttribute("data-play-calls", "1");
+    if (behavior !== "autoplay") {
+      if (behavior === "pending") await page.getByRole("button", { name: "Pause" }).click();
+      const start = page.getByRole("button", { name: "Play" });
+      await expect(start).toBeVisible();
+      await expect(video).toHaveJSProperty("paused", true);
+      await expect(video).not.toHaveClass("painted");
+      await start.click();
+      await expect(video).toHaveAttribute("data-play-calls", "2");
+      await expect(video).toHaveAttribute("data-play-in-press", "true");
+    }
+    await expect(video).toHaveAttribute("data-ready-at-play", "0");
+    await expect(video).toHaveAttribute("data-poster-at-play", "true");
+    await expect(video).toHaveClass("painted");
+    if (behavior === "pending") await page.evaluate(() => document.dispatchEvent(new Event("reject-first-play")));
+    await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
+    await expect(video).toHaveJSProperty("paused", false);
+    await expect.poll(() => video.evaluate((element) => element instanceof HTMLVideoElement ? element.currentTime : -1))
+      .toBeGreaterThanOrEqual(3);
+
+    await page.getByRole("tab").nth(2).click();
+    await expect(page.locator(".cap strong")).toHaveText("Genetic math search");
+    await expect.poll(() => video.evaluate((element) => element instanceof HTMLVideoElement ? element.currentTime : -1))
+      .toBeGreaterThanOrEqual(10.4);
+  });
+}
+
 test("home and reduced motion defer clips, then every tab seeks from one full response", async ({ page, browserName }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   const before = site.clips.length;
