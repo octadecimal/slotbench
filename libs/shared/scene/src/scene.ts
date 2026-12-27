@@ -21,7 +21,18 @@ export type Color = z.infer<typeof Color>;
 export const Sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 export type Sha256 = z.infer<typeof Sha256>;
 
-export const Pictures = z.record(Id, Id);
+function noProtoKeys(value: unknown): boolean {
+  return (
+    typeof value !== "object" ||
+    value === null ||
+    !Object.hasOwn(value, "__proto__")
+  );
+}
+
+const noProto = <T extends z.ZodType>(schema: T) =>
+  z.unknown().refine(noProtoKeys, "Invalid key: __proto__").pipe(schema);
+
+export const Pictures = noProto(z.record(Id, Id));
 export type Pictures = z.infer<typeof Pictures>;
 
 const named = { id: Id, name: z.string().trim().min(1) };
@@ -271,7 +282,7 @@ export const Look = z.strictObject({
   name: z.string().trim().min(1),
   pictures: Pictures.optional(),
   portraitPictures: Pictures.optional(),
-  tints: z.record(Id, Color).optional(),
+  tints: noProto(z.record(Id, Color)).optional(),
   symbols: z
     .array(
       z.strictObject({

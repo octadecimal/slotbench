@@ -83,18 +83,24 @@ writePng("bg-bonus-1", "bg-bonus.png", 320, 180, (x, y) => {
 const opening = { x: 64, y: 34, width: 150, height: 108 };
 const cellW = opening.width / 3;
 const cellH = opening.height / 3;
-function inNineWindows(x, y) {
+function nineWindowMask(x, y) {
   const rx = x - opening.x;
   const ry = y - opening.y;
-  if (rx < 0 || ry < 0 || rx >= opening.width || ry >= opening.height)
-    return false;
+  if (rx < 0 || ry < 0 || rx >= opening.width || ry >= opening.height) return 0;
   const lx = rx % cellW;
   const ly = ry % cellH;
-  return lx >= 4 && lx < cellW - 4 && ly >= 4 && ly < cellH - 4;
+  const dx = Math.min(lx - 3, cellW - 4 - lx);
+  const dy = Math.min(ly - 3, cellH - 4 - ly);
+  const d = Math.min(dx, dy);
+  if (d < 0) return 0;
+  if (d === 0) return 85;
+  if (d === 1) return 170;
+  return 255;
 }
-writePng("wg-reel-mask", "reel-mask.png", 320, 180, (x, y) =>
-  inNineWindows(x, y) ? [255, 255, 255, 255] : [0, 0, 0, 255],
-);
+writePng("wg-reel-mask", "reel-mask.png", 320, 180, (x, y) => {
+  const v = nineWindowMask(x, y);
+  return [v, v, v, 255];
+});
 writePng("overlay-1", "overlay.png", opening.width, opening.height, (x, y) => {
   if (x < 2 || x >= opening.width - 2 || y < 2 || y >= opening.height - 2) {
     return [0, 0, 0, 0];
@@ -344,7 +350,7 @@ const wholeGame = {
         host: place(250, 128),
         "host-art": place(0, 0),
         "host-shadow": place(4, 2),
-        spin: place(266, 136),
+        spin: place(258, 136),
         "spin-art": place(0, 0),
         "spin-glow": place(0, 0),
         "spin-shadow": place(2, 3),
@@ -360,16 +366,16 @@ const wholeGame = {
       size: { width: 180, height: 320 },
       safeArea: { x: 10, y: 20, width: 160, height: 280 },
       placements: {
-        logo: place(80, 26),
+        logo: place(80, 24),
         "logo-art": place(0, 0),
-        host: place(42, 240),
+        host: place(38, 250),
         "host-art": place(0, 0),
         "host-shadow": place(-4, 6),
-        spin: place(124, 248),
+        spin: place(122, 248),
         "spin-art": place(0, 0),
         "spin-glow": place(0, 0),
         "spin-shadow": place(2, 3),
-        "reels-group": place(8, 54, 0.9, 0.9),
+        "reels-group": place(-27.1, 54, 0.9, 0.9),
         frame: place(119, 78),
         overlay: place(119, 78),
         reels: place(0, 0),
@@ -464,7 +470,7 @@ const wholeGame = {
       name: "Bonus",
       pictures: { bg: "bg-bonus-1" },
       portraitPictures: { "host-shadow": "host-shadow-port-bonus-1" },
-      tints: { frame: "#ffd080", reels: "#ffe8b0" },
+      tints: { bg: "#b0c8ff", frame: "#ffd080", reels: "#ffe8b0" },
       symbols: [
         { id: "sym.dot", variantId: "sym-dot-bonus-1" },
         { id: "sym_tall", tint: "#80d0ff" },

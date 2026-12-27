@@ -11,6 +11,7 @@
       "!{projectRoot}/playwright-report/**/*",
       "{workspaceRoot}/libs/scenaria/**/*",
       "{workspaceRoot}/libs/shared/scene/src/**/*",
+      "{workspaceRoot}/libs/shared/scene/test-support/**/*",
       "{workspaceRoot}/libs/shared/scene/package.json",
       "{workspaceRoot}/libs/shared/scene/fixtures/**/*",
       "{workspaceRoot}/libs/shared/ui/src/**/*",

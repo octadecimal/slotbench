@@ -361,6 +361,12 @@ describe("shared scene format and rest drawing", () => {
     for (const [label, mutate] of cases) {
       const s = minimalScene();
       mutate(s);
+      if (label !== "grid symbol with dot") {
+        expect(
+          BuiltScene.safeParse(s).success,
+          `new schema should accept: ${label}`,
+        ).toBe(true);
+      }
       expect(
         FrozenBuiltScene.safeParse(s).success,
         `frozen schema should refuse: ${label}`,
@@ -463,6 +469,51 @@ describe("shared scene format and rest drawing", () => {
         expect(BuiltScene.safeParse(s).success).toBe(false);
       }
     }
+
+    // Half a pair inside a prop beside its plain glow
+    const sProp = minimalScene();
+    addVariant(sProp, "spin-1", "spin", {
+      effects: { shadow: "spin-sh-1", glow: "spin-gl-1" },
+    });
+    const sPropUnknown: unknown = {
+      ...sProp,
+      hierarchy: {
+        roots: [...sProp.hierarchy.roots, "spin"],
+        elements: [
+          ...sProp.hierarchy.elements,
+          {
+            id: "spin",
+            name: "Spin",
+            kind: "prop",
+            assetId: "spin",
+            variantId: "spin-1",
+            children: ["spin-art", "spin-gl", "spin-sh"],
+          },
+          { id: "spin-art", name: "Art", kind: "artwork" },
+          { id: "spin-gl", name: "Glow", kind: "glow", tint: "#ffffff" },
+          {
+            id: "spin-sh",
+            name: "Shadow",
+            kind: "shadow",
+            tint: "#000000",
+            assetId: "spin-sh",
+          },
+        ],
+      },
+      layouts: {
+        landscape: {
+          ...sProp.layouts.landscape,
+          placements: {
+            ...sProp.layouts.landscape.placements,
+            spin: p0,
+            "spin-art": p0,
+            "spin-gl": p0,
+            "spin-sh": p0,
+          },
+        },
+      },
+    };
+    expect(BuiltScene.safeParse(sPropUnknown).success).toBe(false);
   });
 
   it("refuses a plain pair without effects and a plain shadow or glow without its pair", () => {
@@ -671,107 +722,109 @@ describe("shared scene format and rest drawing", () => {
   });
 
   it("validates castBy on own-picture shadow and glow", () => {
-    const base = minimalScene();
-    addVariant(base, "ov-1", "ov");
-    addVariant(base, "sh-1", "sh");
-    addVariant(base, "sh-2", "sh2");
-    addVariant(base, "prop-1", "prop");
-    base.hierarchy.roots.push("prop");
-    base.hierarchy.elements.push(
-      {
-        id: "ov",
-        name: "Overlay",
-        kind: "overlay",
-        assetId: "ov",
-        variantId: "ov-1",
-      },
-      {
-        id: "sh",
-        name: "Frame shadow",
-        kind: "shadow",
-        tint: "#000000",
-        assetId: "sh",
-        variantId: "sh-1",
-        castBy: "frame",
-      },
-      {
-        id: "sh2",
-        name: "Other shadow",
-        kind: "shadow",
-        tint: "#000000",
-        assetId: "sh2",
-        variantId: "sh-2",
-      },
-      {
-        id: "prop",
-        name: "Prop",
-        kind: "prop",
-        assetId: "prop",
-        variantId: "prop-1",
-        children: ["prop-art"],
-      },
-      { id: "prop-art", name: "Art", kind: "artwork" },
-    );
-    const grp = base.hierarchy.elements.find((e) => e.id === "reels-group");
-    if (grp && "children" in grp) grp.children.unshift("ov");
-    if (grp && "children" in grp) grp.children.push("sh", "sh2");
-    for (const id of ["ov", "sh", "sh2", "prop", "prop-art"]) {
-      base.layouts.landscape.placements[id] = p0;
+    for (const kind of ["shadow", "glow"] as const) {
+      const base = minimalScene();
+      addVariant(base, "ov-1", "ov");
+      addVariant(base, "sh-1", "sh");
+      addVariant(base, "sh-2", "sh2");
+      addVariant(base, "prop-1", "prop");
+      base.hierarchy.roots.push("prop");
+      base.hierarchy.elements.push(
+        {
+          id: "ov",
+          name: "Overlay",
+          kind: "overlay",
+          assetId: "ov",
+          variantId: "ov-1",
+        },
+        {
+          id: "sh",
+          name: `Frame ${kind}`,
+          kind,
+          tint: "#000000",
+          assetId: "sh",
+          variantId: "sh-1",
+          castBy: "frame",
+        },
+        {
+          id: "sh2",
+          name: `Other ${kind}`,
+          kind,
+          tint: "#000000",
+          assetId: "sh2",
+          variantId: "sh-2",
+        },
+        {
+          id: "prop",
+          name: "Prop",
+          kind: "prop",
+          assetId: "prop",
+          variantId: "prop-1",
+          children: ["prop-art"],
+        },
+        { id: "prop-art", name: "Art", kind: "artwork" },
+      );
+      const grp = base.hierarchy.elements.find((e) => e.id === "reels-group");
+      if (grp && "children" in grp) grp.children.unshift("ov");
+      if (grp && "children" in grp) grp.children.push("sh", "sh2");
+      for (const id of ["ov", "sh", "sh2", "prop", "prop-art"]) {
+        base.layouts.landscape.placements[id] = p0;
+      }
+
+      // Good case
+      expect(BuiltScene.safeParse(base).success).toBe(true);
+      expect(FrozenBuiltScene.safeParse(base).success).toBe(false);
+
+      // Unknown id
+      const sUnknown = clone(base);
+      const shUnknown = sUnknown.hierarchy.elements.find((e) => e.id === "sh");
+      if (shUnknown && "castBy" in shUnknown) shUnknown.castBy = "missing";
+      expectError(
+        sUnknown,
+        /castBy on sh must name a prop, background, frame, foreground, or panel \(missing\)/,
+      );
+
+      // Overlay as target
+      const sOv = clone(base);
+      const shOv = sOv.hierarchy.elements.find((e) => e.id === "sh");
+      if (shOv && "castBy" in shOv) shOv.castBy = "ov";
+      expectError(
+        sOv,
+        /castBy on sh must name a prop, background, frame, foreground, or panel \(ov\)/,
+      );
+
+      // Another shadow/glow as target
+      const sSh = clone(base);
+      const shSh = sSh.hierarchy.elements.find((e) => e.id === "sh");
+      if (shSh && "castBy" in shSh) shSh.castBy = "sh2";
+      expectError(
+        sSh,
+        /castBy on sh must name a prop, background, frame, foreground, or panel \(sh2\)/,
+      );
+
+      // Inside a prop
+      const sInProp = clone(base);
+      const propEl = sInProp.hierarchy.elements.find((e) => e.id === "prop");
+      if (propEl && "children" in propEl) propEl.children.push("sh");
+      const grpInProp = sInProp.hierarchy.elements.find(
+        (e) => e.id === "reels-group",
+      );
+      if (grpInProp && "children" in grpInProp) {
+        grpInProp.children = grpInProp.children.filter((id) => id !== "sh");
+      }
+      expectError(sInProp, /castBy cannot be set on a child of a prop \(sh\)/);
+
+      // Plain shape cannot have castBy
+      expect(
+        Element.safeParse({
+          id: `plain-${kind}`,
+          name: "Plain",
+          kind,
+          tint: "#000000",
+          castBy: "frame",
+        }).success,
+      ).toBe(false);
     }
-
-    // Good case
-    expect(BuiltScene.safeParse(base).success).toBe(true);
-    expect(FrozenBuiltScene.safeParse(base).success).toBe(false);
-
-    // Unknown id
-    const sUnknown = clone(base);
-    const shUnknown = sUnknown.hierarchy.elements.find((e) => e.id === "sh");
-    if (shUnknown && "castBy" in shUnknown) shUnknown.castBy = "missing";
-    expectError(
-      sUnknown,
-      /castBy on sh must name a prop, background, frame, foreground, or panel \(missing\)/,
-    );
-
-    // Overlay as target
-    const sOv = clone(base);
-    const shOv = sOv.hierarchy.elements.find((e) => e.id === "sh");
-    if (shOv && "castBy" in shOv) shOv.castBy = "ov";
-    expectError(
-      sOv,
-      /castBy on sh must name a prop, background, frame, foreground, or panel \(ov\)/,
-    );
-
-    // Another shadow as target
-    const sSh = clone(base);
-    const shSh = sSh.hierarchy.elements.find((e) => e.id === "sh");
-    if (shSh && "castBy" in shSh) shSh.castBy = "sh2";
-    expectError(
-      sSh,
-      /castBy on sh must name a prop, background, frame, foreground, or panel \(sh2\)/,
-    );
-
-    // Inside a prop
-    const sInProp = clone(base);
-    const propEl = sInProp.hierarchy.elements.find((e) => e.id === "prop");
-    if (propEl && "children" in propEl) propEl.children.push("sh");
-    const grpInProp = sInProp.hierarchy.elements.find(
-      (e) => e.id === "reels-group",
-    );
-    if (grpInProp && "children" in grpInProp) {
-      grpInProp.children = grpInProp.children.filter((id) => id !== "sh");
-    }
-    expectError(sInProp, /castBy cannot be set on a child of a prop \(sh\)/);
-
-    // Plain shape cannot have castBy
-    expect(
-      Element.safeParse({
-        id: "plain-sh",
-        name: "Plain",
-        kind: "shadow",
-        tint: "#000000",
-        castBy: "frame",
-      }).success,
-    ).toBe(false);
   });
 
   it("accepts an animation that names a missing look, element, and picture", () => {
@@ -912,6 +965,308 @@ describe("shared scene format and rest drawing", () => {
             expect(alpha, `${id} (${relPath}) opaque at (${x}, ${y})`).toBe(0);
           }
         }
+      }
+    }
+
+    // Reel mask has soft gray edges (intermediate values between 0 and 255)
+    const { width, height, raw } = decodeRgba(
+      readFileSync(new URL(wholeImages["wg-reel-mask"]!, fixtures)),
+    );
+    const grays = new Set<number>();
+    const stride = width * 4 + 1;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        grays.add(raw[y * stride + 1 + x * 4]!);
+      }
+    }
+    expect([...grays].some((v) => v > 0 && v < 255)).toBe(true);
+  });
+
+  it("refuses own __proto__ keys in new maps via JSON.parse", () => {
+    const wholeGame = BuiltScene.parse(
+      JSON.parse(readFileSync(new URL("whole-game.json", fixtures), "utf8")),
+    );
+    const injectProto = (target: object, value: string) => {
+      Object.defineProperty(target, "__proto__", {
+        value,
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+    };
+
+    const s1 = clone(wholeGame);
+    injectProto(s1.layouts.portrait!.pictures!, "bg-land-1");
+    expectError(s1, /Invalid key: __proto__/);
+
+    const s2 = clone(wholeGame);
+    injectProto(s2.looks![0]!.pictures!, "bg-land-1");
+    expectError(s2, /Invalid key: __proto__/);
+
+    const s3 = clone(wholeGame);
+    injectProto(s3.looks![0]!.portraitPictures!, "bg-land-1");
+    expectError(s3, /Invalid key: __proto__/);
+
+    const s4 = clone(wholeGame);
+    injectProto(s4.looks![0]!.tints!, "#ffffff");
+    expectError(s4, /Invalid key: __proto__/);
+  });
+
+  it("refuses each remaining rule individually on whole-game", () => {
+    const wholeGame = BuiltScene.parse(
+      JSON.parse(readFileSync(new URL("whole-game.json", fixtures), "utf8")),
+    );
+    const cases: Array<[string, (s: BuiltScene) => void, RegExp]> = [
+      [
+        "symbol variant of another asset",
+        (s) => {
+          s.symbols![0]!.variantId = "frame-1";
+        },
+        /Symbol sym\.dot variantId frame-1 does not match assetId sym-dot/,
+      ],
+      [
+        "symbol shadow variant of another asset",
+        (s) => {
+          s.symbols![0]!.shadow!.variantId = "frame-1";
+        },
+        /Symbol sym\.dot shadow variantId frame-1 does not match assetId sym-dot-sh/,
+      ],
+      [
+        "look symbol variant of another asset",
+        (s) => {
+          s.looks![0]!.symbols![0]!.variantId = "frame-1";
+        },
+        /Look bonus symbol sym\.dot variantId frame-1 does not match assetId sym-dot/,
+      ],
+      [
+        "look symbol shadow variant of another asset",
+        (s) => {
+          s.looks![0]!.symbols![0]!.shadowVariantId = "frame-1";
+        },
+        /Look bonus symbol sym\.dot shadowVariantId frame-1 does not match shadow assetId/,
+      ],
+      [
+        "look naming unlisted symbol",
+        (s) => {
+          s.looks![0]!.symbols!.push({ id: "unlisted", tint: "#ffffff" });
+        },
+        /Look bonus symbol unlisted is not listed in symbols/,
+      ],
+      [
+        "two looks with one id",
+        (s) => {
+          s.looks!.push({ id: "bonus", name: "Bonus 2" });
+        },
+        /Duplicate look id: bonus/,
+      ],
+      [
+        "two entries for one symbol in a look",
+        (s) => {
+          s.looks![0]!.symbols!.push({ id: "sym.dot", tint: "#ffffff" });
+        },
+        /Look bonus has duplicate symbol entry sym\.dot/,
+      ],
+      [
+        "two shadows on one prop",
+        (s) => {
+          addVariant(s, "extra-sh-1", "extra-sh");
+          s.hierarchy.elements.push({
+            id: "extra-sh",
+            name: "Extra shadow",
+            kind: "shadow",
+            tint: "#000000",
+            assetId: "extra-sh",
+            variantId: "extra-sh-1",
+          });
+          const host = s.hierarchy.elements.find((e) => e.id === "host");
+          if (host && "children" in host) host.children.push("extra-sh");
+          s.layouts.landscape.placements["extra-sh"] = p0;
+          s.layouts.portrait!.placements["extra-sh"] = p0;
+        },
+        /Each prop must own one artwork, glow and shadow sprite/,
+      ],
+      [
+        "two glows on one prop",
+        (s) => {
+          addVariant(s, "extra-gl-1", "extra-gl");
+          s.hierarchy.elements.push({
+            id: "extra-gl",
+            name: "Extra glow",
+            kind: "glow",
+            tint: "#ffffff",
+            assetId: "extra-gl",
+            variantId: "extra-gl-1",
+          });
+          const spin = s.hierarchy.elements.find((e) => e.id === "spin");
+          if (spin && "children" in spin) spin.children.push("extra-gl");
+          s.layouts.landscape.placements["extra-gl"] = p0;
+          s.layouts.portrait!.placements["extra-gl"] = p0;
+        },
+        /Each prop must own one artwork, glow and shadow sprite/,
+      ],
+      [
+        "one plain and one own-picture effect on a prop",
+        (s) => {
+          addVariant(s, "mix-gl-1", "mix-gl");
+          s.hierarchy.elements.push({
+            id: "mix-gl",
+            name: "Own glow",
+            kind: "glow",
+            tint: "#ffffff",
+            assetId: "mix-gl",
+            variantId: "mix-gl-1",
+          });
+          const spin = s.hierarchy.elements.find((e) => e.id === "spin");
+          if (spin && "children" in spin) {
+            spin.children = spin.children.filter((id) => id !== "spin-glow");
+            spin.children.push("mix-gl");
+          }
+          s.hierarchy.elements = s.hierarchy.elements.filter(
+            (e) => e.id !== "spin-glow",
+          );
+          delete s.layouts.landscape.placements["spin-glow"];
+          delete s.layouts.portrait!.placements["spin-glow"];
+          s.layouts.landscape.placements["mix-gl"] = p0;
+          s.layouts.portrait!.placements["mix-gl"] = p0;
+        },
+        /Each prop must own one artwork, glow and shadow sprite/,
+      ],
+      [
+        "unowned variant",
+        (s) => {
+          addVariant(s, "orphan-1", "orphan");
+        },
+        /Invalid variant binding or masks/,
+      ],
+      [
+        "upright safe area exceeding layout",
+        (s) => {
+          s.layouts.portrait!.safeArea.width = 999;
+        },
+        /Safe area exceeds layout/,
+      ],
+    ];
+
+    for (const [, mutate, pattern] of cases) {
+      const s = clone(wholeGame);
+      mutate(s);
+      expectError(s, pattern);
+    }
+  });
+
+  it("whole-game landscape and portrait pieces and opening lie inside safeArea", () => {
+    const wholeGame = BuiltScene.parse(
+      JSON.parse(readFileSync(new URL("whole-game.json", fixtures), "utf8")),
+    );
+    const elements = new Map(
+      wholeGame.hierarchy.elements.map((e) => [e.id, e]),
+    );
+    const variants = new Map(wholeGame.variants.map((v) => [v.id, v]));
+
+    type Mat = [number, number, number, number, number, number];
+    const mul = (p: Mat, m: Mat): Mat => [
+      p[0] * m[0] + p[2] * m[1],
+      p[1] * m[0] + p[3] * m[1],
+      p[0] * m[2] + p[2] * m[3],
+      p[1] * m[2] + p[3] * m[3],
+      p[0] * m[4] + p[2] * m[5] + p[4],
+      p[1] * m[4] + p[3] * m[5] + p[5],
+    ];
+    const localMat = (
+      p: BuiltScene["layouts"]["landscape"]["placements"][string],
+    ): Mat => {
+      const c = Math.cos(p.rotation);
+      const s = Math.sin(p.rotation);
+      return [
+        c * p.scaleX,
+        s * p.scaleX,
+        -s * p.scaleY,
+        c * p.scaleY,
+        p.position.x,
+        p.position.y,
+      ];
+    };
+    const pt = (m: Mat, x: number, y: number) => ({
+      x: m[0] * x + m[2] * y + m[4],
+      y: m[1] * x + m[3] * y + m[5],
+    });
+
+    for (const [name, layout] of [
+      ["landscape", wholeGame.layouts.landscape],
+      ["portrait", wholeGame.layouts.portrait!],
+    ] as const) {
+      const { safeArea, placements } = layout;
+      const world = new Map<string, Mat>();
+      const walk = (id: string, parent: Mat) => {
+        const m = mul(parent, localMat(placements[id]!));
+        world.set(id, m);
+        const el = elements.get(id)!;
+        if ("children" in el) {
+          for (const child of el.children) walk(child, m);
+        }
+      };
+      const root: Mat = [1, 0, 0, 1, safeArea.x, safeArea.y];
+      for (const id of wholeGame.hierarchy.roots) walk(id, root);
+
+      const checkRect = (label: string, m: Mat, w: number, h: number) => {
+        for (const [cx, cy] of [
+          [0, 0],
+          [w, 0],
+          [0, h],
+          [w, h],
+        ] as const) {
+          const { x, y } = pt(m, cx, cy);
+          expect(x, `${name} ${label} x=${x}`).toBeGreaterThanOrEqual(
+            safeArea.x - 1e-6,
+          );
+          expect(x, `${name} ${label} x=${x}`).toBeLessThanOrEqual(
+            safeArea.x + safeArea.width + 1e-6,
+          );
+          expect(y, `${name} ${label} y=${y}`).toBeGreaterThanOrEqual(
+            safeArea.y - 1e-6,
+          );
+          expect(y, `${name} ${label} y=${y}`).toBeLessThanOrEqual(
+            safeArea.y + safeArea.height + 1e-6,
+          );
+        }
+      };
+
+      const reelsRel = mul(world.get("reels")!, [
+        1,
+        0,
+        0,
+        1,
+        -wholeGame.layouts.landscape.safeArea.x,
+        -wholeGame.layouts.landscape.safeArea.y,
+      ]);
+      const op = wholeGame.grid.opening;
+      checkRect(
+        "opening",
+        mul(reelsRel, [1, 0, 0, 1, op.x, op.y]),
+        op.width,
+        op.height,
+      );
+
+      for (const el of wholeGame.hierarchy.elements) {
+        if (
+          el.kind !== "frame" &&
+          el.kind !== "overlay" &&
+          el.kind !== "prop"
+        ) {
+          continue;
+        }
+        const v = variants.get(el.variantId)!;
+        const sx = v.crop.region.width / v.crop.output.width;
+        const sy = v.crop.region.height / v.crop.output.height;
+        const m = mul(world.get(el.id)!, [
+          sx,
+          0,
+          0,
+          sy,
+          -v.pivot.x * sx,
+          -v.pivot.y * sy,
+        ]);
+        checkRect(el.id, m, v.crop.output.width, v.crop.output.height);
       }
     }
   });

@@ -139,7 +139,7 @@
           "opacity": 1
         },
         "spin": {
-          "position": { "x": 266, "y": 136 },
+          "position": { "x": 258, "y": 136 },
           "scaleX": 1,
           "scaleY": 1,
           "rotation": 0,
@@ -225,7 +225,7 @@
       "safeArea": { "x": 10, "y": 20, "width": 160, "height": 280 },
       "placements": {
         "logo": {
-          "position": { "x": 80, "y": 26 },
+          "position": { "x": 80, "y": 24 },
           "scaleX": 1,
           "scaleY": 1,
           "rotation": 0,
@@ -241,7 +241,7 @@
           "opacity": 1
         },
         "host": {
-          "position": { "x": 42, "y": 240 },
+          "position": { "x": 38, "y": 250 },
           "scaleX": 1,
           "scaleY": 1,
           "rotation": 0,
@@ -265,7 +265,7 @@
           "opacity": 1
         },
         "spin": {
-          "position": { "x": 124, "y": 248 },
+          "position": { "x": 122, "y": 248 },
           "scaleX": 1,
           "scaleY": 1,
           "rotation": 0,
@@ -297,7 +297,7 @@
           "opacity": 1
         },
         "reels-group": {
-          "position": { "x": 8, "y": 54 },
+          "position": { "x": -27.1, "y": 54 },
           "scaleX": 0.9,
           "scaleY": 0.9,
           "rotation": 0,
@@ -639,7 +639,7 @@
       "name": "Bonus",
       "pictures": { "bg": "bg-bonus-1" },
       "portraitPictures": { "host-shadow": "host-shadow-port-bonus-1" },
-      "tints": { "frame": "#ffd080", "reels": "#ffe8b0" },
+      "tints": { "bg": "#b0c8ff", "frame": "#ffd080", "reels": "#ffe8b0" },
       "symbols": [
         { "id": "sym.dot", "variantId": "sym-dot-bonus-1" },
         { "id": "sym_tall", "tint": "#80d0ff" }
