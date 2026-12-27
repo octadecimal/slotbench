@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  applyRemoval, assemblyInput, assignLayers, dropCopies, filledSides, frameFromEdit, matchColors, removeLeftover, type Split,
+  applyRemoval, assemblyInput, assignLayers, clearOpening, dropCopies, filledSides, frameFromEdit, matchColors, removeLeftover, type Split,
 } from '../../../libs/scenaria/concept-layers/assembly.ts';
 import { splitLayers } from '../../../libs/scenaria/concept-layers/index.ts';
 
@@ -207,7 +207,7 @@ void test('taking off what a split left behind keeps the edges it has and fills 
     frame: { coverage: cover([frame, 255]), fill: { ...small, pixels: paintBoxes(60, [frame, 200], [object, 20]) } },
   };
   const edited = paintBoxes(60, [frame, 200], [other, 120]);
-  const left = removeLeftover(small, split, concept, edited);
+  const left = removeLeftover(small, split, concept, edited, 'left');
   assert.deepEqual([valueAt(left.foreground, 60, 120), valueAt(left.foreground, 215, 110), valueAt(left.foreground, 199, 110)], [255, 255, 70]);
   assert.deepEqual(left.frame!.coverage.pixels, split.frame!.coverage.pixels);
   assert.deepEqual(pixel(left.frame!.fill.pixels, small.width, 75, 110), [200, 200, 200, 255]);
@@ -216,6 +216,102 @@ void test('taking off what a split left behind keeps the edges it has and fills 
   assert.equal(layers.measures.atRest.faults, 0);
   // Without a separate frame, all of it is background.
   const whole = { foreground: split.foreground, background: split.background };
-  assert.deepEqual(pixel(removeLeftover(small, whole, concept, edited).background.pixels, small.width, 75, 110), [200, 200, 200, 255]);
-  assert.equal(removeLeftover(small, split, concept, concept), split);
+  assert.deepEqual(pixel(removeLeftover(small, whole, concept, edited, 'left').background.pixels, small.width, 75, 110), [200, 200, 200, 255]);
+  assert.equal(removeLeftover(small, split, concept, concept, 'left'), split);
+});
+
+void test('a thin, a faint and a translucent piece stay, and only the opaque copy they touch goes', () => {
+  const copy: Box = [20, 40, 60, 120], line: Box = [100, 20, 101, 140], faint: Box = [120, 60, 160, 130], veil: Box = [60, 60, 90, 110];
+  const concept = paintBoxes(60, [copy, 200], [line, 130], [faint, 71], [veil, 100]);
+  const kept = dropCopies(concept, small, cover([copy, 255], [line, 255], [faint, 255], [veil, 80]), paintBoxes(60, [copy, 203]));
+  for (const [x, y, value] of [[40, 80, 0], [100, 80, 255], [140, 90, 255], [80, 80, 80]] as const) assert.equal(valueAt(kept, x, y), value, `${x},${y}`);
+});
+
+for (const separate of [true, false]) for (const gap of [0, 3]) {
+  void test(`a removal ${gap} pixels from an earlier one leaves its fill clean, frame ${separate ? 'separated' : 'left too'}`, () => {
+    const frame: Box = [30, 20, 210, 100], first: Box = [70, 70, 115 - gap, 130], second: Box = [115, 70, 160, 130];
+    const concept = paintBoxes(60, [frame, 200], [first, 20], [second, 120]);
+    const split: Split = { foreground: cover(), background: { ...small, pixels: paintBoxes(60, ...separate ? [] : [[frame, 200] as const], [first, 20], [second, 120]) },
+      ...(separate && { frame: { coverage: cover([frame, 255]), fill: { ...small, pixels: concept } } }) };
+    const one = removeLeftover(small, split, concept, paintBoxes(60, [frame, 200], [second, 120]), 'left');
+    const both = removeLeftover(small, one, concept, paintBoxes(60, [frame, 200], [first, 20]), 'right');
+    for (let x = 60; x < 170; x++) {
+      assert.deepEqual(pixel((both.frame?.fill ?? both.background).pixels, small.width, x, 85), [200, 200, 200, 255], `frame at ${x}`);
+      assert.deepEqual(pixel(both.background.pixels, small.width, x, 120), [60, 60, 60, 255], `ground at ${x}`);
+    }
+  });
+}
+
+void test('a removal takes what changed on its own side, and nothing that stayed the same', () => {
+  const object: Box = [20, 60, 60, 140], other: Box = [180, 80, 230, 140];
+  const concept = paintBoxes(60, [object, 200], [other, 120]);
+  const split: Split = { foreground: cover(), background: { ...small, pixels: concept } };
+  // The edit took both.
+  const left = removeLeftover(small, split, concept, paintBoxes(60), 'left');
+  assert.equal(valueAt(left.foreground, 40, 100), 255);
+  assert.equal(valueAt(left.foreground, 200, 110), 0);
+  assert.deepEqual(pixel(left.background.pixels, small.width, 200, 110), [120, 120, 120, 255]);
+  // Its fill still covers the soft edge, but the Foreground ends with the object.
+  for (let x = 62; x < 80; x++) assert.equal(valueAt(left.foreground, x, 100), 0, String(x));
+  // An edit that changed only the other side took nothing it was asked for.
+  assert.equal(removeLeftover(small, split, concept, paintBoxes(60, [object, 200]), 'left'), split);
+});
+
+void test('symbols right beside a removed object are not covered', () => {
+  const frame: Box = [30, 20, 210, 130], opening: Box = [56, 40, 190, 110], object: Box = [6, 56, 55, 150];
+  const concept = paintBoxes(60, [frame, 200], [opening, 40], [object, 120]), edited = paintBoxes(60, [frame, 200], [opening, 40]);
+  const split: Split = { foreground: cover(), background: { ...small, pixels: paintBoxes(60, [object, 120]) },
+    frame: { coverage: { ...small, pixels: cover([frame, 255], [opening, 0]).pixels }, fill: { ...small, pixels: concept } } };
+  const cleaned = removeLeftover(small, split, concept, edited, 'left');
+  const layers = splitLayers(assemblyInput(concept, small, cleaned, edited, cover([opening, 255]).pixels));
+  for (let y = 62; y < 108; y++) for (let x = 57; x < 70; x++) assert.equal(pixel(layers.foreground, small.width, x, y)[3], 0, `${x},${y}`);
+  assert.equal(layers.measures.atRest.faults, 0);
+});
+
+void test('a small named object is taken off, and the uneven colors of an edit are not', () => {
+  const size = { width: 576, height: 336 };
+  const paint = (at: (x: number, y: number) => number) => Uint8Array.from({ length: size.width * size.height * 4 }, (_, i) =>
+    i % 4 === 3 ? 255 : at((i >> 2) % size.width, Math.floor((i >> 2) / size.width)));
+  const inside = (x: number, y: number) => x >= 60 && x < 95 && y >= 250 && y < 285;
+  const concept = paint((x, y) => inside(x, y) ? 180 : 60);
+  const split: Split = { foreground: { ...size, pixels: new Uint8Array(size.width * size.height) }, background: { ...size, pixels: concept } };
+  const at = ({ pixels }: { pixels: Uint8Array }, x: number, y: number) => pixels[y * size.width + x];
+  assert.equal(at(removeLeftover(size, split, concept, paint(() => 60), 'left').foreground, 75, 265), 255);
+  // Grain, and a few blotches smaller than any object.
+  const noisy = paint((x, y) => (inside(x, y) ? 180 : 60) + (x * 7 + y * 13) % 9 - 4 + ((x - 40) ** 2 + (y - 60) ** 2 < 64 || (x - 150) ** 2 + (y - 200) ** 2 < 64 ? 40 : 0));
+  assert.equal(removeLeftover(size, split, concept, noisy, 'left'), split);
+});
+
+void test('behind the frame, nothing of a removed object stays', () => {
+  const frame: Box = [60, 20, 180, 130], object: Box = [40, 90, 72, 140];
+  const concept = paintBoxes(60, [frame, 200], [object, 20]);
+  const split: Split = { foreground: cover(), background: { ...small, pixels: paintBoxes(60, [object, 20]) },
+    frame: { coverage: cover([frame, 255]), fill: { ...small, pixels: concept } } };
+  const { background } = removeLeftover(small, split, concept, paintBoxes(60, [frame, 200]), 'left');
+  for (let y = 84; y < 146; y += 6) for (let x = 36; x < 80; x += 3) assert.ok(Math.abs(pixel(background.pixels, small.width, x, y)[0]! - 60) <= 4, `${x},${y}`);
+});
+
+void test('an outer edge of the frame that an object covered joins the Frame, and the scenery beside it does not', () => {
+  const frame: Box = [60, 20, 180, 130], opening: Box = [90, 45, 150, 105], object: Box = [40, 80, 64, 140];
+  const concept = paintBoxes(60, [frame, 200], [opening, 40], [object, 20]), edited = paintBoxes(60, [frame, 200], [opening, 40]);
+  const split: Split = { foreground: cover(), background: { ...small, pixels: paintBoxes(60, [object, 20]) },
+    frame: { coverage: cover([frame, 255], [opening, 0], [object, 0]), fill: { ...small, pixels: concept } } };
+  const { background, frame: whole } = removeLeftover(small, split, concept, edited, 'left');
+  for (let y = 86; y < 126; y += 4) {
+    assert.deepEqual([valueAt(whole!.coverage, 61, y), valueAt(whole!.coverage, 55, y)], [255, 0], String(y));
+    assert.equal(pixel(whole!.fill.pixels, small.width, 61, y)[0], 200);
+    assert.ok(Math.abs(pixel(background.pixels, small.width, 61, y)[0]! - 60) <= 4, String(y));
+  }
+  // The opening has the frame around it, but it is no outer edge.
+  assert.equal(valueAt(whole!.coverage, 94, 90), 0);
+});
+
+void test('scenery inside the opening joins the background, and what hangs in front of the reels stays', () => {
+  const opening: Box = [60, 20, 180, 130], hill: Box = [100, 60, 140, 72], leaf: Box = [90, 14, 98, 40], tip: Box = [90, 42, 98, 50], beside: Box = [64, 100, 78, 125];
+  const concept = paintBoxes(60, [hill, 90], [leaf, 150], [tip, 150], [beside, 200]);
+  const split: Split = { foreground: cover([hill, 255], [leaf, 255], [tip, 255], [beside, 255]), background: { ...small, pixels: paintBoxes(60) } };
+  const cleared = clearOpening(split, concept, small, cover([opening, 255]).pixels);
+  for (const [x, y, value] of [[120, 66, 0], [94, 30, 255], [94, 46, 255], [70, 110, 255]] as const) assert.equal(valueAt(cleared.foreground, x, y), value, `${x},${y}`);
+  assert.deepEqual(pixel(cleared.background.pixels, small.width, 120, 66), [90, 90, 90, 255]);
+  assert.equal(clearOpening({ ...split, foreground: cover([leaf, 255]) }, concept, small, cover([opening, 255]).pixels).background, split.background);
 });

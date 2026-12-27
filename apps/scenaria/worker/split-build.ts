@@ -56,7 +56,7 @@ function request(job: Job, plan: ApprovedBreakdown, progress: SplitProgress) {
   const { stages, pictures, workflows } = progress;
   const [next] = stagesToDo(progress);
   if (!next) return;
-  const { kind, stage, prompt, source } = next;
+  const { kind, stage, side, prompt, source } = next;
   const workflow = workflows[kind]!;
   const sourceId = (source !== 'concept' && pictures?.[source]) || plan.conceptId;
   const input = { workflow, seed: layerSeed(job, `split-${stages.length}-${stage}`),
@@ -65,7 +65,7 @@ function request(job: Job, plan: ApprovedBreakdown, progress: SplitProgress) {
       ...(prompt !== undefined && { prompt }),
     }) };
   // Never begin a split that can't finish.
-  return { stage, prompt, sourceId, input: { ...input, later: stages.length ? [] : Object.values(workflows).filter(other => !equal(other, workflow)) } };
+  return { stage, ...(side && { side }), prompt, sourceId, input: { ...input, later: stages.length ? [] : Object.values(workflows).filter(other => !equal(other, workflow)) } };
 }
 
 /** Nothing when a saved picture is missing or damaged. Another try would only read it again. */
@@ -120,7 +120,7 @@ async function stageRecord(store: Store, job: Job, plan: ApprovedBreakdown, prog
   const pictures = modelPictures(result, stage === 'split', plan);
   if (!pictures) return 'rejected';
   const { concept, state, files } = await before(store, job.projectId, plan, progress);
-  const after = await applyStage(state, stage, concept.pixels, plan.source, pictures, !progress.planned);
+  const after = await applyStage(state, asked, concept.pixels, plan.source, pictures, !progress.planned);
   const saved = saveState(after, plan.source, files);
   const { dimensions, layer, workflow, provider, model } = result;
   const { original, additionalPictures = [], processing, seed, settings = {} } = layer!;

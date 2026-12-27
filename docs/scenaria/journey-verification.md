@@ -1477,7 +1477,7 @@ removals and what follows them ran on the 12 GB card. The pictures stay private.
 
 | Saved set | Splits | Screens, before → after | Changed | Named objects whole and only in the Foreground |
 | --- | ---: | ---: | ---: | ---: |
-| Slice 5 | 30 | 21 → 21 | 14 | 24 → 39 of 42 |
+| Slice 5 | 30 | 21 → 21 | 18 | 24 → 39 of 42 |
 | Slice 7 | 12 | 5 → 5 | 5 | 4 → 10 of 10 |
 | The owner's scene | 3 | 3 → 3 | 3 | 1 → 6 of 6 |
 
@@ -1487,8 +1487,13 @@ removals and what follows them ran on the 12 GB card. The pictures stay private.
   piece at most 61%. The largest share of a real piece in Slice 7 is 66%.
 - A removal gets the concept itself. With the picture without the foreground, one
   removal painted a new candlestick where the split already had part of the old one.
-- The frame's own edit differs by seed. On the screen where it came out worst, four
-  seeds gave a frame of 0 to 39% of the picture before, and 30 to 35% after.
+- Blurring hides thin and faint pieces, so where a piece looks the same, its color is
+  compared too. The large copies are within 5 levels, and the thinnest real piece is
+  18 off. A speck of 72 pixels, 8 off, also counts as a copy.
+- Scenery inside the opening moved to the background on 4 screens: far hills, far
+  animals on two, and two loose sparks. Nothing that hangs over the frame moved.
+- On three screens an object covered the frame's outer edge. The Frame now has that
+  edge.
 - On one Slice 7 scene no reel area was found once its objects were off, but one was
   found before that. So Combined then asks once more with the earlier picture.
 - Asking with the earlier picture first loses no screen either. But where an object
@@ -1504,8 +1509,18 @@ What stays:
   object. The object then stays in the background, on 2 of the Slice 5 screens.
 - An object that the split redrew by half is still there twice when it moves, on
   one Slice 7 screen, as before.
-- An object that an edit took off can carry a light edge or some of the ground.
-- On one screen a faint light band shows behind the frame when the frame moves.
+- An object that an edit took off can carry some of the ground or a thin light edge.
+  On one Slice 5 screen a carved ornament of the frame goes with the object, and on
+  another the lit wood behind a glowing one. The edit really changed both.
+- Behind the frame's covered edge, the background has a smooth patch without detail.
+  It shows only when the frame is hidden or moves.
+- The frame's own edit can leave part of the frame in the background, or give the
+  Frame some of the ground. The size of the cover doesn't show this. On the scene
+  where it came out worst, two splits were tried with four seeds each. Before, the
+  left rail was whole in 3 of 8 and no frame was found in 2. After, a frame was found
+  in all 6 that still fit the final steps, but its left rail was broken in each.
+- On one more screen the frame's edit leaves a light band in the background behind
+  the upper rail, and on another a dark strip of ground joins the Frame.
 
 ### Split builds in the app · 26 December 2026
 

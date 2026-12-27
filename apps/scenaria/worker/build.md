@@ -44,10 +44,20 @@ again.
   picture's lower half. Something else there, such as a pillar, also counts, and
   the object then stays in the background. The edit gets the concept itself, because
   the split can hold a part of the object already.
+- **What a removal takes.** `removeLeftover` takes only what changed on the object's
+  own side. The Foreground gets the part that looks different without the object. The
+  strip around it that looks the same only fills the layers behind, where it can't
+  cover a symbol. Where the edit shows more of the frame's outer edge, the Frame
+  gets it. Behind the frame, the colors of the scenery around it replace the object.
 - **Copies.** `dropCopies` leaves out each piece of the Foreground that shows the
-  same as the background and frame behind it. The limit sits between the copies and
-  the real pieces of the [saved splits](../../../docs/scenaria/journey-verification.md#cleaner-layers-for-combined--26-december-2026).
-- **Older builds.** A checkpoint without `planned` began before these two rules.
+  same as the background and frame behind it. A see-through part is judged by itself,
+  and a piece whose own color differs stays, however thin or faint. The limits sit
+  between the copies and the real pieces of the [saved splits](../../../docs/scenaria/journey-verification.md#cleaner-layers-for-combined--26-december-2026).
+- **Scenery in the opening.** Once the reel area is known, `clearOpening` moves
+  solid pieces of the Foreground that lie wholly inside it to the background, where
+  they can't cut the symbols. What reaches over the edge stays, and so does what
+  stands where a named object would.
+- **Older builds.** A checkpoint without `planned` began before these rules.
   It keeps the words it was read with then, runs no extra removal and keeps its
   copies, so it ends as it would have ended.
 - **Models.** Before the first stage the worker checks every workflow the method

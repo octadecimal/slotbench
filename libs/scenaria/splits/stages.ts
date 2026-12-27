@@ -3,12 +3,12 @@
 import sharp from 'sharp';
 import type { Dimensions } from '../contracts/index.ts';
 import {
-  applyRemoval, assemblyInput, assignLayers, carriesPanel, dropCopies, filledSides, frameFromEdit, removeLeftover, withoutForeground,
+  applyRemoval, assemblyInput, assignLayers, carriesPanel, clearOpening, dropCopies, filledSides, frameFromEdit, removeLeftover, withoutForeground,
   type removalWords, type Split,
 } from '../concept-layers/assembly.ts';
 import { splitLayers, type Picture } from '../concept-layers/index.ts';
 import type { StageRequest } from './index.ts';
-import type { SplitMethod, SplitStage } from './saved.ts';
+import type { SplitMethod } from './saved.ts';
 
 type Rgba = Uint8Array;
 const picture = (size: Dimensions, pixels: Uint8Array): Picture => ({ ...size, pixels });
@@ -78,10 +78,11 @@ export function splitState(split: Split, concept: Rgba, size: Dimensions, keepCo
 
 /**
  * The state after one stage. `pictures` are the model's, in the order its workflow
- * saves them. `keepCopies` is for a build that began before copies were left out.
+ * saves them. `older` is for a build that began before the split's pieces were sorted:
+ * it keeps copies, and scenery that the model put in front of the reels.
  */
-export async function applyStage(state: SplitState, stage: SplitStage, concept: Rgba, size: Dimensions,
-  pictures: readonly Picture[], keepCopies = false): Promise<SplitState> {
+export async function applyStage(state: SplitState, { stage, side }: Pick<StageRequest, 'stage' | 'side'>, concept: Rgba, size: Dimensions,
+  pictures: readonly Picture[], older = false): Promise<SplitState> {
   const [first] = pictures;
   if (!first) throw new RangeError('Expected a picture from the ' + stage + ' stage');
   const { bare, split } = state;
@@ -90,11 +91,12 @@ export async function applyStage(state: SplitState, stage: SplitStage, concept: 
       const { width, height } = first;
       const { split: assigned } = assignLayers(pictures.map(({ pixels }) => pixels), { width, height },
         await fitConcept(concept, size, { width, height }));
-      return splitState(assigned, concept, size, keepCopies);
+      return splitState(assigned, concept, size, older);
     }
     case 'objects': {
       if (!state.gone) {
-        const left = removeLeftover(size, split, concept, first.pixels);
+        if (!side) throw new RangeError('Expected the side of the object');
+        const left = removeLeftover(size, split, concept, first.pixels, side);
         return left === split ? state : { ...splitState(left, concept, size, true), before: state.before ?? bare };
       }
       const next = applyRemoval(concept, size, { bare, foreground: state.gone }, first.pixels);
@@ -103,8 +105,9 @@ export async function applyStage(state: SplitState, stage: SplitStage, concept: 
     }
     case 'reels': {
       const reel = first.pixels.filter((_, i) => i % 4 === 0);
-      return { ...state, before: undefined, reel, split: split.frame
-        ? { ...split, carriesPanel: carriesPanel(picture(size, concept), split, reel) } : split };
+      const clear = older || state.gone ? split : clearOpening(split, concept, size, reel);
+      return { ...state, ...(clear !== split && splitState(clear, concept, size, true)), before: undefined, reel, split: clear.frame
+        ? { ...clear, carriesPanel: carriesPanel(picture(size, concept), clear, reel) } : clear };
     }
     case 'frame': {
       if (!state.reel) throw new RangeError('Expected the reel area before the frame');

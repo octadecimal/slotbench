@@ -299,13 +299,13 @@ export async function runCandidate(arm: Exclude<Arm, 'today'>, run: RunJob, text
         continue;
       }
       if (!found.rgba || (!draw && (state.split.frame || arm === 'model'))) return { ...(found.rgba ? {} : found), bare, ...(rule && { rule }) };
-      state = await applyStage(state, next.stage, concept, size, [picture(size, found.rgba)]);
+      state = await applyStage(state, next, concept, size, [picture(size, found.rgba)]);
     } else {
       const name = next.stage === 'frame' ? `${arm}-frame` : `${arm}-object-${next.side ?? removals}`;
       if (next.stage === 'objects') removals++;
       const { pictures } = await run(name, prefix => prepareEdit(next.source === 'concept' ? concept : bare, size, next.prompt!, seed, prefix));
       if (!draw && next.stage === 'frame') return { bare };
-      state = await applyStage(state, next.stage, concept, size, [picture(size, pictures[0]!)]);
+      state = await applyStage(state, next, concept, size, [picture(size, pictures[0]!)]);
     }
     planned = stagesLeft(planned, state);
   }
