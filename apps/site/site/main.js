@@ -201,16 +201,29 @@ function player(box, id) {
 
   /** @param {number} time */
   function revealFrame(time) {
+    if (typeof video.requestVideoFrameCallback !== 'function') return;
     if (paintedFrame) video.cancelVideoFrameCallback(paintedFrame);
     // Keep the matching 3 s poster through source assignment and the initial seek.
     paintedFrame = video.requestVideoFrameCallback(function ready(_now, metadata) {
-      if (video.seeking || Math.abs(metadata.mediaTime - time) > 0.15) {
+      if (Math.abs(metadata.mediaTime - time) > 0.15) {
         paintedFrame = video.requestVideoFrameCallback(ready);
         return;
       }
       paintedFrame = 0;
       video.classList.add('painted');
     });
+  }
+
+  function revealDecodedFrame() {
+    if (typeof video.requestVideoFrameCallback === 'function' || video.classList.contains('painted')) return;
+    const source = clip;
+    // Older WebKit exposes seek completion but no video frame callback.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (source === clip && typeof clip === 'string' && seek === null &&
+        !video.seeking && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+        video.classList.add('painted');
+      }
+    }));
   }
 
   async function loadClip() {
@@ -238,6 +251,7 @@ function player(box, id) {
       pause();
       return;
     }
+    if (held) pause();
     if (clip === null && !failed && (!held || requested)) void loadClip();
     if (typeof clip !== 'string' || video.readyState < HTMLMediaElement.HAVE_METADATA) return;
 
@@ -248,7 +262,6 @@ function player(box, id) {
       if (video.seeking) return;
     }
     if (held) {
-      pause();
       paint();
     } else if (!playPending && video.paused && !video.seeking) {
       const attempt = ++playAttempt;
@@ -292,7 +305,11 @@ function player(box, id) {
   });
 
   video.addEventListener('loadedmetadata', sync);
-  video.addEventListener('seeked', sync);
+  video.addEventListener('loadeddata', revealDecodedFrame);
+  video.addEventListener('seeked', () => {
+    revealDecodedFrame();
+    sync();
+  });
   video.addEventListener('playing', () => { if (!frame) loop(); });
   video.addEventListener('pause', () => { cancelAnimationFrame(frame); frame = 0; });
   video.addEventListener('error', () => {

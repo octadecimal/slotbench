@@ -14,7 +14,8 @@ covers setup, checks and deployment.
   `test/settings.test.ts` pins them. Add a new migration instead of editing one.
 - Keep account details out of this public repository: names, email addresses, IDs,
   dashboard links and the settings made in Cloudflare.
-- The page in `site/` is published as it is, with no bundling. Match the
+- The pages in `site/` are published as they are, with no bundling. Run
+  `corepack pnpm exec nx run site:pages` after editing the page generator. Match the
   [approved design](docs/design/README.md).
 - The site has its own versions of Vite, Playwright and typescript-eslint. The
   `vite@…>esbuild` override in `pnpm-workspace.yaml` names Studio's Vite version

@@ -104,9 +104,11 @@ try {
         for (const [name, url, suffix] of [["mockup", mockup.url, ".html"], ["built", built.url, ""]] as const) {
           for (const width of [390, 1440]) {
             const moves = await browser.newContext({ viewport: { width, height: width === 390 ? 844 : 900 } });
+            await moves.route("**/*.mp4", (route) => route.abort());
             await moves.addInitScript(() => {
-              // The approved moves use the poster framing. Hold each animation by its own timing.
+              // Use the same poster on both sites so each comparison isolates the move.
               HTMLMediaElement.prototype.play = () => Promise.reject(new DOMException("Held for capture", "NotAllowedError"));
+              document.addEventListener("DOMContentLoaded", () => document.querySelector("video")?.removeAttribute("src"));
               addEventListener("pagereveal", (event) => {
                 if (!event.viewTransition) return;
                 void event.viewTransition.ready.then(() => {
