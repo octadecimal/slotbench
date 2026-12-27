@@ -3,12 +3,11 @@ import {
   provisionalSymbols,
   transformPoint,
   type BuiltScene,
+  type Matrix,
 } from "@slotbench/scene";
 import type { Place, PlaceBox, ReelPosition, ResolvedPlace } from "./place.js";
 
-type Sprite = ReturnType<typeof drawScene>["sprites"][number];
-
-function layoutSprites(scene: BuiltScene): Sprite[] {
+function layoutDrawing(scene: BuiltScene) {
   const landscape = scene.layouts.landscape;
   const placements = Object.fromEntries(
     Object.entries(landscape.placements).map(([id, placement]) => [
@@ -19,11 +18,14 @@ function layoutSprites(scene: BuiltScene): Sprite[] {
   return drawScene({
     ...scene,
     layouts: { landscape: { ...landscape, placements } },
-    grid: {
-      ...scene.grid,
-      symbols: scene.grid.symbols.map(() => provisionalSymbols[0]!),
-    },
-  }).sprites;
+    grid:
+      scene.symbols === undefined
+        ? {
+            ...scene.grid,
+            symbols: scene.grid.symbols.map(() => provisionalSymbols[0]!),
+          }
+        : scene.grid,
+  });
 }
 
 export function isGridPosition(
@@ -40,7 +42,12 @@ export function isGridPosition(
   );
 }
 
-function bounds(sprites: readonly Sprite[]): PlaceBox | undefined {
+function bounds(
+  boxes: readonly {
+    size: { width: number; height: number };
+    transform: Matrix;
+  }[],
+): PlaceBox | undefined {
   let left = Infinity;
   let top = Infinity;
   let right = -Infinity;
@@ -48,7 +55,7 @@ function bounds(sprites: readonly Sprite[]): PlaceBox | undefined {
   for (const {
     size: { width, height },
     transform,
-  } of sprites) {
+  } of boxes) {
     for (const u of [0, width]) {
       for (const v of [0, height]) {
         const { x, y } = transformPoint(transform, { x: u, y: v });
@@ -59,7 +66,7 @@ function bounds(sprites: readonly Sprite[]): PlaceBox | undefined {
       }
     }
   }
-  if (!sprites.length) return undefined;
+  if (!boxes.length) return undefined;
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
@@ -80,7 +87,7 @@ export function resolvePlace(
     const byId = new Map(elements.map((element) => [element.id, element]));
     if (!byId.has(place.id))
       return { kind: "refused", reason: "missing-element" };
-    const sprites = layoutSprites(scene);
+    const { sprites, cells } = layoutDrawing(scene);
     const pending = [place.id];
     for (const id of pending) {
       const element = byId.get(id)!;
@@ -89,15 +96,19 @@ export function resolvePlace(
       }
     }
     const included = new Set(pending);
-    const box = bounds(
-      sprites.filter(
+    const reelsId = elements.find((e) => e.kind === "reels")?.id;
+    const box = bounds([
+      ...sprites.filter(
         (sprite) =>
           included.has(sprite.elementId) &&
           !sprite.extra &&
+          sprite.kind !== "reels" &&
+          sprite.kind !== "symbolShadow" &&
           (sprite.elementId === place.id ||
             (sprite.kind !== "shadow" && sprite.kind !== "glow")),
       ),
-    );
+      ...(reelsId && included.has(reelsId) ? cells : []),
+    ]);
     return box
       ? { kind: "placed", box, elementId: place.id }
       : { kind: "refused", reason: "no-bounds" };
@@ -109,10 +120,13 @@ export function resolvePlace(
   if (!isGridPosition(scene.grid, cell)) {
     return { kind: "refused", reason: "position-out-of-grid" };
   }
-  const sprite = layoutSprites(scene).filter(
-    (sprite) => sprite.kind === "reels" && !sprite.extra,
-  )[row * columns + column];
-  return sprite
-    ? { kind: "placed", box: bounds([sprite])!, elementId: sprite.elementId }
+  const reelsId = elements.find((e) => e.kind === "reels")?.id;
+  const resolved = layoutDrawing(scene).cells[row * columns + column];
+  return resolved && reelsId
+    ? {
+        kind: "placed",
+        box: bounds([resolved])!,
+        elementId: reelsId,
+      }
     : { kind: "refused", reason: "no-bounds" };
 }

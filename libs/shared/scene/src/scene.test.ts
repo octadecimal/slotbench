@@ -560,7 +560,10 @@ describe("shared scene format and rest drawing", () => {
     s2.layouts.landscape.placements["prop"] = p0;
     s2.layouts.landscape.placements["prop-art"] = p0;
     s2.layouts.landscape.placements["prop-sh"] = p0;
-    expectError(s2, /Each prop must own one artwork, glow and shadow sprite/);
+    expectError(
+      s2,
+      /Each prop must own one artwork, at most one shadow and glow/,
+    );
 
     // Plain glow without plain shadow (variant has effects so only pairing breaks)
     const s3 = minimalScene();
@@ -583,7 +586,10 @@ describe("shared scene format and rest drawing", () => {
     s3.layouts.landscape.placements["prop"] = p0;
     s3.layouts.landscape.placements["prop-art"] = p0;
     s3.layouts.landscape.placements["prop-gl"] = p0;
-    expectError(s3, /Each prop must own one artwork, glow and shadow sprite/);
+    expectError(
+      s3,
+      /Each prop must own one artwork, at most one shadow and glow/,
+    );
   });
 
   it("refuses two symbols with one id and refuses an unlisted/non-builtin grid id", () => {
@@ -867,18 +873,18 @@ describe("shared scene format and rest drawing", () => {
     expect(BuiltScene.safeParse(s).success).toBe(true);
   });
 
-  it("drawScene fails with a clear message on scenes with new parts", () => {
+  it("draws scenes with new parts", () => {
     const s = minimalScene();
     s.layouts.portrait = clone(s.layouts.landscape);
-    expect(() => drawScene(s)).toThrow(/portrait|not yet support/i);
+    expect(drawScene(s, 0, { layout: "portrait" }).smooth).toBe(true);
 
     const s2 = minimalScene();
     s2.grid.symbolScale = 0.8;
-    expect(() => drawScene(s2)).toThrow(/symbolScale|not yet support/i);
-    expect(() => gridCells(s2.grid)).toThrow(/symbolScale|not yet support/i);
-    expect(() =>
-      gridSprites(s2.grid, s2.layouts.landscape.size, "reels"),
-    ).toThrow(/symbolScale|not yet support/i);
+    expect(drawScene(s2).sprites.length).toBeGreaterThan(0);
+    expect(gridCells(s2.grid).length).toBe(15);
+    expect(
+      gridSprites(s2.grid, s2.layouts.landscape.size, "reels").length,
+    ).toBe(15);
   });
 
   it("parses the whole-game fixture, maps all its images, and refuses it on the frozen schema", () => {
@@ -895,7 +901,7 @@ describe("shared scene format and rest drawing", () => {
 
     const parsed = BuiltScene.parse(wholeGame);
     expect(FrozenBuiltScene.safeParse(wholeGame).success).toBe(false);
-    expect(() => drawScene(parsed)).toThrow(/not yet support/i);
+    expect(drawScene(parsed).sprites.length).toBeGreaterThan(0);
 
     for (const v of parsed.variants) {
       expect(Object.hasOwn(wholeImages, v.id)).toBe(true);
@@ -1090,7 +1096,7 @@ describe("shared scene format and rest drawing", () => {
           s.layouts.landscape.placements["extra-sh"] = p0;
           s.layouts.portrait!.placements["extra-sh"] = p0;
         },
-        /Each prop must own one artwork, glow and shadow sprite/,
+        /Each prop must own one artwork, at most one shadow and glow/,
       ],
       [
         "two glows on one prop",
@@ -1109,7 +1115,7 @@ describe("shared scene format and rest drawing", () => {
           s.layouts.landscape.placements["extra-gl"] = p0;
           s.layouts.portrait!.placements["extra-gl"] = p0;
         },
-        /Each prop must own one artwork, glow and shadow sprite/,
+        /Each prop must own one artwork, at most one shadow and glow/,
       ],
       [
         "one plain and one own-picture effect on a prop",
@@ -1136,7 +1142,7 @@ describe("shared scene format and rest drawing", () => {
           s.layouts.landscape.placements["mix-gl"] = p0;
           s.layouts.portrait!.placements["mix-gl"] = p0;
         },
-        /Each prop must own one artwork, glow and shadow sprite/,
+        /Each prop must own one artwork, at most one shadow and glow/,
       ],
       [
         "unowned variant",
