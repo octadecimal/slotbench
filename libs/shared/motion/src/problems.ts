@@ -1,6 +1,6 @@
 import type { BuiltScene } from "@slotbench/scene";
 import type { MotionDocument } from "./document.js";
-import type { Place } from "./place.js";
+import { isGridPosition, type Place } from "./place.js";
 import { boneOrder, normalized, targetKey, type Rig } from "./rig.js";
 
 const messages = {
@@ -21,6 +21,9 @@ const messages = {
   "missing-element": "The scene element is missing.",
   "missing-clip": "The block's clip is missing.",
   "nested-sequence": "A sequence cannot contain another sequence.",
+  "position-out-of-grid": "The reel position is outside the scene grid.",
+  "symbol-place": "A symbol movement block needs a fixed reel or game place.",
+  "element-place": "An element movement plays where its element is.",
 };
 
 export type MotionProblem = {
@@ -55,6 +58,8 @@ export function problems(
     ...path: MotionProblem["path"]
   ) => {
     if (place?.kind === "element") checkElement(place.id, ...path, "id");
+    if (scene && place?.kind === "reel" && !isGridPosition(scene.grid, place))
+      add("position-out-of-grid", ...path);
   };
   const rigs = new Map<string, Rig>();
   for (const [index, rig] of motion.rigs.entries()) {
@@ -127,7 +132,6 @@ export function problems(
     names.add(name);
 
     if (clip.kind === "sequence") {
-      checkPlace(clip.place, "clips", index, "place");
       for (const [i, block] of clip.blocks.entries()) {
         const path = ["clips", index, "blocks", i];
         checkPlace(block.place, ...path, "place");
@@ -135,10 +139,28 @@ export function problems(
         if (!child) add("missing-clip", ...path, "clipId");
         else if (child.kind === "sequence")
           add("nested-sequence", ...path, "clipId");
+        else if (child.kind === "movement") {
+          const { target } = child;
+          if (
+            target.kind === "symbol" &&
+            block.place?.kind !== "reel" &&
+            block.place?.kind !== "game"
+          )
+            add("symbol-place", ...path, "place");
+          if (
+            target.kind === "element" &&
+            block.place &&
+            (block.place.kind !== "element" || block.place.id !== target.id)
+          )
+            add("element-place", ...path, "place");
+        }
       }
       continue;
     }
-    if (clip.kind !== "movement") continue;
+    if (clip.kind !== "movement") {
+      checkPlace(clip.place, "clips", index, "place");
+      continue;
+    }
     if (clip.target.kind === "element")
       checkElement(clip.target.id, "clips", index, "target", "id");
     const rig = rigs.get(target);

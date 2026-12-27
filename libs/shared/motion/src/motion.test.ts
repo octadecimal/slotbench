@@ -1,8 +1,8 @@
+import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import {
-  defaultSeed,
   markersBetween,
   momentAt,
   motionChecksum,
@@ -507,94 +507,161 @@ describe("momentAt", () => {
 describe("sequences", () => {
   const sequence: Sequence = {
     kind: "sequence",
-    id: "big-win",
-    name: "big win",
-    length: 5000,
-    place: { kind: "screen" },
+    id: "win",
+    name: "win",
+    length: 2000,
     blocks: [
-      { id: "first", clipId: "bend", start: 500, length: 2000 },
-      { id: "second", clipId: "travel", start: 950, length: 500 },
+      { id: "later", clipId: "second", start: 600, length: 200 },
+      { id: "earlier", clipId: "first", start: 500, length: 3000 },
     ],
     markers: [
-      { name: "settle", at: 4400 },
+      { name: "settle", at: 1800 },
       { name: "impact", at: 950 },
-      { name: "end", at: 5000 },
+      { name: "flash", at: 950 },
+      { name: "end", at: 2000 },
       { name: "start", at: 0 },
     ],
   };
 
-  it("plays both overlapping blocks on their local clocks and stops at their ends", () => {
+  const first = { ...clip("first"), whole: track(pose(), pose(20)) };
+  const second = clip("second", 120);
+  const third = clip("third", 240);
+
+  function at(
+    sequence: Sequence,
+    time: number,
+    options?: Parameters<typeof momentAt>[3],
+  ) {
     const input = document();
-    const travel = { ...clip("travel", 48), whole: track(pose(48), pose(64)) };
-    input.clips.push(travel, sequence);
-    const parsed = readMotion(JSON.stringify(input));
-    expect(parsed).toEqual(input);
-    const at = (time: number) => {
-      const result = momentAt(parsed, sequence, time);
-      assert(result.kind === "sequence");
-      return result.blocks;
-    };
-    expect(at(499)).toEqual([]);
-    const overlap = at(1010);
-    expect(overlap.map(({ id }) => id)).toEqual(["first", "second"]);
-    expect(overlap[0]?.moment).toEqual(momentAt(input, bend, 510));
-    expect(overlap[1]?.moment).toEqual(
-      momentAt(input, travel, 60, { earlier: [{ clip: bend, start: -450 }] }),
+    input.clips.push(first, second, third, sequence);
+    const result = momentAt(input, sequence, time, options);
+    assert(result.kind === "sequence");
+    return result.blocks;
+  }
+
+  it("selects one pose by start time, resumes the older block and holds its final pose", () => {
+    expect(at(sequence, 499)).toEqual([]);
+    const overlap = at(sequence, 700);
+    expect(overlap.map(({ id }) => id)).toEqual(["later"]);
+    expect(overlap[0]?.moment).toEqual(
+      momentAt(document(), second, 100, {
+        earlier: [{ clip: first, start: -100 }],
+      }),
     );
-    expect(overlap[1]?.place).toEqual({ kind: "element", id: "fox" });
-    expect(at(1450).map(({ id }) => id)).toEqual(["first"]);
-    expect(at(2500)).toEqual([]);
-    expect(at(1010)).toEqual(overlap);
+    expect(at(sequence, 800)[0]?.id).toBe("earlier");
+    expect(at(sequence, 1999)[0]?.moment).toEqual(
+      momentAt(document(), first, 1499),
+    );
+    expect(at(sequence, 2000)).toEqual([]);
+    expect(at(sequence, 700)).toEqual(overlap);
+    const tied = {
+      ...sequence,
+      blocks: [{ ...sequence.blocks[0]!, start: 500 }, sequence.blocks[1]!],
+    };
+    expect(at(tied, 500)[0]).toMatchObject({
+      id: "earlier",
+      moment: momentAt(document(), second, 0),
+    });
   });
 
-  it("reports markers exactly once across frame edges, including zero and the end", () => {
+  it("blends through an earlier block that ended before the third start", () => {
+    const chain = {
+      ...sequence,
+      blocks: [
+        { id: "a", clipId: first.id, start: 400, length: 110 },
+        { id: "b", clipId: second.id, start: 500, length: 400 },
+        { id: "c", clipId: third.id, start: 600, length: 400 },
+      ],
+    };
+    for (const time of [619, 620]) {
+      const block = at(chain, time)[0];
+      expect(block?.id).toBe("c");
+      expect(block?.moment).toEqual(
+        momentAt(document(), third, time - 600, {
+          earlier: [
+            { clip: first, start: -200 },
+            { clip: second, start: -100 },
+          ],
+        }),
+      );
+    }
+  });
+
+  it("uses the same movement history before and after a sequence", () => {
+    const before = clip("idle", 40);
+    expect(
+      at(sequence, 500, { earlier: [{ clip: before, start: -300 }] })[0]
+        ?.moment,
+    ).toEqual(momentAt(document(), before, 800));
+    const motion = document();
+    motion.clips.push(first, second, sequence);
+    expect(
+      momentAt(motion, before, 0, {
+        earlier: [{ clip: sequence, start: -2000 }],
+      }),
+    ).toEqual(momentAt(motion, first, 1500));
+  });
+
+  it("reports every marker once across edges, including markers with the same time", () => {
     const names = (from: number, to: number) =>
       markersBetween(sequence, from, to).map(({ name }) => name);
     expect(names(-1, 0)).toEqual(["start"]);
-    expect(names(0, 950)).toEqual(["impact"]);
+    expect(names(0, 950)).toEqual(["impact", "flash"]);
     expect(names(950, 1000)).toEqual([]);
-    expect(names(1000, 5000)).toEqual(["settle", "end"]);
-    expect(names(5000, 950)).toEqual([]);
-    expect(names(1, 4600)).toEqual(["impact", "settle"]);
+    expect(names(1000, 2000)).toEqual(["settle", "end"]);
+    expect(names(2000, 950)).toEqual([]);
+    expect(names(1, 2000)).toEqual(["impact", "flash", "settle", "end"]);
   });
 
-  it("refuses a missing game position and passes explicit or repeatable seeded placements", () => {
+  it("refuses the whole sequence without a game position and resolves symbol blocks per cell", () => {
     const input = document();
-    const place = { kind: "game" } as const;
+    const symbol = { kind: "symbol", id: "bee" } as const;
+    input.rigs.push({ ...input.rigs[0]!, target: symbol });
+    const buzz = { ...first, target: symbol };
+    input.clips.push(buzz);
+    const position = { column: 1, row: 1 };
     const game: Sequence = {
       ...sequence,
-      place,
-      blocks: [{ ...sequence.blocks[0]!, place }],
+      blocks: [
+        { ...sequence.blocks[1]!, place: { kind: "game" } },
+        {
+          id: "fixed",
+          clipId: buzz.id,
+          start: 500,
+          length: 200,
+          place: { kind: "reel", column: 0, row: 0 },
+        },
+        { id: "unplaced", clipId: buzz.id, start: 500, length: 200 },
+      ],
     };
-    const refusal = { kind: "refused", reason: "missing-position" };
-    expect(momentAt(input, game, 700)).toEqual(refusal);
-    expect(
-      momentAt(input, { ...game, place: sequence.place }, 700),
-    ).toMatchObject({
-      kind: "sequence",
-      blocks: [{ moment: refusal }],
+    for (const time of [-1, 500, 2000]) {
+      expect(momentAt(input, game, time)).toEqual({
+        kind: "refused",
+        reason: "missing-position",
+      });
+    }
+    expect(momentAt(input, game, 550, { position })).toMatchObject({
+      blocks: [
+        { id: "earlier", place: { kind: "reel", ...position } },
+        { id: "fixed", place: { kind: "reel", column: 0, row: 0 } },
+      ],
     });
-    const position = { column: 1, row: 1 };
-    const result = momentAt(input, game, 700, { position });
-    expect(result).toMatchObject({
-      kind: "sequence",
-      blocks: [{ place, seed: defaultSeed(bend.id, place, position) }],
-    });
-    expect(momentAt(input, game, 800, { position })).toMatchObject({
-      blocks: [{ seed: defaultSeed(bend.id, place, position) }],
-    });
-    expect(momentAt(input, game, 700, { position, seed: 0 })).toMatchObject({
-      blocks: [{ seed: 0 }],
-    });
-    expect(defaultSeed(bend.id, place, position)).not.toBe(
-      defaultSeed(bend.id, place, { ...position, column: 2 }),
-    );
-    expect(defaultSeed(bend.id, place, position)).not.toBe(
-      defaultSeed(bend.id, sequence.place, position),
-    );
-    expect(defaultSeed(bend.id, place, position)).not.toBe(
-      defaultSeed("travel", place, position),
-    );
+    expect(problems(input)).toEqual([]);
+    input.clips.push(game);
+    expect(problems(input).map(({ code }) => code)).toEqual(["symbol-place"]);
+  });
+
+  it("ignores a block placement on an element movement", () => {
+    const edited: Sequence = {
+      ...sequence,
+      blocks: [
+        { ...sequence.blocks[0]!, place: { kind: "screen" } },
+        sequence.blocks[1]!,
+      ],
+    };
+    expect(at(edited, 700)).toEqual(at(sequence, 700));
+    const motion = document();
+    motion.clips.push(first, second, edited);
+    expect(problems(motion).map(({ code }) => code)).toEqual(["element-place"]);
   });
 });
-import assert from "node:assert/strict";

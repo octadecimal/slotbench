@@ -1,14 +1,14 @@
 import { Id } from "@slotbench/scene";
 import { z } from "zod";
 import type { Clip } from "./clip.js";
-import type { MotionDocument } from "./document.js";
-import type { MomentOptions, MovementMoment } from "./moment.js";
-import { defaultSeed, Place, placeKey, type MissingPosition } from "./place.js";
+import type { LeafMoment } from "./moment.js";
+import { Place, type PlacedAt, type ReelPosition } from "./place.js";
 
 const block = z.strictObject({
   id: Id,
   clipId: Id,
   start: z.number().nonnegative(),
+  // A block cuts or prolongs playback on the clip's own clock, up to the sequence end.
   length: z.number().positive(),
   place: Place.optional(),
 });
@@ -24,7 +24,6 @@ export const Sequence = z
     id: Id,
     name: z.string().trim().min(1),
     length: z.number().positive(),
-    place: Place,
     blocks: z
       .array(block)
       .refine(
@@ -39,7 +38,7 @@ export const Sequence = z
   });
 export type Sequence = z.infer<typeof Sequence>;
 
-/** Markers crossed in forward playback, in (from, to], in time order. */
+/** Markers in (from, to], in time order. Start below zero to include a marker at zero. */
 export function markersBetween(
   sequence: Sequence,
   from: number,
@@ -50,77 +49,53 @@ export function markersBetween(
     .sort((a, b) => a.at - b.at);
 }
 
+export type LeafClip = Exclude<Clip, Sequence>;
 export type SequenceMoment = {
   kind: "sequence";
-  blocks: {
-    id: string;
-    clipId: string;
-    place: Place;
-    seed: number;
-    moment: MovementMoment | MissingPosition;
-  }[];
+  blocks: { id: string; clipId: string; place: PlacedAt; moment: LeafMoment }[];
 };
 
-export function sequenceAt(
-  motion: MotionDocument,
-  sequence: Sequence,
-  time: number,
-  { position, seed }: MomentOptions,
-  play: (
-    clip: Extract<Clip, { kind: "movement" }>,
-    time: number,
-    earlier: MomentOptions["earlier"],
-  ) => MovementMoment | undefined,
-): SequenceMoment | MissingPosition {
-  if (sequence.place.kind === "game" && !position) {
-    return { kind: "refused", reason: "missing-position" };
-  }
-  const result: SequenceMoment = { kind: "sequence", blocks: [] };
-  if (time < 0 || time >= sequence.length) return result;
+export function blockPlace(clip: LeafClip, place?: Place): Place | undefined {
+  if (clip.kind !== "movement") return place ?? clip.place;
+  if (clip.target.kind === "element")
+    return { kind: "element", id: clip.target.id };
+  return place?.kind === "reel" || place?.kind === "game" ? place : undefined;
+}
 
-  const clips = new Map<string, Clip | undefined>();
-  for (const clip of motion.clips) {
-    clips.set(clip.id, clips.has(clip.id) ? undefined : clip);
-  }
-  const entries = sequence.blocks.flatMap((block) => {
+export function sequenceEntries(
+  clips: ReadonlyMap<string, Clip | undefined>,
+  sequence: Sequence,
+  origin: number,
+  position?: ReelPosition,
+) {
+  if (
+    !position &&
+    sequence.blocks.some(({ clipId, place }) => {
+      const clip = clips.get(clipId);
+      return (
+        place?.kind === "game" ||
+        (clip &&
+          clip.kind !== "sequence" &&
+          blockPlace(clip, place)?.kind === "game")
+      );
+    })
+  )
+    return undefined;
+
+  return sequence.blocks.flatMap((block) => {
     const clip = clips.get(block.clipId);
-    if (!clip || clip.kind !== "movement" || time < block.start) return [];
-    const place: Place =
-      block.place ??
-      (clip.target.kind === "element"
-        ? { kind: "element", id: clip.target.id }
-        : sequence.place);
-    return [{ block, clip, place }];
-  });
-  for (const [index, { block, clip, place }] of entries.entries()) {
-    const elapsed = time - block.start;
-    if (elapsed >= block.length) continue;
-    const earlier = entries
-      .filter(
-        (entry, i) =>
-          (entry.block.start < block.start ||
-            (entry.block.start === block.start && i < index)) &&
-          block.start - entry.block.start < entry.block.length &&
-          placeKey(entry.place) === placeKey(place),
-      )
-      .map((entry) => ({
-        clip: entry.clip,
-        start: entry.block.start - block.start,
-      }));
-    const blockSeed = seed ?? defaultSeed(clip.id, place, position);
-    const moment =
-      place.kind === "game" && !position
-        ? ({ kind: "refused", reason: "missing-position" } as const)
-        : play(clip, elapsed, earlier);
-    if (moment) {
-      result.blocks.push({
+    if (!clip || clip.kind === "sequence" || block.start >= sequence.length)
+      return [];
+    const place = blockPlace(clip, block.place);
+    if (!place) return [];
+    return [
+      {
         id: block.id,
-        clipId: clip.id,
+        clip,
         place,
-        seed: blockSeed,
-        moment,
-      });
-    }
-  }
-  return result;
+        start: origin + block.start,
+        end: origin + Math.min(block.start + block.length, sequence.length),
+      },
+    ];
+  });
 }
