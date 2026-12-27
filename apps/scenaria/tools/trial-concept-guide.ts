@@ -104,6 +104,7 @@ export type SplitStageRaw = {
   stage: 'split' | 'objects' | 'reels' | 'frame';
   kind: string;
   side?: 'left' | 'right';
+  refused?: boolean;
   files: string[];
 };
 
@@ -516,6 +517,12 @@ async function finishSplitAssembly(
   }
   const foregroundInReelShare = reelPixels ? fgInReel / reelPixels : 0;
   const flags: string[] = [];
+  if (job.method === 'one-pass') {
+    flags.push('One pass cannot separate overlapping foreground objects from reels');
+  }
+  if (job.method === 'combined' && (!state.taken || !state.reel!.some((v, i) => v >= 128 && state.taken![i]! > 0))) {
+    flags.push('combined object removal cleared 0 px inside opening');
+  }
   if (foregroundInReelShare > 0.01) flags.push(`foreground covers ${(foregroundInReelShare * 100).toFixed(1)}% of reel area`);
   if (layers.measures.frameInReelArea > 0) flags.push(`frame overlaps reel area (${layers.measures.frameInReelArea} px)`);
   if (layers.measures.atRest.over10 > 0.02) flags.push(`at-rest diff >10 on ${(layers.measures.atRest.over10 * 100).toFixed(1)}% of outside pixels`);
@@ -569,12 +576,12 @@ async function runSplitJob(
 
   while (planned.length) {
     const next = planned[0]!;
+    const seed = comparisonSeeds[0] + stepIndex;
+    const requestId = `${job.id}-${stepIndex}`;
     try {
       const sourceId = `step-${stepIndex}`;
       store.set(sourceId, next.source === 'concept' ? concept : next.source === 'before' ? (state.before ?? state.bare) : state.bare);
       const workflow = selectLayerWorkflow(next.kind);
-      const seed = comparisonSeeds[0] + stepIndex;
-      const requestId = `${job.id}-${stepIndex}`;
       const input = OperationInput.parse({
         requestId,
         workflow,
@@ -597,6 +604,11 @@ async function runSplitJob(
         await savePng(outDir, rel, await rgbaToPng(pic.pixels, { width: pic.width, height: pic.height }), manifest);
         rawFiles.push(rel);
       }
+      if (next.kind === 'reelArea' && result.layer?.original) {
+        const origRel = `${job.outDir}/raw/stage-${stepIndex}-${next.stage}-original.png`;
+        await savePng(outDir, origRel, result.layer.original, manifest);
+        rawFiles.push(origRel);
+      }
       rawStages.push({
         requestId, seed, stage: next.stage, kind: next.kind, ...(next.side && { side: next.side }), files: rawFiles,
       });
@@ -605,6 +617,11 @@ async function runSplitJob(
       stepIndex++;
     } catch (error) {
       if (error instanceof ReelAreaRefused) {
+        const refusedRel = `${job.outDir}/raw/stage-${stepIndex}-${next.stage}-refused.png`;
+        await savePng(outDir, refusedRel, await rgbaToPng(error.painted, size), manifest);
+        rawStages.push({
+          requestId, seed, stage: next.stage, kind: next.kind, ...(next.side && { side: next.side }), refused: true, files: [refusedRel],
+        });
         const again = withoutReels(planned, state.before !== undefined);
         if (again) {
           planned = again;
@@ -625,21 +642,64 @@ async function runSplitJob(
 
 async function reassembleSplitJob(outDir: string, job: SplitEvidenceJob, manifest: ComparisonManifest) {
   const rawStages = manifest.splitRaw[job.id];
-  if (!rawStages?.length) throw new Error(`No saved raw stages for ${job.id}`);
+  if (!rawStages?.length) {
+    if (manifest.splitOutcomes[job.id]?.status === 'refused') return;
+    throw new Error(`No saved raw stages for ${job.id}`);
+  }
   const conceptBytes = await readFile(join(outDir, job.conceptFile));
   const { data, info } = await sharp(conceptBytes).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   const size = { width: info.width, height: info.height };
   const concept = new Uint8Array(data.buffer, data.byteOffset, data.length);
   let state = startState(concept, size);
-  for (const stage of rawStages) {
+  for (let idx = 0; idx < rawStages.length; idx++) {
+    const stage = rawStages[idx]!;
+    if (stage.refused) {
+      if (idx === rawStages.length - 1) {
+        manifest.splitOutcomes[job.id] = {
+          status: 'refused',
+          reason: manifest.splitOutcomes[job.id]?.reason ?? 'Reel area refused',
+          files: {},
+        };
+        return;
+      }
+      continue;
+    }
     const pics: Picture[] = [];
-    for (const rel of stage.files) {
+    for (const rel of stage.files.filter(f => !f.endsWith('-original.png'))) {
       const raw = await sharp(await readFile(join(outDir, rel))).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
       pics.push({ width: raw.info.width, height: raw.info.height, pixels: new Uint8Array(raw.data.buffer, raw.data.byteOffset, raw.data.length) });
     }
     state = await applyStage(state, { stage: stage.stage, ...(stage.side && { side: stage.side }) }, concept, size, pics);
   }
   await finishSplitAssembly(outDir, job, state, concept, size, manifest);
+}
+
+function validateSplitResumeEvidence(manifest: ComparisonManifest) {
+  const jobById = new Map(manifest.splitJobs.map(j => [j.id, j]));
+  for (const [jobId, stages] of Object.entries(manifest.splitRaw)) {
+    const job = jobById.get(jobId);
+    if (!job) throw new Error(`Unexpected splitRaw job on resume: ${jobId}`);
+    for (const stage of stages) {
+      if (!stage.requestId.startsWith(`${job.id}-`)) {
+        throw new Error(`Swapped raw-stage requestId for ${jobId}: ${stage.requestId}`);
+      }
+      if (!stage.files.length) throw new Error(`Missing raw-stage files for ${jobId}`);
+      for (const rel of stage.files) {
+        if (!rel.startsWith(`${job.outDir}/raw/`) || !manifest.checksums[rel]) {
+          throw new Error(`Invalid or unverified raw-stage file for ${jobId}: ${rel}`);
+        }
+      }
+    }
+  }
+  for (const [jobId, outcome] of Object.entries(manifest.splitOutcomes)) {
+    const job = jobById.get(jobId);
+    if (!job) throw new Error(`Unexpected splitOutcomes job on resume: ${jobId}`);
+    for (const rel of Object.values(outcome.files)) {
+      if (rel && (!rel.startsWith(`${job.outDir}/`) || !manifest.checksums[rel])) {
+        throw new Error(`Invalid or unverified split outcome file for ${jobId}: ${rel}`);
+      }
+    }
+  }
 }
 
 async function verifyExistingChecksums(outDir: string, manifest: ComparisonManifest, rawOnly = false) {
@@ -677,6 +737,7 @@ if (import.meta.main) {
     const raw: unknown = JSON.parse(await readFile(manifestPath, 'utf8'));
     manifest = z.custom<ComparisonManifest>(v => typeof v === 'object' && v !== null && 'runId' in v && 'conceptJobs' in v).parse(raw);
     await verifyExistingChecksums(values.out, manifest, values.reassemble);
+    validateSplitResumeEvidence(manifest);
     const requested = planComparison({
       includeLargeOpening: values['large-opening'] || manifest.largeOpeningJobs.length > 0,
       ...(pondPrompt ? { pondPrompt } : {}),

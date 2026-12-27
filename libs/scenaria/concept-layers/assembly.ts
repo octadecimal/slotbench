@@ -616,7 +616,8 @@ export function dropCopies(concept: Rgba, size: Dimensions, foreground: Picture,
 
 /** The pixel mask of the object removed on `side` between `concept` and `edited`. */
 export function objectRemovalMask(concept: Rgba, edited: Rgba, size: Dimensions, side: 'left' | 'right') {
-  return removed(concept, edited, size, side).gone;
+  const diff = change(concept, edited, size);
+  return removed(concept, edited, size, side).gone.map((v, i) => (v && diff[i]! >= 25 ? 1 : 0));
 }
 
 /**
@@ -686,20 +687,29 @@ const fills = .0033;
 /** The lower sides where the foreground already holds something, as the app asks for one object at each. */
 export function filledSides({ width, height, pixels }: Picture) {
   const { labels } = parts(pixels.map(v => v >= 128 ? 1 : 0), { width, height });
-  const center = new Set<number>();
+  const stats = new Map<number, { total: number; left: number; right: number; reachesCenter: boolean }>();
   pixels.forEach((value, i) => {
     const label = value >= 128 ? labels[i]! : 0;
     if (!label) return;
+    let entry = stats.get(label);
+    if (!entry) {
+      entry = { total: 0, left: 0, right: 0, reachesCenter: false };
+      stats.set(label, entry);
+    }
+    entry.total++;
     const x = i % width;
-    if (x >= width * .45 && x <= width * .55) center.add(label);
+    if (x >= width * .45 && x <= width * .55) entry.reachesCenter = true;
+    const side = atSide(i, { width, height });
+    if (side) entry[side]++;
   });
   const count = { left: 0, right: 0 };
-  pixels.forEach((value, i) => {
-    const label = value >= 128 ? labels[i]! : 0;
-    if (label && center.has(label)) return;
-    const side = value >= 128 && atSide(i, { width, height });
-    if (side) count[side]++;
-  });
+  for (const entry of stats.values()) {
+    if (entry.reachesCenter) continue;
+    // Disconnected board columns or asymmetric halves mostly sit outside the side margins, unlike real side props.
+    if ((entry.left + entry.right) < 0.25 * entry.total) continue;
+    count.left += entry.left;
+    count.right += entry.right;
+  }
   return (['left', 'right'] as const).filter(side => count[side] >= fills * width * height);
 }
 

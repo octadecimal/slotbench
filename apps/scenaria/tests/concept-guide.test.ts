@@ -629,3 +629,85 @@ void test('shifted and disconnected boards keep both side removals, and Combined
   assert.equal(layers.foreground[(450 * full.width + 332) * 4 + 3], 255, 'left overlapping object inside opening preserved');
   assert.equal(layers.foreground[(450 * full.width + 820) * 4 + 3], 255, 'right overlapping object inside opening preserved');
 });
+
+void test('5-column and asymmetric disconnected boards keep side removals, and real removal stages drop 16-level board illumination', async () => {
+  const full = { width: 1152, height: 672 };
+  const fill = (rgba: Uint8Array, [x0, y0, x1, y1]: readonly [number, number, number, number], [r, g, b]: readonly [number, number, number], a = 255) => {
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+      const i = (y * full.width + x) * 4;
+      rgba[i] = r; rgba[i + 1] = g; rgba[i + 2] = b; rgba[i + 3] = a;
+    }
+  };
+  const prompt = 'A bright sunlit tropical coral reef with a pearl-inlaid frame, a cheerful sea turtle on the left and a treasure chest on the right.';
+  const words = { ...removalWords(readDirection(prompt)), concept: prompt };
+
+  const concept = new Uint8Array(full.width * full.height * 4);
+  fill(concept, [0, 0, full.width, full.height], [40, 80, 110]);
+  fill(concept, [296, 150, 856, 510], [180, 160, 120]);
+  fill(concept, [312, 166, 840, 494], [25, 35, 45]);
+  const leftProp: readonly [number, number, number, number] = [60, 340, 352, 620];
+  const rightProp: readonly [number, number, number, number] = [800, 340, 1090, 620];
+  fill(concept, leftProp, [220, 120, 40]);
+  fill(concept, rightProp, [230, 190, 50]);
+
+  const bg = new Uint8Array(concept.length);
+  fill(bg, [0, 0, full.width, full.height], [40, 80, 110]);
+  const frameLayer = new Uint8Array(concept.length);
+  fill(frameLayer, [296, 150, 856, 510], [180, 160, 120]);
+  fill(frameLayer, [312, 166, 840, 494], [0, 0, 0], 0);
+
+  // 1. 5-column disconnected board at guide opening -> keeps both ['left', 'right'].
+  const fiveCols = new Uint8Array(concept.length);
+  for (let c = 0; c < 5; c++) {
+    const x0 = 312 + c * 106;
+    fill(fiveCols, [x0, 166, x0 + 96, 494], [25, 35, 45]);
+  }
+  let p5 = planStages('combined', words);
+  const s5 = await applyStage(startState(concept, full), p5[0]!, concept, full, [
+    { ...full, pixels: concept }, { ...full, pixels: bg }, { ...full, pixels: frameLayer }, { ...full, pixels: fiveCols },
+  ]);
+  p5 = stagesLeft(p5, s5);
+  assert.deepEqual(p5.filter(s => s.stage === 'objects').map(s => s.side), ['left', 'right']);
+
+  // 2. Asymmetric two-piece board (left piece stops before center) -> keeps ['left', 'right'].
+  const asym = new Uint8Array(concept.length);
+  fill(asym, [312, 166, 480, 494], [25, 35, 45]);
+  fill(asym, [500, 166, 840, 494], [25, 35, 45]);
+  let pa = planStages('combined', words);
+  const sa = await applyStage(startState(concept, full), pa[0]!, concept, full, [
+    { ...full, pixels: concept }, { ...full, pixels: bg }, { ...full, pixels: frameLayer }, { ...full, pixels: asym },
+  ]);
+  pa = stagesLeft(pa, sa);
+  assert.deepEqual(pa.filter(s => s.stage === 'objects').map(s => s.side), ['left', 'right']);
+
+  // 3. Real removal stages with +16 illumination on board -> illuminated board pixels NOT retained in Foreground.
+  const cGlow = concept.slice();
+  fill(cGlow, [360, 260, 440, 380], [41, 51, 61]); // +16 illumination on board
+  const boardAndGlow = new Uint8Array(concept.length);
+  fill(boardAndGlow, [312, 166, 840, 494], [25, 35, 45]);
+  fill(boardAndGlow, [360, 260, 440, 380], [41, 51, 61]);
+  fill(boardAndGlow, leftProp, [220, 120, 40]);
+  fill(boardAndGlow, rightProp, [230, 190, 50]);
+
+  let pg = planStages('combined', words);
+  let sg = await applyStage(startState(cGlow, full), pg[0]!, cGlow, full, [
+    { ...full, pixels: cGlow }, { ...full, pixels: bg }, { ...full, pixels: frameLayer }, { ...full, pixels: boardAndGlow },
+  ]);
+  pg = stagesLeft(pg, sg);
+  const noLeftGlow = cGlow.slice();
+  fill(noLeftGlow, [60, 340, 312, 620], [40, 80, 110]);
+  fill(noLeftGlow, [312, 340, 352, 620], [25, 35, 45]);
+  fill(noLeftGlow, [360, 260, 440, 380], [25, 35, 45]); // illumination cleared when lantern removed
+  sg = await applyStage(sg, pg[0]!, cGlow, full, [{ ...full, pixels: noLeftGlow }]);
+  pg = stagesLeft(pg, sg);
+  const noRight = cGlow.slice();
+  fill(noRight, [840, 340, 1090, 620], [40, 80, 110]);
+  fill(noRight, [800, 340, 840, 620], [25, 35, 45]);
+  sg = await applyStage(sg, pg[0]!, cGlow, full, [{ ...full, pixels: noRight }]);
+  pg = stagesLeft(pg, sg);
+  const reelMask = new Uint8Array(concept.length); fill(reelMask, [312, 166, 840, 494], [255, 255, 255]);
+  sg = await applyStage(sg, pg[0]!, cGlow, full, [{ ...full, pixels: reelMask }]);
+  const { layers } = assembleLayers(sg, cGlow, full);
+  assert.equal(layers.foreground[(320 * full.width + 400) * 4 + 3], 0, 'illuminated board pixels must not stay in Foreground');
+  assert.equal(layers.foreground[(450 * full.width + 332) * 4 + 3], 255, 'left overlapping prop preserved');
+});

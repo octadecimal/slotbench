@@ -251,6 +251,27 @@ void test('Windows CLI child process runs full 24 concepts, 9 splits, and 6 larg
   await exec(process.execPath, ['tools/trial-concept-guide.ts', '--out', outDir.path, '--pond-prompt-file', promptFile, '--large-opening', '--reassemble']);
   assert.ok(existsSync(join(outDir.path, 'splits', 'sunlit-reef', 'combined', 'assembled.png')));
 
+  // Verify true original reel painting was saved separately from processed mask, and one-pass flags limitation.
+  const fullManifest = z.looseObject({
+    splitRaw: z.record(z.string(), z.array(z.looseObject({ stage: z.string(), files: z.array(z.string()), refused: z.boolean().optional() }))),
+    splitOutcomes: z.record(z.string(), z.looseObject({ status: z.string(), flags: z.array(z.string()).optional() })),
+  }).parse(JSON.parse(readFileSync(join(outDir.path, 'manifest.json'), 'utf8')));
+  const reefOnePass = fullManifest.splitOutcomes['sunlit-reef-26126101-one-pass'];
+  assert.ok(reefOnePass?.flags?.some(f => /One pass/i.test(f)), 'one-pass should flag overlap limitation');
+  const combinedRaw = fullManifest.splitRaw['sunlit-reef-26126101-combined'] ?? [];
+  const reelRaw = combinedRaw.find(s => s.stage === 'reels');
+  assert.ok(reelRaw?.files.some(f => f.includes('original')), 'must save true original reel painting');
+
+  // Verify swapped raw-stage evidence is rejected on resume.
+  const swappedDir = mkdtempDisposableSync(join(tmpdir(), 'scenaria-cli-swap-'));
+  t.after(() => swappedDir.remove());
+  const swappedManifest = z.looseObject({
+    splitRaw: z.record(z.string(), z.array(z.looseObject({ requestId: z.string(), stage: z.string(), files: z.array(z.string()) }))),
+  }).parse(JSON.parse(readFileSync(join(outDir.path, 'manifest.json'), 'utf8')));
+  swappedManifest.splitRaw['sunlit-reef-26126101-combined'] = swappedManifest.splitRaw['moonlit-canyon-26126101-combined']!;
+  writeFileSync(join(swappedDir.path, 'manifest.json'), JSON.stringify(swappedManifest));
+  await assert.rejects(exec(process.execPath, ['tools/trial-concept-guide.ts', '--out', swappedDir.path, '--pond-prompt-file', promptFile, '--reassemble']));
+
   // Resume must reject a stale manifest whose saved instructions/games differ from the requested plan.
   const staleDir = mkdtempDisposableSync(join(tmpdir(), 'scenaria-cli-stale-'));
   t.after(() => staleDir.remove());
@@ -262,6 +283,24 @@ void test('Windows CLI child process runs full 24 concepts, 9 splits, and 6 larg
   staleManifest.checksums = {};
   writeFileSync(join(staleDir.path, 'manifest.json'), JSON.stringify(staleManifest));
   await assert.rejects(exec(process.execPath, ['tools/trial-concept-guide.ts', '--origin', origin, '--out', staleDir.path, '--pond-prompt-file', promptFile]));
+
+  // Mixed refusal during offline --reassemble preserves the refused split and continues rebuilding remaining splits.
+  const mixedManifest = z.looseObject({
+    splitRaw: z.record(z.string(), z.array(z.looseObject({ requestId: z.string(), stage: z.string(), files: z.array(z.string()), refused: z.boolean().optional() }))),
+    splitOutcomes: z.record(z.string(), z.looseObject({ status: z.string(), reason: z.string().optional(), files: z.record(z.string(), z.string()) })),
+  }).parse(JSON.parse(readFileSync(join(outDir.path, 'manifest.json'), 'utf8')));
+  const refusedId = 'moonlit-canyon-26126101-combined';
+  mixedManifest.splitRaw[refusedId] = [{ ...mixedManifest.splitRaw[refusedId]![0]!, refused: true, files: [mixedManifest.splitRaw[refusedId]![0]!.files[0]!] }];
+  mixedManifest.splitOutcomes[refusedId] = { status: 'refused', reason: 'Simulated refusal', files: {} };
+  writeFileSync(join(outDir.path, 'manifest.json'), JSON.stringify(mixedManifest));
+  rmSync(join(outDir.path, 'splits', 'sunlit-reef', 'combined', 'assembled.png'));
+  await exec(process.execPath, ['tools/trial-concept-guide.ts', '--out', outDir.path, '--pond-prompt-file', promptFile, '--large-opening', '--reassemble']);
+  const afterMixed = z.object({
+    splitOutcomes: z.record(z.string(), z.object({ status: z.string() })),
+  }).parse(JSON.parse(readFileSync(join(outDir.path, 'manifest.json'), 'utf8')));
+  assert.equal(afterMixed.splitOutcomes[refusedId]?.status, 'refused');
+  assert.equal(afterMixed.splitOutcomes['sunlit-reef-26126101-combined']?.status, 'completed');
+  assert.ok(existsSync(join(outDir.path, 'splits', 'sunlit-reef', 'combined', 'assembled.png')));
 
   // 4. A failed split stage records status 'failed' and continues running remaining splits.
   const failDir = mkdtempDisposableSync(join(tmpdir(), 'scenaria-cli-fail-'));
