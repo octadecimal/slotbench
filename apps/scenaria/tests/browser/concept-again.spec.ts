@@ -166,7 +166,7 @@ test('shows server 400 refusal reason on both pages and deduplicates rapid secon
     fail400 = false;
     requestIds.length = 0;
     const sceneUrl = page.url();
-    // Make an unsaved edit (hold save so controller.dirty stays true) so beforeunload prompts; Stay must re-enable retry.
+    // While unsaved changes are pending (save held), New project from this concept is disabled.
     let releaseSave!: () => void;
     const saveHeld = new Promise<void>(resolve => { releaseSave = resolve; });
     await page.route('**/scene/commands', async route => {
@@ -175,15 +175,12 @@ test('shows server 400 refusal reason on both pages and deduplicates rapid secon
     });
     await page.locator('.workbench-layers button', { hasText: 'Background' }).click();
     await button(page, 'Hide').click();
-    page.once('dialog', dialog => dialog.dismiss());
-    await sceneBtn.click();
-    await expect.poll(() => requestIds.length).toBe(1);
-    await expect(sceneBtn).toBeEnabled();
+    await expect(sceneBtn).toBeDisabled();
     releaseSave();
     await page.unroute('**/scene/commands');
+    await expect(sceneBtn).toBeEnabled();
 
-    // Retry after Stay: accept leave prompt if still dirty, hold navigation, select Background, and verify button stays disabled.
-    page.once('dialog', dialog => dialog.accept());
+    // Hold navigation, select another layer, then select Background and verify button stays disabled with no duplicate POST.
     await page.route(/\/project\//, async route => {
       if (route.request().isNavigationRequest() && route.request().url() !== sceneUrl) {
         await new Promise(resolve => setTimeout(resolve, 600));
@@ -197,12 +194,19 @@ test('shows server 400 refusal reason on both pages and deduplicates rapid secon
         const res = await origFetch(...args);
         if (typeof args[0] === 'string' && args[0].endsWith('/concepts/project') && res.status === 201) {
           setTimeout(() => {
-            const bg = [...document.querySelectorAll<HTMLButtonElement>('.workbench-layers button')].find(b => b.textContent?.trim() === 'Background');
-            bg?.click();
+            const layers = [...document.querySelectorAll<HTMLButtonElement>('.workbench-layers button')];
+            const foreground = layers.find(b => b.textContent?.startsWith('Foreground'));
+            const bg = layers.find(b => b.textContent?.startsWith('Background'));
+            if (!foreground || !bg) throw new Error('Expected Foreground and Background layer buttons');
+            foreground.click();
+            bg.click();
             setTimeout(() => {
               const btn = [...document.querySelectorAll('button')].find(b => b.textContent?.trim() === 'New project from this concept');
               if (btn) {
-                sessionStorage.setItem('__sampledScene', JSON.stringify({ disabled: btn.disabled }));
+                sessionStorage.setItem('__sampledScene', JSON.stringify({
+                  disabled: btn.disabled,
+                  bgSelected: bg.getAttribute('aria-pressed'),
+                }));
                 btn.click();
               }
             }, 50);
@@ -214,9 +218,11 @@ test('shows server 400 refusal reason on both pages and deduplicates rapid secon
     await sceneBtn.click();
     await page.waitForURL(url => url.href !== sceneUrl);
     await page.unroute(/\/project\//);
-    expect(JSON.parse(await page.evaluate(() => sessionStorage.getItem('__sampledScene') ?? 'null'))).toEqual({ disabled: true });
-    expect(new Set(requestIds).size).toBe(1);
-    expect(requestIds).toHaveLength(2);
+    expect(JSON.parse(await page.evaluate(() => sessionStorage.getItem('__sampledScene') ?? 'null'))).toEqual({
+      disabled: true,
+      bgSelected: 'true',
+    });
+    expect(requestIds).toHaveLength(1);
   } finally {
     await stack.close();
   }
