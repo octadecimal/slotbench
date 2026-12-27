@@ -822,6 +822,13 @@ h2[tabindex="-1"]:focus {
   }
 }
 
+/* The brand and the verifier link share the narrowest phones. */
+@media (max-width: 360px) {
+  .sign-in-top .sign-in-verify-link {
+    padding-inline: var(--space-8);
+  }
+}
+
 .studio-sign-out-alert {
   padding-top: var(--space-12);
 }
