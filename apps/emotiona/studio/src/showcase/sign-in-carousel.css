@@ -50,10 +50,14 @@
   padding: 14px 18px;
   opacity: 0;
   transform: translateY(8px);
+  transition: none;
+  pointer-events: none;
+}
+
+.car-slide:is(.on, .leaving) {
   transition:
     opacity 0.45s ease,
     transform 0.45s ease;
-  pointer-events: none;
 }
 
 .car-slide.on {
@@ -205,20 +209,27 @@
   box-shadow: 0 4px 14px var(--color-shadow);
 }
 
-.sign-in-carousel:not(.is-stopped) .car-slide.on .car-rl-s {
+.sign-in-carousel:not(.is-stopped) .car-slide:is(.on, .leaving) .car-rl-s {
   animation: car-rspin 1.3s cubic-bezier(0.16, 0.84, 0.3, 1) both;
   animation-delay: calc(var(--i) * 0.16s);
 }
 
-.sign-in-carousel:not(.is-stopped) .car-slide.on .car-rl .ui-tile.w {
+.sign-in-carousel:not(.is-stopped)
+  .car-slide:is(.on, .leaving)
+  .car-rl
+  .ui-tile.w {
   animation: car-winon 0.45s 2.1s both;
 }
 
-.sign-in-carousel:not(.is-stopped) .car-slide.on .car-rl .ui-tile.d svg {
+.sign-in-carousel:not(.is-stopped)
+  .car-slide:is(.on, .leaving)
+  .car-rl
+  .ui-tile.d
+  svg {
   animation: car-dimon 0.45s 2.1s both;
 }
 
-.sign-in-carousel:not(.is-stopped) .car-slide.on .car-rl-pill {
+.sign-in-carousel:not(.is-stopped) .car-slide:is(.on, .leaving) .car-rl-pill {
   animation: car-pillpop 0.4s 2.35s both;
 }
 
@@ -308,23 +319,23 @@
   font-weight: var(--font-weight-medium);
 }
 
-.sign-in-carousel:not(.is-stopped) .car-slide.on .car-tstack i {
+.sign-in-carousel:not(.is-stopped) .car-slide:is(.on, .leaving) .car-tstack i {
   animation: car-tgrow 5s both;
 }
 
-.sign-in-carousel:not(.is-stopped) .car-slide.on .car-ttrack i {
+.sign-in-carousel:not(.is-stopped) .car-slide:is(.on, .leaving) .car-ttrack i {
   animation: car-tfill 5s both;
 }
 
-.sign-in-carousel:not(.is-stopped) .car-slide.on .car-ttrack u {
+.sign-in-carousel:not(.is-stopped) .car-slide:is(.on, .leaving) .car-ttrack u {
   animation: car-tthumb 5s both;
 }
 
-.sign-in-carousel:not(.is-stopped) .car-slide.on .car-tval s {
+.sign-in-carousel:not(.is-stopped) .car-slide:is(.on, .leaving) .car-tval s {
   animation: car-tvout 5s both;
 }
 
-.sign-in-carousel:not(.is-stopped) .car-slide.on .car-tval em {
+.sign-in-carousel:not(.is-stopped) .car-slide:is(.on, .leaving) .car-tval em {
   animation: car-tvin 5s both;
 }
 
@@ -378,11 +389,14 @@
   fill: var(--color-muted);
 }
 
-.sign-in-carousel:not(.is-stopped) .car-slide.on .car-helix-g {
+.sign-in-carousel:not(.is-stopped) .car-slide:is(.on, .leaving) .car-helix-g {
   animation: car-helix 4s linear infinite;
 }
 
-.sign-in-carousel:not(.is-stopped) .car-slide.on .car-helix line.mut {
+.sign-in-carousel:not(.is-stopped)
+  .car-slide:is(.on, .leaving)
+  .car-helix
+  line.mut {
   animation: car-mutp 1.6s ease-in-out infinite;
   animation-delay: calc(var(--i) * 0.3s);
 }
@@ -432,7 +446,10 @@
   opacity: 1;
 }
 
-.sign-in-carousel:not(.is-stopped) .car-slide.on .car-genes i.mu {
+.sign-in-carousel:not(.is-stopped)
+  .car-slide:is(.on, .leaving)
+  .car-genes
+  i.mu {
   animation: car-gmut 2.6s ease-in-out infinite;
   animation-delay: calc(var(--i) * 0.5s + 0.6s);
 }
@@ -496,11 +513,11 @@
   background: var(--color-foreground);
 }
 
-.sign-in-carousel:not(.is-stopped) .car-slide.on .car-fillup {
+.sign-in-carousel:not(.is-stopped) .car-slide:is(.on, .leaving) .car-fillup {
   animation: car-fillup 1.8s ease-out;
 }
 
-.sign-in-carousel:not(.is-stopped) .car-slide.on .car-seed {
+.sign-in-carousel:not(.is-stopped) .car-slide:is(.on, .leaving) .car-seed {
   animation: car-seeddrop 1.15s cubic-bezier(0.5, 0, 0.9, 0.6) infinite;
   animation-delay: var(--d);
 }
@@ -531,7 +548,7 @@
   box-shadow: none;
 }
 
-.sign-in-carousel:not(.is-stopped) .car-slide.on .car-matrix i {
+.sign-in-carousel:not(.is-stopped) .car-slide:is(.on, .leaving) .car-matrix i {
   animation: car-cellin 0.35s both;
   animation-delay: calc(var(--i) * 70ms + 0.3s);
 }
@@ -554,7 +571,7 @@
   background: var(--color-action);
 }
 
-.sign-in-carousel:not(.is-stopped) .car-slide.on .car-gen-prog {
+.sign-in-carousel:not(.is-stopped) .car-slide:is(.on, .leaving) .car-gen-prog {
   animation: car-growx 3.6s ease-out both;
 }
 
@@ -612,17 +629,20 @@
   stroke-dashoffset: 0;
 }
 
-.sign-in-carousel:not(.is-stopped) .car-slide.on .car-xrow {
+.sign-in-carousel:not(.is-stopped) .car-slide:is(.on, .leaving) .car-xrow {
   animation: car-xin 0.4s both;
   animation-delay: calc(var(--i) * 0.55s + 0.2s);
 }
 
-.sign-in-carousel:not(.is-stopped) .car-slide.on .car-tick circle {
+.sign-in-carousel:not(.is-stopped)
+  .car-slide:is(.on, .leaving)
+  .car-tick
+  circle {
   animation: car-xcirc 0.5s both;
   animation-delay: calc(var(--i) * 0.55s + 0.2s);
 }
 
-.sign-in-carousel:not(.is-stopped) .car-slide.on .car-tick path {
+.sign-in-carousel:not(.is-stopped) .car-slide:is(.on, .leaving) .car-tick path {
   animation: car-xtick 0.3s both;
   animation-delay: calc(var(--i) * 0.55s + 0.6s);
 }
@@ -659,7 +679,10 @@
   background: var(--color-line-strong);
 }
 
-.sign-in-carousel:not(.is-stopped) .car-slide.on .car-replay > * {
+.sign-in-carousel:not(.is-stopped)
+  .car-slide:is(.on, .leaving)
+  .car-replay
+  > * {
   animation: car-xin 0.35s both;
   animation-delay: calc(var(--i) * 0.4s + 2s);
 }
