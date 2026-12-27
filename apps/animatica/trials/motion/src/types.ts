@@ -110,6 +110,7 @@ export type CaseRecord = {
   taskKind: "generate" | "change" | "joints" | "pair-diff";
   modelId: string;
   modelFileHash: string;
+  modelFileHashes?: readonly { path: string; sha256: string }[] | undefined;
   modelSettings: ModelSettings;
   way?: GenerationWay | undefined;
   caseId?: string | undefined;

@@ -1,3 +1,4 @@
+import { execSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   appendFileSync,
@@ -231,6 +232,7 @@ export async function getOrComputeModelHash(args: {
   modelPath: string;
   cachePath: string;
   expectedSha256?: string;
+  requireCached?: boolean;
 }): Promise<string> {
   const st = statSync(args.modelPath);
   const cache = existsSync(args.cachePath)
@@ -251,6 +253,12 @@ export async function getOrComputeModelHash(args: {
       );
     }
     return existing.sha256;
+  }
+
+  if (args.requireCached) {
+    throw new Error(
+      `Cached SHA-256 missing or stale for ${args.modelPath} in ${args.cachePath}; refusing to hash during cold run. Run --hash-models first.`,
+    );
   }
 
   const sha256 = await sha256File(args.modelPath);
@@ -339,6 +347,7 @@ export type ModelResponse = {
 export type ModelProvider = {
   id: string;
   modelFileHash: string;
+  modelFileHashes?: readonly { path: string; sha256: string }[] | undefined;
   modelSettings: ModelSettings;
   checkHealth?: () => Promise<boolean>;
   complete(args: {
@@ -413,19 +422,13 @@ export async function verifyLlamaServerState(args: {
   const reasoningBudget = parsedProps.success
     ? parsedProps.data.default_generation_settings?.params?.reasoning_budget
     : undefined;
-  const logReasoningOff =
-    /--reasoning\s+off/i.test(args.logText) ||
-    args.modelSettings.serverArgs?.includes("--reasoning") === true;
   const thinkingOff =
     !args.modelSettings.thinking &&
-    (reasoningBudget === 0 || reasoningBudget === undefined) &&
-    (logReasoningOff ||
-      args.modelSettings.serverArgs?.includes("off") === true ||
-      reasoningBudget === 0);
+    (reasoningBudget === 0 || reasoningBudget === undefined);
 
   if (
     !args.modelSettings.thinking &&
-    reasoningBudget !== undefined &&
+    typeof reasoningBudget === "number" &&
     reasoningBudget !== 0
   ) {
     throw new Error(
@@ -434,6 +437,69 @@ export async function verifyLlamaServerState(args: {
   }
 
   return { thinkingOff, offloadedLayers, props };
+}
+
+export type ThinkingProbeResult = {
+  passed: boolean;
+  content: string;
+  reasoningContent: string;
+  finishReason: string;
+};
+
+export async function probeThinkingOff(args: {
+  baseUrl: string;
+  modelId: string;
+  modelSettings: ModelSettings;
+}): Promise<ThinkingProbeResult> {
+  const res = await fetch(`${args.baseUrl}/v1/chat/completions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(30_000),
+    body: JSON.stringify({
+      model: args.modelId,
+      seed: 7999,
+      temperature: 0,
+      max_tokens: 32,
+      chat_template_kwargs: { enable_thinking: args.modelSettings.thinking },
+      messages: [
+        { role: "user", content: "Reply with the single word: ready." },
+      ],
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`Thinking probe HTTP ${res.status}: ${await res.text()}`);
+  }
+  const ProbeSchema = z.object({
+    choices: z
+      .array(
+        z.object({
+          finish_reason: z.string().optional(),
+          message: z
+            .object({
+              content: z.string().optional(),
+              reasoning_content: z.string().optional(),
+            })
+            .optional(),
+        }),
+      )
+      .optional(),
+  });
+  const data = ProbeSchema.parse(await res.json());
+  const first = data.choices?.[0];
+  const content = first?.message?.content ?? "";
+  const reasoningContent = first?.message?.reasoning_content ?? "";
+  const finishReason = first?.finish_reason ?? "unknown";
+  const passed =
+    content.trim().length > 0 &&
+    reasoningContent.trim().length === 0 &&
+    !/<think>/i.test(content) &&
+    finishReason === "stop";
+  if (!passed) {
+    throw new Error(
+      `Thinking-off probe failed for ${args.modelId}: content=${JSON.stringify(content)}, reasoning_content=${JSON.stringify(reasoningContent)}, finish_reason=${finishReason}`,
+    );
+  }
+  return { passed, content, reasoningContent, finishReason };
 }
 
 export function createFakeProvider(
@@ -666,25 +732,36 @@ export function createFakeProvider(
 export async function createLlamaProvider(args: {
   modelId: string;
   modelPath: string;
+  extraModelPaths?: readonly string[];
   modelFileHash?: string;
   hashCachePath?: string;
   expectedSha256?: string;
+  requireCachedHash?: boolean;
   baseUrl?: string;
   modelSettings?: ModelSettings;
 }): Promise<ModelProvider> {
   const baseUrl = args.baseUrl ?? "http://127.0.0.1:8080";
   const modelSettings = args.modelSettings ?? DEFAULT_MODEL_SETTINGS;
+  const resolveHash = async (p: string, expected?: string) =>
+    args.hashCachePath
+      ? await getOrComputeModelHash({
+          modelPath: p,
+          cachePath: args.hashCachePath,
+          ...(expected ? { expectedSha256: expected } : {}),
+          ...(args.requireCachedHash ? { requireCached: true } : {}),
+        })
+      : await (async () => {
+          if (args.requireCachedHash) {
+            throw new Error(
+              `requireCachedHash=true requires hashCachePath for ${p}`,
+            );
+          }
+          return sha256File(p);
+        })();
+
   const modelFileHash =
     args.modelFileHash ??
-    (args.hashCachePath
-      ? await getOrComputeModelHash({
-          modelPath: args.modelPath,
-          cachePath: args.hashCachePath,
-          ...(args.expectedSha256
-            ? { expectedSha256: args.expectedSha256 }
-            : {}),
-        })
-      : await sha256File(args.modelPath));
+    (await resolveHash(args.modelPath, args.expectedSha256));
   if (
     args.expectedSha256 &&
     modelFileHash.toLowerCase() !== args.expectedSha256.toLowerCase()
@@ -693,10 +770,20 @@ export async function createLlamaProvider(args: {
       `Model SHA-256 mismatch for ${args.modelPath}: got ${modelFileHash}, expected ${args.expectedSha256}`,
     );
   }
+  const modelFileHashes: { path: string; sha256: string }[] = [
+    { path: args.modelPath, sha256: modelFileHash },
+  ];
+  for (const extraPath of args.extraModelPaths ?? []) {
+    modelFileHashes.push({
+      path: extraPath,
+      sha256: await resolveHash(extraPath),
+    });
+  }
 
   return {
     id: args.modelId,
     modelFileHash,
+    modelFileHashes,
     modelSettings,
     async checkHealth() {
       try {
@@ -806,6 +893,9 @@ const CaseRecordSchema = z.object({
   taskKind: z.enum(["generate", "change", "joints", "pair-diff"]),
   modelId: z.string(),
   modelFileHash: z.string(),
+  modelFileHashes: z
+    .array(z.object({ path: z.string(), sha256: z.string() }))
+    .optional(),
   modelSettings: ModelSettingsSchema,
   way: z.enum(["direct", "moves"]).optional(),
   caseId: z.string().optional(),
@@ -1186,6 +1276,9 @@ export async function runTrial(options: RunOptions): Promise<RunSummary> {
         taskKind: task.taskKind,
         modelId: options.provider.id,
         modelFileHash: options.provider.modelFileHash,
+        ...(options.provider.modelFileHashes
+          ? { modelFileHashes: options.provider.modelFileHashes }
+          : {}),
         modelSettings: options.provider.modelSettings,
         ...(task.way ? { way: task.way } : {}),
         ...(task.caseId ? { caseId: task.caseId } : {}),
@@ -1290,42 +1383,10 @@ export function writeBlindPairStatementsFile(
   return outPath;
 }
 
-async function resolveComfyCheckpoint(
-  comfyUrl: string,
-  explicit?: string,
-): Promise<string> {
-  if (explicit) return explicit;
-  const res = await fetch(`${comfyUrl}/object_info/CheckpointLoaderSimple`, {
-    signal: AbortSignal.timeout(5000),
-  });
-  if (!res.ok) {
-    throw new Error(
-      `ComfyUI /object_info/CheckpointLoaderSimple failed: HTTP ${res.status}`,
-    );
-  }
-  const InfoSchema = z.object({
-    CheckpointLoaderSimple: z.object({
-      input: z.object({
-        required: z.object({
-          ckpt_name: z.tuple([z.array(z.string())]).rest(z.unknown()),
-        }),
-      }),
-    }),
-  });
-  const parsed = InfoSchema.parse(await res.json());
-  const first = parsed.CheckpointLoaderSimple.input.required.ckpt_name[0][0];
-  if (!first) {
-    throw new Error(
-      "ComfyUI has no checkpoints available in CheckpointLoaderSimple",
-    );
-  }
-  return first;
-}
-
 async function queueAndWaitComfyJob(
   comfyUrl: string,
   checkpoint: string,
-  timeoutMs = 120_000,
+  timeoutMs = 300_000,
 ): Promise<string> {
   const workflow = {
     "1": {
@@ -1393,14 +1454,26 @@ async function queueAndWaitComfyJob(
           z
             .object({
               status: z
-                .object({ completed: z.boolean().optional() })
+                .object({
+                  completed: z.boolean().optional(),
+                  status_str: z.string().optional(),
+                  messages: z.array(z.unknown()).optional(),
+                })
                 .optional(),
             })
             .passthrough(),
         )
         .parse(await histRes.json());
-      if (hist[promptId]?.status?.completed !== false && hist[promptId]) {
-        return promptId;
+      const entry = hist[promptId];
+      if (entry) {
+        if (entry.status?.status_str === "error") {
+          throw new Error(
+            `ComfyUI job ${promptId} failed: ${JSON.stringify(entry.status.messages ?? [])}`,
+          );
+        }
+        if (entry.status?.completed !== false) {
+          return promptId;
+        }
       }
     }
     await new Promise((r) => setTimeout(r, 250));
@@ -1410,8 +1483,22 @@ async function queueAndWaitComfyJob(
   );
 }
 
+function defaultQueryGpuMemoryUsedMb(): Promise<number | null> {
+  try {
+    const out = execSync(
+      "nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits",
+      { encoding: "utf8", timeout: 5000 },
+    ).trim();
+    const n = Number(out.split(/\r?\n/)[0]?.trim());
+    return Promise.resolve(Number.isFinite(n) ? n : null);
+  } catch {
+    return Promise.resolve(null);
+  }
+}
+
 export type ColdBenchmarkResult = {
   checkpoint: string;
+  vramWaitMs: number;
   llamaColdMs: number;
   comfyColdMs: number;
   batchRecords: CaseRecord[];
@@ -1423,20 +1510,24 @@ export async function runColdBenchmark(args: {
   llamaBaseUrl: string;
   modelId: string;
   modelPath: string;
+  extraModelPaths?: readonly string[];
   expectedSha256?: string;
   hashCachePath?: string;
+  requireCachedHash?: boolean;
   modelSettings: ModelSettings;
   stateDir: string;
   startLlamaServer: () => Promise<void>;
   stopLlamaServer: () => Promise<void>;
+  queryGpuMemoryUsedMb?: () => Promise<number | null>;
   requestTimeoutMs?: number;
   warmupOnly?: boolean;
   now?: () => number;
 }): Promise<ColdBenchmarkResult> {
   const now = args.now ?? Date.now;
+  const queryMem = args.queryGpuMemoryUsedMb ?? defaultQueryGpuMemoryUsedMb;
   mkdirSync(args.stateDir, { recursive: true });
 
-  // a) Check ComfyUI queue is empty and warm ComfyUI with one small picture job.
+  // a) Check ComfyUI queue is empty and warm ComfyUI with one small picture job (flux1-dev-fp8.safetensors, 300 s first load).
   const qRes = await fetch(`${args.comfyUrl}/queue`, {
     signal: AbortSignal.timeout(5000),
   });
@@ -1453,18 +1544,16 @@ export async function runColdBenchmark(args: {
     throw new Error("ComfyUI queue is not empty; refusing cold benchmark.");
   }
 
-  const checkpoint = await resolveComfyCheckpoint(
-    args.comfyUrl,
-    args.comfyCheckpoint,
-  );
-  await queueAndWaitComfyJob(args.comfyUrl, checkpoint);
+  const checkpoint = args.comfyCheckpoint ?? "flux1-dev-fp8.safetensors";
+  await queueAndWaitComfyJob(args.comfyUrl, checkpoint, 300_000);
 
   // b) Start the clock when the ComfyUI job finishes.
   const t1 = now();
+  let vramWaitMs: number;
   let llamaColdMs: number;
   let batchRecords: CaseRecord[];
   try {
-    // c) POST /free, wait for memory, start llama-server, run one complete batch of 4.
+    // c) POST /free, wait until nvidia-smi shows < 3,500 MiB (max 60 s), start llama-server, run batch of 4.
     const freeRes = await fetch(`${args.comfyUrl}/free`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1474,19 +1563,37 @@ export async function runColdBenchmark(args: {
     if (!freeRes.ok) {
       throw new Error(`ComfyUI /free failed: HTTP ${freeRes.status}`);
     }
-    const statsRes = await fetch(`${args.comfyUrl}/system_stats`, {
-      signal: AbortSignal.timeout(5000),
-    }).catch(() => null);
-    if (statsRes?.ok) {
-      await statsRes.json().catch(() => null);
+
+    const vramDeadline = Date.now() + 60_000;
+    const vramStart = now();
+    let freed = false;
+    while (Date.now() < vramDeadline) {
+      const usedMb = await queryMem();
+      if (usedMb !== null && usedMb < 3500) {
+        freed = true;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    vramWaitMs = now() - vramStart;
+    if (!freed) {
+      throw new Error(
+        `GPU memory did not drop below 3500 MiB within 60 s after ComfyUI /free`,
+      );
     }
 
     await args.startLlamaServer();
     const provider = await createLlamaProvider({
       modelId: args.modelId,
       modelPath: args.modelPath,
+      ...(args.extraModelPaths
+        ? { extraModelPaths: args.extraModelPaths }
+        : {}),
       ...(args.hashCachePath ? { hashCachePath: args.hashCachePath } : {}),
       ...(args.expectedSha256 ? { expectedSha256: args.expectedSha256 } : {}),
+      ...(args.requireCachedHash !== undefined
+        ? { requireCachedHash: args.requireCachedHash }
+        : {}),
       baseUrl: args.llamaBaseUrl,
       modelSettings: args.modelSettings,
     });
@@ -1516,7 +1623,7 @@ export async function runColdBenchmark(args: {
           batchSize: 4,
           seed: 9000 + v,
           timestamp: new Date(now()).toISOString(),
-          prompt: "warmup-lantern",
+          prompt: "warmup-fox",
           rawResponse: res.content,
           repairCount: 0,
           elapsedMs,
@@ -1551,6 +1658,7 @@ export async function runColdBenchmark(args: {
 
   const result: ColdBenchmarkResult = {
     checkpoint,
+    vramWaitMs,
     llamaColdMs,
     comfyColdMs,
     batchRecords,
@@ -1560,6 +1668,7 @@ export async function runColdBenchmark(args: {
     JSON.stringify(
       {
         checkpoint,
+        vramWaitMs,
         llamaColdMs,
         comfyColdMs,
         modelId: args.modelId,

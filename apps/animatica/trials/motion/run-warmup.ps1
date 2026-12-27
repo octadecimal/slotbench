@@ -18,16 +18,19 @@ $Models = @(
     Id = "Qwen3.5-2B"
     Path = "C:\code\animatica-models\unsloth\Qwen3.5-2B-GGUF\Qwen3.5-2B-Q4_K_M.gguf"
     Mmproj = "C:\code\animatica-models\unsloth\Qwen3.5-2B-GGUF\mmproj-F16.gguf"
+    Extra = ""
   },
   @{
     Id = "Qwen3-VL-8B-Instruct"
     Path = "C:\code\animatica-models\Qwen\Qwen3-VL-8B-Instruct-GGUF\Qwen3VL-8B-Instruct-Q4_K_M.gguf"
     Mmproj = "C:\code\animatica-models\Qwen\Qwen3-VL-8B-Instruct-GGUF\mmproj-Qwen3VL-8B-Instruct-F16.gguf"
+    Extra = ""
   },
   @{
     Id = "Qwen4-35B-A3B"
     Path = "C:\code\animatica-models\unsloth\Qwen4-35B-A3B-GGUF\UD-IQ4_XS\Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
     Mmproj = "C:\code\animatica-models\unsloth\Qwen4-35B-A3B-GGUF\mmproj-F16.gguf"
+    Extra = "C:\code\animatica-models\unsloth\Qwen4-35B-A3B-GGUF\UD-IQ4_XS\Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf"
   }
 )
 
@@ -44,7 +47,8 @@ foreach ($m in $Models) {
 
   $coldState = Join-Path $RunsDir "$($m.Id)-cold"
   Write-Host "=== Warm-up piece $piece ($($m.Id): cold benchmark both directions) ==="
-  node $CardTurn "Animatica foundation 10, warmup piece $piece" 15 30 -- node $DistCli --provider llama --model $m.Id --model-path $m.Path --mmproj-path $m.Mmproj --hash-cache $HashCache --cold-benchmark --warmup-only --state-dir $coldState
+  $extraArg = if ($m.Extra) { @("--extra-model-paths", $m.Extra) } else { @() }
+  node $CardTurn "Animatica foundation 10, warmup piece $piece" 15 30 -- node $DistCli --provider llama --model $m.Id --model-path $m.Path --mmproj-path $m.Mmproj @extraArg --hash-cache $HashCache --cold-benchmark --warmup-only --state-dir $coldState
   if ($LASTEXITCODE -ne 0) {
     throw "Warm-up piece $piece failed with exit code $LASTEXITCODE"
   }

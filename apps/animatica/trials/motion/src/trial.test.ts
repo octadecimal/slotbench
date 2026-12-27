@@ -25,6 +25,7 @@ import {
   handoffAndLoadModel,
   loadCompletedRecords,
   normalizeTextForHash,
+  probeThinkingOff,
   runColdBenchmark,
   runTrial,
   sha256File,
@@ -751,6 +752,7 @@ describe("Runner: images, real SHA-256, clocks, failures, and freeze hash", () =
         res.end(
           JSON.stringify({
             default_generation_settings: { params: { reasoning_budget: 0 } },
+            unknown_extra_field: "allowed",
             n_gpu_layers: 41,
           }),
         );
@@ -816,6 +818,14 @@ describe("Runner: images, real SHA-256, clocks, failures, and freeze hash", () =
         jsonSchema: { type: "object" },
       });
       expect(sawThinkingFalse).toBe(true);
+
+      const probe = await probeThinkingOff({
+        baseUrl: `http://127.0.0.1:${port}`,
+        modelId: "Qwen4-35B-A3B",
+        modelSettings: { ...q4Settings, serverArgs: args },
+      });
+      expect(probe.passed).toBe(true);
+      expect(probe.finishReason).toBe("stop");
     } finally {
       srv.close();
       rmSync(dir, { recursive: true, force: true });
@@ -883,9 +893,13 @@ describe("Runner: images, real SHA-256, clocks, failures, and freeze hash", () =
   it("measures cold benchmark in both directions with stand-ins and stops server in finally", async () => {
     const dir = mkdtempSync(join(tmpdir(), "motion-cold-"));
     const mFile = join(dir, "m.gguf");
+    const mmprojFile = join(dir, "mmproj.gguf");
+    const cachePath = join(dir, "hashes.json");
     writeFileSync(mFile, "weights");
+    writeFileSync(mmprojFile, "mmproj");
     const events: string[] = [];
     let promptCounter = 0;
+    let memCalls = 0;
 
     const comfy = createServer((req, res) => {
       if (req.url === "/queue") {
@@ -972,11 +986,27 @@ describe("Runner: images, real SHA-256, clocks, failures, and freeze hash", () =
     const lPort = typeof lAddr === "object" && lAddr ? lAddr.port : 0;
     let tick = 1000;
     try {
+      // Cold run must refuse when cache is missing.
+      await expect(
+        getOrComputeModelHash({
+          modelPath: mFile,
+          cachePath,
+          requireCached: true,
+        }),
+      ).rejects.toThrow(/run --hash-models first/i);
+
+      // Pre-hash files before cold run.
+      await getOrComputeModelHash({ modelPath: mFile, cachePath });
+      await getOrComputeModelHash({ modelPath: mmprojFile, cachePath });
+
       const bench = await runColdBenchmark({
         comfyUrl: `http://127.0.0.1:${cPort}`,
         llamaBaseUrl: `http://127.0.0.1:${lPort}`,
         modelId: "Qwen3.5-2B",
         modelPath: mFile,
+        extraModelPaths: [mmprojFile],
+        hashCachePath: cachePath,
+        requireCachedHash: true,
         modelSettings: DEFAULT_MODEL_SETTINGS,
         stateDir: dir,
         startLlamaServer: () => {
@@ -987,10 +1017,16 @@ describe("Runner: images, real SHA-256, clocks, failures, and freeze hash", () =
           events.push("llama:stop");
           return Promise.resolve();
         },
+        queryGpuMemoryUsedMb: () => {
+          memCalls++;
+          return Promise.resolve(memCalls === 1 ? 8000 : 1200);
+        },
         now: () => (tick += 250),
       });
-      expect(bench.checkpoint).toBe("sdxl_test.safetensors");
+      expect(bench.checkpoint).toBe("flux1-dev-fp8.safetensors");
+      expect(bench.vramWaitMs).toBeGreaterThanOrEqual(0);
       expect(bench.batchRecords).toHaveLength(4);
+      expect(bench.batchRecords[0]?.modelFileHashes).toHaveLength(2);
       expect(bench.llamaColdMs).toBeGreaterThan(0);
       expect(bench.comfyColdMs).toBeGreaterThan(0);
       expect(events).toEqual([

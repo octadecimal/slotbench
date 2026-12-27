@@ -8,7 +8,9 @@ import {
   createFakeProvider,
   createLlamaProvider,
   getModelSettingsForModel,
+  getOrComputeModelHash,
   handoffAndLoadModel,
+  probeThinkingOff,
   runColdBenchmark,
   runTrial,
   verifyLlamaServerState,
@@ -21,8 +23,10 @@ const { values } = parseArgs({
     model: { type: "string", default: "fake-model-v1" },
     "model-path": { type: "string", default: "" },
     "mmproj-path": { type: "string", default: "" },
+    "extra-model-paths": { type: "string", default: "" },
     "expected-sha256": { type: "string" },
     "hash-cache": { type: "string" },
+    "hash-models": { type: "boolean", default: false },
     "base-url": { type: "string", default: "http://127.0.0.1:8080" },
     "comfy-url": { type: "string", default: "http://127.0.0.1:8188" },
     "comfy-checkpoint": { type: "string" },
@@ -147,9 +151,16 @@ async function startServer(): Promise<void> {
     logText: serverLog,
     modelSettings,
   });
+  const thinkingCheck = !modelSettings.thinking
+    ? await probeThinkingOff({
+        baseUrl: values["base-url"],
+        modelId: values.model,
+        modelSettings,
+      })
+    : null;
   writeFileSync(
     join(values["state-dir"], "server-props.json"),
-    JSON.stringify(verification, null, 2),
+    JSON.stringify({ ...verification, thinkingCheck }, null, 2),
     "utf8",
   );
 }
@@ -191,7 +202,62 @@ process.on("SIGTERM", () => {
 const turnStartMs = Date.now();
 
 try {
-  if (values["cold-benchmark"]) {
+  const extraModelPaths = [
+    ...(values["mmproj-path"] ? [values["mmproj-path"]] : []),
+    ...values["extra-model-paths"].split(",").filter(Boolean),
+  ];
+
+  if (values["hash-models"]) {
+    const cachePath =
+      values["hash-cache"] ?? join(values["state-dir"], "model-hashes.json");
+    const approvedFiles = [
+      {
+        path: "C:/code/animatica-models/unsloth/Qwen3.5-2B-GGUF/Qwen3.5-2B-Q4_K_M.gguf",
+        expectedSha256:
+          "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
+      },
+      {
+        path: "C:/code/animatica-models/unsloth/Qwen3.5-2B-GGUF/mmproj-F16.gguf",
+        expectedSha256:
+          "7035e9cb8d7c6a9681d07eef9a364783e86ea4cd73faab2eabb4f43a101830c7",
+      },
+      {
+        path: "C:/code/animatica-models/Qwen/Qwen3-VL-8B-Instruct-GGUF/Qwen3VL-8B-Instruct-Q4_K_M.gguf",
+        expectedSha256:
+          "67d1659bfe71b89d50b45a4ad1a9e5b997e5bb16ce5da66a6a6167abd569e9e2",
+      },
+      {
+        path: "C:/code/animatica-models/Qwen/Qwen3-VL-8B-Instruct-GGUF/mmproj-Qwen3VL-8B-Instruct-F16.gguf",
+        expectedSha256:
+          "ca524100ebf825c9a870db1c580d03879e0da0ab2541697e2458e64891cf9d38",
+      },
+      {
+        path: "C:/code/animatica-models/unsloth/Qwen4-35B-A3B-GGUF/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
+        expectedSha256:
+          "9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832",
+      },
+      {
+        path: "C:/code/animatica-models/unsloth/Qwen4-35B-A3B-GGUF/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf",
+        expectedSha256:
+          "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+      },
+      {
+        path: "C:/code/animatica-models/unsloth/Qwen4-35B-A3B-GGUF/mmproj-F16.gguf",
+        expectedSha256:
+          "3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6",
+      },
+    ];
+    const results: { path: string; sha256: string; matched: boolean }[] = [];
+    for (const f of approvedFiles) {
+      const sha256 = await getOrComputeModelHash({
+        modelPath: f.path,
+        cachePath,
+        expectedSha256: f.expectedSha256,
+      });
+      results.push({ path: f.path, sha256, matched: true });
+    }
+    console.log(JSON.stringify({ cachePath, results }, null, 2));
+  } else if (values["cold-benchmark"]) {
     const bench = await runColdBenchmark({
       comfyUrl: values["comfy-url"],
       ...(values["comfy-checkpoint"]
@@ -200,10 +266,12 @@ try {
       llamaBaseUrl: values["base-url"],
       modelId: values.model,
       modelPath: values["model-path"],
+      ...(extraModelPaths.length > 0 ? { extraModelPaths } : {}),
       ...(values["hash-cache"] ? { hashCachePath: values["hash-cache"] } : {}),
       ...(values["expected-sha256"]
         ? { expectedSha256: values["expected-sha256"] }
         : {}),
+      requireCachedHash: true,
       modelSettings,
       stateDir: values["state-dir"],
       startLlamaServer: startServer,
@@ -213,6 +281,7 @@ try {
     console.log(
       JSON.stringify({
         checkpoint: bench.checkpoint,
+        vramWaitMs: bench.vramWaitMs,
         llamaColdMs: bench.llamaColdMs,
         comfyColdMs: bench.comfyColdMs,
         validCount: bench.batchRecords.filter((r) => r.valid).length,
@@ -224,12 +293,14 @@ try {
         ? await createLlamaProvider({
             modelId: values.model,
             modelPath: values["model-path"],
+            ...(extraModelPaths.length > 0 ? { extraModelPaths } : {}),
             ...(values["hash-cache"]
               ? { hashCachePath: values["hash-cache"] }
               : {}),
             ...(values["expected-sha256"]
               ? { expectedSha256: values["expected-sha256"] }
               : {}),
+            ...(values["cold-handoff"] ? { requireCachedHash: true } : {}),
             baseUrl: values["base-url"],
             modelSettings,
           })
