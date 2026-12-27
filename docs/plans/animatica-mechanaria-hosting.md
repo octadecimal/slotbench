@@ -1,10 +1,12 @@
 # Animatica and Mechanaria online
 
-**Status:** active
+**Status:** proposed
 **Area:** Shared
 **Affects:** Animatica, Mechanaria
 
-Proposed on Dec 26, 2026 at the owner's request. The owner approved it on the same day, with the recommended answers. The plan authorizes its five slices, which are code only. It authorizes no step on the server, in Cloudflare, in Tailscale or in GitHub's settings. Each of those is a [gate](#gates-the-owners-steps) that the owner approves on its own.
+**On hold since Dec 26, 2026.** The owner's words: "Shared sign-in isn't a priority right now. I want non-functional login pages for now. Eventually, shared logins for all 4 products is definitely on the list, though!" Slice 1 is a working sign-in, and the other slices put things behind it. So all five wait until the owner ends the hold. Nothing was built. The [sign-in pages](#decisions) are separate work and go on.
+
+Proposed on Dec 26, 2026 at the owner's request. The owner approved the design and [the mockups](mockups/animatica-mechanaria-hosting/NOTES.md) on the same day, before the hold, and both stay approved. The five slices are code only. The plan authorizes no step on the server, in Cloudflare, in Tailscale or in GitHub's settings. Each of those is a [gate](#gates-the-owners-steps) that the owner approves on its own.
 
 [Planning index](../plans.md) · [Decisions](#decisions) · [Design](#design) · [Slices](#slices) · [Gates](#gates-the-owners-steps) · [Runbook](#runbook) · [Set aside](#considered-and-set-aside) · [Risks](#risks)
 
@@ -38,6 +40,7 @@ Decisions 11 to 13 came with [the approved mockups](mockups/animatica-mechanaria
 11. Download still gives the file when the browser cannot save, and says that nothing was saved.
 12. The mark and the name at the top left of the online studio lead back to the start page.
 13. For now, a downloaded file cannot be opened again in the online studio.
+14. All five slices are on hold, not cancelled (user, Dec 26, 2026, quoted at the top). When the hold ends, first check Decision 7 against the owner's wish for one login for all four products. That login may replace the short list of people, and with it part of Slices 1 and 2.
 
 ## Design
 
@@ -162,18 +165,17 @@ Mechanaria needs no new kind of library. Its server app may not import its studi
 | 4. Mechanaria online | 2, 3, and Mechanaria's sign-in page | 400 |
 | 5. Animatica online | 2, and Animatica's sign-in page | 150 |
 
-Slices 1 and 3 can start at once. Slice 2 follows Slice 1, because both write the shared project's files. Slices 4 and 5 can go in either order. Slices 3, 4 and 5 each follow an [approved mockup](mockups/animatica-mechanaria-hosting/NOTES.md).
+When the hold ends, Slices 1 and 3 can start at once. Slice 2 follows Slice 1, because both write the shared project's files. Slices 4 and 5 can go in either order. Slices 3, 4 and 5 each follow an [approved mockup](mockups/animatica-mechanaria-hosting/NOTES.md).
 
 **Overlaps, none of them a dependency.** The held Animatica draft and [Scenaria's shared interface](scenaria-shared-ui.md) Slice 1 also edit `route-table.mjs`. [Mechanaria studio](mechanaria-studio.md) Slice 16 changes other parts of the studio. When Mechanaria starts to use `libs/shared/motion`, from [Animatica foundation](animatica-foundation.md) Slice 12, the graph test asks for it in the list.
 
 ### Slice 1: The server that both apps share
 
-- **Status:** authorized on Dec 26, 2026
+- **Status:** proposed
 - **Merge:** after testing
+- **Gates:** the owner ends the hold of Dec 26, 2026
 - **Risk:** security
 - **Touches:** `libs/shared/hosted-app/**`, `AGENTS.md`, `pnpm-lock.yaml`
-
-Picked for a build by the user on Dec 26, 2026.
 
 **Outcome** A small server lets a person sign in and out, and gives private files only to people who are signed in.
 
@@ -189,13 +191,12 @@ The slice covers:
 
 ### Slice 2: Pack, receive and install
 
-- **Status:** authorized on Dec 26, 2026
+- **Status:** proposed
 - **Merge:** after testing
 - **Depends on:** Slice 1
+- **Gates:** the owner ends the hold of Dec 26, 2026
 - **Risk:** security
 - **Touches:** `libs/shared/hosted-app/**`, `.github/workflows/ci.yml`, `scripts/ci/**`, `deploy/vps/README.md`, `pnpm-lock.yaml`
-
-Picked for a build by the user on Dec 26, 2026.
 
 **Outcome** A release of a stand-in app can be packed, sent, checked and taken back, on CI's disposable machine. Nothing runs on the real server.
 
@@ -213,11 +214,10 @@ The slice covers:
 
 ### Slice 3: The studio saves in the browser
 
-- **Status:** authorized on Dec 26, 2026
+- **Status:** proposed
 - **Merge:** after testing
+- **Gates:** the owner ends the hold of Dec 26, 2026
 - **Touches:** `apps/mechanaria/studio/**`, `libs/mechanaria/studio/editing/**`, `libs/mechanaria/engine/frontend/**`, `apps/mechanaria/README.md`
-
-Picked for a build by the user on Dec 26, 2026.
 
 Mockup: [3.html](mockups/animatica-mechanaria-hosting/3.html), with its [notes](mockups/animatica-mechanaria-hosting/NOTES.md). The top bar with Download and Start again, their messages, and the page for a copy that cannot open.
 
@@ -235,13 +235,12 @@ The slice covers:
 
 ### Slice 4: Mechanaria online
 
-- **Status:** authorized on Dec 26, 2026
+- **Status:** proposed
 - **Merge:** after testing
 - **Depends on:** Slice 1, Slice 2, Slice 3, the merged Mechanaria sign-in page
+- **Gates:** the owner ends the hold of Dec 26, 2026
 - **Risk:** security
 - **Touches:** `apps/mechanaria/**`, `libs/mechanaria/engine/backend/**`, `libs/mechanaria/AGENTS.md`, `libs/shared/hosted-app/**`, `.github/workflows/ci.yml`, `scripts/ci/**`, `AGENTS.md`, `pnpm-lock.yaml`
-
-Picked for a build by the user on Dec 26, 2026.
 
 Mockup: [4.html](mockups/animatica-mechanaria-hosting/4.html), with its [notes](mockups/animatica-mechanaria-hosting/NOTES.md). The start page, in all its states.
 
@@ -259,13 +258,12 @@ The slice covers:
 
 ### Slice 5: Animatica online
 
-- **Status:** authorized on Dec 26, 2026
+- **Status:** proposed
 - **Merge:** after testing
 - **Depends on:** Slice 1, Slice 2, the merged Animatica sign-in page
+- **Gates:** the owner ends the hold of Dec 26, 2026
 - **Risk:** security
 - **Touches:** `apps/animatica/hosted/**`, `apps/animatica/AGENTS.md`, `libs/shared/hosted-app/**`, `.github/workflows/ci.yml`, `scripts/ci/**`, `pnpm-lock.yaml`
-
-Picked for a build by the user on Dec 26, 2026.
 
 Mockup: [5.html](mockups/animatica-mechanaria-hosting/5.html), with its [notes](mockups/animatica-mechanaria-hosting/NOTES.md). The plain page, in all its states.
 
