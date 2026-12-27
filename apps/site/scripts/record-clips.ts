@@ -297,6 +297,7 @@ async function recordProduct(
     }
 
     await done;
+    await context.close();
     if (state.leakedRequest) throw new Error(`${product.id}: blocked request escaped: ${state.leakedRequest}`);
     if (writtenFrames !== expectedFrames) {
       throw new Error(`${product.id}: expected ${expectedFrames} frames, wrote ${writtenFrames}`);

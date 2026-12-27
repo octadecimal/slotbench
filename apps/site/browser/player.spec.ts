@@ -374,6 +374,7 @@ for (const size of [
       .toBeGreaterThanOrEqual(resumedAt + 0.3);
     // Chromium can drop the change event when the setting is read on every frame.
     const readsBefore = await page.locator("html").getAttribute("data-motion-reads");
+    expect(readsBefore).not.toBeNull();
     expect(await sampleFrames()).toBeGreaterThan(0);
     expect(await page.locator("html").getAttribute("data-motion-reads")).toBe(readsBefore);
     await page.emulateMedia({ reducedMotion: "reduce" });
