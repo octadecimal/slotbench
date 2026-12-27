@@ -74,6 +74,8 @@ test('Find opens saved methods, then finds older prompts after retrying history'
   await find.focus();
   await results.getByRole('button', { name: 'Earlier messages' }).click();
   await expect(results.getByRole('alert')).toContainText('Could not load');
+  await expect(results.getByRole('alert')).toHaveCSS('color', 'rgb(235, 226, 218)');
+  await expect(results.getByRole('alert')).toHaveCSS('font-size', '13px');
   await results.getByRole('button', { name: 'Earlier messages' }).click();
   await results.getByRole('button', { name: /moodier/ }).click();
   await expect(page.getByRole('button', { name: /Make the sky moodier/ })).toBeFocused();
@@ -694,9 +696,17 @@ test('narrow 260px Chat wraps Compare Structure Control and long Select layer bu
   const methodNameRect = (await method.locator('> .conversation-method-controls > strong').boundingBox())!;
   const methodChipRect = (await method.locator('> .conversation-method-controls > .conversation-method-status').boundingBox())!;
   expect(methodNameRect.x + methodNameRect.width, 'method name clears status chip at 260px').toBeLessThanOrEqual(methodChipRect.x + 1);
+  const cardRect = (await group.boundingBox())!;
+  const originalChipRect = (await group.locator('.conversation-original .ui-chip').boundingBox())!;
+  expect(originalChipRect.x + originalChipRect.width, 'Original chip inside card at 260px').toBeLessThanOrEqual(cardRect.x + cardRect.width + 1);
+  const composer = chat.locator('.conversation-composer');
+  await composer.evaluate(node => {
+    const label = node.querySelector('label');
+    if (label && label.firstChild) label.firstChild.textContent = 'Refine GoldenLanternWithRedSilkTasselsAndAPaintedPorcelainShadeWithoutSpaces';
+  });
+  expect(await composer.evaluate(node => node.scrollWidth <= node.clientWidth + 1), 'composer does not overflow at 260px').toBe(true);
   const selectBtn = group.getByRole('button', { name: /^Select / });
   await selectBtn.evaluate(node => { node.textContent = 'Select GoldenLanternWithRedSilkTasselsAndAPaintedPorcelainShade'; });
-  const cardRect = (await group.boundingBox())!;
   for (const name of ['Compare Structure Control', /^Select /]) {
     const btn = group.getByRole('button', { name }).first();
     await expect(btn).toBeVisible();
@@ -709,4 +719,9 @@ test('narrow 260px Chat wraps Compare Structure Control and long Select layer bu
   const cardRectPhone = (await group.boundingBox())!;
   const selectRectPhone = (await selectBtn.boundingBox())!;
   expect(selectRectPhone.x + selectRectPhone.width, 'unbroken Select inside card at 390px').toBeLessThanOrEqual(cardRectPhone.x + cardRectPhone.width + 1);
+  expect(await composer.evaluate(node => node.scrollWidth <= node.clientWidth + 1), 'composer does not overflow at 390px').toBe(true);
+  await find.fill('oxblood');
+  const findFieldRect = (await find.locator('..').boundingBox())!;
+  const resultsRect = (await chat.getByRole('region', { name: 'Find results' }).boundingBox())!;
+  expect(resultsRect.y, 'search results start below Find field on phone').toBeGreaterThanOrEqual(findFieldRect.y + findFieldRect.height - 0.5);
 });

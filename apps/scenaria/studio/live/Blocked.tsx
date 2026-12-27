@@ -46,7 +46,7 @@ export function Blocked({ document, signal, expire, jobId, jobs, scene, ready, s
   }, [jobId, jobs.length, released, document, signal, expire, attempt]);
   const recovery = failed ? <>
     <FieldError id={'blocked-error-' + jobId}>Could not load the saved workflow.</FieldError>
-    <Button onClick={() => reload(n => n + 1)}>Retry loading workflow</Button>
+    <Button wrap onClick={() => reload(n => n + 1)}>Retry loading workflow</Button>
   </> : null;
   if (!details) return recovery;
   if (details.upgradedBy && !released) return null;
