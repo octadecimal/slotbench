@@ -636,7 +636,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       aria-label={candidate ? label : name + ' · ' + methodStateLabel(method)} aria-pressed={viewed}
       aria-describedby={description} disabled={!candidate || unavailable} onClick={onCompare}>
       {thumb(candidate?.variantId, name)}
-      <span>{name}{method.warnings.length > 0 && <small>{method.warnings.length} {method.warnings.length === 1 ? 'warning' : 'warnings'}</small>}</span>
+      <span><strong>{name}</strong>{method.warnings.length > 0 && <small>{method.warnings.length} {method.warnings.length === 1 ? 'warning' : 'warnings'}</small>}</span>
       <Chip variant={live ? 'good' : method.availability === 'blocked' ? 'danger' : description ? 'attention' : undefined}
         className={live ? 'live' : viewed ? 'viewing' : undefined}>{methodStateLabel(method)}</Chip>
     </Button>;

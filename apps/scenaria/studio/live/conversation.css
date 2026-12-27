@@ -7,16 +7,17 @@
 .conversation-attention > button:not(.button) { font-size: var(--text-body); font-weight: 700; color: var(--workbench-warning); }
 .conversation-attention > button svg:last-child { margin-left: auto; }
 .conversation-attention ul { list-style: none; padding: 0 10px 10px; margin: 0; display: grid; gap: 4px; }
-.conversation-attention li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--radius-control); background: var(--well); }
+.conversation-attention li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--radius-control); background: var(--well); }
+.conversation-attention li > span { min-width: 0; overflow-wrap: anywhere; }
 .conversation-attention li .button { justify-self: end; }
-.conversation-find { flex: none; container-type: inline-size; display: grid; gap: 8px; padding: 10px 12px 8px; position: relative; z-index: 4; border-bottom: 1px solid var(--line); }
-.conversation-find .ui-field { width: 100%; }
+.conversation-find { flex: none; container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 10px 12px 8px; position: relative; z-index: 4; border-bottom: 1px solid var(--line); }
+.conversation-find .ui-field { width: 100%; min-width: 0; }
 .conversation-find .ui-field:focus-within { border-color: var(--color-action); }
 .conversation-find input { flex: 1; min-width: 0; color: var(--text); font: inherit; background: none; border: 0; outline: 0; }
 .conversation-find label input { font-weight: 400; }
 .conversation-find input:focus-visible { outline: 0; }
 .conversation-find .ui-field > .ui-key { flex: none; }
-.conversation-filters.ui-segmented { display: flex; gap: 2px; flex-wrap: wrap; }
+.conversation-filters.ui-segmented { display: flex; gap: 2px; flex-wrap: wrap; min-width: 0; width: 100%; }
 .conversation-filters.ui-segmented > button { white-space: nowrap; overflow-wrap: normal; }
 @container (max-width: 280px) {
   .conversation-filters.ui-segmented > button { padding-inline: 5px; }
@@ -25,6 +26,8 @@
 .conversation-results h3 { margin: 0; padding: 6px 8px; font-size: var(--text-eyebrow); letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
 .conversation-results p:not(.ui-field-error) { margin: 4px 8px; font-size: var(--text-label); color: var(--muted); }
 .conversation-results button:not(.button) { width: 100%; display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: var(--radius-control); }
+.conversation-results button:not(.button) > svg { flex: none; }
+.conversation-results button:not(.button) > span { min-width: 0; overflow-wrap: anywhere; }
 .conversation-results button:is(:hover,:focus-visible):not(.button) { background: var(--raised); }
 .conversation-results small { display: block; color: var(--muted); }
 :is(.conversation-results,.conversation-card) mark { background: #ff8a2b55; border-radius: var(--radius-swatch); color: inherit; }
@@ -49,9 +52,9 @@
   overflow: hidden;
 }
 .conversation-entry.issue { padding: 8px 10px; border: 1px solid var(--color-warning-line); border-radius: var(--radius-overlay); background: var(--color-warning-soft); }
-.conversation-fold:not(.button) { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 8px; border: 1px dashed var(--line); border-radius: var(--radius-control); color: var(--color-secondary); font-size: var(--text-label); line-height: 16px; }
+.conversation-fold:not(.button) { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 5px 8px; border: 1px dashed var(--line); border-radius: var(--radius-control); color: var(--color-secondary); font-size: var(--text-label); line-height: 16px; }
 .conversation-fold b { white-space: nowrap; }
-.conversation-fold span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); }
+.conversation-fold span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); }
 .conversation-folded { display: grid; gap: 3px; padding-left: 10px; border-left: 2px solid var(--line); }
 .conversation-timeline .found { box-shadow: 0 0 0 2px var(--accent),0 0 0 6px #ff8a2b30; }
 .conversation-card { border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--panel); overflow: hidden; }
@@ -65,7 +68,8 @@
 .conversation-chips { display: flex; flex-wrap: wrap; gap: 5px; padding: 8px 12px 10px 32px; }
 .ui-chip.live { color: var(--color-action-label); }
 .conversation-warning { color: var(--workbench-warning); }
-.conversation-card-body { display: grid; gap: 6px; padding: 10px; border-top: 1px solid var(--line); background: #0002; }
+.conversation-card-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 10px; border-top: 1px solid var(--line); background: #0002; }
+.conversation-card-body > * { min-width: 0; }
 .conversation-method { display: flex; align-items: flex-start; gap: 10px; min-width: 0; padding: 5px; border: 1px solid transparent; border-radius: var(--radius-control); }
 .conversation-method.in-scene { box-shadow: inset 3px 0 var(--accent); background: color-mix(in srgb, var(--color-action) 7%, transparent); }
 .conversation-method.viewed { border-color: var(--workbench-preview); background: var(--color-preview-soft); }
@@ -94,13 +98,13 @@
 
 .conversation-card-heading > span:not(.conversation-minis) {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 8px;
-  overflow: hidden;
-  white-space: nowrap;
+  gap: 0 8px;
+  min-width: 0;
 }
-.conversation-card-heading > span:not(.conversation-minis) > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.conversation-card-heading small { flex: none; overflow: hidden; text-overflow: ellipsis; }
+.conversation-card-heading > span:not(.conversation-minis) > b { min-width: 0; overflow-wrap: anywhere; }
+.conversation-card-heading small { min-width: 0; overflow-wrap: anywhere; }
 .conversation-card-prompt.chat-prompt { background: none; }
 
 .conversation-method[hidden] { display: none; }
