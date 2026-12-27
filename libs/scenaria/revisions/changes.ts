@@ -1,5 +1,5 @@
 import type { BuiltScene } from '../contracts/index.ts';
-import { applyEdit, SceneConflict, showSplit, shownSplit, type Edit, type EditCommand } from '../scene/index.ts';
+import { applyEdit, canChangePicture, SceneConflict, showSplit, shownSplit, type Edit, type EditCommand } from '../scene/index.ts';
 
 export type Change = Pick<EditCommand, 'target' | 'edit' | 'expected'>;
 
@@ -98,7 +98,9 @@ export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: 
   const { opening: nextOpening, ...nextGrid } = target.grid;
   const elements = new Map(current.hierarchy.elements.map(e => [e.id, e]));
   if (!equal(grid, nextGrid) || !equal(before.size, after.size)
-    || !equal(before.safeArea, after.safeArea) || elements.size !== target.hierarchy.elements.length
+    || !equal(before.safeArea, after.safeArea) || !equal(current.layouts.portrait, target.layouts.portrait)
+    || !equal(current.symbols, target.symbols) || !equal(current.looks, target.looks)
+    || elements.size !== target.hierarchy.elements.length
     || target.variants.some(v => !current.variants.some(candidate => equal(candidate, v)))) incompatible();
 
   if (!equal(opening, nextOpening)) {
@@ -132,8 +134,10 @@ export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: 
       if (old.tint !== next.tint) add({ type: 'AdjustEffect', tint: next.tint });
       if (a.opacity !== b.opacity) add({ type: 'AdjustEffect', opacity: b.opacity });
     } else if (a.opacity !== b.opacity) incompatible();
+    if (('variantId' in old) !== ('variantId' in next)) incompatible();
     if ('variantId' in old && 'variantId' in next) {
       if (old.assetId !== next.assetId) incompatible();
+      if (('castBy' in old ? old.castBy : undefined) !== ('castBy' in next ? next.castBy : undefined)) incompatible();
       // Guard inactive registrations so restoring a pivot never selects art.
       for (const variantId of new Set([...Object.keys(old.pivots ?? {}), ...Object.keys(next.pivots ?? {})])) {
         const previous = old.pivots && Object.hasOwn(old.pivots, variantId) ? old.pivots[variantId]! : null;
@@ -143,7 +147,10 @@ export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: 
             expected: { type: 'SetPivot', variantId, pivot: previous } });
         }
       }
-      if (old.variantId !== next.variantId) add({ type: 'SelectVariant', variantId: next.variantId });
+      if (old.variantId !== next.variantId) {
+        if (!canChangePicture(current, id)) incompatible();
+        add({ type: 'SelectVariant', variantId: next.variantId });
+      }
     }
   }
   return changes;
