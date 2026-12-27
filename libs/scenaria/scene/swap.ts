@@ -63,7 +63,12 @@ export function shownSplit(scene: BuiltScene, without: { [Name in AddedName]?: u
   const { background, foreground, ...rest } = parts(scene);
   const { maskId } = scene.grid;
   const variant = (layer: Bound) => scene.variants.find(v => v.id === layer.variantId)!;
-  if (!maskId || !rest.group || !background || !foreground || scene.hierarchy.elements.some(e => e.kind === 'prop')) return;
+  if (!maskId || !rest.group || !background || !foreground
+    || scene.layouts.portrait !== undefined || Boolean(scene.looks?.length)
+    || scene.hierarchy.elements.some(e =>
+      e.kind === 'prop' || e.kind === 'overlay' || ((e.kind === 'shadow' || e.kind === 'glow') && 'variantId' in e))) {
+    return;
+  }
   const optional = (name: AddedName) => {
     const layer = rest[name];
     const settings = without[name] ? undefined : settingsOf(scene, name);
@@ -169,7 +174,12 @@ export function showSplit(scene: BuiltScene, { maskId, layers }: SwapSplit): Swa
     const panel = name === 'frame' ? elements.findIndex(e => e.kind === 'panel') : -1;
     elements.splice(panel < 0 ? elements.length : panel, 0, element);
   }
-  scene.variants = splitVariants(layers);
+  const symbolAssets = new Set(
+    (scene.symbols ?? []).flatMap(s => s.shadow ? [s.assetId, s.shadow.assetId] : [s.assetId]),
+  );
+  const seen = new Set<string>();
+  scene.variants = [...splitVariants(layers), ...scene.variants.filter(v => symbolAssets.has(v.assetId))]
+    .filter(v => !seen.has(v.id) && seen.add(v.id));
   scene.grid.maskId = maskId;
   return previous;
 }

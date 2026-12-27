@@ -8,7 +8,8 @@ import { artwork, ExactPainting, Painting, type Pictures } from './Artwork.tsx';
 import { ConceptWait } from './ConceptWait.tsx';
 import { Frame } from './Frame.tsx';
 import { Chat, ChatHistory, controlJob, JobStatus } from './Jobs.tsx';
-import { Approval, conceptRequest, denied, Draft, read, type Session } from './http.ts';
+import { Approval, conceptRequest, Created, denied, Draft, read, type Session } from './http.ts';
+import { JobHttpError } from '../../../../libs/scenaria/job-client/index.ts';
 import { ProjectInfo } from './ProjectInfo.tsx';
 import { useProject } from './useProject.ts';
 import { Live } from '../live/Live.tsx';
@@ -53,6 +54,7 @@ function ProjectReview({ session, signal, expire, status, tours, account, state,
   const [failure, setFailure] = useState<'edit plan' | 'project'>();
   const pending = useRef(false);
   const variation = useRef<{ key: string; requestId: string }>(undefined);
+  const projectCopy = useRef<{ conceptId: string; requestId: string }>(undefined);
   // Set when the artist leaves a stopped build to split the picture another way.
   const [rechoosing, rechoose] = useState<{ last: SplitMethod; conceptId: string }>();
   const [confirmations, setConfirmations] = useState(new Map<string, Confirmation>());
@@ -195,10 +197,30 @@ function ProjectReview({ session, signal, expire, status, tours, account, state,
         control={(job, action) => { void run(() => controlJob(client, job, action)); }} />)}
   </ProjectInfo>;
 
+  async function newProjectFromConcept(conceptId: string, canNavigate?: () => boolean) {
+    if (projectCopy.current?.conceptId !== conceptId) {
+      projectCopy.current = { conceptId, requestId: crypto.randomUUID() };
+    }
+    const { requestId } = projectCopy.current;
+    try {
+      const result = await read(base + '/project', Created, signal, csrf, { requestId, conceptId });
+      if (canNavigate && !canNavigate()) {
+        throw new BuildRefused('Save or discard your scene changes, then choose New project from this concept again to open it.');
+      }
+      location.assign('/project/' + result.project.projectId);
+    } catch (error) {
+      if (denied(error)) expire();
+      else if (error instanceof JobHttpError && error.status === 400) throw new BuildRefused(error.reason ?? 'Could not create a new project. Try again.');
+      throw error;
+    }
+  }
+
   if (current?.job || snapshot.jobs.some(job => job.result?.kind === 'build') ||
     (!directions.length && !snapshot.jobs.length)) {
     return <Live account={session} {...{ project, snapshot, sceneUpdates, current, client, signal, expire,
-      status, tours, accountControls: account, projectInfo, editPlan, chat, refresh, offline, pictures }} loadMethods={session.splitMethods && loadMethods} />;
+      status, tours, accountControls: account, projectInfo, editPlan, chat, refresh, offline, pictures }}
+      loadMethods={session.splitMethods && loadMethods}
+      onNewProject={session.splitMethods ? newProjectFromConcept : undefined} />;
   }
 
   const info = projectInfo(editPlan);
@@ -258,6 +280,7 @@ function ProjectReview({ session, signal, expire, status, tours, account, state,
     project={info} prompt={original} chat={chat} status={status} busy={busy || !!session.generationDisabled} frozen={!!current}
     newBuild={!current || current.job === null} canReconfirm={current?.job === null}
     splits={session.splitMethods && { load: loadMethods, fixed: lastMethod, last: rechoosing?.last }} confirming={!!rechoosing}
+    onNewProject={session.splitMethods ? newProjectFromConcept : undefined}
     onExplore={explore} onChange={plan => {
       const saved = directions.find(item => item.plan.conceptId === plan.conceptId)!;
       setEdits(previous => {

@@ -7,8 +7,8 @@ import { savedRepairs, savedSplits } from '../jobs/index.ts';
 import { appendEvent, latestSequence, type Snapshot, type Transaction } from '../persistence/src/index.ts';
 import { ownedProject, type Project } from '../projects/index.ts';
 import {
-  applyEdit, Edit, EditCommand, initializeScene, InitializeScene, lastShown, LockError, SceneConflict, undoGuard,
-  type FinishedSplits,
+  applyEdit, Edit, EditCommand, initializeScene, InitializeScene, isWholeGameEdit, lastShown, LockError, SceneConflict,
+  undoGuard, type FinishedSplits,
 } from '../scene/index.ts';
 import { shownLayers, type SavedSplit } from '../splits/saved.ts';
 import { historyEntries, independent, previousValue, restorable, restoreScene } from './changes.ts';
@@ -31,6 +31,7 @@ type Authority = { actor: 'artist'; confirmation?: string | undefined } | { acto
 type Result = { scene: BuiltScene; inverse?: ReturnType<typeof applyEdit>['inverse']; rebased?: true };
 
 export class RevisionMissing extends Error {}
+export class WholeGameDisabled extends Error {}
 export class RevisionConflict extends Error {
   readonly saved: BuiltScene;
   constructor(saved: BuiltScene) {
@@ -306,7 +307,7 @@ function checked<T>(saved: BuiltScene, apply: () => T, reviewedRevision = saved.
 }
 
 export function editScene(tx: Transaction, scope: Scope, input: EditCommand,
-  authority: Authority = { actor: 'artist' }) {
+  authority: Authority = { actor: 'artist' }, options?: { wholeGame?: boolean }) {
   const project = owned(tx, scope);
   const command = EditCommand.parse(JSON.parse(JSON.stringify(EditCommand.parse(input))));
   const { commandId, target, edit } = command;
@@ -323,6 +324,9 @@ export function editScene(tx: Transaction, scope: Scope, input: EditCommand,
     const parent = parentRevision(tx, project.sceneId, prior.result.scene.revisionId);
     if (parent?.id !== command.expectedRevision) prior.result.rebased = true;
     return prior.result;
+  }
+  if (!options?.wholeGame && isWholeGameEdit(command.edit)) {
+    throw new WholeGameDisabled('wholeGame is disabled');
   }
   const saved = load(tx, project);
   const rebased = saved.revisionId !== command.expectedRevision;
@@ -381,15 +385,25 @@ export function openRevision(tx: Snapshot, scope: Scope, revisionId: string) {
   return load(tx, owned(tx, scope), Id.parse(revisionId));
 }
 
-export function compareRevision(tx: Snapshot, scope: Scope, revisionId: string) {
+export function compareRevision(tx: Snapshot, scope: Scope, revisionId: string, options?: { wholeGame?: boolean }) {
   const project = owned(tx, scope);
   const current = load(tx, project);
   const target = load(tx, project, Id.parse(revisionId));
+  if (!options?.wholeGame && (current.layouts.portrait || target.layouts.portrait
+    || current.looks?.length || target.looks?.length)) {
+    return { current, target, changes: null };
+  }
+  const changes = restorable(current, target, isDeepStrictEqual);
   // Both documents are valid for viewing, even when they can't be restored.
-  return { current, target, changes: restorable(current, target, isDeepStrictEqual) };
+  return {
+    current,
+    target,
+    changes: !options?.wholeGame && changes?.some(c => isWholeGameEdit(c.edit)) ? null : changes,
+  };
 }
 
-export function restore(tx: Transaction, scope: Scope, input: z.infer<typeof RestoreCommand>) {
+export function restore(tx: Transaction, scope: Scope, input: z.infer<typeof RestoreCommand>,
+  options?: { wholeGame?: boolean }) {
   const project = owned(tx, scope);
   const request = RestoreCommand.parse(input);
   const { commandId, expectedRevision, revisionId } = request;
@@ -398,8 +412,17 @@ export function restore(tx: Transaction, scope: Scope, input: z.infer<typeof Res
   const current = load(tx, project);
   if (current.revisionId !== expectedRevision) throw new RevisionConflict(current);
   const target = load(tx, project, revisionId);
-  const { scene, changes } = checked(current,
-    () => restoreScene(current, target, isDeepStrictEqual, commandId, randomUUID));
+  if (!options?.wholeGame && (current.layouts.portrait || target.layouts.portrait
+    || current.looks?.length || target.looks?.length)) {
+    throw new WholeGameDisabled('wholeGame is disabled');
+  }
+  const { scene, changes } = checked(current, () => {
+    const result = restoreScene(current, target, isDeepStrictEqual, commandId, randomUUID);
+    if (!options?.wholeGame && result.changes.some(c => isWholeGameEdit(c.edit))) {
+      throw new WholeGameDisabled('wholeGame is disabled');
+    }
+    return result;
+  });
   return commit(tx, project, scope, request, { scene },
     { actor: 'artist', commandId, kind: 'restore', restoredFrom: revisionId, changes });
 }

@@ -138,6 +138,9 @@
     "tours.spec.ts": {
       "seconds": 2.9
     },
+    "whole-game.spec.ts": {
+      "seconds": 3.0
+    },
     "workbench-chat.spec.ts": {
       "seconds": 3.0
     },

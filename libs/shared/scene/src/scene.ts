@@ -207,7 +207,7 @@ export const Hierarchy = z
         (e.kind !== "artwork" &&
           ((e.kind !== "shadow" && e.kind !== "glow") || "variantId" in e)),
     );
-  }, "Each prop must own one artwork, glow and shadow sprite")
+  }, "Each prop must own one artwork, at most one shadow and glow (with plain ones paired), and those sprites must belong to a prop")
   .superRefine(({ elements }, ctx) => {
     const byId = new Map(elements.map((e) => [e.id, e]));
     const propChildren = new Set<string>();

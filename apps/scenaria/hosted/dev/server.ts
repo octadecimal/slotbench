@@ -1,8 +1,9 @@
 import { openApiDatabase } from '../../api/database.ts';
 import { createApi } from '../../api/http.ts';
-import { refuseRetiredSettings } from '../../api/settings.ts';
+import { refuseRetiredSettings, refuseWholeGameSetting } from '../../api/settings.ts';
 
 refuseRetiredSettings();
+refuseWholeGameSetting();
 const {
   SCENARIA_ORIGIN: origin, SCENARIA_SESSION_KEY: secret, SCENARIA_DEV_GENERATION_USER: privateDevGenerationUser,
   SCENARIA_DEV_SPLIT_CONCEPTS: splitConcepts, LISTEN_PID, LISTEN_FDS,

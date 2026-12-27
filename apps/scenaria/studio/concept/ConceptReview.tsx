@@ -26,6 +26,7 @@ type Props = {
   onExplore: (conceptId: string, text: string) => void | Promise<boolean>;
   onChange: (draft: Plan) => void;
   onApprove: (request: Plan, method?: SplitMethod) => void | Promise<void>;
+  onNewProject?: ((conceptId: string) => Promise<void>) | undefined;
   exactPreview: (plan: Plan) => ReactNode;
   status?: ReactNode;
   chat?: ReactNode;
@@ -106,7 +107,7 @@ function Confirmation({ plan, title, newBuild, splits, refused, sent, modal, can
   </dialog>;
 }
 
-export function ConceptReview({ directions, project, prompt, onExplore, onChange, onApprove,
+export function ConceptReview({ directions, project, prompt, onExplore, onChange, onApprove, onNewProject,
   exactPreview, status, chat, frozen = false, newBuild = false, canReconfirm = false, busy = false, splits, confirming = false,
   modal = true }: Props) {
   const prefix = useId();
@@ -208,6 +209,20 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
     if (await onExplore(plan.conceptId, text) !== false) setText('');
   }
 
+  async function startNewProject() {
+    if (!onNewProject || locked.current || pending || busy) return;
+    locked.current = true;
+    setPending(true);
+    setError(undefined);
+    try {
+      await onNewProject(plan.conceptId);
+    } catch (problem) {
+      locked.current = false;
+      setPending(false);
+      setError(problem instanceof BuildRefused ? problem.message : 'Could not create a new project. Try again.');
+    }
+  }
+
   return <main className="ember scenaria concept-review">
     <header className="app-bar">
       <Brand />
@@ -229,6 +244,7 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
           <Button tone="quiet" aria-label="Fit concept" onClick={() => setZoom(100)}>{zoom}%</Button>
           <Button aria-label="Zoom in" disabled={zoom === 300} onClick={() => setZoom(zoom + 50)}>+</Button>
         </div>
+        {splits && onNewProject && <Button disabled={busy || pending} onClick={() => { void startNewProject(); }}>New project from this concept</Button>}
         {build(true)}
       </>}
       chat={<div className="chat-content">

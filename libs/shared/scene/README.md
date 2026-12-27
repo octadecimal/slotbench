@@ -8,6 +8,7 @@ Shared scene format, geometry, rest drawing (`drawScene`), reel cells and masks,
 - **Shared fixtures (`@slotbench/scene/fixtures/*`)**:
   - `pocket-table.json`, `images.json`, and `reference.png` used by both Scenaria and Mechanaria to guard rest drawing parity in CI.
   - `whole-game.json`, `whole-game-images.json`, and `whole-game/*.png` covering two layouts, nine reel windows with an overlay, own-picture shadows, a bare prop, four symbols, a bonus look, and an animation. Regenerate with `node libs/shared/scene/fixtures/generate-whole-game.mjs`.
+  - `whole-game-landscape.png`, `whole-game-landscape-bonus.png`, `whole-game-portrait.png`, and `whole-game-portrait-bonus.png` reference pictures drawn by Scenaria's worker compositor (`composite` + `drawScene`). Regenerate with `node libs/shared/scene/fixtures/generate-whole-game-references.mjs`. Smooth comparisons against WebGL allow up to 8/255 per channel (mean <= 1) except at pixels within 1/16 px of a sprite's outer edge due to GPU corner rounding.
 - **Test-only baseline (`libs/shared/scene/test-support/frozen-schema.ts`)**: Frozen schema from `8872d06f`, never compiled into `dist/` or bundled. Tests in `apps/scenaria/tests` can import `../../libs/shared/scene/test-support/frozen-schema.ts`.
 
 ## Format parts

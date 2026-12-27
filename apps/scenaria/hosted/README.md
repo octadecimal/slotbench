@@ -214,3 +214,16 @@ these unmarked jobs without inventing inputs. Inspect them before resuming.
 To copy a stopped old-layout state directory into an empty private target with
 `scenaria.sqlite`, or to restore and translate an older recovery point without
 modifying the stored point, follow [the old-state carry guide](carry-state.md).
+
+### Whole-game scene format rollout
+
+Before anything writes a scene with the new shared-scene parts (`layouts.portrait`,
+`grid.symbolScale`, `symbols`, `looks`, `animation`, `overlay`, own-picture
+`shadow`/`glow`, or a `prop` without a plain shadow and glow), all of the
+following must run the release that includes Slices 1 to 4 of the shared scene
+format (or a later one):
+
+- the hosted app;
+- the hosted worker, which runs from its own copy that no deployment replaces
+  (updating it is a server step that requires the owner's approval);
+- each local Scenaria installation and its worker.

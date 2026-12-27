@@ -4,7 +4,7 @@
 **Area:** Shared
 **Affects:** Animatica, Mechanaria, Scenaria
 
-Proposed on Dec 27, 2026, after a trial on three made-up games and a trial of one game in Mechanaria's engine. Merging this plan authorizes Slices 1 to 4. They rest on technical choices that the owner left to us, no open question touches them, and nothing stores a scene in the new form before all four have shipped. Slices 5 to 8 are proposed. Slices 1 to 4 change code that Scenaria ships, so [merging each of them deploys www.scenaria.app](../../apps/scenaria/AGENTS.md#deployment). No slice authorizes a server setting, a database migration, a change to a stored scene, or paid inference.
+Proposed on Dec 27, 2026, after a trial on three made-up games and a trial of one game in Mechanaria's engine. Slices 1 to 4 merged on Dec 27, 2026 and are live on www.scenaria.app. Nothing stores a scene in the new form yet. Slices 5 to 8 are proposed. No slice authorizes a server setting, a database migration, a change to a stored scene, or paid inference.
 
 [Planning index](../plans.md) · [Decisions](#decisions) · [Decided for the owner](#decided-for-the-owner-can-be-changed) · [Design](#design) · [Compatibility and rollback](#compatibility-and-rollback) · [What the engine trial lacked](#what-the-engine-trial-lacked-and-who-owns-it) · [What can start together](#what-can-start-together) · [Slices](#slices) · [Later](#later) · [Set aside](#considered-and-set-aside) · [Risks](#risks)
 
@@ -100,7 +100,7 @@ type OwnShadow = { kind: "shadow" | "glow"; id; name; lock?; tint; assetId; vari
 ### Layouts
 
 - The upright layout has its own size, safe area and one placement for every element. The tree and the depth order are shared (Decision 1).
-- **The grid and the reel mask stay in landscape pixels.** The reels element's own coordinates are landscape pixels, minus the landscape safe area's corner, in both layouts. So the placement of the reels, or of the group around them, moves and scales the opening, the mask, the overlay and the symbols together. The mask's file keeps the landscape size.
+- **The grid and the reel mask stay in landscape pixels.** The reels element's own coordinates are landscape pixels, minus the landscape safe area's corner, in both layouts. So the placement of the reels moves and scales the opening, the mask and the symbols together. The overlay is an element of its own with its own placement in each layout. Only the group around both moves all of them together. The mask's file keeps the landscape size.
 - **Both layouts share one grid,** so its cells keep their proportions. The reels must therefore be scaled by the same amount in both directions in the upright layout. An uneven scale stretches cells and symbols. It gives a [warning](#which-picture-shows) and no error, because half-finished work must be storable. Cells of its own for the upright layout could come later as an optional field.
 - Today's edits change the landscape placements only.
 - **The safe area is what must always be seen. The rest is background for screens of another shape.** That is what it was [designed to mean](mockups/workspace/README.md): the part outside it is artwork for wider or taller screens. The format has it already, so filling the window needs no new field. In code today, though, it only moves the point from which places are measured. Scenaria sets it to the whole picture, and only the shared fixture, which Pocket Lines uses, has a margin around it.
@@ -162,7 +162,7 @@ This is the scene's side. The motion document, and why it is a file of its own, 
 - `drawScene` also returns the cells of the grid. Today Mechanaria and the motion library find the cells by looking at the symbols' sprites, and that stops working when a symbol is smaller than its cell.
 - **Smooth drawing.** Both of Scenaria's drawings pick the nearest pixel today. A symbol painted at 300 pixels and shown at 120 would look jagged. In a scene with an upright layout, symbols or looks, pictures are drawn smoothly. A scene with none of these is drawn exactly as before.
 - **Smooth means the same steps everywhere,** the ones that Mechanaria's graphics already take. Colors are first multiplied by their transparency, so that edges do not turn dark. A picture that shrinks is halved as often as needed, and the two nearest sizes are mixed. In a trial with a hard-edged picture, two drawings that took these steps were at most 1 of 255 apart. A plain average of the pixels was up to 95 apart, so it cannot stand in.
-- **The limit for two drawings of one smooth scene:** no color is more than 8 of 255 apart, and the average is at most 1. It is measured on the whole game of Slice 1, whose pieces have a clear border, because graphics cards draw the outer edge of a picture in their own way. If a real comparison in Slice 3 needs another limit, its pull request says why.
+- **The limit for two drawings of one smooth scene:** no color is more than 8 of 255 apart, and the average is at most 1. It is measured on the whole game of Slice 1, whose pieces have a clear border, because graphics cards draw the outer edge of a picture in their own way. One kind of pixel is left out of the first number: a pixel whose center lies within 1/16 of a pixel of the outer edge of a picture that is drawn there. A graphics card rounds the corners of a picture to about that step, so it may count such a pixel in or out. The average includes every pixel.
 
 ## Compatibility and rollback
 
@@ -179,7 +179,7 @@ This is the scene's side. The motion document, and why it is a file of its own, 
 | The worker | Refuses jobs for that project |
 | An open browser tab with the old page | Shows an error until it is reloaded |
 
-- **A rollback is free until the first scene with new parts is stored.** After that it must not go past the first release with Slices 1 to 4, which reads, draws and keeps every part. Whichever of Slices 3 and 4 merges last records that release. A revert of Slices 1 to 4 on `main` is a rollback too.
+- **A rollback is free until the first scene with new parts is stored.** After that it must not go past the first release with Slices 1 to 4, which reads, draws and keeps every part. Slice 3 merged last, so that release is commit `979f37798fb9fef458d0a2215a5e005f8d426eb7` (#792). A revert of Slices 1 to 4 on `main` is a rollback too.
 - **Before anything writes a new part,** each of these runs that release or a later one: the hosted app, the hosted worker, which [runs from its own copy](../../apps/scenaria/AGENTS.md#deployment) that no deployment replaces, and each local Scenaria with its worker. The first slice that writes one, in Scenaria's whole-game plan or in Animatica's [Slice 18](animatica-studio.md#slice-18-let-scenaria-save-animations), has this list as its gate. Updating the hosted worker is a server step that needs the owner's word.
 - **Mechanaria stores nothing.** Its scenes are files in Git, so a revert takes the scene and the code back together.
 
@@ -204,10 +204,8 @@ One game of the first trial was played in Mechanaria's engine by hand, with work
 
 ## What can start together
 
-- **Slice 1** starts at once. It is short, and it lets every other plan write against real types.
-- **After Slice 1:** Slices 2 and 4, side by side. They share no file.
-- **After Slice 2:** Slice 3. Also Animatica's [Slice 7a](animatica-foundation.md#slice-7a-check-animations-against-their-scene), once its own list is done and its hold is lifted (Decision 8).
-- **After Slice 3:** Slices 5, 5a, 6 and 7, one after the other, because each changes Mechanaria's stage. Slice 8 follows Slice 6 and can run beside Slice 7. Both change the Symbols module, and the later one rebases.
+- **Slices 1 to 4** are merged. Animatica's [Slice 7a](animatica-foundation.md#slice-7a-check-animations-against-their-scene) no longer waits for this plan, only for its own list and its hold (Decision 8).
+- **Once the owner releases them:** Slices 5, 5a, 6 and 7, one after the other, because each changes Mechanaria's stage. Slice 8 follows Slice 6 and can run beside Slice 7. Both change the Symbols module, and the later one rebases.
 - **Scenaria's whole-game plan** can be written now. Its picture making needs only Slice 1. Its first stored scene needs Slices 3 and 4 and the list above.
 - **[Scenaria's shared interface](scenaria-shared-ui.md) Slices 2 to 6** own `apps/scenaria/studio`, `libs/scenaria/ui` and the existing files in `apps/scenaria/tests`. No slice here edits those. New tests are new files. Three things in the studio are left for Scenaria's whole-game plan. The spin preview passes no symbol list to `reelLength`. A redesign is still offered for pieces that Slice 4 protects. And `Canvas.tsx` drops the upright layout from the scene that it draws during a drag, which would switch smooth drawing off. Until that plan stores a scene with new parts, none of them can show.
 
@@ -217,101 +215,73 @@ Every slice merges on green (Decision 9). The plan format would propose `after t
 
 ### Slice 1: The format
 
-- **Status:** authorized on Dec 27, 2026
+- **Status:** merged in #772
 - **Merge:** on green
 - **Risk:** data, shared protocol
 - **Touches:** `libs/shared/scene/**`, `libs/scenaria/refinements/index.ts`
 
-**Outcome** A scene can hold every part in [The format](#the-format), and every scene of today reads and is written exactly as before.
+A scene can hold every part in [The format](#the-format), and every scene of today reads and is written byte for byte as before. The made-up whole game, `fixtures/whole-game.json`, has all of the new parts.
 
-**Changes for members** None. This merge deploys Scenaria.
+Rules:
 
-The slice covers:
-
-- All new parts, with the rules in [Design](#design), and `SymbolId` as an export.
-- New fields come last in their object ([Compatibility](#compatibility-and-rollback)).
-- **A shadow with its own picture as a separate shape,** not as two optional fields. With optional fields, code in the studio and in existing tests stops compiling. With a separate shape only `libs/scenaria/refinements/index.ts` does, and it must refuse a redesign of an overlay, shadow or glow.
-- **`Element` becomes `z.union([today's union by kind, the new shape])`.** The installed Zod 4.6.7 throws when two members of a `discriminatedUnion` have the same kind, and also when one member is a plain union. The form here was run against that version: keys keep their order, half a pair is refused, and TypeScript still narrows by `kind` and by `variantId`.
-- **A made-up whole game,** `fixtures/whole-game.json`, with small pictures that a script draws. Each piece has a clear border. The game has two layouts with a margin around each safe area, nine windows with an overlay, a host whose shadow differs in each layout, a logo with no shadow and no glow, one prop of today's form, a shadow for the frame, four symbols (one not in the grid, one not square, one with a dot in its id), a bonus look, and an animation.
-- Drawing a scene with parts that `drawScene` does not know yet fails with a clear message. Slice 2 replaces that.
-- The library's README describes the new parts. `pocket-table.json` and its reference picture do not change.
-
-**Verify** Tests parse and write `pocket-table.json` and each of Scenaria's made-up scenes, and compare the bytes with what the last release wrote. A frozen copy of that release's schema, which is never shipped, accepts those scenes and refuses one scene for each new part alone, including a prop without a shadow and a glow. Each rule has a scene that breaks only that rule: a picture of another asset, a missing upright placement, an overlay behind the reels, two overlays, a shadow with only half of its two fields, a plain pair without `effects`, a plain shadow without a plain glow, two symbols with one id, a grid id that is neither listed nor built in, a tint for each kind of element that cannot have one, and a symbol's entry with both a picture and a tint. An `animation` that names a missing look, element and picture is accepted. No edit command of today can add a new part.
+- A new field comes after all existing fields of its object, so that a scene without it is stored as before.
+- A shadow or glow with its own picture is a separate shape, with `assetId` and `variantId` together. `castBy` is allowed only outside a prop. It names a prop, background, frame, foreground or panel, and drawing ignores it.
+- `libs/shared/scene/test-support/frozen-schema.ts` is a frozen copy of the schema from before this slice. Only tests use it, to show what an older release refuses. It never ships and never changes.
+- `pocket-table.json` and its reference picture do not change.
 
 ### Slice 2: One drawing for layouts, looks and symbols
 
-- **Status:** authorized on Dec 27, 2026
+- **Status:** merged in #781
 - **Merge:** on green
 - **Depends on:** Slice 1
 - **Risk:** shared protocol
 - **Touches:** `libs/shared/scene/**`, `libs/shared/motion/src/place-layout.ts`, `libs/shared/motion/src/place.test.ts`, `libs/mechanaria/engine/frontend/src/scene/**`
 
-**Outcome** `drawScene` says where every picture goes, for each layout and look. All three products take it from there.
+`drawScene` says where every picture goes, for each layout and look, and Scenaria, Animatica and Mechanaria take it from there. `sceneWarnings` lists what a look or an upright layout still lacks.
 
-**Changes for members** None. This merge deploys Scenaria.
+Rules:
 
-The slice covers:
-
-- The two layouts, [which picture shows](#which-picture-shows), tints, shadows with their own picture, the overlay, and symbols with their shadows.
-- Sprites that say what they are, as in [Drawing](#drawing): `stored`, `symbolShadow`, and whether to draw smoothly. An element may be called `sun` too, so the id alone does not tell.
-- The grid's cells in the result. Mechanaria's reader and the motion library's places use them instead of the symbols' sprites.
-- `reelLength` takes the symbol list, and existing calls keep working. `sceneWarnings`.
-
-**Verify** For every scene that exists today, the sprites are equal to the ones before, at rest and between two cells. Tests on the whole game cover both layouts with both looks, a moved and scaled reels' group in the upright layout, where every cell, the mask and the overlay stay together, and nine windows at three offsets. They also cover each step of the picture order, each warning that `sceneWarnings` gives, a tint on a picture that the look replaced in one layout only, a listed symbol called `sun`, a tall and a wide symbol, a symbol larger than its cell, a shadow larger than its symbol and with another pivot, and a strip of ten symbols over its seam. Mechanaria and the motion library find the same cells with small symbols as with none. An unknown look and a missing upright layout name themselves in the error.
+- `drawScene` returns `{ nodes, sprites, cells, smooth }`. Read the grid's cells from `cells`, never from the symbols' sprites. They are in scene coordinates.
+- `smooth` is true when the scene has an upright layout, symbols or looks. Code that passes on only the sprites must pass on `smooth` too.
+- A sprite of kind `reels` is a symbol, and `stored: true` marks one with a stored picture. All `symbolShadow` sprites come before all symbols, with the reels' id and mask.
+- In both layouts the reels' coordinates are landscape pixels, minus the corner of the landscape safe area, and the mask keeps the landscape size.
+- A tint colors a picture only when that picture does not come from the look itself. A symbol's own tint in a look wins over the tint of the reels.
 
 ### Slice 3: Scenaria draws the new parts
 
-- **Status:** authorized on Dec 27, 2026
+- **Status:** merged in #792
 - **Merge:** on green
 - **Depends on:** Slice 2
 - **Touches:** `libs/scenaria/scene/composite.ts`, `libs/scenaria/scene/drawing.ts`, `libs/scenaria/scene/reels.ts`, `libs/scenaria/renderer/**`, `apps/scenaria/worker/build-art.ts`, `libs/shared/scene/fixtures/**`, `libs/shared/scene/README.md`, `apps/scenaria/tests/whole-game-drawing.test.ts`, `apps/scenaria/tests/browser/whole-game.spec.ts`, `apps/scenaria/tests/browser/whole-game-page.ts`, `scripts/ci/scenaria-browser-times.json`
 
-**Outcome** Scenaria's two drawings, the browser's and the worker's, show a whole game in each layout and look, and agree with each other.
+Scenaria's two drawings, the browser's and the worker's, show a whole game in each layout and look, and agree with each other within the [limit](#drawing). Four reference pictures of the whole game record the result.
 
-**Changes for members** None on existing scenes. This merge deploys Scenaria.
+Rules:
 
-The slice covers:
-
-- Stored symbol pictures and their shadows beside the code-drawn shapes, tints on them, and [smooth drawing](#drawing) in both drawings. The browser's has no smaller copies of a picture today, and the worker's needs the same steps in code.
-- `renderBuild` in the worker loads these pictures too. Today it loads only the mask for the reels. It also takes a layout and a look.
-- **`checkReels` accepts any symbol id.** It checks only how the mask cuts the cells, but it draws them with `gridSprites`, which fails on an id that it does not know. The editor runs it for every scene with a mask, and the worker after a repair of the reel area. It uses a built-in shape in place of each listed symbol and needs no picture.
-- `sceneView` takes the layout and the look, with today's result by default. The view has the size of its layout.
-- A click anywhere in a cell still selects the reels, also beside a small symbol. Showing one element alone still works.
-- Four reference pictures of the whole game: both layouts, each in both looks. The README says how to make them again. Mechanaria compares itself with them from Slice 5 on.
-
-**Verify** Every existing drawing test passes with no expected value changed. The browser and the worker differ by no more than rounding where pictures are not smoothed. Where they are, they stay within the [limit](#drawing). `checkReels` gives the same answer for a grid of listed symbols, one with a dot in its id, as for the same grid of built-in ones, and today's answer for every scene of today. Tests look at the soft edge of a mask that the upright layout scales, a shadow that leaves its host's rectangle, a symbol of 300 pixels in a small cell, with no dark edge on a light ground, and a spin at three offsets in the upright layout. The pull request shows the four pictures, for the owner to look at, and the time of one frame of a drag in the whole game and in a scene of today.
+- `composite`, `renderBuild` and `sceneView` take the layout and the look, or `smooth`, as optional last arguments. Without them they give today's result.
+- A scene without new parts takes the released code in drawing and in picking, so every byte and every click stays the same. Only a smooth scene uses `cells` for a click.
+- The mask's own edge is never smoothed. Symbols and their shadows are drawn together first, and the mask cuts the result once.
+- `checkReels` checks only how the mask cuts the cells. It uses a built-in shape for each listed symbol and needs no picture. Sprites that are passed to it must be built-in shapes.
+- `libs/shared/scene/fixtures/whole-game-{landscape,landscape-bonus,portrait,portrait-bonus}.png` are the reference pictures. The worker's drawing made them, and the [library's README](../../libs/shared/scene/README.md) says how to make them again.
 
 ### Slice 4: Scenaria keeps the new parts
 
-- **Status:** authorized on Dec 27, 2026
+- **Status:** merged in #782
 - **Merge:** on green
 - **Depends on:** Slice 1
 - **Risk:** data
 - **Touches:** `libs/scenaria/scene/commands.ts`, `libs/scenaria/scene/swap.ts`, `libs/scenaria/revisions/**`, `libs/scenaria/refinements/**`, `libs/scenaria/concepts/index.ts`, `apps/scenaria/hosted/README.md`, `apps/scenaria/tests/whole-game-storage.test.ts`, `apps/scenaria/tests/whole-game-edits.test.ts`
 
-**Outcome** No edit, undo, saved version, restore, split, job, backup or recovery loses or breaks a new part. What cannot be done safely is refused.
+No edit, undo, saved version, restore, split, job, backup or recovery loses or breaks a new part. What cannot be done safely is refused before anything is stored or queued.
 
-**Changes for members** None on existing scenes. This merge deploys Scenaria.
+Rules:
 
-What happens to a scene with new parts:
-
-| Action | Result |
-| --- | --- |
-| Move, resize, hide, reorder, lock, change an effect, change a pivot, move the grid | Works as today, in landscape. Every new part stays. An order that puts the overlay behind the reels is refused |
-| Another picture for one piece, by **Redesign**, by choosing a variant or by undoing one | Refused when the piece has another picture for the upright layout or a look, or owns a shadow or glow with its own picture as its child or through `castBy`. Those would no longer match. Always refused for an overlay, shadow or glow. Works as today otherwise |
-| **Split again** and **Compare splits** | The scene keeps its symbols, with their pictures, and its animation. Refused when it has an upright layout, a look, an overlay, or a shadow or glow with its own picture, because all of those were made for the layers on screen. A scene with a prop is refused today, and stays so |
-| Compare and restore a version | A difference in any new part except `animation` cannot be restored, and Scenaria says so with today's message. It is never skipped in silence. A restore keeps the current `animation`, and `fitted` then shows what no longer matches |
-| Backup, recovery, the worker's jobs | Work, and leave every part as it was |
-
-- **One shared check says whether a piece can get another picture.** It lives in `libs/scenaria/scene/commands.ts` and includes today's rule for the layers of a split. Three places ask it. `applyEdit` in the same file would otherwise accept a new picture for an overlay or shadow in a scene without a mask. `changesBetween` in `libs/scenaria/revisions/changes.ts` would call a version restorable and then fail to restore it. `eligible` in `libs/scenaria/refinements/comparisons.ts` would offer a comparison for a prop that has another picture for the upright layout or a look.
-- **The restore rule covers two more traps.** `changesBetween` looks only at the fields it knows, and it skips an element when only one of the two versions gives it a picture.
-- **The split rule covers two others.** `showSplit` replaces the scene's list of pictures with the four of the split, which would drop every symbol. And `splitAgain` in `libs/scenaria/concepts/index.ts` never looks at the scene on screen, so it would queue a long job whose result cannot be used. It refuses before it queues.
-- Checks of stored pictures need no change: symbols, shadows, the overlay and alternates are ordinary stored pictures with records. A picture in `animation.pictures` that is missing does not stop a scene from opening.
-- `apps/scenaria/hosted/README.md` gets the [list of what must be updated](#compatibility-and-rollback) before the first write.
-
-Commands that write new parts, and lift these refusals by changing a set together, belong to Scenaria's whole-game plan.
-
-**Verify** Tests store the whole game through the test database, then run every kind of edit, its undo and redo, a rebase over another edit, a named version and a restore, and compare every new part before and after. Each row of the table has a test for what it keeps and for what it refuses, and a refused action leaves the stored scene unchanged and queues no job. No version is called restorable that a restore then refuses, and no comparison is offered that a redesign would refuse. A test lists every field of the format and fails when compare and restore do not know one. Two splits swap back and forth on a scene with four symbols and an animation. Backup and recovery run on a project whose newest and older versions have new parts, and on one that names a missing animation picture. A job of the worker runs on such a scene. The frozen schema from Slice 1 shows what an older release refuses. Existing scenes are stored byte for byte as before after each edit.
+- Every edit command of today works on a scene with new parts, in landscape. An order that puts the overlay behind the reels is refused.
+- `canChangePicture` in `libs/scenaria/scene/commands.ts` is the only check for whether one piece can get another picture. It refuses an overlay, shadow or glow, a piece with another picture for the upright layout or a look, and a piece that owns a shadow or glow with its own picture, as its child or through `castBy`. Redesigns, comparisons, choosing a variant and restores all ask it.
+- **Split again**, **Compare splits** and split corrections keep the scene's symbols, with their pictures, and its animation. They are refused when the scene has an upright layout, a look, an overlay, or a shadow or glow with its own picture. A new job is refused before it is queued.
+- A restore applies the differences that an edit command can make exactly: place, size, visibility, order, pivot, tint and opacity, also on an overlay, shadow or glow. It refuses any other difference in a new part, except in `animation`. A restore keeps the current `animation`.
+- A test lists every field of the format. It fails when compare and restore do not know a new one.
+- Before anything writes a new part, everything in [Compatibility and rollback](#compatibility-and-rollback) is updated. The [hosting guide](../../apps/scenaria/hosted/README.md) has the list too.
 
 ### Slice 5: Mechanaria plays upright
 

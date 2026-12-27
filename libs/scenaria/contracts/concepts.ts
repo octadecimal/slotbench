@@ -42,3 +42,4 @@ export const ConceptState = z.strictObject({
 });
 export type ConceptState = z.infer<typeof ConceptState>;
 export const EditPlan = z.strictObject({ approvalId: Id });
+export const ConceptProject = z.strictObject({ requestId: Id.max(128), conceptId: Id });
