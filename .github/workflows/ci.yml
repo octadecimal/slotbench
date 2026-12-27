@@ -555,7 +555,8 @@ jobs:
   hosted_release:
     needs: hygiene
     if: fromJSON(needs.hygiene.outputs.route).jobs.hosted_release
-    runs-on: ubuntu-24.04
+    # Rehearse installation and removal on the server's Ubuntu release.
+    runs-on: ubuntu-26.04
     timeout-minutes: 12
     outputs:
       release: ${{ steps.upload.outcome == 'success' && 'true' || 'false' }}
