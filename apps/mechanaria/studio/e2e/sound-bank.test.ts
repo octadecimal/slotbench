@@ -162,6 +162,38 @@ for (const [width, chips] of [
   });
 }
 
+// Every sound of Pocket Lines has a file, so the page gets one more that has none.
+test("a sound without a file says so, and has no play button", async ({
+  page,
+}) => {
+  await page.route("**/game-file", async (route) => {
+    const response = await route.fetch();
+    const body = z
+      .looseObject({
+        document: z.looseObject({
+          sounds: z.record(z.string(), z.looseObject({})),
+        }),
+      })
+      .parse(await response.json());
+    body.document.sounds["table-music"] = {
+      title: "Table music",
+      kind: "music",
+      loops: true,
+      placeholder: true,
+    };
+    await route.fulfill({ response, json: body });
+  });
+  await page.goto("/");
+  const dock = page.getByRole("region", { name: "Dock" });
+  await dock.getByRole("tab", { name: /^Sound bank/ }).click();
+  await expect(dock.getByRole("row", { name: /^Table music/ })).toContainText(
+    "No file",
+  );
+  await expect(
+    dock.getByRole("button", { name: "Play Table music", exact: true }),
+  ).toHaveCount(0);
+});
+
 /** Gives Button click a long title and twelve more users, fifteen in all. */
 async function crowd(page: Page, title: string) {
   await page.route("**/game-file", async (route) => {

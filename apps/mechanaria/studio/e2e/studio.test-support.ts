@@ -30,16 +30,35 @@ const portTaken = (error: unknown) =>
   (("code" in error && error.code === "EADDRINUSE") ||
     error.message.includes("already in use"));
 
-/** A studio of this test's own. A mode other than `edit` opens a fresh copy. */
-export async function studio(mode: "walk" | "edit", file: string) {
+/** Starts something on a free port, and on another one if that was taken meanwhile. */
+export async function onFreePort<Started>(
+  start: (port: number) => Promise<Started>,
+): Promise<Started> {
   for (let attempt = 1; ; attempt += 1) {
     try {
-      return await start(mode, file, await freePort());
+      return await start(await freePort());
     } catch (error) {
-      // Another process may take a port between finding it free and listening.
       if (attempt === 5 || !portTaken(error)) throw error;
     }
   }
+}
+
+/** Runs every one, the last first, also after one fails. Then rejects with the first failure. */
+export async function runAll(stops: readonly (() => Promise<unknown>)[]) {
+  const failures: unknown[] = [];
+  for (const stop of [...stops].reverse()) {
+    try {
+      await stop();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length > 0) throw failures[0];
+}
+
+/** A studio of this test's own. A mode other than `edit` opens a fresh copy. */
+export async function studio(mode: "walk" | "edit", file: string) {
+  return onFreePort((port) => start(mode, file, port));
 }
 
 async function start(mode: "walk" | "edit", file: string, port: number) {
@@ -63,11 +82,14 @@ async function start(mode: "walk" | "edit", file: string, port: number) {
   const copy = join(app, ".copy", String(port));
   const cacheDir = join(app, "node_modules/.vite", `walk-${mode}-${port}`);
   let server: ViteDevServer | undefined;
-  const remove = async (withCopy: boolean) => {
-    await server?.close();
-    await rm(cacheDir, { recursive: true, force: true });
-    if (withCopy) await rm(copy, { recursive: true, force: true });
-  };
+  const remove = (withCopy: boolean) =>
+    runAll([
+      async () => {
+        if (withCopy) await rm(copy, { recursive: true, force: true });
+      },
+      () => rm(cacheDir, { recursive: true, force: true }),
+      async () => server?.close(),
+    ]);
   set(Object.entries(settings));
   try {
     server = await createServer({

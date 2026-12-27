@@ -6,19 +6,20 @@ import { join, relative } from "node:path";
 import process from "node:process";
 import { promisify } from "node:util";
 import { build, createLogger, createServer, resolveConfig } from "vite";
-import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { file, repository } from "./settings.ts";
 import { ask } from "./studio.test-support.ts";
+
+// Before the settings are read: whoever runs the tests may have settings of their own.
+vi.hoisted(() => {
+  for (const setting of ["FILE", "PORT", "EDIT_PORT", "TRY_PORT"]) {
+    delete globalThis.process.env[`MECHANARIA_STUDIO_${setting}`];
+  }
+});
 
 const root = join(import.meta.dirname, "..");
 const gameFile = relative(join(root, "../../.."), file);
 
-// Whoever runs the tests may have ports of their own.
-beforeEach(() => {
-  for (const command of ["", "_EDIT", "_TRY"]) {
-    vi.stubEnv(`MECHANARIA_STUDIO${command}_PORT`, undefined);
-  }
-});
 afterEach(() => void vi.unstubAllEnvs());
 
 it("opens Pocket Lines' own document unless it is told otherwise", () => {
