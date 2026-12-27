@@ -9,7 +9,7 @@ export type RigTarget = z.infer<typeof RigTarget>;
 
 const bone = z.strictObject({
   id: Id,
-  name: z.string().min(1),
+  name: z.string().trim().min(1),
   parentId: Id.optional(),
   joint: Point,
 });
@@ -20,6 +20,8 @@ const part = z.strictObject({
   id: Id,
   pictureId: Id,
   region: Region, // cut picture's placement in the variant's output pixels
+  pictureRegion: Region.optional(), // same source rectangle in artwork and effect pictures
+  effects: z.strictObject({ shadow: Id, glow: Id }).optional(),
   mesh: z.strictObject({
     vertices: z.array(vertex).min(3),
     indices: z

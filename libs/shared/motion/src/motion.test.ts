@@ -25,7 +25,7 @@ const clip = (id: string, x = 0): Movement => ({
   length: 1000,
   strength: 1,
   hold: 0,
-  easing: "linear",
+  easing: "even",
   bones: [],
   whole: track(pose(x)),
 });
@@ -97,7 +97,7 @@ function document(): MotionDocument {
         ],
       },
     ],
-    clips: [bend, clip("still")],
+    clips: [structuredClone(bend), clip("still")],
   };
 }
 
@@ -111,6 +111,73 @@ function pointAt(
 }
 
 describe("motion files", () => {
+  it("keeps overlapping cut parts separate in registered picture, shadow and glow atlases", () => {
+    const input = document();
+    const [body, sleeve] = input.rigs[0]!.parts;
+    const effects = { shadow: "packed-shadow", glow: "packed-glow" };
+    Object.assign(body!, {
+      pictureId: "packed",
+      pictureRegion: { x: 0, y: 0, width: 20, height: 20 },
+      effects,
+    });
+    Object.assign(sleeve!, {
+      pictureId: "packed",
+      pictureRegion: { x: 20, y: 0, width: 4, height: 4 },
+      effects,
+    });
+    const parsed = readMotion(JSON.stringify(input));
+    expect(parsed.rigs[0]?.parts).toEqual([body, sleeve]);
+    expect(problems(parsed)).toEqual([]);
+    expect(
+      momentAt(parsed, bend, 500)?.parts.map(({ points }) => points[0]),
+    ).toEqual([
+      [3, 3],
+      [2, 4],
+    ]);
+  });
+
+  it("rejects strengths outside the inclusive zero-to-two range", () => {
+    const input = document();
+    for (const strength of [-0.01, 0, 2, 2.01]) {
+      const file = { ...input, clips: [{ ...bend, strength }] };
+      if (strength < 0 || strength > 2)
+        expect(() => readMotion(file)).toThrow();
+      else expect(readMotion(file).clips[0]?.strength).toBe(strength);
+    }
+  });
+
+  it("trims names and flags duplicate clip names on the same subject", () => {
+    const input = document();
+    input.rigs[0]!.bones[0]!.name = "  Right arm ";
+    input.clips.push({ ...bend, id: "duplicate", name: " bend " });
+    const parsed = readMotion(input);
+    expect(parsed.rigs[0]?.bones[0]?.name).toBe("Right arm");
+    expect(parsed.clips.at(-1)?.name).toBe("bend");
+    expect(problems(input).map(({ code }) => code)).toEqual([
+      "duplicate-clip-name",
+    ]);
+    expect(momentAt(parsed, bend, 500)).toBeUndefined();
+  });
+
+  it.each([
+    "duplicate-track",
+    "duplicate-part",
+    "duplicate-weight-bone",
+  ] as const)("refuses playback for %s", (code) => {
+    const input = document();
+    const rig = input.rigs[0]!;
+    const movement = input.clips[0]!;
+    if (code === "duplicate-track")
+      movement.bones = [...movement.bones, movement.bones[0]!];
+    if (code === "duplicate-part") rig.parts.push(rig.parts[0]!);
+    if (code === "duplicate-weight-bone")
+      rig.parts[0]!.mesh.vertices[0]![2] = [
+        ["body", 0.5],
+        ["body", 0.5],
+      ];
+    expect(problems(input).map((issue) => issue.code)).toEqual([code]);
+    expect(momentAt(input, movement, 500)).toBeUndefined();
+  });
   it("reads v1, preserves its picture snapshot, and hashes compact UTF-8 JSON", async () => {
     const input = document();
     const pretty = readMotion(JSON.stringify(input, null, 2));
@@ -242,12 +309,16 @@ describe("momentAt", () => {
   it("holds the final pose, eases normalized keys, and preserves keys at zero strength", () => {
     const moving = {
       ...clip("travel"),
-      hold: 200,
-      easing: "smoothstep" as const,
+      hold: 1200,
       whole: track(pose(), pose(16)),
     };
-    expect(pointAt(moving, 200)?.[0]).toBeCloseTo(6.5);
-    expect(pointAt(moving, 900)).toEqual([20, 2]);
+    expect(readMotion({ ...document(), clips: [moving] }).clips[0]?.hold).toBe(
+      1200,
+    );
+    expect(pointAt(moving, 250)?.[0]).toBeCloseTo(6.5);
+    expect(pointAt(moving, 500)).toEqual([12, 2]);
+    expect(pointAt(moving, 1000)).toEqual([20, 2]);
+    expect(pointAt(moving, 2199)).toEqual([20, 2]);
     const before = pointAt(moving, 400);
     moving.strength = 0;
     expect(pointAt(moving, 400)).toEqual([4, 2]);
@@ -255,10 +326,30 @@ describe("momentAt", () => {
     expect(pointAt(moving, 400)).toEqual(before);
   });
 
+  it.each([
+    ["even", 6.5],
+    ["soft", 5.0498046875],
+    ["snappy", 11.9674334887],
+    ["bouncy", 5.4583281875],
+  ] as const)(
+    "applies %s to clip progress before soft key interpolation",
+    (easing, expected) => {
+      const moving = {
+        ...clip("feel"),
+        easing,
+        whole: track(pose(), pose(16)),
+      };
+      const time = easing === "bouncy" ? 125 : 250;
+      expect(pointAt(moving, 0)).toEqual([4, 2]);
+      expect(pointAt(moving, time)?.[0]).toBeCloseTo(expected, 8);
+      expect(pointAt(moving, 1000)).toEqual([20, 2]);
+    },
+  );
+
   it("wraps the loop seam and gives the same results in shuffled order", () => {
     const moving = {
       ...clip("loop"),
-      loop: { start: 0.25, end: 0.75 },
+      loop: { start: 250, end: 750 },
       whole: [
         { at: 0, pose: pose() },
         { at: 0.25, pose: pose(8) },
@@ -267,8 +358,8 @@ describe("momentAt", () => {
       ],
     };
     expect(pointAt(moving, 750)).toEqual([12, 2]);
-    expect(pointAt(moving, 749)?.[0]).toBeCloseTo(12.048);
-    expect(pointAt(moving, 751)?.[0]).toBeCloseTo(12.048);
+    expect(pointAt(moving, 749)?.[0]).toBeCloseTo(12.000574464, 8);
+    expect(pointAt(moving, 751)?.[0]).toBeCloseTo(12.000574464, 8);
     expect(pointAt(moving, 1100)).toEqual(pointAt(moving, 600));
     const times = [0, 600, 750, 1100];
     const expected = times.map((time) => pointAt(moving, time));
@@ -276,13 +367,43 @@ describe("momentAt", () => {
       expect(pointAt(moving, times[i]!)).toEqual(expected[i]);
   });
 
+  it.each([1100, 1199, 1200, 1500])(
+    "jumps hard after %s ms, clamped to the held timeline",
+    (end) => {
+      const moving = {
+        ...clip("held-loop"),
+        hold: 200,
+        loop: { start: 500, end },
+        whole: track(pose(), pose(16)),
+      };
+      const seam = Math.min(end, 1200);
+      expect(pointAt(moving, seam - 1)).toEqual([20, 2]);
+      expect(pointAt(moving, seam)).toEqual([12, 2]);
+      expect(pointAt(moving, seam + 500)).toEqual([20, 2]);
+    },
+  );
+
+  it("temporarily disables a loop whose start no longer fits after shortening", () => {
+    const moving = {
+      ...clip("shortened"),
+      hold: 200,
+      loop: { start: 1100, end: 1600 },
+      whole: track(pose(), pose(16)),
+    };
+    expect(pointAt({ ...moving, length: 800 }, 1600)).toEqual([20, 2]);
+    expect(pointAt(moving, 1200)).toEqual([20, 2]);
+    const restored = { ...moving, length: 1400 };
+    expect(pointAt(restored, 1600)).toEqual(pointAt(restored, 1100));
+    expect(restored.loop).toEqual({ start: 1100, end: 1600 });
+  });
+
   it("advances both movements at three blend moments", () => {
     const incoming = { ...clip("new"), whole: track(pose(40), pose(140)) };
     const earlier = { ...clip("old"), whole: track(pose(), pose(100)) };
     const options = { earlier: [{ clip: earlier, start: -200 }] };
-    expect(pointAt(incoming, 0, 0, options)?.[0]).toBeCloseTo(24);
-    expect(pointAt(incoming, 60, 0, options)?.[0]).toBeCloseTo(40);
-    expect(pointAt(incoming, 120, 0, options)?.[0]).toBeCloseTo(56);
+    expect(pointAt(incoming, 0, 0, options)?.[0]).toBeCloseTo(14.4);
+    expect(pointAt(incoming, 60, 0, options)?.[0]).toBeCloseTo(32.9008);
+    expect(pointAt(incoming, 120, 0, options)?.[0]).toBeCloseTo(47.9744);
   });
 
   it("blends from the still-advancing composite when a third clip starts", () => {
@@ -292,7 +413,7 @@ describe("momentAt", () => {
     const incoming = clip("incoming", 48);
     expect(pointAt(incoming, 0, 0, options)?.[0]).toBeCloseTo(16);
     expect(pointAt(incoming, 30, 0, options)?.[0]).toBeCloseTo(29.5);
-    expect(pointAt(incoming, 120, 0, options)).toEqual([52, 2]);
+    expect(pointAt(incoming, 120, 0, options)?.[0]).toBeCloseTo(52);
   });
 
   it("drops an oldest fourth predecessor and keeps different rigs independent", () => {
@@ -300,8 +421,8 @@ describe("momentAt", () => {
     const earlier = [
       { clip: clip("drop", 1000), start: -40 },
       { clip: clip("oldest", 40), start: -30 },
-      { clip: clip("middle", 40), start: -20 },
-      { clip: clip("latest", 40), start: -10 },
+      { clip: clip("middle", 60), start: -20 },
+      { clip: clip("latest", 100), start: -10 },
       {
         clip: {
           ...clip("symbol", 1000),
@@ -310,7 +431,19 @@ describe("momentAt", () => {
         start: -5,
       },
     ];
-    expect(pointAt(incoming, 0, 0, { earlier })).toEqual([44, 2]);
+    expect(pointAt(incoming, 0, 0, { earlier })?.[0]).toBeCloseTo(52.0555556);
+  });
+
+  it("blends a restarted clip from its own previous play and respects equal-start order", () => {
+    const moving = { ...clip("restart"), whole: track(pose(), pose(16)) };
+    expect(
+      pointAt(moving, 0, 0, { earlier: [{ clip: moving, start: -500 }] }),
+    ).toEqual([12, 2]);
+    const a = { clip: clip("a", 5), start: 0 };
+    const b = { clip: clip("b", 10), start: 0 };
+    expect(pointAt(moving, 0, 0, { earlier: [a, b] })).toEqual([9, 2]);
+    expect(pointAt(moving, 0, 0, { earlier: [b, a] })).toEqual([14, 2]);
+    expect(pointAt(moving, -1, 0, { earlier: [a, b] })).toEqual([4, 2]);
   });
 
   it("interpolates and blends stored angles across more than a full turn", () => {

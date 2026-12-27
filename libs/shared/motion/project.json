@@ -50,14 +50,14 @@
       "dependsOn": ["^build"]
     },
     "test": {
-      "command": "vitest run",
+      "command": "vitest run && node --test compiled.test.mjs",
       "cache": true,
       "inputs": ["motionCheck", "^default"],
       "outputs": [],
       "options": {
         "cwd": "libs/shared/motion"
       },
-      "dependsOn": ["^build"]
+      "dependsOn": ["build"]
     },
     "build": {
       "command": "tsc -p tsconfig.build.json",

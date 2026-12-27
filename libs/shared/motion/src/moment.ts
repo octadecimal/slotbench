@@ -5,7 +5,7 @@ import { mixPose, rest, sampleMovement, type Pose } from "./movement.js";
 import { boneOrder, normalized, targetKey, type RigTarget } from "./rig.js";
 
 export type MomentOptions = {
-  /** Earlier start times in milliseconds relative to this clip's start. */
+  /** Start times in milliseconds relative to this clip's start. Equal starts play in the order given. */
   earlier?: readonly { clip: Clip; start: number }[];
 };
 
@@ -45,6 +45,14 @@ function compose(parent: Matrix, local: Matrix): Matrix {
 }
 
 const blendMs = 120;
+function validTracks(clip: Clip, boneIds: Set<string>): boolean {
+  const tracks = new Set(clip.bones.map(({ boneId }) => boneId));
+  return (
+    tracks.size === clip.bones.length &&
+    clip.bones.every(({ boneId }) => boneIds.has(boneId))
+  );
+}
+
 type Sample = ReturnType<typeof sampleMovement>;
 function blend(from: Sample, to: Sample, fraction: number): Sample {
   const ids = new Set([...from.bones.keys(), ...to.bones.keys()]);
@@ -70,10 +78,10 @@ function blendedPose(
     .filter(
       (entry) =>
         Number.isFinite(entry.start) &&
-        entry.start < 0 &&
+        entry.start <= 0 &&
         entry.start <= time &&
         targetKey(entry.clip.target) === target &&
-        entry.clip.bones.every(({ boneId }) => boneIds.has(boneId)),
+        validTracks(entry.clip, boneIds),
     )
     .sort((a, b) => a.start - b.start)
     .slice(-3);
@@ -111,7 +119,14 @@ export function momentAt(
   const boneIds = new Set(bones.map(({ id }) => id));
   if (
     bones.length !== rig.bones.length ||
-    clip.bones.some(({ boneId }) => !boneIds.has(boneId))
+    !validTracks(clip, boneIds) ||
+    new Set(rig.parts.map(({ id }) => id)).size !== rig.parts.length ||
+    motion.clips.filter(({ id }) => id === clip.id).length > 1 ||
+    motion.clips.filter(
+      (other) =>
+        targetKey(other.target) === target &&
+        other.name.trim() === clip.name.trim(),
+    ).length > 1
   ) {
     return undefined;
   }
@@ -133,7 +148,11 @@ export function momentAt(
       return undefined;
     const points: MovementMoment["parts"][number]["points"] = [];
     for (const [x, y, weights] of mesh.vertices) {
-      if (!normalized(weights)) return undefined;
+      if (
+        !normalized(weights) ||
+        new Set(weights.map(([boneId]) => boneId)).size !== weights.length
+      )
+        return undefined;
       // Blend displacement from bind points so rounded weights preserve rest.
       let dx = 0;
       let dy = 0;

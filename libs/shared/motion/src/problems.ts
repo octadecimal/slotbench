@@ -92,7 +92,7 @@ export function problems(motion: MotionDocument): MotionProblem[] {
     if (clipIds.has(clip.id)) add("duplicate-clip", "clips", index, "id");
     clipIds.add(clip.id);
     const target = targetKey(clip.target);
-    const name = `${target}:${clip.name}`;
+    const name = `${target}:${clip.name.trim()}`;
     if (names.has(name)) add("duplicate-clip-name", "clips", index, "name");
     names.add(name);
 

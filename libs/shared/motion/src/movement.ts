@@ -12,7 +12,7 @@ const pose = z.tuple([
 ]);
 export type Pose = z.infer<typeof pose>;
 const fraction = z.number().min(0).max(1);
-// Normalized times keep keys and loop points fixed when the clip is retimed.
+// Normalized times keep keys fixed when the clip is retimed.
 const keyframe = z.strictObject({ at: fraction, pose });
 const keys = z
   .array(keyframe)
@@ -25,29 +25,22 @@ const keys = z
     "Expected strictly increasing keyframe times",
   );
 const loop = z
-  .strictObject({ start: fraction, end: fraction })
+  .strictObject({ start: z.number().nonnegative(), end: z.number().positive() })
   .refine(({ start, end }) => start < end, "Loop must end after it starts");
 
-export const Movement = z
-  .strictObject({
-    kind: z.literal("movement"),
-    id: Id,
-    name: z
-      .string()
-      .refine((name) => name.trim().length > 0, "Expected a clip name"),
-    target: RigTarget,
-    length: z.number().positive(), // milliseconds, including the final hold
-    strength: z.number().nonnegative(),
-    hold: z.number().nonnegative(),
-    easing: z.enum(["linear", "smoothstep"]),
-    loop: loop.optional(),
-    whole: keys.optional(),
-    bones: z.array(z.strictObject({ boneId: Id, keys })),
-  })
-  .refine(({ hold, length }) => hold < length, {
-    path: ["hold"],
-    message: "Hold must be shorter than the movement",
-  });
+export const Movement = z.strictObject({
+  kind: z.literal("movement"),
+  id: Id,
+  name: z.string().trim().min(1),
+  target: RigTarget,
+  length: z.number().positive(), // milliseconds before the final hold
+  strength: z.number().min(0).max(2),
+  hold: z.number().nonnegative(),
+  easing: z.enum(["even", "soft", "snappy", "bouncy"]),
+  loop: loop.optional(),
+  whole: keys.optional(),
+  bones: z.array(z.strictObject({ boneId: Id, keys })),
+});
 export type Movement = z.infer<typeof Movement>;
 
 export const rest: Pose = [0, 0, 0, 1, 1];
@@ -64,40 +57,41 @@ export function mixPose(a: Pose, b: Pose, fraction: number): Pose {
   ];
 }
 
+const soft = (t: number) => t * t * (3 - 2 * t);
+const easing = {
+  even: (t: number) => t,
+  soft,
+  snappy: (t: number) => 1 - (1 - t) ** 2.4,
+  bouncy: (t: number) =>
+    Math.min(1, Math.max(0, t + Math.sin(t * Math.PI * 4) * 0.07 * (1 - t))),
+} satisfies Record<Movement["easing"], (t: number) => number>;
+
 function keyTime({ length, hold, loop }: Movement, time: number): number {
-  const active = length - hold;
   if (loop) {
-    const start = active * loop.start;
-    const end = loop.end === 1 ? length : active * loop.end;
+    const { start } = loop;
+    const end = Math.min(loop.end, length + hold);
+    // A shortened timeline with no room for the loop plays through once.
     if (time >= end && end > start) {
       time = start + ((time - end) % (end - start));
     }
   }
-  return Math.min(1, Math.max(0, time / active));
+  return Math.min(1, time / length);
 }
 
-function sample(
-  frames: z.infer<typeof keys>,
-  time: number,
-  easing: Movement["easing"],
-): Pose {
+function sample(frames: z.infer<typeof keys>, time: number): Pose {
   const right = frames.findIndex(({ at }) => at >= time);
   if (right < 0) return frames[frames.length - 1]!.pose;
   const next = frames[right]!;
   const previous = frames[right - 1];
   if (!previous || time === next.at) return next.pose;
   const t = (time - previous.at) / (next.at - previous.at);
-  return mixPose(
-    previous.pose,
-    next.pose,
-    easing === "smoothstep" ? t * t * (3 - 2 * t) : t,
-  );
+  return mixPose(previous.pose, next.pose, soft(t));
 }
 
 export function sampleMovement(movement: Movement, time: number) {
-  const at = keyTime(movement, time);
+  const at = easing[movement.easing](keyTime(movement, time));
   const sampled = (frames: z.infer<typeof keys>) =>
-    mixPose(rest, sample(frames, at, movement.easing), movement.strength);
+    mixPose(rest, sample(frames, at), movement.strength);
   return {
     whole: movement.whole ? sampled(movement.whole) : rest,
     bones: new Map(
