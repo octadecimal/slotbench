@@ -56,16 +56,21 @@ export function History({ controller, api, review, compare }: {
   const [entries, list] = useState<Entry[]>([]);
   const name = controller.snapshotName;
   const [target, select] = useState<{ base: string; id: string }>();
-  const [error, fail] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const [compareError, setCompareError] = useState('');
   const ready = controller.ready;
+  const canBrowse = controller.editable && !controller.dirty && !controller.offline;
   const revision = controller.scene.revisionId;
   useEffect(() => {
     if (!ready) return;
     let cancelled = false;
     function load() {
       api.list().then(values => {
-        if (!cancelled) { list(values); fail(''); }
-      }, () => { if (!cancelled) fail('Could not load history.'); });
+        if (!cancelled) {
+          list(values);
+          setLoadError('');
+        }
+      }, () => { if (!cancelled) setLoadError('Could not load history.'); });
     }
     load();
     const timer = setInterval(load, 30_000);
@@ -73,23 +78,31 @@ export function History({ controller, api, review, compare }: {
   }, [api, revision, ready]);
   useEffect(() => {
     if (!target || !ready) return;
-    if (target.base !== revision) { select(undefined); return; }
+    if (target.base !== revision) {
+      select(undefined);
+      setCompareError('The scene changed. Review again.');
+      return;
+    }
     let cancelled = false;
     api.compare(target.id).then(value => {
       if (cancelled) return;
       if (value.current.revisionId !== revision) {
         select(undefined);
-        fail('The scene changed. Review again.');
+        setCompareError('The scene changed. Review again.');
         controller.retry();
-      } else compare(value);
+      } else {
+        select(undefined);
+        compare(value);
+      }
     }, () => {
-      if (!cancelled) { select(undefined); fail('Could not compare this revision.'); }
+      if (!cancelled) { select(undefined); setCompareError('Could not compare this revision.'); }
     });
     return () => { cancelled = true; };
   }, [target, api, revision, ready, compare, controller]);
   return <section className="scene-fields">
     <h3>History</h3>
-    {error && <FieldError id="history-error">{error}</FieldError>}
+    {loadError && <FieldError id="history-load-error">{loadError}</FieldError>}
+    {compareError && <FieldError id="history-error">{compareError}</FieldError>}
     {review ? <>
       {review.changes === null ? <>
         <strong>View only</strong>
@@ -107,9 +120,9 @@ export function History({ controller, api, review, compare }: {
       <label>Snapshot name<input value={name} maxLength={160} onChange={e => controller.draftName(e.target.value)} /></label>
       <Button disabled={!ready || !name.trim()} onClick={() => controller.name(name)}>Save snapshot</Button>
       <p>Manual edits appear after 30 seconds idle.</p>
-      {entries.map(point => <Button key={point.commandId} disabled={!ready}
+      {entries.map(point => <Button key={point.commandId} disabled={!canBrowse}
         {...point.kind === 'named' && tour(`snapshot-${point.commandId}`)}
-        onClick={() => select({ base: revision, id: point.revisionId })}>
+        onClick={() => { setCompareError(''); select({ base: revision, id: point.revisionId }); }}>
         {title(point)}<small>{new Date(point.at).toLocaleString()}</small>
       </Button>)}
     </>}

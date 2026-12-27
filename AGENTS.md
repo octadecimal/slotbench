@@ -19,7 +19,7 @@ These rules apply to every product. Before changing a product, also read its ins
 | Shared interface library | `libs/shared/ui` | [Parts and themes](libs/shared/ui/AGENTS.md) |
 | Scenaria and Mechanaria | `libs/shared/scene` | [Shared scene format and rest drawing](libs/shared/scene/README.md). A code change to it deploys Scenaria |
 | Scenaria | `apps/scenaria`, `libs/scenaria`, `docs/scenaria` | [App, checks and deployment](apps/scenaria/AGENTS.md), [libraries](libs/scenaria/AGENTS.md) |
-| Animatica | `apps/animatica` | [Animation tool](apps/animatica/AGENTS.md) |
+| Animatica | `apps/animatica`, `libs/animatica` | [Animation tool and its approved mockups](apps/animatica/AGENTS.md) |
 | Slotbench landing page | `apps/site` | [Landing page](apps/site/AGENTS.md) |
 | Every product | `libs/shared/emotiona-consumer` | [Package reader](libs/shared/emotiona-consumer/README.md). It ships in Studio, so a change to it is an Emotiona version |
 | Every product | `libs/shared/lint` | The lint rule for product boundaries |
@@ -49,6 +49,15 @@ An approved mockup is the visual specification for the change it covers.
 - Commit the approved revision with its plan as `docs/plans/mockups/<plan>/<slice-id>.html` and link it from the slice. It stays until the slice's own pull request, which the owner tests, replaces the slice with its summary.
 - Before opening the pull request, capture the implementation and the mockup at the same widths and states, and include the pairs in the pull request. Fix every difference, or list each remaining one with its reason. Any visible deviation needs the owner's approval before merge.
 - When a mockup conflicts with existing code or another plan, ask the owner instead of choosing silently.
+
+## Referenced material
+
+A plan, slice or brief can refer to mockups, evidence, records, linked plans and files by path. This holds for every product, on every machine, and for planners, coordinators, slice owners, workers and reviewers.
+
+- Open everything that the work relies on before starting it.
+- If something cannot be opened, or does not match its recorded checksum, stop. Name the exact path or link, the machine, and what it was needed for. Then wait for the owner or the coordinator. Never continue from memory, from the slice's text alone, from a file with a similar name or from an older revision.
+- Put this rule in every handoff and brief. Work done without its referenced material fails its review, however it looks.
+- Name material outside the repository by its absolute path, its machines and its SHA-256. Nothing synchronizes it. Whoever adds or changes it copies it to the other machine at the same path and records the new checksum in the same change.
 
 ## Verification
 

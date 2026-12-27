@@ -20,8 +20,9 @@ function request(path: string, body?: object) {
 const session: Session = {
   api: revisions(request), ownerId: account, current: () => account,
   subscribe(listener) {
-    updates.addEventListener('change', listener);
-    return () => updates.removeEventListener('change', listener);
+    const onChange = () => listener();
+    updates.addEventListener('change', onChange);
+    return () => updates.removeEventListener('change', onChange);
   },
 };
 

@@ -1,13 +1,15 @@
-import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ConfirmPlan } from '../../../../libs/scenaria/contracts/index.ts';
-import { isSplitPlan, MethodStatuses, SplitMethod, splitStageText, type MethodStatus } from '../../../../libs/scenaria/splits/saved.ts';
+import { MethodStatuses, SplitMethod, splitStageText, type MethodStatus } from '../../../../libs/scenaria/splits/saved.ts';
 import { Button } from '../../../../libs/scenaria/ui/index.tsx';
-import { ConceptReview, type Direction } from '../concept/ConceptReview.tsx';
+import { conceptTitle, ConceptReview, type Direction } from '../concept/ConceptReview.tsx';
 import { BuildRefused, stillCurrent, validated, type Plan } from '../concept/plan.ts';
-import { ExactPainting, Painting } from './Artwork.tsx';
-import { Frame } from './Editor.tsx';
+import { artwork, ExactPainting, Painting, type Pictures } from './Artwork.tsx';
+import { ConceptWait } from './ConceptWait.tsx';
+import { Frame } from './Frame.tsx';
 import { Chat, ChatHistory, controlJob, JobStatus } from './Jobs.tsx';
 import { Approval, conceptRequest, denied, Draft, read, type Session } from './http.ts';
+import { ProjectInfo } from './ProjectInfo.tsx';
 import { useProject } from './useProject.ts';
 import { Live } from '../live/Live.tsx';
 
@@ -112,7 +114,8 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
   const prompt = snapshot.chat.entries.find(entry => entry.message.kind === 'prompt')?.message;
   const original = prompt?.kind === 'prompt' ? prompt.prompt : '';
   const chat = <Chat snapshot={snapshot} client={client} expire={expire} />;
-  const source = (concept: string) => ({ url: client.file(concept), projectPath: path, signal, expire });
+  const pictures = useMemo((): Pictures => ({ signal, expire,
+    picture: async (id, active) => (await artwork(client.file(id), path, active)).blob() }), [client, path, signal, expire]);
 
   async function explore(concept: string, text: string) {
     return run(async () => {
@@ -165,15 +168,11 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
       <Button tone="primary" disabled={busy} onClick={() => { void reopenPlan(lastMethod); }}>Try another way to split</Button>}
     {failure === 'edit plan' && error}
   </> : null;
-  const projectInfo = (action: ReactNode, includeComparisons = true) => <div className="project-info">
-    <strong>{project.name}</strong>
-    {offline && <p role="status">Reconnecting…</p>}
-    {(failure === 'project' || !editPlan) && error}
-    {current && <p role="status">{current.job ? 'Scene approved' : 'Build unavailable · Approval saved. No job started.'}</p>}
-    {action}
-    {!current && directions.some(draft => draft.uncertain.length) &&
-      <p>{directions.every(({ plan }) => isSplitPlan(plan)) ? 'Check where the reel grid sits before building.'
-        : 'Check the proposed opening and subject positions before building.'}</p>}
+  const projectInfo = (action: ReactNode, includeComparisons = true) => <ProjectInfo name={project.name} concepts={concepts} action={action}
+    notice={<>
+      {offline && <p role="status">Reconnecting…</p>}
+      {(failure === 'project' || !editPlan) && error}
+    </>}>
     {directions.map(({ plan }, index) => !current && conflict(plan) && <div key={plan.conceptId}>
       <p role="alert">Concept {index + 1} plan changed elsewhere. Your local edits are still visible.</p>
       <Button onClick={() => {
@@ -190,35 +189,28 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
         stage={job.result?.kind === 'splitStage' && job.id !== current?.job?.id ? splitStageText[job.result.stage] : undefined}
         production={!!current?.job || snapshot.jobs.some(j => j.result?.kind === 'build')}
         control={(job, action) => { void run(() => controlJob(client, job, action)); }} />)}
-  </div>;
+  </ProjectInfo>;
 
   if (current?.job || snapshot.jobs.some(job => job.result?.kind === 'build') ||
     (!directions.length && !snapshot.jobs.length)) {
     return <Live account={session} {...{ project, snapshot, sceneUpdates, current, client, signal, expire,
-      status, projectInfo, editPlan, chat, refresh, offline }} loadMethods={session.splitMethods && loadMethods} />;
+      status, projectInfo, editPlan, chat, refresh, offline, pictures }} loadMethods={session.splitMethods && loadMethods} />;
   }
 
   const info = projectInfo(editPlan);
   const choices = directions.map(({ plan }, index): Direction => {
-    const title = 'Concept ' + (index + 1);
+    const title = conceptTitle(index);
     const { conceptId } = plan;
     return {
       title, serverApprovalId: plan.approvalId, conflict: !current && conflict(plan),
-      image: <Painting key={conceptId} source={source(conceptId)} name={title} />,
+      image: <Painting key={conceptId} source={{ ...pictures, id: conceptId }} name={title} />,
       plan: current?.frozen.approval.conceptId === conceptId
         ? current.frozen.approval : edits.get(conceptId)?.plan ?? plan,
     };
   });
   const selected = choices.find(choice => choice.plan.conceptId === (current?.frozen.approval ?? rechoosing)?.conceptId) ?? choices[0];
-  if (!selected) return <Frame status={status}>
-    <div className="workspace-home project-wait">
-      <h1>Concept generation</h1>
-      {info}
-      <div className="chat-content">{chat}</div>
-      {['failed', 'blocked', 'cancelled'].includes(snapshot.jobs.at(-1)?.state ?? '') &&
-        <Button disabled={busy || session.generationDisabled} onClick={() => { void explore('', ''); }}>Generate again</Button>}
-    </div>
-  </Frame>;
+  if (!selected) return <ConceptWait job={snapshot.jobs.at(-1)} {...{ status, info, chat }}
+    busy={busy || !!session.generationDisabled} again={() => { void explore('', ''); }} />;
 
   async function approve(plan: Plan, method?: SplitMethod) {
     const done = await run(async () => {
@@ -275,6 +267,6 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
         });
       });
     }}
-    exactPreview={plan => <ExactPainting key={plan.conceptId} plan={plan} source={source(plan.conceptId)} />}
+    exactPreview={plan => <ExactPainting key={plan.conceptId} plan={plan} source={{ ...pictures, id: plan.conceptId }} />}
     onApprove={approve} />;
 }

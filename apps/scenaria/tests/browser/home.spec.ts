@@ -319,6 +319,36 @@ test('lost create response reuses its ID, reload and reconnect replay only reads
   expect(submissions).toEqual(['/session', '/concepts', '/concepts']);
 });
 
+test('an edited prompt gets a new request ID after an error', async ({ page }) => {
+  const commands: string[] = [];
+  await page.route('**/concepts', route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    commands.push(z.object({ requestId: z.string() }).parse(route.request().postDataJSON()).requestId);
+    return route.abort();
+  });
+  await page.goto(url);
+  await signIn(page, 'edited');
+  for (const prompt of ['Blue skies', 'Blue skies at night']) {
+    await page.getByLabel('Scene prompt').fill(prompt);
+    for (let tries = 0; tries < 2; tries++) {
+      await button(page, 'Generate concept').click();
+      await expect(page.getByRole('alert')).toContainText('same prompt');
+      await expect(button(page, 'Generate concept')).toBeEnabled();
+    }
+  }
+  const [first, again, edited, last] = commands;
+  expect(again).toBe(first);
+  expect(edited).not.toBe(first);
+  expect(last).toBe(edited);
+});
+
+test('a project’s own confirmation is modal', async ({ page }) => {
+  await create(page, 'modal');
+  await button(page, 'Build Scene').first().click();
+  expect(await page.getByRole('dialog').evaluate(node => node.matches(':modal'))).toBe(true);
+  await expect(page.locator('.workspace')).not.toHaveAttribute('inert');
+});
+
 for (const [theme, width, background, prop] of [
   ['harbor', 1280, 'Arctic harbor with a wooden deck', 'Red enamel kettle'],
   ['desert', 375, 'Sandstone plaza at sunset', 'Turquoise ceramic vase'],

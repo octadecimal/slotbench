@@ -4,6 +4,7 @@ Read the plan for the work and its explicit dependencies. Follow the repository'
 
 ## Areas
 
+- Animatica
 - Emotiona
 - Mechanaria
 - Scenaria
@@ -11,10 +12,18 @@ Read the plan for the work and its explicit dependencies. Follow the repository'
 
 ## Projects
 
+- **Animatica:** `apps/animatica`
 - **Emotiona:** `apps/emotiona`
 - **Mechanaria:** `apps/mechanaria`
 - **Scenaria:** `apps/scenaria`
 - **Shared**
+
+## Animatica
+
+| Plan | Read when |
+| --- | --- |
+| [Animatica foundation](plans/animatica-foundation.md) | Changing how a scene holds animations or symbol pictures, the shared motion format and player, the shared connection to the image host, how Mechanaria plays clips, or finding what the animation trial proved and which decisions the owner made |
+| [Animatica studio](plans/animatica-studio.md) | Building or changing Animatica's editor: its approved mockup and how to follow it, opening and saving a scene, making and adjusting clips, effects, sequences, moments, cutting and correcting parts, or what happens when artwork changes |
 
 ## Emotiona
 
@@ -92,6 +101,7 @@ Read the plan for the work and its explicit dependencies. Follow the repository'
 | [Scenaria: guided tours](plans/guided-tours.md) | Adding or changing a tour, the Tours menu or the sample scene, or changing a workflow that a tour shows |
 | [Scenaria rename](plans/scenaria-rename.md) | Finding why the earlier product name remains somewhere, or restoring data or the installation from before the rename |
 | [Scenaria's move](plans/scenaria-move.md) | Bringing Scenaria into this repository, carrying over its open branches, deploying www.scenaria.app from here, changing its CI jobs, or sharing the scene format and drawing with Mechanaria |
+| [Scenaria: the shared interface library](plans/scenaria-shared-ui.md) | Changing Scenaria's colors, typeface, buttons, fields, dialog or phone top bar, moving one of its screens onto the shared parts, or changing which library changes check and deploy Scenaria |
 
 ## Shared
 

@@ -375,6 +375,7 @@ test('a stalled decode on a rebased save retries the same command without losing
     });
     await page.evaluate(stallDecode);
     const x = page.getByLabel('X', { exact: true });
+    let rebased: Promise<unknown>;
     try {
       await x.fill('275');
       await x.press('Enter');
@@ -382,8 +383,10 @@ test('a stalled decode on a rebased save retries the same command without losing
       const refresh = page.waitForResponse('**/jobs');
       server.send('automatic');
       await refresh;
+      rebased = page.waitForResponse('**/jobs');
     } finally { held.resolve(); }
     await expect(page.locator('html')).toHaveAttribute('data-stalled', 'true');
+    await rebased;
     await button(page, 'Hide').click();
     await page.evaluate(() => window.dispatchEvent(new Event('expire-decode')));
     await expect(page.getByText('Offline · unsaved')).toBeVisible();
@@ -1093,16 +1096,11 @@ test('a lost Apply reply replays exactly once and the retained candidate can be 
     // Reset later selects the candidate's independently inferred default.
     expect(Number(await pivot.inputValue())).toBeCloseTo(20);
     expect(requests).toEqual([requests[0], requests[0]]);
-    // Saved confirms the write, but its SSE refresh can still disable Apply
-    // between pointer-down and pointer-up. Observe that exact revision first.
+    // Wait for the write receipt before acting on the updated revision.
     async function editAndSync(edit: () => Promise<unknown>) {
-      const revision = page.waitForResponse('**/scene/commands').then(async response => {
-        expect(response.ok()).toBe(true);
-        return SceneBody.parse(await response.json()).scene.revisionId;
-      });
-      await Promise.all([revision, page.waitForResponse(async response =>
-        response.url().endsWith('/scene') && response.ok() &&
-        SceneBody.safeParse(await response.json()).data?.scene.revisionId === await revision), edit()]);
+      const saved = page.waitForResponse('**/scene/commands');
+      await Promise.all([saved, edit()]);
+      expect((await saved).ok()).toBe(true);
       await expect(page.getByText('Saved', { exact: true })).toBeVisible();
     }
     await editAndSync(() => button(page, 'Undo').click());
@@ -1467,5 +1465,119 @@ test('a retry candidate compares its own registered lighting without changing se
     await expect(page.getByLabel('Artwork variant')).toHaveValue('left-1');
     await button(page, 'Right lantern').click();
     await expect(button(page, 'Compare candidate 1')).toHaveCount(0);
+  });
+});
+
+test('a delayed revision notification for an already saved edit does not reread the scene', async ({ page }) => {
+  await page.addInitScript(() => {
+    const Source = window.EventSource;
+    window.EventSource = class extends Source {
+      constructor(url: string | URL, options?: EventSourceInit) {
+        super(url, options);
+        const held: MessageEvent<string>[] = [];
+        this.addEventListener('open', () => { document.documentElement.dataset.projectStreamOpen = 'true'; });
+        this.addEventListener('message', (event: MessageEvent<string>) => {
+          if (document.documentElement.dataset.holdRevision !== 'true') return;
+          if (!held.length) {
+            const body: unknown = JSON.parse(event.data);
+            const change = body && typeof body === 'object' && 'event' in body ? body.event : undefined;
+            if (!change || typeof change !== 'object' || !('type' in change) || change.type !== 'revision') return;
+          }
+          event.stopImmediatePropagation();
+          held.push(event);
+          document.documentElement.dataset.heldRevision = 'true';
+        });
+        window.addEventListener('release-test-revision', () => {
+          delete document.documentElement.dataset.holdRevision;
+          for (const event of held.splice(0)) this.onmessage?.call(this, event);
+        });
+      }
+    };
+  });
+  await withProject(page, async () => {
+    await expect(page.locator('html')).toHaveAttribute('data-project-stream-open', 'true');
+    await page.evaluate(() => { document.documentElement.dataset.holdRevision = 'true'; });
+    await button(page, 'Left lantern').click();
+    const writes = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/scene/commands'));
+    await button(page, 'Hide').click();
+    expect((await writes).ok()).toBe(true);
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    await expect(page.locator('html')).toHaveAttribute('data-held-revision', 'true');
+    let rereads = 0;
+    page.on('request', r => {
+      if (r.method() === 'GET' && r.url().endsWith('/scene')) rereads++;
+    });
+    const jobsNotified = page.waitForResponse(r => r.request().method() === 'GET' && r.url().endsWith('/jobs'));
+    await button(page, 'History').click();
+    await page.evaluate(() => window.dispatchEvent(new Event('release-test-revision')));
+    await page.getByText('Prompt · Build').click();
+    await expect(page.getByText('Snapshot / Current')).toBeVisible();
+    await jobsNotified;
+    expect(rereads).toBe(0);
+  });
+});
+
+test('a failed History list refresh after a scene change keeps the comparison error until the next click', async ({ page }) => {
+  await withProject(page, async server => {
+    await button(page, 'History').click();
+    const entry = page.getByRole('button', { name: /Prompt · Build/ });
+    await expect(entry).toBeEnabled();
+    const reading = Promise.withResolvers<void>();
+    const releaseRead = Promise.withResolvers<void>();
+    await page.route('**/scene', async route => {
+      if (route.request().method() !== 'GET') return route.continue();
+      reading.resolve();
+      await releaseRead.promise;
+      await route.continue();
+    }, { times: 1 });
+    let listFails = true;
+    await page.route('**/scene/history', async route => {
+      if (route.request().method() === 'GET' && listFails) {
+        listFails = false;
+        return route.fulfill({ status: 503 });
+      }
+      await route.continue();
+    });
+    try {
+      await entry.hover();
+      await page.mouse.down();
+      server.send('automatic');
+      await reading.promise;
+      await page.mouse.up();
+    } finally { releaseRead.resolve(); }
+    const changed = page.getByText('The scene changed. Review again.');
+    const loadFailed = page.getByText('Could not load history.');
+    await expect(changed).toBeVisible();
+    await expect(loadFailed).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect(loadFailed).toHaveCount(0);
+    await expect(changed).toBeVisible();
+    await entry.click();
+    await expect(changed).toHaveCount(0);
+    await expect(page.getByText('Snapshot / Current')).toBeVisible();
+  });
+});
+
+test('clicking a History entry as a background scene refresh starts still opens the comparison', async ({ page }) => {
+  await withProject(page, async () => {
+    await button(page, 'History').click();
+    const entry = page.getByRole('button', { name: /Prompt · Build/ });
+    await expect(entry).toBeEnabled();
+    const release = Promise.withResolvers<void>();
+    const reading = Promise.withResolvers<void>();
+    await page.route('**/scene', async route => {
+      if (route.request().method() !== 'GET') return route.continue();
+      reading.resolve();
+      await release.promise;
+      await route.continue();
+    }, { times: 1 });
+    try {
+      await entry.hover();
+      await page.mouse.down();
+      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      await reading.promise;
+      await page.mouse.up();
+    } finally { release.resolve(); }
+    await expect(page.getByText('Snapshot / Current')).toBeVisible();
   });
 });

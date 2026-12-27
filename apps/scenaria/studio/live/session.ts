@@ -50,7 +50,7 @@ async function resource<T>(path: string, suffix: string, schema: z.ZodType<T>, s
 }
 
 export function openProject({ account, signal, expire, project, client }: Access): DocumentSession & {
-  path: string; invalidate: () => void; initial: () => Promise<BuiltScene | undefined>;
+  path: string; invalidate: (revisionId?: string) => void; initial: () => Promise<BuiltScene | undefined>;
 } {
   const ownerId = account.account!.id;
   const path = '/projects/' + project.projectId;
@@ -130,8 +130,11 @@ export function openProject({ account, signal, expire, project, client }: Access
   const session: SceneSession = {
     ownerId, current: () => signal.aborted ? undefined : ownerId,
     subscribe(listener) {
-      updates.addEventListener('change', listener);
-      return () => updates.removeEventListener('change', listener);
+      const onChange = (event: Event) => {
+        listener(event instanceof CustomEvent && typeof event.detail === 'string' ? event.detail : undefined);
+      };
+      updates.addEventListener('change', onChange);
+      return () => updates.removeEventListener('change', onChange);
     },
     api: {
       ...api,
@@ -195,7 +198,7 @@ export function openProject({ account, signal, expire, project, client }: Access
     read: (suffix, schema, active = signal) => resource(path, suffix, schema, active),
     send: (suffix, command) => resource(path, suffix, JobView, signal, account.csrfToken, command),
     drawings: browserDrawings(project.projectId),
-    invalidate: () => updates.dispatchEvent(new Event('change')),
+    invalidate: (revisionId?: string) => updates.dispatchEvent(new CustomEvent('change', { detail: revisionId })),
     async initial() {
       const { scene } = await read(path + '/scene', z.object({ scene: SceneDocument }),
         AbortSignal.any([signal, AbortSignal.timeout(15000)]));

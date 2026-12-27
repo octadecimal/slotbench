@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { frameOpeningFits, frameRailClearanceMessage } from '../../../../libs/scenaria/contracts/index.ts';
 import { Button, FieldError, PanelToggle } from '../../../../libs/scenaria/ui/index.tsx';
 import { isSplitPlan } from '../../../../libs/scenaria/splits/saved.ts';
@@ -31,6 +31,7 @@ const examples: { [kind: string]: string | undefined } = { background: 'Harbor a
 
 export function PlanInspector({ plan, newBuild, editing, invalid, selected, select, edit,
   stageGrid, commitGrid, toggleEdit }: Props) {
+  const prefix = useId();
   const [open, setOpen] = useState(true);
   const [checked, check] = useState<string[]>([]);
   const groupable = canGroup(plan, checked);
@@ -72,15 +73,15 @@ export function PlanInspector({ plan, newBuild, editing, invalid, selected, sele
 
   return <>
     <div className="cr-heading">
-      <PanelToggle label="Build plan" controls="concept-plan" expanded={open} onToggle={() => setOpen(!open)} />
+      <PanelToggle label="Build plan" controls={prefix} expanded={open} onToggle={() => setOpen(!open)} />
       <span>{split ? '3 layers' : elements.length + ' elements'}</span>
       <Button onClick={() => { setOpen(true); check([]); toggleEdit(); }}>{editing ? 'Done' : 'Edit'}</Button>
     </div>
-    {invalid && <FieldError id="invalid-plan">{!frameOpeningFits(plan)
+    {invalid && <FieldError id={prefix + '-invalid'}>{!frameOpeningFits(plan)
       ? 'Keep the entire reel opening inside the frame. Adjust the opening or the frame region.'
       : newBuild && !frameOpeningFits(plan, 1) ? frameRailClearanceMessage
         : 'Check names, required roles and source bounds. Use a valid grid with room for each cell.'}</FieldError>}
-    <div id="concept-plan" hidden={!open}>
+    <div id={prefix} hidden={!open}>
       {newBuild && <p className="panel-copy">
         {split ? 'The build splits the picture into these layers and finds their edges itself. '
           + 'Check only that the reel grid sits inside the frame.'
@@ -104,12 +105,12 @@ export function PlanInspector({ plan, newBuild, editing, invalid, selected, sele
           {checked.length > 1 && !groupable && <p>Choose adjacent elements at the same level to preserve layer order.</p>}
           {active && <>
             <label>{split ? 'Layer name' : 'Element name'}
-              <input value={active.name} aria-describedby={example ? 'cr-name-guide' : undefined} onChange={event => {
+              <input value={active.name} aria-describedby={example ? prefix + '-guide' : undefined} onChange={event => {
                 const value = event.target.value;
                 edit(draft => { draft.elements.find(item => item.id === selected)!.name = value; });
               }} />
             </label>
-            {example && <p id="cr-name-guide">
+            {example && <p id={prefix + '-guide'}>
               Keep the default or guide the {active.kind} with a name like “{example}”.
             </p>}
             {!split && <div className="cr-row">

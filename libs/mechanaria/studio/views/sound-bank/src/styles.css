@@ -1,0 +1,265 @@
+.sound-bank {
+  width: 100%;
+  min-width: 640px;
+  border-collapse: collapse;
+}
+
+.sound-bank th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: 32px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-chrome);
+  color: var(--color-muted);
+  font: 550 12px/16px var(--font-sans);
+  text-align: left;
+}
+
+.sound-bank td {
+  height: 36px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--color-line);
+  white-space: nowrap;
+}
+
+.sound-bank tbody tr {
+  cursor: pointer;
+}
+
+.sound-bank tbody tr:hover td {
+  background: var(--color-row-hover);
+}
+
+.sound-bank tbody tr[data-selected="true"] td {
+  background: var(--color-raised);
+}
+
+.sound-bank tbody tr[data-selected="true"] td:first-child {
+  box-shadow: inset 2px 0 0 var(--color-action);
+}
+
+/* A row that is brought into view shows whole, under the header. */
+.sound-bank tbody td {
+  scroll-margin-top: 33px;
+}
+
+/* So does the row of a button that the keyboard reaches. */
+.sound-bank tbody button {
+  scroll-margin: 42px 0 9px;
+}
+
+/* The name's focus rings its whole row, as the whole row can be pressed. */
+.sound-bank tbody tr:has(.sound-bank-name:focus-visible) {
+  outline: 2px solid var(--color-action);
+  outline-offset: -2px;
+}
+
+.sound-bank-sound {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sound-bank-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.sound-bank-name:focus-visible {
+  outline: 0;
+}
+
+.sound-bank-name > span,
+.sound-bank-use {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sound-bank-name > span {
+  max-width: 220px;
+}
+
+.sound-bank-frame {
+  container: sound-bank / inline-size;
+}
+
+.sound-bank-room {
+  container: sound-uses / inline-size;
+}
+
+.sound-bank-length {
+  font: 400 12px/20px var(--font-mono);
+}
+
+/*
+ * The uses take the room that is left, and are cut before they push the play buttons out
+ * of the dock. Each chip has its whole text in its title, and the inspector lists them.
+ */
+.sound-bank td.sound-bank-used {
+  width: 100%;
+  max-width: 0;
+  overflow: hidden;
+}
+
+.sound-bank-uses li {
+  display: flex;
+  min-width: 34px;
+}
+
+.sound-bank-uses .ui-chip {
+  min-width: 0;
+}
+
+.sound-bank-uses .ui-editor-icon {
+  flex: none;
+}
+
+.sound-bank-uses {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sound-bank-uses .sound-bank-more {
+  display: none;
+  flex: none;
+}
+
+/*
+ * A chip is readable from about 70px, with 6px between chips. Where the uses have less
+ * room than that, the first stands for them.
+ */
+@container sound-uses (max-width: 145px) {
+  .sound-bank-uses[data-uses="2"] li:not(:first-child, .sound-bank-more) {
+    display: none;
+  }
+
+  .sound-bank-uses[data-uses="2"] .sound-bank-more {
+    display: flex;
+  }
+}
+
+@container sound-uses (max-width: 221px) {
+  .sound-bank-uses[data-uses="3"] li:not(:first-child, .sound-bank-more) {
+    display: none;
+  }
+
+  .sound-bank-uses[data-uses="3"] .sound-bank-more {
+    display: flex;
+  }
+}
+
+@container sound-uses (max-width: 297px) {
+  .sound-bank-uses[data-uses="4"] li:not(:first-child, .sound-bank-more) {
+    display: none;
+  }
+
+  .sound-bank-uses[data-uses="4"] .sound-bank-more {
+    display: flex;
+  }
+}
+
+@container sound-uses (max-width: 373px) {
+  .sound-bank-uses[data-uses="5"] li:not(:first-child, .sound-bank-more) {
+    display: none;
+  }
+
+  .sound-bank-uses[data-uses="5"] .sound-bank-more {
+    display: flex;
+  }
+}
+
+@container sound-uses (max-width: 449px) {
+  .sound-bank-uses[data-uses="6"] li:not(:first-child, .sound-bank-more) {
+    display: none;
+  }
+
+  .sound-bank-uses[data-uses="6"] .sound-bank-more {
+    display: flex;
+  }
+}
+
+/* Seven or more would be slivers in any dock. */
+.sound-bank-uses[data-uses="7"] li:not(:first-child, .sound-bank-more) {
+  display: none;
+}
+
+.sound-bank-uses[data-uses="7"] .sound-bank-more {
+  display: flex;
+}
+
+/*
+ * In a narrow dock the table takes only what it needs, the drawing goes, and a long
+ * name is cut sooner, so that the uses keep their room.
+ */
+@container sound-bank (max-width: 699px) {
+  .sound-bank {
+    min-width: 0;
+  }
+
+  .sound-bank-wave {
+    display: none;
+  }
+
+  .sound-bank-name > span {
+    max-width: 96px;
+  }
+}
+
+.sound-bank .ui-chip > .ui-editor-icon {
+  width: 12px;
+  height: 12px;
+}
+
+.sound-bank .sound-bank-scene {
+  color: var(--color-scenaria-label);
+  background: var(--color-scenaria-soft);
+}
+
+.sound-bank-listen {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+}
+
+/* The study's drawing of a sound. It is not the sound's own wave. */
+.sound-bank-wave {
+  width: 64px;
+  height: 16px;
+  background: repeating-linear-gradient(
+    90deg,
+    var(--color-line-strong) 0 2px,
+    transparent 2px 4px
+  );
+  mask: linear-gradient(
+    90deg,
+    #000 0 20%,
+    #0006 30% 45%,
+    #000 55% 70%,
+    #0005 80%
+  );
+}
+
+.sound-bank-missing {
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.ui-editor-note.sound-bank-empty {
+  padding: 12px;
+}

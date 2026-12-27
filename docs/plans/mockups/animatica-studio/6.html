@@ -1,0 +1,1173 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="animatica">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Animatica mockup · animatica-main-screen revision 4</title>
+<style>
+/* ---- Copied from libs/shared/ui/src/tokens.css ---- */
+:root{
+  --font-sans:"Inter Variable",Inter,"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+  --font-mono:ui-monospace,"Cascadia Mono",Menlo,Consolas,monospace;
+  --font-weight-normal:400;--font-weight-medium:550;--font-weight-bold:700;
+  --text-title:20px;--text-heading:15px;--text-body:13px;--text-label:12px;--text-eyebrow:11px;
+  --control-height:32px;--control-height-small:24px;
+  --radius-panel:12px;--radius-control:8px;--radius-chip:4px;--radius-overlay:10px;--radius-menu-item:6px;--radius-pill:999px;--radius-circle:50%;--radius-swatch:3px;
+  --space-4:4px;--space-8:8px;--space-12:12px;--space-16:16px;--space-24:24px;
+}
+/* ---- Rose calm, the approved theme. It sets the 27 names in color-names.ts, then a few only Animatica uses ---- */
+[data-theme="animatica"]{/* Rose calm */
+  --color-canvas:#0f0f0e;--color-chrome:#151514;--color-card:#1c1c1a;--color-input:#11110f;--color-raised:#262624;--color-raised-hover:#31312e;--color-row-hover:#1f1f1d;--color-line:#2c2c29;--color-line-strong:#4a4a45;--color-foreground:#f4f4f1;--color-secondary:#cccbc5;--color-muted:#adaca5;--color-locked:#8a8982;--color-action:#de6d9d;--color-action-ink:#2a0a1a;--color-action-hover:#ee86b0;--color-action-soft:#3b2030;--color-warning:#ffc384;--color-warning-soft:#382925;--color-warning-line:#5a4030;--color-danger:#ff8f9c;--color-danger-soft:#42201f;--color-scrim:rgba(7,7,6,.66);--color-shadow:rgba(3,3,2,.6);--color-skeleton-sheen:#363632;--color-tile-top:#272725;--color-tile-bottom:#1b1b19;
+  --color-scenaria:#ff8a2b;--color-scenaria-soft:#37241a;--color-mechanaria:#a594ff;--color-mechanaria-soft:#2a2552;--color-cream:#fff4e6;--color-part:#7fdcf0;--color-mark:#ff6f9f;
+}
+/* Where the accent does not go: sliders, icons, fills and highlights stay neutral. Shared parts use --color-action.
+   --color-mark is the strongest form, for what is selected in the scene, what is animated, and handles. */
+:root{--tint:var(--color-secondary);--tint-soft:var(--color-raised-hover);--tint-text:var(--color-foreground)}
+
+*,::before,::after{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--color-canvas);color:var(--color-foreground);font:400 var(--text-body)/20px var(--font-sans);font-variant-numeric:tabular-nums;color-scheme:dark;-webkit-font-smoothing:antialiased;display:flex;flex-direction:column;overflow:hidden}
+h1,h2,h3,p,ul,ol,figure{margin:0;padding:0}ul,ol{list-style:none}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;touch-action:manipulation}
+:focus-visible{outline:2px solid var(--color-action);outline-offset:2px}
+[hidden]{display:none!important}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.sp{flex:1}
+.mono{font-family:var(--font-mono);font-size:12px}
+.muted{color:var(--color-muted)}
+.ic{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.ic.fill{fill:currentColor;stroke:none}
+
+/* ---- framing bar, outside the product (as in Mechanaria's study) ---- */
+.proto{flex:none;padding:7px 14px;display:grid;gap:6px;background:#1d1c22;border-bottom:1px dashed #55525f;color:#d9d6cf}
+.prow{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0}
+.ptag{font:700 11px/16px var(--font-mono);letter-spacing:.08em;color:#1d1c22;background:#fff4e6;padding:2px 7px;border-radius:3px}
+.pid{font:12px/16px var(--font-mono);color:#a8a49b;white-space:nowrap}
+.pseg{display:flex;border:1px solid #55525f;border-radius:6px;overflow:hidden;flex:none}
+.pseg button,.pbtn{height:26px;padding:0 7px;background:none;border:0;color:#d9d6cf;font-size:12px;font-weight:550;white-space:nowrap}
+.pseg button+button{border-left:1px solid #55525f}
+.pseg button:hover,.pbtn:hover{background:#2b2a31}
+.pseg button[aria-pressed=true]{background:#fff4e6;color:#1d1c22}
+.pseg button:focus-visible{outline-offset:-2px}
+.pbtn{border:1px solid #55525f;border-radius:6px}
+.pq{font-size:12px;line-height:16px}.pq b{color:#fff4e6}
+.sim{display:inline-flex;align-items:center;height:16px;padding:0 5px;border:1px dashed var(--color-locked);border-radius:3px;color:var(--color-muted);font:550 10px/14px var(--font-sans);letter-spacing:.04em;text-transform:uppercase;flex:none}
+
+/* ---- shell ---- */
+.app{flex:1;min-height:0;display:grid;background:var(--color-canvas)}
+.app{grid-template-columns:244px minmax(0,1fr) 348px;grid-template-rows:48px 40px minmax(0,1fr) auto 52px;
+  grid-template-areas:"top top top" "rail sbar panel" "rail stage panel" "rail strip panel" "rail moments panel"}
+#top{grid-area:top;display:flex;align-items:center;gap:12px;padding:0 12px;background:var(--color-chrome);border-bottom:1px solid var(--color-line);min-width:0}
+.brand{display:flex;align-items:center;gap:8px;font-weight:700;letter-spacing:-.1px}.brand svg{width:24px;height:24px}
+.crumb{color:var(--color-muted)}.gname{font-weight:550;white-space:nowrap}
+.linkchip{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 9px;border:1px solid var(--color-line-strong);border-radius:8px;background:var(--color-input);font-size:12px;color:var(--color-secondary);white-space:nowrap}
+.linkchip b{color:var(--color-foreground);font-weight:550}
+.dot{width:8px;height:8px;border-radius:50%;flex:none;background:currentColor}.c-scn{color:var(--color-scenaria)}.c-mec{color:var(--color-mechanaria)}
+.meter{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 10px;border:1px solid var(--color-line-strong);border-radius:8px;background:var(--color-input);font-size:12px;white-space:nowrap}
+.meter:hover{background:var(--color-raised)}
+.bar{display:flex;gap:2px;height:8px;border-radius:4px;overflow:hidden;background:var(--color-raised-hover)}
+.bar i{display:block;height:100%}
+.b-art{background:var(--color-scenaria)}.b-ani{background:var(--color-mark)}.b-ply{background:var(--color-locked)}
+.meter .bar{width:92px}
+#rail{grid-area:rail;background:var(--color-chrome);border-right:1px solid var(--color-line);min-height:0;display:flex;flex-direction:column}
+#sbar{grid-area:sbar;display:flex;align-items:center;gap:8px;padding:0 10px;background:var(--color-chrome);border-bottom:1px solid var(--color-line);min-width:0}
+#stage{grid-area:stage;min-height:0;min-width:0;padding:14px 16px;position:relative;background-image:radial-gradient(var(--color-line) .8px,transparent .8px);background-size:18px 18px}
+#strip{grid-area:strip;min-width:0;background:var(--color-chrome);border-top:1px solid var(--color-line);padding:8px 14px 10px}
+#moments{grid-area:moments;display:flex;align-items:center;gap:10px;padding:0 12px;background:var(--color-chrome);border-top:1px solid var(--color-line);min-width:0}
+#panel{grid-area:panel;background:var(--color-chrome);border-left:1px solid var(--color-line);min-height:0;min-width:0;display:flex;flex-direction:column}
+.scroll{overflow:auto;min-height:0;scrollbar-width:thin;scrollbar-color:var(--color-line-strong) transparent}
+
+/* ---- shared parts, copied values ---- */
+.button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:var(--control-height);padding:0 12px;border:1px solid transparent;border-radius:var(--radius-control);background:none;color:var(--color-secondary);font:550 13px/1 var(--font-sans);white-space:nowrap;flex:none}
+.button:hover{background:var(--color-raised);color:var(--color-foreground)}
+.button-secondary{border-color:var(--color-line-strong);background:var(--color-raised);color:var(--color-foreground)}
+.button-secondary:hover{background:var(--color-raised-hover)}
+.button-primary{background:var(--color-action);color:var(--color-action-ink);font-weight:700}
+.button-primary:hover{background:var(--color-action-hover);color:var(--color-action-ink)}
+.button-small{height:24px;padding:0 8px;border-radius:6px;font-size:12px}
+.button-icon{width:32px;padding:0}.button-small.button-icon{width:24px}
+.button:disabled{opacity:.42;pointer-events:none}
+.button-primary:disabled{background:var(--color-raised);border-color:var(--color-line);color:var(--color-muted);opacity:1}
+.button[aria-pressed=true]{background:var(--color-raised);color:var(--color-foreground);border-color:var(--color-line-strong);box-shadow:inset 0 -2px var(--color-action)}
+.seg{flex:none;display:inline-flex;gap:2px;padding:2px;border:1px solid var(--color-line);border-radius:8px;background:var(--color-input);min-width:0}
+.seg button{flex:1 1 auto;min-height:26px;padding:4px 10px;border:0;border-radius:6px;background:none;color:var(--color-muted);font:550 12px/16px var(--font-sans);white-space:nowrap}
+.seg button[aria-pressed=true]{background:var(--color-raised);color:var(--color-foreground);box-shadow:inset 0 -2px var(--color-action)}
+.seg button:hover{background:var(--color-raised-hover);color:var(--color-foreground)}
+.chip{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 7px;border-radius:4px;background:var(--color-raised);color:var(--color-secondary);font:550 11px/1 var(--font-sans);white-space:nowrap;flex:none}
+.chip .ic{width:12px;height:12px}.chip-own{background:var(--tint-soft);color:var(--tint-text)}
+.chip-good{background:var(--color-action-soft);color:var(--color-action)}
+.chip-attention{background:var(--color-warning-soft);color:var(--color-warning)}
+.chip-danger{background:var(--color-danger-soft);color:var(--color-danger)}
+.chip-mec{background:var(--color-mechanaria-soft);color:#c9beff}
+.chip-line{background:none;border:1px solid var(--color-line-strong)}
+.field{width:100%;border:1px solid var(--color-line-strong);border-radius:8px;background:var(--color-input);padding:0 10px;height:32px;font-weight:550}
+textarea.field{height:auto;padding:7px 10px;resize:none;display:block;font-weight:400}
+.eyebrow{font:550 11px/16px var(--font-sans);letter-spacing:.07em;text-transform:uppercase;color:var(--color-muted)}
+input[type=range]{accent-color:var(--tint);width:100%;height:20px;margin:0;min-width:0}
+.toggle{width:36px;height:20px;border:0;border-radius:999px;background:var(--color-line-strong);position:relative;padding:0;flex:none}
+.toggle::before{content:"";position:absolute;inset:2px auto 2px 2px;aspect-ratio:1;border-radius:50%;background:var(--color-muted)}
+.toggle[aria-checked=true]{background:var(--color-secondary)}.toggle[aria-checked=true]::before{left:auto;right:2px;background:var(--color-canvas)}
+
+/* ---- rail ---- */
+.ph{display:flex;align-items:center;gap:8px;min-height:40px;padding:0 8px 0 12px;flex:none}
+.railsum{padding:0 12px 8px;font-size:12px;line-height:16px;color:var(--color-muted)}
+.row{display:flex;align-items:center;gap:8px;width:100%;height:32px;padding:0 10px 0 8px;border:0;border-left:2px solid transparent;background:none;text-align:left;min-width:0;white-space:nowrap}
+.row:hover{background:var(--color-row-hover)}.row:focus-visible{outline-offset:-2px}
+.row[aria-current=true]{background:var(--color-raised);border-left-color:var(--color-mark)}
+.row .nm{overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1}
+.row.group{height:26px;color:var(--color-muted);font-size:12px;cursor:default;padding-top:4px}.row.group:hover{background:none}
+.th{width:24px;height:24px;flex:none;border-radius:4px;background:linear-gradient(var(--color-tile-top),var(--color-tile-bottom))}
+.st{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--color-muted);flex:none}
+.mk{width:9px;height:9px;border-radius:50%;flex:none;background:var(--color-mark)}
+.mk.off{border-radius:1px;background:linear-gradient(var(--color-locked),var(--color-locked)) center/9px 2px no-repeat}
+.st{color:var(--color-foreground)}.row.still :is(.nm,.st){color:var(--color-muted)}.row.still .th{opacity:.5}
+.railfoot{border-top:1px solid var(--color-line);padding:8px 12px;font-size:12px;line-height:16px;color:var(--color-muted);display:flex;gap:7px;align-items:flex-start}
+.railfoot .dot{margin-top:4px}
+
+/* ---- stage ---- */
+.wrap{position:absolute;inset:14px 16px;container-type:size;display:grid;place-items:start center}
+.box{position:relative;width:min(100cqw,calc(100cqh*16/9));aspect-ratio:16/9;container-type:inline-size}
+.box>svg,.box>canvas{position:absolute;inset:0;width:100%;height:100%;border-radius:8px}
+.box>svg{box-shadow:0 16px 40px #000b}.box>canvas{pointer-events:none}
+.hit{position:absolute;background:none;border:0;border-radius:8px;padding:0}
+.hit:hover{box-shadow:0 0 0 1.5px #ffffffb0}
+.hit.same{box-shadow:0 0 0 1.5px color-mix(in srgb,var(--color-mark) 55%,transparent)}
+.hit.sel{box-shadow:0 0 0 2px var(--color-mark),0 0 0 5px #0c0c0e88;z-index:3}
+.hit:focus-visible{z-index:4}
+.hit .pin{position:absolute;right:6px;top:6px;width:12px;height:12px;border-radius:50%;background:var(--color-mark);box-shadow:0 0 0 2px #0c0c0e}
+.hit .pin.off{background:linear-gradient(#fff,#fff) center/8px 2px no-repeat,#0c0c0e}.hit .tag .mk.off{background-image:linear-gradient(#fff,#fff)}
+.hit .tag{position:absolute;left:50%;top:4px;transform:translateX(-50%);display:inline-flex;gap:5px;align-items:center;height:20px;padding:0 7px;border-radius:999px;background:#0c0c0ee0;color:#fff;font:550 11px/1 var(--font-sans);white-space:nowrap}
+.hit.sel .tag{background:var(--color-mark);color:var(--color-action-ink)}.hit.sel .tag .mk{background:var(--color-action-ink)}
+.tag .wn{display:inline-flex;color:var(--color-warning)}.tag .wn .ic{width:12px;height:12px;stroke-width:2}.hit.sel .tag .wn{color:inherit}
+.nomarks .hit :is(.pin,.tag){display:none}.nomarks .hit.area{box-shadow:none}
+/* where a scene clip appears, and choosing it */
+.here{position:absolute;pointer-events:none;border:2px dashed var(--color-mark);border-radius:10px;box-shadow:0 0 0 1px #0c0c0e99,inset 0 0 0 1px #0c0c0e99;z-index:2}
+.here.all{inset:0;left:0!important;top:0!important}.here.plain{border-style:solid}
+.here span{position:absolute;left:6px;bottom:6px;display:inline-flex;gap:4px;align-items:center;height:20px;padding:0 7px 0 5px;border-radius:4px;background:#0c0c0ee6;color:#fff;font:550 11px/1 var(--font-sans);white-space:nowrap}.here .ic{width:12px;height:12px}
+.hit.place{box-shadow:0 0 0 1.5px #ffffffb0;background:#0c0c0e33}.hit.place:hover,.hit.place[aria-pressed=true]{box-shadow:0 0 0 2.5px var(--color-mark);background:#0c0c0e00}.nomarks .hit.place .tag{display:inline-flex}
+.where{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:center;font-size:12px}.where label{color:var(--color-secondary)}
+select.field{height:var(--control-height);padding:0 8px;font-size:13px}#sbar b .ic{vertical-align:-3px}
+.pvnote{display:flex;gap:7px;align-items:center;padding:3px 10px;border-radius:8px;background:var(--color-mechanaria-soft);border:1px solid var(--color-mechanaria);color:#ece8ff;font:550 12px/16px var(--font-sans);white-space:nowrap;min-width:0;overflow:hidden}
+#solo{position:absolute;inset:14px 16px}
+#solo>svg{width:100%;height:100%}
+.joint{cursor:grab}.joint:focus-visible{outline:none}.joint:focus-visible circle{stroke:#fff;stroke-width:5}
+.solotag{position:absolute;left:0;top:0;display:flex;gap:6px;flex-wrap:wrap}
+
+/* ---- revision 4: a place the game picks, correcting parts, replacing a picture, changed artwork ---- */
+.here.game{border-color:var(--color-mechanaria)}.here.game span{top:calc(100% + 5px);bottom:auto;background:var(--color-mechanaria-soft);color:#ece8ff}
+.gamebox{margin-top:8px;padding:8px;border:1px solid var(--color-line);border-left:2px solid var(--color-mechanaria);border-radius:8px;display:grid;gap:6px;justify-items:start}.gamebox .where{width:100%}
+#solo.brushing svg{touch-action:none;cursor:crosshair}
+#plabels text{font:700 13px var(--font-sans);fill:#fff}#plabels rect{fill:#0c0c0ee6}
+.partl{display:grid;gap:2px}
+.part{display:flex;align-items:center;gap:8px;min-height:30px;padding:0 8px;border:1px solid transparent;border-radius:6px;background:none;text-align:left;font-size:13px;width:100%}
+.part:hover{background:var(--color-row-hover)}.part[aria-pressed=true]{background:var(--color-raised);border-color:var(--color-line-strong);box-shadow:inset 2px 0 var(--color-action)}
+.part .sw{width:12px;height:12px;border-radius:3px}.part small{margin-left:auto;font-size:12px;color:var(--color-muted)}
+.prow2{display:flex;align-items:center;gap:6px;font-size:12px}.prow2 .field{flex:1 1 0;min-width:0;width:auto}
+.brushf{grid-template-columns:70px minmax(0,1fr) 40px}
+.duo{position:absolute;inset:0;display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.duo figure{position:relative;min-height:0;min-width:0;display:flex;flex-direction:column;border:1px solid var(--color-line);border-radius:10px;background:var(--color-chrome);overflow:hidden}
+.duo figure.to{border-color:var(--color-action);box-shadow:0 0 0 1px var(--color-action)}
+.duo svg.fg{flex:1;min-height:0;width:100%;padding:7% 0 3%;overflow:visible}
+.duo figcaption{flex:none;padding:8px 12px;border-top:1px solid var(--color-line);font-size:12px;line-height:16px;color:var(--color-muted);background:var(--color-card)}.duo figcaption b{display:block;font-size:13px;color:var(--color-foreground)}
+.changes{display:grid;gap:4px;font-size:12px;line-height:16px}.changes li{display:flex;gap:6px;color:var(--color-secondary)}.changes .ic{width:14px;height:14px;margin-top:1px}.changes .odd{color:var(--color-warning)}
+.scnbox{border:1px solid color-mix(in srgb,var(--color-scenaria) 55%,var(--color-line));background:var(--color-scenaria-soft);border-radius:8px;padding:10px;font-size:12px;line-height:17px;color:#ffe3c6}.scnbox b{display:block;font-size:13px;color:#fff;margin-bottom:2px}
+.pick2{display:grid;grid-template-columns:1fr 1fr;gap:8px}.pick2 .pic svg.fg{height:112px}
+.refit{font-size:11px;color:var(--color-muted);flex:none}
+.quiet{display:flex;gap:7px;align-items:flex-start;font-size:12px;line-height:16px;color:var(--color-muted);margin-top:8px}.quiet .ic{width:14px;height:14px;margin-top:1px}.quiet b{color:var(--color-secondary);font-weight:550}
+
+/* ---- strip ---- */
+.sh{display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:12px;color:var(--color-muted);min-height:20px;white-space:nowrap;overflow:hidden}
+.sh b{color:var(--color-foreground);font-weight:550}
+.track{position:relative;height:78px;border:1px solid var(--color-line);border-radius:8px;background:var(--color-input);touch-action:none}
+.track svg.tr{position:absolute;inset:0;width:100%;height:100%}
+.loopr{position:absolute;top:0;bottom:0;background:color-mix(in srgb,var(--tint) 13%,transparent);pointer-events:none}
+.hd{position:absolute;top:-1px;bottom:-1px;width:16px;margin-left:-8px;border:0;background:none;padding:0;cursor:ew-resize;touch-action:none;z-index:2}
+.hd::before{content:"";position:absolute;left:6px;top:0;bottom:0;width:4px;border-radius:2px;background:var(--color-mark)}
+.hd span{position:absolute;top:2px;font:550 10px/14px var(--font-sans);color:var(--color-mark);white-space:nowrap}
+.hd.a span{left:13px}.hd.b span{right:13px}
+.play{position:absolute;top:0;bottom:0;width:0;border-left:1.5px solid #fff;pointer-events:none;z-index:1}
+.holdr{position:absolute;top:0;bottom:0;right:0;border-left:1px dashed var(--color-line-strong);font-size:11px;color:var(--color-muted);display:flex;align-items:flex-end;padding:0 4px 3px;overflow:hidden;white-space:nowrap}
+.frs{display:grid;grid-template-columns:repeat(8,1fr);gap:4px}.frs div{border:1px solid var(--color-line);border-radius:6px;background:var(--color-input);aspect-ratio:1;max-height:74px;width:100%;display:grid;place-items:center}
+.frs div.on{border-color:var(--color-action);box-shadow:inset 0 0 0 1px var(--color-action)}.frs svg{width:80%;height:80%}
+.seq{display:grid;grid-template-columns:122px minmax(0,1fr);row-gap:3px}
+.seq .ln{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--color-secondary);height:24px;overflow:hidden;white-space:nowrap;padding-right:8px}
+.seq .lane{position:relative;height:24px;background:var(--color-input);border-radius:4px;background-image:linear-gradient(90deg,var(--color-line) 1px,transparent 1px);background-size:20% 100%}
+.blk{position:absolute;top:0;height:24px;border:1px solid var(--color-line-strong);border-radius:6px;background:var(--color-raised-hover);display:flex;align-items:center;gap:5px;padding:0 6px;font:550 12px/1 var(--font-sans);overflow:hidden;white-space:nowrap;cursor:grab;touch-action:none;min-width:22px}
+.blk .ic{width:13px;height:13px;color:var(--tint)}
+.blk[aria-pressed=true]{background:var(--tint-soft);border-color:var(--color-mark)}
+.seqwrap{position:relative}
+.ruler{position:relative;height:22px;font-size:11px;color:var(--color-locked)}
+.ruler i{position:absolute;font-style:normal;transform:translateX(3px)}
+.overl{position:absolute;left:122px;right:0;top:0;bottom:0;pointer-events:none}
+.mark{position:absolute;top:0;bottom:0;border-left:1.5px dashed var(--color-warning)}
+.mark button{pointer-events:auto;position:absolute;left:-1px;top:0;height:18px;padding:0 6px;border:0;border-radius:0 4px 4px 0;background:var(--color-warning);color:#2a1602;font:700 11px/18px var(--font-sans);cursor:ew-resize;touch-action:none}
+
+/* ---- moments ---- */
+#moments .eyebrow{flex:none}
+#moments .seg button{display:inline-flex;gap:6px;align-items:center;justify-content:center;padding-inline:12px}
+.mnote{font-size:12px;line-height:16px;color:var(--color-muted);min-width:0;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+
+/* ---- panel ---- */
+.ihead{padding:12px 14px 10px;border-bottom:1px solid var(--color-line);flex:none}
+.ititle{display:flex;align-items:center;gap:8px;font:700 15px/20px var(--font-sans);letter-spacing:-.1px;min-height:24px}
+.ititle h2{font:inherit}
+.isub{margin-top:4px;color:var(--color-muted);font-size:12px;line-height:16px}
+.pbody{flex:1;min-height:0;display:flex;flex-direction:column}
+.sec{padding:12px 14px;border-bottom:1px solid var(--color-line)}
+.sec-h{display:flex;align-items:center;gap:6px;margin-bottom:8px;font:550 12px/16px var(--font-sans);color:var(--color-muted)}
+.sec-h h3{font:inherit}
+.note{font-size:12px;line-height:16px;color:var(--color-muted)}
+.note b{color:var(--color-secondary);font-weight:550}
+.pfoot{flex:none;border-top:1px solid var(--color-line);padding:10px 14px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.app .pbody.fixchat .grow{flex:1 1 0;min-height:120px}
+.app .pbody>.sec{flex:none}
+.app .pbody:not(.fixchat){overflow:auto}
+.app .pbody.fixchat>.ctl{flex:0 1 auto;overflow:auto;min-height:0}
+
+.clips{display:grid;gap:6px}
+.clip{display:flex;align-items:center;gap:10px;padding:6px 8px 6px 6px;border:1px solid var(--color-line);border-radius:8px;background:var(--color-card);width:100%;text-align:left;min-width:0}
+button.clip:hover{background:var(--color-raised)}
+.clip.sug{border-style:dashed;border-color:var(--color-line-strong);background:none}
+.clip .pic{width:44px;height:44px;border-radius:6px;background:linear-gradient(var(--color-tile-top),var(--color-tile-bottom));flex:none;display:grid;place-items:center;overflow:hidden}
+.clip .pic svg{width:100%;height:100%}.clip .pic .ic{width:18px;height:18px;color:var(--color-locked)}.clip .pic.att{background:var(--color-warning-soft)}.clip .pic.att .ic{color:var(--color-warning)}
+.clip .tx{min-width:0;flex:1}.clip .tx b{font:700 13px/18px var(--font-sans);display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.clip .tx small{font-size:12px;line-height:16px;color:var(--color-muted);display:flex;gap:5px;align-items:center}
+.clip .tx small .ic{width:13px;height:13px}
+.kb{font:550 12px/16px var(--font-sans);color:var(--color-secondary);white-space:nowrap}
+.kv{display:flex;justify-content:space-between;gap:8px;min-height:24px;align-items:center;font-size:12px}.kv>span:first-child{color:var(--color-secondary);display:flex;gap:6px;align-items:center}
+.sw{width:8px;height:8px;border-radius:2px;flex:none}
+.cands{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.cand{border:1px solid var(--color-line-strong);border-radius:8px;background:var(--color-card);padding:0;text-align:left;overflow:hidden;display:flex;flex-direction:column;min-width:0}
+button.cand:hover{background:var(--color-raised)}
+.cand .pic{height:112px;background:linear-gradient(var(--color-tile-top),var(--color-tile-bottom));display:grid;place-items:center;position:relative;width:100%}
+.cand .pic svg.fg{width:112px;height:112px}
+.cand .cap{padding:6px 8px;font-size:12px;line-height:16px;width:100%}.cand .cap b{font-weight:550;display:block}
+.cand[aria-pressed=true]{border-color:var(--color-action);box-shadow:0 0 0 1px var(--color-action)}
+.cand[aria-pressed=true] .pic::after{content:attr(data-on);position:absolute;left:6px;top:6px;padding:0 6px;border-radius:4px;background:var(--color-action);color:var(--color-action-ink);font:700 10px/16px var(--font-sans)}
+/* a failure never relies on its colour: stripes, a large sign and words */
+.cand.fail{border-color:color-mix(in srgb,var(--color-danger) 40%,var(--color-line))}.cand.fail .pic{background:repeating-linear-gradient(135deg,var(--color-danger-soft) 0 9px,color-mix(in srgb,var(--color-danger) 16%,var(--color-danger-soft)) 9px 18px);color:var(--color-danger)}
+.cand.fail .pic .ic{width:34px;height:34px}.cand .cap .bad{display:flex;gap:4px;align-items:center;color:var(--color-danger);font-weight:700}.bad .ic{width:13px;height:13px;stroke-width:2}
+.skel{background:var(--color-raised);position:relative;overflow:hidden}
+.skel::before{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 20%,var(--color-skeleton-sheen) 50%,transparent 80%);animation:sheen 1.4s infinite}
+@keyframes sheen{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+.picks{display:flex;flex-wrap:wrap;gap:6px}
+.picks button{height:26px;padding:0 10px;border:1px solid var(--color-line-strong);border-radius:999px;background:none;color:var(--color-secondary);font:550 12px/1 var(--font-sans)}
+.picks button:hover{background:var(--color-raised);color:var(--color-foreground)}
+.f{display:grid;grid-template-columns:84px minmax(0,1fr) 52px;align-items:center;gap:8px;min-height:30px;font-size:12px}
+.f .toggle{justify-self:end}.f>label,.f>.fl{color:var(--color-secondary)}
+.f output{font-weight:550;text-align:right;white-space:nowrap}
+.f .seg{grid-column:2/4}.f .seg button{padding-inline:5px;flex:1}
+.f.hot{animation:hot 2.4s ease-out}
+@keyframes hot{0%,40%{background:var(--tint-soft);border-radius:6px}100%{background:none;border-radius:6px}}
+.partadj{border-left:2px solid var(--tint);padding-left:8px;margin-top:4px}
+.chat{display:flex;flex-direction:column;min-height:0;padding:0!important}
+.chat .log{flex:1;min-height:0;overflow:auto;padding:4px 14px 8px;display:flex;flex-direction:column;gap:6px;scrollbar-width:thin;scrollbar-color:var(--color-line-strong) transparent}
+.chat .sec-h{padding:10px 14px 0;margin-bottom:4px}
+.msg{font-size:13px;line-height:18px;max-width:94%}
+.msg.you{align-self:flex-end;background:var(--color-raised);border-radius:12px 12px 4px 12px;padding:6px 10px}
+.msg.ani{color:var(--color-secondary)}
+.chg{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:12px;line-height:16px;color:var(--color-muted);border:1px solid var(--color-line);border-radius:8px;padding:4px 8px}
+.chg b{color:var(--color-foreground);font-weight:550}.chg .ic{width:13px;height:13px}
+.undone{opacity:.55;text-decoration:line-through}
+.compose{padding:8px 14px 12px;display:grid;gap:6px;flex:none}
+.compose form{display:flex;gap:6px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.pair figure{border:1px solid var(--color-line-strong);border-radius:8px;overflow:hidden;background:linear-gradient(var(--color-tile-top),var(--color-tile-bottom))}
+.pair svg.fg{width:100%;height:150px;display:block}
+.pair figcaption{font-size:12px;line-height:16px;padding:5px 8px;background:var(--color-card)}.pair figcaption b{display:block;font-weight:550}
+.warnbox{border:1px solid var(--color-warning-line);background:var(--color-warning-soft);border-radius:8px;padding:8px 10px;font-size:12px;line-height:17px;color:#ffe3c6}
+.when{display:grid;gap:0}.when li{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:8px;align-items:center;min-height:30px;border-top:1px solid var(--color-line);font-size:12px}
+.when li:first-child{border-top:0}.when time{color:var(--color-muted)}.when li.on{background:var(--tint-soft);box-shadow:-6px 0 0 var(--tint-soft),6px 0 0 var(--tint-soft)}
+.when button{border:0;background:none;padding:0;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.when button:hover{text-decoration:underline}
+.toast{position:fixed;left:16px;bottom:62px;z-index:20;background:var(--color-raised);border:1px solid var(--color-line-strong);border-radius:10px;padding:8px 12px;box-shadow:0 12px 32px var(--color-shadow);font-weight:550;max-width:min(380px,calc(100vw - 32px))}
+.onlyphone{display:none}
+@media (max-width:1240px) and (min-width:761px){.linkchip{display:none}.app{grid-template-columns:200px minmax(0,1fr) 320px}.mnote{display:none}}
+/* ---- narrow: one column, the scene stays in view while you scroll ---- */
+@media (max-width:760px){
+  :root{--control-height:44px;--text-body:14px}
+  body{overflow:auto;height:auto;display:block}
+  .proto{padding:6px 10px}.pid{order:9}.prow{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.pq .long{display:none}
+  .pseg button,.pbtn{height:32px}
+  .app{display:block}
+  #top{height:52px;gap:8px;padding:0 10px}.linkchip,.brand span,.crumb,#top .chip,.meter .bar,.meter .w{display:none}.meter{height:36px}
+  .gname{overflow:hidden;text-overflow:ellipsis}
+  .stick{position:sticky;top:0;z-index:10}
+  #sbar{height:48px;position:sticky;top:0;z-index:11;overflow-x:auto;scrollbar-width:none}
+  #stage{height:calc(56.25vw + 4px);padding:4px;position:sticky;top:48px;z-index:10;background-color:var(--color-canvas)}
+  .solo #stage{height:270px}
+  .wrap{inset:2px 4px}#solo{inset:4px}
+  #moments{position:sticky;top:calc(56.25vw + 52px);z-index:10;padding:6px 8px;border-bottom:1px solid var(--color-line);gap:6px}
+  .solo #moments{top:318px}.solo #sbar .onlyphone{display:none}
+  #moments .eyebrow,.mnote{display:none}#moments .seg{flex:1;min-width:0}#moments .seg button{min-height:36px;padding-inline:2px;flex:1 1 auto}
+  #moments .seg .ic{display:none}
+  #rail{border-right:0;border-bottom:1px solid var(--color-line)}#rail:not(.open){display:none}.row{height:48px;font-size:14px}.row.group{height:30px}
+  #panel{border-left:0!important}
+  .app .pbody{display:block;overflow:visible!important}
+  .app .pbody>*{overflow:visible!important;border-right:0!important;border-bottom:1px solid var(--color-line)!important}
+  .app .cands{grid-template-columns:1fr 1fr}
+  .app .chat .log{overflow:visible}
+  .onlyphone{display:inline-flex}
+  .f{min-height:44px;font-size:13px}input[type=range]{height:32px}.seg button{min-height:38px}
+  .button-small{height:36px}.button-small.button-icon{width:36px}.picks button{height:36px}
+  .hit .tag{height:16px;padding:0 5px;font-size:9px;gap:3px}.hit .pin{width:8px;height:8px;right:3px;top:3px}.hit[data-id=bruno] .tag{left:auto;right:0;transform:none}.hit .pin.off{background-size:6px 2px}.here span{font-size:10px!important}.hit .tag .mk{width:6px;height:6px}
+  .pvnote .sim{display:none}.pvnote .long,#sbar .long{display:none}.where .button{padding:0 10px}
+  .seq{grid-template-columns:78px minmax(0,1fr)}.overl{left:78px}.seq .ln .ic{display:none}.seq .ln,.seq .lane,.blk{height:32px}
+  .frs{grid-template-columns:repeat(4,1fr)}
+  .toast{bottom:10px;left:10px}
+  .duo{gap:6px}.duo figcaption{font-size:11px}.prow2 .button,.part{min-height:44px}.where select{min-width:0}
+  .solotag .chip:nth-child(n+2){display:none}
+  #strip{border-bottom:1px solid var(--color-line)}
+  .sh .opt{display:none}
+}
+@media (prefers-reduced-motion:reduce){.skel::before,.f.hot{animation:none}.f.hot{background:var(--tint-soft)}}
+</style>
+</head>
+<body>
+<header class="proto" aria-label="Mockup frame, not part of the product">
+  <div class="prow">
+    <span class="ptag">MOCKUP</span><span class="pid">animatica-main-screen r4</span>
+    <div class="pseg" role="group" aria-label="State" id="p-state"></div>
+    <div class="pseg" role="group" aria-label="Step in this state" id="p-sub"></div>
+    <button class="pbtn" data-act="reset">Reset</button>
+  </div>
+  <p class="pq"><b>Layout and colours approved. Are the new checks clear?</b> <span class="long" id="p-note"></span> <span style="color:#a8a49b">Artwork and numbers are illustrative. <span class="sim" style="color:#a8a49b">sim</span> = simulated. Everything below the dashed line is the product.</span></p>
+</header>
+<div class="app" id="app">
+  <header id="top"></header>
+  <nav id="rail" aria-label="Scene elements"></nav>
+  <div id="sbar" role="toolbar" aria-label="Scene view"></div>
+  <main id="stage" aria-label="Scene"><div class="wrap" id="wrap"><div class="box" id="box"></div></div><div id="solo" hidden></div></main>
+  <section id="strip" aria-label="Time" hidden></section>
+  <section id="moments" aria-label="Game moments"></section>
+  <aside id="panel" aria-label="Details"></aside>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <linearGradient id="g-sky" x2="0" y2="1"><stop stop-color="#1a1d4d"/><stop offset=".6" stop-color="#4a3a78"/><stop offset="1" stop-color="#c06a6a"/></linearGradient>
+  <linearGradient id="g-hon" x2="0" y2="1"><stop stop-color="#ffd25e"/><stop offset="1" stop-color="#e88a1a"/></linearGradient>
+  <linearGradient id="g-wood" x2="0" y2="1"><stop stop-color="#a8693a"/><stop offset="1" stop-color="#6b3d20"/></linearGradient>
+  <linearGradient id="g-sheen"><stop stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".75"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+  <clipPath id="c-strip"><path d="M84 330Q128 352 166 346 204 336 224 312L236 346Q204 392 150 394 104 394 78 384Z"/></clipPath>
+  <clipPath id="c-reel"><rect x="366" y="134" width="824" height="496" rx="14"/></clipPath>
+  <clipPath id="c-frame"><path clip-rule="evenodd" d="M340 134a26 26 0 0 1 26-26h824a26 26 0 0 1 26 26v496a26 26 0 0 1-26 26H366a26 26 0 0 1-26-26ZM372 140v484h812V140Z"/></clipPath>
+</defs></svg>
+<script>
+// ---------- sample artwork: inline SVG figures, each split into named parts ----------
+const P = (n, s) => `<g data-p="${n}">${s}</g>`;
+const STRIP = 'M84 330Q128 352 166 346 204 336 224 312L236 346Q204 392 150 394 104 394 78 384Z'; // what the first cut wrongly takes with the arm
+const FIG = {
+  bee: { box: '-56 -62 112 118', piv: { all: [0, 44], wingL: [-12, -10], wingR: [12, -10], head: [0, -14] },
+    svg: P('all', P('wingL', '<ellipse cx="-32" cy="-24" rx="25" ry="14" transform="rotate(28 -32 -24)" fill="#dff1ff" fill-opacity=".85" stroke="#8fb4d8" stroke-width="2"/>') + P('wingR', '<ellipse cx="32" cy="-24" rx="25" ry="14" transform="rotate(-28 32 -24)" fill="#dff1ff" fill-opacity=".85" stroke="#8fb4d8" stroke-width="2"/>') +
+      '<path d="M0 50l-6-12h12z" fill="#3a2416"/><ellipse cy="16" rx="24" ry="28" fill="url(#g-hon)"/><path d="M-23 8q23 9 46 0M-23 22q23 9 46 0M-16 35q16 7 32 0" stroke="#3a2416" stroke-width="7" fill="none"/>' +
+      P('head', '<circle cy="-20" r="20" fill="#ffcf5a"/><circle cx="-7" cy="-20" r="3.4" fill="#2a1810"/><circle cx="7" cy="-20" r="3.4" fill="#2a1810"/><path d="M-6-11q6 5 12 0" stroke="#2a1810" stroke-width="2.5" fill="none" stroke-linecap="round"/><path d="M-15-36l-3-18 10 8 8-12 8 12 10-8-3 18z" fill="#ffe9a0" stroke="#c97a14" stroke-width="2"/><circle cy="-43" r="3" fill="#e2476b"/>')),
+    bones: { all: '0,44 0,14', head: '0,-14 0,-48', wingL: '-12,-10 -50,-32', wingR: '12,-10 50,-32' } },
+  jar: { box: '-56 -58 112 116', piv: { all: [0, 46], lid: [0, -30], drip: [0, -22] },
+    svg: P('all', '<rect x="-34" y="-28" width="68" height="74" rx="16" fill="url(#g-hon)" stroke="#fff3cf" stroke-width="4"/><path d="M-24-14v44" stroke="#fff" stroke-opacity=".5" stroke-width="6" stroke-linecap="round"/><path d="M0-6l17 10v18L0 32l-17-10V4z" fill="#fff3cf"/><path d="M-7 13q7-10 14 0-7 12-14 0" fill="#e2476b"/>' + P('drip', '<path d="M-30-24h60v8q-6 14-12 2-6 24-14 4-6 10-12-4-8 14-22-2z" fill="#ffb52e"/>') + P('lid', '<rect x="-36" y="-44" width="72" height="18" rx="7" fill="#b4553a"/><circle cy="-48" r="6" fill="#8d3d28"/>')),
+    bones: { all: '0,46 0,0', lid: '0,-30 0,-50' } },
+  comb: { box: '-58 -58 116 116', piv: { all: [0, 40], rib: [0, 20] },
+    svg: P('all', [[0, -26], [-24, 14], [24, 14]].map(([x, y]) => `<path transform="translate(${x} ${y})" d="M0-27l23 13v27L0 27l-23-14v-27z" fill="url(#g-hon)" stroke="#7a4210" stroke-width="4"/><path transform="translate(${x} ${y})" d="M0-15l13 7v15L0 15-13 7V-8z" fill="#ffe08a"/>`).join('') + P('rib', '<path d="M-52 14h104l-8 13 8 13H-52l8-13z" fill="#e2476b" stroke="#7d1b38" stroke-width="2.5"/><text y="34" text-anchor="middle" font-size="19" font-weight="800" fill="#fff" font-family="system-ui">WILD</text>')),
+    bones: { all: '0,40 0,-46' } },
+  clover: { box: '-56 -58 112 116', piv: { all: [0, 48], leaves: [0, -4] },
+    svg: P('all', '<path d="M0-4q10 28-6 52" stroke="#2f7d46" stroke-width="7" fill="none" stroke-linecap="round"/>' + P('leaves', [0, 90, 180, 270].map(a => `<path transform="translate(0 -6) rotate(${a + 45})" d="M0 0C-26-12-24-44-6-40Q0-38 0-32 0-38 6-40C24-44 26-12 0 0z" fill="#4fc06b" stroke="#246b3a" stroke-width="3"/>`).join(''))),
+    bones: { all: '0,48 0,-4' } },
+  berry: { box: '-56 -58 112 116', piv: { all: [0, 44], leaf: [0, -26] },
+    svg: P('all', [[-16, -12], [0, -16], [16, -12], [-22, 4], [-7, 2], [8, 2], [22, 4], [-14, 19], [0, 18], [14, 19], [-6, 33], [7, 33]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="12" fill="#d63c6c" stroke="#8d1c42" stroke-width="2"/><circle cx="${x - 3}" cy="${y - 4}" r="3" fill="#ffb0c8"/>`).join('') + P('leaf', '<path d="M0-22q-26 2-30-14 16-4 24 4-2-14 6-22 8 8 6 22 8-8 24-4-4 16-30 14" fill="#4fae5e" stroke="#246b3a" stroke-width="2.5"/>')),
+    bones: { all: '0,44 0,-10' } },
+  acorn: { box: '-56 -58 112 116', piv: { all: [0, 46], cap: [0, -8] },
+    svg: P('all', '<path d="M-28-8h56q2 40-28 56Q-30 32-28-8" fill="#c98544" stroke="#6b3d20" stroke-width="3"/><path d="M-14 2q0 20 8 30" stroke="#f0b97c" stroke-width="5" fill="none" stroke-linecap="round"/>' + P('cap', '<path d="M-36-6q0-34 36-34t36 34q-36 12-72 0" fill="#7d4f2c" stroke="#4d2c14" stroke-width="3"/><path d="M0-40q0-10 8-14" stroke="#4d2c14" stroke-width="6" fill="none" stroke-linecap="round"/>')),
+    bones: { all: '0,46 0,-34' } },
+  bruno: { box: '-20 0 380 530', piv: { all: [170, 505], body: [170, 440], head: [170, 196], armL: [98, 232], armR: [245, 230], smear: [98, 232] },
+    svg: P('all', '<rect x="104" y="420" width="54" height="92" rx="22" fill="#744826"/><rect x="184" y="420" width="54" height="92" rx="22" fill="#744826"/><rect x="92" y="488" width="70" height="28" rx="14" fill="#3a2c4d"/><rect x="180" y="488" width="70" height="28" rx="14" fill="#3a2c4d"/>' +
+      P('body', '<path d="M84 250Q78 196 130 192h80q52 4 46 58l10 160q2 58-96 58T74 410z" fill="#8f5d35"/><path d="M112 300h116l34 106q8 60-92 60T78 406z" fill="#2d7f86"/><path d="M122 304l-8-104M218 304l8-104" stroke="#2d7f86" stroke-width="16"/><circle cx="124" cy="308" r="7" fill="#ffd25e"/><circle cx="216" cy="308" r="7" fill="#ffd25e"/><rect data-pocket x="138" y="352" width="64" height="50" rx="10" fill="#256a70"/>' +
+        '<g data-patch opacity="0"><path d="M92 240Q58 318 118 336q44 10 96-24l22 6v40H84z" style="fill:var(--color-mark);stroke:var(--color-mark)" fill-opacity=".28" stroke-width="3" stroke-dasharray="7 6"/></g>' +
+        '<g data-gap><path d="'+STRIP+'" fill="#120d0b"/></g>' +
+        P('head', '<circle cx="112" cy="92" r="24" fill="#8f5d35"/><circle cx="228" cy="92" r="24" fill="#8f5d35"/><circle cx="170" cy="140" r="72" fill="#9c683d"/><ellipse cx="170" cy="164" rx="36" ry="27" fill="#ecd0a8"/><ellipse cx="170" cy="151" rx="12" ry="8" fill="#2a1810"/><path d="M156 168q14 14 28 0" stroke="#2a1810" stroke-width="4" fill="none" stroke-linecap="round"/><circle cx="142" cy="132" r="7" fill="#2a1810"/><circle cx="198" cy="132" r="7" fill="#2a1810"/><path d="M118 82q4-56 52-56t52 56z" fill="#e8c67a"/><ellipse cx="170" cy="86" rx="100" ry="17" fill="#f2d891"/><path data-band d="M118 76h104" stroke="#e2476b" stroke-width="10"/><g data-new><path d="M112 200q58 34 116 0l6 20q-64 36-128 0z" fill="#d9483f"/><path d="M196 226l34 74-26 8-24-76z" fill="#b93a33"/></g>') +
+        P('armR', '<path data-armr d="M245 232Q288 292 268 350" stroke="#7d4f2b" stroke-width="44" fill="none" stroke-linecap="round"/><circle data-pawr cx="267" cy="358" r="25" fill="#9c683d"/>') +
+                P('armL', '<g data-strip clip-path="url(#c-strip)"><path d="M112 300h116l34 106q8 60-92 60T78 406z" fill="#2d7f86"/><rect x="138" y="352" width="64" height="50" rx="10" fill="#256a70"/></g><path data-edge d="M98 232Q58 312 118 324 160 330 206 302" style="stroke:var(--color-mark)" stroke-width="54" fill="none" stroke-linecap="round" opacity="0"/><g data-dip><path d="M206 312L238 214" stroke="#c98544" stroke-width="9" stroke-linecap="round"/><g transform="translate(240 206) rotate(18)"><rect x="-17" y="-26" width="34" height="34" rx="14" fill="#ffb52e"/><path d="M-17-16h34M-17-6h34" stroke="#b5611a" stroke-width="5"/></g></g><path data-armp d="M98 232Q58 312 118 324 160 330 206 302" stroke="#a86f42" stroke-width="44" fill="none" stroke-linecap="round"/><circle data-paw cx="206" cy="302" r="25" fill="#b57f50"/>') + '<path data-smear d="" fill="#2d7f86" opacity="0" stroke="#8f5d35" stroke-width="5" stroke-linejoin="round"/>')),
+    bones: { body: '170,440 170,300 170,205', head: '170,196 170,70', armR: '245,230 280,292 267,356', armL: '98,232 92,310 204,303' } },
+  hive: { box: '0 0 260 320', piv: { all: [130, 6], bees: [130, 170] },
+    svg: '<path d="M-60 22Q90-6 262 26" stroke="#4d2c1c" stroke-width="24" fill="none" stroke-linecap="round"/><path d="M212 18q34 6 44 36-34-2-44-36" fill="#4fae5e"/>' + P('all', '<path d="M130 20v44" stroke="#c9a064" stroke-width="8"/>' + [[70, 46], [104, 74], [124, 104], [118, 134], [90, 162]].map(([w, y], i) => `<rect x="${130 - w}" y="${y + 14}" width="${w * 2}" height="40" rx="20" fill="${i % 2 ? '#e39a35' : '#f2b34c'}" stroke="#9c5a18" stroke-width="3"/>`).join('') + '<ellipse cx="130" cy="176" rx="24" ry="22" fill="#4a2510"/><g data-new><rect x="92" y="198" width="76" height="11" rx="5" fill="#7a4a22"/><path d="M130 124l9 9-9 10-9-10z" fill="#e2476b"/></g>'),
+    bones: { all: '130,20 130,200' } },
+  pot: { box: '0 0 260 260', piv: { all: [130, 240], drip: [92, 78], lid: [130, 60] },
+    svg: P('all', '<path d="M30 120Q30 60 80 58h100q50 2 50 62 0 120-100 120T30 120" fill="#b4553a" stroke="#6b2a1a" stroke-width="5"/><path d="M52 132q0-40 24-52" stroke="#e08a68" stroke-width="10" fill="none" stroke-linecap="round"/><ellipse cx="130" cy="62" rx="76" ry="18" fill="#7a3420"/><ellipse cx="130" cy="60" rx="64" ry="12" fill="#ffb52e"/>' + P('drip', '<path d="M68 62h48v36q-6 26-14 4-6 44-18 8-8 12-16-10z" fill="#ffb52e"/>') + '<path d="M96 170h68v34H96z" fill="#f2d891"/><path d="M108 187h44" stroke="#6b2a1a" stroke-width="6"/>'),
+    bones: { all: '130,240 130,70', drip: '92,70 92,130' } },
+  sign: { box: '-330 -120 660 240', piv: { all: [0, 100] },
+    svg: P('all', '<path d="M-300-70q300-44 600 0l16 140q-316 46-632 0z" fill="url(#g-wood)" stroke="#ffd25e" stroke-width="10"/><text y="34" text-anchor="middle" font-size="112" font-weight="900" fill="#ffe9a0" stroke="#7a3410" stroke-width="7" paint-order="stroke" font-family="system-ui" letter-spacing="4">BIG WIN</text>'), bones: { all: '0,100 0,-80' } },
+  frame: { box: '330 98 896 568', piv: {}, svg: '<path fill-rule="evenodd" d="M340 134a26 26 0 0 1 26-26h824a26 26 0 0 1 26 26v496a26 26 0 0 1-26 26H366a26 26 0 0 1-26-26ZM372 140v484h812V140Z" fill="url(#g-wood)" stroke="#3d2010" stroke-width="4"/><path d="M362 130h832v504H362z" fill="none" stroke="#ffd25e" stroke-width="4"/>', bones: {} },
+  flowers: { box: '0 760 1600 150', piv: { all: [800, 900] }, svg: P('all', '<path d="M0 860q200-34 400-8t420 6 420-10 360 6v60H0z" fill="#173d2c"/>' + [60, 390, 520, 700, 900, 1080, 1210, 1570].map((x, i) => `<g transform="translate(${x} ${838 + i % 3 * 8})"><path d="M0 50V0" stroke="#2f7d46" stroke-width="7"/>${[0, 72, 144, 216, 288].map(a => `<ellipse transform="rotate(${a})" cy="-15" rx="9" ry="14" fill="${['#ff9ec2', '#ffe08a', '#b9a4ff'][i % 3]}"/>`).join('')}<circle r="8" fill="#fff3cf"/></g>`).join('')), bones: { all: '800,900 800,820' } },
+  meadow: { box: '0 0 1600 900', piv: { trees: [800, 900] }, svg: '<rect width="1600" height="900" fill="url(#g-sky)"/><circle cx="1390" cy="120" r="62" fill="#fff0c4"/><circle cx="1366" cy="108" r="56" fill="#23245a"/>' + [[90, 380], [250, 420], [1260, 60], [1520, 250], [1240, 240], [300, 60], [720, 40], [980, 70], [1130, 34]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="3" fill="#fff"/>`).join('') + '<path d="M0 640q240-150 520-60t560-40 520 30v330H0z" fill="#3b3a6b"/>' + P('trees', [[20, 1], [330, .8], [1250, .85], [1590, 1.1]].map(([x, s]) => `<g transform="translate(${x} 720) scale(${s})"><rect x="-12" y="-60" width="24" height="90" fill="#2a1f3a"/><path d="M0-330L100-60H-100z" fill="#23456b"/><path d="M0-250L122 0H-122z" fill="#1d3b5d"/></g>`).join('')) + '<path d="M0 730q400-80 800-20t800-30v220H0z" fill="#23573f"/><path d="M0 800q500-50 900-10t700-20v130H0z" fill="#1c4836"/>', bones: { trees: '1250,720 1250,480' } },
+};
+// eight pictures of a turning coin, and six of a splash: the two frames clips
+const COIN = [1, .78, .42, .12, .3, .68, .94, 1].map((w, i) => `<ellipse rx="${40 * w + 4}" ry="42" fill="${i > 2 && i < 6 ? '#d98a1c' : '#ffc53a'}" stroke="#8d5208" stroke-width="5"/>${w > .35 ? `<path transform="scale(${w} 1)" d="M0-24l20 12v24L0 24l-20-12v-24z" fill="#fff0b0" stroke="#b5700f" stroke-width="4"/>` : ''}`);
+const SPLASH = [0, 1, 2, 3, 4, 5].map(i => { const r = [18, 60, 100, 128, 146, 156][i], o = [1, 1, .95, .8, .5, .22][i]; return `<g opacity="${o}">${i < 3 ? `<circle r="${r * .7}" fill="#ffc53a"/>` : ''}${[...Array(12)].map((_, k) => { const a = k * 30 + i * 4, d = r * (k % 2 ? 1 : .78); return `<ellipse transform="rotate(${a}) translate(0 ${-d})" rx="${15 - i * 1.6}" ry="${24 - i * 2.4}" fill="${k % 3 ? '#ffb52e' : '#ffe08a'}"/>`; }).join('')}</g>`; });
+
+// ---------- the pose maths. Every movement is a few stored keys per part ----------
+const sin = Math.sin, TAU = Math.PI * 2, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+function k(u, ks) { // [[at, value], ...] with soft steps between
+  if (u <= ks[0][0]) return ks[0][1];
+  for (let i = 1; i < ks.length; i++) if (u <= ks[i][0]) { const [a, x] = ks[i - 1], [b, y] = ks[i]; let q = (u - a) / (b - a || 1); q = q * q * (3 - 2 * q); return x + (y - x) * q; }
+  return ks[ks.length - 1][1];
+}
+const EASE = { even: u => u, soft: u => u * u * (3 - 2 * u), snappy: u => 1 - Math.pow(1 - u, 2.4), bouncy: u => clamp(u + sin(u * Math.PI * 4) * .07 * (1 - u), 0, 1) };
+const wings = (s, w, a = 24) => ({ wingL: { r: a * sin(TAU * s * 4.5 * w) }, wingR: { r: -a * sin(TAU * s * 4.5 * w) } });
+const MOVE = {
+  hover: (u, s, w) => ({ all: { y: -4 * sin(TAU * u) }, head: { r: 4 * sin(TAU * u + 1) }, ...wings(s, w, 16) }),
+  royal: (u, s, w) => { const g = k(u, [[0, 1], [.15, .9], [.45, 1.16], [.72, 1.08], [1, 1.12]]); return { all: { y: k(u, [[0, 0], [.15, 3], [.45, -20], [.7, -6], [1, -9]]), r: k(u, [[0, 0], [.3, -12], [.52, 12], [.68, -5], [.82, 0]]), sx: 2 - g > 1 ? 1 / g : g, sy: g }, head: { r: k(u, [[0, 0], [.5, -10], [.8, 6], [1, 6]]) }, ...wings(s, w) }; },
+  land: u => { const y = k(u, [[0, 1.05], [.22, 1.04], [.4, .8], [.65, 1.06], [1, 1]]); return { all: { y: k(u, [[0, -14], [.22, 0]]), sy: y, sx: 1 / y }, lid: { y: k(u, [[.25, 0], [.5, -9], [.75, 0]]) }, cap: { y: k(u, [[.25, 0], [.5, -7], [.75, 0]]) }, leaves: { r: k(u, [[.2, 0], [.45, 10], [.7, -5], [1, 0]]) } }; },
+  tremble: (u, s, w) => ({ all: { x: 3.4 * sin(TAU * s * 11) * k(u, [[0, 0], [.6, 1], [1, 1]]), sy: k(u, [[0, 1], [1, .93]]), r: k(u, [[0, 0], [1, -5]]) }, ...wings(s, w, 9) }),
+  swell: (u, s, w) => { const g = k(u, [[0, 1], [.5, 1.09], [1, 1]]); return { all: { sx: g, sy: g }, ...wings(s, w, 6) }; },
+  peek: (u, s, w) => ({ all: { r: k(u, [[0, 0], [.25, -13], [.5, 0], [.75, 13], [1, 0]]), x: k(u, [[0, 0], [.25, -7], [.75, 7], [1, 0]]) }, head: { r: k(u, [[0, 0], [.25, -12], [.75, 12], [1, 0]]) }, ...wings(s, w, 8) }),
+  hop: (u, s, w) => ({ all: { y: k(u, [[0, 0], [.18, 3], [.45, -17], [.72, 0]]), sy: k(u, [[0, 1], [.18, .88], [.4, 1.08], [.75, .9], [1, 1]]) }, lid: { y: k(u, [[.3, 0], [.55, -13], [.8, 0]]), r: k(u, [[.3, 0], [.5, 12], [.8, 0]]) }, leaves: { r: k(u, [[.1, 0], [.9, 90]]) }, rib: { sx: k(u, [[.2, 1], [.5, 1.14], [.9, 1]]) }, drip: { sy: k(u, [[.3, 1], [.6, 1.3], [1, 1]]) }, ...wings(s, w) }),
+  sway: u => ({ all: { r: 5 * sin(TAU * u) }, trees: { r: .5 * sin(TAU * u) } }),
+  drip: u => ({ drip: { sy: k(u, [[0, 1], [.6, 1.5], [.75, .9], [1, 1]]) } }),
+  breathe: u => ({ body: { sy: 1 + .014 * sin(TAU * u), sx: 1 - .008 * sin(TAU * u) }, head: { r: 1.8 * sin(TAU * u + .7), y: -2 * sin(TAU * u) }, armR: { r: 2.5 * sin(TAU * u) } }),
+  cheer: u => ({ body: { y: k(u, [[0, 0], [.12, 6], [.28, -16], [.42, 2], [.58, -14], [.74, 0]]) }, head: { r: k(u, [[0, 0], [.3, 7], [.55, -7], [.8, 0]]) }, armR: { r: k(u, [[0, 0], [.12, 10], [.3, -152], [.42, -136], [.56, -156], [.72, -140], [1, 0]]) } }),
+  wave: u => ({ body: { r: k(u, [[0, 0], [.25, 2.5], [.8, 2.5], [1, 0]]) }, head: { r: k(u, [[0, 0], [.3, 6], [.8, 6], [1, 0]]) }, armL: { r: (doc.neutral ? -.8 : 1) * k(u, [[0, 0], [.24, -190], [.37, -164], [.5, -192], [.63, -164], [.76, -190], [1, 0]]) } }),
+  waveBend: u => { const a = k(u, [[0, 0], [.24, 1], [.37, .8], [.5, 1], [.63, .8], [.76, 1], [1, 0]]); return { body: { r: -7 * a, sx: 1 - .13 * a }, head: { r: 6 * a }, armL: { r: -34 * a }, smear: a }; },
+  drop: u => { const y = k(u, [[0, 1], [.38, 1.05], [.48, .78], [.64, 1.06], [1, 1]]); return { all: { y: k(u, [[0, -520], [.4, 0]]), sy: y, sx: 1 / Math.sqrt(y) } }; },
+};
+function evalClip(c, sec, loop = true) { // -> pose, or null after its end
+  const p = c.p, total = p.len + p.hold;
+  let t = sec;
+  if (loop && p.loop) t = t < p.b ? t : p.a + (t - p.a) % Math.max(.05, p.b - p.a);
+  else if (loop) t = t % (total + .45);
+  if (t > total) return loop ? {} : null;
+  const u = EASE[p.ease](clamp(t / p.len, 0, 1)), pose = MOVE[c.move](u, t, (p.part && p.part.speed) || 1), s = p.strength / 100, out = {};
+  for (const [n, q] of Object.entries(pose)) out[n] = typeof q === 'number' ? q * s : { x: (q.x || 0) * s, y: (q.y || 0) * (c.move === 'drop' ? 1 : s), r: (q.r || 0) * s, sx: 1 + ((q.sx ?? 1) - 1) * s, sy: 1 + ((q.sy ?? 1) - 1) * s };
+  return out;
+}
+const cache = new WeakMap();
+function setPose(root, fig, pose) {
+  let c = cache.get(root);
+  if (!c) cache.set(root, c = { parts: [...root.querySelectorAll('[data-p]')], smear: root.querySelector('[data-smear]') });
+  const piv = FIG[fig].piv; if (fig === 'bruno' && pose) pose = byName(pose);
+  for (const el of c.parts) {
+    const q = pose && pose[el.dataset.p], [px, py] = piv[el.dataset.p] || [0, 0];
+    el.setAttribute('transform', q ? `translate(${px + q.x} ${py + q.y}) rotate(${q.r}) scale(${q.sx} ${q.sy}) translate(${-px} ${-py})` : '');
+  }
+  if (c.smear) { // a bend drags the belly along with the sleeve
+    const a = (pose && pose.smear) || 0; c.smear.setAttribute('opacity', a > .02 ? 1 : 0);
+    if (a > .02) { const g = -34 * a * Math.PI / 180, dx = 108, dy = 70, hx = 98 + dx * Math.cos(g) - dy * Math.sin(g), hy = 232 + dx * Math.sin(g) + dy * Math.cos(g); c.smear.setAttribute('d', `M96 322Q${hx - 66} ${hy + 74} ${hx - 26} ${hy + 14}Q${hx - 4} ${hy - 4} ${hx + 12} ${hy + 22}Q${hx - 6} ${hy + 84} 222 338Q160 356 96 322Z`); }
+  }
+}
+
+// ---------- the sample game: Honey Hollow. Sizes are invented, in KB as downloaded ----------
+const P0 = o => ({ len: 1.2, strength: 100, ease: 'soft', hold: 0, loop: false, a: 0, b: 1.2, part: null, ...o });
+const ELS = [
+  { id: 'scene', name: 'The scene', kind: 'Scene', fig: null, whole: 1 },
+  { id: 'layers', name: 'Elements', head: 1 },
+  { id: 'sign', name: 'Big win sign', kind: 'Picture', fig: 'sign', at: [450, 250, 660, 240] },
+  { id: 'flowers', name: 'Flowers', kind: 'Foreground', fig: 'flowers', at: [380, 806, 760, 90] },
+  { id: 'bruno', name: 'Bruno', kind: 'Character', fig: 'bruno', at: [1212, 330, 340, 530] },
+  { id: 'hive', name: 'Hanging hive', kind: 'Prop', fig: 'hive', at: [62, 0, 260, 300] },
+  { id: 'pot', name: 'Honey pot', kind: 'Prop', fig: 'pot', at: [62, 604, 260, 250] },
+  { id: 'reels', name: 'Reels', head: 1 },
+  { id: 'frame', name: 'Reel frame', kind: 'Frame', fig: 'frame', at: [352, 636, 852, 34], sub: 1 },
+  { id: 'bee', name: 'Queen bee', kind: 'Symbol', fig: 'bee', sub: 1 }, { id: 'jar', name: 'Honey jar', kind: 'Symbol', fig: 'jar', sub: 1 },
+  { id: 'comb', name: 'Golden comb', kind: 'Symbol, wild', fig: 'comb', sub: 1 }, { id: 'clover', name: 'Clover', kind: 'Symbol', fig: 'clover', sub: 1 },
+  { id: 'berry', name: 'Raspberry', kind: 'Symbol', fig: 'berry', sub: 1 }, { id: 'acorn', name: 'Acorn', kind: 'Symbol', fig: 'acorn', sub: 1 },
+  { id: 'meadow', name: 'Night meadow', kind: 'Background', fig: 'meadow', at: [1230, 34, 330, 250] },
+];
+const EL = Object.fromEntries(ELS.map(e => [e.id, e]));
+const REAL = ELS.filter(e => !e.head && !e.whole), ALL = ELS.filter(e => !e.head);
+// where a clip with no artwork of its own can appear: the whole screen, an element, or one place on the reels
+const ROWS = ['top', 'middle', 'bottom'];
+const PLACES = [{ id: 'screen', name: 'Whole screen', box: [0, 0, 1600, 900] },
+  { id: 'game', name: 'Where the game picks', box: [0, 0, 0, 0] },
+  ...REAL.filter(e => e.at && e.id !== 'meadow').map(e => ({ id: e.id, name: e.name, group: 'An element', box: { frame: [340, 108, 876, 548], flowers: [0, 790, 1600, 108] }[e.id] || e.at })),
+  ...[0, 1, 2, 3, 4].flatMap(c => ROWS.map((n, r) => ({ id: `reel ${c},${r}`, name: `Reel ${c + 1}, ${n}`, group: 'A fixed place on the reels', box: [372 + c * 164, 140 + r * 164, 156, 156] })))];
+const PLACE = Object.fromEntries(PLACES.map(p => [p.id, p]));
+const GRID = [['acorn', 'jar', 'comb', 'clover', 'berry'], ['bee', 'bee', 'bee', 'jar', 'clover'], ['berry', 'clover', 'acorn', 'bee', 'comb']];
+const made = (name, kind, size, move, p, x) => ({ id: name.replace(/ /g, '-'), name, kind, size, move, p: P0(p), state: 'made', log: [], ...x });
+const sug = (name, hint, x) => ({ id: name.replace(/ /g, '-'), name, kind: 'movement', hint, state: 'suggested', log: [], p: P0({}), ...x });
+const makeDoc = () => ({
+  mesh: { bruno: 14.2, hive: 5.1, bee: 6.4, jar: 5.2, comb: 5.6, clover: 5.0, sign: 3.1, pot: 5.3, berry: 5.4, acorn: 4.9, flowers: 7.2, meadow: 6.1 }, // one bending mesh for each picture, sent once
+  cut: false, neutral: 0, joints: {}, strip: true, extra: false, rev: 18, art: null, // neutral: which redraw replaced the picture. art: what Scenaria changed
+  names: { head: 'Head and hat', body: 'Body', armL: 'Right arm', armR: 'Left arm', legs: 'Legs' },
+  clips: {
+    scene: [
+      made('big win', 'sequence', .4, null, { len: 5 }, { where: 'screen' }),
+      made('coin shower', 'effect', .5, null, { len: 3.6 }, { fx: { amount: 34, fall: 100, spread: 90, spin: 100, size: 100, picture: 'coin spin' }, where: 'hive' }),
+      made('coin spin', 'frames', 11.2, null, { len: .5 }, { fps: 16, count: 8 }),
+      made('honey splash', 'frames', 17.8, null, { len: .5 }, { fps: 12, count: 6 }),
+      made('sparkle', 'effect', .3, null, { len: 1 }, { fx: { amount: 22, spread: 60, size: 100, picture: 'sparkle' }, where: 'game', sample: 'reel 1,1' })],
+    sign: [made('drop in', 'movement', 1.1, 'drop', { len: 1.1, ease: 'even' })],
+    flowers: [sug('idle', 'A light sway', { move: 'sway' })],
+    bruno: [made('idle', 'movement', 1.8, 'breathe', { len: 3, ease: 'even', loop: true, a: 0, b: 3 }), made('cheer', 'movement', 2.6, 'cheer', { len: 2.2, ease: 'even' }),
+      sug('wave', 'Needs one cut before it can move cleanly', { state: 'cut', move: 'waveBend', p: P0({ len: 2.4, ease: 'even' }) })],
+    hive: [made('idle', 'movement', .9, 'sway', { len: 3.6, ease: 'even', loop: true, a: 0, b: 3.6, strength: 80 }), sug('win', 'A shake, with bees', { move: 'peek' })],
+    pot: [sug('idle', 'A slow drip', { move: 'drip' }), sug('win', 'Bubbles over', { move: 'hop' })],
+    frame: [made('sheen', 'effect', .3, null, { len: 5 }, { fx: { amount: 40, fall: 100, spread: 30, spin: 0, size: 100, picture: null } })],
+    bee: [made('idle', 'movement', .9, 'hover', { len: 2, ease: 'even', loop: true, a: 0, b: 2 }), made('land', 'movement', .8, 'land', { len: .5, ease: 'even' }), made('win', 'movement', 1.9, 'royal', { len: 1.6, hold: .4, b: 2 }), sug('anticipate', 'Nervous, just before the last reel stops', { move: 'tremble' })],
+    jar: [made('land', 'movement', .8, 'land', { len: .5, ease: 'even' }), made('win', 'movement', 1.6, 'hop', { len: 1.2 }), sug('anticipate', 'The lid rattles', { move: 'tremble' })],
+    comb: [made('land', 'movement', .8, 'land', { len: .5, ease: 'even' }), made('win', 'movement', 1.5, 'hop', { len: 1.4 })],
+    clover: [made('land', 'movement', .8, 'land', { len: .5, ease: 'even' }), sug('win', 'A turn of the leaves', { move: 'hop' })],
+    berry: [sug('land', 'A soft squash', { move: 'land' }), sug('win', 'A happy hop', { move: 'hop' })],
+    acorn: [sug('land', 'A soft squash', { move: 'land' }), sug('win', 'The cap pops up', { move: 'hop' })],
+    meadow: [made('fireflies', 'effect', .4, null, { len: 9 }, { fx: { amount: 14, fall: 40, spread: 100, spin: 0, size: 100, picture: null } }), sug('sway', 'Trees lean in the wind', { move: 'sway' })],
+  },
+  seq: { len: 5, blocks: [
+    { id: 'b1', el: 'bee', clip: 'win', at: 0, len: 2 }, { id: 'b2', el: 'sign', clip: 'drop-in', at: .5, len: 4 }, { id: 'b3', el: 'scene', clip: 'honey-splash', at: .95, len: .5 },
+    { id: 'b4', el: 'scene', clip: 'coin-shower', at: 1.1, len: 3.4 }, { id: 'b5', el: 'bruno', clip: 'cheer', at: 1, len: 2.2 }],
+    marks: [{ id: 'impact', at: .95 }, { id: 'settle', at: 4.4 }] },
+});
+const ART = 2610, PLAYER = 412, BUDGET = 4000, PATCH = 20.6;
+const KIND = {
+  movement: ['Movement', 'M2 11c2-7 4-7 6-3s4 4 6-3', 'The picture bends. Played live.'],
+  effect: ['Live effect', 'M5 2v6M2 5h6M11 7v6M8 10h6M12 2v2M3 12v2', 'Many small pictures or light, worked out as it plays.'],
+  frames: ['Frames', 'M2 3h12v10H2zM6 3v10M10 3v10', 'A few pictures shown one after another.'],
+  sequence: ['Sequence', 'M2 4h7M5 8h8M3 12h6', 'Several clips, arranged in time.'],
+};
+const ICON = { swap: 'M3 5.5h9M9.5 3L12 5.5 9.5 8M13 10.5H4M6.5 8L4 10.5 6.5 13', brush: 'M13.5 2.5L7 9M6.5 9.5c-2 0-2.5 1.5-2.6 3-.1.8-.8 1.1-1.6 1 1.4 1.3 5.4 1 5.6-1.6 0-1-.5-1.9-1.4-2.4',  pin: 'M8 14.5S3 9.6 3 6.4a5 5 0 0 1 10 0c0 3.2-5 8.1-5 8.1M8 4.8a1.6 1.6 0 1 0 0 3.2 1.6 1.6 0 0 0 0-3.2', play: 'M4 2.5v11l9-5.5z', pause: 'M4 3h3v10H4zM9 3h3v10H9z', undo: 'M6 3L2.5 6.5 6 10M3 6.5h6a4 4 0 0 1 0 8H7', redo: 'M10 3l3.5 3.5L10 10M13 6.5H7a4 4 0 0 0 0 8h2', back: 'M10 3L5 8l5 5', solo: 'M2 5V2h3M11 2h3v3M14 11v3h-3M5 14H2v-3M8 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4', warn: 'M8 2l6.5 12h-13zM8 6.5v3.5M8 12v.3', check: 'M3 8.5l3.2 3.2L13 5', plus: 'M8 3v10M3 8h10', x: 'M4 4l8 8M12 4l-8 8', bones: 'M4 12L12 4M4 12m-2 0a2 2 0 1 0 4 0 2 2 0 1 0-4 0M12 4m-2 0a2 2 0 1 0 4 0 2 2 0 1 0-4 0', eye: 'M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8M8 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4', list: 'M2 4h12M2 8h12M2 12h12', cut: 'M4 3l8 8M12 3L4 11M4 11.5a1.5 1.5 0 1 0 .1 0M12 11.5a1.5 1.5 0 1 0 .1 0', flag: 'M4 14V2h8l-2 3 2 3H4', spark: 'M8 2l1.6 4.4L14 8l-4.4 1.6L8 14l-1.6-4.4L2 8l4.4-1.6z', scene: 'M2 3h12v10H2zM2 11l4-4 3 3 2-2 3 3' };
+
+// ---------- helpers ----------
+const $ = q => document.querySelector(q), $$ = q => [...document.querySelectorAll(q)];
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const ic = n => `<svg class="ic${n === 'play' || n === 'pause' ? ' fill' : ''}" viewBox="0 0 16 16" aria-hidden="true"><path d="${ICON[n] || KIND[n][1]}"/></svg>`;
+const SIM = '<span class="sim" title="Simulated in this mockup">sim</span>';
+const kb = n => (n < 10 ? n.toFixed(1) : Math.round(n)) + ' KB', mb = n => (n / 1000).toFixed(2), sec = n => (Math.round(n * 100) / 100).toFixed(n * 10 % 1 > .01 ? 2 : 1) + ' s';
+const figSvg = (f, attrs = '') => `<svg class="fg" viewBox="${FIG[f].box}" aria-hidden="true" ${attrs}>${FIG[f].svg}</svg>`;
+const reduced = matchMedia('(prefers-reduced-motion: reduce)'), phone = matchMedia('(max-width: 760px)');
+const STATES = { A: 'Scene', B: 'Element', C: 'Make', D: 'Adjust', E: 'Solo, cut', F: 'Effect', G: 'Sequence', H: 'Moments', I: 'Artwork changed' };
+const NOTES = {
+  A: 'Nothing is selected. Dots show what moves and what is still. Click anything in the scene or the list.',
+  B: 'The Queen bee, animated in place. Every copy on the reels shares her clips.',
+  C: 'Describe a motion, wait, then pick from four. One of them fails on purpose.',
+  D: 'Chat and sliders change the same clip. Dashed line: before the last change.',
+  E: 'Bruno alone. His arm is painted over his belly, so waving needs a cut.',
+  F: 'These have no artwork in the scene, so each clip says where it appears.',
+  G: 'Also on the scene, across the whole screen. Drag a block or marker, or use the arrow keys.',
+  H: 'What Mechanaria would play at this moment, and what would stay still.',
+  I: 'Scenaria changed two pictures. One refitted by itself, one needs a look.',
+};
+const SUBS = { C: [['prompt', 'Prompt'], ['wait', 'Waiting'], ['done', 'Results']], D: [['before', 'As picked'], ['after', 'After chat']], E: [['ask', 'Proposal'], ['parts', 'Check parts'], ['fixed', 'Corrected'], ['neutral', 'Redrawn pose'], ['approved', 'Approved'], ['bones', 'Bones']], F: [['coins', 'Coin shower'], ['sparkle', 'Sparkle']], H: [['win', 'Win'], ['big win', 'Big win'], ['spin', 'Spin']], I: [['list', 'What changed'], ['look', 'Old beside new'], ['done', 'Accepted']] };
+const MOMENTS = [['idle', 'Idle'], ['spin', 'Spin'], ['land', 'Land'], ['win', 'Win'], ['big win', 'Big win']];
+
+let doc, S, LOG, hist, hi, toastT;
+const clipsOf = id => doc.clips[id] || [];
+const clip = (el = S.el, c = S.clip) => clipsOf(el).find(x => x.id === c);
+const isMade = (el, c) => { const x = clip(el, c); return x && x.state === 'made' ? x : null; };
+const madeN = id => clipsOf(id).filter(c => c.state === 'made').length;
+const hasMove = id => clipsOf(id).some(c => c.state === 'made' && c.kind === 'movement');
+const elSize = id => (hasMove(id) ? doc.mesh[id] : 0) + clipsOf(id).filter(c => c.state === 'made').reduce((a, c) => a + c.size, 0) + (id === 'bruno' && doc.cut && !doc.neutral ? PATCH : 0);
+const artSize = () => ART + (doc.neutral ? PATCH : 0);
+const aniSize = () => ALL.reduce((a, e) => a + elSize(e.id), 0), total = () => artSize() + PLAYER + aniSize();
+
+function reset() {
+  doc = makeDoc(); hist = [JSON.stringify(doc)]; hi = 0; genRun++;
+  LOG = { 'bee/win': [{ who: 'you', text: 'A proud leap, then she holds her head high', h: 0 }, { who: 'ani', text: 'Made 4 versions. You picked “Royal leap”.', h: 0 }], 'scene/coin-shower': [{ who: 'you', text: 'Honey coins pouring out of the hive', h: 0 }, { who: 'ani', text: 'Made as a live effect, using your coin spin pictures.', h: 0 }], 'scene/sparkle': [{ who: 'you', text: 'A little sparkle wherever a win lands', h: 0 }, { who: 'ani', text: 'Made as a live effect. The game picks the place.', h: 0 }], 'scene/big-win': [{ who: 'you', text: 'Sign drops in, honey splashes on impact, then coins', h: 0 }, { who: 'ani', text: 'Arranged 5 of your clips and added an “impact” marker.', h: 0 }] };
+  S = { st: 'A', sub: null, view: 'scene', el: null, clip: null, solo: false, marks: true, parts: false, bones: false, playing: !reduced.matches, t: 0, g: 0, moment: null, mt: 0, blk: 'b4', mk: null, filter: 'all', rail: false, gen: null, loose: 4, cutShow: 'cut', cutStep: 'ask', hot: new Set(), draft: '', joint: null, pick: false, part: 'body', strokes: [], brush: 34, fix: 'after', redraw: 1, find: '', found: '', rev: 'cheer' };
+}
+function commit(log, key = S.el + '/' + S.clip) {
+  for (const l of Object.values(LOG)) l.forEach(e => { if (e.fresh) delete e.fresh; else if (e.h > hi) e.dead = true; });
+  hist.length = hi + 1; hist.push(JSON.stringify(doc)); hi++;
+  if (log) (LOG[key] ||= []).push({ who: 'chg', text: log, h: hi });
+}
+function step(d) {
+  if (!hist[hi + d]) return;
+  hi += d; doc = JSON.parse(hist[hi]);
+  if (S.clip && !clip() && S.view === 'clip') { S.view = 'element'; S.clip = null; }
+  if (S.view === 'clip' && clip().state === 'suggested') S.view = 'element';
+  if (S.solo) buildSolo();
+  S.pick = false; S.hot = new Set(); render(); toast(d < 0 ? 'Undone' : 'Redone');
+}
+function toast(m) { const t = $('#toast'); t.textContent = m; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 3200); }
+
+// ---------- what plays at a game moment. In the product Mechanaria owns this; here it is a stand-in ----------
+const REEL = { x: 372, y: 140, c: 156, g: 8, step: 164 };
+const symCells = id => GRID.flatMap((row, r) => row.map((s, c) => ({ s, c, r }))).filter(x => x.s === id);
+function schedule(m) {
+  const L = [], add = (el, c, at, len, x) => L.push({ el, clip: c, at, len: len ?? clip(el, c)?.p.len ?? .5, has: !!isMade(el, c), ...x });
+  if (m === 'spin') for (let c = 0; c < 5; c++) for (let r = 0; r < 3; r++) add(GRID[r][c], 'land', 1.1 + c * .28, .5, { c, r });
+  if (m === 'land') for (let c = 0; c < 5; c++) for (let r = 0; r < 3; r++) add(GRID[r][c], 'land', c * .16, .5, { c, r });
+  if (m === 'win') { for (let c = 0; c < 3; c++) add('bee', 'win', c * .12, 2, { c, r: 1 }); for (let c = 0; c < 3; c++) add('scene', 'sparkle', .1 + c * .12, null, { c, r: 1 }); add('bruno', 'cheer', .3, 2.2); add('hive', 'win', .3, 1.2); add('pot', 'win', .3, 1.2); }
+  if (m === 'big win') for (const b of doc.seq.blocks) b.el === 'bee' ? [0, 1, 2].forEach(c => add('bee', b.clip, b.at, b.len, { c, r: 1 })) : add(b.el, b.clip, b.at, b.len);
+  return L;
+}
+const momentLen = m => m === 'big win' ? doc.seq.len : Math.max(.1, ...schedule(m).map(x => x.at + x.len)) + .3;
+
+// ---------- the live scene ----------
+let inst = [], cols = [], ctx, scene;
+function buildScene() {
+  let s = `<svg id="scene" viewBox="0 0 1600 900" role="img" aria-label="Honey Hollow, a sample slot scene at dusk with a bear, a hive, a honey pot and five reels">`;
+  s += `<g data-i="meadow">${FIG.meadow.svg}</g><g id="flies">${[...Array(18)].map(() => '<circle r="5" fill="#ffe88a"/>').join('')}</g><g data-i="hive" transform="translate(62 0)">${FIG.hive.svg}</g>`;
+  s += '<rect x="366" y="134" width="824" height="496" rx="14" fill="#170f26" fill-opacity=".88"/><g clip-path="url(#c-reel)">';
+  for (let c = 0; c < 5; c++) {
+    s += `<g data-col="${c}">`;
+    for (let r = -3; r < 3; r++) { const n = GRID[(r + 3) % 3][c], x = REEL.x + c * REEL.step, y = REEL.y + r * REEL.step; s += `<g transform="translate(${x} ${y})"${r < 0 ? '' : ` data-cell="${c},${r}"`}><rect width="156" height="156" rx="14" fill="#2b2145"/><rect class="hl" width="156" height="156" rx="14" fill="none" stroke="#ffd25e" stroke-width="0"/><g transform="translate(78 80) scale(1.22)"><g ${r < 0 ? '' : `data-i="${n}" data-c="${c}" data-r="${r}"`}>${FIG[n].svg}</g></g></g>`; }
+    s += '</g>';
+  }
+  s += `</g><g data-i="frame">${FIG.frame.svg}</g><g clip-path="url(#c-frame)"><rect id="sheen" y="60" width="150" height="640" fill="url(#g-sheen)"/></g><g data-i="pot" transform="translate(62 604)">${FIG.pot.svg}</g><g data-i="bruno" transform="translate(1212 338)">${FIG.bruno.svg}</g><g data-i="flowers">${FIG.flowers.svg}</g>`;
+  s += `<g id="splash" transform="translate(780 372) scale(2.1)"></g><g transform="translate(780 372)" data-i="sign" opacity="0">${FIG.sign.svg}</g></svg><canvas id="fx" width="1200" height="675"></canvas><div id="hits"></div>`;
+  $('#box').innerHTML = s;
+  scene = $('#scene'); ctx = $('#fx').getContext('2d');
+  inst = $$('#scene [data-i]').map(n => ({ el: n.dataset.i, n, c: n.dataset.c, r: n.dataset.r }));
+  cols = $$('#scene [data-col]');
+}
+const low = s => /^(Whole|Where)/.test(s) ? (s[1] === 'h' && s[2] === 'o' ? 'the whole screen' : 'a reel place the game picks') : s, whereWord = c => c.kind === 'sequence' ? 'On' : c.fx?.picture === 'sparkle' ? 'At' : 'From';
+const boxOf = (w, sample) => PLACE[w === 'game' ? sample || 'reel 1,1' : w].box;
+const pct = (v, of) => (v / of * 100).toFixed(3) + '%';
+function hits() {
+  const html = [], tag = e => { const n = madeN(e.id), art = doc.art && doc.art[e.id] === 'look', w = art || clipsOf(e.id).some(c => c.state === 'cut'); return `<span class="tag"><i class="mk${n ? '' : ' off'}"></i>${esc(e.name)} · ${n ? n : 'still'}${w ? ` · <i class="wn">${ic('warn')}</i>needs a ${art ? 'look' : 'cut'}` : ''}</span>`; };
+  const box = ([x, y, w, h]) => `left:${pct(x, 1600)};top:${pct(y, 900)};width:${pct(w, 1600)};height:${pct(h, 900)}`;
+  if (S.pick) { // choosing where a scene clip appears: elements by their outline, reels by position
+    $('#hits').innerHTML = PLACES.filter(p => S.pick === 'example' ? p.id.startsWith('reel ') : p.id !== 'screen' && p.id !== 'game' && p.id !== 'frame' && p.id !== 'sign').map(p => `<button class="hit place" style="${box(p.box)}" data-act="place" data-id="${p.id}" aria-label="${esc(p.name)}" aria-pressed="${(S.pick === 'example' ? clip().sample : clip().where) === p.id}">${p.id.startsWith('reel ') ? '' : `<span class="tag">${esc(p.name)}</span>`}</button>`).join(''); return;
+  }
+  const w = S.view === 'clip' && !S.moment && clip().where && PLACE[clip().where];
+  if (w) html.push(`<div class="here${w.id === 'screen' ? ' all' : ''}${w.id === 'game' ? ' game' : ''}" style="${box(boxOf(w.id, clip().sample))}"><span>${ic('pin')}${w.id === 'game' ? 'Example. The game picks the real place' : `${whereWord(clip())} ${esc(low(w.name))}`}</span></div>`);
+  if (S.el === 'scene' && S.view === 'element') html.push('<div class="here all plain"></div>');
+  for (const e of REAL) {
+    const n = madeN(e.id), label = `${e.name}, ${e.kind.toLowerCase()}, ${n ? n + ' clips' : 'still'}`;
+    if (e.at) { if (e.id !== 'sign' || S.el === 'sign') html.push(`<button class="hit${S.el === e.id ? ' sel' : ''}${e.fig ? '' : ' area'}" style="${box(e.at)}" data-act="sel" data-id="${e.id}" aria-label="${esc(label)}" aria-pressed="${S.el === e.id}">${tag(e)}</button>`); }
+    else symCells(e.id).forEach((q, i) => { const first = S.el === e.id && (e.id === 'bee' ? q.r === 1 && q.c === 1 : i === 0); html.push(`<button class="hit${S.el === e.id ? (first ? ' sel' : ' same') : ''}" style="${box([REEL.x + q.c * 164, REEL.y + q.r * 164, 156, 156])}" data-act="sel" data-id="${e.id}" ${i ? 'tabindex="-1"' : ''} aria-label="${esc(label)}, reel ${q.c + 1} row ${q.r + 1}"><span class="pin${n ? '' : ' off'}"></span></button>`); });
+  }
+  $('#hits').innerHTML = html.join('');
+}
+
+// ---------- solo view with parts and bones ----------
+function buildSolo() {
+  const e = EL[S.el], f = e && e.fig, box = $('#solo'), fixing = S.view === 'clip' && S.cutStep === 'parts' && S.clip === 'wave'; box.className = fixing ? 'brushing' : '';
+  if (S.view === 'review' || S.view === 'clip' && S.cutStep === 'neutral' && S.clip === 'wave') { box.innerHTML = duo(); dressAll(); return; }
+  if (!f) { box.innerHTML = `<div class="solotag"><span class="chip chip-own">${ic('solo')}Solo · ${esc(e.name)}</span></div>`; return; }
+  const [x, y, w, h] = FIG[f].box.split(' ').map(Number), m = f === 'bruno' ? .13 : .3, B = bonesOf(f), bodyIn = f === 'bruno';
+  const scale = w / 380, line = (part) => {
+    if (!B[part]) return '';
+    const col = part === 'armL' && doc.cut ? 'var(--color-part)' : 'var(--color-mark)';
+    const pts = B[part].split(' ').map((p, i) => { const q = p.split(',').map(Number), d = doc.joints[`${f}:${part}:${i}`] || [0, 0]; return [q[0] + d[0], q[1] + d[1]]; });
+    return `<polyline points="${pts.map(p => p.join(',')).join(' ')}" fill="none" stroke="#0c0c0e" stroke-width="${12 * scale}" stroke-linecap="round" stroke-linejoin="round"/><polyline points="${pts.map(p => p.join(',')).join(' ')}" fill="none" style="stroke:${col}" stroke-width="${6 * scale}" stroke-linecap="round" stroke-linejoin="round"/>` +
+      pts.map((p, i) => `<g class="joint" tabindex="0" role="button" aria-label="${doc.names[part] && f === 'bruno' ? doc.names[part] : PART[part] || 'Body'} joint ${i + 1}. Drag, or use the arrow keys, if it is in the wrong place" data-joint="${f}:${part}:${i}" transform="translate(${p})"><circle r="${20 * scale}" fill="transparent" stroke="none"/><circle r="${9 * scale}" fill="#0c0c0e" style="stroke:${col}" stroke-width="${4 * scale}"/></g>`).join('');
+  };
+  const kids = Object.keys(B).filter(p => p !== 'all' && p !== 'body');
+  const over = S.bones ? `<g data-p="all">${line('all')}${bodyIn ? `<g data-p="body">${line('body')}` : ''}${kids.map(p => `<g data-p="${p}">${line(p)}</g>`).join('')}${bodyIn ? '</g>' : ''}</g>` : '';
+  const g = 34 * scale, mesh = S.bones && !fixing ? `<defs><pattern id="mesh" width="${g}" height="${g}" patternUnits="userSpaceOnUse"><path d="M0 0H${g}V${g}H0zM0 ${g}L${g} 0" fill="none" stroke="#fff" stroke-width="${1.4 * scale}" stroke-opacity=".55"/></pattern><mask id="sil"><g style="filter:brightness(0) invert(1)">${FIG[f].svg}</g></mask></defs><g data-p="all">${bodyIn ? '<g data-p="body">' : ''}<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="url(#mesh)" mask="url(#sil)"/>${bodyIn ? '</g>' : ''}</g>` : '';
+  box.innerHTML = `<svg viewBox="${x - w * m} ${y - h * m} ${w * (1 + 2 * m)} ${h * (1 + 2 * m)}" role="group" aria-label="${esc(e.name)} alone"><g id="solofig" data-f="${f}"><g ${S.parts && !fixing ? 'class="partson"' : ''}>${FIG[f].svg}</g>${mesh}${over}</g>${fixing ? '<g id="strokes"></g><g id="plabels"></g>' : ''}</svg>
+    <div class="solotag"><span class="chip chip-own">${ic('solo')}Solo · ${esc(e.name)}</span>${S.parts && !fixing ? (f === 'bruno' && doc.cut ? '<span class="chip"><i class="sw" style="background:var(--color-mark)"></i>Body</span><span class="chip"><i class="sw" style="background:var(--color-part)"></i>Right arm and dipper</span>' : '<span class="chip"><i class="sw" style="background:var(--color-mark)"></i>One picture</span>') : ''}</div>`;
+  dressAll(); if (fixing) { tint(box.querySelector('#solofig')); labels(); drawStrokes(); }
+  if (S.parts && !fixing) { const o = (n, c) => n && (n.style.filter = [[1.6, 0], [-1.6, 0], [0, 1.6], [0, -1.6]].map(([a, b]) => `drop-shadow(${a}px ${b}px 0 ${c})`).join(' ')); if (f === 'bruno' && doc.cut) o(box.querySelector('.partson [data-p=armL]'), 'var(--color-part)'); o(box.querySelector('.partson'), 'var(--color-mark)'); }
+}
+const PART = { all: 'Whole', body: 'Body', head: 'Head', armL: 'Right arm', armR: 'Left arm', wingL: 'Left wing', wingR: 'Right wing', lid: 'Lid', drip: 'Drip', trees: 'Trees' };
+// ---------- how Bruno and the hive look: the strip a wrong cut takes, a redraw, new artwork from Scenaria ----------
+function dress(root) {
+  const f = root.dataset.f || root.dataset.i, L = root.dataset.look || '', show = (q, on) => root.querySelectorAll(q).forEach(n => n.style.display = on ? '' : 'none');
+  if (f === 'hive') return show('[data-new]', !!(doc.art && doc.art.hive));
+  if (f !== 'bruno') return;
+  const now = L === 'now', n = now ? 0 : L === 'redraw1' ? 1 : L === 'redraw2' ? 2 : doc.neutral, nu = L === 'new' || !L && !!doc.art && doc.art.bruno === 'accepted', strip = L === 'strip' || !L && doc.strip && !n;
+  const key = [n, nu, strip].join(); if (root.dataset.worn === key) return; root.dataset.worn = key;
+  const d = n ? 'M98 232Q54 292 74 350' : 'M98 232Q58 312 118 324 160 330 206 302', at = (q, a) => root.querySelectorAll(q).forEach(x => { for (const [k, v] of Object.entries(a)) x.setAttribute(k, v); });
+  at('[data-armp],[data-edge]', { d }); at('[data-paw]', { cx: n ? 75 : 206, cy: n ? 358 : 302 }); at('[data-dip]', { transform: n ? 'translate(-131 56)' : '' });
+  at('[data-armr]', { d: nu ? 'M245 232Q338 262 262 326' : 'M245 232Q288 292 268 350' }); at('[data-pawr]', { cx: nu ? 256 : 267, cy: nu ? 330 : 358 });
+  at('[data-band]', { stroke: n === 2 ? '#2d9a8f' : '#e2476b' }); show('[data-pocket]', n !== 2); show('[data-new]', nu); show('[data-strip],[data-gap]', strip);
+}
+const dressAll = () => $$('#panel [data-f], #solo [data-f], #scene [data-i=bruno], #scene [data-i=hive], #rail [data-f]').forEach(dress);
+const bonesOf = f => f !== 'bruno' ? FIG[f].bones : { ...FIG.bruno.bones, ...(doc.neutral && { armL: '98,232 64,292 75,356' }), ...(doc.art && doc.art.bruno === 'accepted' && { armR: '245,230 304,274 256,328' }) };
+// clips move parts by name. If two names were swapped, the other part moves
+const HOME = { head: 'Head and hat', body: 'Body', armL: 'Right arm', armR: 'Left arm', legs: 'Legs' };
+function byName(pose) { const N = doc.names; if (N.armL === HOME.armL && N.armR === HOME.armR && N.head === HOME.head) return pose; const o = { ...pose }; for (const k of ['head', 'armL', 'armR']) delete o[k]; for (const k of ['head', 'armL', 'armR']) { const to = Object.keys(N).find(x => N[x] === HOME[k]); if (pose[k] && to !== 'body') o[to] = pose[k]; } return o; }
+
+// ---------- checking and correcting parts ----------
+const TINT = { head: '#ffd95e', body: '#ff6f9f', armL: '#7fdcf0', armR: '#9fd86b', legs: '#dcd8d0', dipper: '#7d9dff' };
+const partKeys = () => ['head', 'body', 'armL', 'armR', 'legs', ...(doc.extra ? ['dipper'] : [])], partName = k => k === 'dipper' ? 'Honey dipper' : doc.names[k];
+const mix = (a, b, t) => '#' + [1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t) + parseInt(b.slice(i, i + 2), 16) * t).toString(16).padStart(2, '0')).join('');
+function tint(root) {
+  root.querySelectorAll('path,circle,ellipse,rect').forEach(n => {
+    if (n.closest('[data-patch],[data-gap],.joint') || n.matches('[data-edge],[data-smear]')) return;
+    const p = n.closest('[data-p]')?.dataset.p, k = n.closest('[data-dip]') && doc.extra ? 'dipper' : p === 'all' ? 'legs' : p; if (!TINT[k]) return;
+    for (const a of ['fill', 'stroke']) { const v = n.getAttribute(a); if (/^#[0-9a-f]{6}$/i.test(v || '')) n.setAttribute(a, mix(v, TINT[k], .8)); }
+  });
+}
+function labels() {
+  const at = { head: [292, 52], body: [170, 436], armL: [-8, 372], armR: [338, 300], legs: [294, 500], dipper: [292, 176] }, big = phone.matches ? 2.1 : 1;
+  $('#plabels').innerHTML = partKeys().map(k => { const [x, y] = at[k], w = (partName(k).length * 7.6 + 30) * big, h = 22 * big; return `<g transform="translate(${x - w / 2} ${y - h / 2})" pointer-events="none"><rect width="${w}" height="${h}" rx="5" style="stroke:${TINT[k]}" stroke-width="1.5"/><rect x="${7 * big}" y="${7 * big}" width="${8 * big}" height="${8 * big}" rx="2" style="fill:${TINT[k]}"/><text x="${20 * big}" y="${15.5 * big}" style="font-size:${13 * big}px">${esc(partName(k))}</text></g>`; }).join('');
+}
+const toFig = (sv, e) => { const m = sv.getScreenCTM(); return [(e.clientX - m.e) / m.a, (e.clientY - m.f) / m.d]; };
+function drawStrokes() { const g = $('#strokes'); if (g) g.innerHTML = S.strokes.map(s => `<polyline points="${(s.pts.length > 1 ? s.pts : [s.pts[0], s.pts[0].map(v => v + .1)]).map(p => p.map(v => v.toFixed(1)).join(',')).join(' ')}" fill="none" stroke="#0c0c0e" stroke-opacity=".55" stroke-width="${s.size + 4}" stroke-linecap="round" stroke-linejoin="round"/><polyline points="${(s.pts.length > 1 ? s.pts : [s.pts[0], s.pts[0].map(v => v + .1)]).map(p => p.map(v => v.toFixed(1)).join(',')).join(' ')}" fill="none" stroke="${TINT[s.part]}" stroke-opacity=".85" stroke-width="${s.size}" stroke-linecap="round" stroke-linejoin="round"/>`).join(''); }
+function sampleMark() { S.part = 'body'; S.strokes.push({ part: 'body', size: 34, pts: [[96, 360], [130, 368], [166, 366], [200, 354], [222, 338]] }); }
+function applyMarks() {
+  const on = S.strokes.map(s => [s.part, s.pts.filter(([x, y]) => x > 78 && x < 236 && y > 318 && y < 398).map(p => p[0])]).filter(x => x[1].length), wide = p => { const xs = on.filter(x => x[0] === p).flatMap(x => x[1]); return xs.length ? Math.max(...xs) - Math.min(...xs) : 0; };
+  S.strokes = [];
+  if (doc.strip && wide('body') > 60) { doc.strip = false; commit('Marked a strip of dungarees as <b>Body</b>', 'bruno/wave'); S.cutStep = 'fixed'; S.fix = 'after'; S.t = 0; }
+  else if (!doc.strip && wide('armL') > 60) { doc.strip = true; commit('Marked a strip as <b>Right arm</b>', 'bruno/wave'); toast('The strip moves with the right arm now'); }
+  else toast('Marks applied. In this mockup only the strip under his right arm can change');
+  buildSolo();
+}
+function findPart(q) { S.find = q; if (!q.trim()) return; if (/dipper|spoon|stick/i.test(q)) { if (!doc.extra) { doc.extra = true; S.part = 'dipper'; S.find = ''; commit('Found <b>Honey dipper</b>', 'bruno/wave'); } S.found = 'Found the honey dipper. It still moves with his right arm.'; } else S.found = `Couldn’t find “${esc(q.trim())}”. This mockup can only find the honey dipper.`; buildSolo(); }
+const partOpts = sel => partKeys().filter(k => k !== 'dipper').map(k => `<option value="${k}"${k === sel ? ' selected' : ''}>${esc(partName(k))}</option>`).join('');
+function pParts() {
+  const n = S.strokes.length;
+  return head('Check the parts', 'Bruno · wave. Animatica marked these. Fix only what is wrong.', SIM, 'cut-back') + `<div class="pbody"><section class="sec">${secH('Parts', 'Choose one, then brush')}<div class="partl">${partKeys().map(k => `<button class="part" data-act="part" data-id="${k}" aria-pressed="${S.part === k}"><i class="sw" style="background:${TINT[k]}"></i>${esc(partName(k))}${k === 'armL' ? '<small>cut loose</small>' : k === 'dipper' ? '<small>found</small>' : ''}</button>`).join('')}</div></section>
+  <section class="sec"><p class="note" style="margin-bottom:6px">Brush over anything on the picture that belongs to <b style="color:var(--color-foreground)">${esc(partName(S.part))}</b>.</p>
+    <div class="f brushf"><label for="brush">Brush size</label><input type="range" id="brush" min="12" max="80" step="2" value="${S.brush}"><output id="o-brush">${S.brush} px</output></div>
+    <div class="prow2"><button class="button button-small button-secondary" data-act="mk-undo" ${n ? '' : 'disabled'}>Undo</button><button class="button button-small button-secondary" data-act="mk-clear" ${n ? '' : 'disabled'}>Clear</button><span class="muted">${n} ${n === 1 ? 'mark' : 'marks'}</span><span class="sp"></span><button class="button button-small" data-act="mk-try">Try a sample mark</button></div></section>
+  <section class="sec">${secH('Two names the wrong way round?')}<div class="prow2"><select class="field" id="sw-a" aria-label="First part">${partOpts('armL')}</select>${ic('swap')}<select class="field" id="sw-b" aria-label="Second part">${partOpts('armR')}</select><button class="button button-secondary" data-act="swap">Swap</button></div></section>
+  <section class="sec">${secH('A part missing?')}<form class="prow2" data-form="find"><input class="field" id="find" aria-label="Name of the missing part" placeholder="Name it: honey dipper" value="${esc(S.find)}" autocomplete="off"><button class="button button-secondary">Find</button></form>${S.found ? `<p class="note" role="status" style="margin-top:6px">${S.found}</p>` : ''}</section>
+  <section class="sec">${secH('A joint in the wrong place?')}<button class="button button-secondary button-small" data-act="bones" aria-pressed="${S.bones}">${ic('bones')}${S.bones ? 'Hide joints' : 'Show joints to move one'}</button></section></div>
+  <div class="pfoot"><button class="button button-primary" data-act="mk-apply" ${n ? '' : 'disabled'}>Apply marks</button><button class="button" data-act="cut-back">Done</button></div>`;
+}
+function pFixed() {
+  const made = clip('bruno', 'wave').state === 'made';
+  return head('Before and after', 'Bruno · wave, with your correction.', SIM, 'fix-parts') + `<div class="pbody"><section class="sec wide">${secH('Compare', 'Click one to play it large')}<div class="pair">${[['before', 'Before', 'Dungarees lift with the arm'], ['after', 'After', 'They stay on his body']].map(([v, a, b]) => `<button class="cand" data-act="fixshow" data-id="${v}" aria-pressed="${S.fix === v}"><span class="pic" data-on="Playing large">${figSvg('bruno', `data-live="cut" data-f="bruno" data-look="${v === 'before' ? 'strip' : 'clean'}"`)}</span><span class="cap"><b>${a}</b><span class="muted">${b}</span></span></button>`).join('')}</div></section>
+  <section class="sec"><ul class="changes"><li>${ic('check')}<span>The strip under his right arm is now part of <b>Body</b>.</span></li><li>${ic('check')}idle and cheer still fit.</li></ul></section></div>
+  <div class="pfoot">${made ? '<button class="button button-primary" data-act="cut-back">Done</button>' : '<button class="button button-primary" data-act="cut-ok">Approve the cut</button>'}<button class="button" data-act="fix-parts">Fix something else</button></div>`;
+}
+
+// ---------- replacing a picture, and artwork Scenaria changed ----------
+const REDRAW = { 1: { name: 'Redraw 1', odd: [] }, 2: { name: 'Redraw 2', odd: ['Hat band is teal. It was pink', 'The pocket is gone'] } };
+function duo() {
+  const one = (look, cap, sub, to, live = '') => `<figure class="${to ? 'to' : ''}">${figSvg('bruno', `data-f="bruno" data-look="${look}" ${live}`)}<figcaption><b>${cap}</b>${sub}</figcaption></figure>`;
+  if (S.view === 'review') { const live = `data-live="clip:bruno:${S.rev}"`; return `<div class="duo">${one('now', 'Previous', `${S.rev}, as the game plays it now`, 0, live)}${one('new', 'New', `${S.rev}, on the new picture`, 1, live)}</div>`; }
+  return `<div class="duo">${one('now', 'Bruno now', 'In Scenaria and the game', 0)}${one('redraw' + S.redraw, REDRAW[S.redraw].name, 'Would replace him everywhere', 1)}</div>`;
+}
+function pRedraw() {
+  const r = REDRAW[S.redraw];
+  return head('Replace Bruno’s picture?', 'A redraw with his arm at his side is easier to cut.', SIM, 'cut-back') + `<div class="pbody">
+  <section class="sec"><div class="scnbox"><b>This changes the scene, not just this clip</b>The redraw replaces Bruno’s picture everywhere: in Scenaria, in the game and in all his clips. His picture now is kept, and you can bring it back.</div></section>
+  <section class="sec wide">${secH('Choose a redraw')}<div class="pick2">${[1, 2].map(i => `<button class="cand" data-act="redraw" data-id="${i}" aria-pressed="${S.redraw === i}"><span class="pic" data-on="Shown large">${figSvg('bruno', `data-f="bruno" data-look="redraw${i}"`)}</span><span class="cap"><b>${REDRAW[i].name}</b><span class="muted">${REDRAW[i].odd.length ? `${REDRAW[i].odd.length} things you didn’t ask for` : 'Only what was asked'}</span></span></button>`).join('')}</div></section>
+  <section class="sec">${secH(`What changed in ${r.name.toLowerCase()}`)}<ul class="changes"><li>${ic('check')}Right arm hangs at his side</li><li>${ic('check')}Honey dipper is held low</li><li>${ic('check')}Belly, bib and strap painted in where the arm was</li>${r.odd.map(x => `<li class="odd">${ic('warn')}Not asked for: ${x.toLowerCase()}</li>`).join('')}</ul></section>
+  <section class="sec"><div class="kv"><span>${ic('check')}Other clips</span><b>idle and cheer refit by themselves</b></div><div class="kv"><span><i class="sw b-art"></i>Adds to the artwork</span><b>${kb(PATCH)}</b></div></section></div>
+  <div class="pfoot"><button class="button button-primary" data-act="neutral-ok">Replace Bruno’s picture</button><button class="button" data-act="cut-back">Keep current</button></div>`;
+}
+function pPicture(e) {
+  const a = doc.art && doc.art[e.id];
+  if (e.id === 'hive' && a) return `<section class="sec"><p class="quiet" style="margin:0">${ic('check')}<span><b>Refitted by itself.</b> In rev ${doc.rev}, Scenaria added a ledge under the door and a pink mark. The change was small, and idle plays as before.</span></p></section>`;
+  if (e.id !== 'bruno') return '';
+  if (a === 'look') return `<section class="sec"><button class="clip" data-act="review" style="border-color:var(--color-warning-line)"><span class="pic att">${ic('warn')}</span><span class="tx"><b>His picture changed</b><small>Check his clips on the new one</small></span><span class="chip chip-attention">Needs a look</span></button></section>`;
+  if (a === 'accepted') return `<section class="sec"><p class="quiet" style="margin:0">${ic('check')}<span><b>Using the new picture</b> from Scenaria, rev ${doc.rev}. The previous one is kept, with its clips.</span></p><button class="button button-secondary button-small" style="margin-top:8px" data-act="art-keep">Go back to the previous</button></section>`;
+  if (a === 'kept') return `<section class="sec"><p class="quiet" style="margin:0"><span><b>The game uses the previous picture.</b> Scenaria has a newer one, rev ${doc.rev}.</span></p><button class="button button-secondary button-small" style="margin-top:8px" data-act="review">Look at the new one</button></section>`;
+  if (doc.neutral) return `<section class="sec"><p class="quiet" style="margin:0"><span class="dot c-scn" style="margin-top:4px"></span><span><b>Redrawn picture in use</b> in Scenaria and the game. The old one is kept.</span></p><button class="button button-secondary button-small" style="margin-top:8px" data-act="old-pic">Bring back the old picture</button></section>`;
+  return '';
+}
+function pChanged() {
+  if (!doc.art) return ''; const b = doc.art.bruno;
+  return `<section class="sec">${secH('<span class="dot c-scn" style="display:inline-block;margin-right:6px"></span>Scenaria changed 2 pictures', `rev ${doc.rev}`)}<div class="clips">${b === 'look' ? `<button class="clip" data-act="review" style="border-color:var(--color-warning-line)"><span class="pic att">${ic('warn')}</span><span class="tx"><b>Bruno</b><small>A big change. Check 2 clips</small></span><span class="chip chip-attention">Needs a look</span></button>` : `<button class="clip" data-act="sel" data-id="bruno"><span class="pic">${figSvg('bruno', 'data-f="bruno"')}</span><span class="tx"><b>Bruno</b><small>${b === 'accepted' ? 'New picture accepted' : 'Using the previous picture'}</small></span></button>`}</div>
+  <p class="quiet">${ic('check')}<span><b>Hanging hive</b> refitted by itself. Nothing to do.</span></p></section>`;
+}
+function review() { S.el = 'bruno'; S.clip = null; S.view = 'review'; S.moment = null; S.pick = false; S.cutStep = 'ask'; S.solo = true; S.bones = S.parts = false; S.g = 0; genRun++; buildSolo(); }
+function pReview() {
+  return head('Bruno changed', `Scenaria, rev ${doc.rev}. Check his clips on the new picture.`, '<span class="chip chip-attention">Needs a look</span>', 'none') + `<div class="pbody">
+  <section class="sec">${secH('What changed in the picture')}<ul class="changes"><li>${ic('check')}His left hand is on his hip</li><li>${ic('check')}He wears a red scarf</li></ul></section>
+  <section class="sec">${secH('His clips, old beside new', SIM)}<div class="partl">${[['cheer', 'Swings wider. Look at the arm', 1], ['idle', 'Looks the same', 0]].map(([c, t, w]) => `<button class="part" data-act="revclip" data-id="${c}" aria-pressed="${S.rev === c}">${ic(w ? 'warn' : 'check')}<b style="font-weight:550">${c}</b><small${w ? ' style="color:var(--color-warning)"' : ''}>${t}</small></button>`).join('')}</div>
+    <p class="note" style="margin-top:8px">The change was too big to refit, so Animatica placed his bones again and played each clip.</p></section>
+  <section class="sec"><p class="note"><b>Nothing has changed in the game yet.</b> It keeps the previous Bruno, picture and clips, until you accept.</p></section></div>
+  <div class="pfoot"><button class="button button-primary" data-act="art-ok">Accept the new Bruno</button><button class="button" data-act="art-keep">Keep previous</button></div>`;
+}
+
+// ---------- a sparkle: small stars that grow and fade around one place ----------
+function sparkle(t, x, len, [bx, by, bw, bh]) {
+  const life = .5; let on = 0;
+  for (let i = 0; i < x.amount; i++) {
+    const a = t - rnd(i + 61) * Math.max(.05, len - life); if (a < 0 || a > life) continue; on++;
+    const g = sin(a / life * Math.PI), r = (9 + rnd(i + 5) * 15) * g * x.size / 100, ang = rnd(i) * TAU, d = Math.sqrt(rnd(i + 17)) * (.35 + x.spread / 100 * .5), X = bx + bw / 2 + Math.cos(ang) * d * bw, Y = by + bh / 2 + sin(ang) * d * bh;
+    ctx.save(); ctx.translate(X, Y); ctx.fillStyle = i % 3 ? '#fff6d8' : '#ffd25e'; ctx.shadowColor = '#ffb52e'; ctx.shadowBlur = 8; ctx.beginPath();
+    for (let k = 0; k < 8; k++) { const q = k * Math.PI / 4, m = k % 2 ? r * .22 : r; ctx.lineTo(Math.cos(q) * m, sin(q) * m); } ctx.closePath(); ctx.fill(); ctx.restore();
+  }
+  return on;
+}
+
+// ---------- drawing live effects on the canvas ----------
+const rnd = i => { const v = sin(i * 127.1 + 11.7) * 43758.5453; return v - Math.floor(v); };
+function coin(x, y, s, f, pic) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+  if (pic === 'honey drop') { ctx.fillStyle = '#ffb52e'; ctx.strokeStyle = '#a8610c'; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(0, -40); ctx.quadraticCurveTo(34, 6, 22, 26); ctx.arc(0, 20, 24, .3, Math.PI - .3); ctx.quadraticCurveTo(-34, 6, 0, -40); ctx.fill(); ctx.stroke(); }
+  else if (pic === 'petal') { ctx.rotate(f * .8); ctx.scale(1, [1, .8, .5, .3, .3, .5, .8, 1][f]); ctx.fillStyle = '#ff9ec2'; ctx.beginPath(); ctx.ellipse(0, 0, 20, 36, 0, 0, TAU); ctx.fill(); }
+  else { const w = [1, .78, .42, .12, .3, .68, .94, 1][f]; ctx.fillStyle = f > 2 && f < 6 ? '#d98a1c' : '#ffc53a'; ctx.strokeStyle = '#8d5208'; ctx.lineWidth = 5; ctx.beginPath(); ctx.ellipse(0, 0, 40 * w + 4, 42, 0, 0, TAU); ctx.fill(); ctx.stroke(); if (w > .35) { ctx.scale(w, 1); ctx.fillStyle = '#fff0b0'; ctx.beginPath(); [[0, -24], [20, -12], [20, 12], [0, 24], [-20, 12], [-20, -12]].forEach(p => ctx.lineTo(...p)); ctx.closePath(); ctx.fill(); } }
+  ctx.restore();
+}
+function shower(t, x, len, where = 'screen', sample) {
+  if (x.picture === 'sparkle') return sparkle(t, x, len, (where === 'screen' ? [250, 120, 1100, 560] : boxOf(where, sample)).map(v => v * .75));
+  if (where !== 'screen') return pour(t, x, len, boxOf(where, sample).map(v => v * .75));
+  const life = 1.7 / (x.fall / 100), n = Math.floor(Math.max(0, Math.min(t, len - life * .6)) * x.amount); let on = 0;
+  for (let i = 0; i < n; i++) {
+    const a = t - i / x.amount; if (a > life) continue; on++;
+    const q = a / life, X = 585 + (rnd(i) - .5) * 1150 * x.spread / 100 + (rnd(i + 99) - .5) * 60 * q, Y = -50 + q * q * 560 + q * 230;
+    coin(X, Y, (.45 + rnd(i + 7) * .35) * x.size / 100, Math.floor((a * 14 * x.spin / 100 + rnd(i + 3) * 8)) % 8, x.picture);
+  }
+  return on;
+}
+
+function pour(t, x, len, [bx, by, bw, bh]) { // out of one place, up a little and then down
+  const f = x.fall / 100, life = 1.75 / f, n = Math.floor(Math.max(0, Math.min(t, len - life * .5)) * x.amount), mx = bx + bw / 2, my = by + bh / 2; let on = 0;
+  for (let i = 0; i < n; i++) {
+    const a = t - i / x.amount; if (a > life) continue; on++;
+    const q = a * f, X = mx + (rnd(i) - .5) * bw * .4 + ((600 - mx) * .55 + (rnd(i + 99) - .5) * 900 * x.spread / 100) * q, Y = my + (rnd(i + 51) - .5) * bh * .3 - (150 + rnd(i + 23) * 330) * q + 560 * q * q;
+    coin(X, Y, Math.min(1, .22 + q * 1.25) * (.45 + rnd(i + 7) * .35) * x.size / 100, Math.floor((a * 14 * x.spin / 100 + rnd(i + 3) * 8)) % 8, x.picture);
+  }
+  return on;
+}
+
+// ---------- every frame ----------
+function auditioning() { return (S.view === 'clip' || S.view === 'make' && S.gen.phase === 'done') && !S.moment; }
+function auditionClip() {
+  if (S.view === 'make') { const c = S.gen.cands[S.gen.sel]; return c && c.ok ? { kind: c.fx ? 'effect' : 'movement', fx: c.fx, where: c.fx && 'screen', move: c.move, p: c.p } : null; }
+  const c = clip(); if (!c) return null;
+  if (c.state === 'cut') return { ...c, move: S.cutShow === 'cut' ? 'wave' : 'waveBend' };
+  return c;
+}
+let last = 0, seen = '';
+function frame(now) {
+  const dt = Math.min(.05, (now - last) / 1000 || 0); last = now;
+  if (S.playing) { S.g += dt; S.t += dt; if (S.moment) S.mt += dt; }
+  const sch = S.moment && S.moment !== 'idle' ? schedule(S.moment) : null, mlen = sch ? momentLen(S.moment) : 0;
+  if (sch && S.mt > mlen) { S.mt = mlen; if (!S.mdone) { S.mdone = true; if (S.view === 'clip' || S.view === 'make') { S.moment = null; S.t = 0; render(); } else { momentsBar(); sbar(); if (S.view === 'scene') tick(true); } } }
+  const live = sch && !S.mdone, C = auditioning() ? auditionClip() : null, seqOn = C && C.kind === 'sequence';
+  const list = live ? sch : seqOn ? schedule('big win') : [], T = live ? S.mt : seqOn ? S.t % (doc.seq.len + .5) : 0;
+  const winning = live && (S.moment === 'win' || S.moment === 'big win') || seqOn;
+  const at = (el, c, r) => list.filter(x => x.el === el && x.has && (x.c === undefined || x.c == c && x.r == r) && T >= x.at && T < x.at + x.len).pop();
+  // pictures
+  for (const i of inst) {
+    let pose = null, run = at(i.el, i.c, i.r), on = !!run;
+    if (run && clip(i.el, run.clip).kind === 'movement') { const q = clip(i.el, run.clip); pose = q.move === 'drop' && T - run.at > q.p.len ? {} : evalClip(q, T - run.at, false); }
+    else if (C && C.move && i.el === S.el && !S.solo) pose = evalClip(C, S.t);
+    else { const q = isMade(i.el, 'idle'); if (q) pose = evalClip(q, S.g + (i.c ? i.c * .37 + i.r * .2 : 0)); }
+    setPose(i.n, i.el, pose);
+    if (i.el === 'sign') i.n.setAttribute('opacity', on || (S.el === 'sign' && !live) ? 1 : 0);
+  }
+  $$('#scene [data-cell]').forEach(n => { const [c, r] = n.dataset.cell.split(','), w = winning && r === '1' && c < 3; n.setAttribute('opacity', winning && !w ? .38 : 1); n.querySelector('.hl').setAttribute('stroke-width', w ? 7 : 0); });
+  cols.forEach((n, c) => { let y = 0; if (live && S.moment === 'spin') { const stop = 1.1 + c * .28, q = clamp(S.mt / stop, 0, 1); y = (492 * (4 + c) * (1 - Math.pow(1 - q, 1.5))) % 492; } n.setAttribute('transform', `translate(0 ${y.toFixed(1)})`); });
+  // live effects
+  const ff = isMade('meadow', 'fireflies');
+  $$('#flies circle').forEach((n, i) => { const x = i % 2 ? 1230 + rnd(i) * 350 : 20 + rnd(i) * 310; n.setAttribute('cx', x + 26 * sin(S.g * .5 + i)); n.setAttribute('cy', 330 + rnd(i + 40) * 420 + 20 * sin(S.g * .7 + i * 2)); n.setAttribute('opacity', ff && i < ff.fx.amount ? .15 + .8 * Math.max(0, sin(S.g * 1.3 + i * 1.7)) : 0); });
+  $('#sheen').setAttribute('transform', `translate(${280 + (S.g % 5) / 5 * 2400} 0) skewX(-20)`);
+  ctx.clearRect(0, 0, 1200, 675);
+  let n = 0; const cs = list.find(x => x.el === 'scene' && x.clip === 'coin-shower' && T >= x.at && T < x.at + x.len);
+  if (cs) { const q = clip('scene', 'coin-shower'); shower(T - cs.at, q.fx, cs.len, q.where, q.sample); }
+  for (const x of list) if (x.el === 'scene' && x.clip === 'sparkle' && x.has && T >= x.at && T < x.at + x.len) { const q = clip('scene', 'sparkle'); shower(T - x.at, q.fx, x.len, q.where, `reel ${x.c},${x.r}`); }
+  if (C && C.kind === 'effect' && S.el === 'scene') n = shower(S.t % (C.p.len + .5), C.fx, C.p.len, C.where, C.sample);
+  if (C && C.kind === 'frames') { if (S.clip === 'coin-spin') coin(585, 280, 3, Math.floor(S.t * C.fps) % 8, 'coin spin'); }
+  const sp = list.find(x => x.clip === 'honey-splash' && T >= x.at && T < x.at + x.len), sf = sp ? Math.floor((T - sp.at) / sp.len * 6) : C && S.clip === 'honey-splash' ? Math.floor(S.t * C.fps) % 10 : -1;
+  const spn = $('#splash'); if (spn.dataset.f !== String(sf)) { spn.dataset.f = sf; spn.innerHTML = SPLASH[sf] || ''; const bw = clip('scene', 'big-win'), w = sp ? bw.where : 'screen', b = boxOf(w, bw.sample); spn.setAttribute('transform', `translate(${w === 'screen' ? '780 372' : `${b[0] + b[2] / 2} ${b[1] + b[3] / 2}`}) scale(2.1)`); }
+  // solo figure and the small live pictures in the panel
+  const so = $('#solofig');
+  if (S.solo && so) {
+    const q = C && C.move ? C : live ? null : isMade(S.el, 'idle'), run = live && sch.find(x => x.el === S.el && x.has && S.mt >= x.at && S.mt < x.at + x.len);
+    setPose(so, so.dataset.f, S.bones || S.parts || S.cutStep === 'parts' ? null : run ? evalClip(clip(S.el, run.clip), S.mt - run.at, false) : q ? evalClip(q, C ? S.t : S.g) : null);
+    if (S.el === 'bruno') { const p = clip('bruno', 'wave'), asking = S.view === 'clip' && p.state === 'cut' && S.clip === 'wave' && S.cutStep === 'ask'; so.dataset.look = S.view === 'clip' && S.clip === 'wave' ? (S.cutStep === 'fixed' ? (S.fix === 'before' ? 'strip' : 'clean') : asking && S.cutShow === 'bend' ? 'clean' : '') : ''; dress(so); const e = so.querySelector('[data-edge]'); e.setAttribute('opacity', asking && S.cutShow === 'cut' ? .95 : 0); e.setAttribute('stroke-width', 48 + S.loose * 2); so.querySelector('[data-patch]').setAttribute('opacity', asking && S.cutShow === 'cut' ? 1 : 0); }
+  }
+  $$('[data-live]').forEach(n => {
+    const [a, b, c] = n.dataset.live.split(':'); let q, t = S.t;
+    if (a === 'clip') { q = clip(b, c); t = S.g; } else if (a === 'cand') q = S.gen && S.gen.cands[b]; else q = { move: a === 'cut' ? 'wave' : 'waveBend', p: P0({ len: 2.4, ease: 'even' }) };
+    if (q && q.move) setPose(n, n.dataset.f, evalClip(q, t)); else if (q && q.kind === 'frames') { const f = Math.floor(S.g * q.fps) % (q.count + (q.count < 8 ? 3 : 0)); if (n.dataset.n !== String(f)) { n.dataset.n = f; n.innerHTML = (q.count < 8 ? SPLASH : COIN)[f] || ''; } }
+  });
+  // playheads
+  const ph = $('#ph');
+  if (ph && C) { const c = C, d = seqOn ? doc.seq.len : +ph.dataset.d; let t = S.t; if (seqOn) t = T; else if (c.p.loop) t = t < c.p.b ? t : c.p.a + (t - c.p.a) % Math.max(.05, c.p.b - c.p.a); else t %= c.p.len + c.p.hold + .45; ph.style.left = clamp(t / d * 100, 0, 100) + '%'; ph.style.display = t > d ? 'none' : ''; }
+  const fr = $$('.frs div'); if (fr.length && C) { const f = Math.floor(S.t * C.fps) % (C.count + (C.count < 8 ? 4 : 0)); fr.forEach((x, i) => x.classList.toggle('on', i === f)); }
+  if (n && $('#most')) $('#most').textContent = n;
+  if (sch && S.view === 'scene') tick();
+  requestAnimationFrame(frame);
+}
+function tick(force) { const key = force ? '' : $$('#when li').filter(li => S.mt >= +li.dataset.at && S.mt < +li.dataset.end).map(li => li.dataset.at + li.dataset.end).join(); if (!force && key === seen) return; seen = key; $$('#when li').forEach(li => li.classList.toggle('on', !S.mdone && S.mt >= +li.dataset.at && S.mt < +li.dataset.end)); }
+
+// ---------- top, rail, scene bar, moments ----------
+// apps/site/brand/animatica/mark-small.svg, the drawing for 32 px and under
+const MARK = '<svg aria-hidden="true" viewBox="0 0 512 512"><defs><linearGradient id="am-bg" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="512"><stop offset="0" stop-color="#33152a"/><stop offset="1" stop-color="#170912"/></linearGradient><linearGradient id="am-near" gradientUnits="userSpaceOnUse" x1="0" y1="410" x2="0" y2="512"><stop offset="0" stop-color="#ff8fb4"/><stop offset="1" stop-color="#ee4580"/></linearGradient><linearGradient id="am-sun" gradientUnits="userSpaceOnUse" x1="0" y1="54" x2="0" y2="286"><stop offset="0" stop-color="#fff4e6"/><stop offset="1" stop-color="#ffc7d8"/></linearGradient><clipPath id="am-tile"><rect width="512" height="512" rx="116"/></clipPath></defs><g clip-path="url(#am-tile)"><rect width="512" height="512" fill="url(#am-bg)"/><circle cx="318" cy="170" r="116" fill="url(#am-sun)"/><path d="M-130 430Q-20 190 90 430Q210 30 340 430Q470 -150 640 430V540H-130Z" fill="#7a2148"/><path d="M-40 440Q60 260 160 440Q290 60 420 440Q560 -100 700 440V540H-40Z" fill="#c2336b"/><path d="M0 444Q256 396 512 436V512H0Z" fill="url(#am-near)"/></g></svg>';
+const bar = () => `<span class="bar" aria-hidden="true"><i class="b-art" style="width:${artSize() / BUDGET * 100}%"></i><i class="b-ply" style="width:${PLAYER / BUDGET * 100}%"></i><i class="b-ani" style="width:${Math.max(2.5, aniSize() / BUDGET * 100)}%"></i></span>`;
+function top_() {
+  $('#top').innerHTML = `<div class="brand">${MARK}<span>Animatica</span></div><span class="crumb">/</span><span class="gname">Honey Hollow</span><span class="chip">Saved</span>
+  <span class="sp"></span><span class="linkchip" title="The artwork comes from this Scenaria scene"><span class="dot c-scn"></span>Scene <b>Honey Hollow</b><span class="mono muted">rev ${doc.rev}</span></span><span class="sp"></span>
+  <button class="meter" data-act="download" aria-label="Game download, ${mb(total())} of ${mb(BUDGET)} megabytes. Show what it is made of"><span class="w">Download</span>${bar()}<b>${mb(total())}</b><span class="muted">of ${mb(BUDGET)} MB</span><span class="muted w">· animation ${kb(aniSize())}</span></button>
+  <button class="button button-icon" data-act="undo" ${hi ? '' : 'disabled'} aria-label="Undo" title="Undo (Ctrl+Z)">${ic('undo')}</button><button class="button button-icon" data-act="redo" ${hist[hi + 1] ? '' : 'disabled'} aria-label="Redo" title="Redo (Ctrl+Shift+Z)">${ic('redo')}</button>`;
+}
+function rail() {
+  const still = REAL.filter(e => !madeN(e.id)).length;
+  const rows = ELS.filter(e => S.filter === 'all' || !e.head && !e.whole && !madeN(e.id)).map(e => {
+    if (e.head) return `<li><div class="row group">${e.name}</div></li>`;
+    const n = madeN(e.id), cut = clipsOf(e.id).some(c => c.state === 'cut'), art = doc.art && doc.art[e.id];
+    return `<li><button class="row${n ? '' : ' still'}" data-act="sel" data-id="${e.id}" aria-current="${S.el === e.id}" style="padding-left:${e.sub && S.filter === 'all' ? 24 : 8}px"><svg class="th" viewBox="${e.fig ? FIG[e.fig].box : '0 0 16 16'}" aria-hidden="true">${e.fig ? FIG[e.fig].svg : `<path d="${ICON.scene}" fill="none" style="stroke:var(--color-secondary)" stroke-width="1.2"/>`}</svg><span class="nm">${esc(e.name)}</span>${art === 'look' ? `<span class="chip chip-attention" title="Its picture changed. Check its clips">${ic('warn')}look</span>` : art === 'refit' ? '<span class="refit">refitted</span>' : art === 'kept' ? '<span class="refit">previous</span>' : cut ? `<span class="chip chip-attention" title="One clip needs a cut">${ic('warn')}cut</span>` : ''}<span class="st">${n ? `${n} clip${n > 1 ? 's' : ''}` : 'still'}<i class="mk${n ? '' : ' off'}"></i></span></button></li>`;
+  }).join('');
+  $('#rail').className = S.rail ? 'open' : '';
+  const y = $('#rail ul')?.scrollTop || 0;
+  $('#rail').innerHTML = `<div class="ph"><h2 class="eyebrow">Scene</h2><span class="sp"></span><div class="seg" role="group" aria-label="Show"><button data-act="filter" data-id="all" aria-pressed="${S.filter === 'all'}">All ${REAL.length}</button><button data-act="filter" data-id="still" aria-pressed="${S.filter === 'still'}">Still ${still}</button></div></div>
+  <ul class="scroll" style="flex:1">${rows}</ul><div class="railfoot"><span class="dot c-scn"></span><span>Front to back, as in Scenaria. The artwork belongs to it.</span></div>`;
+  $('#rail ul').scrollTop = y;
+}
+function sbar() {
+  const e = EL[S.el], can = !!e;
+  if (S.pick) { $('#sbar').innerHTML = `<b style="font-weight:550">${ic('pin')} ${S.pick === 'example' ? 'Click a place for the example' : `Click where it should ${whereWord(clip()) === 'From' ? 'come from' : 'appear'}`}</b><span class="muted long">${S.pick === 'example' ? 'The game still picks the real one' : 'An element, or a place on the reels'}</span><span class="sp"></span><button class="button button-small button-secondary" data-act="pickoff">Cancel</button>`; return; }
+  $('#sbar').innerHTML = `<button class="button button-small onlyphone" data-act="rail" aria-expanded="${S.rail}">${ic('list')}Elements</button>
+  <div class="seg" role="group" aria-label="View"><button data-act="scene" aria-pressed="${!S.solo}">Whole scene</button><button data-act="solo" aria-pressed="${S.solo}" ${can ? '' : 'disabled title="Select something first"'} style="${can ? '' : 'opacity:.42'}">Solo</button></div>
+  ${S.view === 'review' || S.solo && S.view === 'clip' && S.cutStep === 'neutral' ? '' : S.solo ? `<button class="button button-small" data-act="bones" aria-pressed="${S.bones}" ${e.fig ? '' : 'disabled'}>${ic('bones')}Bones</button>${S.cutStep === 'parts' && S.view === 'clip' ? '' : `<button class="button button-small" data-act="parts" aria-pressed="${S.parts}" ${e.fig ? '' : 'disabled'}>${ic('cut')}Parts</button>`}` : S.moment && S.moment !== 'idle' ? `<div class="pvnote"><span class="dot c-mec"></span>Preview of “${S.moment}”${S.mdone ? ', finished' : ''}<span class="long"> · timing belongs to Mechanaria</span>${SIM}</div>` : S.view === 'clip' || S.view === 'make' ? '' : `<button class="button button-small" data-act="marks" aria-pressed="${S.marks}">${ic('eye')}What moves</button>`}
+  <span class="sp"></span>${e ? `<span class="muted" style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(e.name)}${S.clip ? ' › ' + esc((clip() || { name: S.gen?.name }).name) : ''}</span><button class="button button-small button-icon" data-act="none" aria-label="Clear selection" title="Clear selection (Esc)">${ic('x')}</button>` : ''}`;
+}
+function momentsBar() {
+  const inClip = S.view === 'clip' || S.view === 'review' || S.view === 'make' && S.gen.phase === 'done', m = S.moment || (inClip ? 'clip' : 'idle'), list = inClip ? [['clip', 'This clip'], ...MOMENTS] : MOMENTS;
+  $('#moments').innerHTML = `<button class="button button-secondary button-icon" data-act="play" aria-label="${S.playing ? 'Pause everything' : 'Play everything'}" title="${S.playing ? 'Pause' : 'Play'}">${ic(S.playing ? 'pause' : 'play')}</button><span class="eyebrow">Preview a moment</span>
+  <div class="seg" role="group" aria-label="Game moments">${list.map(([id, n]) => `<button data-act="moment" data-id="${id}" aria-pressed="${m === id}">${['idle', 'clip'].includes(id) ? '' : ic('play')}${n}</button>`).join('')}</div>
+  <p class="mnote">Only a preview. Mechanaria decides when clips play.</p>`;
+}
+
+// ---------- panels ----------
+const head = (title, sub, right = '', back = '') => `<div class="ihead"><div class="ititle">${back ? `<button class="button button-small button-icon" data-act="${back}" aria-label="Back" style="margin-left:-6px">${ic('back')}</button>` : ''}<h2>${title}</h2><span class="sp"></span>${right}</div><p class="isub">${sub}</p></div>`;
+const secH = (t, r = '') => `<div class="sec-h"><h3>${t}</h3><span class="sp"></span>${r}</div>`;
+function pScene() {
+  if (S.moment && S.moment !== 'idle') return pMoment();
+  const still = REAL.filter(e => !madeN(e.id)), big = ALL.flatMap(e => clipsOf(e.id).filter(c => c.state === 'made').map(c => [e, c])).sort((a, b) => b[1].size - a[1].size).slice(0, 4);
+  const mesh = REAL.reduce((a, e) => a + (hasMove(e.id) ? doc.mesh[e.id] : 0), 0);
+  return head('Honey Hollow', 'Nothing is selected. Click something in the scene to animate it.') + `<div class="pbody">${pChanged()}
+  <section class="sec">${secH('What moves', `<b style="color:var(--color-foreground)">${REAL.length - still.length} of ${REAL.length}</b>`)}<div class="clips">
+    <button class="clip" data-act="open" data-id="bruno/wave"><span class="pic att">${ic('warn')}</span><span class="tx"><b>Bruno · wave</b><small>Needs one cut. Review it</small></span></button>
+    ${still.slice(0, 4).map(e => `<button class="clip sug" data-act="sel" data-id="${e.id}"><span class="pic">${figSvg(e.fig)}</span><span class="tx"><b>${esc(e.name)}</b><small>Still. ${esc(clipsOf(e.id)[0].hint)}?</small></span></button>`).join('')}</div></section>
+  <section class="sec">${secH('Game download', `<b style="color:var(--color-foreground)">${mb(total())} of ${mb(BUDGET)} MB</b>`)}<div class="bar" style="height:12px;margin-bottom:8px" aria-hidden="true">${bar().replace(/^<span[^>]*>|<\/span>$/g, '')}</div>
+    <div class="kv"><span><i class="sw b-art"></i>Artwork, from Scenaria</span><b>${mb(artSize())} MB</b></div><div class="kv"><span><i class="sw b-ply"></i>Game code and player</span><b>${kb(PLAYER)}</b></div><div class="kv"><span><i class="sw b-ani"></i>Animation</span><b>${kb(aniSize())}</b></div><p class="note" style="margin-top:4px">Sounds are not counted here. About ${(total() / 1250).toFixed(1)} s to load at 10 Mb/s.</p></section>
+  <section class="sec">${secH('Largest animation parts')}${big.map(([e, c]) => `<div class="kv"><span>${ic(c.kind)}${esc(e.name)} · ${esc(c.name)}</span><b>${kb(c.size)}</b></div>`).join('')}<div class="kv"><span>${ic('bones')}Bending meshes, all pictures</span><b>${kb(mesh)}</b></div></section></div>`;
+}
+function pMoment() {
+  const seenK = {}, L = schedule(S.moment).filter(x => { const key = x.el + x.clip; if (seenK[key]) { seenK[key].n++; seenK[key].end = Math.max(seenK[key].end, x.at + x.len); return false; } seenK[key] = x; x.n = 1; x.end = x.at + x.len; return true; }).sort((a, b) => a.at - b.at);
+  const miss = L.filter(x => !x.has), ok = L.filter(x => x.has);
+  return head(`Moment: ${S.moment}`, 'What Mechanaria would play across the scene. Change the timing there.', `<button class="button button-secondary button-small" data-act="moment" data-id="${S.moment}">${ic('play')}Again</button>`) + `<div class="pbody">
+  <section class="sec">${secH('Plays', `<span class="chip chip-mec">${S.moment === 'win' ? 'Timing and places' : 'Timing'} from Mechanaria</span>`)}<ul class="when" id="when">${ok.map(x => `<li data-at="${x.at}" data-end="${x.end}"><time>${x.at.toFixed(1)} s</time><button data-act="open" data-id="${x.el}/${x.clip}">${esc(EL[x.el].name)} · <b>${esc(clip(x.el, x.clip).name)}</b></button><span class="muted">${x.n > 1 ? x.n + (x.el === 'scene' ? ' places' : ' copies') : ''}</span></li>`).join('')}</ul>${S.moment === 'win' ? '<p class="note" style="margin-top:6px">The game picked the 3 places for <b>sparkle</b>: where the win landed.</p>' : ''}${S.moment === 'big win' ? '<p class="note" style="margin-top:6px">Mechanaria plays one clip here, the sequence <b>big win</b> on the scene. These are the clips inside it.</p>' : ''}</section>
+  ${miss.length ? `<section class="sec">${secH('No clip yet, so they stay still')}<div class="clips">${miss.map(x => `<button class="clip sug" data-act="make" data-id="${x.el}/${x.clip}"><span class="pic">${figSvg(EL[x.el].fig)}</span><span class="tx"><b>${esc(EL[x.el].name)} · ${esc(x.clip)}</b><small>Make this clip</small></span></button>`).join('')}</div></section>` : ''}
+  <section class="sec"><p class="note">You are looking at a sample moment. ${SIM} The real rules are in Mechanaria's game document. Nothing you do here changes them.</p></section></div>`;
+}
+const kindLine = c => `${ic(c.kind)}${KIND[c.kind][0]} · ${c.kind === 'frames' ? c.count + ' pictures' : sec((c.kind === 'sequence' ? doc.seq.len : c.p.len) + c.p.hold)}${c.p.loop ? ' · loops' : ''}${c.where ? ` · ${whereWord(c).toLowerCase()} ${esc(low(PLACE[c.where].name))}` : ''}`;
+function clipPic(e, c) {
+  if (c.kind === 'frames') return `<svg viewBox="${c.count < 8 ? '-175 -175 350 350' : '-60 -60 120 120'}" data-live="clip:${e}:${c.id}" aria-hidden="true"></svg>`;
+  return c.kind === 'movement' ? figSvg(EL[e].fig, `data-live="clip:${e}:${c.id}" data-f="${EL[e].fig}"`) : ic(c.kind);
+}
+function pElement() {
+  const e = EL[S.el], L = clipsOf(e.id), m = L.filter(c => c.state === 'made'), s = L.filter(c => c.state !== 'made');
+  const n = e.kind.startsWith('Symbol') ? symCells(e.id).length : 0;
+  return head(esc(e.name), e.whole ? 'Clips with no artwork of their own. Each one says where it appears.' : `${esc(e.kind)}${n ? `. ${n} copies in view share these clips` : ''}`, `<button class="button button-secondary button-small" data-act="solo" aria-pressed="${S.solo}">${ic('solo')}Solo</button>`, 'none') + `<div class="pbody">${pPicture(e)}
+  <section class="sec wide">${secH('Clips', `<button class="button button-secondary button-small" data-act="make" data-id="${e.id}/">${ic('plus')}New clip</button>`)}<div class="clips">
+  ${m.map(c => `<button class="clip" data-act="open" data-id="${e.id}/${c.id}"><span class="pic">${clipPic(e.id, c)}</span><span class="tx"><b>${esc(c.name)}</b><small>${kindLine(c)}</small></span><span class="kb">${kb(c.size)}</span></button>`).join('')}
+  ${s.map(c => c.state === 'cut' ? `<button class="clip" data-act="open" data-id="${e.id}/${c.id}" style="border-color:var(--color-warning-line)"><span class="pic att">${ic('warn')}</span><span class="tx"><b>${esc(c.name)}</b><small>${esc(c.hint)}</small></span><span class="chip chip-attention">Review</span></button>` : `<button class="clip sug" data-act="make" data-id="${e.id}/${c.id}"><span class="pic">${ic('plus')}</span><span class="tx"><b>${esc(c.name)}</b><small>Suggested. ${esc(c.hint)}</small></span><span class="chip chip-line">Make</span></button>`).join('')}</div></section>
+  <section class="sec">${secH('Adds to the download', `<b style="color:var(--color-foreground)">${kb(elSize(e.id))}</b>`)}
+    ${e.fig && doc.mesh[e.id] ? `<div class="kv"><span>Bending mesh, sent once</span><b>${hasMove(e.id) ? kb(doc.mesh[e.id]) : 'none yet'}</b></div>` : ''}${e.id === 'bruno' && doc.cut && !doc.neutral ? `<div class="kv"><span>New picture behind the arm</span><b>${kb(PATCH)}</b></div>` : ''}<div class="kv"><span>${m.length} clip${m.length === 1 ? '' : 's'}</span><b>${kb(m.reduce((a, c) => a + c.size, 0))}</b></div>
+    <p class="note" style="margin-top:4px">${e.fig && doc.mesh[e.id] ? hasMove(e.id) ? 'The mesh is already paid for. Another movement clip adds about 1 to 2 KB.' : `The first movement clip also adds the mesh, ${kb(doc.mesh[e.id])}.` : 'Frames clips are the costly ones here. Effects and sequences add almost nothing.'}</p></section>
+  ${e.fig && FIG[e.fig].bones && Object.keys(FIG[e.fig].bones).length ? `<section class="sec">${secH('How it bends', '<span class="chip">Placed for you</span>')}<p class="note">${e.id === 'bruno' && doc.cut ? 'Two pictures: body, and right arm with dipper.' : 'One picture, bent as a whole.'} ${(n => `${n} ${n === 1 ? 'bone' : 'bones'}`)(Object.values(FIG[e.fig].bones).reduce((a, b) => a + b.split(' ').length - 1, 0))}.</p><button class="button button-secondary button-small" style="margin-top:8px" data-act="rig">${ic('bones')}Check parts and bones</button>${e.id === 'bruno' && doc.cut ? `<button class="button button-small" style="margin-top:8px" data-act="fix-parts">Correct the parts…</button>` : ''}</section>` : ''}</div>`;
+}
+const PROMPTS = { anticipate: ['Trembles, wings tense', 'Slowly swells', 'Looks side to side'], idle: ['Barely moves', 'A slow sway', 'Breathes'], win: ['A proud hop', 'Spins once', 'Swells and shines'], land: ['A soft squash', 'Lands heavily', 'Rattles'], '': ['Waves', 'Sways slowly', 'Pops up'] };
+function pMake() {
+  const g = S.gen, e = EL[S.el], wait = g.phase === 'wait', done = g.phase !== 'prompt', c = g.cands[g.sel];
+  const left = g.cands.filter(x => !x.ready).length;
+  const card = (x, i) => !x.ready ? `<div class="cand" aria-label="Version ${i + 1}, not ready"><div class="pic skel"></div><div class="cap"><b>${x.note}</b><span class="muted">Version ${i + 1}</span></div></div>`
+    : x.ok ? `<button class="cand" data-act="cand" data-id="${i}" aria-pressed="${g.sel === i}"><span class="pic" data-on="${S.solo ? 'Playing large' : 'Playing in the scene'}">${e.fig ? figSvg(e.fig, `data-live="cand:${i}" data-f="${e.fig}"`) : ic('effect')}</span><span class="cap"><b>${x.name}</b><span class="muted">${sec(x.p.len)} · adds ${kb(x.size)}</span></span></button>`
+    : `<div class="cand fail"><div class="pic">${ic('warn')}</div><div class="cap"><b class="bad">${ic('warn')}Didn't work</b><span class="muted">${e.id === 'bee' ? 'The wings came away from her body.' : e.whole ? 'Nothing came out.' : 'The picture tore at the edge.'}</span><button class="button button-secondary button-small" style="margin-top:6px" data-act="retry" data-id="${i}">Try again</button></div></div>`;
+  return head(`New clip: ${esc(g.name || 'unnamed')}`, `${esc(e.name)}. Describe the motion, then pick a version.`, '', 'element') + `<div class="pbody${done ? '' : ''}">
+  <section class="sec"><form data-form="gen" style="display:grid;gap:8px"><label class="ui"><span class="eyebrow" style="display:block;margin-bottom:4px">Name</span><input class="field mono" id="g-name" value="${esc(g.name)}" autocomplete="off" placeholder="idle, land, win…"></label>
+    <label><span class="eyebrow" style="display:block;margin-bottom:4px">How should it move?</span><textarea class="field" id="g-text" rows="${done ? 2 : 3}">${esc(g.text)}</textarea></label>
+    ${done ? '' : `<div class="picks">${(PROMPTS[g.name] || PROMPTS['']).map(p => `<button type="button" data-act="pick" data-id="${p}">${p}</button>`).join('')}</div>`}
+    <div class="note" style="display:flex;gap:6px;align-items:center">${ic(e.fig ? 'movement' : 'effect')}<span>${e.fig ? 'Will be made as a <b>Movement</b>: the picture bends, played live.' : 'Will be made as a <b>Live effect</b>.'}</span></div>
+    <div style="display:flex;gap:8px"><button class="button ${done && !wait ? 'button-secondary' : 'button-primary'}" ${wait ? 'disabled' : ''}>${ic('spark')}${wait ? 'Making…' : done ? 'Make 4 more' : 'Make 4 versions'}</button>${wait ? '<button type="button" class="button" data-act="stopgen">Stop</button>' : ''}${SIM}</div></form></section>
+  ${done ? `<section class="sec wide">${secH(wait ? `${4 - left} of 4 ready. You can keep working` : '3 versions, 1 failed', wait ? `<span role="status">about ${left * 6} s left</span>` : '')}<div class="cands">${g.cands.map(card).join('')}</div></section>` : `<section class="sec"><p class="note">Mechanaria refers to a clip by its name, so keep names plain: <b>land</b>, <b>win</b>, <b>idle</b>.</p></section>`}</div>
+  ${done && !wait ? `<div class="pfoot"><button class="button button-primary" data-act="use" ${c && c.ok ? '' : 'disabled'}>Use this version</button><span class="note">${c && c.ok ? `Adds ${kb(c.size + (hasMove(e.id) ? 0 : doc.mesh[e.id] || 0))}` : 'Pick one to see it in the scene'}</span></div>` : ''}`;
+}
+const chatBox = (ph, chips) => { const L = LOG[S.el + '/' + S.clip] || [];
+  return `<section class="sec chat grow" aria-label="Chat"><div class="sec-h"><h3>Changes</h3><span class="muted">by chat and by hand</span><span class="sp"></span></div><div class="log" id="log">${L.map(m => { const u = m.h > hi || m.dead ? ' undone' : ''; return m.who === 'chg' ? `<div class="chg${u}">${ic(m.chat ? 'spark' : 'check')}<span>${m.text}</span></div>` : `<div class="msg ${m.who}${u}">${m.who === 'you' ? esc(m.text) : m.text}</div>`; }).join('')}</div>
+  <div class="compose">${chips.length ? `<div class="picks">${chips.map(c => `<button data-act="say" data-id="${esc(c)}">${esc(c)}</button>`).join('')}</div>` : ''}<form data-form="chat"><input class="field" id="say" aria-label="Say what to change" placeholder="${esc(ph)}" value="${esc(S.draft)}" autocomplete="off"><button class="button button-primary">Send</button></form></div></section>`; };
+const slider = (key, label, v, min, max, st, unit, fmt) => `<div class="f${S.hot.has(key) ? ' hot' : ''}"><label for="s-${key}">${label}</label><input type="range" id="s-${key}" data-set="${key}" data-label="${label}" data-unit="${unit}" min="${min}" max="${max}" step="${st}" value="${v}"><output id="o-${key}">${fmt || v}${unit}</output></div>`;
+function pClip() {
+  const c = clip(), e = EL[S.el], p = c.p;
+  if (c.state === 'cut' || S.el === 'bruno' && S.clip === 'wave' && S.cutStep !== 'ask') return pCut();
+  const h = head(esc(c.name), `${esc(e.name)} · ${KIND[c.kind][0]}. ${KIND[c.kind][2]}`, `<span class="chip" title="What this clip adds to the game's download">${kb(c.size)}</span>`, 'element');
+  if (c.kind === 'effect') return h + pEffect(c);
+  if (c.kind === 'frames') return h + `<div class="pbody fixchat"><section class="sec ctl">${secH('Pictures')}${slider('count', 'Pictures', c.count, 4, 12, 1, '')}${slider('fps', 'Speed', c.fps, 6, 30, 1, ' a second')}<p class="note" style="margin-top:6px">${kb(c.size / c.count)} for each picture. Frames clips cost the most, so keep them short and small.</p></section><section class="sec">${secH('Used by')}<button class="clip" data-act="open" data-id="scene/${c.id === 'coin-spin' ? 'coin-shower' : 'big-win'}"><span class="pic">${ic(c.id === 'coin-spin' ? 'effect' : 'sequence')}</span><span class="tx"><b>${c.id === 'coin-spin' ? 'coin shower' : 'big win'}</b><small>On the scene. That clip says where it appears</small></span></button></section>${chatBox('Describe a change to the pictures', ['Fewer pictures'])}</div>`;
+  if (c.kind === 'sequence') return h + pSeq();
+  return h + `<div class="pbody fixchat"><section class="sec ctl">${secH('Adjust')}
+    ${slider('len', 'Length', p.len, .3, 4, .1, ' s', p.len.toFixed(1))}${slider('strength', 'Strength', p.strength, 20, 180, 5, '%')}
+    <div class="f${S.hot.has('ease') ? ' hot' : ''}"><span class="fl">Feel</span><div class="seg" role="group" aria-label="Feel">${[['even', 'Even'], ['soft', 'Soft'], ['snappy', 'Snappy'], ['bouncy', 'Bouncy']].map(([v, n]) => `<button data-act="ease" data-id="${v}" aria-pressed="${p.ease === v}">${n}</button>`).join('')}</div></div>
+    ${slider('hold', 'Hold the end', p.hold, 0, 2, .1, ' s', p.hold.toFixed(1))}
+    <div class="f${S.hot.has('loop') ? ' hot' : ''}"><span class="fl" id="lp">Repeat</span><span class="note">${p.loop ? `${p.a.toFixed(1)} to ${p.b.toFixed(1)} s` : 'Plays once'}</span><button class="toggle" role="switch" aria-checked="${p.loop}" aria-labelledby="lp" data-act="loop"></button></div>
+    ${p.part ? `<div class="partadj${S.hot.has('part') ? '' : ''}">${slider('part', p.part.name, Math.round(p.part.speed * 100), 20, 200, 5, '%')}<div class="note" style="display:flex;align-items:center;gap:6px">Speed of the ${p.part.name.toLowerCase()} only. Added by chat.<button class="button button-small" data-act="droppart">Remove</button></div></div>` : ''}</section>
+  ${chatBox('Say what to change', ['Slow the wings down and hold the last pose longer', 'Make it bouncier'].filter(x => S.el === 'bee' || !/wings/.test(x)))}</div>`;
+}
+const pWhere = c => { const opt = p => `<option value="${p.id}"${c.where === p.id ? ' selected' : ''}>${esc(p.name)}</option>`, inside = c.kind === 'sequence' && doc.seq.blocks.filter(b => b.el === 'scene' && clip(b.el, b.clip)?.where);
+  return `<section class="sec" aria-label="Where it appears"><div class="where"><label for="where">${{ On: 'Appears on', At: 'Appears at', From: 'Comes from' }[whereWord(c)]}</label><select class="field" id="where">${PLACES.filter(p => !p.group).map(opt).join('')}${['An element', 'A fixed place on the reels'].map(g => `<optgroup label="${g}">${PLACES.filter(p => p.group === g).map(opt).join('')}</optgroup>`).join('')}</select><button class="button button-secondary" data-act="pick-on">${ic('pin')}Pick</button></div>
+    ${c.where === 'game' ? `<div class="gamebox"><span class="chip chip-mec">Mechanaria picks the place</span><p class="note">The game chooses it as it plays, for example where a win landed. The place shown here is only an example.</p><div class="where"><label for="sample">Example</label><select class="field" id="sample">${PLACES.filter(p => p.id.startsWith('reel ')).map(p => `<option value="${p.id}"${c.sample === p.id ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select><button class="button button-secondary" data-act="pick-ex">Move</button></div></div>` : ''}
+    ${inside ? `<p class="note" style="margin-top:6px">Pictures move where they are. The honey splash follows this${inside.length ? `. The coin shower has its own place: <b>${esc(PLACE[clip('scene', 'coin-shower').where].name)}</b>` : ''}.</p>` : ''}</section>`; };
+function setWhere(v) { const c = clip(), a = c.where; S.pick = false; if (a !== v) { c.where = v; if (v === 'game') c.sample ||= 'reel 1,1'; S.t = 0; commit(`${whereWord(c)} <b>${esc(low(PLACE[a].name))}</b> to <b>${esc(low(PLACE[v].name))}</b>`); } render(); }
+function setSample(v) { S.pick = false; clip().sample = v; S.t = 0; commit(`Example moved to <b>${esc(PLACE[v].name)}</b>`); render(); }
+function pEffect(c) {
+  const x = c.fx;
+  if (x.picture === 'sparkle') return `<div class="pbody fixchat">${pWhere(c)}<section class="sec ctl">${secH('Recipe')}${slider('amount', 'Amount', x.amount, 5, 60, 1, '')}${slider('spread', 'Spread', x.spread, 10, 120, 5, '%')}${slider('size', 'Size', x.size, 40, 200, 5, '%')}${slider('len', 'Lasts', c.p.len, .4, 3, .1, ' s', c.p.len.toFixed(1))}<p class="note" style="margin-top:6px"><b>Adds ${kb(c.size)}.</b> The sparkles are drawn live, so there are no pictures to send.</p></section>${chatBox('Say what to change', ['More of them'])}</div>`;
+  if (S.el !== 'scene') return `<div class="pbody"><section class="sec">${secH('Recipe')}${slider('amount', 'Amount', x.amount, 4, 60, 1, '')}${slider('fall', 'Speed', x.fall, 10, 200, 5, '%')}<p class="note" style="margin-top:6px">In this mockup only <b>coin shower</b> has its full recipe. ${SIM}</p></section></div>`;
+  return `<div class="pbody fixchat">${pWhere(c)}<section class="sec ctl">${secH('Recipe')}
+    ${slider('amount', 'Amount', x.amount, 5, 80, 1, ' a sec.')}${slider('fall', 'Fall speed', x.fall, 40, 200, 5, '%')}${slider('spread', 'Width', x.spread, 10, 120, 5, '%')}${slider('spin', 'Spin', x.spin, 0, 200, 5, '%')}${slider('size', 'Size', x.size, 40, 200, 5, '%')}${slider('len', 'Lasts', c.p.len, 1, 8, .2, ' s', c.p.len.toFixed(1))}
+    <div class="kv"><span>In the air right now</span><b id="most">0</b></div></section>
+  <section class="sec ctl">${secH('Picture', '<span class="chip">Frames clip</span>')}
+    <button class="clip" data-act="open" data-id="scene/coin-spin"><span class="pic"><svg viewBox="-60 -60 120 120" data-live="clip:scene:coin-spin" aria-hidden="true"></svg></span><span class="tx"><b>${esc(x.picture)}</b><small>${ic('frames')}8 pictures</small></span><span class="kb">11 KB</span></button>
+    <div class="picks" style="margin-top:8px">${['coin spin', 'honey drop', 'petal'].map(n => `<button data-act="pic" data-id="${n}" aria-pressed="${x.picture === n}" ${x.picture === n ? 'style="border-color:var(--color-action);color:var(--color-foreground)"' : ''}>${n}</button>`).join('')}</div>
+    <p class="note" style="margin-top:8px"><b>The recipe adds ${kb(c.size)}.</b> The pictures are a clip of their own and are sent once, however many coins fall.</p></section>
+  ${chatBox('Say what to change', ['Heavier, and wider', 'From the honey pot'])}</div>`;
+}
+function pSeq() {
+  const b = doc.seq.blocks.find(x => x.id === S.blk), mk = b && doc.seq.marks.find(m => Math.abs(m.at - b.at) < .03);
+  return `<div class="pbody fixchat">${pWhere(clip())}<section class="sec ctl">${b ? secH('Selected block', `<button class="button button-small" data-act="rmblk">Remove</button>`) + `<button class="clip" data-act="open" data-id="${b.el}/${b.clip}"><span class="pic">${clipPic(b.el, clip(b.el, b.clip))}</span><span class="tx"><b>${esc(EL[b.el].name)} · ${esc(clip(b.el, b.clip).name)}</b><small>${ic(clip(b.el, b.clip).kind)}Open to adjust the clip itself</small></span></button><div style="height:6px"></div>${slider('b-at', 'Starts', b.at, 0, doc.seq.len - .3, .05, ' s', b.at.toFixed(2))}${slider('b-len', 'Lasts', b.len, .3, doc.seq.len, .1, ' s', b.len.toFixed(1))}${mk ? `<p class="note">Starts on the marker <b>${mk.id}</b>.</p>` : ''}` : secH('No block selected') + '<p class="note">Select a block to change when it starts.</p>'}</section>
+  <section class="sec">${secH('Markers', `<button class="button button-small" data-act="addmark">${ic('plus')}Add</button>`)}${doc.seq.marks.map(m => `<div class="kv"><span>${ic('flag')}${esc(m.id)}</span><b>${m.at.toFixed(2)} s</b></div>`).join('')}<p class="note">Sounds in Mechanaria can start on a marker by its name.</p></section>
+  ${chatBox('Say what to change', ['Bring the coins in later'])}</div>`;
+}
+function pCut() {
+  if (S.cutStep === 'parts') return pParts(); if (S.cutStep === 'fixed') return pFixed(); if (S.cutStep === 'neutral') return pRedraw();
+  const size = kb(PATCH), h = head('wave', 'Bruno · Movement. This one needs your decision.', '<span class="chip chip-attention">Needs a cut</span>', 'element');
+  return h + `<div class="pbody"><section class="sec"><div class="warnbox">Bruno's arm is painted over his belly. To wave, it has to leave the belly. Bending alone drags the belly with it.</div></section>
+  <section class="sec wide">${secH('Compare', 'Click one to play it large')}<div class="pair">${[['bend', 'Bending only', 'The belly smears'], ['cut', 'Arm cut out', `${doc.strip ? 'Check the edge' : 'Clean'}. Adds ${size}`]].map(([v, a, b]) => `<button class="cand" data-act="cutshow" data-id="${v}" aria-pressed="${S.cutShow === v}" style="${S.cutShow === v ? '' : ''}"><span class="pic" data-on="Playing large">${figSvg('bruno', `data-live="${v}" data-f="bruno" data-look="${v === 'bend' ? 'clean' : ''}"`)}</span><span class="cap"><b>${a}</b><span class="muted">${b}</span></span></button>`).join('')}</div></section>
+  <section class="sec">${secH('What Animatica proposes')}<div class="kv"><span>${ic('cut')}Cut out</span><b>Right arm and dipper</b></div><div class="kv"><span>${ic('spark')}Paint in behind it</span><b>Belly, bib and strap</b></div><div class="kv"><span>${ic('check')}Other clips</span><b>idle and cheer still fit</b></div><div class="kv"><span>${ic('brush')}Parts it marked</span><b>${partKeys().length}</b></div>
+    <div class="f"><label for="s-loose">Cut line</label><input type="range" id="s-loose" data-set="loose" min="0" max="12" step="1" value="${S.loose}" aria-valuetext="${S.loose < 3 ? 'Tight' : S.loose > 7 ? 'Loose' : 'Normal'}"><output id="o-loose">${S.loose < 3 ? 'Tight' : S.loose > 7 ? 'Loose' : 'Normal'}</output></div>
+    <div class="picks" style="margin-top:4px"><button class="button button-secondary button-small" data-act="cutstep" data-id="parts">Check the parts…</button><button class="button button-secondary button-small" data-act="cutstep" data-id="neutral">Try a neutral pose first…</button></div><p class="note" style="margin-top:6px">Automatic cuts often take a bit too much or too little. Check before you approve.</p></section></div>
+  <div class="pfoot"><button class="button button-primary" data-act="cut-ok">Approve the cut</button><button class="button" data-act="cut-no">Keep bending only</button></div>`;
+}
+function panel() {
+  const p = $('#panel'), old = $('#panel .pbody'), y = old && p.dataset.k === S.view + S.el + S.clip ? [...p.querySelectorAll('.pbody,.pbody>*')].map(n => n.scrollTop) : null;
+  p.innerHTML = S.view === 'scene' ? pScene() : S.view === 'element' ? pElement() : S.view === 'make' ? pMake() : S.view === 'review' ? pReview() : pClip();
+  p.dataset.k = S.view + S.el + S.clip;
+  if (y) [...p.querySelectorAll('.pbody,.pbody>*')].forEach((n, i) => n.scrollTop = y[i] || 0);
+  const l = $('#log'); if (l && !phone.matches) l.scrollTop = 1e6;
+  dressAll(); const l2 = $('#strokes'); if (l2) drawStrokes();
+}
+
+// ---------- the strip under the scene ----------
+const traceY = (c, t) => { const q = evalClip(c, t, false) || {}, a = q.all || q.body || {}, h = q.armR || q.armL || {}; return -(a.y || 0) * 1.1 + (a.r || 0) * .7 + ((a.sy ?? 1) - 1) * 90 + (a.x || 0) * 1.5 - (q.armR || q.armL ? Math.abs(h.r || 0) : 0) * -.22 + (q.leaves?.r || 0) * .15; };
+const traceP = (c, d) => { const pts = []; for (let i = 0; i <= 160; i++) { const t = i / 160 * d; if (t > c.p.len + c.p.hold) break; pts.push(`${(i / 160 * 1000).toFixed(1)},${(34 - clamp(traceY(c, t) * .62, -18, 28)).toFixed(1)}`); } return pts.join(' '); };
+const wingP = (c, d) => { const pts = []; for (let i = 0; i <= 480; i++) { const t = i / 480 * d; if (t > c.p.len + c.p.hold) break; const q = evalClip(c, t, false); if (!q || !q.wingL) return ''; pts.push(`${(i / 480 * 1000).toFixed(1)},${(66 - q.wingL.r * .28).toFixed(1)}`); } return pts.join(' '); };
+function prev() { if (!hi) return null; const d = JSON.parse(hist[hi - 1]), c = (d.clips[S.el] || []).find(x => x.id === S.clip), n = clip(); return c && c.move === n.move && c.state === 'made' && JSON.stringify(c.p) !== JSON.stringify(n.p) ? c : null; }
+function strip() {
+  const el = $('#strip'), c = S.view === 'clip' ? clip() : null; el.hidden = !c || c.kind === 'effect' || c.state === 'cut' || S.el === 'bruno' && S.cutStep !== 'ask'; if (el.hidden) { el.innerHTML = ''; return; }
+  if (c.kind === 'frames') { const A = c.count < 8 && S.clip === 'honey-splash' ? SPLASH : COIN; el.innerHTML = `<div class="sh"><b>${esc(c.name)}</b>${c.count} pictures, shown in order</div><div class="frs">${[...Array(Math.min(8, c.count))].map((_, i) => `<div><svg viewBox="${A === SPLASH ? '-175 -175 350 350' : '-60 -60 120 120'}" aria-label="Picture ${i + 1}">${A[i % A.length]}</svg></div>`).join('')}</div>`; return; }
+  if (c.kind === 'sequence') return seqStrip(el);
+  const g = prev(), T = c.p.len + c.p.hold, d = Math.max(T, g ? g.p.len + g.p.hold : 0), p = c.p;
+  el.innerHTML = `<div class="sh"><b>${esc(c.name)}</b>${sec(T)}<span class="opt">· Thick: the whole picture.${wingP(c, d) ? ' Thin: wings.' : ''}${g ? ' Dashed: before your last change' : ''}</span><span class="sp"></span>${p.loop ? `<span class="chip chip-own">Repeats ${p.a.toFixed(1)} to ${p.b.toFixed(1)} s</span>` : '<span class="opt">Plays once</span>'}</div>
+  <div class="track" id="track" data-d="${d}"><svg class="tr" viewBox="0 0 1000 78" preserveAspectRatio="none" aria-hidden="true">${g ? `<polyline points="${traceP(g, d)}" fill="none" style="stroke:var(--color-locked)" stroke-width="1.5" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/>` : ''}${g && wingP(g, d) !== wingP(c, d) ? `<polyline points="${wingP(g, d)}" fill="none" style="stroke:var(--color-locked)" stroke-width="1.2" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>` : ''}${wingP(c, d) ? `<polyline points="${wingP(c, d)}" fill="none" style="stroke:var(--tint)" stroke-width="1.2" vector-effect="non-scaling-stroke"/>` : ''}<polyline id="trl" points="${traceP(c, d)}" fill="none" style="stroke:var(--color-foreground)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
+  ${p.hold ? `<div class="holdr" style="left:${p.len / d * 100}%;right:${(1 - T / d) * 100}%">held</div>` : ''}
+  ${p.loop ? `<div class="loopr" style="left:${p.a / d * 100}%;width:${(p.b - p.a) / d * 100}%"></div>${['a', 'b'].map(k => `<button class="hd ${k}" role="slider" data-drag="${k}" aria-label="Repeat ${k === 'a' ? 'from' : 'until'}" aria-valuemin="0" aria-valuemax="${T}" aria-valuenow="${p[k]}" aria-valuetext="${p[k].toFixed(1)} seconds" style="left:${p[k] / d * 100}%"><span>${k === 'a' ? 'repeat from' : 'until'}</span></button>`).join('')}` : ''}<div class="play" id="ph" data-d="${d}"></div></div>`;
+}
+function seqStrip(el) {
+  const q = doc.seq;
+  el.innerHTML = `<div class="sh"><b>big win</b>${sec(q.len)}<span class="opt">· Each row is one clip</span><span class="sp"></span><button class="button button-small button-secondary" data-act="addblk">${ic('plus')}Add clip</button></div>
+  <div class="seqwrap"><div class="seq"><span></span><div class="ruler">${[0, 1, 2, 3, 4].map(i => `<i style="left:${i * 20}%;top:4px">${i} s</i>`).join('')}</div>
+  ${q.blocks.map(b => { const c = clip(b.el, b.clip); return `<span class="ln">${ic(c.kind)}${esc(EL[b.el].name)}</span><div class="lane"><button class="blk" data-drag="blk:${b.id}" data-act="blk" data-id="${b.id}" aria-pressed="${S.blk === b.id}" aria-label="${esc(EL[b.el].name)}, ${esc(c.name)}, starts at ${b.at.toFixed(2)} seconds. Arrow keys move it" style="left:${b.at / q.len * 100}%;width:${Math.min(b.len, q.len - b.at) / q.len * 100}%">${ic(c.kind)}${esc(c.name)}</button></div>`; }).join('')}</div>
+  <div class="overl" id="track" data-d="${q.len}">${q.marks.map(m => `<div class="mark" style="left:${m.at / q.len * 100}%"><button data-drag="mk:${m.id}" aria-label="Marker ${esc(m.id)} at ${m.at.toFixed(2)} seconds. Arrow keys move it">${esc(m.id)}</button></div>`).join('')}<div class="play" id="ph" data-d="${q.len}"></div></div></div>`;
+}
+
+// ---------- making clips ----------
+let genRun = 0;
+const CANDS = () => { const pool = { anticipate: [['Tense tremble', 'tremble', { len: 1.4, ease: 'even' }], ['Slow swell', 'swell', { len: 1.6 }], ['', 'hop', {}], ['Side to side', 'peek', { len: 1.8 }]], land: [['Soft squash', 'land', { len: .6, ease: 'even' }], ['Small bounce', 'hop', { len: .7 }], ['', 'swell', {}], ['Quick swell', 'swell', { len: .5 }]] }[S.gen.name] || [['Happy hop', 'hop', { len: 1.2 }], ['Gentle sway', 'sway', { len: 2.4, ease: 'even' }], ['', 'peek', {}], ['Swell', 'swell', { len: 1.4 }]];
+  if (S.el === 'scene') return [['Slow rain', { fall: 60 }], ['Heavy shower', { amount: 70, spread: 120 }], [''], ['A few, spinning', { amount: 14, spin: 200 }]].map(([name, x], i) => ({ name: name || 'From one side', p: P0({ len: 3 }), fx: { amount: 30, fall: 100, spread: 90, spin: 100, size: 100, picture: 'petal', ...x }, ok: !!name, ready: false, size: .5, note: ['Working out the recipe', 'Working out the recipe', 'Checking it on a phone', 'Waiting its turn'][i] }));
+  if (S.el === 'pot') pool[1] = ['Slow drip', 'drip', { len: 2.6 }];
+  return pool.map(([name, move, p], i) => ({ name: name || 'Flutter up', move, p: P0(p), ok: !!name, ready: false, size: [1.2, .9, 1.7, 1.4][i], note: ['Working out the motion', 'Working out the motion', 'Checking the bend', 'Waiting its turn'][i] })); };
+function openMake(el, name, phase = 'prompt') {
+  const c = clip(el, name); genRun++;
+  S.el = el; S.clip = null; S.view = 'make'; S.moment = null; S.t = 0;
+  S.gen = { name: name || '', text: name === 'anticipate' && el === 'bee' ? 'Nervous, wings tense, just before the last reel stops' : c ? c.hint : '', phase: 'prompt', cands: [], sel: null, target: name };
+  if (phase !== 'prompt') { S.gen.cands = CANDS(); S.gen.phase = phase; }
+  if (phase === 'wait') { S.gen.cands[0].ready = true; runGen(1); }
+  if (phase === 'done') { S.gen.cands.forEach(x => x.ready = true); S.gen.sel = 0; }
+}
+function runGen(from = 0) {
+  const run = ++genRun; [0, 1, 2, 3].slice(from).forEach((i, n) => setTimeout(() => {
+    if (run !== genRun || !S.gen) return; S.gen.cands[i].ready = true;
+    if (i === 3) { S.gen.phase = 'done'; S.gen.sel = 0; S.t = 0; if (S.st === 'C') S.sub = 'done'; }
+    render();
+  }, 2200 * (n + 1)));
+}
+// ---------- chat: a handful of phrases, enough to show both routes meet ----------
+function say(text) {
+  text = text.trim(); if (!text) return; const c = clip(), p = c.p, t = text.toLowerCase(), did = [], hot = new Set(), key = S.el + '/' + S.clip;
+  (LOG[key] ||= []).push({ who: 'you', text, h: hi + 1, fresh: 1 });
+  const put = (o, k, v, label, f, name) => { const a = o[k]; o[k] = v; if (a !== v) { did.push(`${label} <b>${f(a)}</b> to <b>${f(v)}</b>`); hot.add(name || k); } };
+  const s1 = v => v.toFixed(1) + ' s', pc = v => Math.round(v) + '%';
+  if (c.kind === 'movement') {
+    const part = t.match(/wing|head|arm|lid|leaves/), slow = /slow|calm/.test(t), fast = /fast|quick|speed/.test(t);
+    if (part && (slow || fast)) { const nm = { wing: 'Wings', head: 'Head', arm: 'Arm', lid: 'Lid', leaves: 'Leaves' }[part[0]], a = p.part ? p.part.speed : 1, v = clamp(a * (slow ? .5 : 1.5), .2, 2); p.part = { name: nm, speed: v }; did.push(`${nm} speed <b>${pc(a * 100)}</b> to <b>${pc(v * 100)}</b>`); hot.add('part'); }
+    else if (slow) put(p, 'len', clamp(+(p.len * 1.3).toFixed(1), .3, 4), 'Length', s1); else if (fast) put(p, 'len', clamp(+(p.len * .75).toFixed(1), .3, 4), 'Length', s1);
+    if (/hold|longer.*pose|pose.*longer/.test(t)) put(p, 'hold', clamp(+(p.hold + .6).toFixed(1), 0, 2), 'Hold the end', s1);
+    if (/strong|bigger|more/.test(t)) put(p, 'strength', clamp(p.strength + 25, 20, 180), 'Strength', pc); if (/less|gentl|small|subtle/.test(t)) put(p, 'strength', clamp(p.strength - 25, 20, 180), 'Strength', pc);
+    for (const [r, v] of [[/bounc/, 'bouncy'], [/snap/, 'snappy'], [/smooth|soft/, 'soft']]) if (r.test(t)) put(p, 'ease', v, 'Feel', x => x);
+    if (/repeat|loop/.test(t) && !p.loop) { p.loop = true; p.b = +(p.len + p.hold).toFixed(1); did.push('Repeat <b>on</b>'); hot.add('loop'); }
+    fixLoop(p, hist[hi]);
+  } else if (c.kind === 'effect') {
+    const x = c.fx; if (/heav|more/.test(t)) put(x, 'amount', clamp(x.amount + 18, 5, 80), 'Amount', v => v); if (/less|fewer|light/.test(t)) put(x, 'amount', clamp(x.amount - 14, 5, 80), 'Amount', v => v);
+    if (/wide/.test(t)) put(x, 'spread', 120, 'Width', pc); if (/narrow/.test(t)) put(x, 'spread', 50, 'Width', pc); if (/slow/.test(t)) put(x, 'fall', clamp(x.fall - 30, 40, 200), 'Fall speed', pc); if (/fast/.test(t)) put(x, 'fall', clamp(x.fall + 30, 40, 200), 'Fall speed', pc);
+  } else if (c.kind === 'sequence') {
+    const b = doc.seq.blocks.find(b => /coin/.test(t) ? b.clip === 'coin-shower' : /sign/.test(t) ? b.el === 'sign' : /bruno/.test(t) ? b.el === 'bruno' : b.id === S.blk);
+    if (b && /later|delay|earl|sooner/.test(t)) { put(b, 'at', clamp(+(b.at + (/earl|sooner/.test(t) ? -.4 : .4)).toFixed(2), 0, doc.seq.len - .3), `${EL[b.el].name}, ${clip(b.el, b.clip).name}, starts`, v => v.toFixed(2) + ' s', 'b-at'); S.blk = b.id; }
+  } else if (c.kind === 'frames' && /few|less/.test(t)) put(c, 'count', 6, 'Pictures', v => v), c.size = +(c.size * .75).toFixed(1);
+  if (c.where) { const p = PLACES.find(p => t.includes(p.name.toLowerCase())) || (/hive/.test(t) ? PLACE.hive : /\bpot\b/.test(t) ? PLACE.pot : /everywhere/.test(t) ? PLACE.screen : null); if (p) put(c, 'where', p.id, whereWord(c), v => esc(low(PLACE[v].name))); }
+  if (did.length) { S.hot = hot; commit(); LOG[key].push({ who: 'chg', chat: 1, text: did.join('<br>'), h: hi }); S.t = 0; }
+  else LOG[key].at(-1).h = hi, delete LOG[key].at(-1).fresh, LOG[key].push({ who: 'ani', text: `This mockup only knows a few phrases, ${c.where ? 'such as “heavier”, “slower” or “from the honey pot”' : 'such as “slow the wings down”, “hold it longer”, “stronger” or “bouncier”'}. ${SIM}`, h: hi });
+  S.draft = ''; render(); setTimeout(() => S.hot = new Set(), 2500);
+}
+function fixLoop(p, before) { const T = +(p.len + p.hold).toFixed(1), o = before && JSON.parse(before).clips[S.el].find(c => c.id === S.clip)?.p; if (o && Math.abs(o.b - (o.len + o.hold)) < .06 || p.b > T) p.b = T; if (p.a > p.b - .2) p.a = Math.max(0, +(p.b - .2).toFixed(1)); }
+
+// ---------- rendering and input ----------
+function render() {
+  const a = document.activeElement, k = a && a.closest('.app') && (a.id ? '#' + a.id : a.dataset.joint ? `[data-joint="${a.dataset.joint}"]` : a.dataset.drag ? `[data-drag="${a.dataset.drag}"]` : a.dataset.act ? `[data-act="${a.dataset.act}"]${a.dataset.id !== undefined ? `[data-id="${CSS.escape(a.dataset.id)}"]` : ''}` : ''), host = a && a.closest('#top,#rail,#sbar,#moments,#strip,#panel,#hits');
+  const app = $('#app'); app.classList.toggle('solo', S.solo); app.classList.toggle('nomarks', !S.marks || S.view === 'clip' || S.view === 'make' || !!S.moment && S.moment !== 'idle' && !S.mdone);
+  const figless = S.solo && !EL[S.el].fig; $('#solo').hidden = !S.solo; $('#solo').style.pointerEvents = figless ? 'none' : ''; $('#wrap').style.display = S.solo && !figless ? 'none' : ''; if (scene) { scene.style.visibility = figless ? 'hidden' : ''; } 
+  top_(); rail(); sbar(); hits(); $('#hits').hidden = S.solo; momentsBar(); strip(); panel(); proto();
+  if (k && host) { const n = (document.getElementById(host.id) || document).querySelector(k) || (host.id !== 'hits' && $('#panel h2')); if (n && document.activeElement === document.body) { if (n.tagName === 'H2') n.tabIndex = -1; n.focus({ preventScroll: true }); } }
+}
+function proto() {
+  history.replaceState(null, '', `#${S.st}${S.sub ? '-' + encodeURIComponent(S.sub) : ''}`);
+  $('#p-state').innerHTML = Object.entries(STATES).map(([v, n]) => `<button data-act="go" data-id="${v}" aria-pressed="${S.st === v}" title="${n}">${v} <span class="long">${n}</span></button>`).join(''); const on = $('#p-state [aria-pressed=true]'); let ps = on.parentElement; while (ps && !(ps.scrollWidth > ps.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(ps).overflowX))) ps = ps.parentElement; if (ps && ps !== document.documentElement && ps !== document.body) ps.scrollLeft += on.getBoundingClientRect().left - ps.getBoundingClientRect().left - 60;
+  const s = SUBS[S.st]; $('#p-sub').hidden = !s; $('#p-sub').innerHTML = (s || []).map(([v, n]) => `<button data-act="sub" data-id="${v}" aria-pressed="${S.sub === v}">${n}</button>`).join('');
+  $('#p-note').innerHTML = NOTES[S.st];
+}
+const open = (el, c) => { S.pick = false; S.cutStep = 'ask'; S.el = el; S.clip = c; S.view = 'clip'; S.moment = null; S.t = 0; S.hot = new Set(); genRun++; if (clip().state === 'suggested') return openMake(el, c); if (clip().state === 'cut') { S.solo = true; S.cutStep = 'ask'; S.cutShow = 'cut'; S.bones = S.parts = false; } if (S.solo) buildSolo(); };
+const select = id => { S.pick = false; S.cutStep = 'ask'; S.el = id; S.clip = null; S.view = id ? 'element' : 'scene'; if (!id) S.solo = false; S.moment = null; S.rail = false; genRun++; if (S.solo) buildSolo(); };
+function moment(id) { S.pick = false; if (S.view === 'review' && id !== 'clip') S.view = 'scene', S.solo = false, S.el = null; if (S.cutStep !== 'ask' && id !== 'clip') { S.cutStep = 'ask'; if (S.solo) buildSolo(); } S.moment = id === 'clip' ? null : id; if (id === 'clip') S.t = 0; S.mt = 0; S.mdone = false; seen = ''; if (id !== 'idle') S.playing = true; if (S.solo && !EL[S.el].fig) S.solo = false; }
+function go(st, sub) {
+  reset(); S.st = st; S.sub = (SUBS[st] || []).some(x => x[0] === sub) ? sub : (SUBS[st] ? { C: 'done', D: 'before', E: 'ask', F: 'coins', H: 'win', I: 'list' }[st] : null);
+  if (st === 'B') select('bee'); if (st === 'C') openMake('bee', 'anticipate', S.sub);
+  if (st === 'D') { open('bee', 'win'); clip().p.loop = true; clip().p.a = .9; hist = [JSON.stringify(doc)]; if (S.sub === 'after') say('Slow the wings down and hold the last pose longer'); else S.draft = 'Slow the wings down and hold the last pose longer'; }
+  if (st === 'E') { if (S.sub === 'bones') { select('bruno'); S.solo = S.bones = true; S.parts = true; doc.cut = true; doc.strip = false; const w = clip('bruno', 'wave'); w.state = 'made'; w.move = 'wave'; w.size = 2.8; hist = [JSON.stringify(doc)]; buildSolo(); } else { open('bruno', 'wave'); if (['neutral', 'parts', 'fixed'].includes(S.sub)) { if (S.sub === 'fixed') { sampleMark(); applyMarks(); } else S.cutStep = S.sub; buildSolo(); } if (S.sub === 'approved') { doc.strip = false; approve(0); } } }
+  if (st === 'I') { doc.art = { hive: 'refit', bruno: 'look' }; doc.rev = 19; hist = [JSON.stringify(doc)]; if (S.sub === 'look') review(); if (S.sub === 'done') ACT['art-ok'](); }
+  if (st === 'F') open('scene', S.sub === 'sparkle' ? 'sparkle' : 'coin-shower'); if (st === 'G') open('scene', 'big-win'); if (st === 'H') moment(S.sub);
+  render(); scrollTo(0, 0);
+}
+function approve(neutral) { const w = clip('bruno', 'wave'); doc.cut = true; doc.neutral = neutral; w.state = 'made'; w.move = 'wave'; w.size = 2.8; S.cutStep = 'ask'; S.t = 0; (LOG['bruno/wave'] ||= []).push({ who: 'you', text: 'A big friendly wave', h: hi + 1, fresh: 1 }); if (neutral) doc.rev++, doc.strip = false; commit(neutral ? `Replaced Bruno's picture. Adds <b>${kb(PATCH)}</b>` : `Cut out the right arm. Adds <b>${kb(PATCH)}</b>`, 'bruno/wave'); buildSolo(); toast(neutral ? 'Bruno’s picture is replaced in Scenaria and the game. The old one is kept' : `Arm cut out. The game is now ${mb(total())} MB`); }
+
+const ACT = {
+  go: d => go(d.id), sub: d => go(S.st, d.id), reset: () => { go('A'); }, undo: () => step(-1), redo: () => step(1),
+  sel: d => select(d.id), none: () => select(null), element: () => { S.pick = false; S.cutStep = 'ask'; S.view = 'element'; S.clip = null; genRun++; if (S.solo) buildSolo(); }, open: d => { const [e, c] = d.id.split('/'); open(e, c); }, make: d => { const [e, c] = d.id.split('/'); openMake(e, c); if (S.solo) buildSolo(); },
+  filter: d => S.filter = d.id, rail: () => S.rail = !S.rail, marks: () => S.marks = !S.marks, play: () => { S.playing = !S.playing; if (S.playing && S.mdone) { S.mt = 0; S.mdone = false; } },
+  scene: () => { S.solo = S.bones = S.parts = false; }, solo: () => { S.solo = !S.solo; if (S.solo) buildSolo(); }, bones: () => { S.bones = !S.bones; buildSolo(); }, parts: () => { S.parts = !S.parts; buildSolo(); }, rig: () => { S.solo = S.bones = S.parts = true; buildSolo(); if (phone.matches) scrollTo(0, 0); },
+  moment: d => moment(d.id), download: () => { select(null); if (phone.matches) setTimeout(() => $('#panel .sec:nth-of-type(2)').scrollIntoView({ block: 'center' })); },
+  pick: d => { S.gen.name = $('#g-name').value; S.gen.text = d.id; }, cand: d => { S.gen.sel = +d.id; S.t = 0; }, stopgen: () => { genRun++; S.gen.phase = 'prompt'; S.gen.cands = []; },
+  retry: d => { const c = S.gen.cands[d.id], g = S.gen; c.ready = false; c.note = 'Trying again'; setTimeout(() => { if (S.gen === g && S.view === 'make') { c.ready = c.ok = true; render(); } }, 1800); },
+  use: () => { const g = S.gen, c = g.cands[g.sel], id = (g.name || 'clip').trim().replace(/ /g, '-'), L = doc.clips[S.el], i = L.findIndex(x => x.id === (g.target || id)), n = c.fx ? made(g.name || 'clip', 'effect', c.size, null, c.p, { fx: { ...c.fx }, where: 'screen' }) : made(g.name || 'clip', 'movement', c.size, c.move, { ...c.p, b: c.p.len }); const before = total(); i >= 0 ? L[i] = n : L.push(n); (LOG[S.el + '/' + n.id] ||= []).push({ who: 'you', text: g.text || 'A new motion', h: hi + 1, fresh: 1 }); commit(`Picked <b>${esc(c.name)}</b>`, S.el + '/' + n.id); S.clip = n.id; S.view = 'clip'; S.t = 0; toast(`${EL[S.el].name} · ${n.name} added ${kb(total() - before)}. The game is now ${mb(total())} MB`); },
+  say: d => say(d.id), ease: d => { const p = clip().p, a = p.ease; if (a === d.id) return; p.ease = d.id; commit(`Feel <b>${a}</b> to <b>${d.id}</b>`); }, loop: () => { const p = clip().p; p.loop = !p.loop; if (p.loop) { p.a = 0; p.b = +(p.len + p.hold).toFixed(1); } commit(`Repeat <b>${p.loop ? 'on' : 'off'}</b>`); }, droppart: () => { const p = clip().p, n = p.part.name; p.part = null; commit(`${n} speed <b>back to normal</b>`); },
+  pic: d => { const x = clip().fx, a = x.picture; if (a === d.id) return; x.picture = d.id; commit(`Picture <b>${a}</b> to <b>${d.id}</b>`); },
+  'pick-on': () => { S.pick = !S.pick; S.solo = false; S.moment = null; if (phone.matches) scrollTo(0, 0); }, pickoff: () => { S.pick = false; }, place: d => S.pick === 'example' ? setSample(d.id) : setWhere(d.id), 'cut-back': () => { if (clip().state === 'cut') ACT.cutstep({ id: 'ask' }); else ACT.element(); }, 'pick-ex': () => { S.pick = 'example'; S.solo = false; S.moment = null; if (phone.matches) scrollTo(0, 0); },
+  'fix-parts': () => { S.el = 'bruno'; S.clip = 'wave'; S.view = 'clip'; S.cutStep = 'parts'; S.solo = true; S.bones = S.parts = false; S.strokes = []; buildSolo(); if (phone.matches) scrollTo(0, 0); },
+  part: d => { S.part = d.id; }, 'mk-undo': () => { S.strokes.pop(); }, 'mk-clear': () => { S.strokes = []; }, 'mk-try': () => sampleMark(), 'mk-apply': () => applyMarks(), fixshow: d => { S.fix = d.id; S.t = 0; },
+  swap: () => { const a = $('#sw-a').value, b = $('#sw-b').value; if (a === b) return toast('Choose two different parts'); const n = doc.names, x = n[a]; n[a] = n[b]; n[b] = x; commit(`Swapped the names <b>${esc(n[b])}</b> and <b>${esc(n[a])}</b>`, 'bruno/wave'); buildSolo(); toast('Names swapped. Clips follow the names, so the other part moves now'); },
+  redraw: d => { S.redraw = +d.id; buildSolo(); }, 'old-pic': () => { const w = clip('bruno', 'wave'); doc.neutral = 0; doc.cut = false; doc.strip = true; doc.rev++; w.state = 'cut'; w.move = 'waveBend'; w.p = P0({ len: 2.4, ease: 'even' }); commit('Brought back the old picture', 'bruno/wave'); if (S.solo) buildSolo(); toast('Bruno’s old picture is back in Scenaria and the game. wave needs a cut again'); },
+  review: () => review(), revclip: d => { S.rev = d.id; S.g = 0; buildSolo(); }, 'art-ok': () => { doc.art.bruno = 'accepted'; commit('Accepted the new picture', 'bruno/cheer'); S.solo = false; select('bruno'); toast('The game now uses the new Bruno, with his 2 clips'); }, 'art-keep': () => { doc.art.bruno = 'kept'; commit('Kept the previous picture', 'bruno/cheer'); S.solo = false; select('bruno'); toast('The game keeps the previous Bruno. The new one waits here'); },
+  blk: d => S.blk = d.id, rmblk: () => { doc.seq.blocks = doc.seq.blocks.filter(b => b.id !== S.blk); S.blk = null; commit('Removed a block'); }, addblk: () => { const id = 'b' + Date.now(); doc.seq.blocks.push({ id, el: 'jar', clip: 'win', at: 2.4, len: 1.2 }); S.blk = id; commit('Added <b>Honey jar · win</b>'); }, addmark: () => { const n = 'marker ' + (doc.seq.marks.length + 1); doc.seq.marks.push({ id: n, at: 2.5 }); commit(`Added <b>${n}</b>`); },
+  cutshow: d => { S.cutShow = d.id; S.t = 0; }, cutstep: d => { S.cutStep = d.id; S.bones = S.parts = false; S.t = 0; buildSolo(); }, 'cut-ok': () => approve(0), 'neutral-ok': () => approve(S.redraw), 'cut-no': () => { const w = clip('bruno', 'wave'); w.state = 'made'; w.size = 1.9; commit('Kept <b>bending only</b>'); toast('Kept as a bend. You can ask for the cut again later'); },
+};
+document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (!b || b.disabled) return; if (dragged) { dragged = false; return; } ACT[b.dataset.act](b.dataset); if (!['undo', 'redo', 'go', 'sub', 'reset', 'say'].includes(b.dataset.act)) render(); });
+document.addEventListener('submit', e => { e.preventDefault(); if (e.target.dataset.form === 'chat') say($('#say').value); else if (e.target.dataset.form === 'find') { findPart($('#find').value); render(); } else { const g = S.gen; g.name = $('#g-name').value.trim(); g.text = $('#g-text').value; g.phase = 'wait'; g.sel = null; g.cands = CANDS(); if (S.st === 'C') S.sub = 'wait'; runGen(); render(); } });
+// sliders: live while dragging, one undo step when released
+let from = null;
+const target = k => { const c = clip(); return k === 'loose' ? [S, 'loose'] : k === 'part' ? [c.p.part, 'speed', .01] : k.startsWith('b-') ? [doc.seq.blocks.find(b => b.id === S.blk), k.slice(2)] : k === 'fps' || k === 'count' ? [c, k] : c.fx && k in c.fx ? [c.fx, k] : [c.p, k]; };
+document.addEventListener('input', e => { const k = e.target.dataset.set; if (e.target.id === 'say') S.draft = e.target.value; if (e.target.id === 'brush') { S.brush = +e.target.value; $('#o-brush').textContent = S.brush + ' px'; } if (e.target.id === 'find') S.find = e.target.value; if (!k) return; const [o, f, m = 1] = target(k); from ??= $('#o-' + k).textContent; o[f] = +e.target.value * m; const v = +e.target.value, c = clip(); if (k === 'len' || k === 'hold') { if (c.kind === 'movement') fixLoop(c.p, hist[hi]); } if (k === 'count') c.size = +(1.4 * v).toFixed(1);
+  $('#o-' + k).textContent = k === 'loose' ? (v < 3 ? 'Tight' : v > 7 ? 'Loose' : 'Normal') : (['len', 'hold', 'b-len'].includes(k) ? v.toFixed(1) : k === 'b-at' ? v.toFixed(2) : v) + e.target.dataset.unit; if (k !== 'loose') strip(); });
+document.addEventListener('change', e => { if (e.target.id === 'where') return setWhere(e.target.value); if (e.target.id === 'sample') return setSample(e.target.value); if (e.target.id === 'brush') return render(); const k = e.target.dataset.set; if (!k || k === 'loose') { from = null; return; } const to = $('#o-' + k).textContent; if (from !== null && from !== to) commit(`${e.target.dataset.label} <b>${from}</b> to <b>${to}</b>`); from = null; render(); });
+// dragging loop ends, blocks, markers and joints; arrow keys do the same
+let drag = null, dragged = false;
+const setDrag = (id, v) => { v = Math.round(v * 20) / 20; if (id === 'a' || id === 'b') { const p = clip().p, T = +(p.len + p.hold).toFixed(1); v = Math.round(v * 10) / 10; p[id] = id === 'a' ? clamp(v, 0, p.b - .2) : clamp(v, p.a + .2, T); return `Repeat <b>${p.a.toFixed(1)}</b> to <b>${p.b.toFixed(1)} s</b>`; }
+  const [t, i] = id.split(':'), q = doc.seq; if (t === 'blk') { const b = q.blocks.find(x => x.id === i); const m = q.marks.find(m => Math.abs(m.at - v) < .08); b.at = clamp(m && drag ? m.at : v, 0, q.len - .3); S.blk = i; return `${EL[b.el].name} starts at <b>${b.at.toFixed(2)} s</b>`; } const m = q.marks.find(x => x.id === i); m.at = clamp(v, 0, q.len); return `Marker ${i} at <b>${m.at.toFixed(2)} s</b>`; };
+const getDrag = id => { if (id === 'a' || id === 'b') return clip().p[id]; const [t, i] = id.split(':'); return (t === 'blk' ? doc.seq.blocks : doc.seq.marks).find(x => x.id === i).at; };
+document.addEventListener('pointerdown', e => { dragged = false; const sv = e.target.closest('#solo.brushing svg'); if (sv && !e.target.closest('[data-joint]') && e.button === 0) { drag = { brush: { part: S.part, size: S.brush, pts: [toFig(sv, e)] }, sv }; S.strokes.push(drag.brush); drawStrokes(); e.preventDefault(); return; } const j = e.target.closest('[data-joint]'), h = e.target.closest('[data-drag]'); if (j) { const m = j.ownerSVGElement.getScreenCTM(); drag = { j: j.dataset.joint, x: e.clientX, y: e.clientY, k: 1 / m.a, o: doc.joints[j.dataset.joint] || [0, 0] }; e.preventDefault(); } else if (h) { const r = $('#track').getBoundingClientRect(); drag = { id: h.dataset.drag, x: e.clientX, v: getDrag(h.dataset.drag), k: +$('#track').dataset.d / r.width }; } });
+document.addEventListener('pointermove', e => { if (!drag) return; if (drag.brush) { drag.brush.pts.push(toFig(drag.sv, e)); drawStrokes(); return; } if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - (drag.y ?? e.clientY)) > 3) dragged = true; if (!dragged) return; if (drag.j) { doc.joints[drag.j] = [drag.o[0] + (e.clientX - drag.x) * drag.k, drag.o[1] + (e.clientY - drag.y) * drag.k]; buildSolo(); } else { drag.log = setDrag(drag.id, drag.v + (e.clientX - drag.x) * drag.k); strip(); } });
+document.addEventListener('pointerup', () => { if (!drag) return; if (drag.brush) { drag = null; render(); return; } if (dragged) { drag.j ? commit() : commit(drag.log); if (drag.j) toast('Joint moved. Every clip on this picture was checked again (simulated)'); render(); setTimeout(() => dragged = false); } drag = null; });
+document.addEventListener('pointercancel', () => { if (drag?.brush) { S.strokes.pop(); drag = null; render(); return; } if (drag && dragged) { doc = JSON.parse(hist[hi]); if (S.solo) buildSolo(); render(); } drag = null; dragged = false; });
+document.addEventListener('keydown', e => {
+  const f = e.target.matches('input:not([type=range]),textarea,select');
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !f) { e.preventDefault(); return step(e.shiftKey ? 1 : -1); }
+  const j = e.target.closest('[data-joint]'), h = e.target.closest('[data-drag]'), d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+  if (d && j) { const o = doc.joints[j.dataset.joint] || [0, 0]; doc.joints[j.dataset.joint] = [o[0] + d[0] * 3, o[1] + d[1] * 3]; commit(); buildSolo(); render(); $(`[data-joint="${j.dataset.joint}"]`).focus(); return e.preventDefault(); }
+  if (d && h) { commit(setDrag(h.dataset.drag, getDrag(h.dataset.drag) + (d[0] - d[1]) * (h.dataset.drag.length > 1 ? .05 : .1))); render(); return e.preventDefault(); }
+  if (e.key === 'Escape' && !f) { if (S.pick) S.pick = false; else if (S.view === 'clip' && S.cutStep !== 'ask') ACT.cutstep({ id: 'ask' }); else if (S.view === 'review') select(null); else if (S.solo) ACT.scene(); else if (S.view === 'clip' || S.view === 'make') ACT.element(); else select(null); render(); }
+});
+reduced.addEventListener('change', () => { S.playing = !reduced.matches; render(); });
+
+reset(); buildScene();
+// a link opens a state and step: #E-parts, #F-sparkle. Endings from earlier revisions (@1, ~2) are ignored
+const follow = () => { const m = decodeURIComponent(location.hash).match(/^#([A-I])?(?:-([\w ]+))?(?:[@~]\d)*$/) || []; go(m[1] || 'A', m[2]); };
+addEventListener('hashchange', follow); follow();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

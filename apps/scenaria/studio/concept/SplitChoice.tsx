@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { SplitMethod, splitMethodText, type MethodStatus } from '../../../../libs/scenaria/splits/saved.ts';
 
 /** The ways this app can split a concept. A hosted app has none. */
@@ -34,6 +34,7 @@ export function SplitChoice({ splits: { fixed, last, again }, choice: { methods,
   splits: Splits; choice: ReturnType<typeof useSplitChoice>;
 }) {
   const [work, first] = again ? ['split', again] as const : ['build', 'combined'] as const;
+  const prefix = useId();
   const note = !methods ? 'Checking which models are installed…'
     : !method || missing(method) ? `The ${work} can’t start until what’s missing is installed. Then open this again.`
     : methods.some(({ status }) => status === 'unknown')
@@ -46,12 +47,12 @@ export function SplitChoice({ splits: { fixed, last, again }, choice: { methods,
       const { name, description } = splitMethodText[option];
       const found = missing(option);
       return <label key={option}>
-        <input type="radio" name="split-method" value={option} checked={option === method}
-          disabled={!methods || found !== undefined || (fixed !== undefined && option !== fixed)} aria-labelledby={'cr-split-name-' + option}
-          aria-describedby={'cr-split-' + option}
+        <input type="radio" name={prefix} value={option} checked={option === method}
+          disabled={!methods || found !== undefined || (fixed !== undefined && option !== fixed)} aria-labelledby={`${prefix}-${option}`}
+          aria-describedby={`${prefix}-${option}-about`}
           onChange={() => pick(option)} />
-        <strong id={'cr-split-name-' + option}>{name}</strong>
-        <span id={'cr-split-' + option}>
+        <strong id={`${prefix}-${option}`}>{name}</strong>
+        <span id={`${prefix}-${option}-about`}>
           {description}{option === last && ' Used in the last build.'}{option === again && ' In use now.'}
           {found?.status === 'missing' && <em>{found.reason}</em>}
         </span>

@@ -144,12 +144,9 @@ test('empty Desktop trial builds independent artwork and keeps one material resu
   expect(hidden.layouts.landscape.placements.left?.visible).toBe(false);
   expect(await sample(hidden, 260)).toEqual(themes[0].plate);
   for (let i = 0; i < 2; i++) {
-    const receipt = page.waitForResponse(response => response.url().endsWith('/scene/commands') && response.ok())
-      .then(async response => SceneBody.parse(await response.json()).scene.revisionId);
-    const reread = page.waitForResponse(async response => response.url().endsWith('/scene') && response.ok() &&
-      SceneBody.safeParse(await response.json()).data?.scene.revisionId === await receipt);
+    const receipt = page.waitForResponse(response => response.url().endsWith('/scene/commands') && response.ok());
     await button('Undo').click();
-    await reread;
+    await receipt;
     await saved();
   }
   const before = await scene();
@@ -255,6 +252,7 @@ test('empty Desktop trial builds independent artwork and keeps one material resu
     }
     const response = await route.fetch();
     await page.evaluate(() => window.dispatchEvent(new Event('release-test-revision')));
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
     await reading.promise;
     const payload: unknown = await response.json();
     await route.fulfill({ status: response.status(), json: payload });
