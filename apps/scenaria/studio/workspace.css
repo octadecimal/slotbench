@@ -150,7 +150,7 @@ body:has(.scenaria) { margin: 0; }
   background: var(--raised);
   box-shadow: inset 2px 0 var(--accent);
 }
-.layer-mark { width: 10px; height: 10px; border: 1px solid var(--muted); border-radius: 3px; }
+.layer-mark { width: 10px; height: 10px; border: 1px solid var(--muted); border-radius: var(--radius-swatch); }
 .layer-mark.reels { border-radius: 0; background: linear-gradient(90deg, transparent 40%, var(--muted) 45% 55%, transparent 60%); }
 .layer-mark.prop { transform: rotate(45deg) scale(.8); }
 .layer-mark.background { background: var(--line-strong); }

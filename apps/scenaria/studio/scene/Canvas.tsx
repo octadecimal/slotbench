@@ -1,3 +1,5 @@
+import { chipClassName, Dot } from '@slotbench/ui/chip';
+import { MenuKey } from '@slotbench/ui/menu';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import { flushSync } from 'react-dom';
 import type { BuiltScene, Placement, Point } from '../../../../libs/scenaria/contracts/index.ts';
@@ -235,9 +237,9 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
   const splitStyle: CSSProperties & { '--split': string } = { '--split': split + '%' };
   return <>
     <div className="workbench-scene-status">
-      <strong className={inspection ? 'preview' : ''}>{inspection?.previewStatus ?? label}</strong>
+      <strong className={chipClassName({ className: inspection ? 'preview' : undefined })}><Dot />{inspection?.previewStatus ?? label}</strong>
       {cancelled ? <FieldError id={id + '-drag'}>Drag cancelled. Try again.</FieldError>
-        : inspection?.previewStatus ? <Button onClick={exitInspection} className="comparison-return">Return to current scene <kbd>Esc</kbd></Button>
+        : inspection?.previewStatus ? <Button onClick={exitInspection} className="comparison-return">Return to current scene <MenuKey>Esc</MenuKey></Button>
         : <span>{selection ? selection.name + (!inspection && !before && !isolate && currentArtwork
           ? ' · ' + currentArtwork + ' in scene' : ' selected') : 'Nothing selected'}</span>}
       <span className="workbench-dimensions">Landscape · {layout.size.width.toLocaleString('en-US')} × {layout.size.height.toLocaleString('en-US')}</span>

@@ -13,7 +13,8 @@ import './live.css';
 
 type Props = Access & {
   offline: boolean; refresh: () => Promise<void>; sceneUpdates: SceneUpdates;
-  snapshot: JobSnapshot; current: Concepts['current']; status: ReactNode; chat: ReactNode;
+  snapshot: JobSnapshot; current: Concepts['current']; status: ReactNode;
+  tours?: ReactNode; accountControls?: ReactNode | { bar: ReactNode; menu: ReactNode }; chat: ReactNode;
   projectInfo: (action: ReactNode, includeComparisons?: boolean) => ReactNode; editPlan: ReactNode;
   loadMethods: LiveSceneProps['loadMethods'];
   pictures: Pictures;
