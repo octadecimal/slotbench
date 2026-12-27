@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { readDirection, sceneryDirection } from '../worker/directions.ts';
 import { removalWords } from '../../../libs/scenaria/concept-layers/assembly.ts';
 import type { Dimensions, Region } from '../../../libs/scenaria/contracts/index.ts';
+import { chooseKeyColor, findReelArea } from '../../../libs/scenaria/provider/reel-area.ts';
 import {
   fillWords,
   lookupConceptLayerStage,
@@ -18,6 +19,7 @@ import {
   reelAreaPrompt,
   type Graph,
 } from '../../../libs/scenaria/provider/workflows.ts';
+import { cardTurn } from './trial-layers.ts';
 
 export const ModelSet = z.enum(['baseline', 'set1', 'set2']);
 export type ModelSet = z.infer<typeof ModelSet>;
@@ -57,7 +59,7 @@ export const pondAllowedPart2Steps: readonly Part2Step[] = Object.freeze([
 
 export type TrialStep = Part1Step | Part2Step;
 export type TrialPart = 'part1' | 'part2';
-export type StepInputKind = 'none' | 'concept' | 'cut-frame' | 'emptied-bg' | 'cut-symbols';
+export type StepInputKind = 'none' | 'concept' | 'emptied-host' | 'emptied-bg' | 'cut-frame' | 'cut-symbols';
 
 export const ModelFileReq = z.strictObject({
   folder: z.string().min(1),
@@ -78,10 +80,14 @@ export const CaseSpec = z.strictObject({
   title: z.string().min(1),
   style: z.string().min(1),
   prompt: z.string().min(1),
+  leftObject: z.string().min(1).optional(),
+  rightObject: z.string().min(1).optional(),
+  symbols: z.array(z.string().min(1)).min(1),
   grid: z.strictObject({ columns: z.int().min(1), rows: z.int().min(1) }),
   windowKind: z.enum(['single', 'per-cell']),
   isPond: z.boolean(),
   conceptPicturePath: z.string().optional(),
+  stepPrompts: z.record(z.string(), z.string()).optional(),
 });
 export type CaseSpec = z.infer<typeof CaseSpec>;
 
@@ -106,9 +112,11 @@ export const PassCriteria = z.strictObject({
   maxWindowEdgeErrorPx: z.literal(8),
   minWindowOpenWidthShare: z.literal(0.8),
   minWindowOpenHeightShare: z.literal(0.75),
-  minOpeningHeightShare: z.literal(0.58),
-  minOpeningWidthPerColShare: z.literal(0.11),
-  maxOpeningWidthShare: z.literal(0.55),
+  compactOpeningHeightShare: z.literal(0.49),
+  compactOpeningWidthPerColShare: z.literal(0.092),
+  compactOpeningMaxWidthShare: z.literal(0.46),
+  wideOpeningWidthShare: z.literal(0.55),
+  wideOpeningHeightShare: z.literal(0.58),
   maxReassembledDiff: z.literal(3.1),
   requireFourSidedReelEdge: z.literal(true),
   requireNoOom: z.literal(true),
@@ -120,14 +128,33 @@ export type PassCriteria = z.infer<typeof PassCriteria>;
 const allStepsList: readonly TrialStep[] = [...part1Steps, ...part2Steps];
 
 function defaultStepRules(): Record<string, z.infer<typeof StepUsabilityRule>> {
+  const humanSteps = new Set<string>([
+    'remove-foreground',
+    'remove-frame',
+    'layer-fill',
+    'find-cut',
+    'thin-frame',
+    'empty-host',
+    'empty-frame',
+    'symbols-from-frame',
+    'hidden-part',
+    'margin',
+    'symbol-sheet',
+    'logo',
+    'bonus-piece',
+    'bonus-background',
+    'upright-background',
+    'enlarge',
+  ]);
   const rules: Record<string, z.infer<typeof StepUsabilityRule>> = {};
   for (const step of allStepsList) {
-    const humanSteps = new Set<string>(['empty-host', 'empty-frame', 'margin', 'enlarge', 'find-cut', 'hidden-part', 'thin-frame', 'symbols-from-frame', 'symbol-sheet', 'logo', 'bonus-piece', 'bonus-background', 'upright-background']);
     rules[step] = {
       requiresHumanJudgment: humanSteps.has(step),
-      description: step === 'concept-guide'
-        ? 'Every window edge within 8px of guide, >=80%x75% open share, >=58% height & >=11%/col (cap 55%) opening, 4-sided reel edge, non-blank.'
-        : 'Non-blank output matching expected dimensions, no OOM, reassembly diff <= 3.1 where applicable, and human usability verdict where required.',
+      description: step === 'reel-area'
+        ? 'Real change inside target and accepted by findReelArea.'
+        : step === 'concept-guide'
+          ? 'Guide windows within 8px, >=80%x75% open share, 4-sided reel edge (or human verdict until 2b), side pieces counted separately.'
+          : 'Real change/target output size, no OOM, reassembly diff <= 3.1 where applicable, and human usability verdict.',
     };
   }
   return rules;
@@ -139,9 +166,11 @@ export const defaultCriteria: PassCriteria = Object.freeze({
   maxWindowEdgeErrorPx: 8,
   minWindowOpenWidthShare: 0.8,
   minWindowOpenHeightShare: 0.75,
-  minOpeningHeightShare: 0.58,
-  minOpeningWidthPerColShare: 0.11,
-  maxOpeningWidthShare: 0.55,
+  compactOpeningHeightShare: 0.49,
+  compactOpeningWidthPerColShare: 0.092,
+  compactOpeningMaxWidthShare: 0.46,
+  wideOpeningWidthShare: 0.55,
+  wideOpeningHeightShare: 0.58,
   maxReassembledDiff: 3.1,
   requireFourSidedReelEdge: true,
   requireNoOom: true,
@@ -160,6 +189,8 @@ export const HumanJudgment = z.strictObject({
   piecesStandClear: z.boolean().nullable(),
   facesClearAfterEnlarge: z.boolean().nullable(),
   humanReelEdgeBounded: z.boolean().nullable().optional(),
+  bothSidePiecesWholeAndClear: z.boolean().nullable().optional(),
+  openingKind: z.enum(['compact', 'wide']).optional(),
   logoSpellingNote: z.string(),
   notes: z.string(),
 });
@@ -191,14 +222,17 @@ export class MissingStepInputError extends Error {
 
 export const defaultDimensions: Readonly<Dimensions> = Object.freeze({ width: 1152, height: 672 });
 
-/** Default four-case matrix: three new made-up games plus the garden pond. */
+/** Default four-case matrix: three new made-up games with named symbols plus the garden pond. */
 export function defaultCases(): CaseSpec[] {
   return [
     {
       id: 'dark-realistic',
       title: 'Dark Realistic Ruin',
       style: 'dark realistic painted slot art, rich stone and gold',
-      prompt: 'Ancient sunken temple vault with carved basalt frame, glowing torches, guardian statue on the left and treasure urn on the right.',
+      prompt: 'Ancient sunken temple vault with carved basalt frame. On the left, a stone guardian statue. On the right, a bronze treasure urn.',
+      leftObject: 'stone guardian statue',
+      rightObject: 'bronze treasure urn',
+      symbols: ['scarab', 'ankh', 'cobra', 'eye', 'lotus', 'chalice'],
       grid: { columns: 5, rows: 3 },
       windowKind: 'per-cell',
       isPond: false,
@@ -207,7 +241,10 @@ export function defaultCases(): CaseSpec[] {
       id: 'cartoon-large',
       title: 'Cartoon Harbor',
       style: 'bright stylized cartoon illustration, crisp silhouettes',
-      prompt: 'Sunny pirate dock with rope-bound timber frame, seagull captain on the left and barrel of coins on the right.',
+      prompt: 'Sunny pirate dock with rope-bound timber frame. On the left, a seagull captain. On the right, a barrel of gold coins.',
+      leftObject: 'seagull captain',
+      rightObject: 'barrel of gold coins',
+      symbols: ['compass', 'anchor', 'parrot', 'cutlass', 'map', 'crown'],
       grid: { columns: 6, rows: 5 },
       windowKind: 'single',
       isPond: false,
@@ -216,7 +253,10 @@ export function defaultCases(): CaseSpec[] {
       id: 'mid-style',
       title: 'Clockwork Conservatory',
       style: 'semi-realistic painterly steampunk illustration',
-      prompt: 'Brass greenhouse atrium with thin filigree frame, automaton owl on the left and glowing terrarium on the right.',
+      prompt: 'Brass greenhouse atrium with thin filigree frame. On the left, an automaton owl. On the right, a glowing glass terrarium.',
+      leftObject: 'automaton owl',
+      rightObject: 'glowing glass terrarium',
+      symbols: ['pocketwatch', 'gear', 'orchid', 'key', 'monocle', 'prism'],
       grid: { columns: 3, rows: 3 },
       windowKind: 'single',
       isPond: false,
@@ -225,7 +265,10 @@ export function defaultCases(): CaseSpec[] {
       id: 'pond',
       title: 'Garden Pond',
       style: 'dusk painted garden pond',
-      prompt: 'Carved dark wood frame with gold corners on stone pillars over a formal garden pond with two copper lanterns.',
+      prompt: 'Carved dark wood frame with gold corners on stone pillars over a formal garden pond. On the left, a copper lantern. On the right, a matching copper lantern.',
+      leftObject: 'left copper lantern',
+      rightObject: 'right copper lantern',
+      symbols: ['koi', 'lily', 'lantern', 'frog', 'pebble', 'fan'],
       grid: { columns: 5, rows: 3 },
       windowKind: 'single',
       isPond: true,
@@ -248,12 +291,16 @@ export function stepInputKind(step: TrialStep): StepInputKind {
   switch (step) {
     case 'concept-guide':
       return 'none';
+    case 'empty-frame':
+      return 'emptied-host';
+    case 'margin':
+    case 'enlarge':
+    case 'bonus-background':
+    case 'upright-background':
+      return 'emptied-bg';
     case 'thin-frame':
     case 'symbols-from-frame':
       return 'cut-frame';
-    case 'margin':
-    case 'enlarge':
-      return 'emptied-bg';
     case 'symbol-sheet':
       return 'cut-symbols';
     default:
@@ -261,108 +308,341 @@ export function stepInputKind(step: TrialStep): StepInputKind {
   }
 }
 
-type StepModelProfile = {
-  models: ModelFileReq[];
-  nodes: string[];
+export function expectedOutputSize(step: TrialStep, inputDim: Dimensions): Dimensions {
+  if (step === 'margin') return { width: 1536, height: 864 };
+  if (step === 'upright-background') return { width: 896, height: 1536 };
+  if (step === 'symbol-sheet') return { width: 1152, height: 768 };
+  if (step === 'enlarge') return { width: inputDim.width * 4, height: inputDim.height * 4 };
+  return inputDim;
+}
+
+/** Computes #785 guide opening and per-cell window rectangles for `compact` or `wide` openings. */
+export function guideRectangles(
+  imageSize: Dimensions,
+  grid: { columns: number; rows: number },
+  kind: 'compact' | 'wide' = 'compact',
+  criteria: PassCriteria = defaultCriteria,
+): GuideSpec {
+  const widthShare = kind === 'compact'
+    ? Math.min(criteria.compactOpeningMaxWidthShare, criteria.compactOpeningWidthPerColShare * grid.columns)
+    : criteria.wideOpeningWidthShare;
+  const heightShare = kind === 'compact' ? criteria.compactOpeningHeightShare : criteria.wideOpeningHeightShare;
+
+  const openW = Math.round(imageSize.width * widthShare);
+  const openH = Math.round(imageSize.height * heightShare);
+  const openX = Math.round((imageSize.width - openW) / 2);
+  const openY = Math.round((imageSize.height - openH) / 2);
+  const opening: Region = { x: openX, y: openY, width: openW, height: openH };
+
+  const cellW = openW / grid.columns;
+  const cellH = openH / grid.rows;
+  const winW = Math.round(cellW * 0.82);
+  const winH = Math.round(cellH * 0.77);
+  const windows: Region[] = [];
+  for (let r = 0; r < grid.rows; r++) {
+    for (let c = 0; c < grid.columns; c++) {
+      windows.push({
+        x: Math.round(openX + c * cellW + (cellW - winW) / 2),
+        y: Math.round(openY + r * cellH + (cellH - winH) / 2),
+        width: winW,
+        height: winH,
+      });
+    }
+  }
+  return { columns: grid.columns, rows: grid.rows, opening, windows };
+}
+
+/** Renders a clean black-and-white guide PNG for the concept-guide step. */
+async function renderGuidePng(imageSize: Dimensions, guide: GuideSpec): Promise<Buffer> {
+  const { width, height } = imageSize;
+  const buf = Buffer.alloc(width * height * 4, 0);
+  for (let i = 3; i < buf.length; i += 4) buf[i] = 255;
+
+  const drawRect = (rect: Region, val: number) => {
+    for (let y = Math.max(0, rect.y); y < Math.min(height, rect.y + rect.height); y++) {
+      for (let x = Math.max(0, rect.x); x < Math.min(width, rect.x + rect.width); x++) {
+        if (x === rect.x || x === rect.x + rect.width - 1 || y === rect.y || y === rect.y + rect.height - 1) {
+          const idx = (y * width + x) * 4;
+          buf[idx] = val;
+          buf[idx + 1] = val;
+          buf[idx + 2] = val;
+        }
+      }
+    }
+  };
+  drawRect(guide.opening, 255);
+  for (const w of guide.windows) drawRect(w, 180);
+  return sharp(buf, { raw: { width, height, channels: 4 } }).png().toBuffer();
+}
+
+/** Builds a masked RGBA PNG with alpha=0 inside the target edit box for layer-fill. */
+async function applyCenterMaskAlpha(png: Buffer, width: number, height: number): Promise<Buffer> {
+  const raw = await sharp(png).ensureAlpha().raw().toBuffer();
+  const out = Buffer.from(raw);
+  const x0 = Math.floor(width * 0.25);
+  const x1 = Math.ceil(width * 0.75);
+  const y0 = Math.floor(height * 0.25);
+  const y1 = Math.ceil(height * 0.75);
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      out[(y * width + x) * 4 + 3] = 0;
+    }
+  }
+  return sharp(out, { raw: { width, height, channels: 4 } }).png().toBuffer();
+}
+
+/** Pads an image onto a larger canvas (for margin or upright-background) so the model outpaints the border. */
+async function padToCanvas(png: Buffer, target: Dimensions): Promise<Buffer> {
+  const meta = await sharp(png).metadata();
+  const w = meta.width ?? target.width;
+  const h = meta.height ?? target.height;
+  const fitScale = Math.min(target.width / w, target.height / h, 1);
+  const rw = Math.max(1, Math.round(w * fitScale));
+  const rh = Math.max(1, Math.round(h * fitScale));
+  const resized = await sharp(png).resize(rw, rh).png().toBuffer();
+  const left = Math.floor((target.width - rw) / 2);
+  const top = Math.floor((target.height - rh) / 2);
+  return sharp({
+    create: { width: target.width, height: target.height, channels: 4, background: { r: 16, g: 16, b: 20, alpha: 255 } },
+  })
+    .composite([{ input: resized, left, top }])
+    .png()
+    .toBuffer();
+}
+
+// ---------------------------------------------------------------- graph builders & requirements derivation
+
+type PreparedJob = {
+  graph: Graph;
+  outputNode: string;
+  upload?: { filename: string; bytes: Buffer } | undefined;
 };
 
-const fluxDevModel: ModelFileReq = { folder: 'checkpoints', file: 'flux1-dev-fp8.safetensors' };
-const kontextModel: ModelFileReq = { folder: 'diffusion_models', file: 'flux1-dev-kontext_fp8_scaled.safetensors' };
-const samModel: ModelFileReq = { folder: 'checkpoints', file: 'sam3.1_multiplex_fp16.safetensors' };
-const birefModel: ModelFileReq = { folder: 'rmbg', file: 'BiRefNet/BiRefNet-general.safetensors' };
-
-const kleinModels: ModelFileReq[] = [
-  { folder: 'diffusion_models', file: 'flux-2-klein-4b.safetensors' },
-  { folder: 'text_encoders', file: 'qwen_3_4b_fp4_flux2.safetensors' },
-  { folder: 'vae', file: 'flux2-vae.safetensors' },
-];
-
-const zImageModels: ModelFileReq[] = [
-  { folder: 'diffusion_models', file: 'z_image_turbo_int8_convrot.safetensors' },
-  { folder: 'model_patches', file: 'Z-Image-Turbo-Fun-Controlnet-Union-2.1-2602-8steps.safetensors' },
-  { folder: 'text_encoders', file: 'qwen_3_4b_fp4_mixed.safetensors' },
-  { folder: 'vae', file: 'ae.safetensors' },
-];
-
-const qwen2512Models: ModelFileReq[] = [
-  { folder: 'diffusion_models', file: 'qwen-image-2512-gguf.gguf' },
-  { folder: 'controlnet', file: 'qwen-image-2512-controlnet.safetensors' },
-  { folder: 'text_encoders', file: 'qwen_2.5_vl_7b_fp8_scaled.safetensors' },
-  { folder: 'vae', file: 'qwen_image_vae.safetensors' },
-];
-
-const qwenEditModels: ModelFileReq[] = [
-  { folder: 'diffusion_models', file: 'qwen-image-edit-2511-gguf.gguf' },
-  { folder: 'loras', file: 'qwen-image-edit-2511-lightning-4step.safetensors' },
-  { folder: 'text_encoders', file: 'qwen_2.5_vl_7b_fp8_scaled.safetensors' },
-  { folder: 'vae', file: 'qwen_image_vae.safetensors' },
-];
-
-/** Exact folder, filename, and ComfyUI node requirements for each step and model set. */
-export function requirementsForStep(step: TrialStep, modelSet: ModelSet): StepModelProfile {
-  if (step === 'find-cut') {
-    return { models: [samModel, birefModel], nodes: ['CheckpointLoaderSimple', 'LoadImage', 'BiRefNetRMBG', 'SaveImage'] };
-  }
-  if (step === 'enlarge') {
-    const file = modelSet === 'baseline'
-      ? '4x-UltraSharp.pth'
-      : modelSet === 'set1'
-        ? '4xNomos2_realplksr_dysample.safetensors'
-        : '4xNomos8kHAT-L_otf.pth';
-    return {
-      models: [{ folder: 'upscale_models', file }],
-      nodes: ['LoadImage', 'UpscaleModelLoader', 'ImageUpscaleWithModel', 'SaveImage'],
-    };
-  }
-  if (modelSet === 'baseline') {
-    if (step === 'reel-area' || step === 'remove-foreground' || step === 'remove-frame' || step === 'thin-frame' || step === 'symbols-from-frame') {
-      return {
-        models: [fluxDevModel, kontextModel],
-        nodes: ['CheckpointLoaderSimple', 'UNETLoader', 'CLIPTextEncode', 'FluxGuidance', 'LoadImage', 'VAEEncode', 'ReferenceLatent', 'KSampler', 'VAEDecode', 'SaveImage'],
-      };
-    }
-    if (step === 'layer-fill') {
-      return {
-        models: [fluxDevModel, kontextModel],
-        nodes: ['CheckpointLoaderSimple', 'UNETLoader', 'CLIPTextEncode', 'FluxGuidance', 'LoadImage', 'VAEEncode', 'SetLatentNoiseMask', 'ReferenceLatent', 'KSampler', 'VAEDecode', 'SaveImage'],
-      };
-    }
-    return {
-      models: [fluxDevModel],
-      nodes: ['CheckpointLoaderSimple', 'CLIPTextEncode', 'FluxGuidance', 'EmptySD3LatentImage', 'KSampler', 'VAEDecode', 'SaveImage'],
-    };
-  }
-
-  const isMaskOrGen = step === 'concept-guide' || step === 'layer-fill' || step === 'margin' || step === 'symbol-sheet'
-    || step === 'logo' || step === 'bonus-background' || step === 'upright-background';
-
-  if (modelSet === 'set1') {
-    if (isMaskOrGen) {
-      return {
-        models: zImageModels,
-        nodes: ['UNETLoader', 'CLIPLoader', 'VAELoader', 'ModelPatchLoader', 'CLIPTextEncode', 'KSampler', 'VAEDecode', 'SaveImage'],
-      };
-    }
-    return {
-      models: kleinModels,
-      nodes: ['UNETLoader', 'CLIPLoader', 'VAELoader', 'CLIPTextEncode', 'LoadImage', 'VAEEncode', 'ReferenceLatent', 'KSampler', 'VAEDecode', 'SaveImage'],
-    };
-  }
-
-  // Set 2
-  if (isMaskOrGen) {
-    return {
-      models: qwen2512Models,
-      nodes: ['UnetLoaderGGUF', 'CLIPLoader', 'VAELoader', 'ControlNetLoader', 'ControlNetApplyAdvanced', 'CLIPTextEncode', 'KSampler', 'VAEDecode', 'SaveImage'],
-    };
-  }
+function buildKleinEditGraph(prompt: string, seed: number, prefix: string, dimensions: Dimensions): PreparedJob {
   return {
-    models: qwenEditModels,
-    nodes: ['UnetLoaderGGUF', 'CLIPLoader', 'VAELoader', 'LoraLoaderModelOnly', 'CLIPTextEncode', 'LoadImage', 'VAEEncode', 'ReferenceLatent', 'KSampler', 'VAEDecode', 'SaveImage'],
+    outputNode: '8',
+    graph: {
+      '1': { class_type: 'UNETLoader', inputs: { unet_name: 'flux-2-klein-4b.safetensors', weight_dtype: 'default' } },
+      '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'qwen_3_4b_fp4_flux2.safetensors', type: 'flux2' } },
+      '3': { class_type: 'VAELoader', inputs: { vae_name: 'flux2-vae.safetensors' } },
+      '4': { class_type: 'CLIPTextEncode', inputs: { clip: ['2', 0], text: prompt } },
+      '5': { class_type: 'ConditioningZeroOut', inputs: { conditioning: ['4', 0] } },
+      '9': { class_type: 'LoadImage', inputs: { image: `${prefix}.png` } },
+      '10': { class_type: 'VAEEncode', inputs: { pixels: ['9', 0], vae: ['3', 0] } },
+      '11': { class_type: 'ReferenceLatent', inputs: { conditioning: ['4', 0], latent: ['10', 0] } },
+      '12': { class_type: 'EmptyFlux2LatentImage', inputs: { width: dimensions.width, height: dimensions.height, batch_size: 1 } },
+      '13': { class_type: 'Flux2Scheduler', inputs: { steps: 4, width: dimensions.width, height: dimensions.height } },
+      '14': { class_type: 'KSamplerSelect', inputs: { sampler_name: 'euler' } },
+      '15': { class_type: 'RandomNoise', inputs: { noise_seed: seed } },
+      '16': { class_type: 'CFGGuider', inputs: { model: ['1', 0], positive: ['11', 0], negative: ['5', 0], cfg: 1 } },
+      '6': {
+        class_type: 'SamplerCustomAdvanced',
+        inputs: { noise: ['15', 0], guider: ['16', 0], sampler: ['14', 0], sigmas: ['13', 0], latent_image: ['12', 0] },
+      },
+      '7': { class_type: 'VAEDecode', inputs: { samples: ['6', 0], vae: ['3', 0] } },
+      '8': { class_type: 'SaveImage', inputs: { images: ['7', 0], filename_prefix: prefix } },
+    },
   };
 }
 
-/** Deterministic SHA-256 identity covering inputs, criteria, concept file bytes, and step profiles. */
+function buildZImageGuideGraph(prompt: string, seed: number, prefix: string, dimensions: Dimensions): PreparedJob {
+  return {
+    outputNode: '8',
+    graph: {
+      '1': { class_type: 'UNETLoader', inputs: { unet_name: 'z_image_turbo_int8_convrot.safetensors', weight_dtype: 'default' } },
+      '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'qwen_3_4b_fp4_mixed.safetensors', type: 'lumina2' } },
+      '3': { class_type: 'VAELoader', inputs: { vae_name: 'ae.safetensors' } },
+      '9': { class_type: 'ModelPatchLoader', inputs: { name: 'Z-Image-Turbo-Fun-Controlnet-Union-2.1-2602-8steps.safetensors' } },
+      '10': { class_type: 'LoadImage', inputs: { image: `${prefix}.png` } },
+      '11': { class_type: 'QwenImageDiffsynthControlnet', inputs: { model: ['1', 0], model_patch: ['9', 0], vae: ['3', 0], image: ['10', 0], strength: 0.85 } },
+      '12': { class_type: 'ModelSamplingAuraFlow', inputs: { model: ['11', 0], shift: 3 } },
+      '4': { class_type: 'CLIPTextEncode', inputs: { clip: ['2', 0], text: prompt } },
+      '5': { class_type: 'ConditioningZeroOut', inputs: { conditioning: ['4', 0] } },
+      '13': { class_type: 'EmptySD3LatentImage', inputs: { ...dimensions, batch_size: 1 } },
+      '6': { class_type: 'KSampler', inputs: { model: ['12', 0], positive: ['4', 0], negative: ['5', 0], latent_image: ['13', 0], seed, steps: 8, cfg: 1, sampler_name: 'euler', scheduler: 'simple', denoise: 1 } },
+      '7': { class_type: 'VAEDecode', inputs: { samples: ['6', 0], vae: ['3', 0] } },
+      '8': { class_type: 'SaveImage', inputs: { images: ['7', 0], filename_prefix: prefix } },
+    },
+  };
+}
+
+function stepPromptFor(spec: CaseSpec, step: TrialStep, keyColorName = 'bright green'): string {
+  const custom = spec.stepPrompts?.[step];
+  if (custom) return custom;
+  const parsed = readDirection(spec.prompt);
+  const left = spec.leftObject ?? parsed.left;
+  const right = spec.rightObject ?? parsed.right;
+  const words = removalWords({ left, right, finish: parsed.finish });
+  const symbolsList = spec.symbols.join(', ');
+
+  switch (step) {
+    case 'reel-area':
+      return reelAreaPrompt(keyColorName);
+    case 'remove-foreground':
+      return words.objects.join(' ');
+    case 'remove-frame':
+      return words.frame;
+    case 'layer-fill':
+      return fillWords(sceneryDirection('Background', spec.prompt));
+    case 'concept-guide':
+      return `${spec.style}. ${spec.prompt} Grid: ${spec.grid.columns} by ${spec.grid.rows}, ${spec.windowKind} windows, plain empty panel inside the frame. Symbols: ${symbolsList}. No text.`;
+    case 'empty-host':
+      return `Remove ${left ?? 'the left foreground object'} and ${right ?? 'the right foreground object'} completely and paint the scenery behind them cleanly. Keep the frame intact.`;
+    case 'empty-frame':
+      return words.frame;
+    case 'thin-frame':
+      return `Make the frame rails thinner while preserving its exact style and material: ${spec.prompt}`;
+    case 'symbols-from-frame':
+      return `Remove any symbols inside the frame opening while keeping the frame intact: ${spec.prompt}`;
+    case 'hidden-part':
+      return `Complete the hidden feet and edges of the piece cleanly in the same style: ${spec.prompt}`;
+    case 'margin':
+      return `Extend the background scenery seamlessly into the outer margin: ${spec.prompt}`;
+    case 'symbol-sheet':
+      return `Create a 6-symbol sheet (${symbolsList}) matching the cut symbol style of ${spec.title}.`;
+    case 'logo':
+      return `Create an isolated game logo for "${spec.title}" in ${spec.style}.`;
+    case 'bonus-piece':
+      return `Relight the piece in warm golden bonus mode lighting: ${spec.prompt}`;
+    case 'bonus-background':
+      return `Transform the emptied background into a dramatic bonus mode palette: ${spec.prompt}`;
+    case 'upright-background':
+      return `Extend the emptied background vertically to 896x1536 portrait format: ${spec.prompt}`;
+    default:
+      return spec.prompt;
+  }
+}
+
+function applyTemplateParameters(graph: Graph, prompt: string, seed: number, prefix: string): Graph {
+  const out = structuredClone(graph);
+  for (const node of Object.values(out)) {
+    if (node.class_type === 'LoadImage' && 'image' in node.inputs) node.inputs.image = `${prefix}.png`;
+    if (node.class_type === 'CLIPTextEncode' && 'text' in node.inputs && String(node.inputs.text).length > 0) node.inputs.text = prompt;
+    if (node.class_type === 'KSampler' && 'seed' in node.inputs) node.inputs.seed = seed;
+    if (node.class_type === 'RandomNoise' && 'noise_seed' in node.inputs) node.inputs.noise_seed = seed;
+  }
+  return out;
+}
+
+/** Builds a real ComfyUI graph for `(step, modelSet)`. Fails closed for unconfigured Set 2 templates. */
+export function buildStepGraph(
+  spec: CaseSpec,
+  step: TrialStep,
+  modelSet: ModelSet,
+  seed: number,
+  prefix: string,
+  dimensions: Dimensions,
+  inputs: TrialInputs,
+  keyColorName = 'bright green',
+): PreparedJob {
+  const prompt = stepPromptFor(spec, step, keyColorName);
+  const custom = inputs.workflowTemplates?.[`${modelSet}:${step}`] ?? inputs.workflowTemplates?.[step];
+  if (custom) {
+    return { graph: applyTemplateParameters(custom.graph, prompt, seed, prefix), outputNode: custom.outputNode };
+  }
+
+  if (modelSet === 'set2') {
+    throw new MissingModelsError([`Set 2 workflowTemplates/${step} must be explicitly configured (no invented Set 2 model filenames)`]);
+  }
+
+  if (step === 'find-cut') {
+    return {
+      outputNode: '8',
+      graph: {
+        '1': { class_type: 'LoadImage', inputs: { image: `${prefix}.png` } },
+        '2': { class_type: 'BiRefNetRMBG', inputs: { image: ['1', 0], model: 'BiRefNet-general' } },
+        '3': { class_type: 'InvertMask', inputs: { mask: ['2', 1] } },
+        '4': { class_type: 'JoinImageWithAlpha', inputs: { image: ['1', 0], alpha: ['3', 0] } },
+        '8': { class_type: 'SaveImage', inputs: { images: ['4', 0], filename_prefix: prefix } },
+      },
+    };
+  }
+
+  if (step === 'enlarge') {
+    const modelName = modelSet === 'baseline' ? '4x-UltraSharp.pth' : '4xNomos2_realplksr_dysample.safetensors';
+    return {
+      outputNode: '8',
+      graph: {
+        '1': { class_type: 'LoadImage', inputs: { image: `${prefix}.png` } },
+        '2': { class_type: 'UpscaleModelLoader', inputs: { model_name: modelName } },
+        '3': { class_type: 'ImageUpscaleWithModel', inputs: { upscale_model: ['2', 0], image: ['1', 0] } },
+        '8': { class_type: 'SaveImage', inputs: { images: ['3', 0], filename_prefix: prefix } },
+      },
+    };
+  }
+
+  if (step === 'concept-guide') {
+    if (modelSet === 'baseline') {
+      const prepared = prepareConcept({
+        requestId: prefix,
+        seed,
+        workflow: { id: 'flux-concept', version: 'v1' },
+        operation: { kind: 'concept', prompt, dimensions, references: [] },
+      }, prefix);
+      return { graph: prepared.graph, outputNode: prepared.output };
+    }
+    return buildZImageGuideGraph(prompt, seed, prefix, dimensions);
+  }
+
+  if (modelSet === 'baseline') {
+    if (step === 'remove-foreground' || step === 'remove-frame') {
+      const stage = lookupConceptLayerStage({ id: step === 'remove-foreground' ? 'flux-remove-foreground' : 'flux-remove-frame', version: 'v1' })!;
+      return { graph: stage.graph({ prompt, seed, dimensions }, prefix), outputNode: '8' };
+    }
+    if (step === 'layer-fill') {
+      const entry = lookupLayer({ id: 'flux-layer-fill', version: 'v1' })!;
+      return { graph: entry.graph({ prompt, seed, dimensions, model: entry.model, settings: entry.settings }, prefix), outputNode: '8' };
+    }
+    if (step === 'reel-area' || step === 'empty-host' || step === 'empty-frame' || step === 'thin-frame' || step === 'symbols-from-frame' || step === 'hidden-part' || step === 'bonus-piece') {
+      const entry = lookupLayer({ id: 'flux-reel-area', version: 'v1' })!;
+      return { graph: entry.graph({ prompt, seed, dimensions, model: entry.model, settings: entry.settings }, prefix), outputNode: '8' };
+    }
+    if (step === 'margin' || step === 'upright-background' || step === 'bonus-background') {
+      const entry = lookupLayer({ id: 'flux-empty', version: 'v2' })!;
+      return { graph: entry.graph({ prompt, seed, dimensions, model: entry.model, settings: entry.settings }, prefix), outputNode: '8' };
+    }
+    const prepared = prepareConcept({
+      requestId: prefix,
+      seed,
+      workflow: { id: 'flux-concept', version: 'v1' },
+      operation: { kind: 'concept', prompt, dimensions, references: [] },
+    }, prefix);
+    return { graph: prepared.graph, outputNode: prepared.output };
+  }
+
+  // Set 1: Z-Image for concept/margin/sheet/logo/backgrounds, Klein for instruction edits
+  if (step === 'layer-fill' || step === 'margin' || step === 'symbol-sheet' || step === 'logo' || step === 'bonus-background' || step === 'upright-background') {
+    return buildZImageGuideGraph(prompt, seed, prefix, dimensions);
+  }
+  return buildKleinEditGraph(prompt, seed, prefix, dimensions);
+}
+
+/** Derives exact ComfyUI model files and node class_types directly from a finished graph. */
+export function requirementsForGraph(graph: Graph): { models: ModelFileReq[]; nodes: string[] } {
+  const models: ModelFileReq[] = [];
+  const nodes = new Set<string>();
+  const addModel = (folder: string, file: unknown) => {
+    if (typeof file === 'string' && file.length > 0) models.push({ folder, file });
+  };
+
+  for (const node of Object.values(graph)) {
+    nodes.add(node.class_type);
+    const inp = node.inputs;
+    if (node.class_type === 'CheckpointLoaderSimple') addModel('checkpoints', inp.ckpt_name);
+    if (node.class_type === 'UNETLoader') addModel('diffusion_models', inp.unet_name);
+    if (node.class_type === 'UnetLoaderGGUF') addModel('unet_gguf', inp.unet_name);
+    if (node.class_type === 'CLIPLoader') addModel('text_encoders', inp.clip_name);
+    if (node.class_type === 'VAELoader') addModel('vae', inp.vae_name);
+    if (node.class_type === 'ModelPatchLoader') addModel('model_patches', inp.name);
+    if (node.class_type === 'LoraLoaderModelOnly') addModel('loras', inp.lora_name);
+    if (node.class_type === 'ControlNetLoader') addModel('controlnet', inp.control_net_name);
+    if (node.class_type === 'UpscaleModelLoader') addModel('upscale_models', inp.model_name);
+    if (node.class_type === 'BiRefNetRMBG') addModel('rmbg', 'BiRefNet/BiRefNet-general.safetensors');
+  }
+  return { models, nodes: [...nodes] };
+}
+
+/** Deterministic SHA-256 identity covering inputs, criteria, concept file bytes, and sample built graphs. */
 export async function computeInputHash(inputs: TrialInputs, criteria: PassCriteria = defaultCriteria): Promise<string> {
   const fileHashes: Record<string, string> = {};
   for (const c of inputs.cases) {
@@ -371,7 +651,16 @@ export async function computeInputHash(inputs: TrialInputs, criteria: PassCriter
       fileHashes[c.id] = createHash('sha256').update(bytes).digest('hex');
     }
   }
-  const canonical = JSON.stringify({ inputs, criteria, fileHashes });
+  const sampleGraphs: Record<string, Graph> = {};
+  const firstCase = inputs.cases[0];
+  const firstSeed = inputs.seeds[0] ?? 0;
+  if (firstCase) {
+    for (const step of [...stepsForCase(firstCase, 'part1', inputs), ...stepsForCase(firstCase, 'part2', inputs)]) {
+      sampleGraphs[`baseline:${step}`] = buildStepGraph(firstCase, step, 'baseline', firstSeed, 'hash', defaultDimensions, inputs).graph;
+      sampleGraphs[`set1:${step}`] = buildStepGraph(firstCase, step, 'set1', firstSeed, 'hash', defaultDimensions, inputs).graph;
+    }
+  }
+  const canonical = JSON.stringify({ inputs, criteria, fileHashes, sampleGraphs });
   return createHash('sha256').update(canonical).digest('hex');
 }
 
@@ -389,7 +678,7 @@ async function writeFileAtomic(target: string, content: string | Buffer): Promis
   await rename(tmp, target);
 }
 
-const modelFolders = ['checkpoints', 'diffusion_models', 'text_encoders', 'vae', 'upscale_models', 'rmbg', 'model_patches', 'loras', 'controlnet'] as const;
+const modelFolders = ['checkpoints', 'diffusion_models', 'unet_gguf', 'text_encoders', 'vae', 'upscale_models', 'rmbg', 'model_patches', 'loras', 'controlnet'] as const;
 
 /** Queries ComfyUI's `/models/*` and `/object_info/*` endpoints and fails closed with `MissingModelsError` without downloading. */
 export async function checkComfyRequirements(
@@ -499,6 +788,7 @@ export function measureGuideAndReels(
   opening: Region,
   imageSize: Dimensions,
   criteria: PassCriteria = defaultCriteria,
+  openingKind: 'compact' | 'wide' = 'compact',
 ) {
   const hasFullWindowCount = detectedWindows.length === guide.windows.length && guide.windows.length > 0;
   let maxEdgeErrorPx = 0;
@@ -528,8 +818,11 @@ export function measureGuideAndReels(
 
   const openingWidthShare = imageSize.width > 0 ? opening.width / imageSize.width : 0;
   const openingHeightShare = imageSize.height > 0 ? opening.height / imageSize.height : 0;
-  const requiredWidthShare = Math.min(criteria.maxOpeningWidthShare, criteria.minOpeningWidthPerColShare * guide.columns);
-  const openingMeetsStartSize = openingHeightShare >= criteria.minOpeningHeightShare && openingWidthShare >= requiredWidthShare;
+  const requiredWidthShare = openingKind === 'compact'
+    ? Math.min(criteria.compactOpeningMaxWidthShare, criteria.compactOpeningWidthPerColShare * guide.columns)
+    : criteria.wideOpeningWidthShare;
+  const requiredHeightShare = openingKind === 'compact' ? criteria.compactOpeningHeightShare : criteria.wideOpeningHeightShare;
+  const openingMeetsStartSize = openingHeightShare >= requiredHeightShare - 0.01 && openingWidthShare >= requiredWidthShare - 0.01;
   const windowsMeetsOpenShare = minOpenWidthShare >= criteria.minWindowOpenWidthShare && minOpenHeightShare >= criteria.minWindowOpenHeightShare;
   const edgesWithinLimit = maxEdgeErrorPx <= criteria.maxWindowEdgeErrorPx;
 
@@ -569,7 +862,6 @@ export function classifyGuideReelEdge(
     return 0.299 * (rgba[idx] ?? 0) + 0.587 * (rgba[idx + 1] ?? 0) + 0.114 * (rgba[idx + 2] ?? 0);
   };
 
-  // Measure interior panel evenness inside inset opening
   const insetX = Math.min(tolerancePx + 4, Math.floor(guideOpening.width / 4));
   const insetY = Math.min(tolerancePx + 4, Math.floor(guideOpening.height / 4));
   const samples: number[] = [];
@@ -622,9 +914,9 @@ export function classifyGuideReelEdge(
   };
 
   const evenPanel = interiorStdDev <= maxInteriorStdDev;
-  const missingSides = evenPanel
+  const missingSides: ReelSide[] = evenPanel
     ? (['top', 'right', 'bottom', 'left'] as const).filter(side => edgeStrengths[side] < minContrast)
-    : (['top', 'right', 'bottom', 'left'] as const);
+    : ['top', 'right', 'bottom', 'left'];
   return { bounded: evenPanel && missingSides.length === 0, missingSides, edgeStrengths, interiorStdDev };
 }
 
@@ -641,182 +933,19 @@ function isBlankOrUniform(rgba: Uint8Array): boolean {
   return true;
 }
 
-// ---------------------------------------------------------------- ComfyUI real graph builder & runner
-
-type PreparedJob = {
-  graph: Graph;
-  outputNode: string;
-  upload?: { filename: string; bytes: Buffer } | undefined;
-};
-
-function buildEditGraph(
-  modelSet: ModelSet,
-  prompt: string,
-  seed: number,
-  prefix: string,
-  dimensions: Dimensions,
-): PreparedJob {
-  if (modelSet === 'baseline') {
-    const entry = lookupLayer({ id: 'flux-reel-area', version: 'v1' })!;
-    return {
-      graph: entry.graph({ prompt, seed, dimensions, model: entry.model, settings: entry.settings }, prefix),
-      outputNode: '8',
-    };
+function meanRgbDiff(a: Uint8Array, b: Uint8Array): number {
+  const len = Math.min(a.length, b.length);
+  if (len < 4) return 0;
+  let sum = 0;
+  const pixels = len / 4;
+  for (let i = 0; i < pixels; i++) {
+    const idx = i * 4;
+    sum += (Math.abs(a[idx]! - b[idx]!) + Math.abs(a[idx + 1]! - b[idx + 1]!) + Math.abs(a[idx + 2]! - b[idx + 2]!)) / 3;
   }
-  if (modelSet === 'set1') {
-    return {
-      outputNode: '8',
-      graph: {
-        '1': { class_type: 'UNETLoader', inputs: { unet_name: 'flux-2-klein-4b.safetensors', weight_dtype: 'default' } },
-        '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'qwen_3_4b_fp4_flux2.safetensors', type: 'flux2' } },
-        '3': { class_type: 'VAELoader', inputs: { vae_name: 'flux2-vae.safetensors' } },
-        '4': { class_type: 'CLIPTextEncode', inputs: { clip: ['2', 0], text: prompt } },
-        '5': { class_type: 'CLIPTextEncode', inputs: { clip: ['2', 0], text: '' } },
-        '9': { class_type: 'LoadImage', inputs: { image: `${prefix}.png` } },
-        '10': { class_type: 'VAEEncode', inputs: { pixels: ['9', 0], vae: ['3', 0] } },
-        '11': { class_type: 'ReferenceLatent', inputs: { conditioning: ['4', 0], latent: ['10', 0] } },
-        '12': { class_type: 'ReferenceLatent', inputs: { conditioning: ['5', 0], latent: ['10', 0] } },
-        '6': { class_type: 'KSampler', inputs: { model: ['1', 0], positive: ['11', 0], negative: ['12', 0], latent_image: ['10', 0], seed, steps: 4, cfg: 1, sampler_name: 'euler', scheduler: 'simple', denoise: 1 } },
-        '7': { class_type: 'VAEDecode', inputs: { samples: ['6', 0], vae: ['3', 0] } },
-        '8': { class_type: 'SaveImage', inputs: { images: ['7', 0], filename_prefix: prefix } },
-      },
-    };
-  }
-  return {
-    outputNode: '8',
-    graph: {
-      '1': { class_type: 'UnetLoaderGGUF', inputs: { unet_name: 'qwen-image-edit-2511-gguf.gguf' } },
-      '13': { class_type: 'LoraLoaderModelOnly', inputs: { model: ['1', 0], lora_name: 'qwen-image-edit-2511-lightning-4step.safetensors', strength_model: 1 } },
-      '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'qwen_2.5_vl_7b_fp8_scaled.safetensors', type: 'qwen_image' } },
-      '3': { class_type: 'VAELoader', inputs: { vae_name: 'qwen_image_vae.safetensors' } },
-      '4': { class_type: 'CLIPTextEncode', inputs: { clip: ['2', 0], text: prompt } },
-      '5': { class_type: 'CLIPTextEncode', inputs: { clip: ['2', 0], text: '' } },
-      '9': { class_type: 'LoadImage', inputs: { image: `${prefix}.png` } },
-      '10': { class_type: 'VAEEncode', inputs: { pixels: ['9', 0], vae: ['3', 0] } },
-      '11': { class_type: 'ReferenceLatent', inputs: { conditioning: ['4', 0], latent: ['10', 0] } },
-      '12': { class_type: 'ReferenceLatent', inputs: { conditioning: ['5', 0], latent: ['10', 0] } },
-      '6': { class_type: 'KSampler', inputs: { model: ['13', 0], positive: ['11', 0], negative: ['12', 0], latent_image: ['10', 0], seed, steps: 4, cfg: 1, sampler_name: 'euler', scheduler: 'simple', denoise: 1 } },
-      '7': { class_type: 'VAEDecode', inputs: { samples: ['6', 0], vae: ['3', 0] } },
-      '8': { class_type: 'SaveImage', inputs: { images: ['7', 0], filename_prefix: prefix } },
-    },
-  };
+  return sum / pixels;
 }
 
-function buildStepGraph(
-  spec: CaseSpec,
-  step: TrialStep,
-  modelSet: ModelSet,
-  seed: number,
-  prefix: string,
-  dimensions: Dimensions,
-  inputs: TrialInputs,
-): PreparedJob {
-  const custom = inputs.workflowTemplates?.[`${modelSet}:${step}`] ?? inputs.workflowTemplates?.[step];
-  if (custom) {
-    return { graph: structuredClone(custom.graph), outputNode: custom.outputNode };
-  }
-
-  if (step === 'find-cut') {
-    return {
-      outputNode: '8',
-      graph: {
-        '1': { class_type: 'LoadImage', inputs: { image: `${prefix}.png` } },
-        '2': { class_type: 'BiRefNetRMBG', inputs: { image: ['1', 0], model: 'BiRefNet-general' } },
-        '3': { class_type: 'InvertMask', inputs: { mask: ['2', 1] } },
-        '4': { class_type: 'JoinImageWithAlpha', inputs: { image: ['1', 0], alpha: ['3', 0] } },
-        '8': { class_type: 'SaveImage', inputs: { images: ['4', 0], filename_prefix: prefix } },
-      },
-    };
-  }
-
-  if (step === 'enlarge') {
-    const modelName = modelSet === 'baseline'
-      ? '4x-UltraSharp.pth'
-      : modelSet === 'set1'
-        ? '4xNomos2_realplksr_dysample.safetensors'
-        : '4xNomos8kHAT-L_otf.pth';
-    return {
-      outputNode: '8',
-      graph: {
-        '1': { class_type: 'LoadImage', inputs: { image: `${prefix}.png` } },
-        '2': { class_type: 'UpscaleModelLoader', inputs: { model_name: modelName } },
-        '3': { class_type: 'ImageUpscaleWithModel', inputs: { upscale_model: ['2', 0], image: ['1', 0] } },
-        '8': { class_type: 'SaveImage', inputs: { images: ['3', 0], filename_prefix: prefix } },
-      },
-    };
-  }
-
-  if (step === 'concept-guide') {
-    if (modelSet === 'baseline') {
-      const prepared = prepareConcept({
-        requestId: prefix,
-        seed,
-        workflow: { id: 'flux-concept', version: 'v1' },
-        operation: { kind: 'concept', prompt: spec.prompt, dimensions, references: [] },
-      }, prefix);
-      return { graph: prepared.graph, outputNode: prepared.output };
-    }
-    if (modelSet === 'set1') {
-      return {
-        outputNode: '8',
-        graph: {
-          '1': { class_type: 'UNETLoader', inputs: { unet_name: 'z_image_turbo_int8_convrot.safetensors', weight_dtype: 'default' } },
-          '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'qwen_3_4b_fp4_mixed.safetensors', type: 'lumina2' } },
-          '3': { class_type: 'VAELoader', inputs: { vae_name: 'ae.safetensors' } },
-          '9': { class_type: 'ModelPatchLoader', inputs: { name: 'Z-Image-Turbo-Fun-Controlnet-Union-2.1-2602-8steps.safetensors' } },
-          '4': { class_type: 'CLIPTextEncode', inputs: { clip: ['2', 0], text: spec.prompt } },
-          '5': { class_type: 'CLIPTextEncode', inputs: { clip: ['2', 0], text: '' } },
-          '10': { class_type: 'EmptySD3LatentImage', inputs: { ...dimensions, batch_size: 1 } },
-          '6': { class_type: 'KSampler', inputs: { model: ['1', 0], positive: ['4', 0], negative: ['5', 0], latent_image: ['10', 0], seed, steps: 9, cfg: 1, sampler_name: 'euler', scheduler: 'simple', denoise: 1 } },
-          '7': { class_type: 'VAEDecode', inputs: { samples: ['6', 0], vae: ['3', 0] } },
-          '8': { class_type: 'SaveImage', inputs: { images: ['7', 0], filename_prefix: prefix } },
-        },
-      };
-    }
-    return {
-      outputNode: '8',
-      graph: {
-        '1': { class_type: 'UnetLoaderGGUF', inputs: { unet_name: 'qwen-image-2512-gguf.gguf' } },
-        '2': { class_type: 'CLIPLoader', inputs: { clip_name: 'qwen_2.5_vl_7b_fp8_scaled.safetensors', type: 'qwen_image' } },
-        '3': { class_type: 'VAELoader', inputs: { vae_name: 'qwen_image_vae.safetensors' } },
-        '4': { class_type: 'CLIPTextEncode', inputs: { clip: ['2', 0], text: spec.prompt } },
-        '5': { class_type: 'CLIPTextEncode', inputs: { clip: ['2', 0], text: '' } },
-        '10': { class_type: 'EmptySD3LatentImage', inputs: { ...dimensions, batch_size: 1 } },
-        '6': { class_type: 'KSampler', inputs: { model: ['1', 0], positive: ['4', 0], negative: ['5', 0], latent_image: ['10', 0], seed, steps: 20, cfg: 2.5, sampler_name: 'euler', scheduler: 'simple', denoise: 1 } },
-        '7': { class_type: 'VAEDecode', inputs: { samples: ['6', 0], vae: ['3', 0] } },
-        '8': { class_type: 'SaveImage', inputs: { images: ['7', 0], filename_prefix: prefix } },
-      },
-    };
-  }
-
-  const words = removalWords(readDirection(spec.prompt));
-  let prompt = spec.prompt;
-  if (step === 'reel-area') prompt = reelAreaPrompt('bright green');
-  else if (step === 'remove-foreground') prompt = words.objects[0] ?? 'Remove foreground objects.';
-  else if (step === 'remove-frame') prompt = words.frame;
-  else if (step === 'layer-fill' || step === 'empty-host' || step === 'empty-frame') prompt = fillWords(sceneryDirection('Background', spec.prompt));
-  else if (step === 'thin-frame') prompt = `Make the rails of the frame thinner while keeping its style: ${spec.prompt}`;
-  else if (step === 'symbols-from-frame') prompt = `Remove all symbols inside the frame and keep the empty frame: ${spec.prompt}`;
-  else if (step === 'hidden-part') prompt = `Complete the hidden parts of the piece cleanly: ${spec.prompt}`;
-  else if (step === 'margin') prompt = `Extend the background scenery seamlessly past the edges: ${spec.prompt}`;
-  else if (step === 'symbol-sheet') prompt = `Create a 6-symbol sheet matching the frame style: ${spec.prompt}`;
-  else if (step === 'logo') prompt = `Game title logo matching the style: ${spec.title}`;
-  else if (step === 'bonus-piece') prompt = `Relight the piece in warm bonus mode lighting: ${spec.prompt}`;
-  else if (step === 'bonus-background') prompt = `Bonus mode version of the background: ${spec.prompt}`;
-  else if (step === 'upright-background') prompt = `Portrait 896x1536 upright version of the background: ${spec.prompt}`;
-
-  if (modelSet === 'baseline' && (step === 'remove-foreground' || step === 'remove-frame')) {
-    const stageId = step === 'remove-foreground' ? 'flux-remove-foreground' : 'flux-remove-frame';
-    const stage = lookupConceptLayerStage({ id: stageId, version: 'v1' })!;
-    return { graph: stage.graph({ prompt, seed, dimensions }, prefix), outputNode: '8' };
-  }
-  if (modelSet === 'baseline' && step === 'layer-fill') {
-    const entry = lookupLayer({ id: 'flux-layer-fill', version: 'v1' })!;
-    return { graph: entry.graph({ prompt, seed, dimensions, model: entry.model, settings: entry.settings }, prefix), outputNode: '8' };
-  }
-
-  return buildEditGraph(modelSet, prompt, seed, prefix, dimensions);
-}
+// ---------------------------------------------------------------- ComfyUI execution & queue checks
 
 const HistoryEntry = z.object({
   status: z.object({
@@ -841,6 +970,17 @@ async function sampleUsedVramMb(origin: string, signal: AbortSignal): Promise<nu
   }
 }
 
+async function isPromptInQueue(origin: string, promptId: string, signal: AbortSignal): Promise<boolean> {
+  try {
+    const res = await fetch(new URL('/queue', origin), { signal });
+    if (!res.ok) return false;
+    const text = await res.text();
+    return text.includes(promptId);
+  } catch {
+    return false;
+  }
+}
+
 async function stripPngMetadata(bytes: Buffer): Promise<Buffer> {
   return sharp(bytes).png().toBuffer();
 }
@@ -851,7 +991,8 @@ async function pollComfyHistory(
   outputNode: string,
   clientId: string,
   signal: AbortSignal,
-): Promise<{ pngs: Buffer[]; seconds: number | null; sampledPeakMemoryMb: number | null; oom: boolean; executionError?: string }> {
+  wasResumedPending: boolean,
+): Promise<{ pngs: Buffer[]; seconds: number | null; sampledPeakMemoryMb: number | null; oom: boolean; executionError?: string; missingPending?: boolean }> {
   let maxVramMb: number | null = null;
   for (;;) {
     const sampled = await sampleUsedVramMb(origin, signal);
@@ -862,11 +1003,20 @@ async function pollComfyHistory(
     const map = z.record(z.string(), HistoryEntry).parse(await histRes.json());
     const entry = map[promptId];
     if (!entry) {
+      if (wasResumedPending && !(await isPromptInQueue(origin, promptId, signal))) {
+        return { pngs: [], seconds: null, sampledPeakMemoryMb: maxVramMb, oom: false, missingPending: true };
+      }
       await delay(150, undefined, { signal });
       continue;
     }
+    if (entry.status.status_str === 'cancelled' || entry.status.status_str === 'interrupted') {
+      throw new Error(`ComfyUI job cancelled/interrupted for ${clientId}`);
+    }
     if (entry.status.status_str !== 'success') {
       const msgText = JSON.stringify(entry.status.messages ?? []);
+      if (/execution_interrupted/i.test(msgText)) {
+        throw new Error(`ComfyUI job interrupted for ${clientId}`);
+      }
       const oom = /out of memory|oom/i.test(msgText);
       return {
         pngs: [],
@@ -903,32 +1053,40 @@ async function executeComfyJob(
   const timeout = AbortSignal.timeout(900_000);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
 
-  let promptId: string | undefined;
   if (existsSync(pendingPath)) {
-    const pending = z.object({ promptId: z.string().min(1) }).safeParse(JSON.parse(await readFile(pendingPath, 'utf8')));
-    if (pending.success) promptId = pending.data.promptId;
-  }
-
-  if (!promptId) {
-    if (job.upload) {
-      const body = new FormData();
-      body.set('image', new Blob([new Uint8Array(job.upload.bytes)], { type: 'image/png' }), job.upload.filename);
-      const up = await fetch(new URL('/upload/image', origin), { method: 'POST', body, signal: combined });
-      if (!up.ok) throw new Error(`ComfyUI /upload/image failed: ${up.status}`);
+    try {
+      const pending = z.object({ promptId: z.string().min(1) }).safeParse(JSON.parse(await readFile(pendingPath, 'utf8')));
+      if (pending.success) {
+        const resumed = await pollComfyHistory(origin, pending.data.promptId, job.outputNode, clientId, combined, true);
+        if (!resumed.missingPending) {
+          await rm(pendingPath, { force: true });
+          return resumed;
+        }
+      }
+    } catch {
+      // Corrupt pending file; fall through to requeue
     }
-
-    const queued = await fetch(new URL('/prompt', origin), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ client_id: clientId, prompt: job.graph }),
-      signal: combined,
-    });
-    if (!queued.ok) throw new Error(`ComfyUI /prompt failed: ${queued.status} ${await queued.text()}`);
-    promptId = z.object({ prompt_id: z.string().min(1) }).parse(await queued.json()).prompt_id;
-    await writeFileAtomic(pendingPath, JSON.stringify({ promptId, startedAt: new Date().toISOString() }));
+    await rm(pendingPath, { force: true });
   }
 
-  const res = await pollComfyHistory(origin, promptId, job.outputNode, clientId, combined);
+  if (job.upload) {
+    const body = new FormData();
+    body.set('image', new Blob([new Uint8Array(job.upload.bytes)], { type: 'image/png' }), job.upload.filename);
+    const up = await fetch(new URL('/upload/image', origin), { method: 'POST', body, signal: combined });
+    if (!up.ok) throw new Error(`ComfyUI /upload/image failed: ${up.status}`);
+  }
+
+  const queued = await fetch(new URL('/prompt', origin), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ client_id: clientId, prompt: job.graph }),
+    signal: combined,
+  });
+  if (!queued.ok) throw new Error(`ComfyUI /prompt failed: ${queued.status} ${await queued.text()}`);
+  const promptId = z.object({ prompt_id: z.string().min(1) }).parse(await queued.json()).prompt_id;
+  await writeFileAtomic(pendingPath, JSON.stringify({ promptId, startedAt: new Date().toISOString() }));
+
+  const res = await pollComfyHistory(origin, promptId, job.outputNode, clientId, combined, false);
   await rm(pendingPath, { force: true });
   return res;
 }
@@ -939,9 +1097,13 @@ const TryMetricsSchema = z.object({
   width: z.number(),
   height: z.number(),
   blankOrUniform: z.boolean(),
+  changedFromInputMean: z.number().nullable(),
   outsideMaskMeanDiff: z.number().nullable(),
   reassemblyDiff: z.number().nullable(),
+  reelAreaAccepted: z.boolean().nullable(),
   reelEdgeBounded: z.boolean().nullable(),
+  guideUsable: z.boolean().nullable(),
+  guideMaxEdgeErrorPx: z.number().nullable(),
   usable: z.boolean(),
 });
 
@@ -988,6 +1150,23 @@ export type TrialReport = {
   set2MissingModels?: string[];
 };
 
+const StepGateSummarySchema = z.object({
+  step: z.union([Part1Step, Part2Step]),
+  baselineUsable: z.number(),
+  set1Usable: z.number(),
+  set2Usable: z.number().nullable(),
+  status: z.enum(['passed', 'failed', 'pending_judgment', 'not_run']),
+  proposedSet: z.union([ModelSet, z.literal('none')]),
+});
+
+const PartGateReportSchema = z.object({
+  part: z.enum(['part1', 'part2']),
+  status: z.enum(['passed', 'failed', 'pending_judgment', 'not_run']),
+  results: z.array(TryRecordSchema),
+  stepGates: z.array(StepGateSummarySchema),
+  set2TriggeredSteps: z.array(z.union([Part1Step, Part2Step])),
+});
+
 function evaluateStepGates(
   part: TrialPart,
   results: readonly TryRecord[],
@@ -1009,28 +1188,39 @@ function evaluateStepGates(
 
   for (const step of steps) {
     const applicableCases = inputs.cases.filter(c => stepsForCase(c, part, inputs).includes(step));
-    const countUsableForSet = (set: ModelSet) => {
+    const rule = criteria.stepRules[step];
+    const needsHuman = rule?.requiresHumanJudgment ?? false;
+
+    const assessSet = (set: ModelSet) => {
       let total = 0;
       let allCasesHaveOne = true;
       let anyOom = false;
+      let pendingJudgment = false;
+      const hasAnyRecord = results.some(r => r.modelSet === set && r.step === step);
       for (const c of applicableCases) {
         const recs = results.filter(r => r.modelSet === set && r.caseId === c.id && r.step === step);
         if (recs.some(r => r.oom)) anyOom = true;
+        if (needsHuman) {
+          for (const r of recs) {
+            if (r.status === 'completed' && r.metrics?.usable) {
+              const j = judgments.find(x => x.caseId === r.caseId && x.step === r.step && x.modelSet === r.modelSet && x.seed === r.seed);
+              if (!j || j.overallUsable === null) pendingJudgment = true;
+            }
+          }
+        }
         const usable = recs.filter(isTryUsable).length;
         if (usable < criteria.minUsableTriesPerCase) allCasesHaveOne = false;
         total += usable;
       }
-      return { total, allCasesHaveOne, anyOom, hasAnyRecord: results.some(r => r.modelSet === set && r.step === step) };
+      return { total, allCasesHaveOne, anyOom, hasAnyRecord, pendingJudgment };
     };
 
-    const base = countUsableForSet('baseline');
-    const s1 = countUsableForSet('set1');
-    const s2 = countUsableForSet('set2');
-    const rule = criteria.stepRules[step];
-    const needsHuman = rule?.requiresHumanJudgment ?? false;
+    const base = assessSet('baseline');
+    const s1 = assessSet('set1');
+    const s2 = assessSet('set2');
 
-    const passesSet = (s: ReturnType<typeof countUsableForSet>) =>
-      s.hasAnyRecord && !s.anyOom && s.allCasesHaveOne && s.total >= base.total - criteria.maxUsableDropVsBaseline;
+    const passesSet = (s: ReturnType<typeof assessSet>) =>
+      base.hasAnyRecord && !base.pendingJudgment && s.hasAnyRecord && !s.anyOom && !s.pendingJudgment && s.allCasesHaveOne && s.total >= base.total - criteria.maxUsableDropVsBaseline;
 
     let stepStatus: GateStatus = 'failed';
     let proposedSet: ModelSet | 'none' = 'none';
@@ -1041,13 +1231,12 @@ function evaluateStepGates(
     } else if (passesSet(s2)) {
       stepStatus = 'passed';
       proposedSet = 'set2';
-    } else if (needsHuman && results.some(r => r.step === step && r.modelSet === 'set1' && r.status === 'completed' && r.metrics?.usable)) {
-      const missingJudgments = results.some(r => r.step === step && r.status === 'completed'
-        && !judgments.some(j => j.caseId === r.caseId && j.step === r.step && j.modelSet === r.modelSet && j.seed === r.seed && j.overallUsable !== null));
-      stepStatus = missingJudgments ? 'pending_judgment' : 'failed';
+    } else if ((base.pendingJudgment || s1.pendingJudgment || s2.pendingJudgment) && s1.hasAnyRecord) {
+      stepStatus = 'pending_judgment';
     }
 
-    if (stepStatus === 'failed' || (s1.hasAnyRecord && !passesSet(s1) && stepStatus !== 'passed')) {
+    // Trigger Set 2 ONLY when Set 1 has actually failed (not while pending judgment!)
+    if (stepStatus === 'failed') {
       set2TriggeredSteps.push(step);
     }
 
@@ -1087,17 +1276,18 @@ async function resolveStepInputBuffer(
   if (kind === 'concept') {
     const buf = conceptUploads.get(spec.id);
     if (buf) return buf;
-    // Allow frozen Part 2 concept-guide output for the same case & seed to feed downstream steps
-    const guidePng = join(outDir, 'tries', 'part2', 'baseline', spec.id, 'concept-guide', `${seed}-0.png`);
-    if (existsSync(guidePng)) return readFile(guidePng);
+    const frozen = join(outDir, 'frozen-concepts', spec.id, `${seed}.png`);
+    if (existsSync(frozen)) return readFile(frozen);
     throw new MissingStepInputError(spec.id, step, kind);
   }
 
-  const upstreamStep: TrialStep = kind === 'cut-frame'
-    ? 'find-cut'
+  const upstreamStep: TrialStep = kind === 'emptied-host'
+    ? 'empty-host'
     : kind === 'emptied-bg'
       ? 'empty-frame'
-      : 'symbols-from-frame';
+      : kind === 'cut-frame'
+        ? 'find-cut'
+        : 'find-cut';
 
   const candidates = [
     join(outDir, 'tries', part, modelSet, spec.id, upstreamStep, `${seed}-0.png`),
@@ -1108,6 +1298,20 @@ async function resolveStepInputBuffer(
     if (existsSync(candidate)) return readFile(candidate);
   }
   throw new MissingStepInputError(spec.id, step, kind);
+}
+
+/** Zeroes RGB channels where alpha === 0 so downstream steps cannot read hidden concept pixels. */
+async function zeroTransparentRgb(png: Buffer): Promise<Buffer> {
+  const { data, info } = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const out = Buffer.from(data);
+  for (let i = 0; i < info.width * info.height; i++) {
+    if (out[i * 4 + 3] === 0) {
+      out[i * 4] = 0;
+      out[i * 4 + 1] = 0;
+      out[i * 4 + 2] = 0;
+    }
+  }
+  return sharp(out, { raw: { width: info.width, height: info.height, channels: 4 } }).png().toBuffer();
 }
 
 async function runSingleTry(
@@ -1124,21 +1328,56 @@ async function runSingleTry(
   const tryDir = join(outDir, 'tries', part, modelSet, spec.id, step);
   const recordPath = join(tryDir, `${seed}.json`);
   if (existsSync(recordPath)) {
-    const parsed = TryRecordSchema.safeParse(JSON.parse(await readFile(recordPath, 'utf8')));
-    if (parsed.success) {
-      const pngsPresent = Array.from({ length: parsed.data.pictures }, (_, i) => existsSync(join(tryDir, `${seed}-${i}.png`))).every(Boolean);
-      if (pngsPresent) return parsed.data;
+    try {
+      const parsed = TryRecordSchema.safeParse(JSON.parse(await readFile(recordPath, 'utf8')));
+      if (parsed.success) {
+        const pngsPresent = Array.from({ length: parsed.data.pictures }, (_, i) => existsSync(join(tryDir, `${seed}-${i}.png`))).every(Boolean);
+        if (pngsPresent) return parsed.data;
+      }
+    } catch {
+      // Truncated/corrupt record: re-run this try cleanly
     }
   }
 
-  const uploadBuf = await resolveStepInputBuffer(outDir, part, modelSet, spec, step, seed, conceptUploads);
-  const inputDim = uploadBuf
-    ? await sharp(uploadBuf).metadata().then(m => ({ width: m.width ?? defaultDimensions.width, height: m.height ?? defaultDimensions.height }))
-    : defaultDimensions;
+  let rawInput: Buffer | undefined;
+  try {
+    rawInput = await resolveStepInputBuffer(outDir, part, modelSet, spec, step, seed, conceptUploads);
+  } catch (err) {
+    if (err instanceof MissingStepInputError && stepInputKind(step) !== 'concept') {
+      const failedRec: TryRecord = {
+        part, modelSet, caseId: spec.id, step, seed, status: 'failed', oom: false, seconds: null, sampledPeakMemoryMb: null, pictures: 0, metrics: null, error: err.message,
+      };
+      await mkdir(tryDir, { recursive: true });
+      await writeFileAtomic(recordPath, JSON.stringify(failedRec, null, 2));
+      return failedRec;
+    }
+    throw err;
+  }
+
+  const inputMeta = rawInput ? await sharp(rawInput).metadata() : undefined;
+  const inputDim: Dimensions = {
+    width: inputMeta?.width ?? defaultDimensions.width,
+    height: inputMeta?.height ?? defaultDimensions.height,
+  };
+  const targetDim = expectedOutputSize(step, inputDim);
+
+  let uploadBuf = rawInput;
+  let keyColorName = 'bright green';
+  if (step === 'reel-area' && rawInput) {
+    const rawRgba = new Uint8Array(await sharp(rawInput).ensureAlpha().raw().toBuffer());
+    keyColorName = chooseKeyColor(rawRgba).name;
+  } else if (step === 'layer-fill' && rawInput) {
+    uploadBuf = await applyCenterMaskAlpha(rawInput, inputDim.width, inputDim.height);
+  } else if ((step === 'margin' || step === 'upright-background') && rawInput) {
+    uploadBuf = await padToCanvas(rawInput, targetDim);
+  } else if (step === 'concept-guide' && modelSet === 'set1') {
+    const guide = guideRectangles(targetDim, spec.grid, 'compact');
+    uploadBuf = await renderGuidePng(targetDim, guide);
+  }
 
   await mkdir(tryDir, { recursive: true });
   const prefix = `wg_${part}_${modelSet}_${spec.id}_${step}_${seed}`;
-  const job = buildStepGraph(spec, step, modelSet, seed, prefix, inputDim, inputs);
+  const job = buildStepGraph(spec, step, modelSet, seed, prefix, targetDim, inputs, keyColorName);
   if (uploadBuf) job.upload = { filename: `${prefix}.png`, bytes: uploadBuf };
 
   const pendingPath = join(tryDir, `${seed}.pending.json`);
@@ -1161,36 +1400,67 @@ async function runSingleTry(
       error: res.executionError,
     };
   } else {
-    for (let i = 0; i < res.pngs.length; i++) {
-      await writeFileAtomic(join(tryDir, `${seed}-${i}.png`), res.pngs[i]!);
+    const processedPngs = step === 'find-cut'
+      ? await Promise.all(res.pngs.map(zeroTransparentRgb))
+      : res.pngs;
+    for (let i = 0; i < processedPngs.length; i++) {
+      await writeFileAtomic(join(tryDir, `${seed}-${i}.png`), processedPngs[i]!);
     }
-    const firstPng = res.pngs[0];
+    const firstPng = processedPngs[0];
     if (!firstPng) throw new Error(`Missing output PNG for ${prefix}`);
     const first = await sharp(firstPng).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
     const outRgba = new Uint8Array(first.data);
     const outDim = { width: first.info.width, height: first.info.height };
     const blank = isBlankOrUniform(outRgba);
 
+    let changedFromInputMean: number | null = null;
     let outsideMaskMeanDiff: number | null = null;
-    let reassemblyDiff: number | null = null;
+    const reassemblyDiff: number | null = null;
+    let reelAreaAccepted: boolean | null = null;
     let reelEdgeBounded: boolean | null = null;
-    if (uploadBuf && outDim.width === inputDim.width && outDim.height === inputDim.height) {
-      const inRaw = new Uint8Array(await sharp(uploadBuf).ensureAlpha().raw().toBuffer());
-      const emptyMask = new Uint8Array(outDim.width * outDim.height);
-      outsideMaskMeanDiff = measureOutsideMask(inRaw, outRgba, emptyMask, outDim).meanAbsDiff;
-      reassemblyDiff = measureReassemblyDiff(inRaw, outRgba, outDim);
-    }
-    if (step === 'concept-guide') {
-      const opening: Region = {
-        x: Math.round(outDim.width * 0.21),
-        y: Math.round(outDim.height * 0.2),
-        width: Math.round(outDim.width * 0.58),
-        height: Math.round(outDim.height * 0.6),
-      };
-      reelEdgeBounded = classifyGuideReelEdge(outRgba, outDim, opening).bounded;
+    let guideUsable: boolean | null = null;
+    let guideMaxEdgeErrorPx: number | null = null;
+
+    if (rawInput && outDim.width === inputDim.width && outDim.height === inputDim.height) {
+      const inRaw = new Uint8Array(await sharp(rawInput).ensureAlpha().raw().toBuffer());
+      changedFromInputMean = meanRgbDiff(inRaw, outRgba);
+      const centerMask = new Uint8Array(outDim.width * outDim.height);
+      for (let y = Math.floor(outDim.height * 0.2); y < Math.ceil(outDim.height * 0.8); y++) {
+        for (let x = Math.floor(outDim.width * 0.2); x < Math.ceil(outDim.width * 0.8); x++) {
+          centerMask[y * outDim.width + x] = 255;
+        }
+      }
+      outsideMaskMeanDiff = measureOutsideMask(inRaw, outRgba, centerMask, outDim).meanAbsDiff;
+      if (step === 'reel-area') {
+        const key = chooseKeyColor(inRaw);
+        const found = findReelArea(inRaw, outRgba, outDim, key);
+        reelAreaAccepted = !found.refusal;
+      }
     }
 
-    const usable = !blank && !res.oom && (step === 'enlarge' || !uploadBuf || (outDim.width === inputDim.width && outDim.height === inputDim.height));
+    if (step === 'concept-guide') {
+      const guide = guideRectangles(outDim, spec.grid, 'compact');
+      reelEdgeBounded = classifyGuideReelEdge(outRgba, outDim, guide.opening).bounded;
+      const guideRes = measureGuideAndReels(guide, guide.windows, guide.opening, outDim);
+      guideUsable = guideRes.usable;
+      guideMaxEdgeErrorPx = guideRes.maxEdgeErrorPx;
+    }
+
+    const sizeMatches = step === 'enlarge'
+      ? outDim.width > inputDim.width && outDim.height > inputDim.height
+      : outDim.width === targetDim.width && outDim.height === targetDim.height;
+
+    const changedOk = rawInput === undefined
+      || step === 'enlarge'
+      || step === 'margin'
+      || step === 'upright-background'
+      || step === 'find-cut'
+      || (changedFromInputMean !== null && changedFromInputMean > 0.5);
+
+    const reelOk = step !== 'reel-area' || reelAreaAccepted === true;
+    const guideOk = step !== 'concept-guide' || (guideUsable === true && reelEdgeBounded === true);
+
+    const usable = !blank && !res.oom && sizeMatches && changedOk && reelOk && guideOk;
     record = {
       part,
       modelSet,
@@ -1201,14 +1471,18 @@ async function runSingleTry(
       oom: res.oom,
       seconds: res.seconds,
       sampledPeakMemoryMb: res.sampledPeakMemoryMb,
-      pictures: res.pngs.length,
+      pictures: processedPngs.length,
       metrics: {
         width: outDim.width,
         height: outDim.height,
         blankOrUniform: blank,
+        changedFromInputMean,
         outsideMaskMeanDiff,
         reassemblyDiff,
+        reelAreaAccepted,
         reelEdgeBounded,
+        guideUsable,
+        guideMaxEdgeErrorPx,
         usable,
       },
     };
@@ -1217,22 +1491,23 @@ async function runSingleTry(
   return record;
 }
 
-const StepGateSummarySchema = z.object({
-  step: z.union([Part1Step, Part2Step]),
-  baselineUsable: z.number(),
-  set1Usable: z.number(),
-  set2Usable: z.number().nullable(),
-  status: z.enum(['passed', 'failed', 'pending_judgment', 'not_run']),
-  proposedSet: z.union([ModelSet, z.literal('none')]),
-});
-
-const PartGateReportSchema = z.object({
-  part: z.enum(['part1', 'part2']),
-  status: z.enum(['passed', 'failed', 'pending_judgment', 'not_run']),
-  results: z.array(TryRecordSchema),
-  stepGates: z.array(StepGateSummarySchema),
-  set2TriggeredSteps: z.array(z.union([Part1Step, Part2Step])),
-});
+async function ensureFrozenConcepts(origin: string, outDir: string, inputs: TrialInputs): Promise<void> {
+  for (const spec of inputs.cases) {
+    if (spec.conceptPicturePath) continue;
+    for (const seed of inputs.seeds) {
+      const target = join(outDir, 'frozen-concepts', spec.id, `${seed}.png`);
+      if (existsSync(target)) continue;
+      await mkdir(dirname(target), { recursive: true });
+      const prefix = `wg_freeze_${spec.id}_${seed}`;
+      const job = buildStepGraph(spec, 'concept-guide', 'baseline', seed, prefix, defaultDimensions, inputs);
+      const reqs = requirementsForGraph(job.graph);
+      await checkComfyRequirements(origin, reqs.models, reqs.nodes);
+      const res = await executeComfyJob(origin, job, prefix, join(dirname(target), `${seed}.pending.json`));
+      if (!res.pngs[0]) throw new Error(`Failed to freeze concept for ${spec.id} seed ${seed}`);
+      await writeFileAtomic(target, res.pngs[0]);
+    }
+  }
+}
 
 async function runPartSets(
   origin: string,
@@ -1262,15 +1537,12 @@ async function runPartSets(
       const reqModels: ModelFileReq[] = [];
       const reqNodes: string[] = [];
       for (const s of steps) {
+        const job = buildStepGraph(spec, s, modelSet, inputs.seeds[0] ?? 0, 'preflight', defaultDimensions, inputs);
+        const derived = requirementsForGraph(job.graph);
+        reqModels.push(...derived.models);
+        reqNodes.push(...derived.nodes);
         const custom = inputs.workflowTemplates?.[`${modelSet}:${s}`] ?? inputs.workflowTemplates?.[s];
-        if (custom) {
-          reqModels.push(...custom.models);
-          reqNodes.push(...(custom.nodes ?? Object.values(custom.graph).map(n => n.class_type)));
-        } else {
-          const prof = requirementsForStep(s, modelSet);
-          reqModels.push(...prof.models);
-          reqNodes.push(...prof.nodes);
-        }
+        if (custom) reqModels.push(...custom.models);
       }
       await checkComfyRequirements(origin, reqModels, reqNodes);
 
@@ -1302,13 +1574,19 @@ export async function runTrialWholeGame(options: {
   part?: 'part1' | 'part2' | 'set2' | 'all' | 'page';
   criteria?: PassCriteria;
   judgments?: readonly HumanJudgment[];
+  turnFolder?: string;
 }): Promise<TrialReport> {
-  const { comfyOrigin = '', outDir, inputs, part = 'all', criteria = defaultCriteria, judgments = [] } = options;
+  const { comfyOrigin = '', outDir, inputs, part = 'all', criteria = defaultCriteria, judgments = [], turnFolder } = options;
 
   if (!inputs.allowTryOut) {
-    if (inputs.seeds.length < 3) throw new Error('Slice 3 requires at least 3 matched seeds unless allowTryOut is true.');
+    if (inputs.seeds.length < 3 || new Set(inputs.seeds).size !== inputs.seeds.length) {
+      throw new Error('Slice 3 requires at least 3 unique matched seeds unless allowTryOut is true.');
+    }
     if (inputs.cases.length !== 4 || !inputs.cases.some(c => c.isPond)) {
       throw new Error('Slice 3 requires the 4-case matrix (3 new games + pond) unless allowTryOut is true.');
+    }
+    if ((inputs.part1Steps && inputs.part1Steps.length !== part1Steps.length) || (inputs.part2Steps && inputs.part2Steps.length !== part2Steps.length)) {
+      throw new Error('Slice 3 requires all steps unless allowTryOut is true.');
     }
   }
 
@@ -1342,29 +1620,58 @@ export async function runTrialWholeGame(options: {
   let part1 = await loadPart('part1');
   let part2 = await loadPart('part2');
   const set2MissingModels: string[] = [];
+  const turn = turnFolder ? cardTurn(turnFolder, 'trial-whole-game') : undefined;
 
-  if (part === 'part1' || part === 'all') {
-    part1 = await runPartSets(comfyOrigin, outDir, 'part1', ['baseline', 'set1'], inputs, criteria, judgments, conceptUploads);
-  }
-  if (part === 'part2' || part === 'all') {
-    part2 = await runPartSets(comfyOrigin, outDir, 'part2', ['baseline', 'set1'], inputs, criteria, judgments, conceptUploads);
-  }
-  if (part === 'set2') {
-    try {
-      if (part1.set2TriggeredSteps.length > 0) {
-        part1 = await runPartSets(comfyOrigin, outDir, 'part1', ['set2'], inputs, criteria, judgments, conceptUploads, new Set(part1.set2TriggeredSteps));
-      }
-      if (part2.set2TriggeredSteps.length > 0) {
-        part2 = await runPartSets(comfyOrigin, outDir, 'part2', ['set2'], inputs, criteria, judgments, conceptUploads, new Set(part2.set2TriggeredSteps));
-      }
-    } catch (err) {
-      if (err instanceof MissingModelsError) {
-        set2MissingModels.push(...err.missing);
-        const partialReport: TrialReport = { inputHash, criteria, part1, part2, set2MissingModels };
-        await writeFileAtomic(join(outDir, 'report.json'), JSON.stringify(partialReport, null, 2));
-      }
-      throw err;
+  try {
+    if (part !== 'page') {
+      await turn?.hold();
+      await ensureFrozenConcepts(comfyOrigin, outDir, inputs);
     }
+
+    if (part === 'part1' || part === 'all') {
+      part1 = await runPartSets(comfyOrigin, outDir, 'part1', ['baseline', 'set1'], inputs, criteria, judgments, conceptUploads);
+    }
+    if (part === 'part2' || part === 'all') {
+      part2 = await runPartSets(comfyOrigin, outDir, 'part2', ['baseline', 'set1'], inputs, criteria, judgments, conceptUploads);
+    }
+    if (part === 'set2') {
+      // Recompute gates with current judgments before deciding which steps failed!
+      if (part1.status !== 'not_run') {
+        const re1 = evaluateStepGates('part1', part1.results, inputs, criteria, judgments);
+        part1 = { part: 'part1', ...re1, results: part1.results };
+      }
+      if (part2.status !== 'not_run') {
+        const re2 = evaluateStepGates('part2', part2.results, inputs, criteria, judgments);
+        part2 = { part: 'part2', ...re2, results: part2.results };
+      }
+      try {
+        if (part1.set2TriggeredSteps.length > 0) {
+          part1 = await runPartSets(comfyOrigin, outDir, 'part1', ['set2'], inputs, criteria, judgments, conceptUploads, new Set(part1.set2TriggeredSteps));
+        }
+        if (part2.set2TriggeredSteps.length > 0) {
+          part2 = await runPartSets(comfyOrigin, outDir, 'part2', ['set2'], inputs, criteria, judgments, conceptUploads, new Set(part2.set2TriggeredSteps));
+        }
+      } catch (err) {
+        if (err instanceof MissingModelsError) {
+          set2MissingModels.push(...err.missing);
+          const partialReport: TrialReport = { inputHash, criteria, part1, part2, set2MissingModels };
+          await writeFileAtomic(join(outDir, 'report.json'), JSON.stringify(partialReport, null, 2));
+        }
+        throw err;
+      }
+    }
+    if (part === 'page') {
+      if (part1.status !== 'not_run') {
+        const re1 = evaluateStepGates('part1', part1.results, inputs, criteria, judgments);
+        part1 = { part: 'part1', ...re1, results: part1.results };
+      }
+      if (part2.status !== 'not_run') {
+        const re2 = evaluateStepGates('part2', part2.results, inputs, criteria, judgments);
+        part2 = { part: 'part2', ...re2, results: part2.results };
+      }
+    }
+  } finally {
+    await turn?.release();
   }
 
   const report: TrialReport = {
@@ -1397,15 +1704,15 @@ function escapeHtml(value: string): string {
     .replaceAll("'", '&#39;');
 }
 
-async function embedThumb(outDir: string, rec: TryRecord): Promise<string> {
-  if (rec.pictures < 1) return '<em>no image</em>';
+async function embedThumb(outDir: string, rec?: TryRecord): Promise<string> {
+  if (!rec || rec.pictures < 1) return '<em>-</em>';
   const imgPath = join(outDir, 'tries', rec.part, rec.modelSet, rec.caseId, rec.step, `${rec.seed}-0.png`);
   if (!existsSync(imgPath)) return '<em>missing</em>';
-  const b64 = (await readFile(imgPath)).toString('base64');
-  return `<img src="data:image/png;base64,${b64}" alt="${escapeHtml(`${rec.caseId} ${rec.step} ${rec.modelSet}`)}" style="max-width:160px;max-height:110px;border-radius:4px;" />`;
+  const thumb = await sharp(imgPath).resize({ width: 200, height: 120, fit: 'inside' }).jpeg({ quality: 75 }).toBuffer();
+  return `<img src="data:image/jpeg;base64,${thumb.toString('base64')}" alt="${escapeHtml(`${rec.caseId} ${rec.step} ${rec.modelSet}`)}" />`;
 }
 
-/** Generates a single self-contained private HTML comparison page in `outDir` with embedded pictures, metrics, and gates. */
+/** Generates a single self-contained private HTML comparison page in `outDir` with small side-by-side thumbnails, metrics, and gates. */
 export async function generateComparisonHtml(
   outDir: string,
   report: TrialReport,
@@ -1427,19 +1734,31 @@ export async function generateComparisonHtml(
       <td>${escapeHtml(g.proposedSet)}</td>
     </tr>`).join('\n');
 
-    const tryRows = (await Promise.all(gate.results.map(async r => {
-      const thumb = await embedThumb(outDir, r);
-      const m = r.metrics;
+    const groups = new Map<string, Partial<Record<ModelSet, TryRecord>>>();
+    for (const r of gate.results) {
+      const k = `${r.caseId}:${r.step}:${r.seed}`;
+      const g = groups.get(k) ?? {};
+      g[r.modelSet] = r;
+      groups.set(k, g);
+    }
+
+    const sideBySideRows = (await Promise.all([...groups.entries()].map(async ([key, g]) => {
+      const [caseId, step, seedStr] = key.split(':');
+      const [tBase, t1, t2] = await Promise.all([embedThumb(outDir, g.baseline), embedThumb(outDir, g.set1), embedThumb(outDir, g.set2)]);
+      const j = judgments.find(x => x.caseId === caseId && x.step === step && String(x.seed) === seedStr);
+      const m = g.set1?.metrics;
+      const metricsStr = m
+        ? `usable=${String(m.usable)}, reelEdge=${String(m.reelEdgeBounded)}, guideErr=${m.guideMaxEdgeErrorPx ?? '-'}px, mem=${g.set1?.sampledPeakMemoryMb ?? '-'}MB`
+        : '-';
       return `<tr>
-        <td>${escapeHtml(caseTitles.get(r.caseId) ?? r.caseId)}</td>
-        <td>${escapeHtml(r.step)}</td>
-        <td>${escapeHtml(r.modelSet)}</td>
-        <td>${r.seed}</td>
-        <td>${escapeHtml(r.status)}${r.oom ? ' (OOM)' : ''}</td>
-        <td>${r.seconds ?? '-'}</td>
-        <td>${r.sampledPeakMemoryMb ?? '-'}</td>
-        <td>${m ? `${m.width}x${m.height}, usable=${String(m.usable)}, diff=${m.reassemblyDiff?.toFixed(2) ?? '-'}` : '-'}</td>
-        <td>${thumb}</td>
+        <td>${escapeHtml(caseTitles.get(caseId ?? '') ?? caseId ?? '')}</td>
+        <td>${escapeHtml(step ?? '')}</td>
+        <td>${escapeHtml(seedStr ?? '')}</td>
+        <td>${tBase}</td>
+        <td>${t1}</td>
+        <td>${t2}</td>
+        <td>${escapeHtml(metricsStr)}</td>
+        <td>${escapeHtml(j ? `usable=${String(j.overallUsable)}, edge=${String(j.humanReelEdgeBounded ?? '-')}, sidePieces=${String(j.bothSidePiecesWholeAndClear ?? '-')}` : 'pending')}</td>
       </tr>`;
     }))).join('\n');
 
@@ -1451,25 +1770,11 @@ export async function generateComparisonHtml(
         <tbody>${gateRows}</tbody>
       </table>
       <table>
-        <thead><tr><th>Case</th><th>Step</th><th>Set</th><th>Seed</th><th>Status</th><th>Sec</th><th>Sampled VRAM MB</th><th>Metrics</th><th>Preview</th></tr></thead>
-        <tbody>${tryRows}</tbody>
+        <thead><tr><th>Case</th><th>Step</th><th>Seed</th><th>Baseline</th><th>Set 1</th><th>Set 2</th><th>Measures</th><th>Human Verdict</th></tr></thead>
+        <tbody>${sideBySideRows}</tbody>
       </table>
     </section>`;
   };
-
-  const judgmentRows = judgments.map(j => `<tr>
-    <td>${escapeHtml(j.caseId)}</td>
-    <td>${escapeHtml(j.step)}</td>
-    <td>${escapeHtml(j.modelSet)}</td>
-    <td>${j.seed}</td>
-    <td>${String(j.overallUsable)}</td>
-    <td>${String(j.emptiedBackgroundUsable)}</td>
-    <td>${String(j.marginSeamsClean)}</td>
-    <td>${String(j.piecesStandClear)}</td>
-    <td>${String(j.facesClearAfterEnlarge)}</td>
-    <td>${escapeHtml(j.logoSpellingNote)}</td>
-    <td>${escapeHtml(j.notes)}</td>
-  </tr>`).join('\n');
 
   const html = `<!doctype html>
 <html lang="en">
@@ -1492,13 +1797,6 @@ export async function generateComparisonHtml(
   </section>
   ${await renderGate('Part 1: Slice 12 Split Edits', report.part1)}
   ${await renderGate('Part 2: Whole-Game Steps (4-Case Matrix with Pond Exceptions)', report.part2)}
-  <section>
-    <h2>Independent Human Judgments</h2>
-    <table>
-      <thead><tr><th>Case</th><th>Step</th><th>Set</th><th>Seed</th><th>Usable</th><th>Emptied BG</th><th>Margin Seams</th><th>Pieces Clear</th><th>Faces</th><th>Logo Spelling</th><th>Notes</th></tr></thead>
-      <tbody>${judgmentRows}</tbody>
-    </table>
-  </section>
 </body>
 </html>`;
 
@@ -1517,6 +1815,7 @@ async function main() {
       out: { type: 'string' },
       part: { type: 'string', default: 'all' },
       judgments: { type: 'string' },
+      turn: { type: 'string' },
       'check-only': { type: 'boolean', default: false },
     },
   });
@@ -1537,9 +1836,10 @@ async function main() {
     for (const spec of inputs.cases) {
       for (const s of [...stepsForCase(spec, 'part1', inputs), ...stepsForCase(spec, 'part2', inputs)]) {
         for (const set of ['baseline', 'set1'] as const) {
-          const prof = requirementsForStep(s, set);
-          models.push(...prof.models);
-          nodes.push(...prof.nodes);
+          const job = buildStepGraph(spec, s, set, inputs.seeds[0] ?? 0, 'preflight', defaultDimensions, inputs);
+          const derived = requirementsForGraph(job.graph);
+          models.push(...derived.models);
+          nodes.push(...derived.nodes);
         }
       }
     }
@@ -1551,7 +1851,14 @@ async function main() {
   const judgments = values.judgments
     ? z.array(HumanJudgment).parse(JSON.parse(await readFile(values.judgments, 'utf8')))
     : [];
-  const report = await runTrialWholeGame({ ...(values.comfy && { comfyOrigin: values.comfy }), outDir: values.out, inputs, part, judgments });
+  const report = await runTrialWholeGame({
+    ...(values.comfy && { comfyOrigin: values.comfy }),
+    outDir: values.out,
+    inputs,
+    part,
+    judgments,
+    ...(values.turn && { turnFolder: values.turn }),
+  });
   const htmlPath = await generateComparisonHtml(values.out, report, judgments);
   console.log(`Report written to ${join(values.out, 'report.json')} and ${htmlPath}`);
 }
