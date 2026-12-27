@@ -1,10 +1,10 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { SplitMethod, splitMethodText, type MethodStatus } from '../../../../libs/scenaria/splits/saved.ts';
 
-/** The ways this app can split a concept. A hosted app has none. */
+/** The ways this app can split a concept. Undefined when splitting isn't enabled. */
 export type Splits = {
   /** Asks which ways can run now. */
-  load: () => Promise<MethodStatus[]>;
+  load: () => Promise<MethodStatus[] | { methods: MethodStatus[]; checked?: boolean | undefined }>;
   /** The way a saved approval uses. Only Edit plan can change it. */
   fixed?: SplitMethod | undefined;
   /** The way the last build used. */
@@ -16,14 +16,17 @@ export type Splits = {
 /** Which way is chosen: the artist's, or the first one that can run. Nothing is until the check is done. */
 export function useSplitChoice(splits: Splits | undefined) {
   const [methods, setMethods] = useState<MethodStatus[]>();
+  const [checked, setChecked] = useState(true);
   const [picked, pick] = useState<SplitMethod>();
   const [checks, recheck] = useState(0);
   const load = splits?.load;
   useEffect(() => {
     if (!load) return;
     let active = true;
-    void load().then(found => {
+    void load().then(reply => {
       if (!active) return;
+      const found = Array.isArray(reply) ? reply : reply.methods;
+      setChecked(Array.isArray(reply) ? true : reply.checked ?? true);
       setMethods(found);
       // A way that has gone since doesn't stay chosen.
       pick(chosen => found.some(({ method, status }) => method === chosen && status === 'missing') ? undefined : chosen);
@@ -32,10 +35,10 @@ export function useSplitChoice(splits: Splits | undefined) {
   }, [load, checks]);
   const missing = (method: SplitMethod) => methods?.find(found => found.method === method && found.status === 'missing');
   const method = splits?.fixed ?? picked ?? (methods && [...splits?.again ? [splits.again] : [], ...SplitMethod.options].find(option => !missing(option)));
-  return { methods, missing, method, pick, check: () => recheck(checks + 1), ready: !!methods && !!method && !missing(method) };
+  return { methods, checked, missing, method, pick, check: () => recheck(checks + 1), ready: !!methods && !!method && !missing(method) };
 }
 
-export function SplitChoice({ splits: { fixed, last, again }, choice: { methods, missing, method, pick } }: {
+export function SplitChoice({ splits: { fixed, last, again }, choice: { methods, checked, missing, method, pick } }: {
   splits: Splits; choice: ReturnType<typeof useSplitChoice>;
 }) {
   const [work, first] = again ? ['split', again] as const : ['build', 'combined'] as const;
@@ -43,10 +46,16 @@ export function SplitChoice({ splits: { fixed, last, again }, choice: { methods,
   const note = !methods ? 'Checking which models are installed…'
     : !method || missing(method) ? `The ${work} can’t start until what’s missing is installed. Then open this again.`
     : methods.some(({ status }) => status === 'unknown')
-      ? `ComfyUI doesn’t answer, so its models couldn’t be checked. The ${work} waits for it.`
+      ? checked
+        ? `ComfyUI doesn’t answer, so its models couldn’t be checked. The ${work} waits for it.`
+        : `Models are checked when the ${work} starts.`
     : !fixed && missing(first)
       ? `${splitMethodText[method].name} is chosen, because ${splitMethodText[first].name} needs a model that isn’t installed.` : '';
-  return <fieldset className="cr-split">
+  const choices = useRef<HTMLFieldSetElement>(null);
+  const told = methods ? note : '';
+  // The dialog's buttons stay in view, so a choice made for the artist, and its reason, must not be behind them.
+  useEffect(() => { if (told) choices.current?.scrollIntoView({ block: 'end' }); }, [told]);
+  return <fieldset className="cr-split" ref={choices}>
     <legend>How to split the picture</legend>
     {SplitMethod.options.map(option => {
       const { name, description } = splitMethodText[option];

@@ -1,6 +1,6 @@
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import type { ChatMessage, JobControl, JobSnapshot, JobView } from '../../../../libs/scenaria/contracts/index.ts';
-import { Button } from '../../../../libs/scenaria/ui/index.tsx';
+import { Button, ErrorState } from '../../../../libs/scenaria/ui/index.tsx';
 import { denied } from './http.ts';
 import type { jobClient } from '../../../../libs/scenaria/job-client/index.ts';
 import { repairLayerText, splitMethodText } from '../../../../libs/scenaria/splits/saved.ts';
@@ -103,8 +103,8 @@ export function EarlierMessages({ reader, fallback }: {
       if (control && document.activeElement === control) fallback?.()?.focus({ preventScroll: true });
     };
   }, [fallback]);
-  return reader.history.before ? <button type="button" className="ember-button" ref={button} aria-disabled={reader.loadingEarlier}
-    aria-busy={reader.loadingEarlier} onClick={() => { void reader.earlier(); }}>Earlier messages</button> : null;
+  return reader.history.before ? <Button ref={button} aria-disabled={reader.loadingEarlier}
+    aria-busy={reader.loadingEarlier} onClick={() => { void reader.earlier(); }}>Earlier messages</Button> : null;
 }
 
 export function HistoryControls({ reader, hideEarlier = false, earlierFallback }: {
@@ -113,9 +113,7 @@ export function HistoryControls({ reader, hideEarlier = false, earlierFallback }
   return <>
     {!hideEarlier && reader.history.before && <EarlierMessages reader={reader} fallback={earlierFallback} />}
     {reader.earlierFailed && <p role="alert">Could not load earlier messages. Try Earlier messages again.</p>}
-    {reader.failed && <p role="alert">Could not load new messages.
-      <Button onClick={reader.retry}>Retry Chat</Button>
-    </p>}
+    {reader.failed && <ErrorState title="Could not load new messages." onRetry={reader.retry} retryLabel="Retry Chat" />}
   </>;
 }
 
@@ -167,10 +165,10 @@ export function JobStatus({ job, busy, control, production, conceptProgress, sta
     {state === 'interrupted' && <>
       <p role="alert">{warning}</p>
       <div className="cr-row">
-        <Button disabled={!canGenerate || !warning || busy} onClick={() => control(job, { kind: 'retry', attempt, acknowledged: true })}>
+        <Button wrap disabled={!canGenerate || !warning || busy} onClick={() => control(job, { kind: 'retry', attempt, acknowledged: true })}>
           Retry anyway
         </Button>
-        <Button disabled={busy} onClick={() => control(job, { kind: 'dismiss', attempt })}>Dismiss</Button>
+        <Button wrap disabled={busy} onClick={() => control(job, { kind: 'dismiss', attempt })}>Dismiss</Button>
       </div>
     </>}
   </div>;

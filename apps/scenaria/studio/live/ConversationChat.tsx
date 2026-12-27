@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Button } from '../../../../libs/scenaria/ui/index.tsx';
+import { Button, fieldClassName, FieldError, MenuKey, segmentedClassName } from '../../../../libs/scenaria/ui/index.tsx';
 import { EarlierMessages, HistoryControls, messageText, type IssueEntry, type useChatHistory } from '../home/Jobs.tsx';
 import { WorkbenchIcon } from '../Workbench.tsx';
 import type { ConversationComparison, ConversationEntry, projectConversation } from './conversation.ts';
@@ -322,7 +322,7 @@ export function useConversationChat({ conversation, reader, selected, select, re
           const name = method.member.workflow.id === 'flux-control' ? 'Structure Control' : 'Kontext';
           return <li key={method.member.jobId}><WorkbenchIcon name="warning" small />
             <span><strong>{targetName(pair)}</strong><small>{name} · {method.availability === 'blocked' ? 'Blocked' : 'Warning'}</small></span>
-            <Button onClick={() => reveal('method:' + method.member.jobId, pair)}>Show method</Button></li>;
+            <Button wrap onClick={() => reveal('method:' + method.member.jobId, pair)}>Show method</Button></li>;
         })}</ul>}
       </div>}
       <div className="conversation-find" onBlur={event => {
@@ -333,13 +333,13 @@ export function useConversationChat({ conversation, reader, selected, select, re
         setFinding(false);
         search.current?.focus();
       }}>
-        <label><WorkbenchIcon name="search" small />
+        <label className={fieldClassName()}><WorkbenchIcon name="search" small />
           <input {...tour('find')} type="search" ref={search} aria-label="Find in Chat" placeholder="Find a prompt or message"
             value={query} onFocus={() => setFinding(true)}
-            onChange={event => { setQuery(event.target.value); setFinding(true); }} /><kbd>/</kbd>
+            onChange={event => { setQuery(event.target.value); setFinding(true); }} /><MenuKey>/</MenuKey>
         </label>
-        <div className="conversation-filters" role="group" aria-label="Show">{filters.map(name =>
-          <button key={name} aria-pressed={filter === name} onClick={() => setFilter(name)}>{name}</button>)}</div>
+        <div className={segmentedClassName('conversation-filters')} role="group" aria-label="Show">{filters.map(name =>
+          <button key={name} type="button" aria-pressed={filter === name} onClick={() => setFilter(name)}>{name}</button>)}</div>
         {finding && needle && <section className="conversation-results" aria-label="Find results">
           <h3>{hits.length ? hits.length + (hits.length === 1 ? ' match in Chat' : ' matches in Chat') : 'No loaded matches'}</h3>
           {hits.slice(0, 8).map(hit => <button key={hit.key} {...tour('hit')} onClick={() => reveal(hit.key, hit.pair)}>
@@ -348,7 +348,7 @@ export function useConversationChat({ conversation, reader, selected, select, re
           </button>)}
           <p>Searching loaded messages and all saved comparisons.{hits.length > 8 ? ' Showing the first 8.' : ''}</p>
           {reader.history.before && <EarlierMessages reader={reader} fallback={earlierFallback} />}
-          {reader.earlierFailed && <p role="alert">Could not load earlier messages. Try again.</p>}
+          {reader.earlierFailed && <FieldError id="conversation-earlier-error">Could not load earlier messages. Try again.</FieldError>}
         </section>}
       </div>
     </>,

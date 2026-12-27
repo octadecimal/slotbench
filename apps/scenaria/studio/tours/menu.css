@@ -1,5 +1,5 @@
 .tour-entry { flex: none; }
-.tour-button.ember-button { display: inline-flex; align-items: center; gap: 7px; }
+.tour-button.button { display: inline-flex; align-items: center; gap: 7px; }
 .tour-menu {
   position: fixed;
   z-index: 60;

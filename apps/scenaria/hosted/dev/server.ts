@@ -5,7 +5,7 @@ import { refuseRetiredSettings } from '../../api/settings.ts';
 refuseRetiredSettings();
 const {
   SCENARIA_ORIGIN: origin, SCENARIA_SESSION_KEY: secret, SCENARIA_DEV_GENERATION_USER: privateDevGenerationUser,
-  LISTEN_PID, LISTEN_FDS,
+  SCENARIA_DEV_SPLIT_CONCEPTS: splitConcepts, LISTEN_PID, LISTEN_FDS,
 } = process.env;
 if (!origin?.startsWith('https://') || !secret || !/^[0-9a-f]{64}$/i.test(secret)) {
   throw new Error('Set SCENARIA_ORIGIN (HTTPS) and SCENARIA_SESSION_KEY (32 random bytes in hex)');
@@ -17,7 +17,8 @@ if (LISTEN_PID !== String(process.pid) || LISTEN_FDS !== '1') {
 const db = await openApiDatabase('/var/lib/scenaria-dev/scenaria.sqlite');
 try {
   const app = await createApi({ db, origin, key: Buffer.from(secret, 'hex'),
-    privateDevRoot: process.cwd(), privateDevGenerationUser, artworkRoot: '/var/lib/scenaria-dev/art' });
+    privateDevRoot: process.cwd(), privateDevGenerationUser, splitConcepts: splitConcepts === '1',
+    artworkRoot: '/var/lib/scenaria-dev/art' });
   app.getHttpAdapter().getInstance().addHook('onClose', () => new Promise<void>(resolve => {
     db.close();
     resolve();

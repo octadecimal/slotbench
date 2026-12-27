@@ -196,8 +196,8 @@ The following routes start with `/projects/:projectId/concepts`.
   of an approval saved while disabled. An opening without room for all four
   frame rails returns 400 before a build is queued. Reuse the same request ID.
   A plan of Foreground, Reels and Background needs a `method`, the way to split
-  the concept, and any other plan refuses one. See
-  [splitting a concept](#splitting-a-concept).
+  the concept, and any other plan refuses one (and where splitting is on,
+  confirms nothing without a method). See [splitting a concept](#splitting-a-concept).
 - POST `/edit` with `{ approvalId }` only when `current.canEdit` is true.
   Before initialization, reopen an approval that has no job or a blocked,
   cancelled or failed build. Correct the draft, save and confirm with a
@@ -206,13 +206,15 @@ The following routes start with `/projects/:projectId/concepts`.
 
 ### Splitting a concept
 
-Only the local app splits a concept. The program that starts it passes
-`checkModels`, the worker's check of a workflow's models, to `createApi`, which
-then requires a loopback origin and adds `splitMethods: true` to the session.
-Without it the app offers no methods and `/confirm` refuses one with 400.
+In the local app, the launcher passes `checkModels`, the worker's check of a
+workflow's models, to `createApi`, which requires a loopback origin and adds
+`splitMethods: true` to the session. In hosted private-dev, `splitConcepts: true`
+enables splitting for the configured generation account only without `checkModels`.
+Without either grant, the app offers no methods and `/confirm` refuses one with 400.
 
 GET `/concepts/methods` answers `MethodStatuses`: each method is `ready`,
-`missing` with a `reason` to show, or `unknown` because ComfyUI doesn't answer.
+`missing` with a `reason` to show, or `unknown` (with `checked: false` when
+`checkModels` is absent, or because ComfyUI doesn't answer).
 Read it each time the choice opens. `/confirm` checks the chosen method again.
 If a model is missing it returns 409 with the reason in `message` and the method
 in `missing`, and the editor then asks again. A repeated confirmation that starts

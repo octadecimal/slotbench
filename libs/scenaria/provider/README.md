@@ -471,8 +471,8 @@ the key color and the wording.
 
 The workflow has its own grant, `localConceptLayers`. Without it the workflow
 probes as `unknown_workflow` and nothing is sent. The test harnesses' grants
-don't turn it on. In the worker it follows `localMaterialRouting`, which needs
-a loopback provider and which the packaged worker never sets. It uses core
+don't turn it on. In the worker it follows `splitConcepts`, which defaults to
+off on the packaged worker until enabled. It uses core
 ComfyUI 0.25.0 nodes, `flux1-dev-fp8.safetensors` in checkpoints and
 `flux1-dev-kontext_fp8_scaled.safetensors` in diffusion models. Kontext shares
 the FLUX.1 dev non-commercial license.

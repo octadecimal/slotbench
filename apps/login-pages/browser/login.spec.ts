@@ -90,6 +90,36 @@ for (const width of [1440, 390, 320]) {
   });
 }
 
+test("keeps each setting's label clear of its value on phones", async ({
+  page,
+}, { project }) => {
+  test.skip(project.name !== "mechanaria", "Only Mechanaria shows settings");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await page.getByRole("tab", { name: "Tune" }).click();
+  for (const width of [320, 360, 390, 412, 640]) {
+    await page.setViewportSize({ width, height: 900 });
+    const gaps = await page.locator(".m-slider").evaluateAll((rows) =>
+      rows.map((row) => {
+        const edges = (selector: string) => {
+          const text = row.querySelector(selector);
+          if (!text) throw new Error(`${selector} is missing`);
+          const range = document.createRange();
+          range.selectNodeContents(text);
+          return range.getBoundingClientRect();
+        };
+        return edges("b").left - edges("span").right;
+      }),
+    );
+    expect(gaps).toHaveLength(3);
+    expect(Math.min(...gaps), `${width}px`).toBeGreaterThanOrEqual(6);
+    // The settings must not take their room from the board.
+    const board = await page.locator(".m-tune .m-board").boundingBox();
+    expect(board?.width, `${width}px`).toBeGreaterThanOrEqual(95);
+  }
+});
+
 test("serves static files with the hosting headers and rejects other paths and methods", async ({
   request,
 }) => {

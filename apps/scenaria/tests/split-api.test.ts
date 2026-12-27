@@ -5,6 +5,7 @@ import test, { type TestContext } from 'node:test';
 import { z } from 'zod';
 import { BuiltScene, ConceptApproval, ConceptState, FrozenApproval, JobView, StartedConcept, type WorkflowDependencies } from '../../../libs/scenaria/contracts/index.ts';
 import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
+import { readJob } from '../../../libs/scenaria/jobs/index.ts';
 import { getJob } from '../../../libs/scenaria/queue/index.ts';
 import { FinishedSplits, swapTo, type EditCommand } from '../../../libs/scenaria/scene/index.ts';
 import { MethodStatuses, type SavedSplit } from '../../../libs/scenaria/splits/index.ts';
@@ -13,6 +14,7 @@ import { creativeWorker } from '../worker/creative.ts';
 import { runTurn } from '../worker/runner.ts';
 import { conceptFixture } from './concept-fixture.ts';
 import { bodyOf } from './response.ts';
+import { journeyProvider } from './journey-provider.ts';
 import { splitModel, type SplitModelOptions } from './split-model.ts';
 import { splitSetup } from './split-setup.ts';
 
@@ -27,12 +29,12 @@ async function setup(t: TestContext, { local = true, build = true, proposed = lo
     status: !online ? 'offline' : missing.has(id) ? 'missing_dependency' : 'ready' });
   const f = await conceptFixture(build, local ? check : undefined);
   t.after(() => f.close());
-  const worker = creativeWorker(f.worker, f.artworkRoot, { localMaterialRouting: local });
+  const worker = creativeWorker(f.worker, f.artworkRoot, { localMaterialRouting: local, splitConcepts: local });
   const { provider, calls } = splitModel(f.worker, worker.resolve, model);
   const turn = (active = worker) => runTurn(f.worker, provider, active.handler);
   const { project } = bodyOf(await f.request('/concepts', { requestId: 'new',
     payload: { kind: 'concept', prompt: 'A harbor', dimensions: size, references: [] } }), StartedConcept);
-  await turn(creativeWorker(f.worker, f.artworkRoot, { localMaterialRouting: proposed }));
+  await turn(creativeWorker(f.worker, f.artworkRoot, { localMaterialRouting: proposed, splitConcepts: proposed }));
   const path = '/projects/' + project.projectId + '/concepts';
   const draft = async () => bodyOf(await f.request(path), ConceptState).directions[0]!;
   const { plan } = await draft();
@@ -146,14 +148,109 @@ void test('the hosted app refuses a method even where an approval exists', async
   assert.equal((await f.confirm('combined')).statusCode, 400);
 });
 
-void test('in the local app, a plan with props from before the split still builds from words', async t => {
+void test('where splitting is on, confirm and the worker refuse a build without a method, except the material trial', async t => {
   const f = await setup(t, { proposed: false });
   assert.ok(f.plan.elements.some(e => e.kind === 'prop'));
   assert.match(bodyOf(await f.confirm('combined'), refusal).message, /separate props/);
-  const { frozen } = bodyOf(await f.confirm(), ConceptApproval);
-  assert.equal(frozen.method, undefined);
-  while (f.calls.length < 2) assert.ok(await f.turn());
-  assert.deepEqual(f.calls.at(-1)?.workflow, { id: 'flux-scenery', version: 'v1' });
+  const noMethod = await f.confirm();
+  assert.equal(noMethod.statusCode, 400);
+  assert.match(bodyOf(noMethod, refusal).message, /Explore variations/);
+
+  // An approval saved while splitting was off is refused by confirm() once splitting turns on.
+  const g = await setup(t, { local: false, build: false });
+  assert.equal((await g.confirm()).statusCode, 201);
+  const restart = await g.disconnect();
+  await restart(true, true);
+  const savedRefused = await g.confirm();
+  assert.equal(savedRefused.statusCode, 400);
+  assert.match(bodyOf(savedRefused, refusal).message, /Edit plan.*Explore variations/);
+
+  // A queued job without a method is refused by the worker once splitting is on, leaving the scene unbuilt.
+  const q = await setup(t, { local: false });
+  const { job } = bodyOf(await q.confirm(), ConceptApproval);
+  assert.ok(job);
+  const before = q.calls.length;
+  const splitWorker = creativeWorker(q.worker, q.artworkRoot, { splitConcepts: true });
+  const { provider } = splitModel(q.worker, splitWorker.resolve);
+  assert.ok(await runTurn(q.worker, provider, splitWorker.handler));
+  const stopped = q.worker.read(tx => getJob(tx, q.project.projectId, job.id))!;
+  assert.equal(stopped.state, 'blocked');
+  assert.equal(q.calls.length, before);
+
+  // Material trial still builds separate props to completion.
+  const m = await setup(t, { local: false });
+  const { job: trialJob } = bodyOf(await m.confirm(), ConceptApproval);
+  assert.ok(trialJob);
+  const trialWorker = creativeWorker(m.worker, m.artworkRoot, { localControl: true, splitConcepts: true });
+  const trialProvider = journeyProvider(m.worker, trialWorker.resolve);
+  while (m.worker.read(tx => getJob(tx, m.project.projectId, trialJob.id))!.state !== 'completed') {
+    assert.ok(await runTurn(m.worker, trialProvider.provider, trialWorker.handler));
+  }
+  assert.equal(m.worker.read(tx => readJob(tx, m.project.projectId, trialJob.id)).result?.kind, 'build');
+
+  // A build that already created its scene (progress 0.8, result.kind === 'build') finishes instead of blocking when splitting turns on.
+  const r = await setup(t, { local: false });
+  const { job: builtJob } = bodyOf(await r.confirm(), ConceptApproval);
+  assert.ok(builtJob);
+  const offWorker = creativeWorker(r.worker, r.artworkRoot, { splitConcepts: false });
+  const offProvider = journeyProvider(r.worker, offWorker.resolve);
+  while (r.worker.read(tx => readJob(tx, r.project.projectId, builtJob.id)).result?.kind !== 'build') {
+    assert.ok(await runTurn(r.worker, offProvider.provider, offWorker.handler));
+  }
+  const onWorker = creativeWorker(r.worker, r.artworkRoot, { splitConcepts: true });
+  assert.ok(await runTurn(r.worker, journeyProvider(r.worker, onWorker.resolve).provider, onWorker.handler));
+  const finished = r.worker.read(tx => getJob(tx, r.project.projectId, builtJob.id))!;
+  assert.equal(finished.state, 'completed');
+  assert.equal(finished.progress, 1);
+
+  // Split worker allows a non-loopback provider without enabling material routing or redesign workflows.
+  assert.doesNotThrow(() => splitWorker.provider('http://100.90.80.70:8188'));
+  const hostedProvider = splitWorker.provider('http://100.90.80.70:8188');
+  assert.equal((await hostedProvider.dependencies({ id: 'flux-control', version: 'v1' })).status, 'unknown_workflow');
+  assert.equal((await hostedProvider.dependencies({ id: 'flux-outline', version: 'v1' })).status, 'unknown_workflow');
+});
+
+void test('hosted split worker (splitConcepts only, localMaterialRouting off) runs all three methods, stops on missing model or rejected reel area, and supports backup and recovery', async t => {
+  for (const method of ['combined', 'one-pass', 'step-by-step'] as const) {
+    const f = await splitSetup(t, { method });
+    const worker = creativeWorker(f.db, f.root, { splitConcepts: true, localMaterialRouting: false });
+    while (f.job().state !== 'completed') assert.ok(await f.turn(worker), f.job().state);
+    assert.equal(f.view().result?.kind, 'build');
+  }
+
+  const missingCase = await splitSetup(t, { method: 'one-pass' });
+  missingCase.missing.set('flux-reel-area', [kontext]);
+  const missingWorker = creativeWorker(missingCase.db, missingCase.root, { splitConcepts: true, localMaterialRouting: false });
+  while (missingCase.job().state === 'queued' || missingCase.job().state === 'running') {
+    if (!await missingCase.turn(missingWorker)) break;
+  }
+  assert.equal(missingCase.job().state, 'blocked');
+
+  const noReels = await splitSetup(t, { method: 'step-by-step', frameless: true });
+  const noReelsWorker = creativeWorker(noReels.db, noReels.root, { splitConcepts: true, localMaterialRouting: false });
+  while (noReels.job().state === 'queued' || noReels.job().state === 'running') {
+    if (!await noReels.turn(noReelsWorker)) break;
+  }
+  assert.equal(noReels.job().state, 'blocked');
+
+  const rec = await splitSetup(t, { method: 'combined' });
+  const recWorker = creativeWorker(rec.db, rec.root, { splitConcepts: true, localMaterialRouting: false });
+  while (rec.job().state !== 'completed') assert.ok(await rec.turn(recWorker), rec.job().state);
+  const objects = new Map<string, Buffer>();
+  const files: PrivateStore = {
+    async put(key, file) { objects.set(key, await readFile(file)); },
+    async get(key, file) { await writeFile(file, objects.get(key)!); },
+  };
+  const point = await backupPoint(rec.directory, files);
+  const restored = join(rec.directory, 'restored-hosted');
+  await mkdir(restored);
+  await restorePoint(point, restored, files);
+  const restoredDb = openDatabase(join(restored, 'scenaria.sqlite'));
+  try {
+    assert.doesNotThrow(() => validateInventory(restoredDb));
+  } finally {
+    restoredDb.close();
+  }
 });
 
 void test('the local app splits a finished scene again, one at a time, and names a missing model', async t => {

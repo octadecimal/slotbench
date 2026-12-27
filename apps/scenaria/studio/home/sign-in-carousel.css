@@ -63,15 +63,17 @@
 .car-captions > .car-caption-space { visibility: hidden; }
 .car-captions strong { font-size: 15px; letter-spacing: -.1px; }
 .car-captions span { color: var(--secondary); font-size: 12px; font-weight: 550; line-height: 16px; }
-.car-playback.ember-button {
+.car-playback.button {
   flex: none;
   display: grid;
   place-items: center;
   width: var(--sign-in-control);
   height: var(--sign-in-control);
+  min-height: 0;
   padding: 0;
 }
-.car-playback.ember-button:disabled { opacity: .42; cursor: default; }
+.car-playback.button:disabled { opacity: .42; pointer-events: auto; cursor: default; }
+.car-playback.button:disabled:hover { background: none; color: var(--color-secondary); }
 .car-tabs { display: flex; border-top: 1px solid var(--line); }
 .car-tab {
   position: relative;
@@ -252,11 +254,14 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 4px;
   height: 21px;
   padding: 0 7px;
   border-radius: 5px;
   background: var(--panel);
   color: var(--secondary);
+  /* The column grows to fit the longest row in any typeface. */
+  white-space: nowrap;
 }
 .scn-field em { color: var(--muted); }
 .scn-field b { position: relative; color: var(--text); }

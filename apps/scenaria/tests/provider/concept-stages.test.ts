@@ -165,7 +165,7 @@ void test('only local material routing grants the three stages in the worker', a
     for (const kind of stageKinds) assert.equal(await worker.probe(request(kind).workflow), 'unknown_workflow');
   }
   assert.deepEqual(requests, []);
-  const local = creativeWorker(db, root.path, { localMaterialRouting: true }).provider(origin);
+  const local = creativeWorker(db, root.path, { localMaterialRouting: true, splitConcepts: true }).provider(origin);
   for (const kind of stageKinds) assert.equal(await local.probe(request(kind).workflow), 'ready');
 });
 

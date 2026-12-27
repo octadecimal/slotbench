@@ -188,7 +188,8 @@ test('corrects an opening and a subject in source pixels at two zoom levels', as
   }
 });
 
-test('phone concept review keeps signed-in header on one 48px row at 390px and keeps focus clearance at 360px', async ({ page }) => {
+// 44px phone buttons + 2px top/bottom padding + 1px border = 49px; focus rings draw inside (.app-bar :focus-visible outline-offset: -2px).
+test('phone concept review keeps signed-in header on one 49px row at 390px and draws focus rings inside controls', async ({ page }) => {
   const demo = await homePreview(0);
   try {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -202,19 +203,37 @@ test('phone concept review keeps signed-in header on one 48px row at 390px and k
     for (const width of [390, 360]) {
       await page.setViewportSize({ width, height: 844 });
       const bar = (await page.locator('.concept-review .app-bar').boundingBox())!;
-      const brand = (await page.locator('.concept-review .app-bar .brand').boundingBox())!;
-      expect(brand.y, `signed-in brand top clearance at ${width}px`).toBeGreaterThanOrEqual(4);
-      if (width === 390) expect(bar.height, 'signed-in concept review bar height at 390px').toBeLessThanOrEqual(49);
+      const brand = page.locator('.concept-review .app-bar .brand');
+      const brandBox = (await brand.boundingBox())!;
+      expect(brandBox.x, `signed-in brand left at ${width}px`).toBeGreaterThanOrEqual(0);
+      expect(brandBox.y, `signed-in brand top at ${width}px`).toBeGreaterThanOrEqual(0);
+      await page.keyboard.press('Tab');
+      await brand.focus();
+      await expect(brand).toBeFocused();
+      await expect(brand).toHaveCSS('outline-offset', '-2px');
+      expect(bar.height, `signed-in concept review bar height at ${width}px`).toBeLessThanOrEqual(49);
       for (const name of ['Tours', 'Sign out']) {
         const control = button(page, name);
         await expect(control, `${name} in viewport at ${width}px`).toBeInViewport({ ratio: 1 });
+        expect((await control.boundingBox())!.width, `${name} width at ${width}px`).toBeGreaterThanOrEqual(44);
         expect(await control.evaluate(node => {
           const box = node.getBoundingClientRect();
           return [box.left + 3, box.left + box.width / 2, box.right - 3].every(x =>
             node.contains(document.elementFromPoint(x, box.top + box.height / 2)));
         }), `${name} uncovered at ${width}px`).toBe(true);
       }
+      for (const account of ['alexandra', 'm'.repeat(64)]) {
+        await page.locator('.concept-review .user-menu > span').evaluate((node, name) => { node.textContent = name; }, account);
+        expect((await page.locator('.concept-review .app-bar').boundingBox())!.height, `bar with ${account} at ${width}px`).toBeLessThanOrEqual(49);
+        expect(await page.locator('.concept-review .app-location').evaluate(node => node.scrollWidth - node.clientWidth), `the concept's number beside ${account} at ${width}px`).toBe(0);
+        await expect(button(page, 'Sign out'), `Sign out beside ${account} at ${width}px`).toBeInViewport({ ratio: 1 });
+      }
     }
+    await page.setViewportSize({ width: 768, height: 1024 });
+    const wide = (await page.locator('.concept-review .app-bar .brand').boundingBox())!;
+    expect((await page.locator('.concept-review .app-location').boundingBox())!.x, 'the divider beside the brand at 768px')
+      .toBeGreaterThanOrEqual(wide.x + wide.width);
+    expect(await page.locator('.concept-review .app-bar .brand').evaluate(node => node.scrollWidth - node.clientWidth), 'the whole brand at 768px').toBe(0);
   } finally {
     await demo.server.close();
   }
@@ -222,7 +241,53 @@ test('phone concept review keeps signed-in header on one 48px row at 390px and k
     await page.setViewportSize({ width, height: 844 });
     await page.goto('/concept-review');
     await expect(page.getByRole('heading', { name: 'Concept review' })).toBeVisible();
-    const brand = (await page.locator('.concept-review .app-bar .brand').boundingBox())!;
-    expect(brand.y, `/concept-review brand top clearance at ${width}px`).toBeGreaterThanOrEqual(4);
+    const brand = page.locator('.concept-review .app-bar .brand');
+    expect((await brand.boundingBox())!.y, `/concept-review brand top at ${width}px`).toBeGreaterThanOrEqual(0);
+  }
+});
+
+test('long concept layer name wraps without blocking its checkbox and tray thumbnail sits above caption', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/concept-review');
+  await expect(page.getByRole('heading', { name: 'Concept review' })).toBeVisible();
+
+  // R5: concept tray thumbnail sits above its caption.
+  const trayBtn = page.locator('.cr-tray .button').first();
+  const traySpan = trayBtn.locator('> span').first();
+  const trayBox = (await trayBtn.boundingBox())!;
+  const spanBox = (await traySpan.boundingBox())!;
+  expect(trayBox.height).toBeGreaterThanOrEqual(spanBox.height + 16);
+  expect(trayBox.width).toBeLessThan(160);
+
+  // R1: long layer name wraps without covering the grouping checkbox.
+  await button(page, 'Edit').click();
+  await page.locator('.layer-list').getByRole('button', { name: /Left lantern/ }).click();
+  const longName = 'Golden lantern with red silk tassels and a painted porcelain shade';
+  await page.getByLabel('Name').fill(longName);
+  const checkbox = page.getByRole('checkbox', { name: 'Group ' + longName });
+  await checkbox.click();
+  await expect(checkbox).toBeChecked();
+});
+
+test('confirmation dialog opens, cancels, and confirms by keyboard at 1440px and 390px without taking space when closed', async ({ page }) => {
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(viewport);
+    await page.goto('/concept-review');
+    await expect(page.locator('dialog.cr-confirm')).toHaveCount(0);
+    const build = button(page, 'Build Scene').first();
+    await build.focus();
+    await page.keyboard.press('Enter');
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toHaveCSS('display', 'flex');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(build).toBeFocused();
+
+    await page.keyboard.press('Enter');
+    await expect(dialog).toBeVisible();
+    await button(page, 'Confirm build').focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByLabel('Confirmed request')).toHaveCount(1);
   }
 });
