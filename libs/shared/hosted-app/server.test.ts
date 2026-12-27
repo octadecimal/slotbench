@@ -11,7 +11,8 @@ import {
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
 const server = resolve("src/server.ts");
 const sha = "1".repeat(40);
@@ -27,8 +28,9 @@ function fixture() {
   return { pages, root };
 }
 
-void test("only known files and health are public, with the policy even on errors", async (t) => {
+async function start(t: TestContext) {
   const { pages, root } = fixture();
+  writeFileSync(join(pages, "large"), Buffer.alloc(4 * 1024 * 1024));
   const child = spawn(process.execPath, [server, "0"], {
     cwd: root,
     stdio: ["ignore", "pipe", "inherit"],
@@ -46,16 +48,71 @@ void test("only known files and health are public, with the policy even on error
     );
   });
   assert.match(url, /^http:\/\/127\.0\.0\.1:\d+$/);
-  const socket = connect(Number(new URL(url).port), "127.0.0.1");
-  socket.end("CONNECT localhost:443 HTTP/1.1\r\nHost: localhost\r\n\r\n");
+  return { url, pages, port: Number(new URL(url).port) };
+}
+
+const tunnel = "CONNECT localhost:443 HTTP/1.1\r\nHost: localhost\r\n\r\n";
+const health = "GET /healthz HTTP/1.1\r\nHost: localhost\r\n\r\n";
+
+void test("a client reset leaves the listener healthy", async (t) => {
+  const { url, port } = await start(t);
+  for (const request of [
+    tunnel,
+    "GET /large HTTP/1.1\r\nHost: localhost\r\n\r\n",
+    "HEAD / HTTP/1.1\r\nHost: localhost\r\n\r\n",
+    "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n",
+    "GET / HTTP/1.1\r\nInvalid Header\r\n\r\n",
+  ]) {
+    const socket = connect({ port, host: "127.0.0.1", allowHalfOpen: true });
+    await once(socket, "connect");
+    socket.write(request);
+    await delay(20);
+    socket.resetAndDestroy();
+    await once(socket, "close");
+    assert.deepEqual(await (await fetch(url + "/healthz")).json(), { sha });
+  }
+});
+
+async function exchange(port: number, request: string) {
+  const socket = connect(port, "127.0.0.1");
+  socket.end(request);
   let reply = "";
   socket.setEncoding("utf8").on("data", (part: string) => {
     reply += part;
   });
   await once(socket, "end");
+  return reply;
+}
+
+void test("CONNECT can follow a request on the same connection", async (t) => {
+  const { url, port } = await start(t);
+  const reply = await exchange(port, health + tunnel);
+  assert.match(reply, /^HTTP\/1\.1 200 [\s\S]*HTTP\/1\.1 405 /);
+  assert.deepEqual(await (await fetch(url + "/healthz")).json(), { sha });
+});
+
+void test("only known files and health are public, with the policy even on errors", async (t) => {
+  const { pages, url, port } = await start(t);
+  const reply = await exchange(port, tunnel);
   assert.match(reply, /^HTTP\/1\.1 405 /);
   assert.match(reply, /Allow: GET, HEAD/i);
   assert.match(reply, /Cache-Control: no-store/i);
+  const denied = await fetch(url, { method: "POST" });
+  for (const header of [
+    "Content-Security-Policy",
+    "X-Content-Type-Options",
+    "Referrer-Policy",
+    "Permissions-Policy",
+    "X-Robots-Tag",
+    "Strict-Transport-Security",
+  ]) {
+    assert.ok(
+      reply.includes(
+        header + ": " + String(denied.headers.get(header)) + "\r\n",
+      ),
+      header,
+    );
+  }
   writeFileSync(join(pages, "index.html"), "changed");
   writeFileSync(join(pages, "new"), "new");
   for (const [name, mime] of Object.entries({

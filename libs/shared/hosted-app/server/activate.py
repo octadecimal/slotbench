@@ -198,6 +198,7 @@ def activate(stream, root, app, sha, order, artifact, digest):
                 switch(root, previous)
                 if previous is None:
                     service(app, "stop")
+                    service(app, "reset-failed")
                     service(app, "disable")
                 else:
                     service(app, "reset-failed")

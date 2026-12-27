@@ -1,5 +1,5 @@
 import { lstatSync, readFileSync, readdirSync } from "node:fs";
-import { createServer, ServerResponse } from "node:http";
+import { createServer } from "node:http";
 import { extname, join } from "node:path";
 
 const headers = {
@@ -84,13 +84,18 @@ const server = createServer(
       .end(req.method === "HEAD" ? undefined : file.body);
   },
 );
-// Node dispatches CONNECT outside the request handler.
-server.on("connect", (req) => {
-  const res = new ServerResponse(req);
-  res.assignSocket(req.socket);
-  res
-    .writeHead(405, { ...disallowed, Connection: "close" })
-    .end(() => req.socket.end());
+// Node detaches CONNECT even when a previous response still owns the socket.
+const connectReply = [
+  "HTTP/1.1 405 Method Not Allowed",
+  ...Object.entries(disallowed).map(([name, value]) => name + ": " + value),
+  "Connection: close",
+  "Content-Length: 0",
+  "",
+  "",
+].join("\r\n");
+server.on("connect", (_, socket) => {
+  socket.on("error", () => socket.destroy());
+  socket.end(connectReply, () => socket.destroy());
 });
 
 if (port === undefined) {

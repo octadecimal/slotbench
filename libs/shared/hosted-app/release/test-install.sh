@@ -160,20 +160,28 @@ check_app() {
 send mechanaria "$sha" "$order" 11 "$archives/mechanaria.zip"
 check_app mechanaria 3201
 pid=$(systemctl show mechanaria -p MainPID --value)
-send animatica "$sha" "$order" 12 "$archives/animatica.zip"
-check_app animatica 3200
 
 bad=1111111111111111111111111111111111111111
-python3 -B - "$archives/animatica.zip" "$tmp/bad.zip" "$bad" "$((order+1))" <<'PY'
+python3 -B - "$archives/animatica.zip" "$tmp" "$bad" "$((order+1))" <<'PY'
 import sys, zipfile
 from package_release import activate
 source, target, sha, order = sys.argv[1:]
-changes = {"REVISION": (sha + "\n").encode(), "PROVENANCE.json": activate.provenance("animatica", sha, order),
-           "server.ts": b"setInterval(() => {}, 10000)"}
-with zipfile.ZipFile(source) as src, zipfile.ZipFile(target, "x") as out:
-    for entry in src.infolist():
-        out.writestr(entry, changes.get(entry.filename, src.read(entry)))
+changes = {"REVISION": (sha + "\n").encode(), "PROVENANCE.json": activate.provenance("animatica", sha, order)}
+for name, code in [("crash", b"process.exit(1)"), ("bad", b"setInterval(() => {}, 10000)")]:
+    changes["server.ts"] = code
+    with zipfile.ZipFile(source) as src, zipfile.ZipFile(f"{target}/{name}.zip", "x") as out:
+        for entry in src.infolist():
+            out.writestr(entry, changes.get(entry.filename, src.read(entry)))
 PY
+if send animatica "$bad" "$((order+1))" 10 "$tmp/crash.zip" 2>"$tmp/error"; then exit 1; fi
+grep -Fq 'new revision did not become healthy' "$tmp/error"
+for unit in animatica.service animatica.socket; do
+  [[ $(systemctl show "$unit" -p ActiveState --value) == inactive ]]
+done
+[[ $(systemctl show animatica.service -p UnitFileState --value) == disabled ]]
+[[ ! -L $root/animatica/current ]]
+send animatica "$sha" "$order" 12 "$archives/animatica.zip"
+check_app animatica 3200
 if send animatica "$bad" "$((order+1))" 13 "$tmp/bad.zip" 2>"$tmp/error"; then exit 1; fi
 grep -Fq 'new revision did not become healthy' "$tmp/error"
 check_app animatica 3200

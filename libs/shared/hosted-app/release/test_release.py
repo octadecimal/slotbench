@@ -38,13 +38,13 @@ class ReleaseTests(unittest.TestCase):
         self.addCleanup(p.stop)
         return p.start()
 
-    def build(self, app="animatica", order=1, artifact=11, sha="a"*40, mutate=None):
+    def build(self, app="animatica", order=1, artifact=11, sha="a"*40, mutate=None, output=io.BytesIO):
         data = io.BytesIO()
         package(data, app, self.pages, sha, order)
         if mutate:
             with zipfile.ZipFile(data) as z:
                 files = [(i, z.read(i)) for i in z.infolist()]
-            data = io.BytesIO()
+            data = output()
             with zipfile.ZipFile(data, "w") as z, warnings.catch_warnings():
                 warnings.simplefilter("ignore", UserWarning)
                 for entry, content in mutate(files):
@@ -67,6 +67,8 @@ class ReleaseTests(unittest.TestCase):
 
     def test_invalid_input_never_selects_another_app_or_starts_a_service(self):
         raw = self.build()
+        with self.assertRaisesRegex(ValueError, "invalid activation request"):
+            activate.deploy(io.BytesIO(raw.replace(b"animatica ", b"scenaria ", 1)))
         for bad in (b"", raw[:-1], raw + b"x", b"../" + raw, b"/" + raw, b"\xff" + raw,
                     raw.replace(b"animatica ", b"mechanaria ", 1),
                     raw.replace(b" 11 ", b" 0 ", 1), raw.replace(b" 1 ", b" 2 ", 1),
@@ -90,12 +92,31 @@ class ReleaseTests(unittest.TestCase):
             with self.subTest(mode=mode), self.assertRaises(ValueError):
                 self.send(mutate=lambda files: files + [(extra, b"bad")])
         for member in ("server.ts", "public/index.html", "public/favicon.svg", "REVISION", "PROVENANCE.json"):
+            with self.subTest(omitted=member), self.assertRaisesRegex(ValueError, "incomplete release"):
+                self.send(mutate=lambda files: [(i, b) for i, b in files if i.filename != member])
             with self.subTest(member=member), self.assertRaises(ValueError):
                 self.send(mutate=lambda files: [(i, b"" if i.filename == member else b) for i, b in files])
         with self.assertRaisesRegex(ValueError, "provenance"):
             self.send(mutate=lambda files: [(i, b.replace(b"octadecimal", b"someone")) for i, b in files])
         self.service.assert_not_called()
         self.assertEqual(list((self.app / "releases").iterdir()), [])
+
+    def test_compression_and_data_descriptor_flags_are_refused(self):
+        def compress(files):
+            entry, _ = files[-1]
+            entry.compress_type = zipfile.ZIP_DEFLATED
+            # Five repeated bytes deflate to five bytes, so the size check alone passes.
+            return [*files[:-1], (entry, b"aaaaa")]
+
+        class Stream(io.BytesIO):
+            def seek(self, *args):
+                raise io.UnsupportedOperation("write a ZIP with data descriptors")
+
+        with self.assertRaisesRegex(ValueError, "unsupported archive member"):
+            self.send(mutate=compress)
+        with self.assertRaisesRegex(ValueError, "unsupported archive member"):
+            self.send(mutate=lambda files: files, output=Stream)
+        self.service.assert_not_called()
 
     def test_limits(self):
         raw = self.build()
@@ -116,6 +137,13 @@ class ReleaseTests(unittest.TestCase):
         self.service.assert_not_called()
 
     def test_links_and_lock(self):
+        releases = self.app / "releases"
+        releases.rmdir()
+        releases.symlink_to(self.root / "mechanaria" / "releases")
+        with self.assertRaisesRegex(ValueError, "unsafe installation directory"):
+            self.send()
+        releases.unlink()
+        releases.mkdir()
         (self.pages / "loop").symlink_to(self.pages)
         with self.assertRaises(ValueError):
             self.build()
@@ -176,6 +204,8 @@ class ReleaseTests(unittest.TestCase):
             self.send()
         self.assertIsNone(activate.current(self.app))
         self.service.assert_any_call("animatica", "stop")
+        self.service.assert_any_call("animatica", "reset-failed")
+        self.service.assert_any_call("animatica", "disable")
 
 
 if __name__ == "__main__":
