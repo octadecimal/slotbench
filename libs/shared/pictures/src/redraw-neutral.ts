@@ -7,15 +7,16 @@ import {
   type ImageHostPicture,
   type ImageHostRequirements,
   type ImageHostResult,
-  type ImageSize,
   type ReportImageHostProgress,
 } from "@slotbench/image-host";
 import { z } from "zod";
 import {
-  assertValidSize,
+  assertRgbaPicture,
   DEFAULT_MAX_FILE_BYTES,
+  encodeModelPngOnBackdrop,
   ensureHostDependencies,
   type JobMetadata,
+  type PixelPicture,
 } from "./types.js";
 
 export const REDRAW_NEUTRAL_JOB: JobMetadata<"redraw-neutral"> = Object.freeze({
@@ -81,8 +82,7 @@ const MovePartsSchema = z
 const SeedsSchema = z.tuple([z.int().nonnegative(), z.int().nonnegative()]);
 
 export interface RedrawNeutralInput {
-  readonly png: Uint8Array;
-  readonly size: ImageSize;
+  readonly picture: PixelPicture;
   readonly moveParts: readonly string[];
   readonly seeds?: readonly [number, number];
   readonly promptSuffix?: string;
@@ -122,8 +122,11 @@ export function buildRedrawNeutralPrompt(
   return `${base} ${promptSuffix.trim()}`;
 }
 
-export function buildRedrawNeutralJob(input: RedrawNeutralInput): ImageHostJob {
-  assertValidSize(input.size);
+export async function buildRedrawNeutralJob(
+  input: RedrawNeutralInput,
+): Promise<ImageHostJob> {
+  assertRgbaPicture(input.picture, "redraw-neutral picture");
+  const size = { width: input.picture.width, height: input.picture.height };
   const moveParts = MovePartsSchema.safeParse(input.moveParts);
   if (!moveParts.success) {
     throw new ImageHostError(
@@ -140,6 +143,7 @@ export function buildRedrawNeutralJob(input: RedrawNeutralInput): ImageHostJob {
   const prompt = buildRedrawNeutralPrompt(moveParts.data, input.promptSuffix);
   const maxFileBytes = input.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
   const [seedA, seedB] = seeds.data;
+  const png = await encodeModelPngOnBackdrop(input.picture);
 
   return defineImageHostJob({
     prefix: input.prefix ?? "animatica_redraw",
@@ -148,13 +152,13 @@ export function buildRedrawNeutralJob(input: RedrawNeutralInput): ImageHostJob {
       node: "18",
       pictures: 2,
       format: "png",
-      size: input.size,
+      size,
       maxFileBytes,
       maxTotalBytes: maxFileBytes * 2,
     },
     ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
     samplerNode: "6",
-    uploads: [{ bytes: input.png, format: "png" }],
+    uploads: [{ bytes: png, format: "png" }],
     graph: (runPrefix: string): ImageHostGraph => ({
       "1": {
         class_type: "CheckpointLoaderSimple",
@@ -175,8 +179,8 @@ export function buildRedrawNeutralJob(input: RedrawNeutralInput): ImageHostJob {
       "5": {
         class_type: "EmptySD3LatentImage",
         inputs: {
-          width: input.size.width,
-          height: input.size.height,
+          width: size.width,
+          height: size.height,
           batch_size: 1,
         },
       },
@@ -283,7 +287,7 @@ export async function redrawNeutral(
   report?: ReportImageHostProgress,
 ): Promise<RedrawNeutralResult> {
   signal.throwIfAborted();
-  const job = buildRedrawNeutralJob(input);
+  const job = await buildRedrawNeutralJob(input);
   await ensureHostDependencies(host, redrawNeutralRequirements, signal);
   const result = await host.run(job, signal, report);
   return parseRedrawNeutralResult(result, input);

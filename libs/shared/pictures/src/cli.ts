@@ -1,8 +1,8 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { pathToFileURL } from "node:url";
-import { createImageHost, type ImageSize } from "@slotbench/image-host";
+import { createImageHost, IMAGE_HOST_LIMITS } from "@slotbench/image-host";
 import sharp from "sharp";
 import { z } from "zod";
 import { encodeDeliveryVariants } from "./delivery.js";
@@ -10,6 +10,7 @@ import { findParts, PART_SIDE_CONVENTION } from "./find-parts.js";
 import { makeFramesBurst } from "./make-frames.js";
 import { paintIn } from "./paint-in.js";
 import { redrawNeutral } from "./redraw-neutral.js";
+import type { MaskPicture, PixelPicture } from "./types.js";
 
 const SystemStatsSchema = z.object({
   devices: z
@@ -61,19 +62,32 @@ async function readVramStats(
   }
 }
 
-async function readPngWithRgba(
-  path: string,
-): Promise<{ png: Uint8Array; rgba: Uint8Array; size: ImageSize }> {
-  const png = new Uint8Array(await readFile(path));
-  const { data, info } = await sharp(png)
+async function readDecodedPicture(path: string): Promise<PixelPicture> {
+  const { data, info } = await sharp(path, {
+    limitInputPixels: IMAGE_HOST_LIMITS.maxPixelsPerPicture,
+  })
     .ensureAlpha()
     .raw()
     .toBuffer({ resolveWithObject: true });
   return {
-    png,
-    rgba: new Uint8Array(data),
-    size: { width: info.width, height: info.height },
+    width: info.width,
+    height: info.height,
+    data: new Uint8Array(data),
   };
+}
+
+async function readDecodedMask(path: string): Promise<MaskPicture> {
+  const { data, info } = await sharp(path, {
+    limitInputPixels: IMAGE_HOST_LIMITS.maxPixelsPerPicture,
+  })
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const pixelCount = info.width * info.height;
+  const out = new Uint8Array(pixelCount);
+  for (let i = 0; i < pixelCount; i++) {
+    out[i] = data[i * info.channels]!;
+  }
+  return { width: info.width, height: info.height, data: out };
 }
 
 function parseFlag(args: readonly string[], name: string): string | undefined {
@@ -107,15 +121,14 @@ export async function runPicturesCli(
   if (command === "redraw-neutral") {
     const inputPath = parseFlag(argv, "--input");
     if (!inputPath) throw new Error("redraw-neutral requires --input <png>");
-    const { png, size } = await readPngWithRgba(inputPath);
+    const picture = await readDecodedPicture(inputPath);
     const partsRaw =
       parseFlag(argv, "--parts") ??
       "head,left arm,right arm,left leg,right leg,tail";
     const result = await redrawNeutral(
       host,
       {
-        png,
-        size,
+        picture,
         moveParts: partsRaw
           .split(",")
           .map((s) => s.trim())
@@ -134,10 +147,10 @@ export async function runPicturesCli(
   } else if (command === "find-parts") {
     const inputPath = parseFlag(argv, "--input");
     if (!inputPath) throw new Error("find-parts requires --input <png>");
-    const { png, rgba, size } = await readPngWithRgba(inputPath);
-    const fgAlpha = new Uint8Array(size.width * size.height);
+    const picture = await readDecodedPicture(inputPath);
+    const fgAlpha = new Uint8Array(picture.width * picture.height);
     for (let i = 0; i < fgAlpha.length; i++) {
-      fgAlpha[i] = rgba[i * 4 + 3]!;
+      fgAlpha[i] = picture.data[i * 4 + 3]!;
     }
     const partsRaw =
       parseFlag(argv, "--parts") ??
@@ -150,8 +163,7 @@ export async function runPicturesCli(
     const result = await findParts(
       host,
       {
-        png,
-        size,
+        picture,
         parts: queries,
         sideConvention: PART_SIDE_CONVENTION,
         foregroundAlpha: fgAlpha,
@@ -164,7 +176,7 @@ export async function runPicturesCli(
     for (const part of result.parts) {
       const name = `part-${part.name}.png`;
       const buf = await sharp(part.mask, {
-        raw: { width: size.width, height: size.height, channels: 1 },
+        raw: { width: picture.width, height: picture.height, channels: 1 },
       })
         .png()
         .toBuffer();
@@ -177,11 +189,12 @@ export async function runPicturesCli(
     if (!inputPath || !maskPath) {
       throw new Error("paint-in requires --input <png> and --mask <png>");
     }
-    const source = await readPngWithRgba(inputPath);
-    const maskImg = await readPngWithRgba(maskPath);
-    const mask = new Uint8Array(source.size.width * source.size.height);
-    for (let i = 0; i < mask.length; i++) {
-      mask[i] = maskImg.rgba[i * 4]!;
+    const picture = await readDecodedPicture(inputPath);
+    const mask = await readDecodedMask(maskPath);
+    if (mask.width !== picture.width || mask.height !== picture.height) {
+      throw new Error(
+        `Mask dimensions (${String(mask.width)}x${String(mask.height)}) do not match picture dimensions (${String(picture.width)}x${String(picture.height)})`,
+      );
     }
     const prompt =
       parseFlag(argv, "--prompt") ??
@@ -189,11 +202,8 @@ export async function runPicturesCli(
     const result = await paintIn(
       host,
       {
-        sourcePng: source.png,
-        sourceRgba: source.rgba,
-        maskPng: maskImg.png,
+        picture,
         mask,
-        size: source.size,
         prompt,
       },
       signal,

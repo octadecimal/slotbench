@@ -87,8 +87,12 @@ export {
 } from "./redraw-neutral.js";
 export {
   DEFAULT_MAX_FILE_BYTES,
+  encodeMaskPng,
+  encodeModelPngOnBackdrop,
+  TRIAL_BACKDROP_RGB,
   type Effects,
   type JobMetadata,
+  type MaskPicture,
   type PixelPicture,
   type Point,
   type ProgressReporter,

@@ -10,10 +10,16 @@ import {
   type ReportImageHostProgress,
 } from "@slotbench/image-host";
 import {
+  assertMaskPicture,
+  assertRgbaPicture,
   assertValidSize,
   DEFAULT_MAX_FILE_BYTES,
+  encodeMaskPng,
+  encodeModelPngOnBackdrop,
   ensureHostDependencies,
   type JobMetadata,
+  type MaskPicture,
+  type PixelPicture,
 } from "./types.js";
 
 export const PAINT_IN_JOB: JobMetadata<"paint-in"> = Object.freeze({
@@ -54,11 +60,8 @@ export const paintInRequirements: ImageHostRequirements = Object.freeze({
 });
 
 export interface PaintInInput {
-  readonly sourcePng: Uint8Array;
-  readonly sourceRgba: Uint8Array;
-  readonly maskPng: Uint8Array;
-  readonly mask: Uint8Array;
-  readonly size: ImageSize;
+  readonly picture: PixelPicture;
+  readonly mask: MaskPicture;
   readonly prompt: string;
   readonly seed?: number;
   readonly denoise?: number;
@@ -116,42 +119,55 @@ export function composePaintIn(
     }
 
     maskedPixels++;
-    if (m === 255) {
-      out[offset] = modelOutputRgba[offset]!;
-      out[offset + 1] = modelOutputRgba[offset + 1]!;
-      out[offset + 2] = modelOutputRgba[offset + 2]!;
-      out[offset + 3] = sourceRgba[offset + 3]!;
+    const srcAlpha = sourceRgba[offset + 3]!;
+    const mNorm = m / 255;
+    const invM = 1 - mNorm;
+    const outAlpha = srcAlpha * invM + 255 * mNorm;
+    if (outAlpha <= 0) {
+      out[offset] = 0;
+      out[offset + 1] = 0;
+      out[offset + 2] = 0;
+      out[offset + 3] = 0;
     } else {
-      const t = m / 255;
-      const inv = 1 - t;
+      const srcWeight = srcAlpha * invM;
+      const dstWeight = 255 * mNorm;
       out[offset] = Math.round(
-        sourceRgba[offset]! * inv + modelOutputRgba[offset]! * t,
+        (sourceRgba[offset]! * srcWeight +
+          modelOutputRgba[offset]! * dstWeight) /
+          outAlpha,
       );
       out[offset + 1] = Math.round(
-        sourceRgba[offset + 1]! * inv + modelOutputRgba[offset + 1]! * t,
+        (sourceRgba[offset + 1]! * srcWeight +
+          modelOutputRgba[offset + 1]! * dstWeight) /
+          outAlpha,
       );
       out[offset + 2] = Math.round(
-        sourceRgba[offset + 2]! * inv + modelOutputRgba[offset + 2]! * t,
+        (sourceRgba[offset + 2]! * srcWeight +
+          modelOutputRgba[offset + 2]! * dstWeight) /
+          outAlpha,
       );
-      out[offset + 3] = sourceRgba[offset + 3]!;
+      out[offset + 3] = Math.round(outAlpha);
     }
   }
 
   return { rgba: out, maskedPixels };
 }
 
-export function buildPaintInJob(input: PaintInInput): ImageHostJob {
-  assertValidSize(input.size);
-  const pixelCount = input.size.width * input.size.height;
+export async function buildPaintInJob(
+  input: PaintInInput,
+): Promise<ImageHostJob> {
+  assertRgbaPicture(input.picture, "paint-in picture");
+  assertMaskPicture(input.mask, "paint-in mask");
   if (
-    input.sourceRgba.byteLength !== pixelCount * 4 ||
-    input.mask.byteLength !== pixelCount
+    input.mask.width !== input.picture.width ||
+    input.mask.height !== input.picture.height
   ) {
     throw new ImageHostError(
       "failed",
-      "Source RGBA or mask buffer does not match picture dimensions",
+      `Mask dimensions (${String(input.mask.width)}x${String(input.mask.height)}) do not match picture dimensions (${String(input.picture.width)}x${String(input.picture.height)})`,
     );
   }
+  const size = { width: input.picture.width, height: input.picture.height };
   const prompt = input.prompt.trim();
   if (!prompt) {
     throw new ImageHostError("failed", "Paint-in requires a non-empty prompt");
@@ -169,6 +185,10 @@ export function buildPaintInJob(input: PaintInInput): ImageHostJob {
     throw new ImageHostError("failed", "Invalid paint-in guidance");
   }
   const maxFileBytes = input.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
+  const [sourcePng, maskPng] = await Promise.all([
+    encodeModelPngOnBackdrop(input.picture),
+    encodeMaskPng(input.mask),
+  ]);
 
   return defineImageHostJob({
     prefix: input.prefix ?? "animatica_paint",
@@ -177,14 +197,14 @@ export function buildPaintInJob(input: PaintInInput): ImageHostJob {
       node: "8",
       pictures: 1,
       format: "png",
-      size: input.size,
+      size,
       maxFileBytes,
     },
     ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
     samplerNode: "6",
     uploads: [
-      { bytes: input.sourcePng, format: "png" },
-      { suffix: "_mask", bytes: input.maskPng, format: "png" },
+      { bytes: sourcePng, format: "png" },
+      { suffix: "_mask", bytes: maskPng, format: "png" },
     ],
     graph: (runPrefix: string): ImageHostGraph => ({
       "1": {
@@ -252,8 +272,9 @@ export function buildPaintInJob(input: PaintInInput): ImageHostJob {
 
 export function parsePaintInResult(
   result: ImageHostResult,
-  input: Pick<PaintInInput, "sourceRgba" | "mask" | "size">,
+  input: Pick<PaintInInput, "picture" | "mask">,
 ): PaintInResult {
+  const size = { width: input.picture.width, height: input.picture.height };
   const picture = result.pictures[0];
   if (result.pictures.length !== 1 || !picture) {
     throw new ImageHostError(
@@ -262,17 +283,17 @@ export function parsePaintInResult(
     );
   }
   const composed = composePaintIn(
-    input.sourceRgba,
-    input.mask,
+    input.picture.data,
+    input.mask.data,
     picture.rgba,
-    input.size,
+    size,
   );
   return {
     job: PAINT_IN_JOB,
     promptId: result.promptId,
     clientId: result.clientId,
     rgba: composed.rgba,
-    size: input.size,
+    size,
     maskedPixels: composed.maskedPixels,
   };
 }
@@ -284,7 +305,7 @@ export async function paintIn(
   report?: ReportImageHostProgress,
 ): Promise<PaintInResult> {
   signal.throwIfAborted();
-  const job = buildPaintInJob(input);
+  const job = await buildPaintInJob(input);
   await ensureHostDependencies(host, paintInRequirements, signal);
   const result = await host.run(job, signal, report);
   return parsePaintInResult(result, input);

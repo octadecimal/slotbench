@@ -26,6 +26,7 @@ import {
   composePaintIn,
   cutPartsWithEffects,
   encodeDeliveryVariants,
+  encodeModelPngOnBackdrop,
   extractBrightnessAlpha,
   FIND_PARTS_JOB,
   findParts,
@@ -43,6 +44,7 @@ import {
   redrawNeutral,
   renderTurningFrames,
   runPicturesCli,
+  TRIAL_BACKDROP_RGB,
   type PixelPicture,
 } from "./index.js";
 
@@ -297,17 +299,35 @@ afterEach(() => {
 });
 
 describe("pure job builders and parsers", () => {
-  it("builds and parses redraw-neutral with id, version, and two seeds", async () => {
-    const { png } = await makePng(16, 16, [10, 20, 30, 255]);
-    const job = buildRedrawNeutralJob({
-      png,
-      size: { width: 16, height: 16 },
+  it("builds and parses redraw-neutral with id, version, two seeds, and opaque backdrop", async () => {
+    const { png, rgba } = await makePng(16, 16, [10, 20, 30, 0]);
+    const picture: PixelPicture = { width: 16, height: 16, data: rgba };
+    const job = await buildRedrawNeutralJob({
+      picture,
       moveParts: ["left arm", "right arm", "tail"],
       seeds: [101, 202],
     });
     expect(job.prefix).toBe("animatica_redraw");
     expect(job.output.minPictures).toBe(2);
     expect(job.output.maxPictures).toBe(2);
+
+    // Uploaded PNG must be laid on TRIAL_BACKDROP_RGB (155, 158, 162), hiding transparent [10, 20, 30, 0]
+    const uploaded = await sharp(job.uploads[0]!.bytes)
+      .ensureAlpha()
+      .raw()
+      .toBuffer();
+    expect([uploaded[0], uploaded[1], uploaded[2], uploaded[3]]).toEqual([
+      TRIAL_BACKDROP_RGB.r,
+      TRIAL_BACKDROP_RGB.g,
+      TRIAL_BACKDROP_RGB.b,
+      255,
+    ]);
+    const directBackdrop = await sharp(await encodeModelPngOnBackdrop(picture))
+      .ensureAlpha()
+      .raw()
+      .toBuffer();
+    expect(directBackdrop).toEqual(uploaded);
+
     const graph = job.buildGraph("test_run");
     expect(graph["6"]?.inputs.seed).toBe(101);
     expect(graph["16"]?.inputs.seed).toBe(202);
@@ -340,10 +360,9 @@ describe("pure job builders and parsers", () => {
   });
 
   it("builds find-parts with SAM3_Detect positive/negative points and viewer-side convention", async () => {
-    const { png } = await makePng(32, 32, [0, 0, 0, 255]);
-    const job = buildFindPartsJob({
-      png,
-      size: { width: 32, height: 32 },
+    const { rgba } = await makePng(32, 32, [0, 0, 0, 255]);
+    const job = await buildFindPartsJob({
+      picture: { width: 32, height: 32, data: rgba },
       parts: [
         {
           name: "left-arm",
@@ -439,7 +458,11 @@ describe("pure job builders and parsers", () => {
           { name: "head" },
           { name: "tail" },
         ],
-        size,
+        picture: {
+          width: size.width,
+          height: size.height,
+          data: new Uint8Array(size.width * size.height * 4),
+        },
         foregroundAlpha: fgAlpha,
       },
     );
@@ -478,18 +501,20 @@ describe("pure job builders and parsers", () => {
         expect(rgba[off + 2]).toBe(sourceRgba[off + 2]);
         expect(rgba[off + 3]).toBe(sourceRgba[off + 3]);
       } else {
-        expect(rgba[off + 3]).toBe(sourceRgba[off + 3]);
+        const m = mask[i]! / 255;
+        expect(rgba[off + 3]).toBe(
+          Math.round(sourceRgba[off + 3]! * (1 - m) + 255 * m),
+        );
       }
     }
     expect(rgba[3 * 4]).toBe(250);
 
     const { png } = await makePng(4, 2, [0, 0, 0, 255]);
-    const job = buildPaintInJob({
-      sourcePng: png,
-      sourceRgba,
-      maskPng: png,
-      mask,
-      size,
+    const picture: PixelPicture = { width: 4, height: 2, data: sourceRgba };
+    const maskPic = { width: 4, height: 2, data: mask };
+    const job = await buildPaintInJob({
+      picture,
+      mask: maskPic,
       prompt: "fill seam",
     });
     expect(job.uploads.length).toBe(2);
@@ -507,9 +532,66 @@ describe("pure job builders and parsers", () => {
           },
         ],
       },
-      { sourceRgba, mask, size },
+      { picture, mask: maskPic },
     );
     expect(parsed.job).toEqual(PAINT_IN_JOB);
+  });
+
+  it("paint-in makes an opaque hole visible, mixes half-covered edges without dark/foreign color, and preserves every outside byte on the recorded fox fill", async () => {
+    // 1. Opaque result in a transparent hole (source alpha 0 with dark hidden RGB [0, 0, 0])
+    const holeSource = new Uint8Array([0, 0, 0, 0]);
+    const holeMask = new Uint8Array([255]);
+    const holeModel = new Uint8Array([200, 100, 50, 255]);
+    const holeComposed = composePaintIn(holeSource, holeMask, holeModel, {
+      width: 1,
+      height: 1,
+    });
+    expect(Array.from(holeComposed.rgba)).toEqual([200, 100, 50, 255]);
+
+    // 2. Half-covered edge between transparent (hidden black [0, 0, 0, 0]) and opaque fill ([200, 100, 50, 255])
+    const edgeMask = new Uint8Array([128]);
+    const edgeComposed = composePaintIn(holeSource, edgeMask, holeModel, {
+      width: 1,
+      height: 1,
+    });
+    expect(edgeComposed.rgba[0]).toBe(200);
+    expect(edgeComposed.rgba[1]).toBe(100);
+    expect(edgeComposed.rgba[2]).toBe(50);
+    expect(edgeComposed.rgba[3]).toBe(128);
+
+    // 3. Recorded fox fill (128x128 crop around shoulder seam)
+    const fixturesDir = join(import.meta.dirname, "fixtures");
+    const srcRaw = await sharp(join(fixturesDir, "fox-seam-source.webp"))
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const maskRaw = await sharp(join(fixturesDir, "fox-seam-mask.webp"))
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const fillRaw = await sharp(join(fixturesDir, "fox-seam-fill.webp"))
+      .ensureAlpha()
+      .raw()
+      .toBuffer();
+
+    const mask1ch = new Uint8Array(srcRaw.info.width * srcRaw.info.height);
+    for (let i = 0; i < mask1ch.length; i++) {
+      mask1ch[i] = maskRaw.data[i * maskRaw.info.channels]!;
+    }
+    const foxComposed = composePaintIn(
+      new Uint8Array(srcRaw.data),
+      mask1ch,
+      new Uint8Array(fillRaw),
+      { width: srcRaw.info.width, height: srcRaw.info.height },
+    );
+    for (let i = 0; i < mask1ch.length; i++) {
+      if (mask1ch[i] === 0) {
+        const off = i * 4;
+        expect(foxComposed.rgba[off]).toBe(srcRaw.data[off]);
+        expect(foxComposed.rgba[off + 1]).toBe(srcRaw.data[off + 1]);
+        expect(foxComposed.rgba[off + 2]).toBe(srcRaw.data[off + 2]);
+        expect(foxComposed.rgba[off + 3]).toBe(srcRaw.data[off + 3]);
+      }
+    }
   });
 
   it("make-frames trims across all frames together, pads >= 2px, and divides evenly at full and half size", async () => {
@@ -692,10 +774,13 @@ describe("host integration and Desktop CLI against loopback double", () => {
     });
     try {
       const host = createImageHost(dbl.origin);
-      const { png } = await makePng(16, 16, [255, 255, 255, 255]);
+      const { rgba } = await makePng(16, 16, [255, 255, 255, 255]);
       const err = await findParts(
         host,
-        { png, size: { width: 16, height: 16 }, parts: [{ name: "head" }] },
+        {
+          picture: { width: 16, height: 16, data: rgba },
+          parts: [{ name: "head" }],
+        },
         AbortSignal.timeout(5000),
       ).catch((error: unknown) => error);
       assert.ok(err instanceof ImageHostError);
@@ -711,11 +796,14 @@ describe("host integration and Desktop CLI against loopback double", () => {
     const failDbl = await startComfyDouble({ failStatus: true });
     try {
       const host = createImageHost(failDbl.origin);
-      const { png } = await makePng(16, 16, [255, 255, 255, 255]);
+      const { rgba } = await makePng(16, 16, [255, 255, 255, 255]);
       await expect(
         redrawNeutral(
           host,
-          { png, size: { width: 16, height: 16 }, moveParts: ["left arm"] },
+          {
+            picture: { width: 16, height: 16, data: rgba },
+            moveParts: ["left arm"],
+          },
           AbortSignal.timeout(5000),
         ),
       ).rejects.toBeInstanceOf(ImageHostError);
@@ -728,11 +816,14 @@ describe("host integration and Desktop CLI against loopback double", () => {
     });
     try {
       const host = createImageHost(sizeDbl.origin);
-      const { png } = await makePng(16, 16, [255, 255, 255, 255]);
+      const { rgba } = await makePng(16, 16, [255, 255, 255, 255]);
       await expect(
         redrawNeutral(
           host,
-          { png, size: { width: 16, height: 16 }, moveParts: ["left arm"] },
+          {
+            picture: { width: 16, height: 16, data: rgba },
+            moveParts: ["left arm"],
+          },
           AbortSignal.timeout(5000),
         ),
       ).rejects.toMatchObject({ kind: "failed" });
@@ -815,16 +906,41 @@ describe("host integration and Desktop CLI against loopback double", () => {
         expect(written.jobId).toBe(report.jobId);
       }
 
+      // Refuse mismatched mask size in CLI
+      const smallMask = join(scratch, "small-mask.png");
+      await sharp((await makePng(8, 8, [255, 255, 255, 255])).png).toFile(
+        smallMask,
+      );
+      await expect(
+        runPicturesCli(
+          [
+            "paint-in",
+            "--input",
+            inputPng,
+            "--mask",
+            smallMask,
+            "--out",
+            join(scratch, "out-bad"),
+            "--host",
+            dbl.origin,
+          ],
+          AbortSignal.timeout(5000),
+        ),
+      ).rejects.toThrow(
+        "Mask dimensions (8x8) do not match picture dimensions (16x16)",
+      );
+
       // Also test paintIn & makeFramesBurst directly
       const host = createImageHost(dbl.origin);
       const paintRes = await paintIn(
         host,
         {
-          sourcePng: png,
-          sourceRgba: new Uint8Array(16 * 16 * 4),
-          maskPng: png,
-          mask: new Uint8Array(16 * 16).fill(255),
-          size: { width: 16, height: 16 },
+          picture: { width: 16, height: 16, data: new Uint8Array(16 * 16 * 4) },
+          mask: {
+            width: 16,
+            height: 16,
+            data: new Uint8Array(16 * 16).fill(255),
+          },
           prompt: "fill",
         },
         AbortSignal.timeout(5000),

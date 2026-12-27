@@ -6,8 +6,15 @@ import {
   type ImageSize,
   type ReportImageHostProgress,
 } from "@slotbench/image-host";
+import sharp from "sharp";
 
 export const DEFAULT_MAX_FILE_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Opaque neutral backdrop from C:/code/animatica-trial/evidence/redraw/fox-original.png
+ * (top-left corner pixel rgb(155, 158, 162)), used when LoadImage drops alpha.
+ */
+export const TRIAL_BACKDROP_RGB = Object.freeze({ r: 155, g: 158, b: 162 });
 
 export interface JobMetadata<Id extends string = string> {
   readonly id: Id;
@@ -27,6 +34,12 @@ export interface Region {
 }
 
 export interface PixelPicture {
+  readonly width: number;
+  readonly height: number;
+  readonly data: Uint8Array;
+}
+
+export interface MaskPicture {
   readonly width: number;
   readonly height: number;
   readonly data: Uint8Array;
@@ -62,6 +75,59 @@ export function assertRgbaPicture(
   ) {
     throw new ImageHostError("failed", `Invalid RGBA buffer for ${label}`);
   }
+}
+
+export function assertMaskPicture(mask: MaskPicture, label = "mask"): void {
+  assertValidSize({ width: mask.width, height: mask.height });
+  if (
+    !(mask.data instanceof Uint8Array) ||
+    mask.data.byteLength !== mask.width * mask.height
+  ) {
+    throw new ImageHostError("failed", `Invalid 1-channel buffer for ${label}`);
+  }
+}
+
+/**
+ * Lay a possibly-transparent RGBA picture onto an opaque backdrop and encode PNG
+ * so ComfyUI's LoadImage (which drops alpha) never exposes hidden transparent colors.
+ */
+export async function encodeModelPngOnBackdrop(
+  picture: PixelPicture,
+  backdrop: {
+    readonly r: number;
+    readonly g: number;
+    readonly b: number;
+  } = TRIAL_BACKDROP_RGB,
+): Promise<Uint8Array> {
+  assertRgbaPicture(picture, "model upload");
+  const { width, height, data } = picture;
+  const pixelCount = width * height;
+  const opaque = new Uint8Array(pixelCount * 4);
+  for (let i = 0; i < pixelCount; i++) {
+    const off = i * 4;
+    const a = data[off + 3]! / 255;
+    const inv = 1 - a;
+    opaque[off] = Math.round(data[off]! * a + backdrop.r * inv);
+    opaque[off + 1] = Math.round(data[off + 1]! * a + backdrop.g * inv);
+    opaque[off + 2] = Math.round(data[off + 2]! * a + backdrop.b * inv);
+    opaque[off + 3] = 255;
+  }
+  const png = await sharp(opaque, {
+    raw: { width, height, channels: 4 },
+  })
+    .png()
+    .toBuffer();
+  return new Uint8Array(png);
+}
+
+export async function encodeMaskPng(mask: MaskPicture): Promise<Uint8Array> {
+  assertMaskPicture(mask, "mask upload");
+  const png = await sharp(mask.data, {
+    raw: { width: mask.width, height: mask.height, channels: 1 },
+  })
+    .png()
+    .toBuffer();
+  return new Uint8Array(png);
 }
 
 export async function ensureHostDependencies(

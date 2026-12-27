@@ -12,10 +12,13 @@ import {
 } from "@slotbench/image-host";
 import { z } from "zod";
 import {
+  assertRgbaPicture,
   assertValidSize,
   DEFAULT_MAX_FILE_BYTES,
+  encodeModelPngOnBackdrop,
   ensureHostDependencies,
   type JobMetadata,
+  type PixelPicture,
   type Point,
 } from "./types.js";
 
@@ -89,8 +92,7 @@ export interface PartQuery {
 }
 
 export interface FindPartsInput {
-  readonly png: Uint8Array;
-  readonly size: ImageSize;
+  readonly picture: PixelPicture;
   readonly parts: readonly PartQuery[];
   readonly sideConvention?: PartSideConvention;
   readonly threshold?: number;
@@ -158,8 +160,11 @@ function serializePoints(
   );
 }
 
-export function buildFindPartsJob(input: FindPartsInput): ImageHostJob {
-  assertValidSize(input.size);
+export async function buildFindPartsJob(
+  input: FindPartsInput,
+): Promise<ImageHostJob> {
+  assertRgbaPicture(input.picture, "find-parts picture");
+  const size = { width: input.picture.width, height: input.picture.height };
   const parsedParts = PartsListSchema.safeParse(input.parts);
   if (!parsedParts.success) {
     throw new ImageHostError("failed", "Invalid part queries for find-parts");
@@ -179,6 +184,7 @@ export function buildFindPartsJob(input: FindPartsInput): ImageHostJob {
 
   const maxFileBytes = input.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
   const parts = parsedParts.data;
+  const png = await encodeModelPngOnBackdrop(input.picture);
 
   return defineImageHostJob({
     prefix: input.prefix ?? "animatica_parts",
@@ -187,12 +193,12 @@ export function buildFindPartsJob(input: FindPartsInput): ImageHostJob {
       node: "99",
       pictures: parts.length,
       format: "png",
-      size: input.size,
+      size,
       maxFileBytes,
       maxTotalBytes: maxFileBytes * parts.length,
     },
     ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
-    uploads: [{ bytes: input.png, format: "png" }],
+    uploads: [{ bytes: png, format: "png" }],
     graph: (runPrefix: string): ImageHostGraph => {
       const graph: Record<string, ImageHostGraphNode> = {
         "1": {
@@ -220,8 +226,8 @@ export function buildFindPartsJob(input: FindPartsInput): ImageHostJob {
           },
         };
 
-        const positiveCoords = serializePoints(part.positivePoints, input.size);
-        const negativeCoords = serializePoints(part.negativePoints, input.size);
+        const positiveCoords = serializePoints(part.positivePoints, size);
+        const negativeCoords = serializePoints(part.negativePoints, size);
         graph[detectId] = {
           class_type: "SAM3_Detect",
           inputs: {
@@ -423,9 +429,10 @@ export function parseFindPartsResult(
   result: ImageHostResult,
   input: Pick<
     FindPartsInput,
-    "parts" | "size" | "foregroundAlpha" | "sideConvention"
+    "parts" | "picture" | "foregroundAlpha" | "sideConvention"
   >,
 ): FindPartsResult {
+  const size = { width: input.picture.width, height: input.picture.height };
   if (result.pictures.length !== input.parts.length) {
     throw new ImageHostError(
       "failed",
@@ -445,7 +452,7 @@ export function parseFindPartsResult(
 
   const assembly = assemblePartMasks(
     rawParts,
-    input.size,
+    size,
     input.foregroundAlpha,
     input.sideConvention ?? PART_SIDE_CONVENTION,
   );
@@ -464,7 +471,7 @@ export async function findParts(
   report?: ReportImageHostProgress,
 ): Promise<FindPartsResult> {
   signal.throwIfAborted();
-  const job = buildFindPartsJob(input);
+  const job = await buildFindPartsJob(input);
   await ensureHostDependencies(host, findPartsRequirements, signal);
   const result = await host.run(job, signal, report);
   return parseFindPartsResult(result, input);
