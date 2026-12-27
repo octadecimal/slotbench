@@ -55,8 +55,9 @@ export const SplitProgress = z.strictObject({
    */
   planned: z.array(StageRequest).max(5).exactOptional(),
   pictures: StatePictures.exactOptional(),
-}).refine(({ method, workflows, planned }) => (planned?.map(({ kind }) => kind) ?? methodKinds[method])
+}).refine(({ method, workflows, planned }) => methodKinds[method]
   .every(kind => workflows[kind] ?? (!planned && method === 'combined' && kind === 'removeForeground')), 'Expected a workflow for each stage of the method')
+  .refine(({ method, planned = [] }) => planned.every(({ kind }) => methodKinds[method].includes(kind)), 'Expected only stages of the method')
   .refine(({ stages, pictures }) => !!pictures === stages.length > 0 && !!pictures?.reel === stages.some(({ stage }) => stage === 'reels'),
     'Expected the pictures of the finished stages');
 export type SplitProgress = z.infer<typeof SplitProgress>;

@@ -58,13 +58,14 @@ function request(job: Job, plan: ApprovedBreakdown, progress: SplitProgress) {
   if (!next) return;
   const { kind, stage, prompt, source } = next;
   const workflow = workflows[kind]!;
+  const sourceId = (source !== 'concept' && pictures?.[source]) || plan.conceptId;
   const input = { workflow, seed: layerSeed(job, `split-${stages.length}-${stage}`),
     operation: OperationInput.shape.operation.parse({
-      kind, sourceId: (source !== 'concept' && pictures?.[source]) || plan.conceptId, dimensions: plan.source,
+      kind, sourceId, dimensions: plan.source,
       ...(prompt !== undefined && { prompt }),
     }) };
   // Never begin a split that can't finish.
-  return { stage, prompt, input: { ...input, later: stages.length ? [] : Object.values(workflows).filter(other => !equal(other, workflow)) } };
+  return { stage, prompt, sourceId, input: { ...input, later: stages.length ? [] : Object.values(workflows).filter(other => !equal(other, workflow)) } };
 }
 
 /** Nothing when a saved picture is missing or damaged. Another try would only read it again. */
@@ -132,7 +133,7 @@ async function stageRecord(store: Store, job: Job, plan: ApprovedBreakdown, prog
       crop: { source: dimensions, output: dimensions, region: { x: 0, y: 0, ...dimensions } } },
     workflow, provider, model, prompt: asked.prompt ?? '',
     settings: jsonRecord({ stage, operation: asked.input.operation, processing, seed, settings }),
-    references: [...new Set([plan.conceptId, ...files.reused()])],
+    references: [...new Set([plan.conceptId, asked.sourceId, ...files.reused()])],
     derivatives: [...raw, ...derived].map(file => file.id),
   }, [{ id, bytes: original }, ...raw, ...derived]);
   return { insert, progress: { ...progress, stages: [...progress.stages, { stage, artworkId: id }], pictures: saved,

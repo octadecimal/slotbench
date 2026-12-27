@@ -16,7 +16,7 @@ import { prepareLayer, ReelAreaRefused } from '../../../libs/scenaria/provider/l
 import { lookupLayer, prepareConcept, type Graph } from '../../../libs/scenaria/provider/workflows.ts';
 import { checkReels, composite, drawScene, gridSprites, provisionalSymbols, type Sprite } from '../../../libs/scenaria/scene/index.ts';
 import { fitGrid } from '../../../libs/scenaria/scene/fit-grid.ts';
-import { applyStage, assembleLayers, fitConcept, planStages, splitState, stagesLeft, startState } from '../../../libs/scenaria/splits/stages.ts';
+import { applyStage, assembleLayers, fitConcept, planStages, splitState, stagesLeft, startState, withoutReels } from '../../../libs/scenaria/splits/stages.ts';
 import { checkProp } from './trial-props.ts';
 import { prepareRequest, render } from './trial-requests.ts';
 
@@ -291,8 +291,13 @@ export async function runCandidate(arm: Exclude<Arm, 'today'>, run: RunJob, text
       state = splitState(assigned.split, concept, size);
     } else if (next.stage === 'reels') {
       // The model and the mix ask the same question of the same picture, so they share the answer until the mix takes something off.
-      let found = await findReels(run, `${arm === 'mix' && !removals ? 'model' : arm}-reels`, bare, size, seed);
-      if (!found.rgba && state.before) found = await findReels(run, 'model-reels', state.before, size, seed);
+      const earlier = next.source === 'before' && state.before;
+      const found = await findReels(run, `${arm === 'mix' && (earlier || !removals) ? 'model' : arm}-reels`, earlier || bare, size, seed);
+      const again = found.rgba ? undefined : withoutReels(planned, state.before !== undefined);
+      if (again) {
+        planned = again;
+        continue;
+      }
       if (!found.rgba || (!draw && (state.split.frame || arm === 'model'))) return { ...(found.rgba ? {} : found), bare, ...(rule && { rule }) };
       state = await applyStage(state, next.stage, concept, size, [picture(size, found.rgba)]);
     } else {

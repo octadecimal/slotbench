@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { isDeepStrictEqual } from 'node:util';
-import { readPicture, SplitProgress } from '../../../libs/scenaria/splits/index.ts';
+import { getArtwork } from '../../../libs/scenaria/artwork/index.ts';
+import { readPicture, SplitProgress, startProgress } from '../../../libs/scenaria/splits/index.ts';
 import { renderBuild } from '../worker/build.ts';
 import { creativeWorker } from '../worker/creative.ts';
 import { near, splitScene } from './split-model.ts';
@@ -78,6 +79,9 @@ for (const splitsFrame of [true, false]) {
     assert.equal(asked[1]!.source, uncleaned);
     assert.notEqual(asked[0]!.source, uncleaned);
     assert.equal(f.job().retries, 0);
+    // The record of a stage names the picture it was asked with.
+    const { artworkId } = SplitProgress.parse(f.job().checkpoint).stages.find(({ stage }) => stage === 'reels')!;
+    assert.ok(f.db.read(tx => getArtwork(tx, f.projectId, artworkId)).references.includes(uncleaned!));
     await checkSaved(f);
     await checkCleared(f);
   });
@@ -91,4 +95,18 @@ void test('a second refusal stops the build, and a picture nothing was taken off
     assert.match(f.said()!, /^Build stopped at “Finding the reel area”\. This concept has no clear reel area inside a frame\./);
     assert.equal(f.scene().state, 'unbuilt');
   }
+});
+
+void test('a build has a workflow for every stage of its method, and plans no other stage', () => {
+  const fresh = startProgress('combined', 'A harbor.');
+  assert.ok(SplitProgress.safeParse(fresh).success);
+  const { removeForeground, ...older } = fresh.workflows;
+  assert.ok(removeForeground);
+  assert.ok(!SplitProgress.safeParse({ ...fresh, workflows: older }).success);
+  // Slice 8 pinned none, and planned nothing.
+  const { planned, ...before } = fresh;
+  assert.deepEqual(planned, []);
+  assert.ok(SplitProgress.safeParse({ ...before, workflows: older }).success);
+  const single = startProgress('one-pass', 'A harbor.');
+  assert.ok(!SplitProgress.safeParse({ ...single, workflows: fresh.workflows, planned: [{ stage: 'frame', kind: 'removeFrame', source: 'bare', prompt: 'Remove it.' }] }).success);
 });
