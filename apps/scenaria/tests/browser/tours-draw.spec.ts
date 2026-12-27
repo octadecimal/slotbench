@@ -523,7 +523,10 @@ test('Side by side shows whole titles in a narrow canvas', async ({ page }) => {
       while (top < height && !(data[4 * (top * width + x - 40)] === 58 && data[4 * (top * width + x - 40) + 3] === 255)) top++;
       let rows = 0;
       for (let y = 0; y < top; y++) {
-        for (let at = x - 35; at < x + 35; at++) if (data[4 * (y * width + at) + 3]! > 100) { rows++; break; }
+        for (let at = x - 35; at < x + 35; at++) {
+          const i = 4 * (y * width + at);
+          if (data[i]! > 180 && data[i + 3]! > 100) { rows++; break; }
+        }
       }
       return rows;
     });

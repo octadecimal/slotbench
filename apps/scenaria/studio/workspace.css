@@ -59,7 +59,8 @@ body:has(.scenaria) { margin: 0; }
 }
 .prompt-card textarea::placeholder { color: var(--muted); }
 .prompt-card textarea[aria-invalid="true"] { border-color: var(--danger); }
-.prompt-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--muted); }
+.prompt-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; color: var(--muted); }
+.prompt-actions > button { flex: none; white-space: nowrap; margin-left: auto; }
 .workspace-home section > h2 { font-size: 16px; margin-bottom: 12px; }
 .project-row.ember-button {
   display: flex;
@@ -188,3 +189,13 @@ body:has(.scenaria) { margin: 0; }
 }
 .comparison-label.start { left: 8px; }
 .comparison-label.end { right: 8px; }
+@media (width < 760px) {
+  .app-bar { flex-wrap: wrap; gap: 6px 8px; padding: 6px 12px; }
+  .app-location { padding-left: 8px; }
+  .app-bar:not(.workbench-bar) .user-menu { gap: 8px; }
+  .app-bar:not(.workbench-bar) .user-menu .ember-button { padding-inline: 8px; }
+  .workspace { grid-template-rows: auto minmax(0, 1fr); }
+  .workspace-toolbar { gap: 6px; padding: 6px 8px; }
+  .workspace-toolbar > :last-child { grid-column: 3; grid-row: 1; }
+  .workspace-toolbar > .workspace-tools { grid-column: 1 / -1; flex-wrap: wrap; gap: 6px; }
+}

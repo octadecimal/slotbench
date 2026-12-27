@@ -48,6 +48,7 @@ export function servePrivateDev(server: FastifyInstance, root: string) {
   const assetTypes = new Map([
     ['.js', 'text/javascript'],
     ['.css', 'text/css'],
+    ['.woff2', 'font/woff2'],
     ['.svg', 'image/svg+xml'],
     ['.png', 'image/png'],
     ['.webmanifest', 'application/manifest+json'],
@@ -58,7 +59,7 @@ export function servePrivateDev(server: FastifyInstance, root: string) {
     if (!type) continue;
     const path = '/assets/' + file.name;
     const bytes = readFileSync(join(assets, file.name));
-    const hashed = /-[\w-]{8}\.(js|css)$/.test(file.name);
+    const hashed = /-[\w-]{8}\.(js|css|woff2)$/.test(file.name);
     if (type === 'text/javascript') paths.add(path);
     server.get(path, {
       onSend(_, reply, payload) {

@@ -65,6 +65,7 @@ const workspace = {
   'scenaria-libs': { root: 'libs/scenaria', tags: ['product:scenaria'], dependents: ['scenaria'] },
   scenaria: { root: 'apps/scenaria', tags: ['product:scenaria'], dependents: [] },
   'shared-scene': { root: 'libs/shared/scene', tags: ['product:shared'], dependents: ['scenaria-libs', 'scenaria', 'mechanaria-tools'] },
+  'shared-ui': { root: 'libs/shared/ui', tags: ['product:shared'], dependents: ['emotiona-studio', 'mechanaria-tools', 'scenaria-libs', 'scenaria'] },
   site: { root: 'apps/site', tags: ['product:site'], dependents: [], inputs: ['pnpm-lock.yaml'] },
 };
 const fakeNx = {
@@ -202,6 +203,7 @@ test('each changed path starts its jobs, and a rename counts both names', async 
       'apps/scenaria/studio/main.tsx': 'scenaria\n', 'libs/scenaria/README.md': '# Libraries\n',
     }, scenariaJobs, false],
     ["Scenaria's libraries", { 'libs/scenaria/scene/index.ts': 'scene\n' }, scenariaJobs, false],
+    ["Scenaria's theme colors", { 'libs/scenaria/ui/scenaria.css': 'theme\n' }, scenariaJobs, false],
     ...runsEverything.map((path) => [path, { [path]: 'changed\n' }, everything, true]),
     ['more paths outside every project than Nx is asked about', Object.fromEntries(
       Array.from({ length: 21 }, (_, index) => [`docs/emotiona/reel-strips/${index}.json`, '{}\n']),
@@ -288,6 +290,10 @@ test('only a push that changes Scenaria beyond its documents ships it', async (t
   assert.deepEqual(await push({ 'libs/scenaria/scene/index.ts': 'two\n' }), ships);
   assert.deepEqual(await push({ 'libs/shared/scene/src/drawing.ts': 'two\n' }), ships);
   assert.deepEqual(await push({ 'libs/shared/scene/README.md': '# Scene\n' }), nothing);
+  assert.deepEqual(await push({ 'libs/shared/ui/src/base.css': 'two\n' }), ships);
+  assert.deepEqual(await push({ 'libs/shared/ui/package.json': '{}\n' }), ships);
+  assert.deepEqual(await push({ 'libs/shared/ui/.storybook/main.ts': 'two\n' }), checks);
+  assert.deepEqual(await push({ 'libs/shared/ui/README.md': '# UI\n' }), nothing);
   assert.deepEqual(await push({ 'apps/scenaria/api/http.ts': 'three\n', 'scripts/ci/a.mjs': 'a\n' }), ships, 'with a CI edit');
   assert.deepEqual(await push(() => git('mv', 'libs/scenaria/scene/index.ts', 'elsewhere.ts')), ships, 'a file that leaves Scenaria');
   for (const path of ['scripts/ci/b.mjs', '.github/workflows/ci.yml', 'package.json', 'pnpm-workspace.yaml', 'new-area/file.txt']) {
