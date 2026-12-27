@@ -1,12 +1,12 @@
 # Animatica and Mechanaria online
 
-**Status:** proposed
+**Status:** active
 **Area:** Shared
 **Affects:** Animatica, Mechanaria
 
-Proposed on Dec 26, 2026 at the owner's request. Merging this plan authorizes its five slices, which are code only. It authorizes no step on the server, in Cloudflare, in Tailscale or in GitHub's settings. Each of those is a [gate](#gates-the-owners-steps) that the owner approves on its own.
+Proposed on Dec 26, 2026 at the owner's request. The owner approved it on the same day, with the recommended answers. The plan authorizes its five slices, which are code only. It authorizes no step on the server, in Cloudflare, in Tailscale or in GitHub's settings. Each of those is a [gate](#gates-the-owners-steps) that the owner approves on its own.
 
-[Planning index](../plans.md) · [Decisions](#decisions) · [For the owner to settle](#for-the-owner-to-settle) · [Design](#design) · [Slices](#slices) · [Gates](#gates-the-owners-steps) · [Runbook](#runbook) · [Set aside](#considered-and-set-aside) · [Risks](#risks)
+[Planning index](../plans.md) · [Decisions](#decisions) · [Design](#design) · [Slices](#slices) · [Gates](#gates-the-owners-steps) · [Runbook](#runbook) · [Set aside](#considered-and-set-aside) · [Risks](#risks)
 
 **Goal** The owner opens `mechanaria.app` and `animatica.app` on a computer or a phone and signs in. Mechanaria offers its studio to try and Pocket Lines to play. Animatica shows a plain page until its editor exists. A merge puts a new version online by itself, and Emotiona and Scenaria never notice.
 
@@ -25,20 +25,23 @@ Proposed on Dec 26, 2026 at the owner's request. Merging this plan authorizes it
 4. Animatica's editor stays on hold (user, Dec 26, 2026). Nothing here ends or needs the end of that hold.
 5. One Slotbench account will serve all products, in a later plan ([monorepo Decision 9](slotbench-monorepo.md#decisions)).
 
-## For the owner to settle
+Decisions 6 to 10 were recommendations. The owner accepted them all with "as recommended, merge" (user, Dec 26, 2026).
 
-The rest of this plan assumes the recommended answers.
+6. Everything is behind the sign-in, Pocket Lines too. A public Pocket Lines would need limits on strangers' rounds first, and can come later.
+7. For now, people sign in with the new screens and a short list of people on the server. There is no sign-up.
+8. Changes made in the online studio stay in the browser, with a button to download the game's file. Saving on the server would need a database, backups and a later move to the Slotbench account.
+9. Animatica goes online with a plain page behind its sign-in. Mechanaria does not wait for it.
+10. Play money starts again with each release.
 
-1. **Who may see what?** *Recommended:* everything is behind the sign-in, Pocket Lines too. A public Pocket Lines would need limits on strangers' rounds first, and can come later.
-2. **Which sign-in for now?** *Recommended:* a short list of people on the server, with the new sign-in screens and no sign-up. The other choice is **Cloudflare Access**, Cloudflare's own sign-in in front of both domains.
-   - *It saves* about 250 lines, their security review and the account command. The server never holds a password.
-   - *It costs* the new screens, which nobody would see until the Slotbench account exists. People would sign in on Cloudflare's page with a code from an email. It also needs one more gate, and an exception for the health check.
-3. **Where do changes made in the online studio go?** *Recommended:* into the browser, with a button to download the game's file. Saving on the server would need a database, backups and a later move to the Slotbench account.
-4. **Does Animatica go online with only a plain page?** *Recommended:* yes, but Mechanaria does not wait for it. Leaving Slice 5 for later saves one small process on the server.
+Decisions 11 to 13 came with [the approved mockups](mockups/animatica-mechanaria-hosting/NOTES.md): "approved as recommended" (user, Dec 26, 2026).
+
+11. Download still gives the file when the browser cannot save, and says that nothing was saved.
+12. The mark and the name at the top left of the online studio lead back to the start page.
+13. For now, a downloaded file cannot be opened again in the online studio.
 
 ## Design
 
-Everything from here on is proposed. Merging the plan approves it.
+The owner approved this design by merging the plan.
 
 ### What a visitor sees
 
@@ -84,7 +87,10 @@ The [sign-in page work](#decisions) builds a page for each product and nothing b
 ### The studio online
 
 - **No address writes.** Save keeps the document in the browser's storage, with one entry for each game. The version check that the local studio has keeps two tabs from overwriting each other unseen. The limit is 1 MB. Pocket Lines has about 5 kB.
-- **Download** saves first and then gives the saved file. **Start again** asks first, and then brings the original back.
+- **Download** saves first and then gives the saved file. When the browser cannot save, it gives the game as it is on the page and says that nothing was saved.
+- **Start again** asks first. It then deletes the browser's copy, so that a later release brings its own newer original.
+- **The copy belongs to the browser, not to the account.** The next person who signs in on the same browser sees it, and signing out keeps it.
+- **A browser that allows no storage** says so when the studio opens, not only at the first save.
 - **A new version may refuse an old copy.** The page that says so offers Download and Start again too, and never deletes the copy itself.
 - **To make a change real,** the owner replaces `game.json` in a checkout and runs `corepack pnpm exec prettier --write game.json` in its folder. The difference then shows only the change.
 - `dev`, `edit` and `try-save` do not change. `edit` is still never shared.
@@ -152,11 +158,11 @@ Mechanaria needs no new kind of library. Its server app may not import its studi
 | --- | --- | --- |
 | 1. The shared server | Nothing | 300 |
 | 2. Pack, receive and install | 1 | 600, more than half of it adapted from Scenaria |
-| 3. The studio saves in the browser | Its small mockup | 250 |
+| 3. The studio saves in the browser | Nothing | 250 |
 | 4. Mechanaria online | 2, 3, and Mechanaria's sign-in page | 400 |
 | 5. Animatica online | 2, and Animatica's sign-in page | 150 |
 
-Slices 1 and 3 can start at once. Slice 2 follows Slice 1, because both write the shared project's files. Slices 4 and 5 can go in either order. Three small mockups wait for the owner, and one review can cover them: the studio's two buttons, Mechanaria's start page and Animatica's plain page.
+Slices 1 and 3 can start at once. Slice 2 follows Slice 1, because both write the shared project's files. Slices 4 and 5 can go in either order. Slices 3, 4 and 5 each follow an [approved mockup](mockups/animatica-mechanaria-hosting/NOTES.md).
 
 **Overlaps, none of them a dependency.** The held Animatica draft and [Scenaria's shared interface](scenaria-shared-ui.md) Slice 1 also edit `route-table.mjs`. [Mechanaria studio](mechanaria-studio.md) Slice 16 changes other parts of the studio. When Mechanaria starts to use `libs/shared/motion`, from [Animatica foundation](animatica-foundation.md) Slice 12, the graph test asks for it in the list.
 
@@ -207,10 +213,13 @@ The slice covers:
 
 ### Slice 3: The studio saves in the browser
 
-- **Status:** proposed
+- **Status:** authorized on Dec 26, 2026
 - **Merge:** after testing
-- **Gates:** the owner approved a small mockup of Download, Start again and their messages, in the top bar and on the page for a copy that cannot open
 - **Touches:** `apps/mechanaria/studio/**`, `libs/mechanaria/studio/editing/**`, `libs/mechanaria/engine/frontend/**`, `apps/mechanaria/README.md`
+
+Picked for a build by the user on Dec 26, 2026.
+
+Mockup: [3.html](mockups/animatica-mechanaria-hosting/3.html), with its [notes](mockups/animatica-mechanaria-hosting/NOTES.md). The top bar with Download and Start again, their messages, and the page for a copy that cannot open.
 
 **Outcome** The built studio runs from plain files and keeps changes in the browser. The commands for local work do not change.
 
@@ -219,24 +228,29 @@ The slice covers:
 - [The studio online](#the-studio-online) as above: a second storage behind the same interface, which only the build uses.
 - Messages that say "this browser" where the local studio says "file". Editing puts "The file changed on disk" before some messages today. The storage gives that text instead.
 - Pictures and sounds from the page's own folder. Today `open.ts` asks for them at the top of the address.
+- What the mockup needs from the page and the editing library, listed under "What a builder must know" in its notes.
 - PixiJS without evaluated code, with the import and the type declaration that Scenaria uses, in the engine's frontend.
 
 **Verify** Browser tests run on the build below `/studio/` with the real security headers: save, reload, undo, two tabs, a copy that is too large, full storage, a copy that cannot open, download and start again. A downloaded file, after Prettier, differs from the original only in the changed setting. The studio's present tests pass.
 
 ### Slice 4: Mechanaria online
 
-- **Status:** proposed
+- **Status:** authorized on Dec 26, 2026
 - **Merge:** after testing
 - **Depends on:** Slice 1, Slice 2, Slice 3, the merged Mechanaria sign-in page
-- **Gates:** the owner approved a small mockup of the start page, at 1440 and 390 wide
 - **Risk:** security
 - **Touches:** `apps/mechanaria/**`, `libs/mechanaria/engine/backend/**`, `libs/mechanaria/AGENTS.md`, `libs/shared/hosted-app/**`, `.github/workflows/ci.yml`, `scripts/ci/**`, `AGENTS.md`, `pnpm-lock.yaml`
+
+Picked for a build by the user on Dec 26, 2026.
+
+Mockup: [4.html](mockups/animatica-mechanaria-hosting/4.html), with its [notes](mockups/animatica-mechanaria-hosting/NOTES.md). The start page, in all its states.
 
 **Outcome** A signed-in person opens the studio and plays Pocket Lines, and a merge can ship both.
 
 The slice covers:
 
 - The start file, the public page with the sign-in and the start page, and the builds below `/studio/` and `/play/`. The workbench page stays out.
+- The way back: the mark and the name in the online studio lead to the start page. The local studio keeps them as they are.
 - The game's server as a part that takes requests from another server. The local command stays as it is.
 - A new journal at each start, as [Playing online](#playing-online) says.
 - The two CI jobs, Mechanaria's row of paths and their tests.
@@ -245,12 +259,15 @@ The slice covers:
 
 ### Slice 5: Animatica online
 
-- **Status:** proposed
+- **Status:** authorized on Dec 26, 2026
 - **Merge:** after testing
 - **Depends on:** Slice 1, Slice 2, the merged Animatica sign-in page
-- **Gates:** the owner approved a small mockup of the plain page, at 1440 and 390 wide
 - **Risk:** security
 - **Touches:** `apps/animatica/hosted/**`, `apps/animatica/AGENTS.md`, `libs/shared/hosted-app/**`, `.github/workflows/ci.yml`, `scripts/ci/**`, `pnpm-lock.yaml`
+
+Picked for a build by the user on Dec 26, 2026.
+
+Mockup: [5.html](mockups/animatica-mechanaria-hosting/5.html), with its [notes](mockups/animatica-mechanaria-hosting/NOTES.md). The plain page, in all its states.
 
 **Outcome** Animatica's sign-in works, with the plain page behind it, and a merge can ship it.
 
@@ -441,6 +458,7 @@ gh secret set DEPLOY_SSH_KEY --repo $repo --env slotbench-apps < "<private folde
 ## Considered and set aside
 
 - **Scenaria's release scripts for all three.** Any change in Scenaria's folder deploys it, and its receiver on the server would have to be replaced.
+- **Cloudflare Access,** Cloudflare's own sign-in in front of both domains. It would save about 250 lines, their security review and the account command. Nobody would see the new screens, people would sign in on Cloudflare's page with a code from an email, and it needs one more gate and an exception for the health check.
 - **One process for both apps.** Every release of one would restart the other.
 - **Adding both names to the existing tunnel.** The restart would drop Emotiona and the third app for a moment.
 - **Scenaria's accounts with their database.** They bring migrations, backups and a second set of accounts to move later.
