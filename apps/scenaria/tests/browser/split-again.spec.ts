@@ -13,17 +13,17 @@ test.use({ viewport: { width: 1680, height: 1000 }, actionTimeout: 30_000 });
 test.setTimeout(150_000);
 test.describe.configure({ mode: 'parallel' });
 
-async function concept(page: Page, stack: Stack) {
+async function concept(page: Page, stack: Stack, prompt = 'A harbor at night. On the left, a diving bell. On the right, a coil of rope.') {
   await page.goto(stack.origin);
   await page.getByLabel('Username').fill('artist');
   await page.getByLabel('Password').fill('test');
   await button(page, 'Sign in').click();
-  await page.getByLabel('Scene prompt').fill('A harbor at night. On the left, a diving bell. On the right, a coil of rope.');
+  await page.getByLabel('Scene prompt').fill(prompt);
   await button(page, 'Generate concept').click();
 }
 
-async function builtScene(page: Page, stack: Stack, method = 'Combined') {
-  await concept(page, stack);
+async function builtScene(page: Page, stack: Stack, method = 'Combined', prompt?: string) {
+  await concept(page, stack, prompt);
   await button(page, 'Build Scene').first().click();
   await page.getByRole('radio', { name: method, exact: true }).check();
   await button(page, 'Confirm build').click();
@@ -357,6 +357,55 @@ test('a scene painted from words says why its picture can’t be split again', a
     await expect(page.getByText('This scene’s layers were painted from words, so its picture can’t be split again. A new project can use the new build.'))
       .toBeVisible({ timeout: 60_000 });
     for (const name of ['Split again', 'Compare splits']) await expect(button(page, name)).toHaveCount(0);
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});
+
+test('two splits with an offline unsaved edit keep every toolbar control uncovered from 1100 to 1299px', async ({ page }) => {
+  const stack = await journeyPreview(0, undefined, { split: {} });
+  try {
+    await builtScene(page, stack);
+    await splitAgain(page);
+    await expect(chat(page)).toContainText('The split with Combined is ready.', { timeout: 60_000 });
+    await page.context().setOffline(true);
+    await button(page, 'Lock Foreground').click();
+    await expect(page.getByText('Offline · unsaved')).toBeVisible();
+    for (const width of [1299, 1280, 1279, 1160, 1120, 1102, 1100]) {
+      await page.setViewportSize({ width, height: 720 });
+      const signOut = (await button(page, 'Sign out').boundingBox())!;
+      const chatToggle = (await button(page, 'Hide Chat').boundingBox())!;
+      expect(signOut.x + signOut.width, `Sign out clear of Chat at ${width}px`).toBeLessThanOrEqual(chatToggle.x);
+      for (const name of ['Split again', 'Compare splits', 'Retry', 'Tours', 'Sign out', 'Hide Chat', 'Hide Inspector']) {
+        const control = button(page, name);
+        await expect(control, `${name} in viewport at ${width}px`).toBeInViewport({ ratio: 1 });
+        expect(await control.evaluate(node => {
+          const box = node.getBoundingClientRect();
+          return [box.left + 3, box.left + box.width / 2, box.right - 3].every(x =>
+            node.contains(document.elementFromPoint(x, box.top + box.height / 2)));
+        }), `${name} uncovered at ${width}px`).toBe(true);
+      }
+    }
+    page.once('dialog', dialog => dialog.accept());
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});
+
+test('an offline scene with one split keeps its project name visible in full at 1279px', async ({ page }) => {
+  const stack = await journeyPreview(0, undefined, { split: {} });
+  try {
+    await builtScene(page, stack, 'Combined', 'Dusk harbor.');
+    await button(page, 'Hide Chat').click();
+    await page.context().setOffline(true);
+    await expect(page.locator('.workbench-bar .app-status')).toHaveText('Offline');
+    await page.setViewportSize({ width: 1279, height: 720 });
+    const location = page.locator('.workbench-bar .app-location');
+    await expect(location).toBeVisible();
+    await expect(location).toHaveText('Dusk harbor.');
+    expect(await location.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
   } finally {
     await page.close();
     await stack.close();

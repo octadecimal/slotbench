@@ -184,7 +184,7 @@ This is for the apps behind the login. The present jobs are in [the login pages 
 | Slice | Waits for | Code lines, without tests |
 | --- | --- | --- |
 | 1. Accounts and sessions | 2 | 350 |
-| 2. Both login pages online | The merged login pages | 600, more than half of it adapted from Scenaria |
+| 2. Both login pages online | The merged login pages, for its merge only | 600, more than half of it adapted from Scenaria |
 | 3. The studio saves in the browser | Nothing | 250 |
 | 4. Mechanaria online | 1, 3 | 400 |
 | 5. Animatica online | 1 | 150 |
@@ -219,11 +219,12 @@ The slice covers:
 
 - **Status:** authorized on Dec 26, 2026
 - **Merge:** on green
-- **Depends on:** the merged login pages in `apps/login-pages`
 - **Risk:** security
 - **Touches:** `libs/shared/hosted-app/**`, `.github/workflows/ci.yml`, `scripts/ci/**`, `AGENTS.md`, `deploy/vps/README.md`, `deploy/ci/README.md`, `pnpm-lock.yaml`
 
 **Outcome** A merge can put both login pages on the server, as [described above](#the-login-pages-online). Until the owner approves the [steps](#gates-the-owners-steps) and deployment is switched on, nothing is sent.
+
+The work can start before the login pages in `apps/login-pages` are merged. Its own merge waits for them.
 
 The slice covers:
 

@@ -111,6 +111,10 @@ const allowed: Record<string, Import> = {
     from: stage,
     code: uses("pixi.js"),
   },
+  "the engine frontend library imports motion drawing": {
+    from: stage,
+    code: uses("@slotbench/motion/pixi"),
+  },
   "a frontend test imports the package reader": {
     from: reels,
     file: "reader.test.ts",
@@ -341,6 +345,11 @@ const forbidden: Record<string, Import & { readonly why: string }> = {
     from: reels,
     code: uses("pixi.js"),
     why: pixi,
+  },
+  "a module imports motion drawing": {
+    from: reels,
+    code: uses("@slotbench/motion/pixi"),
+    why: "Only the engine frontend library may import @slotbench/motion/pixi",
   },
   "a frontend test imports pixi.js": {
     from: reels,

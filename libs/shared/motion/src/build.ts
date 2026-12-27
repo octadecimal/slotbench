@@ -1,0 +1,376 @@
+import {
+  contains,
+  Id,
+  Region,
+  VariantRef,
+  type Dimensions,
+} from "@slotbench/scene";
+import { meshShapes } from "./build-mesh.js";
+import {
+  checkPixels,
+  Silhouette,
+  type PixelPicture,
+} from "./build-silhouette.js";
+import { findTips, weightSampler } from "./build-weights.js";
+import { problems } from "./problems.js";
+import { Rig, RigTarget, boneOrder } from "./rig.js";
+
+export type { PixelPicture } from "./build-silhouette.js";
+
+type Bone = Rig["bones"][number];
+type Part = Rig["parts"][number];
+type Effects<T> = { shadow: T; glow: T };
+
+export type CutPart = {
+  id: string;
+  /** The caller's cropped rectangle in the fitted variant's output. */
+  region: Region;
+  picture: PixelPicture;
+  effects?: Effects<PixelPicture>;
+  boneIds?: readonly string[];
+};
+
+export type RigPictureInput = {
+  variant: VariantRef;
+  picture: PixelPicture;
+  effects?: Effects<PixelPicture>;
+  cuts?: {
+    /** Picture IDs assigned by the caller when it stores the returned pixels. */
+    pictureId: string;
+    effects?: Effects<string>;
+    /** Back-to-front, with all pixel arrays registered to their part region. */
+    parts: readonly CutPart[];
+  };
+};
+
+export type RigBuildInput = RigPictureInput & {
+  target: RigTarget;
+  /** A bone whose far end holds artwork, such as a torso without leg bones, needs a tip. */
+  bones?: readonly Bone[];
+};
+
+export type RigBuild = {
+  rig: Rig;
+  packed?: { picture: PixelPicture; effects?: Effects<PixelPicture> };
+};
+
+type DrawPart = {
+  id: string;
+  region: Region;
+  silhouette: Silhouette;
+  coverage: Silhouette;
+  bones?: readonly string[];
+};
+const boundsOf = ({ width, height }: Dimensions): Region => ({
+  x: 0,
+  y: 0,
+  width,
+  height,
+});
+
+function verifySize(picture: PixelPicture, size: Dimensions) {
+  checkPixels(picture);
+  if (picture.width !== size.width || picture.height !== size.height)
+    throw new RangeError("Picture dimensions do not match its output region");
+}
+
+function createParts(input: RigPictureInput, output: Dimensions): DrawPart[] {
+  verifySize(input.picture, output);
+  if (input.effects) {
+    if (!input.variant.effects)
+      throw new Error("Variant effects need picture IDs");
+    verifySize(input.effects.shadow, output);
+    verifySize(input.effects.glow, output);
+  }
+  if (!input.cuts)
+    return [
+      {
+        id: "body",
+        region: boundsOf(output),
+        silhouette: new Silhouette(input.picture),
+        coverage: new Silhouette(
+          input.picture,
+          boundsOf(output),
+          1,
+          input.effects ? [input.effects.shadow, input.effects.glow] : [],
+        ),
+      },
+    ];
+  const { parts, pictureId, effects } = input.cuts;
+  Id.parse(pictureId);
+  if (effects) {
+    Id.parse(effects.shadow);
+    Id.parse(effects.glow);
+    if (new Set([pictureId, effects.shadow, effects.glow]).size !== 3)
+      throw new Error("Packed picture and effects must have distinct IDs");
+  }
+  if (!parts.length) throw new Error("Expected at least one cut part");
+  return parts.map(
+    ({ id, region: inputRegion, picture, effects: pixels, boneIds }) => {
+      const region = Region.parse(inputRegion);
+      if (!contains(output, region))
+        throw new RangeError("Cut part exceeds the picture");
+      verifySize(picture, region);
+      if (pixels) {
+        if (!effects) throw new Error("Packed effects need picture IDs");
+        verifySize(pixels.shadow, region);
+        verifySize(pixels.glow, region);
+      }
+      return {
+        id: Id.parse(id),
+        region,
+        silhouette: new Silhouette(picture, region),
+        coverage: new Silhouette(
+          picture,
+          region,
+          1,
+          pixels ? [pixels.shadow, pixels.glow] : [],
+        ),
+        ...(boneIds && { bones: boneIds }),
+      };
+    },
+  );
+}
+
+function jointsFor(parts: readonly DrawPart[]): Bone[] {
+  const body = parts.reduce((largest, part) =>
+    part.silhouette.pixels.length > largest.silhouette.pixels.length
+      ? part
+      : largest,
+  );
+  const shape = body.silhouette;
+  const joint = shape.point(shape.closest(shape.center));
+  const root = { id: body.id, name: body.id, joint };
+  if (parts.length === 1) {
+    const tip = shape.farthest(joint);
+    const hinge = shape.point(
+      shape.closest({ x: (joint.x + tip.x) / 2, y: (joint.y + tip.y) / 2 }),
+    );
+    if (hinge.x === joint.x && hinge.y === joint.y) return [{ ...root, tip }];
+    const end = {
+      id: root.id + "-end",
+      name: root.name + " end",
+      parentId: root.id,
+      joint: hinge,
+      tip,
+    };
+    return [root, end];
+  }
+  return [
+    { ...root, tip: shape.farthest(joint) },
+    ...parts
+      .filter((part) => part !== body)
+      .map(({ id, silhouette }) => {
+        const contact = silhouette.point(silhouette.closest(joint));
+        return {
+          id,
+          name: id,
+          parentId: root.id,
+          joint: contact,
+          tip: silhouette.farthest(contact),
+        };
+      }),
+  ];
+}
+
+/** Place a baseline chain in the whole silhouette, or a hinge and tip for each named cut. */
+export function placeJoints(input: RigPictureInput): Bone[] {
+  const output = VariantRef.parse(input.variant).crop.output;
+  return jointsFor(createParts(input, output));
+}
+
+function pack(cuts: NonNullable<RigPictureInput["cuts"]>) {
+  let width = 0;
+  let height = 0;
+  const area = cuts.parts.reduce(
+    (sum, { region: { width, height } }) => sum + (width + 2) * (height + 2),
+    0,
+  );
+  const rowWidth = Math.max(
+    Math.ceil(Math.sqrt(area)),
+    ...cuts.parts.map(({ region }) => region.width + 2),
+  );
+  let x = 0,
+    y = 0,
+    rowHeight = 0;
+  const regions = cuts.parts.map(
+    ({ region: { width: w, height: h } }): Region => {
+      if (x + w + 2 > rowWidth) {
+        x = 0;
+        y += rowHeight;
+        rowHeight = 0;
+      }
+      const region = { x: x + 1, y: y + 1, width: w, height: h };
+      rowHeight = Math.max(rowHeight, h + 2);
+      x += w + 2;
+      width = Math.max(width, x);
+      height = y + rowHeight;
+      return region;
+    },
+  );
+  const size = { width, height };
+  const atlas = (
+    source: (part: CutPart) => PixelPicture | undefined,
+  ): PixelPicture => {
+    const data = new Uint8Array(width * height * 4);
+    cuts.parts.forEach((part, i) => {
+      const pixels = source(part);
+      if (!pixels) return;
+      const region = regions[i]!;
+      for (let row = 0; row < region.height; row++) {
+        const stride = region.width * 4;
+        data.set(
+          pixels.data.subarray(row * stride, (row + 1) * stride),
+          ((region.y + row) * width + region.x) * 4,
+        );
+      }
+    });
+    return { ...size, data };
+  };
+  const picture = atlas((part) => part.picture);
+  const effects = cuts.effects && {
+    shadow: atlas((part) => part.effects?.shadow),
+    glow: atlas((part) => part.effects?.glow),
+  };
+  return { size, regions, pixels: { picture, ...(effects && { effects }) } };
+}
+
+/** Build a fitted rig without decoding images or changing the input buffers. */
+export function buildRig(input: RigBuildInput): RigBuild {
+  const variant = VariantRef.parse(input.variant);
+  const target = RigTarget.parse(input.target);
+  const parts = createParts(input, variant.crop.output);
+  if (new Set(parts.map(({ id }) => id)).size !== parts.length)
+    throw new Error("Duplicate cut part ID");
+  const bones = Rig.shape.bones.parse(input.bones ?? jointsFor(parts));
+  if (boneOrder(bones).length !== bones.length)
+    throw new Error("Expected unique bones with an acyclic hierarchy");
+  const boneById = new Map(bones.map((bone) => [bone.id, bone]));
+  const eligibility = parts.map(({ id, bones: ids }) => {
+    const eligible = ids
+      ? ids.map((boneId) => {
+          const bone = boneById.get(boneId);
+          if (!bone) throw new Error("Unknown bone for " + id + ": " + boneId);
+          return bone;
+        })
+      : input.cuts && boneById.has(id)
+        ? [boneById.get(id)!]
+        : bones;
+    if (!eligible.length || new Set(eligible).size !== eligible.length)
+      throw new Error("Expected distinct bones for " + id);
+    return eligible;
+  });
+  const tips = new Map<string, NonNullable<Bone["tip"]>>();
+  for (const { silhouette, index } of parts
+    .map(({ silhouette }, index) => ({ silhouette, index }))
+    .sort((a, b) => b.silhouette.pixels.length - a.silhouette.pixels.length)) {
+    const eligible = eligibility[index]!;
+    if (
+      eligible.some(
+        ({ id, tip }) =>
+          !tip &&
+          !tips.has(id) &&
+          !bones.some(({ parentId }) => parentId === id),
+      )
+    ) {
+      for (const [id, tip] of findTips(silhouette, bones, eligible)) {
+        if (!tips.has(id)) tips.set(id, tip);
+      }
+    }
+  }
+  const fitted = bones.map((bone) => {
+    const tip = tips.get(bone.id);
+    return tip ? { ...bone, tip } : bone;
+  });
+  const fittedById = new Map(fitted.map((bone) => [bone.id, bone]));
+  const packed = input.cuts && pack(input.cuts);
+  const meshes = parts.map(({ region, silhouette, coverage }, index) => {
+    const eligible = eligibility[index]!.map(({ id }) => fittedById.get(id)!);
+    return {
+      shape: coverage,
+      region,
+      joints: eligible.flatMap(({ joint, tip }) =>
+        tip ? [joint, tip] : [joint],
+      ),
+      weightAt: weightSampler(silhouette, fitted, eligible),
+    };
+  });
+  const shapes = meshShapes(meshes, 220);
+  const rigParts = parts.map(({ id, region }, index): Part => {
+    const { points, indices } = shapes[index]!;
+    const weights = meshes[index]!.weightAt;
+    const placed = points.map(({ x, y }) => ({
+      x: x + region.x,
+      y: y + region.y,
+    }));
+    return {
+      id,
+      region,
+      pictureId: input.cuts?.pictureId ?? variant.id,
+      ...(packed && {
+        packed: { size: packed.size, region: packed.regions[index]! },
+      }),
+      ...(input.cuts?.effects && { effects: input.cuts.effects }),
+      mesh: {
+        indices,
+        vertices: placed.map((point) => [point.x, point.y, weights(point)]),
+      },
+    };
+  });
+  const rig = Rig.parse({ target, variant, bones: fitted, parts: rigParts });
+  const issue = problems({ schemaVersion: 1, rigs: [rig], clips: [] })[0];
+  if (issue) throw new Error(issue.message);
+  return { rig, ...(packed && { packed: packed.pixels }) };
+}
+
+/** Match new geometry by name, keeping the existing target, hierarchy and clip bindings. */
+export function refitRig(
+  previous: Rig,
+  input: RigPictureInput & {
+    joints: readonly Pick<Bone, "name" | "joint" | "tip">[];
+  },
+): RigBuild {
+  const byName = new Map(
+    input.joints.map((placement) => [placement.name.trim(), placement]),
+  );
+  if (
+    byName.size !== input.joints.length ||
+    byName.size !== previous.bones.length
+  )
+    throw new Error("Refitting requires one joint placement per bone name");
+  const bones = previous.bones.map(({ id, name, parentId }) => {
+    const key = name.trim();
+    const placement = byName.get(key);
+    if (!placement)
+      throw new Error("Missing or ambiguous refit joint: " + name);
+    byName.delete(key);
+    const { joint, tip } = placement;
+    return {
+      id,
+      name,
+      joint,
+      ...(parentId !== undefined && { parentId }),
+      ...(tip && { tip }),
+    };
+  });
+  const cuts = input.cuts && {
+    ...input.cuts,
+    parts: input.cuts.parts.map((part) => {
+      const old = previous.parts.find(({ id }) => id === part.id);
+      if (part.boneIds || !old) return part;
+      const used = new Set(
+        old.mesh.vertices.flatMap(([, , weights]) => weights.map(([id]) => id)),
+      );
+      return {
+        ...part,
+        boneIds: bones.filter(({ id }) => used.has(id)).map(({ id }) => id),
+      };
+    }),
+  };
+  return buildRig({
+    ...input,
+    ...(cuts && { cuts }),
+    target: previous.target,
+    bones,
+  });
+}

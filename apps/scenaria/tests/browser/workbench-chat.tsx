@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { Button } from '../../../../libs/scenaria/ui/index.tsx';
 import '../../studio/live/live.css';
 import { LiveScene } from '../../studio/live/LiveScene.tsx';
 import { openProject } from '../../studio/live/session.ts';
 import { SceneController } from '../../studio/scene/controller.ts';
 import { revisions } from '../../studio/scene/revisions.ts';
-import { Button } from '../../../../libs/scenaria/ui/index.tsx';
 import { ComparisonReceipt } from '../../../../libs/scenaria/contracts/index.ts';
 import { jobClient } from '../../../../libs/scenaria/job-client/index.ts';
 import { workbenchPage, workbenchStory } from '../workbench-fixture.ts';

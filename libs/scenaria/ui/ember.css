@@ -1,32 +1,34 @@
 .ember {
-  --canvas: #242120;
-  --chrome: #2a2624;
-  --panel: #34302d;
-  --well: #252220;
-  --raised: #443e3a;
-  --raised-hover: #514a45;
-  --row-hover: #3a3532;
-  --line: #4c4541;
-  --line-strong: #72675f;
-  --text: #fffaf5;
-  --secondary: #ebe2da;
-  --muted: #d3c8bf;
-  --accent: #ff8a2b;
-  --accent-ink: #2b1200;
-  --accent-hover: #ffa558;
-  --danger: #ff8fa1;
-  --danger-soft: #52283a;
-  color-scheme: dark;
+  --canvas: var(--color-canvas);
+  --chrome: var(--color-chrome);
+  --panel: var(--color-card);
+  --well: var(--color-input);
+  --raised: var(--color-raised);
+  --raised-hover: var(--color-raised-hover);
+  --row-hover: var(--color-row-hover);
+  --line: var(--color-line);
+  --line-strong: var(--color-line-strong);
+  --text: var(--color-foreground);
+  --secondary: var(--color-secondary);
+  --muted: var(--color-muted);
+  --accent: var(--color-action);
+  --accent-ink: var(--color-action-ink);
+  --accent-hover: var(--color-action-hover);
+  --danger: var(--color-danger);
+  --danger-soft: var(--color-danger-soft);
+  --workbench-quiet: var(--color-locked);
+  --workbench-preview: var(--color-preview);
+  --workbench-warning: var(--color-warning);
   color: var(--text);
   background: var(--canvas);
-  font: 400 13px/20px Inter, "Segoe UI", system-ui, sans-serif;
-  font-variant-numeric: tabular-nums;
+  font-size: var(--text-body);
+  line-height: 20px;
 }
-.ember * { box-sizing: border-box; }
-.ember :is(h1, h2, h3, p) { margin: 0; }
-.ember :focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+/* The shared reset clears borders and heading weights, and sets bold to bolder (900 in Inter). */
+.ember progress { border: revert; }
+:where(.ember) :is(h1, h2, h3, h4, h5, h6, strong, b) { font-weight: var(--font-weight-bold); }
+@media (prefers-reduced-motion: reduce) {
+  button { transition: none; }
 }
 .ember-button {
   min-height: 32px;

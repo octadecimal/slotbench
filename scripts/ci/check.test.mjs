@@ -250,6 +250,18 @@ test('ci.yml runs each job of the route when the route says so, and check waits 
   for (const script of ['check', 'check:site']) assert.match(scripts[script], / --targets=format,lint,typecheck,test,build /, script);
 });
 
+test('the shared-project job runs motion browser tests when it selects motion', () => {
+  const job = jobBlock(otherProjectsJob);
+  const [install, testMotion] = job.split(/^      - name: /m).filter((step) =>
+    /^(Install Chromium for motion drawing tests|Test motion drawing in Chromium)\n/.test(step));
+  for (const step of [install, testMotion]) {
+    assert.match(step, /contains\(format\(',\{0\},', fromJSON\(needs\.hygiene\.outputs\.route\)\.projects\.other_projects\), ',shared-motion,'\) \|\|/);
+    assert.match(step, /startsWith\(fromJSON\(needs\.hygiene\.outputs\.route\)\.projects\.other_projects, '\*,'\)/);
+  }
+  assert.match(install, /working-directory: libs\/shared\/motion\n[\s\S]+install-playwright\.sh" --only-shell chromium/);
+  assert.match(testMotion, /nx run shared-motion:e2e/);
+});
+
 test('ci.yml runs the parts of the workspace job that the route names, each with its projects and tasks', () => {
   const job = jobBlock('workspace');
   assert.match(job, /^    strategy: &workspace-strategy\n      fail-fast: false\n      matrix:\n        part: \$\{\{ fromJSON\(needs\.hygiene\.outputs\.route\)\.parts \}\}\n    steps: &workspace-steps$/m);

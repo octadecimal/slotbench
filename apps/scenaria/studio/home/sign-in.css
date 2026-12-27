@@ -1,7 +1,7 @@
 /* The sign-in page keeps Emotiona Studio's layout and scale in Ember's palette. */
 :root:has(.sign-in-page) {
   /* Ember's canvas, so overscroll and scrollbars stay dark. */
-  background: #242120;
+  background: var(--color-canvas);
   color-scheme: dark;
 }
 body:has(.sign-in-page) { margin: 0; }

@@ -1,8 +1,9 @@
 import { SkylineArt } from "../skyline-art";
+import { PayoutLandscape } from "./payout-landscape";
 
-type LandscapeVariant = "c2" | "skyline" | "particles" | "mountains";
+type LandscapeVariant = "payout" | "c2" | "skyline" | "particles" | "mountains";
 
-const DEFAULT_LANDSCAPE: LandscapeVariant = "c2";
+const DEFAULT_LANDSCAPE: LandscapeVariant = "payout";
 
 const pines = [
   {
@@ -188,7 +189,11 @@ export function Landscape({
 
   return (
     <div className="landscape-art" data-landscape={variant} aria-hidden="true">
-      <SkylineArt variant={variant} layout={animated ? "tall" : "compact"} />
+      {variant === "payout" ? (
+        <PayoutLandscape />
+      ) : (
+        <SkylineArt variant={variant} layout={animated ? "tall" : "compact"} />
+      )}
     </div>
   );
 }

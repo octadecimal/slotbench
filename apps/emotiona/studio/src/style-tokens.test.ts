@@ -24,6 +24,7 @@ it("sets the Emotiona theme above every page and its portals", () => {
 // covers only the colour field of each symbol.
 const artwork = new Set([
   "src/showcase/landscape.tsx",
+  "src/showcase/payout-landscape.tsx",
   "src/showcase/symbol-vectors.tsx",
   "src/skyline-art.tsx",
 ]);
