@@ -1395,17 +1395,20 @@ test('clicking aria-disabled Earlier messages twice keeps focus and moves it to 
       await held.promise;
       await route.continue();
     });
-    await page.reload();
     const earlier = button(page, 'Earlier messages');
-    await expect(earlier).toBeVisible();
-    const box = (await earlier.boundingBox())!;
-    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-    await expect(earlier).toHaveAttribute('aria-disabled', 'true');
-    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-    await page.keyboard.press('Enter');
-    await expect(earlier).toBeFocused();
-    expect(requests).toBe(1);
-    held.resolve();
+    try {
+      await page.reload();
+      await expect(earlier).toBeVisible();
+      const box = (await earlier.boundingBox())!;
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      await expect(earlier).toHaveAttribute('aria-disabled', 'true');
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      await page.keyboard.press('Enter');
+      await expect(earlier).toBeFocused();
+      expect(requests).toBe(1);
+    } finally {
+      held.resolve();
+    }
     await expect(earlier).toHaveCount(0);
     await expect(page.getByRole('searchbox', { name: 'Find in Chat' })).toBeFocused();
     expect(requests).toBe(1);
