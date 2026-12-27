@@ -1488,8 +1488,13 @@ removals and what follows them ran on the 12 GB card. The pictures stay private.
 - A removal gets the concept itself. With the picture without the foreground, one
   removal painted a new candlestick where the split already had part of the old one.
 - Blurring hides thin and faint pieces, so where a piece looks the same, its color is
-  compared too. The large copies are within 5 levels, and the thinnest real piece is
-  18 off. A speck of 72 pixels, 8 off, also counts as a copy.
+  compared too. On average the large copies are within 5 levels, and the thinnest real
+  piece is 18 off. A wire that is lighter in one half and darker in the other would
+  average out, so the differences are also added without their signs. A copy is up to
+  21 levels off that way, because its texture is painted again. The limit is 24.
+- A hole in an object stays open where symbols can show through it. In a nest of twigs
+  on two Slice 5 screens, symbols now show between the twigs. Such holes were at most
+  6 levels off between the concept and the edit, and a dark part of a chest was 13.
 - Scenery inside the opening moved to the background on 4 screens: far hills, far
   animals on two, and two loose sparks. Nothing that hangs over the frame moved.
 - On three screens an object covered the frame's outer edge. The Frame now has that
@@ -1499,9 +1504,31 @@ removals and what follows them ran on the 12 GB card. The pictures stay private.
 - Asking with the earlier picture first loses no screen either. But where an object
   hangs over the opening, a gap stays in the reels behind it, up to 1.4% of the
   picture.
+- With the Foreground hidden, the frame's edge is clean where an object was taken off.
 - **The frame's shadow** still moves with the frame. On 14 saved frame removals, a
   strict rule for a darker surface with the same texture found almost none of it.
   A looser one took part of the frame on two screens and still left most of it.
+
+Three scenes were then built in the app with Combined, from concepts seen before.
+The splits have new seeds, so not every difference comes from this change.
+
+| Scene | Concept | Build | Off at rest | Faults at rest |
+| --- | ---: | ---: | ---: | ---: |
+| The owner's scene | 25 s | 222 s | 0.82% | 0 |
+| Scene with ivy over the rails | 36 s | 272 s | 1.02% | 0 |
+| Scene with branches over the corners | 37 s | 245 s | 0.28% | 0 |
+
+- All pass the reel rule at rest and mid-spin, and no stage was tried again.
+- Of the 6 named objects, none is there twice, and all stand in the Foreground. Part of
+  one, a rope coil beside a barrel, stays in the background. So do the foot of another
+  and a few blurred pumpkins of a third.
+- On the scene with ivy, small pumpkins that sit on the rail inside the opening went
+  to the Foreground with the pumpkins beside the frame. They now cover a part of the
+  symbols behind them. Before, they were behind the reels.
+- The steps changed a little after this run. Its saved model pictures were put together
+  again with the final steps. The third scene stayed exactly the same. On the other two,
+  only the strip along the frame changed where an object was taken off: a light edge that
+  showed there with the Foreground hidden is gone.
 
 What stays:
 

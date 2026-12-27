@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  applyRemoval, assemblyInput, assignLayers, clearOpening, dropCopies, filledSides, frameFromEdit, matchColors, removeLeftover, type Split,
+  applyRemoval, assemblyInput, assignLayers, clearOpening, dropCopies, filledSides, frameFromEdit, matchColors, removeLeftover, withoutForeground, type Split,
 } from '../../../libs/scenaria/concept-layers/assembly.ts';
-import { splitLayers } from '../../../libs/scenaria/concept-layers/index.ts';
+import { splitLayers, type Picture } from '../../../libs/scenaria/concept-layers/index.ts';
 
 const pixel = (rgba: Uint8Array, width: number, x: number, y: number) =>
   [...rgba.subarray((y * width + x) * 4, (y * width + x + 1) * 4)];
@@ -314,4 +314,64 @@ void test('scenery inside the opening joins the background, and what hangs in fr
   for (const [x, y, value] of [[120, 66, 0], [94, 30, 255], [94, 46, 255], [70, 110, 255]] as const) assert.equal(valueAt(cleared.foreground, x, y), value, `${x},${y}`);
   assert.deepEqual(pixel(cleared.background.pixels, small.width, 120, 66), [90, 90, 90, 255]);
   assert.equal(clearOpening({ ...split, foreground: cover([leaf, 255]) }, concept, small, cover([opening, 255]).pixels).background, split.background);
+});
+
+void test('a named object, and what hangs over the edge of the opening, never join the background', () => {
+  const opening: Box = [40, 20, 200, 140], reel = cover([opening, 255]).pixels;
+  const cleared = (foreground: Picture, concept: Uint8Array, before?: Uint8Array) =>
+    clearOpening({ foreground, background: { ...small, pixels: paintBoxes(60) } }, concept, small, reel, before).foreground;
+  // It fills the left side, although its middle is farther in.
+  const object: Box = [54, 90, 102, 130];
+  assert.equal(valueAt(cleared(cover([object, 255]), paintBoxes(60, [object, 200])), 80, 110), 255);
+  // A removal took this one off, so the picture before it still shows it.
+  const high: Box = [90, 40, 130, 70], painted = paintBoxes(60, [high, 200]);
+  assert.equal(valueAt(cleared(cover([high, 255]), painted, painted), 110, 55), 255);
+  assert.equal(valueAt(cleared(cover([high, 255]), painted, paintBoxes(60)), 110, 55), 0);
+  // Its chain is less than a hundredth of it.
+  const pendant: Box = [90, 40, 152, 99], chain: Box = [120, 14, 122, 40];
+  assert.equal(valueAt(cleared(cover([pendant, 255], [chain, 255]), paintBoxes(60, [pendant, 200], [chain, 200])), 110, 70), 255);
+});
+
+void test('symbols seen through a hole in a removed object are not covered', () => {
+  const frame: Box = [16, 20, 224, 140], opening: Box = [36, 40, 204, 120], object: Box = [20, 65, 90, 135], hole: Box = [38, 82, 72, 118], dent: Box = [76, 100, 80, 104];
+  const plain = paintBoxes(60, [frame, 200], [opening, 40]);
+  const concept = paintBoxes(60, [frame, 200], [opening, 40], [object, 120], [hole, 40], [dent, 40]);
+  const split: Split = { foreground: cover(), background: { ...small, pixels: concept },
+    frame: { coverage: { ...small, pixels: cover([frame, 255], [opening, 0]).pixels }, fill: { ...small, pixels: concept } } };
+  const cleaned = removeLeftover(small, split, concept, plain, 'left');
+  for (let y = 86; y < 114; y += 3) for (let x = 42; x < 68; x += 3) assert.equal(valueAt(cleaned.foreground, x, y), 0, `${x},${y}`);
+  // A spot of the object that has the color behind it is no hole.
+  for (const [x, y] of [[78, 102], [28, 100], [80, 90], [55, 74]] as const) assert.equal(valueAt(cleaned.foreground, x, y), 255, `${x},${y}`);
+});
+
+void test('a thin piece stays when it is lighter than the picture behind it in one half and darker in the other', () => {
+  const upper: Box = [100, 20, 101, 80], lower: Box = [100, 80, 101, 140];
+  const kept = dropCopies(paintBoxes(60, [upper, 90], [lower, 30]), small, cover([upper, 255], [lower, 255]), paintBoxes(60));
+  assert.deepEqual([valueAt(kept, 100, 50), valueAt(kept, 100, 110)], [255, 255]);
+});
+
+void test('a removal is judged by the size of its own object, whatever else the edit changed', () => {
+  const size = { width: 576, height: 336 };
+  const paint = (...boxes: readonly (readonly [Box, number])[]) => Uint8Array.from({ length: size.width * size.height * 4 }, (_, i) =>
+    i % 4 === 3 ? 255 : boxes.findLast(([box]) => inBox((i >> 2) % size.width, Math.floor((i >> 2) / size.width), box))?.[1] ?? 60);
+  const object: Box = [60, 250, 95, 285], second: Box = [140, 250, 175, 285], high: Box = [60, 40, 100, 80], across: Box = [350, 100, 550, 300];
+  const concept = paint([object, 180], [second, 180], [high, 120], [across, 120]);
+  const split: Split = { foreground: { ...size, pixels: new Uint8Array(size.width * size.height) }, background: { ...size, pixels: concept } };
+  const { foreground } = removeLeftover(size, split, concept, paint(), 'left');
+  const at = (x: number, y: number) => foreground.pixels[y * size.width + x];
+  // Both of a pair go, and neither the repaint above them nor the other side.
+  assert.deepEqual([at(75, 265), at(155, 265), at(80, 60), at(450, 200)], [255, 255, 0, 0]);
+});
+
+void test('without the foreground, the frame has no light edge where an object was taken off', () => {
+  const frame: Box = [60, 20, 180, 130], opening: Box = [90, 45, 150, 105], object: Box = [40, 80, 72, 140];
+  const concept = paintBoxes(60, [frame, 200], [opening, 40], [object, 20]), edited = paintBoxes(60, [frame, 200], [opening, 40]);
+  // The split's own frame has a soft edge.
+  const coverage = Uint8Array.from(cover([frame, 255], [opening, 0]).pixels, (value, i) => [60, 179].includes(i % small.width) ? value * .5 : value);
+  const split: Split = { foreground: cover(), background: { ...small, pixels: paintBoxes(60, [object, 20]) },
+    frame: { coverage: { ...small, pixels: coverage }, fill: { ...small, pixels: concept } } };
+  const cleaned = removeLeftover(small, split, concept, edited, 'left');
+  const shown = withoutForeground({ concept: { ...small, pixels: concept }, ...cleaned });
+  for (let y = 84; y < 126; y += 3) for (let x = 50; x < 80; x++)
+    assert.ok(Math.abs(pixel(shown, small.width, x, y)[0]! - pixel(edited, small.width, x, y)[0]!) <= 3, `${x},${y}`);
 });

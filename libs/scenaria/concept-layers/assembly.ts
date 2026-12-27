@@ -239,18 +239,22 @@ export function matchColors(fill: Rgba, truth: Rgba, hidden: Mask, size: Dimensi
 // A picture repainted a little all over needs a higher floor.
 const editNoise = (difference: Float32Array) => 3.5 * middle(difference.slice(), .2);
 
-/** What an edit changed: strong changes with the weaker ones around them, without specks. */
-function changed(difference: Float32Array, size: Dimensions, holes: 'fill' | 'keep', noise: number, least = 2500): Mask {
+// How far apart the parts of one object can lie.
+const close = 24;
+
+/** What an edit changed, on one side or everywhere: strong changes with the weaker ones around them, without specks. */
+function changed(difference: Float32Array, size: Dimensions, holes: 'fill' | 'keep', noise: number, side?: 'left' | 'right'): Mask {
   const low = Math.max(13, noise), high = Math.max(28, low + 12);
   const weak = Uint8Array.from(difference, value => value > low ? 1 : 0);
   const { labels, sizes } = parts(weak, size);
   const strong = new Set<number>();
   difference.forEach((value, i) => { if (value > high) strong.add(labels[i]!); });
-  const kept = weak.map((value, i) => value && strong.has(labels[i]!) && sizes[labels[i]!]! >= 150 ? 1 : 0);
+  const all = weak.map((value, i) => value && strong.has(labels[i]!) && sizes[labels[i]!]! >= 150 ? 1 : 0);
+  const kept = side ? standing(onSide(all, size, side), size) : all;
   // A small part counts only beside a large one.
   const again = parts(kept, size);
-  const large = Math.max(least, .04 * Math.max(...again.sizes));
-  const near = grow(kept.map((_, i) => again.sizes[again.labels[i]!]! >= large ? 1 : 0), size, 24);
+  const large = Math.max(side ? Math.min(2500, .0032 * kept.length) : 2500, .04 * Math.max(...again.sizes));
+  const near = grow(kept.map((_, i) => again.sizes[again.labels[i]!]! >= large ? 1 : 0), size, close);
   const beside = new Set<number>();
   near.forEach((value, i) => { if (value && kept[i]) beside.add(again.labels[i]!); });
   const whole = closed(kept.map((value, i) => value && beside.has(again.labels[i]!) ? 1 : 0), size, 2);
@@ -385,8 +389,7 @@ const rim = 3;
 function removed(bare: Rgba, edited: Rgba, size: Dimensions, side?: 'left' | 'right') {
   const difference = change(bare, edited, size);
   const noise = editNoise(difference);
-  const area = side ? onSide(changed(difference, size, 'fill', noise, Math.min(2500, .0032 * difference.length)), size, side)
-    : changed(difference, size, 'fill', noise);
+  const area = changed(difference, size, 'fill', noise, side);
   // The rim takes the object's own soft edge along, which would stay behind as an outline.
   const gone = grow(followEdge(area, difference, size, noise), size, rim);
   return { gone, matched: matchColors(edited, bare, grow(gone, size, rim), size) };
@@ -397,6 +400,13 @@ function onSide(mask: Mask, size: Dimensions, side: 'left' | 'right'): Mask {
   const { labels, sizes } = parts(mask, size), sums = new Float64Array(sizes.length);
   labels.forEach((label, i) => { sums[label]! += i % size.width + .5; });
   return Uint8Array.from(labels, label => label && (sums[label]! / sizes[label]! < size.width / 2) === (side === 'left') ? 1 : 0);
+}
+
+/** The groups of parts that reach a lower side, where an object stands, or all of them when none does. */
+function standing(mask: Mask, size: Dimensions): Mask {
+  const { labels } = parts(grow(mask, size, close / 2), size), low = new Set<number>();
+  mask.forEach((value, i) => { if (value && atSide(i, size)) low.add(labels[i]!); });
+  return low.size ? mask.map((value, i) => value && low.has(labels[i]!) ? 1 : 0) : mask;
 }
 
 /** How far two pictures differ at a pixel, as the largest difference of any channel. */
@@ -421,35 +431,62 @@ export function applyRemoval(concept: Rgba, size: Dimensions, before: { bare: Rg
 export function removeLeftover(size: Dimensions, split: Split, concept: Rgba, edited: Rgba, side: 'left' | 'right'): Split {
   const { gone, matched } = removed(concept, edited, size, side);
   if (!gone.includes(1)) return split;
-  // What looks the same without the object isn't part of it. It would cover the symbols beside the object.
-  const seen = parts(closed(gone.map((value, i) => value && gap(concept, matched, i) > visible ? 1 : 0), size, 2), size);
-  const own = fillHoles(Uint8Array.from(seen.labels, label => label && seen.sizes[label]! >= 60 ? 1 : 0), size);
   const full = (part: Picture, channels: 1 | 4) => scale(part, size, channels).slice();
   const foreground = full(split.foreground, 1), background = full(split.background, 4);
   const coverage = split.frame && full(split.frame.coverage, 1), fill = split.frame && full(split.frame.fill, 4);
   const before = foreground.slice(), behind = new Uint8Array(gone.length);
   if (coverage) uncovered(coverage, gone, matched, size).forEach((value, i) => { coverage[i] = Math.max(coverage[i]!, value); });
+  // What looks the same without the object isn't part of it. It would cover the symbols beside the object.
+  const seen = parts(closed(gone.map((value, i) => value && gap(concept, matched, i) > visible ? 1 : 0), size, 2), size);
+  const filled = fillHoles(Uint8Array.from(seen.labels, label => label && seen.sizes[label]! >= 60 ? 1 : 0), size);
+  const clear = openHoles(filled.map((value, i) => value && !seen.labels[i] ? 1 : 0), size, i => gap(concept, matched, i), coverage);
+  const own = filled.map((value, i) => value && !clear[i] ? 1 : 0);
   soften(own, size).forEach((value, i) => { foreground[i] = Math.max(foreground[i]!, value); });
   soften(gone, size).forEach((value, i) => {
     // Under an object taken off before, this edit still shows that object.
     if (!value || (before[i]! >= 64 && !own[i])) return;
     const shown = matched.subarray(i * 4, i * 4 + 4), framed = coverage?.[i] ?? 0;
     if (framed) fill?.set(shown, i * 4);
-    if (!framed) background.set(shown, i * 4);
-    else if (gap(background, concept, i) <= alike) behind[i] = 1;
+    if (framed && gap(background, concept, i) <= alike) behind[i] = 1;
+    // It shows through the soft edge of the frame as well.
+    if (framed < 255 || behind[i]) background.set(shown, i * 4);
   });
   // The edit shows the frame there. What is behind it comes from the scenery around it.
   if (behind.includes(1)) {
     const patch = grow(closed(behind, size, 4), size, 4);
     const scenery = spread(i => patch[i] ? undefined : background.subarray(i * 4, i * 4 + 3), size, 1e-6);
     soften(patch, size).forEach((value, i) => {
-      // Only where the layers above hide it, so the screen at rest stays as it is.
-      const share = Math.min(value, 2 * Math.max(foreground[i]!, coverage?.[i] ?? 0) - 255) / 255;
+      // Only where the frame hides it, so the frame's edge shows no other color, with or without the foreground.
+      const share = Math.min(value, 8 * (coverage?.[i] ?? 0) - 7 * 255) / 255;
       if (share > 0) scenery(i).forEach((color, c) => { background[i * 4 + c] = Math.round(background[i * 4 + c]! * (1 - share) + color * share); });
     });
   }
   return { ...split, foreground: picture(size, foreground), background: picture(size, background),
     ...(coverage && fill && { frame: { coverage: picture(size, coverage), fill: picture(size, fill) } }) };
+}
+
+/**
+ * The holes of an object that symbols can be seen through: large spots over the frame's
+ * opening that the edit left as they were. A small spot is a part of the object that has
+ * the color behind it by chance, and a large dark part only comes close to that color: in
+ * saved splits it was 13 levels off, and holes at most 6.
+ */
+function openHoles(spots: Mask, size: Dimensions, off: (i: number) => number, coverage: Uint8Array | undefined): Mask {
+  const frame = coverage?.map(value => value >= 128 ? 1 : 0);
+  const opening = frame && fillHoles(frame, size).map((value, i) => value && !frame[i] ? 1 : 0);
+  // Without a separate frame, the opening isn't known yet. In saved splits it left at least 11% of the width on each side.
+  const known = opening?.includes(1) ? opening : undefined;
+  const over = (i: number) => known ? known[i] : Math.abs((i % size.width + .5) / size.width - .5) < .35;
+  const { labels, sizes } = parts(spots, size), holes = sizes.map(() => ({ off: 0, over: false }));
+  labels.forEach((label, i) => {
+    const hole = label && holes[label];
+    if (!hole) return;
+    hole.off += off(i);
+    if (over(i)) hole.over = true;
+  });
+  const open = holes.map((hole, label) => hole.over && sizes[label]! >= 250 && hole.off <= visible / 2 * sizes[label]!);
+  // The object keeps its soft edge, so a thin part between two holes, such as a twig, stays solid.
+  return shrink(Uint8Array.from(labels, label => open[label] ? 1 : 0), size, 2);
 }
 
 /**
@@ -499,7 +536,9 @@ const visible = 12, alike = 32;
 // least 96% of its place as it was, and a real piece at most 61%. Blurring hides a
 // piece that is thin or faint, so where a copy seems the same, its color must be the
 // same on average too: within 5 levels for a copy there, and 18 off for the thinnest real piece.
-const copied = .8, shade = 10;
+// A piece can be lighter in one half and darker in the other, so the average without the
+// signs counts as well. A copy's texture is painted again, which gives up to 21 levels there.
+const copied = .8, shade = 10, uneven = 24;
 
 /** The foreground without its copies: the pieces that `bare`, the picture without the foreground, still shows. */
 export function dropCopies(concept: Rgba, size: Dimensions, foreground: Picture, bare: Rgba): Picture {
@@ -509,13 +548,18 @@ export function dropCopies(concept: Rgba, size: Dimensions, foreground: Picture,
   const pieces = parts(solid, size), veils = parts(coverage.map((value, i) => value && !edge[i] ? 1 : 0), size);
   const labels = pieces.labels.map((label, i) => label || (veils.labels[i] ? veils.labels[i] + pieces.sizes.length - 1 : 0));
   const sizes = [...pieces.sizes, ...veils.sizes.slice(1)];
-  const same = new Float64Array(sizes.length), shift = [0, 1, 2].map(() => new Float64Array(sizes.length));
+  const same = new Float64Array(sizes.length), shift = [0, 1, 2].map(() => ({ sum: new Float64Array(sizes.length), far: new Float64Array(sizes.length) }));
   labels.forEach((label, i) => {
     if (difference[i]! >= 13) return;
     same[label]!++;
-    shift.forEach((sums, c) => { sums[label]! += concept[i * 4 + c]! - bare[i * 4 + c]!; });
+    shift.forEach(({ sum, far }, c) => {
+      const difference = concept[i * 4 + c]! - bare[i * 4 + c]!;
+      sum[label]! += difference;
+      far[label]! += Math.abs(difference);
+    });
   });
-  const copy = sizes.map((count, label) => label > 0 && same[label]! >= copied * count && shift.every(sums => Math.abs(sums[label]!) < shade * same[label]!));
+  const copy = sizes.map((count, label) => label > 0 && same[label]! >= copied * count
+    && shift.every(({ sum, far }) => Math.abs(sum[label]!) < shade * same[label]! && far[label]! < uneven * same[label]!));
   if (!copy.includes(true)) return foreground;
   // A piece takes its soft edge along.
   const near = (wanted: boolean) => distances(Uint8Array.from(labels, label => label && copy[label] === wanted ? 1 : 0), size);
@@ -525,26 +569,30 @@ export function dropCopies(concept: Rgba, size: Dimensions, foreground: Picture,
 
 /**
  * The split with scenery seen through the opening back in the background, where it
- * can't cut the symbols: solid pieces of the foreground that lie inside the opening,
- * away from its edge, from what reaches over it and from where named objects stand.
+ * can't cut the symbols: solid pieces of the foreground that lie completely inside the
+ * opening, away from its edge and from what reaches over it. A piece that fills a side
+ * where a named object stands stays, and so does one that a removal took off: `before`,
+ * the picture without the foreground from before the removals, still shows it.
  */
-export function clearOpening(split: Split, concept: Rgba, size: Dimensions, reel: Uint8Array): Split {
+export function clearOpening(split: Split, concept: Rgba, size: Dimensions, reel: Uint8Array, before?: Rgba): Split {
   const foreground = scale(split.foreground, size, 1);
   // A tip of straw or a leaf can come loose from the rest, so what is close belongs together.
   const { labels, sizes } = parts(grow(foreground.map(value => value ? 1 : 0), size, rim), size);
   const inside = shrink(reel.map(value => value >= 128 ? 1 : 0), size, rim);
-  const pieces = sizes.map(() => ({ count: 0, solid: 0, edge: 0, x: 0, y: 0 }));
+  const pieces = sizes.map(() => ({ count: 0, solid: 0, edge: 0, out: 0, left: 0, right: 0, taken: 0 }));
   foreground.forEach((value, i) => {
     const piece = value && pieces[labels[i]!];
     if (!piece) return;
     piece.count++;
     if (value >= 128) piece.solid++;
     if (!inside[i]) piece.edge++;
-    piece.x += i % size.width;
-    piece.y += Math.floor(i / size.width);
+    if (reel[i]! < 128) piece.out++;
+    const side = value >= 128 && atSide(i, size);
+    if (side) piece[side]++;
+    if (before && gap(before, concept, i) <= 2) piece.taken++;
   });
-  const scenery = pieces.map(({ count, solid, edge, x, y }) => solid > 0 && edge <= .01 * count
-    && !atSide(Math.round(y / count) * size.width + Math.round(x / count), size));
+  const scenery = pieces.map(({ count, solid, edge, out, left, right, taken }) => solid > 0 && !out && edge <= .01 * count
+    && Math.max(left, right) < fills * labels.length && taken < count / 2);
   if (!scenery.includes(true)) return split;
   const background = scale(split.background, size, 4).slice(), left = foreground.slice();
   labels.forEach((label, i) => {
@@ -561,18 +609,18 @@ function atSide(i: number, { width, height }: Dimensions) {
   return i >= width * height / 2 && (x < .3 || x > .7) && (x < .5 ? 'left' : 'right');
 }
 
-/**
- * The lower sides where the foreground already holds something, as the app asks for
- * one object at each. In Slice 5's splits an object took at least 0.38% of the
- * picture there, and a part of one or other scenery at most 0.28%.
- */
+// In Slice 5's splits an object took at least 0.38% of the picture at its lower side,
+// and a part of one or other scenery at most 0.28%.
+const fills = .0033;
+
+/** The lower sides where the foreground already holds something, as the app asks for one object at each. */
 export function filledSides({ width, height, pixels }: Picture) {
   const count = { left: 0, right: 0 };
   pixels.forEach((value, i) => {
     const side = value >= 128 && atSide(i, { width, height });
     if (side) count[side]++;
   });
-  return (['left', 'right'] as const).filter(side => count[side] >= .0033 * width * height);
+  return (['left', 'right'] as const).filter(side => count[side] >= fills * width * height);
 }
 
 /** Whether the separated model frame also covers the reel opening. */

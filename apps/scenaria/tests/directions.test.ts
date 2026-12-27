@@ -135,6 +135,7 @@ const corpus: [group: string, cases: [direction: string, expected: Layers][]][] 
     'A misty forest. On the left, a castle stands far away.',
   ].map((direction): [string, Layers] => [direction, { setting: direction }]).concat([
     ['A misty forest. On the left, there is a bird flying in front of the frame.', { setting: 'A misty forest. On the left, there is a bird flying in front.' }],
+    ['A misty forest. On the left, there is a bird flying directly in front of the frame.', { setting: 'A misty forest. On the left, there is a bird flying directly in front.' }],
     ['A misty forest. On the left, a bird that flies in front of the frame.', { setting: 'A misty forest. On the left, a bird that flies in front.' }],
   ])],
   ['directions that belong to the scenery', [
@@ -289,6 +290,9 @@ void test('a removal asks for the whole object of a sentence, and never for scen
   assert.deepEqual(asked('On the left, a row of music stands. On the right, a pair of lamp stands.'), ['the row of music stands on the left', 'the pair of lamp stands on the right']);
   assert.deepEqual(asked('On the left, two lions that stand in front of the frame. On the right, there are two owls that sit in front of the frame.'),
     ['the two lions on the left', 'the two owls on the right']);
+  assert.deepEqual(asked('On the left, there is a lamp with a mountain in the background. On the right, a chest stands in front of a distant hill.'),
+    ['the lamp with a mountain in the background on the left', 'the chest in front of a distant hill on the right']);
+  assert.deepEqual(asked('On the left, a castle stands on a hill in the distance. On the right, there is a bird flying directly in front of the frame.'), []);
   assert.deepEqual(asked('On the left, a castle stands in the distance. On the right, there is a bird flying in front of the frame.'), []);
 });
 

@@ -198,14 +198,16 @@ function pairMember(text: string, placed: boolean) {
 // The verb of "a fox stands on a rock", with a word such as "guard" or "open" that only it explains.
 const staysPut = new RegExp(`^(.+?) (?:(?:that|which|who) (stands?|sits?|rests?|lies?)|(${stays}))(?: (?!and |or )[\\w-]+)??(?=$|,| (?:${prepositions}|${carrying}|with) )`, 'i');
 // Where an object stands in the picture says nothing about the object itself.
-const besideFrame = new RegExp(`(?: (?:just|right|directly|partly|slightly))? (?:in front of|${prepositions}) the (?:[\\w'’-]+ ){0,6}?`
+const exactly = '(?: (?:just|right|directly|partly|slightly))?';
+const besideFrame = new RegExp(`${exactly} (?:in front of|${prepositions}) the (?:[\\w'’-]+ ){0,6}?`
   + `(?:${reelFrame}|scene|image|picture|screen|left|right|corner|side|edge)(?: (?:side|corner|edge|rails?))?(?=$|,| (?:and|with|${carrying}) )`, 'gi');
 const elsewhere = /\b(?:behind|beyond|distan(?:t|ce)|far|horizon|background|backdrop|away|overhead)\b/i;
 // A dancing bear can stand still. A bear dancing can't.
 const moving = new RegExp(` (?:climbing|dancing|drifting|floating|flowing|flying|galloping|jumping|leaping|moving|rolling|running|sailing|soaring|spinning|swaying`
-  + `|swimming|swinging|walking|wandering)(?=$|,| (?:and|across|along|around|down|past|through|toward|towards|up|with|${prepositions}|in front)\\b)`
+  + `|swimming|swinging|walking|wandering)(?=$|,|${exactly} (?:and|across|along|around|down|past|through|toward|towards|up|with|${prepositions}|in front)\\b)`
   + `| (?:that|which|who) (?!(?:${stays}|stand|sit|rest|lie|is|are|has|have)\\b)`, 'i');
-const faraway = new RegExp(`(?:^(?:there )?${posture}| (?:${stays}|(?:that|which|who) (?:stand|sit|rest|lie))) .*\\b(?:distan(?:t|ce)|far|horizon|background|backdrop)\\b`, 'i');
+// How far away the object is, not something with it or behind it.
+const faraway = new RegExp(`(?:^(?:there )?${posture}| (?:${stays}|(?:that|which|who) (?:stand|sit|rest|lie)))(?:(?! (?:and|with|while|before|against|in front of|${carrying}) ).)* (?:distan(?:t|ce)|far|horizon|background|backdrop)\\b`, 'i');
 // "A pair of lamp" is no subject, so its "stands" are things.
 const severalOf = /\b(?:pair|couple|trio|row|line|group|cluster|collection|series|set) of (?:.* )?([\w-]+)$/i;
 const verbFirst = new RegExp(`^(?:there )?${posture} `, 'i');

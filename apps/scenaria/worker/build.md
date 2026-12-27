@@ -45,18 +45,22 @@ again.
   the object then stays in the background. The edit gets the concept itself, because
   the split can hold a part of the object already.
 - **What a removal takes.** `removeLeftover` takes only what changed on the object's
-  own side. The Foreground gets the part that looks different without the object. The
-  strip around it that looks the same only fills the layers behind, where it can't
-  cover a symbol. Where the edit shows more of the frame's outer edge, the Frame
-  gets it. Behind the frame, the colors of the scenery around it replace the object.
+  own side, and leaves a change higher up there alone. What else the edit changed
+  doesn't matter for the size an object needs. The Foreground gets the part that looks
+  different without the object. The strip around it that looks the same only fills the
+  layers behind, where it can't cover a symbol. A large hole over the opening stays
+  open in the Foreground for the same reason. Where the edit shows more of the frame's
+  outer edge, the Frame gets it. Behind the frame, the colors of the scenery around it
+  replace the object.
 - **Copies.** `dropCopies` leaves out each piece of the Foreground that shows the
   same as the background and frame behind it. A see-through part is judged by itself,
-  and a piece whose own color differs stays, however thin or faint. The limits sit
+  and a piece whose own color differs stays, however thin or faint, even when it is
+  lighter in one half and darker in the other. The limits sit
   between the copies and the real pieces of the [saved splits](../../../docs/scenaria/journey-verification.md#cleaner-layers-for-combined--26-december-2026).
 - **Scenery in the opening.** Once the reel area is known, `clearOpening` moves
   solid pieces of the Foreground that lie wholly inside it to the background, where
-  they can't cut the symbols. What reaches over the edge stays, and so does what
-  stands where a named object would.
+  they can't cut the symbols. What reaches over the edge stays, however little. So does
+  what fills a side where a named object stands, and what a removal took off.
 - **Older builds.** A checkpoint without `planned` began before these rules.
   It keeps the words it was read with then, runs no extra removal and keeps its
   copies, so it ends as it would have ended.
@@ -149,7 +153,9 @@ Known limits:
 - A side holds one object. With "a skull and a raven on the left", the raven
   becomes the prop and the skull stays in the background.
 - An object in motion, such as "a lion on the left jumping through a hoop",
-  stays in the background.
+  stays in the background. So does one that a sentence places far away, such as "a
+  castle stands in the distance". "A lamp with a mountain in the background" names the
+  lamp.
 - "A sphinx and a falcon" that only flank the scene stay in the background,
   because nothing says which side each is on.
 - After words about what to avoid, a single word such as "fog", or a clause with
