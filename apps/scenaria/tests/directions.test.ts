@@ -101,6 +101,30 @@ const corpus: [group: string, cases: [direction: string, expected: Layers][]][] 
     ['A quiet alpine lake flanked by tall pine trees.', { setting: 'A quiet alpine lake flanked by tall pine trees' }],
     ['A quiet alpine lake with snowy cliffs on each side.', { setting: 'A quiet alpine lake with snowy cliffs on each side' }],
   ]],
+  ['objects in full sentences', [
+    ['A misty forest. A carved oak frame. On the left, a red fox stands in front of the frame. On the right, a brass bell rests beside the frame.',
+      { setting: 'A misty forest', finish: 'A carved oak frame', left: 'a red fox', right: 'a brass bell' }],
+    ['A misty forest. On the left, a wooden wheel stands in front of the lower left corner of the frame. On the right, a stack of old crates sits near the right edge.',
+      { setting: 'A misty forest', left: 'a wooden wheel', right: 'a stack of old crates' }],
+    ['A misty forest. On the left stands a red fox in front of the frame. On the right there sits a barn owl.',
+      { setting: 'A misty forest', left: 'a red fox', right: 'a barn owl' }],
+    ['A misty forest. On the left, a red fox stands on a mossy rock. On the right, two barrels stand beside the frame.',
+      { setting: 'A misty forest', left: 'a red fox on a mossy rock', right: 'two barrels' }],
+    ['A misty forest. On the left, a tall, weathered lantern stands in front of the frame, with a red scarf. On the right, a chest sits open.',
+      { setting: 'A misty forest', left: 'a tall, weathered lantern, with a red scarf', right: 'a chest' }],
+    ['A misty forest. On the left, a red fox stands in front of the frame and a lamp stands on the right.',
+      { setting: 'A misty forest', left: 'a red fox', right: 'a lamp' }],
+    ['A misty forest. On the left, a guard dog lies asleep in front of the frame. On the right, a knight stands guard holding a torch.',
+      { setting: 'A misty forest', left: 'a guard dog', right: 'a knight holding a torch' }],
+    // Without a verb of standing, these are objects.
+    ['A misty forest. On the left, a brass lamp stand. On the right, two hat stands.', { setting: 'A misty forest', left: 'a brass lamp stand', right: 'two hat stands' }],
+  ]],
+  ['full sentences about scenery or something that moves', [
+    'A misty forest. On the left, mist lies over the pond.',
+    'A misty forest. On the left, an old tower stands far behind the left edge.',
+    'A misty forest. On the right, a boat lies drifting near the right edge.',
+    'A misty forest. On the left, a dragon sits while smoke drifts.',
+  ].map(direction => [direction, { setting: direction }])],
   ['directions that belong to the scenery', [
     'A cobblestone path turning to the left through a sunlit alpine village.',
     'A cobblestone path turning to the left.',
@@ -241,14 +265,21 @@ for (const [group, cases] of corpus) {
   });
 }
 
+void test('a build from before full sentences were read gets the words it had', () => {
+  const direction = 'A misty forest. On the left, a red fox stands on a rock. On the right, a brass bell stands in front of the frame.';
+  const { setting, left, right } = readDirection(direction, false);
+  assert.deepEqual({ setting, left, right }, { setting: 'A misty forest. On the right, a brass bell stands in front.', left: 'a red fox stands on a rock', right: undefined });
+  assert.equal(readDirection(direction).right, 'a brass bell');
+});
+
 void test('repetitive text of the maximum length parses quickly', () => {
   const fill = (text: string) => text.repeat(Math.ceil(8192 / text.length)).slice(0, 8192);
   const inputs = [
     'a' + ' '.repeat(8190) + 'b', 'a ' + ' '.repeat(8180) + 'on left', 'a,' + ' '.repeat(8189) + 'b', 'a' + '\n'.repeat(8190) + 'b',
     ...['a', '-', 'a-', ',', ', ', '.', '. ', ':', 'a: ', 'a ', 'a, ', 'and ', ' and a', 'with a ', 'a with ', 'on the left ', 'a lamp on the left and ',
       'on each side ', 'one on the left ', 'two ', 'two lamps and ', 'the ', 'far ', 'four ', 'gold and ', 'frame ', 'a frame and ', 'gold frame, gold ',
-      'lamps on a ', 'flanked by ', 'flanking the ', 'opening ', 'no ', '5x', '5 ', 'a tall, ', 'art ', 'is ', 'stands on the '].map(fill),
-    'a lamp with ' + fill('dew '), 'two lamps on ' + fill('wet '), 'four ' + fill('wet '), 'flanked by ' + fill('gold '),
+      'lamps on a ', 'flanked by ', 'flanking the ', 'opening ', 'no ', '5x', '5 ', 'a tall, ', 'art ', 'is ', 'stands on the ', 'on the left, a fox stands ', 'a fox stands in front of the ', 'in front of the left '].map(fill),
+    'a lamp with ' + fill('dew '), 'two lamps on ' + fill('wet '), 'four ' + fill('wet '), 'on the left, a ' + fill('fox stands '), 'on the left, a fox stands in front of the ' + fill('wet '), 'flanked by ' + fill('gold '),
   ];
   for (const input of inputs) {
     // Take the best of three, so a pause on a busy CI host doesn't count.

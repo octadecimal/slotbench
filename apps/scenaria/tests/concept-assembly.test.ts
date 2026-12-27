@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applyRemoval, assemblyInput, assignLayers, frameFromEdit, matchColors } from '../../../libs/scenaria/concept-layers/assembly.ts';
+import {
+  applyRemoval, assemblyInput, assignLayers, dropCopies, filledSides, frameFromEdit, matchColors, removeLeftover, type Split,
+} from '../../../libs/scenaria/concept-layers/assembly.ts';
 import { splitLayers } from '../../../libs/scenaria/concept-layers/index.ts';
 
 const pixel = (rgba: Uint8Array, width: number, x: number, y: number) =>
@@ -155,4 +157,65 @@ void test('matching a separated frame uses the visible rail to color the fill be
   assert.equal(result.found, 'hole');
   assert.ok(result.split.frame);
   assert.deepEqual(pixel(result.split.frame.fill.pixels, size.width, 27, 64), [125, 110, 85, 255]);
+});
+
+type Box = readonly [left: number, top: number, right: number, bottom: number];
+const small = { width: 240, height: 160 };
+const inBox = (x: number, y: number, [left, top, right, bottom]: Box) => x >= left && x < right && y >= top && y < bottom;
+const paintBoxes = (ground: number, ...boxes: readonly (readonly [Box, number])[]) => {
+  const pixels = new Uint8Array(small.width * small.height * 4).fill(255);
+  for (let p = 0; p < pixels.length / 4; p++) {
+    const x = p % small.width, y = Math.floor(p / small.width);
+    pixels.fill(boxes.findLast(([box]) => inBox(x, y, box))?.[1] ?? ground, p * 4, p * 4 + 3);
+  }
+  return pixels;
+};
+const cover = (...boxes: readonly (readonly [Box, number])[]) => ({ ...small, pixels: paintBoxes(0, ...boxes).filter((_, i) => i % 4 === 0) });
+const valueAt = ({ pixels }: { pixels: Uint8Array }, x: number, y: number) => pixels[y * small.width + x];
+
+void test('a copy leaves the foreground with its soft edge, and real pieces stay, however dark, thin or faint', () => {
+  const copy: Box = [20, 90, 60, 140], beside: Box = [66, 90, 100, 140], dark: Box = [130, 90, 170, 140], thin: Box = [200, 20, 205, 140], faint: Box = [120, 20, 160, 50];
+  const concept = paintBoxes(60, [copy, 200], [beside, 180], [dark, 28], [thin, 150], [faint, 120]);
+  // Without the foreground, the first object still stands there.
+  const bare = paintBoxes(60, [copy, 202]);
+  const foreground = cover([[17, 88, 63, 142], 60], [copy, 255], [beside, 255], [dark, 255], [thin, 255], [faint, 90]);
+  const kept = dropCopies(concept, small, foreground, bare);
+  assert.equal(valueAt(kept, 40, 110), 0);
+  assert.equal(valueAt(kept, 18, 110), 0);
+  for (const [x, y, value] of [[80, 110, 255], [150, 110, 255], [202, 60, 255], [140, 35, 90]] as const) assert.equal(valueAt(kept, x, y), value, `${x},${y}`);
+  // Nothing to leave out gives the same picture.
+  const clean = cover([beside, 255], [dark, 255]);
+  assert.equal(dropCopies(concept, small, clean, bare), clean);
+});
+
+void test('a side counts as filled only by something at its lower part', () => {
+  const sides = (...boxes: Box[]) => filledSides(cover(...boxes.map(box => [box, 255] as const)));
+  assert.deepEqual(sides([20, 90, 60, 140]), ['left']);
+  assert.deepEqual(sides([20, 90, 60, 140], [190, 100, 220, 150]), ['left', 'right']);
+  // Scenery above, something in the middle and a scrap of an object.
+  assert.deepEqual(sides([20, 10, 60, 70], [90, 90, 150, 150], [190, 100, 198, 112]), []);
+});
+
+void test('taking off what a split left behind keeps the edges it has and fills the frame and the scenery apart', () => {
+  const frame: Box = [60, 20, 180, 130], object: Box = [40, 90, 90, 140], other: Box = [200, 90, 230, 140];
+  const concept = paintBoxes(60, [frame, 200], [object, 20], [other, 120]);
+  const bare = paintBoxes(60, [frame, 200], [object, 20]);
+  const split: Split = {
+    foreground: cover([[198, 88, 232, 142], 70], [other, 255]),
+    background: { ...small, pixels: paintBoxes(60, [object, 20]) },
+    // The split's own frame shows the object where it stands in front.
+    frame: { coverage: cover([frame, 255]), fill: { ...small, pixels: paintBoxes(60, [frame, 200], [object, 20]) } },
+  };
+  const edited = paintBoxes(60, [frame, 200]);
+  const left = removeLeftover(small, split, bare, edited);
+  assert.deepEqual([valueAt(left.foreground, 60, 120), valueAt(left.foreground, 215, 110), valueAt(left.foreground, 199, 110)], [255, 255, 70]);
+  assert.deepEqual(left.frame!.coverage.pixels, split.frame!.coverage.pixels);
+  assert.deepEqual(pixel(left.frame!.fill.pixels, small.width, 75, 110), [200, 200, 200, 255]);
+  assert.deepEqual(pixel(left.background.pixels, small.width, 50, 110), [60, 60, 60, 255]);
+  const layers = splitLayers({ concept: { ...small, pixels: concept }, ...left, reelMask: cover([[90, 45, 150, 100], 255]) });
+  assert.equal(layers.measures.atRest.faults, 0);
+  // Without a separate frame, all of it is background.
+  const { frame: _, ...whole } = split;
+  assert.deepEqual(pixel(removeLeftover(small, whole, bare, edited).background.pixels, small.width, 75, 110), [200, 200, 200, 255]);
+  assert.equal(removeLeftover(small, split, bare, bare), split);
 });

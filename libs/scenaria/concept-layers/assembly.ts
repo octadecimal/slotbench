@@ -436,14 +436,18 @@ export function dropCopies(concept: Rgba, size: Dimensions, foreground: Picture,
   return picture(size, coverage.map((value, i) => toCopy[i]! < toReal[i]! ? 0 : value));
 }
 
-/** The lower sides where the foreground already holds something, as the app asks for one object at each. */
+/**
+ * The lower sides where the foreground already holds something, as the app asks for
+ * one object at each. In Slice 5's splits an object took at least 0.38% of the
+ * picture there, and a part of one or other scenery at most 0.28%.
+ */
 export function filledSides({ width, height, pixels }: Picture) {
   const count = { left: 0, right: 0 };
   pixels.forEach((value, i) => {
     const x = (i % width + .5) / width;
     if (value >= 128 && i >= pixels.length / 2 && (x < .3 || x > .7)) count[x < .5 ? 'left' : 'right']++;
   });
-  return (['left', 'right'] as const).filter(side => count[side] >= .004 * width * height);
+  return (['left', 'right'] as const).filter(side => count[side] >= .0033 * width * height);
 }
 
 /** Whether the separated model frame also covers the reel opening. */
