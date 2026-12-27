@@ -725,12 +725,12 @@ describe("Runner: images, real SHA-256, clocks, failures, and freeze hash", () =
   });
 
   it("builds llama-server args from per-model settings, verifies /props+log, and passes thinking off in requests", async () => {
-    const q35Settings = getModelSettingsForModel("Qwen3.5-35B-A3B");
+    const q4Settings = getModelSettingsForModel("Qwen4-35B-A3B");
     const args = buildLlamaServerArgs({
       port: "8080",
-      modelPath: "C:/models/qwen35.gguf",
+      modelPath: "C:/models/qwen4.gguf",
       mmprojPath: "C:/models/mmproj.gguf",
-      modelSettings: q35Settings,
+      modelSettings: q4Settings,
     });
     expect(args).toContain("--gpu-layers");
     expect(args).toContain("all");
@@ -799,16 +799,16 @@ describe("Runner: images, real SHA-256, clocks, failures, and freeze hash", () =
       const verified = await verifyLlamaServerState({
         baseUrl: `http://127.0.0.1:${port}`,
         logText: "load_tensors: offloaded 41/41 layers to GPU\n--reasoning off",
-        modelSettings: { ...q35Settings, serverArgs: args },
+        modelSettings: { ...q4Settings, serverArgs: args },
       });
       expect(verified.thinkingOff).toBe(true);
       expect(verified.offloadedLayers).toBe("41/41");
 
       const provider = await createLlamaProvider({
-        modelId: "Qwen3.5-35B-A3B",
+        modelId: "Qwen4-35B-A3B",
         modelPath: mFile,
         baseUrl: `http://127.0.0.1:${port}`,
-        modelSettings: { ...q35Settings, serverArgs: args },
+        modelSettings: { ...q4Settings, serverArgs: args },
       });
       await provider.complete({
         prompt: "test",
@@ -975,7 +975,7 @@ describe("Runner: images, real SHA-256, clocks, failures, and freeze hash", () =
       const bench = await runColdBenchmark({
         comfyUrl: `http://127.0.0.1:${cPort}`,
         llamaBaseUrl: `http://127.0.0.1:${lPort}`,
-        modelId: "gemma-4-E4B-it",
+        modelId: "Qwen3.5-2B",
         modelPath: mFile,
         modelSettings: DEFAULT_MODEL_SETTINGS,
         stateDir: dir,

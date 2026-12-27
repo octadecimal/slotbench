@@ -64,7 +64,7 @@ export const DEFAULT_MODEL_SETTINGS: ModelSettings = {
 };
 
 export const MODEL_SETTINGS_PRESETS: Readonly<Record<string, ModelSettings>> = {
-  "gemma-4-E4B-it": {
+  "Qwen3.5-2B": {
     temperature: 0.2,
     maxTokens: 1200,
     ctxSize: 8192,
@@ -72,7 +72,7 @@ export const MODEL_SETTINGS_PRESETS: Readonly<Record<string, ModelSettings>> = {
     gpuLayers: "all",
     extraArgs: [],
   },
-  "Qwen3.5-9B": {
+  "Qwen3-VL-8B-Instruct": {
     temperature: 0.2,
     maxTokens: 1200,
     ctxSize: 8192,
@@ -80,7 +80,7 @@ export const MODEL_SETTINGS_PRESETS: Readonly<Record<string, ModelSettings>> = {
     gpuLayers: "all",
     extraArgs: [],
   },
-  "Qwen3.5-35B-A3B": {
+  "Qwen4-35B-A3B": {
     temperature: 0.2,
     maxTokens: 1200,
     ctxSize: 8192,
@@ -1430,6 +1430,7 @@ export async function runColdBenchmark(args: {
   startLlamaServer: () => Promise<void>;
   stopLlamaServer: () => Promise<void>;
   requestTimeoutMs?: number;
+  warmupOnly?: boolean;
   now?: () => number;
 }): Promise<ColdBenchmarkResult> {
   const now = args.now ?? Date.now;
@@ -1489,19 +1490,54 @@ export async function runColdBenchmark(args: {
       baseUrl: args.llamaBaseUrl,
       modelSettings: args.modelSettings,
     });
-    const summary = await runTrial({
-      provider,
-      stateDir: args.stateDir,
-      only: ["generate"],
-      ways: ["direct"],
-      maxTasks: 4,
-      coldStartBeginMs: t1,
-      ...(args.requestTimeoutMs !== undefined
-        ? { requestTimeoutMs: args.requestTimeoutMs }
-        : {}),
-      now,
-    });
-    batchRecords = summary.records;
+    if (args.warmupOnly) {
+      batchRecords = [];
+      for (let v = 0; v < 4; v++) {
+        const t0 = now();
+        const res = await provider.complete({
+          prompt: `Warm-up motion clip version ${v + 1} for a hanging paper lantern swaying gently in the breeze. Bones: housing, tassel. Return valid JSON.`,
+          seed: 9000 + v,
+          jsonSchema: directMovementJsonSchema(["housing", "tassel"]),
+          ...(args.requestTimeoutMs !== undefined
+            ? { timeoutMs: args.requestTimeoutMs }
+            : {}),
+        });
+        const elapsedMs = now() - t0;
+        batchRecords.push({
+          freezeHash: "warmup",
+          taskId: `warmup:${args.modelId}:cold:v${v}`,
+          taskKind: "generate",
+          modelId: args.modelId,
+          modelFileHash: provider.modelFileHash,
+          modelSettings: args.modelSettings,
+          way: "direct",
+          caseId: "warmup-lantern",
+          versionIndex: v,
+          batchSize: 4,
+          seed: 9000 + v,
+          timestamp: new Date(now()).toISOString(),
+          prompt: "warmup-lantern",
+          rawResponse: res.content,
+          repairCount: 0,
+          elapsedMs,
+          valid: res.content.length > 0 && res.finishReason !== "length",
+        });
+      }
+    } else {
+      const summary = await runTrial({
+        provider,
+        stateDir: args.stateDir,
+        only: ["generate"],
+        ways: ["direct"],
+        maxTasks: 4,
+        coldStartBeginMs: t1,
+        ...(args.requestTimeoutMs !== undefined
+          ? { requestTimeoutMs: args.requestTimeoutMs }
+          : {}),
+        now,
+      });
+      batchRecords = summary.records;
+    }
     // d) Stop the clock after the batch of 4 finishes.
     llamaColdMs = now() - t1;
   } finally {

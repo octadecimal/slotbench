@@ -28,6 +28,7 @@ const { values } = parseArgs({
     "comfy-checkpoint": { type: "string" },
     "cold-handoff": { type: "boolean", default: false },
     "cold-benchmark": { type: "boolean", default: false },
+    "warmup-only": { type: "boolean", default: false },
     "start-server": { type: "boolean", default: false },
     "llama-bin": {
       type: "string",
@@ -207,6 +208,7 @@ try {
       stateDir: values["state-dir"],
       startLlamaServer: startServer,
       stopLlamaServer: stopServer,
+      ...(values["warmup-only"] ? { warmupOnly: true } : {}),
     });
     console.log(
       JSON.stringify({
