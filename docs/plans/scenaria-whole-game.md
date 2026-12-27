@@ -336,7 +336,7 @@ New tests use made-up scenes, above all the format plan's `whole-game.json`. No 
 
 - **Status:** authorized on Dec 27, 2026
 - **Merge:** on green
-- **Touches:** `apps/scenaria/tools/trial-whole-game.ts`, `docs/plans/scenaria-whole-game.md`
+- **Touches:** `apps/scenaria/tools/trial-whole-game.ts`, `apps/scenaria/tests/trial-whole-game.test.ts`, `docs/plans/scenaria-whole-game.md`
 
 **What waits.** The tool can be built now, against a stand-in for the image host. For every real picture, the graphics card is free, after the brainstorm's run. The slice merges only with its results in this plan.
 

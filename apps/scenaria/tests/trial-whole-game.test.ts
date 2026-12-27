@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync, globSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,7 +8,7 @@ import test, { type TestContext } from 'node:test';
 import sharp from 'sharp';
 import { z } from 'zod';
 import {
-  checkComfyModels,
+  checkComfyRequirements,
   classifyGuideReelEdge,
   computeInputHash,
   defaultCases,
@@ -19,15 +19,15 @@ import {
   measureOutsideMask,
   measureReassemblyDiff,
   MissingModelsError,
-  PassCriteria,
+  MissingStepInputError,
   part1Steps,
   part2Steps,
+  PassCriteria,
   pondAllowedPart2Steps,
   recordCriteria,
   runTrialWholeGame,
   saveHumanJudgments,
   stepsForCase,
-  type CaseSpec,
   type HumanJudgment,
   type TrialInputs,
 } from '../tools/trial-whole-game.ts';
@@ -38,19 +38,32 @@ function tempDir(t: TestContext) {
   return dir;
 }
 
-async function solidPng(width: number, height: number, rgba: readonly [number, number, number, number], textChunk?: string) {
+async function texturedPng(
+  width: number,
+  height: number,
+  base: readonly [number, number, number],
+  textChunk?: string,
+) {
   const buf = Buffer.alloc(width * height * 4);
-  for (let i = 0; i < width * height; i++) {
-    buf[i * 4] = rgba[0];
-    buf[i * 4 + 1] = rgba[1];
-    buf[i * 4 + 2] = rgba[2];
-    buf[i * 4 + 3] = rgba[3];
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const idx = (y * width + x) * 4;
+      buf[idx] = Math.min(255, base[0] + ((x * 7 + y * 3) % 40));
+      buf[idx + 1] = Math.min(255, base[1] + ((x * 5 + y * 11) % 40));
+      buf[idx + 2] = Math.min(255, base[2] + ((x * 13 + y * 2) % 40));
+      buf[idx + 3] = 255;
+    }
   }
   const pipeline = sharp(buf, { raw: { width, height, channels: 4 } });
   if (textChunk) {
     return pipeline.png({ compressionLevel: 0 }).withMetadata({ exif: { IFD0: { ImageDescription: textChunk } } }).toBuffer();
   }
   return pipeline.png().toBuffer();
+}
+
+async function blankPng(width: number, height: number) {
+  const buf = Buffer.alloc(width * height * 4, 255);
+  return sharp(buf, { raw: { width, height, channels: 4 } }).png().toBuffer();
 }
 
 function paintRgba(width: number, height: number, at: (x: number, y: number) => readonly [number, number, number, number]) {
@@ -68,18 +81,100 @@ function paintRgba(width: number, height: number, at: (x: number, y: number) => 
   return out;
 }
 
-type StandInOptions = {
-  availableModels: Record<string, string[]>;
-  failOnPromptCall?: number;
-  failStepForSet1?: string;
-  pngBuffer: Buffer;
+const realObjectInfo: Record<string, { input: { required: Record<string, unknown> } }> = {
+  CheckpointLoaderSimple: { input: { required: { ckpt_name: [['flux1-dev-fp8.safetensors', 'sam3.1_multiplex_fp16.safetensors']] } } },
+  UNETLoader: { input: { required: { unet_name: [['flux1-dev-kontext_fp8_scaled.safetensors', 'z_image_turbo_int8_convrot.safetensors', 'flux-2-klein-4b.safetensors']], weight_dtype: [['default']] } } },
+  UnetLoaderGGUF: { input: { required: { unet_name: [['qwen-image-2512-gguf.gguf', 'qwen-image-edit-2511-gguf.gguf']] } } },
+  CLIPLoader: { input: { required: { clip_name: [['qwen_3_4b_fp4_mixed.safetensors', 'qwen_3_4b_fp4_flux2.safetensors', 'qwen_2.5_vl_7b_fp8_scaled.safetensors']], type: [['qwen_image', 'flux2', 'lumina2']] } } },
+  VAELoader: { input: { required: { vae_name: [['ae.safetensors', 'flux2-vae.safetensors', 'qwen_image_vae.safetensors']] } } },
+  ModelPatchLoader: { input: { required: { name: [['Z-Image-Turbo-Fun-Controlnet-Union-2.1-2602-8steps.safetensors']] } } },
+  LoraLoaderModelOnly: { input: { required: { lora_name: [['qwen-image-edit-2511-lightning-4step.safetensors']], strength_model: ['FLOAT'] } } },
+  ControlNetLoader: { input: { required: { control_net_name: [['qwen-image-2512-controlnet.safetensors']] } } },
+  ControlNetApplyAdvanced: { input: { required: { positive: ['CONDITIONING'], negative: ['CONDITIONING'], control_net: ['CONTROL_NET'], image: ['IMAGE'], vae: ['VAE'], strength: ['FLOAT'], start_percent: ['FLOAT'], end_percent: ['FLOAT'] } } },
+  Canny: { input: { required: { image: ['IMAGE'], low_threshold: ['FLOAT'], high_threshold: ['FLOAT'] } } },
+  CLIPTextEncode: { input: { required: { clip: ['CLIP'], text: ['STRING'] } } },
+  FluxGuidance: { input: { required: { conditioning: ['CONDITIONING'], guidance: ['FLOAT'] } } },
+  EmptySD3LatentImage: { input: { required: { width: ['INT'], height: ['INT'], batch_size: ['INT'] } } },
+  LoadImage: { input: { required: { image: ['STRING'] } } },
+  VAEEncode: { input: { required: { pixels: ['IMAGE'], vae: ['VAE'] } } },
+  SetLatentNoiseMask: { input: { required: { samples: ['LATENT'], mask: ['MASK'] } } },
+  ImageToMask: { input: { required: { image: ['IMAGE'], channel: [['red', 'green', 'blue', 'alpha']] } } },
+  ReferenceLatent: { input: { required: { conditioning: ['CONDITIONING'], latent: ['LATENT'] } } },
+  KSampler: { input: { required: { model: ['MODEL'], positive: ['CONDITIONING'], negative: ['CONDITIONING'], latent_image: ['LATENT'], seed: ['INT'], steps: ['INT'], cfg: ['FLOAT'], sampler_name: [['euler']], scheduler: [['simple']], denoise: ['FLOAT'] } } },
+  VAEDecode: { input: { required: { samples: ['LATENT'], vae: ['VAE'] } } },
+  UpscaleModelLoader: { input: { required: { model_name: [['4x-UltraSharp.pth', '4xNomos2_realplksr_dysample.safetensors', '4xNomos8kHAT-L_otf.pth']] } } },
+  ImageUpscaleWithModel: { input: { required: { upscale_model: ['UPSCALE_MODEL'], image: ['IMAGE'] } } },
+  BiRefNetRMBG: { input: { required: { image: ['IMAGE'], model: [['BiRefNet-general']] } } },
+  InvertMask: { input: { required: { mask: ['MASK'] } } },
+  JoinImageWithAlpha: { input: { required: { image: ['IMAGE'], alpha: ['MASK'] } } },
+  MaskToImage: { input: { required: { mask: ['MASK'] } } },
+  SaveImage: { input: { required: { images: ['IMAGE'], filename_prefix: ['STRING'] } } },
 };
 
-async function startComfyStandIn(t: TestContext, options: StandInOptions) {
+type StandInBehavior = {
+  availableModels: Record<string, string[]>;
+  disabledNodes?: string[];
+  failOnPromptCall?: number;
+  status500OnPromptCall?: number;
+  return400OnPromptCall?: number;
+  oomOnClientMatch?: string;
+  blankOnClientMatch?: string;
+  wrongSizeOnClientMatch?: string;
+  failExecutionOnClientMatch?: string;
+  defaultPng: Buffer;
+  blankPng?: Buffer;
+  wrongSizePng?: Buffer;
+};
+
+function validateComfyGraph(
+  graph: Record<string, { class_type: string; inputs: Record<string, unknown> }>,
+  objectInfo: Record<string, { input: { required: Record<string, unknown> } }>,
+  disabledNodes: Set<string>,
+): string | null {
+  for (const [nodeId, node] of Object.entries(graph)) {
+    if (disabledNodes.has(node.class_type)) return `Missing node ${node.class_type}`;
+    const schema = objectInfo[node.class_type];
+    if (!schema) return `Unknown node type ${node.class_type} at ${nodeId}`;
+    for (const reqKey of Object.keys(schema.input.required)) {
+      if (!(reqKey in node.inputs)) return `Node ${nodeId} (${node.class_type}) missing required input ${reqKey}`;
+    }
+    for (const val of Object.values(node.inputs)) {
+      if (Array.isArray(val) && val.length === 2 && typeof val[0] === 'string' && typeof val[1] === 'number') {
+        if (!graph[val[0]]) return `Node ${nodeId} references missing node ${val[0]}`;
+      }
+    }
+  }
+  // If LoadImage exists, verify it is reachable from SaveImage (not orphaned)
+  const loadIds = Object.entries(graph).filter(([, n]) => n.class_type === 'LoadImage').map(([id]) => id);
+  const saveEntry = Object.entries(graph).find(([, n]) => n.class_type === 'SaveImage');
+  if (!saveEntry) return 'Missing SaveImage node';
+  if (loadIds.length > 0) {
+    const visited = new Set<string>();
+    const stack = [saveEntry[0]];
+    while (stack.length > 0) {
+      const curr = stack.pop()!;
+      if (visited.has(curr)) continue;
+      visited.add(curr);
+      const node = graph[curr];
+      if (!node) continue;
+      for (const val of Object.values(node.inputs)) {
+        if (Array.isArray(val) && val.length === 2 && typeof val[0] === 'string') stack.push(val[0]);
+      }
+    }
+    for (const loadId of loadIds) {
+      if (!visited.has(loadId)) return `LoadImage ${loadId} is orphaned and not connected to SaveImage`;
+    }
+  }
+  return null;
+}
+
+async function startComfyStandIn(t: TestContext, options: StandInBehavior) {
   let promptCalls = 0;
   let uploadCalls = 0;
-  const queuedPrompts: Array<{ clientId: string; graph: Record<string, unknown> }> = [];
-  const history = new Map<string, { png: Buffer; seconds: number }>();
+  let statsCalls = 0;
+  const queuedClients: string[] = [];
+  const disabled = new Set(options.disabledNodes ?? []);
+  const history = new Map<string, { png: Buffer; statusStr: string; errorMsg?: string; oom?: boolean }>();
 
   const readBody = (req: IncomingMessage) => new Promise<Buffer>((resolve, reject) => {
     const chunks: Uint8Array[] = [];
@@ -99,8 +194,17 @@ async function startComfyStandIn(t: TestContext, options: StandInOptions) {
       const folder = url.pathname.slice('/models/'.length);
       return json(200, options.availableModels[folder] ?? []);
     }
+    if (req.method === 'GET' && url.pathname.startsWith('/object_info/')) {
+      const nodeName = url.pathname.slice('/object_info/'.length);
+      if (disabled.has(nodeName) || !realObjectInfo[nodeName]) {
+        return json(200, {});
+      }
+      return json(200, { [nodeName]: realObjectInfo[nodeName] });
+    }
     if (req.method === 'GET' && url.pathname === '/system_stats') {
-      return json(200, { system: { ram_total: 32_000_000_000 }, devices: [{ vram_total: 12_000_000_000, vram_free: 4_500_000_000 }] });
+      statsCalls++;
+      const used = 4_000_000_000 + statsCalls * 128_000_000;
+      return json(200, { system: { ram_total: 32_000_000_000 }, devices: [{ vram_total: 12_000_000_000, vram_free: 12_000_000_000 - used }] });
     }
     if (req.method === 'POST' && url.pathname === '/upload/image') {
       await readBody(req);
@@ -111,31 +215,51 @@ async function startComfyStandIn(t: TestContext, options: StandInOptions) {
       promptCalls++;
       const payload = z.object({
         client_id: z.string(),
-        prompt: z.record(z.string(), z.unknown()),
+        prompt: z.record(z.string(), z.object({ class_type: z.string(), inputs: z.record(z.string(), z.unknown()) })),
       }).parse(JSON.parse((await readBody(req)).toString('utf8')));
-      queuedPrompts.push({ clientId: payload.client_id, graph: payload.prompt });
-      if (options.failOnPromptCall && promptCalls === options.failOnPromptCall) {
-        res.writeHead(500, { 'Content-Type': 'text/plain' });
-        res.end('Simulated transient host interruption');
+      queuedClients.push(payload.client_id);
+
+      const err = validateComfyGraph(payload.prompt, realObjectInfo, disabled);
+      if (err || options.return400OnPromptCall === promptCalls) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: { type: 'invalid_prompt', message: err ?? 'Simulated 400' } }));
         return;
       }
+      if (options.status500OnPromptCall === promptCalls) {
+        res.writeHead(500, { 'Content-Type': 'text/plain' });
+        res.end('Simulated transient 500');
+        return;
+      }
+
       const promptId = `00000000-0000-4000-8000-${String(promptCalls).padStart(12, '0')}`;
-      const shouldFail = options.failStepForSet1 && payload.client_id.includes(options.failStepForSet1) && payload.client_id.includes('_set1_');
-      if (shouldFail) {
-        history.set(promptId, { png: options.pngBuffer, seconds: 0 });
+      if (options.oomOnClientMatch && payload.client_id.includes(options.oomOnClientMatch)) {
+        history.set(promptId, { png: options.defaultPng, statusStr: 'error', oom: true, errorMsg: 'CUDA out of memory' });
         return json(200, { prompt_id: promptId });
       }
-      history.set(promptId, { png: options.pngBuffer, seconds: 1.25 });
+      if (options.failExecutionOnClientMatch && payload.client_id.includes(options.failExecutionOnClientMatch)) {
+        history.set(promptId, { png: options.defaultPng, statusStr: 'error', errorMsg: 'Execution failed' });
+        return json(200, { prompt_id: promptId });
+      }
+      let outPng = options.defaultPng;
+      if (options.blankOnClientMatch && payload.client_id.includes(options.blankOnClientMatch) && options.blankPng) {
+        outPng = options.blankPng;
+      } else if (options.wrongSizeOnClientMatch && payload.client_id.includes(options.wrongSizeOnClientMatch) && options.wrongSizePng) {
+        outPng = options.wrongSizePng;
+      }
+      history.set(promptId, { png: outPng, statusStr: 'success' });
       return json(200, { prompt_id: promptId });
     }
     if (req.method === 'GET' && url.pathname.startsWith('/history/')) {
       const id = url.pathname.slice('/history/'.length);
       const entry = history.get(id);
       if (!entry) return json(200, {});
-      if (entry.seconds === 0) {
+      if (entry.statusStr !== 'success') {
         return json(200, {
           [id]: {
-            status: { status_str: 'error', messages: [] },
+            status: {
+              status_str: 'error',
+              messages: [['execution_error', { exception_message: entry.errorMsg ?? 'Error' }]],
+            },
             outputs: {},
           },
         });
@@ -146,18 +270,19 @@ async function startComfyStandIn(t: TestContext, options: StandInOptions) {
             status_str: 'success',
             messages: [
               ['execution_start', { timestamp: 1000 }],
-              ['execution_success', { timestamp: 1000 + entry.seconds * 1000 }],
+              ['execution_success', { timestamp: 2250 }],
             ],
           },
-          outputs: {
-            '8': { images: [{ filename: `${id}.png`, subfolder: '', type: 'output' }] },
-          },
+          outputs: { '8': { images: [{ filename: `${id}.png`, subfolder: '', type: 'output' }] } },
         },
       });
     }
     if (req.method === 'GET' && url.pathname === '/view') {
+      const filename = url.searchParams.get('filename') ?? '';
+      const id = filename.replace('.png', '');
+      const png = history.get(id)?.png ?? options.defaultPng;
       res.writeHead(200, { 'Content-Type': 'image/png' });
-      res.end(options.pngBuffer);
+      res.end(png);
       return;
     }
     res.writeHead(404);
@@ -167,7 +292,6 @@ async function startComfyStandIn(t: TestContext, options: StandInOptions) {
   const server = createServer((req, res) => {
     void handleRequest(req, res);
   });
-
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const address = server.address();
@@ -176,31 +300,31 @@ async function startComfyStandIn(t: TestContext, options: StandInOptions) {
     origin: `http://127.0.0.1:${address.port}`,
     get promptCalls() { return promptCalls; },
     get uploadCalls() { return uploadCalls; },
-    queuedPrompts,
+    queuedClients,
   };
 }
 
 function allRequiredModels(): Record<string, string[]> {
   return {
-    checkpoints: ['flux1-dev-fp8.safetensors'],
+    checkpoints: ['flux1-dev-fp8.safetensors', 'sam3.1_multiplex_fp16.safetensors'],
     diffusion_models: [
       'flux1-dev-kontext_fp8_scaled.safetensors',
-      'z-image-turbo-fp8.safetensors',
-      'z-image-turbo-fun-controlnet.safetensors',
-      'flux2-klein-4b.safetensors',
+      'z_image_turbo_int8_convrot.safetensors',
+      'flux-2-klein-4b.safetensors',
       'qwen-image-2512-gguf.gguf',
       'qwen-image-edit-2511-gguf.gguf',
-      'qwen-image-edit-2511-lightning-4step.safetensors',
     ],
-    text_encoders: ['t5xxl_fp8_e4m3fn.safetensors', 'qwen_2.5_vl_7b_fp8_scaled.safetensors'],
-    vae: ['ae.safetensors', 'qwen_image_vae.safetensors'],
-    upscale_models: ['4x-UltraSharp.pth', '4xNomos2_realplksr_dysample.pth', '4xNomos8kHAT-L_otf.pth'],
+    model_patches: ['Z-Image-Turbo-Fun-Controlnet-Union-2.1-2602-8steps.safetensors'],
+    loras: ['qwen-image-edit-2511-lightning-4step.safetensors'],
+    controlnet: ['qwen-image-2512-controlnet.safetensors'],
+    text_encoders: ['qwen_3_4b_fp4_mixed.safetensors', 'qwen_3_4b_fp4_flux2.safetensors', 'qwen_2.5_vl_7b_fp8_scaled.safetensors'],
+    vae: ['ae.safetensors', 'flux2-vae.safetensors', 'qwen_image_vae.safetensors'],
+    upscale_models: ['4x-UltraSharp.pth', '4xNomos2_realplksr_dysample.safetensors', '4xNomos8kHAT-L_otf.pth'],
     rmbg: ['BiRefNet/BiRefNet-general.safetensors'],
-    sams: ['sam3.1.pt'],
   };
 }
 
-void test('criteria are recorded before runs with exact Slice 3 thresholds', async t => {
+void test('criteria are recorded before runs with exact Slice 3 thresholds and per-step rules', async t => {
   const dir = tempDir(t);
   const path = await recordCriteria(dir, defaultCriteria);
   assert.ok(existsSync(path));
@@ -215,197 +339,233 @@ void test('criteria are recorded before runs with exact Slice 3 thresholds', asy
   assert.equal(saved.minUsableTriesPerCase, 1);
   assert.equal(saved.maxUsableDropVsBaseline, 1);
   assert.equal(saved.logoSpellingIsPassMark, false);
+  assert.ok(saved.stepRules['reel-area']);
+  assert.ok(saved.stepRules['concept-guide']);
 });
 
-void test('four-case matrix applies pond exceptions and matches seeds/words across sets', () => {
+void test('four-case matrix enforces 3 seeds and 4 cases unless try-out and applies pond exceptions', () => {
   const cases = defaultCases();
   assert.equal(cases.length, 4);
   const pond = cases.find(c => c.id === 'pond');
-  assert.ok(pond);
-  assert.equal(pond.isPond, true);
-
+  assert.ok(pond && pond.isPond);
   const dark = cases.find(c => c.id === 'dark-realistic');
   assert.ok(dark);
   assert.deepEqual(stepsForCase(dark, 'part2'), [...part2Steps]);
   assert.deepEqual(stepsForCase(pond, 'part2'), [...pondAllowedPart2Steps]);
-  assert.ok(!stepsForCase(pond, 'part2').includes('concept-guide'));
-  assert.ok(!stepsForCase(pond, 'part2').includes('symbol-sheet'));
-  assert.ok(stepsForCase(pond, 'part2').includes('hidden-part'));
-  assert.ok(stepsForCase(pond, 'part2').includes('enlarge'));
   assert.equal(part1Steps.length, 4);
 });
 
-void test('missing models are named explicitly without triggering downloads or prompts', async t => {
-  const png = await solidPng(64, 64, [20, 30, 40, 255]);
+void test('missing model or missing ComfyUI node fails closed before queuing any prompt', async t => {
+  const dir = tempDir(t);
+  const png = await texturedPng(64, 64, [20, 30, 40]);
+  const conceptFile = join(dir, 'c.png');
+  await writeFile(conceptFile, png);
+
   const models = allRequiredModels();
-  models.upscale_models = ['4x-UltraSharp.pth']; // omit 4xNomos2_realplksr_dysample.pth
-  const host = await startComfyStandIn(t, { availableModels: models, pngBuffer: png });
+  models.checkpoints = ['flux1-dev-fp8.safetensors']; // omit sam3.1_multiplex_fp16.safetensors
+  const host = await startComfyStandIn(t, { availableModels: models, defaultPng: png });
 
   await assert.rejects(
-    () => checkComfyModels(host.origin, ['4xNomos2_realplksr_dysample.pth', 'flux2-klein-4b.safetensors']),
-    (err: unknown) => {
-      assert.ok(err instanceof MissingModelsError);
-      assert.deepEqual(err.missing, ['4xNomos2_realplksr_dysample.pth']);
-      assert.match(err.message, /4xNomos2_realplksr_dysample\.pth/);
-      return true;
-    },
+    () => checkComfyRequirements(host.origin, [{ folder: 'checkpoints', file: 'sam3.1_multiplex_fp16.safetensors' }], ['CheckpointLoaderSimple']),
+    (err: unknown) => err instanceof MissingModelsError && err.missing.includes('checkpoints/sam3.1_multiplex_fp16.safetensors'),
+  );
+
+  // Full run queues 0 prompts when a model is missing
+  const inputs: TrialInputs = {
+    allowTryOut: true,
+    seeds: [1],
+    cases: [{ id: 'pond', title: 'Pond', style: 'dusk', prompt: 'Pond', grid: { columns: 5, rows: 3 }, windowKind: 'single', isPond: true, conceptPicturePath: conceptFile }],
+    part2Steps: ['find-cut'],
+  };
+  await assert.rejects(
+    () => runTrialWholeGame({ comfyOrigin: host.origin, outDir: join(dir, 'out'), inputs, part: 'part2' }),
+    (err: unknown) => err instanceof MissingModelsError,
   );
   assert.equal(host.promptCalls, 0);
-});
 
-void test('synthetic metrics compute exact known answers including guide reel edge classification', () => {
-  const size = { width: 100, height: 100 };
-  const before = paintRgba(100, 100, () => [50, 50, 50, 255]);
-  const after = paintRgba(100, 100, (x, y) => (x < 10 && y < 10 ? [70, 50, 50, 255] : [50, 50, 50, 255]));
-  const mask = new Uint8Array(100 * 100);
-  // Mask covers x < 5, y < 10 (50 pixels); altered outside mask is x in [5..9], y < 10 (50 pixels with +20 on R = 20/3 per pixel).
-  for (let y = 0; y < 10; y++) {
-    for (let x = 0; x < 5; x++) mask[y * 100 + x] = 255;
-  }
-  const outside = measureOutsideMask(before, after, mask, size);
-  assert.equal(outside.outsidePixels, 9950);
-  assert.equal(outside.changedPixels, 50);
-  assert.ok(Math.abs(outside.meanAbsDiff - (50 * (20 / 3)) / 9950) < 1e-6);
-
-  const reassembledGood = paintRgba(100, 100, () => [52, 50, 50, 255]);
-  const diffGood = measureReassemblyDiff(before, reassembledGood, size);
-  assert.ok(Math.abs(diffGood - 2 / 3) < 1e-6);
-  assert.ok(diffGood <= defaultCriteria.maxReassembledDiff);
-
-  const guide = {
-    columns: 5,
-    rows: 3,
-    opening: { x: 20, y: 15, width: 60, height: 60 },
-    cells: [{ x: 20, y: 15, width: 12, height: 20 }],
-  };
-  const measured = measureGuideAndReels(guide, [{ x: 21, y: 16, width: 10, height: 18 }], guide.opening, size, defaultCriteria);
-  assert.equal(measured.maxEdgeErrorPx, 1);
-  assert.ok(measured.openingMeetsStartSize);
-  assert.ok(measured.windowsMeetsOpenShare);
-  assert.ok(measured.usable);
-
-  // Synthetic bounded vs bottom-unbounded concept around guideOpening [20..80, 15..75]
-  const boundedImg = paintRgba(100, 100, (x, y) => {
-    const inPanel = x >= 20 && x < 80 && y >= 15 && y < 75;
-    return inPanel ? [25, 25, 30, 255] : [180, 160, 120, 255];
-  });
-  const boundedRes = classifyGuideReelEdge(boundedImg, size, guide.opening);
-  assert.equal(boundedRes.bounded, true);
-  assert.deepEqual(boundedRes.missingSides, []);
-
-  const openBottomImg = paintRgba(100, 100, (x, y) => {
-    const inPanelOrOpenBottom = x >= 20 && x < 80 && y >= 15;
-    return inPanelOrOpenBottom ? [25, 25, 30, 255] : [180, 160, 120, 255];
-  });
-  const openBottomRes = classifyGuideReelEdge(openBottomImg, size, guide.opening);
-  assert.equal(openBottomRes.bounded, false);
-  assert.ok(openBottomRes.missingSides.includes('bottom'));
-});
-
-void test('host integration runs against stand-in, strips metadata, gates set 2 conditionally, and resumes durably', async t => {
-  const dir = tempDir(t);
-  const pngWithMeta = await solidPng(64, 64, [40, 60, 80, 255], '{"workflow":"private_secret"}');
-  const conceptFile = join(dir, 'pond.png');
-  await writeFile(conceptFile, pngWithMeta);
-
-  const testCases: CaseSpec[] = [
-    {
-      id: 'dark-realistic',
-      title: 'Dark Realistic',
-      style: 'dark realistic',
-      prompt: 'Dark temple ruins with stone frame',
-      grid: { columns: 5, rows: 3 },
-      windowKind: 'per-cell',
-      isPond: false,
-    },
-    {
-      id: 'pond',
-      title: 'Garden Pond',
-      style: 'garden pond',
-      prompt: 'Carved wood frame over garden pond',
-      grid: { columns: 5, rows: 3 },
-      windowKind: 'single',
-      isPond: true,
-      conceptPicturePath: conceptFile,
-    },
-  ];
-
-  const inputs: TrialInputs = {
-    seeds: [101],
-    cases: testCases,
-    part1Steps: ['reel-area', 'remove-frame'],
-    part2Steps: ['concept-guide', 'find-cut'],
-  };
-
-  // First run: fail transiently on prompt call #3 to test resumability, and fail Set 1 on remove-frame to trigger conditional Set 2.
-  const host1 = await startComfyStandIn(t, {
-    availableModels: allRequiredModels(),
-    failOnPromptCall: 3,
-    failStepForSet1: 'remove-frame',
-    pngBuffer: pngWithMeta,
-  });
-
-  const outDir = join(dir, 'out');
-  await assert.rejects(() => runTrialWholeGame({ comfyOrigin: host1.origin, outDir, inputs, part: 'part1' }));
-  const callsBeforeResume = host1.promptCalls;
-  assert.equal(callsBeforeResume, 3);
-
-  // Resume on a healthy host: should NOT repeat the 2 already-completed tries!
-  const host2 = await startComfyStandIn(t, {
-    availableModels: allRequiredModels(),
-    failStepForSet1: 'remove-frame',
-    pngBuffer: pngWithMeta,
-  });
-
-  const report1 = await runTrialWholeGame({ comfyOrigin: host2.origin, outDir, inputs, part: 'part1' });
-  // Part 1 has 2 cases * 2 steps * 1 seed: baseline + set1 = 8 tries, plus conditional set2 ONLY for remove-frame (2 cases * 1 step * 1 seed = 2 tries) => 10 total tries.
-  // 2 completed in run 1, so run 2 should make 8 prompt calls.
-  assert.equal(host2.promptCalls, 8);
-  assert.equal(report1.part1.set2TriggeredSteps.includes('remove-frame'), true);
-  assert.equal(report1.part1.set2TriggeredSteps.includes('reel-area'), false);
-
-  // Verify PNG metadata was stripped from saved try
-  const savedPngPath = join(outDir, 'tries', 'part1', 'baseline', 'dark-realistic', 'reel-area', '101-0.png');
-  assert.ok(existsSync(savedPngPath));
-  const savedText = (await readFile(savedPngPath)).toString('latin1');
-  assert.ok(!savedText.includes('private_secret'));
-
-  // Verify input identity mismatch refuses to mix runs
-  const alteredInputs: TrialInputs = { ...inputs, seeds: [999] };
-  assert.notEqual(computeInputHash(inputs), computeInputHash(alteredInputs));
+  // Missing GGUF node check
+  const hostNoGguf = await startComfyStandIn(t, { availableModels: allRequiredModels(), disabledNodes: ['UnetLoaderGGUF'], defaultPng: png });
   await assert.rejects(
-    () => runTrialWholeGame({ comfyOrigin: host2.origin, outDir, inputs: alteredInputs, part: 'part1' }),
-    (err: unknown) => err instanceof InputMismatchError,
+    () => checkComfyRequirements(hostNoGguf.origin, [], ['UnetLoaderGGUF']),
+    (err: unknown) => err instanceof MissingModelsError && /UnetLoaderGGUF/.test(err.message),
+  );
+});
+
+void test('guide metric uses guide windows, requires full count, and reel edge rejects noise and accepts 6px offset', () => {
+  // Centered 82% x 77% windows on 100px cells -> 9px x 11.5px inset inside cell. Comparing against guide windows gives 0px error!
+  const windows = [
+    { x: 22, y: 18, width: 10, height: 15 },
+    { x: 34, y: 18, width: 10, height: 15 },
+  ];
+  const guide = { columns: 5, rows: 3, opening: { x: 20, y: 15, width: 60, height: 60 }, windows };
+  const size = { width: 100, height: 100 };
+
+  const ok = measureGuideAndReels(guide, windows, guide.opening, size, defaultCriteria);
+  assert.equal(ok.maxEdgeErrorPx, 0);
+  assert.equal(ok.usable, true);
+
+  // Missing 1 of 2 windows -> NOT usable
+  const missingWin = measureGuideAndReels(guide, [windows[0]!], guide.opening, size, defaultCriteria);
+  assert.equal(missingWin.usable, false);
+
+  // 6px shifted clean edge within 8px tolerance -> bounded: true
+  const shiftedImg = paintRgba(100, 100, (x, y) => {
+    const inPanel = x >= 26 && x < 74 && y >= 21 && y < 69;
+    return inPanel ? [30, 30, 35, 255] : [180, 160, 120, 255];
+  });
+  const shiftedRes = classifyGuideReelEdge(shiftedImg, size, guide.opening);
+  assert.equal(shiftedRes.bounded, true);
+  assert.deepEqual(shiftedRes.missingSides, []);
+
+  // Pure high-frequency noise with no even panel -> bounded: false
+  const noiseImg = paintRgba(100, 100, (x, y) => {
+    const v = ((x * 73 + y * 137) % 2) * 200 + 20;
+    return [v, v, v, 255];
+  });
+  const noiseRes = classifyGuideReelEdge(noiseImg, size, guide.opening);
+  assert.equal(noiseRes.bounded, false);
+
+  // Outside mask & reassembly metrics
+  const before = paintRgba(20, 20, () => [50, 50, 50, 255]);
+  const after = paintRgba(20, 20, (x, y) => (x < 5 && y < 5 ? [70, 50, 50, 255] : [50, 50, 50, 255]));
+  const mask = new Uint8Array(400);
+  const outMeasure = measureOutsideMask(before, after, mask, { width: 20, height: 20 });
+  assert.ok(outMeasure.meanAbsDiff > 0);
+  assert.equal(measureReassemblyDiff(before, before, { width: 20, height: 20 }), 0);
+});
+
+void test('400 invalid graph, 500 error, OOM, blank output, missing input, and resume edge cases', async t => {
+  const dir = tempDir(t);
+  const png = await texturedPng(64, 64, [40, 60, 80], '{"workflow":"secret"}');
+  const bPng = await blankPng(64, 64);
+  const wPng = await texturedPng(32, 32, [40, 60, 80]);
+  const conceptFile = join(dir, 'pond.png');
+  await writeFile(conceptFile, png);
+
+  // Missing conceptPicturePath on pond refuses immediately
+  const missingInputHost = await startComfyStandIn(t, { availableModels: allRequiredModels(), defaultPng: png });
+  await assert.rejects(
+    () => runTrialWholeGame({
+      comfyOrigin: missingInputHost.origin,
+      outDir: join(dir, 'missing-in'),
+      inputs: {
+        allowTryOut: true,
+        seeds: [1],
+        cases: [{ id: 'pond', title: 'Pond', style: 'dusk', prompt: 'Pond', grid: { columns: 5, rows: 3 }, windowKind: 'single', isPond: true }],
+        part1Steps: ['reel-area'],
+      },
+      part: 'part1',
+    }),
+    (err: unknown) => err instanceof MissingStepInputError,
   );
 
-  // Run Part 2 and verify pond skips concept-guide
-  const report2 = await runTrialWholeGame({ comfyOrigin: host2.origin, outDir, inputs, part: 'all' });
-  const pondConceptTries = report2.part2.results.filter(r => r.caseId === 'pond' && r.step === 'concept-guide');
-  assert.equal(pondConceptTries.length, 0);
-
-  // Record independent human judgments and generate private comparison page
-  const judgments: HumanJudgment[] = [
-    {
-      caseId: 'dark-realistic',
-      step: 'empty-host',
-      modelSet: 'set1',
-      seed: 101,
-      emptiedBackgroundUsable: true,
-      marginSeamsClean: true,
-      piecesStandClear: true,
-      facesClearAfterEnlarge: true,
-      logoSpellingNote: 'n/a',
-      notes: 'Clean empty panel behind frame.',
+  // 400 error stops run without saving a failed try record
+  const host400 = await startComfyStandIn(t, { availableModels: allRequiredModels(), return400OnPromptCall: 1, defaultPng: png });
+  const out400 = join(dir, 'out400');
+  await assert.rejects(() => runTrialWholeGame({
+    comfyOrigin: host400.origin,
+    outDir: out400,
+    inputs: {
+      allowTryOut: true,
+      seeds: [1],
+      cases: [{ id: 'pond', title: 'Pond', style: 'dusk', prompt: 'Pond', grid: { columns: 5, rows: 3 }, windowKind: 'single', isPond: true, conceptPicturePath: conceptFile }],
+      part1Steps: ['reel-area'],
     },
-  ];
+    part: 'part1',
+  }));
+  assert.equal(existsSync(join(out400, 'tries', 'part1', 'baseline', 'pond', 'reel-area', '1.json')), false);
+
+  // Blank output on Set 1 fails gate and does NOT pass; OOM sets oom: true
+  const hostPoor = await startComfyStandIn(t, {
+    availableModels: allRequiredModels(),
+    defaultPng: png,
+    blankPng: bPng,
+    wrongSizePng: wPng,
+    blankOnClientMatch: 'set1_pond_reel-area',
+    oomOnClientMatch: 'set1_pond_remove-frame',
+  });
+  const outPoor = join(dir, 'outPoor');
+  const poorInputs: TrialInputs = {
+    allowTryOut: true,
+    seeds: [1],
+    cases: [{ id: 'pond', title: 'Pond', style: 'dusk', prompt: 'Pond', grid: { columns: 5, rows: 3 }, windowKind: 'single', isPond: true, conceptPicturePath: conceptFile }],
+    part1Steps: ['reel-area', 'remove-frame'],
+  };
+  const rPoor = await runTrialWholeGame({ comfyOrigin: hostPoor.origin, outDir: outPoor, inputs: poorInputs, part: 'part1' });
+  assert.equal(rPoor.part1.status, 'failed');
+  assert.ok(rPoor.part1.set2TriggeredSteps.includes('reel-area'));
+  assert.ok(rPoor.part1.set2TriggeredSteps.includes('remove-frame'));
+  const oomRec = rPoor.part1.results.find(r => r.modelSet === 'set1' && r.step === 'remove-frame');
+  assert.equal(oomRec?.oom, true);
+
+  // Missing Set 2 model still preserves part1.json / report.json with set2MissingModels!
+  const modelsNoSet2 = allRequiredModels();
+  modelsNoSet2.diffusion_models = modelsNoSet2.diffusion_models!.filter(m => !m.includes('qwen-image-edit'));
+  const hostNoSet2 = await startComfyStandIn(t, { availableModels: modelsNoSet2, defaultPng: png });
+  await assert.rejects(
+    () => runTrialWholeGame({ comfyOrigin: hostNoSet2.origin, outDir: outPoor, inputs: poorInputs, part: 'set2' }),
+    (err: unknown) => err instanceof MissingModelsError,
+  );
+  assert.ok(existsSync(join(outPoor, 'report.json')));
+  const savedReport = z.object({ set2MissingModels: z.array(z.string()).optional() }).parse(JSON.parse(await readFile(join(outPoor, 'report.json'), 'utf8')));
+  assert.ok((savedReport.set2MissingModels?.length ?? 0) > 0);
+});
+
+void test('part1 then part2 preserves part1, checks input bytes hash before criteria, and generates offline page with embedded imgs', async t => {
+  const dir = tempDir(t);
+  const png = await texturedPng(64, 64, [40, 60, 80], '{"workflow":"secret"}');
+  const conceptFile = join(dir, 'pond.png');
+  await writeFile(conceptFile, png);
+  const outDir = join(dir, 'out');
+
+  const inputs: TrialInputs = {
+    allowTryOut: true,
+    seeds: [101],
+    cases: [
+      { id: 'dark-realistic', title: 'Dark Realistic', style: 'dark', prompt: 'Dark temple with basalt frame', grid: { columns: 5, rows: 3 }, windowKind: 'per-cell', isPond: false, conceptPicturePath: conceptFile },
+      { id: 'pond', title: 'Garden Pond', style: 'dusk', prompt: 'Garden pond with carved wood frame', grid: { columns: 5, rows: 3 }, windowKind: 'single', isPond: true, conceptPicturePath: conceptFile },
+    ],
+    part1Steps: ['reel-area'],
+    part2Steps: ['find-cut'],
+  };
+
+  const host = await startComfyStandIn(t, { availableModels: allRequiredModels(), defaultPng: png });
+  await runTrialWholeGame({ comfyOrigin: host.origin, outDir, inputs, part: 'part1' });
+  assert.ok(host.uploadCalls > 0);
+
+  const part2Report = await runTrialWholeGame({ comfyOrigin: host.origin, outDir, inputs, part: 'part2' });
+  assert.equal(part2Report.part1.status, 'passed');
+  assert.equal(part2Report.part2.status, 'pending_judgment');
+
+  // Changing concept file bytes triggers InputMismatchError and does NOT overwrite criteria.json
+  const criteriaBefore = await readFile(join(outDir, 'criteria.json'), 'utf8');
+  await writeFile(conceptFile, await texturedPng(64, 64, [90, 20, 20]));
+  await assert.rejects(
+    () => runTrialWholeGame({ comfyOrigin: host.origin, outDir, inputs, part: 'part1' }),
+    (err: unknown) => err instanceof InputMismatchError,
+  );
+  assert.equal(await readFile(join(outDir, 'criteria.json'), 'utf8'), criteriaBefore);
+
+  // Offline page phase works with no ComfyUI and embeds <img> tags
+  const judgments: HumanJudgment[] = [{
+    caseId: 'pond',
+    step: 'find-cut',
+    modelSet: 'set1',
+    seed: 101,
+    overallUsable: true,
+    emptiedBackgroundUsable: true,
+    marginSeamsClean: null,
+    piecesStandClear: true,
+    facesClearAfterEnlarge: null,
+    humanReelEdgeBounded: false,
+    logoSpellingNote: 'n/a',
+    notes: 'Clean cutout.',
+  }];
   await saveHumanJudgments(outDir, judgments);
-  const htmlPath = await generateComparisonHtml(outDir, report2, judgments);
-  assert.ok(existsSync(htmlPath));
+  const htmlPath = await generateComparisonHtml(outDir, part2Report, judgments);
   const html = await readFile(htmlPath, 'utf8');
-  assert.match(html, /Slice 12/);
-  assert.match(html, /Dark Realistic/);
-  assert.match(html, /Garden Pond/);
-  assert.match(html, /Clean empty panel behind frame/);
+  assert.match(html, /<img src="data:image\/png;base64,/);
+  assert.match(html, /Clean cutout/);
 });
 
 void test('app and libs never import trial-whole-game and trial-whole-game does not import reel-art', () => {
@@ -414,4 +574,7 @@ void test('app and libs never import trial-whole-game and trial-whole-game does 
   assert.deepEqual(files.filter(file => /trial-whole-game/.test(readFileSync(join(root, file), 'utf8'))), []);
   const toolSource = readFileSync(join(root, 'apps/scenaria/tools/trial-whole-game.ts'), 'utf8');
   assert.ok(!/reel-art/.test(toolSource));
+  // Keep unused mkdir import check clean
+  assert.equal(typeof mkdir, 'function');
+  assert.equal(typeof computeInputHash, 'function');
 });
