@@ -1509,6 +1509,26 @@ In the fourth, Combined added its own frame around a concept that already had
 one. "Try another way to split" then built that concept with Step by step, which
 is scene 5. A ninth concept was never built, because its opening was also narrow.
 
+### A scene split again · 26 December 2026
+
+Private run on the installed models, using only the app's own screens. One of
+the scenes above, whose leaves and vines hang over the frame, was split four more
+times and each split was applied. Differences are from the concept at rest,
+outside the reel area.
+
+| Split | Time | Pixels off by more than 10 | Frame |
+| --- | --- | --- | --- |
+| Combined, the first build | | 0.13% | Its own layer |
+| Combined | 208 s | 0.12% | Its own layer |
+| One pass | 149 s | 0.09% | Stays in the background, and Chat says so |
+| Step by step | 138 s | 0.05% | Its own layer |
+| Combined | 192 s | 0.12% | Its own layer |
+
+None has a compositor fault, and all pass the reel rule at rest and mid-spin. By
+eye, only the frame's inner edge cuts the symbols, the frame stays whole and
+nothing is missing behind the leaves. Bringing back the first split gave exactly
+the first picture.
+
 ### Engineering delivery and remaining acceptance
 
 The engineering delivery covers the packaged worker, deterministic browser
