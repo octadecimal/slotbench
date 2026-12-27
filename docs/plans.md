@@ -101,6 +101,7 @@ Read the plan for the work and its explicit dependencies. Follow the repository'
 | [Scenaria: guided tours](plans/guided-tours.md) | Adding or changing a tour, the Tours menu or the sample scene, or changing a workflow that a tour shows |
 | [Scenaria rename](plans/scenaria-rename.md) | Finding why the earlier product name remains somewhere, or restoring data or the installation from before the rename |
 | [Scenaria's move](plans/scenaria-move.md) | Bringing Scenaria into this repository, carrying over its open branches, deploying www.scenaria.app from here, changing its CI jobs, or sharing the scene format and drawing with Mechanaria |
+| [Scenaria: the shared interface library](plans/scenaria-shared-ui.md) | Changing Scenaria's colors, typeface, buttons, fields, dialog or phone top bar, moving one of its screens onto the shared parts, or changing which library changes check and deploy Scenaria |
 
 ## Shared
 
