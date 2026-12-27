@@ -118,6 +118,8 @@ ssh <server> 'free -m; df -h /opt; systemctl show emotiona emotiona-dev scenaria
      ssh <server> "sudo sed -i 's/TUNNEL_ID/<tunnel ID>/' /etc/slotbench-apps/tunnel.yml && sudo systemctl enable --now slotbench-apps-tunnel.service"
    ```
 
+   This step is for a first installation. To use another tunnel later, delete `/etc/slotbench-apps/tunnel.json` before you send the new file, put the new ID in place of the old one in `tunnel.yml`, and restart `slotbench-apps-tunnel.service`.
+
 - **Check:** `ssh <server> 'curl -fsS http://127.0.0.1:3202/ready'` answers with status 200.
 - **Way back:** `sudo systemctl disable --now slotbench-apps-tunnel.service` on the server, then `cloudflared tunnel delete slotbench-apps` on your computer.
 

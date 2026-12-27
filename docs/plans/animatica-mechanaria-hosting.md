@@ -4,7 +4,7 @@
 **Area:** Shared
 **Affects:** Animatica, Mechanaria
 
-**Now: only the login pages.** Both apps go on the server and deploy as Scenaria does. Each shows [its login page](#decisions), which signs nobody in. That is [Slice 2](#slice-2-both-login-pages-online). Everything behind a login stays on hold: Slices 1, 3, 4 and 5 wait until the owner ends that hold. The owner's words, on Dec 26, 2026: "Shared sign-in isn't a priority right now. I want want non-functional login pages for now. Eventually, shared logins for all 4 products is definitely on the list, though!", then "yes, put the two login pages online asap", then "Animatica and Mechanaria will be hosted on the same OVHcloud VPS that Emotiona and Scenaria are. The setup, deploys, etc, should all be more or less identical."
+**Now: only the login pages.** Both are online since Dec 26, 2026, at `mechanaria.app` and `animatica.app`, and deploy as Scenaria does. Each shows [its login page](#decisions), which signs nobody in. That was [Slice 2](#slice-2-both-login-pages-online), with all six [gates](#gates-the-owners-steps). Everything behind a login stays on hold: Slices 1, 3, 4 and 5 wait until the owner ends that hold. The owner's words, on Dec 26, 2026: "Shared sign-in isn't a priority right now. I want want non-functional login pages for now. Eventually, shared logins for all 4 products is definitely on the list, though!", then "yes, put the two login pages online asap", then "Animatica and Mechanaria will be hosted on the same OVHcloud VPS that Emotiona and Scenaria are. The setup, deploys, etc, should all be more or less identical."
 
 Proposed on Dec 26, 2026 at the owner's request. The owner approved the design and [the mockups](mockups/animatica-mechanaria-hosting/NOTES.md) on the same day, before the hold, and both stay approved. The five slices are code only. The plan authorizes no step on the server, in Cloudflare, in Tailscale or in GitHub's settings. Each of those is a [gate](#gates-the-owners-steps) that the owner approves on its own.
 
@@ -217,26 +217,19 @@ The slice covers:
 
 ### Slice 2: Both login pages online
 
-- **Status:** authorized on Dec 26, 2026
+- **Status:** merged in #752
 - **Merge:** on green
 - **Risk:** security
 - **Touches:** `libs/shared/hosted-app/**`, `.github/workflows/ci.yml`, `scripts/ci/**`, `AGENTS.md`, `deploy/vps/README.md`, `deploy/ci/README.md`, `pnpm-lock.yaml`
 
-**Outcome** A merge can put both login pages on the server, as [described above](#the-login-pages-online). Until the owner approves the [steps](#gates-the-owners-steps) and deployment is switched on, nothing is sent.
+Serves the two public login pages from separate, read-only Node processes. Each app is packed the same way every time, and switches releases on its own over one restricted SSH command. A failed health check restores the previous release. The installer starts nothing.
 
-The work can start before the login pages in `apps/login-pages` are merged. Its own merge waits for them.
+Rules:
 
-The slice covers:
-
-- The server for plain files, with a local start for previews.
-- Packing one app: the server file, the pages, the commit and the origin.
-- The receiver, from Scenaria's: lock, limits, digest, origin, order, switch, health and return. The first line of a request also names the app.
-- `install.sh <public key> [<Node folder>]`, which runs once. It copies Node, checks its version, installs the deploy user, the receiver, the units and the tunnel's configuration, refuses names that exist, and starts nothing.
-- Sending a release, skipping an older commit, the two CI jobs, the list of paths and their tests.
-- Unix line ends for scripts and units, also from a Windows checkout, set in this folder.
-- The guide with the exact commands of the runbook, and rows for these apps in the [shared server's table](../../deploy/vps/README.md#shared-server).
-
-**Verify** In `hosted_release`, on a disposable machine: refuse a wrong Node, install, send a release under the real units, send a broken one and see the old one answer, send an older one and see it refused, activate one app while the other keeps its process, then remove everything with the guide's own lines and compare with before. Every refusal has a test. Browser tests of both pages pass with the real headers. Routing tests show that documents, CI edits, Scenaria, Emotiona and the engine deploy neither app. `corepack pnpm check` still works on Windows. Two independent security reviews pass. "All threads may merge on green." (user, Dec 25, 2026) covers the merge. It does not cover the steps below.
+- Only a change to the login pages or the shared server source that is not a document ships the apps, and then both. A push whose range is unknown ships both too.
+- A deployment needs a green push to `main` and the repository variable `SLOTBENCH_APPS_DEPLOY_ENABLED`.
+- The receiver and the units never update themselves. A change to them needs the owner's own step on the server, by the [guide](../../libs/shared/hosted-app/README.md#runbook).
+- The rehearsal in CI runs on the same Ubuntu version as the server. Move both together.
 
 ### Slice 3: The studio saves in the browser
 
