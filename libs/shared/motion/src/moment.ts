@@ -3,34 +3,30 @@ import type { Clip } from "./clip.js";
 import type { MotionDocument } from "./document.js";
 import type { LiveEffect } from "./effect.js";
 import { effectAt, type EffectMoment } from "./effect-moment.js";
-import { framesAt, type Frames, type FramesMoment } from "./frames.js";
-import {
-  mixPose,
-  rest,
-  sampleMovement,
-  type Movement,
-  type Pose,
-} from "./movement.js";
-import {
-  defaultSeed,
-  placedAt,
-  placeKey,
-  type MissingPosition,
-  type Place,
-  type ReelPosition,
-} from "./place.js";
-import { boneOrder, normalized, targetKey, type RigTarget } from "./rig.js";
+import { framesAt } from "./frames-sample.js";
+import type { Frames, FramesMoment } from "./frames.js";
+import { mixPose, rest, sampleMovement } from "./movement-sample.js";
+import type { Movement, Pose } from "./movement.js";
+import { defaultSeed, placedAt, placeKey } from "./place-sample.js";
+import type { MissingPosition, Place, ReelPosition } from "./place.js";
+import { boneOrder, normalized, targetKey } from "./rig-sample.js";
+import type { RigTarget } from "./rig.js";
 import {
   sequenceEntries,
   type LeafClip,
-  type Sequence,
   type SequenceMoment,
-} from "./sequence.js";
+} from "./sequence-sample.js";
+import type { Sequence } from "./sequence.js";
 
 export type MomentOptions = {
   seed?: number;
-  /** Start times in milliseconds relative to this clip's start. Equal starts play in the order given. */
-  earlier?: readonly { clip: Clip; start: number }[];
+  /** Start times relative to this clip. Equal starts play in order. A null
+   * position marks an earlier play started without a reel position. */
+  earlier?: readonly {
+    clip: Clip;
+    start: number;
+    position?: ReelPosition | null;
+  }[];
   position?: ReelPosition;
 };
 
@@ -257,8 +253,9 @@ export function momentAt(
   const starts: MovementStart[] = [];
   function movementFromBlock(
     entry: NonNullable<ReturnType<typeof sequenceEntries>>[number],
+    position: ReelPosition | undefined,
   ) {
-    const place = placedAt(entry.place, options.position);
+    const place = placedAt(entry.place, position);
     return entry.clip.kind === "movement"
       ? movementStart(
           entry.clip,
@@ -270,19 +267,21 @@ export function momentAt(
   }
   for (const entry of options.earlier ?? []) {
     if (!Number.isFinite(entry.start) || entry.start > 0) continue;
+    const position =
+      entry.position === null
+        ? undefined
+        : (entry.position ?? options.position);
     if (entry.clip.kind === "movement") {
-      starts.push(
-        movementStart(entry.clip, entry.start, Infinity, options.position),
-      );
+      starts.push(movementStart(entry.clip, entry.start, Infinity, position));
     } else if (entry.clip.kind === "sequence") {
       for (const block of sequenceEntries(
         clips,
         entry.clip,
         entry.start,
-        options.position,
+        position,
         0,
       ) ?? []) {
-        const start = movementFromBlock(block);
+        const start = movementFromBlock(block, position);
         if (start) starts.push(start);
       }
     }
@@ -298,7 +297,7 @@ export function momentAt(
   const movements = new Map<string, MovementStart>();
   const active = new Map<string, MovementStart>();
   for (const entry of entries) {
-    const start = movementFromBlock(entry);
+    const start = movementFromBlock(entry, options.position);
     if (!start) continue;
     movements.set(entry.id, start);
     starts.push(start);

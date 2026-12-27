@@ -1,0 +1,127 @@
+import { Container, Rectangle, Sprite, Texture } from "pixi.js";
+import type { EffectMoment } from "../effect-moment.js";
+import type { FramesMoment } from "../frames.js";
+import type { PlaceBox } from "../place.js";
+
+type Particles = Extract<EffectMoment["recipe"], { kind: "particles" }>;
+type Sheet = Pick<FramesMoment, "count" | "columns">;
+
+function sheetFrames(source: Texture, { count, columns }: Sheet) {
+  const frames = new Map<number, Texture>();
+  const { x, y, width, height } = source.frame;
+  const cellWidth = width / columns;
+  const cellHeight = height / Math.ceil(count / columns);
+  return {
+    get(index: number) {
+      let texture = frames.get(index);
+      if (!texture) {
+        texture = new Texture({
+          source: source.source,
+          frame: new Rectangle(
+            x + (index % columns) * cellWidth,
+            y + Math.floor(index / columns) * cellHeight,
+            cellWidth,
+            cellHeight,
+          ),
+        });
+        frames.set(index, texture);
+      }
+      return texture;
+    },
+    destroy() {
+      for (const texture of frames.values()) texture.destroy();
+      frames.clear();
+    },
+  };
+}
+
+export function frameDrawing(source: Texture, sheet: Sheet) {
+  const frames = sheetFrames(source, sheet);
+  const view = new Sprite();
+  view.anchor.set(0.5);
+  return {
+    view,
+    draw(frame: number, { x, y, width, height }: PlaceBox) {
+      view.texture = frames.get(frame);
+      view.position.set(x + width / 2, y + height / 2);
+      view.scale.set(
+        Math.min(width / view.texture.width, height / view.texture.height),
+      );
+    },
+    destroy() {
+      if (!view.destroyed) view.destroy();
+      frames.destroy();
+    },
+  };
+}
+
+function shapeTexture(shape: "circle" | "star") {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 64;
+  const context = canvas.getContext("2d")!;
+  context.fillStyle = "#fff";
+  context.beginPath();
+  if (shape === "circle") {
+    context.arc(32, 32, 31, 0, Math.PI * 2);
+  } else {
+    for (let point = 0; point < 10; point++) {
+      const angle = (point * Math.PI) / 5 - Math.PI / 2;
+      const radius = point % 2 ? 14 : 31;
+      context.lineTo(
+        32 + Math.cos(angle) * radius,
+        32 + Math.sin(angle) * radius,
+      );
+    }
+  }
+  context.fill();
+  return Texture.from(canvas, true);
+}
+
+export function particleDrawing(
+  sprite: Particles["sprite"],
+  pictures: ReadonlyMap<string, Texture>,
+) {
+  const texture =
+    sprite.kind === "shape"
+      ? shapeTexture(sprite.shape)
+      : pictures.get(
+          sprite.kind === "frames" ? sprite.sheet : sprite.pictureId,
+        );
+  if (!texture) return;
+  const frames =
+    sprite.kind === "frames" ? sheetFrames(texture, sprite) : undefined;
+  // Consecutive sprites share their sheet source, so Pixi batches them together.
+  const view = new Container();
+  const pool: Sprite[] = [];
+  return {
+    view,
+    draw(particles: Particles["particles"], { x, y, width, height }: PlaceBox) {
+      view.position.set(x + width / 2, y + height / 2);
+      for (const [index, sample] of particles.entries()) {
+        const frame = frames?.get(sample.frame) ?? texture;
+        let particle = pool[index];
+        if (!particle) {
+          particle = view.addChild(new Sprite());
+          particle.anchor.set(0.5);
+          pool.push(particle);
+        }
+        particle.visible = true;
+        particle.texture = frame;
+        particle.position.set(sample.x, sample.y);
+        particle.rotation = sample.angle;
+        particle.scale.set(sample.size / Math.max(frame.width, frame.height));
+        particle.tint = sample.color;
+        particle.alpha = sample.opacity;
+      }
+      for (let index = particles.length; index < pool.length; index++) {
+        pool[index]!.visible = false;
+      }
+    },
+    destroy() {
+      if (!view.destroyed) view.destroy({ children: true });
+      frames?.destroy();
+      if (sprite.kind === "shape") texture.destroy(true);
+      pool.length = 0;
+    },
+  };
+}

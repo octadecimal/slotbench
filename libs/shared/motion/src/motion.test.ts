@@ -665,6 +665,31 @@ describe("sequences", () => {
     expect(
       momentAt(motion, idle, 0, { earlier: earlierWin, position: otherCell }),
     ).toEqual(idlePose);
+    const game: Sequence = {
+      ...fixed,
+      blocks: fixed.blocks.map((block) => ({
+        ...block,
+        place: { kind: "game" },
+      })),
+    };
+    expect(
+      momentAt(motion, idle, 0, {
+        earlier: [{ clip: game, start: -125, position: { column: 1, row: 1 } }],
+        position: otherCell,
+      }),
+    ).toEqual(idlePose);
+    expect(
+      momentAt(motion, idle, 0, {
+        earlier: [{ clip: game, start: -125, position: otherCell }],
+        position: otherCell,
+      }),
+    ).toEqual(winPose);
+    expect(
+      momentAt(motion, fixed, 0, {
+        earlier: [{ clip: idle, start: -125, position: null }],
+        position: otherCell,
+      }),
+    ).toMatchObject({ blocks: [{ moment: idlePose }] });
   });
 
   it("reports every marker once across edges, including markers with the same time", () => {

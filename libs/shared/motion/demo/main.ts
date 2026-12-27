@@ -1,8 +1,16 @@
 import { openRig } from "./drawing.js";
+import { openBigWin } from "./big-win.js";
 
-const [bent, cut] = await Promise.all([openRig(false), openRig(true)]);
+const [bent, cut, win] = await Promise.all([
+  openRig(false),
+  openRig(true),
+  openBigWin(Math.min(2, window.devicePixelRatio)),
+]);
+const player = win.player();
+player.play("Big win", 0, { position: { column: 0, row: 0 } });
 document.querySelector("#bent")!.append(bent.canvas);
 document.querySelector("#cut")!.append(cut.canvas);
+document.querySelector("#win")!.append(win.app.canvas);
 const time = document.querySelector<HTMLInputElement>("#time")!;
 const elapsed = document.querySelector("#elapsed")!;
 function show() {
@@ -10,6 +18,8 @@ function show() {
   elapsed.textContent = `${value} ms`;
   bent.draw(value);
   cut.draw(value);
+  player.draw(value);
+  win.app.render();
 }
 time.addEventListener("input", show);
 show();

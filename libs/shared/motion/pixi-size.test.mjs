@@ -16,7 +16,7 @@ async function pageBytes(withMotion) {
           if (id !== "\0" + entry) return;
           return `
           import { Application, Sprite } from "pixi.js";
-          ${withMotion ? 'import { createRigDrawing } from "@slotbench/motion/pixi"; window.createRigDrawing = createRigDrawing;' : ""}
+          ${withMotion ? 'import { playMotion, createRigDrawing } from "@slotbench/motion/pixi"; window.playMotion = playMotion; window.createRigDrawing = createRigDrawing;' : ""}
           const app = new Application();
           await app.init();
           app.stage.addChild(new Sprite());
@@ -38,10 +38,12 @@ async function pageBytes(withMotion) {
     .reduce((total, { code }) => total + gzipSync(code).byteLength, 0);
 }
 
-test("the compiled Pixi entry adds at most 6 KB gzip", async (t) => {
+test("the compiled Pixi player adds less than 10 KB gzip", async (t) => {
   const base = await pageBytes(false);
-  const rig = await pageBytes(true);
-  const bytes = rig - base;
-  t.diagnostic(`${bytes} bytes gzip above the PixiJS page (${rig} vs ${base})`);
-  assert.ok(bytes > 0 && bytes <= 6000, `Expected 1–6000 bytes, got ${bytes}`);
+  const player = await pageBytes(true);
+  const bytes = player - base;
+  t.diagnostic(
+    `${bytes} bytes gzip above the PixiJS page (${player} vs ${base})`,
+  );
+  assert.ok(bytes > 0 && bytes < 10000, `Expected 1–9999 bytes, got ${bytes}`);
 });
