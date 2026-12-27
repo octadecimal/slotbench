@@ -166,7 +166,7 @@ const studio = ['workspace', 'browser_api', 'browser', 'release_studio_preview']
 const rust = ['workspace', 'browser_api', 'browser', 'release'];
 const otherProductJobs = Object.values(productJobs).filter((job) => job !== productJobs[emotiona]);
 const scenaria = ['scenaria', ...scenariaCompanionJobs];
-const everything = [...otherProductJobs, ...scenariaCompanionJobs, ...rust, 'deploy_checks', 'other_projects'];
+const everything = ['hosted_release', ...otherProductJobs, ...scenariaCompanionJobs, ...rust, 'deploy_checks', 'other_projects'];
 const studioSource = 'apps/emotiona/studio/src/main.tsx';
 const consumerSource = 'libs/shared/emotiona-consumer/src/index.ts';
 
@@ -257,7 +257,7 @@ const cases = {
   },
   'the shared lint rule': {
     changes: { 'libs/shared/lint/src/product-boundaries.ts': edit }, runs: ['site', 'mechanaria', ...scenaria, ...studio, 'other_projects'],
-    checks: { site: 'site', scenaria: 'scenaria,scenaria-libs', workspace: 'emotiona-studio', other_projects: 'emotiona-consumer,login-pages,shared-lint,shared-motion,shared-scene,shared-ui' }, rust: false,
+    checks: { site: 'site', scenaria: 'scenaria,scenaria-libs', workspace: 'emotiona-studio', other_projects: 'emotiona-consumer,hosted-app,login-pages,shared-lint,shared-motion,shared-scene,shared-ui' }, rust: false,
   },
   'a crate': {
     changes: { 'libs/emotiona/core/src/lib.rs': edit },
@@ -460,6 +460,10 @@ const cases = {
     event: 'push', changes: { 'libs/shared/scene/src/drawing.ts': edit }, version: 'uncounted',
     runs: ['mechanaria', ...scenaria, 'other_projects'], ships: true,
   },
+  'a push of the hosted server': {
+    event: 'push', changes: { 'libs/shared/hosted-app/src/server.ts': edit }, version: 'uncounted',
+    runs: ['hosted_release', 'other_projects'], checks: { other_projects: 'hosted-app' }, hosted: true,
+  },
   'a push of the shared motion library': {
     event: 'push', changes: { 'libs/shared/motion/src/moment.ts': edit }, version: 'uncounted',
     runs: ['other_projects'], checks: { other_projects: 'shared-motion' }, ships: false,
@@ -487,16 +491,17 @@ const cases = {
     event: 'push', changes: { 'scripts/ci/check.mjs': edit }, version: 'uncounted', runs: everything.filter((job) => job !== 'release'), rust: true,
   },
   'a push with an unknown base': {
-    event: 'push', unknownBase: true, ships: true, changes: { 'README.md': edit }, version: 'uncounted', runs: everything.filter((job) => job !== 'release'), rust: true,
+    event: 'push', unknownBase: true, ships: true, hosted: true, changes: { 'README.md': edit }, version: 'uncounted', runs: everything.filter((job) => job !== 'release'), rust: true,
   },
 };
 
 const sorted = (list) => list.split(',').sort().join();
 describe('the route of a change to', { concurrency: Math.min(8, availableParallelism()) }, () => {
-  for (const [name, { runs, ships = false, checks = {}, parts, version, rust: checksRust, ...change }] of Object.entries(cases)) {
+  for (const [name, { runs, ships = false, hosted = false, checks = {}, parts, version, rust: checksRust, ...change }] of Object.entries(cases)) {
     test(name, async () => {
       const { change: { version: state }, route } = await routeFor(change);
       assert.deepEqual(jobNames.filter((job) => route.jobs[job]).sort(), [...runs].sort());
+      assert.equal(route.hostedRelease, hosted, 'a release of Animatica and Mechanaria');
       assert.equal(route.scenariaRelease, ships, 'a release of Scenaria');
       for (const [job, names] of Object.entries(checks)) assert.equal(sorted(route.projects[job]), sorted(names), job);
       if (parts) {

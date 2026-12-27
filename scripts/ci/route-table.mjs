@@ -65,6 +65,9 @@ export const scenariaReleasePaths = [
   'libs/shared/ui/package.json',
 ];
 
+// The two public login pages share their source and server. Installer changes only rehearse.
+export const hostedReleasePaths = ['apps/login-pages/', 'libs/shared/hosted-app/src/'];
+
 // The workspace job checks Emotiona in parts that run at the same time, each on its own
 // runner. A project is checked in the first part that takes it, so a new project needs
 // nothing here. `rust` says that a project has a Cargo.toml. Only parts with projects run.
@@ -94,6 +97,7 @@ export const jobPurposes = {
   scenaria_build: 'The Scenaria build and browser test inventory',
   scenaria_browser: 'Scenaria browser tests, in eight parts',
   scenaria_release: 'Scenaria release checks and package',
+  hosted_release: 'Animatica and Mechanaria login pages, packaging and rollback',
   scenaria_recovery: 'Scenaria restore of a packaged installation',
   workspace: 'Emotiona format, lint, types, unit tests and build',
   workspace_trusted: 'Emotiona format, lint, types, unit tests and build, with the shared cache',

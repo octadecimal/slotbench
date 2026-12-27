@@ -371,12 +371,14 @@ See the CI README (`deploy/ci/README.md`) for what the ordering rule can and can
 
 ## Shared server
 
-The OVHcloud VPS `emotiona` is the shared host for Emotiona production, Emotiona dev and Folkstead production. The table reserves each instance's resources as it joins. Keep listeners on loopback and use the existing Cloudflare Tunnel for web traffic. Changes to this contract need a pull request in both repositories.
+The table reserves loopback listeners and resources on the shared VPS. [Animatica and Mechanaria](../../libs/shared/hosted-app/README.md) use a separate tunnel, `slotbench-apps`, with readiness at `127.0.0.1:3202`. Keep their routes out of the existing tunnel. Changes to this contract need a pull request in both repositories.
 
 | Instance | App / pre-flight ports | Unix users | Tunnel hostnames and target | R2 bucket |
 | --- | --- | --- | --- | --- |
 | Emotiona production | 8080 / 8081 | `emotiona`, `emotiona-deploy`, `emotiona-backup` | `emotiona.app`, `www.emotiona.app` → `http://127.0.0.1:8080` | `emotiona-backups` |
 | Emotiona dev | 8090 / 8091 | `emotiona-dev`, `emotiona-dev-deploy`, `emotiona-dev-backup` | `dev.emotiona.app` → `http://127.0.0.1:8090` | `emotiona-dev-backups` |
+| Animatica | 3200 | Dynamic user, `slotbench-apps-deploy` | `animatica.app`, `www.animatica.app` → `http://127.0.0.1:3200` | None |
+| Mechanaria | 3201 | Dynamic user, `slotbench-apps-deploy` | `mechanaria.app`, `www.mechanaria.app` → `http://127.0.0.1:3201` | None |
 | Folkstead production | 3082 for both app and readiness | `folkstead`, `folkstead-deploy`, `folkstead-backup` | `folkstead.app`, `www.folkstead.app` → `http://127.0.0.1:3082` | `folkstead-backups` |
 
 Use explicit IPv4 loopback targets. Folkstead's unit allows IPv4, and `localhost` can resolve to `::1`. Port 3081 stays reserved for Virtue Crew. Keep `android.folkstead.app` out of the tunnel and DNS. The owner adds Cloudflare DNS routes. Scope each R2 token to its instance's bucket.
@@ -390,9 +392,11 @@ Folkstead's own installer creates its users and units. Add or change Folkstead's
 | Emotiona production and its pre-flight | 100 | | 1 GiB | |
 | Emotiona dev and its pre-flight | 20 | 100% (one core) | 768 MiB | 128 MiB |
 | Folkstead production | 100 | | 512 MiB | |
+| Animatica and Mechanaria, each | 20 | 100% (one core) | 256 MiB | 0 |
+| `slotbench-apps-tunnel` | | | 128 MiB | 0 |
 | Each Litestream service | | | 256 MiB | |
 
-On 2026-12-19 the VPS used about 610 MB and had 3.2 GB available. Emotiona and Litestream peaked at 71 MB and 53 MB respectively, and CPU pressure was low (PSI `some avg300` 0.05). The memory limits are ceilings. Together with about 600 MB for the system they total about 3.6 GB on the 3.8 GB host. Overlapping production and dev pre-flights could briefly raise that ceiling to about 5.4 GB. The baseline projects about 1.1 GB of actual use and relies on swap for headroom. `MemorySwapMax=128M` limits dev's share. If usage rises toward the ceilings, lower dev's cap first. The optional 4 vCPU, 8 GB VPS upgrade belongs to the owner and requires no changes to these files.
+The following baseline predates the new apps and their tunnel, which add 640 MiB to the ceilings. On 2026-12-19 the VPS used about 610 MB and had 3.2 GB available. Emotiona and Litestream peaked at 71 MB and 53 MB respectively, and CPU pressure was low (PSI `some avg300` 0.05). The memory limits are ceilings. Together with about 600 MB for the system they total about 3.6 GB on the 3.8 GB host. Overlapping production and dev pre-flights could briefly raise that ceiling to about 5.4 GB. The baseline projects about 1.1 GB of actual use and relies on swap for headroom. `MemorySwapMax=128M` limits dev's share. If usage rises toward the ceilings, lower dev's cap first. The optional 4 vCPU, 8 GB VPS upgrade belongs to the owner and requires no changes to these files.
 
 ### Swap
 
