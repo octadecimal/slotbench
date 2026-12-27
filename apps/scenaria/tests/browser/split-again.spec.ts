@@ -193,6 +193,8 @@ test('a missing model and a refused split say why, and the scene stays', async (
       await button(page, name).click();
     };
     await tool('Split again');
+    // Outside the editor's own styles it would be see-through.
+    await expect(dialog).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await dialog.getByRole('radio', { name: 'One pass', exact: true }).check();
     await dialog.getByRole('button', { name: 'Split again' }).click();
     await expect(chat(page)).toContainText('The split with One pass is ready.', { timeout: 60_000 });

@@ -18,6 +18,8 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
     chatRail?: { entries: number; attention: number };
     selected: string; select: (id: string) => void; flag: (id: string) => ReactNode;
     inspection: Inspection | undefined; pending: boolean; inspector: ReactNode; toolbar: ReactNode;
+    /** Stays outside the toolbar, whose Tools menu hides its content when it closes. */
+    dialog?: ReactNode;
     reviewControls?: ReactNode; currentArtwork?: string | undefined; onReviewControlsReady?: () => void;
     destination?: PaneDestination | undefined;
     keepChatDuringReview?: boolean;
@@ -224,5 +226,6 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
             </>}
         </>}
       />}
+    {production?.dialog}
   </main>;
 }

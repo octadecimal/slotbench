@@ -916,8 +916,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       </>;
     },
   });
-  // The dialog stays outside the editor, whose Tools menu closes over it on a narrow screen.
-  return <>{splits.dialog}<SceneEditor controller={controller} title={project.name} session={document.session}
+  return <SceneEditor controller={controller} title={project.name} session={document.session}
     artwork={document.artwork} controls={status} production={{
       selected, currentArtwork, keepChatDuringReview: !!redesign && pointerChatPreview.current,
       inspection: redesign && inspection && element ? {
@@ -933,6 +932,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         if (id !== selected || mode?.kind !== 'mask') select(id);
       },
       toolbar: <><Button disabled={!concept} onClick={() => compare('')}>Compare concept</Button>{splits.toolbar}</>,
+      dialog: splits.dialog,
       flag: id => {
         const issue = issues.findLast(issue => issue.elementId === id);
         const name = scene.hierarchy.elements.find(e => e.id === id)?.name;
@@ -1034,5 +1034,5 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
           redraw={account.localMaterialRouting && !shape.step && !mode ? draw : undefined}
           painting={elementId => painting.has(elementId)} />)}
       <GenerationReady value={ready && canGenerate}>{chat.timeline}</GenerationReady>
-    </>} /></>;
+    </>} />;
 }
