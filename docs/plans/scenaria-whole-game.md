@@ -18,14 +18,14 @@ Proposed on Dec 27, 2026, after trials on three made-up games. It also builds on
 **The live site paints every piece again from words, so the scene no longer looks like the concept you approved.** You called that "absolutely not acceptable".
 
 - **Slice 1 is the first fix, on the live site.** The local app can already split the concept itself into three layers. A test by hand with one of its models rebuilt your garden pond almost exactly. The live site was kept from this because of that model's license. It has the same license as the one the live site already uses, so keeping it out gained nothing. After Slice 1 the frame, background and lanterns are the concept's own. The lanterns are still one layer with the plants around them.
-- **Slice 2a makes better concepts.** A plain drawing of the reel grid now guides the picture, together with new words. In a trial, all 30 concepts for five games had reels with a clear edge on all four sides. Words alone were not reliable. The cells are empty, because the app draws the symbols there. The guide is built switched off. Slice 2c compares it with today's way and turns it on in the local app if it passes. What stays weak is the two pieces at the sides: both were whole in only 19 of the 30.
+- **Slice 2a makes better concepts.** A plain drawing of the reel grid now guides the picture, together with new words. In a trial, all 30 concepts for five games had reels with a clear edge on all four sides. Words alone were not reliable. The cells are empty, because the app draws the symbols there. The guide is built switched off. Slice 2c compares it with today's way and turns it on in the local app if it passes. What stays weak is the two pieces at the sides: both were whole in only 19 of the 30. Better words raise that. In a later trial with named symbols, 43 of 48 concepts for twelve games were usable.
 - **Slice 2b checks each new concept** before you can approve it. If the reels have no clear edge on a side, the concept is made again once, and you read why. Both reach the live site with a switch of their own, after you have seen the comparison of Slice 2c.
 - **Slices 15 to 17 fix it fully in the local app.** Each piece is cut from the concept and can be moved by itself. Slice 30 brings that to the live site.
 - **No step falls back to painting from words.** If a piece cannot be taken from the concept, Scenaria stops, says so, and keeps the concept.
 
 ### What you get in the end
 
-You describe a game, its grid and its symbols. Scenaria paints three concepts and you pick one. It takes the picture apart, paints what the pieces hid, and makes the logo, large symbols, the upright version and the bonus look. Each step that paints makes three tries, and you pick. You set shadows, reel windows and symbol sizes with sliders. The result goes into a game's folder for Mechanaria.
+You describe a game, its grid and its symbols. Scenaria paints three concepts and you pick one. It takes the picture apart, with each piece's own shadow and light, and lifts the symbols out of it. It paints what the pieces hid, and makes the logo, the missing symbols, the upright version and the bonus look. Each step that paints makes three tries, and you pick. You adjust shadows, reel windows and symbol sizes with sliders. The result goes into a game's folder for Mechanaria.
 
 | Your list of a finished game | Where |
 | --- | --- |
@@ -33,7 +33,7 @@ You describe a game, its grid and its symbols. Scenaria paints three concepts an
 | 2 Separate pieces | Slices 15 to 17, 23 and 27 |
 | 3 Two layouts in one scene | Slices 4 and 25 |
 | 4 A picture for every symbol | Slice 21 |
-| 5 Shadows apart, set in Scenaria | Slice 24 |
+| 5 Shadows apart, set in Scenaria | Slice 17 takes them from the concept, Slice 24 adjusts them |
 | 6 Reel windows and overlay | Slices 9 and 22. The check in motion is Mechanaria's, in [Slice 6 of the format plan](shared-scene-format.md#slice-6-symbol-pictures-on-moving-reels) |
 | 7 Wins | Slice 28 makes the pictures. Showing them needs a later Mechanaria plan |
 | 8 Bonus look | Slice 26 |
@@ -54,7 +54,7 @@ You describe a game, its grid and its symbols. Scenaria paints three concepts an
 1. **Switch the live site to the split (Slice 1).** You see the garden pond built that way first. It changes your answer of Dec 26 to keep the present way there. It needs your yes that the live site is your own testing for now, and one update of its worker. The same update can bring Slices 2a and 2b. They have a switch of their own, and you see their comparison first. I recommend yes: it uses no license that the live site does not use today.
 2. **Release Slices 1 to 11, with 2a and 2b.** Done on Dec 27, with the downloads in [Models](#models): about 29 GB, and about 28 GB more only if the first set fails.
 3. **Which models.** Slices 3 and 3a each end with a page of pictures and a proposal. The page shows numbers and gives no verdict. You judge the pictures together with the planner. Slice 12 waits for your yes to the first page, and Slice 13 for your yes to both.
-4. **The screens.** Mockup revision 5 is ready for you and is not approved. Slices 14, 18, 19, 21, 22 and 24 to 27 each wait for their own screen.
+4. **The screens.** Mockup revision 5 has ten screens and is not approved. Four of them, the plan form, shadows, symbols and upright, get a new revision with what the last trial found. You also look at pairs of pictures from that trial, for symbols and for shadows. Slices 14, 18, 19, 21, 22 and 24 to 27 each wait for their own screen.
 5. **A second update of the live site's worker,** before Slice 15 stores the first new kind of record.
 
 ## Why
@@ -64,6 +64,8 @@ You describe a game, its grid and its symbols. Scenaria paints three concepts an
 - **It also showed what is still missing.** The pillars' feet were hidden behind plants, so the cut ends there and it shows when the frame moves. A stub of stone stayed behind. The left lantern's warm light stayed on the path. The opening is only 39% of the picture's width, too small to play in. Nothing bounded the reels at the bottom, and nothing noticed.
 - **Words alone do not bound the reels reliably. A drawn guide does.** Today's words bounded the pond's reels in 0 of 3 new concepts. Asking for a plain, dark, empty panel did it in 3 of 3, but over four games in only 4 of 12. Naming a symbol for each cell did it in 11 of 12, with the right grid in about 5. Then a flat gray drawing of the grid guided the picture. Over twelve games it gave a closed 5 by 3 board in 43 of 48 concepts. The other five came from words that name a building or a machine: four slot machines and one pane of glass. Over five games, with one free text each as a user writes it, the reels had a clear edge on all four sides in 30 of 30.
 - **The guide does not help the pieces at the sides.** Both were whole and clear in 28 of the 48 concepts and 19 of the 30. Tall figures lean on the frame or are cut by the picture's edge. Sometimes the second piece is missing. Objects and small animals do better.
+- **Better words helped them.** A later pass asked for small side pieces, named six bright symbols, and followed four rules for the text ([Words that worked](#words-that-worked)). Then 43 of 48 concepts were usable, and at least 3 of 4 for each of the twelve games. Here a piece that stands in front of the frame counts as usable, because it can be cut out whole. Two of the four rules were found on two of these games, so those two prove less.
+- **Symbols, shadows and light are already in the concept.** Enlarged four times and cut out, 73 of 75 symbols came out clean, in the light of their scene. Sheets painted for the same games matched the scene in only three of five. The difference between the concept and the emptied background is each piece's own shadow and its light on the ground. It looked better than a shadow drawn by rule in all five games compared. The planner and the trial judged this. The owner has not yet.
 - **A symbol appears in a cell only when the request names it.** "Things that belong to this place" left the cells empty in 15 of 15.
 - Even split into three layers, a host or a logo cannot move by itself, the symbols are three shapes drawn by code, and there is no upright layout, bonus look or symbol picture. Today's concept request asks for a "large ornate rectangular frame" with a fixed grid of 5 by 3. It knows neither the game's real grid nor its symbols.
 - The trials made all of this by hand for three made-up games, and one was played in Mechanaria's engine. The look held.
@@ -98,12 +100,14 @@ The owner's own words, Dec 26 and 27, 2026. Slices cite them by number.
 
 - **Three tries for each step that paints, and a person picks.** Scenaria measures and says what it measured. It never picks.
 - **The three-layer methods stay** for every scene that has them. New games start with the new way only after a fair comparison (Slice 29).
-- **The final shadow is made by code in the app's server,** and the same code shows it live in the browser.
-- **Twice the concept's size is the normal size for every game** (from Decision 12, which was about one). Symbols are painted large and only ever scaled down.
+- **A shadow starts as the concept's own.** A shadow drawn from sliders (Decision 17) replaces it where the user wants, such as for a piece that was moved far. That one is made by code in the app's server, and the same code shows it live in the browser.
+- **A symbol starts as the concept's own too.** Missing ones are painted into the concept's board and lifted the same way. A symbol from a large sheet (Decision 11) is the other choice, for each symbol.
+- **A missing side piece may be added to a good concept by one edit,** with three tries. This is not done for a missing side of the reels (Decision 19).
+- **Twice the concept's size is the normal size for every game** (from Decision 12, which was about one). Symbols are lifted or painted large and only ever scaled down.
 - **Both layouts get a painted margin,** 1536 × 864 around 1152 × 672, and 896 × 1536 around 672 × 1152 ([Sizes](#sizes)).
 - **The names of the symbols are typed in Scenaria** until the shared game file exists. A small command, not a button, copies a finished scene into a game's folder.
 - **Item 7 gets three pictures now:** a win marker, a coin and a big-win piece, without lettering or digits.
-- **Design decisions that change.** The named slice updates [Scenaria's design brief](../scenaria/design/README.md). The live site's lines in D15 and D55 change with Slice 1. D12 and D63, a draw order for each orientation, give way to one shared order (Slice 4). D9 and D46, three layers and stand-in symbols, get pieces and symbols (Slices 17 and 21). D17 gains stored shadow settings (Slice 24). D40, one orientation first, ends (Slice 25). D15's default changes with Slice 29.
+- **Design decisions that change.** The named slice updates [Scenaria's design brief](../scenaria/design/README.md). The live site's lines in D15 and D55 change with Slice 1. D12 and D63, a draw order for each orientation, give way to one shared order (Slice 4). D9 and D46, three layers and stand-in symbols, get pieces and symbols (Slices 17 and 21). D17 gains shadows from the concept and stored settings (Slices 17 and 24). D40, one orientation first, ends (Slice 25). D15's default changes with Slice 29.
 
 ## Design
 
@@ -112,19 +116,46 @@ Merging the plan approves this section, but no slice.
 ### From words to a scene
 
 1. **Plan the game.** Place and mood, title, host, side piece, frame, grid, kind of windows, whether there is a bonus look, and one line for each symbol of the math, with the id that the math uses.
-2. **Concept.** Code draws a guide that holds only the grid. The request asks for pieces that stand clear of each other and limbs clear of the body (Decision 3), room for the logo, a thin frame, a large board with one named symbol in each cell, and no text. The style names a place, never a building or a machine. Three tries, one pick. Each try's reel area is checked first ([Edge of the reel area](#edge-of-the-reel-area)).
-3. **Take it apart.** Each standing piece is cut out whole. The frame is cut together with its symbols, and the symbols are then edited out. The background is emptied once for each piece.
+2. **Concept.** Code draws a guide that holds only the grid. The request asks for pieces that stand clear of each other and limbs clear of the body (Decision 3), room for the logo, a thin frame, a large board with one named symbol in each cell, and no text ([Words that worked](#words-that-worked)). Three tries, one pick. Each try's reel area is checked first ([Edge of the reel area](#edge-of-the-reel-area)).
+3. **Take it apart.** Each standing piece is cut out whole. The frame is cut together with its symbols, and the symbols are then edited out. The background is emptied once for each piece. What the piece's removal changed around it is its shadow and its light, and code keeps both as soft layers of their own.
 4. **Paint past the edges.** The emptied background gets its margin. A concept with black bands of its own has them painted out here.
 5. **Open the scene.** Code puts the pieces together without symbols. That one picture is enlarged four times and halved, and the pieces are taken from it under their own enlarged outlines, so they fit as before. From here on it is an ordinary scene with undo, locks and history.
 6. **Add the rest, in any order:** logo, symbols, windows, shadows, upright, bonus look, win pieces.
 
 **What keeps the concept's own pixels looks right. What is repainted far from it looks cheap.** So a try never replaces the whole picture. Code takes only the pixels under a piece's outline and its shadow or light, with a soft border, and leaves the rest as it was. No model is known to leave the rest alone by itself.
 
+### Words that worked
+
+These are the trial's words, for its own models. An allowed model may need others, and Slice 3a finds out.
+
+**Four rules for the text about the game:**
+
+- It names a place, an art style and colors. It names no building, stage or machine, because that is then painted in place of the board.
+- **The place has open ground on both sides of the board.** Over water, the pieces at the sides were left out: 1 of 4 concepts was usable, and 3 of 4 with the same pieces on paved ground.
+- A figure is written as "a small …". The second piece is a thing that cannot be taken for scenery, so no tower in a street of towers.
+- Six kinds of symbols are named. The trial tried no other number.
+
+**The concept,** with the parts in braces from the plan: "{place, style, colors}. Straight-on landscape slot game illustration. Keep all three pieces fully within the picture, each freestanding with a visible gap around it and completely separate. Nothing overlaps them or obscures their feet or edges. The two side pieces are small, shorter than the board, each shown whole from top to base, standing on the ground beside the board with open ground between it and the board, never in front of the board and never at the picture edge. Place {left piece} on the left, the {frame} in the center, and {right piece} on the right. The center is a wide flat dark board with exactly {5} columns and {3} rows of straight, evenly spaced cells: {five} symbols across and {three} down. One distinct centered symbol per cell, repeating {six kinds}. Every symbol is bright and clearly lit against its dark cell. Leave clear open scenery above the board. No logo, text, letters or numbers anywhere." Words of praise or light, a request for large symbols, and boxes for the side pieces in the guide made it worse or did nothing.
+
+**The edits.** The edit model paints a thing that is named and ignores what is not, such as "contact shadows".
+
+- **Remove a piece:** "Remove {piece} completely, together with its shadow and its light on the ground. Where it stood, continue the scenery behind it, with nothing standing there. Do not add any object. Keep everything else exactly as it is, with the same colors and lighting." It was clean in 18 of 18 tries in bright scenes and 19 of 27 in dark ones, with a usable try for every piece.
+- **Empty the cells:** "Remove every symbol from the board, leaving each cell flat, dark and completely empty. Keep the frame, the board, the lines between the cells, the colors and the lighting exactly as they are. Add nothing."
+- **Add a missing piece:** "Add {piece}, shown whole from head to feet, standing on the ground to the {left} of the board with a gap between it and the board. Paint it in the same style and light as the picture. Keep the board, its frame, every symbol and the scenery exactly as they are. No text." It worked in 4 of 4. In three of them the figure stood in front of the frame's edge.
+- **Paint other symbols into the board:** "Replace the symbols on the board with these six kinds, one per cell, repeated across the {fifteen} cells: {kinds}. Paint them in exactly the same style, material, colors, glow and size as the symbols that are there now. Keep the board, the cells, the frame and everything else exactly as they are. No text." All 8 boards showed the kinds, and the look held in 3 games of 4.
+- **Supports in upright:** "Add two sturdy supports under the board that carry it down to the ground, made of the same material as its frame. Add the soft dark cast shadow of the board and of its supports on the ground, falling the same way as the light in the scene. Keep the board, its frame, every symbol and the scenery exactly as they are, in the same place, size and colors. Add nothing else. No text." It worked in 7 of 8. One shadow was far too black.
+
+### What a concept leaves open
+
 **An approved concept that leaves a side of the reels open,** like the pond's, is first offered to be made again. The user may still go on with the frame as it is, and set one window by hand. No edit adds a missing side (Decision 19). Edits on the frame's own pixels stay: thinner bars, or a plain board in the opening. A new frame is never painted from words.
 
 **What the concept hides is missing from a cut piece.** The pond's frame looks right in its place. When it is moved, the pillars end where the plants were. The scene page names such a piece. Slice 27 completes it: three tries paint the hidden part, and only that part is taken. Until then it is a known limit.
 
-**A glow is part of its piece's picture for now.** A lantern keeps the glow that the concept gave it, and it moves along. Light on the ground belongs to the background, so emptying takes it away. A glow with its own picture fits the format and comes [later](#later).
+**A piece keeps its shadow and its light.** The glow inside its outline, such as a lit lantern, stays in its picture. What it throws on the scenery becomes two soft pictures of its own, a shadow and a glow, which the scene format already has. They move and scale with the piece.
+
+- **Where the concept is darker than the emptied background close to a piece, that is its shadow. Where it is brighter, that is its light.** Other pieces are left out. The trial looked 56 pixels around each piece, ignored differences under 12 of 255, and let both layers fade out at the end of that reach. It kept the shadow only at the ground side, below 60% of the piece's height, because small errors of the removal showed as blotches higher up.
+- **It works only between the concept and the same concept with patches.** Two pictures that were edited apart differ everywhere. So the bonus look cannot have its shadows this way.
+- **A shadow fits the place where the concept had it.** For a piece that is moved far, or turned, the user takes a [drawn one](#shadows).
 
 ### Edge of the reel area
 
@@ -141,7 +172,7 @@ In the concept, something with a clear edge bounds the reels on all four sides: 
 - **No job waits for a pick,** so the queue is free and the user can pick days later. Ready tries can be looked at while the job runs. A pick, and **Three more tries**, need every job of the step to be at its end: completed, cancelled, blocked or failed. A paused or interrupted job can still go on, so the user cancels or dismisses it first. It keeps its good tries.
 - **The first job of a step is the step.** A job for three more names that first job. The pick is written only on the first job: a try of any of them, or **Keep it as it is**. It goes through `publishResult`, because the journal check compares results. It holds its request id and the pick that it replaces. So the second of two tabs gets a conflict, and an old request that comes again never replaces a newer pick. **In a scene, a pick is one ordinary edit with undo.** The scene then says which picture is in use, and the job's result holds no second answer.
 - **The game plan is part of the first concept job's payload and never changes.** A changed plan is a new concept job. The areas of the pieces are part of the payload of the job that takes the picture apart. A form that was not sent lives in the browser.
-- **What Scenaria says about a try:** how much changed outside the piece, whether hardly anything changed at all, and for a concept how far its grid is from the guide, how large its opening is and how open its windows are.
+- **What Scenaria says about a try:** how much changed outside the piece, whether hardly anything changed at all, and for a concept how far its grid is from the guide, how large its opening is and how open its windows are. It also says when cells are empty and when the picture has black bars at the top or bottom. Both checks need no model and were right in 47 and 48 of 48. Bars and empty cells come with the seed, so **Three more tries** is offered first. **No check knows whether both side pieces are there and whole.** The one that was tried refused 16 of 38 good concepts. So the user looks.
 - **A saved try carries no private data.** The image host writes its whole workflow into a picture. Scenaria strips that today for concepts and refinements only, and does it for every try when it is saved.
 
 ### New records and rollback
@@ -176,6 +207,7 @@ Windows and shadows are drawn by code when a slider stops. The worker takes one 
 
 ### Shadows
 
+- **First the concept's own** ([how](#what-a-concept-leaves-open)), with its strength as the only slider. The rest here is the drawn shadow that can replace it.
 - **Two parts** (Decision 17). A contact shadow is a soft dark patch where the piece meets the ground: strength and width. A cast shadow is the piece's own outline laid on the ground: direction, length, softness, strength, and how it fades with distance. `propContact` in the shared library already finds the line of the ground for a start.
 - **Around them:** falls on ground, wall or nothing, and a color. All can differ in upright. **Use on every piece** copies them.
 - **The settings are stored in the artwork record of the shadow's picture,** never in the scene format.
@@ -191,6 +223,7 @@ A 2560 × 1440 window and a 1290 pixel wide phone are the largest screens this p
 | 6 by 5 | 185 × 143 | 247 × 190 | 198 | about 180 |
 | 3 by 3 | 370 × 238 | 494 × 317 | 396 | about 360 |
 
+- **Symbols from the concept** are about 420 pixels wide after enlarging, enough for every row above. One that is small in its cell looks softer than the frame beside it. No later step cured that in the trial.
 - **Symbol sheets.** Six on 1152 × 768 gives symbols of about 300 pixels, enough for the first two rows. Four on 1024 × 1024 gives about 400, for a grid that needs more. A 4K screen draws a 5 by 3 symbol at about 400, so it looks a little soft there.
 - **Pieces** are painted at 1152 × 672. A finished background is 3072 × 1728, or 1792 × 3072 in upright. That is more than a picture may have today, so the limits rise for the enlarger's result only.
 - **The margins** fill the window by [the format's rule](shared-scene-format.md#layouts) from 4:3 to a long phone in landscape, and from 3:4 to a long phone in upright.
@@ -200,7 +233,7 @@ A 2560 × 1440 window and a 1290 pixel wide phone are the largest screens this p
 
 **What this game still needs** is a short list on the scene page. It reads the scene, `sceneWarnings` and the records of the pictures, and says which of the first eight points are met and what is missing. It names pictures whose model does not allow commercial use. It blocks nothing.
 
-Mockup revision 5 has ten screens. The owner has not approved it yet, so it is not in this repository. A slice that builds a screen has that as its gate. The approved page is then committed under `docs/plans/mockups/scenaria-whole-game/`, and the slice links it.
+Mockup revision 5 has ten screens. The owner has not approved it yet, so it is not in this repository. Its screens 1 and 1b (plan and concept), 4 (shadows), 6 (symbols) and 7 (upright) do not yet show the changes from the last trial. They get a new revision before the owner is asked, and a slice's gate then means that one. A slice that builds a screen has that as its gate. The approved page is then committed under `docs/plans/mockups/scenaria-whole-game/`, and the slice links it.
 
 ## Models
 
@@ -227,11 +260,13 @@ Licenses were read on Dec 27, 2026. This is a reading, not legal advice. Sizes a
 | The allowed models are as good as the trial's | Slices 3 and 3a | See [Slice 3](#slice-3-test-the-models-that-may-be-used) |
 | The guide with empty cells keeps the look of a concept, and the three splits work on it | Slice 2c | Today's way stays, and the guide or the words change |
 | The check is right about where the reels are bounded | Slice 2b for today's model, Slice 3a for the allowed ones | It only warns, and the user looks |
-| Both pieces at the sides come out whole often enough, also beside a larger opening | Slice 3a | The smaller opening stays, more tries, and objects or small animals in place of tall figures |
+| Both pieces at the sides come out whole often enough, also beside a larger opening | Slice 3a | The smaller opening stays, more tries, or one edit that adds the missing piece |
+| An allowed model paints named symbols into the concept's board, and lifted symbols are sharp enough | Slice 3a | Sheets of large symbols, as in Decision 11 |
+| A piece's own shadow and light can be taken from the concept with an allowed model's removal | Slice 3a | The drawn shadow |
 | A guide holds the grid, and the frame comes out thin or can be made thinner | Slice 3a | A thicker frame with smaller symbols, and the warning |
 | A piece that touches plants, or lights the ground, leaves a clean background with an allowed model | Slice 3, and 3a for single pieces | The user marks what was left and gets tries for that place (Slice 16) |
 | The hidden part of a piece can be painted so that it fits | Slice 3a | It stays a known limit, and the piece stays in its place |
-| Three tries take a time that one can wait for on a 12 GB card | Slices 3 and 3a | The lighter files of each model, or fewer tries |
+| Three tries take a time that one can wait for on a 12 GB card. With the trial's models, a game took about 35 pictures and 15 minutes | Slices 3 and 3a | The lighter files of each model, or fewer tries |
 | A margin continues the room without a seam | Slice 3a | A darkened, soft continuation of the room's edge, made by code |
 | An enlarger that may be used is good enough, also for faces | Slice 3a | A plain enlargement, for a face alone or for everything |
 | A whole game stays inside the memory limit | Slice 17 | Smaller pictures in the editor, full size only in the copy |
@@ -300,7 +335,7 @@ Rules:
 - **The local app has a setting for it, off at merge.** With it on, new concepts there use version 2. Slice 2c turns it on for everyone who runs the local app.
 - **The live site has a switch of its own, also off at merge.** Its API writes the version into each new job, and its worker is updated apart from it. An older worker does not know version 2, so without the switch every new concept there would fail after the merge. The order is worker first, then the API. Switched off again, new concepts use version 1. The switch and the order go into `apps/scenaria/hosted/dev/README.md`.
 - **The splits keep the board behind the reels.** Reel area, Step by step and **Fit grid** should work as they are, on reading. In One pass and Combined, the layer model may return the board apart from the frame. Today's code would then put it in the foreground, over the reels. This slice keeps it behind them. Everything that is not the board keeps its place and stays visible, also when it came on the same layer, and also when the board is in several unconnected parts. A split without such a board comes out exactly as before. Slice 2c looks at real splits.
-- **Known limits.** About one board in three shows no full 5 by 3 lines, or is blank. It is still the right box, and the app draws the reels. A tall dressed person at a side is often left out. A text that names a building or a machine may get that instead of a board. The user sees it before approving. Slice 2b stops it only when a side has no edge.
+- **Known limits.** About one board in three shows no full 5 by 3 lines, or is blank. It is still the right box, and the app draws the reels. Over water, the pieces at the sides are often left out, because they have no ground to stand on. A text that names a building or a machine may get that instead of a board. The user sees it before approving. Slice 2b stops it only when a side has no edge.
 
 **Verify** With a stand-in for the image host: with the setting on, a new job in the local app has version 2 with the guide and the new words, and the artwork's record names both. Without it, a new job has version 1 and today's words, there and in the hosted API. A job of version 1 that waits, runs or is tried again keeps its words and gets no guide. With its own switch on, the hosted API writes version 2. A missing line guide is named by its own name, as missing models of a split are. Today a concept job names none. Neither version turns on a redesign. Backup and recovery, with jobs of both versions. Made-up splits keep the board behind the reels when it is on a layer of its own, on one layer with a side piece, and in unconnected parts. The side piece stays whole in each. A made-up split without such a board gives the same layers as before.
 
@@ -338,7 +373,7 @@ Rules:
 **Outcome** The owner sees both versions side by side, and a new concept in the local app has a reel area with a clear edge on all four sides (Decision 19). **Changes for members** New concepts in the local app show an empty 5 by 3 board where the reels go. Finished concepts stay as they are, and so does the live site.
 
 - **It is a second fixed list for the runner of Slice 3,** not a tool of its own, and it follows the same rules. The words, the guide and the splits come from the app's own functions. The list asks for version 1 or 2 by name, so it does not depend on any setting. Each picture is kept as it came, with its game, version and seed stored beside it. A failed try is recorded, and the page gives no verdict.
-- **24 concepts:** three new made-up games, one of them bright, and the pond. Both versions get the same words from the user and the same three seeds. The texts and seeds are written down before the first run. Each text names a place, an art style and colors, and no building or machine, because the known limit of Slice 2a is not what this tests. One of the new games asks for a small character at one side. The trial has already shown the reel area, so this mostly tests the look, the pieces at the sides and the splits. The words about small side pieces are new here. In the trial they came together with brighter symbols and better-written themes, and usable concepts rose from 28 to 39 of 48. How much is due to these words alone is not known, and with empty cells they are untested. The page shows both versions of a seed beside each other.
+- **24 concepts:** three new made-up games, one of them bright, and the pond. Both versions get the same words from the user and the same three seeds. The texts and seeds are written down before the first run. Each text follows [the rules for the text](#words-that-worked), but names no symbols, because the known limits of Slice 2a are not what this tests. One of the new games asks for a small character at one side. The trial has already shown the reel area, so this mostly tests the look, the pieces at the sides and the splits. The words about small side pieces are new here. In the trial they came together with brighter symbols and better-written themes, and usable concepts rose from 28 to 39 of 48. How much is due to these words alone is not known, and with empty cells they are untested. The page shows both versions of a seed beside each other.
 - **Nine splits:** one concept of version 2 from each of the three new games goes through all three splits. Its seed is chosen before the first run too. If that try fails or the app finds no reel area in it, the next seed takes its place, and the page says so. The page shows the concept, every layer, and the layers put back together with the reels.
 - **The owner and the planner judge from the page** by [the rule for generation defaults](../../apps/scenaria/AGENTS.md#changing-generation-defaults). For each picture they note three things apart: whether the reels are bounded on all four sides, whether both pieces at the sides are whole and clear, and the look, which is ornament, mood, and whether the board fits the scene.
 - **Version 2 becomes the default** if it bounds the reels in at least 11 of 12 pictures and in more than version 1, if the pieces at the sides are whole at least as often, if the look is not worse in any game, and if the splits work. If not, the words or the guide change as a new version and are tested with new seeds and one new game. If only the splits are at fault, this slice mends them and puts the same model results together again.
@@ -379,7 +414,8 @@ Rules:
 **Outcome** The owner sees on one page whether these models can do every other step of a whole game, for Slice 13. **Changes for members** None.
 
 - It uses the runner and the page of Slice 3 and keeps its rules: three seeds, the baseline first, then set 1, no verdict by the tool, and the pass marks applied by hand. The baseline is the trial's models. The four cases are the pond and three new made-up games like those of Slice 3.
-- **The steps:** a concept on a guide with named symbols, once with the starting opening and once with [the larger one](#reels), finding and cutting each piece, thinner bars, emptying behind a host and behind the frame, symbols out of the frame, the hidden part of a piece, the margin, a sheet of six that starts from the concept's own cut symbols, a logo, one piece in the bonus light, a bonus background, an upright background, and enlarging a full background and the pieces. **The pond** has no grid, no symbols and nothing that bounds the reels at the bottom. So it runs only finding, cutting, emptying, the hidden feet, margin and enlarging. It is hard on purpose: plants touch the lanterns, and their light lies on stone and water.
+- **The steps,** with [the trial's words](#words-that-worked) first: a concept on a guide with named symbols, once with the starting opening and once with [the larger one](#reels), a missing piece added, finding and cutting each piece, the reels with their frame cut by the background remover, thinner bars, emptying behind a host and behind the frame, symbols out of the frame, the hidden part of a piece, the margin, symbols lifted from the enlarged concept, other kinds painted into its board and lifted, a sheet of six that starts from the concept's own symbols, a logo, one piece in the bonus light, the whole concept in the bonus light, a bonus background, an upright background, supports under the reels there, and enlarging a full background and the pieces.
+- **Code then takes each piece's shadow and light from the concept,** once with each set's emptied background. The page shows the piece in place and moved a little. **The pond** has no grid, no symbols and nothing that bounds the reels at the bottom. So it runs only finding, cutting, emptying, the hidden feet, margin and enlarging. It is hard on purpose: plants touch the lanterns, and their light lies on stone and water.
 - **More numbers, where they can be measured:** distance of the grid from the guide, size of the opening, and open share.
 - **A person also judges** the seams of the margin, whether the concept's pieces stand clear, faces after enlarging, and [the edge of the reel area](#edge-of-the-reel-area). If the check of Slice 2b exists, it runs on every concept of the three new games, and the page shows its answer beside the person's. If not, Slice 2b runs it on these pictures later. The logo's spelling is reported and is no pass mark (Decision 5).
 - **A usable concept** has every window edge within 8 pixels of the guide, windows open to 80% by 75%, and a clear edge on all four sides of the reels. Whether both pieces at the sides are whole and clear is counted apart, for both openings. The larger opening becomes the start only if its count is as good. What else counts as usable is written down before the first run.
@@ -443,7 +479,7 @@ Rules:
 
 **Outcome** A step with three tries can run, stop, go on and be backed up. **Changes for members** None. No screen starts such a job yet.
 
-- All shapes at once ([New records](#new-records-and-rollback)): the game plan, the job of a step with the areas it needs, its tries with measures and why one was made again, the pick with the one it replaces, the chat actions, and the record that starts a scene from pieces. There is no new table.
+- All shapes at once ([New records](#new-records-and-rollback)): the game plan, the job of a step with the areas it needs, its tries with measures and why one was made again, the pick with the one it replaces, the chat actions, and the record that starts a scene from pieces, where each piece may bring a shadow and a light of its own. There is no new table.
 - A worker step that makes three pictures by a given workflow, saves and measures each, and records a failed one ([Tries and picks](#tries-and-picks)). It strips the image host's workflow from each picture. Backup and recovery check each try's picture, the pick and the first job. `apps/scenaria/hosted/README.md` adds these records to what must be updated first.
 
 **Verify** Stop after one try and after two, and going on makes only the missing ones. One rejected picture is sent once, is shown as failed, and the job completes. All three fail. Cancel after two keeps both. A saved try holds no workflow text. Backup names a missing picture. Today's jobs are stored and retried as before.
@@ -567,12 +603,14 @@ Rules:
 **Outcome** Any approved concept is cut into its own pieces, also one from today's prompt. **Changes for members** In the local app, **Take the picture apart** stands beside today's build.
 
 - The user names what stands in the picture. Scenaria finds each by its words, and the user drags its area in today's view of the concept's regions. The areas go into the job. The grid is today's 5 by 3 until Slice 19.
-- Each piece is cut out whole, and the frame with its opening in one cut. Cutouts have no tries. A piece that cannot be cut is named, and is never painted from words.
+- Each piece is cut out whole. **The frame is cut with its opening in one cut, by the background remover on the whole concept.** Code takes the connected part that holds the reels, less the side pieces. In the trial, a search for "frame" found only the board or the lines between the cells. If that part runs into the picture's edge or misses a side, the frame is cut inside its marked area. Leaves or coral that grow out of a frame can be cut off, and the page says to look. Cutouts have no tries.
+- **A side piece may stand in front of the frame.** It is whole, so it is cut first, and Slice 16's removal brings back what it covered: 8 of 8 in the trial. A piece behind something, or cut by a side of the picture, is named as not whole.
+- **A side piece that the concept lacks** can be added first, by one edit with three tries. With the picked one, the picture counts as the concept. A piece that cannot be cut is named, and is never painted from words.
 - **A cut is checked at its edge pixels.** It is reported when the piece really runs into the edge of its area. Today's warning, "The crop may clip the glow or shadow", fires when something is only close, and it was wrong for both of the pond's lanterns.
-- **A concept that leaves a side of the reels open** gets the offer to be made again first ([the rule](#from-words-to-a-scene)). **The frame's own edits** come before its cut: thinner bars or a plain board. With the picked edit, the picture counts as the concept.
+- **A concept that leaves a side of the reels open** gets the offer to be made again first ([the rule](#what-a-concept-leaves-open)). **The frame's own edits** come before its cut: thinner bars or a plain board. With the picked edit, the picture counts as the concept.
 - This slice turns `wholeGame` on in the local app, and names the release that a rollback must not pass.
 
-**Verify** A frame with one window, with fifteen, and with nothing at the bottom. A piece that touches the edge of the picture, two that touch each other, one that nothing was found for, a glow that ends close to the edge, no side piece. A try that moved the frame is pointed out. An interruption in each step. The live site shows none of it.
+**Verify** A frame with one window, with fifteen, and with nothing at the bottom. A piece that touches the edge of the picture, two that touch each other, one that nothing was found for, a glow that ends close to the edge, no side piece, one that stands in front of the frame, and one that was added. A try that moved the frame is pointed out. An interruption in each step. The live site shows none of it.
 
 ### Slice 16: Empty the background
 
@@ -584,7 +622,7 @@ Rules:
 
 **Outcome** A background with nothing missing, and a frame without symbols. **Changes for members** Chat shows each step, and each is picked as in Slice 14.
 
-- For each piece, an edit that names it and its light and says to add nothing. A close-up for small pieces, the whole picture for the frame. Then the symbols out of the frame. Code takes a try only under the piece's outline, its shadow and its light, with a soft border.
+- For each piece, an edit that names it and its light and says to add nothing. A close-up for small pieces, the whole picture for the frame. Then the symbols out of the frame. Where a piece stood in front of the frame, the frame's covered part comes from that piece's picked removal. Code takes a try only under the piece's outline, its shadow and its light, with a soft border.
 - **Remove what was left.** The user paints over what was left, such as a stub of stone or a warm light on the path, with today's brush. Three tries follow for that place only. Slice 18 puts the same button on the background in the scene.
 - The margin, and the concept's own black bands. It starts from the emptied background, so it waits for those picks. A new pick makes stale only what was made from it, and says so.
 
@@ -601,11 +639,12 @@ Rules:
 **Outcome** The picked pieces open as one editable scene at twice the size, and it looks like the concept (Decision 15). **Changes for members** Background, frame, host and side piece move on their own. It is the first scene that stores new parts.
 
 - The enlarged picture without symbols, the pieces taken from it under their own outlines, and the enlarged background with its margin. The safe area is the concept.
+- **Each piece gets its shadow and its light from the concept** ([how](#what-a-concept-leaves-open)), as pictures of their own. The frame's are its neighbors in the tree and name it with `castBy`. A piece without any gets none.
 - Windows measured once, and their overlay. Today's three shapes stand in the grid until Slice 21. The first version is saved in one step. A piece that ends where something hid it is named.
 - **The garden pond is built both ways,** as today's split and as pieces, and shown to the owner side by side with the concept.
 - **Memory** is measured on a finished game's worth of pictures, on a desktop, at phone size and in the worker, against [the limits](#sizes). Drawing builds on the format plan's Slice 3, which changes `composite.ts`.
 
-**Verify** Without symbols, the scene differs from the enlarged concept by at most 3.1 of 255. Moving each piece away shows no copy of it. Undo, a named version, restore, backup and recovery. A worker that stops goes on without a second version. Without the enlarger the build stops, says so and keeps all picks.
+**Verify** Without symbols, the scene differs from the enlarged concept by at most 3.1 of 255. With their shadows and lights, the pieces differ less from the concept than without them. Moving each piece away shows no copy of it, and its shadow and light go along. Two pieces close together, a piece without a shadow, and one whose removal left speckles. Undo, a named version, restore, backup and recovery. A worker that stops goes on without a second version. Without the enlarger the build stops, says so and keeps all picks.
 
 ### Slice 18: Show the whole scene
 
@@ -633,7 +672,7 @@ Rules:
 **Outcome** A new game starts from its grid and symbols, and its concept fits them. **Changes for members** In the local app, **Plan a game** stands beside today's prompt.
 
 - The form with everything in [the first step](#from-words-to-a-scene). Another grid or symbol list needs a new concept.
-- Three concepts on the guide, with one symbol from the list in each cell. **The request names every symbol,** because unnamed ones are not painted and Slice 21 starts from the painted ones. The form asks for a place, not a building or a machine, and says that objects and small animals come out whole more often than tall figures. **The opening is measured before the pick,** with the grid's distance and the open share. One that is too small says how large a symbol would be on a phone ([Reels](#reels)). **The check of the reels' edge** is that of Slice 2b, for every grid, also the ones for upright, and with symbols in the cells. A grid of 3 columns starts with an opening of 27.6% of the width. Today's reel area accepts no less than 35%, so games made this way never go through that check. After the pick, Slice 15 starts with the pieces that the plan named.
+- Three concepts on the guide, with [the trial's words](#words-that-worked). **The request names six symbols:** the first six of the list, unless the user marks others. Unnamed ones are not painted, and Slice 21 adds the rest. **The form follows the four rules.** It asks for a place with open ground on both sides, a style and colors, each in its own field, and says why a building, a machine or water goes wrong. It never refuses a text. **Empty cells and black bars** are named on a try. A board counts as empty when the median contrast in the guide's cells is under 20 of 255. **The opening is measured before the pick,** with the grid's distance and the open share. One that is too small says how large a symbol would be on a phone ([Reels](#reels)). **The check of the reels' edge** is that of Slice 2b, for every grid, also the ones for upright, and with symbols in the cells. A grid of 3 columns starts with an opening of 27.6% of the width. Today's reel area accepts no less than 35%, so games made this way never go through that check. After the pick, Slice 15 starts with the pieces that the plan named.
 
 **Verify** Grids from 3 by 3 to 6 by 5. A list with one id twice, an id that the math would refuse, none, and twenty. A concept without a frame but with a board, with reels not bounded twice, with a small opening, with black bands, and with pieces that touch. The form after a reload. The live site shows no **Plan a game**. Backup and recovery.
 
@@ -658,13 +697,16 @@ Rules:
 - **Risk:** data
 - **Touches:** `apps/scenaria/studio/symbols/**`, `apps/scenaria/worker/symbols/**`, `apps/scenaria/worker/creative.ts`, `apps/scenaria/api/**`, `libs/scenaria/symbols/**`, `docs/scenaria/design/README.md`, `apps/scenaria/tests/symbols.test.ts`, `apps/scenaria/tests/browser/symbols.spec.ts`
 
-**Outcome** Every symbol of the math has its own large picture in the game's style (Decision 11). **Changes for members** Sheets with three tries. The user picks for each symbol, not for each sheet.
+**Outcome** Every symbol of the math has its own large picture in the game's style (Decision 11). **Changes for members** The symbols of the concept are there at once. Missing ones come in three tries, and the user picks for each symbol.
 
-- The first sheet is laid out by code from the symbols that the concept painted, and the model swaps them for the kinds on the list. A picked sheet starts the next one. A concept without symbols has none to take, and Scenaria says so. Then the first good symbols, made to match the concept's pieces, are the start for the rest. In the trial this gave one style, and the pieces alone did not.
-- Six or four to a sheet ([Sizes](#sizes)). **Again for these** makes a sheet with only the wrong ones.
-- **The sheet's ground is a color that no symbol on it uses.** An enclosed patch, such as the eyes of a mask or the inside of a ring, cannot be told from a part by a rule. So the user clicks it as hole or part. Each symbol gets a shadow layer made by code. All picks go into the scene as one edit.
+- **First, the concept's own.** The approved concept, with its symbols, is enlarged four times, the board is cropped, and the background remover cuts each symbol. No model paints. The user says which symbol of the list each one is, because the model paints other kinds than asked for. The best copy of each kind is proposed.
+- **Then the missing kinds, painted into the concept's own board,** six at a time, and lifted in the same way. That kept the scene's light where a sheet came out flat.
+- **A sheet of large symbols is the other way,** for a symbol that is too soft or that does not fit. It starts from the concept's symbols, or from a picked sheet, and asks only for kinds that this one lacks. Six or four to a sheet ([Sizes](#sizes)). **Again for these** paints only the wrong ones, on the board or on a sheet.
+- **A concept without symbols** has none to lift, and Scenaria says so. Then the first six are painted into its empty board, and the rest follow from them. The trial did not try an empty board, so the sheet stands ready.
+- **The ground of a sheet is plain and dark.** A bright color that no symbol uses made the symbols pale in 2 of 2 tries. An enclosed patch, such as the eyes of a mask or the inside of a ring, cannot be told from a part by a rule. So the user clicks it as hole or part. Coins often come with a letter or mark, so the page says to look.
+- Each symbol gets a shadow layer made by code. All picks go into the scene as one edit.
 
-**Verify** Eight, ten and twenty symbols. One missing on a sheet, two that touch, one cut by the edge, white on white. A hole and a part of the same color. An id with a dot. A pick changed after a bonus picture was made changes the set.
+**Verify** Eight, ten and twenty symbols. A concept that painted three of six kinds, one kind twice in different forms, and a concept with no symbols. One missing on a board and on a sheet, two that touch, one cut by the edge, dark on dark. A hole and a part of the same color. An id with a dot. A pick changed after a bonus picture was made changes the set.
 
 ### Slice 22: Adjust windows and overlay
 
@@ -705,12 +747,13 @@ Rules:
 - **Risk:** data
 - **Touches:** `libs/scenaria/shadows/**`, `apps/scenaria/api/shadows.ts`, `apps/scenaria/api/http.ts`, `apps/scenaria/studio/shadows/**`, `apps/scenaria/studio/live/**`, `docs/scenaria/design/README.md`, `apps/scenaria/tests/shadows.test.ts`, `apps/scenaria/tests/browser/shadows.spec.ts`
 
-**Outcome** The user sets each shadow with sliders and sees it move (Decisions 6 and 17). **Changes for members** A Shadow panel for each standing piece, with the settings of [the two parts](#shadows), **Use on every piece**, **Reset** and **Same in Upright**.
+**Outcome** The user sets each shadow with sliders and sees it move (Decisions 6 and 17). **Changes for members** A Shadow panel for each standing piece. It starts with **From the concept** and its strength. **Drawn** has the settings of [the two parts](#shadows), **Use on every piece**, **Reset** and **Same in Upright**.
 
 - One piece of code for the live picture and the final one. The panel reads its settings back from the artwork's record. The shadow is made again when its piece gets a new picture. It is found through the parent or `castBy`.
+- **From the concept** is the picture of Slice 17, and switching back brings it back unchanged. A piece that the concept did not have, such as the logo, and a piece that was moved far or turned, are offered the drawn one. A light has its strength only.
 - **The owner sees the result in a real scene.** "I think so" was about the tool reaching a good shadow, so the report shows each piece before and after, and says so if one does not look right.
 
-**Verify** A new picture shows within 50 milliseconds while a slider moves. Live and final are at most 3 of 255 apart. A piece with two feet, one with a hole, one on a wall, and one that was moved, scaled and turned. A shadow that leaves the scene, and one that falls over another piece. **Use on every piece** is one undo. Values out of range are refused.
+**Verify** A new picture shows within 50 milliseconds while a slider moves. Live and final are at most 3 of 255 apart. A piece with two feet, one with a hole, one on a wall, and one that was moved, scaled and turned. A shadow that leaves the scene, and one that falls over another piece. From the concept to drawn and back gives the same picture. **Use on every piece** is one undo. Values out of range are refused.
 
 ### Slice 25: Make the upright layout
 
@@ -724,9 +767,10 @@ Rules:
 **Outcome** The same scene plays on a phone held upright (Decision 4). **Changes for members** **Make upright** gives a first arrangement and three backgrounds to pick from. The user then moves and scales the pieces.
 
 - A tall background from the emptied one, with its margin, at twice the size. No piece is repainted.
-- A first arrangement by rule: the reels as wide as the safe area allows and scaled evenly, the logo above, the host and side piece where there is room. Shadows that need another shape in upright are made again from their settings, once Slice 24 exists.
+- A first arrangement by rule: the reels as wide as the safe area allows and scaled evenly, the logo above, the host and side piece where there is room. The pieces bring their shadows and lights from the concept. Those that need another shape in upright are drawn from settings, once Slice 24 exists.
+- **Supports for the reels.** On a tall ground the board seems to float. So when the reels stand where the user wants them, one more step paints two supports and their shadow, with three tries. Code takes only what changed below and beside the frame, into the upright background. The background without supports is kept. If the reels are moved later, Scenaria says that the supports no longer fit and offers the step again. A frame that stands on the ground needs none, and the user can leave it out.
 
-**Verify** Grids of 3 by 3, 5 by 3 and 6 by 5. A very wide host, no side piece, no logo yet. Screens of 390 × 844, 768 × 1024 and 430 × 932 show no bars and all of the safe area. The landscape layout stays byte for byte. A new landscape picture for the host shows in upright too.
+**Verify** Grids of 3 by 3, 5 by 3 and 6 by 5. A very wide host, no side piece, no logo yet. Supports picked, left out, and made again after the reels were moved. The frame and symbols stay byte for byte. Screens of 390 × 844, 768 × 1024 and 430 × 932 show no bars and all of the safe area. The landscape layout stays byte for byte. A new landscape picture for the host shows in upright too.
 
 ### Slice 26: Make the bonus look
 
@@ -739,9 +783,11 @@ Rules:
 
 **Outcome** The game has a second mood, with every piece in its place (Decision 10). **Changes for members** Tries for the background in the bonus mood. For each piece and for the symbols: same picture, a tint, or another picture.
 
-- An edit of the emptied background, in landscape and in upright. A tint in one flat color, first proposed by comparing the two backgrounds. A repaint of one piece at a time starts from its own picture and is cut with its own outline, so nothing moves.
+- An edit of the emptied background, in landscape and in upright. A tint in one flat color, first proposed by comparing the two backgrounds. 
+- **Another picture for a piece** comes first from one edit of the whole concept into the bonus mood, with the words used for the background. In the trial it kept every piece in its place, in 6 of 6. A side piece is cut with its own outline. The frame and symbols shifted by up to 20 pixels, so they are cut again, and code moves the frame until its opening fits the windows. If it does not fit within 2 pixels, or a piece is not right, that piece is repainted by itself from its own picture.
+- **Shadows are not taken from the bonus pictures,** because two edited pictures differ everywhere. The normal shadow stays, or one is drawn from settings, once Slice 24 exists.
 
-**Verify** A look with only a background, only tints, and all repainted. A repaint that changes the outline is cut to the old one. A tint and a repaint on one piece are not offered together. Removing the look, and undoing that. A missing upright bonus picture is named.
+**Verify** A look with only a background, only tints, and all repainted. A repaint that changes the outline is cut to the old one. A frame that shifted by 20 pixels fits its windows again, and one that was stretched is refused. A tint and a repaint on one piece are not offered together. Removing the look, and undoing that. A missing upright bonus picture is named.
 
 ### Slice 27: Fix or complete a piece
 
@@ -755,7 +801,7 @@ Rules:
 **Outcome** The user paints what belongs to a piece, and can have its hidden part painted (Decision 7). **Changes for members** **Fix the cutout** with Keep and Remove, and **Complete what was hidden**.
 
 - Today's brush, on the concept, for one piece. The piece is cut again from the enlarged concept. The background follows by code: the emptied picture under new parts, the concept's pixels under removed ones.
-- **Complete what was hidden:** with the brush **Hidden part**, the user marks where the piece should go on, such as the feet of the pillars. Three tries paint it, and only the marked part is taken. The piece's own pixels stay.
+- **Complete what was hidden:** with the brush **Hidden part**, the user marks where the piece should go on, such as the feet of the pillars. Three tries paint it, and only the marked part is taken. The piece's own pixels stay. A piece that the picture's edge cuts off is not completed this way. That failed in 6 of 6 tries of the trial, and another concept is the answer.
 - Everything made from the outline changes in the same set: shadow, bonus and upright pictures, and every background that shows the place. If one cannot follow by code, it is named and gets three tries.
 
 **Verify** Add a cap that was cut off flat, remove a piece of wall, and paint over a neighbor. A completed foot leaves every other pixel alone. The bonus and upright backgrounds follow or are named. An empty result is refused. One undo brings back all of it. A piece that was moved is marked in its first place.
@@ -821,7 +867,7 @@ Rules:
 None of these is authorized here.
 
 - **States of a symbol,** such as winning or dimmed (Decision 16). The scene format needs nothing for them. A glow or sheen is a clip in Animatica's motion document. A painted state is a picture that its `animation.pictures` names, and Mechanaria decides when a state plays. Two things are missing: a clip cannot darken or gray a symbol, and a light board needs a stronger or white glow. Both belong to [Animatica's plan](animatica-studio.md) when it resumes. Scenaria can paint an extra state picture with the same swap on the symbol sheet, so Slice 21 holds no place for it.
-- **A glow with its own picture,** so that a lantern's light can be dimmed or animated. The format can hold it.
+- **A light that flickers.** Slice 17 gives each light on the scenery its own picture, so Animatica can move it. The glow inside a lantern stays part of the lantern.
 - **The shared game file.** It replaces the typed grid and symbol names (Decision 13). It has its own plan.
 - **Showing the win pieces, a second game in Mechanaria, and a client for any game.** Later Mechanaria plans, as the [format plan](shared-scene-format.md#later) says. **Lettering and digits** are point 7's other half (Decision 5), and buttons and popups in the game's style also come later.
 - **Changing a finished piece by words** when it has an upright picture, a bonus picture or its own shadow. Slice 6's edit can store it.
@@ -834,13 +880,14 @@ None of these is authorized here.
 - **A job that waits for the user's pick.** It would hold the queue, and a restart would have to bring back a question.
 - **A new table for tries.** Results of jobs can hold them, and there is no maintenance window.
 - **Waiting for allowed models before the live site changes.** The split has the same license as what runs there today, and every build until then would lose its concept.
-- **A model for shadows.** It cannot be adjusted with a slider.
+- **A model for shadows.** It cannot be adjusted with a slider. Asked for contact shadows, the edit model changed nothing or darkened everything. Only the supports in upright bring a painted shadow.
+- **Ways that failed in the trial:** all pieces painted on one sheet, the concept painted again at a larger size, a last polish or new light over the finished picture, an upright concept from words, the reels painted again in upright, and one removal for all pieces at once.
 - **Models that were left out:** FLUX 3 Image Klein (a revenue limit, and hosted use is unclear), FLUX.2 klein 9B, FLUX.2 dev, Qwen-Image-2.1 and RMBG 2.0 (non-commercial).
 
 ## Risks
 
 - **The allowed models may be weaker.** Slices 12 and 13 and everything after them rest on Slices 3 and 3a. The other slices up to 11 do not.
 - **The live site's license.** Slice 1 rests on the owner's own testing. It must be read again before anyone else makes pictures there, or before it earns money.
-- **One in three tries is unusable,** by the count of the three trial games. **Three more tries**, **Remove what was left** and the words that name one piece are the answer. If all fail, the step stops.
+- **Up to one in three tries is unusable,** by the count of the trial games. Dark scenes are the worst, because a removal there leaves black holes or adds a fire. **Three more tries**, **Remove what was left** and the words that name one piece are the answer. If all fail, the step stops.
 - **Something old reads a new record.** Then backups of the whole server stop. All shapes come first, a setting holds them back, and one gate checks every reader.
 - **Many large pictures.** A finished game may have more than forty, and tries stay in history. Slice 17 reports the size of a project and of its backup. Cleaning up is not planned, because deleting needs the owner's word.
