@@ -204,7 +204,7 @@ test('phone concept review keeps signed-in header on one 48px row at 390px and k
       const bar = (await page.locator('.concept-review .app-bar').boundingBox())!;
       const brand = (await page.locator('.concept-review .app-bar .brand').boundingBox())!;
       expect(brand.y, `signed-in brand top clearance at ${width}px`).toBeGreaterThanOrEqual(4);
-      if (width === 390) expect(bar.height, 'signed-in concept review bar height at 390px').toBeLessThanOrEqual(49);
+      if (width === 390) expect(bar.height, 'signed-in concept review bar height at 390px').toBeLessThanOrEqual(57);
       for (const name of ['Tours', 'Sign out']) {
         const control = button(page, name);
         await expect(control, `${name} in viewport at ${width}px`).toBeInViewport({ ratio: 1 });

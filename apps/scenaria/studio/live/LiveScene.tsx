@@ -630,7 +630,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     }
     const description = method.warnings.length ? 'comparison-warnings-' + member.jobId : undefined;
     const unavailable = viewed || group.request.elementId !== selected || !pair.original.live;
-    if (!inChat) return <Button key={member.jobId} tone="quiet"
+    if (!inChat) return <Button key={member.jobId} tone="quiet" wrap
       className={'conversation-method comparison-choice' + (live ? ' in-scene' : '') + (viewed ? ' viewed' : '') +
         (candidate && !live && !pair.original.live ? ' requires-original' : '')}
       aria-label={candidate ? label : name + ' · ' + methodStateLabel(method)} aria-pressed={viewed}

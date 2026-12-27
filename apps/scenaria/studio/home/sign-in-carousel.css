@@ -63,15 +63,17 @@
 .car-captions > .car-caption-space { visibility: hidden; }
 .car-captions strong { font-size: 15px; letter-spacing: -.1px; }
 .car-captions span { color: var(--secondary); font-size: 12px; font-weight: 550; line-height: 16px; }
-.car-playback.ember-button {
+.car-playback.button {
   flex: none;
   display: grid;
   place-items: center;
   width: var(--sign-in-control);
   height: var(--sign-in-control);
+  min-height: 0;
   padding: 0;
 }
-.car-playback.ember-button:disabled { opacity: .42; cursor: default; }
+.car-playback.button:disabled { opacity: .42; pointer-events: auto; cursor: default; }
+.car-playback.button:disabled:hover { background: none; color: var(--color-secondary); }
 .car-tabs { display: flex; border-top: 1px solid var(--line); }
 .car-tab {
   position: relative;

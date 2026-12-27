@@ -11,7 +11,7 @@
 .live-actions:empty { display: none; }
 .live-actions { border-bottom: 1px solid var(--line); }
 .live-actions input[type=range] { accent-color: var(--accent); }
-.scene-editor .chat-content .ember-button { white-space: normal; height: auto; min-height: 32px; overflow-wrap: anywhere; }
+.scene-editor .chat-content .button { white-space: normal; height: auto; min-height: 32px; overflow-wrap: anywhere; }
 .scene-editor .app-bar .brand { text-decoration: none; color: var(--text); }
 /* Drawing a shape change. The pad covers the board, at the prop's source scale. */
 /* It takes the whole canvas area, not only the scene's frame, so a small prop is large enough to draw on. */
@@ -61,5 +61,5 @@
 .split-list .conversation-chip { margin-left: auto; }
 @media (min-width: 1100px) {
   .live-build-status { flex-wrap: nowrap; }
-  .live-build-status > .ember-button { flex: none; }
+  .live-build-status > .button { flex: none; }
 }

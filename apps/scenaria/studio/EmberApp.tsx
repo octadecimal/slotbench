@@ -106,7 +106,7 @@ export function EmberApp() {
       </section>
       <section>
         <h2>Recent projects</h2>
-        <Button className="project-row" aria-label={`Open ${projectName}`} onClick={() => setView('scene')}>
+        <Button className="project-row" wrap aria-label={`Open ${projectName}`} onClick={() => setView('scene')}>
           <span className="project-thumb"><Artwork decorative /></span>
           <span className="project-details"><strong>{projectName}</strong><span>Landscape · 1 scene</span></span>
           <span aria-hidden="true">→</span>

@@ -65,7 +65,7 @@ function Home({ status, session, signal, expire }: {
       {listError && <FieldError id="list-error">{listError}</FieldError>}
       {!projects ? !listError && loading : projects.length === 0 ? <p>{session.generationDisabled
         ? 'No saved projects for this account.' : 'Your first project will appear here.'}</p> :
-        projects.map(project => <Button key={project.projectId} className="project-row"
+        projects.map(project => <Button key={project.projectId} className="project-row" wrap
           onClick={() => location.assign('/project/' + project.projectId)}>
           <span className="project-details"><strong>{project.name}</strong><span>Landscape · 1 scene</span></span>
           <span aria-hidden="true">→</span>

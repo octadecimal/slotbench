@@ -103,8 +103,8 @@ export function EarlierMessages({ reader, fallback }: {
       if (control && document.activeElement === control) fallback?.()?.focus({ preventScroll: true });
     };
   }, [fallback]);
-  return reader.history.before ? <button type="button" className="ember-button" ref={button} aria-disabled={reader.loadingEarlier}
-    aria-busy={reader.loadingEarlier} onClick={() => { void reader.earlier(); }}>Earlier messages</button> : null;
+  return reader.history.before ? <Button ref={button} aria-disabled={reader.loadingEarlier}
+    aria-busy={reader.loadingEarlier} onClick={() => { void reader.earlier(); }}>Earlier messages</Button> : null;
 }
 
 export function HistoryControls({ reader, hideEarlier = false, earlierFallback }: {
