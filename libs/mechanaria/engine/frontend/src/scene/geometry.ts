@@ -25,15 +25,15 @@ export function restBoxes(scene: Scene): ReadonlyMap<string, RestBox> {
     const cells: Box[][] = Array.from({ length: columns }, () => []);
     for (let row = 0; row < rows; row++) {
       for (let col = 0; col < columns; col++) {
-        const sprite = scene.reelSprites[row * columns + col];
-        if (!sprite) throw new Error(`Missing reel sprite (${col}, ${row}).`);
-        const local = relative(toScene, sprite.transform);
+        const cell = scene.cells[row * columns + col];
+        if (!cell) throw new Error(`Missing reel cell (${col}, ${row}).`);
+        const local = relative(toScene, cell.transform);
         cells[col]!.push(
           boxThrough(local, {
             x: 0,
             y: 0,
-            width: sprite.size.width,
-            height: sprite.size.height,
+            width: cell.size.width,
+            height: cell.size.height,
           }),
         );
       }
