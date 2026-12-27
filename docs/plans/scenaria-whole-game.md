@@ -5,7 +5,7 @@
 **Follows:** [Layers from the concept](concept-layers.md)
 **Affects:** Animatica, Emotiona, Mechanaria
 
-Proposed on Dec 27, 2026, after trials on three made-up games. It also builds on [the shared scene format](shared-scene-format.md), called the format plan here. On Dec 27, 2026 the owner released Slices 1 to 11 with 2a, 2b and 3a, the second half of 3 (Decision 21). Every later slice is `proposed` and may not be built until the owner releases it. Switching the live site to the split and any update of its worker are not released. Merging a slice that changes Scenaria's code [deploys www.scenaria.app](../../apps/scenaria/AGENTS.md#deployment). No slice changes the database's tables, adds a hosted service or costs money. Slices 1, 2a, 2b, 12 and 30 change how the live site makes pictures, and each needs the owner's word for that.
+Proposed on Dec 27, 2026, after trials on three made-up games. It also builds on [the shared scene format](shared-scene-format.md), called the format plan here. On Dec 27, 2026 the owner released Slices 1 to 11 with 2a and 2b (Decision 21). Slices 2c and 3a are the second halves of 2a and 3, and released with them. Every later slice is `proposed` and may not be built until the owner releases it. Switching the live site to the split and any update of its worker are not released. Merging a slice that changes Scenaria's code [deploys www.scenaria.app](../../apps/scenaria/AGENTS.md#deployment). No slice changes the database's tables, adds a hosted service or costs money. Slices 1, 2a, 2b, 12 and 30 change how the live site makes pictures, and each needs the owner's word for that.
 
 [Planning index](../plans.md) · [Summary](#summary-for-the-owner) · [Decisions](#decisions) · [Decided for the owner](#decided-for-the-owner-can-be-changed) · [Design](#design) · [Models](#models) · [Not proven yet](#not-proven-yet) · [What can start together](#what-can-start-together) · [Slices](#slices) · [Later](#later) · [Set aside](#considered-and-set-aside) · [Risks](#risks)
 
@@ -18,8 +18,8 @@ Proposed on Dec 27, 2026, after trials on three made-up games. It also builds on
 **The live site paints every piece again from words, so the scene no longer looks like the concept you approved.** You called that "absolutely not acceptable".
 
 - **Slice 1 is the first fix, on the live site.** The local app can already split the concept itself into three layers. A test by hand with one of its models rebuilt your garden pond almost exactly. The live site was kept from this because of that model's license. It has the same license as the one the live site already uses, so keeping it out gained nothing. After Slice 1 the frame, background and lanterns are the concept's own. The lanterns are still one layer with the plants around them.
-- **Slice 2a makes better concepts.** A plain drawing of the reel grid now guides the picture, together with new words. In a trial, all 30 concepts for five games had reels with a clear edge on all four sides. Words alone were not reliable. The cells are empty, because the app draws the symbols there. What stays weak is the two pieces at the sides: both were whole in only 19 of the 30.
-- **Slice 2b checks each new concept** before you can approve it. If the reels have no clear edge on a side, the concept is made again once, and you read why. Both reach the live site with a switch of their own, after you have seen the comparison of Slice 2a.
+- **Slice 2a makes better concepts.** A plain drawing of the reel grid now guides the picture, together with new words. In a trial, all 30 concepts for five games had reels with a clear edge on all four sides. Words alone were not reliable. The cells are empty, because the app draws the symbols there. The guide is built switched off. Slice 2c compares it with today's way and turns it on in the local app if it passes. What stays weak is the two pieces at the sides: both were whole in only 19 of the 30.
+- **Slice 2b checks each new concept** before you can approve it. If the reels have no clear edge on a side, the concept is made again once, and you read why. Both reach the live site with a switch of their own, after you have seen the comparison of Slice 2c.
 - **Slices 15 to 17 fix it fully in the local app.** Each piece is cut from the concept and can be moved by itself. Slice 30 brings that to the live site.
 - **No step falls back to painting from words.** If a piece cannot be taken from the concept, Scenaria stops, says so, and keeps the concept.
 
@@ -29,7 +29,7 @@ You describe a game, its grid and its symbols. Scenaria paints three concepts an
 
 | Your list of a finished game | Where |
 | --- | --- |
-| 1 One source | Slices 2a, 2b, 15 to 17 and 19 |
+| 1 One source | Slices 2a to 2c, 15 to 17 and 19 |
 | 2 Separate pieces | Slices 15 to 17, 23 and 27 |
 | 3 Two layouts in one scene | Slices 4 and 25 |
 | 4 A picture for every symbol | Slice 21 |
@@ -47,7 +47,7 @@ You describe a game, its grid and its symbols. Scenaria paints three concepts an
 
 ### What starts first
 
-**You released Slices 1 to 11, with 2a and 2b,** on Dec 27. They can be built without another answer. Slice 3a is the second half of the Slice 3 that you released. Slices 1, 2a and 2b come first. The live site changes only after your answer to question 1. The local app stops painting from words when Slice 1 merges. The pond's splits and the memory check of Slice 1, and the real pictures of Slices 2a, 3 and 3a, wait until the graphics card is free. The brainstorm's run goes first. Their tools can be built now. Slice 2b waits until 2a's guide is the default.
+**You released Slices 1 to 11, with 2a and 2b,** on Dec 27. They can be built without another answer. Slices 2c and 3a are the second halves of the Slices 2a and 3 that you released. Slices 1 and 2a to 2c come first. The live site changes only after your answer to question 1. The local app stops painting from words when Slice 1 merges. The pond's splits and the memory check of Slice 1, and the real pictures of Slices 2c, 3 and 3a, wait until the graphics card is free. The brainstorm's run goes first. Their tools can be built now. Slice 2b waits until Slice 2c has made the guide the default.
 
 ### What you must decide, in this order
 
@@ -225,7 +225,7 @@ Licenses were read on Dec 27, 2026. This is a reading, not legal advice. Sizes a
 | --- | --- | --- |
 | Today's split keeps the look of a picture like the pond | Slice 1, before the switch | The live site stops at a step that has no good result. The pieces of Slices 15 to 17 are the answer |
 | The allowed models are as good as the trial's | Slices 3 and 3a | See [Slice 3](#slice-3-test-the-models-that-may-be-used) |
-| The guide with empty cells keeps the look of a concept, and the three splits work on it | Slice 2a | Today's way stays, and the guide or the words change |
+| The guide with empty cells keeps the look of a concept, and the three splits work on it | Slice 2c | Today's way stays, and the guide or the words change |
 | The check is right about where the reels are bounded | Slice 2b for today's model, Slice 3a for the allowed ones | It only warns, and the user looks |
 | Both pieces at the sides come out whole often enough, also beside a larger opening | Slice 3a | The smaller opening stays, more tries, and objects or small animals in place of tall figures |
 | A guide holds the grid, and the frame comes out thin or can be made thinner | Slice 3a | A thicker frame with smaller symbols, and the warning |
@@ -239,7 +239,7 @@ Licenses were read on Dec 27, 2026. This is a reading, not legal advice. Sizes a
 
 ## What can start together
 
-- **At once:** Slices 1, 2a, 3 and 9. The real pictures of Slices 1, 2a, 3 and 3a wait until the graphics card is free. **After Slice 1:** Slice 2. **After Slice 2a:** Slice 2b. Slices 1 and 2a both add a setting for the live site. Slices 2a and 2b touch the worker's concepts, and Slices 1, 2 and 2b share pages with Slice 5 of the shared interface. The later one rebases, and the live fix waits for none of them.
+- **At once:** Slices 1, 2a, 3 and 9. The real pictures of Slices 1, 2c, 3 and 3a wait until the graphics card is free. **After Slice 1:** Slice 2. **After Slice 2a and the runner of Slice 3:** Slice 2c. It does not wait for the results of Slice 3. **After Slice 2c:** Slice 2b. Slices 1 and 2a both add a setting for the live site. Slices 2a and 2b touch the worker's concepts, and Slices 1, 2 and 2b share pages with Slice 5 of the shared interface. The later one rebases, and the live fix waits for none of them.
 - **After the format plan's Slice 2:** Slice 11. **After its Slice 4 as well:** Slice 4. Then Slices 5 and 6 in order, with Slices 7 and 8 beside them. Both lines touch `libs/scenaria/revisions/index.ts`, and the later one rebases.
 - **After the shared interface's Slices 3 and 4:** Slice 10. All screens wait for those two as well. They own `apps/scenaria/studio`, and new tests here are new files.
 - **After Slice 3:** Slices 3a and 12. **After Slice 3a:** Slice 13. **The main line** is then Slices 14, 15, 16 and 17. It comes before every slice on logo, symbols, panels and looks.
@@ -288,47 +288,63 @@ Rules:
 - **Status:** authorized on Dec 27, 2026
 - **Merge:** on green
 - **Risk:** data
-- **Touches:** `libs/scenaria/provider/**`, `libs/scenaria/concepts/**`, `libs/scenaria/splits/models.ts`, `apps/scenaria/worker/concepts.ts`, `apps/scenaria/worker/runner.ts`, `apps/scenaria/api/**`, `apps/scenaria/hosted/**`, `apps/scenaria/tools/**`, `apps/scenaria/README.md`, `libs/scenaria/concept-layers/**`, `docs/scenaria/design/README.md`, `docs/plans/scenaria-whole-game.md`, `apps/scenaria/tests/**`
+- **Touches:** `libs/scenaria/provider/**`, `libs/scenaria/concepts/**`, `libs/scenaria/splits/models.ts`, `apps/scenaria/worker/concepts.ts`, `apps/scenaria/worker/runner.ts`, `apps/scenaria/worker/build.md`, `apps/scenaria/api/**`, `apps/scenaria/hosted/**`, `apps/scenaria/README.md`, `libs/scenaria/concept-layers/**`, `docs/scenaria/design/README.md`, `docs/plans/scenaria-whole-game.md`, `apps/scenaria/tests/**`
 
-**What waits.** The workflow, the words, the setting and the comparison tool can be built now.
+**What waits.** Nothing. It needs no real picture and no graphics card. For the live site, the switch stays off until all of these are true: the line guide is on the computer that makes its pictures, its worker is updated, which can be the update of Slice 1, version 2 has passed in Slice 2c, and the owner has seen that comparison and says yes.
 
-- **For its pictures:** the graphics card is free, after the brainstorm's run. The slice merges only after its pictures and real splits have made the guide the default of the local app.
-- **For the live site:** the line guide is on the computer that makes its pictures, its worker is updated, which can be the update of Slice 1, and the owner has seen the comparison and says yes.
-
-**Outcome** A new concept has a reel area with a clear edge on all four sides (Decision 19). **Changes for members** New concepts in the local app show an empty 5 by 3 board where the reels go. Finished concepts stay as they are. The live site stays as it is until its switch.
+**Outcome** Scenaria can make a concept whose reel area has a clear edge on all four sides (Decision 19). It does so only where a setting turns this on. **Changes for members** None at merge. Version 1 stays the default in the local app and on the live site.
 
 - **A new version of the concept workflow, `flux-concept/v2`.** It is today's FLUX.1 dev with the line guide that `flux-control/v1` uses: the same edge finder and the same guidance of 4, with the line guide at strength 0.45 up to half of the steps, and without the cutout. A concept is 1152 × 672 as today. It needs no permission for redesigns and turns none on.
 - **The guide is part of that version,** so a later change to Slice 9 cannot change it. It is flat gray: a dark ground, a lighter frame of 560 × 360 at 296, 150, and in it an opening of 528 × 328 at 312, 166 with 5 by 3 cells and thin dark lines. The app uploads it as it uploads a drawing for a redesign.
 - **The version also decides the words that follow the user's text:** "Straight-on landscape slot game illustration. The frame stands in the center with one side piece to its left and one to its right. Keep all three pieces fully within the picture, each freestanding with a visible gap around it and completely separate. Nothing overlaps them or obscures their feet or edges. The center is a wide flat dark board with exactly 5 columns and 3 rows of straight, evenly spaced cells: five across and three down. Every cell is plain, dark and empty. Leave clear open scenery above the board. No logo, text, letters or numbers anywhere." A job of version 1 keeps today's words and gets no guide, also when it waits or is tried again.
-- **The live site has a switch of its own, off at merge.** Its API writes the version into each new job, and its worker is updated apart from it. An older worker does not know version 2, so without the switch every new concept there would fail after the merge. The order is worker first, then the API. Switched off again, new concepts use version 1. The switch and the order go into `apps/scenaria/hosted/dev/README.md`.
-- **Tested before it becomes the default,** by [the rule for generation defaults](../../apps/scenaria/AGENTS.md#changing-generation-defaults): on three new made-up games, one of them bright, and on the pond. Both versions get the same three seeds, so 24 pictures. The trial has already shown the reel area, so this mostly tests the look and the splits.
-- **A person judges three things for each picture,** and the plan records them apart: whether the reels are bounded on all four sides, whether both pieces at the sides are whole and clear, and the look, which is ornament, mood, and whether the board fits the scene. Version 2 becomes the default if it bounds the reels in at least 11 of 12 pictures and in more than version 1, if the pieces at the sides are whole at least as often, and if the look is not worse in any game. If not, the words or the guide change and are tested with new seeds and one new game.
-- **The splits must still work.** Reel area, Step by step and **Fit grid** should, on reading. In One pass and Combined, the layer model may return the board apart from the frame. Today's code would then put it in the foreground, over the reels. So one concept of version 2 from each of the three new games goes through all three splits. If the board lands over the reels, this slice moves it behind them.
+- **The local app has a setting for it, off at merge.** With it on, new concepts there use version 2. Slice 2c turns it on for everyone who runs the local app.
+- **The live site has a switch of its own, also off at merge.** Its API writes the version into each new job, and its worker is updated apart from it. An older worker does not know version 2, so without the switch every new concept there would fail after the merge. The order is worker first, then the API. Switched off again, new concepts use version 1. The switch and the order go into `apps/scenaria/hosted/dev/README.md`.
+- **The splits keep the board behind the reels.** Reel area, Step by step and **Fit grid** should work as they are, on reading. In One pass and Combined, the layer model may return the board apart from the frame. Today's code would then put it in the foreground, over the reels. This slice keeps it behind them. Everything that is not the board keeps its place and stays visible, also when it came on the same layer, and also when the board is in several unconnected parts. A split without such a board comes out exactly as before. Slice 2c looks at real splits.
 - **Known limits.** About one board in three shows no full 5 by 3 lines, or is blank. It is still the right box, and the app draws the reels. A text that names a building or a machine may get that instead of a board. The user sees it before approving. Slice 2b stops it only when a side has no edge.
 
-**Verify** With a stand-in for the image host: a new job in the local app has version 2 with the guide and the new words, and the artwork's record names both. A job of version 1 that waits, runs or is tried again keeps its words and gets no guide. With the switch off, the hosted API writes version 1, and with it on, version 2. A missing line guide is named by its own name, as missing models of a split are. Today a concept job names none. Neither version turns on a redesign. Backup and recovery, with jobs of both versions. A made-up split with the board on a layer of its own keeps it behind the reels. In the real splits the reel area is accepted, the cells that the app draws lie on the painted ones where those show, and the board shows behind the symbols. The comparison page is shown to the owner with the report, without private pictures in the repository. The report says where the pictures are and gives their checksums, for Slice 2b.
+**Verify** With a stand-in for the image host: with the setting on, a new job in the local app has version 2 with the guide and the new words, and the artwork's record names both. Without it, a new job has version 1 and today's words, there and in the hosted API. A job of version 1 that waits, runs or is tried again keeps its words and gets no guide. With its own switch on, the hosted API writes version 2. A missing line guide is named by its own name, as missing models of a split are. Today a concept job names none. Neither version turns on a redesign. Backup and recovery, with jobs of both versions. Made-up splits keep the board behind the reels when it is on a layer of its own, on one layer with a side piece, and in unconnected parts. The side piece stays whole in each. A made-up split without such a board gives the same layers as before.
 
 ### Slice 2b: Check that the reels are bounded
 
 - **Status:** authorized on Dec 27, 2026
 - **Merge:** on green
-- **Depends on:** Slice 2a
+- **Depends on:** Slice 2c
 - **Touches:** `apps/scenaria/worker/concepts.ts`, `libs/scenaria/concepts/**`, `apps/scenaria/studio/home/**`, `apps/scenaria/studio/concept/**`, `docs/plans/scenaria-whole-game.md`, `apps/scenaria/tests/reel-edge.test.ts`, `apps/scenaria/tests/browser/**`
 
 **What waits.**
 
-- **Before any work starts:** the guide of Slice 2a is the default of the local app.
+- **Before any work starts:** Slice 2c has made the guide the default of the local app.
 - **For the live site:** the switch of Slice 2a. The check looks only at concepts with the guide, so it needs no switch of its own.
 
 **Outcome** A new concept can be approved only when something bounds its reels on all four sides (Decision 19). **Changes for members** If nothing does, the concept is made again once, and Chat says why. If the second fails too, the job stops with the reason, and the user can start another.
 
 - [The check](#edge-of-the-reel-area) is code in the worker, with no model and no new permission. It takes the opening and the grid as input, so Slice 19 can use it for other grids and for cells with symbols.
-- **It is measured first,** against what a person said about each picture: on the pictures of Slice 2a with the guide, on the trial's concepts with this guide, and on the trial's concepts without one that were open. For the open ones, a person draws the box where the reels would be. The brief of this slice names the place and the checksums of the trial's pictures. The check may refuse at most one bounded picture in twenty, and it may pass no open one. If it does worse, it only warns.
+- **It is measured first,** against what a person said about each picture: on the pictures of Slice 2c with the guide, on the trial's concepts with this guide, and on the trial's concepts without one that were open. For the open ones, a person draws the box where the reels would be. The brief of this slice names the place and the checksums of the trial's pictures. The check may refuse at most one bounded picture in twenty, and it may pass no open one. If it does worse, it only warns.
 - The concept job gets a second step for the second picture. Between the two, the job keeps only a short note: that the first failed, and why. **A picture that failed is not saved.** So nothing is left behind, and no picture with the image host's workflow in it can be read.
 - **After the second failure the job is blocked with its reason,** as it is today when no reel area is found. The page then offers **Generate again**. On the page of a project that has concepts already, the reason stands in Chat, and **Explore variations** is the way to try again. Older readers know all of this.
 - A small opening is no failure here. Slice 19 measures it.
 
 **Verify** With a stand-in for the image host: bounded, bounded at the second try, and not bounded twice, for a first concept and for a variation. A board bounded by a rail, by a ledge and by its own edge alone passes, also with soft light across it, with painted cells and without. An open frame above a shore fails and names the bottom. A picture that was judged unbounded is made again once and never twice. A worker that stops between the two goes on with the second. Cancel in each step leaves no picture. Concepts and jobs of version 1 are not checked. Today's page and a 390 pixel wide one show the reason. Backup and recovery.
+
+### Slice 2c: Compare the guide with today's way and make it the default
+
+- **Status:** authorized on Dec 27, 2026
+- **Merge:** on green
+- **Depends on:** Slice 2a
+- **Touches:** `apps/scenaria/tools/**`, `apps/scenaria/api/**`, `apps/scenaria/README.md`, `libs/scenaria/concepts/**`, `libs/scenaria/concept-layers/**`, `docs/scenaria/design/README.md`, `docs/plans/scenaria-whole-game.md`, `apps/scenaria/tests/**`
+
+**What waits.** The list of jobs waits for the runner of Slice 3 to be merged. It does not wait for the results of Slice 3, for set 1 or for its downloads. The pictures need the graphics card, after the brainstorm's run. The slice is finished only when its results are in this plan and the guide is the default of the local app.
+
+**Outcome** The owner sees both versions side by side, and a new concept in the local app has a reel area with a clear edge on all four sides (Decision 19). **Changes for members** New concepts in the local app show an empty 5 by 3 board where the reels go. Finished concepts stay as they are, and so does the live site.
+
+- **It is a second fixed list for the runner of Slice 3,** not a tool of its own, and it follows the same rules. The words, the guide and the splits come from the app's own functions. The list asks for version 1 or 2 by name, so it does not depend on any setting. Each picture is kept as it came, with its game, version and seed stored beside it. A failed try is recorded, and the page gives no verdict.
+- **24 concepts:** three new made-up games, one of them bright, and the pond. Both versions get the same words from the user and the same three seeds. The texts and seeds are written down before the first run. The trial has already shown the reel area, so this mostly tests the look and the splits. The page shows both versions of a seed beside each other.
+- **Nine splits:** one concept of version 2 from each of the three new games goes through all three splits. Its seed is chosen before the first run too. If that try fails or the app finds no reel area in it, the next seed takes its place, and the page says so. The page shows the concept, every layer, and the layers put back together with the reels.
+- **The owner and the planner judge from the page** by [the rule for generation defaults](../../apps/scenaria/AGENTS.md#changing-generation-defaults). For each picture they note three things apart: whether the reels are bounded on all four sides, whether both pieces at the sides are whole and clear, and the look, which is ornament, mood, and whether the board fits the scene.
+- **Version 2 becomes the default** if it bounds the reels in at least 11 of 12 pictures and in more than version 1, if the pieces at the sides are whole at least as often, if the look is not worse in any game, and if the splits work. If not, the words or the guide change as a new version and are tested with new seeds and one new game. If only the splits are at fault, this slice mends them and puts the same model results together again.
+- **The default is one small change** after that answer. The setting of Slice 2a can still choose version 1.
+
+**Verify** With a stand-in that answers as the real host does: a full run of the list, a failed try, and a run that stops half way and repeats only what is not done. Each picture's stored game, version and seed match the request that made it. After the change, a new job in the local app has version 2 without a setting, and the hosted API still writes version 1. In the real splits the reel area is accepted, the cells that the app draws lie on the painted ones where those show, the board shows behind the symbols, and no side piece is missing. The page is shown to the owner without private pictures in the repository. The report says where the pictures are and gives their checksums, for Slice 2b.
 
 ### Slice 3: Test the models that may be used
 
@@ -341,8 +357,9 @@ Rules:
 **Outcome** The owner sees on one page whether models with a fitting license can do the four edits of today's splits, for Slice 12. **Changes for members** None.
 
 - **The four edits:** mark the reel area, remove the objects in front, remove the frame, and fill what a layer hides. The words, inputs and masks come from the app's own functions, called with each case's own values. None of these edits asks a model for a grid.
-- **Four cases:** the garden pond's approved concept and three concepts of made-up games, one dark and realistic with a window for each cell, one a cartoon with a large grid, and one in between with 5 columns. They are finished pictures, chosen and noted with their checksums before the first run. The tool makes no concept.
+- **Four cases:** the garden pond's approved concept and three concepts of made-up games, one dark and realistic with a window for each cell, one a cartoon with a large grid, and one in between with 5 columns. They are finished pictures, chosen and noted with their checksums before the first run. This list makes no concept.
 - **Today's models first, then set 1,** with the same three seeds. Set 2 is not part of it. A try that fails is recorded with its reason, and the run goes on. A step whose input failed is recorded as skipped.
+- **The tool runs a fixed list of jobs.** The list of this slice is the four edits. Slice 2c brings a second one, which makes concepts and whole splits. So the merged tool must not wait for set 1 when a list does not need it.
 - **The page shows and does not judge.** For each try it shows the concept, the exact input, the result, and today's result beside it. It gives the numbers that can be measured: change outside the mask, how far the pieces put back differ from the concept where the app's masks allow it, seconds, and peak memory. For everything else it says "not measured".
 - **The owner and the planner judge from the page** and apply these pass marks by hand. Each edit has at least one usable try of three in every case, and not more than one usable try fewer than today's models over all cases. Pieces put back differ from the concept by at most 3.1 of 255, where that was measured. Nothing runs out of memory. Each emptied background is judged by itself, because a small difference says nothing about what was painted behind a piece. What counts as usable is written down before the first run. This follows [the rule for changing generation defaults](../../apps/scenaria/AGENTS.md#changing-generation-defaults).
 - **The pond's frame is open at the bottom,** so there is no right lower edge to compare with. Its opening also lies close to the highest place that today's reel area accepts. If the app refuses a try only for that place, this counts neither for nor against the model, for today's models and for set 1.
