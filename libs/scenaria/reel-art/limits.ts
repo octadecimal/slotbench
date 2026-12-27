@@ -26,8 +26,7 @@ export const reelLimits = {
   dividerSearchFraction: 0.35,
   dividerBarSampleShare: 0.5,
   minLumaContrast: 24,
-  minWindowCellShare: 0.2,
-  minAlphaMixShare: 0.02,
+  minAlphaMixShare: 0.005,
   maxDividerSpreadFraction: 0.5,
   minDividerSpreadPx: 4,
 } as const;
@@ -39,7 +38,7 @@ export function minOpeningSize(size: Dimensions, columns: number, limits: ReelLi
   const isUpright = size.height > size.width;
   if (isUpright) {
     return {
-      width: Math.ceil(size.width * limits.uprightWidthShare),
+      width: Math.round(size.width * limits.uprightWidthShare),
       height: 1,
     };
   }

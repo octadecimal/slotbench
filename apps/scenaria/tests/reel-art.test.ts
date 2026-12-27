@@ -295,10 +295,11 @@ void test('measureOpening and measureOpenShare match the plan thresholds and 390
   assert.ok(Math.round(ok.desktop1080Cell.width) >= 200);
   assert.ok(Math.round(ok.phoneSidewaysCellWidth) === 74 || Math.round(ok.phoneSidewaysCellWidth) === 73);
 
-  // Pond-like opening: 39% width, 52% height -> tooSmall
+  // Pond-like opening: 39% width, 52% height -> tooSmall, sideways phone cell ~ 52 px
   const pond = measureOpening({ x: 350, y: 160, width: 450, height: 350 }, size, 5, 3);
   assert.equal(pond.tooSmall, true);
   assert.equal(Math.round(pond.heightShare * 100), 52);
+  assert.equal(Math.round(pond.phoneSidewaysCellWidth), 52);
 
   // Open share: 80% of a 5x3 cell on a 390px phone -> cell ~72, window ~57
   const narrow = measureOpenShare({
@@ -392,8 +393,12 @@ void test('guide draws background, panel, and grid lines and returns window rect
   // Inside cell center -> panelColor [22, 22, 28]
   const cell = guide.windows[0]!;
   assert.deepEqual(px(Math.round(cell.x + cell.width / 2), Math.round(cell.y + cell.height / 2)), [22, 22, 28, 255]);
-  // On opening border / grid divider -> lineColor [220, 220, 230]
+  // On opening border AND inner grid divider -> lineColor [220, 220, 230]
   assert.deepEqual(px(guide.opening.x, guide.opening.y + 10), [220, 220, 230, 255]);
+  const innerColX = Math.round(guide.opening.x + guide.opening.width / 5);
+  assert.deepEqual(px(innerColX, guide.opening.y + 20), [220, 220, 230, 255]);
+  const innerRowY = Math.round(guide.opening.y + guide.opening.height / 3);
+  assert.deepEqual(px(guide.opening.x + 20, innerRowY), [220, 220, 230, 255]);
 });
 
 void test('upright guide keeps landscape cell proportions at 92% width without 58% height warning', () => {
@@ -523,7 +528,7 @@ void test('measureOpenShare handles single mode with gap and measureMask reports
     gapY: 0,
     radius: 0,
   });
-  assert.equal(share.widthShare, 0.5);
+  assert.equal(share.widthShare, 0);
   assert.equal(share.warns, true);
 
   // Hand-painted mask covering 60% of each cell's width
@@ -583,4 +588,140 @@ void test('sub-pixel tiny window scales coverage by real width instead of drawin
   }, size);
   const maxVal = mask.reduce((m, v) => Math.max(m, v), 0);
   assert.ok(maxVal <= 1, `expected sub-pixel window coverage <= 1, got ${maxVal}`);
+});
+
+void test('measureWindows handles partial-axis failure, lit openings with bars, and 1px bars', () => {
+  const size = { width: 600, height: 400 };
+  const opening = { x: 100, y: 50, width: 400, height: 300 };
+
+  // 1. Opaque dark 10 px bars (20), openings lit 40..160 left-to-right -> 10/10 (or fallback, never 0/10)
+  const litDarkBars = makeFrameCutout(size, opening, 5, 3, 10);
+  for (let y = 0; y < size.height; y++) {
+    for (let x = 0; x < size.width; x++) {
+      const i = (y * size.width + x) * 4;
+      if (litDarkBars[i + 3] === 0) {
+        const v = Math.round(40 + ((x - opening.x) / opening.width) * 120);
+        litDarkBars[i] = v; litDarkBars[i + 1] = v; litDarkBars[i + 2] = v; litDarkBars[i + 3] = 255;
+      } else {
+        litDarkBars[i] = 20; litDarkBars[i + 1] = 20; litDarkBars[i + 2] = 20; litDarkBars[i + 3] = 255;
+      }
+    }
+  }
+  const r1 = measureWindows({ rgba: litDarkBars, size, opening, columns: 5, rows: 3 });
+  assert.ok(!r1.measured || (Math.abs(r1.settings.gapX - 10) <= 2 && Math.abs(r1.settings.gapY - 10) <= 2));
+
+  // 2. Opaque light 10 px bars (160), openings lit 20..140 left-to-right -> 10/10 (or fallback, never 0/10)
+  const litLightBars = makeFrameCutout(size, opening, 5, 3, 10);
+  for (let y = 0; y < size.height; y++) {
+    for (let x = 0; x < size.width; x++) {
+      const i = (y * size.width + x) * 4;
+      if (litLightBars[i + 3] === 0) {
+        const v = Math.round(20 + ((x - opening.x) / opening.width) * 120);
+        litLightBars[i] = v; litLightBars[i + 1] = v; litLightBars[i + 2] = v; litLightBars[i + 3] = 255;
+      } else {
+        litLightBars[i] = 160; litLightBars[i + 1] = 160; litLightBars[i + 2] = 160; litLightBars[i + 3] = 255;
+      }
+    }
+  }
+  const r2 = measureWindows({ rgba: litLightBars, size, opening, columns: 5, rows: 3 });
+  assert.ok(!r2.measured || (Math.abs(r2.settings.gapX - 10) <= 2 && Math.abs(r2.settings.gapY - 10) <= 2));
+
+  // 3. Transparent openings, 10 px bars, one of four column bars missing -> fallback (never 0/10)
+  const missingOneBar = makeFrameCutout(size, opening, 5, 3, 10);
+  const col2X = Math.round(opening.x + (2 * opening.width) / 5);
+  for (let row = 0; row < 3; row++) {
+    const ry0 = Math.round(opening.y + (row * opening.height) / 3 + 5);
+    const ry1 = Math.round(opening.y + ((row + 1) * opening.height) / 3 - 5);
+    for (let y = ry0; y < ry1; y++) {
+      for (let x = col2X - 6; x <= col2X + 6; x++) {
+        missingOneBar[(y * size.width + x) * 4 + 3] = 0;
+      }
+    }
+  }
+  const r3 = measureWindows({ rgba: missingOneBar, size, opening, columns: 5, rows: 3 });
+  assert.equal(r3.measured, false);
+
+  // 4. Transparent openings, 50 px column bars, 10 px row bars -> fallback (never 50/0)
+  const wideColThinRow = makeFrameCutout(size, opening, 5, 3, 10);
+  for (let col = 1; col < 5; col++) {
+    const cx = Math.round(opening.x + (col * opening.width) / 5);
+    for (let y = opening.y; y < opening.y + opening.height; y++) {
+      for (let x = cx - 25; x < cx + 25; x++) {
+        const i = (y * size.width + x) * 4;
+        wideColThinRow[i] = 80; wideColThinRow[i + 1] = 50; wideColThinRow[i + 2] = 30; wideColThinRow[i + 3] = 255;
+      }
+    }
+  }
+  const r4 = measureWindows({ rgba: wideColThinRow, size, opening, columns: 5, rows: 3 });
+  assert.ok(!r4.measured || (Math.abs(r4.settings.gapX - 50) <= 2 && Math.abs(r4.settings.gapY - 10) <= 2));
+
+  // 5. Opaque frame with outer rail and bars as dark as openings -> fallback
+  const darkBarsWithRail = makeFrameCutout(size, opening, 5, 3, 10);
+  for (let y = 0; y < size.height; y++) {
+    for (let x = 0; x < size.width; x++) {
+      const i = (y * size.width + x) * 4;
+      const inOpening = x >= opening.x && x < opening.x + opening.width && y >= opening.y && y < opening.y + opening.height;
+      if (inOpening) {
+        darkBarsWithRail[i] = 18; darkBarsWithRail[i + 1] = 16; darkBarsWithRail[i + 2] = 22; darkBarsWithRail[i + 3] = 255;
+      } else {
+        darkBarsWithRail[i] = 180; darkBarsWithRail[i + 1] = 140; darkBarsWithRail[i + 2] = 90; darkBarsWithRail[i + 3] = 255;
+      }
+    }
+  }
+  assert.equal(measureWindows({ rgba: darkBarsWithRail, size, opening, columns: 5, rows: 3 }).measured, false);
+});
+
+void test('upright 618 and 500 px openings compute phone cell width and warning accurately', () => {
+  const size = reelLimits.uprightConcept; // 672 x 1152
+  const open618 = measureOpening({ x: 27, y: 386, width: 618, height: 380 }, size, 5, 3);
+  assert.equal(open618.tooSmall, false);
+  assert.ok(Math.abs(open618.phoneCellWidth - 71.73) < 0.5);
+
+  const open500 = measureOpening({ x: 86, y: 386, width: 500, height: 308 }, size, 5, 3);
+  assert.equal(open500.tooSmall, true);
+  assert.ok(Math.abs(open500.phoneCellWidth - 58.04) < 0.5);
+
+  const share500 = measureOpenShare({
+    mode: 'single',
+    opening: { x: 86, y: 386, width: 500, height: 308 },
+    columns: 5,
+    rows: 3,
+    gapX: 0,
+    gapY: 0,
+    radius: 8,
+  }, reelLimits, size);
+  assert.ok(Math.abs(share500.phoneCellWidth - 58.04) < 0.5);
+});
+
+void test('single mode with 60px gap and Decision 9 rounded corners agree between settings and mask', () => {
+  const size = { width: 600, height: 400 };
+  const opening = { x: 100, y: 50, width: 400, height: 300 };
+  const single60: ReelWindowSettings = {
+    mode: 'single',
+    opening,
+    columns: 5,
+    rows: 3,
+    gapX: 60,
+    gapY: 0,
+    radius: 0,
+  };
+  const sShare = measureOpenShare(single60);
+  const sMask = measureMask(drawReelMask(single60, size), size, { opening, columns: 5, rows: 3 });
+  assert.ok(Math.abs(sShare.widthShare - 0.625) < 0.02);
+  assert.ok(Math.abs(sMask.widthShare - 0.625) < 0.02);
+  assert.equal(sShare.warns, true);
+  assert.equal(sMask.warns, true);
+
+  // Decision 9: 82.5% x 77% with radius 20 should not falsely warn on mask
+  const dec9: ReelWindowSettings = {
+    mode: 'cells',
+    opening: { x: 100, y: 50, width: 500, height: 300 }, // cell 100 x 100
+    columns: 5,
+    rows: 3,
+    gapX: 17.5, // 82.5%
+    gapY: 23,   // 77%
+    radius: 20,
+  };
+  const dMask = measureMask(drawReelMask(dec9, size), size, { opening: dec9.opening, columns: 5, rows: 3 });
+  assert.equal(dMask.warns, false);
 });

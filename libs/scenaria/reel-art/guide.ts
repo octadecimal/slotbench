@@ -70,8 +70,19 @@ function clampOpening(
 ): Region {
   const min = minOpeningSize(size, columns, limits);
   const def = defaultOpeningSize(size, columns, rows, limits);
-  const width = Math.min(size.width, Math.max(min.width, requested?.width ?? def.width));
-  const height = Math.min(size.height, Math.max(min.height, requested?.height ?? def.height));
+  let width: number;
+  let height: number;
+  if (requested && size.height > size.width && requested.width < min.width && requested.width > 0) {
+    const scale = min.width / requested.width;
+    width = Math.min(size.width, min.width);
+    height = Math.min(size.height, Math.round(requested.height * scale));
+  } else if (!requested && size.height > size.width) {
+    width = def.width;
+    height = def.height;
+  } else {
+    width = Math.min(size.width, Math.max(min.width, requested?.width ?? def.width));
+    height = Math.min(size.height, Math.max(min.height, requested?.height ?? def.height));
+  }
   const rawX = requested ? requested.x + Math.round((requested.width - width) / 2) : Math.round((size.width - width) / 2);
   const rawY = requested ? requested.y + Math.round((requested.height - height) / 2) : Math.round((size.height - height) / 2);
   return {

@@ -211,34 +211,41 @@ function lumaAt(rgba: Uint8Array, width: number, x: number, y: number): number {
   return 0.299 * rgba[p]! + 0.587 * rgba[p + 1]! + 0.114 * rgba[p + 2]!;
 }
 
+type DividerScan =
+  | { kind: 'none' }
+  | { kind: 'invalid' }
+  | { kind: 'ok'; widths: number[] };
+
 /**
  * Measure bounded divider thicknesses around expected grid lines.
- * A valid divider must have open pixels on both sides inside the search window.
+ * Distinguishes genuinely absent dividers ('none') from failed/partial dividers ('invalid').
  */
 function measureBoundedDividers(
   count: number,
   span: number,
   origin: number,
-  isBarAt: (pos: number) => boolean,
+  isBarAt: (dividerIndex: number, pos: number) => boolean,
   limits: ReelLimits,
-): number[] | undefined {
-  if (count <= 1) return [];
+): DividerScan {
+  if (count <= 1) return { kind: 'none' };
   const cell = span / count;
   const halfSearch = Math.max(2, Math.floor(cell * limits.dividerSearchFraction));
   const widths: number[] = [];
+  let anyBar = false;
+  let missing = false;
 
   for (let i = 1; i < count; i++) {
     const center = Math.round(origin + i * cell);
     const start = center - halfSearch;
     const end = center + halfSearch;
 
-    // Find the bar run closest to `center` and verify it is bounded by open pixels on both sides.
     let bestRun = 0;
     let bestStart = -1;
     let bestEnd = -1;
     let runStart = -1;
     for (let pos = start; pos <= end; pos++) {
-      if (isBarAt(pos)) {
+      if (isBarAt(i, pos)) {
+        anyBar = true;
         if (runStart < 0) runStart = pos;
       } else if (runStart >= 0) {
         const len = pos - runStart;
@@ -259,11 +266,18 @@ function measureBoundedDividers(
       }
     }
 
+    if (bestRun <= 0) {
+      missing = true;
+      continue;
+    }
     // Must have open pixels strictly before bestStart and strictly after bestEnd.
-    if (bestRun <= 0 || bestStart <= start || bestEnd >= end) return undefined;
+    if (bestStart <= start || bestEnd >= end) return { kind: 'invalid' };
     widths.push(bestRun);
   }
-  return widths;
+
+  if (!anyBar) return { kind: 'none' };
+  if (missing) return { kind: 'invalid' };
+  return { kind: 'ok', widths };
 }
 
 function consistentWidths(widths: number[], limits: ReelLimits): boolean {
@@ -276,7 +290,7 @@ function consistentWidths(widths: number[], limits: ReelLimits): boolean {
 /**
  * Measure window geometry from a frame image, enforcing even rows and columns.
  * Falls back to starting single-opening values when a measurement makes no sense
- * (such as gradients, stray pixels, indistinguishable bars, or bars leaving too little room).
+ * (such as gradients, stray pixels, partial/missing dividers, or indistinguishable bars).
  */
 export function measureWindows({
   rgba,
@@ -332,109 +346,108 @@ export function measureWindows({
     }
   }
 
-  let isBar: (x: number, y: number) => boolean;
+  let isColBar: (col: number, x: number, y: number) => boolean;
+  let isRowBar: (row: number, x: number, y: number) => boolean;
   const transparentShare = transparentCount / totalPixels;
   const opaqueShare = opaqueCount / totalPixels;
 
   if (transparentShare >= limits.minAlphaMixShare && opaqueShare >= limits.minAlphaMixShare) {
-    isBar = (x, y) => rgba[(y * size.width + x) * 4 + 3]! >= 128;
+    const alphaBar = (x: number, y: number) => rgba[(y * size.width + x) * 4 + 3]! >= 128;
+    isColBar = (_col, x, y) => alphaBar(x, y);
+    isRowBar = (_row, x, y) => alphaBar(x, y);
   } else if (transparentShare >= 1 - limits.minAlphaMixShare) {
     return {
       measured: true,
       settings: { mode: 'single', opening, columns, rows, gapX: 0, gapY: 0, radius },
     };
   } else {
-    // Opaque image: compare cell-center luminance against expected divider-line luminance.
-    const cellLumas: number[] = [];
-    for (let row = 0; row < rows; row++) {
-      const cy = Math.round(opening.y + ((row + 0.5) * opening.height) / rows);
-      for (let col = 0; col < columns; col++) {
-        const cx = Math.round(opening.x + ((col + 0.5) * opening.width) / columns);
-        if (cx >= xStart && cx < xEnd && cy >= yStart && cy < yEnd) {
-          cellLumas.push(lumaAt(rgba, size.width, cx, cy));
-        }
-      }
-    }
-    const divLumas: number[] = [];
+    // Opaque image: compare each divider against its adjacent cell centers so soft light across openings still works.
+    const cellCenter = (col: number, row: number) => {
+      const cx = Math.min(xEnd - 1, Math.max(xStart, Math.round(opening.x + ((col + 0.5) * opening.width) / columns)));
+      const cy = Math.min(yEnd - 1, Math.max(yStart, Math.round(opening.y + ((row + 0.5) * opening.height) / rows)));
+      return lumaAt(rgba, size.width, cx, cy);
+    };
+    const colDividerMed = new Map<number, { cell: number; div: number }>();
     for (let col = 1; col < columns; col++) {
-      const dx = Math.round(opening.x + (col * opening.width) / columns);
+      const dx = Math.min(xEnd - 1, Math.max(xStart, Math.round(opening.x + (col * opening.width) / columns)));
+      const cells: number[] = [];
+      const divs: number[] = [];
       for (let row = 0; row < rows; row++) {
-        const cy = Math.round(opening.y + ((row + 0.5) * opening.height) / rows);
-        if (dx >= xStart && dx < xEnd && cy >= yStart && cy < yEnd) {
-          divLumas.push(lumaAt(rgba, size.width, dx, cy));
-        }
+        const cy = Math.min(yEnd - 1, Math.max(yStart, Math.round(opening.y + ((row + 0.5) * opening.height) / rows)));
+        cells.push(cellCenter(col - 1, row), cellCenter(col, row));
+        divs.push(lumaAt(rgba, size.width, dx, cy));
       }
+      colDividerMed.set(col, { cell: median(cells), div: median(divs) });
     }
+    const rowDividerMed = new Map<number, { cell: number; div: number }>();
     for (let row = 1; row < rows; row++) {
-      const dy = Math.round(opening.y + (row * opening.height) / rows);
+      const dy = Math.min(yEnd - 1, Math.max(yStart, Math.round(opening.y + (row * opening.height) / rows)));
+      const cells: number[] = [];
+      const divs: number[] = [];
       for (let col = 0; col < columns; col++) {
-        const cx = Math.round(opening.x + ((col + 0.5) * opening.width) / columns);
-        if (cx >= xStart && cx < xEnd && dy >= yStart && dy < yEnd) {
-          divLumas.push(lumaAt(rgba, size.width, cx, dy));
-        }
+        const cx = Math.min(xEnd - 1, Math.max(xStart, Math.round(opening.x + ((col + 0.5) * opening.width) / columns)));
+        cells.push(cellCenter(col, row - 1), cellCenter(col, row));
+        divs.push(lumaAt(rgba, size.width, cx, dy));
       }
+      rowDividerMed.set(row, { cell: median(cells), div: median(divs) });
     }
-    if (!cellLumas.length || !divLumas.length) {
-      return fallback('Not enough samples to distinguish bars from openings');
-    }
-    const cellMed = median(cellLumas);
-    const divMed = median(divLumas);
-    if (Math.abs(divMed - cellMed) < limits.minLumaContrast) {
-      return fallback('Bars are indistinguishable from openings');
-    }
-    isBar = (x, y) => {
+    isColBar = (col, x, y) => {
+      const ref = colDividerMed.get(col);
+      if (!ref || Math.abs(ref.div - ref.cell) < limits.minLumaContrast) return false;
       const lum = lumaAt(rgba, size.width, x, y);
-      return Math.abs(lum - divMed) < Math.abs(lum - cellMed);
+      return Math.abs(lum - ref.div) < Math.abs(lum - ref.cell);
+    };
+    isRowBar = (row, x, y) => {
+      const ref = rowDividerMed.get(row);
+      if (!ref || Math.abs(ref.div - ref.cell) < limits.minLumaContrast) return false;
+      const lum = lumaAt(rgba, size.width, x, y);
+      return Math.abs(lum - ref.div) < Math.abs(lum - ref.cell);
     };
   }
 
-  const colBars = measureBoundedDividers(columns, opening.width, opening.x, (x) => {
+  const colResult = measureBoundedDividers(columns, opening.width, opening.x, (col, x) => {
     if (x < xStart || x >= xEnd) return false;
     let barCount = 0;
     let samples = 0;
     for (let y = yStart; y < yEnd; y += Math.max(1, Math.floor(opening.height / 24))) {
       samples++;
-      if (isBar(x, y)) barCount++;
+      if (isColBar(col, x, y)) barCount++;
     }
     return samples > 0 && barCount > samples * limits.dividerBarSampleShare;
   }, limits);
 
-  const rowBars = measureBoundedDividers(rows, opening.height, opening.y, (y) => {
+  const rowResult = measureBoundedDividers(rows, opening.height, opening.y, (row, y) => {
     if (y < yStart || y >= yEnd) return false;
     let barCount = 0;
     let samples = 0;
     for (let x = xStart; x < xEnd; x += Math.max(1, Math.floor(opening.width / 24))) {
       samples++;
-      if (isBar(x, y)) barCount++;
+      if (isRowBar(row, x, y)) barCount++;
     }
     return samples > 0 && barCount > samples * limits.dividerBarSampleShare;
   }, limits);
 
-  if (colBars === undefined && rowBars === undefined) {
-    return fallback('No consistent bounded bars found');
+  if (colResult.kind === 'invalid' || rowResult.kind === 'invalid') {
+    return fallback('Could not measure consistent bounded bars');
   }
-  if (colBars && !consistentWidths(colBars, limits)) {
-    return fallback('Column bar widths are inconsistent');
-  }
-  if (rowBars && !consistentWidths(rowBars, limits)) {
-    return fallback('Row bar heights are inconsistent');
-  }
-
-  const cellW = opening.width / columns;
-  const cellH = opening.height / rows;
-  const rawGapX = colBars?.length ? median(colBars) : 0;
-  const rawGapY = rowBars?.length ? median(rowBars) : 0;
-
-  if ((cellW - rawGapX) / cellW < limits.minWindowCellShare || (cellH - rawGapY) / cellH < limits.minWindowCellShare) {
-    return fallback('Measured bars leave too little room for windows');
-  }
-
-  if (rawGapX === 0 && rawGapY === 0) {
+  if (colResult.kind === 'none' && rowResult.kind === 'none') {
+    if (opaqueShare >= 1 - limits.minAlphaMixShare) {
+      return fallback('Bars are indistinguishable from openings');
+    }
     return {
       measured: true,
       settings: { mode: 'single', opening, columns, rows, gapX: 0, gapY: 0, radius },
     };
   }
+  if (colResult.kind === 'ok' && !consistentWidths(colResult.widths, limits)) {
+    return fallback('Column bar widths are inconsistent');
+  }
+  if (rowResult.kind === 'ok' && !consistentWidths(rowResult.widths, limits)) {
+    return fallback('Row bar heights are inconsistent');
+  }
+
+  const rawGapX = colResult.kind === 'ok' ? median(colResult.widths) : 0;
+  const rawGapY = rowResult.kind === 'ok' ? median(rowResult.widths) : 0;
 
   return {
     measured: true,
