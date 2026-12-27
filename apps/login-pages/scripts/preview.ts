@@ -20,7 +20,7 @@ export function servePreview(
   return createServer((request, response) => {
     response.setHeader(
       "Content-Security-Policy",
-      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'none'; connect-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+      "default-src 'none'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'none'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
     );
     response.setHeader("X-Robots-Tag", "noindex, nofollow");
     response.setHeader("X-Content-Type-Options", "nosniff");

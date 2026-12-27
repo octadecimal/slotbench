@@ -251,7 +251,12 @@ export async function createApi({
 
   const app = await NestFactory.create(ApiModule, adapter, { logger: false, abortOnError: false });
   app.useSecurityHeaders(privateDev ? {
-    contentSecurityPolicy: { directives: { 'img-src': ["'self'", 'data:', 'blob:'] } },
+    contentSecurityPolicy: {
+      directives: {
+        'img-src': ["'self'", 'data:', 'blob:'],
+        'script-src': ["'self'", 'https://static.cloudflareinsights.com'],
+      },
+    },
   } : undefined);
   server.addHook('onRequest', async (_req, reply) => {
     reply.header('Cache-Control', 'no-store');

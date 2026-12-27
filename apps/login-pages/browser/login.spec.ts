@@ -96,7 +96,7 @@ test("serves static files with the hosting headers and rejects other paths and m
   const headers = (await request.get("/")).headers();
   expect(headers).toMatchObject({
     "content-security-policy":
-      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'none'; connect-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+      "default-src 'none'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'none'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
     "x-robots-tag": "noindex, nofollow",
     "x-content-type-options": "nosniff",
     "referrer-policy": "no-referrer",
@@ -119,6 +119,86 @@ test("serves static files with the hosting headers and rejects other paths and m
     expect((await request.get(path)).status()).toBe(404);
   }
   expect((await request.post("/")).status()).toBe(405);
+});
+
+test("permits Cloudflare Web Analytics while blocking other external scripts and connections", async ({
+  page,
+}) => {
+  const beaconUrl = "https://static.cloudflareinsights.com/beacon.min.js/test";
+  const blockedScriptUrl = "https://elsewhere.example/beacon.js";
+  const blockedConnectUrl = "https://elsewhere.example/collect";
+  const seen: string[] = [];
+
+  await page.route(beaconUrl, (route) => {
+    seen.push(`script:${route.request().method()}:${route.request().url()}`);
+    return route.fulfill({
+      status: 200,
+      contentType: "text/javascript; charset=utf-8",
+      body: "await fetch('/cdn-cgi/rum', { method: 'POST', body: '{}' });",
+    });
+  });
+  await page.route("**/cdn-cgi/rum", (route) => {
+    seen.push(
+      `rum:${route.request().method()}:${new URL(route.request().url()).pathname}`,
+    );
+    return route.fulfill({ status: 204 });
+  });
+  await page.route("https://elsewhere.example/**", (route) => {
+    seen.push(`elsewhere:${route.request().url()}`);
+    return route.abort();
+  });
+
+  await page.addInitScript(() => {
+    document.addEventListener("securitypolicyviolation", (event) => {
+      const current =
+        document.documentElement.getAttribute("data-csp-list") ?? "";
+      const entry = `${event.violatedDirective}|${event.blockedURI}`;
+      document.documentElement.setAttribute(
+        "data-csp-list",
+        current ? `${current}\n${entry}` : entry,
+      );
+    });
+  });
+
+  await page.goto("/");
+  await page.evaluate((src) => {
+    const script = document.createElement("script");
+    script.type = "module";
+    script.src = src;
+    script.crossOrigin = "anonymous";
+    document.head.append(script);
+  }, beaconUrl);
+
+  await expect
+    .poll(() => seen)
+    .toEqual([`script:GET:${beaconUrl}`, "rum:POST:/cdn-cgi/rum"]);
+  await expect(page.locator("html")).not.toHaveAttribute("data-csp-list");
+
+  await page.evaluate(
+    async ({ scriptSrc, connectUrl }) => {
+      const script = document.createElement("script");
+      script.type = "module";
+      script.src = scriptSrc;
+      document.head.append(script);
+      await fetch(connectUrl, { method: "POST" }).catch(() => undefined);
+    },
+    { scriptSrc: blockedScriptUrl, connectUrl: blockedConnectUrl },
+  );
+
+  await expect
+    .poll(() =>
+      page
+        .locator("html")
+        .getAttribute("data-csp-list")
+        .then((value) => (value ? value.split("\n") : [])),
+    )
+    .toEqual([
+      expect.stringMatching(
+        new RegExp(`^script-src(-elem)?\\|${blockedScriptUrl}$`),
+      ),
+      `connect-src|${blockedConnectUrl}`,
+    ]);
+  expect(seen).toEqual([`script:GET:${beaconUrl}`, "rum:POST:/cdn-cgi/rum"]);
 });
 
 test("sign-in clears the password, repeats the notice, and leaves no data behind", async ({
