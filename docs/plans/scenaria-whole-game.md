@@ -183,8 +183,9 @@ In the concept, something with a clear edge bounds the reels on all four sides: 
 Backup and recovery of the whole server refuse job results, chat actions and scene starts that they do not know. So new kinds have the same limit for rollbacks as [new parts of a scene](shared-scene-format.md#compatibility-and-rollback).
 
 - **All new record shapes are defined in Slices 4 to 8,** before anything stores one. A step's name is text, so a later kind of step is no new shape. They are written before the owner has seen the screens, and may still change while nothing is stored.
+- **The game plan gets three optional fields before anything stores one:** `artStyle`, `colors`, and `conceptSymbols`, which names at most six ids from its `symbols`, each once. The trial's [rules for the text](#words-that-worked) need them, and Slice 7 was merged without them. They come in Slice 8, or in a small pull request of their own. It first confirms from the code that nothing outside the tests can write a game plan while `wholeGame` is off. Once the first game plan is stored, a rollback must not go past the commit that brings these fields. So the hosted app, the hosted worker and each local Scenaria need that commit before then.
 - **A server setting, `wholeGame`, is off by default.** While it is off, the server refuses the new edits, jobs and restores, and the worker refuses the new steps. Only the local app may turn it on until Slice 30.
-- **Slice 15 stores the first new record.** Its gate is that plan's list: the hosted app, the hosted worker and each local Scenaria run a release with Slices 4 to 8 here and Slices 1 to 4 there. After that a rollback must not go past that release, which its pull request names.
+- **Slice 15 stores the first new record.** Its gate is that plan's list: the hosted app, the hosted worker and each local Scenaria run a release with Slices 4 to 8 here, the three fields of the game plan, and Slices 1 to 4 there. After that a rollback must not go past that release, which its pull request names.
 
 ### Edits
 
@@ -600,7 +601,7 @@ Rules:
 - **Status:** proposed
 - **Merge:** on green
 - **Depends on:** Slice 9, Slice 13, Slice 14
-- **Gates:** each reader in the format plan's list "Before anything writes a new part" runs a release with Slices 4 to 8 here and Slices 1 to 4 there, for which the hosted worker needs the owner's word
+- **Gates:** each reader in the format plan's list "Before anything writes a new part" runs a release with Slices 4 to 8 here, the three added fields of the game plan, and Slices 1 to 4 there, for which the hosted worker needs the owner's word
 - **Risk:** data
 - **Touches:** `apps/scenaria/worker/pieces/**`, `libs/scenaria/pieces/**`, `apps/scenaria/api/**`, `apps/scenaria/studio/concept/**`, `apps/scenaria/tools/local.ts`, `apps/scenaria/tests/pieces.test.ts`, `apps/scenaria/tests/browser/pieces.spec.ts`
 
