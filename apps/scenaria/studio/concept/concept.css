@@ -77,6 +77,7 @@
 .cr-region .cr-resize { width: 14px; height: 14px; right: -7px; bottom: -7px; cursor: nwse-resize; }
 .cr-region[data-active="true"] .cr-move { border: 2px solid var(--accent); }
 .cr-region[data-active="true"] :is(span, .cr-resize) { background: var(--accent); color: var(--accent-ink); }
+.concept-review .app-location { flex: none; }
 .cr-confirm:not([open]) { display: none; }
 .cr-confirm::backdrop { background: var(--color-scrim); }
 /* In a tour's sample the bar and the tour's card stay in use, so the dialog isn't modal and dims only the workspace. */

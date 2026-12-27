@@ -83,6 +83,21 @@ test('on a small phone the dialog keeps its focused button in view above the rea
     }), 'a focused choice stays clear of the buttons').toBe(true);
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
+
+    // The model goes while the dialog is open, so the app chooses another way. The artist must see it before trying again.
+    stack.models!.missing.clear();
+    await page.locator('.workbench-tools summary').click();
+    await button(page, 'Split again').click();
+    await expect(dialog.getByRole('radio', { name: 'Combined', exact: true })).toBeChecked();
+    stack.models!.missing.set('qwen-image-layered', ['qwen_image_layered_fp8mixed.safetensors']);
+    await dialog.getByRole('button', { name: 'Split again' }).click();
+    await expect(choice).toBeChecked();
+    for (const shown of [choice, dialog.getByText('Step by step is chosen, because')]) {
+      await expect.poll(() => shown.evaluate(node => {
+        const box = node.getBoundingClientRect();
+        return node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+      }), 'the new choice and its reason are clear of the buttons').toBe(true);
+    }
   } finally {
     await page.close();
     await stack.close();

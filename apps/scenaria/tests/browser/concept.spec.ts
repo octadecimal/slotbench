@@ -225,6 +225,7 @@ test('phone concept review keeps signed-in header on one 49px row at 390px and d
       for (const account of ['alexandra', 'm'.repeat(64)]) {
         await page.locator('.concept-review .user-menu > span').evaluate((node, name) => { node.textContent = name; }, account);
         expect((await page.locator('.concept-review .app-bar').boundingBox())!.height, `bar with ${account} at ${width}px`).toBeLessThanOrEqual(49);
+        expect(await page.locator('.concept-review .app-location').evaluate(node => node.scrollWidth - node.clientWidth), `the concept's number beside ${account} at ${width}px`).toBe(0);
         await expect(button(page, 'Sign out'), `Sign out beside ${account} at ${width}px`).toBeInViewport({ ratio: 1 });
       }
     }

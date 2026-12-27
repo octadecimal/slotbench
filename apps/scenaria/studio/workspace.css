@@ -197,7 +197,6 @@ body:has(.scenaria) { margin: 0; }
 /* The account's name gives way first, so the bar stays one row. "Generation is disabled" needs a second row. */
 @media (350px <= width < 760px) {
   .app-bar:not(.workbench-bar):has(.user-menu > span:only-of-type) { flex-wrap: nowrap; }
-  .app-bar:not(.workbench-bar) .app-location { flex-shrink: .1; }
 }
 @media (max-width: 760px) {
   .workspace, .workspace:has(.live-build-status) { grid-template-rows: auto minmax(0, 1fr); }

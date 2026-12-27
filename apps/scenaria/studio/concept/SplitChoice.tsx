@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { SplitMethod, splitMethodText, type MethodStatus } from '../../../../libs/scenaria/splits/saved.ts';
 
 /** The ways this app can split a concept. Undefined when splitting isn't enabled. */
@@ -51,7 +51,11 @@ export function SplitChoice({ splits: { fixed, last, again }, choice: { methods,
         : `Models are checked when the ${work} starts.`
     : !fixed && missing(first)
       ? `${splitMethodText[method].name} is chosen, because ${splitMethodText[first].name} needs a model that isn’t installed.` : '';
-  return <fieldset className="cr-split">
+  const choices = useRef<HTMLFieldSetElement>(null);
+  const told = methods ? note : '';
+  // The dialog's buttons stay in view, so a choice made for the artist, and its reason, must not be behind them.
+  useEffect(() => { if (told) choices.current?.scrollIntoView({ block: 'end' }); }, [told]);
+  return <fieldset className="cr-split" ref={choices}>
     <legend>How to split the picture</legend>
     {SplitMethod.options.map(option => {
       const { name, description } = splitMethodText[option];
