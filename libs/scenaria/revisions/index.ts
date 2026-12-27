@@ -385,12 +385,21 @@ export function openRevision(tx: Snapshot, scope: Scope, revisionId: string) {
   return load(tx, owned(tx, scope), Id.parse(revisionId));
 }
 
+function hasWholeGameParts(scene: BuiltScene) {
+  return Boolean(
+    scene.layouts.portrait
+    || scene.looks?.length
+    || scene.symbols !== undefined
+    || scene.grid.symbolScale !== undefined
+    || scene.hierarchy.elements.some(e => e.kind === 'overlay'),
+  );
+}
+
 export function compareRevision(tx: Snapshot, scope: Scope, revisionId: string, options?: { wholeGame?: boolean }) {
   const project = owned(tx, scope);
   const current = load(tx, project);
   const target = load(tx, project, Id.parse(revisionId));
-  if (!options?.wholeGame && (current.layouts.portrait || target.layouts.portrait
-    || current.looks?.length || target.looks?.length)) {
+  if (!options?.wholeGame && (hasWholeGameParts(current) || hasWholeGameParts(target))) {
     return { current, target, changes: null };
   }
   const changes = restorable(current, target, isDeepStrictEqual);
@@ -412,8 +421,7 @@ export function restore(tx: Transaction, scope: Scope, input: z.infer<typeof Res
   const current = load(tx, project);
   if (current.revisionId !== expectedRevision) throw new RevisionConflict(current);
   const target = load(tx, project, revisionId);
-  if (!options?.wholeGame && (current.layouts.portrait || target.layouts.portrait
-    || current.looks?.length || target.looks?.length)) {
+  if (!options?.wholeGame && (hasWholeGameParts(current) || hasWholeGameParts(target))) {
     throw new WholeGameDisabled('wholeGame is disabled');
   }
   const { scene, changes } = checked(current, () => {

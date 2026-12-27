@@ -9,7 +9,7 @@ import {
   RevisionConflict, RevisionMissing, snapshot, SnapshotCommand, WholeGameDisabled,
 } from '../../../libs/scenaria/revisions/index.ts';
 import {
-  EditCommand, LockError, lookVariantIds, portraitVariantIds,
+  EditCommand, editVariantIds, LockError,
 } from '../../../libs/scenaria/scene/index.ts';
 
 // Only the candidate endpoint may supply a computed registration. Manual
@@ -58,10 +58,9 @@ export function revisionController(db: ReturnType<typeof openDatabase>,
           if (edit.type === 'SelectVariant' && edit.variant && tx.get(
             'SELECT 1 FROM refinements WHERE project=? AND candidate=?', project, edit.variant.id,
           )) throw new RevisionMissing();
-          if ((edit.type === 'SetPortraitLayout' || edit.type === 'SetLook') && edit.variants?.length) {
-            const used = new Set(
-              edit.type === 'SetPortraitLayout' ? portraitVariantIds(edit.layout) : lookVariantIds(edit.look),
-            );
+          if ((edit.type === 'SetPortraitLayout' || edit.type === 'SetLook' || edit.type === 'SetSymbols'
+            || edit.type === 'SetSymbolPicture' || edit.type === 'SetReelWindows') && edit.variants?.length) {
+            const used = new Set(editVariantIds(edit));
             if (edit.variants.some(v => !used.has(v.id))) {
               throw new BadRequestException('Every supplied variant must be referenced by the edit');
             }

@@ -309,16 +309,22 @@ void test('Row 4: schema field coverage — every field of BuiltScene is driven 
     'layouts.portrait.pictures': { kind: 'restored', mutate: t => { t.layouts.portrait!.pictures!.bg = 'bg-land-1'; } },
 
     grid: { kind: 'covered-by-parent' },
-    'grid.columns': { kind: 'refused', mutate: t => { t.grid.columns = 4; } },
-    'grid.rows': { kind: 'refused', mutate: t => { t.grid.rows = 4; } },
+    'grid.columns': { kind: 'restored', mutate: t => {
+      t.grid.columns = 4;
+      t.grid.symbols = Array.from({ length: 12 }, (_, i) => t.grid.symbols[i % t.grid.symbols.length]!);
+    } },
+    'grid.rows': { kind: 'restored', mutate: t => {
+      t.grid.rows = 4;
+      t.grid.symbols = Array.from({ length: 12 }, (_, i) => t.grid.symbols[i % t.grid.symbols.length]!);
+    } },
     'grid.opening': { kind: 'covered-by-parent' },
     'grid.opening.x': { kind: 'restored', mutate: t => { t.grid.opening.x += 2; } },
     'grid.opening.y': { kind: 'restored', mutate: t => { t.grid.opening.y += 2; } },
     'grid.opening.width': { kind: 'restored', mutate: t => { t.grid.opening.width -= 2; } },
     'grid.opening.height': { kind: 'restored', mutate: t => { t.grid.opening.height -= 2; } },
-    'grid.symbols': { kind: 'refused', mutate: t => { t.grid.symbols[0] = t.grid.symbols[1]!; } },
-    'grid.maskId': { kind: 'refused', mutate: t => { delete t.grid.maskId; } },
-    'grid.symbolScale': { kind: 'refused', mutate: t => { t.grid.symbolScale = 0.75; } },
+    'grid.symbols': { kind: 'restored', mutate: t => { t.grid.symbols[0] = t.grid.symbols[1]!; } },
+    'grid.maskId': { kind: 'restored', mutate: t => { delete t.grid.maskId; } },
+    'grid.symbolScale': { kind: 'restored', mutate: t => { t.grid.symbolScale = 0.75; } },
 
     variants: { kind: 'covered-by-parent' },
     'variants[].id': { kind: 'refused', mutate: t => { t.variants.push({ ...t.variants[0]!, id: 'extra-v' }); } },
@@ -344,15 +350,56 @@ void test('Row 4: schema field coverage — every field of BuiltScene is driven 
     'variants[].effects.shadow': { kind: 'refused', mutate: t => { t.variants.find(v => v.effects)!.effects!.shadow = 'other-sh'; } },
     'variants[].effects.glow': { kind: 'refused', mutate: t => { t.variants.find(v => v.effects)!.effects!.glow = 'other-gl'; } },
 
-    symbols: { kind: 'refused', mutate: t => { delete t.symbols; } },
-    'symbols[].id': { kind: 'refused', mutate: t => { t.symbols![0]!.id = 'other_sym'; } },
-    'symbols[].name': { kind: 'refused', mutate: t => { t.symbols![0]!.name = 'Other'; } },
-    'symbols[].assetId': { kind: 'refused', mutate: t => { t.symbols![0]!.assetId = 'other-asset'; } },
-    'symbols[].variantId': { kind: 'refused', mutate: t => { t.symbols![0]!.variantId = 'other-var'; } },
-    'symbols[].shadow': { kind: 'refused', mutate: t => { delete t.symbols![0]!.shadow; } },
-    'symbols[].shadow.assetId': { kind: 'refused', mutate: t => { t.symbols![0]!.shadow!.assetId = 'other-sh'; } },
-    'symbols[].shadow.variantId': { kind: 'refused', mutate: t => { t.symbols![0]!.shadow!.variantId = 'other-sh-v'; } },
-    'symbols[].scale': { kind: 'refused', mutate: t => { t.symbols![0]!.scale = 0.5; } },
+    symbols: { kind: 'restored', mutate: t => {
+      delete t.symbols;
+      t.grid.symbols = Array.from({ length: t.grid.columns * t.grid.rows }, () => 'sun');
+      for (const look of t.looks ?? []) delete look.symbols;
+      const usedAssets = new Set(t.hierarchy.elements.filter(e => 'variantId' in e).map(e => e.assetId));
+      t.variants = t.variants.filter(v => usedAssets.has(v.assetId));
+    } },
+    'symbols[].id': { kind: 'restored', mutate: t => {
+      const oldId = t.symbols![0]!.id;
+      const newId = 'other_sym';
+      t.symbols![0]!.id = newId;
+      t.grid.symbols = t.grid.symbols.map(id => (id === oldId ? newId : id));
+      for (const look of t.looks ?? []) {
+        for (const entry of look.symbols ?? []) if (entry.id === oldId) entry.id = newId;
+      }
+    } },
+    'symbols[].name': { kind: 'restored', mutate: t => { t.symbols![0]!.name = 'Other'; } },
+    'symbols[].assetId': { kind: 'refused', mutate: t => {
+      const oldAsset = t.symbols![0]!.assetId;
+      const newAsset = 'other-asset';
+      t.symbols![0]!.assetId = newAsset;
+      for (const v of t.variants) if (v.assetId === oldAsset) v.assetId = newAsset;
+    } },
+    'symbols[].variantId': { kind: 'restored', mutate: t => {
+      const sym = t.symbols![0]!;
+      const base = t.variants.find(v => v.id === sym.variantId)!;
+      t.variants.push({ ...structuredClone(base), id: 'other-var' });
+      sym.variantId = 'other-var';
+    } },
+    'symbols[].shadow': { kind: 'restored', mutate: t => {
+      const shAsset = t.symbols![0]!.shadow!.assetId;
+      delete t.symbols![0]!.shadow;
+      t.variants = t.variants.filter(v => v.assetId !== shAsset);
+      for (const look of t.looks ?? []) {
+        for (const entry of look.symbols ?? []) delete entry.shadowVariantId;
+      }
+    } },
+    'symbols[].shadow.assetId': { kind: 'refused', mutate: t => {
+      const oldAsset = t.symbols![0]!.shadow!.assetId;
+      const newAsset = 'other-sh';
+      t.symbols![0]!.shadow!.assetId = newAsset;
+      for (const v of t.variants) if (v.assetId === oldAsset) v.assetId = newAsset;
+    } },
+    'symbols[].shadow.variantId': { kind: 'restored', mutate: t => {
+      const sh = t.symbols![0]!.shadow!;
+      const base = t.variants.find(v => v.id === sh.variantId)!;
+      t.variants.push({ ...structuredClone(base), id: 'other-sh-v' });
+      sh.variantId = 'other-sh-v';
+    } },
+    'symbols[].scale': { kind: 'restored', mutate: t => { t.symbols![0]!.scale = 0.5; } },
 
     looks: { kind: 'restored', mutate: t => { delete t.looks; } },
     'looks[].id': { kind: 'restored', mutate: t => { t.looks![0]!.id = 'other-look'; } },
@@ -441,8 +488,6 @@ void test('Row 4: compare and restore refuse every new-part difference except an
   // Now test every non-restorable new-part difference
   const base = wholeGameFixture();
   const nonRestorable: Array<[string, (s: BuiltScene) => void]> = [
-    ['grid.symbolScale changed', s => { s.grid.symbolScale = 0.8; }],
-    ['symbols changed', s => { s.symbols![0]!.scale = 0.9; }],
     ['castBy changed', s => {
       const sh = s.hierarchy.elements.find(e => e.id === 'frame-shadow')!;
       if ('castBy' in sh) sh.castBy = 'bg';
@@ -457,14 +502,6 @@ void test('Row 4: compare and restore refuse every new-part difference except an
       s.layouts.portrait!.placements['host-glow-plain'] = structuredClone(s.layouts.portrait!.placements['host-shadow']!);
       s.layouts.landscape.placements['host-glow-plain'] = structuredClone(s.layouts.landscape.placements['host-shadow']!);
       s.variants.find(v => v.id === 'host-1')!.effects = { shadow: 's', glow: 'g' };
-    }],
-    ['overlay added/removed', s => {
-      const g = s.hierarchy.elements.find(e => e.id === 'reels-group')!;
-      if (g.kind === 'group') g.children = g.children.filter(id => id !== 'overlay');
-      s.hierarchy.elements = s.hierarchy.elements.filter(e => e.id !== 'overlay');
-      delete s.layouts.landscape.placements['overlay'];
-      delete s.layouts.portrait!.placements['overlay'];
-      s.variants = s.variants.filter(v => v.id !== 'overlay-1');
     }],
     ['SelectVariant on piece with portrait/look picture', s => {
       const v = structuredClone(s.variants.find(x => x.id === 'bg-land-1')!);
@@ -503,7 +540,8 @@ void test('Row 4: compare and restore refuse every new-part difference except an
   // Verify DB compareRevision and restore refuse a stored non-restorable revision without mutating DB
   const badTarget = structuredClone(restored.scene);
   badTarget.revisionId = 'bad-db-target';
-  badTarget.grid.symbolScale = 0.5;
+  const sh = badTarget.hierarchy.elements.find(e => e.id === 'frame-shadow')!;
+  if ('castBy' in sh) sh.castBy = 'bg';
   db.write(tx => {
     tx.run('INSERT INTO scene_revisions(scene, id, document) VALUES (?, ?, ?)',
       project.sceneId, badTarget.revisionId, JSON.stringify(badTarget));
