@@ -122,6 +122,8 @@ test('carousel rows keep their text on one line and apart in the shipped typefac
           return fits ? [] : [row.textContent];
         }));
       expect(faults, `${slide.tab} at ${width}px`).toEqual([]);
+      // Two layers and three measurements. Phones hide this column.
+      if (slide.tab === 'Arrange' && width > 640) await expect(page.locator('.car-slide.on .scn-field')).toHaveCount(5);
     }
   }
 });
