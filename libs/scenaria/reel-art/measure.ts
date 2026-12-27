@@ -18,13 +18,16 @@ export function measureOpening(
   opening: Region,
   size: Dimensions,
   columns: number,
-  rows = 3,
+  rows: number,
   limits: ReelLimits = reelLimits,
 ): OpeningMeasurement {
   const min = minOpeningSize(size, columns, limits);
   const widthShare = opening.width / size.width;
   const heightShare = opening.height / size.height;
-  const tooSmall = opening.width < min.width || opening.height < min.height;
+  const isUpright = size.height > size.width;
+  const tooSmall = isUpright
+    ? opening.width < min.width
+    : opening.width < min.width || opening.height < min.height;
 
   const scale1080 = Math.min(
     limits.referenceDesktopScreen.width / size.width,
@@ -62,19 +65,14 @@ export type OpenShareMeasurement = {
   phoneWindowHeight: number;
 };
 
-/** Measure how open a window is relative to its cell and on a 390 px wide phone. */
-export function measureOpenShare(
-  settings: ReelWindowSettings,
-  limits: ReelLimits = reelLimits,
+function shareReport(
+  widthShare: number,
+  heightShare: number,
+  cellW: number,
+  cellH: number,
+  columns: number,
+  limits: ReelLimits,
 ): OpenShareMeasurement {
-  const { mode, opening, columns, rows, gapX, gapY } = settings;
-  const cellW = opening.width / columns;
-  const cellH = opening.height / rows;
-  const winW = mode === 'single' ? cellW : Math.max(0, cellW - Math.max(0, gapX));
-  const winH = mode === 'single' ? cellH : Math.max(0, cellH - Math.max(0, gapY));
-  const widthShare = cellW > 0 ? winW / cellW : 0;
-  const heightShare = cellH > 0 ? winH / cellH : 0;
-
   const tooNarrow = widthShare < limits.minWindowWidthShare;
   const tooShort = heightShare < limits.minWindowHeightShare;
   const phoneCellWidth = (limits.phoneWidth * limits.uprightWidthShare) / columns;
@@ -93,12 +91,47 @@ export function measureOpenShare(
   };
 }
 
-/** Measure how much of a grid's opening is covered by an arbitrary (e.g. hand-painted) mask. */
-export function measureMask(mask: Uint8Array, size: Dimensions, grid: Pick<Grid, 'opening'>) {
+/** Measure how open a window is relative to its cell and on a 390 px wide phone. */
+export function measureOpenShare(
+  settings: ReelWindowSettings,
+  limits: ReelLimits = reelLimits,
+): OpenShareMeasurement {
+  const { mode, opening, columns, rows, gapX, gapY } = settings;
+  const cellW = opening.width / columns;
+  const cellH = opening.height / rows;
+  if (mode === 'single') {
+    const winW = Math.max(0, opening.width - Math.max(0, gapX));
+    const winH = Math.max(0, opening.height - Math.max(0, gapY));
+    const widthShare = opening.width > 0 ? winW / opening.width : 0;
+    const heightShare = opening.height > 0 ? winH / opening.height : 0;
+    return shareReport(widthShare, heightShare, cellW, cellH, columns, limits);
+  }
+  const winW = Math.max(0, cellW - Math.max(0, gapX));
+  const winH = Math.max(0, cellH - Math.max(0, gapY));
+  const widthShare = cellW > 0 ? winW / cellW : 0;
+  const heightShare = cellH > 0 ? winH / cellH : 0;
+  return shareReport(widthShare, heightShare, cellW, cellH, columns, limits);
+}
+
+export type MaskMeasurement = OpenShareMeasurement & {
+  pixels: number;
+  coverageShare: number;
+};
+
+/**
+ * Measure an arbitrary (e.g. hand-painted) mask: overall area coverage plus
+ * per-cell width/height open shares, warning state, and 390 px phone sizes.
+ */
+export function measureMask(
+  mask: Uint8Array,
+  size: Dimensions,
+  grid: Pick<Grid, 'opening' | 'columns' | 'rows'>,
+  limits: ReelLimits = reelLimits,
+): MaskMeasurement {
   if (mask.length !== size.width * size.height) {
     throw new RangeError('Expected one mask value for each pixel');
   }
-  const { opening } = grid;
+  const { opening, columns, rows } = grid;
   const x0 = Math.max(0, opening.x);
   const y0 = Math.max(0, opening.y);
   const x1 = Math.min(size.width, opening.x + opening.width);
@@ -111,7 +144,61 @@ export function measureMask(mask: Uint8Array, size: Dimensions, grid: Pick<Grid,
       covered += mask[y * size.width + x]! / 255;
     }
   }
+
+  let minWidthShare = 1;
+  let minHeightShare = 1;
+  for (let row = 0; row < rows; row++) {
+    const cy0 = Math.max(0, Math.round(opening.y + (row * opening.height) / rows));
+    const cy1 = Math.min(size.height, Math.round(opening.y + ((row + 1) * opening.height) / rows));
+    for (let col = 0; col < columns; col++) {
+      const cx0 = Math.max(0, Math.round(opening.x + (col * opening.width) / columns));
+      const cx1 = Math.min(size.width, Math.round(opening.x + ((col + 1) * opening.width) / columns));
+      const cw = cx1 - cx0;
+      const ch = cy1 - cy0;
+      if (cw <= 0 || ch <= 0) {
+        minWidthShare = 0;
+        minHeightShare = 0;
+        continue;
+      }
+      let rowOpenSum = 0;
+      let activeRows = 0;
+      for (let y = cy0; y < cy1; y++) {
+        let open = 0;
+        for (let x = cx0; x < cx1; x++) {
+          if (mask[y * size.width + x]! >= 128) open++;
+        }
+        if (open > 0) {
+          rowOpenSum += open / cw;
+          activeRows++;
+        }
+      }
+      let colOpenSum = 0;
+      let activeCols = 0;
+      for (let x = cx0; x < cx1; x++) {
+        let open = 0;
+        for (let y = cy0; y < cy1; y++) {
+          if (mask[y * size.width + x]! >= 128) open++;
+        }
+        if (open > 0) {
+          colOpenSum += open / ch;
+          activeCols++;
+        }
+      }
+      minWidthShare = Math.min(minWidthShare, activeRows > 0 ? rowOpenSum / activeRows : 0);
+      minHeightShare = Math.min(minHeightShare, activeCols > 0 ? colOpenSum / activeCols : 0);
+    }
+  }
+
+  const report = shareReport(
+    minWidthShare,
+    minHeightShare,
+    opening.width / columns,
+    opening.height / rows,
+    columns,
+    limits,
+  );
   return {
+    ...report,
     pixels: total,
     coverageShare: total > 0 ? covered / total : 0,
   };

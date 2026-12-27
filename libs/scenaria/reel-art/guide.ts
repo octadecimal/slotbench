@@ -5,6 +5,7 @@ export type ConceptGuideResult = {
   rgba: Uint8Array;
   size: Dimensions;
   opening: Region;
+  windows: Region[];
   columns: number;
   rows: number;
 };
@@ -33,15 +34,44 @@ function fillRect(
   }
 }
 
-function clampOpening(size: Dimensions, columns: number, requested: Region | undefined, limits: ReelLimits): Region {
-  const min = minOpeningSize(size, columns, limits);
+function defaultOpeningSize(
+  size: Dimensions,
+  columns: number,
+  rows: number,
+  limits: ReelLimits,
+): Dimensions {
   const isUpright = size.height > size.width;
-  const defaultWidth = Math.round(
-    size.width * (isUpright ? limits.uprightWidthShare : limits.defaultOpeningWidthShare),
-  );
-  const defaultHeight = Math.round(size.height * limits.defaultOpeningHeightShare);
-  const width = Math.min(size.width, Math.max(min.width, requested?.width ?? defaultWidth));
-  const height = Math.min(size.height, Math.max(min.height, requested?.height ?? defaultHeight));
+  if (!isUpright) {
+    return {
+      width: Math.round(size.width * limits.defaultOpeningWidthShare),
+      height: Math.round(size.height * limits.defaultOpeningHeightShare),
+    };
+  }
+  const landscapeMin = minOpeningSize(limits.landscapeConcept, columns, limits);
+  const landscapeCellW = landscapeMin.width / columns;
+  const landscapeCellH = landscapeMin.height / rows;
+  const cellAspect = landscapeCellH / landscapeCellW;
+  let width = Math.round(size.width * limits.uprightWidthShare);
+  let height = Math.round((width / columns) * cellAspect * rows);
+  if (height > size.height) {
+    const scale = size.height / height;
+    width = Math.max(columns, Math.floor(width * scale));
+    height = size.height;
+  }
+  return { width, height };
+}
+
+function clampOpening(
+  size: Dimensions,
+  columns: number,
+  rows: number,
+  requested: Region | undefined,
+  limits: ReelLimits,
+): Region {
+  const min = minOpeningSize(size, columns, limits);
+  const def = defaultOpeningSize(size, columns, rows, limits);
+  const width = Math.min(size.width, Math.max(min.width, requested?.width ?? def.width));
+  const height = Math.min(size.height, Math.max(min.height, requested?.height ?? def.height));
   const rawX = requested ? requested.x + Math.round((requested.width - width) / 2) : Math.round((size.width - width) / 2);
   const rawY = requested ? requested.y + Math.round((requested.height - height) / 2) : Math.round((size.height - height) / 2);
   return {
@@ -54,7 +84,7 @@ function clampOpening(size: Dimensions, columns: number, requested: Region | und
 
 /**
  * Draw a pure RGBA concept guide holding only the reel panel and grid lines,
- * with an opening of at least the starting size.
+ * with an opening of at least the starting size, returning the opening and each cell window.
  */
 export function drawConceptGuide({
   size,
@@ -77,7 +107,7 @@ export function drawConceptGuide({
   lineColor?: Rgb;
   lineWidth?: number;
 }): ConceptGuideResult {
-  const box = clampOpening(size, columns, opening, limits);
+  const box = clampOpening(size, columns, rows, opening, limits);
   const rgba = new Uint8Array(size.width * size.height * 4);
   fillRect(rgba, size, { x: 0, y: 0, width: size.width, height: size.height }, backgroundColor);
   fillRect(rgba, size, box, panelColor);
@@ -94,5 +124,16 @@ export function drawConceptGuide({
     fillRect(rgba, size, { x: box.x, y: Math.max(0, y), width: box.width, height: stroke }, lineColor);
   }
 
-  return { rgba, size, opening: box, columns, rows };
+  const windows: Region[] = [];
+  for (let row = 0; row < rows; row++) {
+    const y0 = Math.round(box.y + (row * box.height) / rows);
+    const y1 = Math.round(box.y + ((row + 1) * box.height) / rows);
+    for (let col = 0; col < columns; col++) {
+      const x0 = Math.round(box.x + (col * box.width) / columns);
+      const x1 = Math.round(box.x + ((col + 1) * box.width) / columns);
+      windows.push({ x: x0, y: y0, width: Math.max(1, x1 - x0), height: Math.max(1, y1 - y0) });
+    }
+  }
+
+  return { rgba, size, opening: box, windows, columns, rows };
 }

@@ -288,14 +288,17 @@ void test('measureWindows handles nothing below the bottom row by keeping even r
 void test('measureOpening and measureOpenShare match the plan thresholds and 390px phone sizes', () => {
   const size = reelLimits.landscapeConcept; // 1152 x 672
   // 55% width = 634, 58% height = 390 -> cell ~127 x 130
-  const ok = measureOpening({ x: 259, y: 141, width: 634, height: 390 }, size, 5);
+  const ok = measureOpening({ x: 259, y: 141, width: 634, height: 390 }, size, 5, 3);
   assert.equal(ok.tooSmall, false);
   assert.ok(Math.round(ok.conceptCell.width) === 127);
   assert.ok(Math.round(ok.conceptCell.height) === 130);
+  assert.ok(Math.round(ok.desktop1080Cell.width) >= 200);
+  assert.ok(Math.round(ok.phoneSidewaysCellWidth) === 74 || Math.round(ok.phoneSidewaysCellWidth) === 73);
 
   // Pond-like opening: 39% width, 52% height -> tooSmall
-  const pond = measureOpening({ x: 350, y: 160, width: 450, height: 350 }, size, 5);
+  const pond = measureOpening({ x: 350, y: 160, width: 450, height: 350 }, size, 5, 3);
   assert.equal(pond.tooSmall, true);
+  assert.equal(Math.round(pond.heightShare * 100), 52);
 
   // Open share: 80% of a 5x3 cell on a 390px phone -> cell ~72, window ~57
   const narrow = measureOpenShare({
@@ -373,4 +376,211 @@ void test('drawSymbolShadow keeps the symbol size and softens and shifts its alp
   // Soft edge outside the shifted square has partial alpha
   const edgeIdx = ((20 + 6 - 3) * size.width + (32 + 4)) * 4;
   assert.ok(shadow[edgeIdx + 3]! > 0 && shadow[edgeIdx + 3]! < shadow[centerIdx + 3]!);
+});
+
+void test('guide draws background, panel, and grid lines and returns window rectangles', () => {
+  const size = reelLimits.landscapeConcept;
+  const guide = drawConceptGuide({ size, columns: 5, rows: 3 });
+  assert.equal(guide.windows.length, 15);
+
+  const px = (x: number, y: number) => {
+    const i = (y * size.width + x) * 4;
+    return [guide.rgba[i], guide.rgba[i + 1], guide.rgba[i + 2], guide.rgba[i + 3]];
+  };
+  // Outside opening -> backgroundColor [36, 36, 40]
+  assert.deepEqual(px(10, 10), [36, 36, 40, 255]);
+  // Inside cell center -> panelColor [22, 22, 28]
+  const cell = guide.windows[0]!;
+  assert.deepEqual(px(Math.round(cell.x + cell.width / 2), Math.round(cell.y + cell.height / 2)), [22, 22, 28, 255]);
+  // On opening border / grid divider -> lineColor [220, 220, 230]
+  assert.deepEqual(px(guide.opening.x, guide.opening.y + 10), [220, 220, 230, 255]);
+});
+
+void test('upright guide keeps landscape cell proportions at 92% width without 58% height warning', () => {
+  const size = reelLimits.uprightConcept; // 672 x 1152
+  for (const [columns, rows, expectedHeight] of [[5, 3, 380], [6, 5, 380], [3, 3, 634]] as const) {
+    const guide = drawConceptGuide({ size, columns, rows });
+    assert.equal(guide.opening.width, minOpeningSize(size, columns).width);
+    assert.ok(
+      Math.abs(guide.opening.height - expectedHeight) <= 3,
+      `${columns}x${rows} upright height ${guide.opening.height} near ${expectedHeight}`,
+    );
+    const measured = measureOpening(guide.opening, size, columns, rows);
+    assert.equal(measured.tooSmall, false);
+  }
+});
+
+void test('minOpeningSize rounds up so 3 columns of 1152 is at least 33%', () => {
+  const min = minOpeningSize(reelLimits.landscapeConcept, 3);
+  assert.ok(min.width >= reelLimits.landscapeConcept.width * 0.33);
+  assert.equal(min.width, 381);
+});
+
+void test('measureWindows rejects gradients, stray pixels, and 70px bars, and measures opaque frames', () => {
+  const size = { width: 600, height: 400 };
+  const opening = { x: 100, y: 50, width: 400, height: 300 };
+
+  // 1. Left-to-right gradient on plain opaque panel -> fallback (not cells)
+  const gradX = new Uint8Array(size.width * size.height * 4);
+  for (let y = 0; y < size.height; y++) {
+    for (let x = 0; x < size.width; x++) {
+      const i = (y * size.width + x) * 4;
+      const v = Math.round(20 + (x / size.width) * 40);
+      gradX[i] = v; gradX[i + 1] = v; gradX[i + 2] = v; gradX[i + 3] = 255;
+    }
+  }
+  assert.equal(measureWindows({ rgba: gradX, size, opening, columns: 5, rows: 3 }).measured, false);
+
+  // 2. Top-to-bottom gradient -> fallback
+  const gradY = new Uint8Array(size.width * size.height * 4);
+  for (let y = 0; y < size.height; y++) {
+    for (let x = 0; x < size.width; x++) {
+      const i = (y * size.width + x) * 4;
+      const v = Math.round(20 + (y / size.height) * 40);
+      gradY[i] = v; gradY[i + 1] = v; gradY[i + 2] = v; gradY[i + 3] = 255;
+    }
+  }
+  assert.equal(measureWindows({ rgba: gradY, size, opening, columns: 5, rows: 3 }).measured, false);
+
+  // 3. Opaque frame with one stray transparent pixel -> fallback
+  const strayAlpha = new Uint8Array(gradX.length).fill(255);
+  strayAlpha[(100 * size.width + 200) * 4 + 3] = 0;
+  assert.equal(measureWindows({ rgba: strayAlpha, size, opening, columns: 5, rows: 3 }).measured, false);
+
+  // 4. Dark bars as dark as openings + one bright pixel -> fallback
+  const oneBright = new Uint8Array(size.width * size.height * 4);
+  for (let i = 0; i < oneBright.length; i += 4) {
+    oneBright[i] = 18; oneBright[i + 1] = 16; oneBright[i + 2] = 22; oneBright[i + 3] = 255;
+  }
+  oneBright[(120 * size.width + 180) * 4] = 255;
+  oneBright[(120 * size.width + 180) * 4 + 1] = 255;
+  oneBright[(120 * size.width + 180) * 4 + 2] = 255;
+  assert.equal(measureWindows({ rgba: oneBright, size, opening, columns: 5, rows: 3 }).measured, false);
+
+  // 5. Transparent openings with 70 px bars in 80 px cells -> fallback (raw bars leave < 20%)
+  const thickBars = makeFrameCutout(size, opening, 5, 3, 70);
+  assert.equal(measureWindows({ rgba: thickBars, size, opening, columns: 5, rows: 3 }).measured, false);
+
+  // 6. Opaque frame with dark 10 px bars on lighter openings -> measured: true, ~10 px gaps
+  const opaqueDarkBars = makeFrameCutout(size, opening, 5, 3, 10);
+  for (let i = 0; i < opaqueDarkBars.length; i += 4) {
+    if (opaqueDarkBars[i + 3] === 0) {
+      opaqueDarkBars[i] = 180; opaqueDarkBars[i + 1] = 170; opaqueDarkBars[i + 2] = 160; opaqueDarkBars[i + 3] = 255;
+    } else {
+      opaqueDarkBars[i] = 20; opaqueDarkBars[i + 1] = 18; opaqueDarkBars[i + 2] = 24; opaqueDarkBars[i + 3] = 255;
+    }
+  }
+  const resOpaque = measureWindows({ rgba: opaqueDarkBars, size, opening, columns: 5, rows: 3 });
+  assert.equal(resOpaque.measured, true);
+  assert.equal(resOpaque.settings.mode, 'cells');
+  assert.ok(Math.abs(resOpaque.settings.gapX - 10) <= 2);
+  assert.ok(Math.abs(resOpaque.settings.gapY - 10) <= 2);
+});
+
+void test('column-only bars have no false cuts between rows and touching cells match single', () => {
+  const size = { width: 600, height: 400 };
+  const opening = { x: 100, y: 50, width: 400, height: 300 };
+  // Frame with 10 px column bars and no row bars (gapY = 0)
+  const colOnlyMask = drawReelMask({
+    mode: 'cells',
+    opening,
+    columns: 5,
+    rows: 3,
+    gapX: 10,
+    gapY: 0,
+    radius: 8,
+  }, size);
+  // Row boundary at y = 150 inside column 0 (x = 140) must stay 255 (no notches or seams)
+  for (let y = 146; y <= 154; y++) {
+    assert.equal(colOnlyMask[y * size.width + 140], 255, `y=${y} should be open`);
+    assert.equal(colOnlyMask[y * size.width + 107], 255, `near col edge y=${y} should be open`);
+  }
+  const colOnlyOverlay = drawReelOverlay({
+    mode: 'cells',
+    opening,
+    columns: 5,
+    rows: 3,
+    gapX: 10,
+    gapY: 0,
+    radius: 8,
+  }, size, { darkness: 0.7, softness: 0.5, reach: 10 });
+  assert.equal(colOnlyOverlay[(150 * size.width + 140) * 4 + 3], 0);
+
+  // Touching cells with gap 0 and radius 0 must equal single mode pixel-for-pixel
+  const nonDivOpening = { x: 67, y: 43, width: 503, height: 301 };
+  const mSingle = drawReelMask({ mode: 'single', opening: nonDivOpening, columns: 5, rows: 3, gapX: 0, gapY: 0, radius: 0 }, { width: 640, height: 400 });
+  const mCells = drawReelMask({ mode: 'cells', opening: nonDivOpening, columns: 5, rows: 3, gapX: 0, gapY: 0, radius: 0 }, { width: 640, height: 400 });
+  assert.deepEqual(mCells, mSingle);
+});
+
+void test('measureOpenShare handles single mode with gap and measureMask reports per-cell openness', () => {
+  const share = measureOpenShare({
+    mode: 'single',
+    opening: { x: 100, y: 50, width: 400, height: 300 },
+    columns: 5,
+    rows: 3,
+    gapX: 200,
+    gapY: 0,
+    radius: 0,
+  });
+  assert.equal(share.widthShare, 0.5);
+  assert.equal(share.warns, true);
+
+  // Hand-painted mask covering 60% of each cell's width
+  const size = { width: 320, height: 200 };
+  const opening = { x: 40, y: 30, width: 250, height: 150 };
+  const grid = makeGrid(5, 3, opening);
+  const mask = new Uint8Array(size.width * size.height);
+  for (let col = 0; col < 5; col++) {
+    const x0 = opening.x + col * 50 + 10;
+    const x1 = x0 + 30; // 30 / 50 = 60%
+    for (let y = opening.y; y < opening.y + opening.height; y++) {
+      for (let x = x0; x < x1; x++) mask[y * size.width + x] = 255;
+    }
+  }
+  const measured = measureMask(mask, size, grid);
+  assert.ok(Math.abs(measured.widthShare - 0.6) < 0.02);
+  assert.equal(measured.heightShare, 1);
+  assert.equal(measured.warns, true);
+  assert.ok(measured.phoneWindowWidth < 45);
+});
+
+void test('overlay softness transitions continuously near 0 without jumping', () => {
+  const size = { width: 200, height: 200 };
+  const settings: ReelWindowSettings = {
+    mode: 'single',
+    opening: { x: 20, y: 20, width: 160, height: 160 },
+    columns: 1,
+    rows: 1,
+    gapX: 0,
+    gapY: 0,
+    radius: 0,
+  };
+  const alphaAt = (softness: number, inwardPx: number) => {
+    const overlay = drawReelOverlay(settings, size, { darkness: 1, softness, reach: 20 });
+    return overlay[((20 + inwardPx) * size.width + 100) * 4 + 3]!;
+  };
+  // At softness 0, all pixels in [0, 19] are 255.
+  assert.equal(alphaAt(0, 10), 255);
+  // At softness 0.01, solidWidth = 19.8 so inward 10 is still 255 (no jump!).
+  assert.equal(alphaAt(0.01, 10), 255);
+  // At softness 0.5, solidWidth = 10 so inward 5 is 255, inward 15 is ~128, inward 19 is small.
+  assert.equal(alphaAt(0.5, 5), 255);
+  assert.ok(alphaAt(0.5, 15) > 90 && alphaAt(0.5, 15) < 160);
+  assert.ok(alphaAt(0.5, 19) > 0 && alphaAt(0.5, 19) < 40);
+});
+
+void test('sub-pixel tiny window scales coverage by real width instead of drawing 128', () => {
+  const size = { width: 100, height: 100 };
+  const mask = drawReelMask({
+    mode: 'cells',
+    opening: { x: 10, y: 10, width: 50, height: 60 },
+    columns: 5,
+    rows: 3,
+    gapX: 9.999, // window width = 0.001
+    gapY: 0,
+    radius: 0,
+  }, size);
+  const maxVal = mask.reduce((m, v) => Math.max(m, v), 0);
+  assert.ok(maxVal <= 1, `expected sub-pixel window coverage <= 1, got ${maxVal}`);
 });
