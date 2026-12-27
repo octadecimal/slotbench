@@ -43,7 +43,7 @@ try {
         const height = await page.evaluate(() => document.documentElement.scrollHeight);
         const boxes = excludePictures
           ? await page.evaluate(() =>
-              [...document.querySelectorAll(".card .pic, .player .screen")].map((element) => {
+              [...document.querySelectorAll(".card .pic, .player video")].map((element) => {
                 const rect = element.getBoundingClientRect();
                 return {
                   x: Math.floor(rect.left + scrollX),
@@ -62,8 +62,23 @@ try {
         await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
         for (const id of ["", ...PRODUCTS]) {
           const name = (id || "home") + "-" + width;
-          const expected = await capture(mockup.url + "/" + (id ? id + ".html" : ""), "mockup-" + name, false);
+          const expected = await capture(mockup.url + "/" + (id ? id + ".html" : ""), "mockup-" + name, width === 390);
           const actual = await capture(built.url + "/" + id, "built-" + name, width === 390);
+          const boxesMatch =
+            expected.boxes.length === actual.boxes.length &&
+            expected.boxes.every((box, index) => {
+              const other = actual.boxes[index]!;
+              return (
+                Math.abs(box.x - other.x) <= 1 &&
+                Math.abs(box.y - other.y) <= 1 &&
+                Math.abs(box.w - other.w) <= 1 &&
+                Math.abs(box.h - other.h) <= 1
+              );
+            });
+          if (!boxesMatch) {
+            console.error(name + ": picture rectangles differ from mockup", expected.boxes, actual.boxes);
+            failed = true;
+          }
           const result = await page.evaluate(
             async ([aData, bData, ignoreBoxes]) => {
               const [a, b] = await Promise.all(
@@ -109,7 +124,7 @@ try {
                 image: canvas.toDataURL("image/png").split(",")[1]!,
               };
             },
-            [expected.image, actual.image, actual.boxes] as const,
+            [expected.image, actual.image, expected.boxes] as const,
           );
 
           writeFileSync(join(output, "diff-" + name + ".png"), Buffer.from(result.image, "base64"));

@@ -475,6 +475,7 @@ test("home page cards request phone posters at 390 and wide posters at 1440", as
       const pathname = new URL(request.url()).pathname;
       if (pathname.startsWith("/posters/")) posters.push(pathname);
     };
+    await page.goto("about:blank");
     await page.setViewportSize({ width, height: 900 });
     page.on("request", onRequest);
     await page.goto(site.url + "/");
@@ -485,6 +486,95 @@ test("home page cards request phone posters at 390 and wide posters at 1440", as
       ["animatica", "emotiona", "mechanaria", "scenaria"].map((id) => `/posters/${id}${suffix}`),
     );
   }
+});
+
+test("turning before first load picks the new size; turning after keeps the choice across retry and restore, and poster stays visible", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "Chromium exercises media, poster visibility, and lifecycle cases.");
+
+  // 1. Turning before the clip is first needed picks the size at that moment.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const beforeTurnClips: string[] = [];
+  page.on("request", (request) => {
+    const pathname = new URL(request.url()).pathname;
+    if (pathname.endsWith(".mp4")) beforeTurnClips.push(pathname);
+  });
+  await page.goto(site.url + "/emotiona");
+  expect(beforeTurnClips).toEqual([]);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole("button", { name: "Play" }).click();
+  await expect(page.locator("video")).toHaveClass("painted");
+  expect(beforeTurnClips).toEqual(["/clips/emotiona.mp4"]);
+
+  // 2. Boundary widths: 699 gets phone, 700 gets wide.
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  for (const [width, expectedClip] of [[699, "/clips/emotiona-phone.mp4"], [700, "/clips/emotiona.mp4"]] as const) {
+    const seen: string[] = [];
+    const listener = (request: import("@playwright/test").Request) => {
+      const pathname = new URL(request.url()).pathname;
+      if (pathname.endsWith(".mp4")) seen.push(pathname);
+    };
+    await page.setViewportSize({ width, height: 900 });
+    page.on("request", listener);
+    await page.goto(site.url + "/emotiona");
+    await expect(page.locator("video")).toHaveClass("painted");
+    page.off("request", listener);
+    expect(seen, `width ${width}`).toEqual([expectedClip]);
+  }
+
+  // 3. After first choice, turning + failed load retry + page restore still ask for the same file,
+  //    and the poster remains visibly rendered while loading and after failure.
+  let mode: "hold" | "abort" | "allow" = "hold";
+  let releaseHold = () => {};
+  const held = new Promise<void>((resolve) => { releaseHold = resolve; });
+  const clipRequests: string[] = [];
+  await page.route("**/clips/*.mp4", async (route) => {
+    clipRequests.push(new URL(route.request().url()).pathname);
+    if (mode === "hold") {
+      await held;
+      await route.abort();
+    } else if (mode === "abort") {
+      await route.abort();
+    } else {
+      await route.continue();
+    }
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(site.url + "/emotiona");
+
+  const poster = page.locator(".screen .poster img");
+  const video = page.locator("video");
+  await expect(poster).toBeVisible();
+  expect(await poster.evaluate((img) => img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0)).toBe(true);
+  await expect(video).toHaveCSS("opacity", "0");
+  const screenWhileLoading = await page.locator(".screen").screenshot();
+  expect(screenWhileLoading.byteLength).toBeGreaterThan(1000);
+
+  // Let the load fail and verify the poster remains visibly rendered.
+  mode = "abort";
+  releaseHold();
+  await expect(page.getByRole("button", { name: "Play" })).toBeVisible();
+  await expect(video).toHaveCSS("opacity", "0");
+  await expect(poster).toBeVisible();
+  const screenAfterFail = await page.locator(".screen").screenshot();
+  expect(screenAfterFail.equals(screenWhileLoading)).toBe(true);
+
+  // Turn to wide after the phone clip was chosen, then retry: still asks for the phone clip.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  mode = "allow";
+  await page.getByRole("button", { name: "Play" }).click();
+  await expect(video).toHaveClass("painted");
+  await expect(video).toHaveCSS("opacity", "1");
+
+  // Page restore (pagehide -> pageshow) still asks for the phone clip.
+  await page.evaluate(() => { dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })); });
+  await page.evaluate(() => { dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })); });
+  await expect(video).toHaveClass("painted");
+  expect(clipRequests).toEqual([
+    "/clips/emotiona-phone.mp4",
+    "/clips/emotiona-phone.mp4",
+    "/clips/emotiona-phone.mp4",
+  ]);
 });
 
 test("selections made during loading survive, fetch retries and play retries reuse the clip", async ({ page, browserName }) => {

@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { chromium } from "@playwright/test";
@@ -108,9 +108,13 @@ async function recordProduct(
   const suffix = size === "phone" ? "-phone" : "";
   const clipPath = join(outDir, "clips", `${product.id}${suffix}.mp4`);
   const posterPath = join(outDir, "posters", `${product.id}${suffix}.jpg`);
+  const tmpClipPath = `${clipPath}.tmp.mp4`;
+  const tmpPosterPath = `${posterPath}.tmp.jpg`;
 
   mkdirSync(join(outDir, "clips"), { recursive: true });
   mkdirSync(join(outDir, "posters"), { recursive: true });
+  rmSync(tmpClipPath, { force: true });
+  rmSync(tmpPosterPath, { force: true });
 
   const browser = await chromium.launch();
   try {
@@ -118,8 +122,10 @@ async function recordProduct(
       viewport: spec.viewport,
       deviceScaleFactor: spec.scale,
       reducedMotion: "no-preference",
+      serviceWorkers: "block",
     });
 
+    await context.routeWebSocket("**/*", (ws) => ws.close());
     await context.route("**/*", (route) => {
       const request = route.request();
       const url = request.url();
@@ -131,6 +137,27 @@ async function recordProduct(
         return route.abort();
       }
       return route.continue();
+    });
+
+    const state: { ffmpegFailure: Error | null; leakedRequest: string | null } = {
+      ffmpegFailure: null,
+      leakedRequest: null,
+    };
+    context.on("request", (request) => {
+      const url = request.url();
+      if (url.includes("static.cloudflareinsights.com") || url.includes("/cdn-cgi/")) {
+        state.leakedRequest ??= `${request.method()} ${url}`;
+      }
+    });
+    context.on("requestfinished", (request) => {
+      const url = request.url();
+      if (
+        (request.method() !== "GET" && request.method() !== "HEAD") ||
+        url.includes("static.cloudflareinsights.com") ||
+        url.includes("/cdn-cgi/")
+      ) {
+        state.leakedRequest ??= `completed ${request.method()} ${url}`;
+      }
     });
 
     // Prevent the carousel's 5.2 s auto-advance timer from switching scenes mid-capture.
@@ -154,7 +181,13 @@ async function recordProduct(
     }
 
     await page.waitForSelector(".sign-in-carousel [role=tab]", { timeout: 15_000 });
-    await page.evaluate(() => document.fonts.ready);
+    const fontErrors = await page.evaluate(async () => {
+      await document.fonts.ready;
+      return [...document.fonts].filter((font) => font.status === "error").map((font) => font.family);
+    });
+    if (fontErrors.length) {
+      throw new Error(`${product.id}: failed to load fonts: ${fontErrors.join(", ")}`);
+    }
 
     const tabs = page.locator(".sign-in-carousel [role=tab]");
     const tabCount = await tabs.count();
@@ -188,24 +221,74 @@ async function recordProduct(
       "-preset", "slow",
       "-movflags", "+faststart",
       "-an",
-      clipPath,
+      tmpClipPath,
     ]);
 
+    void done.catch((error: unknown) => {
+      state.ffmpegFailure = error instanceof Error ? error : new Error(String(error));
+    });
+
+    const sceneMs = SCENE_SECONDS * 1000;
+    const expectedFrames = product.scenes * FRAMES_PER_SCENE;
+    let writtenFrames = 0;
+
+    const assertActiveScene = async (sceneIndex: number) => {
+      const selected = await tabs.nth(sceneIndex).getAttribute("aria-selected");
+      if (selected !== "true") {
+        throw new Error(`${product.id}: tab ${sceneIndex} was not selected after click`);
+      }
+      const activeSlide = await page
+        .locator(".car-stage .car-slide")
+        .nth(sceneIndex)
+        .evaluate((element) => element.classList.contains("on"));
+      if (!activeSlide) {
+        throw new Error(`${product.id}: slide ${sceneIndex} did not become active`);
+      }
+      const animationCount = await page.evaluate(() => document.getAnimations().length);
+      if (animationCount === 0) {
+        throw new Error(`${product.id}: no animations found on slide ${sceneIndex}`);
+      }
+    };
+
     try {
+      // Prime the last scene at its end so scene 0 arrives from the finished last scene (loop).
+      await tabs.nth(product.scenes - 1).click();
+      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+      await assertActiveScene(product.scenes - 1);
+      await page.evaluate((endTime) => {
+        for (const animation of document.getAnimations()) {
+          animation.pause();
+          animation.currentTime = endTime;
+        }
+      }, sceneMs);
+
       for (let scene = 0; scene < product.scenes; scene += 1) {
+        await page.evaluate(() => {
+          const prior = new Set(document.getAnimations());
+          Reflect.set(window, "__priorAnimations", prior);
+        });
         await tabs.nth(scene).click();
         await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+        await assertActiveScene(scene);
 
         for (let frame = 0; frame < FRAMES_PER_SCENE; frame += 1) {
+          if (state.ffmpegFailure) throw state.ffmpegFailure;
+          if (state.leakedRequest) throw new Error(`${product.id}: blocked request escaped: ${state.leakedRequest}`);
           const timeMs = (frame / FPS) * 1000;
-          await page.evaluate((targetTime) => {
-            for (const animation of document.getAnimations()) {
-              animation.pause();
-              animation.currentTime = targetTime;
-            }
-          }, timeMs);
+          await page.evaluate(
+            ({ targetTime, offsetMs }) => {
+              const prior: unknown = Reflect.get(window, "__priorAnimations");
+              const previous = prior instanceof Set ? prior : null;
+              for (const animation of document.getAnimations()) {
+                animation.pause();
+                animation.currentTime = previous?.has(animation) ? offsetMs + targetTime : targetTime;
+              }
+            },
+            { targetTime: timeMs, offsetMs: sceneMs },
+          );
           const png = await stage.screenshot({ type: "png", animations: "allow" });
-          await writeFrame(child.stdin, png);
+          await Promise.race([writeFrame(child.stdin, png), done]);
+          writtenFrames += 1;
         }
       }
     } finally {
@@ -213,20 +296,32 @@ async function recordProduct(
     }
 
     await done;
+    if (state.leakedRequest) throw new Error(`${product.id}: blocked request escaped: ${state.leakedRequest}`);
+    if (writtenFrames !== expectedFrames) {
+      throw new Error(`${product.id}: expected ${expectedFrames} frames, wrote ${writtenFrames}`);
+    }
 
     const poster = runFfmpeg(ffmpeg, [
       "-y",
       "-ss", String(POSTER_SECONDS),
-      "-i", clipPath,
+      "-i", tmpClipPath,
       "-frames:v", "1",
       "-q:v", "2",
-      posterPath,
+      tmpPosterPath,
     ]);
     poster.child.stdin.end();
     await poster.done;
 
+    if (statSync(tmpClipPath).size === 0 || statSync(tmpPosterPath).size === 0) {
+      throw new Error(`${product.id}: empty output file`);
+    }
+    renameSync(tmpClipPath, clipPath);
+    renameSync(tmpPosterPath, posterPath);
+
     console.log(`Recorded ${product.id} (${size}): ${clipPath}, ${posterPath}`);
   } finally {
+    rmSync(tmpClipPath, { force: true });
+    rmSync(tmpPosterPath, { force: true });
     await browser.close();
   }
 }
