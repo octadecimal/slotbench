@@ -7,7 +7,7 @@ import { isConceptLayerOperation, OperationInput, OperationResult, Workflow, typ
   type Dimensions, type ImageOperations, type ReportOperationSteps, type WorkflowDependencies } from '../contracts/index.ts';
 import { prepareLayer, readLayerSource, type LayerResolver } from './layers.ts';
 import { observeSampler } from './progress.ts';
-import { conceptGuideSpec, conceptGuideSvg, lookup, lookupConceptLayerStage, lookupLayer, outlineId, prepareConcept, ProviderError, segmenter, selectLayerWorkflow } from './workflows.ts';
+import { conceptGuideSpec, conceptGuideSvg, lookup, lookupConceptLayerStage, lookupLayer, outlineId, prepareConcept, ProviderError, segmenter, selectLayerWorkflow, type ConceptGuideSpec } from './workflows.ts';
 
 export { ReelAreaRefused } from './layers.ts';
 export { chooseKeyColor, findReelArea, keyColors, reelAreaLimits,
@@ -280,7 +280,7 @@ export function createComfyProvider(endpoint: string, {
     }
   }
 
-  async function runWithProvenance(raw: unknown, signal: AbortSignal, report?: ReportOperationSteps) {
+  async function runWithProvenance(raw: unknown, signal: AbortSignal, report?: ReportOperationSteps, guide?: ConceptGuideSpec) {
     signal.throwIfAborted();
     const client = randomUUID();
     const prefix = 'scenaria_' + client;
@@ -289,9 +289,10 @@ export function createComfyProvider(endpoint: string, {
     const { requestId, provider, model, workflow, dimensions } = provenance;
     let upload: { image: string; bytes: Buffer } | undefined;
     if (workflow.id === 'flux-concept' && workflow.version === 'v2') {
-      const svg = Buffer.from(conceptGuideSvg());
+      const spec = guide ?? conceptGuideSpec;
+      const svg = Buffer.from(conceptGuideSvg(spec));
       const image = sharp(svg);
-      if (dimensions.width !== conceptGuideSpec.width || dimensions.height !== conceptGuideSpec.height) {
+      if (dimensions.width !== spec.width || dimensions.height !== spec.height) {
         image.resize({ ...dimensions, fit: 'fill' });
       }
       upload = { image: prefix + '.png', bytes: await image.png().toBuffer() };

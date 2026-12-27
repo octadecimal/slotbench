@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempDisposableSync, mkdirSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempDisposableSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -10,6 +10,8 @@ import { conceptHandler } from '../worker/concepts.ts';
 import { runTurn } from '../worker/runner.ts';
 import { getArtwork } from '../../../libs/scenaria/artwork/index.ts';
 import { conceptWorkflow } from '../../../libs/scenaria/concepts/index.ts';
+import { backupPoint, restorePoint, type PrivateStore } from '../hosted/recovery.ts';
+import { applyStage, assembleLayers } from '../../../libs/scenaria/splits/stages.ts';
 import { clearOpening, assignLayers } from '../../../libs/scenaria/concept-layers/assembly.ts';
 import { splitLayers } from '../../../libs/scenaria/concept-layers/index.ts';
 import { JobSnapshot, JobView, StartedConcept } from '../../../libs/scenaria/contracts/index.ts';
@@ -158,6 +160,50 @@ void test('local API pins v2, hosted switch is independently OFF, and waiting/re
   })).json());
   assert.deepEqual(hostedDb.read(tx => conceptWorkflow(tx, hostedStart.job.id)), v1);
 
+  // Project jobs route with hosted switch OFF also pins v1.
+  const hostedVar = JobView.parse((await hostedApi.inject({
+    url: '/projects/' + hostedStart.project.projectId + '/jobs', method: 'POST',
+    headers: { origin: 'https://www.scenaria.app', cookie: authCookie, 'x-csrf-token': authCsrf },
+    payload: { requestId: 'hosted-var-v1', payload },
+  })).json());
+  assert.deepEqual(hostedDb.read(tx => conceptWorkflow(tx, hostedVar.id)), v1);
+
+  // Hosted switch ON writes v2.
+  const dirOn = mkdtempDisposableSync(join(tmpdir(), 'scenaria-hosted-on-'));
+  writeFileSync(join(dirOn.path, 'REVISION'), '0'.repeat(40));
+  mkdirSync(join(dirOn.path, 'dist', 'harness', 'assets'), { recursive: true });
+  writeFileSync(join(dirOn.path, 'dist', 'harness', 'assets', 'app-12345678.js'), '');
+  writeFileSync(join(dirOn.path, 'dist', 'harness', 'index.html'), '<!doctype html><script type="module" src="/assets/app-12345678.js"></script>');
+  const hostedOnDb = openDatabase(join(dirOn.path, 'api.sqlite'));
+  const hostedOnApi = await createApi({
+    db: hostedOnDb,
+    origin: 'https://www.scenaria.app',
+    key: Buffer.alloc(32, 7),
+    privateDevRoot: dirOn.path,
+    privateDevGenerationUser: 'owner',
+    splitConcepts: true,
+    guidedConcepts: true,
+    artworkRoot: join(dirOn.path, 'art'),
+  });
+  t.after(async () => {
+    await hostedOnApi.close();
+    hostedOnDb.close();
+    dirOn.remove();
+  });
+  hostedOnDb.write(tx => insertAccount(tx, 'owner', ownerPasswordHash));
+  const g2 = await hostedOnApi.inject({ url: '/session', headers: { origin: 'https://www.scenaria.app' } });
+  const l2 = await hostedOnApi.inject({
+    url: '/session', method: 'POST',
+    headers: { origin: 'https://www.scenaria.app', cookie: String(g2.headers['set-cookie']).split(';')[0]!, 'x-csrf-token': bodyOf(g2, SessionToken).csrfToken },
+    payload: { username: 'owner', password: 'test' },
+  });
+  const onStart = StartedConcept.parse((await hostedOnApi.inject({
+    url: '/concepts', method: 'POST',
+    headers: { origin: 'https://www.scenaria.app', cookie: String(l2.headers['set-cookie']).split(';')[0]!, 'x-csrf-token': bodyOf(l2, SessionToken).csrfToken },
+    payload: { requestId: 'hosted-on-v2', payload },
+  })).json());
+  assert.deepEqual(hostedOnDb.read(tx => conceptWorkflow(tx, onStart.job.id)), v2);
+
   // Ensure we can also verify v1 waiting/retried jobs in f.worker:
   const v1Start = JobView.parse((await f.request('/projects/' + startedV2.project.projectId + '/jobs', {
     requestId: 'wait-v1',
@@ -186,11 +232,94 @@ void test('local API pins v2, hosted switch is independently OFF, and waiting/re
   assert.match(z.string().parse(artV1.settings.instructions), /Center a large ornate rectangular frame/);
   assert.equal(artV1.settings.guide, undefined);
 
-  // Backup and recovery preserve jobs of both v1 and v2 versions.
+  // Backup and recovery with backupPoint/restorePoint preserve finished and waiting jobs of both v1 and v2, including stored guide.
+  const waitingV2 = JobView.parse((await f.request('/projects/' + startedV2.project.projectId + '/jobs', {
+    requestId: 'wait-v2-backup', payload,
+  })).json());
+  const waitingV1 = JobView.parse((await f.request('/projects/' + startedV2.project.projectId + '/jobs', {
+    requestId: 'wait-v1-backup', payload,
+  })).json());
+  f.worker.write(tx => tx.run('UPDATE concept_requests SET workflow = ? WHERE job = ?', JSON.stringify(v1), waitingV1.id));
   const restart = await f.disconnect();
   await restart();
-  assert.deepEqual(f.worker.read(tx => conceptWorkflow(tx, startedV2.job.id)), v2);
-  assert.deepEqual(f.worker.read(tx => conceptWorkflow(tx, v1Start.id)), v1);
+  const rootDir = mkdtempDisposableSync(join(tmpdir(), 'scenaria-backup-2a-'));
+  t.after(() => rootDir.remove());
+  const fixtureDir = join(f.artworkRoot, '..');
+  for (const suffix of ['', '-wal', '-shm']) {
+    const src = join(fixtureDir, 'db.sqlite' + suffix);
+    if (existsSync(src)) cpSync(src, join(rootDir.path, 'scenaria.sqlite' + suffix));
+  }
+  cpSync(join(fixtureDir, 'artwork'), join(rootDir.path, 'art'), { recursive: true });
+  const objects = new Map<string, Buffer>();
+  const store: PrivateStore = {
+    put(key, path) { objects.set(key, readFileSync(path)); return Promise.resolve(); },
+    get(key, path) {
+      const data = objects.get(key);
+      if (!data) return Promise.reject(new Error('Missing object: ' + key));
+      writeFileSync(path, data);
+      return Promise.resolve();
+    },
+  };
+  const point = await backupPoint(rootDir.path, store);
+  const restoredDir = mkdtempDisposableSync(join(tmpdir(), 'scenaria-restore-2a-'));
+  t.after(() => restoredDir.remove());
+  await restorePoint(point, restoredDir.path, store);
+  const restoredDb = openDatabase(join(restoredDir.path, 'scenaria.sqlite'));
+  try {
+    assert.deepEqual(restoredDb.read(tx => conceptWorkflow(tx, startedV2.job.id)), v2);
+    assert.deepEqual(restoredDb.read(tx => conceptWorkflow(tx, v1Start.id)), v1);
+    assert.deepEqual(restoredDb.read(tx => conceptWorkflow(tx, waitingV2.id)), v2);
+    assert.deepEqual(restoredDb.read(tx => conceptWorkflow(tx, waitingV1.id)), v1);
+    const restoredArt = restoredDb.read(tx => getArtwork(tx, startedV2.project.projectId, jobV2.result!.kind === 'concept' ? jobV2.result!.conceptId : ''));
+    assert.ok(restoredArt.settings.guide !== undefined);
+  } finally {
+    restoredDb.close();
+  }
+});
+
+void test('interrupted v1 job retried keeps v1 words and no guide, and unknown workflow does not blame missing nodes', async t => {
+  const png = await blankPng(fullSize.width, fullSize.height);
+  const f = await conceptFixture(true);
+  t.after(() => f.close());
+  const started = StartedConcept.parse((await f.request('/concepts', { requestId: 'int-v1', payload })).json());
+  f.worker.write(tx => tx.run('UPDATE concept_requests SET workflow = ? WHERE job = ?', JSON.stringify(v1), started.job.id));
+
+  // Interrupt while running (drop view).
+  const s1 = await serve(t, png, model);
+  s1.fake.dropView = true;
+  const p1 = createComfyProvider(s1.origin, { localRedesign: false, localConceptLayers: false });
+  await runTurn(f.worker, p1, conceptHandler(f.worker, f.artworkRoot));
+  const afterInt = JobSnapshot.parse((await f.request('/projects/' + started.project.projectId + '/jobs')).json()).jobs[0]!;
+  assert.equal(afterInt.state, 'interrupted');
+
+  // Explicit retry runs v1 with v1 words and no guide upload.
+  const retryReply = await f.request('/projects/' + started.project.projectId + '/jobs/' + started.job.id + '/control', {
+    kind: 'retry', attempt: afterInt.attempt, acknowledged: true,
+  });
+  assert.equal(retryReply.statusCode, 200);
+  const s2 = await serve(t, png, model);
+  const p2 = createComfyProvider(s2.origin, { localRedesign: false, localConceptLayers: false });
+  await runTurn(f.worker, p2, conceptHandler(f.worker, f.artworkRoot));
+  assert.equal(s2.uploads.length, 0);
+  const afterRetry = JobSnapshot.parse((await f.request('/projects/' + started.project.projectId + '/jobs')).json()).jobs[0]!;
+  assert.equal(afterRetry.state, 'completed');
+  assert.ok(afterRetry.result?.kind === 'concept');
+  const art = f.worker.read(tx => getArtwork(tx, started.project.projectId, afterRetry.result!.kind === 'concept' ? afterRetry.result!.conceptId : ''));
+  assert.deepEqual(art.workflow, v1);
+  assert.match(z.string().parse(art.settings.instructions), /Center a large ornate rectangular frame/);
+  assert.equal(art.settings.guide, undefined);
+
+  // Unknown workflow version must block with unknown_workflow and NOT say ComfyUI nodes are missing.
+  const unk = JobView.parse((await f.request('/projects/' + started.project.projectId + '/jobs', {
+    requestId: 'unk-wf', payload,
+  })).json());
+  f.worker.write(tx => tx.run('UPDATE concept_requests SET workflow = ? WHERE job = ?', JSON.stringify({ id: 'flux-concept', version: 'v99' }), unk.id));
+  await runTurn(f.worker, p2, conceptHandler(f.worker, f.artworkRoot));
+  const unkSnap = JobSnapshot.parse((await f.request('/projects/' + started.project.projectId + '/jobs')).json());
+  const unkJob = unkSnap.jobs.find(j => j.id === unk.id)!;
+  assert.equal(unkJob.state, 'blocked');
+  const unkSummary = unkSnap.chat.entries.find(e => e.jobId === unk.id && e.message.kind === 'summary');
+  assert.equal(unkSummary, undefined, 'unknown_workflow must not claim ComfyUI nodes are missing');
 });
 
 void test('missing line guide model blocks concept job and names the file in chat', async t => {
@@ -252,4 +381,61 @@ void test('a split with the board on a layer of its own keeps it behind the reel
   });
   assert.equal(layers.foreground[(80 * size.width + 120) * 4 + 3], 0);
   assert.equal(layers.background[(80 * size.width + 120) * 4], 30);
+});
+
+void test('clearOpening handles board in two halves, Combined overlapping lantern, and v1 half-opening object without regression', async () => {
+  const size = { width: 240, height: 160 };
+  const fillBox = (rgba: Uint8Array, [x0, y0, x1, y1]: readonly [number, number, number, number], c: number, a = 255) => {
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+      const i = (y * size.width + x) * 4;
+      rgba[i] = c; rgba[i + 1] = c; rgba[i + 2] = c; rgba[i + 3] = a;
+    }
+  };
+  const opening: readonly [number, number, number, number] = [48, 28, 192, 132];
+  const reel = new Uint8Array(size.width * size.height);
+  for (let y = opening[1]; y < opening[3]; y++) for (let x = opening[0]; x < opening[2]; x++) reel[y * size.width + x] = 255;
+  const reelPic = { ...size, pixels: reel.reduce((rgba, v, i) => { rgba.fill(v, i * 4, i * 4 + 4); return rgba; }, new Uint8Array(reel.length * 4)) };
+
+  // 1. Board returned in two halves -> 0% over reels.
+  const concept = new Uint8Array(size.width * size.height * 4);
+  fillBox(concept, [0, 0, size.width, size.height], 60);
+  fillBox(concept, [36, 16, 204, 144], 150);
+  fillBox(concept, opening, 30);
+  const bg = new Uint8Array(concept.length);
+  fillBox(bg, [0, 0, size.width, size.height], 60);
+  const halvesFg = new Uint8Array(size.width * size.height);
+  for (let y = opening[1]; y < opening[3]; y++) {
+    for (let x = opening[0]; x < 118; x++) halvesFg[y * size.width + x] = 255;
+    for (let x = 122; x < opening[2]; x++) halvesFg[y * size.width + x] = 255;
+  }
+  const clearedHalves = clearOpening({ foreground: { ...size, pixels: halvesFg }, background: { ...size, pixels: bg } }, concept, size, reel);
+  assert.equal(clearedHalves.foreground.pixels[80 * size.width + 80], 0);
+  assert.equal(clearedHalves.foreground.pixels[80 * size.width + 150], 0);
+
+  // 2. Combined: lantern overlapping ~3% of opening taken off by removal -> 0% board over reels, 100% lantern kept in Foreground.
+  const lantern: readonly [number, number, number, number] = [10, 80, 62, 130]; // overlaps opening x=48..62, y=80..130
+  const concept2 = concept.slice();
+  fillBox(concept2, lantern, 220);
+  const frameLayer = new Uint8Array(concept.length);
+  fillBox(frameLayer, [36, 16, 204, 144], 150);
+  fillBox(frameLayer, opening, 0, 0);
+  const boardAndLantern = new Uint8Array(concept.length);
+  fillBox(boardAndLantern, opening, 30);
+  fillBox(boardAndLantern, lantern, 220);
+  const { split: split2 } = assignLayers([concept2, bg, frameLayer, boardAndLantern], size, concept2);
+  // Removal edited out the lantern (so bare has background/frame there, not lantern).
+  const bareAfterRemoval = concept2.slice();
+  fillBox(bareAfterRemoval, [10, 80, 48, 130], 60);
+  fillBox(bareAfterRemoval, [48, 80, 62, 130], 30);
+  const state2 = await applyStage({ bare: bareAfterRemoval, before: concept2, split: split2 }, { stage: 'reels' }, concept2, size, [reelPic]);
+  const assembled2 = assembleLayers(state2, concept2, size);
+  // Board center is clear of foreground, lantern overlap is kept in foreground!
+  assert.equal(assembled2.layers.foreground[(80 * size.width + 120) * 4 + 3], 0);
+  assert.equal(assembled2.layers.foreground[(100 * size.width + 55) * 4 + 3], 255);
+
+  // 3. v1 regression: single object covering ~60% of opening (not a full board) must stay in Foreground!
+  const v1Obj = new Uint8Array(size.width * size.height);
+  for (let y = opening[1]; y < opening[3]; y++) for (let x = opening[0]; x < 48 + 86; x++) v1Obj[y * size.width + x] = 255;
+  const clearedV1 = clearOpening({ foreground: { ...size, pixels: v1Obj }, background: { ...size, pixels: bg } }, concept, size, reel);
+  assert.equal(clearedV1.foreground.pixels[80 * size.width + 80], 255);
 });

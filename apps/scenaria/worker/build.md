@@ -60,10 +60,13 @@ again.
   between the copies and the real pieces of the [saved splits](../../../docs/scenaria/journey-verification.md#cleaner-layers-for-combined--26-december-2026).
 - **Scenery in the opening.** Once the reel area is known, `clearOpening` moves
   solid pieces of the Foreground that lie wholly inside it to the background, where
-  they can't cut the symbols. What reaches over the edge stays, however little. So does
-  what fills a side where a named object stands, and what a removal took off, even in
-  part. A named object that stands in front of the opening in the concept is meant to
-  cover part of a symbol there.
+  they can't cut the symbols. When a split returns the reel board in Foreground
+  (covering at least three-quarters of the opening), it moves the board's pixels
+  inside the opening to the background while keeping any pixels that a removal
+  took off or that stand in front. What reaches over the edge of a non-board piece
+  stays, however little. So does what fills a side where a named object stands,
+  and what a removal took off. A named object that stands in front of the opening
+  in the concept is meant to cover part of a symbol there.
 - **Older builds.** A checkpoint without `planned` began before these rules.
   It keeps the words it was read with then, runs no extra removal and keeps its
   copies, so it ends as it would have ended.

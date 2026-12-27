@@ -1,15 +1,22 @@
 // Compare flux-concept/v1 and flux-concept/v2 (with drawn grid guide) across 4 games x 3 seeds (24 paired images),
 // optional 6 larger-opening (55%x58% vs 46%x49%) phone-width samples, and 3-way split evidence for the 3 new games.
 // Trial/comparison tool only: never imported by the app, never runs in CI against a live GPU.
-import { createHash } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import sharp from 'sharp';
 import { z } from 'zod';
-import { createComfyProvider } from '../../../libs/scenaria/provider/index.ts';
-import { conceptGuideSpec, conceptGuideSvg, conceptInstructions, type ConceptGuideSpec } from '../../../libs/scenaria/provider/workflows.ts';
+import { removalWords } from '../../../libs/scenaria/concept-layers/assembly.ts';
+import { type Picture } from '../../../libs/scenaria/concept-layers/index.ts';
+import { OperationInput, type Dimensions } from '../../../libs/scenaria/contracts/index.ts';
+import { createComfyProvider, ProviderError, ReelAreaRefused, selectLayerWorkflow } from '../../../libs/scenaria/provider/index.ts';
+import { conceptGuideSpec, conceptInstructions, type ConceptGuideSpec } from '../../../libs/scenaria/provider/workflows.ts';
+import { composite, gridSprites, provisionalSymbols, type Sprite } from '../../../libs/scenaria/scene/index.ts';
 import { SplitMethod } from '../../../libs/scenaria/splits/index.ts';
+import { applyStage, assembleLayers, planStages, stagesLeft, startState, withoutReels } from '../../../libs/scenaria/splits/stages.ts';
 
 export const ConceptGame = z.strictObject({
   id: z.string().regex(/^[a-z0-9-]+$/),
@@ -19,13 +26,13 @@ export const ConceptGame = z.strictObject({
 });
 export type ConceptGame = z.infer<typeof ConceptGame>;
 
-/** Four games: the pond baseline + three new made-up games (one bright). */
+/** Four games: the pond baseline (e14.mjs) + three new made-up outdoor/place games (one bright, no buildings/machines). */
 export const comparisonGames: readonly ConceptGame[] = [
   {
     id: 'pond',
     title: 'Garden Pond',
     kind: 'baseline',
-    prompt: 'A quiet Japanese garden pond at dusk with a dark carved wooden frame and two glowing stone lanterns.',
+    prompt: 'A garden pond at dusk with two copper lanterns and a carved dark wood frame.',
   },
   {
     id: 'sunlit-reef',
@@ -34,16 +41,16 @@ export const comparisonGames: readonly ConceptGame[] = [
     prompt: 'A bright sunlit tropical coral reef in vivid painted style with a pearl-inlaid frame, a cheerful sea turtle on the left and a treasure chest on the right.',
   },
   {
-    id: 'clockwork-vault',
-    title: 'Clockwork Observatory',
+    id: 'moonlit-canyon',
+    title: 'Moonlit Canyon Oasis',
     kind: 'new',
-    prompt: 'A twilight brass astronomical observatory with a riveted brass frame, a standing brass telescope on the left and an ornate astrolabe pedestal on the right.',
+    prompt: 'A twilight desert canyon oasis with a weathered timber-and-brass frame, a glowing campfire lantern on the left and a carved sandstone totem on the right.',
   },
   {
-    id: 'ember-sanctum',
-    title: 'Ember Sanctum',
+    id: 'frost-fjord',
+    title: 'Frost Fjord Shore',
     kind: 'new',
-    prompt: 'A moody volcanic temple chamber with a basalt-and-gold frame, a glowing brazier on the left and a carved obsidian totem on the right.',
+    prompt: 'A snowy northern fjord shore under green aurora light with a carved oak-and-iron frame, a glowing brazier on the left and a rune stone on the right.',
   },
 ];
 
@@ -75,6 +82,7 @@ export type LargeOpeningJob = {
   seed: number;
   opening: '46x49' | '55x58';
   file: string;
+  reusedFrom?: string;
   prompt: string;
   instructions: string;
   guide: ConceptGuideSpec;
@@ -88,6 +96,23 @@ export type SplitEvidenceJob = {
   outDir: string;
 };
 
+export type SplitOutcome = {
+  status: 'completed' | 'refused';
+  reason?: string;
+  files: {
+    assembled?: string;
+    background?: string;
+    foreground?: string;
+    frame?: string;
+    reelMask?: string;
+  };
+  measures?: {
+    over10: number;
+    faults: number;
+    frameInReelArea: number;
+  };
+};
+
 export type HumanJudgment = {
   boundedAllFourSides: 'yes' | 'no' | null;
   sidePiecesWholeAndClear: 'yes' | 'no' | null;
@@ -96,19 +121,23 @@ export type HumanJudgment = {
 };
 
 export type ComparisonManifest = {
+  runId: string;
   dimensions: { width: number; height: number };
   games: readonly ConceptGame[];
   seeds: readonly number[];
   conceptJobs: ConceptComparisonJob[];
   largeOpeningJobs: LargeOpeningJob[];
   splitJobs: SplitEvidenceJob[];
+  splitOutcomes: Record<string, SplitOutcome>;
   judgments: Record<string, HumanJudgment>;
+  gameVerdicts: Record<string, 'better' | 'same' | 'worse' | null>;
   checksums: Record<string, string>;
 };
 
-export function planComparison({ includeLargeOpening = false } = {}): ComparisonManifest {
+export function planComparison({ includeLargeOpening = false, pondPrompt }: { includeLargeOpening?: boolean; pondPrompt?: string } = {}): ComparisonManifest {
+  const games = comparisonGames.map(g => g.id === 'pond' && pondPrompt ? { ...g, prompt: pondPrompt } : g);
   const conceptJobs: ConceptComparisonJob[] = [];
-  for (const game of comparisonGames) {
+  for (const game of games) {
     for (const seed of comparisonSeeds) {
       for (const version of ['v1', 'v2'] as const) {
         const id = `${game.id}-${seed}-${version}`;
@@ -127,28 +156,37 @@ export function planComparison({ includeLargeOpening = false } = {}): Comparison
 
   const largeOpeningJobs: LargeOpeningJob[] = [];
   if (includeLargeOpening) {
-    // 2 games x 3 seeds = 6 pairs (46%x49% starting vs 55%x58% larger opening).
-    for (const game of comparisonGames.slice(0, 2)) {
+    // 2 games x 3 seeds = 6 pairs: reuse starting 46%x49% v2 concept and pair with new 55%x58% image.
+    for (const game of games.slice(0, 2)) {
       for (const seed of comparisonSeeds) {
-        for (const [opening, guide] of [['46x49', startingGuide], ['55x58', largerGuide]] as const) {
-          const id = `${game.id}-${seed}-${opening}`;
-          largeOpeningJobs.push({
-            id,
-            gameId: game.id,
-            seed,
-            opening,
-            file: `large-opening/${id}.png`,
-            prompt: game.prompt,
-            instructions: conceptInstructions({ id: 'flux-concept', version: 'v2' }),
-            guide,
-          });
-        }
+        const baseId = `${game.id}-${seed}-v2`;
+        largeOpeningJobs.push({
+          id: `${game.id}-${seed}-46x49`,
+          gameId: game.id,
+          seed,
+          opening: '46x49',
+          file: `concepts/${baseId}.png`,
+          reusedFrom: baseId,
+          prompt: game.prompt,
+          instructions: conceptInstructions({ id: 'flux-concept', version: 'v2' }),
+          guide: startingGuide,
+        });
+        largeOpeningJobs.push({
+          id: `${game.id}-${seed}-55x58`,
+          gameId: game.id,
+          seed,
+          opening: '55x58',
+          file: `large-opening/${game.id}-${seed}-55x58.png`,
+          prompt: game.prompt,
+          instructions: conceptInstructions({ id: 'flux-concept', version: 'v2' }),
+          guide: largerGuide,
+        });
       }
     }
   }
 
   const splitJobs: SplitEvidenceJob[] = [];
-  for (const game of comparisonGames.filter(g => g.kind !== 'baseline')) {
+  for (const game of games.filter(g => g.kind !== 'baseline')) {
     const seed = comparisonSeeds[0];
     for (const method of SplitMethod.options) {
       splitJobs.push({
@@ -161,19 +199,23 @@ export function planComparison({ includeLargeOpening = false } = {}): Comparison
     }
   }
 
-  const judgments = Object.fromEntries(conceptJobs.map((job): [string, HumanJudgment] => [
-    job.id,
-    { boundedAllFourSides: null, sidePiecesWholeAndClear: null, look: null },
-  ]));
+  const judgments = Object.fromEntries([
+    ...conceptJobs.map(job => [job.id, { boundedAllFourSides: null, sidePiecesWholeAndClear: null, look: null }] as const),
+    ...largeOpeningJobs.filter(j => j.opening === '55x58').map(job => [job.id, { boundedAllFourSides: null, sidePiecesWholeAndClear: null, look: null }] as const),
+  ]);
+  const gameVerdicts = Object.fromEntries(games.map(g => [g.id, null]));
 
   return {
+    runId: randomUUID(),
     dimensions: { width: startingGuide.width, height: startingGuide.height },
-    games: comparisonGames,
+    games,
     seeds: [...comparisonSeeds],
     conceptJobs,
     largeOpeningJobs,
     splitJobs,
+    splitOutcomes: {},
     judgments,
+    gameVerdicts,
     checksums: {},
   };
 }
@@ -210,42 +252,57 @@ export function renderComparisonHtml(manifest: ComparisonManifest) {
 <style>
   body { font-family: system-ui, sans-serif; margin: 24px; background: #14161a; color: #eceef2; }
   h1, h2, h3 { margin: 0 0 12px; }
-  .note { color: #a7b0be; margin-bottom: 20px; }
-  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 28px; padding: 16px; border: 1px solid #2c313c; border-radius: 8px; background: #1b1e24; }
+  .note { color: #a7b0be; margin-bottom: 16px; }
+  .gate-bar { padding: 12px 16px; border: 1px solid #353c4a; border-radius: 8px; background: #1c2028; margin-bottom: 20px; display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 24px; padding: 16px; border: 1px solid #2c313c; border-radius: 8px; background: #1b1e24; }
   .card img { width: 100%; height: auto; display: block; border-radius: 4px; background: #0c0d10; }
   .judgments { display: grid; gap: 6px; margin-top: 10px; font-size: 13px; }
-  .judgments label { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+  .judgments label, .game-verdict { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+  .game-verdict { padding: 10px 14px; border: 1px solid #2c313c; border-radius: 6px; background: #1b1e24; margin-bottom: 12px; max-width: 480px; }
   .phone-row { display: flex; flex-wrap: wrap; gap: 20px; margin-top: 12px; }
   .phone-upright { width: 390px; border: 2px solid #495060; border-radius: 16px; padding: 10px; background: #0d0f13; }
   .phone-sideways { width: 672px; height: 390px; border: 2px solid #495060; border-radius: 16px; padding: 10px; background: #0d0f13; display: flex; align-items: center; }
   .phone-upright img, .phone-sideways img { width: 100%; height: auto; max-height: 100%; object-fit: contain; }
   .splits { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 24px; }
   .split-card { padding: 12px; border: 1px solid #2c313c; border-radius: 6px; background: #1b1e24; }
+  .split-card img { width: 100%; height: auto; display: block; margin-top: 8px; border-radius: 4px; }
   button { padding: 8px 14px; border-radius: 6px; border: 1px solid #495060; background: #262b34; color: #eceef2; cursor: pointer; }
 </style>
 </head>
 <body>
   <h1>Slice 2a: Concept Grid Guide Comparison (24 Paired Images)</h1>
-  <p class="note">Separate human judgments per picture: (1) reels bounded on all four sides, (2) both side pieces whole and clear, (3) look (ornament, mood, board fit). Gate: v2 bounds reels in &ge; 11/12 and more than v1, side pieces whole at least as often, look not worse in any game.</p>
-  <button type="button" id="export-btn">Export Judgments JSON</button>
+  <p class="note">Run ID: ${escapeHtml(manifest.runId)}. Gate: v2 bounds reels in &ge; 11/12 and more than v1, side pieces whole at least as often, look not worse in any game.</p>
+  <div class="gate-bar" id="gate-summary">
+    <span><strong>v2 bounded:</strong> <span id="g-v2-bound">0/12</span> (v1: <span id="g-v1-bound">0/12</span>)</span>
+    <span><strong>v2 sides whole:</strong> <span id="g-v2-side">0/12</span> (v1: <span id="g-v1-side">0/12</span>)</span>
+    <span><strong>Look verdict:</strong> <span id="g-look">pending</span></span>
+    <button type="button" id="export-btn">Show Judgments JSON</button>
+    <button type="button" id="download-btn">Download judgments.json</button>
+  </div>
   <pre id="export-out" hidden></pre>
+
+  <h2>Per-Game Look Verdict (v2 vs v1)</h2>
+  ${manifest.games.map(g => `
+  <label class="game-verdict">${escapeHtml(g.title)}
+    <select data-game-verdict="${escapeHtml(g.id)}"><option value="">--</option><option value="better">v2 Better</option><option value="same">Same</option><option value="worse">v2 Worse</option></select>
+  </label>`).join('')}
 
   <h2>Paired Concepts (v1 vs v2)</h2>
   ${pairs.map(({ game, seed, v1, v2 }) => `
   <section class="pair" data-game="${escapeHtml(game.id)}" data-seed="${seed}">
     <div class="card">
-      <h3>${escapeHtml(game.title)} · Seed ${seed} · v1 (words only)</h3>
+      <h3>${escapeHtml(game.title)} &middot; Seed ${seed} &middot; v1 (words only)</h3>
       <img src="${escapeHtml(v1.file)}" alt="${escapeHtml(v1.id)}" />
-      <div class="judgments" data-job="${escapeHtml(v1.id)}">
+      <div class="judgments" data-job="${escapeHtml(v1.id)}" data-version="v1">
         <label>Reels bounded (4 sides) <select data-field="boundedAllFourSides"><option value="">--</option><option value="yes">Yes</option><option value="no">No</option></select></label>
         <label>Both side pieces whole &amp; clear <select data-field="sidePiecesWholeAndClear"><option value="">--</option><option value="yes">Yes</option><option value="no">No</option></select></label>
         <label>Look (ornament, mood, board fit) <select data-field="look"><option value="">--</option><option value="good">Good</option><option value="acceptable">Acceptable</option><option value="worse">Worse</option></select></label>
       </div>
     </div>
     <div class="card">
-      <h3>${escapeHtml(game.title)} · Seed ${seed} · v2 (drawn guide)</h3>
+      <h3>${escapeHtml(game.title)} &middot; Seed ${seed} &middot; v2 (drawn guide)</h3>
       <img src="${escapeHtml(v2.file)}" alt="${escapeHtml(v2.id)}" />
-      <div class="judgments" data-job="${escapeHtml(v2.id)}">
+      <div class="judgments" data-job="${escapeHtml(v2.id)}" data-version="v2">
         <label>Reels bounded (4 sides) <select data-field="boundedAllFourSides"><option value="">--</option><option value="yes">Yes</option><option value="no">No</option></select></label>
         <label>Both side pieces whole &amp; clear <select data-field="sidePiecesWholeAndClear"><option value="">--</option><option value="yes">Yes</option><option value="no">No</option></select></label>
         <label>Look (ornament, mood, board fit) <select data-field="look"><option value="">--</option><option value="good">Good</option><option value="acceptable">Acceptable</option><option value="worse">Worse</option></select></label>
@@ -255,11 +312,17 @@ export function renderComparisonHtml(manifest: ComparisonManifest) {
 
   <h2>Split Evidence (3 New Games &times; 3 Methods)</h2>
   <div class="splits">
-    ${manifest.splitJobs.map(s => `
+    ${manifest.splitJobs.map(s => {
+      const outcome = manifest.splitOutcomes[s.id];
+      return `
     <div class="split-card">
-      <strong>${escapeHtml(s.gameId)} · ${escapeHtml(s.method)}</strong>
-      <p class="note">Source: ${escapeHtml(s.conceptFile)}<br/>Output: ${escapeHtml(s.outDir)}</p>
-    </div>`).join('')}
+      <strong>${escapeHtml(s.gameId)} &middot; ${escapeHtml(s.method)}</strong>
+      <p class="note">${outcome ? `Status: ${escapeHtml(outcome.status)}${outcome.reason ? ` (${escapeHtml(outcome.reason)})` : ''}${outcome.measures ? `<br/>over10: ${(outcome.measures.over10 * 100).toFixed(2)}% &middot; faults: ${outcome.measures.faults} &middot; frameInReelArea: ${outcome.measures.frameInReelArea}` : ''}` : 'Not run yet'}</p>
+      ${outcome?.files.assembled ? `<img src="${escapeHtml(outcome.files.assembled)}" alt="${escapeHtml(s.id)} assembled" />` : ''}
+      ${outcome?.files.foreground ? `<img src="${escapeHtml(outcome.files.foreground)}" alt="${escapeHtml(s.id)} foreground" />` : ''}
+      ${outcome?.files.reelMask ? `<img src="${escapeHtml(outcome.files.reelMask)}" alt="${escapeHtml(s.id)} reel mask" />` : ''}
+    </div>`;
+    }).join('')}
   </div>
 
   ${largePairs.length ? `
@@ -267,40 +330,75 @@ export function renderComparisonHtml(manifest: ComparisonManifest) {
   ${largePairs.map(({ game, seed, start, large }) => `
   <section class="pair">
     <div class="card">
-      <h3>${escapeHtml(game.title)} · Seed ${seed} · 46%&times;49% (starting)</h3>
+      <h3>${escapeHtml(game.title)} &middot; Seed ${seed} &middot; 46%&times;49% (reused v2)</h3>
       <div class="phone-row">
         <div class="phone-upright"><strong>390px upright phone</strong><img src="${escapeHtml(start.file)}" alt="${escapeHtml(start.id)} upright" /></div>
         <div class="phone-sideways"><strong>390px sideways phone</strong><img src="${escapeHtml(start.file)}" alt="${escapeHtml(start.id)} sideways" /></div>
       </div>
     </div>
     <div class="card">
-      <h3>${escapeHtml(game.title)} · Seed ${seed} · 55%&times;58% (larger opening)</h3>
+      <h3>${escapeHtml(game.title)} &middot; Seed ${seed} &middot; 55%&times;58% (larger opening)</h3>
       <div class="phone-row">
         <div class="phone-upright"><strong>390px upright phone</strong><img src="${escapeHtml(large.file)}" alt="${escapeHtml(large.id)} upright" /></div>
         <div class="phone-sideways"><strong>390px sideways phone</strong><img src="${escapeHtml(large.file)}" alt="${escapeHtml(large.id)} sideways" /></div>
+      </div>
+      <div class="judgments" data-job="${escapeHtml(large.id)}" data-version="large">
+        <label>Both side pieces whole &amp; clear <select data-field="sidePiecesWholeAndClear"><option value="">--</option><option value="yes">Yes</option><option value="no">No</option></select></label>
       </div>
     </div>
   </section>`).join('')}` : ''}
 
   <script>
-    const key = 'scenaria-slice-2a-judgments';
-    const saved = JSON.parse(localStorage.getItem(key) || '{}');
+    const key = 'scenaria-slice-2a-judgments-' + ${JSON.stringify(manifest.runId)};
+    const saved = JSON.parse(localStorage.getItem(key) || JSON.stringify({ judgments: ${JSON.stringify(manifest.judgments)}, gameVerdicts: ${JSON.stringify(manifest.gameVerdicts)} }));
+    function refresh() {
+      let v1b = 0, v2b = 0, v1s = 0, v2s = 0;
+      document.querySelectorAll('.judgments[data-version="v1"], .judgments[data-version="v2"]').forEach(box => {
+        const j = saved.judgments[box.dataset.job] || {};
+        if (box.dataset.version === 'v1') { if (j.boundedAllFourSides === 'yes') v1b++; if (j.sidePiecesWholeAndClear === 'yes') v1s++; }
+        if (box.dataset.version === 'v2') { if (j.boundedAllFourSides === 'yes') v2b++; if (j.sidePiecesWholeAndClear === 'yes') v2s++; }
+      });
+      document.getElementById('g-v2-bound').textContent = v2b + '/12';
+      document.getElementById('g-v1-bound').textContent = v1b + '/12';
+      document.getElementById('g-v2-side').textContent = v2s + '/12';
+      document.getElementById('g-v1-side').textContent = v1s + '/12';
+      const verdicts = Object.values(saved.gameVerdicts || {});
+      document.getElementById('g-look').textContent = verdicts.includes('worse') ? 'FAIL (worse)' : verdicts.every(Boolean) ? 'PASS' : 'pending';
+    }
     document.querySelectorAll('.judgments').forEach(box => {
       const id = box.dataset.job;
       box.querySelectorAll('select').forEach(sel => {
         const field = sel.dataset.field;
-        if (saved[id]?.[field]) sel.value = saved[id][field];
+        if (saved.judgments[id]?.[field]) sel.value = saved.judgments[id][field];
         sel.addEventListener('change', () => {
-          saved[id] = saved[id] || {};
-          saved[id][field] = sel.value || null;
+          saved.judgments[id] = saved.judgments[id] || {};
+          saved.judgments[id][field] = sel.value || null;
           localStorage.setItem(key, JSON.stringify(saved));
+          refresh();
         });
       });
     });
+    document.querySelectorAll('[data-game-verdict]').forEach(sel => {
+      const gid = sel.dataset.gameVerdict;
+      if (saved.gameVerdicts?.[gid]) sel.value = saved.gameVerdicts[gid];
+      sel.addEventListener('change', () => {
+        saved.gameVerdicts[gid] = sel.value || null;
+        localStorage.setItem(key, JSON.stringify(saved));
+        refresh();
+      });
+    });
+    refresh();
     document.getElementById('export-btn').addEventListener('click', () => {
       const out = document.getElementById('export-out');
       out.hidden = false;
       out.textContent = JSON.stringify(saved, null, 2);
+    });
+    document.getElementById('download-btn').addEventListener('click', () => {
+      const blob = new Blob([JSON.stringify(saved, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'judgments.json';
+      a.click();
     });
   </script>
 </body>
@@ -317,47 +415,220 @@ export async function writeComparisonBundle(outDir: string, manifest: Comparison
   await writeFile(join(outDir, 'SHA256.txt'), lines.join('\n') + (lines.length ? '\n' : ''));
 }
 
-if (import.meta.url === new URL(process.argv[1]!, 'file:').href) {
-  const { values } = parseArgs({
-    options: {
-      out: { type: 'string', default: 'out/concept-guide-comparison' },
-      origin: { type: 'string' },
-      'large-opening': { type: 'boolean', default: false },
-      'plan-only': { type: 'boolean', default: false },
+async function savePng(outDir: string, relPath: string, bytes: Uint8Array, manifest: ComparisonManifest) {
+  const full = join(outDir, relPath);
+  await mkdir(dirname(full), { recursive: true });
+  await writeFile(full, bytes);
+  manifest.checksums[relPath] = sha256Hex(bytes);
+}
+
+async function rgbaToPng(rgba: Uint8Array, { width, height }: Dimensions) {
+  return sharp(rgba, { raw: { width, height, channels: 4 } }).png().toBuffer();
+}
+
+async function drawSplitPreview(
+  layers: ReturnType<typeof assembleLayers>['layers'],
+  reelMask: Uint8Array,
+  size: Dimensions,
+) {
+  const opening = { x: startingGuide.opening.x, y: startingGuide.opening.y, width: startingGuide.opening.width, height: startingGuide.opening.height };
+  const symbols = Array.from({ length: 15 }, (_, i) => provisionalSymbols[i % provisionalSymbols.length]!);
+  const grid = { opening, columns: 5, rows: 3, symbols, maskId: 'reel-mask' };
+  const maskRgba = new Uint8Array(size.width * size.height * 4);
+  for (let i = 0; i < reelMask.length; i++) {
+    const v = reelMask[i]!;
+    maskRgba[i * 4] = v; maskRgba[i * 4 + 1] = v; maskRgba[i * 4 + 2] = v; maskRgba[i * 4 + 3] = 255;
+  }
+  const images = new Map<string, Uint8Array>([
+    ['background', layers.background],
+    ['foreground', layers.foreground],
+    ['reel-mask', maskRgba],
+    ...(layers.panel ? [['panel', layers.panel] as const] : []),
+    ...(layers.frame ? [['frame', layers.frame] as const] : []),
+  ]);
+  const identity = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 } as const;
+  const layer = (kind: 'background' | 'panel' | 'frame' | 'foreground'): Sprite => ({
+    elementId: kind, kind, imageId: kind, size, transform: identity, opacity: 1, tint: '#ffffff',
+  });
+  const reels = gridSprites(grid, size, 'reels');
+  const order: Sprite[] = [
+    layer('background'),
+    ...(layers.panel ? [layer('panel')] : []),
+    ...reels,
+    ...(layers.frame ? [layer('frame')] : []),
+    layer('foreground'),
+  ];
+  const out = composite(size, order, images);
+  return rgbaToPng(out, size);
+}
+
+async function runSplitJob(
+  outDir: string,
+  job: SplitEvidenceJob,
+  origin: string,
+  manifest: ComparisonManifest,
+) {
+  const conceptBytes = await readFile(join(outDir, job.conceptFile));
+  const { data, info } = await sharp(conceptBytes).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const size = { width: info.width, height: info.height };
+  const concept = new Uint8Array(data.buffer, data.byteOffset, data.length);
+  const store = new Map<string, Uint8Array>([['concept', concept]]);
+  const provider = createComfyProvider(origin, {
+    localConceptLayers: true,
+    resolve: op => {
+      const pixels = store.get(op.sourceId);
+      if (!pixels) throw new ProviderError('failed', 'Missing split source ' + op.sourceId);
+      return Promise.resolve({ source: pixels });
     },
   });
-  const manifest = planComparison({ includeLargeOpening: values['large-opening'] });
-  if (values['plan-only'] || !values.origin) {
-    await writeComparisonBundle(values.out, manifest);
-    console.log(`Prepared comparison plan (${manifest.conceptJobs.length} concept jobs, ${manifest.largeOpeningJobs.length} large-opening jobs, ${manifest.splitJobs.length} split jobs) in ${values.out}`);
-  } else {
-    const provider = createComfyProvider(values.origin);
-    await mkdir(join(values.out, 'concepts'), { recursive: true });
-    for (const job of manifest.conceptJobs) {
-      const { png } = await provider.runWithProvenance({
-        requestId: job.id,
-        workflow: { id: 'flux-concept', version: job.version },
-        seed: job.seed,
+
+  const game = manifest.games.find(g => g.id === job.gameId)!;
+  const words = { ...removalWords({ left: undefined, right: undefined, finish: game.prompt }), named: [], concept: game.prompt };
+  let planned = planStages(job.method, words);
+  let state = startState(concept, size);
+  let stepIndex = 0;
+
+  try {
+    for (let next = planned[0]; next; next = planned[0]) {
+      const sourceId = `step-${stepIndex}`;
+      store.set(sourceId, next.source === 'concept' ? concept : next.source === 'before' ? (state.before ?? state.bare) : state.bare);
+      const workflow = selectLayerWorkflow(next.kind);
+      const input = OperationInput.parse({
+        requestId: `${job.id}-${stepIndex}`,
+        workflow,
+        seed: comparisonSeeds[0] + stepIndex,
         operation: {
-          kind: 'concept',
-          dimensions: manifest.dimensions,
-          prompt: job.prompt,
-          instructions: job.instructions,
-          references: [],
+          kind: next.kind,
+          sourceId,
+          dimensions: size,
+          ...(next.prompt !== undefined && { prompt: next.prompt }),
         },
-      }, new AbortController().signal);
-      if (png) {
-        await writeFile(join(values.out, job.file), png);
-        manifest.checksums[job.file] = sha256Hex(png);
+      });
+      const result = await provider.run(input, new AbortController().signal);
+      const pics: Picture[] = [
+        { ...result.dimensions, pixels: result.rgba },
+        ...(result.layer?.additionalPictures ?? []).map(p => ({ ...result.dimensions, pixels: p.rgba })),
+      ];
+      state = await applyStage(state, next, concept, size, pics);
+      planned = stagesLeft(planned, state);
+      stepIndex++;
+    }
+  } catch (error) {
+    if (error instanceof ReelAreaRefused) {
+      const again = withoutReels(planned, state.before !== undefined);
+      if (!again) {
+        manifest.splitOutcomes[job.id] = { status: 'refused', reason: error.message, files: {} };
+        return;
       }
     }
-    if (manifest.largeOpeningJobs.length) {
-      await mkdir(join(values.out, 'large-opening'), { recursive: true });
-      const guideSvg = conceptGuideSvg(largerGuide);
-      const guidePng = await sharp(Buffer.from(guideSvg)).png().toBuffer();
-      await writeFile(join(values.out, 'large-opening', 'guide-55x58.png'), guidePng);
-      manifest.checksums['large-opening/guide-55x58.png'] = sha256Hex(guidePng);
+    throw error;
+  }
+
+  const { layers } = assembleLayers(state, concept, size);
+  const files: SplitOutcome['files'] = {};
+  const saveLayer = async (name: keyof SplitOutcome['files'], rel: string, png: Uint8Array) => {
+    await savePng(outDir, rel, png, manifest);
+    files[name] = rel;
+  };
+  await saveLayer('assembled', `${job.outDir}/assembled.png`, await drawSplitPreview(layers, state.reel!, size));
+  await saveLayer('background', `${job.outDir}/background.png`, await rgbaToPng(layers.background, size));
+  await saveLayer('foreground', `${job.outDir}/foreground.png`, await rgbaToPng(layers.foreground, size));
+  await saveLayer('reelMask', `${job.outDir}/reel-mask.png`, await rgbaToPng(state.reel!.reduce((rgba, v, i) => {
+    rgba[i * 4] = v; rgba[i * 4 + 1] = v; rgba[i * 4 + 2] = v; rgba[i * 4 + 3] = 255; return rgba;
+  }, new Uint8Array(size.width * size.height * 4)), size));
+  if (layers.frame) {
+    await saveLayer('frame', `${job.outDir}/frame.png`, await rgbaToPng(layers.frame, size));
+  }
+  manifest.splitOutcomes[job.id] = {
+    status: 'completed',
+    files,
+    measures: {
+      over10: layers.measures.atRest.over10,
+      faults: layers.measures.atRest.faults,
+      frameInReelArea: layers.measures.frameInReelArea,
+    },
+  };
+}
+
+async function verifyExistingChecksums(outDir: string, manifest: ComparisonManifest) {
+  for (const [relPath, expected] of Object.entries(manifest.checksums)) {
+    const full = join(outDir, relPath);
+    if (!existsSync(full)) throw new Error(`Missing recorded comparison file: ${relPath}`);
+    const actual = sha256Hex(await readFile(full));
+    if (actual !== expected) throw new Error(`Checksum mismatch for ${relPath}: expected ${expected}, got ${actual}`);
+  }
+}
+
+if (import.meta.main) {
+  const { values } = parseArgs({
+    options: {
+      out: { type: 'string', default: join(tmpdir(), 'scenaria-concept-guide-comparison') },
+      origin: { type: 'string' },
+      'large-opening': { type: 'boolean', default: false },
+      'pond-prompt-file': { type: 'string' },
+    },
+  });
+  if (!values.origin) {
+    throw new Error('Set --origin <http://127.0.0.1:8188> for the image host.');
+  }
+  const pondPrompt = values['pond-prompt-file'] ? (await readFile(values['pond-prompt-file'], 'utf8')).trim() : undefined;
+  const manifestPath = join(values.out, 'manifest.json');
+  let manifest: ComparisonManifest;
+  if (existsSync(manifestPath)) {
+    const raw: unknown = JSON.parse(await readFile(manifestPath, 'utf8'));
+    manifest = z.custom<ComparisonManifest>(v => typeof v === 'object' && v !== null && 'runId' in v && 'conceptJobs' in v).parse(raw);
+    await verifyExistingChecksums(values.out, manifest);
+  } else {
+    manifest = planComparison({ includeLargeOpening: values['large-opening'], ...(pondPrompt ? { pondPrompt } : {}) });
+    await writeComparisonBundle(values.out, manifest);
+  }
+
+  const provider = createComfyProvider(values.origin);
+  for (const job of manifest.conceptJobs) {
+    if (manifest.checksums[job.file]) continue;
+    const { png } = await provider.runWithProvenance({
+      requestId: job.id,
+      workflow: { id: 'flux-concept', version: job.version },
+      seed: job.seed,
+      operation: {
+        kind: 'concept',
+        dimensions: manifest.dimensions,
+        prompt: job.prompt,
+        instructions: job.instructions,
+        references: [],
+      },
+    }, new AbortController().signal);
+    if (!png) throw new Error(`Missing PNG output for ${job.id}`);
+    await savePng(values.out, job.file, png, manifest);
+    await writeComparisonBundle(values.out, manifest);
+  }
+
+  for (const job of manifest.largeOpeningJobs) {
+    if (job.reusedFrom) {
+      if (!manifest.checksums[job.file]) throw new Error(`Missing starting v2 image to reuse: ${job.file}`);
+      continue;
     }
+    if (manifest.checksums[job.file]) continue;
+    const { png } = await provider.runWithProvenance({
+      requestId: job.id,
+      workflow: { id: 'flux-concept', version: 'v2' },
+      seed: job.seed,
+      operation: {
+        kind: 'concept',
+        dimensions: manifest.dimensions,
+        prompt: job.prompt,
+        instructions: job.instructions,
+        references: [],
+      },
+    }, new AbortController().signal, undefined, job.guide);
+    if (!png) throw new Error(`Missing PNG output for ${job.id}`);
+    await savePng(values.out, job.file, png, manifest);
+    await writeComparisonBundle(values.out, manifest);
+  }
+
+  for (const job of manifest.splitJobs) {
+    if (manifest.splitOutcomes[job.id]) continue;
+    await runSplitJob(values.out, job, values.origin, manifest);
     await writeComparisonBundle(values.out, manifest);
   }
 }

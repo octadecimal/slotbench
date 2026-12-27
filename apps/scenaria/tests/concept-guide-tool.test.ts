@@ -1,31 +1,40 @@
 import assert from 'node:assert/strict';
-import { mkdtempDisposableSync, readFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync, mkdtempDisposableSync, readFileSync } from 'node:fs';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { buffer, json } from 'node:stream/consumers';
 import test from 'node:test';
-import { planComparison, renderComparisonHtml, sha256Hex, writeComparisonBundle } from '../tools/trial-concept-guide.ts';
+import { promisify } from 'node:util';
+import sharp from 'sharp';
+import { z } from 'zod';
+import { Submission } from '../../../libs/scenaria/testing/comfy.ts';
+import { largerGuide, planComparison, renderComparisonHtml, sha256Hex, writeComparisonBundle } from '../tools/trial-concept-guide.ts';
+
+const exec = promisify(execFile);
 
 void test('comparison tool plans 24 paired images, 3 separate judgments, 3x3 split evidence, and optional 6 larger-opening samples', async () => {
   const manifest = planComparison({ includeLargeOpening: true });
   assert.equal(manifest.games.length, 4);
   assert.equal(manifest.games.filter(g => g.kind === 'baseline').length, 1);
   assert.equal(manifest.games.filter(g => g.kind === 'new-bright').length, 1);
+  assert.equal(manifest.games.filter(g => g.prompt.includes('observatory') || g.prompt.includes('temple chamber')).length, 0);
+  assert.equal(manifest.games.find(g => g.id === 'pond')?.prompt, 'A garden pond at dusk with two copper lanterns and a carved dark wood frame.');
   assert.equal(manifest.seeds.length, 3);
   assert.equal(manifest.conceptJobs.length, 24);
   assert.equal(manifest.conceptJobs.filter(j => j.version === 'v1').length, 12);
   assert.equal(manifest.conceptJobs.filter(j => j.version === 'v2').length, 12);
 
-  // Separate human judgments for every picture.
-  assert.equal(Object.keys(manifest.judgments).length, 24);
+  assert.equal(Object.keys(manifest.judgments).length, 30);
   for (const j of Object.values(manifest.judgments)) {
     assert.deepEqual(Object.keys(j).sort(), ['boundedAllFourSides', 'look', 'sidePiecesWholeAndClear']);
   }
-
-  // Split evidence: 3 new games x 3 split methods = 9 split jobs.
   assert.equal(manifest.splitJobs.length, 9);
-
-  // Optional 6 larger-opening pairs (12 images: 6 at 46%x49%, 6 at 55%x58%).
   assert.equal(manifest.largeOpeningJobs.length, 12);
+  assert.equal(manifest.largeOpeningJobs.filter(j => j.opening === '46x49' && j.reusedFrom).length, 6);
+  assert.equal(manifest.largeOpeningJobs.filter(j => j.opening === '55x58' && !j.reusedFrom).length, 6);
 
   manifest.checksums['concepts/pond-26126101-v2.png'] = sha256Hex(Buffer.from('sample'));
   const dir = mkdtempDisposableSync(join(tmpdir(), 'scenaria-guide-tool-'));
@@ -34,13 +43,159 @@ void test('comparison tool plans 24 paired images, 3 separate judgments, 3x3 spl
     const html = readFileSync(join(dir.path, 'index.html'), 'utf8');
     assert.match(html, /390px upright phone/);
     assert.match(html, /390px sideways phone/);
-    assert.match(html, /Reels bounded \(4 sides\)/);
-    assert.match(html, /Both side pieces whole &amp; clear/);
-    assert.match(html, /Look \(ornament, mood, board fit\)/);
+    assert.match(html, /Per-Game Look Verdict/);
+    assert.match(html, /Download judgments\.json/);
+    assert.ok(html.includes(manifest.runId));
     const shaFile = readFileSync(join(dir.path, 'SHA256.txt'), 'utf8');
     assert.match(shaFile, /concepts\/pond-26126101-v2\.png/);
     assert.equal(html, renderComparisonHtml(manifest));
   } finally {
     dir.remove();
   }
+});
+
+async function makeStandInPng(width: number, height: number, rgb: readonly [number, number, number], alpha = 255) {
+  const rgba = new Uint8Array(width * height * 4);
+  for (let i = 0; i < rgba.length; i += 4) {
+    rgba[i] = rgb[0]; rgba[i + 1] = rgb[1]; rgba[i + 2] = rgb[2]; rgba[i + 3] = alpha;
+  }
+  return sharp(rgba, { raw: { width, height, channels: 4 } }).png().toBuffer();
+}
+
+void test('Windows CLI child process runs full 24 concepts, 9 splits, and 6 larger-opening samples against stand-in host and resumes', async t => {
+  const width = 1152, height = 672;
+  const conceptRgba = new Uint8Array(width * height * 4);
+  for (let i = 0; i < conceptRgba.length; i += 4) {
+    conceptRgba[i] = 40; conceptRgba[i + 1] = 70; conceptRgba[i + 2] = 90; conceptRgba[i + 3] = 255;
+  }
+  for (let y = 150; y < 510; y++) for (let x = 296; x < 856; x++) {
+    if (x < 312 || x >= 840 || y < 166 || y >= 494) {
+      const i = (y * width + x) * 4;
+      conceptRgba[i] = 160; conceptRgba[i + 1] = 130; conceptRgba[i + 2] = 90; conceptRgba[i + 3] = 255;
+    }
+  }
+  const conceptPng = await sharp(conceptRgba, { raw: { width, height, channels: 4 } }).png().toBuffer();
+  const splitConceptPng = await sharp(conceptPng).resize(768, 448).png().toBuffer();
+  const bgPng = await makeStandInPng(768, 448, [40, 70, 90]);
+  const fgPng = await makeStandInPng(768, 448, [0, 0, 0], 0);
+  const frameRgba = new Uint8Array(768 * 448 * 4);
+  for (let y = 100; y < 340; y++) for (let x = 197; x < 571; x++) {
+    if (x < 208 || x >= 560 || y < 111 || y >= 329) {
+      const i = (y * 768 + x) * 4;
+      frameRgba[i] = 160; frameRgba[i + 1] = 130; frameRgba[i + 2] = 90; frameRgba[i + 3] = 255;
+    }
+  }
+  const framePng = await sharp(frameRgba, { raw: { width: 768, height: 448, channels: 4 } }).png().toBuffer();
+  const maskRgba = conceptRgba.slice();
+  for (let y = 166; y < 494; y++) for (let x = 312; x < 840; x++) {
+    const i = (y * width + x) * 4;
+    maskRgba[i] = 0; maskRgba[i + 1] = 255; maskRgba[i + 2] = 0; maskRgba[i + 3] = 255;
+  }
+  const reelMaskPng = await sharp(maskRgba, { raw: { width, height, channels: 4 } }).png().toBuffer();
+
+  const uploads: Buffer[] = [];
+  const prompts = new Map<string, { prompt: Record<string, { class_type: string; inputs: Record<string, unknown> }>; clientId: string; files: Buffer[] }>();
+  let seq = 0;
+
+  const server = createServer((req, res) => { void handle(req, res); });
+  async function handle(req: IncomingMessage, res: ServerResponse) {
+    const url = new URL(req.url!, 'http://127.0.0.1');
+    res.setHeader('Content-Type', 'application/json');
+    if (url.pathname.startsWith('/object_info/')) {
+      const node = url.pathname.split('/').at(-1)!;
+      res.end(JSON.stringify({ [node]: { input: { required: {
+        image: [[]],
+        ckpt_name: [['flux1-dev-fp8.safetensors']],
+        control_net_name: [['flux1-dev-controlnet-union-pro-2.0.safetensors']],
+        unet_name: [['flux1-dev-kontext_fp8_scaled.safetensors', 'qwen_image_layered_fp8mixed.safetensors']],
+        weight_dtype: [['default']],
+        clip_name: [['qwen_2.5_vl_7b_fp8_scaled.safetensors']],
+        vae_name: [['qwen_image_layered_vae.safetensors']],
+        sampler_name: [['euler']],
+        scheduler: [['simple']],
+      } } } }));
+    } else if (url.pathname === '/models/checkpoints') {
+      res.end(JSON.stringify(['flux1-dev-fp8.safetensors']));
+    } else if (url.pathname === '/models/controlnet') {
+      res.end(JSON.stringify(['flux1-dev-controlnet-union-pro-2.0.safetensors']));
+    } else if (url.pathname === '/models/diffusion_models') {
+      res.end(JSON.stringify(['flux1-dev-kontext_fp8_scaled.safetensors', 'qwen_image_layered_fp8mixed.safetensors']));
+    } else if (url.pathname === '/models/text_encoders') {
+      res.end(JSON.stringify(['qwen_2.5_vl_7b_fp8_scaled.safetensors']));
+    } else if (url.pathname === '/models/vae') {
+      res.end(JSON.stringify(['qwen_image_layered_vae.safetensors']));
+    } else if (url.pathname === '/upload/image' && req.method === 'POST') {
+      const form = await new Response(new Uint8Array(await buffer(req)), { headers: { 'Content-Type': req.headers['content-type']! } }).formData();
+      const image = form.get('image');
+      assert.ok(image instanceof File);
+      uploads.push(Buffer.from(await image.arrayBuffer()));
+      res.end(JSON.stringify({ name: image.name, type: 'input', subfolder: '' }));
+    } else if (url.pathname === '/prompt' && req.method === 'POST') {
+      const body = Submission.parse(await json(req));
+      const id = `00000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`;
+      const isSplit = Object.values(body.prompt).some(n => n.class_type === 'EmptyQwenImageLayeredLatentImage');
+      const textInput = body.prompt['2']?.inputs.text;
+      const isReels = typeof textInput === 'string' && textInput.includes('Fill the whole area inside the frame');
+      const files = isSplit ? [splitConceptPng, bgPng, framePng, fgPng] : isReels ? [reelMaskPng] : [conceptPng];
+      prompts.set(id, { prompt: body.prompt, clientId: body.client_id, files });
+      res.end(JSON.stringify({ prompt_id: id, number: seq, node_errors: {} }));
+    } else if (url.pathname.startsWith('/history/')) {
+      const id = url.pathname.split('/').at(-1)!;
+      const entry = prompts.get(id)!;
+      const prefix = String(entry.prompt['8']?.inputs.filename_prefix);
+      const images = entry.files.map((_, i) => ({ filename: `${prefix}_${String(i + 1).padStart(5, '0')}_.png`, type: 'output', subfolder: '' }));
+      res.end(JSON.stringify({ [id]: { prompt: [1, id, entry.prompt, { client_id: entry.clientId }, ['8']], status: { completed: true, status_str: 'success' }, outputs: { '8': { images } } } }));
+    } else if (url.pathname === '/view') {
+      const filename = url.searchParams.get('filename') ?? '';
+      const idx = Number(filename.match(/_(\d+)_\.png$/)?.[1] ?? 1) - 1;
+      const clientId = filename.match(/^scenaria_([0-9a-f-]+)_/)?.[1];
+      const entry = [...prompts.values()].find(e => e.clientId === clientId)!;
+      res.setHeader('Content-Type', 'image/png');
+      res.end(entry.files[idx] ?? conceptPng);
+    } else {
+      res.writeHead(404).end();
+    }
+  }
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== 'string');
+  const origin = `http://127.0.0.1:${addr.port}`;
+
+  const outDir = mkdtempDisposableSync(join(tmpdir(), 'scenaria-cli-dryrun-'));
+  t.after(() => outDir.remove());
+
+  await exec(process.execPath, ['tools/trial-concept-guide.ts', '--origin', origin, '--out', outDir.path, '--large-opening']);
+
+  const manifest = z.object({
+    conceptJobs: z.array(z.unknown()),
+    splitOutcomes: z.record(z.string(), z.object({
+      status: z.string(),
+      reason: z.string().optional(),
+      files: z.object({ assembled: z.string().optional() }),
+    })),
+  }).parse(JSON.parse(readFileSync(join(outDir.path, 'manifest.json'), 'utf8')));
+  assert.equal(manifest.conceptJobs.length, 24);
+  assert.equal(Object.keys(manifest.splitOutcomes).length, 9);
+  for (const outcome of Object.values(manifest.splitOutcomes)) {
+    assert.equal(outcome.status, 'completed', outcome.reason);
+    assert.ok(existsSync(join(outDir.path, outcome.files.assembled!)));
+  }
+
+  // 12 v2 concept uploads + 6 larger-opening uploads = 18 guide uploads (plus split uploads).
+  // Verify the 6 larger-opening uploads actually used the 634x390 (55%x58%) guide!
+  let foundLargerGuide = 0;
+  for (const buf of uploads) {
+    const { data } = await sharp(buf).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    // At (245, 130) inside larger frame (243..909, 125..547) but outside starting frame (296..856, 150..510):
+    const pixel = data[(130 * 1152 + 245) * 3]!;
+    if (pixel === 0xaa) foundLargerGuide++;
+  }
+  assert.equal(foundLargerGuide, 6, `expected 6 uploads with ${largerGuide.opening.width}x${largerGuide.opening.height} larger guide`);
+
+  // Resume on an already-complete outDir must do zero extra /prompt requests.
+  const countBefore = prompts.size;
+  await exec(process.execPath, ['tools/trial-concept-guide.ts', '--origin', origin, '--out', outDir.path, '--large-opening']);
+  assert.equal(prompts.size, countBefore);
 });

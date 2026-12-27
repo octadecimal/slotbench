@@ -48,7 +48,7 @@ export async function materialWire() {
       }
       if (body && path === '/prompt') {
         const { client_id, prompt } = Submission.parse(JSON.parse(Buffer.from(body).toString()));
-        if (prompt['15']?.class_type === 'ControlNetApplyAdvanced') {
+        if (prompt['15']?.class_type === 'ControlNetApplyAdvanced' && prompt['12']?.class_type === 'JoinImageWithAlpha') {
           const prefix = 'scenaria_' + client_id;
           assert.equal(prompt['8']?.inputs.filename_prefix, prefix);
           assert.equal(prompt['9']?.inputs.image, prefix + '.png');

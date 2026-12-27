@@ -158,9 +158,9 @@ painting from words). Existing scenes stay valid.
 hosted concepts on `flux-concept/v1`. An older worker does not know `v2`, so
 always update the worker first before enabling the API switch:
 
-1. Update `/opt/scenaria-dev/worker` to a release that includes `flux-concept/v2`
-   and confirm `flux1-dev-controlnet-union-pro-2.0.safetensors` is installed on
-   Desktop ComfyUI.
+1. Update `/opt/scenaria-dev/worker` to a release that includes `flux-concept/v2`,
+   confirm `flux1-dev-controlnet-union-pro-2.0.safetensors` is installed on
+   Desktop ComfyUI, and confirm the owner has approved the Slice 2a comparison.
 2. Enable the API switch in `/etc/scenaria-dev/generation.env` and restart
    `scenaria-dev-api.service`:
 
