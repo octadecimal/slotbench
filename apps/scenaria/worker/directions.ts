@@ -196,25 +196,34 @@ function pairMember(text: string, placed: boolean) {
 }
 
 // The verb of "a fox stands on a rock", with a word such as "guard" or "open" that only it explains.
-const staysPut = new RegExp(`^(.+?) (?:(?:that|which|who) )?(${stays})(?: (?!and |or )[\\w-]+)??(?=$|,| (?:${prepositions}|${carrying}|with) )`, 'i');
+const staysPut = new RegExp(`^(.+?) (?:(?:that|which|who) (stands?|sits?|rests?|lies?)|(${stays}))(?: (?!and |or )[\\w-]+)??(?=$|,| (?:${prepositions}|${carrying}|with) )`, 'i');
 // Where an object stands in the picture says nothing about the object itself.
 const besideFrame = new RegExp(`(?: (?:just|right|directly|partly|slightly))? (?:in front of|${prepositions}) the (?:[\\w'’-]+ ){0,6}?`
   + `(?:${reelFrame}|scene|image|picture|screen|left|right|corner|side|edge)(?: (?:side|corner|edge|rails?))?(?=$|,| (?:and|with|${carrying}) )`, 'gi');
 const elsewhere = /\b(?:behind|beyond|distan(?:t|ce)|far|horizon|background|backdrop|away|overhead)\b/i;
-const moving = /\b(?:climbing|dancing|drifting|floating|flowing|flying|galloping|jumping|leaping|moving|rolling|running|sailing|soaring|spinning|swaying|swimming|swinging|walking|wandering)\b/i;
+// A dancing bear can stand still. A bear dancing can't.
+const moving = new RegExp(` (?:climbing|dancing|drifting|floating|flowing|flying|galloping|jumping|leaping|moving|rolling|running|sailing|soaring|spinning|swaying`
+  + `|swimming|swinging|walking|wandering)(?=$|,| (?:and|across|along|around|down|past|through|toward|towards|up|with|${prepositions}|in front)\\b)`
+  + `| (?:that|which|who) (?!(?:${stays}|stand|sit|rest|lie|is|are|has|have)\\b)`, 'i');
+const faraway = new RegExp(`(?:^(?:there )?${posture}| (?:${stays}|(?:that|which|who) (?:stand|sit|rest|lie))) .*\\b(?:distan(?:t|ce)|far|horizon|background|backdrop)\\b`, 'i');
+// "A pair of lamp" is no subject, so its "stands" are things.
+const severalOf = /\b(?:pair|couple|trio|row|line|group|cluster|collection|series|set) of (?:.* )?([\w-]+)$/i;
 const verbFirst = new RegExp(`^(?:there )?${posture} `, 'i');
 
 /** The object of "a fox stands in front of the frame" or "stands a fox", without its verb and its place. */
 function standingObject(sentence: string, named: string | undefined) {
   const text = sentence.replace(/[.!? ]+$/, '').replace(verbFirst, '');
   const read = named ? objectName(text) ?? named : text;
-  const [whole = '', subject = '', verb = ''] = staysPut.exec(read) ?? [];
+  const [whole = '', subject = '', which = '', verb = which] = staysPut.exec(read) ?? [];
+  const [, several] = severalOf.exec(subject) ?? [];
   // "Two lamp stands" and "a brass stand" are objects, not sentences.
-  const stands = /s$/i.test(verb) ? /^(?:an?|one|the) /i.test(subject) : isPlural(headNoun(subject).replace(/^.* /, ''));
+  const stands = several && !which && !isPlural(several) ? false
+    : /s$/i.test(verb) ? /^(?:an?|one|the) /i.test(subject) : isPlural(several ?? headNoun(subject).replace(/^.* /, ''));
   const rest = stands ? read.slice(whole.length) : '';
   const object = stands ? subject + rest : read;
+  if (faraway.test(sentence)) return;
   if (named) return object;
-  if (!(stands || verbFirst.test(sentence)) || elsewhere.test(text) || moving.test(whole.slice(subject.length) + rest)) return;
+  if (!(stands || verbFirst.test(sentence)) || elsewhere.test(text) || moving.test(text)) return;
   return objectName(object.replace(besideFrame, ''));
 }
 

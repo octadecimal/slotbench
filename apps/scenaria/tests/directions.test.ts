@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { removalWords } from '../../../libs/scenaria/concept-layers/assembly.ts';
 import { propDirection, readDirection, sceneryDirection } from '../worker/directions.ts';
 
 type Layers = { setting?: string; finish?: string; left?: string; right?: string };
@@ -116,15 +117,26 @@ const corpus: [group: string, cases: [direction: string, expected: Layers][]][] 
       { setting: 'A misty forest', left: 'a red fox', right: 'a lamp' }],
     ['A misty forest. On the left, a guard dog lies asleep in front of the frame. On the right, a knight stands guard holding a torch.',
       { setting: 'A misty forest', left: 'a guard dog', right: 'a knight holding a torch' }],
+    ['A misty forest. On the left, two lions that stand in front of the frame. On the right, there are two owls that sit in front of the frame.',
+      { setting: 'A misty forest', left: 'two lions', right: 'two owls' }],
+    ['A misty forest. On the left, a pair of foxes stand in front of the frame. On the right, a dancing bear stands in front of the frame.',
+      { setting: 'A misty forest', left: 'a pair of foxes', right: 'a dancing bear' }],
     // Without a verb of standing, these are objects.
     ['A misty forest. On the left, a brass lamp stand. On the right, two hat stands.', { setting: 'A misty forest', left: 'a brass lamp stand', right: 'two hat stands' }],
+    ['A misty forest. On the left, a row of music stands. On the right, a pair of lamp stands.', { setting: 'A misty forest', left: 'a row of music stands', right: 'a pair of lamp stands' }],
   ]],
   ['full sentences about scenery or something that moves', [
     'A misty forest. On the left, mist lies over the pond.',
     'A misty forest. On the left, an old tower stands far behind the left edge.',
     'A misty forest. On the right, a boat lies drifting near the right edge.',
     'A misty forest. On the left, a dragon sits while smoke drifts.',
-  ].map(direction => [direction, { setting: direction }])],
+    'A misty forest. On the left, a castle stands in the distance.',
+    'A misty forest. On the left stands a castle in the distance.',
+    'A misty forest. On the left, a castle stands far away.',
+  ].map((direction): [string, Layers] => [direction, { setting: direction }]).concat([
+    ['A misty forest. On the left, there is a bird flying in front of the frame.', { setting: 'A misty forest. On the left, there is a bird flying in front.' }],
+    ['A misty forest. On the left, a bird that flies in front of the frame.', { setting: 'A misty forest. On the left, a bird that flies in front.' }],
+  ])],
   ['directions that belong to the scenery', [
     'A cobblestone path turning to the left through a sunlit alpine village.',
     'A cobblestone path turning to the left.',
@@ -270,6 +282,14 @@ void test('a build from before full sentences were read gets the words it had', 
   const { setting, left, right } = readDirection(direction, false);
   assert.deepEqual({ setting, left, right }, { setting: 'A misty forest. On the right, a brass bell stands in front.', left: 'a red fox stands on a rock', right: undefined });
   assert.equal(readDirection(direction).right, 'a brass bell');
+});
+
+void test('a removal asks for the whole object of a sentence, and never for scenery or something that moves', () => {
+  const asked = (direction: string) => removalWords(readDirection('A misty forest. ' + direction)).named.map(({ prompt }) => /^Remove (.+?), with anything/.exec(prompt)?.[1]);
+  assert.deepEqual(asked('On the left, a row of music stands. On the right, a pair of lamp stands.'), ['the row of music stands on the left', 'the pair of lamp stands on the right']);
+  assert.deepEqual(asked('On the left, two lions that stand in front of the frame. On the right, there are two owls that sit in front of the frame.'),
+    ['the two lions on the left', 'the two owls on the right']);
+  assert.deepEqual(asked('On the left, a castle stands in the distance. On the right, there is a bird flying in front of the frame.'), []);
 });
 
 void test('repetitive text of the maximum length parses quickly', () => {
