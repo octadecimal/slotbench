@@ -1,16 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import { hasFile } from '../artwork/index.ts';
+import { hasFile, findArtwork } from '../artwork/index.ts';
 import { BuiltScene } from '../contracts/scene.ts';
 import {
-  ChatMessage, ChatPage, JobPayload, JobResult, JobSnapshot, JobView, ProjectEvent,
+  ChatEntry, ChatMessage, ChatPage, JobPayload, JobResult, JobSnapshot, JobView, ProjectEvent,
   type JobControl,
 } from '../contracts/jobs.ts';
+import { WholeGameDisabled, type PickChoice, type TriesResult } from '../contracts/tries.ts';
 import {
   appendEvent, latestSequence, type Migration, type Snapshot, type Transaction,
 } from '../persistence/src/index.ts';
+import { isDesignProcessing } from '../provider/design.ts';
+import { lookupLayer } from '../provider/workflows.ts';
 import { splitFiles, type SavedSplit, type SplitRepair } from '../splits/saved.ts';
+import { trySeed } from '../tries/index.ts';
 import {
   controlJob, enqueue, getJob, InvalidTransition, jobByRequest, projectJobs, retryWarning, type Job,
 } from '../queue/index.ts';
@@ -51,6 +55,19 @@ export function appendChat(tx: Transaction, project: string, jobId: string, inpu
   // Comparison issues are inspectable, but never offer a single-member rerun.
   const message = ChatMessage.parse(comparisonId && input.kind === 'issue'
     ? { ...input, kind: 'comparisonIssue' } : input);
+  if (message.kind === 'action' && message.action.kind === 'pickTry') {
+    const prior = tx.get(`SELECT entry FROM project_chat WHERE project = ?
+      AND entry ->> '$.jobId' = ?
+      AND entry ->> '$.message.kind' = 'action'
+      AND entry ->> '$.message.action.kind' = 'pickTry'
+      AND entry ->> '$.message.action.requestId' = ? LIMIT 1`,
+    project, jobId, message.action.requestId);
+    if (prior) {
+      const priorEntry = ChatEntry.omit({ sequence: true }).parse(JSON.parse(String(prior.entry)));
+      if (!isDeepStrictEqual(priorEntry.message, message)) throw new InvalidTransition();
+      return;
+    }
+  }
   const entry = { jobId, requestId, comparisonId, attempt, message };
   const sequence = appendEvent(tx, project, JSON.stringify({ type: 'chat', ...entry }));
   tx.run('INSERT INTO project_chat(project, sequence, entry) VALUES (?, ?, ?)',
@@ -88,6 +105,65 @@ function projectRevision(tx: Snapshot, project: string, revision: string) {
   return BuiltScene.parse(JSON.parse(String(row.document)));
 }
 
+function validatePickChoice(
+  tx: Snapshot, project: string, firstJobId: string, choice: PickChoice, currentJobId: string, currentResult: TriesResult,
+) {
+  if (choice.kind === 'keep') return;
+  const choiceJob = requireJob(tx, project, choice.jobId);
+  const choicePayload = JobPayload.parse(choiceJob.payload);
+  if (choicePayload.kind !== 'step' || (choicePayload.firstJobId ?? choiceJob.id) !== firstJobId) {
+    throw new InvalidTransition();
+  }
+  checkFiles(tx, project, [choice.variantId]);
+  if (!findArtwork(tx, project, choice.variantId)) throw new MissingReference();
+  const choiceResult = choiceJob.id === currentJobId
+    ? currentResult
+    : (() => {
+      const row = tx.get('SELECT result FROM job_results WHERE project = ? AND job = ?', project, choiceJob.id);
+      return row ? JobResult.parse(JSON.parse(String(row.result))) : undefined;
+    })();
+  if (!choiceResult || choiceResult.kind !== 'tries'
+    || !choiceResult.tries.some(t => t.status === 'ready' && t.variantId === choice.variantId)) {
+    throw new InvalidTransition();
+  }
+}
+
+export function validateTriesResult(tx: Snapshot, project: string, jobId: string, result: TriesResult) {
+  const owner = requireJob(tx, project, jobId);
+  const ownerPayload = JobPayload.parse(owner.payload);
+  if (ownerPayload.kind !== 'step' || ownerPayload.step !== result.step
+    || (ownerPayload.firstJobId ?? owner.id) !== result.firstJobId) {
+    throw new InvalidTransition();
+  }
+  const first = requireJob(tx, project, result.firstJobId);
+  const firstPayload = JobPayload.parse(first.payload);
+  if (firstPayload.kind !== 'step' || firstPayload.step !== result.step || firstPayload.firstJobId !== undefined) {
+    throw new MissingReference();
+  }
+  if (result.pick && result.firstJobId !== jobId) {
+    throw new InvalidTransition();
+  }
+  const readyEntries = result.tries.filter((t): t is Extract<typeof t, { status: 'ready' }> => t.status === 'ready');
+  checkFiles(tx, project, readyEntries.map(t => t.variantId));
+  for (const entry of readyEntries) {
+    const art = findArtwork(tx, project, entry.variantId);
+    if (!art) throw new MissingReference();
+    if (entry.seed !== trySeed(jobId, entry.index)
+      || !isDeepStrictEqual(art.workflow, ownerPayload.workflow)
+      || art.settings.step !== ownerPayload.step
+      || art.settings.tryIndex !== entry.index
+      || art.settings.seed !== entry.seed) {
+      throw new InvalidTransition();
+    }
+  }
+  if (result.pick) {
+    validatePickChoice(tx, project, result.firstJobId, result.pick.choice, jobId, result);
+    if (result.pick.replaces) {
+      validatePickChoice(tx, project, result.firstJobId, result.pick.replaces, jobId, result);
+    }
+  }
+}
+
 // Call in the worker's guarded publication transaction. A staged build may update previews.
 export function publishResult(tx: Transaction, project: string, jobId: string, input: JobResult) {
   requireJob(tx, project, jobId);
@@ -105,6 +181,39 @@ export function publishResult(tx: Transaction, project: string, jobId: string, i
     case 'split': checkFiles(tx, project, splitFiles(result.split)); break;
     case 'repair': checkFiles(tx, project, splitFiles(result.repaired)); break;
     case 'candidate': checkFiles(tx, project, [result.variantId]); break;
+    case 'tries': {
+      validateTriesResult(tx, project, jobId, result);
+      const priorRow = tx.get('SELECT result FROM job_results WHERE project = ? AND job = ?', project, jobId);
+      const priorResult = priorRow ? JobResult.parse(JSON.parse(String(priorRow.result))) : undefined;
+      if (result.pick) {
+        const historical = tx.get(`SELECT payload FROM event_journal WHERE project = ?
+          AND payload ->> '$.type' = 'result'
+          AND payload ->> '$.jobId' = ?
+          AND payload ->> '$.result.kind' = 'tries'
+          AND payload ->> '$.result.pick.requestId' = ? LIMIT 1`,
+        project, jobId, result.pick.requestId);
+        if (historical) {
+          const histEvent = ProjectEvent.shape.event.parse(JSON.parse(String(historical.payload)));
+          if (histEvent.type !== 'result' || histEvent.result.kind !== 'tries' || !histEvent.result.pick
+            || !isDeepStrictEqual(histEvent.result.pick.choice, result.pick.choice)
+            || !isDeepStrictEqual(histEvent.result.pick.replaces, result.pick.replaces)) {
+            throw new InvalidTransition();
+          }
+          return;
+        }
+        const priorPick = priorResult?.kind === 'tries' ? priorResult.pick : undefined;
+        if (priorPick) {
+          if (!isDeepStrictEqual(result.pick.replaces, priorPick.choice)) {
+            throw new InvalidTransition();
+          }
+        } else if (result.pick.replaces !== null) {
+          throw new InvalidTransition();
+        }
+      } else if (priorResult?.kind === 'tries' && priorResult.pick) {
+        throw new InvalidTransition();
+      }
+      break;
+    }
   }
   tx.run(`INSERT INTO job_results(project, job, result) VALUES (?, ?, ?)
     ON CONFLICT(project, job) DO UPDATE SET result = excluded.result`, project, jobId, JSON.stringify(result));
@@ -171,13 +280,22 @@ export function requestMessage(input: JobPayload, requestId: string): ChatMessag
     case 'retryElement': return { kind: 'action', action: {
       kind: 'retryElement', requestId, issueId: input.issueId, elementId: input.elementId,
     } };
+    case 'step': return { kind: 'action', action: {
+      kind: 'step', step: input.step, ...(input.firstJobId && { firstJobId: input.firstJobId }),
+    } };
   }
 }
 
 // Domain handlers validate their own current scene/draft before submitting a frozen input.
 export function submitJob(tx: Transaction, project: string, requestId: string, input: JobPayload,
-  checkpoint: Job['checkpoint'] = null, comparisonId?: string) {
+  checkpoint: Job['checkpoint'] = null, comparisonId?: string, options?: { wholeGame?: boolean }) {
   const payload = JobPayload.parse(input);
+  if (payload.kind === 'step' && !options?.wholeGame) {
+    throw new WholeGameDisabled('wholeGame is disabled');
+  }
+  if (payload.kind === 'step' && checkpoint !== null) {
+    throw new InvalidTransition();
+  }
   const prior = jobByRequest(tx, project, requestId);
   if (prior) {
     if (prior.comparisonId !== comparisonId || !isDeepStrictEqual(prior.payload, payload)) throw new InvalidTransition();
@@ -185,7 +303,7 @@ export function submitJob(tx: Transaction, project: string, requestId: string, i
   }
   // Older retries and refinements could share a never-submitted approval's
   // request ID. Replay them above, but do not create new collisions.
-  if (['retryElement', 'refine', 'splitAgain', 'repairSplit'].includes(payload.kind) && tx.get(
+  if (['retryElement', 'refine', 'splitAgain', 'repairSplit', 'step'].includes(payload.kind) && tx.get(
     'SELECT 1 FROM concept_approvals WHERE project=? AND request=?', project, requestId,
   )) throw new InvalidTransition();
   switch (payload.kind) {
@@ -228,6 +346,33 @@ export function submitJob(tx: Transaction, project: string, requestId: string, i
           AND w.state NOT IN (?, ?, ?, ?) LIMIT 1`,
       project, payload.jobId, payload.elementId, ...terminal);
       if (conflict) throw new InvalidTransition();
+      break;
+    }
+    case 'step': {
+      if (payload.step === 'concept' && payload.firstJobId === undefined && payload.plan === undefined) {
+        throw new InvalidTransition();
+      }
+      if (payload.firstJobId) {
+        const first = requireJob(tx, project, payload.firstJobId);
+        const firstPayload = JobPayload.parse(first.payload);
+        if (firstPayload.kind !== 'step' || firstPayload.step !== payload.step || firstPayload.firstJobId !== undefined
+          || (payload.plan !== undefined && !isDeepStrictEqual(payload.plan, firstPayload.plan))) {
+          throw new InvalidTransition();
+        }
+      }
+      const { operation } = payload;
+      const files = [
+        ...('sourceId' in operation ? [operation.sourceId] : []),
+        ...('maskId' in operation ? [operation.maskId] : []),
+        ...('references' in operation ? operation.references : []),
+      ];
+      checkFiles(tx, project, files);
+      const layerEntry = lookupLayer(payload.workflow);
+      if (operation.kind === 'regenerate' && layerEntry && isDesignProcessing(layerEntry.processing)) {
+        if (!findArtwork(tx, project, operation.sourceId)?.variant.maskId) {
+          throw new InvalidTransition();
+        }
+      }
       break;
     }
   }

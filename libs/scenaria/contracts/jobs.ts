@@ -3,6 +3,7 @@ import { Dimensions, Id, Point, Region } from './geometry.ts';
 import { isEdgeLayer, isFillLayer, repairKind, SavedSplit, SplitMethod, SplitRepair, SplitStage, StagePictures } from '../splits/saved.ts';
 import { ApprovedBreakdown } from './scene.ts';
 import { EventEnvelope, JobState, OperationSteps, ShapeDrawing } from './operations.ts';
+import { PickChoice, StepJob, TriesResult } from './tries.ts';
 
 export const buildDependencyUnavailable = 'The saved workflow or a required dependency is unavailable.';
 
@@ -91,7 +92,7 @@ export const RetryElement = z.strictObject({
   workflow: z.literal('latest').optional(),
 });
 export const JobPayload = z.discriminatedUnion('kind', [
-  ConceptRequest, FrozenApproval, SplitAgain, RepairSplit, Refinement, RetryElement,
+  ConceptRequest, FrozenApproval, SplitAgain, RepairSplit, Refinement, RetryElement, StepJob,
 ]);
 export type JobPayload = z.infer<typeof JobPayload>;
 export const JobControl = z.discriminatedUnion('kind', [
@@ -113,6 +114,7 @@ export const JobResult = z.discriminatedUnion('kind', [
   // The same for a split with a corrected edge or a filled area.
   SplitRepair.extend({ kind: z.literal('repair') }),
   z.strictObject({ kind: z.literal('candidate'), elementId: Id, variantId: Id }),
+  TriesResult,
 ]);
 export type JobResult = z.infer<typeof JobResult>;
 export const JobView = z.strictObject({
@@ -136,6 +138,8 @@ export const ChatMessage = z.discriminatedUnion('kind', [
     z.strictObject({ kind: z.literal('repairSplit'), revisionId: Id, ...repairKind }),
     z.strictObject({ kind: z.literal('refine'), ...target }),
     SelectCandidate.extend({ kind: z.literal('select') }),
+    z.strictObject({ kind: z.literal('step'), step: z.string().trim().min(1).max(128), firstJobId: Id.optional() }),
+    z.strictObject({ kind: z.literal('pickTry'), requestId, firstJobId: Id, choice: PickChoice }),
   ]) }),
   z.strictObject({ kind: z.literal('issue'), ...issue }),
   z.strictObject({ kind: z.literal('comparisonIssue'), ...issue }),

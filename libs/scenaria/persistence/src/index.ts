@@ -86,12 +86,15 @@ function enableWal(db: DatabaseSync) {
   }
 }
 
-export function openDatabase(path: string) {
-  const db = new DatabaseSync(path, { enableForeignKeyConstraints: true });
+export function openDatabase(path: string, options?: { readonly readOnly?: boolean }) {
+  const readOnly = options?.readOnly === true;
+  const db = new DatabaseSync(path, { readOnly, enableForeignKeyConstraints: true });
   let inCallback = false;
   try {
-    enableWal(db);
-    db.exec(`PRAGMA busy_timeout = ${busyTimeout}`);
+    if (!readOnly) {
+      enableWal(db);
+      db.exec(`PRAGMA busy_timeout = ${busyTimeout}`);
+    }
     db.setAuthorizer((action, name, value) => {
       if (!inCallback) return constants.SQLITE_OK;
       // ALTER TABLE can issue its own PRAGMA quick_check(table).
@@ -114,8 +117,9 @@ export function openDatabase(path: string) {
   }
 
   function transaction<T>(write: boolean, work: (tx: Transaction) => T): T {
+    if (write && readOnly) throw new Error("Database is open read-only");
     if (inCallback) throw new Error("Pass the current transaction instead of nesting");
-    if (!write) db.exec("PRAGMA query_only = ON");
+    if (!write && !readOnly) db.exec("PRAGMA query_only = ON");
     let active = true;
     function prepare(sql: string) {
       if (!active || !db.isTransaction) throw new Error("Transaction expired");
@@ -141,7 +145,7 @@ export function openDatabase(path: string) {
       active = false;
       inCallback = false;
       if (db.isTransaction) db.exec("ROLLBACK");
-      if (!write) db.exec("PRAGMA query_only = OFF");
+      if (!write && !readOnly) db.exec("PRAGMA query_only = OFF");
     }
   }
 

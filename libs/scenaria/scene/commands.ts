@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { provisionalSymbols } from './symbols.ts';
 import {
-  ApprovedBreakdown, BuiltScene, Color, Id, Lock, Look, Placement, Point, PortraitLayout, Region, SceneSymbol, SymbolId,
+  ApprovedBreakdown, BuiltScene, Color, GamePlan, Id, Lock, Look, PieceSource, Placement, Point, PortraitLayout,
+  Region, SceneSymbol, SymbolId,
   UnbuiltScene, VariantRef, type Element, type SceneDocument,
 } from '../contracts/index.ts';
 import { bareSwap, leaving, showSplit, SwapSplit } from './swap.ts';
@@ -20,6 +21,16 @@ export const InitializeScene = z.strictObject({
   document: BuiltScene,
 });
 export type InitializeScene = z.infer<typeof InitializeScene>;
+
+export const InitializeFromPieces = z.strictObject({
+  type: z.literal('InitializeFromPieces'),
+  commandId: Id,
+  conceptJobId: Id,
+  plan: GamePlan,
+  pieces: z.array(PieceSource).min(1),
+  document: BuiltScene,
+});
+export type InitializeFromPieces = z.infer<typeof InitializeFromPieces>;
 
 export const LayoutName = z.enum(['landscape', 'portrait']);
 export type LayoutName = z.infer<typeof LayoutName>;
@@ -229,6 +240,36 @@ export function initializeScene(current: SceneDocument, approval: ApprovedBreakd
         || (subject.kind === 'group' && (element.kind !== 'group' || !matches(built(subject.children), element.children)));
     })) {
     throw new SceneConflict('Scene does not match the current approval');
+  }
+  document.revisionId = revisionId;
+  return { scene: document, actor, commandId };
+}
+
+export function initializeFromPieces(current: SceneDocument, input: InitializeFromPieces, authority: CommandContext) {
+  const identity = UnbuiltScene.parse(current);
+  const { document, commandId, pieces } = InitializeFromPieces.parse(input);
+  const { actor, revisionId } = context.parse(authority);
+  if (document.projectId !== identity.projectId || document.sceneId !== identity.sceneId) {
+    throw new SceneConflict('Scene does not match project');
+  }
+  const elements = new Map(document.hierarchy.elements.map(e => [e.id, e]));
+  for (const piece of pieces) {
+    const element = elements.get(piece.elementId);
+    if (!element || !('variantId' in element) || element.variantId !== piece.variantId) {
+      throw new SceneConflict('Piece does not match an element in the scene');
+    }
+    const checkEffect = (effect: typeof piece.shadow, expectedKind: 'shadow' | 'glow') => {
+      if (!effect) return;
+      const target = elements.get(effect.elementId);
+      const isChild = 'children' in element && element.children.includes(effect.elementId);
+      const casts = target !== undefined && 'castBy' in target && target.castBy === piece.elementId;
+      if (!target || target.kind !== expectedKind || !('variantId' in target) || target.variantId !== effect.variantId
+        || (!isChild && !casts)) {
+        throw new SceneConflict('Piece effect does not match an element in the scene');
+      }
+    };
+    checkEffect(piece.shadow, 'shadow');
+    checkEffect(piece.light, 'glow');
   }
   document.revisionId = revisionId;
   return { scene: document, actor, commandId };

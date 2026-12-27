@@ -2,11 +2,14 @@ import { isDeepStrictEqual } from 'node:util';
 import { findArtwork, hasFile } from '../../../libs/scenaria/artwork/index.ts';
 import { conceptWorkflow } from '../../../libs/scenaria/concepts/index.ts';
 import { ConceptDraft } from '../../../libs/scenaria/contracts/concepts.ts';
-import { ConceptRequest, FrozenApproval, JobPayload, ProjectEvent, type JobResult } from '../../../libs/scenaria/contracts/jobs.ts';
-import { requestMessage, savedRepairs, savedSplits } from '../../../libs/scenaria/jobs/index.ts';
+import { ConceptRequest, FrozenApproval, JobPayload, JobResult, ProjectEvent } from '../../../libs/scenaria/contracts/jobs.ts';
+import type { PickChoice } from '../../../libs/scenaria/contracts/tries.ts';
+import {
+  MissingReference, requestMessage, savedRepairs, savedSplits, validateTriesResult,
+} from '../../../libs/scenaria/jobs/index.ts';
 import type { Snapshot } from '../../../libs/scenaria/persistence/src/index.ts';
 import { isEdgeLayer, isFillLayer, shownLayers, splitFiles } from '../../../libs/scenaria/splits/saved.ts';
-import { getJob, jobByRequest, type Job } from '../../../libs/scenaria/queue/index.ts';
+import { getJob, InvalidTransition, jobByRequest, type Job } from '../../../libs/scenaria/queue/index.ts';
 
 // Only fixed operator-facing messages belong here. Never include object keys,
 // IDs, paths, validation input or subprocess output.
@@ -14,9 +17,21 @@ export class RecoveryError extends Error {}
 
 type Index = ReadonlyMap<string, string>;
 
-export function validateResult(tx: Snapshot, project: string, result: JobResult, revisions: Index) {
+export function validateResult(tx: Snapshot, project: string, result: JobResult, revisions: Index, job?: Job) {
   if (result.kind === 'build' && revisions.get(result.revisionId) !== project) {
     throw new RecoveryError('Build result revision missing from job project');
+  }
+  if (result.kind === 'tries') {
+    if (!job) throw new RecoveryError('Tries result missing job context');
+    try {
+      validateTriesResult(tx, project, job.id, result);
+    } catch (error) {
+      if (error instanceof MissingReference || error instanceof InvalidTransition) {
+        throw new RecoveryError('Invalid tries result');
+      }
+      throw error;
+    }
+    return;
   }
   const links = result.kind === 'concept' ? [result.conceptId, result.thumbnailId]
     : result.kind === 'candidate' ? [result.variantId] : result.kind === 'splitStage' ? Object.values(result.pictures)
@@ -80,9 +95,14 @@ export function validateJournal(tx: Snapshot, projects: Index, revisions: Index)
     SELECT job FROM concept_requests
     UNION ALL SELECT job FROM concept_approvals WHERE job IS NOT NULL
     UNION ALL SELECT job FROM refinements
-    UNION ALL SELECT id FROM worker_jobs WHERE job ->> '$.payload.kind' IN ('retryElement','splitAgain','repairSplit')
+    UNION ALL SELECT id FROM worker_jobs WHERE job ->> '$.payload.kind' IN ('retryElement','splitAgain','repairSplit','step')
   `).map(row => String(row.job)));
   const latest = new Map<string, string>();
+  const stepPicks = new Map<string, PickChoice | null>();
+  const publishedPicks = new Map<string, PickChoice>();
+  const chatPicks = new Map<string, PickChoice>();
+  const publishedPickOrder = new Map<string, { requestId: string; choice: PickChoice }[]>();
+  const chatPickOrder = new Map<string, { requestId: string; choice: PickChoice }[]>();
   // project_chat references (project, sequence). Compare its original entry with
   // the typed event so neither copy can silently redirect a retry or selection.
   for (const row of tx.all(`SELECT e.project,e.sequence,e.payload,c.entry FROM event_journal e
@@ -119,8 +139,26 @@ export function validateJournal(tx: Snapshot, projects: Index, revisions: Index)
       if (jobs.get(event.jobId)?.project !== project) throw new RecoveryError('Event has no job in its project');
       if (event.type === 'job') states.set(event.jobId, event);
       if (event.type === 'result') {
-        validateResult(tx, project, event.result, revisions);
+        validateResult(tx, project, event.result, revisions, getJob(tx, project, event.jobId));
         results.set(event.jobId, event.result);
+        if (event.result.kind === 'tries') {
+          if (event.result.pick) {
+            const pickKey = `${event.jobId}:${event.result.pick.requestId}`;
+            if (publishedPicks.has(pickKey)) {
+              throw new RecoveryError('Duplicate pick request ID');
+            }
+            if (!isDeepStrictEqual(event.result.pick.replaces, stepPicks.get(event.jobId) ?? null)) {
+              throw new RecoveryError('Pick replacement does not match prior pick');
+            }
+            stepPicks.set(event.jobId, event.result.pick.choice);
+            publishedPicks.set(pickKey, event.result.pick.choice);
+            const list = publishedPickOrder.get(event.jobId) ?? [];
+            list.push({ requestId: event.result.pick.requestId, choice: event.result.pick.choice });
+            publishedPickOrder.set(event.jobId, list);
+          } else if (stepPicks.has(event.jobId)) {
+            throw new RecoveryError('Published pick erased by later result');
+          }
+        }
       }
       if (event.type !== 'chat') continue;
       const job = getJob(tx, project, event.jobId)!;
@@ -153,7 +191,44 @@ export function validateJournal(tx: Snapshot, projects: Index, revisions: Index)
       if (action.kind === 'repairSplit' && revisions.get(action.revisionId) !== project) {
         throw new RecoveryError('Chat artwork action outside its project');
       }
-      if ((action.kind === 'splitAgain' || action.kind === 'repairSplit') && !opening) throw new RecoveryError('Chat action does not match its job');
+      if (action.kind === 'step') {
+        const payload = JobPayload.parse(job.payload);
+        if (!opening || payload.kind !== 'step' || payload.step !== action.step || payload.firstJobId !== action.firstJobId) {
+          throw new RecoveryError('Chat action does not match its job');
+        }
+      }
+      if ((action.kind === 'splitAgain' || action.kind === 'repairSplit') && !opening) {
+        throw new RecoveryError('Chat action does not match its job');
+      }
+      if (action.kind === 'pickTry') {
+        const first = getJob(tx, project, action.firstJobId);
+        const firstPayload = first && JobPayload.safeParse(first.payload).data;
+        if (!first || event.jobId !== action.firstJobId || firstPayload?.kind !== 'step' || firstPayload.firstJobId !== undefined) {
+          throw new RecoveryError('Chat pick action missing first step job');
+        }
+        if (action.choice.kind === 'try') {
+          const { jobId: choiceJobId, variantId } = action.choice;
+          const choiceJob = getJob(tx, project, choiceJobId);
+          const choicePayload = choiceJob && JobPayload.safeParse(choiceJob.payload).data;
+          const row = choiceJob ? tx.get('SELECT result FROM job_results WHERE project=? AND job=?', project, choiceJob.id) : undefined;
+          const choiceResult = row ? JobResult.parse(JSON.parse(String(row.result))) : undefined;
+          if (!choiceJob || choicePayload?.kind !== 'step'
+            || (choicePayload.firstJobId ?? choiceJob.id) !== action.firstJobId
+            || !hasFile(tx, project, variantId) || !findArtwork(tx, project, variantId)
+            || !choiceResult || choiceResult.kind !== 'tries'
+            || !choiceResult.tries.some(t => t.status === 'ready' && t.variantId === variantId)) {
+            throw new RecoveryError('Chat artwork action outside its project');
+          }
+        }
+        const chatKey = `${action.firstJobId}:${action.requestId}`;
+        if (chatPicks.has(chatKey)) {
+          throw new RecoveryError('Duplicate chat pick request ID');
+        }
+        chatPicks.set(chatKey, action.choice);
+        const list = chatPickOrder.get(action.firstJobId) ?? [];
+        list.push({ requestId: action.requestId, choice: action.choice });
+        chatPickOrder.set(action.firstJobId, list);
+      }
       if (action.kind === 'retryElement') {
         if (!opening) throw new RecoveryError('Invalid retry opening');
         // The journal records creation order. Queue turns change on every transition.
@@ -183,6 +258,21 @@ export function validateJournal(tx: Snapshot, projects: Index, revisions: Index)
     latest.delete(key);
   }
   if (latest.size) throw new RecoveryError('Missing issue retry pointer');
+  for (const [key, choice] of chatPicks) {
+    if (!isDeepStrictEqual(publishedPicks.get(key), choice)) {
+      throw new RecoveryError('Chat pick action does not match published pick');
+    }
+  }
+  for (const [key, choice] of publishedPicks) {
+    if (!isDeepStrictEqual(chatPicks.get(key), choice)) {
+      throw new RecoveryError('Published pick missing matching chat action');
+    }
+  }
+  for (const jobId of new Set([...publishedPickOrder.keys(), ...chatPickOrder.keys()])) {
+    if (!isDeepStrictEqual(publishedPickOrder.get(jobId) ?? [], chatPickOrder.get(jobId) ?? [])) {
+      throw new RecoveryError('Pick history order disagrees with chat actions');
+    }
+  }
 }
 
 export function validateConcepts(tx: Snapshot, projects: Index) {
