@@ -61,5 +61,8 @@ Run on Desktop beside ComfyUI (`--host http://127.0.0.1:8188` by default), writi
 node libs/shared/pictures/dist/cli.js redraw-neutral --input C:/code/animatica-trial/evidence/redraw/fox-original.png --out out/redraw
 node libs/shared/pictures/dist/cli.js find-parts --input C:/code/animatica-trial/evidence/parts/fox.png --foreground C:/code/animatica-trial/evidence/redraw/fox-segment-8-0.png --out out/parts
 node libs/shared/pictures/dist/cli.js paint-in --input C:/code/animatica-trial/evidence/parts/fox.png --mask C:/code/animatica-trial/evidence/parts/fox-joints.png --out out/paint
+node libs/shared/pictures/dist/cli.js make-frames --count 16 --width 320 --height 320 --out out/frames
 node libs/shared/pictures/dist/cli.js coin --out out/coin
 ```
+
+Note: `make-frames` burst sheets use `blend: "add"`, which `@slotbench/motion` cannot store in its motion format yet.

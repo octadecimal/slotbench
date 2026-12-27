@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
@@ -40,6 +40,22 @@ export interface CliMemorySample {
   readonly note?: string;
 }
 
+export interface CliPartSummary {
+  readonly name: string;
+  readonly state: "found" | "unclear" | "missing";
+  readonly rawArea: number;
+  readonly claimedArea: number;
+  readonly exclusiveArea: number;
+}
+
+export interface CliOverlapSummary {
+  readonly parts: readonly [string, string];
+  readonly sharedArea: number;
+  readonly unionArea: number;
+  readonly ratio: number;
+  readonly duplicate: boolean;
+}
+
 export interface CliRunReport {
   readonly command: string;
   readonly jobId: string;
@@ -48,7 +64,25 @@ export interface CliRunReport {
   readonly durationMs: number;
   readonly memory: CliMemorySample;
   readonly files: readonly string[];
+  readonly foregroundArea?: number;
+  readonly unclaimedArea?: number;
+  readonly parts?: readonly CliPartSummary[];
+  readonly overlaps?: readonly CliOverlapSummary[];
+  readonly duplicatePairs?: readonly CliOverlapSummary[];
 }
+
+const TRIAL_FOX_PART_PROMPTS: Readonly<Record<string, string>> = {
+  head: "fox head",
+  torso: "torso",
+  "left-arm": "arm on the left of the image",
+  "right-arm": "arm on the right of the image",
+  "left-leg": "leg on the left of the image",
+  "right-leg": "leg on the right of the image",
+  tail: "fox tail",
+  object: "yellow orb",
+};
+
+const DEFAULT_FOX_PART_NAMES = Object.keys(TRIAL_FOX_PART_PROMPTS);
 
 function validateCheckedOrigin(endpoint: string): URL {
   if (
@@ -173,8 +207,17 @@ async function readDecodedMask(path: string): Promise<MaskPicture> {
     .toBuffer({ resolveWithObject: true });
   const pixelCount = info.width * info.height;
   const out = new Uint8Array(pixelCount);
+  let channel = 0;
+  if (info.channels === 4) {
+    for (let i = 0; i < pixelCount; i++) {
+      if (data[i * 4 + 3]! < 255) {
+        channel = 3;
+        break;
+      }
+    }
+  }
   for (let i = 0; i < pixelCount; i++) {
-    out[i] = data[i * info.channels]!;
+    out[i] = data[i * info.channels + channel]!;
   }
   return { width: info.width, height: info.height, data: out };
 }
@@ -201,6 +244,22 @@ export async function runPicturesCli(
 
   const origin = validateCheckedOrigin(hostOrigin);
   const host = createImageHost(origin.origin, { timeoutMs: 900_000 });
+
+  let existingEntries: string[] = [];
+  try {
+    existingEntries = await readdir(outDir);
+  } catch (error: unknown) {
+    if (
+      !(error instanceof Error) ||
+      !("code" in error) ||
+      error.code !== "ENOENT"
+    ) {
+      throw error;
+    }
+  }
+  if (existingEntries.length > 0) {
+    throw new Error(`Output directory must be new or empty: ${outDir}`);
+  }
   await mkdir(outDir, { recursive: true });
 
   let highestSeenInSamplesBytes: number | null = null;
@@ -234,8 +293,15 @@ export async function runPicturesCli(
         break;
       }
       if (samplerSignal.aborted) break;
-      const sample = await readVramStats(origin, samplerSignal);
-      recordSample(sample);
+      try {
+        const sample = await readVramStats(origin, samplerSignal);
+        recordSample(sample);
+      } catch (error: unknown) {
+        if (signal.aborted) {
+          throw error;
+        }
+        break;
+      }
     }
   })();
 
@@ -244,6 +310,16 @@ export async function runPicturesCli(
   let jobId: string;
   let jobVersion: number;
   let promptId: string;
+  let findPartsReportFields: Partial<
+    Pick<
+      CliRunReport,
+      | "foregroundArea"
+      | "unclaimedArea"
+      | "parts"
+      | "overlaps"
+      | "duplicatePairs"
+    >
+  > = {};
 
   try {
     if (command === "redraw-neutral") {
@@ -287,14 +363,17 @@ export async function runPicturesCli(
           `Foreground mask dimensions (${String(foregroundMask.width)}x${String(foregroundMask.height)}) do not match picture dimensions (${String(picture.width)}x${String(picture.height)})`,
         );
       }
-      const partsRaw =
-        parseFlag(argv, "--parts") ??
-        "head,torso,left-arm,right-arm,left-leg,right-leg,tail";
-      const queries = partsRaw
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .map((name) => ({ name }));
+      const partsFlag = parseFlag(argv, "--parts");
+      const partNames = partsFlag
+        ? partsFlag
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : DEFAULT_FOX_PART_NAMES;
+      const queries = partNames.map((name) => {
+        const prompt = TRIAL_FOX_PART_PROMPTS[name];
+        return prompt ? { name, prompt } : { name };
+      });
       const result = await findParts(
         host,
         {
@@ -318,6 +397,38 @@ export async function runPicturesCli(
         await writeFile(join(outDir, name), buf);
         files.push(name);
       }
+      const unclaimedBuf = await sharp(result.unclaimed.mask, {
+        raw: { width: picture.width, height: picture.height, channels: 1 },
+      })
+        .png()
+        .toBuffer();
+      await writeFile(join(outDir, "unclaimed.png"), unclaimedBuf);
+      files.push("unclaimed.png");
+      findPartsReportFields = {
+        foregroundArea: result.foregroundArea,
+        unclaimedArea: result.unclaimed.area,
+        parts: result.parts.map((p) => ({
+          name: p.name,
+          state: p.state,
+          rawArea: p.rawArea,
+          claimedArea: p.claimedArea,
+          exclusiveArea: p.exclusiveArea,
+        })),
+        overlaps: result.overlaps.map((o) => ({
+          parts: o.parts,
+          sharedArea: o.sharedArea,
+          unionArea: o.unionArea,
+          ratio: o.ratio,
+          duplicate: o.duplicate,
+        })),
+        duplicatePairs: result.duplicatePairs.map((o) => ({
+          parts: o.parts,
+          sharedArea: o.sharedArea,
+          unionArea: o.unionArea,
+          ratio: o.ratio,
+          duplicate: o.duplicate,
+        })),
+      };
     } else if (command === "paint-in") {
       const inputPath = parseFlag(argv, "--input");
       const maskPath = parseFlag(argv, "--mask");
@@ -386,14 +497,17 @@ export async function runPicturesCli(
       await writeFile(join(outDir, "frames-sheet.png"), sheetPng);
       files.push("frames-sheet.png");
 
-      const delivery = await encodeSheetDeliveryVariants({
-        width: result.width,
-        height: result.height,
-        data: result.rgba,
-        columns: result.columns,
-        rows: result.rows,
-        cellSize: result.cellSize,
-      });
+      const delivery = await encodeSheetDeliveryVariants(
+        {
+          width: result.width,
+          height: result.height,
+          data: result.rgba,
+          columns: result.columns,
+          rows: result.rows,
+          cellSize: result.cellSize,
+        },
+        signal,
+      );
       await writeFile(
         join(outDir, "frames-sheet-full.webp"),
         delivery.full.webp,
@@ -447,14 +561,17 @@ export async function runPicturesCli(
       await writeFile(join(outDir, "coin-sheet.png"), sheetPng);
       files.push("coin-sheet.png");
 
-      const delivery = await encodeSheetDeliveryVariants({
-        width: result.width,
-        height: result.height,
-        data: result.rgba,
-        columns: result.columns,
-        rows: result.rows,
-        cellSize: result.cellSize,
-      });
+      const delivery = await encodeSheetDeliveryVariants(
+        {
+          width: result.width,
+          height: result.height,
+          data: result.rgba,
+          columns: result.columns,
+          rows: result.rows,
+          cellSize: result.cellSize,
+        },
+        signal,
+      );
       await writeFile(join(outDir, "coin-sheet-full.webp"), delivery.full.webp);
       await writeFile(join(outDir, "coin-sheet-full.avif"), delivery.full.avif);
       await writeFile(join(outDir, "coin-sheet-half.webp"), delivery.half.webp);
@@ -505,7 +622,9 @@ export async function runPicturesCli(
         : {}),
     },
     files,
+    ...findPartsReportFields,
   };
+  signal.throwIfAborted();
   await writeFile(
     join(outDir, "report.json"),
     JSON.stringify(report, null, 2) + "\n",

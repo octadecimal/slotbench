@@ -195,19 +195,25 @@ export async function buildHalfSheetPixels(sheet: {
  * Encode a frame sheet at full and half size, shrinking each cell individually
  * so nothing leaks into neighbor cells and outer rows/columns of each half cell stay empty.
  */
-export async function encodeSheetDeliveryVariants(sheet: {
-  readonly width: number;
-  readonly height: number;
-  readonly data: Uint8Array;
-  readonly columns: number;
-  readonly rows: number;
-  readonly cellSize: ImageSize;
-}): Promise<DeliveryVariants> {
+export async function encodeSheetDeliveryVariants(
+  sheet: {
+    readonly width: number;
+    readonly height: number;
+    readonly data: Uint8Array;
+    readonly columns: number;
+    readonly rows: number;
+    readonly cellSize: ImageSize;
+  },
+  signal?: AbortSignal,
+): Promise<DeliveryVariants> {
+  signal?.throwIfAborted();
   const half = await buildHalfSheetPixels(sheet);
+  signal?.throwIfAborted();
   const [fullEncoded, halfEncoded] = await Promise.all([
     encodePair(sheet.data, { width: sheet.width, height: sheet.height }),
     encodePair(half.data, { width: half.width, height: half.height }),
   ]);
+  signal?.throwIfAborted();
   return { full: fullEncoded, half: halfEncoded };
 }
 

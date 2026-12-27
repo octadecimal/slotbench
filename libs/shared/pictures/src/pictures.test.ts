@@ -81,6 +81,10 @@ interface DoubleOptions {
   missingFiles?: ReadonlySet<string>;
   failStatus?: boolean;
   outputSize?: { width: number; height: number };
+  hangMemoryOnCall?: number;
+  historyDelayMs?: number;
+  onHistory?: () => void;
+  partsByPrompt?: ReadonlyMap<string, Uint8Array>;
 }
 
 async function startComfyDouble(options: DoubleOptions = {}) {
@@ -120,11 +124,19 @@ async function startComfyDouble(options: DoubleOptions = {}) {
   let submittedGraph: ImageHostGraph | null = null;
   let submittedClientId = "";
   let outputFiles: { filename: string; bytes: Uint8Array }[] = [];
+  let memoryCallCount = 0;
+  const openMemorySockets = new Set<ServerResponse>();
 
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     void (async () => {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       if (url.pathname === "/system_stats") {
+        memoryCallCount++;
+        if (options.hangMemoryOnCall === memoryCallCount) {
+          openMemorySockets.add(res);
+          res.on("close", () => openMemorySockets.delete(res));
+          return;
+        }
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(
           JSON.stringify({
@@ -233,12 +245,41 @@ async function startComfyDouble(options: DoubleOptions = {}) {
         const outW = options.outputSize?.width ?? 16;
         const outH = options.outputSize?.height ?? 16;
         outputFiles = [];
-        for (let i = 0; i < count; i++) {
-          const { png } = await makePng(outW, outH, [200, 120, 40, 255]);
-          outputFiles.push({
-            filename: `${prefix}_0000${String(i + 1)}_.png`,
-            bytes: png,
+        const samPrompts = Object.values(body.prompt)
+          .filter((n) => n.class_type === "SAM3_Detect")
+          .map((n) => {
+            const cond = n.inputs.conditioning;
+            if (Array.isArray(cond) && typeof cond[0] === "string") {
+              return body.prompt[cond[0]]?.inputs.text;
+            }
+            return undefined;
           });
+        if (options.partsByPrompt && samPrompts.length > 0) {
+          for (let i = 0; i < samPrompts.length; i++) {
+            const p = samPrompts[i];
+            const matched =
+              typeof p === "string" ? options.partsByPrompt.get(p) : undefined;
+            if (matched) {
+              outputFiles.push({
+                filename: `${prefix}_0000${String(i + 1)}_.png`,
+                bytes: matched,
+              });
+            } else {
+              const { png } = await makePng(outW, outH, [0, 0, 0, 255]);
+              outputFiles.push({
+                filename: `${prefix}_0000${String(i + 1)}_.png`,
+                bytes: png,
+              });
+            }
+          }
+        } else {
+          for (let i = 0; i < count; i++) {
+            const { png } = await makePng(outW, outH, [200, 120, 40, 255]);
+            outputFiles.push({
+              filename: `${prefix}_0000${String(i + 1)}_.png`,
+              bytes: png,
+            });
+          }
         }
 
         res.writeHead(200, { "Content-Type": "application/json" });
@@ -246,6 +287,10 @@ async function startComfyDouble(options: DoubleOptions = {}) {
         return;
       }
       if (url.pathname === `/history/${PROMPT_ID}`) {
+        if (options.historyDelayMs) {
+          await new Promise((r) => setTimeout(r, options.historyDelayMs));
+        }
+        options.onHistory?.();
         const saveEntry = submittedGraph
           ? Object.entries(submittedGraph).find(
               ([, n]) => n.class_type === "SaveImage",
@@ -304,7 +349,13 @@ async function startComfyDouble(options: DoubleOptions = {}) {
   return {
     origin: `http://127.0.0.1:${String(address.port)}`,
     getSubmittedGraph: () => submittedGraph,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    close: () => {
+      for (const s of openMemorySockets) {
+        s.destroy();
+      }
+      server.closeAllConnections();
+      return new Promise<void>((resolve) => server.close(() => resolve()));
+    },
   };
 }
 
@@ -1685,6 +1736,253 @@ describe("host integration and Desktop CLI against loopback double", () => {
       } finally {
         await dbl.close();
       }
+    }
+  });
+
+  it("finishes with a report when a memory question is unanswered at job end", async () => {
+    const dbl = await startComfyDouble({
+      hangMemoryOnCall: 2,
+      historyDelayMs: 1300,
+    });
+    try {
+      const scratch = mkdtempSync(join(tmpdir(), "pictures-mem-hang-"));
+      cleanupDirs.push(scratch);
+      const { png } = await makePng(16, 16, [120, 80, 40, 255]);
+      const inputPng = join(scratch, "fox.png");
+      await sharp(png).toFile(inputPng);
+
+      const report = await runPicturesCli(
+        [
+          "redraw-neutral",
+          "--input",
+          inputPng,
+          "--out",
+          join(scratch, "out"),
+          "--host",
+          dbl.origin,
+        ],
+        AbortSignal.timeout(10_000),
+      );
+      expect(report.command).toBe("redraw-neutral");
+      expect(report.files.length).toBeGreaterThan(0);
+    } finally {
+      await dbl.close();
+    }
+  }, 15_000);
+
+  it("rejects when cancelled in the middle of burst resizing", async () => {
+    const controller = new AbortController();
+    const dbl = await startComfyDouble({
+      outputSize: { width: 128, height: 128 },
+      onHistory: () => {
+        setTimeout(() => controller.abort(), 5);
+      },
+    });
+    try {
+      const scratch = mkdtempSync(join(tmpdir(), "pictures-burst-cancel-"));
+      cleanupDirs.push(scratch);
+      await expect(
+        runPicturesCli(
+          [
+            "make-frames",
+            "--count",
+            "16",
+            "--width",
+            "64",
+            "--height",
+            "64",
+            "--out",
+            join(scratch, "out"),
+            "--host",
+            dbl.origin,
+          ],
+          controller.signal,
+        ),
+      ).rejects.toThrow();
+    } finally {
+      await dbl.close();
+    }
+  });
+
+  it("refuses a non-empty output folder before running any job", async () => {
+    const dbl = await startComfyDouble();
+    try {
+      const scratch = mkdtempSync(join(tmpdir(), "pictures-nonempty-"));
+      cleanupDirs.push(scratch);
+      const { png } = await makePng(16, 16, [120, 80, 40, 255]);
+      const inputPng = join(scratch, "fox.png");
+      await sharp(png).toFile(inputPng);
+      await sharp(png).toFile(join(scratch, "existing.png"));
+      await expect(
+        runPicturesCli(
+          [
+            "redraw-neutral",
+            "--input",
+            inputPng,
+            "--out",
+            scratch,
+            "--host",
+            dbl.origin,
+          ],
+          AbortSignal.timeout(5000),
+        ),
+      ).rejects.toThrow();
+      expect(dbl.getSubmittedGraph()).toBeNull();
+    } finally {
+      await dbl.close();
+    }
+  });
+
+  it("reads transparent mask or foreground from alpha channel and opaque from first channel", async () => {
+    const dbl = await startComfyDouble();
+    try {
+      const scratch = mkdtempSync(join(tmpdir(), "pictures-alpha-mask-"));
+      cleanupDirs.push(scratch);
+      // 16x16 input picture with distinct color [10, 20, 30, 255]
+      const { png: inputBuf } = await makePng(16, 16, [10, 20, 30, 255]);
+      const inputPng = join(scratch, "input.png");
+      await sharp(inputBuf).toFile(inputPng);
+
+      // 16x16 transparent RGBA mask: R=255 everywhere, A=255 only on top-left 4x4, A=0 elsewhere
+      const maskRgba = new Uint8Array(16 * 16 * 4);
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const off = (y * 16 + x) * 4;
+          maskRgba[off] = 255;
+          maskRgba[off + 1] = 255;
+          maskRgba[off + 2] = 255;
+          maskRgba[off + 3] = x < 4 && y < 4 ? 255 : 0;
+        }
+      }
+      const maskPng = join(scratch, "alpha-mask.png");
+      await sharp(maskRgba, {
+        raw: { width: 16, height: 16, channels: 4 },
+      })
+        .png()
+        .toFile(maskPng);
+
+      const outDir = join(scratch, "out-paint");
+      await runPicturesCli(
+        [
+          "paint-in",
+          "--input",
+          inputPng,
+          "--mask",
+          maskPng,
+          "--out",
+          outDir,
+          "--host",
+          dbl.origin,
+        ],
+        AbortSignal.timeout(5000),
+      );
+      const outRaw = await sharp(join(outDir, "paint-in.png"))
+        .ensureAlpha()
+        .raw()
+        .toBuffer();
+      // Pixel at (12, 12) has alpha=0 in mask, so it must stay [10, 20, 30] rather than [200, 120, 40]
+      const untouchedOff = (12 * 16 + 12) * 4;
+      expect(outRaw[untouchedOff]).toBe(10);
+      expect(outRaw[untouchedOff + 1]).toBe(20);
+      expect(outRaw[untouchedOff + 2]).toBe(30);
+    } finally {
+      await dbl.close();
+    }
+  });
+
+  it("find-parts CLI asks for all 8 trial fox parts, reports 181,743 foreground and 85,118 unclaimed, and writes unclaimed.png", async () => {
+    const fixturesDir = join(import.meta.dirname, "fixtures");
+    const fgPath = join(fixturesDir, "fox-fg-alpha.webp");
+    const fgMeta = await sharp(fgPath).metadata();
+    const w = fgMeta.width;
+    const h = fgMeta.height;
+
+    const trialPrompts: readonly [string, string][] = [
+      ["head", "fox head"],
+      ["torso", "torso"],
+      ["left-arm", "arm on the left of the image"],
+      ["right-arm", "arm on the right of the image"],
+      ["left-leg", "leg on the left of the image"],
+      ["right-leg", "leg on the right of the image"],
+      ["tail", "fox tail"],
+      ["object", "yellow orb"],
+    ];
+    const partsByPrompt = new Map<string, Uint8Array>();
+    for (const [name, prompt] of trialPrompts) {
+      const pngBytes = await sharp(join(fixturesDir, `fox-sam-${name}.webp`))
+        .png()
+        .toBuffer();
+      partsByPrompt.set(prompt, new Uint8Array(pngBytes));
+    }
+
+    const dbl = await startComfyDouble({ partsByPrompt });
+    try {
+      const scratch = mkdtempSync(join(tmpdir(), "pictures-find-parts-cli-"));
+      cleanupDirs.push(scratch);
+      const { png: inputPngBytes } = await makePng(w, h, [120, 80, 40, 255]);
+      const inputPng = join(scratch, "fox.png");
+      await sharp(inputPngBytes).toFile(inputPng);
+
+      // Also write a transparent RGBA foreground PNG (with R=255 everywhere so channel 0 would fail)
+      const { data: fgRaw, info: fgInfo } = await sharp(fgPath)
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      const fgWithWhiteRgb = new Uint8Array(w * h * 4);
+      for (let i = 0; i < w * h; i++) {
+        fgWithWhiteRgb[i * 4] = 255;
+        fgWithWhiteRgb[i * 4 + 1] = 255;
+        fgWithWhiteRgb[i * 4 + 2] = 255;
+        fgWithWhiteRgb[i * 4 + 3] =
+          fgInfo.channels === 4
+            ? fgRaw[i * 4 + 3]!
+            : fgRaw[i * fgInfo.channels]!;
+      }
+      const fgPng = join(scratch, "fox-fg.png");
+      await sharp(fgWithWhiteRgb, {
+        raw: { width: w, height: h, channels: 4 },
+      })
+        .png()
+        .toFile(fgPng);
+
+      const outDir = join(scratch, "out-parts");
+      const report = await runPicturesCli(
+        [
+          "find-parts",
+          "--input",
+          inputPng,
+          "--foreground",
+          fgPng,
+          "--out",
+          outDir,
+          "--host",
+          dbl.origin,
+        ],
+        AbortSignal.timeout(10_000),
+      );
+      expect(report.files).toContain("unclaimed.png");
+      const written = z
+        .object({
+          foregroundArea: z.number(),
+          unclaimedArea: z.number(),
+          parts: z.array(
+            z.object({
+              name: z.string(),
+              state: z.string(),
+              rawArea: z.number(),
+              claimedArea: z.number(),
+              exclusiveArea: z.number(),
+            }),
+          ),
+          overlaps: z.array(z.unknown()),
+        })
+        .parse(JSON.parse(readFileSync(join(outDir, "report.json"), "utf8")));
+      expect(written.foregroundArea).toBe(181_743);
+      expect(written.unclaimedArea).toBe(85_118);
+      expect(written.parts?.length).toBe(8);
+      expect(written.parts?.some((p) => p.name === "object")).toBe(true);
+      expect(Array.isArray(written.overlaps)).toBe(true);
+    } finally {
+      await dbl.close();
     }
   });
 });

@@ -964,6 +964,7 @@ export async function parseMakeFramesBurstResult(
       );
     }
   }
+  signal?.throwIfAborted();
 
   return {
     job: MAKE_FRAMES_JOB,
@@ -997,7 +998,9 @@ export async function packCoinFramesIntoSheet(
     MakeFramesTurnInput,
     "count" | "columns" | "fps" | "repeat" | "side" | "edgeColor"
   >,
+  signal?: AbortSignal,
 ): Promise<MakeFramesResult> {
+  signal?.throwIfAborted();
   const side = input.side ?? 64;
   const fps = input.fps ?? Math.min(MAX_FPS, input.count * 2);
   validateSheetParams(
@@ -1008,6 +1011,7 @@ export async function packCoinFramesIntoSheet(
     fps,
   );
   const src2x = await prepareCoinSource(transparentSource, side * 2);
+  signal?.throwIfAborted();
   const edgeColor = input.edgeColor ?? DEFAULT_COIN_EDGE_COLOR;
 
   // Pass 1: common union trim box across all frames
@@ -1016,6 +1020,7 @@ export async function packCoinFramesIntoSheet(
   let maxX = -1;
   let maxY = -1;
   for (let idx = 0; idx < input.count; idx++) {
+    signal?.throwIfAborted();
     const frame = renderCoinFrame(src2x, side, idx / input.count, edgeColor);
     for (let y = 0; y < side; y++) {
       for (let x = 0; x < side; x++) {
@@ -1052,6 +1057,7 @@ export async function packCoinFramesIntoSheet(
 
   // Pass 2: render each frame straight into the sheet
   for (let idx = 0; idx < input.count; idx++) {
+    signal?.throwIfAborted();
     const frame = renderCoinFrame(src2x, side, idx / input.count, edgeColor);
     const col = idx % columns;
     const row = Math.floor(idx / columns);
@@ -1134,5 +1140,6 @@ export async function makeFramesTurn(
     result.promptId,
     result.clientId,
     input,
+    signal,
   );
 }
