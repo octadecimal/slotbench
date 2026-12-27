@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2560 220" preserveAspectRatio="xMidYMax slice" focusable="false"><defs>
+              <radialGradient id="bounce-halo">
+                <stop stop-color="#ff8fb4" stop-opacity=".4"></stop>
+                <stop offset=".35" stop-color="#de6d9d" stop-opacity=".17"></stop>
+                <stop offset="1" stop-color="#7a2148" stop-opacity="0"></stop>
+              </radialGradient>
+              <linearGradient id="bounce-disc" x2="0" y2="1">
+                <stop stop-color="#fff4e6"></stop>
+                <stop offset="1" stop-color="#ffc7d8"></stop>
+              </linearGradient>
+              <radialGradient id="bounce-rim" gradientUnits="userSpaceOnUse" cx="1520" cy="110" r="620">
+                <stop stop-color="#ffc7d8" stop-opacity=".95"></stop>
+                <stop offset=".3" stop-color="#ff6f9f" stop-opacity=".5"></stop>
+                <stop offset="1" stop-color="#ff6f9f" stop-opacity=".07"></stop>
+              </radialGradient>
+              <radialGradient id="bounce-far" gradientUnits="userSpaceOnUse" cx="1520" cy="100" r="900">
+                <stop stop-color="#7a2148"></stop>
+                <stop offset=".45" stop-color="#45192d"></stop>
+                <stop offset="1" stop-color="#1f1518"></stop>
+              </radialGradient>
+              <radialGradient id="bounce-middle" gradientUnits="userSpaceOnUse" cx="1520" cy="120" r="900">
+                <stop stop-color="#4f1a33"></stop>
+                <stop offset=".5" stop-color="#2c161f"></stop>
+                <stop offset="1" stop-color="#191314"></stop>
+              </radialGradient>
+              <linearGradient id="bounce-near" x2="0" y2="1">
+                <stop stop-color="#1e1217"></stop>
+                <stop offset="1" stop-color="#130e10"></stop>
+              </linearGradient>
+            </defs><ellipse cx="1520" cy="124" rx="620" ry="124" fill="url(#bounce-halo)"></ellipse><g>
+              <circle cx="1262" cy="166" r="35" fill="#ff8fb4" fill-opacity=".07" stroke="#ffb3c9" stroke-width="1.25" opacity="0.22"></circle>
+              <circle cx="1316" cy="144" r="35" fill="#ff8fb4" fill-opacity=".07" stroke="#ffb3c9" stroke-width="1.25" opacity="0.34"></circle>
+              <circle cx="1377" cy="126" r="35" fill="#ff8fb4" fill-opacity=".07" stroke="#ffb3c9" stroke-width="1.25" opacity="0.5"></circle>
+              <circle cx="1445" cy="113" r="35" fill="#ff8fb4" fill-opacity=".07" stroke="#ffb3c9" stroke-width="1.25" opacity="0.72"></circle>
+              <circle fill="url(#bounce-disc)" cx="1520" cy="108" r="36"></circle>
+            </g></svg>
