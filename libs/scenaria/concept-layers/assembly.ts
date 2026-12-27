@@ -340,15 +340,15 @@ export type Split = {
   carriesPanel?: boolean | undefined;
 };
 
+/** How far past the reel area the Frame gets a strip of its own, in pixels, where the split first met a rail. */
+export const stripWidth = 5;
+
 /**
  * Prepare the inputs to splitLayers. `bare` is the
  * picture without the foreground. The reel mask and a frame's coverage never meet
  * exactly, and the concept's rail shows in between. That sliver belongs to the
  * Frame, and what is behind it comes from the background's fill.
  */
-/** How far past the reel area the Frame gets a strip of its own, in pixels, where the split first met a rail. */
-export const stripWidth = 5;
-
 export function assemblyInput(concept: Rgba, size: Dimensions, split: Split, bare: Rgba, reel: Uint8Array): LayersInput {
   const input = { concept: picture(size, concept), foreground: split.foreground, background: split.background, frame: split.frame, reelMask: picture(size, reel) };
   const panel = split.frame && split.carriesPanel ? picture(size, reel.map(value => value ? 255 : 0)) : undefined;
