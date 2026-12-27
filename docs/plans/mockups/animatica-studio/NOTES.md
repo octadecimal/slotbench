@@ -10,6 +10,25 @@ This folder is the visual specification for the slices of the [Animatica studio 
 
 The plan settles all seven points under "Concerns to decide" below. Where these notes and the plan's decisions disagree, the plan wins. The rest of this page is what came with revision 4, unchanged. The folders and captures that it names are in `C:\code\animatica-mockups\`, on the laptop (Strix) and on Desktop, and not in the repository. At 390 wide, the captures cover only states A, E and I, and none shows a frames clip's panel. Capture those from the page.
 
+## Revision 5, waiting for the owner
+
+Slice 1 made this page. **It is not approved, so do not build from it.** It is not in this folder. It is `C:\code\animatica-mockup-drafts\main-screen-r5\index.html` on the laptop (Strix), with the SHA-256 `43681ccfdc707001cbe37403585ed6beeb7ed8982fe9aafac611f57c259d74c4`. Its captures are in `main-screen-r5-shots` beside it, as `pair-<state>-<width>.png` with revision 4 on the left.
+
+| State | What changed |
+| --- | --- |
+| `#E-ask` | **Check the parts** is the main button. **Approve the cut** replaces it after the check. Three steps show where the user is. |
+| `#E-parts` | The way on is **Nothing to fix** or **Apply marks**. The effect of swapping two names is said before the swap. |
+| `#E-fixed`, `#E-approved` | The painted-in area becomes one of the scene's pictures and counts as artwork. |
+| `#E-neutral`, `#E-neutral-parts` | A redraw is looked at twice, first the picture and then its parts. Only the second look can replace the picture. |
+| `#E-neutral-plain` | The redraw without a list of changes. |
+| `#E-refused` | An undo is refused because the picture has changed in Scenaria since. |
+| `#E-bones`, `#E-bones-new` | Bones and parts open for every element, also for one without a clip. |
+| `#I-list`, `#I-look` | The flag says "compare old and new". The flag, his row and his picture all open the comparison. |
+| `#I-kept` | The previous picture was kept. The panel, his row and the scene all show it. |
+| `#J-waiting`, `#J-kept`, `#J-hosted` | Scenaria's notice in its own theme: nobody has looked yet, the previous picture was kept, and no Animatica to link to. |
+
+`#I-done` and every state that the table leaves out are as in revision 4. A link that ends in `~try`, such as `#E-ask~try`, hides everything that belongs to the mockup. Use `#E-ask~try` and `#I-list~try` for the trial with a newcomer.
+
 ## Check the files
 
 Each page in this folder has the SHA-256 `7995f632ab6a52041858155de8ffc2e9dc60fd54b84d3afd6e5a26782acff216`. Compare it with `Get-FileHash` in PowerShell or `sha256sum` in Git Bash.
