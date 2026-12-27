@@ -245,8 +245,17 @@ test('phone toolbars keep controls inside the viewport and uncovered', async ({ 
     const bar = page.locator('.production .app-bar');
     expect(await bar.evaluate(node => node.scrollWidth), `bar overflow at ${width}px`).toBeLessThanOrEqual(width);
     const brand = (await bar.locator('.brand').boundingBox())!;
-    const replay = (await button(page, 'Replay build').boundingBox())!;
-    expect(replay.y, `Replay build top clearance at ${width}px`).toBeGreaterThanOrEqual(4);
+    const replayBtn = button(page, 'Replay build');
+    const replay = (await replayBtn.boundingBox())!;
+    if (width <= 640) {
+      expect(replay.y, `Replay build top at ${width}px`).toBeGreaterThanOrEqual(0);
+      await page.keyboard.press('Tab');
+      await replayBtn.focus();
+      await expect(replayBtn).toBeFocused();
+      await expect(replayBtn).toHaveCSS('outline-offset', '-2px');
+    } else {
+      expect(replay.y, `Replay build top clearance at ${width}px`).toBeGreaterThanOrEqual(4);
+    }
     expect(replay.height, `Replay build single line at ${width}px`).toBeLessThanOrEqual(45);
     if (width < 760) {
       expect(Math.abs(replay.y - brand.y), `Replay build row at ${width}px`).toBeLessThanOrEqual(12);

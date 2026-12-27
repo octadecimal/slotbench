@@ -13,8 +13,8 @@
 .exact-painting { position: absolute; inset: 0; pointer-events: none; }
 .project-info .job { margin-top: 8px; display: grid; gap: 6px; }
 .job .button { flex: none; }
-.job .cr-row { display: flex; flex-wrap: wrap; gap: 6px; }
-.job progress { width: 100%; accent-color: var(--accent); }
-.job [role="alert"] { color: var(--text); }
+.job .cr-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.job progress { width: 100%; accent-color: var(--color-action); }
+.job [role="alert"] { color: var(--color-foreground); }
 .project-wait { max-width: 520px; overflow-wrap: anywhere; }
 .project-wait .chat-content { padding-inline: 0; }

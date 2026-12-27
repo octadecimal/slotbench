@@ -1776,17 +1776,74 @@ for (const reopen of [false, true]) {
   });
 }
 
-test('phone home keeps Generate concept and its caption on single lines', async ({ page }) => {
+test('phone home keeps caption beside Generate concept on at most two lines with nothing cut off', async ({ page }) => {
   await page.goto(url);
   await signIn(page);
   await expect(page.getByLabel('Scene prompt')).toBeVisible();
-  for (const width of [360, 390]) {
+  for (const width of [390, 360, 320]) {
     await page.setViewportSize({ width, height: 844 });
     const generate = button(page, 'Generate concept');
     const caption = page.locator('.prompt-actions > span');
+    const btnBox = (await generate.boundingBox())!;
+    const capBox = (await caption.boundingBox())!;
     await expect(generate).toBeInViewport({ ratio: 1 });
-    expect((await generate.boundingBox())!.height, `button at ${width}px`).toBeLessThanOrEqual(45);
+    expect(btnBox.height, `button at ${width}px`).toBeLessThanOrEqual(45);
     expect(await generate.evaluate(node => getComputedStyle(node).opacity)).toBe('1');
-    expect((await caption.boundingBox())!.height, `caption at ${width}px`).toBeLessThanOrEqual(24);
+    expect(capBox.height, `caption height at ${width}px`).toBeLessThanOrEqual(44);
+    // As drawn, beside the button on two lines. At 320px that doesn't fit, so it takes a line of its own.
+    if (width >= 360) {
+      expect(capBox.x + capBox.width, `caption beside button at ${width}px`).toBeLessThanOrEqual(btnBox.x);
+      expect(capBox.y, `caption row at ${width}px`).toBeLessThan(btnBox.y + btnBox.height);
+    } else expect(capBox.y + capBox.height, `caption above button at ${width}px`).toBeLessThanOrEqual(btnBox.y);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    expect(overflow, `no overflow at ${width}px`).toBeLessThanOrEqual(0);
+  }
+});
+
+test('home shows 3 skeleton rows without icons while loading, empty state, and wraps 64+ char names from 1440 to 320px', async ({ page }) => {
+  const list = Promise.withResolvers<void>();
+  await page.route('**/projects', async route => {
+    await list.promise;
+    await route.fulfill({ json: [] });
+  });
+  await page.goto(url);
+  await signIn(page, 'm'.repeat(64), 'test');
+  await expect(page.getByRole('status')).toHaveText('Connecting to Scenaria…');
+  await expect(page.locator('.ui-skeleton-row')).toHaveCount(3);
+  await expect(page.locator('.ui-skeleton-icon')).toHaveCount(0);
+  list.resolve();
+  await expect(page.locator('.ui-empty[data-align="start"]')).toBeVisible();
+  await expect(page.getByText('Your first project will appear here.')).toBeVisible();
+
+  await page.unroute('**/projects');
+  await page.route('**/projects', route => route.fulfill({
+    json: [
+      { projectId: 'p1', sceneId: 's1', name: 'A'.repeat(68) },
+      { projectId: 'p2', sceneId: 's2', name: 'Moonlit harbor lantern festival with gilded frames and glowing lanterns' },
+    ],
+  }));
+  await page.reload();
+  await expect(page.locator('.project-row')).toHaveCount(2);
+
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 768, height: 1024 }, { width: 390, height: 844 }, { width: 360, height: 844 }, { width: 320, height: 640 }, { width: 640, height: 360 }]) {
+    await page.setViewportSize(viewport);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    expect(overflow, `no horizontal overflow at ${viewport.width}x${viewport.height}`).toBeLessThanOrEqual(0);
+    const signOut = button(page, 'Sign out');
+    await expect(signOut).toBeInViewport({ ratio: 1 });
+    expect(await signOut.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+    }), `Sign out uncovered at ${viewport.width}x${viewport.height}`).toBe(true);
+    if (viewport.width === 390 || viewport.width === 360) {
+      const bar = (await page.locator('.app-bar').boundingBox())!;
+      expect(bar.height, `bar on one row at ${viewport.width}px`).toBeLessThanOrEqual(49);
+      expect((await button(page, 'Tours').boundingBox())!.width, `Tours >= 44px at ${viewport.width}px`).toBeGreaterThanOrEqual(44);
+    }
+    if (viewport.width <= 390) {
+      await page.keyboard.press('Tab');
+      await signOut.focus();
+      await expect(signOut).toHaveCSS('outline-offset', '-2px');
+    }
   }
 });

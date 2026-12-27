@@ -1,3 +1,4 @@
+import { Field, SelectField } from '@slotbench/ui/field';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Lock, type BuiltScene, type Element } from '../../../../libs/scenaria/contracts/index.ts';
 import type { Edit } from '../../../../libs/scenaria/scene/index.ts';
@@ -12,7 +13,7 @@ function NumberField({ label, value, commit, min, max }: {
   const invalid = draft !== undefined && (!draft || !Number.isFinite(Number(draft))
     || (min !== undefined && Number(draft) < min) || (max !== undefined && Number(draft) > max));
   return <label>{label}
-    <input type="number" step="any" min={min} max={max} aria-label={label} aria-invalid={invalid}
+    <Field type="number" step="any" min={min} max={max} aria-label={label} aria-invalid={invalid}
       aria-describedby={invalid ? id : undefined} value={draft ?? value}
       onChange={e => setDraft(e.target.value)}
       onKeyDown={event => {
@@ -72,11 +73,11 @@ export function Inspector({ scene, element, disabled, edit }: {
       <Button disabled={index === order.length - 1} onClick={() => reorder(1)}>Lower</Button>
     </div>
     <label>Protection
-      <select value={element.lock ?? ''} onChange={e => edit({ type: 'SetLock',
+      <SelectField value={element.lock ?? ''} onChange={e => edit({ type: 'SetLock',
         lock: e.target.value ? Lock.parse(e.target.value) : null })}>
         <option value="">Unlocked</option><option value="layout">Lock layout</option>
         <option value="artwork">Lock artwork</option><option value="all">Lock all</option>
-      </select>
+      </SelectField>
     </label>
     <strong>Transform</strong>
     <div className="scene-grid">
@@ -91,11 +92,11 @@ export function Inspector({ scene, element, disabled, edit }: {
       <ColorField value={element.tint} commit={tint => edit({ type: 'AdjustEffect', tint })} />
     </div>}
     {variant && pivot && <>
-      {!(scene.grid.maskId && element.kind !== 'prop') && <label>Artwork variant<select value={variant.id}
+      {!(scene.grid.maskId && element.kind !== 'prop') && <label>Artwork variant<SelectField value={variant.id}
         onChange={e => edit({ type: 'SelectVariant', variantId: e.target.value })}>
         {scene.variants.filter(v => v.assetId === variant.assetId).map(v =>
           <option key={v.id}>{v.id}</option>)}
-      </select></label>}
+      </SelectField></label>}
       <div className="scene-grid">
         {(['x', 'y'] as const).map(axis => <NumberField key={axis} label={'Pivot ' + axis.toUpperCase()} value={pivot[axis]}
           commit={value => edit({ type: 'SetPivot', variantId: variant.id, pivot: { ...pivot, [axis]: value } })} />)}

@@ -29,7 +29,7 @@ const session: Session = {
 function Demo({ controller }: { controller: SceneController }) {
   const [message, setMessage] = useState('');
   return <SceneEditor controller={controller} artwork={artwork} session={session} title="Lantern garden"
-    controls={<Button tone="quiet" onClick={() => {
+    account={<Button tone="quiet" onClick={() => {
       account = account === 'demo' ? 'guest' : 'demo';
       updates.dispatchEvent(new Event('change'));
     }}>Switch demo account</Button>}

@@ -4,7 +4,7 @@ import { JobHttpError } from '../../../../libs/scenaria/job-client/index.ts';
 import { createSceneRenderer, sceneView } from '../../../../libs/scenaria/renderer/index.ts';
 import { FinishedSplits, reelLength, shownSplit, showSplit, swapTo } from '../../../../libs/scenaria/scene/index.ts';
 import { repairLayerText, shownLayers, splitMethodText, type RepairLayer, type SplitMethod } from '../../../../libs/scenaria/splits/saved.ts';
-import { Button, Chip, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
+import { Button, Chip, dialogActionsClassName, dialogClassName, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
 import { SplitChoice, useSplitChoice, type Splits } from '../concept/SplitChoice.tsx';
 import { BuildRefused } from '../concept/plan.ts';
 import { denied } from '../home/http.ts';
@@ -94,17 +94,18 @@ function Ask({ load, inUse, start, cancel }: {
     element.showModal();
     return () => element.close();
   }, []);
-  return <dialog className="cr-confirm" ref={dialog} aria-labelledby={id} onCancel={cancel}>
-    <h2 id={id}>Split the picture again?</h2>
+  return <dialog className={dialogClassName({ part: 'sheet', className: 'cr-confirm' })} ref={dialog} aria-labelledby={id} onCancel={cancel}>
+    <h2 id={id} className={dialogClassName({ part: 'title' })}>Split the picture again?</h2>
     <p className="split-guide">The scene stays as it is while this runs, and you can keep editing. Then you compare the two and choose.</p>
     <p className="split-guide">Every try is different, with the same way too. It can fix a layer that went wrong, or come out much the same.</p>
     {refused && <FieldError id={id + '-refused'}>{refused}</FieldError>}
     <SplitChoice splits={splits} choice={choice} />
-    <div className="cr-row">
+    <div className={dialogActionsClassName()}>
       <Button onClick={cancel}>Cancel</Button>
-      <Button tone="primary" disabled={!choice.ready || busy} onClick={() => {
+      {/* It keeps the focus while it can't be used, so a refusal leaves the keyboard in the dialog. */}
+      <Button tone="primary" aria-disabled={!choice.ready || busy} onClick={() => {
         const { method } = choice;
-        if (!method) return;
+        if (!method || !choice.ready || busy) return;
         wait(true);
         refuse('');
         void start(method).then(problem => {

@@ -10,10 +10,15 @@ export {
   propPivot,
   reelLength,
   ReelMaskError,
+  sceneWarnings,
   transformPoint,
   type Clip,
+  type DrawSceneOptions,
+  type DrawnCell,
+  type GridSpritesOptions,
   type Matrix,
   type SceneNode,
+  type SceneWarning,
   type Sprite,
 } from "./drawing.js";
 export {
