@@ -198,11 +198,11 @@ void test('Row 1: landscape edits, undo, redo, rebase, and snapshot keep every n
   apply('frame', { type: 'SetLock', lock: null });
 
   // Restore back to initial (only landscape edits changed) and compare every new part
-  const cmpInit = db.read(tx => compareRevision(tx, scope, initial.revisionId));
+  const cmpInit = db.read(tx => compareRevision(tx, scope, initial.revisionId, { wholeGame: true }));
   assert.ok(cmpInit.changes !== null && cmpInit.changes.length > 0);
   const restoredInit = db.write(tx => restore(tx, scope, {
     commandId: 'restore-init', expectedRevision: head.revisionId, revisionId: initial.revisionId,
-  }));
+  }, { wholeGame: true }));
   head = restoredInit.scene;
   expectNewPartsKept(initial, head);
 

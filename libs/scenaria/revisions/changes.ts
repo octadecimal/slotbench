@@ -343,12 +343,12 @@ export const sameJson = (a: unknown, b: unknown) => JSON.stringify(a, ordered) =
 export function restorable(current: BuiltScene, target: BuiltScene, equal: (a: unknown, b: unknown) => boolean) {
   try {
     const changes = changesBetween(current, target, equal);
-    const unlocked = structuredClone(current);
-    for (const el of unlocked.hierarchy.elements) delete el.lock;
+    let sim = structuredClone(current);
+    for (const el of sim.hierarchy.elements) delete el.lock;
     let step = 0;
     for (const change of changes) {
-      unlocked.revisionId = applyEdit(unlocked, { ...change, commandId: 'check', expectedRevision: unlocked.revisionId },
-        { actor: 'artist', revisionId: `check-${++step}` }).scene.revisionId;
+      sim = applyEdit(sim, { ...change, commandId: 'check', expectedRevision: sim.revisionId },
+        { actor: 'artist', revisionId: `check-${++step}` }).scene;
     }
     return changes;
   } catch (error) {

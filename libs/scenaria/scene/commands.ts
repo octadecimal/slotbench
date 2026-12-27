@@ -80,7 +80,7 @@ export function undoGuard(edit: Edit): Edit {
   switch (edit.type) {
     case 'SelectVariant': return { type: edit.type, variantId: edit.variantId };
     case 'SetPortraitLayout': return { type: edit.type, layout: edit.layout };
-    case 'SetLook': return { type: edit.type, look: edit.look, ...(edit.index !== undefined && { index: edit.index }) };
+    case 'SetLook': return { type: edit.type, look: edit.look };
     case 'SwapSplit': return bareSwap(edit);
     default: return edit;
   }
@@ -246,7 +246,7 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
     for (const id of elements.keys()) {
       const a = beforePortrait?.placements[id], b = afterPortrait?.placements[id];
       if (safeAreaChanged || JSON.stringify(a) !== JSON.stringify(b)) addBlocked(id, 'layout', true);
-      if (beforePortrait?.pictures?.[id] !== afterPortrait?.pictures?.[id]) addBlocked(id, 'artwork');
+      if (beforePortrait?.pictures?.[id] !== afterPortrait?.pictures?.[id]) addBlocked(id, 'artwork', true);
     }
   } else if (edit.type === 'SetLook' || edit.type === 'RemoveLook') {
     const lookId = edit.type === 'SetLook' ? edit.look.id : edit.lookId;
@@ -255,7 +255,7 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
       if (beforeLook?.pictures?.[id] !== afterLook?.pictures?.[id]
         || beforeLook?.portraitPictures?.[id] !== afterLook?.portraitPictures?.[id]
         || beforeLook?.tints?.[id] !== afterLook?.tints?.[id]) {
-        addBlocked(id, 'artwork');
+        addBlocked(id, 'artwork', true);
       }
     }
     if (JSON.stringify(beforeLook?.symbols) !== JSON.stringify(afterLook?.symbols)) {

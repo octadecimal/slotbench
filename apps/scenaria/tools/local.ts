@@ -26,6 +26,7 @@ import { runWorker } from '../worker/runner.ts';
 export interface LocalScenariaOptions {
   dbPath?: string;
   artworkRoot?: string;
+  harnessDir?: string;
   comfyOrigin?: string;
   port?: number;
   wholeGame?: boolean;
@@ -58,7 +59,7 @@ function loadSessionKey(dbPath: string, provided?: Buffer): Buffer {
 
 export async function startLocalScenaria(options: LocalScenariaOptions = {}) {
   refuseRetiredSettings();
-  const harnessDir = resolve(import.meta.dirname, '../dist/harness');
+  const harnessDir = options.harnessDir ?? resolve(import.meta.dirname, '../dist/harness');
   if (!existsSync(join(harnessDir, 'index.html'))) {
     throw new Error('Missing built editor at dist/harness/index.html; run `corepack pnpm --dir apps/scenaria build` first');
   }
@@ -69,7 +70,9 @@ export async function startLocalScenaria(options: LocalScenariaOptions = {}) {
   const boundPort = options.port || Number(process.env.PORT || 0) || await freePort();
   const origin = `http://127.0.0.1:${boundPort}`;
   const wholeGame = options.wholeGame ?? wholeGameSetting();
-  const splitConcepts = options.splitConcepts ?? process.env.SCENARIA_SPLIT_CONCEPTS === '1';
+  const splitConcepts = options.splitConcepts ?? (process.env.SCENARIA_SPLIT_CONCEPTS !== undefined
+    ? process.env.SCENARIA_SPLIT_CONCEPTS === '1'
+    : true);
   const key = loadSessionKey(dbPath, options.sessionKey);
 
   const db = await openApiDatabase(dbPath);
@@ -112,7 +115,7 @@ export async function startLocalScenaria(options: LocalScenariaOptions = {}) {
       buildEnabled: true,
       localMaterialRouting: true,
       checkModels: (workflow, signal) => provider.dependencies(workflow, signal),
-      ...(options.splitConcepts !== undefined && { splitConcepts: options.splitConcepts }),
+      splitConcepts,
       wholeGame,
     });
     await app.listen(0, '127.0.0.1');

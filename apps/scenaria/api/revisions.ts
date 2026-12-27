@@ -67,7 +67,11 @@ export function revisionController(db: ReturnType<typeof openDatabase>,
             }
             const ids = JSON.stringify(edit.variants.map(v => v.id));
             if (tx.get(
-              'SELECT 1 FROM refinements WHERE project=? AND candidate IN (SELECT value FROM json_each(?)) LIMIT 1',
+              `SELECT 1 FROM refinements r WHERE r.project=? AND r.candidate IN (SELECT value FROM json_each(?))
+               AND NOT EXISTS (
+                 SELECT 1 FROM scene_revisions sr JOIN scenes s ON s.id=sr.scene, json_each(sr.document, '$.variants') j
+                 WHERE s.project_id=r.project AND json_extract(j.value, '$.id')=r.candidate
+               ) LIMIT 1`,
               project, ids,
             )) throw new RevisionMissing();
           }

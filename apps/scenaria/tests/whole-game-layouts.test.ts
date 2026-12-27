@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -406,16 +406,26 @@ void test('look add/change/remove with pictures: apply, undo, redo, rebase, rest
     tints: { [bgId]: '#443322' },
   };
 
-  // Add look1
+  // Add look1 (without explicit index) -> undo -> redo
   const added = db.write(tx => editScene(tx, scope, {
     commandId: 'add-look-1', expectedRevision: scene.revisionId, target: bgId,
     edit: { type: 'SetLook', look: look1, variants: [lookPropVar] },
   }, { actor: 'artist' }, opts));
   assert.deepEqual(added.scene.looks, [look1]);
 
-  // Add look2 concurrently against scene.revisionId -> rebases cleanly
+  const undoneAdd = db.write(tx => editScene(tx, scope, {
+    commandId: 'undo-add-look-1', expectedRevision: added.scene.revisionId, ...added.inverse!,
+  }, { actor: 'artist' }, opts));
+  assert.equal(undoneAdd.scene.looks, undefined);
+
+  const redoneAdd = db.write(tx => editScene(tx, scope, {
+    commandId: 'redo-add-look-1', expectedRevision: undoneAdd.scene.revisionId, ...undoneAdd.inverse!,
+  }, { actor: 'artist' }, opts));
+  assert.deepEqual(redoneAdd.scene.looks, [look1]);
+
+  // Add look2 concurrently against redoneAdd.scene.revisionId -> rebases cleanly
   const added2 = db.write(tx => editScene(tx, scope, {
-    commandId: 'add-look-2', expectedRevision: scene.revisionId, target: bgId,
+    commandId: 'add-look-2', expectedRevision: added.scene.revisionId, target: bgId,
     edit: { type: 'SetLook', look: look2 },
   }, { actor: 'artist' }, opts));
   assert.equal(added2.rebased, true);
@@ -556,10 +566,19 @@ void test('local launcher starts with persistent DB, wholeGame off by default, a
   const root = mkdtempSync(join(tmpdir(), 'scenaria-local-launcher-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const dbPath = join(root, 'local.sqlite');
+  const harnessDir = join(root, 'harness');
+  mkdirSync(harnessDir, { recursive: true });
+  writeFileSync(join(harnessDir, 'index.html'), '<!doctype html><title>Scenaria</title>');
 
-  const first = await startLocalScenaria({ dbPath, comfyOrigin: 'http://127.0.0.1:1', port: 0 });
+  await assert.rejects(
+    () => startLocalScenaria({ dbPath, harnessDir: join(root, 'missing'), comfyOrigin: 'http://127.0.0.1:1', port: 0 }),
+    /Missing built editor/,
+  );
+
+  const first = await startLocalScenaria({ dbPath, harnessDir, comfyOrigin: 'http://127.0.0.1:1', port: 0 });
   try {
     assert.equal(first.wholeGame, false);
+    assert.equal(first.splitConcepts, true);
     const digest = await hash('test');
     const ownerId = first.db.write(tx => insertAccount(tx, 'artist', digest));
     const { projectId } = first.db.write(tx => createProject(tx, ownerId, { requestId: 'p1', name: 'Persistent' }).project);
@@ -572,9 +591,14 @@ void test('local launcher starts with persistent DB, wholeGame off by default, a
     assert.equal(sesJson.localMaterialRouting, true);
     await first.close();
 
-    const second = await startLocalScenaria({ dbPath, comfyOrigin: 'http://127.0.0.1:1', port: 0, wholeGame: true });
+    const second = await startLocalScenaria({
+      dbPath, harnessDir, comfyOrigin: 'http://127.0.0.1:1', port: 0, wholeGame: true, splitConcepts: false,
+    });
     try {
       assert.equal(second.wholeGame, true);
+      assert.equal(second.splitConcepts, false);
+      const ses2 = z.object({ splitMethods: z.boolean().optional() }).parse(await (await fetch(second.url + 'session')).json());
+      assert.equal(ses2.splitMethods, undefined);
       const found = second.db.read(tx => tx.get('SELECT name FROM projects WHERE id=?', projectId));
       assert.equal(found?.name, 'Persistent');
     } finally {
@@ -732,4 +756,61 @@ void test('review findings: subtree locks, safeArea lock, reels symbol lock, bg 
     }),
   });
   assert.equal(badPending.status, 404);
+
+  // Issue 3: locked artwork child (logo-art) blocks SetLook and SetPortraitLayout changing logo picture
+  const logoArtId = `${propId}-art`;
+  const lockedChild = db.write(tx => editScene(tx, scope, {
+    commandId: 'i3-lock-art', expectedRevision: restoredVLook.scene.revisionId, target: logoArtId,
+    edit: { type: 'SetLock', lock: 'artwork' },
+  }, { actor: 'artist' }, opts));
+  assert.throws(() => db.write(tx => editScene(tx, scope, {
+    commandId: 'i3-look-pic', expectedRevision: lockedChild.scene.revisionId, target: bgId,
+    edit: { type: 'SetLook', look: { id: 'i3', name: 'I3', pictures: { [propId]: landVar.id } } },
+  }, { actor: 'artist' }, opts)), LockError);
+  const i3Portrait = structuredClone(lockedChild.scene.layouts.portrait!);
+  i3Portrait.pictures = { ...i3Portrait.pictures, [propId]: landVar.id };
+  assert.throws(() => db.write(tx => editScene(tx, scope, {
+    commandId: 'i3-port-pic', expectedRevision: lockedChild.scene.revisionId, target: bgId,
+    edit: { type: 'SetPortraitLayout', layout: i3Portrait },
+  }, { actor: 'artist' }, opts)), LockError);
+  const unlockedChild = db.write(tx => editScene(tx, scope, {
+    commandId: 'i3-unlock-art', expectedRevision: lockedChild.scene.revisionId, target: logoArtId,
+    edit: { type: 'SetLock', lock: null },
+  }, { actor: 'artist' }, opts));
+
+  // Issue 4: already-applied refinement variant can be undone via RemoveLook inverse (HTTP 201)
+  const appliedVar = await publishVariant(store, projectId, basePropVar, 'i4-applied');
+  const withApplied = db.write(tx => editScene(tx, scope, {
+    commandId: 'i4-add-look', expectedRevision: unlockedChild.scene.revisionId, target: bgId,
+    edit: { type: 'SetLook', look: { id: 'i4', name: 'I4', pictures: { [propId]: appliedVar.id } }, variants: [appliedVar] },
+  }, { actor: 'artist' }, opts));
+  db.write(tx => {
+    const job = submitJob(tx, projectId, 'i4-r', {
+      kind: 'refine', revisionId: withApplied.scene.revisionId, elementId: propId, variantId: basePropVar.id,
+      change: { kind: 'prompt', prompt: 'test' },
+    });
+    tx.run(`INSERT INTO refinements(job, project, request, spec, candidate, original)
+      VALUES (?, ?, 'i4-r', '{}', ?, NULL)`, job.id, projectId, appliedVar.id);
+  });
+  const removedApplied = db.write(tx => editScene(tx, scope, {
+    commandId: 'i4-rm-look', expectedRevision: withApplied.scene.revisionId, target: bgId,
+    edit: { type: 'RemoveLook', lookId: 'i4' },
+  }, { actor: 'artist' }, opts));
+  const undoAppliedRes = await fetch(`${urlOn}/projects/${projectId}/scene/commands`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'http://127.0.0.1:4180', 'x-csrf-token': lrJson.csrfToken, cookie: ac },
+    body: JSON.stringify({
+      command: { commandId: 'i4-undo-rm', expectedRevision: removedApplied.scene.revisionId, ...removedApplied.inverse! },
+    }),
+  });
+  assert.equal(undoAppliedRes.status, 201);
+
+  // Issue 2: compareRevision + restore away from look/portrait picture to a different base variant
+  const cmpBack = db.read(tx => compareRevision(tx, scope, restoredRot.scene.revisionId, opts));
+  assert.ok(cmpBack.changes && cmpBack.changes.length > 0);
+  const headNow = db.read(tx => tx.get('SELECT id FROM scene_revisions WHERE scene=? ORDER BY seq DESC LIMIT 1', scene.sceneId)!);
+  const restoredBack = db.write(tx => restore(tx, scope, {
+    commandId: 'i2-restore-back', expectedRevision: String(headNow.id), revisionId: restoredRot.scene.revisionId,
+  }, opts));
+  assert.equal(restoredBack.scene.looks?.some(l => l.id === 'i4'), false);
 });

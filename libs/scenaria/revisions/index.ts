@@ -389,6 +389,10 @@ export function compareRevision(tx: Snapshot, scope: Scope, revisionId: string, 
   const project = owned(tx, scope);
   const current = load(tx, project);
   const target = load(tx, project, Id.parse(revisionId));
+  if (!options?.wholeGame && (current.layouts.portrait || target.layouts.portrait
+    || current.looks?.length || target.looks?.length)) {
+    return { current, target, changes: null };
+  }
   const changes = restorable(current, target, isDeepStrictEqual);
   // Both documents are valid for viewing, even when they can't be restored.
   return {
@@ -408,7 +412,8 @@ export function restore(tx: Transaction, scope: Scope, input: z.infer<typeof Res
   const current = load(tx, project);
   if (current.revisionId !== expectedRevision) throw new RevisionConflict(current);
   const target = load(tx, project, revisionId);
-  if (!options?.wholeGame && restorable(current, target, isDeepStrictEqual)?.some(c => isWholeGameEdit(c.edit))) {
+  if (!options?.wholeGame && (current.layouts.portrait || target.layouts.portrait
+    || current.looks?.length || target.looks?.length)) {
     throw new WholeGameDisabled('wholeGame is disabled');
   }
   const { scene, changes } = checked(current, () => {

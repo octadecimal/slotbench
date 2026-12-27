@@ -356,7 +356,7 @@ Rules:
 - **Merge:** on green
 - **Depends on:** shared-scene-format/2, shared-scene-format/4
 - **Risk:** data, shared protocol
-- **Touches:** `libs/scenaria/contracts/scene.ts`, `libs/scenaria/scene/**`, `libs/scenaria/revisions/**`, `apps/scenaria/api/**`, `apps/scenaria/hosted/dev/server.ts`, `apps/scenaria/worker/server.ts`, `apps/scenaria/worker/creative.ts`, `apps/scenaria/tools/local.ts`, `docs/scenaria/design/README.md`, `apps/scenaria/tests/whole-game-layouts.test.ts`, `apps/scenaria/tests/whole-game-format.test.ts`, `apps/scenaria/tests/whole-game-storage.test.ts`
+- **Touches:** `libs/scenaria/contracts/scene.ts`, `libs/scenaria/scene/**`, `libs/scenaria/revisions/**`, `apps/scenaria/api/**`, `apps/scenaria/hosted/dev/server.ts`, `apps/scenaria/worker/server.ts`, `apps/scenaria/worker/creative.ts`, `apps/scenaria/tools/local.ts`, `docs/scenaria/design/README.md`, `apps/scenaria/tests/whole-game-layouts.test.ts`, `apps/scenaria/tests/whole-game-format.test.ts`, `apps/scenaria/tests/whole-game-storage.test.ts`, `apps/scenaria/tests/whole-game-edits.test.ts`
 
 **Outcome** The server can place pieces in each layout, and add, change and remove an upright layout and a look. **Changes for members** None. The new edits are refused until `wholeGame` is on.
 
