@@ -84,7 +84,10 @@
       "options": {
         "cwd": "{projectRoot}"
       },
-      "dependsOn": ["^build"]
+      "dependsOn": [
+        "^build",
+        { "projects": ["emotiona-consumer"], "target": "build" }
+      ]
     }
   }
 }

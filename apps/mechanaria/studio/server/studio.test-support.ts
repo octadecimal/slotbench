@@ -21,7 +21,7 @@ import { gameFile, type GameFileOptions } from "./index.ts";
 // than the usual five seconds.
 vi.setConfig({ testTimeout: 30_000 });
 
-/** The engine's Pocket Lines sample, which the studio opens for now. */
+/** The engine's copy of Pocket Lines, which the game's test keeps equal to the game. */
 export const sample = join(
   import.meta.dirname,
   "../../../../libs/mechanaria/engine/core/schemas/samples/valid/games/pocket-lines.json",

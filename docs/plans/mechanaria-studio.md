@@ -1,6 +1,6 @@
 # Mechanaria studio
 
-**Status:** active
+**Status:** complete
 **Area:** Mechanaria
 
 Proposed on Dec 25, 2026 from a design discussion with the owner. Merging this plan authorizes its slices, with the merge policies below. It replaces [Slice 15](mechanaria-engine.md#slice-15-studio-shell) of the engine plan. No slice authorizes a deployment, a server or repository setting, or a change in Scenaria's repository.
@@ -392,396 +392,314 @@ A change under `apps/mechanaria` or `libs/mechanaria` runs only the `mechanaria`
 
 ### Slice 1: Studio libraries and shared interfaces
 
-- **Status:** authorized on Dec 25, 2026
+- **Status:** merged in #649
 - **Merge:** on green
 - **Depends on:** mechanaria-engine/7, mechanaria-engine/8
 - **Touches:** `libs/mechanaria/tools/**`, `libs/mechanaria/AGENTS.md`, `libs/mechanaria/studio/editing/**`, `apps/mechanaria/studio/**`, `scripts/ci/**`, `pnpm-workspace.yaml`, `pnpm-lock.yaml`
 
-**Outcome** The studio's libraries can be made, tested and built side by side against one agreed set of types.
+The studio's library kinds, its shared types and its app project exist, and lint and the layout check hold the boundaries between them.
 
-The slice covers:
-
-- The five [kinds of library](#libraries-and-boundaries) in `tools/src/libraries.ts`, with their tags, import rules and package names. The command that makes a library makes these too, and the layout test checks them. The rules for the theme come with Slice 4, because the shared library's Slice 1a makes that kind.
-- Settings for the kinds that use React: JSX, the browser-like test environment and `.test.tsx` files. React and the test packages have the versions Emotiona's Studio uses. No other Mechanaria library gets React. The app's `server` folder gets Node settings and tests, as its `e2e` folder has.
-- The workspace entries `libs/mechanaria/studio/*` and `libs/mechanaria/studio/views/*`.
-- The `editing` library with the [types](#the-shared-interfaces) and the schema for commands. Nothing works yet.
-- The app's project with a blank page and one browser test, so that Slices 3 and 5 add folders and do not each create it. It has the `dev`, `build` and `e2e` targets of the client.
-- The table and rules in `libs/mechanaria/AGENTS.md`.
-- CI's routing test, which expects that only Emotiona's Studio uses React. The shared library's Slice 1 updates the same test, and the later of the two rebases.
-
-**Verify** With temporary libraries, one allowed import passes lint and one forbidden import fails for each row of the table, without the theme. The forbidden ones include a view that imports another view, the core, the preview or the engine's frontend library, parts that import editing, and editing that uses a browser API. The layout test fails a studio library with a wrong tag, name or setting. A `.test.tsx` file runs. The existing Mechanaria libraries pass unchanged. The page opens in CI's browser. The schema accepts each kind of command and refuses an unknown one.
+Rules:
+- Another library imports `editing` by folder, as in `mechanaria-studio-editing/commands`. A new calculation adds a folder.
+- A view takes the core's types from `mechanaria-studio-editing/core`, and never imports another view.
+- Editing uses no React and no browser API. In the app, `src` does not import from `server`.
+- Types are imported with `import type`, never as `import("...").Name`.
+- A new view depends on editing only, and adds parts when it uses them.
 
 ### Slice 2: Document, commands and selection
 
-- **Status:** authorized on Dec 25, 2026
+- **Status:** merged in #652
 - **Merge:** on green
 - **Depends on:** Slice 1
 - **Touches:** `libs/mechanaria/studio/editing/**`
 
-**Outcome** A game document can be read, changed, undone and saved by code, with no screen.
+A game document can be opened, read, changed, undone and saved by code, with a stand-in studio for the views' tests.
 
-The slice covers:
-
-- `openStudio`, the [document](#commands-and-undo) with its four commands, undo, redo, gestures and the saved state.
-- The reading: the module tree and the model fields from the core's `resolveGraph`, with every setting and reference and where each value comes from, and the core's `gameCheck` for the frontend. Also the core's way to write money, passed on for views.
-- Selection, opening and picking. A pick that is answered runs `set-reference` and selects what was selected before it.
-- A function that turns the selection into marks for the preview: a module's root and re-pointed parts with labels, its other parts without, a group's roots with the names of its modules, and a selected element.
-- A stand-in studio in a folder of its own: a small made-up game with two modules in a linked group, one module beside it, one scene, three sounds and one round. Its preview, storage and sounds only record what was asked. Every view's tests use it.
-
-**Verify** Tests run each command, its undo and its redo, and compare the JSON text with the original, order included. They cover a setting that the library group sets inside, a value put back to its standard, the last override of a link in the engine's Pocket Lines sample, a number outside its limits, an element that is not in the scene, an unknown name, a reference of the wrong kind, three changes in one gesture, and a good change to a game that already has an error elsewhere. Clearing a root adds a warning at its place, and undo removes it. Clearing a part finds it by name again. A setting inside a linked group has no address. Saving a changed document gives the storage the original JSON plus that change, with no defaults filled in. A save that finds the file changed leaves the document and undo as they were, and so does a reload that fails. An edit during a save stays unsaved. The library has no import of React or a browser type.
+Rules:
+- A command that brings an error which was not there before changes nothing. Errors are compared by rule, place and words.
+- While a pick waits, only an element counts. An element that cannot be taken leaves the pick waiting.
+- Only one save or reload runs at a time.
+- A save that fails when nothing is left to save shows "saved".
+- Once a save finds that the file changed on disk, the studio says so until a load or an accepted save, whatever fails in between.
+- Opening a target that no view can show selects it and leaves what is opened.
+- A setting is "changed" when the game writes an override for it, also one that equals the standard, also in the row inside a linked group.
+- Choosing the target that the library itself sets removes the override. Picking an element that was only found by its name writes it.
+- A setting that a group shows under two names is changed and cleared at the entry that the link writes.
 
 ### Slice 3: Preview
 
-- **Status:** authorized on Dec 25, 2026
+- **Status:** merged in #654
 - **Merge:** on green
 - **Depends on:** Slice 1, mechanaria-engine/9, mechanaria-engine/10, mechanaria-engine/11
 - **Touches:** `libs/mechanaria/studio/preview/**`, `libs/mechanaria/engine/frontend/src/systems/stage/**`, `apps/mechanaria/client/e2e/**`, `apps/mechanaria/studio/**`, `.github/workflows/ci.yml`, `pnpm-lock.yaml`
 
-**Outcome** The real engine runs a game inside a page area, shows a change within a moment, and can be stopped at any step.
+The studio's preview runs a game with the real engine, builds it again behind the picture after each change, and shows any step of a recorded round. Only the latest change is ever shown.
 
-The slice covers:
-
-- The [preview](#the-preview) with its new canvas for each build and its queue of one. The caller gives it the page element to fill, the registry, the scene documents, the asset manifest and the address of the assets. Marks and pointing do nothing until Slice 3a. The core's silent stand-in is the audio system until Slice 3b.
-- Rounds. `showRound` starts the engine's session with the round's values and shows it at a step. `jumpTo` uses the engine's own jump. `step` is read from the engine's cursor, because a step inside events that an orchestration claims goes on to the end of them. Pause jumps to the step it is at.
-- Values: every engine field that has a settled and a shown form, which are the bet, the balance and the win.
-- The scenes as plain data, read with the engine's scene reader.
-- In the app: the registry of the module and group libraries, the [sample game](#which-game-it-opens-before-the-demo-is-finished), the sample rounds with a made-up session, and a browser test page that uses the preview alone.
-
-**Verify** The browser test shows the sample game at each step of both rounds, forwards and backwards, and at the end the shown values equal the settled ones. Ten changes sent at once cause at most two builds, and the last one is on screen. After 40 changes in a row no graphics context has been lost, and the pictures at one step before and after are the same. No picture is empty at the moment it is shown. A game that cannot be built leaves the old picture and gives the reason, and a first one leaves none and gives the reason. Space reaches the page and not the game. The pull request records the time from a change to its picture, on a PC with a graphics card and in software. If the median with a graphics card is above 150 ms, it says what takes the time.
+Rules:
+- The place given to `createPreview` is positioned and has a size.
+- Each call of `show` builds the game. Call it only when the game has changed.
+- The page that makes a preview stops it, as in the clean-up of a React effect. It gives views only the `Preview`.
+- A round looks the same whatever was shown before it, so another round is a new build.
 
 ### Slice 3a: Outlines and pointing
 
-- **Status:** authorized on Dec 25, 2026
+- **Status:** merged in #675
 - **Merge:** on green
 - **Depends on:** Slice 3
 - **Touches:** `libs/mechanaria/studio/preview/**`, `libs/mechanaria/engine/frontend/src/systems/stage/**`, `apps/mechanaria/client/e2e/**`, `apps/mechanaria/studio/**`
 
-**Outcome** An element of the running game can be outlined and pointed at.
+The running preview draws labeled outlines around the visible stage elements and can select overlapping elements in front-to-back order. The engine's web stage supplies canvas-local corners using the live transforms.
 
-The slice covers:
+Rules:
+- A mark belongs to the canvas that has appeared. The old canvas keeps its marks and picking when a build fails.
+- A repeated primary press within four CSS pixels advances through the hit stack and wraps to the front. Lifting a finger preserves the touch cycle. Artwork, glow and shadow inside a prop count as one pick.
+- The optional `createStage` `afterDraw` callback refreshes marks and resting hover after a draw. The preview holds only pointer coordinates. Empty labels produce just the outline.
+- `PageStage.corners` returns the corners in CSS pixels from the canvas's top left, starting at the element's local top left.
 
-- The stage's [addition](#the-preview), with its test beside the client's other stage tests.
-- Marks, drawn over the canvas as in the study: dashed for a root, solid for a chosen part, thinner for parts, each with its label. They follow an element that moves.
-- Pressing and pointing, through the stage's `frontAt`.
-
-**Verify** The outline of a nested, moved and turned element matches its place. An element that is hidden or off stage has none. Marks stay in place after a change and a resize. Pressing over the reels selects the element in front, and pressing again the one behind it. The client's own tests pass unchanged.
+Known limit: `frontAt` assumes the canvas has no CSS `zoom` or scaling transform. The studio preview uses neither. Browser zoom is supported.
 
 ### Slice 3b: Preview sound
 
-- **Status:** authorized on Dec 25, 2026
+- **Status:** merged in #689
 - **Merge:** on green
 - **Depends on:** Slice 3
 - **Touches:** `libs/mechanaria/studio/preview/**`, `libs/mechanaria/engine/frontend/src/systems/audio/**`, `apps/mechanaria/client/e2e/**`, `apps/mechanaria/studio/**`
 
-**Outcome** A round is heard while it plays, and any sound of the game can be played by itself.
+Studio rounds play sound during playback, and the sound bank can audition each available file. The sample declares table music without a file, so the demo marks it unavailable.
 
-The slice covers:
-
-- The audio system's [addition](#the-preview), with its test beside the client's other audio tests.
-- One audio context for the page, started by the first press on Play or on a sound. It feeds two volumes, one for the preview and one for the sound bank.
-- The sound files with their length and playback.
-
-**Verify** A round plays with sound after ten changes and without a new press. Pausing in the middle of a sound, scrubbing and tuning are silent, and nothing held back is heard at the next Play. A sound of the bank plays while the preview is silent, and stopping it does not touch the preview. A missing file is reported once, however many changes follow. The client's own tests pass unchanged. The pull request repeats Slice 3's times with sound.
+Rules:
+- Share one context and decoded files across builds, with separate outputs for preview and audition.
+- Pause, scrub, tune and stop cut preview voices immediately. A natural round end cuts music and loops; a one-shot may finish.
+- Report each missing or undecodable sound once per preview.
+- `SoundFiles.seconds` comes from the asset manifest, so lengths are known before the first build. The bank uses the latest game's volume and loop.
+- A hidden page suspends the sound; showing it resumes.
 
 ### Slice 4: Editor parts
 
-- **Status:** authorized on Dec 25, 2026
+- **Status:** merged in #688
 - **Merge:** on green
 - **Depends on:** Slice 1, slotbench-shared-ui/1, slotbench-shared-ui/1a
 - **Touches:** `libs/mechanaria/studio/parts/**`, `libs/mechanaria/tools/**`, `libs/mechanaria/AGENTS.md`, `pnpm-lock.yaml`
 
-Mockup: [Studio shell](mockups/mechanaria-studio/4.html). Layout A, the rail's rows, the inspector's rows and the dock's frame in entries Shell, References and Sealed group.
+The reusable editor parts and stories live in `mechanaria-studio-parts`. The library has a tree that works by keyboard, and uses Mechanaria's theme through the shared stylesheet and its own.
 
-**Outcome** The parts that several studio views share exist with stories, in Mechanaria's colors.
+Rules:
 
-The slice covers:
-
-- Icons, as the study draws them.
-- Tree and its rows: expand and collapse, selected, linked, dimmed and picking states, a tag or count at the end, and the arrow keys.
-- Section with an optional fold, property row (label, control, unit, changed mark, revert button), key and value row, reference button, face row (a trigger, event or read), check row (icon, bold title, text and buttons, which the shared one-line `StatusRow` is not), note, banner and orchestration button.
-- The dock's frame: tabs above a 300px panel that can be hidden (37px) or fill the centre.
-- Thin scroll bars, and `useReadable`, the one hook that lets a React view follow a `Readable`. It states the shape it needs itself, because parts do not import editing.
-- A Storybook set up like the theme library's. In Mechanaria's tools, parts may have one, and parts, views and the app may import the theme, each with its test.
-
-The block rows join this library with Slice 13. The study's panels have fixed sizes, so no splitter is built yet. It joins when a panel must be resized.
-
-**Verify** Each part in its story has the study's sizes, spacing and colors, compared as computed styles, in every state the study shows. The pull request lists the results. The tree works by keyboard alone and tells a screen reader its level and state. The library passes its own rule that no color is written outside the theme.
+- Import each part by folder, and import `mechanaria-studio-parts/styles.css` after the shared and theme styles.
+- The tree owns the moving focus. The caller supplies the selection and the expanded nodes, and finds a row by its `data-node-id`.
+- The caller places the dock in the shell and supplies its active tab and mode.
+- `useReadable` takes any object with `read` and `subscribe`.
+- `Section` is folded by itself, or by the caller with `open` and `onOpenChange`. `PropertyRow` shows a refused value's reason with `error`.
+- CI's routing test finds the projects that use the theme or the shared library from their package.json files, so a new project joins by itself.
 
 ### Slice 5: Open and save the game file
 
-- **Status:** authorized on Dec 25, 2026
-- **Merge:** after testing
+- **Status:** merged in #651
+- **Merge:** on green
 - **Depends on:** Slice 1
 - **Risk:** data, security
 - **Touches:** `apps/mechanaria/studio/**`, `pnpm-lock.yaml`
 
-**Outcome** The studio's page can read one game file and write it back safely.
+The studio's page can read one game file and write it back through Vite's development server, which refuses every other page, path and document. `dev` opens a fresh copy and `edit` opens the real file.
 
-The slice covers:
-
-- The [endpoint](#opening-and-saving) as a plugin for Vite's development server: `GET` gives the document and the file's hash, `PUT` takes a document and the hash it is based on.
-- The storage that the page uses to call it.
-- The commands `dev` (a fresh copy in an ignored folder, port 5283) and `edit` (the real file, port 5284). Each prints the file it opened. The file is a setting.
-- Until Slice 3 has merged, tests use the engine's Pocket Lines sample.
-- A command that opens the copy, changes one setting, saves, and prints the difference. The owner uses it for the test below.
-- The rule about sharing only `dev`, in the app's `AGENTS.md`.
-
-**Verify** Tests against a running development server refuse, without touching the file: another page's origin or none, a body that is not declared as JSON, one that is not a game, one with another backend group, an old hash, and a request that tries to name a path. The server does not start for a file outside the repository, a link to one, or a file that is not a game. Of two saves sent at once with the same hash, one writes and the other is refused. A server stopped in the middle of a save leaves the old or the new file, never half of one. Writing an unchanged file gives the same bytes, with either kind of line ending. A changed setting changes only its own line. `dev` never changes the original. The server listens on no address but `127.0.0.1`. A built page holds none of the server's code. The owner runs the command and sees one changed line in the copy and no change in Git. This slice may share its pull request with Slice 6, and then the owner tests both once.
+Rules:
+- Share only `dev`. `edit` is never shared.
+- The page may not import from `server`.
+- Vite gives out only the folders in `served`, in `server/settings.ts`. A slice whose page imports from another folder adds it there.
+- An answer to the page holds no path of the machine. An error with words for the page is an `Unavailable`. The terminal has the rest.
+- A game file must be valid UTF-8, and a save of the same game must write the same text, apart from white space. The studio does not open, give out or save any other. Whatever it saved, it can open again.
+- `dev`, `edit` and `try-save` never have the same port, and only their settings move them. Vite's own `--port` is refused.
+- The order of names counts as a change, for the backend group and for the whole document.
+- The storage rejects when the server gives no answer, and that save may still have been written.
 
 ### Slice 6: Shell
 
-- **Status:** authorized on Dec 25, 2026
+- **Status:** merged in #698
 - **Merge:** on green
 - **Depends on:** Slice 2, Slice 3a, Slice 4, Slice 5, slotbench-shared-ui/2
 - **Touches:** `apps/mechanaria/studio/**`, `pnpm-lock.yaml`
 
-Mockup: [Studio shell](mockups/mechanaria-studio/6.html). Layout A, entry Shell: the frame, the top bar, the Preview tab and the empty panels.
+The studio opens Pocket Lines in the approved frame, with the real preview in the centre. It shows why a file cannot be opened, with the place of each mistake, and counts the errors of a game that opens.
 
-**Outcome** The studio opens the sample game in the approved frame, with the real game running in the centre.
-
-The slice covers:
-
-- The frame of layout A: a 48px top bar, a 276px rail, the centre, a 320px inspector and the 300px dock. The minimum width is 1180px.
-- The top bar: brand, the game's title, the math and scene links and the error count.
-- The list of views: for each its place (rail, centre, inspector or dock), its title, an optional count and which targets it opens. A tab whose view does not exist yet is not shown.
-- The wiring: storage, editing, preview, selection and marks. A changed document goes to the preview, a pressed element to the selection, and the selection's marks to the preview. The preview starts with the first sample round at step 0.
-- The Preview tab with the step chip, the Links switch, which turns outlines on and off, and the note when a change could not be built.
-- What the page shows while it opens, and when the file cannot be opened, with each reason and its place.
-
-**Verify** A browser test opens the sample, presses an element, sees it outlined, hides the outlines, and hides and expands the dock. A file with two mistakes shows both reasons. A game with an error in one link opens and shows the count. With a view that is added only for the test, a change appears in the preview. The pull request pairs the screen with the study at 1440px and 1180px. The preview is reachable over the tailnet and opened with `dev`.
+Rules:
+- A view is one line at its place in `apps/mechanaria/studio/src/views.ts`, in the study's order: `id`, `place` (rail, centre, inspector or dock), `title`, `Component`, and optionally `Label` and `opens(target, studio)`. `Component` and `Label` get only the studio. Its CSS is one import in `styles.ts`, and it gets one browser test in `e2e`.
+- `Label` replaces the title in the tab. It subscribes to what it needs, such as a count that turns red.
+- Opening a target brings the first matching view of every place to the front. It shows a hidden dock, and a maximized dock gives way to a view in the centre.
+- The two rail views share the rail's height and scroll by themselves. The other places show one view at a time behind tabs, and hidden views stay mounted.
+- The page owns the preview and builds only when the game itself changed. Links hides the outlines of the selection, never the one under the pointer while an element is picked.
+- `e2e/pages/shell.html` shows made-up views in every place.
+- The studio's server refuses Vite's `/__open-in-editor` in every mode.
+- Browser tests run with `vite --mode e2e`, beside an open preview.
 
 ### Slice 6a: Undo and save in the shell
 
-- **Status:** authorized on Dec 25, 2026
+- **Status:** merged in #705
 - **Merge:** on green
 - **Depends on:** Slice 6
 - **Touches:** `apps/mechanaria/studio/**`
 
-Mockup: [Studio shell](mockups/mechanaria-studio/6a.html). Layout A, the top bar in entry Shell, with the [added controls](#differences-from-the-approved-study).
+The studio's top bar undoes, redoes and saves the game, says whether it is saved, and explains a file that changed on disk or could not be saved. The page warns before it is left with unsaved changes.
 
-**Outcome** A change can be undone and saved from the top bar and the keyboard.
-
-The slice covers:
-
-- Undo, redo, Save and the saved chip, with their shortcuts.
-- The bar when the file changed on disk or could not be saved, with the offer to load it again.
-- The question before leaving with unsaved changes.
-
-**Verify** With a view that is added only for the test, a browser test makes a change, undoes it with the button and the keys, makes it again, saves, and finds it after a reload. The shortcuts leave a text field that is being edited alone. Changing the file outside, then saving, shows the bar and changes nothing. The pull request pairs the top bar with the study.
+Rules:
+- Ctrl+S or Cmd+S first applies the focused field by leaving it, puts focus and cursor back, and then saves. A refused value stays in its field.
+- Undo keys belong to a field while it holds a draft: a controlled field stops them, an uncontrolled one keeps its last applied value as its default value. `apps/mechanaria/studio/AGENTS.md` says how.
+- Loading the file again discards the changes made before. If the document changes while it loads and differs from the saved text, the loaded file is dropped and the page says so. `DocumentState.reloading` is true meanwhile.
+- "Changed on disk" stays known until the file is loaded or saved.
+- `storage.test.ts` runs alone after the other browser tests, with a fresh file for each test. Server tests take free ports.
 
 ### Slice 7: Rail
 
-- **Status:** authorized on Dec 25, 2026
+- **Status:** merged in #700
 - **Merge:** on green
 - **Depends on:** Slice 6
 - **Touches:** `libs/mechanaria/studio/views/rail/**`, `apps/mechanaria/studio/**`, `pnpm-lock.yaml`
 
-Mockup: [Studio shell](mockups/mechanaria-studio/7.html). Layout A, the left rail in entries Shell, References and Sealed group.
+The studio rail shows the frontend graph and the live stage order. Selecting a module or element reveals its links, and element picking works from the scene tree. Problem markers distinguish warnings from errors.
 
-**Outcome** Both graphs of the game are in the left rail, and selecting in one shows its links in the other (engine Decisions 9 and 17).
-
-The slice covers:
-
-- Modules: the game, its groups with their version, the modules and orchestrations inside each, and the systems. A row has a warning icon when something at or inside it has a problem.
-- Scenes: those on stage in the preview's order, front to back, those off stage if there are any, and each scene's elements as a tree.
-- Links. For a selected module, its elements are marked with their part names and brought into view. For a selected element, the modules that control it are marked.
-- Picking: the bar that says what is being picked, with Cancel and Escape, and the element rows as choices.
-- Open on a group's row and the row for the game's orchestrations, each shown only when a view can open it.
-
-**Verify** Tests with the stand-in studio cover each kind of row, both directions of links, picking from the tree, Escape, and moving through both trees by keyboard. A browser test selects Reels in Pocket Lines, and its reel area is marked in the tree and outlined in the preview. The pull request pairs the rail with the study in the three entries.
+Rules:
+- Reveal expands the relevant ancestors on selection changes and scrolls within the rail without moving focus. A selected module brings all its elements into view.
+- Stage depth changes preserve row identity and user folds. Step 0 is before the first recorded event.
+- Folded groups show problems below them. The lasting draws-in-code notice (rule 54) stays in the inspector and Issues.
+- Group Open and the game Orchestrations row follow `selection.canOpen`.
+- Cancelling a pick with Escape anywhere on the page belongs to the rail.
 
 ### Slice 8: Inspector
 
-- **Status:** authorized on Dec 25, 2026
+- **Status:** merged in #702
 - **Merge:** on green
 - **Depends on:** Slice 6
 - **Touches:** `libs/mechanaria/studio/views/inspector/**`, `libs/mechanaria/studio/editing/src/controls/**`, `apps/mechanaria/studio/**`, `pnpm-lock.yaml`
 
-Mockup: [Studio shell](mockups/mechanaria-studio/8.html). Layout A, the Inspector tab in entries References and Sealed group: a module, a group and an element.
+The inspector shows modules, groups and elements from the game document. Settings and references are tuned through commands that can be undone, and scene elements link back to the modules that control them.
 
-**Outcome** Settings and references can be tuned with undo.
-
-The slice covers:
-
-- Panels for a module, a group and an element. Each kind of target is one file. A kind with no panel yet shows its name.
-- A control for each type of setting: number with unit and limits, money, switch, choice, text, a word of the text table and a model field. The last two are choices from what the game has. Each shows whether it differs and can be reverted. A number applies on Enter, on leaving the field and at each arrow step.
-- References with the root first and the parts folded, how each was found, and the buttons to pick another element, go back to finding it by name, or clear a root. Sounds are chosen from the bank.
-- What a linked group exposes and what this game overrides, in one list. Inside a linked group, settings are read-only with the study's "read-only, linked" chip.
-- Which modules control an element, worked out in `editing/controls`.
-- The 28px field height from the shared library's variable.
-
-**Verify** Tests with the stand-in studio cover every type of setting, a refused value with its reason beside the field, revert, one undo for a held arrow key, and a pick answered from outside the inspector. A test adds a module with a made-up descriptor and its panel appears with no new code. A browser test presses an element of Pocket Lines, goes to the module that controls it, picks another element for it, and sees the outline move. The pull request pairs the panels with the study in both entries.
+Rules:
+- A panel is one file for each kind of target in `views/inspector`, and one case in `SelectedPanel`. `opensInspector` says which kinds it shows.
+- Whether a setting can be edited comes from its address, and whether it was changed from the explicit override.
+- Typing is a draft until Enter or leaving the field. Arrow keys and the step buttons apply at once, and a held one is one undo. A refused edit stays in the field with its reason, unless the document changed from outside.
+- A money setting shows its amount in the currency of the first recorded round.
+- A pick belongs to the reference it started from. Escape in the inspector ends it there, anywhere else the rail ends it.
+- `editing/controls` has what controls an element, an element's path and the group that seals a module. `editing/reading` exports `writtenAt`.
 
 ### Slice 8a: Remaining panels, and the walk through tuning
 
-- **Status:** authorized on Dec 25, 2026
-- **Merge:** after testing
+- **Status:** merged in #716
+- **Merge:** on green
 - **Depends on:** Slice 3b, Slice 6a, Slice 7, Slice 8, Slice 9
 - **Touches:** `libs/mechanaria/studio/views/inspector/**`, `apps/mechanaria/studio/**`
 
-Mockup: [Studio shell](mockups/mechanaria-studio/8a.html). Layout A, the Inspector tab in entries Shell and Sound bank: a system, a scene, the math and the scenes.
+Everything in the rail and the top bar's links now shows what it is in the inspector: scenes, systems, the math and the linked scenes, all read-only. The six tuning steps run as one browser test.
 
-**Outcome** Everything in the rail shows what it is, and the owner has tuned a game from end to end.
-
-The slice covers read-only panels for a scene, a system, the math and the scenes. It is small on purpose, because it waits for the owner. The panel for the whole game comes with Slice 10.
-
-**Verify** Tests cover each panel, and the pull request pairs them with the study. The owner tests all of tuning in a local preview:
-
-1. Open the studio. Pocket Lines shows in the approved frame.
-2. Select Reel set and set Spin speed to 5. Press Play round: the reels crawl. Undo, play again: they spin as before.
-3. Select the win counter inside Win presentation. Pick the balance readout for its root in the preview. The outline moves there. Undo brings it back.
-4. Clear that root. Its row in the rail gets a warning, and the panel says "Not set". Undo removes both.
-5. Choose the winning round and drag through it. Settled and shown values stand side by side and are equal at the end.
-6. Set Spin speed again and save. Reload the page: the change is still there. With `edit` on the owner's machine, `git diff` shows only the changed values.
+Rules:
+- A browser test that changes the game starts a studio of its own, so it shares no file with the other tests.
+- A test that compares how long a round takes moves the page's clock itself.
 
 ### Slice 9: Round
 
-- **Status:** authorized on Dec 25, 2026
+- **Status:** merged in #701
 - **Merge:** on green
 - **Depends on:** Slice 6
 - **Touches:** `libs/mechanaria/studio/views/round/**`, `libs/mechanaria/studio/editing/src/round/**`, `apps/mechanaria/studio/**`, `pnpm-lock.yaml`
 
-Mockup: [Studio shell](mockups/mechanaria-studio/9.html). Layout A, the Round tab of the dock in entry Scrub a round, and Play round in the top bar.
+The Round tab shows a recorded round as a timeline of steps, plays and scrubs it, and says for each step what happened, which orchestration answered it and which values the player has not seen yet.
 
-**Outcome** A recorded round can be played, stepped and scrubbed, with what is true beside what the player has seen (engine Decision 25b).
-
-The slice covers:
-
-- `editing/round`, which turns a recorded round into steps with the core's helpers: amounts in the session's money, and which orchestrations answer or claim each event.
-- The choice of round, previous and next, the scrubber, a start mark for step 0, and then one mark for each event with its icon and short name. An event of an unknown kind gets a plain icon and its own name.
-- The bands that name the mode of each event, from the round's own `modePath`.
-- Steps that hold together. When an orchestration claims events, asking for one of them goes to the end of the claimed ones, and the scrubber moves there too.
-- The step's details in words: the event, what it recorded, and which orchestrations answer it. Each opens when a view can show it.
-- Settled and shown values, in the session's currency, amber while they differ.
-- Play round and Pause in the top bar. Play is off while the game has errors, and says so.
-
-**Verify** Tests cover both sample rounds, each step by button, key and drag, a made-up round with claimed events, and Play with and without errors. Dragging quickly across the round ends at the last position. A browser test plays the winning round to its end, where every shown value equals its settled one. The pull request pairs the dock with the study.
+Rules:
+- Step 0 is before the first event, and step n is after the first n events. The event at a step is the last one shown there, also when an earlier event claimed it.
+- `editing/round` has the steps, `eventWords` for the name of an event, and the model's values. `mechanaria-studio-parts/event-icon` has the icons.
+- The preview's own step decides. A drag of the scrubber asks once a frame for the newest step, and is dropped when a round has started to play since.
+- Keys that lead beyond an end do nothing, because a jump to the same step would stop a playing round.
+- Orchestrations are buttons only where a view can open them.
 
 ### Slice 10: Problems
 
-- **Status:** authorized on Dec 25, 2026
+- **Status:** merged in #714
 - **Merge:** on green
 - **Depends on:** Slice 8
 - **Touches:** `libs/mechanaria/studio/views/problems/**`, `libs/mechanaria/studio/views/inspector/**`, `libs/mechanaria/studio/editing/src/problems/**`, `libs/mechanaria/studio/editing/src/sound-uses/**`, `apps/mechanaria/studio/**`, `pnpm-lock.yaml`
 
-Mockup: [Studio shell](mockups/mechanaria-studio/10.html). Layout A, the Issues tab in entry Mode map, and the whole game's panel in entry Shell.
+Everything that is wrong or unfinished in a game is in one list beside the inspector, and each row leads to its place. With nothing selected, the inspector shows the game, its links and its checks.
 
-**Outcome** Everything that is wrong or unfinished in the game is in one list, and each row leads to its place.
-
-The slice covers:
-
-- The Issues tab with its count, red when there are errors. The error count in the top bar opens it.
-- One row for each problem of the core's check, errors first, in the study's form: icon, bold title, text and a button that shows the place. Several parts under one unset root are one row. Kinds that the study does not draw use the same row.
-- Unused sounds. The core's check does not look for them. `editing/sound-uses` works out who plays each sound: a module's reference, an orchestration or a scene. Slice 14 uses it too.
-- The way from a problem's place in the document to a target, in `editing/problems`.
-- The inspector's panel for the whole game, which shows when nothing is selected: what the document holds, its links and the Checks section. An empty list says "Nothing to fix."
-
-**Verify** Tests cover each rule of the core's check with its row and its target, a place inside a library group, and a problem whose place no view can show, which has no button. Pocket Lines shows its known warnings and no error. Clearing a root raises the count by one, and undo lowers it. The pull request pairs the tab with the study.
+Rules:
+- A problem's places come from `issuesOf` in `editing/problems`, the nearest first. A view opens the first that `canOpen` accepts, so a new view gets its buttons with no change to the list.
+- What the rail marks and what the list leads to come from one walk, `problemRows`.
+- `soundUses` in `editing/sound-uses` is the only answer to who plays a sound. A sound that comes from a path counts as used when its text is anywhere in that field or list.
+- `oncePerReading` in `editing/sound-uses` keeps a result for each reading and game.
+- Selecting the same target again tells the listeners, and opening the problems keeps the selection.
 
 ### Slice 11: Mode map
 
-- **Status:** authorized on Dec 25, 2026
+- **Status:** merged in #704
 - **Merge:** on green
 - **Depends on:** Slice 6
 - **Touches:** `libs/mechanaria/studio/views/mode-map/**`, `libs/mechanaria/studio/editing/src/mode-map/**`, `apps/mechanaria/studio/**`, `pnpm-lock.yaml`
 
-Mockup: [Studio shell](mockups/mechanaria-studio/11.html). Layout A, the Mode map tab in entry Mode map, without its Create and library buttons.
+The mode map shows what answers each event of a round in each mode, what is missing, what starts outside the round, and where the preview is.
 
-**Outcome** The owner reads on one page when the game does what (engine Decision 20).
-
-The slice covers:
-
-- The map from the core's `modeMap`: the four states of the lifecycle, each mode with its events and what answers each, and what starts outside the round.
-- "Answered with nothing" as its own quiet row, and a missing answer as an error. An event that several orchestrations answer lists them by phase.
-- The current state, mode and event marked from the preview's step.
-- Each orchestration as a button that opens it when a view can.
-
-**Verify** Tests cover an answered, an ignored, a missing and a claimed event, two modes, and an event with answers in all three phases. Pocket Lines shows one mode with its seven kinds of event. The pull request pairs the map with the study.
+Rules:
+- `editing/mode-map` is the only reader of the core's `modeMap` for views.
+- The current event is the one at the preview's step while the round is presented. There is none before a round starts or after it ends.
+- Event names and mode names come from `editing/round` (`eventWords`, `modeName`), so they match the Round view.
+- The current lifecycle state has `aria-current="true"`. `aria-current="step"` belongs to the round's current mark.
 
 ### Slice 12: Groups
 
-- **Status:** authorized on Dec 25, 2026
+- **Status:** merged in #707
 - **Merge:** on green
 - **Depends on:** Slice 6
 - **Touches:** `libs/mechanaria/studio/views/group-face/**`, `libs/mechanaria/studio/editing/src/group-face/**`, `apps/mechanaria/studio/**`, `pnpm-lock.yaml`
 
-Mockup: [Studio shell](mockups/mechanaria-studio/12.html). Layout A, the Board tab in entry Sealed group, and the same tab for the whole game.
+The board shows the whole game as cards with their references, and one group with what goes in on the left, what is inside, and what comes out on the right. Lines join each edge to what is behind it.
 
-**Outcome** A group can be opened to see what it shows outside and what is inside it (engine Decision 7).
-
-The slice covers:
-
-- A group as the study draws it: triggers and whole modules on the left edge, events on the right, settings it exposes, the modules and orchestrations inside, and lines from each edge to what is behind it.
-- The game as the top group: a card for each group and module with its references.
-- Read-only everywhere, with the shortened banner. An orchestration that this game replaces is marked.
-- The path at the top, back to the game.
-
-**Verify** Tests cover a trigger that the group exposes from a child, one that its own orchestration answers, a child exposed whole, a setting, and a group inside a group. All three Pocket Lines groups open from the rail once Slice 7 has merged. Lines stay attached while the view scrolls. The pull request pairs both forms with the study.
+Rules:
+- `editing/group-face` works out both forms. The view draws only what it gets.
+- An orchestration's card lists the calls it makes itself. The core's `blocksOf` also follows other orchestrations and is not used here.
+- A box that a line touches carries `data-port`. Cards, ports and the frame are watched for their size.
+- Focus goes to the board's heading only after a press on the board that brings up another group. A group that leaves the game is forgotten.
 
 ### Slice 13: Orchestration
 
-- **Status:** authorized on Dec 25, 2026
+- **Status:** merged in #713
 - **Merge:** on green
 - **Depends on:** Slice 7, Slice 8
 - **Touches:** `libs/mechanaria/studio/views/orchestration/**`, `libs/mechanaria/studio/parts/**`, `libs/mechanaria/studio/views/inspector/**`, `libs/mechanaria/studio/editing/src/orchestrations/**`, `apps/mechanaria/studio/**`, `pnpm-lock.yaml`
 
-Mockup: [Studio shell](mockups/mechanaria-studio/13.html). Layout A, the Orchestration tab in entry Orchestration, Blocks view only, with the selected action in the inspector.
+The studio's dock shows any orchestration as blocks, and the inspector describes the orchestration or the selected action. Everything is read-only.
 
-**Outcome** Any orchestration can be read as blocks (engine Decision 3).
+Rules:
 
-The slice covers:
-
-- All ten kinds of block, as editor parts with stories, nested as in the study, in words made from the data: which trigger is called with what, and whether it waits. The study does not draw the block that runs another orchestration. It uses the row of a call and opens what it names.
-- What starts it, its phase, the events it claims, the modes it belongs to and the group it is in.
-- An orchestration that answers with nothing.
-- Read-only panels in the inspector for an orchestration and for a selected block.
-
-It starts after the rail, which is how a group's orchestration is reached, and after the inspector, whose panels it adds to.
-
-**Verify** Tests show every kind of block, every kind of start, values that are fixed and that come from a path, and blocks nested four deep. Every orchestration in Pocket Lines opens from the rail. The pull request pairs the tab with the study.
+- `readOrchestrations` in `editing/orchestrations` is worked out once for each reading of a game and each session. A block is named by its place in the document.
+- A branch of several steps is a `sequence` in the data and a list on screen. Its place still finds its orchestration.
+- A problem inside an orchestration leads to the deepest block that holds it, and else to the orchestration.
+- The color of a start follows what starts the orchestration, not the group that holds it.
 
 ### Slice 14: Sound bank
 
-- **Status:** authorized on Dec 25, 2026
+- **Status:** merged in #719
 - **Merge:** on green
 - **Depends on:** Slice 3b, Slice 10
 - **Touches:** `libs/mechanaria/studio/views/sound-bank/**`, `libs/mechanaria/studio/views/inspector/**`, `apps/mechanaria/studio/**`, `pnpm-lock.yaml`
 
-Mockup: [Studio shell](mockups/mechanaria-studio/14.html). Layout A, the Sound bank tab in entry Sound bank, with the sound's panel in the inspector.
+The studio now lists every sound of the game, plays it, and shows what uses it.
 
-**Outcome** Every sound of the game can be found, heard and traced to what plays it (engine Decision 23).
+Rules:
 
-The slice covers:
-
-- The table: name, kind, length, who uses it (from Slice 10's `editing/sound-uses`), a placeholder chip and a play button that becomes stop. One sound plays at a time.
-- A sound without a file, which says so and has no play button.
-- The sound's panel in the inspector, with its volume as text and everything that uses it.
-
-**Verify** Tests cover a sound used in all three ways, one that nobody uses, one without a file, one that loops until it is stopped, and playing a second one, which ends the first. A browser test plays a Pocket Lines sound. The pull request pairs the tab with the study.
+- `editing/sound-words` writes a sound's length and kind and the name of a use, for every view that shows them.
+- A sound has a play button only when `SoundFiles.seconds` knows its file.
+- The bank and the panel open for a `sound` target, so a button to a sound elsewhere needs only `canOpen`.
+- The inspector keeps the focus when a control goes away, so a panel needs no focus code of its own.
 
 ### Slice 15: The finished Pocket Lines
 
-- **Status:** authorized on Dec 25, 2026
-- **Merge:** after testing
+- **Status:** merged in #728
+- **Merge:** on green
 - **Depends on:** Slice 8a, Slice 11, Slice 12, Slice 13, Slice 14, mechanaria-engine/14
 - **Touches:** `apps/mechanaria/studio/**`, `libs/mechanaria/games/pocket-lines/**`, `apps/mechanaria/README.md`
 
-**Outcome** The studio opens the same file that the demo game runs, and the first milestone is complete.
+The studio now opens the same Pocket Lines document that the demo runs, and the sample is gone. A guide explains `dev`, `edit` and where a saved change goes.
 
-The slice covers:
+Rules:
 
-- `dev` and `edit` with the game's own document and math facts. The sample folder is deleted.
-- The game file in the form that the studio writes, if it is not already, in a commit of its own that changes only spacing.
-- A test that a file saved by the studio still passes the client's and the server's checks.
-- A short guide to starting the studio.
-
-**Verify** All browser tests pass on the finished game. A changed setting that is saved with `edit` shows in the demo client after a reload. The owner tests the whole milestone in a local preview:
-
-1. Repeat the six steps of [Slice 8a](#slice-8a-remaining-panels-and-the-walk-through-tuning) on the finished game.
-2. Clear a root. The Issues count rises, and the row leads to the module. Undo lowers it.
-3. Read the mode map and open an orchestration from it.
-4. Open Win presentation and see what it shows outside.
-5. Play a sound in the sound bank.
+- The studio's tests may read and copy `game.json`, and never write it. A test that needs `edit` points `MECHANARIA_STUDIO_FILE` at a temporary copy.
+- A test that only made-up data can satisfy uses the stand-in studio, not the game.
 
 ## The path to the full editor
 

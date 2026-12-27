@@ -9,18 +9,18 @@ import { audio } from "mechanaria-engine-core/systems/frontend/audio";
 import { input } from "mechanaria-engine-core/systems/frontend/input";
 import { network } from "mechanaria-engine-core/systems/frontend/network";
 import { stage } from "mechanaria-engine-core/systems/frontend/stage";
+import document from "mechanaria-pocket-lines/game.json" with { type: "json" };
+import facts from "mechanaria-pocket-lines/math/facts.json" with { type: "json" };
 import identity from "mechanaria-pocket-lines/math/identity.json" with { type: "json" };
 import { readScenes } from "mechanaria-studio-preview";
 import { expect, it } from "vitest";
-import facts from "../sample/math-facts.json" with { type: "json" };
-import sample from "../sample/pocket-lines.json" with { type: "json" };
 import { rounds, scenes } from "./pocket-lines.ts";
 import { registry } from "./registry.ts";
 
-const game = mustPass("The sample game", checkGame(sample));
+const game = mustPass("The game", checkGame(document));
 const math = mustPass("The math facts", checkMathFacts(facts));
 
-it("has a sample game that runs with the studio's libraries, scene and math", () => {
+it("has a game that runs with the studio's libraries, scene and math", () => {
   const { errors } = gameCheck({
     game,
     side: "frontend",

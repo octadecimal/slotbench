@@ -6,12 +6,12 @@ Register a view on one line in [views.ts](src/views.ts), at its position in the 
 
 ## Opening a game
 
-Run these from the repository root. Without `--output-style=static`, Nx can hide what they print, which includes the file they opened:
+Run these from the repository root. With `--output-style=stream`, Nx shows what they print at once: the address, the file they opened and, for `edit`, the warning not to share it. With `static`, it shows nothing until the command ends, which suits `try-save`: it ends by itself, and its difference then has no prefix on each line.
 
 | Command                                                                      | Opens                                                                            | Port |
 | ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | ---- |
-| `corepack pnpm exec nx run mechanaria-studio:dev --output-style=static`      | A fresh copy in `.copy`, which Git ignores. The next start deletes it            | 5283 |
-| `corepack pnpm exec nx run mechanaria-studio:edit --output-style=static`     | The game's own file. A save shows in `git diff`                                  | 5284 |
+| `corepack pnpm exec nx run mechanaria-studio:dev --output-style=stream`      | A fresh copy in `.copy`, which Git ignores. The next start deletes it            | 5283 |
+| `corepack pnpm exec nx run mechanaria-studio:edit --output-style=stream`     | The game's own file. A save shows in `git diff`                                  | 5284 |
 | `corepack pnpm exec nx run mechanaria-studio:try-save --output-style=static` | A copy of its own. It saves one changed setting, prints the difference and stops | 5285 |
 
 - **Share only `dev`.** A relay makes each request look as if it came from this machine, so the server cannot tell who sent it. Never share the port of `edit`, and stop `edit` when you are done.
@@ -24,7 +24,7 @@ Ctrl+Z and Ctrl+Shift+Z, or Cmd on macOS, use the document's history once a fiel
 
 ## What a game file may look like
 
-A save never changes a value that nobody edited. The first one may change the layout of other parts, because Prettier accepts a short object on one line and the studio writes it on several. Both sample games already have the studio's layout.
+A save never changes a value that nobody edited. The first one may change the layout of other parts, because Prettier accepts a short object on one line and the studio writes it on several. Pocket Lines already has the studio's layout.
 
 So the studio opens a file only if a save of the same game would write the same text, apart from white space. It refuses a number such as `1.0`, `1e+21` or `9007199254740993`, a needless escape in a string, a name like a number that is not in front, a name that appears twice, and bytes that are not UTF-8. When a save would change the text, the message names the line and both forms. When the file is not valid UTF-8 or not JSON, it says only that. Correct the file by hand.
 

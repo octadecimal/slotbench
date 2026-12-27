@@ -36,9 +36,7 @@ const fixtureViews: readonly View[] = [
           <SaveFixture studio={props.studio} />
           <button
             type="button"
-            onClick={() =>
-              selection.open({ kind: "sound", sound: "table-music" })
-            }
+            onClick={() => selection.open({ kind: "sound", sound: "line-win" })}
           >
             Open sound
           </button>
