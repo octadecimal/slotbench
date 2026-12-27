@@ -13,7 +13,7 @@ import { appMigrations } from '../../../libs/scenaria/migrations/index.ts';
 import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { controlJob, getJob, settle } from '../../../libs/scenaria/queue/index.ts';
 import { openRevision, validateHistory } from '../../../libs/scenaria/revisions/index.ts';
-import { RecoveryError, validateConcepts, validateJournal, validateResult } from './links.ts';
+import { RecoveryError, validateConcepts, validateJournal, validateRepair, validateResult } from './links.ts';
 import { validateRefinements } from './refinements.ts';
 export { RecoveryError } from './links.ts';
 
@@ -83,7 +83,7 @@ export function validateInventory(db: ReturnType<typeof openDatabase>) {
         && typeof job.payload.kind === 'string' && jobKinds.has(job.payload.kind)) {
         throw new RecoveryError('Invalid application job payload');
       }
-      if (payload?.kind === 'refine' && revisions.get(payload.revisionId) !== project) {
+      if ((payload?.kind === 'refine' || payload?.kind === 'repairSplit') && revisions.get(payload.revisionId) !== project) {
         throw new RecoveryError('Refinement revision missing from job project');
       }
       if (payload?.kind === 'build' && (payload.approval.projectId !== project
@@ -112,10 +112,11 @@ export function validateInventory(db: ReturnType<typeof openDatabase>) {
       if (links.some(id => !hasFile(tx, project, id))) throw new RecoveryError('Missing job input');
     }
     for (const row of tx.all('SELECT project,job,result FROM job_results')) {
-      const project = String(row.project);
-      if (!getJob(tx, project, String(row.job))) throw new RecoveryError('Result has no job in its project');
+      const project = String(row.project), job = getJob(tx, project, String(row.job));
+      if (!job) throw new RecoveryError('Result has no job in its project');
       const result = JobResult.parse(JSON.parse(String(row.result)));
       validateResult(tx, project, result, revisions);
+      if (result.kind === 'repair') validateRepair(tx, job, result);
     }
     validateConcepts(tx, projects);
     validateJournal(tx, projects, revisions);

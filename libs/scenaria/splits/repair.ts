@@ -1,0 +1,104 @@
+// Corrects the edge of one layer of a saved split from the artist's marks. Every layer is then made again
+// by `splitLayers`, so the ones behind take the concept's pixels wherever they now show.
+import { grow, shrink, soften, withoutForeground } from '../concept-layers/assembly.ts';
+import { scale, type LayersInput, type Picture } from '../concept-layers/index.ts';
+import type { Dimensions, OperationInput } from '../contracts/index.ts';
+import { guidance, withinBrushBudget } from '../provider/masks.ts';
+import type { RepairLayer } from './saved.ts';
+
+type Brush = Extract<OperationInput['operation'], { kind: 'refine' }>;
+export type Marks = Brush['marks'];
+
+const whole = (size: Dimensions) => ({ x: 0, y: 0, width: size.width, height: size.height });
+const brush = ({ width, height }: Dimensions, marks: Marks): Brush =>
+  ({ kind: 'refine', sourceId: 'concept', maskId: 'coverage', dimensions: { width, height }, marks });
+
+/** Whether the marks are few and small enough to paint, by the same limit as on a prop. */
+export function marksFit(size: Dimensions, marks: Marks) {
+  return withinBrushBudget(brush(size, marks), whole(size), 'cutout-v2');
+}
+
+/** Where the marks keep and remove, with a soft edge. A later mark wins over an earlier one. */
+function paint(size: Dimensions, marks: Marks) {
+  const alpha = new Uint8Array(size.width * size.height);
+  const painted = guidance(brush(size, marks), { sourceId: 'concept', maskId: 'coverage', region: whole(size), alpha }, whole(size));
+  const channel = (c: number) => soften(alpha.map((_, i) => painted[i * 3 + c] ? 1 : 0), size);
+  return { keep: channel(1), remove: channel(2) };
+}
+
+const channelsOf = ({ width, height, pixels }: Picture) => pixels.length / (width * height);
+
+/** A picture as RGBA at the given size, for a copy that can be changed. */
+function colorsOf(picture: Picture, size: Dimensions) {
+  const channels = channelsOf(picture), from = scale(picture, size, channels);
+  if (channels === 4) return from.slice();
+  return Uint8Array.from({ length: size.width * size.height * 4 }, (_, i) => i % 4 === 3 ? 255 : from[(i >> 2) * channels + i % 4]!);
+}
+
+/**
+ * What `splitLayers` is given once the marks have changed a layer's edge. The marks say what the concept
+ * shows there, so what the Frame keeps is no longer the Foreground's.
+ */
+export function repairInput(input: LayersInput, layer: RepairLayer, marks: Marks): LayersInput {
+  const size = { width: input.concept.width, height: input.concept.height };
+  const repaired = corrected(input, layer, size, paint(size, marks));
+  // Where the marks changed what shows, the layers behind a soft edge take the concept's own color. Over
+  // another one, no color of the soft pixel could always match the concept.
+  const planes = [[input.foreground, repaired.foreground], [input.frame?.coverage, repaired.frame?.coverage]].flatMap(([was, is]) =>
+    was && is ? [{ was: scale(was, size, 1), is: scale(is, size, 1) }] : []);
+  const soft = [...new Uint8Array(size.width * size.height).keys()].filter(i =>
+    planes.some(({ was, is }) => was[i] !== is[i]) && planes.some(({ is }) => is[i]! > 0 && is[i]! < 255));
+  if (!soft.length) return repaired;
+  const concept = colorsOf(input.concept, size);
+  const behind = (from: Picture): Picture => {
+    const pixels = colorsOf(from, size);
+    for (const i of soft) pixels.set(concept.subarray(i * 4, i * 4 + 3), i * 4);
+    return { ...size, pixels };
+  };
+  const { frame } = repaired;
+  return { ...repaired, background: behind(repaired.background), ...frame && { frame: { ...frame, fill: behind(frame.fill) } } };
+}
+
+function corrected(input: LayersInput, layer: RepairLayer, size: Dimensions, { keep, remove }: ReturnType<typeof paint>): LayersInput {
+  const picture = (pixels: Uint8Array): Picture => ({ ...size, pixels });
+  const mark = (coverage: Uint8Array) => coverage.map((value, i) => Math.min(Math.max(value, keep[i]!), 255 - remove[i]!));
+  const foreground = scale(input.foreground, size, 1);
+  if (layer === 'foreground') return { ...input, foreground: picture(mark(foreground)) };
+
+  const { frame, background } = input;
+  const own = frame && scale(frame.coverage, size, 1);
+  /** The Frame with more coverage. Its fill never colored those pixels, so what stands behind the Foreground does. */
+  function extended({ fill }: NonNullable<LayersInput['frame']>, was: Uint8Array, coverage: Uint8Array, bare: Uint8Array) {
+    const colors = colorsOf(fill, size);
+    coverage.forEach((value, i) => { if (value > was[i]!) colors.set(bare.subarray(i * 4, i * 4 + 3), i * 4); });
+    return { coverage: picture(coverage), fill: picture(colors) };
+  }
+
+  if (layer === 'frame') {
+    if (!frame || !own) throw new RangeError('Expected a separated frame');
+    const front = picture(foreground.map((value, i) => Math.min(value, 255 - keep[i]!)));
+    return { ...input, foreground: front,
+      frame: extended(frame, own, mark(own), withoutForeground({ concept: input.concept, foreground: front, background, frame })) };
+  }
+
+  const before = scale(input.reelMask, size, 1), reel = mark(before), reelMask = picture(reel);
+  const changed = reel.map((value, i) => value === before[i] ? 0 : 1);
+  const bare = withoutForeground({ concept: input.concept, foreground: input.foreground, background, frame });
+  let repaired: LayersInput = { ...input, reelMask };
+  if (frame && own) {
+    // The rail beside a moved edge belongs to the Frame, as where the split first met the reel area.
+    const inside = reel.map(value => value ? 1 : 0);
+    const edge = grow(inside, size, 5), beside = grow(inside.map((value, i) => value && own[i]! > 128 ? 1 : 0), size, 9), near = grow(changed, size, 5);
+    repaired = { ...repaired, frame: extended(frame, own,
+      own.map((value, i) => near[i] && edge[i] && beside[i] && reel[i]! < 255 ? 255 : value), bare) };
+  }
+  if (input.panel) return { ...repaired, panel: picture(reel.map(value => value ? 255 : 0)) };
+  if (!input.panelFill) return repaired;
+  // With no panel, the scenery shows behind the symbols near the edge.
+  const colors = colorsOf(input.panelFill, size), scenery = colorsOf(background, size);
+  const deep = soften(shrink(reel.map(value => value === 255 ? 1 : 0), size, 6), size), moved = grow(changed, size, 8);
+  for (let i = 0; i < reel.length; i++) if (moved[i]) for (let c = 0; c < 3; c++) {
+    colors[i * 4 + c] = Math.round((bare[i * 4 + c]! * deep[i]! + scenery[i * 4 + c]! * (255 - deep[i]!)) / 255);
+  }
+  return { ...repaired, panelFill: picture(colors) };
+}

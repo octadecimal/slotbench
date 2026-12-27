@@ -10,7 +10,7 @@ import {
 import {
   appendEvent, latestSequence, type Migration, type Snapshot, type Transaction,
 } from '../persistence/src/index.ts';
-import { splitFiles, type SavedSplit } from '../splits/saved.ts';
+import { splitFiles, type SavedSplit, type SplitRepair } from '../splits/saved.ts';
 import {
   controlJob, enqueue, getJob, InvalidTransition, jobByRequest, projectJobs, retryWarning, type Job,
 } from '../queue/index.ts';
@@ -103,6 +103,7 @@ export function publishResult(tx: Transaction, project: string, jobId: string, i
       checkFiles(tx, project, [...result.previews, ...result.split ? splitFiles(result.split) : []]);
       break;
     case 'split': checkFiles(tx, project, splitFiles(result.split)); break;
+    case 'repair': checkFiles(tx, project, splitFiles(result.repaired)); break;
     case 'candidate': checkFiles(tx, project, [result.variantId]); break;
   }
   tx.run(`INSERT INTO job_results(project, job, result) VALUES (?, ?, ?)
@@ -131,6 +132,15 @@ export function savedSplits(tx: Snapshot, project: string): SavedSplit[] {
   });
 }
 
+/** Every corrected split of a project, oldest first. */
+export function savedRepairs(tx: Snapshot, project: string): SplitRepair[] {
+  return tx.all(`SELECT result FROM job_results WHERE project=? AND result ->> '$.kind'='repair'
+    ORDER BY result ->> '$.repaired.createdAt', rowid`, project).flatMap(row => {
+    const result = JobResult.parse(JSON.parse(String(row.result)));
+    return result.kind === 'repair' ? [{ of: result.of, layer: result.layer, repaired: result.repaired }] : [];
+  });
+}
+
 export function snapshot(tx: Snapshot, projectId: string) {
   const comparisons = tx.all('SELECT receipt FROM comparison_groups WHERE project=? ORDER BY rowid', projectId)
     .map((row): unknown => JSON.parse(String(row.receipt)));
@@ -151,6 +161,7 @@ export function requestMessage(input: JobPayload, requestId: string): ChatMessag
     case 'concept': return { kind: 'prompt', prompt: input.prompt };
     case 'build': return { kind: 'action', action: { kind: 'build', approvalId: input.approval.approvalId } };
     case 'splitAgain': return { kind: 'action', action: { kind: 'splitAgain', method: input.method } };
+    case 'repairSplit': return { kind: 'action', action: { kind: 'repairSplit', revisionId: input.revisionId, layer: input.layer } };
     case 'refine': {
       const { change, ...target } = input;
       return change.kind === 'prompt'
@@ -174,11 +185,12 @@ export function submitJob(tx: Transaction, project: string, requestId: string, i
   }
   // Older retries and refinements could share a never-submitted approval's
   // request ID. Replay them above, but do not create new collisions.
-  if ((payload.kind === 'retryElement' || payload.kind === 'refine' || payload.kind === 'splitAgain') && tx.get(
+  if (['retryElement', 'refine', 'splitAgain', 'repairSplit'].includes(payload.kind) && tx.get(
     'SELECT 1 FROM concept_approvals WHERE project=? AND request=?', project, requestId,
   )) throw new InvalidTransition();
   switch (payload.kind) {
     case 'concept': checkFiles(tx, project, payload.references); break;
+    case 'repairSplit': projectRevision(tx, project, payload.revisionId); break;
     case 'refine': {
       const scene = projectRevision(tx, project, payload.revisionId);
       const element = scene.hierarchy.elements.find(item => item.id === payload.elementId);
@@ -204,7 +216,7 @@ export function submitJob(tx: Transaction, project: string, requestId: string, i
       if (!flag) throw new MissingReference();
       const terminal = ['completed', 'failed', 'blocked', 'cancelled'];
       const result = view(tx, source).result;
-      if (!terminal.includes(source.state) || !result || ['buildPreview', 'splitStage', 'split'].includes(result.kind)) {
+      if (!terminal.includes(source.state) || !result || ['buildPreview', 'splitStage', 'split', 'repair'].includes(result.kind)) {
         throw new InvalidTransition();
       }
       // BEGIN IMMEDIATE keeps this check and enqueue together. Interrupted

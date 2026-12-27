@@ -80,7 +80,7 @@ function axis(from: number, to: number) {
 
 // Bilinear at pixel centers, so a result never leaves the range of its source.
 // RGB is weighted by alpha when the picture has it.
-function scale(picture: Picture, size: Dimensions, channels: number): Uint8Array {
+export function scale(picture: Picture, size: Dimensions, channels: number): Uint8Array {
   const { width, height, pixels } = picture;
   if (width === size.width && height === size.height) return pixels;
   const out = new Uint8Array(size.width * size.height * channels);
