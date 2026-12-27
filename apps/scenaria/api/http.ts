@@ -140,7 +140,7 @@ export async function createApi({
   // Cover 8192 escaped UTF-16 units and 32 bounded reference IDs.
   // Keep the smaller default limit for sessions and other commands.
   server.addHook('onRoute', route => {
-    if (route.method === 'POST' && route.url === '/projects/:project/refinements') {
+    if (route.method === 'POST' && ['/projects/:project/refinements', '/projects/:project/splits/repairs'].includes(route.url)) {
       route.bodyLimit = 1024 * 1024;
     }
     if (route.method === 'POST' && ['/projects/:project/jobs', '/projects/:projectId/scene/commands', '/projects/:project/comparisons', '/concepts',

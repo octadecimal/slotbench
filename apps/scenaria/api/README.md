@@ -225,13 +225,23 @@ A finished scene that shows a split can be split again. Under `/projects/:projec
   scene's approved concept and returns it. A missing model answers 409 as
   above, and so does a second split while one is going. An app that doesn't split,
   or a scene without a split, answers 400. The scene stays as it is.
-- GET `/splits` returns `splits`, every finished one from the oldest, and `last`,
-  how the scene last showed its Frame and Panel.
+- GET `/splits` returns `splits`, every finished one from the oldest, `repairs`,
+  the same for each corrected edge, and `last`, how the scene last showed its
+  Frame and Panel.
+- POST `/splits/repairs` with `{ requestId, revisionId, layer, marks }` queues a
+  `repairSplit` job that corrects the edge of the `foreground`, the `frame` or the
+  `reels` in the split that the revision shows. The marks are Keep and Remove
+  strokes in the concept's pixels. A scene that shows other layers by now answers
+  409. Marks that cover too much, and a layer the split doesn't have, answer 400.
+  Sign-in and ownership are checked first, with 401 and 404.
+  It needs no image model, and the scene stays as it is.
 
 To show one, send the `SwapSplit` edit that
 [swapTo](../../../libs/scenaria/scene/swap.ts) makes from that answer to
 `/commands`. The server refuses it unless every layer and the mask are those of
-one finished split of this project.
+one finished split of this project, or one of its `repairs`. A repair is
+accepted only while the scene shows the split `of` that it corrects, or another
+of its repairs. Undo, Redo and History can bring back one the scene has shown.
 
 Dispatch concept jobs to [conceptHandler](../worker/concepts.ts) with the
 trusted concept provider. Use the layer provider only for layer operations.

@@ -16,7 +16,7 @@ const objects: readonly { box: Box; color: Color }[] = [
 const rail: Color = [196, 150, 60], panel: Color = [66, 44, 40];
 const within = (x: number, y: number, [left, top, right, bottom]: Box) => x >= left && x < right && y >= top && y < bottom;
 const scenery = (x: number, y: number): Color => [40 + Math.floor(x * 96), 70 + Math.floor(y * 84), 150];
-const framed = (x: number, y: number) => within(x, y, inner) ? panel : within(x, y, outer) ? rail : scenery(x, y);
+const framed = (x: number, y: number, opening = inner) => within(x, y, opening) ? panel : within(x, y, outer) ? rail : scenery(x, y);
 const objectAt = (x: number, y: number) => objects.findIndex(({ box }) => within(x, y, box));
 
 export const splitScene = { rail, panel, scenery, framed, objects, outer, inner };
@@ -34,6 +34,8 @@ export type SplitModelOptions = {
   frameless?: boolean;
   /** Asked to take the frame off, the model leaves it. */
   keepsFrame?: boolean;
+  /** The opening in the frame, when it isn't the usual one. */
+  opening?: Box;
   /** Where the reels go, when it isn't the whole opening. */
   area?: Box;
 };
@@ -46,7 +48,8 @@ export function splitModel(db: ReturnType<typeof openDatabase>, resolve: JobLaye
   const calls: OperationInput[] = [];
   const missing = new Map<string, string[]>();
   const state = { online: true };
-  const base = () => options.frameless ? scenery : framed;
+  const opening = options.opening ?? inner;
+  const base = () => options.frameless ? scenery : (x: number, y: number) => framed(x, y, opening);
   const whole = (x: number, y: number) => objects[objectAt(x, y)]?.color ?? base()(x, y);
   const paintConcept = (size: Dimensions) => paintSplit(size, whole);
 
@@ -65,7 +68,7 @@ export function splitModel(db: ReturnType<typeof openDatabase>, resolve: JobLaye
       const { width, height } = layer.size;
       const hues = { 'bright green': [0, 255, 0], 'bright magenta': [255, 0, 255], 'bright blue': [0, 80, 255], 'bright yellow': [255, 240, 0] };
       const key = hues[chooseKeyColor(source).name];
-      const painted = options.frameless ? source : paintSplit(layer.size, (x, y) => within(x, y, options.area ?? inner) ? key
+      const painted = options.frameless ? source : paintSplit(layer.size, (x, y) => within(x, y, options.area ?? opening) ? key
         : [...source.subarray((Math.floor(y * height) * width + Math.floor(x * width)) * 4).subarray(0, 3)]);
       const { result, provenance } = await layer.finish(painted);
       return OperationResult.parse({ ...result, provider: 'synthetic', layer: { operation, processing: provenance.processing,
@@ -80,7 +83,7 @@ export function splitModel(db: ReturnType<typeof openDatabase>, resolve: JobLaye
         paintSplit(splitterSize, (x, y) => [...at(x, y) ?? [0, 0, 0], at(x, y) ? 255 : 12]);
       const separate = options.splitsFrame && !options.frameless;
       const [first, ...rest] = await Promise.all([paintSplit(splitterSize, whole), paintSplit(splitterSize, separate ? scenery : base()),
-        layer((x, y) => separate && within(x, y, outer) && !within(x, y, inner) ? rail : undefined),
+        layer((x, y) => separate && within(x, y, outer) && !within(x, y, opening) ? rail : undefined),
         layer((x, y) => objects[objectAt(x, y)]?.color)].map(rgba => picture(rgba, splitterSize)));
       return OperationResult.parse({ ...identity, dimensions: splitterSize, rgba: first!.rgba,
         layer: { ...evidence, original: first!.png, additionalPictures: rest } });

@@ -52,7 +52,7 @@ async function checkSaved(f: SplitSetup) {
   assert.equal(split.conceptId, f.plan.conceptId);
   assert.ok(splitFiles(split).includes(split.conceptId));
   assert.ok(Math.abs(Date.now() - Date.parse(split.createdAt)) < 60_000);
-  const again = splitLayers(await readSplit(f.store, f.projectId, split));
+  const again = splitLayers((await readSplit(f.store, f.projectId, split)).input);
   const scene = builtScene(f);
   assert.equal(again.measures.atRest.faults, 0);
   for (const name of ['background', 'panel', 'frame', 'foreground'] as const) {

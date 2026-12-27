@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applyRemoval, assemblyInput, assignLayers, frameFromEdit, matchColors } from '../../../libs/scenaria/concept-layers/assembly.ts';
+import { applyRemoval, assemblyInput, assignLayers, frameFromEdit, grow, matchColors, shrink } from '../../../libs/scenaria/concept-layers/assembly.ts';
 import { splitLayers } from '../../../libs/scenaria/concept-layers/index.ts';
 
 const pixel = (rgba: Uint8Array, width: number, x: number, y: number) =>
@@ -155,4 +155,18 @@ void test('matching a separated frame uses the visible rail to color the fill be
   assert.equal(result.found, 'hole');
   assert.ok(result.split.frame);
   assert.deepEqual(pixel(result.split.frame.fill.pixels, size.width, 27, 64), [125, 110, 85, 255]);
+});
+
+void test('a mask grows and shrinks by whole circles, also at the edge of the picture', () => {
+  const area = { width: 23, height: 17 }, places = Array.from({ length: area.width * area.height }, (_, i) => [i % area.width, Math.floor(i / area.width)] as const);
+  const boxes: [string, (x: number, y: number) => boolean][] = [
+    ['inside', (x, y) => x > 5 && x < 16 && y > 4 && y < 13], ['in a corner', (x, y) => x > 12 && y < 9],
+    ['two parts', (x, y) => (x < 7 && y < 7) || (x > 15 && y > 9)], ['nothing', () => false], ['everything', () => true],
+  ];
+  for (const [name, set] of boxes) for (const radius of [1, 3]) {
+    const mask = Uint8Array.from(places, ([x, y]) => set(x, y) ? 1 : 0);
+    const reaches = (value: number) => places.map(([x, y]) => places.some(([a, b], i) => mask[i] === value && Math.hypot(a - x, b - y) <= radius) ? 1 : 0);
+    assert.deepEqual([...grow(mask, area, radius)], reaches(1), `${name} grown by ${radius}`);
+    assert.deepEqual([...shrink(mask, area, radius)], reaches(0).map(value => 1 - value), `${name} shrunk by ${radius}`);
+  }
 });

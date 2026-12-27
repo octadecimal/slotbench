@@ -46,6 +46,7 @@ function resultPhase(result: JobView['result']): Phase | undefined {
     case 'splitStage':
     case 'split':
     case 'buildPreview': return 'build';
+    case 'repair':
     case 'candidate': return 'redesign';
   }
 }
@@ -56,6 +57,7 @@ function actionPhase(message: ChatEntry['message']): Phase | undefined {
     case 'build':
     case 'splitAgain': return 'build';
     case 'refine':
+    case 'repairSplit':
     case 'select': return 'redesign';
   }
 }
