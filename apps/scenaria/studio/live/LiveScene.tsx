@@ -31,7 +31,7 @@ export type LiveSceneProps = Pick<Access, 'project' | 'signal' | 'expire'> & {
   controller: SceneController; document: DocumentSession; snapshot: JobSnapshot;
   status: ReactNode; tours?: ReactNode; accountControls?: ReactNode | { bar: ReactNode; menu: ReactNode }; info: ReactNode; conceptId: string | undefined;
   offline: boolean; refresh: () => Promise<void>;
-  /** Asks which ways to split a picture can run now. Only the local app splits one. */
+  /** Asks which ways to split a picture can run now. Undefined when splitting isn't enabled. */
   loadMethods?: Splits['load'] | undefined;
 };
 type Props = LiveSceneProps;

@@ -139,12 +139,15 @@ or when a layer is hidden or moved, and no screen was free of them.
    after"). People choose between the three new methods before Build Scene, with
    the mix preselected. After the build they can split the same picture again
    another way, compare the two and keep one. Today's method isn't a choice.
-8. **The hosted app keeps today's Build Scene** (26 Dec 2026, "Keep today's
-   method"). www.scenaria.app says why, until a license review allows Kontext
-   there. Slice 10 keeps waiting. On 27 Dec 2026 the owner called the look of a
-   scene that the hosted app built "absolutely not acceptable". So
+8. **The hosted app keeps today's Build Scene until switched on** (26 Dec
+   2026, "Keep today's method"). www.scenaria.app says why, until a license
+   review allows Kontext there. Slice 10 keeps waiting. On 27 Dec 2026 the
+   owner called the look of a scene that the hosted app built "absolutely not
+   acceptable".
    [Slice 1 of a whole game from one concept](scenaria-whole-game.md#slice-1-keep-the-concept-on-the-live-site)
-   proposes to split there too. This decision holds until the owner agrees to that switch.
+   adds separate hosted API and worker opt-in settings (default off) so the
+   live site can switch to splitting after owner approval. This decision holds
+   until the owner agrees to that switch.
 9. **Partial symbols show at rest** (25 Dec 2026, "Yes"), wherever the reel area
    is taller than the grid.
 10. **Every slice merges on green** (25 Dec 2026, "Merge all on green", confirmed
@@ -233,13 +236,13 @@ in the build job. Proposed:
 
 ### Where the methods run
 
-Kontext is outside the hosted app. Like Structure Control and the redrawn
-outline, it shares the FLUX.1 dev non-commercial license family, and hosted use
-needs a separate license review
+Kontext is outside the hosted app by default. Like Structure Control and the
+redrawn outline, it shares the FLUX.1 dev non-commercial license family, and
+hosted use needs a separate license review or personal-testing approval
 ([D41](../scenaria/design/README.md#first-milestone), D55). All three methods
-find their reel area with Kontext, so they run only in the local app. The grant
-from Slice 4 turns them on there. The packaged worker never sets it (Decision
-8).
+find their reel area with Kontext, so they run in the local app and only in
+hosted dev when its separate split settings (`SCENARIA_DEV_SPLIT_CONCEPTS` and
+`SCENARIA_SPLIT_CONCEPTS`, both off by default) are enabled (Decision 8).
 
 ### The three-layer scene
 
@@ -627,7 +630,7 @@ Rules:
 - The inputs of a finished split are in the background's artwork record, under `settings.split`. Slices 8a, 9 and 9a read them there. A `SavedSplit` has its time in `createdAt`.
 - `ReelAreaRefused` is final: no retry, and its message reaches the artist unchanged. A lost or damaged saved picture also stops the build without a retry.
 - A confirmation is answered only for the way to split that it names. Another one than the approval's gets 409, and Edit plan is the way to change it.
-- A split build needs the worker's `localMaterialRouting` and the API's `checkModels`. The API then reports `splitMethods: true` for the session. Without them, the app keeps today's method.
+- A split build needs the worker's `splitConcepts` grant (decoupled from `localMaterialRouting` in `scenaria-whole-game/1`) and the API's `checkModels` or `splitConcepts`. The API then reports `splitMethods: true` for the session. Without them, the app keeps today's method.
 - The local material trial (`apps/scenaria/tools/trial-redesign.mjs` with a trial option) keeps separate props, because it tests redesigning them.
 - [What a split scene keeps](../scenaria/journey-verification.md#what-a-split-scene-keeps) classifies every behavior in Slice 1's record. Later slices update it.
 
@@ -741,7 +744,7 @@ Rules:
 - **The Frame doesn't use the same fill workflow as the other layers, as this plan first said.** On real scenes that workflow painted snow, fur or water over the missing rail. Kontext (`flux-frame-fill/v1`) completes the Frame alone on gray, with the marked part cleared. Wherever it leaves the gray, the gap stays. The request leaves out what the concept's text says covers the frame. The split's own words don't change.
 - The Background and the Panel use today's Local fill at 0.48, with the model's own picture kept and its shade matched to what is around the marks.
 - A Background that gets a new `smooth-patch` finding is still offered, and Chat says so.
-- A fill needs the same local permission as the split's Kontext steps. A hosted server and a hosted worker refuse it.
+- A fill needs the same split permission as the split's Kontext steps. A hosted server and a hosted worker refuse it unless their split settings are on.
 - A result that changes less than 5% of the marked pixels saves no candidate. A second try uses another seed.
 - The model's picture is saved as artwork `split-fill`. Only `settings.fill` on the layers' records names it, and recovery checks that link.
 

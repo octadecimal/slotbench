@@ -53,7 +53,7 @@ export function repairSplit(tx: Transaction, scope: Scope, { requestId, ...asked
  * pictures, so it comes before the write.
  */
 export async function checkFill(db: ReturnType<typeof openDatabase>, store: ReturnType<typeof artworkStore>, scope: Scope,
-  { requestId, layer, marks, revisionId }: z.infer<typeof SubmitRepair>, checkModels: CheckModels) {
+  { requestId, layer, marks, revisionId }: z.infer<typeof SubmitRepair>, checkModels?: CheckModels) {
   const found = db.read(tx => jobByRequest(tx, scope.projectId, requestId) ? undefined : openLayers(tx, scope, { revisionId, layer }));
   if (!found || !isFillLayer(layer)) return;
   const { shown: { layers, input }, scene: { layouts: { landscape: { size } } } } = found;
@@ -67,6 +67,7 @@ export async function checkFill(db: ReturnType<typeof openDatabase>, store: Retu
     if (error instanceof DamagedFile || error instanceof UnknownFile) throw new RepairRefused('A saved picture is missing or damaged.');
     throw error;
   }
+  if (!checkModels) return;
   const models = await checkWorkflows([selectFillWorkflow(layer === 'frame')], checkModels);
   if (models.status === 'missing') throw new RepairRefused(models.reason);
 }

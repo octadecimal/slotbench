@@ -228,7 +228,7 @@ void test('marks on what the scene shows, a missing model and a useless picture 
   const id = r.askFill('frame', marks), hosted = creativeWorker(f.db, f.root), ran = f.calls.length;
   assert.ok(await f.turn(hosted));
   assert.deepEqual([(await r.finish(id)).job.state, f.calls.length], ['blocked', ran]);
-  assert.match(f.said()!, /works only in the local app/);
+  assert.match(f.said()!, /isn’t enabled on this worker/);
   // A repeated request is the same one. The same marks as an edge are another.
   const asked = r.askFill('frame', marks, 'one');
   assert.equal(r.askFill('frame', marks, 'one'), asked);

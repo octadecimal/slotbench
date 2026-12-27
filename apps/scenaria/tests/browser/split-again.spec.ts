@@ -345,15 +345,17 @@ test('a split with a smaller reel area brings up the grid warning, and Fit grid 
 test('a scene painted from words says why its picture can’t be split again', async ({ page }) => {
   const stack = await journeyPreview();
   try {
+    await concept(page, stack);
+    await button(page, 'Build Scene').first().click();
+    await button(page, 'Confirm build').click();
+    await expect(page.getByText('Scene ready for editing.')).toBeVisible({ timeout: 60_000 });
     // The local app also opens scenes from before the split.
     await page.route('**/session', async route => {
       const response = await route.fetch();
       if (route.request().method() === 'DELETE') return route.fulfill({ response });
       await route.fulfill({ response, json: { ...z.looseObject({}).parse(await response.json()), splitMethods: true } });
     });
-    await concept(page, stack);
-    await button(page, 'Build Scene').first().click();
-    await button(page, 'Confirm build').click();
+    await page.reload();
     await expect(page.getByText('This scene’s layers were painted from words, so its picture can’t be split again. A new project can use the new build.'))
       .toBeVisible({ timeout: 60_000 });
     for (const name of ['Split again', 'Compare splits']) await expect(button(page, name)).toHaveCount(0);
