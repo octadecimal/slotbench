@@ -204,7 +204,7 @@ const besideFrame = new RegExp(`${exactly} (?:in front of|${prepositions}) the (
 const elsewhere = /\b(?:behind|beyond|distan(?:t|ce)|far|horizon|background|backdrop|away|overhead)\b/i;
 // A dancing bear can stand still. A bear dancing can't.
 const moving = new RegExp(` (?:climbing|dancing|drifting|floating|flowing|flying|galloping|jumping|leaping|moving|rolling|running|sailing|soaring|spinning|swaying`
-  + `|swimming|swinging|walking|wandering)(?=$|,|${exactly} (?:and|across|along|around|down|past|through|toward|towards|up|with|${prepositions}|in front)\\b)`
+  + `|swimming|swinging|walking|wandering)(?=$|,|(?: (?:just|right|(?!(?:\\w*fly|family|lily)\\b)\\w+ly))? (?:and|across|along|around|down|past|through|toward|towards|up|with|${prepositions}|in front)\\b)`
   + `| (?:that|which|who) (?!(?:${stays}|stand|sit|rest|lie|is|are|has|have)\\b)`, 'i');
 // How far away the object is, not something with it or behind it.
 const faraway = new RegExp(`(?:^(?:there )?${posture}| (?:${stays}|(?:that|which|who) (?:stand|sit|rest|lie)))(?:(?! (?:and|with|while|before|against|in front of|${carrying}) ).)* (?:distan(?:t|ce)|far|horizon|background|backdrop)\\b`, 'i');
@@ -223,7 +223,8 @@ function standingObject(sentence: string, named: string | undefined) {
     : /s$/i.test(verb) ? /^(?:an?|one|the) /i.test(subject) : isPlural(several ?? headNoun(subject).replace(/^.* /, ''));
   const rest = stands ? read.slice(whole.length) : '';
   const object = stands ? subject + rest : read;
-  if (faraway.test(sentence)) return;
+  // A roof belongs to the castle, so what follows it says where the castle is.
+  if (faraway.test(sentence.replace(/ with ([\w '’-]+?)(?= in the )/i, (detail, part: string) => isPart(part) ? '' : detail))) return;
   if (named) return object;
   if (!(stands || verbFirst.test(sentence)) || elsewhere.test(text) || moving.test(text)) return;
   return objectName(object.replace(besideFrame, ''));

@@ -293,6 +293,8 @@ void test('a removal asks for the whole object of a sentence, and never for scen
   assert.deepEqual(asked('On the left, there is a lamp with a mountain in the background. On the right, a chest stands in front of a distant hill.'),
     ['the lamp with a mountain in the background on the left', 'the chest in front of a distant hill on the right']);
   assert.deepEqual(asked('On the left, a castle stands on a hill in the distance. On the right, there is a bird flying directly in front of the frame.'), []);
+  assert.deepEqual(asked('On the left, there is a castle with a red roof in the distance. On the right, there is a bird flying swiftly in front of the frame.'), []);
+  assert.deepEqual(asked('On the left, there is a dancing family in front of the frame.'), ['the dancing family on the left']);
   assert.deepEqual(asked('On the left, a castle stands in the distance. On the right, there is a bird flying in front of the frame.'), []);
 });
 

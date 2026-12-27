@@ -250,10 +250,11 @@ function changed(difference: Float32Array, size: Dimensions, holes: 'fill' | 'ke
   const strong = new Set<number>();
   difference.forEach((value, i) => { if (value > high) strong.add(labels[i]!); });
   const all = weak.map((value, i) => value && strong.has(labels[i]!) && sizes[labels[i]!]! >= 150 ? 1 : 0);
-  const kept = side ? standing(onSide(all, size, side), size) : all;
+  const least = side ? Math.min(2500, .0032 * all.length) : 2500;
+  const kept = side ? standing(onSide(all, size, side), size, least) : all;
   // A small part counts only beside a large one.
   const again = parts(kept, size);
-  const large = Math.max(side ? Math.min(2500, .0032 * kept.length) : 2500, .04 * Math.max(...again.sizes));
+  const large = Math.max(least, .04 * Math.max(...again.sizes));
   const near = grow(kept.map((_, i) => again.sizes[again.labels[i]!]! >= large ? 1 : 0), size, close);
   const beside = new Set<number>();
   near.forEach((value, i) => { if (value && kept[i]) beside.add(again.labels[i]!); });
@@ -402,11 +403,12 @@ function onSide(mask: Mask, size: Dimensions, side: 'left' | 'right'): Mask {
   return Uint8Array.from(labels, label => label && (sums[label]! / sizes[label]! < size.width / 2) === (side === 'left') ? 1 : 0);
 }
 
-/** The groups of parts that reach a lower side, where an object stands, or all of them when none does. */
-function standing(mask: Mask, size: Dimensions): Mask {
-  const { labels } = parts(grow(mask, size, close / 2), size), low = new Set<number>();
-  mask.forEach((value, i) => { if (value && atSide(i, size)) low.add(labels[i]!); });
-  return low.size ? mask.map((value, i) => value && low.has(labels[i]!) ? 1 : 0) : mask;
+/** The groups of parts with at least that many pixels at a lower side, where an object stands, or everything when none has. */
+function standing(mask: Mask, size: Dimensions, least: number): Mask {
+  const { labels, sizes } = parts(grow(mask, size, close / 2), size), low = new Float64Array(sizes.length);
+  mask.forEach((value, i) => { if (value && atSide(i, size)) low[labels[i]!]!++; });
+  const kept = mask.map((value, i) => value && low[labels[i]!]! >= least ? 1 : 0);
+  return kept.includes(1) ? kept : mask;
 }
 
 /** How far two pictures differ at a pixel, as the largest difference of any channel. */
@@ -447,17 +449,16 @@ export function removeLeftover(size: Dimensions, split: Split, concept: Rgba, ed
     if (!value || (before[i]! >= 64 && !own[i])) return;
     const shown = matched.subarray(i * 4, i * 4 + 4), framed = coverage?.[i] ?? 0;
     if (framed) fill?.set(shown, i * 4);
-    if (framed && gap(background, concept, i) <= alike) behind[i] = 1;
-    // It shows through the soft edge of the frame as well.
-    if (framed < 255 || behind[i]) background.set(shown, i * 4);
+    if (!framed) background.set(shown, i * 4);
+    else if (gap(background, concept, i) <= alike) behind[i] = 1;
   });
   // The edit shows the frame there. What is behind it comes from the scenery around it.
   if (behind.includes(1)) {
     const patch = grow(closed(behind, size, 4), size, 4);
     const scenery = spread(i => patch[i] ? undefined : background.subarray(i * 4, i * 4 + 3), size, 1e-6);
     soften(patch, size).forEach((value, i) => {
-      // Only where the frame hides it, so the frame's edge shows no other color, with or without the foreground.
-      const share = Math.min(value, 8 * (coverage?.[i] ?? 0) - 7 * 255) / 255;
+      // Only where the layers above hide it, so the screen at rest stays as it is.
+      const share = Math.min(value, 2 * Math.max(foreground[i]!, coverage?.[i] ?? 0) - 255) / 255;
       if (share > 0) scenery(i).forEach((color, c) => { background[i * 4 + c] = Math.round(background[i * 4 + c]! * (1 - share) + color * share); });
     });
   }
@@ -474,9 +475,9 @@ export function removeLeftover(size: Dimensions, split: Split, concept: Rgba, ed
 function openHoles(spots: Mask, size: Dimensions, off: (i: number) => number, coverage: Uint8Array | undefined): Mask {
   const frame = coverage?.map(value => value >= 128 ? 1 : 0);
   const opening = frame && largest(fillHoles(frame, size).map((value, i) => value && !frame[i] ? 1 : 0), size);
-  // Without a closed frame, the opening isn't known yet. In saved splits it left at least 11% of the width on each side.
+  // Without a closed frame, the opening isn't known yet. In saved splits it left at least 11.7% of the width on each side.
   const known = opening && central(opening, size) ? opening : undefined;
-  const over = (i: number) => known ? known[i] : Math.abs((i % size.width + .5) / size.width - .5) < .35;
+  const over = (i: number) => known ? known[i] : Math.abs((i % size.width + .5) / size.width - .5) < .383;
   const { labels, sizes } = parts(spots, size), holes = sizes.map(() => ({ off: 0, over: false }));
   labels.forEach((label, i) => {
     const hole = label && holes[label];
@@ -571,11 +572,11 @@ export function dropCopies(concept: Rgba, size: Dimensions, foreground: Picture,
  * The split with scenery seen through the opening back in the background, where it
  * can't cut the symbols: solid pieces of the foreground that lie completely inside the
  * opening, away from its edge and from what reaches over it. A piece that fills a side
- * where a named object stands stays, and so does one that a removal took off: `before`,
- * the picture without the foreground from before the removals, still shows it.
+ * where a named object stands stays, and so does one that a removal took off, even in part:
+ * there the background differs from `before`, the picture without the foreground from before the removals.
  */
 export function clearOpening(split: Split, concept: Rgba, size: Dimensions, reel: Uint8Array, before?: Rgba): Split {
-  const foreground = scale(split.foreground, size, 1);
+  const foreground = scale(split.foreground, size, 1), background = scale(split.background, size, 4).slice();
   // A tip of straw or a leaf can come loose from the rest, so what is close belongs together.
   const { labels, sizes } = parts(grow(foreground.map(value => value ? 1 : 0), size, rim), size);
   const inside = shrink(reel.map(value => value >= 128 ? 1 : 0), size, rim);
@@ -589,12 +590,13 @@ export function clearOpening(split: Split, concept: Rgba, size: Dimensions, reel
     if (reel[i]! < 128) piece.out++;
     const side = value >= 128 && atSide(i, size);
     if (side) piece[side]++;
-    if (before && gap(before, concept, i) <= 2) piece.taken++;
+    if (before && gap(before, background, i) > visible) piece.taken++;
   });
-  const scenery = pieces.map(({ count, solid, edge, out, left, right, taken }) => solid > 0 && !out && edge <= .01 * count
-    && Math.max(left, right) < fills * labels.length && taken < count / 2);
+  const filled = filledSides({ ...size, pixels: foreground });
+  const stands = (piece: (typeof pieces)[number]) => filled.some(side => piece[side] >= Math.min(piece.count / 2, fills * labels.length));
+  const scenery = pieces.map(piece => piece.solid > 0 && !piece.out && piece.edge <= .01 * piece.count && piece.taken <= .01 * piece.count && !stands(piece));
   if (!scenery.includes(true)) return split;
-  const background = scale(split.background, size, 4).slice(), left = foreground.slice();
+  const left = foreground.slice();
   labels.forEach((label, i) => {
     if (!foreground[i] || !scenery[label]) return;
     left[i] = 0;

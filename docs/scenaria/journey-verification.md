@@ -1504,7 +1504,6 @@ removals and what follows them ran on the 12 GB card. The pictures stay private.
 - Asking with the earlier picture first loses no screen either. But where an object
   hangs over the opening, a gap stays in the reels behind it, up to 1.4% of the
   picture.
-- With the Foreground hidden, the frame's edge is clean where an object was taken off.
 - **The frame's shadow** still moves with the frame. On 14 saved frame removals, a
   strict rule for a darker surface with the same texture found almost none of it.
   A looser one took part of the frame on two screens and still left most of it.
@@ -1522,9 +1521,7 @@ The splits have new seeds, so not every difference comes from this change.
 - Of the 6 named objects, none is there twice, and all stand in the Foreground. A small
   part of one object stays in the background on each scene.
 - The steps changed a little after this run. Its saved model pictures were put together
-  again with the final steps. The third scene stayed exactly the same. On the other two,
-  only the strip along the frame changed where an object was taken off: a light edge that
-  showed there with the Foreground hidden is gone.
+  again with the final steps, and all three scenes stayed exactly the same.
 
 What stays:
 
@@ -1537,6 +1534,9 @@ What stays:
   another the lit wood behind a glowing one. The edit really changed both.
 - Behind the frame's covered edge, the background has a smooth patch without detail.
   It shows only when the frame is hidden or moves.
+- Along that edge, a light line shows when the Foreground is hidden. Painting the
+  edit's own soft edge there removed it, but left an outline of the frame in the
+  background.
 - The frame's own edit can leave part of the frame in the background, or give the
   Frame some of the ground. The size of the cover doesn't show this. On the scene
   where it came out worst, two splits were tried with four seeds each. Before, the
