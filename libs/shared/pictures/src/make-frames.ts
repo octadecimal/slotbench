@@ -627,6 +627,15 @@ export function packFrameSheet(
   };
 }
 
+function assertValidBrightnessFloor(floor: number): void {
+  if (!Number.isInteger(floor) || floor < 0 || floor > 254) {
+    throw new ImageHostError(
+      "failed",
+      "brightnessFloor must be a whole number from 0 to 254",
+    );
+  }
+}
+
 export function buildMakeFramesBurstJob(
   input: MakeFramesBurstInput,
 ): ImageHostJob {
@@ -642,6 +651,16 @@ export function buildMakeFramesBurstJob(
     input.columns,
     fps,
   );
+  if (
+    frameSize.width * input.size.height !==
+    input.size.width * frameSize.height
+  ) {
+    throw new ImageHostError(
+      "failed",
+      `frameSize (${String(frameSize.width)}x${String(frameSize.height)}) must have the same aspect ratio as size (${String(input.size.width)}x${String(input.size.height)})`,
+    );
+  }
+  assertValidBrightnessFloor(input.brightnessFloor ?? 12);
 
   const prompt = input.prompt.trim();
   if (!prompt) {
@@ -824,13 +843,45 @@ export function buildMakeFramesTurnJob(
   });
 }
 
+async function extractBurstFrame(
+  pic: ImageHostResult["pictures"][number],
+  frameSize: ImageSize | undefined,
+  floor: number,
+): Promise<PixelPicture> {
+  let rgba = pic.rgba;
+  let size = pic.size;
+  if (
+    frameSize &&
+    (frameSize.width !== size.width || frameSize.height !== size.height)
+  ) {
+    const resized = await sharp(rgba, {
+      raw: { width: size.width, height: size.height, channels: 4 },
+    })
+      .resize(frameSize.width, frameSize.height, {
+        fit: "contain",
+        background: { r: 0, g: 0, b: 0, alpha: 0 },
+      })
+      .raw()
+      .toBuffer();
+    rgba = new Uint8Array(resized);
+    size = frameSize;
+  }
+  return {
+    width: size.width,
+    height: size.height,
+    data: extractBrightnessAlpha(rgba, size, floor),
+  };
+}
+
 export async function parseMakeFramesBurstResult(
   result: ImageHostResult,
   input: Pick<
     MakeFramesBurstInput,
     "count" | "columns" | "fps" | "repeat" | "brightnessFloor" | "frameSize"
   >,
+  signal?: AbortSignal,
 ): Promise<MakeFramesResult> {
+  signal?.throwIfAborted();
   const requested = burstRequestedFrameCount(input.count);
   if (result.pictures.length !== requested) {
     throw new ImageHostError(
@@ -838,45 +889,82 @@ export async function parseMakeFramesBurstResult(
       `Expected ${String(requested)} burst frames, received ${String(result.pictures.length)}`,
     );
   }
+  const floor = input.brightnessFloor ?? 12;
+  assertValidBrightnessFloor(floor);
   const indices = pickBurstFrameIndices(requested, input.count);
   const kept = requested - 3;
   const fps = input.fps ?? defaultBurstFps(input.count, kept);
-  const floor = input.brightnessFloor ?? 12;
 
-  const pickedFrames: PixelPicture[] = [];
+  const firstRaw = result.pictures[indices[0]!]!;
+  const targetSize = input.frameSize ?? firstRaw.size;
+  const columns = input.columns ?? Math.ceil(Math.sqrt(input.count));
+  validateSheetParams(input.count, MAX_BURST_FRAMES, targetSize, columns, fps);
+
+  // Pass 1: find common union trim box across chosen frames without holding all frames
+  let minX = targetSize.width;
+  let minY = targetSize.height;
+  let maxX = -1;
+  let maxY = -1;
   for (const idx of indices) {
+    signal?.throwIfAborted();
     const pic = result.pictures[idx];
     if (!pic) {
       throw new ImageHostError("failed", `Missing burst frame ${String(idx)}`);
     }
-    let rgba = pic.rgba;
-    let size = pic.size;
-    if (
-      input.frameSize &&
-      (input.frameSize.width !== size.width ||
-        input.frameSize.height !== size.height)
-    ) {
-      const resized = await sharp(rgba, {
-        raw: { width: size.width, height: size.height, channels: 4 },
-      })
-        .resize(input.frameSize.width, input.frameSize.height)
-        .raw()
-        .toBuffer();
-      rgba = new Uint8Array(resized);
-      size = input.frameSize;
+    const frame = await extractBurstFrame(pic, input.frameSize, floor);
+    for (let y = 0; y < frame.height; y++) {
+      for (let x = 0; x < frame.width; x++) {
+        if (frame.data[(y * frame.width + x) * 4 + 3]! > 0) {
+          if (x < minX) minX = x;
+          if (y < minY) minY = y;
+          if (x > maxX) maxX = x;
+          if (y > maxY) maxY = y;
+        }
+      }
     }
-    pickedFrames.push({
-      width: size.width,
-      height: size.height,
-      data: extractBrightnessAlpha(rgba, size, floor),
-    });
+  }
+  if (maxX < minX || maxY < minY) {
+    throw new ImageHostError(
+      "failed",
+      "Burst frames contain no visible pixels",
+    );
+  }
+  const trimBounds: Region = {
+    x: minX,
+    y: minY,
+    width: maxX - minX + 1,
+    height: maxY - minY + 1,
+  };
+
+  const rows = Math.ceil(input.count / columns);
+  const cellWidth = evenAtLeast(trimBounds.width + SHEET_EDGE_PADDING * 2);
+  const cellHeight = evenAtLeast(trimBounds.height + SHEET_EDGE_PADDING * 2);
+  const sheetWidth = columns * cellWidth;
+  const sheetHeight = rows * cellHeight;
+  assertSheetFitsLimits(sheetWidth, sheetHeight);
+  const sheetRgba = new Uint8Array(sheetWidth * sheetHeight * 4);
+  const padLeft = Math.floor((cellWidth - trimBounds.width) / 2);
+  const padTop = Math.floor((cellHeight - trimBounds.height) / 2);
+
+  // Pass 2: extract each chosen frame and write straight into the sheet
+  for (let i = 0; i < indices.length; i++) {
+    signal?.throwIfAborted();
+    const pic = result.pictures[indices[i]!]!;
+    const frame = await extractBurstFrame(pic, input.frameSize, floor);
+    const col = i % columns;
+    const row = Math.floor(i / columns);
+    const dstOriginX = col * cellWidth + padLeft;
+    const dstOriginY = row * cellHeight + padTop;
+    for (let ty = 0; ty < trimBounds.height; ty++) {
+      const srcOffset = ((trimBounds.y + ty) * frame.width + trimBounds.x) * 4;
+      const dstOffset = ((dstOriginY + ty) * sheetWidth + dstOriginX) * 4;
+      sheetRgba.set(
+        frame.data.subarray(srcOffset, srcOffset + trimBounds.width * 4),
+        dstOffset,
+      );
+    }
   }
 
-  const sheet = packFrameSheet(pickedFrames, {
-    ...(input.columns !== undefined ? { columns: input.columns } : {}),
-    fps,
-    repeat: input.repeat ?? false,
-  });
   return {
     job: MAKE_FRAMES_JOB,
     mode: "burst",
@@ -884,7 +972,16 @@ export async function parseMakeFramesBurstResult(
     blend: blendModeForTransparency("brightness"),
     promptId: result.promptId,
     clientId: result.clientId,
-    ...sheet,
+    rgba: sheetRgba,
+    width: sheetWidth,
+    height: sheetHeight,
+    count: input.count,
+    columns,
+    rows,
+    cellSize: { width: cellWidth, height: cellHeight },
+    trimBounds,
+    fps,
+    repeat: input.repeat ?? false,
   };
 }
 
@@ -1000,7 +1097,7 @@ export async function makeFramesBurst(
   const job = buildMakeFramesBurstJob(input);
   await ensureHostDependencies(host, makeFramesBurstRequirements, signal);
   const result = await host.run(job, signal, report);
-  return parseMakeFramesBurstResult(result, input);
+  return parseMakeFramesBurstResult(result, input, signal);
 }
 
 export async function makeFramesTurn(

@@ -25,6 +25,7 @@ import {
   buildRedrawNeutralJob,
   composePaintIn,
   cutPartsWithEffects,
+  defaultBurstFps,
   encodeDeliveryVariants,
   encodeModelPngOnBackdrop,
   encodeSheetDeliveryVariants,
@@ -34,6 +35,7 @@ import {
   MAKE_FRAMES_JOB,
   makeFramesBurst,
   makeFramesTurn,
+  MAX_BURST_FRAMES,
   packCutParts,
   packCoinFramesIntoSheet,
   packFrameSheet,
@@ -43,6 +45,7 @@ import {
   parseMakeFramesBurstResult,
   parsePaintInResult,
   parseRedrawNeutralResult,
+  pickBurstFrameIndices,
   REDRAW_NEUTRAL_JOB,
   redrawNeutral,
   runPicturesCli,
@@ -810,6 +813,50 @@ describe("pure job builders and parsers", () => {
     expect(fMid.cell[(midY * fMid.cw + rightX) * 4]!).toBeGreaterThan(
       fMid.cell[(midY * fMid.cw + rightX) * 4 + 2]!,
     );
+  });
+
+  it("burst validates frameSize aspect ratio and brightnessFloor 0..254, checks all counts 1..58, and maps 25->16 to frames 3..24 at 11.636 fps", () => {
+    expect(() =>
+      buildMakeFramesBurstJob({
+        prompt: "fire",
+        size: { width: 32, height: 32 },
+        frameSize: { width: 32, height: 16 },
+        count: 4,
+      }),
+    ).toThrow();
+
+    for (const bad of [-1, 255, 1.5]) {
+      expect(() =>
+        buildMakeFramesBurstJob({
+          prompt: "fire",
+          size: { width: 32, height: 32 },
+          count: 4,
+          brightnessFloor: bad,
+        }),
+      ).toThrow();
+    }
+
+    for (let count = 1; count <= MAX_BURST_FRAMES; count++) {
+      const job = buildMakeFramesBurstJob({
+        prompt: "fire",
+        size: { width: 32, height: 32 },
+        count,
+      });
+      const req = job.output.minPictures;
+      expect((req - 1) % 4).toBe(0);
+      expect(req).toBeGreaterThanOrEqual(25);
+      expect(req).toBeGreaterThanOrEqual(count + 3);
+      const indices = pickBurstFrameIndices(req, count);
+      expect(indices.length).toBe(count);
+      expect(indices[0]).toBe(3);
+      if (count > 1) expect(indices[count - 1]).toBe(req - 1);
+      expect(new Set(indices).size).toBe(count);
+    }
+
+    expect(pickBurstFrameIndices(25, 16)).toEqual([
+      3, 4, 6, 7, 9, 10, 11, 13, 14, 16, 17, 18, 20, 21, 23, 24,
+    ]);
+    expect(defaultBurstFps(16, 22)).toBeCloseTo(11.636, 3);
   });
 
   it("burst transparency uses effects-art brightness formula with blend 'add', and coin renders 12/16/24 distinct closed-loop frames", async () => {

@@ -65,7 +65,11 @@ export async function encodeDeliveryVariants(
   const halfRaw = await sharp(picture.data, {
     raw: { width: picture.width, height: picture.height, channels: 4 },
   })
-    .resize(halfSize.width, halfSize.height, { kernel: "lanczos3" })
+    .resize(halfSize.width, halfSize.height, {
+      fit: "contain",
+      background: { r: 0, g: 0, b: 0, alpha: 0 },
+      kernel: "lanczos3",
+    })
     .raw()
     .toBuffer();
 
@@ -157,7 +161,11 @@ export async function encodeSheetDeliveryVariants(sheet: {
         const shrunk = await sharp(inner, {
           raw: { width: innerW, height: innerH, channels: 4 },
         })
-          .resize(halfInnerW, halfInnerH, { kernel: "lanczos3" })
+          .resize(halfInnerW, halfInnerH, {
+            fit: "contain",
+            background: { r: 0, g: 0, b: 0, alpha: 0 },
+            kernel: "lanczos3",
+          })
           .raw()
           .toBuffer();
         blitSubRect(
@@ -181,7 +189,11 @@ export async function encodeSheetDeliveryVariants(sheet: {
         const shrunk = await sharp(cell, {
           raw: { width: cellW, height: cellH, channels: 4 },
         })
-          .resize(halfCellW, halfCellH, { kernel: "lanczos3" })
+          .resize(halfCellW, halfCellH, {
+            fit: "contain",
+            background: { r: 0, g: 0, b: 0, alpha: 0 },
+            kernel: "lanczos3",
+          })
           .raw()
           .toBuffer();
         blitSubRect(
@@ -233,7 +245,11 @@ export async function encodePackedPartsDeliveryVariants(
     const shrunk = await sharp(partRaw, {
       raw: { width: r.width, height: r.height, channels: 4 },
     })
-      .resize(hw, hh, { kernel: "lanczos3" })
+      .resize(hw, hh, {
+        fit: "contain",
+        background: { r: 0, g: 0, b: 0, alpha: 0 },
+        kernel: "lanczos3",
+      })
       .raw()
       .toBuffer();
     blitSubRect(halfRgba, halfWidth, dx, dy, hw, hh, new Uint8Array(shrunk));
