@@ -56,6 +56,37 @@ export function undoGuard(edit: Edit): Edit {
   }
 }
 
+/**
+ * Whether one piece of the scene can get another picture on its own.
+ * Refused for overlays, shadows and glows, for non-props in a split scene,
+ * when the piece has another picture in the upright layout or a look, or when
+ * it owns a shadow or glow with its own picture (as a child or via `castBy`).
+ */
+export function canChangePicture(scene: BuiltScene, elementId: string): boolean {
+  const element = scene.hierarchy.elements.find(e => e.id === elementId);
+  if (!element || !('variantId' in element)) return false;
+  if (element.kind === 'overlay' || element.kind === 'shadow' || element.kind === 'glow') return false;
+  if (scene.grid.maskId && element.kind !== 'prop') return false;
+  if (scene.layouts.portrait?.pictures && Object.hasOwn(scene.layouts.portrait.pictures, elementId)) return false;
+  if (scene.looks?.some(look =>
+    (look.pictures && Object.hasOwn(look.pictures, elementId))
+    || (look.portraitPictures && Object.hasOwn(look.portraitPictures, elementId)))) {
+    return false;
+  }
+  const byId = new Map(scene.hierarchy.elements.map(e => [e.id, e]));
+  if (element.kind === 'prop' && element.children.some(childId => {
+    const child = byId.get(childId);
+    return child !== undefined && (child.kind === 'shadow' || child.kind === 'glow') && 'variantId' in child;
+  })) {
+    return false;
+  }
+  if (scene.hierarchy.elements.some(e =>
+    (e.kind === 'shadow' || e.kind === 'glow') && 'variantId' in e && e.castBy === elementId)) {
+    return false;
+  }
+  return true;
+}
+
 export class SceneConflict extends Error {}
 export class LockError extends Error {
   readonly confirmation: string | undefined;
@@ -251,8 +282,9 @@ function write(scene: BuiltScene, element: Element, siblings: string[], { edit, 
     }
     case 'SelectVariant': {
       if (!('variantId' in element)) throw new SceneConflict('Expected an artwork instance');
-      // The layers of a split agree at rest only with each other. A reel mask marks such a scene.
-      if (scene.grid.maskId && element.kind !== 'prop') throw new SceneConflict('One layer of a split concept cannot change alone');
+      if (!canChangePicture(scene, element.id)) {
+        throw new SceneConflict('This piece cannot change its picture on its own');
+      }
       const variantId = element.variantId;
       if (edit.variant) {
         if (edit.variant.id !== edit.variantId) throw new SceneConflict('Wrong candidate');

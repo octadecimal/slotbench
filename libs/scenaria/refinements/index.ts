@@ -13,7 +13,7 @@ import { isDesignProcessing, matchesDesign, matchesRetiredTrial } from '../provi
 import { isTrialDesign, lookupLayer, outlineId, selectLayerWorkflow, selectRepairWorkflow } from '../provider/workflows.ts';
 import { getJob, InvalidTransition, type Job } from '../queue/index.ts';
 import { editScene, openRevision, openScene, RevisionConflict } from '../revisions/index.ts';
-import { EditCommand } from '../scene/index.ts';
+import { EditCommand, canChangePicture } from '../scene/index.ts';
 import { ColorEdit, colorTarget, colorWorkflow } from './color.ts';
 import { classifyRefinement, outlineWorkflow, planRefinementRoute } from './routing.ts';
 import { shapeRoom } from '../shapes/index.ts';
@@ -44,9 +44,7 @@ function target(scene: BuiltScene, id: string) {
 
 function registration(scene: BuiltScene, elementId: string) {
   const { variantId, kind, pivots } = target(scene, elementId);
-  // A split concept's layers have to agree at rest. No single one can be repainted alone.
-  // The reel mask marks such a scene, whose background and frame look like any other.
-  if ((scene.grid.maskId && kind !== 'prop') || kind === 'foreground' || kind === 'panel'
+  if (!canChangePicture(scene, elementId) || kind === 'foreground' || kind === 'panel'
     || kind === 'overlay' || kind === 'shadow' || kind === 'glow') throw new MissingReference();
   const parent = scene.variants.find(v => v.id === variantId)!;
   const manual = pivots && Object.hasOwn(pivots, variantId) ? pivots[variantId] : undefined;
