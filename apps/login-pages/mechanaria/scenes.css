@@ -930,8 +930,13 @@
   .m-events {
     gap: 10px;
   }
+  /* The edges give the settings room, so the board keeps its size. */
+  .m-tune {
+    width: calc(100% + 8px);
+    margin-inline: -4px;
+  }
   .m-inspector {
-    flex-basis: 154px;
+    flex-basis: 162px;
     gap: 4px;
   }
   .m-inspector > strong {
@@ -941,6 +946,9 @@
   .m-slider {
     row-gap: 0;
     line-height: 14px;
+  }
+  .m-gap > span::before {
+    margin-right: 3px;
   }
   .m-undo {
     position: absolute;
@@ -1020,7 +1028,9 @@
     flex-basis: 104px;
   }
   .m-tune {
+    width: 100%;
     gap: 8px;
+    margin-inline: 0;
   }
   .m-inspector {
     flex-basis: 141px;
