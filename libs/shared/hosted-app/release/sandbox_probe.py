@@ -64,8 +64,7 @@ for point, writable in mounts.items():
 paths = mounts.keys() | directories
 for directory in sorted(paths):
     check_directory(directory)
-print(f"Checked {len(mounts)} mounts, walked {walked} directories, "
-      f"tested {len(paths)} paths in {time.monotonic() - started:.3f}s", flush=True)
+elapsed = time.monotonic() - started
 
 # A queue mount can reject ordinary files while still exposing its queues.
 try:
@@ -100,8 +99,11 @@ with open("../../.activate.lock", "rb") as lock:
     first = True
     while True:
         denied(fcntl.flock, lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        assert not failures, failures
+        if failures:
+            raise SystemExit(str(failures))
         if first:
+            print(f"Checked {len(mounts)} mounts, walked {walked} directories, "
+                  f"tested {len(paths)} paths in {elapsed:.3f}s")
             print("sandbox probe passed", flush=True)
             first = False
         time.sleep(0.1)

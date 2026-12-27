@@ -135,8 +135,13 @@ absent
 )
 bash "$src/install.sh" "$tmp/key.pub" "$node"
 dirs=("$root" "$root"/{animatica,mechanaria}{,/releases} "$root"/node{,/bin} "$config" "$helpers" "$helpers/.ssh")
+run_probe=
 cleanup() {
   local status=$?
+  if [[ -n $run_probe ]]; then
+    if mountpoint -q "$run_probe/mount"; then umount "$run_probe/mount"; fi
+    rm -rf "$run_probe"
+  fi
   if (( status != 0 )); then permissions /opt "${dirs[@]}" >&2; fi
   rm -rf "$tmp"
 }
@@ -207,9 +212,11 @@ def fixture(name, sha, number, changes):
 fixture("crash", bad, int(order)+1, {"server.ts": b"process.exit(1)"})
 fixture("bad", bad, int(order)+1, {"server.ts": b"setInterval(() => {}, 10000)"})
 test = json.dumps(Path("sandbox_probe.py").read_text())
-prefix = f"""import {{ execFileSync }} from "node:child_process";
+prefix = f"""import {{ spawnSync }} from "node:child_process";
 process.once("SIGUSR2", () => {{
-  execFileSync("/usr/bin/python3", ["-I", "-c", {test}], {{stdio: ["ignore", "inherit", "inherit", 3]}});
+  const child = spawnSync("/usr/bin/python3", ["-I", "-"], {{input: {test}, stdio: ["pipe", "inherit", "inherit", 3]}});
+  if (child.error) throw child.error;
+  process.exit(child.status ?? 1);
 }});
 process.on("SIGTERM", () => {{}});
 """
@@ -224,6 +231,12 @@ for unit in animatica.service animatica.socket; do
 done
 [[ $(systemctl show animatica.service -p UnitFileState --value) == disabled ]]
 [[ ! -L $root/animatica/current ]]
+# Create both fixtures before systemd builds the service's mount namespace.
+run_probe=$(mktemp -d /run/hosting-probe.XXXXXXXX)
+chmod 755 "$run_probe"
+mkdir "$run_probe/mount"
+mount -t tmpfs -o size=1M,mode=0755,nosuid,nodev,noexec tmpfs "$run_probe/mount"
+mkdir -m 1777 "$run_probe/plain" "$run_probe/mount/nested"
 if ! send animatica "$probe_sha" "$((order-1))" 15 "$tmp/probe.zip"; then
   journalctl -u animatica.service --no-pager -n 60
   exit 1
@@ -250,6 +263,8 @@ done
 cat "$tmp/probe.log"
 probe_error=
 if [[ $(systemctl show animatica.service -p InvocationID --value) != "$invocation" ]]; then
+  # The probe already reported its failures. Only diagnose a silent exit here.
+  if [[ -s $tmp/probe.log ]]; then exit 1; fi
   probe_error='The service stopped or restarted during the sandbox probe.'
 elif ! grep -Fxq 'sandbox probe passed' "$tmp/probe.log"; then
   probe_error='Timed out after 120 seconds waiting for the sandbox probe.'
