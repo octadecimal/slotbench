@@ -69,6 +69,8 @@ PY
 
 tmp=$(mktemp -d)
 run_probe=
+tmp_marker=
+vartmp_marker=
 cleanup() {
   systemctl stop "${units[@]}" >/dev/null 2>&1 || true
   rm -rf "$dropin_dir" "$systemd_dir/scenaria-dev-api.service" "$systemd_dir/scenaria-dev-api.socket"
@@ -77,7 +79,7 @@ cleanup() {
     if mountpoint -q "$run_probe/mount"; then umount "$run_probe/mount"; fi
     rm -rf "$run_probe"
   fi
-  rm -rf "$root" "$config" "$state" "$tmp"
+  rm -rf "$root" "$config" "$state" "$tmp" "$tmp_marker" "$vartmp_marker"
   for account in "${users[@]}"; do
     if getent passwd "$account" >/dev/null; then userdel "$account" || true; fi
   done
@@ -157,7 +159,12 @@ chmod 755 "$run_probe"
 mkdir "$run_probe/mount"
 mount -t tmpfs -o size=1M,mode=0755,nosuid,nodev,noexec tmpfs "$run_probe/mount"
 mkdir -m 1777 "$run_probe/plain" "$run_probe/mount/nested"
-printf 'host-tmp\n' > "$tmp/host-sentinel"
+install -d -m 0770 -o root -g scenaria-dev-data "$run_probe/group"
+tmp_marker=$(mktemp -p /tmp scenaria-unit-marker.XXXXXXXX)
+vartmp_marker=$(mktemp -p /var/tmp scenaria-unit-marker.XXXXXXXX)
+chmod 644 "$tmp_marker" "$vartmp_marker"
+sudo -u scenaria-dev-api test -r "$tmp_marker"
+sudo -u scenaria-dev-api test -r "$vartmp_marker"
 
 systemctl start scenaria-dev-api.service
 
@@ -324,12 +331,30 @@ assert status == 200, (status, png_bytes)
 assert headers.get("Content-Type", "").startswith("image/png"), headers
 assert png_bytes.startswith(b"\x89PNG\r\n\x1a\n"), png_bytes[:16]
 
-# Restart the unit and record how long it takes until /healthz answers.
+# Keep one event stream open across the restart.
+live_stream = http.client.HTTPConnection("127.0.0.1", 3190, timeout=5)
+live_stream.request(
+    "GET",
+    f"/projects/{project_id}/events",
+    headers={"Cookie": "; ".join(f"{k}={v}" for k, v in client.cookies.items())},
+)
+live_resp = live_stream.getresponse()
+assert live_resp.status == 200, live_resp.status
+assert live_resp.readline() == b": connected\n"
+
+# Restart the unit inside the receiver's 60s limit and record how long it takes until /healthz answers.
 restart_start = time.monotonic()
-subprocess.run(["systemctl", "restart", "scenaria-dev-api.service"], check=True)
-wait_healthz()
+subprocess.run(["systemctl", "restart", "scenaria-dev-api.service"], check=True, timeout=60)
+remaining = 60.0 - (time.monotonic() - restart_start)
+assert remaining > 0, "Restart exceeded 60s limit"
+wait_healthz(timeout=remaining)
 restart_elapsed = time.monotonic() - restart_start
+assert restart_elapsed <= 60.0, f"Restart took {restart_elapsed:.3f}s"
 print(f"Restart to /healthz: {restart_elapsed:.3f}s", flush=True)
+
+# The event stream opened before the restart must close promptly.
+live_resp.read()
+live_stream.close()
 
 # Health, sign-in, saved project and artwork still work after restart.
 post_client = Client()
@@ -348,20 +373,15 @@ install -m 0644 -o root -g root "$release_dir/unit_probe.py" "$root/unit_probe.p
 cat > "$dropin_dir/zz-probe.conf" <<EOF
 [Service]
 ExecStart=
-ExecStart=/usr/bin/python3 -I -B $root/unit_probe.py $tmp/host-sentinel
+ExecStart=/usr/bin/python3 -I -B $root/unit_probe.py $tmp_marker $vartmp_marker
 EOF
 systemctl daemon-reload
 systemctl restart scenaria-dev-api.service
 
 invocation=$(systemctl show scenaria-dev-api.service -p InvocationID --value)
-for _ in {1..30}; do
+for _ in {1..100}; do
   journalctl "_SYSTEMD_INVOCATION_ID=$invocation" --no-pager -o cat > "$tmp/probe.log"
   if grep -Fxq 'sandbox probe passed' "$tmp/probe.log"; then break; fi
-  if [[ $(systemctl show scenaria-dev-api.service -p ActiveState --value) != active ]]; then
-    sleep 0.2
-    journalctl "_SYSTEMD_INVOCATION_ID=$invocation" --no-pager -o cat > "$tmp/probe.log"
-    break
-  fi
   sleep 0.2
 done
 

@@ -44,7 +44,7 @@ New sockets are limited to IPv4, and `bind`, `connect`, `sendto`, `sendmsg`,
 `sendmmsg`, `flock`, and `io_uring_*` system calls are denied with `EPERM`.
 `/run` is read-only, IPC is isolated (`PrivateIPC=yes`), `/dev/shm`,
 `/dev/mqueue`, `/run/lock`, and `/run/shm` are inaccessible, and
-`TimeoutStopSec=30s` keeps restarts within the receiver's 60-second limit.
+`TimeoutStopSec=30s` limits stopping to 30 seconds.
 Private `/tmp` and `/var/tmp` (`PrivateTmp=yes`) remain writable because
 SQLite may write temporary files (such as transient sort, materialization, or
 vacuum files) there, alongside `/var/lib/scenaria-dev`.

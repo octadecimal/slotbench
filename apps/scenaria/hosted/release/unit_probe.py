@@ -10,9 +10,14 @@ import sys
 import tempfile
 import time
 
-ALLOWED_WRITABLE = {"/var/lib/scenaria-dev", "/tmp", "/var/tmp"}
+ALLOWED_WRITABLE = ("/var/lib/scenaria-dev", "/tmp", "/var/tmp")
 failures = []
-writable = set()
+writable_roots = set()
+
+
+def is_allowed_writable(path):
+    norm = os.path.normpath(path)
+    return any(norm == root or norm.startswith(root + "/") for root in ALLOWED_WRITABLE)
 
 
 def denied(operation, *args):
@@ -30,16 +35,17 @@ def check_directory(directory):
     try:
         with tempfile.NamedTemporaryFile(dir=directory):
             if directory in ALLOWED_WRITABLE:
-                writable.add(directory)
-            else:
+                writable_roots.add(directory)
+            elif not is_allowed_writable(directory):
                 failures.append(f"writable: {directory}")
     except OSError as error:
         if error.errno not in (errno.EACCES, errno.EROFS, errno.EPERM, errno.ENOTDIR, errno.ENOENT):
             raise
 
 
-if len(sys.argv) > 1 and os.path.exists(sys.argv[1]):
-    failures.append(f"shared /tmp visible: {sys.argv[1]}")
+for marker in sys.argv[1:]:
+    if os.path.exists(marker):
+        failures.append(f"shared temp marker visible: {marker}")
 
 started = time.monotonic()
 mounts = {}
@@ -49,29 +55,29 @@ with open("/proc/self/mountinfo", errors="surrogateescape") as info:
         point = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), point)
         mounts[point] = "rw" in options.split(",")
 
-directories = {".", "/tmp", "/var/tmp", "/var/lib/scenaria-dev"}
+directories = {".", *ALLOWED_WRITABLE}
 walked = 0
 for point, is_rw in mounts.items():
     if not is_rw or point in ("/proc", "/sys") or point.startswith(("/proc/", "/sys/")):
         continue
     for path, dirs, _ in os.walk(point):
         walked += 1
+        directories.add(path)
         dirs[:] = [name for name in dirs if os.path.join(path, name) not in mounts]
         for name in dirs:
             directory = os.path.join(path, name)
             try:
-                mode = os.lstat(directory).st_mode
+                if stat.S_ISDIR(os.lstat(directory).st_mode):
+                    directories.add(directory)
             except (FileNotFoundError, PermissionError):
                 continue
-            if stat.S_ISDIR(mode) and mode & stat.S_IWOTH:
-                directories.add(directory)
 
 paths = mounts.keys() | directories
 for directory in sorted(paths):
     check_directory(directory)
 elapsed = time.monotonic() - started
 
-for required in sorted(ALLOWED_WRITABLE - writable):
+for required in sorted(set(ALLOWED_WRITABLE) - writable_roots):
     failures.append(f"not writable: {required}")
 
 try:
