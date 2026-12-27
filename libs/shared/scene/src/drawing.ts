@@ -286,9 +286,10 @@ function reelCells(
   const turned = Math.floor(offset);
   const part = offset - turned;
   const length = rows + 2 * strip.length;
-  // Bounded by the largest scaled picture's reach above/below its cell (capped at one reel period so huge scales cannot emit unbounded rows).
-  const reachAbove = Math.min(reach.above, length);
-  const reachBelow = Math.min(reach.below, length);
+  const maxExtraReach = 64;
+  // The format has no largest scale, so cap how many extra rows a picture's reach can add on each side.
+  const reachAbove = Math.min(reach.above, maxExtraReach);
+  const reachBelow = Math.min(reach.below, maxExtraReach);
   const x = (i: number) => opening.x + (i * opening.width) / columns;
   const y = (i: number) => opening.y + (i * opening.height) / rows;
   const place = (at: number) =>

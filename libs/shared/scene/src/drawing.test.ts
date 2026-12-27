@@ -237,6 +237,17 @@ describe("whole-game drawing across layouts, looks, and offsets", () => {
 describe("worked hand calculations", () => {
   it("computes all nine cells, mask, and overlay in a moved and scaled upright reels group at three offsets", () => {
     const s = clone(wholeGame);
+    s.grid.symbols = [
+      "sym.dot",
+      "sym_tall",
+      "sym-big",
+      "sym_scatter",
+      "sym.dot",
+      "sym_tall",
+      "sym-big",
+      "sym_scatter",
+      "sym.dot",
+    ];
     // In portrait: safeArea = (10, 20). Move reels-group to (5, 30) with scale (0.5, 0.5), reels at (0, 0).
     s.layouts.portrait!.placements["reels-group"] = place(5, 30, {
       scaleX: 0.5,
@@ -244,10 +255,52 @@ describe("worked hand calculations", () => {
     });
     s.layouts.portrait!.placements["reels"] = place(0, 0);
 
-    const seenTopImages: string[] = [];
-    const seenTopYs: number[] = [];
-    for (const offset of [0, 0.25, 1.5]) {
+    const variantBySym = {
+      "sym.dot": "sym-dot-1",
+      sym_tall: "sym-tall-1",
+      "sym-big": "sym-big-1",
+      sym_scatter: "sym-scatter-1",
+    } as const;
+    const expectedIdsByOffset = [
+      [
+        "sym-dot-1",
+        "sym-tall-1",
+        "sym-big-1",
+        "sym-scatter-1",
+        "sym-dot-1",
+        "sym-tall-1",
+        "sym-big-1",
+        "sym-scatter-1",
+        "sym-dot-1",
+      ],
+      [
+        "sym-dot-1",
+        "sym-tall-1",
+        "sym-big-1",
+        "sym-scatter-1",
+        "sym-dot-1",
+        "sym-tall-1",
+        "sym-big-1",
+        "sym-scatter-1",
+        "sym-dot-1",
+      ],
+      [
+        "sym-big-1",
+        "sym-scatter-1",
+        "sym-dot-1",
+        "sym-dot-1",
+        "sym-tall-1",
+        "sym-big-1",
+        "sym-scatter-1",
+        "sym-dot-1",
+        "sym-tall-1",
+      ],
+    ];
+    const offsets = [0, 0.25, 1.5] as const;
+
+    for (const [oi, offset] of offsets.entries()) {
       const drawn = drawScene(s, offset, { layout: "portrait" });
+      const part = offset - Math.floor(offset);
       // whole-game.json: landscape safeArea = (20, 10), grid.opening = (64, 34, 150, 108), 3x3 => 50x36 cells
       // reels world = T(15, 50) * S(0.5, 0.5); subtract landscape safeArea (20, 10):
       // tx(col) = 15 + (64 + col * 50 - 20) * 0.5 = 37 + col * 25
@@ -271,8 +324,33 @@ describe("worked hand calculations", () => {
         }
       }
 
+      // Assert all 9 of the grid's own (!extra) symbols and shadows by place and picture
+      const ownReels = drawn.sprites.filter(
+        (sp) => sp.kind === "reels" && !sp.extra,
+      );
+      const ownShadows = drawn.sprites.filter(
+        (sp) => sp.kind === "symbolShadow" && !sp.extra,
+      );
+      expect(ownReels).toHaveLength(9);
+      expect(ownShadows).toHaveLength(9);
+      expect(ownReels.map((sp) => sp.imageId)).toEqual(expectedIdsByOffset[oi]);
+      for (let row = 0; row < 3; row++) {
+        for (let col = 0; col < 3; col++) {
+          const sp = ownReels[row * 3 + col]!;
+          const cx = 37 + col * 25 + 12.5;
+          const cy = 62 + (row + part) * 18 + 9;
+          const pivot = transformPoint(sp.transform, {
+            x: sp.size.width / 2,
+            y: sp.size.height / 2,
+          });
+          expect(pivot.x).toBeCloseTo(cx, 10);
+          expect(pivot.y).toBeCloseTo(cy, 10);
+        }
+      }
+      expect(variantBySym["sym.dot"]).toBe("sym-dot-1");
+
       // Mask keeps landscape size (320x180) and takes the same relative transform
-      const firstReel = drawn.sprites.find((sp) => sp.kind === "reels")!;
+      const firstReel = ownReels[0]!;
       expect(firstReel.clip).toEqual({
         imageId: "wg-reel-mask",
         size: { width: 320, height: 180 },
@@ -285,8 +363,6 @@ describe("worked hand calculations", () => {
           ty: 45,
         },
       });
-      seenTopImages.push(firstReel.imageId);
-      seenTopYs.push(firstReel.transform.ty);
 
       // Overlay in the same group shares the group's world transform:
       // overlay placement = (119, 78), pivot = (75, 54) -> world (15 + 119*0.5, 50 + 78*0.5) = (74.5, 89)
@@ -301,9 +377,6 @@ describe("worked hand calculations", () => {
         ty: 62,
       });
     }
-    // Verify reels actually moved across the three offsets (not frozen at 0)
-    expect(seenTopYs[1]).not.toBe(seenTopYs[0]);
-    expect(seenTopImages[2]).not.toBe(seenTopImages[0]);
   });
 
   it("computes a tall symbol in a wide cell with both scales, and a shadow with another pivot and size", () => {
@@ -443,10 +516,62 @@ describe("picture order, tints, and warnings", () => {
     expect(symSprites.find((sp) => sp.imageId === "sym-big-1")!.tint).toBe(
       "#ffe8b0",
     );
+
+    // Shadows keep their own tint (own-picture shadow, plain shadow on tinted prop, symbolShadow)
+    s.looks![0]!.tints!["spin"] = "#123456";
+    const spinBonus = drawScene(s, 0, { layout: "landscape", look: "bonus" });
+    expect(
+      spinBonus.sprites.find((sp) => sp.elementId === "spin-art")!.tint,
+    ).toBe("#123456");
+    expect(
+      spinBonus.sprites.find((sp) => sp.elementId === "spin-shadow")!.tint,
+    ).toBe("#081018");
+    expect(
+      spinBonus.sprites.find((sp) => sp.elementId === "frame-shadow")!.tint,
+    ).toBe("#101820");
+    for (const sh of spinBonus.sprites.filter(
+      (sp) => sp.kind === "symbolShadow",
+    )) {
+      expect(sh.tint).toBe("#ffffff");
+    }
+
+    // Look shadowVariantId overrides symbol shadow, and unlisted built-in shapes take reels tint
+    s.variants.push(
+      variant("sym-dot-sh-bonus-1", "sym-dot-sh", 48, 48, { x: 24, y: 24 }),
+    );
+    s.looks![0]!.symbols = [
+      { id: "sym.dot", shadowVariantId: "sym-dot-sh-bonus-1" },
+    ];
+    s.grid.symbols[0] = "moon";
+    const shOverride = drawScene(s, 0, { layout: "landscape", look: "bonus" });
+    expect(
+      shOverride.sprites.some(
+        (sp) =>
+          sp.kind === "symbolShadow" && sp.imageId === "sym-dot-sh-bonus-1",
+      ),
+    ).toBe(true);
+    expect(
+      shOverride.sprites.find(
+        (sp) => sp.kind === "reels" && sp.imageId === "moon",
+      )!.tint,
+    ).toBe("#ffe8b0");
   });
 
-  it("reports sceneWarnings for missing portrait look pictures and uneven upright reels scale", () => {
+  it("reports sceneWarnings for missing portrait look pictures and uneven upright reels scale, and stays silent when not applicable", () => {
     expect(sceneWarnings(pocketTable)).toEqual([]);
+
+    // Silent when portrait.pictures does not name the element
+    const noPortraitPic = clone(wholeGame);
+    delete noPortraitPic.layouts.portrait!.pictures!["bg"];
+    expect(sceneWarnings(noPortraitPic)).toEqual([]);
+
+    // Silent when look.portraitPictures also names the element
+    const withPortraitLook = clone(wholeGame);
+    withPortraitLook.variants.push(
+      variant("bg-port-bonus-1", "bg", 180, 320, { x: 90, y: 160 }),
+    );
+    withPortraitLook.looks![0]!.portraitPictures!["bg"] = "bg-port-bonus-1";
+    expect(sceneWarnings(withPortraitLook)).toEqual([]);
 
     const s = clone(wholeGame);
     s.layouts.portrait!.placements["reels"]!.scaleX = 1.5;
@@ -631,6 +756,93 @@ describe("oversized symbol order, oversized picture reach, hidden reels, and ske
           sp.transform.ty + sp.size.height * sp.transform.d > 40.5,
       );
       expect(aboveZero.length).toBeGreaterThan(0);
+    }
+
+    // Reaching UP from below the window (row = 3 starts at y = 142, omitted when reachAbove = 0 at offset 0)
+    const reachUpScene = clone(noMask);
+    reachUpScene.grid.symbols = Array<string>(9).fill("sym.dot");
+    const reachUp = drawScene(reachUpScene, 0).sprites.filter(
+      (sp) =>
+        sp.kind === "reels" &&
+        sp.imageId === "sym-tall-1" &&
+        sp.extra === true &&
+        sp.transform.ty > 60 &&
+        sp.transform.ty < 142,
+    );
+    expect(reachUp.length).toBeGreaterThan(0);
+
+    // Shadow reach counted even when its symbol fits inside the cell (scale = 1)
+    const shReach = clone(pocketTable);
+    delete shReach.grid.maskId;
+    shReach.layouts.landscape.safeArea = {
+      x: 0,
+      y: 0,
+      width: 1600,
+      height: 900,
+    };
+    shReach.layouts.landscape.placements["reel-area"] = place(0, 0);
+    shReach.layouts.landscape.placements["reel-cells"] = place(0, 0);
+    shReach.variants.push(
+      variant("small-v", "small", 32, 32, { x: 16, y: 16 }),
+      variant("huge-sh-v", "huge-sh", 240, 240, { x: 120, y: 120 }),
+    );
+    shReach.symbols = [
+      {
+        id: "small",
+        name: "Small",
+        assetId: "small",
+        variantId: "small-v",
+        shadow: { assetId: "huge-sh", variantId: "huge-sh-v" },
+      },
+    ];
+    shReach.grid = {
+      opening: { x: 64, y: 34, width: 150, height: 108 },
+      columns: 3,
+      rows: 3,
+      symbols: Array<string>(9).fill("small"),
+    };
+    const hugeShadows = drawScene(shReach, 0).sprites.filter(
+      (sp) => sp.kind === "symbolShadow" && sp.extra === true,
+    );
+    expect(hugeShadows.length).toBeGreaterThan(6);
+
+    // 1-cell grid with 1 symbol and 32x160 shadow (reach 4 > period 3): present at both 0 and 0.00001
+    const shortList = clone(pocketTable);
+    shortList.layouts.landscape.safeArea = {
+      x: 0,
+      y: 0,
+      width: 1600,
+      height: 900,
+    };
+    shortList.layouts.landscape.placements["reel-area"] = place(0, 0);
+    shortList.layouts.landscape.placements["reel-cells"] = place(0, 0);
+    shortList.grid = {
+      opening: { x: 100, y: 100, width: 32, height: 32 },
+      columns: 1,
+      rows: 1,
+      symbols: ["one"],
+    };
+    shortList.variants.push(
+      variant("one-v", "one", 32, 32, { x: 16, y: 16 }),
+      variant("one-sh-v", "one-sh", 32, 160, { x: 16, y: 16 }),
+    );
+    shortList.symbols = [
+      {
+        id: "one",
+        name: "One",
+        assetId: "one",
+        variantId: "one-v",
+        shadow: { assetId: "one-sh", variantId: "one-sh-v" },
+      },
+    ];
+    for (const offset of [0, 0.00001]) {
+      const shAbove = drawScene(shortList, offset).sprites.filter(
+        (sp) =>
+          sp.kind === "symbolShadow" &&
+          sp.extra === true &&
+          sp.transform.ty < 100,
+      );
+      expect(shAbove.length).toBeGreaterThanOrEqual(4);
     }
   });
 
