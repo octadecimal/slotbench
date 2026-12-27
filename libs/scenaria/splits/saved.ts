@@ -8,7 +8,7 @@ export type SplitMethod = z.infer<typeof SplitMethod>;
 
 export const splitMethodText: Readonly<Record<SplitMethod, { name: string; description: string }>> = {
   combined: { name: 'Combined',
-    description: 'Splits the whole picture at once, then takes the frame off if it was left behind.' },
+    description: 'Splits the whole picture at once, then takes off what was left behind.' },
   'one-pass': { name: 'One pass',
     description: 'Splits the whole picture at once. Edges are cleanest when a layer moves, but the frame often stays in the background.' },
   'step-by-step': { name: 'Step by step',

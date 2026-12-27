@@ -1,6 +1,6 @@
 import type { Dimensions } from '../contracts/index.ts';
 import { composite, type Sprite } from '../scene/index.ts';
-import { splitLayers, type LayersInput, type Picture } from './index.ts';
+import { scale, splitLayers, type LayersInput, type Picture } from './index.ts';
 
 // ---------------------------------------------------------------- wording
 
@@ -18,15 +18,14 @@ export function framePhrase(finish: string) {
 
 /** Every edit staged removal asks for, from the concept's own text. No scene gets words of its own. */
 export function removalWords({ left, right, finish }: { left: string | undefined; right: string | undefined; finish: string }) {
-  const objects: string[] = [];
-  for (const [side, name] of [['left', left], ['right', right]] as const) {
-    if (name) objects.push(`Remove ${named(name)} on the ${side}, with anything loose lying beside it. Show what is behind it.${keep}`);
-  }
+  const sides = ([['left', left], ['right', right]] as const).flatMap(([side, name]) => name
+    ? [{ side, prompt: `Remove ${named(name)} on the ${side}, with anything loose lying beside it. Show what is behind it.${keep}` }] : []);
+  const objects = sides.map(({ prompt }) => prompt);
   if (objects.length < 2) {
     objects.push('Remove everything that stands in front of the frame in the middle of the picture, on both sides and along the bottom. '
       + `Show what is behind it, with the frame complete.${keep}`);
   }
-  return { objects, frame: `Remove ${framePhrase(finish)} in the middle of the picture, with any panel inside it. `
+  return { named: sides, objects, frame: `Remove ${framePhrase(finish)} in the middle of the picture, with any panel inside it. `
     + `Fill the place where it was with the scenery that is behind it, continuing seamlessly from around it.${keep}` };
 }
 
@@ -372,20 +371,79 @@ export function frameFromEdit(bare: Rgba, edited: Rgba, size: Dimensions, reel: 
 
 const rim = 3;
 
-/** Add what one removal changed to the foreground, and take the edit's pixels only there. */
-export function applyRemoval(concept: Rgba, size: Dimensions, before: { bare: Rgba; foreground: Mask }, edited: Rgba) {
+/** Where a removal took something off, and the edit in the colors of the picture around it. */
+function removed(bare: Rgba, edited: Rgba, size: Dimensions) {
   // The rim takes the object's own soft edge along, which would stay behind as an outline.
-  const difference = change(before.bare, edited, size);
+  const difference = change(bare, edited, size);
   const noise = editNoise(difference);
   const changedArea = changed(difference, size, 'fill', noise);
   const gone = grow(followEdge(changedArea, difference, size, noise), size, rim);
+  return { gone, matched: matchColors(edited, bare, grow(gone, size, rim), size) };
+}
+
+/** Add what one removal changed to the foreground, and take the edit's pixels only there. */
+export function applyRemoval(concept: Rgba, size: Dimensions, before: { bare: Rgba; foreground: Mask }, edited: Rgba) {
+  const { gone, matched } = removed(before.bare, edited, size);
   const foreground = before.foreground.map((value, i) => value || gone[i] ? 1 : 0);
   const fill = before.bare.slice();
-  const matched = matchColors(edited, before.bare, grow(gone, size, rim), size);
   soften(gone, size).forEach((value, i) => { if (value) fill.set(matched.subarray(i * 4, i * 4 + 4), i * 4); });
   const coverage = picture(size, soften(foreground, size));
   return { foreground, coverage,
     bare: withoutForeground({ concept: picture(size, concept), foreground: coverage, background: picture(size, fill) }) };
+}
+
+/**
+ * The split without one more object, which its foreground takes over. The layers
+ * it has keep their own edges. Under the object, the Frame shows what the edit
+ * shows inside the Frame's cover, and the background shows it outside.
+ */
+export function removeLeftover(size: Dimensions, split: Split, bare: Rgba, edited: Rgba): Split {
+  const { gone, matched } = removed(bare, edited, size);
+  if (!gone.includes(1)) return split;
+  const full = (part: Picture, channels: 1 | 4) => scale(part, size, channels).slice();
+  const foreground = full(split.foreground, 1), background = full(split.background, 4);
+  const coverage = split.frame && full(split.frame.coverage, 1), fill = split.frame && full(split.frame.fill, 4);
+  soften(gone, size).forEach((value, i) => {
+    if (!value) return;
+    foreground[i] = Math.max(foreground[i]!, value);
+    const shown = matched.subarray(i * 4, i * 4 + 4), framed = coverage?.[i] ?? 0;
+    if (framed) fill?.set(shown, i * 4);
+    if (framed < 128) background.set(shown, i * 4);
+  });
+  return { ...split, foreground: picture(size, foreground), background: picture(size, background),
+    ...(coverage && fill && { frame: { coverage: picture(size, coverage), fill: picture(size, fill) } }) };
+}
+
+// The splitting model can return a piece of the picture and leave the same thing
+// in the picture behind it. In Slice 5's splits, taking such a copy away left at
+// least 96% of its place as it was, and a real piece at most 61%.
+const copied = .8;
+
+/** The foreground without its copies: the pieces that `bare`, the picture without the foreground, still shows. */
+export function dropCopies(concept: Rgba, size: Dimensions, foreground: Picture, bare: Rgba): Picture {
+  const coverage = scale(foreground, size, 1), difference = change(concept, bare, size);
+  // A piece is what stays joined where the coverage is solid. Haze that touches no solid part is a piece too.
+  const solid = coverage.map(value => value >= 128 ? 1 : 0);
+  const touching = connectedTo(coverage, solid, size);
+  const { labels, sizes } = parts(coverage.map((value, i) => solid[i] || (value && !touching[i]) ? 1 : 0), size);
+  const same = new Float64Array(sizes.length);
+  labels.forEach((label, i) => { if (difference[i]! < 13) same[label]!++; });
+  const copy = sizes.map((count, label) => label > 0 && same[label]! >= copied * count);
+  if (!copy.includes(true)) return foreground;
+  // A piece takes its soft edge along.
+  const near = (wanted: boolean) => distances(Uint8Array.from(labels, label => label && copy[label] === wanted ? 1 : 0), size);
+  const toCopy = near(true), toReal = near(false);
+  return picture(size, coverage.map((value, i) => toCopy[i]! < toReal[i]! ? 0 : value));
+}
+
+/** The lower sides where the foreground already holds something, as the app asks for one object at each. */
+export function filledSides({ width, height, pixels }: Picture) {
+  const count = { left: 0, right: 0 };
+  pixels.forEach((value, i) => {
+    const x = (i % width + .5) / width;
+    if (value >= 128 && i >= pixels.length / 2 && (x < .3 || x > .7)) count[x < .5 ? 'left' : 'right']++;
+  });
+  return (['left', 'right'] as const).filter(side => count[side] >= .004 * width * height);
 }
 
 /** Whether the separated model frame also covers the reel opening. */

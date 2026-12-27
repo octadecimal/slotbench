@@ -3,10 +3,11 @@
 import sharp from 'sharp';
 import type { Dimensions } from '../contracts/index.ts';
 import {
-  applyRemoval, assemblyInput, assignLayers, carriesPanel, frameFromEdit, withoutForeground,
+  applyRemoval, assemblyInput, assignLayers, carriesPanel, dropCopies, filledSides, frameFromEdit, removeLeftover, withoutForeground,
   type removalWords, type Split,
 } from '../concept-layers/assembly.ts';
 import { splitLayers, type Picture } from '../concept-layers/index.ts';
+import type { StageRequest } from './index.ts';
 import type { SplitMethod, SplitStage } from './saved.ts';
 
 type Rgba = Uint8Array;
@@ -22,36 +23,26 @@ export type SplitState = {
   reel?: Uint8Array | undefined;
 };
 
-export type StageRequest = {
-  stage: SplitStage;
-  kind: 'splitImage' | 'removeForeground' | 'reelArea' | 'removeFrame';
-  /** The picture the model gets. */
-  source: 'concept' | 'bare';
-  prompt?: string;
-};
-
 /** Today's words for each edit, and the concept's own text for the splitting model. */
 export type StageWords = ReturnType<typeof removalWords> & { concept: string };
 
-function opening(method: SplitMethod, words: StageWords): StageRequest[] {
+/** Every stage a method can need. `stagesLeft` drops the ones a split turns out not to need. */
+export function planStages(method: SplitMethod, words: StageWords): StageRequest[] {
+  const split: StageRequest = { stage: 'split', kind: 'splitImage', source: 'concept', prompt: words.concept };
+  const removal = { stage: 'objects', kind: 'removeForeground', source: 'bare' } as const;
   const reels: StageRequest = { stage: 'reels', kind: 'reelArea', source: 'bare' };
-  if (method !== 'step-by-step') {
-    return [{ stage: 'split', kind: 'splitImage', source: 'concept', prompt: words.concept }, reels];
+  const frame: StageRequest = { stage: 'frame', kind: 'removeFrame', source: 'bare', prompt: words.frame };
+  switch (method) {
+    case 'combined': return [split, ...words.named.map(object => ({ ...removal, ...object })), reels, frame];
+    case 'one-pass': return [split, reels];
+    case 'step-by-step': return [...words.objects.map(prompt => ({ ...removal, prompt })), reels, frame];
   }
-  return [...words.objects.map((prompt): StageRequest => ({ stage: 'objects', kind: 'removeForeground', source: 'bare', prompt })), reels];
 }
 
-/** The stage after `done` finished ones, or undefined when the layers can be assembled. */
-export function nextStage(method: SplitMethod, words: StageWords, done: number, separated: boolean): StageRequest | undefined {
-  const stages = opening(method, words);
-  if (done === stages.length && method !== 'one-pass' && !separated) {
-    return { stage: 'frame', kind: 'removeFrame', source: 'bare', prompt: words.frame };
-  }
-  return stages[done];
-}
-
-export function stageCount(method: SplitMethod, words: StageWords) {
-  return opening(method, words).length + (method === 'one-pass' ? 0 : 1);
+/** What is left to do after the first of the planned stages gave `state`. Nothing means that the layers can be assembled. */
+export function stagesLeft([finished, ...later]: readonly StageRequest[], { split }: SplitState) {
+  const filled = finished?.stage === 'split' ? filledSides(split.foreground) : [];
+  return later.filter(({ stage, side }) => stage === 'frame' ? !split.frame : !side || !filled.includes(side));
 }
 
 export function startState(concept: Rgba, size: Dimensions): SplitState {
@@ -65,13 +56,21 @@ export async function fitConcept(concept: Rgba, size: Dimensions, { width, heigh
     .resize({ width, height, fit: 'fill', kernel: 'lanczos3' }).ensureAlpha().raw().toBuffer());
 }
 
-export function splitState(split: Split, concept: Rgba, size: Dimensions): SplitState {
-  return { split, bare: withoutForeground({ concept: picture(size, concept), ...split }) };
+export function splitState(split: Split, concept: Rgba, size: Dimensions, keepCopies = false): SplitState {
+  const bareOf = (layers: Split) => withoutForeground({ concept: picture(size, concept), ...layers });
+  const bare = bareOf(split);
+  const foreground = keepCopies ? split.foreground : dropCopies(concept, size, split.foreground, bare);
+  if (foreground === split.foreground) return { split, bare };
+  const own = { ...split, foreground };
+  return { split: own, bare: bareOf(own) };
 }
 
-/** The state after one stage. `pictures` are the model's, in the order its workflow saves them. */
+/**
+ * The state after one stage. `pictures` are the model's, in the order its workflow
+ * saves them. `keepCopies` is for a build that began before copies were left out.
+ */
 export async function applyStage(state: SplitState, stage: SplitStage, concept: Rgba, size: Dimensions,
-  pictures: readonly Picture[]): Promise<SplitState> {
+  pictures: readonly Picture[], keepCopies = false): Promise<SplitState> {
   const [first] = pictures;
   if (!first) throw new RangeError('Expected a picture from the ' + stage + ' stage');
   const { bare, split } = state;
@@ -80,10 +79,13 @@ export async function applyStage(state: SplitState, stage: SplitStage, concept: 
       const { width, height } = first;
       const { split: assigned } = assignLayers(pictures.map(({ pixels }) => pixels), { width, height },
         await fitConcept(concept, size, { width, height }));
-      return splitState(assigned, concept, size);
+      return splitState(assigned, concept, size, keepCopies);
     }
     case 'objects': {
-      if (!state.gone) throw new RangeError('Expected the areas removed before');
+      if (!state.gone) {
+        const left = removeLeftover(size, split, bare, first.pixels);
+        return left === split ? state : splitState(left, concept, size, true);
+      }
       const next = applyRemoval(concept, size, { bare, foreground: state.gone }, first.pixels);
       return { bare: next.bare, gone: next.foreground,
         split: { foreground: next.coverage, background: picture(size, next.bare) } };
