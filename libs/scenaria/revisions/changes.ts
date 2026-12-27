@@ -8,26 +8,35 @@ export type Change = Pick<EditCommand, 'target' | 'edit' | 'expected'>;
 export function previousValue(scene: BuiltScene, { target, edit }: Change): Edit | undefined {
   const { elements, roots } = scene.hierarchy;
   const element = elements.find(e => e.id === target);
-  const placement = scene.layouts.landscape.placements[target];
-  if (!element || !placement) return;
+  if (!element) return;
+  const layoutName = edit.type === 'MoveElement' || edit.type === 'ResizeElement'
+    || edit.type === 'SetVisibility' || edit.type === 'AdjustEffect' ? edit.layout : undefined;
+  const placement = layoutName === 'portrait'
+    ? scene.layouts.portrait?.placements[target]
+    : scene.layouts.landscape.placements[target];
   const { type } = edit;
   switch (type) {
     case 'SetGridOpening':
       if (element.kind === 'reels' && scene.grid.maskId) return { type, opening: scene.grid.opening };
       return;
-    case 'MoveElement': return { type, position: placement.position };
-    case 'ResizeElement': return { type,
-      ...(edit.scaleX !== undefined && { scaleX: placement.scaleX }),
-      ...(edit.scaleY !== undefined && { scaleY: placement.scaleY }) };
-    case 'SetVisibility': return { type, visible: placement.visible };
+    case 'MoveElement':
+      return placement && { type, position: placement.position, ...(layoutName !== undefined && { layout: layoutName }) };
+    case 'ResizeElement':
+      return placement && { type,
+        ...(edit.scaleX !== undefined && { scaleX: placement.scaleX }),
+        ...(edit.scaleY !== undefined && { scaleY: placement.scaleY }),
+        ...(layoutName !== undefined && { layout: layoutName }) };
+    case 'SetVisibility':
+      return placement && { type, visible: placement.visible, ...(layoutName !== undefined && { layout: layoutName }) };
     case 'ReorderElement': {
       const parent = elements.find(e => 'children' in e && e.children.includes(target));
       return { type, siblings: parent && 'children' in parent ? parent.children : roots };
     }
     case 'AdjustEffect':
-      if (!('tint' in element)) return;
+      if (!('tint' in element) || !placement) return;
       return { type, ...(edit.tint !== undefined && { tint: element.tint }),
-        ...(edit.opacity !== undefined && { opacity: placement.opacity }) };
+        ...(edit.opacity !== undefined && { opacity: placement.opacity }),
+        ...(layoutName !== undefined && { layout: layoutName }) };
     case 'SetPivot': {
       if (!('variantId' in element)) return;
       const { variantId } = edit;
@@ -39,6 +48,37 @@ export function previousValue(scene: BuiltScene, { target, edit }: Change): Edit
       return;
     case 'SetLock': return { type, lock: element.lock ?? null };
     case 'SwapSplit': return shownSplit(scene, edit.layers);
+    case 'SetPortraitLayout':
+      if (element.kind !== 'background') return;
+      return scene.layouts.portrait
+        ? { type: 'SetPortraitLayout', layout: scene.layouts.portrait }
+        : { type: 'RemovePortraitLayout' };
+    case 'RemovePortraitLayout':
+      if (element.kind !== 'background' || !scene.layouts.portrait) return;
+      return { type: 'SetPortraitLayout', layout: scene.layouts.portrait };
+    case 'SetLook': {
+      if (element.kind !== 'background') return;
+      const existing = scene.looks?.find(l => l.id === edit.look.id);
+      return existing ? { type: 'SetLook', look: existing } : { type: 'RemoveLook', lookId: edit.look.id };
+    }
+    case 'RemoveLook': {
+      if (element.kind !== 'background') return;
+      const existing = scene.looks?.find(l => l.id === edit.lookId);
+      return existing && { type: 'SetLook', look: existing };
+    }
+  }
+}
+
+function layoutOf(edit: Edit): 'landscape' | 'portrait' | undefined {
+  switch (edit.type) {
+    case 'MoveElement':
+    case 'ResizeElement':
+    case 'SetVisibility':
+      return edit.layout ?? 'landscape';
+    case 'AdjustEffect':
+      return edit.tint !== undefined ? undefined : (edit.layout ?? 'landscape');
+    default:
+      return undefined;
   }
 }
 
@@ -47,6 +87,27 @@ export function previousValue(scene: BuiltScene, { target, edit }: Change): Edit
 export function independent(scene: BuiltScene, a: Change, b: Change) {
   const structural = (edit: Edit) => edit.type === 'SetLock' || edit.type === 'ReorderElement' || edit.type === 'SwapSplit';
   if (structural(a.edit) || structural(b.edit)) return false;
+
+  const isPortraitEdit = (edit: Edit) => edit.type === 'SetPortraitLayout' || edit.type === 'RemovePortraitLayout';
+  const isLookEdit = (edit: Edit) => edit.type === 'SetLook' || edit.type === 'RemoveLook';
+  const lookIdOf = (edit: Edit) => edit.type === 'SetLook' ? edit.look.id : edit.type === 'RemoveLook' ? edit.lookId : undefined;
+  const binding = (edit: Edit) => edit.type === 'SelectVariant' || edit.type === 'SetPivot';
+
+  if (isPortraitEdit(a.edit) || isPortraitEdit(b.edit)) {
+    const other = isPortraitEdit(a.edit) ? b.edit : a.edit;
+    if (isPortraitEdit(a.edit) && isPortraitEdit(b.edit)) return false;
+    return !binding(other) && layoutOf(other) !== 'portrait';
+  }
+  if (isLookEdit(a.edit) || isLookEdit(b.edit)) {
+    if (isLookEdit(a.edit) && isLookEdit(b.edit)) return lookIdOf(a.edit) !== lookIdOf(b.edit);
+    const other = isLookEdit(a.edit) ? b.edit : a.edit;
+    return !binding(other) && !(other.type === 'AdjustEffect' && other.tint !== undefined);
+  }
+
+  const layoutA = layoutOf(a.edit);
+  const layoutB = layoutOf(b.edit);
+  if (layoutA && layoutB && layoutA !== layoutB) return true;
+
   if (a.target === b.target) {
     if (a.edit.type === 'ResizeElement' && b.edit.type === 'ResizeElement') {
       return !(a.edit.scaleX !== undefined && b.edit.scaleX !== undefined)
@@ -56,7 +117,6 @@ export function independent(scene: BuiltScene, a: Change, b: Change) {
       return !(a.edit.tint !== undefined && b.edit.tint !== undefined)
         && !(a.edit.opacity !== undefined && b.edit.opacity !== undefined);
     }
-    const binding = (edit: Edit) => edit.type === 'SelectVariant' || edit.type === 'SetPivot';
     return a.edit.type !== b.edit.type && !(binding(a.edit) && binding(b.edit));
   }
   const parents = new Map<string, string>();
@@ -98,10 +158,63 @@ export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: 
   const { opening: nextOpening, ...nextGrid } = target.grid;
   const elements = new Map(current.hierarchy.elements.map(e => [e.id, e]));
   if (!equal(grid, nextGrid) || !equal(before.size, after.size)
-    || !equal(before.safeArea, after.safeArea) || !equal(current.layouts.portrait, target.layouts.portrait)
-    || !equal(current.symbols, target.symbols) || !equal(current.looks, target.looks)
+    || !equal(before.safeArea, after.safeArea)
+    || !equal(current.symbols, target.symbols)
     || elements.size !== target.hierarchy.elements.length
     || target.variants.some(v => !current.variants.some(candidate => equal(candidate, v)))) incompatible();
+
+  const bgId = current.hierarchy.elements.find(e => e.kind === 'background')!.id;
+  if (!equal(current.layouts.portrait, target.layouts.portrait)) {
+    const oldP = current.layouts.portrait;
+    const newP = target.layouts.portrait;
+    if (!oldP && newP) {
+      changes.push({ target: bgId, edit: { type: 'SetPortraitLayout', layout: newP } });
+    } else if (oldP && !newP) {
+      changes.push({ target: bgId, edit: { type: 'RemovePortraitLayout' } });
+    } else if (oldP && newP) {
+      if (!equal(oldP.size, newP.size) || !equal(oldP.safeArea, newP.safeArea) || !equal(oldP.pictures, newP.pictures)) {
+        changes.push({ target: bgId, edit: { type: 'SetPortraitLayout', layout: newP } });
+      } else {
+        for (const next of target.hierarchy.elements) {
+          const a = oldP.placements[next.id]!;
+          const b = newP.placements[next.id]!;
+          if (a.rotation !== b.rotation) incompatible();
+          const addP = (edit: Edit) => changes.push({ target: next.id, edit });
+          if (!equal(a.position, b.position)) addP({ type: 'MoveElement', position: b.position, layout: 'portrait' });
+          if (a.scaleX !== b.scaleX || a.scaleY !== b.scaleY) {
+            addP({ type: 'ResizeElement',
+              ...(a.scaleX !== b.scaleX && { scaleX: b.scaleX }),
+              ...(a.scaleY !== b.scaleY && { scaleY: b.scaleY }),
+              layout: 'portrait' });
+          }
+          if (a.visible !== b.visible) addP({ type: 'SetVisibility', visible: b.visible, layout: 'portrait' });
+          if (a.opacity !== b.opacity) {
+            if (!('tint' in next)) incompatible();
+            addP({ type: 'AdjustEffect', opacity: b.opacity, layout: 'portrait' });
+          }
+        }
+      }
+    }
+  }
+
+  if (!equal(current.looks, target.looks)) {
+    const oldLooks = current.looks ?? [];
+    const newLooks = target.looks ?? [];
+    const newById = new Map(newLooks.map(l => [l.id, l]));
+    const oldById = new Map(oldLooks.map(l => [l.id, l]));
+    const survivingOrder = oldLooks.filter(l => newById.has(l.id)).map(l => l.id);
+    const addedOrder = newLooks.filter(l => !oldById.has(l.id)).map(l => l.id);
+    if (!equal([...survivingOrder, ...addedOrder], newLooks.map(l => l.id))) incompatible();
+    for (const oldLook of oldLooks) {
+      if (!newById.has(oldLook.id)) changes.push({ target: bgId, edit: { type: 'RemoveLook', lookId: oldLook.id } });
+    }
+    for (const newLook of newLooks) {
+      const oldLook = oldById.get(newLook.id);
+      if (!oldLook || !equal(oldLook, newLook)) {
+        changes.push({ target: bgId, edit: { type: 'SetLook', look: newLook } });
+      }
+    }
+  }
 
   if (!equal(opening, nextOpening)) {
     const reels = target.hierarchy.elements.find(element => element.kind === 'reels');

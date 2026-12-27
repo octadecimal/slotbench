@@ -1,12 +1,12 @@
 import {
-  BadRequestException, ConflictException, Controller, Get, NotFoundException, Param, Post, Req,
+  BadRequestException, ConflictException, Controller, ForbiddenException, Get, NotFoundException, Param, Post, Req,
 } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { openDatabase, Snapshot } from '../../../libs/scenaria/persistence/src/index.ts';
 import {
   compareRevision, editScene, history, openScene, restore, RestoreCommand,
-  RevisionConflict, RevisionMissing, snapshot, SnapshotCommand,
+  RevisionConflict, RevisionMissing, snapshot, SnapshotCommand, WholeGameDisabled,
 } from '../../../libs/scenaria/revisions/index.ts';
 import { EditCommand, LockError } from '../../../libs/scenaria/scene/index.ts';
 
@@ -20,6 +20,7 @@ function respond<T>(operation: () => T) {
     return operation();
   } catch (error) {
     if (error instanceof RevisionMissing) throw new NotFoundException();
+    if (error instanceof WholeGameDisabled) throw new ForbiddenException(error.message);
     if (error instanceof RevisionConflict) throw new ConflictException({ code: 'conflict', saved: error.saved });
     if (error instanceof LockError) throw new ConflictException({ code: 'locked', confirmation: error.confirmation });
     if (error instanceof z.ZodError) throw new BadRequestException();
@@ -28,7 +29,7 @@ function respond<T>(operation: () => T) {
 }
 
 export function revisionController(db: ReturnType<typeof openDatabase>,
-  requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string }) {
+  requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string }, wholeGame = false) {
   function scope(tx: Snapshot, req: FastifyRequest, projectId: string) {
     return { ownerId: requireAccount(tx, req).id, projectId };
   }
@@ -55,7 +56,7 @@ export function revisionController(db: ReturnType<typeof openDatabase>,
           if (edit.type === 'SelectVariant' && edit.variant && tx.get(
             'SELECT 1 FROM refinements WHERE project=? AND candidate=?', project, edit.variant.id,
           )) throw new RevisionMissing();
-          return editScene(tx, owner, command, { actor: 'artist', confirmation });
+          return editScene(tx, owner, command, { actor: 'artist', confirmation }, { wholeGame });
         });
       });
     }
@@ -74,14 +75,14 @@ export function revisionController(db: ReturnType<typeof openDatabase>,
 
     @Get('history/:revisionId')
     compare(@Req() req: FastifyRequest, @Param('projectId') project: string, @Param('revisionId') id: string) {
-      return respond(() => db.read(tx => compareRevision(tx, scope(tx, req, project), id)));
+      return respond(() => db.read(tx => compareRevision(tx, scope(tx, req, project), id, { wholeGame })));
     }
 
     @Post('restore')
     restore(@Req() req: FastifyRequest, @Param('projectId') project: string) {
       db.read(tx => requireAccount(tx, req));
       const input = respond(() => RestoreCommand.parse(req.body));
-      return respond(() => db.write(tx => restore(tx, scope(tx, req, project), input)));
+      return respond(() => db.write(tx => restore(tx, scope(tx, req, project), input, { wholeGame })));
     }
   }
   return RevisionController;

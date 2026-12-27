@@ -10,3 +10,13 @@ export function refuseRetiredSettings() {
     throw new Error('Remove the retired settings ' + found.join(', ') + ' and use the SCENARIA_ names');
   }
 }
+
+export function wholeGameSetting(): boolean {
+  return process.env.SCENARIA_WHOLE_GAME === '1';
+}
+
+export function refuseWholeGameSetting() {
+  if (wholeGameSetting()) {
+    throw new Error('SCENARIA_WHOLE_GAME is only supported in the local app');
+  }
+}
