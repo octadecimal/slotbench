@@ -675,10 +675,25 @@ test('narrow 260px Chat wraps Compare Structure Control and long Select layer bu
   await page.keyboard.press('Home');
   await expect(divider).toHaveAttribute('aria-valuenow', '260');
   const chat = page.getByRole('region', { name: 'Chat', exact: true });
+  const chatRect = (await chat.boundingBox())!;
+  for (const filter of await chat.getByRole('group', { name: 'Show' }).getByRole('button').all()) {
+    const lineCount = await filter.evaluate(node => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return range.getClientRects().length;
+    });
+    expect(lineCount, 'filter label stays on one line at 260px').toBe(1);
+    const filterRect = (await filter.boundingBox())!;
+    expect(filterRect.x + filterRect.width).toBeLessThanOrEqual(chatRect.x + chatRect.width + 1);
+  }
   const find = chat.getByRole('searchbox', { name: 'Find in Chat' });
   await find.fill('oxblood');
   await chat.getByRole('region', { name: 'Find results' }).getByRole('button', { name: /oxblood/ }).click();
   const group = chat.getByRole('region', { name: 'Local comparison 1', exact: true });
+  const method = group.getByRole('group', { name: 'Structure Control' });
+  const methodNameRect = (await method.locator('> .conversation-method-controls > strong').boundingBox())!;
+  const methodChipRect = (await method.locator('> .conversation-method-controls > .conversation-method-status').boundingBox())!;
+  expect(methodNameRect.x + methodNameRect.width, 'method name clears status chip at 260px').toBeLessThanOrEqual(methodChipRect.x + 1);
   const selectBtn = group.getByRole('button', { name: /^Select / });
   await selectBtn.evaluate(node => { node.textContent = 'Select GoldenLanternWithRedSilkTasselsAndAPaintedPorcelainShade'; });
   const cardRect = (await group.boundingBox())!;
