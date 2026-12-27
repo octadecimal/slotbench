@@ -1,5 +1,5 @@
 import type { Dimensions, Region } from '../contracts/index.ts';
-import { minOpeningSize, reelLimits, type ReelLimits } from './limits.ts';
+import { minOpeningSize, reelLimits, type OpeningPreset, type ReelLimits } from './limits.ts';
 
 export type ConceptGuideResult = {
   rgba: Uint8Array;
@@ -39,15 +39,13 @@ function defaultOpeningSize(
   columns: number,
   rows: number,
   limits: ReelLimits,
+  preset: OpeningPreset,
 ): Dimensions {
   const isUpright = size.height > size.width;
   if (!isUpright) {
-    return {
-      width: Math.round(size.width * limits.defaultOpeningWidthShare),
-      height: Math.round(size.height * limits.defaultOpeningHeightShare),
-    };
+    return minOpeningSize(size, columns, limits, preset);
   }
-  const landscapeMin = minOpeningSize(limits.landscapeConcept, columns, limits);
+  const landscapeMin = minOpeningSize(limits.landscapeConcept, columns, limits, preset);
   const landscapeCellW = landscapeMin.width / columns;
   const landscapeCellH = landscapeMin.height / rows;
   const cellAspect = landscapeCellH / landscapeCellW;
@@ -67,9 +65,10 @@ function clampOpening(
   rows: number,
   requested: Region | undefined,
   limits: ReelLimits,
+  preset: OpeningPreset,
 ): Region {
-  const min = minOpeningSize(size, columns, limits);
-  const def = defaultOpeningSize(size, columns, rows, limits);
+  const min = minOpeningSize(size, columns, limits, preset);
+  const def = defaultOpeningSize(size, columns, rows, limits, preset);
   let width: number;
   let height: number;
   if (requested && size.height > size.width && requested.width < min.width && requested.width > 0) {
@@ -106,6 +105,7 @@ export function drawConceptGuide({
   rows,
   opening,
   limits = reelLimits,
+  preset = 'default',
   backgroundColor = [36, 36, 40],
   panelColor = [22, 22, 28],
   lineColor = [220, 220, 230],
@@ -116,12 +116,13 @@ export function drawConceptGuide({
   rows: number;
   opening?: Region;
   limits?: ReelLimits;
+  preset?: OpeningPreset;
   backgroundColor?: Rgb;
   panelColor?: Rgb;
   lineColor?: Rgb;
   lineWidth?: number;
 }): ConceptGuideResult {
-  const box = clampOpening(size, columns, rows, opening, limits);
+  const box = clampOpening(size, columns, rows, opening, limits, preset);
   const rgba = new Uint8Array(size.width * size.height * 4);
   fillRect(rgba, size, { x: 0, y: 0, width: size.width, height: size.height }, backgroundColor);
   fillRect(rgba, size, box, panelColor);

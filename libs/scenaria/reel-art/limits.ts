@@ -1,13 +1,19 @@
 import type { Dimensions } from '../contracts/index.ts';
 
+export type OpeningPreset = 'default' | 'slice3';
+
 /**
  * All reel sizing, opening, window, measurement, and screen limits from the
  * whole-game plan gathered in one setting object.
  */
 export const reelLimits = {
-  minOpeningHeightShare: 0.58,
-  minOpeningColumnWidthShare: 0.11,
-  maxMinOpeningWidthShare: 0.55,
+  minOpeningHeightShare: 0.49,
+  minOpeningColumnWidthShare: 0.092,
+  maxMinOpeningWidthShare: 0.46,
+  slice3OpeningHeightShare: 0.58,
+  slice3OpeningColumnWidthShare: 0.11,
+  slice3MaxOpeningWidthShare: 0.55,
+  maxGuideInsetPx: 8,
   defaultOpeningWidthShare: 0.60,
   defaultOpeningHeightShare: 0.66,
   uprightWidthShare: 0.92,
@@ -34,7 +40,12 @@ export const reelLimits = {
 export type ReelLimits = typeof reelLimits;
 
 /** Starting minimum opening dimensions for a concept of `size` and `columns`. */
-export function minOpeningSize(size: Dimensions, columns: number, limits: ReelLimits = reelLimits): Dimensions {
+export function minOpeningSize(
+  size: Dimensions,
+  columns: number,
+  limits: ReelLimits = reelLimits,
+  preset: OpeningPreset = 'default',
+): Dimensions {
   const isUpright = size.height > size.width;
   if (isUpright) {
     return {
@@ -42,9 +53,12 @@ export function minOpeningSize(size: Dimensions, columns: number, limits: ReelLi
       height: 1,
     };
   }
-  const widthShare = Math.min(limits.maxMinOpeningWidthShare, columns * limits.minOpeningColumnWidthShare);
+  const colShare = preset === 'slice3' ? limits.slice3OpeningColumnWidthShare : limits.minOpeningColumnWidthShare;
+  const maxWidthShare = preset === 'slice3' ? limits.slice3MaxOpeningWidthShare : limits.maxMinOpeningWidthShare;
+  const heightShare = preset === 'slice3' ? limits.slice3OpeningHeightShare : limits.minOpeningHeightShare;
+  const widthShare = Math.min(maxWidthShare, columns * colShare);
   return {
     width: Math.ceil(size.width * widthShare),
-    height: Math.ceil(size.height * limits.minOpeningHeightShare),
+    height: Math.ceil(size.height * heightShare),
   };
 }

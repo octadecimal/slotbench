@@ -72,9 +72,13 @@ function makeFrameCutout(
 }
 
 void test('all reel limits live in one setting matching the plan', () => {
-  assert.equal(reelLimits.minOpeningHeightShare, 0.58);
-  assert.equal(reelLimits.minOpeningColumnWidthShare, 0.11);
-  assert.equal(reelLimits.maxMinOpeningWidthShare, 0.55);
+  assert.equal(reelLimits.minOpeningHeightShare, 0.49);
+  assert.equal(reelLimits.minOpeningColumnWidthShare, 0.092);
+  assert.equal(reelLimits.maxMinOpeningWidthShare, 0.46);
+  assert.equal(reelLimits.slice3OpeningHeightShare, 0.58);
+  assert.equal(reelLimits.slice3OpeningColumnWidthShare, 0.11);
+  assert.equal(reelLimits.slice3MaxOpeningWidthShare, 0.55);
+  assert.equal(reelLimits.maxGuideInsetPx, 8);
   assert.equal(reelLimits.minWindowWidthShare, 0.80);
   assert.equal(reelLimits.minWindowHeightShare, 0.75);
   assert.equal(reelLimits.phoneWidth, 390);
@@ -287,13 +291,26 @@ void test('measureWindows handles nothing below the bottom row by keeping even r
 
 void test('measureOpening and measureOpenShare match the plan thresholds and 390px phone sizes', () => {
   const size = reelLimits.landscapeConcept; // 1152 x 672
-  // 55% width = 634, 58% height = 390 -> cell ~127 x 130
-  const ok = measureOpening({ x: 259, y: 141, width: 634, height: 390 }, size, 5, 3);
+  // Default 46% width = 530, 49% height = 330 -> cell ~106 x 110, 1080p ~170, sideways phone ~61
+  const ok = measureOpening({ x: 311, y: 171, width: 530, height: 330 }, size, 5, 3);
   assert.equal(ok.tooSmall, false);
-  assert.ok(Math.round(ok.conceptCell.width) === 127);
-  assert.ok(Math.round(ok.conceptCell.height) === 130);
-  assert.ok(Math.round(ok.desktop1080Cell.width) >= 200);
-  assert.ok(Math.round(ok.phoneSidewaysCellWidth) === 74 || Math.round(ok.phoneSidewaysCellWidth) === 73);
+  assert.equal(Math.round(ok.conceptCell.width), 106);
+  assert.equal(Math.round(ok.conceptCell.height), 110);
+  assert.ok(Math.round(ok.desktop1080Cell.width) >= 170);
+  assert.ok(Math.round(ok.phoneSidewaysCellWidth) >= 61 && Math.round(ok.phoneSidewaysCellWidth) <= 62);
+
+  // Slice 3 size: 55% width = 634, 58% height = 390 -> cell ~127 x 130, 1080p >= 200, sideways phone ~73
+  const slice3 = measureOpening({ x: 259, y: 141, width: 634, height: 390 }, size, 5, 3, reelLimits, 'slice3');
+  assert.equal(slice3.tooSmall, false);
+  assert.equal(Math.round(slice3.conceptCell.width), 127);
+  assert.equal(Math.round(slice3.conceptCell.height), 130);
+  assert.ok(Math.round(slice3.desktop1080Cell.width) >= 200);
+  assert.ok(Math.round(slice3.phoneSidewaysCellWidth) === 74 || Math.round(slice3.phoneSidewaysCellWidth) === 73);
+
+  // Guide inset warning: <= 8px inside guide is ok, > 8px warns
+  const guide = { x: 311, y: 171, width: 530, height: 330 };
+  assert.equal(measureOpening({ x: 319, y: 171, width: 522, height: 330 }, size, 5, 3, reelLimits, 'default', guide).tooFarInsideGuide, false);
+  assert.equal(measureOpening({ x: 320, y: 171, width: 521, height: 330 }, size, 5, 3, reelLimits, 'default', guide).tooFarInsideGuide, true);
 
   // Pond-like opening: 39% width, 52% height -> tooSmall, sideways phone cell ~ 52 px
   const pond = measureOpening({ x: 350, y: 160, width: 450, height: 350 }, size, 5, 3);
@@ -403,7 +420,7 @@ void test('guide draws background, panel, and grid lines and returns window rect
 
 void test('upright guide keeps landscape cell proportions at 92% width without 58% height warning', () => {
   const size = reelLimits.uprightConcept; // 672 x 1152
-  for (const [columns, rows, expectedHeight] of [[5, 3, 380], [6, 5, 380], [3, 3, 634]] as const) {
+  for (const [columns, rows, expectedHeight] of [[5, 3, 385], [6, 5, 385], [3, 3, 641]] as const) {
     const guide = drawConceptGuide({ size, columns, rows });
     assert.equal(guide.opening.width, minOpeningSize(size, columns).width);
     assert.ok(
@@ -415,10 +432,15 @@ void test('upright guide keeps landscape cell proportions at 92% width without 5
   }
 });
 
-void test('minOpeningSize rounds up so 3 columns of 1152 is at least 33%', () => {
+void test('minOpeningSize rounds up for 3 columns of 1152 and supports slice3 preset', () => {
   const min = minOpeningSize(reelLimits.landscapeConcept, 3);
-  assert.ok(min.width >= reelLimits.landscapeConcept.width * 0.33);
-  assert.equal(min.width, 381);
+  assert.ok(min.width >= reelLimits.landscapeConcept.width * 0.276);
+  assert.equal(min.width, 318);
+  assert.equal(min.height, 330);
+
+  const slice3Guide = drawConceptGuide({ size: reelLimits.landscapeConcept, columns: 5, rows: 3, preset: 'slice3' });
+  assert.equal(slice3Guide.opening.width, 634);
+  assert.equal(slice3Guide.opening.height, 390);
 });
 
 void test('measureWindows rejects gradients, stray pixels, and 70px bars, and measures opaque frames', () => {
@@ -670,13 +692,13 @@ void test('measureWindows handles partial-axis failure, lit openings with bars, 
   }
   assert.equal(measureWindows({ rgba: darkBarsWithRail, size, opening, columns: 5, rows: 3 }).measured, false);
 
-  // 6. 1 px transparent-opening bars -> measured: true (not ignored by alpha mix threshold)
-  const onePxBars = makeFrameCutout(size, opening, 5, 3, 2);
+  // 6. 1 px transparent-opening bars -> measured: true with both gaps exactly 1
+  const onePxBars = makeFrameCutout(size, opening, 5, 3, 1);
   const r6 = measureWindows({ rgba: onePxBars, size, opening, columns: 5, rows: 3 });
   assert.equal(r6.measured, true);
   assert.equal(r6.settings.mode, 'cells');
-  assert.ok(r6.settings.gapX >= 1 && r6.settings.gapX <= 3);
-  assert.ok(r6.settings.gapY >= 1 && r6.settings.gapY <= 3);
+  assert.equal(r6.settings.gapX, 1);
+  assert.equal(r6.settings.gapY, 1);
 
   // 7. Opaque 5x3, openings 20, faint 10 px col bars (42) and bright row bars (160) -> fallback (never 0/10)
   const faintCol = makeFrameCutout(size, opening, 5, 3, 10);

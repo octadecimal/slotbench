@@ -1,5 +1,5 @@
 import type { Dimensions, Grid, Region } from '../contracts/index.ts';
-import { minOpeningSize, reelLimits, type ReelLimits } from './limits.ts';
+import { minOpeningSize, reelLimits, type OpeningPreset, type ReelLimits } from './limits.ts';
 import type { ReelWindowSettings } from './windows.ts';
 
 export type OpeningMeasurement = {
@@ -8,27 +8,41 @@ export type OpeningMeasurement = {
   minWidth: number;
   minHeight: number;
   tooSmall: boolean;
+  maxGuideInset: number;
+  tooFarInsideGuide: boolean;
   conceptCell: Dimensions;
   desktop1080Cell: Dimensions;
   phoneCellWidth: number;
   phoneSidewaysCellWidth: number;
 };
 
-/** Measure a concept opening against the starting-size thresholds and target screens. */
+/** Measure a concept opening against the starting-size thresholds, guide inset limit, and target screens. */
 export function measureOpening(
   opening: Region,
   size: Dimensions,
   columns: number,
   rows: number,
   limits: ReelLimits = reelLimits,
+  preset: OpeningPreset = 'default',
+  guide?: Region,
 ): OpeningMeasurement {
-  const min = minOpeningSize(size, columns, limits);
+  const min = minOpeningSize(size, columns, limits, preset);
   const widthShare = opening.width / size.width;
   const heightShare = opening.height / size.height;
   const isUpright = size.height > size.width;
   const tooSmall = isUpright
     ? opening.width < min.width
     : opening.width < min.width || opening.height < min.height;
+  const maxGuideInset = guide
+    ? Math.max(
+        0,
+        opening.x - guide.x,
+        opening.y - guide.y,
+        guide.x + guide.width - (opening.x + opening.width),
+        guide.y + guide.height - (opening.y + opening.height),
+      )
+    : 0;
+  const tooFarInsideGuide = guide !== undefined && maxGuideInset > limits.maxGuideInsetPx;
 
   const scale1080 = Math.min(
     limits.referenceDesktopScreen.width / size.width,
@@ -46,6 +60,8 @@ export function measureOpening(
     minWidth: min.width,
     minHeight: min.height,
     tooSmall,
+    maxGuideInset,
+    tooFarInsideGuide,
     conceptCell: {
       width: opening.width / columns,
       height: opening.height / rows,
