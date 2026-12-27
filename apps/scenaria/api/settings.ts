@@ -12,7 +12,10 @@ export function refuseRetiredSettings() {
 }
 
 export function wholeGameSetting(): boolean {
-  return process.env.SCENARIA_WHOLE_GAME === '1';
+  const value = process.env.SCENARIA_WHOLE_GAME;
+  if (value === undefined || value === '' || value === '0') return false;
+  if (value === '1') return true;
+  throw new Error('SCENARIA_WHOLE_GAME must be 1 or 0');
 }
 
 export function refuseWholeGameSetting() {

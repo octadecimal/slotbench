@@ -1055,8 +1055,6 @@ workspace discovery checks during migration.
    The client direction is strict TypeScript, React,
    Tailwind, shadcn/Radix, Hookstate, TanStack Router and PixiJS.
 2. Define the minimum scene document, asset identity and layout rules.
-   When adding the second layout, specify how to resolve an override if
-   its reference sibling is deleted or moved to another parent (D63).
 3. When formal planning is requested, establish repository guidance, a pinned
    Upshot launcher, plan index and CI. If work lands in Scenerra's current
    repository, its protected `master` requires PRs. Require the stable CI

@@ -310,9 +310,6 @@ export function editScene(tx: Transaction, scope: Scope, input: EditCommand,
   authority: Authority = { actor: 'artist' }, options?: { wholeGame?: boolean }) {
   const project = owned(tx, scope);
   const command = EditCommand.parse(JSON.parse(JSON.stringify(EditCommand.parse(input))));
-  if (!options?.wholeGame && isWholeGameEdit(command.edit)) {
-    throw new WholeGameDisabled('wholeGame is disabled');
-  }
   const { commandId, target, edit } = command;
   const { actor } = authority;
   const attribution = authority.actor === 'artist'
@@ -327,6 +324,9 @@ export function editScene(tx: Transaction, scope: Scope, input: EditCommand,
     const parent = parentRevision(tx, project.sceneId, prior.result.scene.revisionId);
     if (parent?.id !== command.expectedRevision) prior.result.rebased = true;
     return prior.result;
+  }
+  if (!options?.wholeGame && isWholeGameEdit(command.edit)) {
+    throw new WholeGameDisabled('wholeGame is disabled');
   }
   const saved = load(tx, project);
   const rebased = saved.revisionId !== command.expectedRevision;
@@ -408,6 +408,9 @@ export function restore(tx: Transaction, scope: Scope, input: z.infer<typeof Res
   const current = load(tx, project);
   if (current.revisionId !== expectedRevision) throw new RevisionConflict(current);
   const target = load(tx, project, revisionId);
+  if (!options?.wholeGame && restorable(current, target, isDeepStrictEqual)?.some(c => isWholeGameEdit(c.edit))) {
+    throw new WholeGameDisabled('wholeGame is disabled');
+  }
   const { scene, changes } = checked(current, () => {
     const result = restoreScene(current, target, isDeepStrictEqual, commandId, randomUUID);
     if (!options?.wholeGame && result.changes.some(c => isWholeGameEdit(c.edit))) {

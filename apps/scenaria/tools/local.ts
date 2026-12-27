@@ -1,12 +1,25 @@
+/**
+ * Local Scenaria launcher with a persistent SQLite database and artwork store.
+ *
+ * Build the editor once first:
+ *   corepack pnpm --dir apps/scenaria build
+ *
+ * Provision an account on a new database:
+ *   node dist/node/apps/scenaria/api/provision.js <dbPath> <username>
+ *
+ * Start from `apps/scenaria` (with `--import tsx` for NestJS decorators):
+ *   node --import tsx tools/local.ts [--whole-game]
+ */
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { preview } from 'vite';
 import { openApiDatabase } from '../api/database.ts';
 import { createApi } from '../api/http.ts';
 import { refuseRetiredSettings, wholeGameSetting } from '../api/settings.ts';
+import { freePort } from '../tests/scenaria-test-port.ts';
 import { creativeWorker } from '../worker/creative.ts';
 import { runWorker } from '../worker/runner.ts';
 
@@ -17,14 +30,14 @@ export interface LocalScenariaOptions {
   port?: number;
   wholeGame?: boolean;
   splitConcepts?: boolean;
-  origin?: string;
   sessionKey?: Buffer;
+  onWorkerError?: (error: unknown) => void;
 }
 
 function loadSessionKey(dbPath: string, provided?: Buffer): Buffer {
   if (provided) return provided;
   const envKey = process.env.SCENARIA_SESSION_KEY;
-  if (envKey) {
+  if (envKey !== undefined) {
     if (!/^[0-9a-f]{64}$/i.test(envKey)) {
       throw new Error('SCENARIA_SESSION_KEY must be 32 random bytes in hex');
     }
@@ -33,7 +46,10 @@ function loadSessionKey(dbPath: string, provided?: Buffer): Buffer {
   const keyFile = join(dirname(dbPath), 'session.key');
   if (existsSync(keyFile)) {
     const hex = readFileSync(keyFile, 'utf8').trim();
-    if (/^[0-9a-f]{64}$/i.test(hex)) return Buffer.from(hex, 'hex');
+    if (!/^[0-9a-f]{64}$/i.test(hex)) {
+      throw new Error(`Invalid session key in ${keyFile}; expected 64 hex characters`);
+    }
+    return Buffer.from(hex, 'hex');
   }
   const bytes = randomBytes(32);
   writeFileSync(keyFile, bytes.toString('hex') + '\n', { mode: 0o600 });
@@ -42,14 +58,18 @@ function loadSessionKey(dbPath: string, provided?: Buffer): Buffer {
 
 export async function startLocalScenaria(options: LocalScenariaOptions = {}) {
   refuseRetiredSettings();
+  const harnessDir = resolve(import.meta.dirname, '../dist/harness');
+  if (!existsSync(join(harnessDir, 'index.html'))) {
+    throw new Error('Missing built editor at dist/harness/index.html; run `corepack pnpm --dir apps/scenaria build` first');
+  }
   const dbPath = options.dbPath ?? process.env.SCENARIA_DATABASE ?? join(homedir(), '.scenaria', 'local.sqlite');
   mkdirSync(dirname(dbPath), { recursive: true });
   const artworkRoot = options.artworkRoot ?? process.env.SCENARIA_ARTWORK_ROOT ?? dbPath + '.artwork';
   const comfyOrigin = options.comfyOrigin ?? process.env.SCENARIA_COMFY_ORIGIN ?? 'http://127.0.0.1:8188';
-  const port = options.port ?? Number(process.env.PORT ?? 0);
+  const boundPort = options.port || Number(process.env.PORT || 0) || await freePort();
+  const origin = `http://127.0.0.1:${boundPort}`;
   const wholeGame = options.wholeGame ?? wholeGameSetting();
   const splitConcepts = options.splitConcepts ?? process.env.SCENARIA_SPLIT_CONCEPTS === '1';
-  const origin = options.origin ?? 'https://scenaria.local';
   const key = loadSessionKey(dbPath, options.sessionKey);
 
   const db = await openApiDatabase(dbPath);
@@ -57,73 +77,79 @@ export async function startLocalScenaria(options: LocalScenariaOptions = {}) {
   let app: Awaited<ReturnType<typeof createApi>> | undefined;
   let server: Awaited<ReturnType<typeof preview>> | undefined;
   let workerDone: Promise<void> | undefined;
+  let closed = false;
+
+  async function close() {
+    if (closed) return;
+    closed = true;
+    stop.abort();
+    try {
+      await workerDone;
+    } catch {
+      // Worker errors are reported by the worker watcher before close().
+    } finally {
+      try {
+        await server?.close();
+        await app?.close();
+      } finally {
+        db.close();
+      }
+    }
+  }
 
   try {
+    const worker = creativeWorker(db, artworkRoot, {
+      localMaterialRouting: true,
+      splitConcepts,
+      wholeGame,
+    });
+    const provider = worker.provider(comfyOrigin);
     app = await createApi({
       db,
       origin,
       key,
       artworkRoot,
       buildEnabled: true,
-      splitConcepts,
+      localMaterialRouting: true,
+      checkModels: (workflow, signal) => provider.dependencies(workflow, signal),
+      ...(options.splitConcepts !== undefined && { splitConcepts: options.splitConcepts }),
       wholeGame,
     });
     await app.listen(0, '127.0.0.1');
     const apiUrl = await app.getUrl();
 
-    const worker = creativeWorker(db, artworkRoot, { splitConcepts, wholeGame });
-    workerDone = runWorker(db, worker.provider(comfyOrigin), worker.handler, stop.signal)
-      .catch(error => {
-        if (!stop.signal.aborted) throw error;
-      });
-
-    const prefix = 'local' + randomBytes(6).toString('hex');
     server = await preview({
       configFile: false,
-      build: { outDir: 'dist/harness' },
+      build: { outDir: harnessDir },
       preview: {
         host: '127.0.0.1',
-        port,
+        port: boundPort,
         strictPort: true,
         cors: false,
         proxy: {
           '^/(projects|session|concepts)(/|$)': {
             target: apiUrl,
-            configure(proxy) {
-              proxy.on('proxyReq', (out, req) => {
-                out.setHeader('origin', origin);
-                const cookies = (req.headers.cookie ?? '').split('; ').filter(c => c.startsWith(prefix));
-                out.setHeader('cookie', cookies.map(c => c.replace(prefix, '__Host-scenaria')).join('; '));
-              });
-              proxy.on('proxyRes', incoming => {
-                const cookies = incoming.headers['set-cookie'];
-                if (cookies) incoming.headers['set-cookie'] = cookies.map(c => c.replace('__Host-scenaria', prefix));
-              });
-            },
           },
         },
       },
     });
     const url = server.resolvedUrls!.local[0]!;
 
-    let closed = false;
-    async function close() {
-      if (closed) return;
-      closed = true;
-      stop.abort();
-      await workerDone?.catch(() => undefined);
-      await server?.close();
-      await app?.close();
-      db.close();
-    }
+    workerDone = runWorker(db, provider, worker.handler, stop.signal);
+    void workerDone.catch(async error => {
+      if (stop.signal.aborted) return;
+      await close().catch(() => undefined);
+      if (options.onWorkerError) {
+        options.onWorkerError(error);
+      } else {
+        console.error('Local worker failed:', error);
+        process.exitCode = 1;
+      }
+    });
 
     return { url, apiUrl, dbPath, artworkRoot, wholeGame, splitConcepts, db, close };
   } catch (error) {
-    stop.abort();
-    await workerDone?.catch(() => undefined);
-    await server?.close().catch(() => undefined);
-    await app?.close().catch(() => undefined);
-    db.close();
+    await close();
     throw error;
   }
 }

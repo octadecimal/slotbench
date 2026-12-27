@@ -8,7 +8,9 @@ import {
   compareRevision, editScene, history, openScene, restore, RestoreCommand,
   RevisionConflict, RevisionMissing, snapshot, SnapshotCommand, WholeGameDisabled,
 } from '../../../libs/scenaria/revisions/index.ts';
-import { EditCommand, LockError } from '../../../libs/scenaria/scene/index.ts';
+import {
+  EditCommand, LockError, lookVariantIds, portraitVariantIds,
+} from '../../../libs/scenaria/scene/index.ts';
 
 // Only the candidate endpoint may supply a computed registration. Manual
 // pivot changes must still pass SetPivot's active-variant and lock checks.
@@ -56,6 +58,19 @@ export function revisionController(db: ReturnType<typeof openDatabase>,
           if (edit.type === 'SelectVariant' && edit.variant && tx.get(
             'SELECT 1 FROM refinements WHERE project=? AND candidate=?', project, edit.variant.id,
           )) throw new RevisionMissing();
+          if ((edit.type === 'SetPortraitLayout' || edit.type === 'SetLook') && edit.variants?.length) {
+            const used = new Set(
+              edit.type === 'SetPortraitLayout' ? portraitVariantIds(edit.layout) : lookVariantIds(edit.look),
+            );
+            if (edit.variants.some(v => !used.has(v.id))) {
+              throw new BadRequestException('Every supplied variant must be referenced by the edit');
+            }
+            const ids = JSON.stringify(edit.variants.map(v => v.id));
+            if (tx.get(
+              'SELECT 1 FROM refinements WHERE project=? AND candidate IN (SELECT value FROM json_each(?)) LIMIT 1',
+              project, ids,
+            )) throw new RevisionMissing();
+          }
           return editScene(tx, owner, command, { actor: 'artist', confirmation }, { wholeGame });
         });
       });

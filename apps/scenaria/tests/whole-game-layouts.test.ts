@@ -8,14 +8,16 @@ import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
+import { z } from 'zod';
 import { hash } from '@node-rs/argon2';
 import { artworkStore } from '../../../libs/scenaria/artwork/index.ts';
 import { BuiltScene, EventEnvelope, type VariantRef } from '../../../libs/scenaria/contracts/index.ts';
+import { submitJob } from '../../../libs/scenaria/jobs/index.ts';
 import { appMigrations } from '../../../libs/scenaria/migrations/index.ts';
 import { appendEvent, openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { createProject, insertAccount, projectMigrations } from '../../../libs/scenaria/projects/index.ts';
 import {
-  editScene, restore, RevisionConflict,
+  compareRevision, editScene, restore, RevisionConflict, WholeGameDisabled,
 } from '../../../libs/scenaria/revisions/index.ts';
 import { applyEdit, LockError, type EditCommand } from '../../../libs/scenaria/scene/index.ts';
 import { approval, scene as legacyScene } from '../../../libs/scenaria/testing/index.ts';
@@ -193,7 +195,7 @@ void test('wholeGame off by default refuses new layout edits, portrait/look edit
   ] as const) {
     assert.throws(() => db.write(tx => editScene(tx, scope, {
       commandId: randomUUID(), expectedRevision: scene.revisionId, target: edit.target, edit: edit.edit,
-    })));
+    })), WholeGameDisabled);
   }
 
   // Create a revision with wholeGame: true, then try to restore it with wholeGame: false
@@ -204,11 +206,20 @@ void test('wholeGame off by default refuses new layout edits, portrait/look edit
     edit: { type: 'MoveElement', position: { x: 55, y: 66 }, layout: 'portrait' },
   }, { actor: 'artist' }, { wholeGame: true }));
 
+  // Replaying an already-saved edit returns its receipt even when wholeGame is off
+  const replayed = db.write(tx => editScene(tx, scope, {
+    commandId: 'wg-move-portrait',
+    expectedRevision: scene.revisionId,
+    target: 'frame',
+    edit: { type: 'MoveElement', position: { x: 55, y: 66 }, layout: 'portrait' },
+  }));
+  assert.equal(replayed.scene.revisionId, movedPortrait.scene.revisionId);
+
   assert.throws(() => db.write(tx => restore(tx, scope, {
     commandId: 'restore-off',
     expectedRevision: movedPortrait.scene.revisionId,
     revisionId: scene.revisionId,
-  })));
+  })), WholeGameDisabled);
 });
 
 void test('AdjustEffect rejects tint combined with layout', () => {
@@ -434,11 +445,17 @@ void test('look add/change/remove with pictures: apply, undo, redo, rebase, rest
   const undoneRemove = db.write(tx => editScene(tx, scope, {
     commandId: 'undo-remove-look-1', expectedRevision: removed.scene.revisionId, ...removed.inverse!,
   }, { actor: 'artist' }, opts));
-  assert.deepEqual(undoneRemove.scene.looks, [look2, look1]);
+  assert.deepEqual(undoneRemove.scene.looks, [look1, look2]);
+
+  // Restore original [look1, look2] after undo
+  const restoredOrder = db.write(tx => restore(tx, scope, {
+    commandId: 'restore-order-after-remove', expectedRevision: undoneRemove.scene.revisionId, revisionId: added2.scene.revisionId,
+  }, opts));
+  assert.deepEqual(restoredOrder.scene.looks, [look1, look2]);
 
   // Lock artwork on propId blocks SetLook changing propId's look picture
   const locked = db.write(tx => editScene(tx, scope, {
-    commandId: 'lock-art', expectedRevision: undoneRemove.scene.revisionId, target: propId,
+    commandId: 'lock-art', expectedRevision: restoredOrder.scene.revisionId, target: propId,
     edit: { type: 'SetLock', lock: 'artwork' },
   }, { actor: 'artist' }, opts));
   assert.throws(() => db.write(tx => editScene(tx, scope, {
@@ -540,15 +557,22 @@ void test('local launcher starts with persistent DB, wholeGame off by default, a
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const dbPath = join(root, 'local.sqlite');
 
-  const first = await startLocalScenaria({ dbPath, port: 0 });
+  const first = await startLocalScenaria({ dbPath, comfyOrigin: 'http://127.0.0.1:1', port: 0 });
   try {
     assert.equal(first.wholeGame, false);
     const digest = await hash('test');
     const ownerId = first.db.write(tx => insertAccount(tx, 'artist', digest));
     const { projectId } = first.db.write(tx => createProject(tx, ownerId, { requestId: 'p1', name: 'Persistent' }).project);
+    const homeRes = await fetch(first.url);
+    assert.equal(homeRes.status, 200);
+    const sesRes = await fetch(first.url + 'session');
+    const sesJson = z.object({ splitMethods: z.boolean().optional(), localMaterialRouting: z.boolean().optional() })
+      .parse(await sesRes.json());
+    assert.equal(sesJson.splitMethods, true);
+    assert.equal(sesJson.localMaterialRouting, true);
     await first.close();
 
-    const second = await startLocalScenaria({ dbPath, port: 0, wholeGame: true });
+    const second = await startLocalScenaria({ dbPath, comfyOrigin: 'http://127.0.0.1:1', port: 0, wholeGame: true });
     try {
       assert.equal(second.wholeGame, true);
       const found = second.db.read(tx => tx.get('SELECT name FROM projects WHERE id=?', projectId));
@@ -559,4 +583,153 @@ void test('local launcher starts with persistent DB, wholeGame off by default, a
   } finally {
     await first.close();
   }
+});
+
+void test('review findings: subtree locks, safeArea lock, reels symbol lock, bg lock isolation, portrait rotation/opacity restore, look+SelectVariant restore, and pending candidate check', async t => {
+  const wg = wholeGameFixture();
+  const { db, store, projectId, scope, scene } = await seedSceneDb(t, wg);
+  const bgId = scene.hierarchy.elements.find(e => e.kind === 'background')!.id;
+  const reelsId = scene.hierarchy.elements.find(e => e.kind === 'reels')!.id;
+  const propId = scene.hierarchy.elements.find(e => e.kind === 'prop')!.id;
+  const opts = { wholeGame: true } as const;
+
+  // Finding 1: locked child (frame) blocks SetPortraitLayout moving parent group & safeArea shift
+  const lockedFrame = db.write(tx => editScene(tx, scope, {
+    commandId: 'f1-lock-frame', expectedRevision: scene.revisionId, target: 'frame',
+    edit: { type: 'SetLock', lock: 'layout' },
+  }, { actor: 'artist' }, opts));
+  const movedGroupLayout = structuredClone(lockedFrame.scene.layouts.portrait!);
+  movedGroupLayout.placements['reels-group']!.position.x += 20;
+  assert.throws(() => db.write(tx => editScene(tx, scope, {
+    commandId: 'f1-move-group', expectedRevision: lockedFrame.scene.revisionId, target: bgId,
+    edit: { type: 'SetPortraitLayout', layout: movedGroupLayout },
+  }, { actor: 'artist' }, opts)), LockError);
+
+  const shiftedSafeArea = structuredClone(lockedFrame.scene.layouts.portrait!);
+  shiftedSafeArea.safeArea.x += 10;
+  assert.throws(() => db.write(tx => editScene(tx, scope, {
+    commandId: 'f1-safe-area', expectedRevision: lockedFrame.scene.revisionId, target: bgId,
+    edit: { type: 'SetPortraitLayout', layout: shiftedSafeArea },
+  }, { actor: 'artist' }, opts)), LockError);
+
+  const unlockedFrame = db.write(tx => editScene(tx, scope, {
+    commandId: 'f1-unlock', expectedRevision: lockedFrame.scene.revisionId, target: 'frame',
+    edit: { type: 'SetLock', lock: null },
+  }, { actor: 'artist' }, opts));
+
+  // Finding 9: locked background does not block changing frame tint in look or moving logo in portrait
+  const lockedBg = db.write(tx => editScene(tx, scope, {
+    commandId: 'f9-lock-bg', expectedRevision: unlockedFrame.scene.revisionId, target: bgId,
+    edit: { type: 'SetLock', lock: 'all' },
+  }, { actor: 'artist' }, opts));
+  const logoLayout = structuredClone(lockedBg.scene.layouts.portrait!);
+  logoLayout.placements[propId]!.position.x += 15;
+  const movedLogo = db.write(tx => editScene(tx, scope, {
+    commandId: 'f9-move-logo', expectedRevision: lockedBg.scene.revisionId, target: bgId,
+    edit: { type: 'SetPortraitLayout', layout: logoLayout },
+  }, { actor: 'artist' }, opts));
+  const frameLook = { ...lockedBg.scene.looks![0]!, tints: { ...lockedBg.scene.looks![0]!.tints, frame: '#112233' } };
+  const tintedFrame = db.write(tx => editScene(tx, scope, {
+    commandId: 'f9-frame-tint', expectedRevision: movedLogo.scene.revisionId, target: bgId,
+    edit: { type: 'SetLook', look: frameLook },
+  }, { actor: 'artist' }, opts));
+  const unlockedBg = db.write(tx => editScene(tx, scope, {
+    commandId: 'f9-unlock-bg', expectedRevision: tintedFrame.scene.revisionId, target: bgId,
+    edit: { type: 'SetLock', lock: null },
+  }, { actor: 'artist' }, opts));
+
+  // Finding 5: lock on reels protects look.symbols
+  const lockedReels = db.write(tx => editScene(tx, scope, {
+    commandId: 'f5-lock-reels', expectedRevision: unlockedBg.scene.revisionId, target: reelsId,
+    edit: { type: 'SetLock', lock: 'artwork' },
+  }, { actor: 'artist' }, opts));
+  const symLook = structuredClone(lockedReels.scene.looks![0]!);
+  symLook.symbols = [{ id: lockedReels.scene.symbols![0]!.id, tint: '#445566' }];
+  assert.throws(() => db.write(tx => editScene(tx, scope, {
+    commandId: 'f5-sym-look', expectedRevision: lockedReels.scene.revisionId, target: bgId,
+    edit: { type: 'SetLook', look: symLook },
+  }, { actor: 'artist' }, opts)), LockError);
+  const unlockedReels = db.write(tx => editScene(tx, scope, {
+    commandId: 'f5-unlock-reels', expectedRevision: lockedReels.scene.revisionId, target: reelsId,
+    edit: { type: 'SetLock', lock: null },
+  }, { actor: 'artist' }, opts));
+
+  // Finding 7: SetPortraitLayout with rotation and prop opacity is restorable
+  const rotLayout = structuredClone(unlockedReels.scene.layouts.portrait!);
+  rotLayout.placements[propId]!.rotation = 0.5;
+  rotLayout.placements[propId]!.opacity = 0.6;
+  const withRot = db.write(tx => editScene(tx, scope, {
+    commandId: 'f7-rot', expectedRevision: unlockedReels.scene.revisionId, target: bgId,
+    edit: { type: 'SetPortraitLayout', layout: rotLayout },
+  }, { actor: 'artist' }, opts));
+  const restoredRot = db.write(tx => restore(tx, scope, {
+    commandId: 'f7-restore', expectedRevision: withRot.scene.revisionId, revisionId: unlockedReels.scene.revisionId,
+  }, opts));
+  assert.equal(restoredRot.scene.layouts.portrait!.placements[propId]!.rotation, unlockedReels.scene.layouts.portrait!.placements[propId]!.rotation);
+
+  // Finding 2: look with picture for logo -> remove look -> SelectVariant on logo -> compare & restore back succeeds
+  const propEl = restoredRot.scene.hierarchy.elements.find(e => e.id === propId)!;
+  assert.ok('assetId' in propEl);
+  const basePropVar = restoredRot.scene.variants.find(v => v.assetId === propEl.assetId)!;
+  const lookVar = await publishVariant(store, projectId, basePropVar, 'f2-look-var');
+  const landVar = await publishVariant(store, projectId, basePropVar, 'f2-land-var');
+  const vLook = db.write(tx => editScene(tx, scope, {
+    commandId: 'f2-add-look', expectedRevision: restoredRot.scene.revisionId, target: bgId,
+    edit: { type: 'SetLook', look: { id: 'f2', name: 'F2', pictures: { [propId]: lookVar.id } }, variants: [lookVar] },
+  }, { actor: 'artist' }, opts));
+  const vNoLook = db.write(tx => editScene(tx, scope, {
+    commandId: 'f2-rm-look', expectedRevision: vLook.scene.revisionId, target: bgId,
+    edit: { type: 'RemoveLook', lookId: 'f2' },
+  }, { actor: 'artist' }, opts));
+  const vSwitched = db.write(tx => editScene(tx, scope, {
+    commandId: 'f2-select', expectedRevision: vNoLook.scene.revisionId, target: propId,
+    edit: { type: 'SelectVariant', variantId: landVar.id, variant: landVar },
+  }, { actor: 'artist' }, opts));
+  const cmp = db.read(tx => compareRevision(tx, scope, vLook.scene.revisionId, opts));
+  assert.ok(cmp.changes && cmp.changes.length > 0);
+  const restoredVLook = db.write(tx => restore(tx, scope, {
+    commandId: 'f2-restore', expectedRevision: vSwitched.scene.revisionId, revisionId: vLook.scene.revisionId,
+  }, opts));
+  assert.equal(restoredVLook.scene.looks?.find(l => l.id === 'f2')?.pictures?.[propId], lookVar.id);
+  assert.doesNotThrow(() => validateInventory(db));
+
+  // Finding 8: pending candidate rejected in SetLook.variants over HTTP
+  const appOn = await createApi({
+    db, origin: 'http://127.0.0.1:4180', key: randomBytes(32), artworkRoot: join(tmpdir(), 'unused'), wholeGame: true,
+  });
+  t.after(() => appOn.close());
+  await appOn.listen(0, '127.0.0.1');
+  const urlOn = await appOn.getUrl();
+  const digest = await hash('test');
+  db.write(tx => tx.run('UPDATE accounts SET password_hash=? WHERE username=?', digest, 'artist'));
+  const pendingVar = await publishVariant(store, projectId, basePropVar, 'f8-pending');
+  db.write(tx => {
+    const job = submitJob(tx, projectId, 'r1', {
+      kind: 'refine', revisionId: restoredVLook.scene.revisionId, elementId: propId, variantId: basePropVar.id,
+      change: { kind: 'prompt', prompt: 'test' },
+    });
+    tx.run(`INSERT INTO refinements(job, project, request, spec, candidate, original)
+      VALUES (?, ?, 'r1', '{}', ?, NULL)`, job.id, projectId, pendingVar.id);
+  });
+  const gs = await fetch(urlOn + '/session');
+  const gsJson = SessionToken.parse(await gs.json());
+  const gc = gs.headers.getSetCookie().map(c => c.split(';')[0]).join('; ');
+  const lr = await fetch(urlOn + '/session', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'http://127.0.0.1:4180', 'x-csrf-token': gsJson.csrfToken, cookie: gc },
+    body: JSON.stringify({ username: 'artist', password: 'test' }),
+  });
+  const lrJson = SessionToken.parse(await lr.json());
+  const ac = lr.headers.getSetCookie().map(c => c.split(';')[0]).join('; ');
+  const badPending = await fetch(`${urlOn}/projects/${projectId}/scene/commands`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'http://127.0.0.1:4180', 'x-csrf-token': lrJson.csrfToken, cookie: ac },
+    body: JSON.stringify({
+      command: {
+        commandId: 'f8-http', expectedRevision: restoredVLook.scene.revisionId, target: bgId,
+        edit: { type: 'SetLook', look: { id: 'f8', name: 'F8', pictures: { [propId]: pendingVar.id } }, variants: [pendingVar] },
+      },
+    }),
+  });
+  assert.equal(badPending.status, 404);
 });

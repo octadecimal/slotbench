@@ -1,5 +1,8 @@
 import type { BuiltScene } from '../contracts/index.ts';
-import { applyEdit, canChangePicture, SceneConflict, showSplit, shownSplit, type Edit, type EditCommand } from '../scene/index.ts';
+import {
+  applyEdit, canChangePicture, lookVariantIds, portraitVariantIds, referencedVariants,
+  SceneConflict, showSplit, shownSplit, type Edit, type EditCommand,
+} from '../scene/index.ts';
 
 export type Change = Pick<EditCommand, 'target' | 'edit' | 'expected'>;
 
@@ -48,23 +51,31 @@ export function previousValue(scene: BuiltScene, { target, edit }: Change): Edit
       return;
     case 'SetLock': return { type, lock: element.lock ?? null };
     case 'SwapSplit': return shownSplit(scene, edit.layers);
-    case 'SetPortraitLayout':
+    case 'SetPortraitLayout': {
       if (element.kind !== 'background') return;
-      return scene.layouts.portrait
-        ? { type: 'SetPortraitLayout', layout: scene.layouts.portrait }
-        : { type: 'RemovePortraitLayout' };
-    case 'RemovePortraitLayout':
+      if (!scene.layouts.portrait) return { type: 'RemovePortraitLayout' };
+      const variants = referencedVariants(scene, portraitVariantIds(scene.layouts.portrait));
+      return { type: 'SetPortraitLayout', layout: scene.layouts.portrait, ...(variants.length && { variants }) };
+    }
+    case 'RemovePortraitLayout': {
       if (element.kind !== 'background' || !scene.layouts.portrait) return;
-      return { type: 'SetPortraitLayout', layout: scene.layouts.portrait };
+      const variants = referencedVariants(scene, portraitVariantIds(scene.layouts.portrait));
+      return { type: 'SetPortraitLayout', layout: scene.layouts.portrait, ...(variants.length && { variants }) };
+    }
     case 'SetLook': {
       if (element.kind !== 'background') return;
       const existing = scene.looks?.find(l => l.id === edit.look.id);
-      return existing ? { type: 'SetLook', look: existing } : { type: 'RemoveLook', lookId: edit.look.id };
+      if (!existing) return { type: 'RemoveLook', lookId: edit.look.id };
+      const variants = referencedVariants(scene, lookVariantIds(existing));
+      return { type: 'SetLook', look: existing, ...(variants.length && { variants }) };
     }
     case 'RemoveLook': {
       if (element.kind !== 'background') return;
-      const existing = scene.looks?.find(l => l.id === edit.lookId);
-      return existing && { type: 'SetLook', look: existing };
+      const idx = scene.looks?.findIndex(l => l.id === edit.lookId) ?? -1;
+      const existing = idx >= 0 ? scene.looks![idx] : undefined;
+      if (!existing) return;
+      const variants = referencedVariants(scene, lookVariantIds(existing));
+      return { type: 'SetLook', look: existing, index: idx, ...(variants.length && { variants }) };
     }
   }
 }
@@ -107,6 +118,9 @@ export function independent(scene: BuiltScene, a: Change, b: Change) {
   const layoutA = layoutOf(a.edit);
   const layoutB = layoutOf(b.edit);
   if (layoutA && layoutB && layoutA !== layoutB) return true;
+  // A portrait-only edit never conflicts with a landscape tint+opacity adjustment.
+  if (layoutA === 'portrait' && b.edit.type === 'AdjustEffect' && b.edit.layout !== 'portrait') return true;
+  if (layoutB === 'portrait' && a.edit.type === 'AdjustEffect' && a.edit.layout !== 'portrait') return true;
 
   if (a.target === b.target) {
     if (a.edit.type === 'ResizeElement' && b.edit.type === 'ResizeElement') {
@@ -160,60 +174,61 @@ export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: 
   if (!equal(grid, nextGrid) || !equal(before.size, after.size)
     || !equal(before.safeArea, after.safeArea)
     || !equal(current.symbols, target.symbols)
-    || elements.size !== target.hierarchy.elements.length
-    || target.variants.some(v => !current.variants.some(candidate => equal(candidate, v)))) incompatible();
+    || elements.size !== target.hierarchy.elements.length) incompatible();
 
-  const bgId = current.hierarchy.elements.find(e => e.kind === 'background')!.id;
-  if (!equal(current.layouts.portrait, target.layouts.portrait)) {
-    const oldP = current.layouts.portrait;
-    const newP = target.layouts.portrait;
-    if (!oldP && newP) {
-      changes.push({ target: bgId, edit: { type: 'SetPortraitLayout', layout: newP } });
-    } else if (oldP && !newP) {
-      changes.push({ target: bgId, edit: { type: 'RemovePortraitLayout' } });
-    } else if (oldP && newP) {
-      if (!equal(oldP.size, newP.size) || !equal(oldP.safeArea, newP.safeArea) || !equal(oldP.pictures, newP.pictures)) {
-        changes.push({ target: bgId, edit: { type: 'SetPortraitLayout', layout: newP } });
-      } else {
-        for (const next of target.hierarchy.elements) {
-          const a = oldP.placements[next.id]!;
-          const b = newP.placements[next.id]!;
-          if (a.rotation !== b.rotation) incompatible();
-          const addP = (edit: Edit) => changes.push({ target: next.id, edit });
-          if (!equal(a.position, b.position)) addP({ type: 'MoveElement', position: b.position, layout: 'portrait' });
-          if (a.scaleX !== b.scaleX || a.scaleY !== b.scaleY) {
-            addP({ type: 'ResizeElement',
-              ...(a.scaleX !== b.scaleX && { scaleX: b.scaleX }),
-              ...(a.scaleY !== b.scaleY && { scaleY: b.scaleY }),
-              layout: 'portrait' });
-          }
-          if (a.visible !== b.visible) addP({ type: 'SetVisibility', visible: b.visible, layout: 'portrait' });
-          if (a.opacity !== b.opacity) {
-            if (!('tint' in next)) incompatible();
-            addP({ type: 'AdjustEffect', opacity: b.opacity, layout: 'portrait' });
-          }
-        }
-      }
+  const supplied = new Set<string>();
+  const missingVariants = (ids: Iterable<string>) => {
+    const missing = referencedVariants(target, ids).filter(v => !current.variants.some(c => equal(c, v)));
+    for (const v of missing) supplied.add(v.id);
+    return missing;
+  };
+
+  const selectIds = new Set<string>();
+  for (const next of target.hierarchy.elements) {
+    const old = elements.get(next.id);
+    if (old && 'variantId' in old && 'variantId' in next && old.variantId !== next.variantId) {
+      selectIds.add(next.id);
     }
   }
 
-  if (!equal(current.looks, target.looks)) {
-    const oldLooks = current.looks ?? [];
-    const newLooks = target.looks ?? [];
-    const newById = new Map(newLooks.map(l => [l.id, l]));
-    const oldById = new Map(oldLooks.map(l => [l.id, l]));
-    const survivingOrder = oldLooks.filter(l => newById.has(l.id)).map(l => l.id);
-    const addedOrder = newLooks.filter(l => !oldById.has(l.id)).map(l => l.id);
-    if (!equal([...survivingOrder, ...addedOrder], newLooks.map(l => l.id))) incompatible();
-    for (const oldLook of oldLooks) {
-      if (!newById.has(oldLook.id)) changes.push({ target: bgId, edit: { type: 'RemoveLook', lookId: oldLook.id } });
+  const bgId = current.hierarchy.elements.find(e => e.kind === 'background')!.id;
+  const unblocked = structuredClone(current);
+
+  // Phase 1: remove portrait/looks that target drops or that block a SelectVariant.
+  const oldP = current.layouts.portrait;
+  const newP = target.layouts.portrait;
+  if (oldP && !newP) {
+    changes.push({ target: bgId, edit: { type: 'RemovePortraitLayout' } });
+    delete unblocked.layouts.portrait;
+  } else if (oldP && newP && oldP.pictures && [...selectIds].some(id => Object.hasOwn(oldP.pictures!, id))) {
+    const kept = Object.fromEntries(Object.entries(oldP.pictures).filter(([id]) => !selectIds.has(id)));
+    const nextLayout = { ...structuredClone(oldP), ...(Object.keys(kept).length ? { pictures: kept } : {}) };
+    if (!Object.keys(kept).length) delete nextLayout.pictures;
+    changes.push({ target: bgId, edit: { type: 'SetPortraitLayout', layout: nextLayout } });
+    unblocked.layouts.portrait = nextLayout;
+  }
+
+  const oldLooks = current.looks ?? [];
+  const newLooks = target.looks ?? [];
+  const newById = new Map(newLooks.map((l, i) => [l.id, { look: l, index: i }]));
+  const removedLookIds = new Set<string>();
+  // Keep only looks that stay in the same relative order and don't block SelectVariant.
+  let lastTargetIdx = -1;
+  for (const oldLook of oldLooks) {
+    const targetEntry = newById.get(oldLook.id);
+    const blocksSelect = [...selectIds].some(id =>
+      (oldLook.pictures && Object.hasOwn(oldLook.pictures, id))
+      || (oldLook.portraitPictures && Object.hasOwn(oldLook.portraitPictures, id)));
+    if (!targetEntry || blocksSelect || targetEntry.index < lastTargetIdx) {
+      changes.push({ target: bgId, edit: { type: 'RemoveLook', lookId: oldLook.id } });
+      removedLookIds.add(oldLook.id);
+    } else {
+      lastTargetIdx = targetEntry.index;
     }
-    for (const newLook of newLooks) {
-      const oldLook = oldById.get(newLook.id);
-      if (!oldLook || !equal(oldLook, newLook)) {
-        changes.push({ target: bgId, edit: { type: 'SetLook', look: newLook } });
-      }
-    }
+  }
+  if (removedLookIds.size && unblocked.looks) {
+    unblocked.looks = unblocked.looks.filter(l => !removedLookIds.has(l.id));
+    if (!unblocked.looks.length) delete unblocked.looks;
   }
 
   if (!equal(opening, nextOpening)) {
@@ -261,10 +276,57 @@ export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: 
         }
       }
       if (old.variantId !== next.variantId) {
-        if (!canChangePicture(current, id)) incompatible();
+        if (!canChangePicture(unblocked, id)) incompatible();
         add({ type: 'SelectVariant', variantId: next.variantId });
       }
     }
+  }
+
+  // Phase 3: set target portrait layout and looks (with any required variants).
+  const currentP = unblocked.layouts.portrait;
+  if (newP && !equal(currentP, newP)) {
+    const canGranular = currentP && equal(currentP.size, newP.size) && equal(currentP.safeArea, newP.safeArea)
+      && equal(currentP.pictures, newP.pictures)
+      && target.hierarchy.elements.every(next => {
+        const a = currentP.placements[next.id]!;
+        const b = newP.placements[next.id]!;
+        return a.rotation === b.rotation && (a.opacity === b.opacity || 'tint' in next);
+      });
+    if (!canGranular) {
+      const variants = missingVariants(portraitVariantIds(newP));
+      changes.push({ target: bgId, edit: { type: 'SetPortraitLayout', layout: newP, ...(variants.length && { variants }) } });
+    } else {
+      for (const next of target.hierarchy.elements) {
+        const a = currentP.placements[next.id]!;
+        const b = newP.placements[next.id]!;
+        const addP = (edit: Edit) => changes.push({ target: next.id, edit });
+        if (!equal(a.position, b.position)) addP({ type: 'MoveElement', position: b.position, layout: 'portrait' });
+        if (a.scaleX !== b.scaleX || a.scaleY !== b.scaleY) {
+          addP({ type: 'ResizeElement',
+            ...(a.scaleX !== b.scaleX && { scaleX: b.scaleX }),
+            ...(a.scaleY !== b.scaleY && { scaleY: b.scaleY }),
+            layout: 'portrait' });
+        }
+        if (a.visible !== b.visible) addP({ type: 'SetVisibility', visible: b.visible, layout: 'portrait' });
+        if (a.opacity !== b.opacity) addP({ type: 'AdjustEffect', opacity: b.opacity, layout: 'portrait' });
+      }
+    }
+  }
+
+  const remainingOldLooks = new Map((unblocked.looks ?? []).map(l => [l.id, l]));
+  for (const [index, newLook] of newLooks.entries()) {
+    const oldLook = remainingOldLooks.get(newLook.id);
+    if (!oldLook || !equal(oldLook, newLook)) {
+      const variants = missingVariants(lookVariantIds(newLook));
+      changes.push({
+        target: bgId,
+        edit: { type: 'SetLook', look: newLook, ...(!oldLook && { index }), ...(variants.length && { variants }) },
+      });
+    }
+  }
+
+  if (target.variants.some(v => !supplied.has(v.id) && !current.variants.some(candidate => equal(candidate, v)))) {
+    incompatible();
   }
   return changes;
 }
@@ -280,7 +342,15 @@ export const sameJson = (a: unknown, b: unknown) => JSON.stringify(a, ordered) =
 /** What a restore would change, or null when the current edit commands can't represent it. */
 export function restorable(current: BuiltScene, target: BuiltScene, equal: (a: unknown, b: unknown) => boolean) {
   try {
-    return changesBetween(current, target, equal);
+    const changes = changesBetween(current, target, equal);
+    const unlocked = structuredClone(current);
+    for (const el of unlocked.hierarchy.elements) delete el.lock;
+    let step = 0;
+    for (const change of changes) {
+      unlocked.revisionId = applyEdit(unlocked, { ...change, commandId: 'check', expectedRevision: unlocked.revisionId },
+        { actor: 'artist', revisionId: `check-${++step}` }).scene.revisionId;
+    }
+    return changes;
   } catch (error) {
     if (!(error instanceof SceneConflict)) throw error;
     return null;

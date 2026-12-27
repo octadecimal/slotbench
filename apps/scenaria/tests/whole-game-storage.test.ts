@@ -303,7 +303,7 @@ void test('Row 4: schema field coverage — every field of BuiltScene is driven 
     'layouts.portrait.placements.*.position.y': { kind: 'restored', mutate: t => { t.layouts.portrait!.placements.logo!.position.y += 5; } },
     'layouts.portrait.placements.*.scaleX': { kind: 'restored', mutate: t => { t.layouts.portrait!.placements.logo!.scaleX = 2; } },
     'layouts.portrait.placements.*.scaleY': { kind: 'restored', mutate: t => { t.layouts.portrait!.placements.logo!.scaleY = 2; } },
-    'layouts.portrait.placements.*.rotation': { kind: 'refused', mutate: t => { t.layouts.portrait!.placements.logo!.rotation = 0.5; } },
+    'layouts.portrait.placements.*.rotation': { kind: 'restored', mutate: t => { t.layouts.portrait!.placements.logo!.rotation = 0.5; } },
     'layouts.portrait.placements.*.visible': { kind: 'restored', mutate: t => { t.layouts.portrait!.placements.logo!.visible = false; } },
     'layouts.portrait.placements.*.opacity': { kind: 'restored', mutate: t => { t.layouts.portrait!.placements['frame-shadow']!.opacity = 0.5; } },
     'layouts.portrait.pictures': { kind: 'restored', mutate: t => { t.layouts.portrait!.pictures!.bg = 'bg-land-1'; } },
@@ -429,12 +429,12 @@ void test('Row 4: compare and restore refuse every new-part difference except an
       project.sceneId, animUpdated.revisionId, JSON.stringify(animUpdated));
   });
 
-  // Comparing current (animUpdated) with initial: only landscape position differs (and animation), so restorable!
-  const cmp = db.read(tx => compareRevision(tx, scope, initial.revisionId));
+  // Comparing current (animUpdated) with initial: only landscape position differs (and animation), so restorable with wholeGame!
+  const cmp = db.read(tx => compareRevision(tx, scope, initial.revisionId, { wholeGame: true }));
   assert.ok(cmp.changes !== null && cmp.changes.length === 1);
   const restored = db.write(tx => restore(tx, scope, {
     commandId: 'restore-1', expectedRevision: animUpdated.revisionId, revisionId: initial.revisionId,
-  }));
+  }, { wholeGame: true }));
   assert.equal(restored.scene.layouts.landscape.placements.logo!.position.x, initial.layouts.landscape.placements.logo!.position.x);
   assert.deepEqual(restored.scene.animation, animUpdated.animation, 'restore keeps current animation');
 
@@ -514,12 +514,12 @@ void test('Row 4: compare and restore refuse every new-part difference except an
       project.sceneId, latest.revisionId, JSON.stringify(latest));
   });
   const headBefore = dbState(db, project.projectId, project.sceneId);
-  const cmpBad = db.read(tx => compareRevision(tx, scope, badTarget.revisionId));
+  const cmpBad = db.read(tx => compareRevision(tx, scope, badTarget.revisionId, { wholeGame: true }));
   assert.equal(cmpBad.changes, null);
   assert.throws(
     () => db.write(tx => restore(tx, scope, {
       commandId: 'bad-restore', expectedRevision: 'latest-before-bad-restore', revisionId: badTarget.revisionId,
-    })),
+    }, { wholeGame: true })),
     RevisionConflict,
   );
   assertUnchanged(db, project.projectId, project.sceneId, headBefore, 'refused restore');

@@ -136,6 +136,9 @@ export async function createApi({
     throw new Error('Material routing requires a local API');
   }
   if (checkModels && (privateDev || url.hostname !== '127.0.0.1')) throw new Error('Splitting a concept requires a local API');
+  if (wholeGame && (privateDev || url.hostname !== '127.0.0.1')) {
+    throw new Error('SCENARIA_WHOLE_GAME is only supported on a local API');
+  }
   await migrateApiDatabase(db);
   const adapter = new FastifyAdapter({ bodyLimit: 16 * 1024 });
   const server = adapter.getInstance();
