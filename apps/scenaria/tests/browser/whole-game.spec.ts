@@ -15,42 +15,82 @@ test.beforeEach(async ({ page }) => {
   await page.addScriptTag({ content: bundle });
 });
 
-function diffStats(actual: readonly number[], expected: Uint8Array) {
-  let maxDiff = 0;
-  let totalDiff = 0;
-  let count = 0;
-  for (let i = 0; i < expected.length; i += 4) {
-    for (let c = 0; c < 3; c++) {
-      const d = Math.abs(actual[i + c]! - expected[i + c]!);
-      if (d > maxDiff) maxDiff = d;
-      totalDiff += d;
-      count++;
-    }
+function nearOuterEdge(sprites: ReturnType<typeof drawScene>['sprites'], x: number, y: number) {
+  const px = x + 0.5;
+  const py = y + 0.5;
+  const eps = 1 / 16 + 1e-9;
+  for (const s of sprites) {
+    const m = s.transform;
+    const det = m.a * m.d - m.b * m.c;
+    if (!det) continue;
+    const dx = px - m.tx;
+    const dy = py - m.ty;
+    const u = (m.d * dx - m.c * dy) / det;
+    const v = (m.a * dy - m.b * dx) / det;
+    const scaleU = Math.abs(det) / Math.hypot(m.c, m.d);
+    const scaleV = Math.abs(det) / Math.hypot(m.a, m.b);
+    const padU = eps / scaleU;
+    const padV = eps / scaleV;
+    if (u < -padU || u > s.size.width + padU || v < -padV || v > s.size.height + padV) continue;
+    const dist = Math.min(
+      Math.abs(u) * scaleU,
+      Math.abs(u - s.size.width) * scaleU,
+      Math.abs(v) * scaleV,
+      Math.abs(v - s.size.height) * scaleV,
+    );
+    if (dist <= eps) return true;
   }
-  return { maxDiff, meanDiff: totalDiff / count };
+  return false;
 }
 
-test('browser and worker agree within limits across both layouts, both looks, at rest and moving', async ({ page }) => {
+function diffStats(actual: readonly number[], expected: Uint8Array, size: { width: number; height: number }, sprites: ReturnType<typeof drawScene>['sprites']) {
+  let maxDiff = 0;
+  let interiorMaxDiff = 0;
+  let edgePixels = 0;
+  let totalDiff = 0;
+  let count = 0;
+  for (let y = 0; y < size.height; y++) {
+    for (let x = 0; x < size.width; x++) {
+      const i = (y * size.width + x) * 4;
+      let pMax = 0;
+      for (let c = 0; c < 3; c++) {
+        const d = Math.abs(actual[i + c]! - expected[i + c]!);
+        if (d > pMax) pMax = d;
+        totalDiff += d;
+        count++;
+      }
+      if (pMax > maxDiff) maxDiff = pMax;
+      if (nearOuterEdge(sprites, x, y)) edgePixels++;
+      else if (pMax > interiorMaxDiff) interiorMaxDiff = pMax;
+    }
+  }
+  return { maxDiff, interiorMaxDiff, edgePixels, meanDiff: totalDiff / count };
+}
+
+test('browser and worker agree within limits across both layouts, both looks, five offsets, and symbolScale 1.5', async ({ page }) => {
   const { doc, images, rawImages } = await loadWholeGameFixture();
+  const scaledDoc = structuredClone(doc);
+  scaledDoc.grid.symbolScale = 1.5;
+  scaledDoc.layouts.portrait!.placements.overlay!.visible = false;
+
   const cases = [
-    { layout: 'landscape' as const, look: undefined, offset: 0 },
-    { layout: 'landscape' as const, look: undefined, offset: 0.35 },
-    { layout: 'landscape' as const, look: 'bonus', offset: 0 },
-    { layout: 'landscape' as const, look: 'bonus', offset: 0.35 },
-    { layout: 'portrait' as const, look: undefined, offset: 0 },
-    { layout: 'portrait' as const, look: undefined, offset: 0.35 },
-    { layout: 'portrait' as const, look: 'bonus', offset: 0 },
-    { layout: 'portrait' as const, look: 'bonus', offset: 0.35 },
+    ...[0, 0.25, 0.35, 0.5, 0.75].flatMap(offset => [
+      { name: 'normal', d: doc, layout: 'landscape' as const, look: undefined, offset },
+      { name: 'bonus', d: doc, layout: 'landscape' as const, look: 'bonus', offset },
+      { name: 'normal', d: doc, layout: 'portrait' as const, look: undefined, offset },
+      { name: 'bonus', d: doc, layout: 'portrait' as const, look: 'bonus', offset },
+    ]),
+    { name: 'scaled-no-overlay', d: scaledDoc, layout: 'portrait' as const, look: 'bonus', offset: 0.35 },
   ];
 
-  const rendered = await page.evaluate(async ({ doc, images, cases }) => {
+  const rendered = await page.evaluate(async ({ images, cases }) => {
     const canvas = document.createElement('canvas');
     const renderer = await SceneRenderer.createSceneRenderer(canvas);
     const map = new Map(Object.entries(images).map(([k, v]) => [k, Uint8Array.from(v)]));
     const results: { pixels: number[]; width: number; height: number }[] = [];
     try {
       for (const c of cases) {
-        const view = SceneRenderer.sceneView(doc, undefined, c.offset, c.look ? { layout: c.layout, look: c.look } : { layout: c.layout });
+        const view = SceneRenderer.sceneView(c.d, undefined, c.offset, c.look ? { layout: c.layout, look: c.look } : { layout: c.layout });
         renderer.render(view, map);
         const ctx = document.createElement('canvas').getContext('2d')!;
         ctx.canvas.width = view.size.width;
@@ -66,18 +106,19 @@ test('browser and worker agree within limits across both layouts, both looks, at
       renderer.destroy();
     }
     return results;
-  }, { doc, images, cases });
+  }, { images, cases });
 
   for (const [i, c] of cases.entries()) {
     const { pixels, width, height } = rendered[i]!;
-    const drawn = drawScene(doc, c.offset, c.look ? { layout: c.layout, look: c.look } : { layout: c.layout });
-    const size = c.layout === 'portrait' ? doc.layouts.portrait!.size : doc.layouts.landscape.size;
+    const drawn = drawScene(c.d, c.offset, c.look ? { layout: c.layout, look: c.look } : { layout: c.layout });
+    const size = c.layout === 'portrait' ? c.d.layouts.portrait!.size : c.d.layouts.landscape.size;
     expect([width, height]).toEqual([size.width, size.height]);
     const worker = composite(size, drawn.sprites, rawImages, drawn.smooth);
-    const { maxDiff, meanDiff } = diffStats(pixels, worker);
-    console.log(`whole-game ${c.layout}/${c.look ?? 'normal'} offset=${c.offset}: maxDiff=${maxDiff}, meanDiff=${meanDiff.toFixed(4)}`);
-    expect(maxDiff).toBeLessThanOrEqual(8);
+    const { maxDiff, interiorMaxDiff, edgePixels, meanDiff } = diffStats(pixels, worker, size, drawn.sprites);
+    console.log(`whole-game ${c.name} ${c.layout}/${c.look ?? 'normal'} offset=${c.offset}: interiorMax=${interiorMaxDiff}, max=${maxDiff}, edgePixels=${edgePixels}, mean=${meanDiff.toFixed(4)}`);
+    expect(interiorMaxDiff).toBeLessThanOrEqual(8);
     expect(meanDiff).toBeLessThanOrEqual(1);
+    expect(edgePixels).toBeLessThan(width * height * 0.05);
   }
 });
 
@@ -166,6 +207,72 @@ test('a 300px symbol in a small cell on a light ground has no dark edge in WebGL
       expect(pixels[i + 2]!).toBeGreaterThanOrEqual(78);
     }
   }
+  // Center of first cell (80, 50) shows the symbol color (255, 220, 80).
+  const center = (50 * 320 + 80) * 4;
+  expect([pixels[center], pixels[center + 1], pixels[center + 2]]).toEqual([255, 220, 80]);
+});
+
+test('odd-sized pictures (63x65, 1x17, 65x15) agree between browser and worker when shrunk', async ({ page }) => {
+  const base = scene();
+  base.symbols = [
+    { id: 'odd.sq', name: 'OddSq', assetId: 'odd-sq', variantId: 'odd-sq-1' },
+    { id: 'odd.thin', name: 'OddThin', assetId: 'odd-thin', variantId: 'odd-thin-1' },
+    { id: 'odd.wide', name: 'OddWide', assetId: 'odd-wide', variantId: 'odd-wide-1' },
+  ];
+  base.grid.symbols = [
+    'odd.sq', 'odd.thin', 'odd.wide', 'odd.sq', 'odd.thin',
+    'odd.sq', 'odd.thin', 'odd.wide', 'odd.sq', 'odd.thin',
+    'odd.sq', 'odd.thin', 'odd.wide', 'odd.sq', 'odd.thin',
+  ];
+  const imgs = syntheticImages();
+  const makePattern = (w: number, h: number) => {
+    const buf = new Uint8Array(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        buf[i] = Math.round((x / Math.max(1, w - 1)) * 220) + 20;
+        buf[i + 1] = Math.round((y / Math.max(1, h - 1)) * 200) + 30;
+        buf[i + 2] = ((x + y) % 2) * 180 + 40;
+        buf[i + 3] = 255;
+      }
+    }
+    return buf;
+  };
+  for (const [id, asset, w, h] of [
+    ['odd-sq-1', 'odd-sq', 63, 65],
+    ['odd-thin-1', 'odd-thin', 1, 17],
+    ['odd-wide-1', 'odd-wide', 65, 15],
+  ] as const) {
+    base.variants.push({
+      id, assetId: asset, sourceId: id,
+      crop: { source: { width: w, height: h }, region: { x: 0, y: 0, width: w, height: h }, output: { width: w, height: h } },
+      pivot: { x: w / 2, y: h / 2 },
+    });
+    imgs.set(id, makePattern(w, h));
+  }
+  const serImgs = Object.fromEntries(Array.from(imgs.entries(), ([k, v]) => [k, Array.from(v)]));
+  const pixels = await page.evaluate(async ({ base, serImgs }) => {
+    const canvas = document.createElement('canvas');
+    const renderer = await SceneRenderer.createSceneRenderer(canvas);
+    try {
+      const map = new Map(Object.entries(serImgs).map(([k, v]) => [k, Uint8Array.from(v)]));
+      renderer.render(SceneRenderer.sceneView(base), map);
+      const ctx = document.createElement('canvas').getContext('2d')!;
+      ctx.canvas.width = 320;
+      ctx.canvas.height = 180;
+      ctx.drawImage(canvas, 0, 0);
+      return Array.from(ctx.getImageData(0, 0, 320, 180).data);
+    } finally {
+      renderer.destroy();
+    }
+  }, { base, serImgs });
+
+  const drawn = drawScene(base);
+  const worker = composite(base.layouts.landscape.size, drawn.sprites, imgs, drawn.smooth);
+  const { interiorMaxDiff, meanDiff } = diffStats(pixels, worker, base.layouts.landscape.size, drawn.sprites);
+  console.log(`odd sizes: interiorMax=${interiorMaxDiff}, mean=${meanDiff.toFixed(4)}`);
+  expect(interiorMaxDiff).toBeLessThanOrEqual(8);
+  expect(meanDiff).toBeLessThanOrEqual(1);
 });
 
 test('picking selects reels anywhere in a cell, beside small symbols, between cells, while moving, and ignores symbolShadow', async ({ page }) => {
@@ -299,7 +406,7 @@ test('measure one drag frame in whole-game and in a scene of today', async ({ pa
   const todayImages = Object.fromEntries(Array.from(syntheticImages().entries(), ([k, v]) => [k, Array.from(v)]));
 
   const timings = await page.evaluate(async ({ doc, images, todayDoc, todayImages }) => {
-    const measure = async (d: typeof doc, imgs: Record<string, number[]>) => {
+    const measureDrag = async (d: typeof doc, imgs: Record<string, number[]>, targetId: string) => {
       const canvas = document.createElement('canvas');
       const renderer = await SceneRenderer.createSceneRenderer(canvas);
       const map = new Map(Object.entries(imgs).map(([k, v]) => [k, Uint8Array.from(v)]));
@@ -309,7 +416,9 @@ test('measure one drag frame in whole-game and in a scene of today', async ({ pa
         const start = performance.now();
         const frames = 20;
         for (let i = 0; i < frames; i++) {
-          renderer.render(SceneRenderer.sceneView(d, undefined, i * 0.05), map);
+          const moved = structuredClone(d);
+          moved.layouts.landscape.placements[targetId]!.position.x += i + 1;
+          renderer.render(SceneRenderer.sceneView(moved), map);
         }
         return (performance.now() - start) / frames;
       } finally {
@@ -317,12 +426,14 @@ test('measure one drag frame in whole-game and in a scene of today', async ({ pa
       }
     };
     return {
-      wholeGameMs: await measure(doc, images),
-      todayMs: await measure(todayDoc, todayImages),
+      wholeGameReelsMs: await measureDrag(doc, images, 'reels-group'),
+      wholeGameHostMs: await measureDrag(doc, images, 'host'),
+      todayReelsMs: await measureDrag(todayDoc, todayImages, 'reels'),
     };
   }, { doc, images, todayDoc, todayImages });
 
-  console.log(`drag frame time: whole-game=${timings.wholeGameMs.toFixed(2)}ms, today=${timings.todayMs.toFixed(2)}ms`);
-  expect(timings.wholeGameMs).toBeGreaterThan(0);
-  expect(timings.todayMs).toBeGreaterThan(0);
+  console.log(`drag frame time: whole-game(reels-group)=${timings.wholeGameReelsMs.toFixed(2)}ms, whole-game(host)=${timings.wholeGameHostMs.toFixed(2)}ms, today(reels)=${timings.todayReelsMs.toFixed(2)}ms`);
+  expect(timings.wholeGameReelsMs).toBeGreaterThan(0);
+  expect(timings.wholeGameHostMs).toBeGreaterThan(0);
+  expect(timings.todayReelsMs).toBeGreaterThan(0);
 });

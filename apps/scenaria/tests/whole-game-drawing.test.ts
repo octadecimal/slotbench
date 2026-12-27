@@ -94,17 +94,23 @@ void test('portrait layout scales the soft reel mask edge, keeps shadows outside
   const idx = (135 * landSize.width + 225) * 4;
   assert.notEqual(withSh[idx], noSh[idx]);
 
-  // Verify portrait scaled mask soft edge clips symbols cleanly inside scaled opening.
+  // Verify portrait scaled mask soft edge has intermediate coverage (neither 0 nor 255) and matches expected blend.
   const reelsOnly = sceneView(doc, 'reels', 0, { layout: 'portrait' });
   const reelsRgba = composite(portSize, reelsOnly.sprites, images, true);
-  // Portrait reels-group is at x=-27.1, y=54 with scale 0.9, safeArea (10, 20).
-  // Landscape opening starts at (64, 34) relative to safeArea (20, 10) -> (44, 24).
-  // Scaled by 0.9 + (-27.1, 54) + portrait safeArea (10, 20) => x = 10 - 27.1 + 44*0.9 = 22.5, y = 20 + 54 + 24*0.9 = 95.6.
   // Outside the opening (x=15, y=100) alpha must be 0.
   assert.equal(reelsRgba[(100 * portSize.width + 15) * 4 + 3], 0);
+  // At (x=25, y=105), inside the scaled window edge where mask coverage is 85/255 or 170/255 (strictly between 0 and 255).
+  let softPixels = 0;
+  for (let y = 95; y < 130; y++) {
+    for (let x = 22; x < 70; x++) {
+      const a = reelsRgba[(y * portSize.width + x) * 4 + 3]!;
+      if (a > 0 && a < 255) softPixels++;
+    }
+  }
+  assert.ok(softPixels > 0, 'expected intermediate alpha pixels along scaled portrait mask edge');
 });
 
-void test('a 300px symbol drawn in a small cell on a light ground has no dark edge', () => {
+void test('a 300px symbol drawn in a small cell on a light ground has its center color, blended edge, and no dark halo', () => {
   const doc = scene();
   doc.symbols = [{ id: 'big.sym', name: 'Big', assetId: 'big-sym', variantId: 'big-sym-1' }];
   doc.grid.symbols = Array.from({ length: 15 }, () => 'big.sym');
@@ -136,15 +142,21 @@ void test('a 300px symbol drawn in a small cell on a light ground has no dark ed
   const { sprites, smooth } = drawScene(doc);
   assert.equal(smooth, true);
   const rgba = composite(doc.layouts.landscape.size, sprites, images, smooth);
+  // Center of first cell (80, 50) must show the symbol's own color (255, 220, 80).
+  const center = (50 * 320 + 80) * 4;
+  assert.deepEqual([rgba[center], rgba[center + 1], rgba[center + 2]], [255, 220, 80]);
   // Every pixel inside the first cell (60..100, 30..70) must not dip below min(symbol, bg) = (240, 220, 80) - 2.
+  let blended = 0;
   for (let y = 30; y < 70; y++) {
     for (let x = 60; x < 100; x++) {
       const i = (y * 320 + x) * 4;
       assert.ok(rgba[i]! >= 238, `dark red edge at ${x},${y}: ${rgba[i]}`);
       assert.ok(rgba[i + 1]! >= 218, `dark green edge at ${x},${y}: ${rgba[i + 1]}`);
       assert.ok(rgba[i + 2]! >= 78, `dark blue edge at ${x},${y}: ${rgba[i + 2]}`);
+      if (rgba[i + 2]! > 85 && rgba[i + 2]! < 245) blended++;
     }
   }
+  assert.ok(blended > 0, 'expected blended edge pixels between symbol and background');
 });
 
 void test('checkReels gives the same answer for listed symbols (including dot ids) as for built-in ones', async () => {

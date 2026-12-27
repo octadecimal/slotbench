@@ -32,25 +32,18 @@ function getMipChain(pixels: Uint8Array, size: Dimensions): MipChain {
     level0[i + 3] = a;
   }
   const levels: MipLevel[] = [{ width, height, data: level0 }];
+  const sample = new Float64Array(4);
   let prev = levels[0]!;
   while (prev.width > 1 || prev.height > 1) {
     const nextW = Math.max(1, prev.width >> 1);
     const nextH = Math.max(1, prev.height >> 1);
     const nextData = new Float32Array(nextW * nextH * 4);
     for (let y = 0; y < nextH; y++) {
-      const sy0 = y * 2;
-      const sy1 = Math.min(sy0 + 1, prev.height - 1);
+      const vNorm = (y + 0.5) / nextH;
       for (let x = 0; x < nextW; x++) {
-        const sx0 = x * 2;
-        const sx1 = Math.min(sx0 + 1, prev.width - 1);
-        const i00 = (sy0 * prev.width + sx0) * 4;
-        const i10 = (sy0 * prev.width + sx1) * 4;
-        const i01 = (sy1 * prev.width + sx0) * 4;
-        const i11 = (sy1 * prev.width + sx1) * 4;
+        sampleLevel(prev, (x + 0.5) / nextW, vNorm, sample);
         const dst = (y * nextW + x) * 4;
-        for (let c = 0; c < 4; c++) {
-          nextData[dst + c] = 0.25 * (prev.data[i00 + c]! + prev.data[i10 + c]! + prev.data[i01 + c]! + prev.data[i11 + c]!);
-        }
+        for (let c = 0; c < 4; c++) nextData[dst + c] = sample[c]!;
       }
     }
     prev = { width: nextW, height: nextH, data: nextData };
@@ -117,6 +110,28 @@ export function composite(size: Dimensions, sprites: readonly Sprite[], images: 
   const clips = new Map<Clip, ReturnType<typeof clipCoverage>>();
   const s0 = new Float64Array(4);
   const s1 = new Float64Array(4);
+  let reelsBuffer: Float64Array | undefined;
+  let reelsClip: Clip | undefined;
+  function flushReels() {
+    if (!reelsBuffer || !reelsClip) return;
+    const coverage = clips.get(reelsClip)!;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const dst = (y * width + x) * 4;
+        const ra = reelsBuffer[dst + 3]!;
+        if (!ra) continue;
+        const c = coverage({ x: x + 0.5, y: y + 0.5 });
+        if (!c) continue;
+        const alpha = ra * c;
+        for (let i = 0; i < 3; i++) {
+          buffer[dst + i] = reelsBuffer[dst + i]! * c + buffer[dst + i]! * (1 - alpha);
+        }
+        buffer[dst + 3] = alpha + buffer[dst + 3]! * (1 - alpha);
+      }
+    }
+    reelsBuffer = undefined;
+    reelsClip = undefined;
+  }
   for (const sprite of sprites) {
     const { imageId, transform: m, size: source } = sprite;
     const pixels = sprite.kind === 'reels' && !sprite.stored ? getProvisional(imageId) : images.get(imageId);
@@ -155,6 +170,17 @@ export function composite(size: Dimensions, sprites: readonly Sprite[], images: 
       }
       continue;
     }
+    const groupedReel = Boolean(clip && (sprite.kind === 'symbolShadow' || sprite.kind === 'reels'));
+    if (groupedReel) {
+      if (reelsClip !== clip) {
+        flushReels();
+        reelsClip = clip;
+        reelsBuffer = new Float64Array(width * height * 4);
+      }
+    } else {
+      flushReels();
+    }
+    const target = groupedReel ? reelsBuffer! : buffer;
     const chain = getMipChain(pixels, source);
     const { lambda, locate } = sampleLod(m, source);
     const maxLevel = chain.levels.length - 1;
@@ -175,17 +201,18 @@ export function composite(size: Dimensions, sprites: readonly Sprite[], images: 
           sampleLevel(level1, uNorm, vNorm, s1);
           for (let c = 0; c < 4; c++) s0[c] = s0[c]! * (1 - frac) + s1[c]! * frac;
         }
-        const cov = sprite.opacity * (coverage ? coverage(point) : 1);
+        const cov = sprite.opacity * (groupedReel || !coverage ? 1 : coverage(point));
         const alpha = s0[3]! * cov;
         if (!alpha) continue;
         const dst = (y * width + x) * 4;
         for (let i = 0; i < 3; i++) {
-          buffer[dst + i] = s0[i]! * tint[i]! * cov + buffer[dst + i]! * (1 - alpha);
+          target[dst + i] = s0[i]! * tint[i]! * cov + target[dst + i]! * (1 - alpha);
         }
-        buffer[dst + 3] = alpha + buffer[dst + 3]! * (1 - alpha);
+        target[dst + 3] = alpha + target[dst + 3]! * (1 - alpha);
       }
     }
   }
+  flushReels();
   const rgba = new Uint8Array(buffer.length);
   for (let i = 0; i < buffer.length; i += 4) {
     const alpha = buffer[i + 3]!;
