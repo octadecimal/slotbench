@@ -8,7 +8,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import sharp from 'sharp';
 import { z } from 'zod';
 import { artworkStore, UnknownFile } from '../../../libs/scenaria/artwork/index.ts';
-import { Id, JobControl, SubmitJob, WholeGameDisabled } from '../../../libs/scenaria/contracts/index.ts';
+import { Id, JobControl, JobPayload, SubmitJob, WholeGameDisabled } from '../../../libs/scenaria/contracts/index.ts';
 import { submitConcept } from '../../../libs/scenaria/concepts/index.ts';
 import {
   changeJob, chatHistory, MissingReference, readJob, replay, snapshot,
@@ -45,7 +45,7 @@ export function command<T>(work: () => T) {
 export function jobController(
   db: ReturnType<typeof openDatabase>, artworkRoot: string | undefined,
   requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string }, local?: LocalDesign, trial?: Trial,
-  defaultMaterialRouting = false,
+  defaultMaterialRouting = false, wholeGame = false,
 ) {
   const store = artworkRoot && artworkStore(db, artworkRoot);
   const streams = new Set<() => void>();
@@ -100,9 +100,14 @@ export function jobController(
           if (action.upgradeOf) rejectComparisonSource(tx, project, action.upgradeOf);
         }
         if (action.kind === 'retry' || action.kind === 'resume') {
-          const group = getJob(tx, project, id)?.comparisonId;
-          if (group) authorizeComparison(tx, project, group, trial);
-          else checkDesignAccess(tx, project, id, local, defaultMaterialRouting);
+          const current = getJob(tx, project, id);
+          if (current && JobPayload.safeParse(current.payload).data?.kind === 'step') {
+            if (!wholeGame) throw new WholeGameDisabled('wholeGame is disabled');
+          } else {
+            const group = current?.comparisonId;
+            if (group) authorizeComparison(tx, project, group, trial);
+            else checkDesignAccess(tx, project, id, local, defaultMaterialRouting);
+          }
         }
         const job = changeJob(tx, project, id, action);
         if (action.kind === 'retryElement') {

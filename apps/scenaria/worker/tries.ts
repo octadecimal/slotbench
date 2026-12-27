@@ -2,11 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual as equal } from 'node:util';
 import sharp from 'sharp';
 import { z } from 'zod';
-import { artworkStore } from '../../../libs/scenaria/artwork/index.ts';
+import { artworkStore, DamagedFile, UnknownFile } from '../../../libs/scenaria/artwork/index.ts';
 import { StepJob, type OperationResult } from '../../../libs/scenaria/contracts/index.ts';
 import { publishResult } from '../../../libs/scenaria/jobs/index.ts';
 import type { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { ProviderError } from '../../../libs/scenaria/provider/index.ts';
+import { InvalidLayerArtwork } from '../../../libs/scenaria/provider/layers.ts';
 import { currentClaim, type Job } from '../../../libs/scenaria/queue/index.ts';
 import { firstStepJobId, measureTry, parseTriesCheckpoint, trySeed } from '../../../libs/scenaria/tries/index.ts';
 import { readImage } from './build-art.ts';
@@ -33,9 +34,25 @@ export function stepResolver(db: Database, root: string, wholeGame: boolean): Jo
     if (!equal(operation, payload.operation) || !('sourceId' in operation)) {
       throw new ProviderError('failed', 'Mismatched step operation');
     }
-    const image = await readImage(store, job.projectId, operation.sourceId);
-    signal.throwIfAborted();
-    return { source: image.rgba };
+    try {
+      const image = await readImage(store, job.projectId, operation.sourceId);
+      const prior = operation.kind === 'refine'
+        ? {
+          maskId: operation.maskId,
+          sourceId: operation.sourceId,
+          region: { x: 0, y: 0, ...operation.dimensions },
+          alpha: new Uint8Array(await sharp((await store.read(job.projectId, operation.maskId)).bytes).greyscale().raw().toBuffer()),
+        }
+        : undefined;
+      signal.throwIfAborted();
+      return { source: image.rgba, ...(prior && { prior }) };
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error instanceof DamagedFile || error instanceof UnknownFile) {
+        throw new InvalidLayerArtwork();
+      }
+      throw error;
+    }
   };
 }
 
@@ -101,7 +118,14 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
       const tryIndex = checkpoint.tries.length + 1;
       if (tryIndex > payload.count) return { kind: 'blocked' };
       if (!equal(result.workflow, payload.workflow)) return { kind: 'reject' };
-      if ('dimensions' in payload.operation && !equal(result.dimensions, payload.operation.dimensions)) {
+      const { operation } = payload;
+      if (operation.kind === 'extract' || operation.kind === 'regenerate') {
+        const expected = result.layer?.variant?.crop.output ?? { width: operation.region.width, height: operation.region.height };
+        if (!equal(result.dimensions, expected)) return { kind: 'reject' };
+      } else if (operation.kind === 'refine') {
+        const expected = result.layer?.variant?.crop.output;
+        if (!expected || !equal(result.dimensions, expected)) return { kind: 'reject' };
+      } else if (!equal(result.dimensions, operation.dimensions)) {
         return { kind: 'reject' };
       }
 
@@ -123,13 +147,16 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
 
       const variantId = randomUUID();
       const { dimensions, provider, model, workflow, requestId } = result;
+      const crop = result.layer?.variant?.crop
+        ?? { source: dimensions, output: dimensions, region: { x: 0, y: 0, ...dimensions } };
+      const sourceId = 'sourceId' in operation && result.layer?.variant ? operation.sourceId : variantId;
       const register = await store.stagePublication(job.projectId, {
         variant: {
           id: variantId,
           assetId: variantId,
-          sourceId: variantId,
+          sourceId,
           pivot: { x: dimensions.width / 2, y: dimensions.height / 2 },
-          crop: { source: dimensions, output: dimensions, region: { x: 0, y: 0, ...dimensions } },
+          crop,
         },
         prompt: 'prompt' in payload.operation ? payload.operation.prompt : payload.step,
         provider,

@@ -7,7 +7,7 @@ import {
   ChatMessage, ChatPage, JobPayload, JobResult, JobSnapshot, JobView, ProjectEvent,
   type JobControl,
 } from '../contracts/jobs.ts';
-import { WholeGameDisabled } from '../contracts/tries.ts';
+import { WholeGameDisabled, type PickChoice, type TriesResult } from '../contracts/tries.ts';
 import {
   appendEvent, latestSequence, type Migration, type Snapshot, type Transaction,
 } from '../persistence/src/index.ts';
@@ -89,6 +89,57 @@ function projectRevision(tx: Snapshot, project: string, revision: string) {
   return BuiltScene.parse(JSON.parse(String(row.document)));
 }
 
+function validatePickChoice(
+  tx: Snapshot, project: string, firstJobId: string, choice: PickChoice, currentJobId: string, currentResult: TriesResult,
+) {
+  if (choice.kind === 'keep') return;
+  const choiceJob = requireJob(tx, project, choice.jobId);
+  const choicePayload = JobPayload.parse(choiceJob.payload);
+  if (choicePayload.kind !== 'step' || (choicePayload.firstJobId ?? choiceJob.id) !== firstJobId) {
+    throw new InvalidTransition();
+  }
+  checkFiles(tx, project, [choice.variantId]);
+  if (!findArtwork(tx, project, choice.variantId)) throw new MissingReference();
+  const choiceResult = choiceJob.id === currentJobId
+    ? currentResult
+    : (() => {
+      const row = tx.get('SELECT result FROM job_results WHERE project = ? AND job = ?', project, choiceJob.id);
+      return row ? JobResult.parse(JSON.parse(String(row.result))) : undefined;
+    })();
+  if (!choiceResult || choiceResult.kind !== 'tries'
+    || !choiceResult.tries.some(t => t.status === 'ready' && t.variantId === choice.variantId)) {
+    throw new InvalidTransition();
+  }
+}
+
+export function validateTriesResult(tx: Snapshot, project: string, jobId: string, result: TriesResult) {
+  const owner = requireJob(tx, project, jobId);
+  const ownerPayload = JobPayload.parse(owner.payload);
+  if (ownerPayload.kind !== 'step' || ownerPayload.step !== result.step
+    || (ownerPayload.firstJobId ?? owner.id) !== result.firstJobId) {
+    throw new InvalidTransition();
+  }
+  const first = requireJob(tx, project, result.firstJobId);
+  const firstPayload = JobPayload.parse(first.payload);
+  if (firstPayload.kind !== 'step' || firstPayload.step !== result.step || firstPayload.firstJobId !== undefined) {
+    throw new MissingReference();
+  }
+  if (result.pick && result.firstJobId !== jobId) {
+    throw new InvalidTransition();
+  }
+  const readyIds = result.tries.flatMap(t => t.status === 'ready' ? [t.variantId] : []);
+  checkFiles(tx, project, readyIds);
+  if (readyIds.some(id => !findArtwork(tx, project, id))) {
+    throw new MissingReference();
+  }
+  if (result.pick) {
+    validatePickChoice(tx, project, result.firstJobId, result.pick.choice, jobId, result);
+    if (result.pick.replaces) {
+      validatePickChoice(tx, project, result.firstJobId, result.pick.replaces, jobId, result);
+    }
+  }
+}
+
 // Call in the worker's guarded publication transaction. A staged build may update previews.
 export function publishResult(tx: Transaction, project: string, jobId: string, input: JobResult) {
   requireJob(tx, project, jobId);
@@ -106,28 +157,9 @@ export function publishResult(tx: Transaction, project: string, jobId: string, i
     case 'split': checkFiles(tx, project, splitFiles(result.split)); break;
     case 'repair': checkFiles(tx, project, splitFiles(result.repaired)); break;
     case 'candidate': checkFiles(tx, project, [result.variantId]); break;
-    case 'tries': {
-      const first = requireJob(tx, project, result.firstJobId);
-      const firstPayload = JobPayload.parse(first.payload);
-      if (firstPayload.kind !== 'step' || firstPayload.step !== result.step) {
-        throw new MissingReference();
-      }
-      if (result.pick && result.firstJobId !== jobId) {
-        throw new InvalidTransition();
-      }
-      const readyIds = result.tries.flatMap(t => t.status === 'ready' ? [t.variantId] : []);
-      checkFiles(tx, project, readyIds);
-      if (readyIds.some(id => !findArtwork(tx, project, id))) {
-        throw new MissingReference();
-      }
-      if (result.pick?.choice.kind === 'try') {
-        checkFiles(tx, project, [result.pick.choice.variantId]);
-        if (!findArtwork(tx, project, result.pick.choice.variantId)) {
-          throw new MissingReference();
-        }
-      }
+    case 'tries':
+      validateTriesResult(tx, project, jobId, result);
       break;
-    }
   }
   tx.run(`INSERT INTO job_results(project, job, result) VALUES (?, ?, ?)
     ON CONFLICT(project, job) DO UPDATE SET result = excluded.result`, project, jobId, JSON.stringify(result));
@@ -214,7 +246,7 @@ export function submitJob(tx: Transaction, project: string, requestId: string, i
   }
   // Older retries and refinements could share a never-submitted approval's
   // request ID. Replay them above, but do not create new collisions.
-  if (['retryElement', 'refine', 'splitAgain', 'repairSplit'].includes(payload.kind) && tx.get(
+  if (['retryElement', 'refine', 'splitAgain', 'repairSplit', 'step'].includes(payload.kind) && tx.get(
     'SELECT 1 FROM concept_approvals WHERE project=? AND request=?', project, requestId,
   )) throw new InvalidTransition();
   switch (payload.kind) {

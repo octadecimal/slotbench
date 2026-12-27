@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { Dimensions, Id, Region, SymbolId } from '@slotbench/scene';
-import { OperationInput, Workflow } from './operations.ts';
+import { contains, Dimensions, Id, Region, SymbolId } from '@slotbench/scene';
+import { OperationInput, validOperation, Workflow } from './operations.ts';
 
 const nonEmptyText = z.string().trim().min(1).max(8192);
 const stepName = z.string().trim().min(1).max(128);
@@ -44,10 +44,13 @@ export const StepJob = z.strictObject({
   firstJobId: Id.optional(),
   workflow: Workflow,
   operation: OperationInput.shape.operation,
-  count: z.int().min(1).max(3).default(3),
+  count: z.literal(3).default(3),
   plan: GamePlan.optional(),
   areas: z.array(StepArea).min(1).optional(),
-});
+}).refine(({ operation }) => validOperation(operation), 'Operation lies outside the source')
+  .refine(({ operation, areas }) => !areas || !('dimensions' in operation)
+    || areas.every(area => contains(operation.dimensions, area.region)),
+  'Area lies outside the source');
 export type StepJob = z.infer<typeof StepJob>;
 
 export const TryMeasures = z.strictObject({

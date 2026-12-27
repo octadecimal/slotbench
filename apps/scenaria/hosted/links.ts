@@ -3,10 +3,12 @@ import { findArtwork, hasFile } from '../../../libs/scenaria/artwork/index.ts';
 import { conceptWorkflow } from '../../../libs/scenaria/concepts/index.ts';
 import { ConceptDraft } from '../../../libs/scenaria/contracts/concepts.ts';
 import { ConceptRequest, FrozenApproval, JobPayload, JobResult, ProjectEvent } from '../../../libs/scenaria/contracts/jobs.ts';
-import { requestMessage, savedRepairs, savedSplits } from '../../../libs/scenaria/jobs/index.ts';
+import {
+  MissingReference, requestMessage, savedRepairs, savedSplits, validateTriesResult,
+} from '../../../libs/scenaria/jobs/index.ts';
 import type { Snapshot } from '../../../libs/scenaria/persistence/src/index.ts';
 import { isEdgeLayer, isFillLayer, shownLayers, splitFiles } from '../../../libs/scenaria/splits/saved.ts';
-import { getJob, jobByRequest, type Job } from '../../../libs/scenaria/queue/index.ts';
+import { getJob, InvalidTransition, jobByRequest, type Job } from '../../../libs/scenaria/queue/index.ts';
 
 // Only fixed operator-facing messages belong here. Never include object keys,
 // IDs, paths, validation input or subprocess output.
@@ -19,41 +21,14 @@ export function validateResult(tx: Snapshot, project: string, result: JobResult,
     throw new RecoveryError('Build result revision missing from job project');
   }
   if (result.kind === 'tries') {
-    const first = getJob(tx, project, result.firstJobId);
-    const firstPayload = first && JobPayload.safeParse(first.payload).data;
-    if (!first || firstPayload?.kind !== 'step' || firstPayload.step !== result.step || firstPayload.firstJobId !== undefined) {
-      throw new RecoveryError('Tries result missing first step job');
-    }
-    const readyIds = result.tries.flatMap(t => t.status === 'ready' ? [t.variantId] : []);
-    if (readyIds.some(id => !hasFile(tx, project, id) || !findArtwork(tx, project, id))) {
-      throw new RecoveryError('Missing job output');
-    }
-    if (result.pick) {
-      if (job && job.id !== result.firstJobId) {
-        throw new RecoveryError('Pick stored on non-first step job');
+    if (!job) throw new RecoveryError('Tries result missing job context');
+    try {
+      validateTriesResult(tx, project, job.id, result);
+    } catch (error) {
+      if (error instanceof MissingReference || error instanceof InvalidTransition) {
+        throw new RecoveryError('Invalid tries result');
       }
-      if (result.pick.choice.kind === 'try') {
-        const { jobId: choiceJobId, variantId } = result.pick.choice;
-        const choiceJob = getJob(tx, project, choiceJobId);
-        const choicePayload = choiceJob && JobPayload.safeParse(choiceJob.payload).data;
-        if (!choiceJob || choicePayload?.kind !== 'step'
-          || (choiceJobId !== result.firstJobId && choicePayload.firstJobId !== result.firstJobId)
-          || !hasFile(tx, project, variantId) || !findArtwork(tx, project, variantId)) {
-          throw new RecoveryError('Picked try does not match its step');
-        }
-        const row = tx.get('SELECT result FROM job_results WHERE project=? AND job=?', project, choiceJobId);
-        const choiceResult = row ? JobResult.parse(JSON.parse(String(row.result))) : undefined;
-        if (!choiceResult || choiceResult.kind !== 'tries'
-          || !choiceResult.tries.some(t => t.status === 'ready' && t.variantId === variantId)) {
-          throw new RecoveryError('Picked try missing from job result');
-        }
-      }
-      if (result.pick.replaces?.kind === 'try') {
-        const { variantId } = result.pick.replaces;
-        if (!hasFile(tx, project, variantId) || !findArtwork(tx, project, variantId)) {
-          throw new RecoveryError('Replaced pick artwork missing');
-        }
-      }
+      throw error;
     }
     return;
   }
@@ -192,17 +167,32 @@ export function validateJournal(tx: Snapshot, projects: Index, revisions: Index)
       if (action.kind === 'repairSplit' && revisions.get(action.revisionId) !== project) {
         throw new RecoveryError('Chat artwork action outside its project');
       }
-      if ((action.kind === 'splitAgain' || action.kind === 'repairSplit' || action.kind === 'step') && !opening) {
+      if (action.kind === 'step') {
+        const payload = JobPayload.parse(job.payload);
+        if (!opening || payload.kind !== 'step' || payload.step !== action.step || payload.firstJobId !== action.firstJobId) {
+          throw new RecoveryError('Chat action does not match its job');
+        }
+      }
+      if ((action.kind === 'splitAgain' || action.kind === 'repairSplit') && !opening) {
         throw new RecoveryError('Chat action does not match its job');
       }
       if (action.kind === 'pickTry') {
         const first = getJob(tx, project, action.firstJobId);
         const firstPayload = first && JobPayload.safeParse(first.payload).data;
-        if (!first || firstPayload?.kind !== 'step' || firstPayload.firstJobId !== undefined) {
+        if (!first || event.jobId !== action.firstJobId || firstPayload?.kind !== 'step' || firstPayload.firstJobId !== undefined) {
           throw new RecoveryError('Chat pick action missing first step job');
         }
         if (action.choice.kind === 'try') {
-          if (!getJob(tx, project, action.choice.jobId) || !hasFile(tx, project, action.choice.variantId)) {
+          const { jobId: choiceJobId, variantId } = action.choice;
+          const choiceJob = getJob(tx, project, choiceJobId);
+          const choicePayload = choiceJob && JobPayload.safeParse(choiceJob.payload).data;
+          const row = choiceJob ? tx.get('SELECT result FROM job_results WHERE project=? AND job=?', project, choiceJob.id) : undefined;
+          const choiceResult = row ? JobResult.parse(JSON.parse(String(row.result))) : undefined;
+          if (!choiceJob || choicePayload?.kind !== 'step'
+            || (choicePayload.firstJobId ?? choiceJob.id) !== action.firstJobId
+            || !hasFile(tx, project, variantId) || !findArtwork(tx, project, variantId)
+            || !choiceResult || choiceResult.kind !== 'tries'
+            || !choiceResult.tries.some(t => t.status === 'ready' && t.variantId === variantId)) {
             throw new RecoveryError('Chat artwork action outside its project');
           }
         }

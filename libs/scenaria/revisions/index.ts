@@ -2,10 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { getArtwork } from '../artwork/index.ts';
-import { ApprovedBreakdown, BuiltScene, EventEnvelope, Id, WholeGameDisabled, type SceneDocument } from '../contracts/index.ts';
+import { ApprovedBreakdown, BuiltScene, EventEnvelope, Id, JobPayload, WholeGameDisabled, type SceneDocument } from '../contracts/index.ts';
 import { savedRepairs, savedSplits } from '../jobs/index.ts';
 import { appendEvent, latestSequence, type Snapshot, type Transaction } from '../persistence/src/index.ts';
 import { ownedProject, type Project } from '../projects/index.ts';
+import { getJob } from '../queue/index.ts';
 import {
   applyEdit, Edit, EditCommand, initializeFromPieces as applyInitializeFromPieces, InitializeFromPieces,
   initializeScene, InitializeScene, isWholeGameEdit, lastShown, LockError, SceneConflict,
@@ -298,6 +299,17 @@ export function initializeFromPieces(tx: Transaction, scope: Scope, input: Initi
   if (prior) return prior.result;
   if (!options?.wholeGame) throw new WholeGameDisabled('wholeGame is disabled');
   if (hasScene(tx, project)) throw new RevisionConflict(load(tx, project));
+  const conceptJob = getJob(tx, projectId, command.conceptJobId);
+  const conceptPayload = conceptJob && JobPayload.safeParse(conceptJob.payload).data;
+  if (!conceptJob || conceptPayload?.kind !== 'step'
+    || (conceptPayload.plan && !isDeepStrictEqual(conceptPayload.plan, command.plan))) {
+    throw new RevisionMissing();
+  }
+  for (const piece of command.pieces) {
+    const stepJob = getJob(tx, projectId, piece.stepJobId);
+    const stepPayload = stepJob && JobPayload.safeParse(stepJob.payload).data;
+    if (!stepJob || stepPayload?.kind !== 'step') throw new RevisionMissing();
+  }
   const { scene, commandId, actor } = applyInitializeFromPieces({ state: 'unbuilt', projectId, sceneId },
     command, { actor: 'director', revisionId: randomUUID() });
   return commit(tx, project, scope, request, { scene }, { actor, commandId, kind: 'prompt', promptId, changes: [] });

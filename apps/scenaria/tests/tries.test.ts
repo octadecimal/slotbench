@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { hash } from '@node-rs/argon2';
 import sharp from 'sharp';
+import { z } from 'zod';
 import { artworkStore } from '../../../libs/scenaria/artwork/index.ts';
 import {
   BuiltScene, GamePlan, JobPayload, JobResult, StepJob, TriesResult,
@@ -17,10 +19,13 @@ import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { createProject, insertAccount, projectMigrations } from '../../../libs/scenaria/projects/index.ts';
 import { ProviderError } from '../../../libs/scenaria/provider/index.ts';
 import { controlJob, getJob } from '../../../libs/scenaria/queue/index.ts';
-import { initializeFromPieces, openScene, WholeGameDisabled } from '../../../libs/scenaria/revisions/index.ts';
+import { initializeFromPieces, openScene, RevisionMissing, WholeGameDisabled } from '../../../libs/scenaria/revisions/index.ts';
+import 'tsx/esm';
 import { backupPoint, RecoveryError, restorePoint, validateInventory, type PrivateStore } from '../hosted/recovery.ts';
 import { creativeWorker } from '../worker/creative.ts';
 import { runTurn } from '../worker/runner.ts';
+
+const { createApi } = await import('../api/http.ts');
 
 function setupDb(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'scenaria-tries-'));
@@ -151,6 +156,7 @@ function fakeProvider(
           }),
         };
       }
+      const isVariantOp = input.operation.kind === 'extract' || input.operation.kind === 'regenerate' || input.operation.kind === 'refine';
       return {
         requestId: input.requestId,
         dimensions,
@@ -164,6 +170,16 @@ function fakeProvider(
           processing: 'test',
           ...(input.seed !== undefined && { seed: input.seed }),
           settings: {},
+          ...(isVariantOp && 'region' in input.operation && {
+            lighting: 'test',
+            lightingClearance: 'clear' as const,
+            variant: {
+              crop: { source: input.operation.dimensions, region: input.operation.region, output: dimensions },
+              unmasked: new Uint8Array(out.rgba),
+              alpha: new Uint8Array(dimensions.width * dimensions.height).fill(255),
+              effects: { shadow: new Uint8Array(out.rgba.length), glow: new Uint8Array(out.rgba.length) },
+            },
+          }),
         },
       };
     },
@@ -184,6 +200,25 @@ void test('all specified record shapes validate and reject invalid inputs', () =
   const stepPayload = JobPayload.parse(conceptStepInput());
   assert.equal(stepPayload.kind, 'step');
   assert.equal(stepPayload.count, 3);
+
+  // Rejects non-3 count, out-of-bounds operation, and out-of-bounds area.
+  assert.throws(() => StepJob.parse({ ...conceptStepInput(), count: 1 }));
+  assert.throws(() => StepJob.parse({
+    kind: 'step',
+    step: 'empty-bg',
+    workflow: { id: 'flux-empty', version: 'v1' },
+    operation: {
+      kind: 'inpaint',
+      sourceId: 'src-1',
+      dimensions: { width: 32, height: 32 },
+      regions: [{ x: 20, y: 20, width: 20, height: 20 }],
+      prompt: 'out of bounds',
+    },
+  }));
+  assert.throws(() => StepJob.parse({
+    ...conceptStepInput(),
+    areas: [{ id: 'bad', name: 'Bad', region: { x: 40, y: 40, width: 32, height: 32 } }],
+  }));
 
   const result = JobResult.parse({
     kind: 'tries',
@@ -406,7 +441,6 @@ void test('inpaint step measures outsideChange and hardlyChanged', async t => {
       regions: [{ x: 8, y: 8, width: 16, height: 16 }],
       prompt: 'empty background',
     },
-    count: 1,
   });
   const job = db.write(tx => submitJob(tx, projectId, 'req-measure', stepInput, null, undefined, { wholeGame: true }));
   const worker = creativeWorker(db, artRoot, { wholeGame: true });
@@ -419,6 +453,44 @@ void test('inpaint step measures outsideChange and hardlyChanged', async t => {
   assert.equal(t1.status, 'ready');
   assert.equal(t1.measures.hardlyChanged, true);
   assert.equal(t1.measures.outsideChange, 0);
+});
+
+void test('cropped extract step keeps region-sized output dimensions', async t => {
+  const { db, artRoot, projectId } = setupDb(t);
+  const store = artworkStore(db, artRoot);
+  const srcId = randomUUID();
+  const { png: srcPng } = await pngWithWorkflowChunk(64, 64, [100, 120, 140, 255], 'src');
+  await store.publish(projectId, {
+    variant: {
+      id: srcId, assetId: srcId, sourceId: srcId, pivot: { x: 32, y: 32 },
+      crop: { source: { width: 64, height: 64 }, region: { x: 0, y: 0, width: 64, height: 64 }, output: { width: 64, height: 64 } },
+    },
+    prompt: 'source', provider: 'comfyui', model: 'test', workflow: { id: 'flux-concept', version: 'v1' },
+    settings: {}, references: [], derivatives: [],
+  }, [{ id: srcId, bytes: srcPng }]);
+
+  const extractStep = StepJob.parse({
+    kind: 'step',
+    step: 'cut-prop',
+    workflow: { id: 'biref-cut', version: 'v4' },
+    operation: {
+      kind: 'extract',
+      sourceId: srcId,
+      dimensions: { width: 64, height: 64 },
+      region: { x: 8, y: 8, width: 24, height: 32 },
+    },
+  });
+  const job = db.write(tx => submitJob(tx, projectId, 'req-extract', extractStep, null, undefined, { wholeGame: true }));
+  const worker = creativeWorker(db, artRoot, { wholeGame: true });
+  const provider = fakeProvider(async () => {
+    const out = await pngWithWorkflowChunk(24, 32, [200, 100, 50, 255], 'crop');
+    return { ...out, dimensions: { width: 24, height: 32 } };
+  });
+  for (let i = 0; i < 3; i++) assert.equal(await runTurn(db, provider, worker.handler), true);
+  const view = db.read(tx => readJob(tx, projectId, job.id));
+  assert.equal(view.state, 'completed');
+  assert.equal(view.result?.kind, 'tries');
+  assert.deepEqual(view.result.tries.map(x => x.status), ['ready', 'ready', 'ready']);
 });
 
 void test('backup and recovery check tries, pick, first job, and name a missing picture', async t => {
@@ -465,26 +537,47 @@ void test('backup and recovery check tries, pick, first job, and name a missing 
           safeArea: { x: 0, y: 0, width: 64, height: 64 },
           placements: {
             bg: { position: { x: 0, y: 0 }, scaleX: 1, scaleY: 1, rotation: 0, opacity: 1, visible: true },
+            prop1: { position: { x: 10, y: 10 }, scaleX: 1, scaleY: 1, rotation: 0, opacity: 1, visible: true },
+            prop1Art: { position: { x: 0, y: 0 }, scaleX: 1, scaleY: 1, rotation: 0, opacity: 1, visible: true },
+            prop1Shadow: { position: { x: 12, y: 12 }, scaleX: 1, scaleY: 1, rotation: 0, opacity: 0.6, visible: true },
+            prop1Glow: { position: { x: 10, y: 10 }, scaleX: 1, scaleY: 1, rotation: 0, opacity: 0.8, visible: true },
             reels: { position: { x: 0, y: 0 }, scaleX: 1, scaleY: 1, rotation: 0, opacity: 1, visible: true },
           },
         },
       },
       grid: { columns: 5, rows: 3, opening: { x: 8, y: 8, width: 48, height: 48 }, symbols: Array(15).fill('sun') },
       hierarchy: {
-        roots: ['bg', 'reels'],
+        roots: ['bg', 'prop1Shadow', 'prop1', 'reels'],
         elements: [
           { kind: 'background', id: 'bg', name: 'Background', assetId: pickedTry.variantId, variantId: pickedTry.variantId },
+          { kind: 'shadow', id: 'prop1Shadow', name: 'Prop Shadow', tint: '#000000', assetId: pickedTry.variantId, variantId: pickedTry.variantId, castBy: 'prop1' },
+          { kind: 'prop', id: 'prop1', name: 'Lantern', children: ['prop1Art', 'prop1Glow'], assetId: pickedTry.variantId, variantId: pickedTry.variantId },
+          { kind: 'artwork', id: 'prop1Art', name: 'Lantern Art' },
+          { kind: 'glow', id: 'prop1Glow', name: 'Lantern Glow', tint: '#ffaa00', assetId: pickedTry.variantId, variantId: pickedTry.variantId },
           { kind: 'reels', id: 'reels', name: 'Reels' },
         ],
       },
       variants: [{ id: pickedTry.variantId, assetId: pickedTry.variantId, sourceId: pickedTry.variantId, pivot: { x: 32, y: 32 }, crop: { source: { width: 64, height: 64 }, region: { x: 0, y: 0, width: 64, height: 64 }, output: { width: 64, height: 64 } } }],
     });
+    // Missing conceptJobId or stepJobId is refused.
+    assert.throws(() => initializeFromPieces(tx, { ownerId, projectId }, {
+      type: 'InitializeFromPieces',
+      commandId: 'init-bad',
+      conceptJobId: 'missing-job',
+      plan: samplePlan,
+      pieces: [{ elementId: 'bg', variantId: pickedTry.variantId, stepJobId: secondJob.id }],
+      document: doc,
+    }, firstJob.id, { wholeGame: true }), RevisionMissing);
+
     initializeFromPieces(tx, { ownerId, projectId }, {
       type: 'InitializeFromPieces',
       commandId: 'init-pieces-1',
       conceptJobId: firstJob.id,
       plan: samplePlan,
-      pieces: [{ elementId: 'bg', variantId: pickedTry.variantId, stepJobId: secondJob.id }],
+      pieces: [
+        { elementId: 'bg', variantId: pickedTry.variantId, stepJobId: secondJob.id },
+        { elementId: 'prop1', variantId: pickedTry.variantId, stepJobId: secondJob.id },
+      ],
       document: doc,
     }, firstJob.id, { wholeGame: true });
   });
@@ -501,6 +594,16 @@ void test('backup and recovery check tries, pick, first job, and name a missing 
   });
   assert.equal(restoredDb.read(tx => openScene(tx, { ownerId, projectId }).scene.state), 'built');
 
+  // Stale checkpoint differing from published tries fails validateInventory.
+  const savedSecond = db.read(tx => getJob(tx, projectId, secondJob.id)!);
+  db.write(tx => {
+    tx.run('UPDATE worker_jobs SET job = json_set(job, \'$.checkpoint\', json(\'{"tries":[]}\')) WHERE id=?', secondJob.id);
+  });
+  assert.throws(() => validateInventory(db), RecoveryError);
+  db.write(tx => {
+    tx.run('UPDATE worker_jobs SET job = ? WHERE id=?', JSON.stringify(savedSecond), secondJob.id);
+  });
+
   // Missing picture on an unpicked try (not in scene) fails backup/inventory with RecoveryError.
   const unpickedTry = secondView.result.tries[1]!;
   assert.equal(unpickedTry.status, 'ready');
@@ -508,6 +611,91 @@ void test('backup and recovery check tries, pick, first job, and name a missing 
     tx.run('DELETE FROM artwork_variants WHERE project=? AND id=?', projectId, unpickedTry.variantId);
   });
   assert.throws(() => validateInventory(db), RecoveryError);
+});
+
+void test('step job cannot reuse unsubmitted approval requestId and disabled API blocks retry/resume while allowing cancel/dismiss', async t => {
+  const { db, artRoot, ownerId, projectId } = setupDb(t);
+
+  // Reserved approval request-ID collision guard.
+  db.write(tx => {
+    const cid = randomUUID();
+    tx.run('INSERT INTO artwork_files VALUES (?, ?, ?, 0, \'png\', 64, 64, ?)',
+      projectId, cid, randomUUID(), '0'.repeat(64));
+    tx.run('INSERT INTO artwork_variants VALUES (?, ?, ?)', projectId, cid, JSON.stringify({
+      variant: { id: cid, assetId: cid, sourceId: cid, pivot: { x: 0, y: 0 }, crop: { source: { width: 64, height: 64 }, region: { x: 0, y: 0, width: 64, height: 64 }, output: { width: 64, height: 64 } } },
+      prompt: 'p', provider: 'comfyui', model: 'm', workflow: { id: 'flux-concept', version: 'v1' }, settings: {}, references: [], derivatives: [],
+    }));
+    tx.run('INSERT INTO concept_drafts VALUES (?, ?, ?)', projectId, cid, JSON.stringify({
+      jobId: 'legacy-j', references: [], uncertain: [],
+      plan: { projectId, sceneId: 's', conceptId: cid, source: { width: 64, height: 64 }, approvalId: 'a1', planRevision: 1, grid: { opening: { x: 8, y: 8, width: 48, height: 48 }, columns: 5, rows: 3, symbols: Array(15).fill('sun') }, roots: ['bg', 'reels'], elements: [{ id: 'bg', name: 'Bg', kind: 'background', region: { x: 0, y: 0, width: 64, height: 64 } }, { id: 'reels', name: 'Reels' }] },
+    }));
+    tx.run('INSERT INTO concept_approvals VALUES (?, ?, ?, ?, ?, NULL, 0)',
+      'a1', projectId, cid, 'reserved-approval-req', JSON.stringify({ kind: 'build', approval: { projectId, sceneId: 's', approvalId: 'a1', planRevision: 1, conceptId: cid, source: { width: 64, height: 64 }, grid: { opening: { x: 8, y: 8, width: 48, height: 48 }, columns: 5, rows: 3, symbols: Array(15).fill('sun') }, roots: ['bg', 'reels'], elements: [{ id: 'bg', name: 'Bg', kind: 'background', region: { x: 0, y: 0, width: 64, height: 64 } }, { id: 'reels', name: 'Reels' }] }, references: [] }));
+  });
+  assert.throws(
+    () => db.write(tx => submitJob(tx, projectId, 'reserved-approval-req', conceptStepInput(), null, undefined, { wholeGame: true })),
+  );
+
+  // Disabled API refuses retry/resume on step jobs, allows cancel/dismiss.
+  const pwHash = await hash('test');
+  db.write(tx => tx.run('UPDATE accounts SET password_hash = ? WHERE id = ?', pwHash, ownerId));
+  const pausedStep = db.write(tx => {
+    const j = submitJob(tx, projectId, 'req-paused-step', conceptStepInput(), null, undefined, { wholeGame: true });
+    return controlJob(tx, projectId, j.id, { kind: 'pause' });
+  });
+  const interruptedStep = db.write(tx => {
+    const j = submitJob(tx, projectId, 'req-int-step', conceptStepInput(), null, undefined, { wholeGame: true });
+    tx.run('UPDATE worker_jobs SET job = json_set(job, \'$.state\', \'interrupted\') WHERE id=?', j.id);
+    return j;
+  });
+  const api = await createApi({
+    db,
+    origin: 'http://127.0.0.1:3000',
+    key: randomBytes(32),
+    artworkRoot: artRoot,
+    wholeGame: false,
+  });
+  t.after(() => api.close());
+  const csrfSchema = z.object({ csrfToken: z.string() });
+  const sessionRes = await api.inject({ method: 'GET', url: '/session' });
+  const guestCsrf = csrfSchema.parse(sessionRes.json()).csrfToken;
+  const guestCookie = sessionRes.headers['set-cookie'];
+  const guestCookieHeader = Array.isArray(guestCookie) ? guestCookie.map(c => c.split(';')[0]).join('; ') : String(guestCookie).split(';')[0]!;
+  const signInRes = await api.inject({
+    method: 'POST',
+    url: '/session',
+    headers: { origin: 'http://127.0.0.1:3000', 'x-csrf-token': guestCsrf, cookie: guestCookieHeader },
+    payload: { username: 'artist', password: 'test' },
+  });
+  assert.equal(signInRes.statusCode, 200);
+  const authedCsrf = csrfSchema.parse(signInRes.json()).csrfToken;
+  const authedCookie = signInRes.headers['set-cookie'];
+  const authedCookieHeader = Array.isArray(authedCookie) ? authedCookie.map(c => c.split(';')[0]).join('; ') : String(authedCookie).split(';')[0]!;
+  const headers = { origin: 'http://127.0.0.1:3000', 'x-csrf-token': authedCsrf, cookie: authedCookieHeader };
+
+  const resumeRes = await api.inject({
+    method: 'POST', url: `/projects/${projectId}/jobs/${pausedStep.id}/control`,
+    headers, payload: { kind: 'resume' },
+  });
+  assert.equal(resumeRes.statusCode, 403);
+
+  const retryRes = await api.inject({
+    method: 'POST', url: `/projects/${projectId}/jobs/${interruptedStep.id}/control`,
+    headers, payload: { kind: 'retry', attempt: 1, acknowledged: true },
+  });
+  assert.equal(retryRes.statusCode, 403);
+
+  const cancelRes = await api.inject({
+    method: 'POST', url: `/projects/${projectId}/jobs/${pausedStep.id}/control`,
+    headers, payload: { kind: 'cancel' },
+  });
+  assert.equal(cancelRes.statusCode, 200);
+
+  const dismissRes = await api.inject({
+    method: 'POST', url: `/projects/${projectId}/jobs/${interruptedStep.id}/control`,
+    headers, payload: { kind: 'dismiss', attempt: 1 },
+  });
+  assert.equal(dismissRes.statusCode, 200);
 });
 
 void test('today concept jobs are still stored and retried up to 3 attempts on rejection', async t => {

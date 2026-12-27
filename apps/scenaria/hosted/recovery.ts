@@ -7,12 +7,14 @@ import { isDeepStrictEqual } from 'node:util';
 import { backup, DatabaseSync } from 'node:sqlite';
 import sharp from 'sharp';
 import { z } from 'zod';
-import { artworkStore, getArtwork, hasFile } from '../../../libs/scenaria/artwork/index.ts';
+import { artworkStore, findArtwork, getArtwork, hasFile } from '../../../libs/scenaria/artwork/index.ts';
 import { JobPayload, JobResult } from '../../../libs/scenaria/contracts/jobs.ts';
 import { appMigrations } from '../../../libs/scenaria/migrations/index.ts';
 import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { controlJob, getJob, settle } from '../../../libs/scenaria/queue/index.ts';
 import { openRevision, validateHistory } from '../../../libs/scenaria/revisions/index.ts';
+import { InitializeFromPieces } from '../../../libs/scenaria/scene/index.ts';
+import { parseTriesCheckpoint } from '../../../libs/scenaria/tries/index.ts';
 import { RecoveryError, validateConcepts, validateJournal, validateRepair, validateResult } from './links.ts';
 import { validateRefinements } from './refinements.ts';
 export { RecoveryError } from './links.ts';
@@ -105,11 +107,40 @@ export function validateInventory(db: ReturnType<typeof openDatabase>) {
           throw new RecoveryError('Retry job has no matching issue report');
         }
       }
-      if (payload?.kind === 'step' && payload.firstJobId) {
-        const first = getJob(tx, project, payload.firstJobId);
-        const firstPayload = first && JobPayload.safeParse(first.payload).data;
-        if (!first || firstPayload?.kind !== 'step' || firstPayload.step !== payload.step || firstPayload.firstJobId !== undefined) {
-          throw new RecoveryError('Step job missing first job in project');
+      if (payload?.kind === 'step') {
+        if (payload.firstJobId) {
+          const first = getJob(tx, project, payload.firstJobId);
+          const firstPayload = first && JobPayload.safeParse(first.payload).data;
+          if (!first || firstPayload?.kind !== 'step' || firstPayload.step !== payload.step || firstPayload.firstJobId !== undefined) {
+            throw new RecoveryError('Step job missing first job in project');
+          }
+        }
+        let tries;
+        try {
+          tries = parseTriesCheckpoint(job.checkpoint).tries;
+        } catch {
+          throw new RecoveryError('Invalid step checkpoint');
+        }
+        if (tries.length > payload.count
+          || tries.some((entry, index) => entry.index !== index + 1)
+          || Math.abs(job.progress - (tries.length / payload.count)) > 1e-9
+          || (job.state === 'completed') !== (tries.length === payload.count)) {
+          throw new RecoveryError('Inconsistent step checkpoint progress');
+        }
+        for (const entry of tries) {
+          if (entry.status === 'ready' && (!hasFile(tx, project, entry.variantId) || !findArtwork(tx, project, entry.variantId))) {
+            throw new RecoveryError('Missing checkpoint try artwork');
+          }
+        }
+        const resultRow = tx.get('SELECT result FROM job_results WHERE project=? AND job=?', project, job.id);
+        if (tries.length === 0) {
+          if (resultRow) throw new RecoveryError('Unexpected result for empty step checkpoint');
+        } else {
+          if (!resultRow) throw new RecoveryError('Missing result for step checkpoint');
+          const result = JobResult.parse(JSON.parse(String(resultRow.result)));
+          if (result.kind !== 'tries' || !isDeepStrictEqual(result.tries, tries)) {
+            throw new RecoveryError('Step checkpoint differs from published tries');
+          }
         }
       }
       const links = payload?.kind === 'concept' ? payload.references
@@ -133,6 +164,24 @@ export function validateInventory(db: ReturnType<typeof openDatabase>) {
     validateConcepts(tx, projects);
     validateJournal(tx, projects, revisions);
     validateRefinements(tx);
+    for (const row of tx.all(`SELECT s.project_id AS project, r.request FROM scene_receipts r
+      JOIN scenes s ON s.id=r.scene WHERE r.request ->> '$.command.type' = 'InitializeFromPieces'`)) {
+      const project = String(row.project);
+      const parsed = z.strictObject({ command: InitializeFromPieces, promptId: z.string() }).parse(JSON.parse(String(row.request)));
+      const conceptJob = getJob(tx, project, parsed.command.conceptJobId);
+      const conceptPayload = conceptJob && JobPayload.safeParse(conceptJob.payload).data;
+      if (!conceptJob || conceptPayload?.kind !== 'step'
+        || (conceptPayload.plan && !isDeepStrictEqual(conceptPayload.plan, parsed.command.plan))) {
+        throw new RecoveryError('Piece initialization missing concept step job');
+      }
+      for (const piece of parsed.command.pieces) {
+        const stepJob = getJob(tx, project, piece.stepJobId);
+        const stepPayload = stepJob && JobPayload.safeParse(stepJob.payload).data;
+        if (!stepJob || stepPayload?.kind !== 'step') {
+          throw new RecoveryError('Piece initialization missing step job');
+        }
+      }
+    }
     return files;
   });
 }
