@@ -33,16 +33,11 @@ export {
   type ImageHostRequirements,
   type ImageHostResult,
   type ImageHostStatus,
+  type ImageHostUpload,
   type ImageSize,
   type ReportImageHostProgress,
   type ValidatedOutputSpec,
   type ValidatedRequirements,
   type ValidatedUpload,
 } from "./types.js";
-export {
-  decodePicture,
-  defineImageHostJob,
-  readImageHeaderSize,
-  validateOrigin,
-  validateRequirements,
-} from "./validation.js";
+export { defineImageHostJob } from "./validation.js";

@@ -19,6 +19,8 @@ export const IMAGE_HOST_LIMITS = Object.freeze({
   maxTotalUploadBytes: 64 * 1024 * 1024,
   /** Maximum JSON reply size for control, history, and standard node info calls (512 KiB). */
   maxJsonBytes: 512 * 1024,
+  /** Maximum UTF-8 JSON byte size of one submitted graph (448 KiB), leaving 64 KiB for the history envelope. */
+  maxGraphJsonBytes: 448 * 1024,
   /** Maximum JSON reply size for LoadImage discovery, which enumerates input files (16 MiB). */
   loadImageInfoBytes: 16 * 1024 * 1024,
   /** Maximum job timeout ceiling (15 minutes). */
@@ -86,6 +88,8 @@ export interface ImageHostMenuCheck {
 export interface ImageHostModelFile {
   readonly folder: string;
   readonly file: string;
+  /** When set, the folder is queried only if this node class exists on the host. */
+  readonly node?: string;
 }
 
 export interface ImageHostRequirements {
@@ -185,6 +189,10 @@ export interface ImageHost {
     requirements: ImageHostRequirements,
     signal?: AbortSignal,
   ): Promise<ImageHostStatus>;
+  /**
+   * Submit a validated job once and return its verified output pictures.
+   * Does not query `job.requirements`; call `checkDependencies` or `probe` first when preflight is needed.
+   */
   run(
     job: ImageHostJob,
     signal: AbortSignal,

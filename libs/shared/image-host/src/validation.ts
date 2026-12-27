@@ -98,6 +98,7 @@ const MenuCheckSchema = z.strictObject({
 const ModelFileSchema = z.strictObject({
   folder: SafeFolder,
   file: SafeModelFile,
+  node: SafeNodeClass.optional(),
 });
 
 const RequirementsSchema = z.strictObject({
@@ -168,7 +169,8 @@ const GraphNodeSchema = z.strictObject({
 export function validateOrigin(endpoint: string): URL {
   if (
     typeof endpoint !== "string" ||
-    !/^https?:\/\/[^/?#@\s]+\/?$/i.test(endpoint)
+    endpoint.includes("\\") ||
+    !/^https?:\/\/[^/?#@\\\s]+\/?$/i.test(endpoint)
   ) {
     throw new ImageHostError("failed", "Expected a trusted image host origin");
   }
@@ -226,10 +228,16 @@ export function validateRequirements(
       kind: check.kind ?? ("file" as const),
     };
   });
-  const modelFiles = (parsed.data.modelFiles ?? []).map((entry) => ({
-    folder: entry.folder,
-    file: entry.file,
-  }));
+  const modelFiles = (parsed.data.modelFiles ?? []).map((entry) => {
+    if (entry.node !== undefined && !nodeSet.has(entry.node)) {
+      throw new ImageHostError("failed", "Invalid workflow requirements");
+    }
+    return {
+      folder: entry.folder,
+      file: entry.file,
+      ...(entry.node !== undefined ? { node: entry.node } : {}),
+    };
+  });
   return Object.freeze({
     nodes: Object.freeze(nodes),
     menuChecks: Object.freeze(menuChecks),
@@ -278,6 +286,24 @@ export function readImageHeaderSize(
     bytes[15]!,
   );
   if (chunk === "VP8X") {
+    if (view.getUint32(16, true) !== 10) return undefined;
+    // Bit 1 (0x02) of VP8X flags marks animated WebP; refuse animated containers.
+    if ((bytes[20]! & 0x02) !== 0) return undefined;
+    // Also scan top-level RIFF chunks to reject ANIM/ANMF chunks even if flags omit 0x02.
+    let offset = 12;
+    while (offset + 8 <= bytes.byteLength) {
+      const fourcc = String.fromCharCode(
+        bytes[offset]!,
+        bytes[offset + 1]!,
+        bytes[offset + 2]!,
+        bytes[offset + 3]!,
+      );
+      if (fourcc === "ANIM" || fourcc === "ANMF") return undefined;
+      const chunkSize = view.getUint32(offset + 4, true);
+      const next = offset + 8 + chunkSize + (chunkSize & 1);
+      if (next <= offset) return undefined;
+      offset = next;
+    }
     const width = 1 + (bytes[24]! | (bytes[25]! << 8) | (bytes[26]! << 16));
     const height = 1 + (bytes[27]! | (bytes[28]! << 8) | (bytes[29]! << 16));
     return width > 0 && height > 0 ? { width, height } : undefined;
@@ -383,6 +409,17 @@ export function validateGraph(
   }
   if (samplerNode !== undefined && !Object.hasOwn(validated, samplerNode)) {
     throw new ImageHostError("failed", "Sampler node missing from graph");
+  }
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(validated);
+  } catch {
+    throw new ImageHostError("failed", "Invalid workflow graph");
+  }
+  if (
+    Buffer.byteLength(serialized, "utf8") > IMAGE_HOST_LIMITS.maxGraphJsonBytes
+  ) {
+    throw new ImageHostError("failed", "Workflow graph exceeds size limit");
   }
   return validated;
 }

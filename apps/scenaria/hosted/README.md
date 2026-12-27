@@ -6,7 +6,7 @@ R2 access need separate authorization.
 
 ## Rehearse with synthetic data
 
-1. On Node 24.10+ with dependencies installed, run `npm run build:scene` and
+1. On Node 24.10+ with dependencies installed, run `npm run build:libs` and
    `node --test tests/hosted.test.ts tests/hosting-policy.test.ts tests/recovery-*.test.ts`
    in `apps/scenaria`. A worker
    connection publishes a scene and job result. An in-memory private object

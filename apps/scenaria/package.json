@@ -5,6 +5,7 @@
   "scripts": {
     "build:scene": "tsc -p ../../libs/shared/scene/tsconfig.build.json",
     "build:image-host": "tsc -p ../../libs/shared/image-host/tsconfig.build.json",
+    "build:libs": "tsc -p ../../libs/shared/scene/tsconfig.build.json && tsc -p ../../libs/shared/image-host/tsconfig.build.json",
     "lint": "tsc -p ../../libs/shared/scene/tsconfig.build.json && tsc -p ../../libs/shared/image-host/tsconfig.build.json && cd ../.. && eslint --config apps/scenaria/eslint.config.mjs --max-warnings 0 apps/scenaria libs/scenaria",
     "typecheck": "tsc -p ../../libs/shared/scene/tsconfig.build.json && tsc -p ../../libs/shared/image-host/tsconfig.build.json && tsc --noEmit",
     "test": "tsc -p ../../libs/shared/scene/tsconfig.build.json && tsc -p ../../libs/shared/image-host/tsconfig.build.json && node --test \"{api,hosted,studio,worker,tests,tools}/**/*.test.{ts,mjs}\" \"../../libs/scenaria/**/*.test.{ts,mjs}\"",

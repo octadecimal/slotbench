@@ -276,6 +276,7 @@ export function createImageHost(
       : deadline;
 
     const missingFiles = new Set<string>();
+    const presentNodes = new Set<string>();
     let missingNode = false;
 
     async function catalog(path: string, limit?: number) {
@@ -312,6 +313,7 @@ export function createImageHost(
           missingNode = true;
           continue;
         }
+        presentNodes.add(name);
         const { required } = info.data.input;
         for (const check of requirements.menuChecks) {
           if (check.node !== name) continue;
@@ -326,7 +328,8 @@ export function createImageHost(
       }
 
       const filesByFolder = new Map<string, string[]>();
-      for (const { folder, file } of requirements.modelFiles) {
+      for (const { folder, file, node } of requirements.modelFiles) {
+        if (node !== undefined && !presentNodes.has(node)) continue;
         let entries = filesByFolder.get(folder);
         if (!entries) {
           entries = z
@@ -356,6 +359,7 @@ export function createImageHost(
     return (await checkDependencies(requirements, cancellation)).status;
   }
 
+  // Does not query `job.requirements`; callers must call `checkDependencies` or `probe` first.
   async function run(
     job: ImageHostJob,
     cancellation: AbortSignal,
@@ -392,15 +396,8 @@ export function createImageHost(
           method: "POST",
           body,
           signal,
-          redirect: "manual",
+          redirect: "error",
         });
-        if (response.status >= 300 && response.status < 400) {
-          await response.body?.cancel();
-          throw new ImageHostError(
-            "failed",
-            "Upload rejected before submission",
-          );
-        }
         if (!response.ok) {
           await response.body?.cancel();
           const transient =
@@ -493,7 +490,7 @@ export function createImageHost(
       };
     } catch (error) {
       cancellation.throwIfAborted();
-      if (signal.aborted && dispatched) {
+      if (signal.aborted && (dispatched || job.timeoutMs !== undefined)) {
         throw new ImageHostError("interrupted", "Workflow request timed out");
       }
       if (!dispatched) {

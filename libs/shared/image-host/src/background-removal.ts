@@ -23,7 +23,11 @@ export const BACKGROUND_REMOVAL_FILES: readonly ImageHostModelFile[] =
       "BiRefNet_config.py",
       "config.json",
     ].map((name) =>
-      Object.freeze({ folder: "rmbg", file: `BiRefNet/${name}` }),
+      Object.freeze({
+        folder: "rmbg",
+        file: `BiRefNet/${name}`,
+        node: "BiRefNetRMBG",
+      }),
     ),
   );
 
@@ -147,6 +151,22 @@ export async function removeBackground(
     input.rgba.byteLength !== width * height * 4
   ) {
     throw new ImageHostError("failed", "Invalid background removal input");
+  }
+  // A menu option alone can trigger an unwanted model download on the host.
+  const deps = await host.checkDependencies(
+    backgroundRemovalRequirements,
+    signal,
+  );
+  if (deps.status === "missing_dependency") {
+    throw new ImageHostError(
+      "missing_dependency",
+      deps.missingFiles.length > 0
+        ? `Missing model files: ${deps.missingFiles.join(", ")}`
+        : "Background removal dependencies unavailable",
+    );
+  }
+  if (deps.status !== "ready") {
+    throw new ImageHostError("unavailable", "Image host unavailable");
   }
   const png = await sharp(input.rgba, {
     raw: { width, height, channels: 4 },

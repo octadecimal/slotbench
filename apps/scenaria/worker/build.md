@@ -254,7 +254,7 @@ artist inspects the result and observes the current locks at Apply.
 
 ## Synthetic verification
 
-In `apps/scenaria`, run `npm run build:scene` and
+In `apps/scenaria`, run `npm run build:libs` and
 `node --test tests/build.test.ts tests/split-build.test.ts tests/split-stops.test.ts tests/split-repair.test.ts tests/split-fill.test.ts tests/layer-publication.test.ts`
 with Node 24. To save the concept, registered composition, edited
 composition and review JSON, set `SCENARIA_BUILD_PROOF` to an existing

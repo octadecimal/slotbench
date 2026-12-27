@@ -51,12 +51,12 @@ five minutes, with a five-second probe and a bounded native decode.
 
 ## Verification
 
-In `apps/scenaria`, run `npm run build:scene` and
+In `apps/scenaria`, run `npm run build:libs` and
 `node --test tests/provider/concept.test.ts`.
 The tests use only a loopback HTTP double and synthetic pixels.
 
 On an authorized machine outside CI, set `SCENARIA_COMFY_ORIGIN` in the
-process environment, run `npm run build:scene`, and run
+process environment, run `npm run build:libs`, and run
 `node ../../libs/scenaria/provider/smoke.ts` once. It checks
 for an idle queue, submits an original tea-garden prompt, verifies the
 record and prints the temporary PNG location. Inspect the blue teapot,
@@ -142,7 +142,7 @@ generated RGB share the planned dimensions. No regional mask is applied.
 
 Both probes check the selected method's loader menus and file inventories.
 Missing dependencies, including discovery HTTP 404s, block before upload.
-Transient discovery outages wait. Run `npm run build:scene` and
+Transient discovery outages wait. Run `npm run build:libs` and
 `node --test tests/provider/redesign.test.ts` for the synthetic HTTP
 and queue checks. These checks do not assess image quality.
 
@@ -427,7 +427,7 @@ version and clearance. Frames carry neither field.
 Prompt edits can change ornament and silhouette while
 preserving unwanted colors. Compare candidates before applying them.
 
-Run `npm run build:scene` and
+Run `npm run build:libs` and
 `node --test ../../libs/scenaria/provider/tests/*.test.ts` offline. See the
 [engineering runs](layer-proof.md) for safe prompts and limitations.
 

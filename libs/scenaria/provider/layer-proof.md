@@ -9,7 +9,7 @@ files. The node API did not report a package revision. See the
 
 ## Reproducing the checks
 
-In `apps/scenaria`, run `npm run build:scene` and
+In `apps/scenaria`, run `npm run build:libs` and
 `node ../../libs/scenaria/provider/layer-smoke.ts --dry-run` to validate
 the study prompts, crops and masks on the current workflows with synthetic
 pixels. This does not contact ComfyUI. The broad and tight rectangles use
@@ -18,7 +18,7 @@ entire background (`flux-empty/v2`). The observations below record historical
 engineering runs. Those versions are no longer available for execution unless
 listed in the current registry.
 
-Run `npm run build:scene` and
+Run `npm run build:libs` and
 `node --test ../../libs/scenaria/provider/tests/registered.test.ts` for local fill and
 frame extraction checks. The glasshouse fixture spans entire rows with
 overlapping removals. The tests cover exterior identity, seam coverage,
@@ -27,7 +27,7 @@ samples cannot establish artistic quality.
 
 For a deliberate live run on an authorized machine outside CI, provision
 the [listed dependencies](README.md#layers-and-revisions) separately. Set
-`SCENARIA_COMFY_ORIGIN` to the trusted loopback origin, run `npm run build:scene`,
+`SCENARIA_COMFY_ORIGIN` to the trusted loopback origin, run `npm run build:libs`,
 and run `node ../../libs/scenaria/provider/layer-smoke.ts --live`. The runner checks for an idle
 queue before every submission and stops on failure.
 
@@ -179,7 +179,7 @@ generation remain explicit repair methods.
 
 ## Local fill v6
 
-Run `npm run build:scene` and
+Run `npm run build:libs` and
 `node --test ../../libs/scenaria/provider/tests/streaks.test.ts` with
 `SCENARIA_PLATE_PROOF` pointing to an existing scratch directory for
 synthetic inputs, guides, samples, plates and CPU background renders.
@@ -221,7 +221,7 @@ Inspect the marked areas. This test uses no live generation or artist data.
 
 ## Local fill v5
 
-Run `npm run build:scene` and
+Run `npm run build:libs` and
 `node --test ../../libs/scenaria/provider/tests/lighting-plate.test.ts ../../libs/scenaria/provider/tests/boundary.test.ts`.
 Set `SCENARIA_PLATE_PROOF` to an existing scratch directory to save the
 synthetic wall, occluded input and both echo results alongside the older
@@ -290,7 +290,7 @@ acceptance was performed. Inspect the background in Solo before applying.
 
 ## Frame extraction v4
 
-Run `npm run build:scene` and
+Run `npm run build:libs` and
 `node --test ../../libs/scenaria/provider/tests/contours.test.ts` offline. The
 synthetic molding has a shallow sill, unequal side widths, and a
 98 × 130 opening. A simulated mask kept only a corner or left no
@@ -331,7 +331,7 @@ acceptance.
 
 ## Local fill v4
 
-Run `npm run build:scene` and
+Run `npm run build:libs` and
 `node --test ../../libs/scenaria/provider/tests/boundary.test.ts` offline. Set
 `SCENARIA_PLATE_PROOF` to an existing scratch directory to print the
 metrics and write comparison PNGs. Each sheet starts with the intact

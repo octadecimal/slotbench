@@ -416,7 +416,15 @@ export function prepareConcept(raw: unknown, prefix: string) {
   });
   if (!record.success) throw new ProviderError('failed', 'Unsupported concept inputs');
   const graphFor = (runPrefix: string): ImageHostGraph => entry.graph(record.data, runPrefix);
-  return { provenance: record.data, graph: entry.graph(record.data, prefix), graphFor, output: '8' };
+  let cachedGraph: Graph | undefined;
+  return {
+    provenance: record.data,
+    get graph() {
+      return (cachedGraph ??= entry.graph(record.data, prefix));
+    },
+    graphFor,
+    output: '8',
+  };
 }
 
 type RequirementSource = Pick<Entry, 'model' | 'nodes' | 'localRedesign' | 'conceptLayers'> & {

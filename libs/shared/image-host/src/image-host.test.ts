@@ -7,6 +7,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { buffer, json } from "node:stream/consumers";
+import { setTimeout as delay } from "node:timers/promises";
 import sharp from "sharp";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -25,6 +26,7 @@ import {
 } from "./index.js";
 
 const PROMPT_ID = "d83b2e11-396c-45c0-b919-a448e999aab9";
+const OTHER_PROMPT_ID = "11111111-1111-4111-8111-111111111111";
 const SECRET_PROMPT = "SECRET_PROMPT_SENTINEL_987654";
 
 const SubmissionSchema = z.object({
@@ -44,11 +46,16 @@ interface FakeConfig {
   redirectPath: string;
   redirectTarget: string;
   objectInfoPayloadBytes: number;
+  objectInfoChunked: boolean;
+  loadImagePayloadBytes: number;
+  loadImageChunked: boolean;
   loadImageCount: number;
   files: Map<string, string[]>;
+  dropModelFolder: string;
   menus: Record<string, string[]>;
   uploadStatus: number;
   dropUpload: boolean;
+  stallUpload: boolean;
   badUploadName: boolean;
   badUploadSubfolder: boolean;
   badUploadType: boolean;
@@ -67,10 +74,12 @@ interface FakeConfig {
   historyTypeOverride: string;
   historyDuplicateFile: boolean;
   historyOversize: boolean;
+  historyOversizeChunked: boolean;
   historyData: Record<string, unknown> | undefined;
   viewStatus: number;
   dropView: boolean;
   viewChunked: boolean;
+  viewSlowChunks: boolean;
   viewContentLengthOverride: number | undefined;
   pictures: Buffer[];
   format: ImageFormat;
@@ -91,6 +100,10 @@ async function startTrapServer() {
     res.writeHead(200, { "Content-Type": "text/plain" });
     res.end("trap");
   });
+  server.on("upgrade", (req, socket) => {
+    hits.push(`WS ${req.url ?? "/"}`);
+    socket.destroy();
+  });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   cleanups.push(() => {
@@ -100,6 +113,23 @@ async function startTrapServer() {
   const addr = server.address();
   assert.ok(addr && typeof addr !== "string");
   return { origin: `http://127.0.0.1:${addr.port}`, hits };
+}
+
+async function streamSlowly(
+  res: ServerResponse,
+  payload: Buffer,
+  chunkSize: number,
+  onBytesSent: (bytes: number) => void,
+) {
+  let offset = 0;
+  while (offset < payload.byteLength && !res.destroyed && !res.writableEnded) {
+    const end = Math.min(offset + chunkSize, payload.byteLength);
+    res.write(payload.subarray(offset, end));
+    offset = end;
+    onBytesSent(offset);
+    await delay(5);
+  }
+  if (!res.destroyed && !res.writableEnded) res.end();
 }
 
 async function startFakeHost(
@@ -112,12 +142,18 @@ async function startFakeHost(
   let lastSubmission: z.infer<typeof SubmissionSchema> | undefined;
   const submitted = Promise.withResolvers<z.infer<typeof SubmissionSchema>>();
   const polled = Promise.withResolvers<void>();
+  const wsUpgradeAttempted = Promise.withResolvers<void>();
   const connected = Promise.withResolvers<{
     clientId: string | null;
     send(value: unknown): Promise<void>;
     drop(): void;
     disconnected: Promise<void>;
   }>();
+  const metrics = {
+    wsUpgradeAttempts: 0,
+    jsonBytesSent: 0,
+    viewBytesSent: 0,
+  };
 
   const fake: FakeConfig = {
     missingNode: "",
@@ -125,11 +161,15 @@ async function startFakeHost(
     redirectPath: "",
     redirectTarget: "",
     objectInfoPayloadBytes: 0,
+    objectInfoChunked: false,
+    loadImagePayloadBytes: 0,
+    loadImageChunked: false,
     loadImageCount: 0,
     files: new Map<string, string[]>([
       ["rmbg", BACKGROUND_REMOVAL_FILES.map((entry) => entry.file)],
       ["checkpoints", ["model.safetensors"]],
     ]),
+    dropModelFolder: "",
     menus: {
       ckpt_name: ["model.safetensors"],
       model: [BACKGROUND_REMOVAL_MODEL],
@@ -138,6 +178,7 @@ async function startFakeHost(
     },
     uploadStatus: 200,
     dropUpload: false,
+    stallUpload: false,
     badUploadName: false,
     badUploadSubfolder: false,
     badUploadType: false,
@@ -156,10 +197,12 @@ async function startFakeHost(
     historyTypeOverride: "output",
     historyDuplicateFile: false,
     historyOversize: false,
+    historyOversizeChunked: false,
     historyData: undefined,
     viewStatus: 200,
     dropView: false,
     viewChunked: false,
+    viewSlowChunks: false,
     viewContentLengthOverride: undefined,
     pictures,
     format,
@@ -169,6 +212,47 @@ async function startFakeHost(
   const server = createServer((req, res) => {
     void serve(req, res);
   });
+
+  function buildHistoryRecord(
+    id: string,
+  ): Record<string, Record<string, unknown>> {
+    assert.ok(lastSubmission);
+    const { client_id, prompt } = lastSubmission;
+    const saveNode = prompt["8"]!;
+    const runPrefix = String(saveNode.inputs.filename_prefix);
+    const images = fake.pictures.map((_, i) => ({
+      filename:
+        fake.historyFilenameOverride ||
+        `${runPrefix}_${String(i + 1).padStart(5, "0")}_.${fake.format}`,
+      type: fake.historyTypeOverride,
+      subfolder: fake.historySubfolderOverride,
+    }));
+    if (fake.historyDuplicateFile && images.length > 0) {
+      images[images.length - 1] = { ...images[0]! };
+    }
+    const outputNodes = fake.historyData ? ["8", "9"] : ["8"];
+    if (fake.historyExtraOutputNode) outputNodes.push("99");
+    const outputs: Record<string, unknown> = { "8": { images } };
+    if (fake.historyData) outputs["9"] = fake.historyData;
+    if (fake.historyExtraOutputNode) outputs["99"] = { images: [] };
+    const record = {
+      prompt: [
+        1,
+        id,
+        fake.historyMutateGraph ? {} : prompt,
+        { client_id: fake.historyWrongClient ? "other" : client_id },
+        outputNodes,
+      ],
+      status: {
+        completed: fake.historyCompleted,
+        status_str: fake.historyStatus,
+      },
+      outputs,
+    };
+    const payload: Record<string, Record<string, unknown>> = { [id]: record };
+    if (fake.historyExtraKey) payload["extra"] = record;
+    return payload;
+  }
 
   async function serve(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
@@ -187,18 +271,56 @@ async function startFakeHost(
     res.setHeader("Content-Type", "application/json");
     if (url.pathname.startsWith("/object_info/")) {
       const name = url.pathname.split("/").at(-1)!;
+      if (name === "LoadImage" && fake.loadImagePayloadBytes > 0) {
+        const body = Buffer.from(
+          JSON.stringify({
+            LoadImage: {
+              input: {
+                required: {
+                  image: [["x".repeat(fake.loadImagePayloadBytes)]],
+                },
+              },
+            },
+          }),
+        );
+        if (fake.loadImageChunked) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          await streamSlowly(res, body, 512 * 1024, (sent) => {
+            metrics.jsonBytesSent = sent;
+          });
+          return;
+        }
+        res.setHeader("Content-Length", String(body.byteLength));
+        res.end(body);
+        return;
+      }
       if (fake.objectInfoPayloadBytes > 0) {
-        res.end(
+        const body = Buffer.from(
           JSON.stringify({
             [name]: {
               input: {
                 required: {
+                  ...Object.fromEntries(
+                    Object.entries(fake.menus).map(([key, list]) => [
+                      key,
+                      [list],
+                    ]),
+                  ),
                   pad: [[`${"x".repeat(fake.objectInfoPayloadBytes)}`]],
                 },
               },
             },
           }),
         );
+        if (fake.objectInfoChunked) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          await streamSlowly(res, body, 32 * 1024, (sent) => {
+            metrics.jsonBytesSent = sent;
+          });
+          return;
+        }
+        res.setHeader("Content-Length", String(body.byteLength));
+        res.end(body);
         return;
       }
       if (name === fake.missingNode) {
@@ -225,6 +347,10 @@ async function startFakeHost(
 
     if (url.pathname.startsWith("/models/")) {
       const folder = url.pathname.slice("/models/".length);
+      if (fake.dropModelFolder === folder) {
+        req.socket.destroy();
+        return;
+      }
       const list = fake.files.get(folder);
       if (!list) {
         res.writeHead(404).end();
@@ -245,6 +371,9 @@ async function startFakeHost(
         name: image.name,
         bytes: Buffer.from(await image.arrayBuffer()),
       });
+      if (fake.stallUpload) {
+        return;
+      }
       if (fake.dropUpload) {
         req.socket.destroy();
         return;
@@ -281,10 +410,35 @@ async function startFakeHost(
       return;
     }
 
-    if (url.pathname === `/history/${PROMPT_ID}`) {
+    // Also answer non-UUID history paths when wrongPromptId is configured, so removing
+    // the UUID check on prompt_id would actually reach this handler and fail the test.
+    if (
+      (fake.wrongPromptId &&
+        (url.pathname === `/history/${fake.wrongPromptId}` ||
+          url.pathname === "/other")) ||
+      url.pathname === `/history/${PROMPT_ID}`
+    ) {
       polled.resolve();
+      const id = fake.wrongPromptId || PROMPT_ID;
       if (fake.historyOversize) {
-        const huge = JSON.stringify({ pad: "a".repeat(600 * 1024) });
+        const record = buildHistoryRecord(id);
+        const huge = Buffer.from(
+          JSON.stringify({
+            ...record,
+            [id]: {
+              ...record[id],
+              pad: "a".repeat(600 * 1024),
+            },
+          }),
+        );
+        if (fake.historyOversizeChunked) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          await streamSlowly(res, huge, 32 * 1024, (sent) => {
+            metrics.jsonBytesSent = sent;
+          });
+          return;
+        }
+        res.setHeader("Content-Length", String(huge.byteLength));
         res.end(huge);
         return;
       }
@@ -292,41 +446,7 @@ async function startFakeHost(
         res.end("{}");
         return;
       }
-      const { client_id, prompt } = lastSubmission;
-      const saveNode = prompt["8"]!;
-      const runPrefix = String(saveNode.inputs.filename_prefix);
-      const images = fake.pictures.map((_, i) => ({
-        filename:
-          fake.historyFilenameOverride ||
-          `${runPrefix}_${String(i + 1).padStart(5, "0")}_.${fake.format}`,
-        type: fake.historyTypeOverride,
-        subfolder: fake.historySubfolderOverride,
-      }));
-      if (fake.historyDuplicateFile && images.length > 0) {
-        images[images.length - 1] = { ...images[0]! };
-      }
-      const outputNodes = fake.historyData ? ["8", "9"] : ["8"];
-      if (fake.historyExtraOutputNode) outputNodes.push("99");
-      const outputs: Record<string, unknown> = { "8": { images } };
-      if (fake.historyData) outputs["9"] = fake.historyData;
-      if (fake.historyExtraOutputNode) outputs["99"] = { images: [] };
-      const record = {
-        prompt: [
-          1,
-          PROMPT_ID,
-          fake.historyMutateGraph ? {} : prompt,
-          { client_id: fake.historyWrongClient ? "other" : client_id },
-          outputNodes,
-        ],
-        status: {
-          completed: fake.historyCompleted,
-          status_str: fake.historyStatus,
-        },
-        outputs,
-      };
-      const payload: Record<string, unknown> = { [PROMPT_ID]: record };
-      if (fake.historyExtraKey) payload["extra"] = record;
-      res.end(JSON.stringify(payload));
+      res.end(JSON.stringify(buildHistoryRecord(id)));
       return;
     }
 
@@ -355,6 +475,13 @@ async function startFakeHost(
         res.end();
         return;
       }
+      if (fake.viewSlowChunks) {
+        res.writeHead(200);
+        await streamSlowly(res, body, 16 * 1024, (sent) => {
+          metrics.viewBytesSent = sent;
+        });
+        return;
+      }
       if (fake.viewChunked) {
         res.writeHead(200);
         const half = Math.floor(body.byteLength / 2);
@@ -372,6 +499,9 @@ async function startFakeHost(
 
   if (enableWs) {
     server.on("upgrade", (req, socket) => {
+      socket.on("error", () => {});
+      metrics.wsUpgradeAttempts++;
+      wsUpgradeAttempted.resolve();
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       if (fake.wsRedirect) {
         socket.write(
@@ -434,10 +564,12 @@ async function startFakeHost(
   return {
     origin: `http://127.0.0.1:${addr.port}`,
     fake,
+    metrics,
     requests,
     uploads,
     submitted: submitted.promise,
     polled: polled.promise,
+    wsUpgradeAttempted: wsUpgradeAttempted.promise,
     connected: connected.promise,
   };
 }
@@ -459,19 +591,51 @@ async function makePng(
     .toBuffer();
 }
 
+async function makeNoisyPng(width: number, height: number) {
+  const noisy = Buffer.alloc(width * height * 4);
+  let state = 123456789;
+  for (let i = 0; i < noisy.length; i += 4) {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    noisy[i] = state & 0xff;
+    noisy[i + 1] = (state >>> 8) & 0xff;
+    noisy[i + 2] = (state >>> 16) & 0xff;
+    noisy[i + 3] = 255;
+  }
+  return sharp(noisy, { raw: { width, height, channels: 4 } })
+    .png({ compressionLevel: 0 })
+    .toBuffer();
+}
+
 async function makeWebp(
   width: number,
   height: number,
-  rgb: [number, number, number] = [60, 120, 180],
+  options: {
+    rgb?: [number, number, number];
+    alpha?: number;
+    lossless?: boolean;
+    channels?: 3 | 4;
+  } = {},
 ) {
-  return sharp({
+  const rgb = options.rgb ?? [60, 120, 180];
+  const channels = options.channels ?? 4;
+  const image = sharp({
     create: {
       width,
       height,
-      channels: 4,
-      background: { r: rgb[0], g: rgb[1], b: rgb[2], alpha: 1 },
+      channels,
+      background:
+        channels === 4
+          ? { r: rgb[0], g: rgb[1], b: rgb[2], alpha: options.alpha ?? 1 }
+          : { r: rgb[0], g: rgb[1], b: rgb[2] },
     },
-  })
+  });
+  return image.webp(options.lossless ? { lossless: true } : {}).toBuffer();
+}
+
+async function makeAnimatedWebp(width: number, height: number) {
+  const frame1 = await makePng(width, height, [255, 0, 0]);
+  const frame2 = await makePng(width, height, [0, 0, 255]);
+  return sharp([frame1, frame2], { join: { animated: true } })
     .webp()
     .toBuffer();
 }
@@ -536,7 +700,7 @@ const simpleRequirements = {
 };
 
 describe("image-host security rules", () => {
-  it("enforces one trusted bare origin from configuration and rejects user, password, path, query, fragment, and non-http schemes", () => {
+  it("enforces one trusted bare origin from configuration and rejects user, password, path, query, fragment, backslash, and non-http schemes", () => {
     const badOrigins = [
       "",
       "not-a-url",
@@ -551,9 +715,11 @@ describe("image-host security rules", () => {
       "http://127.0.0.1:8188/?x=1",
       "http://127.0.0.1:8188/#hash",
       "http://127.0.0.1:8188/ ",
+      "http://localhost\\..",
+      "http://127.0.0.1:8188\\escape",
     ];
     for (const bad of badOrigins) {
-      expect(() => createImageHost(bad)).toThrowError(ImageHostError);
+      expect(() => createImageHost(bad), bad).toThrowError(ImageHostError);
       try {
         createImageHost(bad);
       } catch (error) {
@@ -605,7 +771,7 @@ describe("image-host security rules", () => {
       expect(await host.probe(simpleRequirements)).toBe("offline");
     }
 
-    // Upload redirect
+    // Upload redirect is refused and classified as unavailable before submission
     {
       const server = await startFakeHost([png]);
       server.fake.redirectPath = "/upload/image";
@@ -628,8 +794,11 @@ describe("image-host security rules", () => {
         host.run(job, new AbortController().signal),
       ).rejects.toMatchObject({
         name: "ImageHostError",
-        kind: "failed",
+        kind: "unavailable",
       });
+      expect(server.requests.some((r) => r.url.pathname === "/prompt")).toBe(
+        false,
+      );
     }
 
     // Submission (/prompt), polling (/history/), and download (/view) redirects
@@ -662,12 +831,13 @@ describe("image-host security rules", () => {
       });
     }
 
-    // WebSocket progress redirect
+    // WebSocket progress redirect: prove upgrade was actually attempted and trap was never contacted
     {
       const server = await startFakeHost([png], "png", true);
       server.fake.wsRedirect = true;
+      server.fake.pending = true;
       server.fake.redirectTarget = trap.origin.replace("http:", "ws:") + "/ws";
-      const host = createImageHost(server.origin);
+      const host = createImageHost(server.origin, { timeoutMs: 4000 });
       const job = defineImageHostJob({
         prefix: "job_",
         requirements: simpleRequirements,
@@ -680,40 +850,65 @@ describe("image-host security rules", () => {
         },
         graph: (runPrefix) => simpleGraph(runPrefix),
       });
-      const result = await host.run(
-        job,
-        new AbortController().signal,
-        () => {},
-      );
+      const running = host.run(job, new AbortController().signal, () => {});
+      await server.wsUpgradeAttempted;
+      await delay(50);
+      server.fake.pending = false;
+      const result = await running;
+      expect(server.metrics.wsUpgradeAttempts).toBe(1);
       expect(result.pictures).toHaveLength(1);
     }
 
     expect(trap.hits).toEqual([]);
   });
 
-  it("bounds JSON and picture replies by Content-Length and streaming size before reading past the limit", async () => {
+  it("bounds JSON and picture replies by Content-Length and stops streaming early past the limit", async () => {
     const png = await makePng(32, 32);
 
-    // Oversized /object_info JSON (non-LoadImage) fails discovery
-    {
+    // Oversized valid /object_info JSON (Content-Length and chunked streaming)
+    for (const chunked of [false, true]) {
       const server = await startFakeHost([png]);
-      server.fake.objectInfoPayloadBytes = 600 * 1024;
+      server.fake.objectInfoPayloadBytes = 768 * 1024;
+      server.fake.objectInfoChunked = chunked;
       const host = createImageHost(server.origin);
       expect(await host.probe({ nodes: ["KSampler"] })).toBe("offline");
+      if (chunked) {
+        expect(server.metrics.jsonBytesSent).toBeGreaterThan(
+          IMAGE_HOST_LIMITS.maxJsonBytes,
+        );
+        expect(server.metrics.jsonBytesSent).toBeLessThan(768 * 1024);
+      }
     }
 
-    // Large LoadImage menu fits under 16 MiB limit
+    // Large LoadImage menu > 512 KiB fits under 16 MiB limit; > 16 MiB is refused
     {
       const server = await startFakeHost([png]);
-      server.fake.loadImageCount = 12_000;
+      server.fake.loadImageCount = 15_000;
       const host = createImageHost(server.origin);
       expect(await host.probe({ nodes: ["LoadImage"] })).toBe("ready");
     }
+    for (const chunked of [false, true]) {
+      const server = await startFakeHost([png]);
+      server.fake.loadImagePayloadBytes =
+        IMAGE_HOST_LIMITS.loadImageInfoBytes + 2 * 1024 * 1024;
+      server.fake.loadImageChunked = chunked;
+      const host = createImageHost(server.origin);
+      expect(await host.probe({ nodes: ["LoadImage"] })).toBe("offline");
+      if (chunked) {
+        expect(server.metrics.jsonBytesSent).toBeGreaterThan(
+          IMAGE_HOST_LIMITS.loadImageInfoBytes,
+        );
+        expect(server.metrics.jsonBytesSent).toBeLessThan(
+          server.fake.loadImagePayloadBytes,
+        );
+      }
+    }
 
-    // Oversized /history JSON interrupts
-    {
+    // Oversized valid /history JSON (Content-Length and chunked streaming) interrupts and stops early
+    for (const chunked of [false, true]) {
       const server = await startFakeHost([png]);
       server.fake.historyOversize = true;
+      server.fake.historyOversizeChunked = chunked;
       const host = createImageHost(server.origin);
       const job = defineImageHostJob({
         prefix: "job_",
@@ -732,15 +927,25 @@ describe("image-host security rules", () => {
       ).rejects.toMatchObject({
         name: "ImageHostError",
         kind: "interrupted",
+        message: "Image host response too large",
       });
+      if (chunked) {
+        expect(server.metrics.jsonBytesSent).toBeGreaterThan(
+          IMAGE_HOST_LIMITS.maxJsonBytes,
+        );
+        expect(server.metrics.jsonBytesSent).toBeLessThan(600 * 1024);
+      }
     }
 
-    // Oversized picture via Content-Length header (rejected before reading) and via chunked stream
-    for (const chunked of [false, true]) {
-      const oversize = Buffer.alloc(600 * 1024, 0xaa);
-      const server = await startFakeHost([oversize]);
-      server.fake.viewChunked = chunked;
-      if (!chunked) server.fake.viewContentLengthOverride = 2 * 1024 * 1024;
+    // Valid PNG larger than maxFileBytes: rejected by Content-Length AND stopped early when chunked
+    const validOversizePng = await makeNoisyPng(320, 320);
+    expect(validOversizePng.byteLength).toBeGreaterThan(350 * 1024);
+    for (const slowChunked of [false, true]) {
+      const server = await startFakeHost([validOversizePng]);
+      server.fake.viewSlowChunks = slowChunked;
+      if (!slowChunked) {
+        server.fake.viewContentLengthOverride = validOversizePng.byteLength;
+      }
       const host = createImageHost(server.origin);
       const job = defineImageHostJob({
         prefix: "job_",
@@ -749,8 +954,8 @@ describe("image-host security rules", () => {
           node: "8",
           pictures: 1,
           format: "png",
-          size: { width: 32, height: 32 },
-          maxFileBytes: 256 * 1024,
+          size: { width: 320, height: 320 },
+          maxFileBytes: 128 * 1024,
         },
         graph: (runPrefix) => simpleGraph(runPrefix),
       });
@@ -759,15 +964,19 @@ describe("image-host security rules", () => {
       ).rejects.toMatchObject({
         name: "ImageHostError",
         kind: "failed",
+        message: "Image host response too large",
       });
+      if (slowChunked) {
+        expect(server.metrics.viewBytesSent).toBeGreaterThan(128 * 1024);
+        expect(server.metrics.viewBytesSent).toBeLessThan(
+          validOversizePng.byteLength,
+        );
+      }
     }
 
     // Cumulative multi-picture byte limit enforced across pictures
     {
-      const big = Buffer.alloc(150 * 1024);
-      png.copy(big);
       const server = await startFakeHost([png, png, png]);
-      server.fake.pictures = [png, png, png];
       const host = createImageHost(server.origin);
       const job = defineImageHostJob({
         prefix: "job_",
@@ -852,10 +1061,42 @@ describe("image-host security rules", () => {
       expect(server.requests).toEqual([]);
     }
 
-    // Untrusted host replies on /prompt, /upload/image, and /history
+    // Non-UUID prompt_id is rejected before any /history or traversed path request is ever sent
+    for (const badPromptId of [
+      "../other",
+      "not-a-uuid",
+      "http://127.0.0.1:9999/evil",
+    ]) {
+      const server = await startFakeHost([png]);
+      server.fake.wrongPromptId = badPromptId;
+      const host = createImageHost(server.origin);
+      const job = defineImageHostJob({
+        prefix: "job_",
+        requirements: simpleRequirements,
+        output: {
+          node: "8",
+          pictures: 1,
+          format: "png",
+          size: { width: 32, height: 32 },
+          maxFileBytes: 1024 * 1024,
+        },
+        graph: (runPrefix) => simpleGraph(runPrefix),
+      });
+      await expect(
+        host.run(job, new AbortController().signal),
+        badPromptId,
+      ).rejects.toMatchObject({
+        name: "ImageHostError",
+        kind: "interrupted",
+      });
+      expect(
+        server.requests.map((r) => r.url.pathname),
+        badPromptId,
+      ).toEqual(["/prompt"]);
+    }
+
+    // Untrusted host replies on /history never trigger /view
     const badHostReplies: Array<Partial<FakeConfig>> = [
-      { wrongPromptId: "../other" },
-      { wrongPromptId: "http://127.0.0.1:9999/evil" },
       { historyExtraKey: true },
       { historyWrongClient: true },
       { historyMutateGraph: true },
@@ -924,6 +1165,45 @@ describe("image-host security rules", () => {
     }
   });
 
+  it("rejects duplicate filenames, too few pictures, and too many pictures before downloading", async () => {
+    const png = await makePng(32, 32);
+    const cases = [
+      { name: "too few", pictures: [png], duplicate: false },
+      { name: "too many", pictures: [png, png, png, png], duplicate: false },
+      { name: "duplicate filename", pictures: [png, png], duplicate: true },
+    ] as const;
+
+    for (const scenario of cases) {
+      const server = await startFakeHost([...scenario.pictures]);
+      server.fake.historyDuplicateFile = scenario.duplicate;
+      const host = createImageHost(server.origin);
+      const job = defineImageHostJob({
+        prefix: "job_",
+        requirements: simpleRequirements,
+        output: {
+          node: "8",
+          pictures: { min: 2, max: 3 },
+          format: "png",
+          size: { width: 32, height: 32 },
+          maxFileBytes: 1024 * 1024,
+        },
+        graph: (runPrefix) => simpleGraph(runPrefix),
+      });
+      await expect(
+        host.run(job, new AbortController().signal),
+        scenario.name,
+      ).rejects.toMatchObject({
+        name: "ImageHostError",
+        kind: "failed",
+        message: "Unexpected workflow output",
+      });
+      expect(
+        server.requests.some((r) => r.url.pathname === "/view"),
+        scenario.name,
+      ).toBe(false);
+    }
+  });
+
   it("submits once and marks lost replies, timeouts, and transient download errors as interrupted without retrying", async () => {
     const png = await makePng(32, 32);
     const interruptedCases: Array<{
@@ -971,11 +1251,71 @@ describe("image-host security rules", () => {
         scenario.name,
       ).toHaveLength(1);
     }
+
+    // Upload timeout: interrupted when job sets its own timeoutMs; unavailable when it does not
+    {
+      const server = await startFakeHost([png]);
+      server.fake.stallUpload = true;
+      const host = createImageHost(server.origin, { timeoutMs: 200 });
+      const withOwnTimeout = defineImageHostJob({
+        prefix: "job_",
+        requirements: simpleRequirements,
+        output: {
+          node: "8",
+          pictures: 1,
+          format: "png",
+          size: { width: 32, height: 32 },
+          maxFileBytes: 1024 * 1024,
+        },
+        timeoutMs: 300_000,
+        uploads: [{ bytes: png }],
+        graph: (runPrefix) => simpleGraph(runPrefix),
+      });
+      await expect(
+        host.run(withOwnTimeout, new AbortController().signal),
+      ).rejects.toMatchObject({
+        name: "ImageHostError",
+        kind: "interrupted",
+        message: "Workflow request timed out",
+      });
+      expect(server.uploads).toHaveLength(1);
+      expect(
+        server.requests.filter((r) => r.url.pathname === "/prompt"),
+      ).toHaveLength(0);
+    }
+    {
+      const server = await startFakeHost([png]);
+      server.fake.stallUpload = true;
+      const host = createImageHost(server.origin, { timeoutMs: 200 });
+      const withoutOwnTimeout = defineImageHostJob({
+        prefix: "job_",
+        requirements: simpleRequirements,
+        output: {
+          node: "8",
+          pictures: 1,
+          format: "png",
+          size: { width: 32, height: 32 },
+          maxFileBytes: 1024 * 1024,
+        },
+        uploads: [{ bytes: png }],
+        graph: (runPrefix) => simpleGraph(runPrefix),
+      });
+      await expect(
+        host.run(withoutOwnTimeout, new AbortController().signal),
+      ).rejects.toMatchObject({
+        name: "ImageHostError",
+        kind: "unavailable",
+      });
+      expect(server.uploads).toHaveLength(1);
+      expect(
+        server.requests.filter((r) => r.url.pathname === "/prompt"),
+      ).toHaveLength(0);
+    }
   });
 
-  it("leaves the shared queue alone when cancelled before or after submission", async () => {
+  it("leaves the shared queue alone and closes the progress socket when cancelled", async () => {
     const png = await makePng(32, 32);
-    const server = await startFakeHost([png]);
+    const server = await startFakeHost([png], "png", true);
     server.fake.pending = true;
     const host = createImageHost(server.origin, { timeoutMs: 5000 });
     const job = defineImageHostJob({
@@ -997,12 +1337,18 @@ describe("image-host security rules", () => {
     });
     expect(server.requests).toEqual([]);
 
-    // Abort while polling after submission
+    // Abort while polling after submission with an open progress socket
     const controller = new AbortController();
-    const pending = host.run(job, controller.signal);
-    await server.submitted;
+    const pending = host.run(job, controller.signal, () => {});
+    const [socket] = await Promise.all([server.connected, server.submitted]);
     controller.abort();
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    await Promise.race([
+      socket.disconnected,
+      delay(2000).then(() => {
+        throw new Error("Progress socket did not close on cancel");
+      }),
+    ]);
     expect(
       server.requests.some(
         (r) =>
@@ -1096,11 +1442,17 @@ describe("image-host job limits, formats, multi-picture, multi-upload, progress,
     expect(result.pictures[15]!.rgba[0]).toBe(150);
   });
 
-  it("runs a large sheet over 8 MiB within the 32 MiB library ceiling and supports WebP output", async () => {
-    // 1) WebP output job
-    const webp = await makeWebp(64, 48, [12, 34, 56]);
-    {
-      const server = await startFakeHost([webp], "webp");
+  it("validates WebP signature, static container formats (VP8, VP8L, VP8X), header dimensions, and refuses animated WebP", async () => {
+    // Static VP8 (lossy opaque), VP8L (lossless), and VP8X (extended with alpha)
+    const lossy = await makeWebp(64, 48, { channels: 3 });
+    const lossless = await makeWebp(64, 48, { lossless: true });
+    const extended = await makeWebp(64, 48, { alpha: 0.5 });
+    expect(lossy.subarray(12, 16).toString()).toBe("VP8 ");
+    expect(lossless.subarray(12, 16).toString()).toBe("VP8L");
+    expect(extended.subarray(12, 16).toString()).toBe("VP8X");
+
+    for (const sample of [lossy, lossless, extended]) {
+      const server = await startFakeHost([sample], "webp");
       const host = createImageHost(server.origin);
       const job = defineImageHostJob({
         prefix: "sheet_",
@@ -1121,21 +1473,91 @@ describe("image-host job limits, formats, multi-picture, multi-upload, progress,
       expect(result.pictures[0]!.rgba.byteLength).toBe(64 * 48 * 4);
     }
 
-    // 2) Large PNG sheet > 8 MiB (proves per-job limit up to 32 MiB works)
+    // PNG bytes returned for a WebP job must be rejected by the WebP signature check
+    {
+      const pngBytes = await makePng(64, 48);
+      const server = await startFakeHost([pngBytes], "webp");
+      const host = createImageHost(server.origin);
+      const job = defineImageHostJob({
+        prefix: "sheet_",
+        requirements: simpleRequirements,
+        output: {
+          node: "8",
+          pictures: 1,
+          format: "webp",
+          size: { width: 64, height: 48 },
+          maxFileBytes: 1024 * 1024,
+        },
+        graph: (runPrefix) => simpleGraph(runPrefix),
+      });
+      await expect(
+        host.run(job, new AbortController().signal),
+      ).rejects.toMatchObject({
+        name: "ImageHostError",
+        kind: "failed",
+        message: "Unexpected workflow format or dimensions",
+      });
+    }
+
+    // Larger WebP rejected by the header size check before sharp's pixel limit
+    {
+      const largerWebp = await makeWebp(96, 48, { lossless: true });
+      const server = await startFakeHost([largerWebp], "webp");
+      const host = createImageHost(server.origin);
+      const job = defineImageHostJob({
+        prefix: "sheet_",
+        requirements: simpleRequirements,
+        output: {
+          node: "8",
+          pictures: 1,
+          format: "webp",
+          size: { width: 64, height: 48 },
+          maxFileBytes: 1024 * 1024,
+        },
+        graph: (runPrefix) => simpleGraph(runPrefix),
+      });
+      await expect(
+        host.run(job, new AbortController().signal),
+      ).rejects.toMatchObject({
+        name: "ImageHostError",
+        kind: "failed",
+        message: "Unexpected workflow format or dimensions",
+      });
+    }
+
+    // Animated WebP must be refused in the header check
+    {
+      const animated = await makeAnimatedWebp(32, 32);
+      expect(animated.subarray(12, 16).toString()).toBe("VP8X");
+      expect((animated[20]! & 0x02) !== 0).toBe(true);
+      const server = await startFakeHost([animated], "webp");
+      const host = createImageHost(server.origin);
+      const job = defineImageHostJob({
+        prefix: "sheet_",
+        requirements: simpleRequirements,
+        output: {
+          node: "8",
+          pictures: 1,
+          format: "webp",
+          size: { width: 32, height: 32 },
+          maxFileBytes: 1024 * 1024,
+        },
+        graph: (runPrefix) => simpleGraph(runPrefix),
+      });
+      await expect(
+        host.run(job, new AbortController().signal),
+      ).rejects.toMatchObject({
+        name: "ImageHostError",
+        kind: "failed",
+        message: "Unexpected workflow format or dimensions",
+      });
+    }
+  });
+
+  it("runs a large sheet over 8 MiB within the 32 MiB library ceiling", async () => {
     const width = 2048;
     const height = 1536;
-    const noisy = Buffer.alloc(width * height * 4);
-    let state = 123456789;
-    for (let i = 0; i < noisy.length; i += 4) {
-      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-      noisy[i] = state & 0xff;
-      noisy[i + 1] = (state >>> 8) & 0xff;
-      noisy[i + 2] = (state >>> 16) & 0xff;
-      noisy[i + 3] = 255;
-    }
-    const largePng = await sharp(noisy, { raw: { width, height, channels: 4 } })
-      .png({ compressionLevel: 0 })
-      .toBuffer();
+    const largePng = await makeNoisyPng(width, height);
     expect(largePng.byteLength).toBeGreaterThan(8 * 1024 * 1024);
     expect(largePng.byteLength).toBeLessThan(IMAGE_HOST_LIMITS.maxFileBytes);
     const server = await startFakeHost([largePng], "png");
@@ -1185,7 +1607,7 @@ describe("image-host job limits, formats, multi-picture, multi-upload, progress,
     expect(result.data).toEqual({ scores: [0.94, 0.87] });
   });
 
-  it("refuses jobs exceeding library ceilings at definition time", async () => {
+  it("refuses jobs exceeding library ceilings (including total upload budget and graph JSON size) at definition time", async () => {
     const png = await makePng(16, 16);
     const baseOutput = {
       node: "8",
@@ -1242,6 +1664,39 @@ describe("image-host job limits, formats, multi-picture, multi-upload, progress,
       }),
     ).toThrowError(ImageHostError);
 
+    // Total upload budget exceeded (3 x 24 MiB = 72 MiB > 64 MiB, while each is <= 32 MiB)
+    const upload24MiB = Buffer.alloc(24 * 1024 * 1024);
+    png.copy(upload24MiB);
+    expect(() =>
+      defineImageHostJob({
+        prefix: "job_",
+        requirements: simpleRequirements,
+        output: baseOutput,
+        uploads: [
+          { bytes: upload24MiB },
+          { suffix: "_a", bytes: upload24MiB },
+          { suffix: "_b", bytes: upload24MiB },
+        ],
+        graph: (runPrefix) => simpleGraph(runPrefix),
+      }),
+    ).toThrowError("Job upload byte budget exceeded");
+
+    // Graph JSON too large to fit inside /history maxJsonBytes with envelope room
+    expect(() =>
+      defineImageHostJob({
+        prefix: "job_",
+        requirements: simpleRequirements,
+        output: baseOutput,
+        graph: (runPrefix) => ({
+          ...simpleGraph(runPrefix),
+          "2": {
+            class_type: "CLIPTextEncode",
+            inputs: { text: "a".repeat(IMAGE_HOST_LIMITS.maxGraphJsonBytes) },
+          },
+        }),
+      }),
+    ).toThrowError("Workflow graph exceeds size limit");
+
     // Invalid upload bytes (not PNG)
     expect(() =>
       defineImageHostJob({
@@ -1265,7 +1720,7 @@ describe("image-host job limits, formats, multi-picture, multi-upload, progress,
     ).toThrowError(ImageHostError);
   });
 
-  it("reports correlated WebSocket sampler progress and clears on disconnect", async () => {
+  it("reports correlated WebSocket sampler progress, ignores other jobs and nodes, and clears on disconnect", async () => {
     const png = await makePng(32, 32);
     const server = await startFakeHost([png], "png", true);
     server.fake.pending = true;
@@ -1291,10 +1746,22 @@ describe("image-host job limits, formats, multi-picture, multi-upload, progress,
       if (progress === null) cleared.resolve();
     });
     const [socket] = await Promise.all([server.connected, server.polled]);
+    // Progress from another job (different prompt_id) must be ignored
+    await socket.send({
+      type: "progress",
+      data: { value: 1, max: 4, prompt_id: OTHER_PROMPT_ID, node: "6" },
+    });
+    // Progress from a different node on the same job must be ignored
+    await socket.send({
+      type: "progress",
+      data: { value: 1, max: 4, prompt_id: PROMPT_ID, node: "7" },
+    });
+    // Out-of-bounds progress (value > max) must be ignored
     await socket.send({
       type: "progress",
       data: { value: 9, max: 4, prompt_id: PROMPT_ID, node: "6" },
     });
+    // Valid progress for this job & sampler node
     await socket.send({
       type: "progress",
       data: { value: 2, max: 4, prompt_id: PROMPT_ID, node: "6" },
@@ -1308,7 +1775,45 @@ describe("image-host job limits, formats, multi-picture, multi-upload, progress,
     expect(seen).toEqual([{ step: 2, total: 4 }, null]);
   });
 
-  it("provides the shared background-removal workflow with dependency checks and alpha extraction", async () => {
+  it("queries a node-scoped model folder only when its node exists on the host", async () => {
+    const png = await makePng(16, 16);
+
+    // Missing node + broken /models/rmbg -> missing_dependency (not offline), no /models/rmbg request
+    {
+      const server = await startFakeHost([png]);
+      server.fake.missingNode = "BiRefNetRMBG";
+      server.fake.dropModelFolder = "rmbg";
+      const host = createImageHost(server.origin);
+      expect(
+        await host.checkDependencies(backgroundRemovalRequirements),
+      ).toEqual({
+        status: "missing_dependency",
+        missingFiles: [],
+      });
+      expect(
+        server.requests.some((r) => r.url.pathname === "/models/rmbg"),
+      ).toBe(false);
+    }
+
+    // Missing node + empty /models/rmbg -> missing_dependency with empty missingFiles, no /models/rmbg request
+    {
+      const server = await startFakeHost([png]);
+      server.fake.missingNode = "BiRefNetRMBG";
+      server.fake.files.set("rmbg", []);
+      const host = createImageHost(server.origin);
+      expect(
+        await host.checkDependencies(backgroundRemovalRequirements),
+      ).toEqual({
+        status: "missing_dependency",
+        missingFiles: [],
+      });
+      expect(
+        server.requests.some((r) => r.url.pathname === "/models/rmbg"),
+      ).toBe(false);
+    }
+  });
+
+  it("provides the shared background-removal workflow with pre-dispatch dependency checks and alpha extraction", async () => {
     const size = { width: 16, height: 16 };
     const maskGray = new Uint8Array(size.width * size.height);
     for (let y = 4; y < 12; y++) {
@@ -1322,6 +1827,10 @@ describe("image-host job limits, formats, multi-picture, multi-upload, progress,
 
     const server = await startFakeHost([maskPng], "png");
     const host = createImageHost(server.origin);
+    const sourceRgba = new Uint8Array(size.width * size.height * 4);
+    for (let i = 0; i < sourceRgba.length; i += 4) {
+      sourceRgba.set([10, 90, 180, 255], i);
+    }
 
     expect(await host.checkDependencies(backgroundRemovalRequirements)).toEqual(
       {
@@ -1330,21 +1839,35 @@ describe("image-host job limits, formats, multi-picture, multi-upload, progress,
       },
     );
 
+    // Missing model files block removeBackground before uploading or submitting
     server.fake.files.set("rmbg", []);
     const missing = await host.checkDependencies(backgroundRemovalRequirements);
     expect(missing.status).toBe("missing_dependency");
     expect(missing.missingFiles).toEqual(
       BACKGROUND_REMOVAL_FILES.map((f) => f.file),
     );
+    await expect(
+      removeBackground(
+        host,
+        { rgba: sourceRgba, size, prefix: "cut_" },
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({
+      name: "ImageHostError",
+      kind: "missing_dependency",
+    });
+    expect(
+      server.requests.some(
+        (r) =>
+          r.url.pathname === "/upload/image" || r.url.pathname === "/prompt",
+      ),
+    ).toBe(false);
+
     server.fake.files.set(
       "rmbg",
       BACKGROUND_REMOVAL_FILES.map((f) => f.file),
     );
 
-    const sourceRgba = new Uint8Array(size.width * size.height * 4);
-    for (let i = 0; i < sourceRgba.length; i += 4) {
-      sourceRgba.set([10, 90, 180, 255], i);
-    }
     const result = await removeBackground(
       host,
       { rgba: sourceRgba, size, prefix: "cut_" },
