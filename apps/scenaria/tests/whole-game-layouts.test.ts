@@ -813,4 +813,45 @@ void test('review findings: subtree locks, safeArea lock, reels symbol lock, bg 
     commandId: 'i2-restore-back', expectedRevision: String(headNow.id), revisionId: restoredRot.scene.revisionId,
   }, opts));
   assert.equal(restoredBack.scene.looks?.some(l => l.id === 'i4'), false);
+
+  // Independently locked own-picture shadow (host-shadow) does not block parent tint/picture edits or restores,
+  // while locked plain shadow blocks parent picture change (not tint), and locked artwork child blocks both.
+  const hostEl = restoredBack.scene.hierarchy.elements.find(e => e.id === 'host')!;
+  assert.ok('assetId' in hostEl);
+  const hostVar = await publishVariant(store, projectId, restoredBack.scene.variants.find(v => v.assetId === hostEl.assetId)!, 'host-alt');
+  const lockedHostSh = db.write(tx => editScene(tx, scope, {
+    commandId: 'sh-lock', expectedRevision: restoredBack.scene.revisionId, target: 'host-shadow',
+    edit: { type: 'SetLock', lock: 'artwork' },
+  }, { actor: 'artist' }, opts));
+  const hostTinted = db.write(tx => editScene(tx, scope, {
+    commandId: 'sh-host-tint', expectedRevision: lockedHostSh.scene.revisionId, target: bgId,
+    edit: { type: 'SetLook', look: { ...lockedHostSh.scene.looks![0]!, tints: { ...lockedHostSh.scene.looks![0]!.tints, host: '#123456' } } },
+  }, { actor: 'artist' }, opts));
+  const hostPortrait = structuredClone(hostTinted.scene.layouts.portrait!);
+  hostPortrait.pictures = { ...hostPortrait.pictures, host: hostVar.id };
+  const hostPortEdited = db.write(tx => editScene(tx, scope, {
+    commandId: 'sh-host-port', expectedRevision: hostTinted.scene.revisionId, target: bgId,
+    edit: { type: 'SetPortraitLayout', layout: hostPortrait, variants: [hostVar] },
+  }, { actor: 'artist' }, opts));
+  const hostRestored = db.write(tx => restore(tx, scope, {
+    commandId: 'sh-host-restore', expectedRevision: hostPortEdited.scene.revisionId, revisionId: lockedHostSh.scene.revisionId,
+  }, opts));
+  assert.equal(hostRestored.scene.looks![0]!.tints?.host, lockedHostSh.scene.looks![0]!.tints?.host);
+
+  // Plain shadow (spin-shadow) locked: parent (spin) tint edit succeeds, parent picture change throws LockError
+  const lockedPlainSh = db.write(tx => editScene(tx, scope, {
+    commandId: 'plain-sh-lock', expectedRevision: hostRestored.scene.revisionId, target: 'spin-shadow',
+    edit: { type: 'SetLock', lock: 'artwork' },
+  }, { actor: 'artist' }, opts));
+  const spinTinted = db.write(tx => editScene(tx, scope, {
+    commandId: 'plain-sh-tint', expectedRevision: lockedPlainSh.scene.revisionId, target: bgId,
+    edit: { type: 'SetLook', look: { ...lockedPlainSh.scene.looks![0]!, tints: { ...lockedPlainSh.scene.looks![0]!.tints, spin: '#654321' } } },
+  }, { actor: 'artist' }, opts));
+  const spinEl = spinTinted.scene.hierarchy.elements.find(e => e.id === 'spin')!;
+  assert.ok('assetId' in spinEl);
+  const spinVar = spinTinted.scene.variants.find(v => v.assetId === spinEl.assetId)!;
+  assert.throws(() => db.write(tx => editScene(tx, scope, {
+    commandId: 'plain-sh-pic-blocked', expectedRevision: spinTinted.scene.revisionId, target: bgId,
+    edit: { type: 'SetLook', look: { ...spinTinted.scene.looks![0]!, pictures: { ...spinTinted.scene.looks![0]!.pictures, spin: spinVar.id } } },
+  }, { actor: 'artist' }, opts)), LockError);
 });

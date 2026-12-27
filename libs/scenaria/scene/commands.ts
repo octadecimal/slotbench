@@ -228,34 +228,46 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
       ? []
       : [...affected].filter(e => e.lock && (protects(e.lock, edit) || swapped?.left.includes(e))),
   );
-  const addBlocked = (id: string, kind: 'layout' | 'artwork', includeDescendants = false) => {
+  const addBlocked = (id: string, kind: 'layout' | 'artwork', descendantFilter?: (child: Element) => boolean) => {
     for (let node: Element | undefined = elements.get(id); node; node = parents.get(node.id)) {
       if (node.lock && (node.lock === 'all' || node.lock === kind)) blockedSet.add(node);
     }
-    if (!includeDescendants) return;
+    if (!descendantFilter) return;
     const queue = [elements.get(id)];
     for (const node of queue) {
-      if (!node) continue;
-      if (node.lock && (node.lock === 'all' || node.lock === kind)) blockedSet.add(node);
-      if ('children' in node) for (const childId of node.children) queue.push(elements.get(childId));
+      if (!node || !('children' in node)) continue;
+      for (const childId of node.children) {
+        const child = elements.get(childId);
+        if (!child) continue;
+        if (descendantFilter(child)) {
+          if (child.lock && (child.lock === 'all' || child.lock === kind)) blockedSet.add(child);
+          queue.push(child);
+        }
+      }
     }
   };
+  const allDescendants = () => true;
+  const pictureDependentChild = (child: Element) =>
+    child.kind === 'artwork' || ((child.kind === 'shadow' || child.kind === 'glow') && !('variantId' in child));
+  const tintDependentChild = (child: Element) => child.kind === 'artwork';
   if (edit.type === 'SetPortraitLayout' || edit.type === 'RemovePortraitLayout') {
     const afterPortrait = result.data.layouts.portrait;
     const safeAreaChanged = JSON.stringify(beforePortrait?.safeArea) !== JSON.stringify(afterPortrait?.safeArea);
     for (const id of elements.keys()) {
       const a = beforePortrait?.placements[id], b = afterPortrait?.placements[id];
-      if (safeAreaChanged || JSON.stringify(a) !== JSON.stringify(b)) addBlocked(id, 'layout', true);
-      if (beforePortrait?.pictures?.[id] !== afterPortrait?.pictures?.[id]) addBlocked(id, 'artwork', true);
+      if (safeAreaChanged || JSON.stringify(a) !== JSON.stringify(b)) addBlocked(id, 'layout', allDescendants);
+      if (beforePortrait?.pictures?.[id] !== afterPortrait?.pictures?.[id]) addBlocked(id, 'artwork', pictureDependentChild);
     }
   } else if (edit.type === 'SetLook' || edit.type === 'RemoveLook') {
     const lookId = edit.type === 'SetLook' ? edit.look.id : edit.lookId;
     const afterLook = result.data.looks?.find(l => l.id === lookId);
     for (const id of elements.keys()) {
       if (beforeLook?.pictures?.[id] !== afterLook?.pictures?.[id]
-        || beforeLook?.portraitPictures?.[id] !== afterLook?.portraitPictures?.[id]
-        || beforeLook?.tints?.[id] !== afterLook?.tints?.[id]) {
-        addBlocked(id, 'artwork', true);
+        || beforeLook?.portraitPictures?.[id] !== afterLook?.portraitPictures?.[id]) {
+        addBlocked(id, 'artwork', pictureDependentChild);
+      }
+      if (beforeLook?.tints?.[id] !== afterLook?.tints?.[id]) {
+        addBlocked(id, 'artwork', tintDependentChild);
       }
     }
     if (JSON.stringify(beforeLook?.symbols) !== JSON.stringify(afterLook?.symbols)) {
