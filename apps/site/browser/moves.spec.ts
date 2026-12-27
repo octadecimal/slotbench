@@ -72,9 +72,10 @@ test("opening duration, double click, interrupted Back and Forward, and keyboard
   await expect(page).toHaveURL(site.url + "/scenaria");
   await expect(page.locator("html")).toHaveAttribute("data-interruptible", "true");
   expect(site.clips.length).toBe(clipCount);
-  await page.evaluate(() => { history.back(); });
+  // The timer lets each call answer before its page goes away.
+  await page.evaluate(() => { setTimeout(() => { history.back(); }); });
   await expect(page).toHaveURL(site.url + "/");
-  await page.evaluate(() => { history.forward(); });
+  await page.evaluate(() => { setTimeout(() => { history.forward(); }); });
   await expect(page).toHaveURL(site.url + "/scenaria");
   await clean(page);
 
