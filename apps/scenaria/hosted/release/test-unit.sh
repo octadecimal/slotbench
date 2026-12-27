@@ -137,6 +137,12 @@ EOF
 install -m 0600 -o root -g root /dev/null "$config/generation.env"
 
 install -d -m 2770 -o scenaria-dev-api -g scenaria-dev-data "$state" "$state/art"
+sudo -u scenaria-dev-api -g scenaria-dev-data sh -c \
+  "umask 0007 && exec $root/node/bin/node $root/current/dist/node/apps/scenaria/api/provision.js $state/scenaria.sqlite test" \
+  <<< 'test-unit-secret'
+chown -R scenaria-dev-api:scenaria-dev-data "$state"
+find "$state" -type d -exec chmod 2770 {} +
+find "$state" -type f -exec chmod 0660 {} +
 
 install -m 0644 -o root -g root "$dev_dir/scenaria-dev-api.socket" "$systemd_dir/scenaria-dev-api.socket"
 install -m 0644 -o root -g root "$dev_dir/scenaria-dev-api.service" "$systemd_dir/scenaria-dev-api.service"
@@ -237,19 +243,6 @@ resp = conn.getresponse()
 page = resp.read()
 conn.close()
 assert resp.status == 200 and page == Path(index_path).read_bytes()
-
-# Provision synthetic account as scenaria-dev-api:scenaria-dev-data.
-subprocess.run(
-    [
-        "sudo", "-u", "scenaria-dev-api", "-g", "scenaria-dev-data",
-        "sh", "-c", f"umask 0007 && exec {root_dir}/node/bin/node "
-        f"{root_dir}/current/dist/node/apps/scenaria/api/provision.js "
-        f"{state_dir}/scenaria.sqlite {username}",
-    ],
-    input=password + "\n",
-    text=True,
-    check=True,
-)
 
 client = Client()
 client.sign_in()
