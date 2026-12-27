@@ -4,6 +4,7 @@ Read the plan for the work and its explicit dependencies. Follow the repository'
 
 ## Areas
 
+- Animatica
 - Emotiona
 - Mechanaria
 - Scenaria
@@ -11,10 +12,18 @@ Read the plan for the work and its explicit dependencies. Follow the repository'
 
 ## Projects
 
+- **Animatica:** `apps/animatica`
 - **Emotiona:** `apps/emotiona`
 - **Mechanaria:** `apps/mechanaria`
 - **Scenaria:** `apps/scenaria`
 - **Shared**
+
+## Animatica
+
+| Plan | Read when |
+| --- | --- |
+| [Animatica foundation](plans/animatica-foundation.md) | Changing how a scene holds animations or symbol pictures, the shared motion format and player, the shared connection to the image host, how Mechanaria plays clips, or finding what the animation trial proved and which decisions the owner made |
+| [Animatica studio](plans/animatica-studio.md) | Building or changing Animatica's editor: its approved mockup and how to follow it, opening and saving a scene, making and adjusting clips, effects, sequences, moments, cutting and correcting parts, or what happens when artwork changes |
 
 ## Emotiona
 

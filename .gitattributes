@@ -16,3 +16,5 @@ apps/emotiona/studio/src/emotiona.svg text eol=lf
 apps/mechanaria/studio/src/mark.svg text eol=lf
 docs/emotiona/brand/app-icon.svg text eol=lf
 docs/emotiona/brand/wordmark.svg text eol=lf
+docs/plans/mockups/animatica-studio/*.html -text -whitespace
+docs/plans/evidence/animatica-foundation/results.md -text -whitespace
