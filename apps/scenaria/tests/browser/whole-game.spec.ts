@@ -494,6 +494,11 @@ test('nearOuterEdge helper checks real segment distance, opacity, and mask cover
   };
   expect(nearOuterEdge([rectSprite], 5, 5)).toBe(false);
 
+  // A corner on the pixel's center counts, unless nothing of the sprite is drawn.
+  const corner = { ...rectSprite, transform: { ...rectSprite.transform, tx: 5.5, ty: 5.5 } };
+  expect(nearOuterEdge([corner], 5, 5)).toBe(true);
+  expect(nearOuterEdge([{ ...corner, opacity: 0 }], 5, 5)).toBe(false);
+
   // At portrait rest, an error of 128 at (29, 59) (where symbolShadow is hidden by mask) must be reported in interiorMaxDiff.
   const { doc, rawImages } = await loadWholeGameFixture();
   const drawn = drawScene(doc, 0, { layout: 'portrait' });

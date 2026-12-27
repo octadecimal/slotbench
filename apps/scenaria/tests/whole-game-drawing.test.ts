@@ -211,10 +211,10 @@ void test('checkReels gives the same answer for listed symbols (including dot id
   assert.ok(shadowSprite);
   assert.throws(
     () => checkReels({ grid: doc.grid, size: landSize, mask: wgMask, offset: 0, sprites: [storedSprite] }),
-    RangeError,
+    { name: 'RangeError', message: 'checkReels does not accept stored symbol sprites' },
   );
   assert.throws(
     () => checkReels({ grid: doc.grid, size: landSize, mask: wgMask, offset: 0, sprites: [shadowSprite] }),
-    RangeError,
+    { name: 'RangeError', message: 'checkReels does not accept symbolShadow sprites' },
   );
 });
