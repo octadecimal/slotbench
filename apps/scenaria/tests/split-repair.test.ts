@@ -169,8 +169,9 @@ void test('a corrected reel area stays one whole opening inside the frame', asyn
     ['a part of its own above the frame', stroke('keep', 10, [290, 30]), /in separate parts\. Join them with Keep/],
     ['a cut from side to side', stroke('remove', 6, [120, 165], [460, 165]), /in separate parts\. Join them with Keep/],
     ['a hole', stroke('remove', 8, [290, 165]), /a hole in the reel area\. Fill it with Keep/],
-    ['a speck, which is taken for a slip', stroke('remove', 2, [290, 165]), /don’t change this edge/],
-    ['a speck above the frame', stroke('keep', 2, [290, 30]), /don’t change this edge/],
+    ['a speck', stroke('remove', 2, [290, 165]), /a hole in the reel area/],
+    ['a speck above the frame', stroke('keep', 2, [290, 30]), /in separate parts/],
+    ['a thin line well inside', stroke('remove', 2, [200, 100], [380, 100]), /a hole in the reel area/],
     ['a way out over the rail', stroke('keep', 8, [290, 85], [290, 20]), /break through the frame\. Leave some of the frame/],
     ['the whole width of the rail', stroke('keep', 14, [290, 80], [290, 56]), /break through the frame\. Leave some of the frame/],
   ];
@@ -186,6 +187,11 @@ void test('a corrected reel area stays one whole opening inside the frame', asyn
   const { repaired } = await r.correct('reels', stroke('remove', 5, [200, 85], [380, 85]));
   const is = await look(f, repaired);
   for (let y = 70; y < 85; y++) assert.equal(is.mask[y * size.width + 290], 0, `row ${y}`);
+  // Nor does the default brush, which is this thin here, wherever it runs beside the edge.
+  for (const y of [77, 79, 81]) {
+    const thin = await look(f, (await r.correct('reels', stroke('remove', 2, [146, y], [430, y]))).repaired);
+    for (let row = 70; row <= y; row++) assert.equal(thin.mask[row * size.width + 290], 0, `row ${row} of ${y}`);
+  }
   // What was cut off can be filled in the same correction.
   await r.correct('reels', stroke('keep', 4, [200, 62], [380, 62]), stroke('keep', 6, [200, 70], [380, 70]));
 });

@@ -75,7 +75,12 @@ A `repairSplit` job changes one layer's coverage, or the reel mask, from the
 artist's Keep and Remove marks. [repair.ts](../../../libs/scenaria/splits/repair.ts)
 turns the saved `input` and the marks into a new one, and `splitLayers` makes
 every layer again. No image model runs, so the hosted worker does it too. A mask
-that would show a gap beside the reels stops the job, as in a build. The
+that would show a gap beside the reels stops the job, as in a build. So does a
+reel area in parts, with a new hole, or out through the Frame, which
+[reel-area.ts](../../../libs/scenaria/splits/reel-area.ts) checks. It first drops
+the scraps that a stroke leaves along an uneven edge, and never undoes a mark. A
+split without a Frame doesn't tell where the frame is, so only the first two are
+checked there. The
 `{ kind: 'repair', of, layer, repaired }` result names the split it corrects, and
 `repaired` has the form of a split. `savedRepairs` reads them. Each repair saves
 its own reel mask file, even when the mask is the same, because `grid.maskId`

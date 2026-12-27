@@ -233,6 +233,7 @@ A finished scene that shows a split can be split again. Under `/projects/:projec
   `reels` in the split that the revision shows. The marks are Keep and Remove
   strokes in the concept's pixels. A scene that shows other layers by now answers
   409. Marks that cover too much, and a layer the split doesn't have, answer 400.
+  Sign-in and ownership are checked first, with 401 and 404.
   It needs no image model, and the scene stays as it is.
 
 To show one, send the `SwapSplit` edit that

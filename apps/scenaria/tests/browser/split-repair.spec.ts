@@ -136,7 +136,11 @@ test('a finger marks the Frame and the reel area at phone width, also on an enla
       await expect(marks(page).locator('polyline')).toHaveCount(count + 1);
     };
     const inspector = async (open: boolean) => {
-      if (await button(page, 'Hide Inspector').isVisible() !== open) await button(page, open ? 'Show Inspector' : 'Hide Inspector').click();
+      // The panes start over once when a new scene opens.
+      await expect(async () => {
+        if (await button(page, 'Hide Inspector').isVisible() !== open) await button(page, open ? 'Show Inspector' : 'Hide Inspector').click({ timeout: 1000 });
+        await expect(layer(page, 'Frame')).toBeVisible({ visible: open, timeout: 1000 });
+      }).toPass({ timeout: 30_000 });
     };
     await inspector(true);
     await layer(page, 'Frame').click();

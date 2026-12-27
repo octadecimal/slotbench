@@ -676,19 +676,24 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       edgeInvoker.current = { control, keyboard: event.detail === 0 };
       open();
     } });
-  function returnFocus() {
-    const control = edgeInvoker.current?.control;
+  // The control to go back to once the marks or the comparison close. Without one, the scene takes focus. A request may still hold the control back, and it can't take focus until that ends.
+  const [returning, setReturning] = useState<string | undefined>(undefined);
+  const returnFocus = () => {
+    setReturning(edgeInvoker.current?.control ?? 'scene');
     edgeInvoker.current = undefined;
-    requestAnimationFrame(() => {
-      const workbench = window.document.querySelector('.workbench'), heading = workbench?.querySelector<HTMLElement>('.workbench-scene');
-      const active = window.document.activeElement;
-      // A shortcut or another control may already have moved focus after close.
-      if (active !== window.document.body && active !== heading) return;
-      const invoker = control && [...workbench?.querySelectorAll<HTMLButtonElement>('[data-edge-control]') ?? []]
-        .find(button => button.dataset.edgeControl === control && !button.disabled && button.getClientRects().length);
-      (invoker || heading)?.focus({ preventScroll: true });
-    });
-  }
+  };
+  const steady = !pending && controller.editable;
+  useEffect(() => {
+    if (returning === undefined || !steady) return;
+    setReturning(undefined);
+    const workbench = window.document.querySelector('.workbench'), heading = workbench?.querySelector<HTMLElement>('.workbench-scene');
+    const active = window.document.activeElement;
+    // A shortcut or another control may already have moved focus after close.
+    if (active !== window.document.body && active !== heading) return;
+    const invoker = [...workbench?.querySelectorAll<HTMLButtonElement>('[data-edge-control]') ?? []]
+      .find(button => button.dataset.edgeControl === returning && !button.disabled && button.getClientRects().length);
+    (invoker ?? heading)?.focus({ preventScroll: true });
+  }, [returning, steady]);
   function focusReviewControls() {
     if (edgeInvoker.current?.keyboard && (mode?.kind === 'splits' || (mode?.kind === 'mask' && mode.edge))) {
       edgeInvoker.current.keyboard = false;

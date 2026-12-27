@@ -11,10 +11,14 @@ const least = (reel: Mask, value: number): Mask => reel.map(found => found >= va
 const scrapDepth = ({ width, height }: Dimensions) => Math.max(2, Math.round(Math.max(width, height) / 192));
 /** Where symbols show at all, and where they show clearly. A faint bridge joins nothing. */
 const levels = [1, 128];
-/** Places inside the reel area where the symbols are clearly dimmed or gone. */
+/** Places inside the reel area where the symbols are clearly dimmed or gone. The rim around one can be dim as well. */
 function holesOf(reel: Mask, size: Dimensions): Mask {
-  const area = least(reel, 192);
-  return fillHoles(area, size).map((value, i) => value && !area[i] ? 1 : 0);
+  const holes = new Uint8Array(reel.length);
+  for (const level of [128, 192]) {
+    const area = least(reel, level);
+    fillHoles(area, size).forEach((value, i) => { if (value && !area[i]) holes[i] = 1; });
+  }
+  return holes;
 }
 
 /** Whether the reel area has a hole that the picture didn't have. */
@@ -24,8 +28,9 @@ function addedHole(reel: Mask, old: Mask, size: Dimensions) {
 }
 
 /**
- * The marked mask without the scraps that a stroke along an uneven edge leaves: slivers it cut off, and gaps
- * between it and the old edge. Only thin ones beside a change, so whatever the artist could mean stays.
+ * The marked mask without the scraps that a stroke along an uneven edge leaves: slivers that Remove cut off, and
+ * gaps that Keep closed in. It never undoes a mark, so a stroke in the wrong place is refused with its
+ * reason instead.
  */
 export function tidyReels(marked: Mask, before: Mask, size: Dimensions): Mask {
   const tidy = withoutScraps(marked, before, size), old = holesOf(before, size);
@@ -35,46 +40,65 @@ export function tidyReels(marked: Mask, before: Mask, size: Dimensions): Mask {
   const strip = connectedTo(area.map((value, i) => value && !wide[i] && marked[i] === before[i] ? 1 : 0),
     grow(marked.map((value, i) => value < before[i]! ? 1 : 0), size, 2), size);
   const around = grow(strip, size, 3);
-  const cut = withoutScraps(marked.map((value, i) => around[i] && !wide[i] ? 0 : value), before, size);
+  const cut = withoutScraps(marked.map((value, i) => around[i] && !wide[i] && value <= before[i]! ? 0 : value), before, size);
   return addedHole(cut, old, size) ? tidy : cut;
 }
 
 function withoutScraps(marked: Mask, before: Mask, size: Dimensions): Mask {
   const depth = scrapDepth(size);
-  const near = grow(marked.map((value, i) => value === before[i] ? 0 : 1), size, 2);
-  const scraps = (mask: Mask) => {
-    const thick = connectedTo(mask, shrink(mask, size, depth), size);
-    return connectedTo(mask.map((value, i) => value && !thick[i] ? 1 : 0), near, size);
+  const kept = marked.map((value, i) => value > before[i]! ? 1 : 0), removed = marked.map((value, i) => value < before[i]! ? 1 : 0);
+  const most = least(before, 128).reduce((sum, value) => sum + value, 0) / 100;
+  /** The thin or small parts of a mask beside the marks that made them, without those the other marks are part of. */
+  const scraps = (mask: Mask, made: Mask, meant: Mask) => {
+    if (!mask.includes(1) || !made.includes(1)) return new Uint8Array(mask.length);
+    const { labels, sizes } = parts(mask, size);
+    const at = (where: Mask) => new Set(labels.filter((_, i) => where[i]));
+    const near = at(grow(made, size, 2)), own = at(meant);
+    // The opening itself is no scrap.
+    const found = sizes.map((count, label) => label > 0 && count < 50 * most && near.has(label) && !own.has(label));
+    const large = (label: number) => found[label] && sizes[label]! > most;
+    // Looking at how thick they are is slow, and few are large.
+    if (sizes.some((_, label) => large(label))) for (const label of at(shrink(mask, size, depth))) if (large(label)) found[label] = false;
+    return mask.map((_, i) => found[labels[i]!] ? 1 : 0);
   };
-  const reel = marked.slice();
-  for (const level of levels) {
-    const area = least(reel, level), loose = scraps(area);
-    if (!loose.includes(1)) continue;
-    // A sliver's own soft edge goes with it, but not that of the opening beside it.
-    const around = grow(loose, size, 3), rest = grow(area.map((value, i) => value && !loose[i] ? 1 : 0), size, 3);
-    reel.forEach((_, i) => { if (loose[i] || (around[i] && !rest[i])) reel[i] = 0; });
+  const loose = scraps(least(marked, 128), removed, kept);
+  let reel = marked.map((value, i) => loose[i] ? 0 : value);
+  // A soft edge goes with what it was the edge of.
+  if (removed.includes(1)) {
+    const clear = grow(least(reel, 128), size, 3);
+    const faint = connectedTo(reel.map((value, i) => value && !clear[i] && !kept[i] ? 1 : 0), grow(removed, size, 3), size);
+    reel = reel.map((value, i) => faint[i] ? 0 : value);
   }
-  const gaps = scraps(holesOf(reel, size)), filled = grow(gaps, size, 1);
-  return reel.map((value, i) => gaps[i] || (filled[i] && value >= 192) ? 255 : value);
+  // Filling a gap can close in a dim spot beside it, so look again until there is none.
+  for (;;) {
+    const gaps = scraps(holesOf(reel, size), reel.map((value, i) => value > before[i]! ? 1 : 0), removed);
+    if (!gaps.includes(1)) return reel;
+    const filled = grow(gaps, size, 1);
+    reel = reel.map((value, i) => gaps[i] || (filled[i] && value >= 128) ? 255 : value);
+  }
 }
 
 /**
  * Whether the marks took the reel area out through the frame. A column or row counts where the frame stood on the
- * way out before and nothing of it is left, by how far the reel area now goes past the frame's last pixel. Leaves
- * can hide a rail, so the frame may be open or thin in places, and a few pixels there are no way out.
+ * way out before and nothing of it is left, by how far the reel area now goes past the frame's last pixel. Where
+ * the Foreground hides the frame, nobody knows where it ends, so what is behind the Foreground doesn't count.
+ * Nor do a few pixels, because the frame may be open or thin in places.
  */
 function breaksOut(before: LayersInput, was: Mask, is: Mask, size: Dimensions) {
   if (!before.frame) return false;
   const { width, height } = size, depth = scrapDepth(size);
   const own = least(scale(before.frame.coverage, size, 1), 128);
-  // The split adds a thin strip along the reel area, which is no rail.
-  const rail = grow(shrink(own, size, depth), size, depth).map((value, i) => value && own[i] ? 1 : 0);
+  // The split adds a thin strip along the reel area, which is no rail. The Frame can go on under the symbols.
+  const outside = own.map((value, i) => value && was[i]! < 128 ? 1 : 0);
+  const rail = grow(shrink(outside, size, depth), size, depth).map((value, i) => value && outside[i] ? 1 : 0);
+  const hidden = least(scale(before.foreground, size, 1), 128);
   let past = 0;
   const follow = (at: (step: number) => number, length: number) => {
     const line = Array.from({ length }, (_, step) => at(step));
     const from = line.findLastIndex(i => was[i]), to = line.findLastIndex(i => is[i]);
-    if (from < 0 || to <= from || !line.slice(from + 1).some(i => rail[i] && was[i]! < 128) || line.slice(to + 1).some(i => rail[i] && is[i]! < 128)) return;
-    past += to === length - 1 ? Infinity : to - Math.max(from, line.findLastIndex((i, step) => step <= to && own[i]));
+    if (from < 0 || to <= from || !line.slice(from + 1).some(i => rail[i]) || line.slice(to + 1).some(i => rail[i] && is[i]! < 128)) return;
+    const last = Math.max(from, line.findLastIndex((i, step) => step <= to && own[i]));
+    past += to === length - 1 ? Infinity : line.slice(last + 1, to + 1).filter(i => !hidden[i]).length;
   };
   for (let x = 0; x < width; x++) {
     follow(step => step * width + x, height);

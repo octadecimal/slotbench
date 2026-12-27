@@ -1759,7 +1759,7 @@ Slice 8, and for a plan with props that was approved before it.
 [`split-scene.spec.ts`](../../apps/scenaria/tests/browser/split-scene.spec.ts), and
 `split-again 1` to `7` those in
 [`split-again.spec.ts`](../../apps/scenaria/tests/browser/split-again.spec.ts).
-`split-repair 1` to `3` are those in
+`split-repair 1` to `5` are those in
 [`split-repair.spec.ts`](../../apps/scenaria/tests/browser/split-repair.spec.ts).
 
 ### Changed
@@ -1805,8 +1805,10 @@ New since Slice 9, on every three-layer scene:
 
 | Name | What the artist can do | Proof |
 | --- | --- | --- |
-| `layer-refine` | "Refine" on the Foreground, the Frame or Runtime reels opens the concept with everything outside that layer shaded. "Keep", "Remove", "Radius" and "Undo mark" work as on a prop, with a mouse or a finger, also on an enlarged part. "Refine marked area" needs no image model, and the scene stays. Marks that change nothing, leave no reel area or uncover a gap beside the reels stop with the reason in Chat. | `split-repair 1`, `2`; `split-repair.test`: "marks that can’t be used" |
+| `layer-refine` | "Refine" on the Foreground, the Frame or Runtime reels opens the concept with everything outside that layer shaded. "Keep", "Remove", "Radius" and "Undo mark" work as on a prop, with a mouse or a finger, also on an enlarged part. "Refine marked area" needs no image model, and the scene stays. Marks that change nothing, leave no reel area or uncover a gap beside the reels stop with the reason in Chat. So do marks that leave the reel area in parts, with a hole, or out through the Frame. | `split-repair 1`, `2`, `4`; `split-repair.test`: "marks that can’t be used", "stays one whole opening" |
 | `layer-refine-compare` | "Compare candidate" shows the scene and the corrected one, as "Compare splits" does. "Apply" swaps every layer and the reel mask in one step, and Undo brings them all back. | `split-repair 1`; `split-repair.test`: "a Remove mark" |
+| `layer-refine-keyboard` | From the keyboard, "Refine" moves to the marks, "Compare candidate" to "Keep current scene", and closing goes back to where it was opened. "Apply" moves to the scene. | `split-repair 4` |
+| `layer-refine-lost` | When the answer to "Refine marked area" is lost, asking again on the same layers doesn't make a second candidate, also after a layer has moved. | `split-repair 5` |
 | `layer-refine-again` | A candidate in the scene can be corrected further. The next one still belongs to the same split. | `split-repair.test`: "Keep marks" |
 | `layer-refine-restore` | "Restore Original" goes back to the split's own layers. The candidates stay listed, also after reopening. | `split-repair 1` |
 | `layer-refine-other-split` | A candidate can be applied only while the scene shows its split. On another one, "Apply" is off and says to bring that split back first. The server refuses it too. Undo, Redo and History still work. | `split-repair 3`; `split-repair.test`: "applied only while" |
