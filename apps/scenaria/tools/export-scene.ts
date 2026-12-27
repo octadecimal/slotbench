@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { openApiDatabase } from '../api/database.ts';
-import { exportScene, type ExportSceneResult } from '../../../libs/scenaria/scene/export.ts';
+import { assertDisjointPaths, exportScene, type ExportSceneResult } from '../../../libs/scenaria/scene/export.ts';
 
 function usage() {
   return [
@@ -15,7 +15,7 @@ function usage() {
 export function formatExportReport(result: ExportSceneResult): string {
   const lines: string[] = [
     `Exported scene "${result.sceneName}" (id: ${result.sceneId}, revision: ${result.revisionId})`,
-    `Images written: ${result.writtenImages.length}`,
+    `Pictures referenced: ${result.referencedImages.length} (written: ${result.writtenImages.length})`,
   ];
 
   if (result.gameJsonStatus === 'updated') {
@@ -68,6 +68,7 @@ async function main(argv: readonly string[]) {
     throw new Error('Missing required arguments.\n' + usage());
   }
 
+  await assertDisjointPaths(values.game, values.artwork, values.db);
   const db = await openApiDatabase(values.db, { readOnly: true });
   try {
     const result = await exportScene({

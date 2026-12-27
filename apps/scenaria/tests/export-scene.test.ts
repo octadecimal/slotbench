@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
 import sharp from 'sharp';
+import prettier from 'prettier';
 import { BuiltScene } from '@slotbench/scene';
 import { z } from 'zod';
 import { openApiDatabase, migrateApiDatabase } from '../api/database.ts';
@@ -188,12 +189,14 @@ void test('exportScene writes deterministic bytes, valid scene and manifest, and
   // Commit first export before repeating; repeat must leave Git completely clean
   await gitCommitAll(f.gameDir, 'first export');
 
-  await exportScene({
+  const second = await exportScene({
     db: f.db,
     artworkRoot: f.artworkRoot,
     scope: { ownerId: f.ownerId, projectId: f.projectId },
     gameDir: f.gameDir,
   });
+  assert.equal(second.writtenImages.length, 0);
+  assert.equal(second.referencedImages.length, first.referencedImages.length);
   const sceneBytes2 = await fs.readFile(join(f.gameDir, 'scene', 'scene.json'));
   const manifestBytes2 = await fs.readFile(join(f.gameDir, 'assets', 'manifest.json'));
   assert.ok(sceneBytes1.equals(sceneBytes2));
@@ -318,7 +321,7 @@ void test('exportScene refuses non-Git game folder and dirty/untracked/staged ta
       scope: { ownerId: f.ownerId, projectId: f.projectId },
       gameDir: f.gameDir,
     }),
-    /dirty or untracked/i,
+    /dirty, staged, or untracked/i,
   );
   await assert.rejects(fs.stat(join(f.gameDir, 'scene', 'scene.json')));
 
@@ -331,7 +334,7 @@ void test('exportScene refuses non-Git game folder and dirty/untracked/staged ta
       scope: { ownerId: f.ownerId, projectId: f.projectId },
       gameDir: f.gameDir,
     }),
-    /dirty or untracked/i,
+    /dirty, staged, or untracked/i,
   );
 
   // Committed clean game.json succeeds, and then modified unstaged game.json is refused
@@ -347,7 +350,7 @@ void test('exportScene refuses non-Git game folder and dirty/untracked/staged ta
       scope: { ownerId: f.ownerId, projectId: f.projectId },
       gameDir: f.gameDir,
     }),
-    /dirty or untracked/i,
+    /dirty, staged, or untracked/i,
   );
 });
 
@@ -699,6 +702,7 @@ void test('game.json updates only scoped scenes[key].revision, rejects malformed
     artworkRoot: f.artworkRoot,
     scope: { ownerId: f.ownerId, projectId: f.projectId },
     gameDir: f.gameDir,
+    sceneName: 'en',
   });
 
   assert.equal(res.gameJsonUpdated, true);
@@ -727,8 +731,9 @@ void test('game.json updates only scoped scenes[key].revision, rejects malformed
       artworkRoot: f.artworkRoot,
       scope: { ownerId: f.ownerId, projectId: f.projectId },
       gameDir: f.gameDir,
+      sceneName: 'en',
     }),
-    /scene entry|revision/i,
+    /Expected object|scenes/i,
   );
 
   // Unresolved scene key prints --scene-name guidance
@@ -787,7 +792,7 @@ void test('unused variant in scene.variants is not exported', async t => {
   });
 
   assert.ok(!res.writtenImages.some(f => f.includes('unused-frame-2')));
-  assert.equal(res.writtenImages.length, 10);
+  assert.equal(res.referencedImages.length, 6);
 });
 
 void test('case-insensitive path collision and directory target are rejected', async t => {
@@ -898,21 +903,38 @@ void test('write failure stops, names failed file and Git undo, and leaves prior
   );
   await gitCommitAll(f.gameDir, 'prior');
 
-  // Make game.json read-only so write fails after pictures and scene.json
-  await fs.chmod(join(f.gameDir, 'game.json'), 0o444);
-  t.after(() => fs.chmod(join(f.gameDir, 'game.json'), 0o644).catch(() => undefined));
-
   await assert.rejects(
     exportScene({
       db: f.db,
       artworkRoot: f.artworkRoot,
       scope: { ownerId: f.ownerId, projectId: f.projectId },
       gameDir: f.gameDir,
+      onBeforeWrite: target => {
+        if (target.endsWith('game.json')) {
+          throw new Error('Induced write failure');
+        }
+      },
     }),
     /game\.json.*already written.*Git/i,
   );
-  // Prior manifest was published last, so it remains intact
   assert.equal(await fs.readFile(join(f.gameDir, 'assets', 'manifest.json'), 'utf8'), priorManifest);
+
+  // Directory creation failure also reports written paths and Git undo
+  await gitCommitAll(f.gameDir, 'clean after partial');
+  await assert.rejects(
+    exportScene({
+      db: f.db,
+      artworkRoot: f.artworkRoot,
+      scope: { ownerId: f.ownerId, projectId: f.projectId },
+      gameDir: f.gameDir,
+      onBeforeWrite: target => {
+        if (target.endsWith(`${join('game', 'scene')}`)) {
+          throw new Error('EACCES mkdir');
+        }
+      },
+    }),
+    /scene.*already written.*Git/i,
+  );
 });
 
 void test('CLI opens database read-only and does not create missing DB', async t => {
@@ -1079,7 +1101,8 @@ void test('Rule 2: does not list file as unused if another retained live entry s
     scope: { ownerId: f.ownerId, projectId: f.projectId },
     gameDir: f.gameDir,
   });
-  assert.ok(!res.staleImages.includes('shared-bytes-old'));
+  assert.ok(res.staleImages.includes('shared-bytes-old'));
+  assert.ok(!res.unreferencedFiles.includes(`images/${plateDigest}.png`));
 });
 
 void test('Rule 3: refuses uncommitted identical picture in Git game folder', async t => {
@@ -1096,6 +1119,141 @@ void test('Rule 3: refuses uncommitted identical picture in Git game folder', as
       scope: { ownerId: f.ownerId, projectId: f.projectId },
       gameDir: f.gameDir,
     }),
-    /dirty or untracked/i,
+    /dirty, staged, or untracked/i,
+  );
+});
+
+void test('Review4 Finding 1: refuses ignored destinations and staged-deleted destinations', async t => {
+  const f = await setupFixture(t);
+  await fs.writeFile(join(f.gameDir, '.gitignore'), 'assets/images/\nscene/\n');
+  await gitCommitAll(f.gameDir, 'gitignore');
+
+  await assert.rejects(
+    exportScene({
+      db: f.db,
+      artworkRoot: f.artworkRoot,
+      scope: { ownerId: f.ownerId, projectId: f.projectId },
+      gameDir: f.gameDir,
+    }),
+    /ignored by Git/i,
+  );
+
+  // Staged deletion of scene/scene.json is refused even when absent from working tree
+  await fs.unlink(join(f.gameDir, '.gitignore'));
+  await fs.mkdir(join(f.gameDir, 'scene'), { recursive: true });
+  await fs.writeFile(join(f.gameDir, 'scene', 'scene.json'), '{}');
+  await gitCommitAll(f.gameDir, 'add scene');
+  await execFileAsync('git', ['-C', f.gameDir, 'rm', 'scene/scene.json']);
+
+  await assert.rejects(
+    exportScene({
+      db: f.db,
+      artworkRoot: f.artworkRoot,
+      scope: { ownerId: f.ownerId, projectId: f.projectId },
+      gameDir: f.gameDir,
+    }),
+    /dirty, staged, or untracked|staged Git changes/i,
+  );
+});
+
+void test('Review4 Finding 2 & 3: no sole-key fallback in game.json and CLI rejects db inside artworkRoot', async t => {
+  const f = await setupFixture(t);
+  const rawGame = JSON.stringify({
+    schemaVersion: 1,
+    title: 'Other',
+    scenes: { other: { revision: 'keep-this' } },
+  });
+  await fs.writeFile(join(f.gameDir, 'game.json'), rawGame);
+  await gitCommitAll(f.gameDir, 'other scene');
+
+  const res = await exportScene({
+    db: f.db,
+    artworkRoot: f.artworkRoot,
+    scope: { ownerId: f.ownerId, projectId: f.projectId },
+    gameDir: f.gameDir,
+  });
+  assert.equal(res.gameJsonUpdated, false);
+  assert.equal(res.gameJsonStatus, 'unresolved_key');
+  assert.equal(await fs.readFile(join(f.gameDir, 'game.json'), 'utf8'), rawGame);
+
+  // CLI rejects db inside artworkRoot before opening SQLite (no -wal/-shm created)
+  const dbInArt = join(f.artworkRoot, 'inside.sqlite');
+  await assert.rejects(
+    execFileAsync(process.execPath, [
+      'tools/export-scene.ts',
+      '--db', dbInArt,
+      '--artwork', f.artworkRoot,
+      '--owner', f.ownerId,
+      '--project', f.projectId,
+      '--game', f.gameDir,
+    ], { cwd: join(import.meta.dirname, '..') }),
+    /overlaps/i,
+  );
+  await assert.rejects(fs.stat(`${dbInArt}-wal`));
+});
+
+void test('Review4 Finding 5 & 6: rejects malformed sibling/UTF-8/__proto__ sound and formats with prettier', async t => {
+  const f = await setupFixture(t);
+  await fs.mkdir(join(f.gameDir, 'assets'), { recursive: true });
+  await fs.writeFile(
+    join(f.gameDir, 'assets', 'manifest.json'),
+    JSON.stringify({
+      images: { 'very-long-unrelated-image-identifier-for-prettier': { levels: [{ file: 'images/long.png' }] } },
+      sounds: { 'reel-spin': { levels: [{ file: 'sounds/reel-spin.wav' }], seconds: 0.5 } },
+    }),
+  );
+  await fs.writeFile(
+    join(f.gameDir, 'game.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      title: 'T',
+      scenes: { [f.sceneId]: { revision: '1', plays: ['reel-spin'] } },
+    }),
+  );
+  await gitCommitAll(f.gameDir, 'sounds and long key');
+
+  await exportScene({
+    db: f.db,
+    artworkRoot: f.artworkRoot,
+    scope: { ownerId: f.ownerId, projectId: f.projectId },
+    gameDir: f.gameDir,
+  });
+
+  const sceneText = await fs.readFile(join(f.gameDir, 'scene', 'scene.json'), 'utf8');
+  const manifestText = await fs.readFile(join(f.gameDir, 'assets', 'manifest.json'), 'utf8');
+  assert.equal(await prettier.check(sceneText, { parser: 'json', endOfLine: 'auto' }), true);
+  assert.equal(await prettier.check(manifestText, { parser: 'json', endOfLine: 'auto' }), true);
+
+  // Invalid UTF-8 in game.json is rejected
+  await fs.writeFile(join(f.gameDir, 'game.json'), Buffer.from([0x7b, 0xff, 0x7d]));
+  await gitCommitAll(f.gameDir, 'bad utf8');
+  await assert.rejects(
+    exportScene({
+      db: f.db,
+      artworkRoot: f.artworkRoot,
+      scope: { ownerId: f.ownerId, projectId: f.projectId },
+      gameDir: f.gameDir,
+    }),
+  );
+
+  // __proto__ sound in manifest.json is rejected
+  await fs.writeFile(join(f.gameDir, 'game.json'), JSON.stringify({
+    schemaVersion: 1,
+    title: 'T',
+    scenes: { [f.sceneId]: { revision: '1' } },
+  }));
+  await fs.writeFile(
+    join(f.gameDir, 'assets', 'manifest.json'),
+    '{"images":{},"sounds":{"__proto__":{"levels":[{"file":"sounds/a.wav"}],"seconds":1}}}',
+  );
+  await gitCommitAll(f.gameDir, 'proto sound');
+  await assert.rejects(
+    exportScene({
+      db: f.db,
+      artworkRoot: f.artworkRoot,
+      scope: { ownerId: f.ownerId, projectId: f.projectId },
+      gameDir: f.gameDir,
+    }),
+    /__proto__/i,
   );
 });

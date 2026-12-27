@@ -63,12 +63,13 @@ node tools/export-scene.ts --db <sqlite-path> --artwork <artwork-dir> --owner <o
 ```
 
 Pass `--scene-name <name>` to target a specific key in `game.json`'s `scenes`
-map (defaults to the scene's `sceneId` or the sole existing key). The target
+map (defaults to the scene's `sceneId`). The target
 game folder must be a Git repository with all existing export targets committed
 and clean (Git serves as undo). Unused manifest entries are listed for manual
 removal and never deleted automatically. `assets/manifest.json` is published
-last so an interrupted write keeps prior manifest references valid; mid-rename
-disk faults and concurrent editors are out of scope. The command opens the
+last so an interrupted write keeps prior manifest references valid; files marked
+`--assume-unchanged`, mid-rename disk faults, and concurrent editors are out of
+scope. The command opens the
 database read-only, leaves the database and artwork folder unchanged, writes
 workspace-formatted JSON files, and prints each picture's lineage models,
 workflows, and license status.

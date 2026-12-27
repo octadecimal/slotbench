@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual, promisify } from 'node:util';
+import prettier from 'prettier';
 import { z } from 'zod';
 import { BuiltScene } from '@slotbench/scene';
 import { Artwork, artworkStore } from '../artwork/index.ts';
@@ -29,6 +30,12 @@ const AssetManifest = z.strictObject({
 });
 type AssetManifest = z.infer<typeof AssetManifest>;
 
+const GameSceneEntry = z.strictObject({
+  revision: z.string().min(1),
+  plays: z.array(z.string().regex(SOUND_ID_PATTERN)).optional(),
+});
+const GameScenesMap = z.record(z.string().min(1), GameSceneEntry);
+
 export type ImageProvenance = {
   readonly id: string;
   readonly file: string;
@@ -46,6 +53,7 @@ export type ExportSceneOptions = {
   readonly scope: { readonly ownerId: string; readonly projectId: string };
   readonly gameDir: string;
   readonly sceneName?: string;
+  readonly onBeforeWrite?: (targetPath: string) => void | Promise<void>;
 };
 
 export type ExportSceneResult = {
@@ -54,6 +62,7 @@ export type ExportSceneResult = {
   readonly revisionId: string;
   readonly gameJsonUpdated: boolean;
   readonly gameJsonStatus: 'updated' | 'not_found' | 'unresolved_key';
+  readonly referencedImages: readonly string[];
   readonly writtenImages: readonly string[];
   readonly staleImages: readonly string[];
   readonly unreferencedFiles: readonly string[];
@@ -64,34 +73,13 @@ function sha256(bytes: Uint8Array) {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
-function formatJsonPrettier(value: unknown, printWidth = 80): string {
-  const formatValue = (val: unknown, indent: number): string => {
-    if (val === null || typeof val !== 'object') {
-      return JSON.stringify(val);
-    }
-    if (Array.isArray(val)) {
-      if (val.length === 0) return '[]';
-      const items = val.map(item => formatValue(item, indent + 2));
-      if (!items.some(s => s.includes('\n'))) {
-        const inline = `[${items.join(', ')}]`;
-        if (indent + inline.length <= printWidth) return inline;
-      }
-      const pad = ' '.repeat(indent + 2);
-      const closePad = ' '.repeat(indent);
-      return `[\n${items.map(s => `${pad}${s}`).join(',\n')}\n${closePad}]`;
-    }
-    const entries = Object.entries(val).filter(([, v]) => v !== undefined);
-    if (entries.length === 0) return '{}';
-    const items = entries.map(([k, v]) => `${JSON.stringify(k)}: ${formatValue(v, indent + 2)}`);
-    if (!items.some(s => s.includes('\n'))) {
-      const inline = `{ ${items.join(', ')} }`;
-      if (indent + inline.length <= printWidth) return inline;
-    }
-    const pad = ' '.repeat(indent + 2);
-    const closePad = ' '.repeat(indent);
-    return `{\n${items.map(s => `${pad}${s}`).join(',\n')}\n${closePad}}`;
-  };
-  return formatValue(value, 0) + '\n';
+async function readUtf8Strict(filePath: string): Promise<string> {
+  const bytes = await fs.readFile(filePath);
+  return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+}
+
+async function formatJsonPrettier(value: unknown): Promise<string> {
+  return prettier.format(JSON.stringify(value), { parser: 'json', endOfLine: 'auto' });
 }
 
 function validateRelativeManifestPath(file: string) {
@@ -116,6 +104,39 @@ function pathsOverlap(a: string, b: string) {
   if (relAB && !escapesRoot(relAB)) return true;
   const relBA = relative(nb, na);
   return Boolean(relBA && !escapesRoot(relBA));
+}
+
+async function resolveExistingOrParent(target: string): Promise<string> {
+  const resolved = resolve(target);
+  try {
+    return await fs.realpath(resolved);
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
+      throw error;
+    }
+    const parent = dirname(resolved);
+    if (parent === resolved) return resolved;
+    const realParent = await resolveExistingOrParent(parent);
+    return join(realParent, resolved.slice(parent.length).replace(/^[/\\]+/, ''));
+  }
+}
+
+/** Verify that gameDir, artworkRoot, and optional dbPath are pairwise disjoint before opening DB. */
+export async function assertDisjointPaths(gameDir: string, artworkRoot: string, dbPath?: string) {
+  const realGameDir = await resolveExistingOrParent(gameDir);
+  const realArtworkRoot = await resolveExistingOrParent(artworkRoot);
+  if (pathsOverlap(realGameDir, realArtworkRoot)) {
+    throw new Error('Game directory overlaps the artwork directory');
+  }
+  if (dbPath !== undefined) {
+    const realDbPath = await resolveExistingOrParent(dbPath);
+    if (pathsOverlap(realGameDir, realDbPath)) {
+      throw new Error('Game directory overlaps the database path');
+    }
+    if (pathsOverlap(realArtworkRoot, realDbPath)) {
+      throw new Error('Database path overlaps the artwork directory');
+    }
+  }
 }
 
 async function assertSafePath(rootDir: string, relativeParts: readonly string[], expectFile = false) {
@@ -391,30 +412,57 @@ async function assertCleanGitTargets(gameDir: string, targetPaths: readonly stri
     throw new Error(`Game directory must be inside a Git repository: ${gameDir}`);
   }
 
-  const existingTargets: string[] = [];
-  for (const target of targetPaths) {
+  const realRepoRoot = await fs.realpath(repoRoot);
+  const realGameDir = await fs.realpath(resolve(gameDir));
+  const relTargets = targetPaths.map(target => {
+    const relFromGame = relative(resolve(gameDir), resolve(target));
+    const realTarget = join(realGameDir, relFromGame);
+    return relative(realRepoRoot, realTarget).replace(/\\/g, '/');
+  });
+
+  if (relTargets.length === 0) return;
+
+  // 1. Refuse ignored destinations (even if absent or identical on disk)
+  const ignoredPaths: string[] = [];
+  for (const relPath of relTargets) {
     try {
-      await fs.lstat(target);
-      existingTargets.push(target);
+      await execFileAsync('git', ['-C', realRepoRoot, 'check-ignore', '-q', '--', relPath]);
+      ignoredPaths.push(relPath);
     } catch (error) {
-      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
-        throw error;
+      if (!(error instanceof Error && 'code' in error && error.code === 1)) {
+        throw new Error(`Git ignore check failed for ${relPath}`, { cause: error });
       }
     }
   }
-  if (existingTargets.length === 0) return;
+  if (ignoredPaths.length > 0) {
+    throw new Error(`Refusing export because target files are ignored by Git: ${ignoredPaths.join(', ')}`);
+  }
 
-  const { stdout } = await execFileAsync('git', [
+  // 2. Refuse modified, untracked, or staged (including staged deletion) destinations
+  const { stdout: statusOut } = await execFileAsync('git', [
     '-C',
-    gameDir,
+    realRepoRoot,
     'status',
     '--porcelain',
     '--untracked-files=all',
     '--',
-    ...existingTargets,
+    ...relTargets,
   ]);
-  if (stdout.trim().length > 0) {
-    throw new Error(`Refusing export because target files in Git game folder are dirty or untracked:\n${stdout.trim()}`);
+  if (statusOut.trim().length > 0) {
+    throw new Error(`Refusing export because target files in Git game folder are dirty, staged, or untracked:\n${statusOut.trim()}`);
+  }
+
+  const { stdout: stagedOut } = await execFileAsync('git', [
+    '-C',
+    realRepoRoot,
+    'diff',
+    '--cached',
+    '--name-only',
+    '--',
+    ...relTargets,
+  ]);
+  if (stagedOut.trim().length > 0) {
+    throw new Error(`Refusing export because target files have staged Git changes:\n${stagedOut.trim()}`);
   }
 }
 
@@ -426,18 +474,7 @@ async function assertCleanGitTargets(gameDir: string, targetPaths: readonly stri
 export async function exportScene(options: ExportSceneOptions): Promise<ExportSceneResult> {
   const { db, artworkRoot, scope, gameDir } = options;
 
-  // Check overlapping directories before any read/write
-  const realGameDir = await fs.realpath(resolve(gameDir));
-  const realArtworkRoot = await fs.realpath(resolve(artworkRoot));
-  if (pathsOverlap(realGameDir, realArtworkRoot)) {
-    throw new Error('Game directory overlaps the artwork directory');
-  }
-  if (options.dbPath !== undefined) {
-    const realDbPath = await fs.realpath(resolve(options.dbPath));
-    if (pathsOverlap(realGameDir, realDbPath)) {
-      throw new Error('Game directory overlaps the database path');
-    }
-  }
+  await assertDisjointPaths(gameDir, artworkRoot, options.dbPath);
 
   // 1. Read and validate scene, lineage, and project artwork files from database (read-only)
   const { scene, imageIds, artworkFilesMap, ownedDigests, lineageById } = db.read(tx => {
@@ -465,8 +502,6 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
       records.push(Artwork.parse(JSON.parse(String(row.record))));
     }
 
-    // Index only files created in the same batch as the record (or its derivatives) so
-    // later records that reuse a mask/effect do not contaminate the original picture's provenance.
     const creatorsByFileId = new Map<string, Artwork[]>();
     const addCreator = (fid: string | undefined, rec: Artwork) => {
       if (!fid) return;
@@ -568,8 +603,11 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
   let existingManifest: AssetManifest = { images: {}, sounds: {} };
   let protoImageEntry: { levels: { file: string }[] } | undefined;
   try {
-    const rawManifest = await fs.readFile(manifestPath, 'utf8');
+    const rawManifest = await readUtf8Strict(manifestPath);
     const parsedRaw: unknown = JSON.parse(rawManifest);
+    if (isPlainRecord(parsedRaw) && isPlainRecord(parsedRaw.sounds) && Object.hasOwn(parsedRaw.sounds, '__proto__')) {
+      throw new Error('Invalid sound id "__proto__" in assets/manifest.json');
+    }
     if (isPlainRecord(parsedRaw) && isPlainRecord(parsedRaw.images) && Object.hasOwn(parsedRaw.images, '__proto__')) {
       protoImageEntry = z.strictObject({ levels: z.array(ManifestLevel).length(1) }).parse(parsedRaw.images['__proto__']);
     }
@@ -608,7 +646,6 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
     if (prior) {
       const priorFile = prior.levels[0]!.file;
       if (priorFile !== img.manifestFile) {
-        // Allow updating only if priorFile is inside the game folder and matches bytes of this project's stored artwork under ANY ID.
         let ownedPrior = false;
         try {
           const priorPath = await assertSafePath(gameDir, ['assets', ...priorFile.split('/')], true);
@@ -645,27 +682,28 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
     }
   }
 
-  // Read game.json if present and validate target scene entry
+  // Read game.json if present and validate all scene entries strictly (no sole-key fallback)
   let rawGameJson: string | undefined;
   let existingGameJson: Record<string, unknown> | undefined;
   let targetGameSceneKey: string | undefined;
   try {
-    rawGameJson = await fs.readFile(gameJsonPath, 'utf8');
+    rawGameJson = await readUtf8Strict(gameJsonPath);
     const parsedGame: unknown = JSON.parse(rawGameJson);
     if (!isPlainRecord(parsedGame) || !isPlainRecord(parsedGame.scenes)) {
       throw new Error('game.json must be a JSON object with a scenes object');
     }
+    if (Object.hasOwn(parsedGame.scenes, '__proto__')) {
+      throw new Error('Invalid scene id "__proto__" in game.json');
+    }
+    GameScenesMap.parse(parsedGame.scenes);
     existingGameJson = parsedGame;
     const scenesObj = parsedGame.scenes;
-    const sceneKeys = Object.keys(scenesObj);
     if (options.sceneName !== undefined) {
       if (Object.hasOwn(scenesObj, options.sceneName)) {
         targetGameSceneKey = options.sceneName;
       }
     } else if (Object.hasOwn(scenesObj, scene.sceneId)) {
       targetGameSceneKey = scene.sceneId;
-    } else if (sceneKeys.length === 1) {
-      targetGameSceneKey = sceneKeys[0]!;
     }
   } catch (error) {
     if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
@@ -675,14 +713,6 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
 
   let nextGameJsonText: string | undefined;
   if (existingGameJson && rawGameJson !== undefined && targetGameSceneKey !== undefined) {
-    const scenesObj = existingGameJson.scenes;
-    if (!isPlainRecord(scenesObj)) {
-      throw new Error('game.json must contain a scenes object');
-    }
-    const existingEntry = scenesObj[targetGameSceneKey];
-    if (!isPlainRecord(existingEntry) || typeof existingEntry.revision !== 'string') {
-      throw new Error(`Invalid scene entry in game.json for "${targetGameSceneKey}": expected object with string revision`);
-    }
     const targeted = replaceSceneRevisionInRawGameJson(rawGameJson, targetGameSceneKey, scene.revisionId, existingGameJson);
     if (targeted === undefined) {
       throw new Error(`Unable to safely update scenes.${targetGameSceneKey}.revision in game.json`);
@@ -696,7 +726,7 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
       ? 'unresolved_key'
       : 'not_found';
 
-  // 4. Verify Git game folder and clean status of all existing targets before writing
+  // 4. Verify Git game folder and clean status of all destinations before writing
   const allTargets = [
     ...imageTargets,
     sceneJsonPath,
@@ -707,17 +737,12 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
 
   // 5. Compute manifest updates and list unused owned entries / unreferenced files for manual cleanup
   const usedIdSet = new Set(imageIds);
-  const liveFilesLower = new Set<string>([
-    ...[...loadedImages.values()].map(img => img.manifestFile.toLowerCase()),
-    ...Object.values(existingManifest.sounds).map(e => e.levels[0]!.file.toLowerCase()),
-  ]);
   const staleImages: string[] = [];
   for (const [id, entry] of existingImagesMap) {
     if (usedIdSet.has(id)) continue;
     const owned = artworkFilesMap.get(id);
     if (!owned) continue;
     const file = entry.levels[0]!.file;
-    if (liveFilesLower.has(file.toLowerCase())) continue;
     try {
       const diskBytes = await fs.readFile(join(assetsDir, ...file.split('/')));
       if (sha256(diskBytes) === owned.sha256) {
@@ -770,27 +795,42 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
     .filter(file => !keptFilesLower.has(file.toLowerCase()))
     .sort();
 
-  // 6. Write images, scene.json, game.json, and publish manifest.json LAST
-  await fs.mkdir(join(gameDir, 'scene'), { recursive: true });
-  await fs.mkdir(join(assetsDir, 'images'), { recursive: true });
+  // Format JSON outputs before writing
+  const formattedSceneJson = await formatJsonPrettier(scene);
+  const formattedManifestJson = await formatJsonPrettier(nextManifest);
 
+  // 6. Write pictures, scene.json, game.json, and publish manifest.json LAST
   const tempPaths: string[] = [];
   const writtenTargets: string[] = [];
+  const reportWriteFailure = (target: string, err: unknown): never => {
+    const writtenList = writtenTargets.length > 0 ? writtenTargets.join(', ') : 'none';
+    throw new Error(
+      `Export failed writing ${target} (already written: ${writtenList}). Undo with Git (e.g. git restore / git clean) before retrying.`,
+      { cause: err },
+    );
+  };
+
+  const ensureDir = async (dirPath: string) => {
+    try {
+      await options.onBeforeWrite?.(dirPath);
+      await fs.mkdir(dirPath, { recursive: true });
+    } catch (err) {
+      reportWriteFailure(dirPath, err);
+    }
+  };
+
   const stageAndRename = async (target: string, content: Buffer | string) => {
     const tmp = join(dirname(target), `.export-tmp-${randomUUID()}`);
     tempPaths.push(tmp);
     try {
+      await options.onBeforeWrite?.(target);
       await fs.writeFile(tmp, content);
       await fs.rename(tmp, target);
       const idx = tempPaths.indexOf(tmp);
       if (idx !== -1) tempPaths.splice(idx, 1);
       writtenTargets.push(target);
     } catch (err) {
-      const writtenList = writtenTargets.length > 0 ? writtenTargets.join(', ') : 'none';
-      throw new Error(
-        `Export failed writing ${target} (already written: ${writtenList}). Undo with Git (e.g. git restore / git clean) before retrying.`,
-        { cause: err },
-      );
+      reportWriteFailure(target, err);
     }
   };
 
@@ -807,6 +847,8 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
   };
 
   try {
+    await ensureDir(join(assetsDir, 'images'));
+    const referencedImages: string[] = [];
     const writtenImages: string[] = [];
     const seenContentPaths = new Set<string>();
     for (const id of imageIds) {
@@ -814,17 +856,21 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
       if (!existingImageMatches.has(id) && !seenContentPaths.has(img.manifestFile)) {
         const targetPath = join(assetsDir, ...img.manifestFile.split('/'));
         await stageAndRename(targetPath, img.bytes);
+        writtenImages.push(img.manifestFile);
+      }
+      if (!seenContentPaths.has(img.manifestFile)) {
+        referencedImages.push(img.manifestFile);
       }
       seenContentPaths.add(img.manifestFile);
-      writtenImages.push(img.manifestFile);
     }
 
-    await stageAndRename(sceneJsonPath, Buffer.from(formatJsonPrettier(scene), 'utf8'));
+    await ensureDir(join(gameDir, 'scene'));
+    await stageAndRename(sceneJsonPath, Buffer.from(formattedSceneJson, 'utf8'));
     if (nextGameJsonText !== undefined) {
       await stageAndRename(gameJsonPath, Buffer.from(nextGameJsonText, 'utf8'));
     }
     // Publish manifest LAST so an earlier write failure keeps prior manifest references valid.
-    await stageAndRename(manifestPath, Buffer.from(formatJsonPrettier(nextManifest), 'utf8'));
+    await stageAndRename(manifestPath, Buffer.from(formattedManifestJson, 'utf8'));
 
     const cleanupErrors = await cleanupTempFiles();
     if (cleanupErrors.length > 0) {
@@ -868,6 +914,7 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
       revisionId: scene.revisionId,
       gameJsonUpdated: nextGameJsonText !== undefined,
       gameJsonStatus,
+      referencedImages,
       writtenImages,
       staleImages,
       unreferencedFiles,
