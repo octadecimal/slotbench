@@ -1,10 +1,20 @@
 import type { Matrix, Point } from "@slotbench/scene";
 import type { Clip } from "./clip.js";
 import type { MotionDocument } from "./document.js";
-import { mixPose, rest, sampleMovement, type Pose } from "./movement.js";
+import type { LiveEffect } from "./effect.js";
+import { effectAt, type EffectMoment } from "./effect-moment.js";
+import { framesAt, type Frames, type FramesMoment } from "./frames.js";
+import {
+  mixPose,
+  rest,
+  sampleMovement,
+  type Movement,
+  type Pose,
+} from "./movement.js";
 import { boneOrder, normalized, targetKey, type RigTarget } from "./rig.js";
 
 export type MomentOptions = {
+  seed?: number;
   /** Start times in milliseconds relative to this clip's start. Equal starts play in the order given. */
   earlier?: readonly { clip: Clip; start: number }[];
 };
@@ -14,6 +24,8 @@ export type MovementMoment = {
   target: RigTarget;
   parts: { id: string; points: [x: number, y: number][] }[];
 };
+
+export type Moment = MovementMoment | EffectMoment | FramesMoment;
 
 function transform([x, y, angle, scaleX, scaleY]: Pose, pivot: Point): Matrix {
   const cos = Math.cos(angle);
@@ -45,7 +57,7 @@ function compose(parent: Matrix, local: Matrix): Matrix {
 }
 
 const blendMs = 120;
-function validTracks(clip: Clip, boneIds: Set<string>): boolean {
+function validTracks(clip: Movement, boneIds: Set<string>): boolean {
   const tracks = new Set(clip.bones.map(({ boneId }) => boneId));
   return (
     tracks.size === clip.bones.length &&
@@ -68,13 +80,16 @@ function blend(from: Sample, to: Sample, fraction: number): Sample {
 }
 
 function blendedPose(
-  clip: Clip,
+  clip: Movement,
   time: number,
   earlier: MomentOptions["earlier"],
   boneIds: Set<string>,
 ): Sample {
   const target = targetKey(clip.target);
   const history = (earlier ?? [])
+    .flatMap(({ clip, start }) =>
+      clip.kind === "movement" ? [{ clip, start }] : [],
+    )
     .filter(
       (entry) =>
         Number.isFinite(entry.start) &&
@@ -101,15 +116,42 @@ function blendedPose(
   return pose;
 }
 
-/** Calculate an output-pixel pose at milliseconds relative to the clip's start. */
+/** Calculate a moment at milliseconds relative to the clip's start. */
+export function momentAt(
+  motion: MotionDocument,
+  clip: Movement,
+  time: number,
+  options?: MomentOptions,
+): MovementMoment | undefined;
+export function momentAt(
+  motion: MotionDocument,
+  clip: LiveEffect,
+  time: number,
+  options?: MomentOptions,
+): EffectMoment | undefined;
+export function momentAt(
+  motion: MotionDocument,
+  clip: Frames,
+  time: number,
+  options?: MomentOptions,
+): FramesMoment | undefined;
+export function momentAt(
+  motion: MotionDocument,
+  clip: Clip,
+  time: number,
+  options?: MomentOptions,
+): Moment | undefined;
 export function momentAt(
   motion: MotionDocument,
   clip: Clip,
   time: number,
   options: MomentOptions = {},
-): MovementMoment | undefined {
+): Moment | undefined {
   if (!Number.isFinite(time))
     throw new RangeError("Motion time must be finite");
+  if (clip.kind === "effect")
+    return effectAt(motion.clips, clip, time, options.seed ?? 0);
+  if (clip.kind === "frames") return framesAt(clip, time);
   const target = targetKey(clip.target);
   const rigs = motion.rigs.filter((rig) => targetKey(rig.target) === target);
   const rig = rigs[0];

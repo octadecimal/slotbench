@@ -36,7 +36,7 @@ const bend = {
 };
 const size = { width: 20, height: 20 };
 const rectangle = { x: 0, y: 0, ...size };
-function document(): MotionDocument {
+function document(): MotionDocument & { clips: Movement[] } {
   return {
     schemaVersion: 1,
     rigs: [
@@ -166,7 +166,7 @@ describe("motion files", () => {
       const file = { ...input, clips: [{ ...bend, strength }] };
       if (strength < 0 || strength > 2)
         expect(() => readMotion(file)).toThrow();
-      else expect(readMotion(file).clips[0]?.strength).toBe(strength);
+      else expect(readMotion(file).clips[0]).toMatchObject({ strength });
     }
   });
 
@@ -181,12 +181,14 @@ describe("motion files", () => {
       "duplicate-clip",
       "duplicate-clip-name",
     ]);
-    expect(
-      momentAt(parsed, parsed.clips[0]!, 500)?.parts[0]?.points[0],
-    ).toEqual([3, 3]);
-    expect(
-      momentAt(parsed, parsed.clips.at(-1)!, 500)?.parts[0]?.points[0],
-    ).toEqual([13, 3]);
+    const first = momentAt(parsed, parsed.clips[0]!, 500);
+    const last = momentAt(parsed, parsed.clips.at(-1)!, 500);
+    expect(first?.kind === "movement" && first.parts[0]?.points[0]).toEqual([
+      3, 3,
+    ]);
+    expect(last?.kind === "movement" && last.parts[0]?.points[0]).toEqual([
+      13, 3,
+    ]);
   });
 
   it.each([
@@ -342,9 +344,9 @@ describe("momentAt", () => {
       hold: 1200,
       whole: track(pose(), pose(16)),
     };
-    expect(readMotion({ ...document(), clips: [moving] }).clips[0]?.hold).toBe(
-      1200,
-    );
+    expect(
+      readMotion({ ...document(), clips: [moving] }).clips[0],
+    ).toMatchObject({ hold: 1200 });
     expect(pointAt(moving, 250)?.[0]).toBeCloseTo(6.5);
     expect(pointAt(moving, 500)).toEqual([12, 2]);
     expect(pointAt(moving, 1000)).toEqual([20, 2]);
