@@ -24,6 +24,7 @@ const messages = {
   "position-out-of-grid": "The reel position is outside the scene grid.",
   "symbol-place": "A symbol movement block needs a fixed reel or game place.",
   "element-place": "An element movement plays where its element is.",
+  "block-after-end": "The block starts at or after the sequence ends.",
 };
 
 export type MotionProblem = {
@@ -134,6 +135,8 @@ export function problems(
     if (clip.kind === "sequence") {
       for (const [i, block] of clip.blocks.entries()) {
         const path = ["clips", index, "blocks", i];
+        if (block.start >= clip.length)
+          add("block-after-end", ...path, "start");
         checkPlace(block.place, ...path, "place");
         const child = clips.get(block.clipId);
         if (!child) add("missing-clip", ...path, "clipId");

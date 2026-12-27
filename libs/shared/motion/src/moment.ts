@@ -100,6 +100,7 @@ type MovementStart = {
   start: number;
   end: number;
   key: string;
+  cell?: string;
 };
 
 function movementStart(
@@ -109,11 +110,13 @@ function movementStart(
   position?: ReelPosition,
 ): MovementStart {
   const target = targetKey(clip.target);
-  const key =
+  const cell =
     clip.target.kind === "symbol" && position
-      ? target + ":" + placeKey({ kind: "reel", ...position })
-      : target;
-  return { clip, start, end, key };
+      ? placeKey({ kind: "reel", ...position })
+      : undefined;
+  return cell
+    ? { clip, start, end, key: target + ":" + cell, cell }
+    : { clip, start, end, key: target };
 }
 
 function blendedPose(
@@ -122,10 +125,12 @@ function blendedPose(
   starts: readonly MovementStart[],
   boneIds: Set<string>,
 ): Sample {
+  const target = targetKey(current.clip.target);
   const candidates = starts
     .filter(
       (entry) =>
-        entry.key === current.key &&
+        targetKey(entry.clip.target) === target &&
+        (!current.cell || !entry.cell || entry.cell === current.cell) &&
         entry.start <= time &&
         validTracks(entry.clip, boneIds),
     )
@@ -143,6 +148,7 @@ function blendedPose(
 
   const latest = candidates.at(-1)!;
   const chain = [latest];
+  let cell = current.cell ?? latest.cell;
   // Walk backwards through overlaps so an expired clip can still contribute to a blend.
   const limit = currentIndex < 0 ? 3 : 4;
   for (
@@ -153,7 +159,13 @@ function blendedPose(
     const next = chain[0]!;
     if (time - next.start >= blendMs) break;
     const earlier = candidates[index]!;
-    if (earlier.end >= next.start) chain.unshift(earlier);
+    if (
+      earlier.end >= next.start &&
+      (!cell || !earlier.cell || earlier.cell === cell)
+    ) {
+      chain.unshift(earlier);
+      cell ??= earlier.cell;
+    }
   }
   let pose = sampleMovement(chain[0]!.clip, time - chain[0]!.start);
   for (const entry of chain.slice(1)) {
@@ -268,6 +280,7 @@ export function momentAt(
         entry.clip,
         entry.start,
         options.position,
+        0,
       ) ?? []) {
         const start = movementFromBlock(block);
         if (start) starts.push(start);

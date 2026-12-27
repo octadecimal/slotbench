@@ -1,6 +1,6 @@
 import { Id } from "@slotbench/scene";
 import { z } from "zod";
-import { maxDuration, maxMagnitude } from "./effect-limits.js";
+import { maxDuration, maxMagnitude } from "./limits.js";
 import { columnsFit, sheetFields } from "./frames.js";
 import { Place } from "./place.js";
 

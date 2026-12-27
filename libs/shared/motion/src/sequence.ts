@@ -1,21 +1,22 @@
 import { Id } from "@slotbench/scene";
 import { z } from "zod";
 import type { Clip } from "./clip.js";
+import { maxDuration } from "./limits.js";
 import type { LeafMoment } from "./moment.js";
 import { Place, type PlacedAt, type ReelPosition } from "./place.js";
 
 const block = z.strictObject({
   id: Id,
   clipId: Id,
-  start: z.number().nonnegative(),
-  // A block cuts or prolongs playback on the clip's own clock, up to the sequence end.
-  length: z.number().positive(),
+  start: z.number().nonnegative().max(maxDuration), // milliseconds from sequence start
+  // Milliseconds on the clip's own clock, capped in playback by the sequence end.
+  length: z.number().positive().max(maxDuration),
   place: Place.optional(),
 });
 
 const marker = z.strictObject({
   name: z.string().trim().min(1),
-  at: z.number().nonnegative(),
+  at: z.number().nonnegative().max(maxDuration), // milliseconds from sequence start
 });
 
 export const Sequence = z
@@ -23,7 +24,7 @@ export const Sequence = z
     kind: z.literal("sequence"),
     id: Id,
     name: z.string().trim().min(1),
-    length: z.number().positive(),
+    length: z.number().positive().max(maxDuration), // milliseconds
     blocks: z
       .array(block)
       .refine(
@@ -67,35 +68,35 @@ export function sequenceEntries(
   sequence: Sequence,
   origin: number,
   position?: ReelPosition,
+  latestStart = Infinity,
 ) {
-  if (
-    !position &&
-    sequence.blocks.some(({ clipId, place }) => {
-      const clip = clips.get(clipId);
-      return (
-        place?.kind === "game" ||
-        (clip &&
-          clip.kind !== "sequence" &&
-          blockPlace(clip, place)?.kind === "game")
-      );
-    })
-  )
-    return undefined;
-
-  return sequence.blocks.flatMap((block) => {
+  const entries: {
+    id: string;
+    clip: LeafClip;
+    place: Place;
+    start: number;
+    end: number;
+  }[] = [];
+  for (const block of sequence.blocks) {
     const clip = clips.get(block.clipId);
-    if (!clip || clip.kind === "sequence" || block.start >= sequence.length)
-      return [];
+    const start = origin + block.start;
+    if (
+      !clip ||
+      clip.kind === "sequence" ||
+      block.start >= sequence.length ||
+      start > latestStart
+    )
+      continue;
     const place = blockPlace(clip, block.place);
-    if (!place) return [];
-    return [
-      {
-        id: block.id,
-        clip,
-        place,
-        start: origin + block.start,
-        end: origin + Math.min(block.start + block.length, sequence.length),
-      },
-    ];
-  });
+    if (!place) continue;
+    if (place.kind === "game" && !position) return undefined;
+    entries.push({
+      id: block.id,
+      clip,
+      place,
+      start,
+      end: origin + Math.min(block.start + block.length, sequence.length),
+    });
+  }
+  return entries;
 }
