@@ -901,3 +901,18 @@ test('a moved resize handle cannot resize from its old anchor', async ({ page })
   await expect(page.getByLabel('Scale X')).toHaveValue('1');
   await expect(button(page, 'Undo')).toBeDisabled();
 });
+
+test('phone workbench bar keeps every control inside the viewport and uncovered', async ({ page }) => {
+  for (const width of [360, 390, 430]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const name of ['Switch demo account', /(Hide|Show) Chat/, /(Hide|Show) Inspector/]) {
+      const control = page.locator('.workbench-bar').getByRole('button', { name, exact: true });
+      await expect(control).toBeInViewport({ ratio: 1 });
+      const hit = await control.evaluate(node => {
+        const rect = node.getBoundingClientRect();
+        return node.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+      });
+      expect(hit, `${String(name)} at ${width}px`).toBe(true);
+    }
+  }
+});

@@ -5,9 +5,9 @@
   align-items: center;
   height: 24px;
   padding: 0 10px;
-  border: 1px solid #7fdcf0;
+  border: 1px solid var(--color-preview);
   border-radius: 99px;
-  color: #7fdcf0;
+  color: var(--color-preview);
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
@@ -15,7 +15,7 @@
 .tour-ring {
   position: fixed;
   z-index: 40;
-  border: 2px solid #ff8a2b;
+  border: 2px solid var(--color-action);
   border-radius: 10px;
   box-shadow: 0 0 0 9999px #0f0c0b85;
   pointer-events: none;
@@ -78,7 +78,7 @@
   left: -13px;
   width: 30px;
   height: 30px;
-  border: 2px solid #ff8a2b;
+  border: 2px solid var(--color-action);
   border-radius: 50%;
   animation: .4s ease-out forwards tour-press;
 }

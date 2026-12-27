@@ -46,3 +46,8 @@
 }
 .production .keep { color: var(--color-keep); }
 .production .remove { color: var(--color-remove); }
+@media (max-width: 760px) {
+  .production .app-bar { padding-inline: 12px; gap: 8px; }
+  .production .app-bar > .app-status { order: 1; flex: 1 0 100%; margin: 0 0 6px; }
+  .production .app-bar > .ember-button { margin-left: auto; }
+}

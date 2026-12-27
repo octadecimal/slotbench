@@ -85,11 +85,11 @@
 .cr-region[data-active="true"] .cr-move { border: 2px solid var(--accent); }
 .cr-region[data-active="true"] :is(span, .cr-resize) { background: var(--accent); color: var(--accent-ink); }
 .cr-confirm { margin: auto; padding: 24px; background: var(--panel); color: var(--text); border: 1px solid var(--line-strong); border-radius: 12px; }
-.cr-confirm::backdrop { background: #0009; }
+.cr-confirm::backdrop { background: var(--color-scrim); }
 /* In a tour's sample the bar and the tour's card stay in use, so the dialog isn't modal and dims only the workspace. */
 .cr-confirm:not(:modal) { position: fixed; inset: 0; z-index: 30; max-width: calc(100% - 6px - 2em); max-height: calc(100% - 6px - 2em); overflow: auto; }
 .concept-review .workspace[inert] { position: relative; }
-.concept-review .workspace[inert]::after { content: ""; position: absolute; inset: 0; z-index: 20; background: #0009; }
+.concept-review .workspace[inert]::after { content: ""; position: absolute; inset: 0; z-index: 20; background: var(--color-scrim); }
 /* Off center, to leave the tour's card room beside it. */
 @media (width < 1200px) { .cr-confirm:not(:modal) { right: 96px; } }
 .cr-confirm h2 { margin-bottom: 12px; font-size: 17px; }

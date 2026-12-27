@@ -238,3 +238,18 @@ test('a pending prompt stays with its target through selection, compare and rest
   await button(page, 'Cancel').click();
   await expect(button(page, 'Original')).toHaveAttribute('aria-pressed', 'true');
 });
+
+test('phone toolbars keep controls inside the viewport and uncovered', async ({ page }) => {
+  for (const width of [360, 390, 430]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const name of ['Scene', 'Detail', 'Compare concept', 'Hide Inspector', 'Replay build']) {
+      const control = button(page, name);
+      await expect(control).toBeInViewport({ ratio: 1 });
+      const hit = await control.evaluate(node => {
+        const rect = node.getBoundingClientRect();
+        return node.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+      });
+      expect(hit, `${name} at ${width}px`).toBe(true);
+    }
+  }
+});

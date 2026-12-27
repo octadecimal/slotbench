@@ -617,3 +617,30 @@ for (const [width, height] of [[1524, 840], [1440, 900], [1280, 720], [1000, 720
     expect(writes).toEqual([]);
   });
 }
+
+test('comparison bar stays on one line at 1440px and card links and status surfaces use Scenaria tokens', async ({ page }) => {
+  await open(page, 1440, 900);
+  await expect(page.getByRole('region', { name: 'Scene canvas' })).toBeVisible();
+  const chat = page.getByRole('region', { name: 'Chat', exact: true });
+  const find = chat.getByRole('searchbox', { name: 'Find in Chat' });
+  await find.fill('oxblood');
+  await chat.getByRole('region', { name: 'Find results' }).getByRole('button', { name: /oxblood/ }).click();
+  const group = chat.getByRole('region', { name: 'Local comparison 1', exact: true });
+  const cardLink = group.getByRole('button', { name: 'Method details', exact: true });
+  await expect(cardLink).toHaveCSS('color', 'rgb(235, 226, 218)');
+  await cardLink.hover();
+  await expect(cardLink).toHaveCSS('color', 'rgb(255, 250, 245)');
+  await group.getByRole('button', { name: 'Compare Kontext' }).click();
+  await expect(page.getByRole('button', { name: 'Keep original', exact: true })).toBeVisible();
+  const tops = await page.locator('.workbench-scene-status > *').evaluateAll(nodes =>
+    nodes.map(node => Math.round(node.getBoundingClientRect().top)),
+  );
+  expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(6);
+  const issue = page.locator('.conversation-entry.issue').first();
+  if (await issue.count()) {
+    await expect(issue).toHaveCSS('background-color', 'rgb(58, 48, 32)');
+    await expect(issue).toHaveCSS('border-top-color', 'rgb(99, 86, 51)');
+  }
+  await page.getByRole('button', { name: 'Collapse Chat', exact: true }).click();
+  await expect(page.locator('.workbench-rail-attention')).toHaveCSS('background-color', 'rgb(58, 48, 32)');
+});
