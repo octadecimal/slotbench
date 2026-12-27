@@ -7,6 +7,7 @@ export type SubjectSource = "trial" | "comfyui" | "drawn-in-code";
 export type MarkedJoint = {
   id: string;
   name: string;
+  description: string;
   parentId?: string;
   joint: Point;
   tip?: Point;
@@ -40,26 +41,23 @@ export type FixedCase = {
 };
 
 export type ChangeCheck =
-  | { kind: "length-gt"; value: number }
-  | { kind: "length-lt"; value: number }
-  | { kind: "hold-gt"; value: number }
-  | { kind: "hold-lt"; value: number }
-  | { kind: "strength-gt"; value: number }
-  | { kind: "strength-lt"; value: number }
+  | { kind: "length-between"; min: number; max: number }
+  | { kind: "hold-between"; min: number; max: number }
+  | { kind: "strength-between"; min: number; max: number }
   | { kind: "easing-eq"; value: Movement["easing"] }
   | { kind: "has-loop"; value: boolean }
-  | { kind: "loop-span-lt"; value: number }
-  | { kind: "bone-angle-abs-gt"; boneId: string; value: number }
-  | { kind: "whole-y-min-lt"; value: number }
-  | { kind: "whole-scale-max-gt"; value: number }
-  | { kind: "effect-gravity-lt"; value: number }
-  | { kind: "effect-gravity-gt"; value: number }
-  | { kind: "effect-burst-count-gt"; value: number }
-  | { kind: "effect-stream-rate-gt"; value: number }
-  | { kind: "effect-sheen-period-lt"; value: number }
-  | { kind: "effect-sheen-color-eq"; value: number }
-  | { kind: "effect-glow-radius-gt"; value: number }
-  | { kind: "effect-glow-opacity-lt"; value: number };
+  | { kind: "loop-span-between"; min: number; max: number }
+  | { kind: "bone-angle-abs-between"; boneId: string; min: number; max: number }
+  | { kind: "bone-unchanged"; boneId: string }
+  | { kind: "whole-y-min-between"; min: number; max: number }
+  | { kind: "whole-scale-max-between"; min: number; max: number }
+  | { kind: "effect-gravity-between"; min: number; max: number }
+  | { kind: "effect-burst-count-between"; min: number; max: number }
+  | { kind: "effect-stream-rate-between"; min: number; max: number }
+  | { kind: "effect-sheen-period-between"; min: number; max: number }
+  | { kind: "effect-sheen-color-gold" }
+  | { kind: "effect-glow-radius-between"; min: number; max: number }
+  | { kind: "effect-glow-opacity-between"; min: number; max: number };
 
 export type ChangeRequest = {
   id: string;
@@ -69,7 +67,7 @@ export type ChangeRequest = {
   request: string;
   baseDocument: MotionDocument;
   checks: readonly ChangeCheck[];
-  unchangedFields: readonly string[];
+  allowedFields: readonly string[];
 };
 
 export type PicturePair = {
@@ -83,21 +81,36 @@ export type PicturePair = {
 
 export type GenerationWay = "direct" | "moves";
 
+export type PairStatementJudgment = "right-listed" | "right-unlisted" | "false";
+
+export type PairJudgment = {
+  pairId: string;
+  statements: readonly {
+    text: string;
+    verdict: PairStatementJudgment;
+    reason: string;
+  }[];
+};
+
 export type CaseRecord = {
+  freezeHash: string;
   taskId: string;
   taskKind: "generate" | "change" | "joints" | "pair-diff";
   modelId: string;
   modelFileHash: string;
   way?: GenerationWay | undefined;
+  caseId?: string | undefined;
   versionIndex?: number | undefined;
   seed: number;
   timestamp: string;
   prompt: string;
+  imageHashes?: readonly { path: string; sha256: string }[] | undefined;
   rawResponse: string;
   repairedResponse?: string | undefined;
   repairCount: number;
   elapsedMs: number;
-  coldStartMs?: number | undefined;
+  batchWarmMs?: number | undefined;
+  batchColdMs?: number | undefined;
   valid: boolean;
   error?: string | undefined;
   parsedClip?: Clip | undefined;

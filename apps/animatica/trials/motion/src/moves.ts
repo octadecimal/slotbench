@@ -36,6 +36,7 @@ export const MoveSelectionSchema = z.strictObject({
   secondaryMove: z.enum(MOVE_NAMES).optional(),
   boneIds: z.array(z.string().min(1)).min(1),
   secondaryBoneIds: z.array(z.string().min(1)).optional(),
+  direction: z.enum(["left", "right"]).optional(),
   lengthMs: z.number().int().min(300).max(10000),
   holdMs: z.number().int().min(0).max(3000),
   strength: z.number().min(0.1).max(2),
@@ -158,10 +159,10 @@ export const MOVE_CATALOG: Record<MoveName, MoveTemplate> = {
     description: "Raise appendage and wave back and forth",
     boneAngles: [
       { at: 0, angle: 0 },
-      { at: 0.25, angle: -0.85 },
-      { at: 0.45, angle: -0.55 },
-      { at: 0.65, angle: -0.9 },
-      { at: 0.85, angle: -0.5 },
+      { at: 0.25, angle: 0.85 },
+      { at: 0.45, angle: 0.55 },
+      { at: 0.65, angle: 0.9 },
+      { at: 0.85, angle: 0.5 },
       { at: 1, angle: 0 },
     ],
   },
@@ -280,8 +281,8 @@ export const MOVE_CATALOG: Record<MoveName, MoveTemplate> = {
     ],
     boneAngles: [
       { at: 0, angle: 0 },
-      { at: 0.35, angle: -0.45 },
-      { at: 0.7, angle: -0.42 },
+      { at: 0.35, angle: 0.45 },
+      { at: 0.7, angle: 0.42 },
       { at: 1, angle: 0 },
     ],
   },
@@ -397,6 +398,21 @@ export const MOVE_CATALOG: Record<MoveName, MoveTemplate> = {
   },
 };
 
+const DIRECTIONAL_MOVES = new Set<MoveName>([
+  "peek_lean",
+  "recoil",
+  "bow",
+  "gust_bend",
+]);
+
+function boneUpSign(bone: Rig["bones"][number]): number {
+  if (!bone.tip) return 1;
+  const dx = bone.tip.x - bone.joint.x;
+  if (Math.abs(dx) < 4) return 1;
+  // In Y-down coordinates, positive angle is clockwise: +1 lifts a left-pointing bone upward, -1 lifts a right-pointing bone upward.
+  return dx < 0 ? 1 : -1;
+}
+
 export function compileMoveSelection(
   selection: MoveSelection,
   rig: Rig,
@@ -404,42 +420,42 @@ export function compileMoveSelection(
   clipName: string,
 ): Movement {
   const primary = MOVE_CATALOG[selection.move];
-  const validBoneIds = new Set(rig.bones.map((b) => b.id));
+  const boneById = new Map(rig.bones.map((b) => [b.id, b]));
+  const dirSign = selection.direction === "left" ? -1 : 1;
+  const isDirectionalPrimary = DIRECTIONAL_MOVES.has(selection.move);
   const boneTracks = new Map<string, { at: number; pose: Pose }[]>();
 
+  const mapBoneKeys = (
+    template: MoveTemplate,
+    bone: Rig["bones"][number],
+    isDirectional: boolean,
+  ) => {
+    const sign = isDirectional ? dirSign : boneUpSign(bone);
+    return template.boneAngles.map(({ at, angle, scaleY = 1 }) => {
+      const pose: Pose = [0, 0, angle * sign, 1, scaleY];
+      return { at, pose };
+    });
+  };
+
   for (const boneId of selection.boneIds) {
-    if (!validBoneIds.has(boneId)) continue;
-    boneTracks.set(
-      boneId,
-      primary.boneAngles.map(({ at, angle, scaleY = 1 }) => ({
-        at,
-        pose: [0, 0, angle, 1, scaleY],
-      })),
-    );
+    const bone = boneById.get(boneId);
+    if (!bone) {
+      throw new Error(`Unknown bone "${boneId}" for rig "${rig.target.id}"`);
+    }
+    boneTracks.set(boneId, mapBoneKeys(primary, bone, isDirectionalPrimary));
   }
 
   if (selection.secondaryMove && selection.secondaryBoneIds?.length) {
     const secondary = MOVE_CATALOG[selection.secondaryMove];
+    const isDirSec = DIRECTIONAL_MOVES.has(selection.secondaryMove);
     for (const boneId of selection.secondaryBoneIds) {
-      if (!validBoneIds.has(boneId) || boneTracks.has(boneId)) continue;
-      boneTracks.set(
-        boneId,
-        secondary.boneAngles.map(({ at, angle, scaleY = 1 }) => ({
-          at,
-          pose: [0, 0, angle, 1, scaleY],
-        })),
-      );
+      const bone = boneById.get(boneId);
+      if (!bone) {
+        throw new Error(`Unknown bone "${boneId}" for rig "${rig.target.id}"`);
+      }
+      if (boneTracks.has(boneId)) continue;
+      boneTracks.set(boneId, mapBoneKeys(secondary, bone, isDirSec));
     }
-  }
-
-  if (boneTracks.size === 0 && rig.bones[0]) {
-    boneTracks.set(
-      rig.bones[0].id,
-      primary.boneAngles.map(({ at, angle, scaleY = 1 }) => ({
-        at,
-        pose: [0, 0, angle, 1, scaleY],
-      })),
-    );
   }
 
   const totalDuration = selection.lengthMs + selection.holdMs;
@@ -457,7 +473,13 @@ export function compileMoveSelection(
       ? {
           whole: primary.whole.map(({ at, pose }) => ({
             at,
-            pose: [pose[0], pose[1], pose[2], pose[3], pose[4]],
+            pose: [
+              isDirectionalPrimary ? pose[0] * dirSign : pose[0],
+              pose[1],
+              isDirectionalPrimary ? pose[2] * dirSign : pose[2],
+              pose[3],
+              pose[4],
+            ],
           })),
         }
       : {}),

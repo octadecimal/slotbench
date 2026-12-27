@@ -10,7 +10,7 @@ import {
 export type FrameBuffer = {
   width: number;
   height: number;
-  data: Uint8Array;
+  data: Uint8Array | Uint8ClampedArray;
 };
 
 function edgeFn(
@@ -27,8 +27,8 @@ function edgeFn(
 export function rasterizeMovementMoment(
   rig: Rig,
   moment: MovementMoment,
+  textures: ReadonlyMap<string, FrameBuffer>,
   size = 192,
-  textures?: ReadonlyMap<string, FrameBuffer>,
 ): FrameBuffer {
   const data = new Uint8Array(size * size * 4);
   const scale = size / 768;
@@ -38,7 +38,10 @@ export function rasterizeMovementMoment(
     const momPart = moment.parts.find((p) => p.id === rigPart.id);
     if (!momPart) continue;
 
-    const tex = textures?.get(rigPart.pictureId);
+    const tex = textures.get(rigPart.id);
+    if (!tex) {
+      throw new Error(`Missing texture for rig part "${rigPart.id}"`);
+    }
     const { indices, vertices } = rigPart.mesh;
     const pts = momPart.points;
 
@@ -87,26 +90,13 @@ export function rasterizeMovementMoment(
           const u = b0 * v0[0] + b1 * v1[0] + b2 * v2[0];
           const v = b0 * v0[1] + b1 * v1[1] + b2 * v2[1];
 
-          let sr: number;
-          let sg: number;
-          let sb: number;
-          let sa = 255;
-
-          if (tex) {
-            const tx = Math.max(0, Math.min(tex.width - 1, Math.round(u)));
-            const ty = Math.max(0, Math.min(tex.height - 1, Math.round(v)));
-            const ti = (ty * tex.width + tx) * 4;
-            sr = tex.data[ti] ?? 0;
-            sg = tex.data[ti + 1] ?? 0;
-            sb = tex.data[ti + 2] ?? 0;
-            sa = tex.data[ti + 3] ?? 0;
-          } else {
-            // Deterministic procedural pattern in rest space so rotations/stretches are visible.
-            const cell = (Math.floor(u / 32) + Math.floor(v / 32)) & 1;
-            sr = cell ? 220 : 120;
-            sg = Math.min(255, Math.floor((u / 768) * 200 + 40));
-            sb = Math.min(255, Math.floor((v / 768) * 200 + 40));
-          }
+          const tx = Math.max(0, Math.min(tex.width - 1, Math.round(u)));
+          const ty = Math.max(0, Math.min(tex.height - 1, Math.round(v)));
+          const ti = (ty * tex.width + tx) * 4;
+          const sr = tex.data[ti] ?? 0;
+          const sg = tex.data[ti + 1] ?? 0;
+          const sb = tex.data[ti + 2] ?? 0;
+          const sa = tex.data[ti + 3] ?? 0;
 
           if (sa === 0) continue;
           const dst = (py * size + px) * 4;
@@ -127,7 +117,12 @@ export function rasterizeMovementMoment(
   return { width: size, height: size, data };
 }
 
-export function framesDifferVisibly(a: FrameBuffer, b: FrameBuffer): boolean {
+export function framesDifferVisibly(
+  a: FrameBuffer,
+  b: FrameBuffer,
+  minFraction = 0.25,
+  minMad = 45,
+): boolean {
   const len = Math.min(a.data.length, b.data.length);
   const totalPixels = len / 4;
   if (totalPixels === 0) return false;
@@ -151,14 +146,16 @@ export function framesDifferVisibly(a: FrameBuffer, b: FrameBuffer): boolean {
 
   const changedFraction = changedPixels / totalPixels;
   const activeMad = activePixels > 0 ? activeDiffSum / activePixels : 0;
-  return changedFraction >= 0.01 || activeMad >= 6;
+  return changedFraction >= minFraction || activeMad >= minMad;
 }
 
 export function clipsDifferVisibly(
   rig: Rig,
   clipA: Movement,
   clipB: Movement,
-  textures?: ReadonlyMap<string, FrameBuffer>,
+  textures: ReadonlyMap<string, FrameBuffer>,
+  minFraction = 0.25,
+  minMad = 45,
 ): boolean {
   const docA: MotionDocument = {
     schemaVersion: 1,
@@ -189,9 +186,9 @@ export function clipsDifferVisibly(
     const mA = momentAt(docA, clipA, t);
     const mB = momentAt(docB, clipB, t);
     if (!mA || !mB) continue;
-    const fA = rasterizeMovementMoment(rig, mA, 192, textures);
-    const fB = rasterizeMovementMoment(rig, mB, 192, textures);
-    if (framesDifferVisibly(fA, fB)) return true;
+    const fA = rasterizeMovementMoment(rig, mA, textures, 192);
+    const fB = rasterizeMovementMoment(rig, mB, textures, 192);
+    if (framesDifferVisibly(fA, fB, minFraction, minMad)) return true;
   }
   return false;
 }

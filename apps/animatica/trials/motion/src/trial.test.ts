@@ -1,21 +1,36 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { problems, readMotion, type Movement } from "@slotbench/motion";
+import { z } from "zod";
+import {
+  momentAt,
+  problems,
+  readMotion,
+  type Movement,
+} from "@slotbench/motion";
 import { CHANGE_REQUESTS, FIXED_CASES, PICTURE_PAIRS } from "./fixed-set.js";
 import { compileMoveSelection, MOVE_NAMES } from "./moves.js";
-import { createFakeProvider, runTrial } from "./runner.js";
+import { clipsDifferVisibly } from "./rasterizer.js";
+import {
+  computeFreezeHash,
+  createFakeProvider,
+  createLlamaProvider,
+  runTrial,
+  sha256File,
+} from "./runner.js";
 import {
   scoreChangeRequest,
   scoreFourVersionsDifferVisibly,
   scoreJoints,
-  scorePicturePair,
+  scorePicturePairsTotal,
   validateAndRepairClip,
 } from "./scoring.js";
-import { getSubject, SUBJECTS } from "./subjects.js";
+import { getSubject, SUBJECTS, subjectTextures } from "./subjects.js";
+import type { PairJudgment } from "./types.js";
 
-describe("Stage A fixed set and schemas", () => {
+describe("Stage A fixed set, rigs, and moves", () => {
   it("has 8 subjects (4 trial, 4 new), 24 cases, 30 change requests (6 effect), and 12 picture pairs", () => {
     expect(SUBJECTS).toHaveLength(8);
     expect(SUBJECTS.filter((s) => s.source === "trial")).toHaveLength(4);
@@ -30,10 +45,11 @@ describe("Stage A fixed set and schemas", () => {
     expect(PICTURE_PAIRS.filter((p) => p.source === "made-up")).toHaveLength(6);
   });
 
-  it("all 8 subject rigs and 30 change request base documents pass readMotion and problems", () => {
+  it("all 8 subject rigs (from buildRig) and 30 change request base documents pass readMotion and problems", () => {
     for (const s of SUBJECTS) {
       const doc = readMotion({ schemaVersion: 1, rigs: [s.rig], clips: [] });
       expect(problems(doc)).toEqual([]);
+      expect(s.baselineJoints.length).toBeGreaterThanOrEqual(1);
     }
     for (const req of CHANGE_REQUESTS) {
       const doc = readMotion(req.baseDocument);
@@ -41,36 +57,194 @@ describe("Stage A fixed set and schemas", () => {
     }
   });
 
-  it("compiles all 25 known moves to valid Movement clips", () => {
+  it("turning every non-root bone by 0.4 radians visibly changes the drawn frame for every subject", () => {
+    for (const s of SUBJECTS) {
+      const textures = subjectTextures(s);
+      const restClip: Movement = {
+        kind: "movement",
+        id: `${s.id}-rest`,
+        name: "rest",
+        target: s.rig.target,
+        length: 1000,
+        strength: 1,
+        hold: 0,
+        easing: "even",
+        bones: [],
+      };
+      for (const bone of s.rig.bones) {
+        if (!bone.parentId) continue;
+        const turnedClip: Movement = {
+          kind: "movement",
+          id: `${s.id}-turn-${bone.id}`,
+          name: `turn-${bone.id}`,
+          target: s.rig.target,
+          length: 1000,
+          strength: 1,
+          hold: 0,
+          easing: "even",
+          bones: [
+            {
+              boneId: bone.id,
+              keys: [
+                { at: 0, pose: [0, 0, 0, 1, 1] },
+                { at: 0.5, pose: [0, 0, 0.4, 1, 1] },
+                { at: 1, pose: [0, 0, 0, 1, 1] },
+              ],
+            },
+          ],
+        };
+        expect(
+          clipsDifferVisibly(s.rig, restClip, turnedClip, textures, 0.02, 4),
+          `Expected bone "${bone.id}" on "${s.id}" to visibly move the picture`,
+        ).toBe(true);
+      }
+    }
+  });
+
+  it("compiles all 25 known moves and turns both owl wings and knight arm upward", () => {
     expect(MOVE_NAMES).toHaveLength(25);
-    const subj = getSubject("clockwork-owl");
+    const owl = getSubject("clockwork-owl");
     for (const move of MOVE_NAMES) {
       const clip = compileMoveSelection(
         {
           move,
-          boneIds: [subj.rig.bones[1]!.id],
+          boneIds: [owl.rig.bones[1]!.id],
           lengthMs: 1200,
           holdMs: 100,
           strength: 1,
           easing: "soft",
           loop: false,
         },
-        subj.rig,
+        owl.rig,
         `clip-${move}`,
         move,
       );
       const doc = readMotion({
         schemaVersion: 1,
-        rigs: [subj.rig],
+        rigs: [owl.rig],
         clips: [clip],
       });
       expect(problems(doc)).toEqual([]);
     }
+
+    const wingsClip = compileMoveSelection(
+      {
+        move: "cheer_raise",
+        boneIds: ["left_wing", "right_wing"],
+        lengthMs: 1000,
+        holdMs: 0,
+        strength: 1,
+        easing: "soft",
+        loop: false,
+      },
+      owl.rig,
+      "wings-up",
+      "wings-up",
+    );
+    const leftAngle = wingsClip.bones.find((b) => b.boneId === "left_wing")!
+      .keys[1]!.pose[2];
+    const rightAngle = wingsClip.bones.find((b) => b.boneId === "right_wing")!
+      .keys[1]!.pose[2];
+    // Left wing points viewer-left (dx < 0 -> +angle rotates up), right wing points viewer-right (dx > 0 -> -angle rotates up)
+    expect(leftAngle).toBeGreaterThan(0);
+    expect(rightAngle).toBeLessThan(0);
+
+    const knight = getSubject("coral-knight");
+    const armClip = compileMoveSelection(
+      {
+        move: "cheer_raise",
+        boneIds: ["trident_arm"],
+        lengthMs: 1000,
+        holdMs: 0,
+        strength: 1,
+        easing: "soft",
+        loop: false,
+      },
+      knight.rig,
+      "knight-up",
+      "knight-up",
+    );
+    const armAngle = armClip.bones[0]!.keys[1]!.pose[2];
+    expect(armAngle).toBeLessThan(0);
+    const m = momentAt(
+      { schemaVersion: 1, rigs: [knight.rig], clips: [armClip] },
+      armClip,
+      350,
+    );
+    expect(m?.kind).toBe("movement");
   });
 });
 
-describe("Scoring rules", () => {
-  it("allows at most one automatic repair and rejects unfixable clips", () => {
+describe("Scoring and calibration rules", () => {
+  it("calibrates differVisibly: 5% strength and 3% length do not differ, different moves do", () => {
+    const subj = getSubject("emerald-crown");
+    const textures = subjectTextures(subj);
+    const base = compileMoveSelection(
+      {
+        move: "hop",
+        boneIds: ["crown"],
+        lengthMs: 1000,
+        holdMs: 0,
+        strength: 1.0,
+        easing: "soft",
+        loop: false,
+      },
+      subj.rig,
+      "base",
+      "base",
+    );
+    const strengthPlus5 = { ...base, id: "s5", strength: 1.05 };
+    const lengthPlus3 = { ...base, id: "l3", length: 1030 };
+    const otherMove = compileMoveSelection(
+      {
+        move: "idle_sway",
+        boneIds: ["crown"],
+        lengthMs: 1000,
+        holdMs: 0,
+        strength: 1.0,
+        easing: "soft",
+        loop: false,
+      },
+      subj.rig,
+      "other",
+      "other",
+    );
+
+    expect(clipsDifferVisibly(subj.rig, base, strengthPlus5, textures)).toBe(
+      false,
+    );
+    expect(clipsDifferVisibly(subj.rig, base, lengthPlus3, textures)).toBe(
+      false,
+    );
+    expect(clipsDifferVisibly(subj.rig, base, otherMove, textures)).toBe(true);
+
+    const four = [0, 1, 2, 3].map((v) =>
+      compileMoveSelection(
+        {
+          move: MOVE_NAMES[v * 4]!,
+          boneIds: ["crown"],
+          lengthMs: 900 + v * 300,
+          holdMs: 0,
+          strength: 0.8 + v * 0.25,
+          easing: "soft",
+          loop: false,
+        },
+        subj.rig,
+        `v${v}`,
+        `v${v}`,
+      ),
+    );
+    expect(scoreFourVersionsDifferVisibly(subj.rig, four, textures)).toBe(true);
+    expect(
+      scoreFourVersionsDifferVisibly(
+        subj.rig,
+        [four[0]!, four[0]!, four[2]!, four[3]!],
+        textures,
+      ),
+    ).toBe(false);
+  });
+
+  it("allows at most one automatic repair and rejects unknown bones", () => {
     const subj = getSubject("gen-scarab");
     const fenced =
       "```json\n" +
@@ -94,87 +268,239 @@ describe("Scoring rules", () => {
     expect(ok.valid).toBe(true);
     expect(ok.repairCount).toBe(1);
 
-    const bad = validateAndRepairClip(
-      "{not json",
+    const badBone = JSON.stringify({
+      move: "hop",
+      boneIds: ["nonexistent_bone"],
+      lengthMs: 1000,
+      holdMs: 0,
+      strength: 1,
+      easing: "soft",
+      loop: false,
+    });
+    const rejected = validateAndRepairClip(
+      badBone,
       subj.rig,
       "c2",
       "c2",
-      "direct",
+      "moves",
     );
-    expect(bad.valid).toBe(false);
+    expect(rejected.valid).toBe(false);
   });
 
-  it("detects when 4 versions differ visibly vs when two are identical", () => {
-    const subj = getSubject("emerald-crown");
-    const clips: Movement[] = [0, 1, 2, 3].map((v) =>
-      compileMoveSelection(
-        {
-          move: MOVE_NAMES[v * 4]!,
-          boneIds: ["crown"],
-          lengthMs: 900 + v * 300,
-          holdMs: 0,
-          strength: 0.8 + v * 0.25,
-          easing: "soft",
-          loop: false,
-        },
-        subj.rig,
-        `v${v}`,
-        `v${v}`,
-      ),
-    );
-    expect(scoreFourVersionsDifferVisibly(subj.rig, clips)).toBe(true);
-    expect(
-      scoreFourVersionsDifferVisibly(subj.rig, [
-        clips[0]!,
-        clips[0]!,
-        clips[2]!,
-        clips[3]!,
-      ]),
-    ).toBe(false);
-  });
-
-  it("fails change requests that mutate another clip", () => {
-    const req = CHANGE_REQUESTS[0]!;
+  it("enforces allowedFields and both-ended ranges on change requests", () => {
+    const req = CHANGE_REQUESTS[0]!; // chg-01: length between 2000 and 2800
     const modified = structuredClone(req.baseDocument);
     const target = modified.clips[0];
-    const companion = modified.clips[1];
-    if (target?.kind === "movement") target.length = 2400;
-    if (companion?.kind === "movement") companion.length = 9999; // forbidden mutation of another clip
+    if (target?.kind === "movement") {
+      target.length = 2400;
+      target.hold = 999; // disallowed field
+    }
     const res = scoreChangeRequest(req, modified);
     expect(res.passed).toBe(false);
-    expect(res.changedOtherClip).toBe(true);
+    expect(res.failedChecks[0]).toContain('Disallowed field "hold"');
   });
 
-  it("normalizes joint distance by bounding-box height and checks picture pair recall", () => {
+  it("computes nearest-baseline-joint error and blind picture-pair totals", () => {
     const subj = getSubject("gen-scarab");
     const perfect = subj.markedJoints.map((j) => ({
       name: j.name,
       x: j.joint.x,
       y: j.joint.y,
     }));
-    const worseBaseline = subj.markedJoints.map((j) => ({
-      name: j.name,
-      joint: { x: j.joint.x + 40, y: j.joint.y },
-    }));
     const jointScore = scoreJoints(
       subj.markedJoints,
       perfect,
-      worseBaseline,
+      subj.baselineJoints,
       subj.bbox,
     );
     expect(jointScore.modelMeanNorm).toBe(0);
+    expect(jointScore.baselineMeanNorm).toBeGreaterThan(0);
     expect(jointScore.beatsBaseline).toBe(true);
 
-    const pair = PICTURE_PAIRS[0]!;
-    const pairScore = scorePicturePair(pair, [...pair.listedChanges]);
-    expect(pairScore.passed).toBe(true);
-    expect(pairScore.recall).toBe(1);
-    expect(pairScore.falseChanges).toBe(0);
+    const judgments: PairJudgment[] = PICTURE_PAIRS.map((p) => ({
+      pairId: p.id,
+      statements: [
+        ...p.listedChanges.map((text) => ({
+          text,
+          verdict: "right-listed" as const,
+          reason: "observed in pair",
+        })),
+        {
+          text: "extra true detail",
+          verdict: "right-unlisted" as const,
+          reason: "visible but unlisted",
+        },
+      ],
+    }));
+    const total = scorePicturePairsTotal(PICTURE_PAIRS, judgments);
+    expect(total.passed).toBe(true);
+    expect(total.recall).toBe(1);
+    expect(total.rightUnlisted).toBe(12);
+    expect(total.maxFalsePerPair).toBe(0);
   });
 });
 
-describe("Resumable runner with fake model", () => {
-  it("stops on task/budget limit, resumes without repeating finished cases, and completes all tasks", async () => {
+describe("Runner: images, real SHA-256, clocks, failures, and freeze hash", () => {
+  it("sends ordered images to HTTP server and verifies real file SHA-256", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "motion-http-"));
+    const modelFile = join(dir, "dummy-model.gguf");
+    writeFileSync(modelFile, "test-weights-bytes");
+    const expectedHash = await sha256File(modelFile);
+
+    const receivedImagesCount: number[] = [];
+    const server = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        const body = z
+          .object({
+            messages: z.array(
+              z.object({
+                content: z.array(
+                  z.object({
+                    type: z.string(),
+                    image_url: z.object({ url: z.string() }).optional(),
+                  }),
+                ),
+              }),
+            ),
+          })
+          .parse(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+        const parts = body.messages[0]?.content ?? [];
+        const imgs = parts.filter((p) => p.type === "image_url");
+        receivedImagesCount.push(imgs.length);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        if (imgs.length === 1) {
+          const subj = getSubject("gen-scarab");
+          res.end(
+            JSON.stringify({
+              choices: [
+                {
+                  finish_reason: "stop",
+                  message: {
+                    content: JSON.stringify({
+                      joints: subj.markedJoints.map((j) => ({
+                        name: j.name,
+                        x: j.joint.x,
+                        y: j.joint.y,
+                      })),
+                    }),
+                  },
+                },
+              ],
+            }),
+          );
+        } else {
+          res.end(
+            JSON.stringify({
+              choices: [
+                {
+                  finish_reason: "stop",
+                  message: {
+                    content: JSON.stringify({ changes: ["arms uncrossed"] }),
+                  },
+                },
+              ],
+            }),
+          );
+        }
+      });
+    });
+
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const addr = server.address();
+    const port = typeof addr === "object" && addr ? addr.port : 0;
+
+    try {
+      const provider = await createLlamaProvider({
+        modelId: "test-http",
+        modelPath: modelFile,
+        expectedSha256: expectedHash,
+        baseUrl: `http://127.0.0.1:${port}`,
+      });
+      expect(provider.modelFileHash).toBe(expectedHash);
+
+      const summary = await runTrial({
+        provider,
+        stateDir: join(dir, "state"),
+        only: ["joints", "pair-diff"],
+        maxTasks: 2,
+      });
+      expect(summary.completedNow).toBe(2);
+      expect(receivedImagesCount).toEqual([1, 1]); // first 2 tasks are joints (1 image each)
+
+      const pairSummary = await runTrial({
+        provider,
+        stateDir: join(dir, "pair-state"),
+        only: ["pair-diff"],
+        maxTasks: 1,
+      });
+      expect(pairSummary.records[0]?.imageHashes).toHaveLength(2);
+      expect(receivedImagesCount[2]).toBe(2); // pair-diff sends 2 images in order
+    } finally {
+      server.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("measures warm/cold clocks, records failures without retrying, and enforces freezeHash", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "motion-clocks-"));
+    let clock = 10_000;
+    const fakeNow = () => clock;
+    let callIdx = 0;
+
+    const flakyProvider = {
+      id: "flaky-test",
+      modelFileHash: "abc123",
+      complete() {
+        callIdx++;
+        clock += 500;
+        if (callIdx === 2) return Promise.reject(new Error("HTTP 500"));
+        if (callIdx === 3) {
+          return Promise.resolve({ content: "{", finishReason: "length" });
+        }
+        return Promise.resolve({
+          content: JSON.stringify({
+            move: "hop",
+            boneIds: ["crest"],
+            lengthMs: 1000,
+            holdMs: 0,
+            strength: 1,
+            easing: "soft",
+            loop: false,
+          }),
+          finishReason: "stop",
+        });
+      },
+    };
+
+    try {
+      const res = await runTrial({
+        provider: flakyProvider,
+        stateDir: dir,
+        ways: ["moves"],
+        only: ["generate"],
+        maxTasks: 4,
+        coldStartBeginMs: 2_000,
+        now: fakeNow,
+      });
+      expect(res.completedNow).toBe(4);
+      expect(res.records[0]?.batchWarmMs).toBe(2000);
+      expect(res.records[0]?.batchColdMs).toBe(10000); // 10000 + 2000 - 2000
+      expect(res.records[1]?.valid).toBe(false);
+      expect(res.records[1]?.error).toContain("HTTP 500");
+      expect(res.records[2]?.valid).toBe(false);
+      expect(res.records[2]?.error).toContain("truncated");
+      expect(res.records[3]?.valid).toBe(true);
+      expect(res.freezeHash).toBe(computeFreezeHash());
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("resumes without repeating finished cases and completes all 242 fake-model tasks", async () => {
     const dir = mkdtempSync(join(tmpdir(), "motion-trial-"));
     try {
       const provider = createFakeProvider();
@@ -190,7 +516,6 @@ describe("Resumable runner with fake model", () => {
         provider,
         stateDir: dir,
       });
-      // Total tasks: 24*4*2 (192) + 30 + 8 + 12 = 242
       expect(part2.totalCompleted).toBe(242);
       expect(part2.completedNow).toBe(242 - 15);
       expect(part2.stoppedByBudget).toBe(false);

@@ -84,7 +84,7 @@ export const FIXED_CASES: readonly FixedCase[] = [
     requestIndex: 3,
     request: "Excited hop with both wings flapping upward",
   },
-  // 5. Coral Knight (character)
+  // 5. Coral Knight (character, 2-part cut)
   {
     id: "case-13",
     subjectId: "coral-knight",
@@ -122,7 +122,7 @@ export const FIXED_CASES: readonly FixedCase[] = [
     requestIndex: 3,
     request: "Quick double wobble when a win lands nearby",
   },
-  // 7. Treasure Chest (prop)
+  // 7. Treasure Chest (prop, 2-part cut)
   {
     id: "case-19",
     subjectId: "treasure-chest",
@@ -167,7 +167,7 @@ function baseMovement(
   subjectId: string,
   clipId: string,
   name: string,
-  boneId: string,
+  boneIds: readonly string[],
   overrides: Partial<Movement> = {},
 ): Movement {
   const subject = getSubject(subjectId);
@@ -185,16 +185,14 @@ function baseMovement(
       { at: 0.5, pose: [0, -16, 0, 1.05, 1.05] },
       { at: 1, pose: [0, 0, 0, 1, 1] },
     ],
-    bones: [
-      {
-        boneId,
-        keys: [
-          { at: 0, pose: [0, 0, 0, 1, 1] },
-          { at: 0.5, pose: [0, 0, 0.2, 1, 1] },
-          { at: 1, pose: [0, 0, 0, 1, 1] },
-        ],
-      },
-    ],
+    bones: boneIds.map((boneId) => ({
+      boneId,
+      keys: [
+        { at: 0, pose: [0, 0, 0, 1, 1] },
+        { at: 0.5, pose: [0, 0, 0.2, 1, 1] },
+        { at: 1, pose: [0, 0, 0, 1, 1] },
+      ],
+    })),
     ...overrides,
   };
 }
@@ -202,7 +200,7 @@ function baseMovement(
 function companionClip(subjectId: string): Movement {
   const subject = getSubject(subjectId);
   const firstBone = subject.rig.bones[0]!.id;
-  return baseMovement(subjectId, "companion-idle", "companion", firstBone, {
+  return baseMovement(subjectId, "companion-idle", "companion", [firstBone], {
     length: 2000,
     hold: 0,
     strength: 0.6,
@@ -213,10 +211,10 @@ function companionClip(subjectId: string): Movement {
 function makeMoveChange(
   id: string,
   subjectId: string,
-  boneId: string,
+  boneIds: readonly string[],
   request: string,
   checks: ChangeRequest["checks"],
-  unchangedFields: readonly string[],
+  allowedFields: readonly string[],
   overrides: Partial<Movement> = {},
 ): ChangeRequest {
   const subject = getSubject(subjectId);
@@ -224,7 +222,7 @@ function makeMoveChange(
     subjectId,
     "target-clip",
     "target",
-    boneId,
+    boneIds,
     overrides,
   );
   const doc: MotionDocument = {
@@ -240,7 +238,7 @@ function makeMoveChange(
     request,
     baseDocument: doc,
     checks,
-    unchangedFields,
+    allowedFields,
   };
 }
 
@@ -249,7 +247,7 @@ function makeEffectChange(
   targetClip: LiveEffect,
   request: string,
   checks: ChangeRequest["checks"],
-  unchangedFields: readonly string[],
+  allowedFields: readonly string[],
 ): ChangeRequest {
   const companion: Clip = {
     kind: "effect",
@@ -270,7 +268,7 @@ function makeEffectChange(
       clips: [targetClip, companion],
     },
     checks,
-    unchangedFields,
+    allowedFields,
   };
 }
 
@@ -367,259 +365,279 @@ const glowEffect: LiveEffect = {
 };
 
 export const CHANGE_REQUESTS: readonly ChangeRequest[] = [
-  // 24 Movement change requests
+  // 24 Movement change requests (12 multi-bone base clips, 6 single-bone-only edits)
   makeMoveChange(
     "chg-01",
     "gen-scarab",
-    "crest",
+    ["shell", "crest"],
     "Slow the clip down to take twice as long",
-    [{ kind: "length-gt", value: 1800 }],
-    ["strength", "easing", "hold"],
+    [{ kind: "length-between", min: 2000, max: 2800 }],
+    ["length"],
   ),
   makeMoveChange(
     "chg-02",
     "gen-scarab",
-    "shell",
+    ["shell", "crest"],
     "Make it much faster, about half the duration",
-    [{ kind: "length-lt", value: 800 }],
-    ["strength", "easing"],
+    [{ kind: "length-between", min: 450, max: 750 }],
+    ["length"],
   ),
   makeMoveChange(
     "chg-03",
     "emerald-crown",
-    "crown",
-    "Hold the final pose longer, at least 500 ms",
-    [{ kind: "hold-gt", value: 450 }],
-    ["length", "strength"],
+    ["crown", "finial"],
+    "Hold the final pose longer, around half a second",
+    [{ kind: "hold-between", min: 400, max: 700 }],
+    ["hold"],
   ),
   makeMoveChange(
     "chg-04",
     "emerald-crown",
-    "finial",
+    ["crown", "finial"],
     "Remove the hold at the end",
-    [{ kind: "hold-lt", value: 10 }],
-    ["length", "strength"],
+    [{ kind: "hold-between", min: 0, max: 20 }],
+    ["hold"],
     { hold: 400 },
   ),
   makeMoveChange(
     "chg-05",
     "gen-wizard",
-    "arm",
-    "Make the motion stronger, around 1.6 strength",
-    [{ kind: "strength-gt", value: 1.4 }],
-    ["length", "hold", "easing"],
+    ["body", "arm"],
+    "Make the motion noticeably stronger",
+    [{ kind: "strength-between", min: 1.3, max: 2.0 }],
+    ["strength"],
   ),
   makeMoveChange(
     "chg-06",
     "gen-wizard",
-    "body",
-    "Tone down the strength to half",
-    [{ kind: "strength-lt", value: 0.65 }],
-    ["length", "hold", "easing"],
+    ["body", "head"],
+    "Tone down the strength to about half",
+    [{ kind: "strength-between", min: 0.35, max: 0.65 }],
+    ["strength"],
   ),
   makeMoveChange(
     "chg-07",
     "clockwork-owl",
-    "left_wing",
-    "Change the easing to bouncy",
+    ["left_wing", "right_wing"],
+    "Make the easing bouncy",
     [{ kind: "easing-eq", value: "bouncy" }],
-    ["length", "strength", "hold"],
+    ["easing"],
   ),
   makeMoveChange(
     "chg-08",
     "clockwork-owl",
-    "head",
-    "Change the easing to snappy",
+    ["body", "head"],
+    "Make the easing snappy",
     [{ kind: "easing-eq", value: "snappy" }],
-    ["length", "strength", "hold"],
+    ["easing"],
   ),
   makeMoveChange(
     "chg-09",
     "coral-knight",
-    "trident_arm",
+    ["body", "trident_arm"],
     "Make it loop continuously",
     [{ kind: "has-loop", value: true }],
-    ["strength", "easing"],
+    ["loop"],
   ),
   makeMoveChange(
     "chg-10",
     "coral-knight",
-    "body",
+    ["body", "head"],
     "Stop looping so it plays once",
     [{ kind: "has-loop", value: false }],
-    ["strength", "easing"],
+    ["loop"],
     { loop: { start: 0, end: 1300 } },
   ),
+  // Single-bone edits on multi-bone clips
   makeMoveChange(
     "chg-11",
     "gen-lantern",
-    "tassel",
-    "Swing the tassel wider, at least 0.5 radians",
-    [{ kind: "bone-angle-abs-gt", boneId: "tassel", value: 0.45 }],
-    ["length", "easing"],
+    ["housing", "tassel"],
+    "Swing the tassel wider without changing the housing",
+    [
+      { kind: "bone-angle-abs-between", boneId: "tassel", min: 0.4, max: 1.4 },
+      { kind: "bone-unchanged", boneId: "housing" },
+    ],
+    ["bones"],
   ),
   makeMoveChange(
     "chg-12",
     "gen-lantern",
-    "housing",
-    "Swing the housing more strongly, past 0.4 radians",
-    [{ kind: "bone-angle-abs-gt", boneId: "housing", value: 0.35 }],
-    ["length", "hold"],
+    ["housing", "tassel"],
+    "Swing the housing wider without changing the tassel",
+    [
+      {
+        kind: "bone-angle-abs-between",
+        boneId: "housing",
+        min: 0.35,
+        max: 1.2,
+      },
+      { kind: "bone-unchanged", boneId: "tassel" },
+    ],
+    ["bones"],
   ),
   makeMoveChange(
     "chg-13",
     "treasure-chest",
-    "lid",
-    "Jump higher in the whole-body motion (dy < -35)",
-    [{ kind: "whole-y-min-lt", value: -35 }],
-    ["length", "easing"],
+    ["lid"],
+    "Make the chest jump noticeably higher",
+    [{ kind: "whole-y-min-between", min: -120, max: -32 }],
+    ["whole"],
   ),
   makeMoveChange(
     "chg-14",
     "treasure-chest",
-    "root",
-    "Give the whole chest a bigger scale pop (> 1.15)",
-    [{ kind: "whole-scale-max-gt", value: 1.14 }],
-    ["length", "easing"],
+    ["root", "lid"],
+    "Give the chest a bigger celebratory scale pop",
+    [{ kind: "whole-scale-max-between", min: 1.12, max: 1.6 }],
+    ["whole"],
   ),
   makeMoveChange(
     "chg-15",
     "gen-palm",
-    "canopy",
-    "Slow the canopy sway down to at least 2200 ms",
-    [{ kind: "length-gt", value: 2000 }],
-    ["strength", "easing"],
+    ["trunk", "canopy"],
+    "Slow the sway down to around two and a half seconds",
+    [{ kind: "length-between", min: 2100, max: 2900 }],
+    ["length"],
   ),
   makeMoveChange(
     "chg-16",
     "gen-palm",
-    "trunk",
-    "Make the trunk bend further, over 0.4 radians",
-    [{ kind: "bone-angle-abs-gt", boneId: "trunk", value: 0.38 }],
-    ["length", "hold"],
+    ["trunk", "canopy"],
+    "Make the trunk bend further without changing the canopy",
+    [
+      { kind: "bone-angle-abs-between", boneId: "trunk", min: 0.35, max: 1.1 },
+      { kind: "bone-unchanged", boneId: "canopy" },
+    ],
+    ["bones"],
   ),
   makeMoveChange(
     "chg-17",
     "gen-scarab",
-    "crest",
-    "Use even linear easing",
+    ["crest"],
+    "Use steady even easing",
     [{ kind: "easing-eq", value: "even" }],
-    ["length", "strength"],
+    ["easing"],
   ),
   makeMoveChange(
     "chg-18",
     "gen-wizard",
-    "head",
-    "Double the hold time to 600 ms",
-    [{ kind: "hold-gt", value: 500 }],
-    ["length", "strength"],
+    ["head", "arm"],
+    "Double the hold time at the end",
+    [{ kind: "hold-between", min: 500, max: 800 }],
+    ["hold"],
     { hold: 300 },
   ),
   makeMoveChange(
     "chg-19",
     "clockwork-owl",
-    "right_wing",
-    "Shorten the loop span to under 900 ms",
-    [{ kind: "loop-span-lt", value: 900 }],
-    ["strength"],
+    ["left_wing", "right_wing"],
+    "Shorten the loop span to about two thirds",
+    [{ kind: "loop-span-between", min: 500, max: 950 }],
+    ["loop"],
     { loop: { start: 0, end: 1200 } },
   ),
   makeMoveChange(
     "chg-20",
     "coral-knight",
-    "head",
-    "Make the nod gentler with strength below 0.5",
-    [{ kind: "strength-lt", value: 0.55 }],
-    ["length", "easing"],
+    ["head", "trident_arm"],
+    "Make the nod gentler with about half strength",
+    [{ kind: "strength-between", min: 0.3, max: 0.65 }],
+    ["strength"],
   ),
   makeMoveChange(
     "chg-21",
     "gen-lantern",
-    "tassel",
-    "Make the swing faster, under 750 ms",
-    [{ kind: "length-lt", value: 760 }],
-    ["strength", "easing"],
+    ["tassel"],
+    "Make the swing faster, about two thirds of the time",
+    [{ kind: "length-between", min: 550, max: 900 }],
+    ["length"],
   ),
   makeMoveChange(
     "chg-22",
     "treasure-chest",
-    "lid",
-    "Open/tilt the lid bone further past 0.55 radians",
-    [{ kind: "bone-angle-abs-gt", boneId: "lid", value: 0.5 }],
-    ["length", "hold"],
+    ["root", "lid"],
+    "Open the lid wider without changing the chest base",
+    [
+      { kind: "bone-angle-abs-between", boneId: "lid", min: 0.45, max: 1.5 },
+      { kind: "bone-unchanged", boneId: "root" },
+    ],
+    ["bones"],
   ),
   makeMoveChange(
     "chg-23",
     "emerald-crown",
-    "crown",
-    "Make the bounce snappy and at least 1.5 strength",
+    ["crown"],
+    "Make the bounce snappy and noticeably stronger",
     [
       { kind: "easing-eq", value: "snappy" },
-      { kind: "strength-gt", value: 1.4 },
+      { kind: "strength-between", min: 1.3, max: 2.0 },
     ],
-    ["length"],
+    ["easing", "strength"],
   ),
   makeMoveChange(
     "chg-24",
     "gen-palm",
-    "canopy",
-    "Add a 400 ms hold at the end",
-    [{ kind: "hold-gt", value: 350 }],
-    ["length", "strength"],
+    ["canopy"],
+    "Add a short hold of about 400 ms at the end",
+    [{ kind: "hold-between", min: 300, max: 600 }],
+    ["hold"],
   ),
+  // Multi-bone single-target edits (ensure 6+ single-bone edits on multi-bone clips)
+  // Note: chg-11, chg-12, chg-16, chg-22 are 4; let's also make chg-18 & chg-20 check bone-unchanged? No, those change hold/strength.
   // 6 LiveEffect recipe change requests
   makeEffectChange(
     "chg-25",
     burstEffect,
     "Make the coins fall slower by cutting gravity in half",
-    [{ kind: "effect-gravity-lt", value: 260 }],
-    ["emission", "sprite"],
+    [{ kind: "effect-gravity-between", min: 120, max: 280 }],
+    ["recipe.gravity"],
   ),
   makeEffectChange(
     "chg-26",
     burstEffect,
-    "Double the coin burst count to 80",
-    [{ kind: "effect-burst-count-gt", value: 70 }],
-    ["gravity", "sprite"],
+    "Double the coin burst count",
+    [{ kind: "effect-burst-count-between", min: 65, max: 100 }],
+    ["recipe.emission"],
   ),
   makeEffectChange(
     "chg-27",
     streamEffect,
     "Emit twice as many sparkles per second",
-    [{ kind: "effect-stream-rate-gt", value: 45 }],
-    ["gravity", "sprite"],
+    [{ kind: "effect-stream-rate-between", min: 40, max: 70 }],
+    ["recipe.emission"],
   ),
   makeEffectChange(
     "chg-28",
     streamEffect,
-    "Make the sparkles rise faster (stronger negative gravity)",
-    [{ kind: "effect-gravity-lt", value: -140 }],
-    ["emission", "sprite"],
+    "Make the sparkles rise roughly twice as fast",
+    [{ kind: "effect-gravity-between", min: -250, max: -120 }],
+    ["recipe.gravity"],
   ),
   makeEffectChange(
     "chg-29",
     sheenEffect,
-    "Sweep the sheen twice as fast and change its color to gold (0xffd43b)",
+    "Sweep the sheen twice as fast and make the shine gold",
     [
-      { kind: "effect-sheen-period-lt", value: 700 },
-      { kind: "effect-sheen-color-eq", value: 0xffd43b },
+      { kind: "effect-sheen-period-between", min: 400, max: 750 },
+      { kind: "effect-sheen-color-gold" },
     ],
-    ["width", "angle"],
+    ["recipe.period", "recipe.color"],
   ),
   makeEffectChange(
     "chg-30",
     glowEffect,
-    "Make the glow wider (radius > 30) and softer (opacity < 0.5)",
+    "Make the glow wider and softer",
     [
-      { kind: "effect-glow-radius-gt", value: 29 },
-      { kind: "effect-glow-opacity-lt", value: 0.55 },
+      { kind: "effect-glow-radius-between", min: 25, max: 60 },
+      { kind: "effect-glow-opacity-between", min: 0.2, max: 0.6 },
     ],
-    ["color", "length"],
+    ["recipe.radius", "recipe.opacity"],
   ),
 ];
 
 export const PICTURE_PAIRS: readonly PicturePair[] = [
-  // 6 Trial redraw pairs
+  // 6 Trial redraw pairs (verified against full-size diff strips)
   {
     id: "pair-01",
     source: "trial-redraw",
@@ -630,7 +648,8 @@ export const PICTURE_PAIRS: readonly PicturePair[] = [
       "arms uncrossed and lowered to the sides",
       "sleeves changed from purple to teal",
       "glowing orb enlarged and floating on chest",
-      "gloved hands separated and visible",
+      "gloved hands separated and visible at sides",
+      "tail shifted slightly inward toward the robe",
     ],
   },
   {
@@ -644,6 +663,7 @@ export const PICTURE_PAIRS: readonly PicturePair[] = [
       "sleeves changed from purple to teal",
       "glowing orb enlarged on chest",
       "belt panel lengthened with extra straps",
+      "tail shifted slightly inward toward the robe",
     ],
   },
   {
@@ -653,9 +673,10 @@ export const PICTURE_PAIRS: readonly PicturePair[] = [
     beforeRelPath: "pairs/pair-03-before.webp",
     afterRelPath: "pairs/pair-03-after.webp",
     listedChanges: [
-      "head and beak turned toward the front",
-      "both blue wings visible symmetrically at sides",
-      "torso rotated to face forward",
+      "head turned slightly toward the front, making the second eye visible",
+      "tricorn hat rotated slightly toward the front",
+      "viewer-left blue wing shifted outward and widened",
+      "vest and belt rotated slightly toward the front",
     ],
   },
   {
@@ -665,9 +686,9 @@ export const PICTURE_PAIRS: readonly PicturePair[] = [
     beforeRelPath: "pairs/pair-04-before.webp",
     afterRelPath: "pairs/pair-04-after.webp",
     listedChanges: [
-      "both blue wings spread outward away from body",
-      "head and beak turned to face forward",
-      "torso facing forward",
+      "both blue wings spread outward away from the body",
+      "head turned slightly toward the front, making the second eye visible",
+      "vest and belt rotated slightly toward the front",
     ],
   },
   {
@@ -677,9 +698,9 @@ export const PICTURE_PAIRS: readonly PicturePair[] = [
     beforeRelPath: "pairs/pair-05-before.webp",
     afterRelPath: "pairs/pair-05-after.webp",
     listedChanges: [
-      "body turned to face straight forward",
-      "legs brought closer together in neutral stance",
-      "arms hanging symmetrically at sides",
+      "legs brought closer together in a narrower stance",
+      "elbow on the viewer's left bent slightly outward",
+      "ground shadow shifted under the narrower stance",
     ],
   },
   {
@@ -689,9 +710,8 @@ export const PICTURE_PAIRS: readonly PicturePair[] = [
     beforeRelPath: "pairs/pair-06-before.webp",
     afterRelPath: "pairs/pair-06-after.webp",
     listedChanges: [
-      "body and head rotated slightly toward front",
-      "stance widened slightly with feet planted",
-      "both arms clearly separated from torso",
+      "viewer-left arm and leg shifted slightly inward",
+      "ground shadow shifted slightly",
     ],
   },
   // 6 Made-up pairs

@@ -89,6 +89,7 @@ export function moveSelectionJsonSchema(boneIds: readonly string[]) {
         type: "array",
         items: { type: "string", enum: [...boneIds] },
       },
+      direction: { type: "string", enum: ["left", "right"] },
       lengthMs: { type: "integer", minimum: 300, maximum: 10000 },
       holdMs: { type: "integer", minimum: 0, maximum: 3000 },
       strength: { type: "number", minimum: 0.1, maximum: 2 },

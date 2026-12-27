@@ -6,6 +6,7 @@ const { values } = parseArgs({
     provider: { type: "string", default: "fake" },
     model: { type: "string", default: "fake-model-v1" },
     "model-path": { type: "string", default: "" },
+    "expected-sha256": { type: "string" },
     "base-url": { type: "string", default: "http://127.0.0.1:8080" },
     "state-dir": { type: "string", default: "runs/default" },
     "budget-minutes": { type: "string" },
@@ -15,9 +16,12 @@ const { values } = parseArgs({
 
 const provider =
   values.provider === "llama"
-    ? createLlamaProvider({
+    ? await createLlamaProvider({
         modelId: values.model,
         modelPath: values["model-path"],
+        ...(values["expected-sha256"]
+          ? { expectedSha256: values["expected-sha256"] }
+          : {}),
         baseUrl: values["base-url"],
       })
     : createFakeProvider(values.model);
@@ -35,6 +39,7 @@ const summary = await runTrial({
 
 console.log(
   JSON.stringify({
+    freezeHash: summary.freezeHash,
     completedNow: summary.completedNow,
     totalCompleted: summary.totalCompleted,
     stoppedByBudget: summary.stoppedByBudget,

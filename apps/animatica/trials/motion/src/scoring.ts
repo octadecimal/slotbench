@@ -15,6 +15,7 @@ import type {
   ChangeRequest,
   GenerationWay,
   MarkedJoint,
+  PairJudgment,
   PicturePair,
 } from "./types.js";
 
@@ -92,7 +93,15 @@ export function validateAndRepairClip(
     if (!sel.success) {
       return { valid: false, repairCount, error: sel.error.message };
     }
-    candidateClip = compileMoveSelection(sel.data, rig, clipId, clipName);
+    try {
+      candidateClip = compileMoveSelection(sel.data, rig, clipId, clipName);
+    } catch (err) {
+      return {
+        valid: false,
+        repairCount,
+        error: err instanceof Error ? err.message : "Move compilation failed",
+      };
+    }
   } else {
     if (!isRecord(parsed)) {
       return { valid: false, repairCount, error: "Expected JSON object" };
@@ -104,14 +113,12 @@ export function validateAndRepairClip(
       name: clipName,
       target: rig.target,
     };
-    const docAttempt: MotionDocument = {
-      schemaVersion: 1,
-      rigs: [rig],
-      // Validate through readMotion rather than casting
-      clips: [],
-    };
     try {
-      const validated = readMotion({ ...docAttempt, clips: [baseObj] });
+      const validated = readMotion({
+        schemaVersion: 1,
+        rigs: [rig],
+        clips: [baseObj],
+      });
       const prob = problems(validated);
       if (prob.length === 0 && validated.clips[0]?.kind === "movement") {
         return {
@@ -136,7 +143,6 @@ export function validateAndRepairClip(
     }
     repairCount = 1;
 
-    // One automatic repair: clamp strength/length/hold and normalize keyframe times
     const repairedObj: Record<string, unknown> = { ...baseObj };
     if (typeof repairedObj["strength"] === "number") {
       repairedObj["strength"] = Math.max(
@@ -221,7 +227,7 @@ export function validateAndRepairClip(
 export function scoreFourVersionsDifferVisibly(
   rig: Rig,
   clips: readonly Movement[],
-  textures?: ReadonlyMap<string, FrameBuffer>,
+  textures: ReadonlyMap<string, FrameBuffer>,
 ): boolean {
   if (clips.length < 4) return false;
   for (let i = 0; i < 4; i++) {
@@ -234,74 +240,97 @@ export function scoreFourVersionsDifferVisibly(
   return true;
 }
 
-function checkCondition(clip: Clip, check: ChangeCheck): boolean {
-  if (clip.kind === "movement") {
+function inRange(val: number, min: number, max: number): boolean {
+  return val >= min && val <= max;
+}
+
+function isGoldColor(rgb: number): boolean {
+  const r = (rgb >>> 16) & 0xff;
+  const g = (rgb >>> 8) & 0xff;
+  const b = rgb & 0xff;
+  return r >= 200 && g >= 150 && g <= 235 && b <= 120;
+}
+
+function checkCondition(
+  origClip: Clip,
+  nextClip: Clip,
+  check: ChangeCheck,
+): boolean {
+  if (nextClip.kind === "movement" && origClip.kind === "movement") {
     switch (check.kind) {
-      case "length-gt":
-        return clip.length > check.value;
-      case "length-lt":
-        return clip.length < check.value;
-      case "hold-gt":
-        return clip.hold > check.value;
-      case "hold-lt":
-        return clip.hold < check.value;
-      case "strength-gt":
-        return clip.strength > check.value;
-      case "strength-lt":
-        return clip.strength < check.value;
+      case "length-between":
+        return inRange(nextClip.length, check.min, check.max);
+      case "hold-between":
+        return inRange(nextClip.hold, check.min, check.max);
+      case "strength-between":
+        return inRange(nextClip.strength, check.min, check.max);
       case "easing-eq":
-        return clip.easing === check.value;
+        return nextClip.easing === check.value;
       case "has-loop":
-        return Boolean(clip.loop) === check.value;
-      case "loop-span-lt":
+        return Boolean(nextClip.loop) === check.value;
+      case "loop-span-between":
         return Boolean(
-          clip.loop && clip.loop.end - clip.loop.start < check.value,
-        );
-      case "bone-angle-abs-gt": {
-        const track = clip.bones.find((b) => b.boneId === check.boneId);
-        return Boolean(
-          track?.keys.some((k) => Math.abs(k.pose[2]) > check.value),
-        );
-      }
-      case "whole-y-min-lt":
-        return Boolean(clip.whole?.some((k) => k.pose[1] < check.value));
-      case "whole-scale-max-gt":
-        return Boolean(
-          clip.whole?.some(
-            (k) => k.pose[3] > check.value || k.pose[4] > check.value,
+          nextClip.loop &&
+          inRange(
+            nextClip.loop.end - nextClip.loop.start,
+            check.min,
+            check.max,
           ),
         );
+      case "bone-angle-abs-between": {
+        const track = nextClip.bones.find((b) => b.boneId === check.boneId);
+        if (!track) return false;
+        const maxAbs = Math.max(...track.keys.map((k) => Math.abs(k.pose[2])));
+        return inRange(maxAbs, check.min, check.max);
+      }
+      case "bone-unchanged": {
+        const origTrack = origClip.bones.find((b) => b.boneId === check.boneId);
+        const nextTrack = nextClip.bones.find((b) => b.boneId === check.boneId);
+        return deepEqual(origTrack, nextTrack);
+      }
+      case "whole-y-min-between": {
+        if (!nextClip.whole) return false;
+        const minY = Math.min(...nextClip.whole.map((k) => k.pose[1]));
+        return inRange(minY, check.min, check.max);
+      }
+      case "whole-scale-max-between": {
+        if (!nextClip.whole) return false;
+        const maxScale = Math.max(
+          ...nextClip.whole.flatMap((k) => [k.pose[3], k.pose[4]]),
+        );
+        return inRange(maxScale, check.min, check.max);
+      }
       default:
         return false;
     }
   }
-  if (clip.kind === "effect") {
-    const r = clip.recipe;
+  if (nextClip.kind === "effect" && origClip.kind === "effect") {
+    const r = nextClip.recipe;
     switch (check.kind) {
-      case "effect-gravity-lt":
-        return r.kind === "particles" && r.gravity < check.value;
-      case "effect-gravity-gt":
-        return r.kind === "particles" && r.gravity > check.value;
-      case "effect-burst-count-gt":
+      case "effect-gravity-between":
+        return (
+          r.kind === "particles" && inRange(r.gravity, check.min, check.max)
+        );
+      case "effect-burst-count-between":
         return (
           r.kind === "particles" &&
           r.emission.kind === "burst" &&
-          r.emission.count > check.value
+          inRange(r.emission.count, check.min, check.max)
         );
-      case "effect-stream-rate-gt":
+      case "effect-stream-rate-between":
         return (
           r.kind === "particles" &&
           r.emission.kind === "stream" &&
-          r.emission.rate > check.value
+          inRange(r.emission.rate, check.min, check.max)
         );
-      case "effect-sheen-period-lt":
-        return r.kind === "sheen" && r.period < check.value;
-      case "effect-sheen-color-eq":
-        return r.kind === "sheen" && r.color === check.value;
-      case "effect-glow-radius-gt":
-        return r.kind === "glow" && r.radius > check.value;
-      case "effect-glow-opacity-lt":
-        return r.kind === "glow" && r.opacity < check.value;
+      case "effect-sheen-period-between":
+        return r.kind === "sheen" && inRange(r.period, check.min, check.max);
+      case "effect-sheen-color-gold":
+        return r.kind === "sheen" && isGoldColor(r.color);
+      case "effect-glow-radius-between":
+        return r.kind === "glow" && inRange(r.radius, check.min, check.max);
+      case "effect-glow-opacity-between":
+        return r.kind === "glow" && inRange(r.opacity, check.min, check.max);
       default:
         return false;
     }
@@ -332,6 +361,20 @@ function deepEqual(a: unknown, b: unknown): boolean {
   }
   return false;
 }
+
+const MOVEMENT_FIELDS = [
+  "kind",
+  "id",
+  "name",
+  "target",
+  "length",
+  "strength",
+  "hold",
+  "easing",
+  "loop",
+  "whole",
+  "bones",
+] as const;
 
 export function scoreChangeRequest(
   req: ChangeRequest,
@@ -373,16 +416,45 @@ export function scoreChangeRequest(
   }
 
   const failedChecks: string[] = [];
-  for (const field of req.unchangedFields) {
-    const beforeVal = getField(origTarget, field);
-    const afterVal = getField(nextTarget, field);
-    if (!deepEqual(beforeVal, afterVal)) {
-      failedChecks.push(`Unchanged field "${field}" was modified`);
+  const allowed = new Set(req.allowedFields);
+
+  if (origTarget.kind === "movement" && nextTarget.kind === "movement") {
+    for (const field of MOVEMENT_FIELDS) {
+      if (allowed.has(field)) continue;
+      if (!deepEqual(getProp(origTarget, field), getProp(nextTarget, field))) {
+        failedChecks.push(`Disallowed field "${field}" was modified`);
+      }
+    }
+  } else if (origTarget.kind === "effect" && nextTarget.kind === "effect") {
+    for (const field of ["kind", "id", "name", "place", "length"] as const) {
+      if (allowed.has(field)) continue;
+      if (!deepEqual(getProp(origTarget, field), getProp(nextTarget, field))) {
+        failedChecks.push(`Disallowed field "${field}" was modified`);
+      }
+    }
+    if (origTarget.recipe.kind !== nextTarget.recipe.kind) {
+      failedChecks.push("Effect recipe kind changed");
+    } else {
+      const recipeKeys = new Set([
+        ...Object.keys(origTarget.recipe),
+        ...Object.keys(nextTarget.recipe),
+      ]);
+      for (const rk of recipeKeys) {
+        if (allowed.has(`recipe.${rk}`)) continue;
+        if (
+          !deepEqual(
+            getProp(origTarget.recipe, rk),
+            getProp(nextTarget.recipe, rk),
+          )
+        ) {
+          failedChecks.push(`Disallowed field "recipe.${rk}" was modified`);
+        }
+      }
     }
   }
 
   for (const check of req.checks) {
-    if (!checkCondition(nextTarget, check)) {
+    if (!checkCondition(origTarget, nextTarget, check)) {
       failedChecks.push(`Failed check: ${check.kind}`);
     }
   }
@@ -392,18 +464,6 @@ export function scoreChangeRequest(
     changedOtherClip,
     failedChecks,
   };
-}
-
-function getField(clip: Clip, field: string): unknown {
-  for (const [k, v] of Object.entries(clip)) {
-    if (k === field) return v;
-  }
-  if (clip.kind === "effect") {
-    for (const [k, v] of Object.entries(clip.recipe)) {
-      if (k === field) return v;
-    }
-  }
-  return undefined;
 }
 
 export function scoreJoints(
@@ -416,9 +476,11 @@ export function scoreJoints(
   baselineMeanNorm: number;
   beatsBaseline: boolean;
   perBone: Record<string, number>;
+  baselinePerBone: Record<string, number>;
 } {
   const height = Math.max(1, bbox.height);
   const perBone: Record<string, number> = {};
+  const baselinePerBone: Record<string, number> = {};
   let modelSum = 0;
   let baseSum = 0;
 
@@ -430,10 +492,16 @@ export function scoreJoints(
     perBone[m.name] = modelDist;
     modelSum += modelDist;
 
-    const base = baseline.find((b) => b.name === m.name);
-    const baseDist = base
-      ? Math.hypot(base.joint.x - m.joint.x, base.joint.y - m.joint.y) / height
+    // Rule: baseline error for a marked joint is the distance to its nearest baseline joint.
+    const baseDist = baseline.length
+      ? Math.min(
+          ...baseline.map(
+            (b) =>
+              Math.hypot(b.joint.x - m.joint.x, b.joint.y - m.joint.y) / height,
+          ),
+        )
       : 1;
+    baselinePerBone[m.name] = baseDist;
     baseSum += baseDist;
   }
 
@@ -445,6 +513,7 @@ export function scoreJoints(
     baselineMeanNorm,
     beatsBaseline: modelMeanNorm < baselineMeanNorm,
     perBone,
+    baselinePerBone,
   };
 }
 
@@ -488,13 +557,13 @@ function similarity(a: string, b: string): number {
   return inter / Math.min(ta.size, tb.size);
 }
 
-export function scorePicturePair(
+/** Word-overlap hint only; official picture-pair scoring uses blind human judgment (`scorePicturePairsTotal`). */
+export function scorePicturePairHint(
   pair: PicturePair,
   predictedChanges: readonly string[],
-): { recall: number; falseChanges: number; passed: boolean } {
+): { hintRecall: number; hintUnmatched: number } {
   let matchedTruth = 0;
   const matchedPreds = new Set<number>();
-
   for (const truth of pair.listedChanges) {
     let bestIdx = -1;
     let bestSim = 0;
@@ -510,24 +579,51 @@ export function scorePicturePair(
       matchedPreds.add(bestIdx);
     }
   }
-
-  let falseChanges = 0;
-  for (let i = 0; i < predictedChanges.length; i++) {
-    if (!matchedPreds.has(i)) {
-      const matchesAny = pair.listedChanges.some(
-        (t) => similarity(t, predictedChanges[i]!) >= 0.45,
-      );
-      if (!matchesAny) falseChanges++;
-    }
-  }
-
-  const recall =
+  const hintRecall =
     pair.listedChanges.length > 0
       ? matchedTruth / pair.listedChanges.length
       : 1;
   return {
+    hintRecall,
+    hintUnmatched: predictedChanges.length - matchedPreds.size,
+  };
+}
+
+export function scorePicturePairsTotal(
+  pairs: readonly PicturePair[],
+  judgments: readonly PairJudgment[],
+): {
+  totalListed: number;
+  rightListed: number;
+  rightUnlisted: number;
+  maxFalsePerPair: number;
+  recall: number;
+  passed: boolean;
+} {
+  const totalListed = pairs.reduce((s, p) => s + p.listedChanges.length, 0);
+  let rightListed = 0;
+  let rightUnlisted = 0;
+  let maxFalsePerPair = 0;
+
+  for (const pair of pairs) {
+    const j = judgments.find((item) => item.pairId === pair.id);
+    if (!j) continue;
+    let falseInPair = 0;
+    for (const st of j.statements) {
+      if (st.verdict === "right-listed") rightListed++;
+      else if (st.verdict === "right-unlisted") rightUnlisted++;
+      else falseInPair++;
+    }
+    maxFalsePerPair = Math.max(maxFalsePerPair, falseInPair);
+  }
+
+  const recall = totalListed > 0 ? rightListed / totalListed : 1;
+  return {
+    totalListed,
+    rightListed,
+    rightUnlisted,
+    maxFalsePerPair,
     recall,
-    falseChanges,
-    passed: recall >= 0.8 && falseChanges <= 1,
+    passed: recall >= 0.8 && maxFalsePerPair <= 1,
   };
 }

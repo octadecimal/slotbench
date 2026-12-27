@@ -1,51 +1,105 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
 import type { Rig } from "@slotbench/motion";
+import {
+  buildRig,
+  placeJoints,
+  type PixelPicture,
+  type RigPictureInput,
+} from "@slotbench/motion/build";
+import type { VariantRef } from "@slotbench/scene";
 import type { MarkedJoint, SubjectDef } from "./types.js";
 
-function makeRectMesh(
-  x0: number,
-  y0: number,
-  x1: number,
-  y1: number,
-  boneId: string,
-): Rig["parts"][number]["mesh"] {
+const HERE = dirname(fileURLToPath(import.meta.url));
+const FIXTURES_DIR = join(HERE, "..", "fixtures");
+const EVIDENCE_DIR = join(
+  HERE,
+  "..",
+  "..",
+  "..",
+  "..",
+  "..",
+  "docs",
+  "plans",
+  "evidence",
+  "animatica-foundation",
+  "motion-trial",
+);
+
+const pixelCache = new Map<string, PixelPicture>();
+
+export function loadFixturePixels(name: string): PixelPicture {
+  const cached = pixelCache.get(name);
+  if (cached) return cached;
+  const gz = readFileSync(join(FIXTURES_DIR, `${name}.rgba.gz`));
+  const data = new Uint8Array(gunzipSync(gz));
+  const pic: PixelPicture = { width: 768, height: 768, data };
+  pixelCache.set(name, pic);
+  return pic;
+}
+
+export function subjectImageAbsPath(relPath: string): string {
+  return join(EVIDENCE_DIR, relPath);
+}
+
+function makeVariant(id: string): VariantRef {
   return {
-    vertices: [
-      [x0, y0, [[boneId, 1]]],
-      [x1, y0, [[boneId, 1]]],
-      [x1, y1, [[boneId, 1]]],
-      [x0, y1, [[boneId, 1]]],
-    ],
-    indices: [0, 1, 2, 0, 2, 3],
+    id: `${id}-v1`,
+    assetId: `${id}-asset`,
+    sourceId: `${id}-pic`,
+    crop: {
+      source: { width: 768, height: 768 },
+      region: { x: 0, y: 0, width: 768, height: 768 },
+      output: { width: 768, height: 768 },
+    },
+    pivot: { x: 384, y: 384 },
   };
 }
 
-function makeRig(
+type PartSpec = {
+  id: string;
+  fixtureName: string;
+  boneIds: readonly string[];
+};
+
+function makeRigInput(
+  id: string,
+  fixtureName: string,
+  parts?: readonly PartSpec[],
+): RigPictureInput {
+  const variant = makeVariant(id);
+  const picture = loadFixturePixels(fixtureName);
+  if (!parts) {
+    return { variant, picture };
+  }
+  return {
+    variant,
+    picture,
+    cuts: {
+      pictureId: `${id}-atlas`,
+      parts: parts.map((p) => ({
+        id: p.id,
+        region: { x: 0, y: 0, width: 768, height: 768 },
+        picture: loadFixturePixels(p.fixtureName),
+        boneIds: p.boneIds,
+      })),
+    },
+  };
+}
+
+function buildSubjectRig(
   id: string,
   kind: "element" | "symbol",
   bones: readonly MarkedJoint[],
-  parts: readonly {
-    id: string;
-    pictureId: string;
-    x: number;
-    y: number;
-    w: number;
-    h: number;
-    boneId: string;
-  }[],
-): Rig {
-  return {
+  fixtureName: string,
+  parts?: readonly PartSpec[],
+): { rig: Rig; baselineJoints: ReturnType<typeof placeJoints> } {
+  const picInput = makeRigInput(id, fixtureName, parts);
+  const built = buildRig({
+    ...picInput,
     target: { kind, id },
-    variant: {
-      id: `${id}-v1`,
-      assetId: `${id}-asset`,
-      sourceId: `${id}-pic`,
-      crop: {
-        source: { width: 768, height: 768 },
-        region: { x: 0, y: 0, width: 768, height: 768 },
-        output: { width: 768, height: 768 },
-      },
-      pivot: { x: 384, y: 384 },
-    },
     bones: bones.map((b) => ({
       id: b.id,
       name: b.name,
@@ -53,25 +107,23 @@ function makeRig(
       joint: b.joint,
       ...(b.tip ? { tip: b.tip } : {}),
     })),
-    parts: parts.map((p) => ({
-      id: p.id,
-      pictureId: p.pictureId,
-      region: { x: p.x, y: p.y, width: p.w, height: p.h },
-      mesh: makeRectMesh(p.x, p.y, p.x + p.w, p.y + p.h, p.boneId),
-    })),
-  };
+  });
+  const baselineJoints = placeJoints(picInput);
+  return { rig: built.rig, baselineJoints };
 }
 
 const scarabJoints: MarkedJoint[] = [
   {
     id: "root",
     name: "root",
+    description: "base of scarab shell",
     joint: { x: 385, y: 660 },
     tip: { x: 385, y: 580 },
   },
   {
     id: "shell",
     name: "shell",
+    description: "central emerald body",
     parentId: "root",
     joint: { x: 385, y: 465 },
     tip: { x: 385, y: 315 },
@@ -79,6 +131,7 @@ const scarabJoints: MarkedJoint[] = [
   {
     id: "crest",
     name: "crest",
+    description: "head and curved horns",
     parentId: "shell",
     joint: { x: 385, y: 245 },
     tip: { x: 385, y: 120 },
@@ -89,12 +142,14 @@ const crownJoints: MarkedJoint[] = [
   {
     id: "root",
     name: "root",
+    description: "bottom rim of crown",
     joint: { x: 384, y: 615 },
     tip: { x: 384, y: 515 },
   },
   {
     id: "crown",
     name: "crown",
+    description: "central emerald arch",
     parentId: "root",
     joint: { x: 384, y: 465 },
     tip: { x: 384, y: 280 },
@@ -102,6 +157,7 @@ const crownJoints: MarkedJoint[] = [
   {
     id: "finial",
     name: "finial",
+    description: "top cross finial",
     parentId: "crown",
     joint: { x: 384, y: 215 },
     tip: { x: 384, y: 80 },
@@ -112,19 +168,22 @@ const wizardJoints: MarkedJoint[] = [
   {
     id: "root",
     name: "root",
+    description: "where it stands between boots",
     joint: { x: 388, y: 705 },
     tip: { x: 388, y: 560 },
   },
   {
     id: "body",
     name: "body",
+    description: "waist belt",
     parentId: "root",
-    joint: { x: 388, y: 495 },
-    tip: { x: 388, y: 295 },
+    joint: { x: 388, y: 400 },
+    tip: { x: 388, y: 280 },
   },
   {
     id: "head",
     name: "head",
+    description: "neck below fox chin",
     parentId: "body",
     joint: { x: 392, y: 235 },
     tip: { x: 392, y: 55 },
@@ -132,6 +191,7 @@ const wizardJoints: MarkedJoint[] = [
   {
     id: "arm",
     name: "arm",
+    description: "front crossed sleeve and orb",
     parentId: "body",
     joint: { x: 322, y: 312 },
     tip: { x: 455, y: 335 },
@@ -142,26 +202,30 @@ const owlJoints: MarkedJoint[] = [
   {
     id: "root",
     name: "root",
+    description: "where it stands on talons",
     joint: { x: 384, y: 695 },
     tip: { x: 384, y: 590 },
   },
   {
     id: "body",
     name: "body",
+    description: "center of keyhole chest",
     parentId: "root",
     joint: { x: 384, y: 465 },
-    tip: { x: 384, y: 320 },
+    tip: { x: 384, y: 350 },
   },
   {
     id: "head",
     name: "head",
+    description: "neck below beak",
     parentId: "body",
-    joint: { x: 384, y: 270 },
+    joint: { x: 384, y: 335 },
     tip: { x: 384, y: 85 },
   },
   {
     id: "left_wing",
     name: "left_wing",
+    description: "viewer-left shoulder",
     parentId: "body",
     joint: { x: 258, y: 365 },
     tip: { x: 195, y: 555 },
@@ -169,6 +233,7 @@ const owlJoints: MarkedJoint[] = [
   {
     id: "right_wing",
     name: "right_wing",
+    description: "viewer-right shoulder",
     parentId: "body",
     joint: { x: 510, y: 365 },
     tip: { x: 565, y: 555 },
@@ -179,12 +244,14 @@ const knightJoints: MarkedJoint[] = [
   {
     id: "root",
     name: "root",
+    description: "where it stands on webbed feet",
     joint: { x: 384, y: 642 },
     tip: { x: 384, y: 555 },
   },
   {
     id: "body",
     name: "body",
+    description: "gold waist belt",
     parentId: "root",
     joint: { x: 384, y: 505 },
     tip: { x: 384, y: 375 },
@@ -192,6 +259,7 @@ const knightJoints: MarkedJoint[] = [
   {
     id: "head",
     name: "head",
+    description: "neck below frog chin",
     parentId: "body",
     joint: { x: 384, y: 350 },
     tip: { x: 384, y: 120 },
@@ -199,6 +267,7 @@ const knightJoints: MarkedJoint[] = [
   {
     id: "trident_arm",
     name: "trident_arm",
+    description: "viewer-right shoulder holding trident",
     parentId: "body",
     joint: { x: 496, y: 395 },
     tip: { x: 553, y: 125 },
@@ -209,12 +278,14 @@ const lanternJoints: MarkedJoint[] = [
   {
     id: "root",
     name: "root",
+    description: "where it hangs from top chain",
     joint: { x: 378, y: 45 },
     tip: { x: 378, y: 175 },
   },
   {
     id: "housing",
     name: "housing",
+    description: "top of brass lantern body",
     parentId: "root",
     joint: { x: 378, y: 225 },
     tip: { x: 378, y: 505 },
@@ -222,6 +293,7 @@ const lanternJoints: MarkedJoint[] = [
   {
     id: "tassel",
     name: "tassel",
+    description: "ring above plum tassel",
     parentId: "housing",
     joint: { x: 378, y: 555 },
     tip: { x: 378, y: 705 },
@@ -232,12 +304,14 @@ const chestJoints: MarkedJoint[] = [
   {
     id: "root",
     name: "root",
+    description: "bottom base of chest",
     joint: { x: 384, y: 625 },
     tip: { x: 384, y: 450 },
   },
   {
     id: "lid",
     name: "lid",
+    description: "hinge seam of domed lid",
     parentId: "root",
     joint: { x: 384, y: 390 },
     tip: { x: 384, y: 195 },
@@ -248,12 +322,14 @@ const palmJoints: MarkedJoint[] = [
   {
     id: "root",
     name: "root",
+    description: "where trunk meets ground roots",
     joint: { x: 355, y: 695 },
     tip: { x: 405, y: 515 },
   },
   {
     id: "trunk",
     name: "trunk",
+    description: "mid-trunk bend",
     parentId: "root",
     joint: { x: 412, y: 475 },
     tip: { x: 385, y: 265 },
@@ -261,13 +337,88 @@ const palmJoints: MarkedJoint[] = [
   {
     id: "canopy",
     name: "canopy",
+    description: "top of trunk where fronds meet",
     parentId: "trunk",
     joint: { x: 385, y: 245 },
     tip: { x: 395, y: 75 },
   },
 ];
 
-export const SUBJECTS: readonly SubjectDef[] = [
+const scarabBuilt = buildSubjectRig(
+  "gen-scarab",
+  "symbol",
+  scarabJoints,
+  "gen-scarab",
+);
+const crownBuilt = buildSubjectRig(
+  "emerald-crown",
+  "symbol",
+  crownJoints,
+  "emerald-crown",
+);
+const wizardBuilt = buildSubjectRig(
+  "gen-wizard",
+  "element",
+  wizardJoints,
+  "gen-wizard",
+  [
+    {
+      id: "body",
+      fixtureName: "gen-wizard-body",
+      boneIds: ["root", "body", "head"],
+    },
+    { id: "arm", fixtureName: "gen-wizard-arm", boneIds: ["arm"] },
+  ],
+);
+const owlBuilt = buildSubjectRig(
+  "clockwork-owl",
+  "element",
+  owlJoints,
+  "clockwork-owl",
+);
+const knightBuilt = buildSubjectRig(
+  "coral-knight",
+  "element",
+  knightJoints,
+  "coral-knight",
+  [
+    {
+      id: "body",
+      fixtureName: "coral-knight-body",
+      boneIds: ["root", "body", "head"],
+    },
+    { id: "arm", fixtureName: "coral-knight-arm", boneIds: ["trident_arm"] },
+  ],
+);
+const lanternBuilt = buildSubjectRig(
+  "gen-lantern",
+  "element",
+  lanternJoints,
+  "gen-lantern",
+);
+const chestBuilt = buildSubjectRig(
+  "treasure-chest",
+  "element",
+  chestJoints,
+  "treasure-chest",
+  [
+    { id: "body", fixtureName: "treasure-chest-body", boneIds: ["root"] },
+    { id: "lid", fixtureName: "treasure-chest-lid", boneIds: ["lid"] },
+  ],
+);
+const palmBuilt = buildSubjectRig(
+  "gen-palm",
+  "element",
+  palmJoints,
+  "gen-palm",
+);
+
+export type SubjectWithBaseline = SubjectDef & {
+  baselineJoints: ReturnType<typeof placeJoints>;
+  partFixtures: readonly { id: string; fixtureName: string }[];
+};
+
+export const SUBJECTS: readonly SubjectWithBaseline[] = [
   {
     id: "gen-scarab",
     name: "Golden Scarab",
@@ -278,17 +429,9 @@ export const SUBJECTS: readonly SubjectDef[] = [
     imageRelPath: "subjects/gen-scarab.webp",
     bbox: { x: 85, y: 35, width: 606, height: 707 },
     markedJoints: scarabJoints,
-    rig: makeRig("gen-scarab", "symbol", scarabJoints, [
-      {
-        id: "body",
-        pictureId: "gen-scarab-pic",
-        x: 0,
-        y: 0,
-        w: 768,
-        h: 768,
-        boneId: "shell",
-      },
-    ]),
+    rig: scarabBuilt.rig,
+    baselineJoints: scarabBuilt.baselineJoints,
+    partFixtures: [{ id: "body", fixtureName: "gen-scarab" }],
   },
   {
     id: "emerald-crown",
@@ -300,17 +443,9 @@ export const SUBJECTS: readonly SubjectDef[] = [
     imageRelPath: "subjects/emerald-crown.webp",
     bbox: { x: 58, y: 66, width: 657, height: 594 },
     markedJoints: crownJoints,
-    rig: makeRig("emerald-crown", "symbol", crownJoints, [
-      {
-        id: "body",
-        pictureId: "emerald-crown-pic",
-        x: 0,
-        y: 0,
-        w: 768,
-        h: 768,
-        boneId: "crown",
-      },
-    ]),
+    rig: crownBuilt.rig,
+    baselineJoints: crownBuilt.baselineJoints,
+    partFixtures: [{ id: "body", fixtureName: "emerald-crown" }],
   },
   {
     id: "gen-wizard",
@@ -326,26 +461,12 @@ export const SUBJECTS: readonly SubjectDef[] = [
     ],
     bbox: { x: 101, y: 16, width: 456, height: 738 },
     markedJoints: wizardJoints,
-    rig: makeRig("gen-wizard", "element", wizardJoints, [
-      {
-        id: "body",
-        pictureId: "gen-wizard-body-pic",
-        x: 0,
-        y: 0,
-        w: 768,
-        h: 768,
-        boneId: "body",
-      },
-      {
-        id: "arm",
-        pictureId: "gen-wizard-arm-pic",
-        x: 260,
-        y: 256,
-        w: 240,
-        h: 160,
-        boneId: "arm",
-      },
-    ]),
+    rig: wizardBuilt.rig,
+    baselineJoints: wizardBuilt.baselineJoints,
+    partFixtures: [
+      { id: "body", fixtureName: "gen-wizard-body" },
+      { id: "arm", fixtureName: "gen-wizard-arm" },
+    ],
   },
   {
     id: "clockwork-owl",
@@ -357,17 +478,9 @@ export const SUBJECTS: readonly SubjectDef[] = [
     imageRelPath: "subjects/clockwork-owl.webp",
     bbox: { x: 156, y: 45, width: 453, height: 688 },
     markedJoints: owlJoints,
-    rig: makeRig("clockwork-owl", "element", owlJoints, [
-      {
-        id: "body",
-        pictureId: "clockwork-owl-pic",
-        x: 0,
-        y: 0,
-        w: 768,
-        h: 768,
-        boneId: "body",
-      },
-    ]),
+    rig: owlBuilt.rig,
+    baselineJoints: owlBuilt.baselineJoints,
+    partFixtures: [{ id: "body", fixtureName: "clockwork-owl" }],
   },
   {
     id: "coral-knight",
@@ -375,21 +488,20 @@ export const SUBJECTS: readonly SubjectDef[] = [
     kind: "character",
     source: "drawn-in-code",
     sourceDetail:
-      "Procedural SVG rendered to 768x768 transparent RGBA via Chromium",
+      "Procedural SVG rendered to 768x768 transparent RGBA via Chromium (2 cut parts: body + trident arm)",
     imageRelPath: "subjects/coral-knight.webp",
+    partImageRelPaths: [
+      { id: "body", relPath: "subjects/coral-knight-body.webp" },
+      { id: "arm", relPath: "subjects/coral-knight-arm.webp" },
+    ],
     bbox: { x: 223, y: 88, width: 371, height: 576 },
     markedJoints: knightJoints,
-    rig: makeRig("coral-knight", "element", knightJoints, [
-      {
-        id: "body",
-        pictureId: "coral-knight-pic",
-        x: 0,
-        y: 0,
-        w: 768,
-        h: 768,
-        boneId: "body",
-      },
-    ]),
+    rig: knightBuilt.rig,
+    baselineJoints: knightBuilt.baselineJoints,
+    partFixtures: [
+      { id: "body", fixtureName: "coral-knight-body" },
+      { id: "arm", fixtureName: "coral-knight-arm" },
+    ],
   },
   {
     id: "gen-lantern",
@@ -401,17 +513,9 @@ export const SUBJECTS: readonly SubjectDef[] = [
     imageRelPath: "subjects/gen-lantern.webp",
     bbox: { x: 279, y: 0, width: 201, height: 720 },
     markedJoints: lanternJoints,
-    rig: makeRig("gen-lantern", "element", lanternJoints, [
-      {
-        id: "body",
-        pictureId: "gen-lantern-pic",
-        x: 0,
-        y: 0,
-        w: 768,
-        h: 768,
-        boneId: "housing",
-      },
-    ]),
+    rig: lanternBuilt.rig,
+    baselineJoints: lanternBuilt.baselineJoints,
+    partFixtures: [{ id: "body", fixtureName: "gen-lantern" }],
   },
   {
     id: "treasure-chest",
@@ -419,21 +523,20 @@ export const SUBJECTS: readonly SubjectDef[] = [
     kind: "prop",
     source: "drawn-in-code",
     sourceDetail:
-      "Procedural SVG rendered to 768x768 transparent RGBA via Chromium",
+      "Procedural SVG rendered to 768x768 transparent RGBA via Chromium (2 cut parts: body + lid)",
     imageRelPath: "subjects/treasure-chest.webp",
+    partImageRelPaths: [
+      { id: "body", relPath: "subjects/treasure-chest-body.webp" },
+      { id: "lid", relPath: "subjects/treasure-chest-lid.webp" },
+    ],
     bbox: { x: 140, y: 182, width: 488, height: 459 },
     markedJoints: chestJoints,
-    rig: makeRig("treasure-chest", "element", chestJoints, [
-      {
-        id: "body",
-        pictureId: "treasure-chest-pic",
-        x: 0,
-        y: 0,
-        w: 768,
-        h: 768,
-        boneId: "root",
-      },
-    ]),
+    rig: chestBuilt.rig,
+    baselineJoints: chestBuilt.baselineJoints,
+    partFixtures: [
+      { id: "body", fixtureName: "treasure-chest-body" },
+      { id: "lid", fixtureName: "treasure-chest-lid" },
+    ],
   },
   {
     id: "gen-palm",
@@ -445,22 +548,24 @@ export const SUBJECTS: readonly SubjectDef[] = [
     imageRelPath: "subjects/gen-palm.webp",
     bbox: { x: 124, y: 31, width: 542, height: 705 },
     markedJoints: palmJoints,
-    rig: makeRig("gen-palm", "element", palmJoints, [
-      {
-        id: "body",
-        pictureId: "gen-palm-pic",
-        x: 0,
-        y: 0,
-        w: 768,
-        h: 768,
-        boneId: "trunk",
-      },
-    ]),
+    rig: palmBuilt.rig,
+    baselineJoints: palmBuilt.baselineJoints,
+    partFixtures: [{ id: "body", fixtureName: "gen-palm" }],
   },
 ];
 
-export function getSubject(id: string): SubjectDef {
+export function getSubject(id: string): SubjectWithBaseline {
   const s = SUBJECTS.find((entry) => entry.id === id);
   if (!s) throw new Error(`Unknown subject: ${id}`);
   return s;
+}
+
+export function subjectTextures(
+  subject: SubjectWithBaseline,
+): ReadonlyMap<string, PixelPicture> {
+  const map = new Map<string, PixelPicture>();
+  for (const spec of subject.partFixtures) {
+    map.set(spec.id, loadFixturePixels(spec.fixtureName));
+  }
+  return map;
 }
