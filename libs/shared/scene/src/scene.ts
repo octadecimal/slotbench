@@ -29,8 +29,8 @@ function noProtoKeys(value: unknown): boolean {
   );
 }
 
-const noProto = <T extends z.ZodType>(schema: T) =>
-  z.unknown().refine(noProtoKeys, "Invalid key: __proto__").pipe(schema);
+const noProto = <Output, Input>(schema: z.ZodType<Output, Input>) =>
+  z.custom<Input>(noProtoKeys, "Invalid key: __proto__").pipe(schema);
 
 export const Pictures = noProto(z.record(Id, Id));
 export type Pictures = z.infer<typeof Pictures>;

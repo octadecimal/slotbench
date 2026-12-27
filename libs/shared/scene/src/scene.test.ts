@@ -12,6 +12,7 @@ import {
   Element,
   gridCells,
   gridSprites,
+  Look,
   provisionalSymbols,
   SceneDocument,
   symbolImage,
@@ -361,12 +362,10 @@ describe("shared scene format and rest drawing", () => {
     for (const [label, mutate] of cases) {
       const s = minimalScene();
       mutate(s);
-      if (label !== "grid symbol with dot") {
-        expect(
-          BuiltScene.safeParse(s).success,
-          `new schema should accept: ${label}`,
-        ).toBe(true);
-      }
+      expect(
+        BuiltScene.safeParse(s).success,
+        `new schema should accept: ${label}`,
+      ).toBe(true);
       expect(
         FrozenBuiltScene.safeParse(s).success,
         `frozen schema should refuse: ${label}`,
@@ -1010,6 +1009,14 @@ describe("shared scene format and rest drawing", () => {
     const s4 = clone(wholeGame);
     injectProto(s4.looks![0]!.tints!, "#ffffff");
     expectError(s4, /Invalid key: __proto__/);
+
+    const badLookInput: z.input<typeof Look> = {
+      id: "bonus",
+      name: "Bonus",
+      // @ts-expect-error z.input<typeof Look> must preserve tints input type
+      tints: 42,
+    };
+    expect(Look.safeParse(badLookInput).success).toBe(false);
   });
 
   it("refuses each remaining rule individually on whole-game", () => {
