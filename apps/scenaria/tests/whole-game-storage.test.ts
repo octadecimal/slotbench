@@ -10,6 +10,8 @@ import sharp from 'sharp';
 import { BuiltScene as FrozenBuiltScene } from '../../../libs/shared/scene/test-support/frozen-schema.ts';
 import { artworkStore } from '../../../libs/scenaria/artwork/index.ts';
 import { BuiltScene } from '../../../libs/scenaria/contracts/index.ts';
+import { publishResult, submitJob } from '../../../libs/scenaria/jobs/index.ts';
+import { claimNext } from '../../../libs/scenaria/queue/index.ts';
 import { appMigrations } from '../../../libs/scenaria/migrations/index.ts';
 import { appendEvent, openDatabase, type Transaction } from '../../../libs/scenaria/persistence/src/index.ts';
 type Db = ReturnType<typeof openDatabase>;
@@ -320,8 +322,8 @@ void test('Row 4: schema field coverage — every field of BuiltScene is driven 
 
     variants: { kind: 'covered-by-parent' },
     'variants[].id': { kind: 'refused', mutate: t => { t.variants.push({ ...t.variants[0]!, id: 'extra-v' }); } },
-    'variants[].assetId': { kind: 'refused', mutate: t => { t.variants.push({ ...t.variants[0]!, id: 'extra-v', assetId: 'other' }); } },
-    'variants[].sourceId': { kind: 'refused', mutate: t => { t.variants.push({ ...t.variants[0]!, id: 'extra-v', sourceId: 'other' }); } },
+    'variants[].assetId': { kind: 'refused', mutate: t => { t.variants[0]!.assetId = 'other'; } },
+    'variants[].sourceId': { kind: 'refused', mutate: t => { t.variants[0]!.sourceId = 'other'; } },
     'variants[].crop': { kind: 'covered-by-parent' },
     'variants[].crop.source': { kind: 'covered-by-parent' },
     'variants[].crop.source.width': { kind: 'refused', mutate: t => { t.variants[0]!.crop.source.width += 1; } },
@@ -528,7 +530,7 @@ void test('Row 4: compare and restore refuse every new-part difference except an
 });
 
 void test('Row 5: backup and recovery preserve scenes with new parts and missing animation pictures', async t => {
-  const { db, dir, scope, initial } = await seedWholeGameDb(t);
+  const { db, dir, scope, project, initial } = await seedWholeGameDb(t);
 
   // Add a second revision via editScene
   const rev2 = db.write(tx => editScene(tx, scope, {
@@ -540,6 +542,8 @@ void test('Row 5: backup and recovery preserve scenes with new parts and missing
   const opened = db.read(tx => openScene(tx, scope)).scene;
   assert.equal(opened.state, 'built');
   assert.deepEqual(opened.animation?.pictures, ['does-not-exist-in-art']);
+
+  const beforeRevs = db.read(tx => tx.all('SELECT id, document FROM scene_revisions WHERE scene=? ORDER BY seq', project.sceneId));
 
   // Backup and restore into a fresh directory
   const remote = memoryStore();
@@ -554,6 +558,8 @@ void test('Row 5: backup and recovery preserve scenes with new parts and missing
     validateInventory(restoredDb);
     const restoredOpened = restoredDb.read(tx => openScene(tx, scope)).scene;
     assert.deepEqual(restoredOpened, rev2);
+    const afterRevs = restoredDb.read(tx => tx.all('SELECT id, document FROM scene_revisions WHERE scene=? ORDER BY seq', project.sceneId));
+    assert.deepEqual(afterRevs, beforeRevs, 'every stored revision document must match byte for byte after recovery');
   } finally {
     restoredDb.close();
   }
@@ -640,4 +646,158 @@ void test('Existing scenes without new parts are stored byte-for-byte in the dat
   runEdit('SetGridOpening', 'reels', { type: 'SetGridOpening', opening: { x: 84, y: 44, width: 152, height: 92 } });
   runEdit('SetPivot', 'scenery', { type: 'SetPivot', variantId: 'scenery-1', pivot: { x: 100, y: 60 } });
   runEdit('SetLock', 'scenery', { type: 'SetLock', lock: 'layout' });
+  runEdit('SetLock', 'scenery', { type: 'SetLock', lock: null });
+
+  // SwapSplit on a split scene of today (requires a saved split job for the target mask)
+  const otherMaskId = 'other-mask-id';
+  await store.publish(projectId, {
+    variant: {
+      id: 'mask-carrier-2', assetId: 'mask-carrier-2', sourceId: 'mask-carrier-2',
+      crop: { source: { width: 40, height: 80 }, region: { x: 0, y: 0, width: 40, height: 80 }, output: { width: 40, height: 80 } },
+      pivot: { x: 20, y: 40 },
+    },
+    prompt: 'mask2', provider: 'fixture', model: 'test',
+    workflow: { id: 'test', version: '1' }, settings: {}, references: [], derivatives: [otherMaskId],
+  }, [
+    { id: 'mask-carrier-2', bytes: await pngBytes(40, 80) },
+    { id: otherMaskId, bytes: await pngBytes(width, height, 1) },
+  ]);
+  db.write((tx: Transaction) => {
+    const approval = {
+      projectId, sceneId, approvalId: 'app-split', planRevision: 1, conceptId: 'concept',
+      source: before.layouts.landscape.size, grid: { columns: before.grid.columns, rows: before.grid.rows, opening: before.grid.opening, symbols: before.grid.symbols },
+      roots: before.hierarchy.roots,
+      elements: [
+        { id: 'foreground', name: 'Foreground', kind: 'foreground' as const, region: { x: 0, y: 0, width: 10, height: 10 } },
+        { id: 'machine', name: 'Reels', kind: 'group' as const, children: ['reels'] },
+        { id: 'reels', name: 'Runtime reels', kind: 'reels' as const },
+        { id: 'scenery', name: 'Background', kind: 'background' as const, region: { x: 0, y: 0, width: 10, height: 10 } },
+      ],
+    };
+    const job1 = submitJob(tx, projectId, 'req-split-1', { kind: 'splitAgain', approval, method: 'one-pass' });
+    claimNext(tx, Date.now());
+    publishResult(tx, projectId, job1.id, {
+      kind: 'split',
+      split: {
+        id: 'split-1', conceptId: 'concept', method: 'one-pass', createdAt: '2026-12-27T00:00:00.000Z',
+        input: { foreground: 'foreground-1', frame: { coverage: 'frame-coverage', fill: 'frame-1' }, panel: 'panel-1', background: 'scenery-1', panelFill: 'panel-1', reelMask: before.grid.maskId! },
+        layers: { background: 'scenery-1', panel: 'panel-1', frame: 'frame-1', foreground: 'foreground-1' },
+      },
+    });
+    const splitJob = submitJob(tx, projectId, 'req-split-2', { kind: 'splitAgain', approval, method: 'one-pass' });
+    claimNext(tx, Date.now());
+    publishResult(tx, projectId, splitJob.id, {
+      kind: 'split',
+      split: {
+        id: 'split-2',
+        conceptId: 'concept',
+        method: 'one-pass',
+        createdAt: '2026-12-27T00:00:00.000Z',
+        input: { foreground: 'foreground-1', background: 'scenery-2', panelFill: 'panel-1', reelMask: otherMaskId },
+        layers: { background: 'scenery-2', foreground: 'foreground-1' },
+      },
+    });
+  });
+  const vById = (id: string) => before.variants.find(v => v.id === id)!;
+  runEdit('SwapSplit', 'reels', {
+    type: 'SwapSplit',
+    maskId: otherMaskId,
+    layers: {
+      background: altBg,
+      foreground: vById('foreground-1'),
+    },
+  });
+
+  // SelectVariant and AdjustEffect on a maskless scene of today (with a prop + plain shadow/glow)
+  const masklessDir = mkdtempSync(join(tmpdir(), 'existing-maskless-bytes-'));
+  const masklessDb = openDatabase(join(masklessDir, 'scenaria.sqlite'));
+  masklessDb.migrate(projectMigrations);
+  const mlOwner = masklessDb.write(tx => insertAccount(tx, 'artist', 'unused'));
+  const mlProj = masklessDb.write(tx => createProject(tx, mlOwner, { requestId: 'create-ml', name: 'Existing Maskless' }).project);
+  masklessDb.migrate(appMigrations);
+  t.after(() => {
+    masklessDb.close();
+    rmSync(masklessDir, { recursive: true, force: true });
+  });
+  const propVar = {
+    id: 'prop-1', assetId: 'prop', sourceId: 'prop-src',
+    crop: { source: { width: 40, height: 80 }, region: { x: 0, y: 0, width: 40, height: 80 }, output: { width: 40, height: 80 } },
+    pivot: { x: 20, y: 40 },
+    effects: { shadow: 'prop-sh-file', glow: 'prop-gl-file' },
+  };
+  const propAlt = { ...propVar, id: 'prop-2' };
+  const mlBase = FrozenBuiltScene.parse({
+    projectId: mlProj.projectId, sceneId: mlProj.sceneId, state: 'built', schemaVersion: 1, revisionId: 'ml-v1',
+    hierarchy: {
+      roots: ['bg', 'reels', 'prop'],
+      elements: [
+        { id: 'bg', name: 'Bg', kind: 'background', assetId: 'scenery', variantId: 'scenery-1' },
+        { id: 'reels', name: 'Reels', kind: 'reels' },
+        { id: 'prop', name: 'Prop', kind: 'prop', assetId: 'prop', variantId: 'prop-1', children: ['prop-art', 'prop-sh', 'prop-gl'] },
+        { id: 'prop-art', name: 'Prop art', kind: 'artwork' },
+        { id: 'prop-sh', name: 'Prop sh', kind: 'shadow', tint: '#101010' },
+        { id: 'prop-gl', name: 'Prop gl', kind: 'glow', tint: '#ffffff' },
+      ],
+    },
+    layouts: {
+      landscape: {
+        size: { width: 320, height: 180 }, safeArea: { x: 0, y: 0, width: 320, height: 180 },
+        placements: {
+          bg: { position: { x: 160, y: 90 }, scaleX: 1, scaleY: 1, rotation: 0, visible: true, opacity: 1 },
+          reels: { position: { x: 0, y: 0 }, scaleX: 1, scaleY: 1, rotation: 0, visible: true, opacity: 1 },
+          prop: { position: { x: 50, y: 50 }, scaleX: 1, scaleY: 1, rotation: 0, visible: true, opacity: 1 },
+          'prop-art': { position: { x: 0, y: 0 }, scaleX: 1, scaleY: 1, rotation: 0, visible: true, opacity: 1 },
+          'prop-sh': { position: { x: 2, y: 2 }, scaleX: 1, scaleY: 1, rotation: 0, visible: true, opacity: 1 },
+          'prop-gl': { position: { x: 0, y: 0 }, scaleX: 1, scaleY: 1, rotation: 0, visible: true, opacity: 1 },
+        },
+      },
+    },
+    grid: before.grid.maskId ? { ...before.grid, maskId: undefined } : before.grid,
+    variants: [before.variants.find(v => v.id === 'scenery-1')!, propVar, propAlt],
+  });
+  delete mlBase.grid.maskId;
+  const mlStore = artworkStore(masklessDb, join(masklessDir, 'art'));
+  await mlStore.publish(mlProj.projectId, {
+    variant: before.variants.find(v => v.id === 'scenery-1')!, prompt: 'bg', provider: 'fixture', model: 'test',
+    workflow: { id: 'test', version: '1' }, settings: {}, references: [], derivatives: [],
+  }, [
+    { id: 'scenery-1', bytes: await pngBytes(320, 180) },
+    { id: 'concept', bytes: await pngBytes(320, 180) },
+  ]);
+  for (const [idx, pv] of [propVar, propAlt].entries()) {
+    const files: { id: string; bytes: Buffer }[] = [{ id: pv.id, bytes: await pngBytes(40, 80) }];
+    if (idx === 0) {
+      files.push(
+        { id: 'prop-src', bytes: await pngBytes(40, 80) },
+        { id: 'prop-sh-file', bytes: await pngBytes(40, 80) },
+        { id: 'prop-gl-file', bytes: await pngBytes(40, 80) },
+      );
+    }
+    await mlStore.publish(mlProj.projectId, {
+      variant: pv, prompt: 'prop', provider: 'fixture', model: 'test',
+      workflow: { id: 'test', version: '1' }, settings: {}, references: [], derivatives: [],
+    }, files);
+  }
+  masklessDb.write((tx: Transaction) => {
+    tx.run('INSERT INTO scene_revisions(scene, id, document) VALUES (?, ?, ?)', mlProj.sceneId, mlBase.revisionId, JSON.stringify(mlBase));
+  });
+  const mlScope = { ownerId: mlOwner, projectId: mlProj.projectId };
+  let mlHead = mlBase.revisionId;
+  const runMlEdit = (label: string, target: string, edit: Edit) => {
+    const check = (stepName: string) => {
+      const raw = masklessDb.read(tx => String(tx.get('SELECT document FROM scene_revisions WHERE scene=? ORDER BY seq DESC LIMIT 1', mlProj.sceneId)?.document));
+      assert.equal(raw, JSON.stringify(FrozenBuiltScene.parse(JSON.parse(raw))), `${label} ${stepName}: stored JSON mismatch`);
+    };
+    const res = masklessDb.write(tx => editScene(tx, mlScope, { commandId: `ml-${++seq}`, expectedRevision: mlHead, target, edit }));
+    mlHead = res.scene.revisionId;
+    check('apply');
+    const undone = masklessDb.write(tx => editScene(tx, mlScope, { commandId: `ml-${++seq}`, expectedRevision: mlHead, ...res.inverse! }));
+    mlHead = undone.scene.revisionId;
+    check('undo');
+    const redone = masklessDb.write(tx => editScene(tx, mlScope, { commandId: `ml-${++seq}`, expectedRevision: mlHead, ...undone.inverse! }));
+    mlHead = redone.scene.revisionId;
+    check('redo');
+  };
+  runMlEdit('SelectVariant', 'prop', { type: 'SelectVariant', variantId: 'prop-2' });
+  runMlEdit('AdjustEffect', 'prop-sh', { type: 'AdjustEffect', opacity: 0.6, tint: '#203040' });
 });

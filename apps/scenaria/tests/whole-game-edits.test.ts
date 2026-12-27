@@ -17,6 +17,7 @@ import { comparisonReadiness, requestComparison } from '../../../libs/scenaria/r
 import { requestRefinement } from '../../../libs/scenaria/refinements/index.ts';
 import { compareRevision, editScene, finishedSplits, openScene, restore, RevisionConflict, snapshot } from '../../../libs/scenaria/revisions/index.ts';
 import { showSplit, shownSplit, type Edit } from '../../../libs/scenaria/scene/index.ts';
+import { repairSplit, RepairRefused } from '../../../libs/scenaria/splits/repair-request.ts';
 import { splitSetup } from './split-setup.ts';
 
 function wholeGameFixture(): BuiltScene {
@@ -251,14 +252,17 @@ void test('Row 2: changing a piece picture is refused for portrait/look pictures
     return el.variantId;
   };
   assert.equal(variantIdOf(selected.scene, 'logo'), 'logo-alt');
+  expectNewPartsKept(initial, selected.scene, 'SelectVariant (apply)');
 
-  // Undo and redo of SelectVariant on logo work
+  // Undo and redo of SelectVariant on logo work and keep every new part
   const undone = db.write(tx => editScene(tx, scope, {
     commandId: 'undo-logo', expectedRevision: selected.scene.revisionId, ...selected.inverse!,
   }));
+  expectNewPartsKept(initial, undone.scene, 'SelectVariant (undo)');
   const redone = db.write(tx => editScene(tx, scope, {
     commandId: 'redo-logo', expectedRevision: undone.scene.revisionId, ...undone.inverse!,
   }));
+  expectNewPartsKept(initial, redone.scene, 'SelectVariant (redo)');
   const headRev = redone.scene.revisionId;
 
   // comparisonReadiness must only offer spin (logo has no maskId/effects, host has own-picture shadow child)
@@ -397,6 +401,8 @@ void test('Row 2: changing a piece picture is refused for portrait/look pictures
     scene.layouts.portrait!.pictures!['prop-portrait'] = pPort.altId;
     const pLook = mkProp('prop-look');
     scene.looks![0]!.pictures!['prop-look'] = pLook.altId;
+    const pLookPort = mkProp('prop-look-portrait');
+    (scene.looks![0]!.portraitPictures ??= {})['prop-look-portrait'] = pLookPort.altId;
     mkProp('prop-castby');
     const shBase = scene.variants.find(v => v.id === 'frame-shadow-1')!;
     scene.variants.push({ ...shBase, id: 'prop-castby-own-sh-1', assetId: 'prop-castby-own-sh' });
@@ -407,11 +413,25 @@ void test('Row 2: changing a piece picture is refused for portrait/look pictures
     });
     scene.layouts.landscape.placements['prop-castby-own-sh'] = structuredClone(scene.layouts.landscape.placements['spin']!);
     scene.layouts.portrait!.placements['prop-castby-own-sh'] = structuredClone(scene.layouts.portrait!.placements['spin']!);
+    mkProp('prop-glow-child');
+    scene.variants.push({ ...shBase, id: 'prop-glow-child-own-1', assetId: 'prop-glow-child-own' });
+    const glowProp = scene.hierarchy.elements.find(e => e.id === 'prop-glow-child')!;
+    if (glowProp.kind === 'prop') {
+      const plainGlowIdx = scene.hierarchy.elements.findIndex(e => e.id === 'prop-glow-child-g');
+      scene.hierarchy.elements[plainGlowIdx] = {
+        id: 'prop-glow-child-g', name: 'Own glow', kind: 'glow', tint: '#ffffff',
+        assetId: 'prop-glow-child-own', variantId: 'prop-glow-child-own-1',
+      };
+      glowProp.children = glowProp.children.filter(c => c !== 'prop-glow-child-s');
+      scene.hierarchy.elements = scene.hierarchy.elements.filter(e => e.id !== 'prop-glow-child-s');
+      delete scene.layouts.landscape.placements['prop-glow-child-s'];
+      delete scene.layouts.portrait!.placements['prop-glow-child-s'];
+    }
   });
 
   const singleEligible = singleRuleDb.db.read(tx => comparisonReadiness(tx, singleRuleDb.scope, 'material')).eligible.map(e => e.elementId);
-  assert.deepEqual(singleEligible, ['spin'], 'only spin is eligible; portrait, look, and castBy props are excluded');
-  for (const propId of ['prop-portrait', 'prop-look', 'prop-castby'] as const) {
+  assert.deepEqual(singleEligible, ['spin'], 'only spin is eligible; portrait, look, look.portraitPictures, castBy, and own-glow-child props are excluded');
+  for (const propId of ['prop-portrait', 'prop-look', 'prop-look-portrait', 'prop-castby', 'prop-glow-child'] as const) {
     const beforeSingle = dbState(singleRuleDb.db, singleRuleDb.project.projectId, singleRuleDb.project.sceneId);
     assert.throws(
       () => singleRuleDb.db.write(tx => requestComparison(tx, singleRuleDb.scope, {
@@ -439,6 +459,18 @@ void test('Row 2: changing a piece picture is refused for portrait/look pictures
     );
     assertUnchanged(singleRuleDb.db, singleRuleDb.project.projectId, singleRuleDb.project.sceneId, beforeSingle, propId);
   }
+
+  // Redesign and comparison on spin (no portrait/look picture, no own-picture shadow/glow) are accepted in a scene with looks
+  const spinRefine = singleRuleDb.db.write(tx => requestRefinement(tx, singleRuleDb.scope, {
+    requestId: 'refine-spin-ok',
+    payload: { kind: 'refine', revisionId: singleRuleDb.initial.revisionId, elementId: 'spin', variantId: 'spin-1', change: { kind: 'prompt', prompt: 'silver' } },
+  }));
+  assert.ok(spinRefine.id);
+  const spinCmp = singleRuleDb.db.write(tx => requestComparison(tx, singleRuleDb.scope, {
+    actionId: 'cmp-spin-ok', revisionId: singleRuleDb.initial.revisionId, elementId: 'spin', variantId: 'spin-1',
+    prompt: 'silver', intent: 'material',
+  }, 'material'));
+  assert.ok(spinCmp.members.length > 0);
 
   // Verify frozen schema refuses whole-game.json
   assert.equal(FrozenBuiltScene.safeParse(wholeGameFixture()).success, false);
@@ -619,4 +651,60 @@ void test('Row 3: SwapSplit and splitAgain keep symbols and animation, and refus
   // Repeating an already-submitted splitAgain requestId still returns the same job even after the scene gains portrait/overlay
   const replayed = f.db.write(tx => splitAgain(tx, f.project, { requestId: 'again-2', method: 'one-pass' }, true));
   assert.equal(replayed.id, thirdJob.id);
+
+  // Split correction (repairSplit): accepted on split scene, refused when newest scene has unkept parts (even if request names older revision),
+  // keeps today's message for non-split scenes, and preserves repeated requestId replay
+  const repairBase = structuredClone(withSymbolsAndAnim);
+  repairBase.revisionId = 'rev-for-repair';
+  f.db.write(tx => {
+    tx.run('INSERT INTO scene_revisions(scene, id, document) VALUES (?, ?, ?)',
+      f.project.sceneId, repairBase.revisionId, JSON.stringify(repairBase));
+  });
+  const repairMarks = [{ mode: 'keep' as const, radius: 4, points: [{ x: 10, y: 10 }] }];
+  const repairJob = f.db.write(tx => repairSplit(tx, scope, {
+    requestId: 'repair-1', revisionId: repairBase.revisionId, layer: 'foreground', marks: repairMarks,
+  }));
+  assert.ok(repairJob.id);
+
+  // Store a newer revision with an upright layout and the same maskId
+  const newerPortrait = structuredClone(repairBase);
+  newerPortrait.revisionId = 'rev-newer-portrait';
+  newerPortrait.layouts.portrait = structuredClone(newerPortrait.layouts.landscape);
+  f.db.write(tx => {
+    tx.run('INSERT INTO scene_revisions(scene, id, document) VALUES (?, ?, ?)',
+      f.project.sceneId, newerPortrait.revisionId, JSON.stringify(newerPortrait));
+  });
+
+  const beforeRepairRefusal = dbState(f.db, f.projectId, f.project.sceneId);
+  for (const revId of [repairBase.revisionId, newerPortrait.revisionId]) {
+    assert.throws(
+      () => f.db.write(tx => repairSplit(tx, scope, {
+        requestId: 'repair-refuse-' + revId, revisionId: revId, layer: 'foreground', marks: repairMarks,
+      })),
+      err => err instanceof RepairRefused && err.message === 'This scene has parts made for the layers on screen, so its layers can’t be corrected.',
+      `repairSplit refused for ${revId}`,
+    );
+  }
+  assertUnchanged(f.db, f.projectId, f.project.sceneId, beforeRepairRefusal, 'repairSplit on scene with portrait');
+
+  // Repeating an already-submitted repairSplit requestId still returns its first job
+  const replayedRepair = f.db.write(tx => repairSplit(tx, scope, {
+    requestId: 'repair-1', revisionId: repairBase.revisionId, layer: 'foreground', marks: repairMarks,
+  }));
+  assert.equal(replayedRepair.id, repairJob.id);
+
+  // A scene that never was a split keeps today's message
+  const nonSplitScene = structuredClone(withSymbolsAndAnim);
+  nonSplitScene.revisionId = 'rev-non-split';
+  delete nonSplitScene.grid.maskId;
+  f.db.write(tx => {
+    tx.run('INSERT INTO scene_revisions(scene, id, document) VALUES (?, ?, ?)',
+      f.project.sceneId, nonSplitScene.revisionId, JSON.stringify(nonSplitScene));
+  });
+  assert.throws(
+    () => f.db.write(tx => repairSplit(tx, scope, {
+      requestId: 'repair-non-split', revisionId: nonSplitScene.revisionId, layer: 'foreground', marks: repairMarks,
+    })),
+    err => err instanceof RepairRefused && err.message === 'This scene wasn’t made by splitting its concept.',
+  );
 });
