@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { BuiltScene as FrozenBuiltScene } from "../test-support/frozen-schema.js";
 import { frozenDrawScene } from "../test-support/frozen-drawing.js";
 import {
   BuiltScene,
@@ -57,7 +58,10 @@ describe("existing scenes parity with frozen 8872d06f drawing", () => {
   it("matches pocket-table.json sprites and fields at rest and between two cells", () => {
     for (const offset of [0, 0.35, 1.7]) {
       const actual = drawScene(pocketTable, offset);
-      const expected = frozenDrawScene(pocketTable, offset);
+      const expected = frozenDrawScene(
+        FrozenBuiltScene.parse(pocketTable),
+        offset,
+      );
       expect(actual.sprites).toEqual(expected.sprites);
       expect(actual.smooth).toBe(false);
       for (const s of actual.sprites) {
@@ -72,7 +76,7 @@ describe("existing scenes parity with frozen 8872d06f drawing", () => {
     noMask.layouts.landscape.placements["reel-area"]!.visible = false;
     for (const offset of [0, 0.4]) {
       expect(drawScene(noMask, offset).sprites).toEqual(
-        frozenDrawScene(noMask, offset).sprites,
+        frozenDrawScene(FrozenBuiltScene.parse(noMask), offset).sprites,
       );
     }
   });
@@ -112,14 +116,75 @@ describe("whole-game drawing across layouts, looks, and offsets", () => {
     expect(drawScene(onlyLooks).smooth).toBe(true);
   });
 
-  it("draws both layouts and both looks, and ignores castBy", () => {
+  it("draws both layouts and both looks, asserts every element picture including own shadows, and ignores castBy", () => {
+    const expectedPictures = {
+      landscape: {
+        normal: {
+          "logo-art": "logo-1",
+          "host-art": "host-1",
+          "host-shadow": "host-shadow-land-1",
+          "spin-art": "spin-1",
+          "spin-glow": "spin-glow-1",
+          "spin-shadow": "spin-shadow-1",
+          frame: "frame-1",
+          overlay: "overlay-1",
+          "frame-shadow": "frame-shadow-1",
+          bg: "bg-land-1",
+        },
+        bonus: {
+          "logo-art": "logo-1",
+          "host-art": "host-1",
+          "host-shadow": "host-shadow-land-1",
+          "spin-art": "spin-1",
+          "spin-glow": "spin-glow-1",
+          "spin-shadow": "spin-shadow-1",
+          frame: "frame-1",
+          overlay: "overlay-1",
+          "frame-shadow": "frame-shadow-1",
+          bg: "bg-bonus-1",
+        },
+      },
+      portrait: {
+        normal: {
+          "logo-art": "logo-1",
+          "host-art": "host-1",
+          "host-shadow": "host-shadow-port-1",
+          "spin-art": "spin-1",
+          "spin-glow": "spin-glow-1",
+          "spin-shadow": "spin-shadow-1",
+          frame: "frame-1",
+          overlay: "overlay-1",
+          "frame-shadow": "frame-shadow-1",
+          bg: "bg-port-1",
+        },
+        bonus: {
+          "logo-art": "logo-1",
+          "host-art": "host-1",
+          "host-shadow": "host-shadow-port-bonus-1",
+          "spin-art": "spin-1",
+          "spin-glow": "spin-glow-1",
+          "spin-shadow": "spin-shadow-1",
+          frame: "frame-1",
+          overlay: "overlay-1",
+          "frame-shadow": "frame-shadow-1",
+          bg: "bg-port-1",
+        },
+      },
+    };
     for (const layout of ["landscape", "portrait"] as const) {
       for (const look of [undefined, "bonus"] as const) {
         const drawn = drawScene(wholeGame, 0, {
           layout,
           ...(look !== undefined && { look }),
         });
-        expect(drawn.sprites.length).toBeGreaterThan(0);
+        const actualPictures = Object.fromEntries(
+          drawn.sprites
+            .filter((s) => s.kind !== "reels" && s.kind !== "symbolShadow")
+            .map((s) => [s.elementId, s.imageId]),
+        );
+        expect(actualPictures).toEqual(
+          expectedPictures[layout][look ?? "normal"],
+        );
         // Removing castBy from frame-shadow produces identical sprites
         const withoutCastBy = clone(wholeGame);
         const fs = withoutCastBy.hierarchy.elements.find(
@@ -170,9 +235,8 @@ describe("whole-game drawing across layouts, looks, and offsets", () => {
 });
 
 describe("worked hand calculations", () => {
-  it("computes a cell in a moved and scaled upright reels group", () => {
+  it("computes all nine cells, mask, and overlay in a moved and scaled upright reels group at three offsets", () => {
     const s = clone(wholeGame);
-    // Landscape: safeArea = (20, 10), grid.opening = (65, 24, 108, 108), 3x3 => cell (0,0) is (65, 24, 36, 36)
     // In portrait: safeArea = (10, 20). Move reels-group to (5, 30) with scale (0.5, 0.5), reels at (0, 0).
     s.layouts.portrait!.placements["reels-group"] = place(5, 30, {
       scaleX: 0.5,
@@ -180,34 +244,66 @@ describe("worked hand calculations", () => {
     });
     s.layouts.portrait!.placements["reels"] = place(0, 0);
 
-    const drawn = drawScene(s, 0, { layout: "portrait" });
-    // whole-game.json: landscape safeArea = (20, 10), grid.opening = (64, 34, 150, 108), 3x3 => cell (0,0) is (64, 34, 50, 36)
-    // reels world = T(10, 20) * T(5, 30) * S(0.5, 0.5) = T(15, 50) * S(0.5, 0.5)
-    // Subtract landscape safeArea (20, 10):
-    // x = 15 + (64 - 20) * 0.5 = 15 + 22 = 37
-    // y = 50 + (34 - 10) * 0.5 = 50 + 12 = 62
-    // width = 50 * 0.5 = 25, height = 36 * 0.5 = 18
-    expect(drawn.cells[0]).toMatchObject({
-      size: { width: 50, height: 36 },
-      transform: { a: 0.5, b: 0, c: 0, d: 0.5, tx: 37, ty: 62 },
-    });
+    const seenTopImages: string[] = [];
+    const seenTopYs: number[] = [];
+    for (const offset of [0, 0.25, 1.5]) {
+      const drawn = drawScene(s, offset, { layout: "portrait" });
+      // whole-game.json: landscape safeArea = (20, 10), grid.opening = (64, 34, 150, 108), 3x3 => 50x36 cells
+      // reels world = T(15, 50) * S(0.5, 0.5); subtract landscape safeArea (20, 10):
+      // tx(col) = 15 + (64 + col * 50 - 20) * 0.5 = 37 + col * 25
+      // ty(row) = 50 + (34 + row * 36 - 10) * 0.5 = 62 + row * 18
+      expect(drawn.cells).toHaveLength(9);
+      for (let row = 0; row < 3; row++) {
+        for (let col = 0; col < 3; col++) {
+          expect(drawn.cells[row * 3 + col]).toMatchObject({
+            row,
+            column: col,
+            size: { width: 50, height: 36 },
+            transform: {
+              a: 0.5,
+              b: 0,
+              c: 0,
+              d: 0.5,
+              tx: 37 + col * 25,
+              ty: 62 + row * 18,
+            },
+          });
+        }
+      }
 
-    // Mask keeps landscape size (320x180) and takes the same relative transform
-    const firstReel = drawn.sprites.find((sp) => sp.kind === "reels")!;
-    expect(firstReel.clip?.size).toEqual({ width: 320, height: 180 });
-    expect(firstReel.clip?.transform).toEqual({
-      a: 0.5,
-      b: 0,
-      c: 0,
-      d: 0.5,
-      tx: 15 - 20 * 0.5, // 5
-      ty: 50 - 10 * 0.5, // 45
-    });
+      // Mask keeps landscape size (320x180) and takes the same relative transform
+      const firstReel = drawn.sprites.find((sp) => sp.kind === "reels")!;
+      expect(firstReel.clip).toEqual({
+        imageId: "wg-reel-mask",
+        size: { width: 320, height: 180 },
+        transform: {
+          a: 0.5,
+          b: 0,
+          c: 0,
+          d: 0.5,
+          tx: 5,
+          ty: 45,
+        },
+      });
+      seenTopImages.push(firstReel.imageId);
+      seenTopYs.push(firstReel.transform.ty);
 
-    // Overlay in the same group shares the group's world transform
-    const overlay = drawn.sprites.find((sp) => sp.kind === "overlay")!;
-    expect(transformPoint(overlay.transform, { x: 0, y: 0 })).toBeDefined();
-    expect(drawn.nodes.get("overlay")!.world.a).toBe(0.5);
+      // Overlay in the same group shares the group's world transform:
+      // overlay placement = (119, 78), pivot = (75, 54) -> world (15 + 119*0.5, 50 + 78*0.5) = (74.5, 89)
+      // sprite tx = 74.5 - 75*0.5 = 37, ty = 89 - 54*0.5 = 62
+      const overlay = drawn.sprites.find((sp) => sp.kind === "overlay")!;
+      expect(overlay.transform).toEqual({
+        a: 0.5,
+        b: 0,
+        c: 0,
+        d: 0.5,
+        tx: 37,
+        ty: 62,
+      });
+    }
+    // Verify reels actually moved across the three offsets (not frozen at 0)
+    expect(seenTopYs[1]).not.toBe(seenTopYs[0]);
+    expect(seenTopImages[2]).not.toBe(seenTopImages[0]);
   });
 
   it("computes a tall symbol in a wide cell with both scales, and a shadow with another pivot and size", () => {
@@ -243,7 +339,7 @@ describe("worked hand calculations", () => {
     // Tall symbol: 32x64 in 100x60 -> fit = min(100/32, 60/64) = 60/64 = 0.9375
     // Total scale = 0.9375 * 0.8 * 0.9 = 0.675
     // Symbol pivot (10, 20) lands on (60, 50) -> tx = 60 - 10 * 0.675 = 53.25, ty = 50 - 20 * 0.675 = 36.5
-    const sym = drawn.sprites.find((sp) => sp.kind === "reels")!;
+    const sym = drawn.sprites.find((sp) => sp.kind === "reels" && !sp.extra)!;
     expect(sym.stored).toBe(true);
     expect(sym.size).toEqual({ width: 32, height: 64 });
     expect(sym.transform.a).toBeCloseTo(0.675, 10);
@@ -256,7 +352,9 @@ describe("worked hand calculations", () => {
 
     // Shadow: 140x140 (NOT shrunk to fit cell!), same scale 0.675, pivot (52, 68) on (60, 50)
     // tx = 60 - 52 * 0.675 = 24.9, ty = 50 - 68 * 0.675 = 4.1
-    const sh = drawn.sprites.find((sp) => sp.kind === "symbolShadow")!;
+    const sh = drawn.sprites.find(
+      (sp) => sp.kind === "symbolShadow" && !sp.extra,
+    )!;
     expect(sh.elementId).toBe("reel-cells");
     expect(sh.size).toEqual({ width: 140, height: 140 });
     expect(sh.transform.a).toBeCloseTo(0.675, 10);
@@ -453,6 +551,111 @@ describe("listed symbol 'sun' and strip of ten symbols over its seam", () => {
       "v0",
     ];
     expect(seen).toEqual(expectedCycle);
+  });
+});
+
+describe("oversized symbol order, oversized picture reach, hidden reels, and skewed scale", () => {
+  it("keeps top-to-bottom order of oversized symbols and shadows across a whole-cell boundary", () => {
+    const s = clone(wholeGame);
+    s.grid.symbolScale = 2;
+
+    for (const offset of [0.99999, 1]) {
+      const { sprites } = drawScene(s, offset);
+      const col0Reels = sprites.filter(
+        (sp) =>
+          sp.kind === "reels" &&
+          Math.abs(
+            sp.transform.tx + (sp.size.width * sp.transform.a) / 2 - 89,
+          ) < 2,
+      );
+      const col0Shadows = sprites.filter(
+        (sp) =>
+          sp.kind === "symbolShadow" &&
+          Math.abs(
+            sp.transform.tx + (sp.size.width * sp.transform.a) / 2 - 89,
+          ) < 10,
+      );
+      for (let i = 1; i < col0Reels.length; i++) {
+        expect(col0Reels[i]!.transform.ty).toBeGreaterThan(
+          col0Reels[i - 1]!.transform.ty,
+        );
+      }
+      for (let i = 1; i < col0Shadows.length; i++) {
+        expect(col0Shadows[i]!.transform.ty).toBeGreaterThan(
+          col0Shadows[i - 1]!.transform.ty,
+        );
+      }
+    }
+  });
+
+  it("includes oversized symbols and shadows before their cell enters the window, with and without a mask", () => {
+    const s = clone(wholeGame);
+    s.symbols![1]!.scale = 5;
+    s.grid.symbols = [
+      "sym.dot",
+      "sym.dot",
+      "sym.dot",
+      "sym.dot",
+      "sym.dot",
+      "sym.dot",
+      "sym-big",
+      "sym-big",
+      "sym-big",
+    ];
+
+    // Without mask: row -2 (sym_tall) has bottom 0 < 34 at offset 0.05555, yet its scaled sym_tall reaches past 40.5
+    const noMask = clone(s);
+    delete noMask.grid.maskId;
+    for (const offset of [0.05555, 0.05556]) {
+      const { sprites } = drawScene(noMask, offset);
+      const extraTall = sprites.filter(
+        (sp) =>
+          sp.kind === "reels" &&
+          sp.imageId === "sym-tall-1" &&
+          sp.extra === true &&
+          sp.transform.ty < -90 &&
+          sp.transform.ty + sp.size.height * sp.transform.d > 40.5,
+      );
+      expect(extraTall.length).toBeGreaterThan(0);
+    }
+
+    // With mask: row -2 has bottom 0 at offset 0.05555, yet its scaled sym_tall reaches past 40.5
+    for (const offset of [0.05555, 0.05556]) {
+      const { sprites } = drawScene(s, offset);
+      const aboveZero = sprites.filter(
+        (sp) =>
+          sp.kind === "reels" &&
+          sp.imageId === "sym-tall-1" &&
+          sp.extra === true &&
+          sp.transform.ty < -90 &&
+          sp.transform.ty + sp.size.height * sp.transform.d > 40.5,
+      );
+      expect(aboveZero.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("draws a scene with hidden reels even when grid.symbols contains an unknown id", () => {
+    const s = clone(pocketTable);
+    s.grid.symbols[0] = "custom-art";
+    s.layouts.landscape.placements["reel-cells"]!.visible = false;
+    const drawn = drawScene(s);
+    expect(drawn.sprites.length).toBe(16);
+    expect(drawn.cells.length).toBe(15);
+  });
+
+  it("warns when upright reels have a skewed transform with equal axis lengths", () => {
+    const s = clone(wholeGame);
+    s.layouts.portrait!.placements["reels-group"]!.scaleX = 2;
+    s.layouts.portrait!.placements["reels-group"]!.scaleY = 1;
+    s.layouts.portrait!.placements["reels"]!.rotation = Math.PI / 4;
+
+    const warnings = sceneWarnings(s);
+    expect(
+      warnings.some(
+        (w) =>
+          w.kind === "uneven-portrait-reels-scale" && w.elementId === "reels",
+      ),
+    ).toBe(true);
   });
 });
 

@@ -256,23 +256,27 @@ function reelCells(
   window: Pick<Region, "y" | "height">,
   offset = 0,
   listedSymbols?: readonly Pick<SceneSymbol, "id">[],
+  checkSymbols = false,
+  reach: { above: number; below: number } = { above: 0, below: 0 },
 ) {
   const { opening, columns, rows, symbols } = Grid.parse(input);
-  if (listedSymbols !== undefined) {
-    const listedIds = new Set(listedSymbols.map((s) => s.id));
-    const unknown = symbols.find(
-      (symbol) =>
-        !listedIds.has(symbol) && !provisionalSymbols.includes(symbol),
-    );
-    if (unknown !== undefined) {
-      throw new RangeError("Unknown symbol " + unknown);
-    }
-  } else {
-    const unknown = symbols.find(
-      (symbol) => !provisionalSymbols.includes(symbol),
-    );
-    if (unknown !== undefined) {
-      throw new RangeError("Unknown provisional symbol " + unknown);
+  if (checkSymbols) {
+    if (listedSymbols !== undefined) {
+      const listedIds = new Set(listedSymbols.map((s) => s.id));
+      const unknown = symbols.find(
+        (symbol) =>
+          !listedIds.has(symbol) && !provisionalSymbols.includes(symbol),
+      );
+      if (unknown !== undefined) {
+        throw new RangeError("Unknown symbol " + unknown);
+      }
+    } else {
+      const unknown = symbols.find(
+        (symbol) => !provisionalSymbols.includes(symbol),
+      );
+      if (unknown !== undefined) {
+        throw new RangeError("Unknown provisional symbol " + unknown);
+      }
     }
   }
   const strip =
@@ -282,18 +286,28 @@ function reelCells(
   const turned = Math.floor(offset);
   const part = offset - turned;
   const length = rows + 2 * strip.length;
+  // Bounded by the largest scaled picture's reach above/below its cell (capped at one reel period so huge scales cannot emit unbounded rows).
+  const reachAbove = Math.min(reach.above, length);
+  const reachBelow = Math.min(reach.below, length);
   const x = (i: number) => opening.x + (i * opening.width) / columns;
   const y = (i: number) => opening.y + (i * opening.height) / rows;
   const place = (at: number) =>
     ((at - opening.y) * rows) / opening.height - part;
-  const first = Math.floor(place(window.y));
-  const last = Math.ceil(place(window.y + window.height));
-  const own = Array.from({ length: rows }, (_, row) => row);
-  const added = Array.from(
-    { length: last - first },
-    (_, i) => first + i,
-  ).filter((row) => row < 0 || row >= rows);
-  return [...own, ...added].flatMap((row) =>
+  const first = Math.floor(place(window.y) - reachBelow);
+  const last = Math.ceil(place(window.y + window.height) + reachAbove);
+  const rowOrder =
+    listedSymbols !== undefined
+      ? Array.from(
+          { length: Math.max(rows, last) - Math.min(0, first) },
+          (_, i) => Math.min(0, first) + i,
+        )
+      : [
+          ...Array.from({ length: rows }, (_, row) => row),
+          ...Array.from({ length: last - first }, (_, i) => first + i).filter(
+            (row) => row < 0 || row >= rows,
+          ),
+        ];
+  return rowOrder.flatMap((row) =>
     Array.from({ length: columns }, (_, col) => {
       const index = (((row - turned) % length) + length) % length;
       const end = strip.indexOf(symbols[(rows - 1) * columns + col]!);
@@ -378,12 +392,56 @@ export function gridSprites(
     ? new Map(look.symbols.map((s) => [s.id, s]))
     : undefined;
   const symbolScale = grid.symbolScale ?? 1;
+  let maxAbove = 0;
+  let maxBelow = 0;
+  if (options?.symbols && variantsById) {
+    const cellWidth = opening.width / grid.columns;
+    const cellHeight = opening.height / grid.rows;
+    const addReach = (
+      variantId: string,
+      symScale: number,
+      fitScale: number,
+    ) => {
+      const v = variantsById.get(variantId);
+      if (!v) return;
+      const s = fitScale * symScale;
+      maxAbove = Math.max(
+        maxAbove,
+        (v.pivot.y * s - cellHeight / 2) / cellHeight,
+      );
+      maxBelow = Math.max(
+        maxBelow,
+        ((v.crop.output.height - v.pivot.y) * s - cellHeight / 2) / cellHeight,
+      );
+    };
+    for (const sym of options.symbols) {
+      const lookEntry = lookSymbols?.get(sym.id);
+      const vId = lookEntry?.variantId ?? sym.variantId;
+      const v = variantsById.get(vId);
+      if (!v) continue;
+      const fit = Math.min(
+        cellWidth / v.crop.output.width,
+        cellHeight / v.crop.output.height,
+      );
+      const totalScale = symbolScale * (sym.scale ?? 1);
+      addReach(vId, totalScale, fit);
+      if (sym.shadow) {
+        addReach(
+          lookEntry?.shadowVariantId ?? sym.shadow.variantId,
+          totalScale,
+          fit,
+        );
+      }
+    }
+  }
 
   const cells = reelCells(
     grid,
     maskId ? { y: 0, height: size.height } : opening,
     offset,
     options?.symbols,
+    true,
+    { above: maxAbove, below: maxBelow },
   );
   const hasStored =
     symbolsById !== undefined && cells.some((c) => symbolsById.has(c.symbol));
@@ -700,7 +758,8 @@ export function sceneWarnings(input: BuiltScene): SceneWarning[] {
     if (node) {
       const sx = Math.hypot(node.world.a, node.world.b);
       const sy = Math.hypot(node.world.c, node.world.d);
-      if (Math.abs(sx - sy) > 1e-6) {
+      const dot = node.world.a * node.world.c + node.world.b * node.world.d;
+      if (Math.abs(sx - sy) > 1e-6 || Math.abs(dot) > 1e-6 * sx * sy) {
         warnings.push({
           kind: "uneven-portrait-reels-scale",
           elementId: reels.id,

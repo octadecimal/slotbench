@@ -1,10 +1,10 @@
 // Frozen copy of @slotbench/scene's drawing from commit 8872d06f (test-only; never shipped).
 import type { Dimensions, Grid, Point, Region } from "../src/geometry.js";
 import type { Clip, Matrix, SceneNode, Sprite } from "../src/drawing.js";
-import {
-  BuiltScene as FrozenBuiltScene,
-  type Element as FrozenElement,
-  type Placement as FrozenPlacement,
+import type {
+  BuiltScene as FrozenBuiltSceneType,
+  Element as FrozenElement,
+  Placement as FrozenPlacement,
 } from "./frozen-schema.js";
 
 const provisionalSymbols: readonly string[] = Object.freeze([
@@ -143,8 +143,8 @@ export function frozenGridSprites(
   }));
 }
 
-export function frozenDrawScene(input: unknown, offset = 0) {
-  const { hierarchy, layouts, variants, grid } = FrozenBuiltScene.parse(input);
+export function frozenDrawScene(input: FrozenBuiltSceneType, offset = 0) {
+  const { hierarchy, layouts, variants, grid } = input;
   const { placements, safeArea, size } = layouts.landscape;
   const elements = new Map(hierarchy.elements.map((e) => [e.id, e]));
   const artwork = new Map(variants.map((v) => [v.id, v]));
