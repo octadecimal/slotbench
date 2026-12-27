@@ -252,11 +252,14 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 4px;
   height: 21px;
   padding: 0 7px;
   border-radius: 5px;
   background: var(--panel);
   color: var(--secondary);
+  /* The column grows to fit the longest row in any typeface. */
+  white-space: nowrap;
 }
 .scn-field em { color: var(--muted); }
 .scn-field b { position: relative; color: var(--text); }
