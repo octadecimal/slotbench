@@ -102,9 +102,10 @@ function Ask({ load, inUse, start, cancel }: {
     <SplitChoice splits={splits} choice={choice} />
     <div className={dialogActionsClassName()}>
       <Button onClick={cancel}>Cancel</Button>
-      <Button tone="primary" disabled={!choice.ready || busy} onClick={() => {
+      {/* It keeps the focus while it can't be used, so a refusal leaves the keyboard in the dialog. */}
+      <Button tone="primary" aria-disabled={!choice.ready || busy} onClick={() => {
         const { method } = choice;
-        if (!method) return;
+        if (!method || !choice.ready || busy) return;
         wait(true);
         refuse('');
         void start(method).then(problem => {

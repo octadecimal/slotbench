@@ -254,6 +254,14 @@ test('a missing model and a refused split say why, and the scene stays', async (
     await expect(dialog.getByRole('alert')).toHaveText('The split didn’t start. Needs Qwen-Image-Layered, which isn’t installed on the computer that runs ComfyUI.');
     await expect(dialog.getByRole('radio', { name: 'One pass', exact: true })).toBeDisabled();
     await expect(dialog.getByRole('radio', { name: 'Step by step', exact: true })).toBeChecked();
+    // The keyboard stays in the dialog after a refusal, and Escape closes the dialog and not Chat behind it.
+    await expect(dialog.getByRole('button', { name: 'Split again' })).toBeFocused();
+    await dialog.getByRole('heading').click();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(chat(page)).toBeVisible();
+    await button(page, 'Split again').click();
+    await expect(dialog.getByRole('radio', { name: 'Step by step', exact: true })).toBeChecked();
     options.frameless = true;
     await dialog.getByRole('button', { name: 'Split again' }).click();
     await expect(chat(page)).toContainText(/Splitting again stopped at “Finding the reel area”\..+The scene hasn’t changed\./, { timeout: 60_000 });

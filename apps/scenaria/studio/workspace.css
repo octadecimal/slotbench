@@ -139,6 +139,7 @@ body:has(.scenaria) { margin: 0; }
   background: var(--color-raised);
   box-shadow: inset 2px 0 var(--color-action);
 }
+.layer-list .button[aria-pressed="true"] { color: var(--color-foreground); }
 .layer-mark { width: 10px; height: 10px; border: 1px solid var(--color-muted); border-radius: var(--radius-swatch); }
 .layer-mark.reels { border-radius: 0; background: linear-gradient(90deg, transparent 40%, var(--color-muted) 45% 55%, transparent 60%); }
 .layer-mark.prop { transform: rotate(45deg) scale(.8); }

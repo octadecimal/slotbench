@@ -322,6 +322,20 @@ test('a narrow window holds an end card, says why and lets the person go on once
   await next.click({ force: true });
   await expect(state).toHaveText(/^Tours need a window/);
   await expect(box).toContainText('Tour 1 of');
+  // The card stays whole in a window that got much smaller, and scrolls when it is taller than the window.
+  for (const [width, height] of [[360, 640], [320, 568], [640, 240]] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(async () => {
+      const { x, y, width: wide, height: high } = (await box.boundingBox())!;
+      expect(Math.min(x, y)).toBeGreaterThanOrEqual(12);
+      expect(x + wide).toBeLessThanOrEqual(width - 12);
+      expect(y + high).toBeLessThanOrEqual(height - 12);
+    }).toPass();
+    expect(await box.evaluate(node => node.scrollWidth - node.clientWidth)).toBe(0);
+    const leave = button(page, 'Back to my work');
+    await leave.scrollIntoViewIfNeeded();
+    await expect(leave).toBeInViewport({ ratio: 1 });
+  }
   await page.setViewportSize({ width: 1100, height: 900 });
   await expect(state).toHaveText('Paused. The next tour waits for you.');
   await button(page, 'Play').click();

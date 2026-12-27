@@ -670,6 +670,27 @@ test('comparison bar stays on one line at 1440px and card links and status surfa
   await expect(page.locator('.workbench-rail-attention')).toHaveCSS('background-color', 'rgb(58, 48, 32)');
 });
 
+for (const [width, height] of [[1440, 630], [640, 360], [320, 568]] as const) {
+  test(`an open attention list leaves every part of Chat within reach at ${width} × ${height}`, async ({ page }) => {
+    await open(page, 1440, 900);
+    const chat = page.getByRole('region', { name: 'Chat', exact: true });
+    await chat.getByRole('button', { name: /need attention/ }).click();
+    await chat.getByRole('button', { name: 'Show method' }).first().click();
+    await expect(chat.locator('.conversation-composer textarea')).toBeVisible();
+    await expect(chat.getByRole('button', { name: 'Show method' }).first()).toBeVisible();
+    await page.setViewportSize({ width, height });
+    if (!await chat.isVisible()) await page.getByRole('button', { name: 'Show Chat', exact: true }).click();
+    expect((await chat.locator('.workbench-scroll').boundingBox())!.height).toBeGreaterThan(150);
+    for (const control of [chat.getByRole('button', { name: /need attention/ }), chat.getByRole('button', { name: 'Show method' }).first(),
+      chat.getByRole('searchbox', { name: 'Find in Chat' }), chat.locator('.conversation-composer textarea')]) {
+      await control.scrollIntoViewIfNeeded();
+      await expect(control).toBeInViewport({ ratio: .9 });
+      // Nothing lies over it.
+      await control.click({ trial: true });
+    }
+  });
+}
+
 test('narrow 260px Chat wraps Compare Structure Control and long Select layer buttons inside their card', async ({ page }) => {
   await open(page, 1440, 900);
   const divider = page.getByRole('separator', { name: 'Resize Chat' });
@@ -729,7 +750,10 @@ test('narrow 260px Chat wraps Compare Structure Control and long Select layer bu
   // However long the attention list is, the messages stay in view.
   const attentionList = chat.locator('.conversation-attention ul');
   await attentionList.evaluate(node => { for (let i = 0; i < 5; i++) node.append(node.children[0]!.cloneNode(true)); });
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: size.width, height: 630 });
   expect((await chat.locator('.workbench-scroll').boundingBox())!.height, 'scroll area keeps room beside a long attention list').toBeGreaterThan(150);
+  await page.setViewportSize(size);
   await attentionList.evaluate(node => { while (node.children.length > 2) node.lastElementChild!.remove(); });
 
   const find = chat.getByRole('searchbox', { name: 'Find in Chat' });

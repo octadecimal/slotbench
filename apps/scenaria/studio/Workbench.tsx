@@ -261,7 +261,7 @@ export function Workbench({
 
   useLayoutEffect(() => {
     function key(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.isComposing || event.altKey ||
+      if (event.defaultPrevented || event.isComposing || event.altKey || document.querySelector('dialog:modal') ||
         !root.current?.contains(document.activeElement) && document.activeElement !== document.body ||
         event.target instanceof Element && event.target.closest('dialog[open], [role="dialog"], [aria-expanded="true"][role="combobox"]')) return;
       if (event.key === 'Escape' && !event.ctrlKey && !event.metaKey && !event.shiftKey) {

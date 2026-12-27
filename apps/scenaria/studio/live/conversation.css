@@ -3,6 +3,9 @@
 :where(.conversation-attention,.conversation-find,.conversation-timeline) button:where(:not(.button)) {
   font: inherit; color: inherit; text-align: left; background: none; border: 0; cursor: pointer;
 }
+/* The toggle and one row stay in view. The pane scrolls when a short window can't hold the rest. */
+.conversation-attention:has(ul) { min-height: 92px; }
+.conversation-attention:not(:has(ul)) { flex: none; }
 .conversation-attention > button { flex: none; display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 14px; }
 .conversation-attention > button:not(.button) { font-size: var(--text-body); font-weight: 700; color: var(--color-warning); }
 .conversation-attention > button svg:last-child { margin-left: auto; }

@@ -37,11 +37,13 @@
   box-shadow: 0 0 0 1px #0008;
 }
 .production .keep.button { color: var(--color-keep); }
-.production .remove.button { color: var(--color-remove); }
+/* The mark's own pink is too dark for a label on a raised button. */
+.production .remove.button { color: color-mix(in srgb, var(--color-remove), #fff 30%); }
 @media (max-width: 760px) {
   .production .app-bar { flex-wrap: wrap; padding: 6px 12px; gap: 8px; }
   .production .app-bar > .app-status { order: 1; flex: 1 0 100%; margin: 0 0 6px; }
   .production .app-bar > .button { margin-left: auto; }
+  .production .workspace-tools { gap: 6px; }
 }
 @media (max-width: 640px) {
   .production .app-bar { padding-block: 0; }

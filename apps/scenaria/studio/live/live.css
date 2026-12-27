@@ -8,7 +8,7 @@
 .workbench .scene-layer .live-flag { flex: none; width: 24px; padding: 0; justify-content: center; color: var(--color-warning); border-color: var(--color-line-strong); background: var(--color-raised); }
 .live-issue { display: grid; gap: 6px; border-left: 2px solid var(--color-warning); padding-left: 10px; }
 .live-prompt { display: block; width: 100%; margin-top: 6px; resize: vertical; }
-.live-actions .ui-field { display: block; width: 100%; margin-top: 4px; height: var(--control-height); padding: 0 10px; border-radius: var(--radius-control); }
+.live-actions .ui-field { display: block; width: 100%; margin-top: 4px; }
 .live-actions:empty { display: none; }
 .live-actions { border-bottom: 1px solid var(--color-line); }
 .live-actions input[type=range] { display: block; width: 100%; height: var(--control-height); margin-top: 4px; accent-color: var(--color-action); }
