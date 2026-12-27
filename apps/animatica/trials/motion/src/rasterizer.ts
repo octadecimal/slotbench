@@ -203,9 +203,8 @@ export type ClipDiffMetrics = {
 };
 
 // Calibrated thresholds on 4 subjects (384->96 bilinear premultiplied RGBA):
-// All 12 non-different cases (same clip, +5% strength, +3% length) have R <= 0.4981 with floor <= 0.0161 or R <= 0.1819.
-// All 20 different cases (another move, x1.6 strength, x1.6 length, opposite dir, another bone) have R >= 0.4940 and floor >= 0.0222.
-export const DIFFER_R_THRESHOLD = 0.49;
+// Among cases passing the 0.020 floor, non-different cases have R up to 0.1819 (0.182) and different cases start at 0.4940 (0.494, floor >= 0.0222); 0.35 is the midpoint.
+export const DIFFER_R_THRESHOLD = 0.35;
 export const DIFFER_FLOOR_THRESHOLD = 0.02;
 
 export function measureClipDifference(

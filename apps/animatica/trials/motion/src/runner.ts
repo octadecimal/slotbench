@@ -9,7 +9,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 import { z } from "zod";
@@ -43,13 +43,9 @@ import type { CaseRecord, GenerationWay, ModelSettings } from "./types.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC_DIR = basename(HERE) === "dist" ? join(HERE, "..", "src") : HERE;
+const REPO_ROOT = join(HERE, "..", "..", "..", "..", "..");
 const EVIDENCE_DIR = join(
-  HERE,
-  "..",
-  "..",
-  "..",
-  "..",
-  "..",
+  REPO_ROOT,
   "docs",
   "plans",
   "evidence",
@@ -64,7 +60,95 @@ export const DEFAULT_MODEL_SETTINGS: ModelSettings = {
   ctxSize: 8192,
   thinking: false,
   gpuLayers: "all",
+  extraArgs: [],
 };
+
+export const MODEL_SETTINGS_PRESETS: Readonly<Record<string, ModelSettings>> = {
+  "gemma-4-E4B-it": {
+    temperature: 0.2,
+    maxTokens: 1200,
+    ctxSize: 8192,
+    thinking: false,
+    gpuLayers: "all",
+    extraArgs: [],
+  },
+  "Qwen3.5-9B": {
+    temperature: 0.2,
+    maxTokens: 1200,
+    ctxSize: 8192,
+    thinking: false,
+    gpuLayers: "all",
+    extraArgs: [],
+  },
+  "Qwen3.5-35B-A3B": {
+    temperature: 0.2,
+    maxTokens: 1200,
+    ctxSize: 8192,
+    thinking: false,
+    gpuLayers: "all",
+    cpuMoe: true,
+    extraArgs: [
+      "--load-mode",
+      "mmap",
+      "--lazy-mode",
+      "on",
+      "-ot",
+      "per_layer_token_embd=CPU",
+      "--no-mmproj-offload",
+    ],
+  },
+};
+
+export function getModelSettingsForModel(
+  modelId: string,
+  overrides?: Partial<ModelSettings>,
+): ModelSettings {
+  const base = MODEL_SETTINGS_PRESETS[modelId] ?? DEFAULT_MODEL_SETTINGS;
+  return {
+    ...base,
+    ...overrides,
+  };
+}
+
+export function buildLlamaServerArgs(args: {
+  port: string;
+  modelPath: string;
+  mmprojPath?: string;
+  modelSettings: ModelSettings;
+}): string[] {
+  const s = args.modelSettings;
+  const cmdArgs = [
+    "--host",
+    "127.0.0.1",
+    "--port",
+    args.port,
+    "--model",
+    args.modelPath,
+    "--ctx-size",
+    String(s.ctxSize),
+    "--gpu-layers",
+    String(s.gpuLayers),
+    "--reasoning",
+    s.thinking ? "on" : "off",
+  ];
+  if (s.cpuMoe) {
+    cmdArgs.push("--cpu-moe");
+  }
+  if (s.nCpuMoe !== undefined) {
+    cmdArgs.push("--n-cpu-moe", String(s.nCpuMoe));
+  }
+  if (args.mmprojPath) {
+    cmdArgs.push("--mmproj", args.mmprojPath);
+  }
+  if (s.extraArgs && s.extraArgs.length > 0) {
+    cmdArgs.push(...s.extraArgs);
+  }
+  return cmdArgs;
+}
+
+export function normalizeTextForHash(text: string): string {
+  return text.replace(/\r\n/g, "\n");
+}
 
 const FREEZE_SOURCE_FILES = [
   "subjects.ts",
@@ -75,6 +159,7 @@ const FREEZE_SOURCE_FILES = [
   "scoring.ts",
   "rasterizer.ts",
   "runner.ts",
+  "cli.ts",
   "types.ts",
 ] as const;
 
@@ -86,15 +171,15 @@ export function computeFreezeHash(
   }
   const hash = createHash("sha256");
 
-  // Hash exact bytes of all trial source files (subjects, fixed set, moves, prompts, schemas, scoring, rasterizer, runner).
+  // Hash normalized LF bytes of all trial source files so Windows and Linux CI match.
   for (const file of FREEZE_SOURCE_FILES) {
     const p = join(SRC_DIR, file);
     if (!existsSync(p)) throw new Error(`Missing freeze source file: ${p}`);
     hash.update(`source:${file}\n`);
-    hash.update(readFileSync(p));
+    hash.update(normalizeTextForHash(readFileSync(p, "utf8")), "utf8");
   }
 
-  // Hash exact bytes of measurement rules and joint baseline files.
+  // Hash normalized LF bytes of measurement rules and joint baseline files.
   for (const docFile of [
     "MEASUREMENT_RULES.md",
     "JOINT_BASELINE.md",
@@ -103,7 +188,7 @@ export function computeFreezeHash(
     const p = join(EVIDENCE_DIR, docFile);
     if (!existsSync(p)) throw new Error(`Missing freeze evidence file: ${p}`);
     hash.update(`doc:${docFile}\n`);
-    hash.update(readFileSync(p));
+    hash.update(normalizeTextForHash(readFileSync(p, "utf8")), "utf8");
   }
 
   // Hash exact bytes of all subject and picture-pair WebP images.
@@ -255,6 +340,7 @@ export type ModelProvider = {
   id: string;
   modelFileHash: string;
   modelSettings: ModelSettings;
+  checkHealth?: () => Promise<boolean>;
   complete(args: {
     prompt: string;
     seed: number;
@@ -263,6 +349,92 @@ export type ModelProvider = {
     timeoutMs?: number;
   }): Promise<ModelResponse>;
 };
+
+export type LlamaServerVerification = {
+  thinkingOff: boolean;
+  offloadedLayers: string | null;
+  props: unknown;
+};
+
+export async function verifyLlamaServerState(args: {
+  baseUrl: string;
+  logText: string;
+  modelSettings: ModelSettings;
+}): Promise<LlamaServerVerification> {
+  const propsRes = await fetch(`${args.baseUrl}/props`, {
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!propsRes.ok) {
+    throw new Error(
+      `llama-server /props check failed: HTTP ${propsRes.status}`,
+    );
+  }
+  const props: unknown = await propsRes.json();
+
+  const PropsSchema = z
+    .object({
+      default_generation_settings: z
+        .object({
+          params: z
+            .object({
+              reasoning_budget: z.number().optional(),
+            })
+            .passthrough()
+            .optional(),
+        })
+        .passthrough()
+        .optional(),
+      chat_template_caps: z
+        .object({
+          supports_thinking: z.boolean().optional(),
+        })
+        .passthrough()
+        .optional(),
+      n_gpu_layers: z.number().optional(),
+    })
+    .passthrough();
+  const parsedProps = PropsSchema.safeParse(props);
+
+  const layerMatch =
+    /offloaded\s+(\d+\/\d+)\s+layers\s+to\s+GPU/i.exec(args.logText) ??
+    /n_gpu_layers\s*=\s*(\d+)/i.exec(args.logText);
+  const offloadedLayers =
+    layerMatch?.[1] ??
+    (parsedProps.success && parsedProps.data.n_gpu_layers !== undefined
+      ? String(parsedProps.data.n_gpu_layers)
+      : null);
+
+  if (args.modelSettings.gpuLayers !== 0 && offloadedLayers?.startsWith("0/")) {
+    throw new Error(
+      `llama-server offloaded ${offloadedLayers} layers to GPU despite gpuLayers=${String(args.modelSettings.gpuLayers)}`,
+    );
+  }
+
+  const reasoningBudget = parsedProps.success
+    ? parsedProps.data.default_generation_settings?.params?.reasoning_budget
+    : undefined;
+  const logReasoningOff =
+    /--reasoning\s+off/i.test(args.logText) ||
+    args.modelSettings.serverArgs?.includes("--reasoning") === true;
+  const thinkingOff =
+    !args.modelSettings.thinking &&
+    (reasoningBudget === 0 || reasoningBudget === undefined) &&
+    (logReasoningOff ||
+      args.modelSettings.serverArgs?.includes("off") === true ||
+      reasoningBudget === 0);
+
+  if (
+    !args.modelSettings.thinking &&
+    reasoningBudget !== undefined &&
+    reasoningBudget !== 0
+  ) {
+    throw new Error(
+      `llama-server /props reports reasoning_budget=${reasoningBudget} while thinking=false`,
+    );
+  }
+
+  return { thinkingOff, offloadedLayers, props };
+}
 
 export function createFakeProvider(
   modelId = "fake-model-v1",
@@ -526,6 +698,16 @@ export async function createLlamaProvider(args: {
     id: args.modelId,
     modelFileHash,
     modelSettings,
+    async checkHealth() {
+      try {
+        const res = await fetch(`${baseUrl}/health`, {
+          signal: AbortSignal.timeout(3000),
+        });
+        return res.ok;
+      } catch {
+        return false;
+      }
+    },
     async complete({
       prompt,
       seed,
@@ -554,6 +736,7 @@ export async function createLlamaProvider(args: {
           seed,
           temperature: modelSettings.temperature,
           max_tokens: modelSettings.maxTokens,
+          chat_template_kwargs: { enable_thinking: modelSettings.thinking },
           messages: [{ role: "user", content: contentParts }],
           response_format: {
             type: "json_schema",
@@ -588,6 +771,7 @@ export type RunOptions = {
   provider: ModelProvider;
   stateDir: string;
   budgetMinutes?: number;
+  budgetStartMs?: number;
   maxTasks?: number;
   requestTimeoutMs?: number;
   coldStartBeginMs?: number;
@@ -610,6 +794,10 @@ const ModelSettingsSchema = z.object({
   ctxSize: z.number(),
   thinking: z.boolean(),
   gpuLayers: z.union([z.number(), z.literal("all")]),
+  cpuMoe: z.boolean().optional(),
+  nCpuMoe: z.number().optional(),
+  extraArgs: z.array(z.string()).optional(),
+  serverArgs: z.array(z.string()).optional(),
 });
 
 const CaseRecordSchema = z.object({
@@ -670,7 +858,7 @@ export async function runTrial(options: RunOptions): Promise<RunSummary> {
   );
   const deadlineMs =
     options.budgetMinutes !== undefined
-      ? now() + options.budgetMinutes * 60_000
+      ? (options.budgetStartMs ?? now()) + options.budgetMinutes * 60_000
       : Infinity;
 
   type QueuedTask = {
@@ -924,7 +1112,7 @@ export async function runTrial(options: RunOptions): Promise<RunSummary> {
       const imageHashes = task.imagePaths
         ? await Promise.all(
             task.imagePaths.map(async (p) => ({
-              path: p,
+              path: relative(REPO_ROOT, p).replace(/\\/g, "/"),
               sha256: await sha256File(p),
             })),
           )
@@ -960,7 +1148,20 @@ export async function runTrial(options: RunOptions): Promise<RunSummary> {
           parsedClip = verification.parsedClip;
         }
       } catch (err) {
-        error = err instanceof Error ? err.message : "Provider request failed";
+        const msg =
+          err instanceof Error ? err.message : "Provider request failed";
+        if (options.provider.checkHealth) {
+          const healthy = await options.provider
+            .checkHealth()
+            .catch(() => false);
+          if (!healthy) {
+            throw new Error(
+              `Provider server is unreachable after task ${task.taskId} failed: ${msg}`,
+              { cause: err },
+            );
+          }
+        }
+        error = msg;
       }
 
       const elapsedMs = now() - t0;
@@ -1031,11 +1232,307 @@ export async function runTrial(options: RunOptions): Promise<RunSummary> {
     if (stoppedByBudget) break;
   }
 
+  const allRecords = [...existing, ...newRecords];
+  writeBlindPairStatementsFile(options.stateDir, allRecords);
+
   return {
     freezeHash,
     completedNow,
     totalCompleted: existing.length + completedNow,
     stoppedByBudget,
-    records: [...existing, ...newRecords],
+    records: allRecords,
   };
+}
+
+export type BlindPairEntry = {
+  pairId: string;
+  subjectName: string;
+  beforeImage: string;
+  afterImage: string;
+  modelId: string;
+  statements: string[];
+};
+
+export function writeBlindPairStatementsFile(
+  stateDir: string,
+  records: readonly CaseRecord[],
+): string | null {
+  const pairRecords = records.filter((r) => r.taskKind === "pair-diff");
+  if (pairRecords.length === 0) return null;
+
+  const pairById = new Map(PICTURE_PAIRS.map((p) => [p.id, p]));
+  const entries: BlindPairEntry[] = [];
+  for (const rec of pairRecords) {
+    const pairId = rec.taskId.split(":").pop() ?? rec.taskId;
+    const pair = pairById.get(pairId);
+    if (!pair) continue;
+    let statements: string[];
+    try {
+      const parsed = z
+        .object({ changes: z.array(z.string()) })
+        .parse(JSON.parse(rec.rawResponse));
+      statements = parsed.changes;
+    } catch {
+      statements = rec.rawResponse ? [rec.rawResponse] : [];
+    }
+    entries.push({
+      pairId: pair.id,
+      subjectName: pair.subjectName,
+      beforeImage: `docs/plans/evidence/animatica-foundation/motion-trial/${pair.beforeRelPath}`,
+      afterImage: `docs/plans/evidence/animatica-foundation/motion-trial/${pair.afterRelPath}`,
+      modelId: rec.modelId,
+      statements,
+    });
+  }
+
+  const outPath = join(stateDir, "pair-statements-blind.json");
+  writeFileSync(outPath, JSON.stringify({ pairs: entries }, null, 2), "utf8");
+  return outPath;
+}
+
+async function resolveComfyCheckpoint(
+  comfyUrl: string,
+  explicit?: string,
+): Promise<string> {
+  if (explicit) return explicit;
+  const res = await fetch(`${comfyUrl}/object_info/CheckpointLoaderSimple`, {
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!res.ok) {
+    throw new Error(
+      `ComfyUI /object_info/CheckpointLoaderSimple failed: HTTP ${res.status}`,
+    );
+  }
+  const InfoSchema = z.object({
+    CheckpointLoaderSimple: z.object({
+      input: z.object({
+        required: z.object({
+          ckpt_name: z.tuple([z.array(z.string())]).rest(z.unknown()),
+        }),
+      }),
+    }),
+  });
+  const parsed = InfoSchema.parse(await res.json());
+  const first = parsed.CheckpointLoaderSimple.input.required.ckpt_name[0][0];
+  if (!first) {
+    throw new Error(
+      "ComfyUI has no checkpoints available in CheckpointLoaderSimple",
+    );
+  }
+  return first;
+}
+
+async function queueAndWaitComfyJob(
+  comfyUrl: string,
+  checkpoint: string,
+  timeoutMs = 120_000,
+): Promise<string> {
+  const workflow = {
+    "1": {
+      class_type: "CheckpointLoaderSimple",
+      inputs: { ckpt_name: checkpoint },
+    },
+    "2": {
+      class_type: "CLIPTextEncode",
+      inputs: { text: "simple lantern", clip: ["1", 1] },
+    },
+    "3": {
+      class_type: "CLIPTextEncode",
+      inputs: { text: "blurry", clip: ["1", 1] },
+    },
+    "4": {
+      class_type: "EmptyLatentImage",
+      inputs: { width: 256, height: 256, batch_size: 1 },
+    },
+    "5": {
+      class_type: "KSampler",
+      inputs: {
+        seed: 42,
+        steps: 4,
+        cfg: 1,
+        sampler_name: "euler",
+        scheduler: "normal",
+        denoise: 1,
+        model: ["1", 0],
+        positive: ["2", 0],
+        negative: ["3", 0],
+        latent_image: ["4", 0],
+      },
+    },
+    "6": {
+      class_type: "VAEDecode",
+      inputs: { samples: ["5", 0], vae: ["1", 2] },
+    },
+    "7": {
+      class_type: "PreviewImage",
+      inputs: { images: ["6", 0] },
+    },
+  };
+  const postRes = await fetch(`${comfyUrl}/prompt`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(10_000),
+    body: JSON.stringify({ prompt: workflow }),
+  });
+  if (!postRes.ok) {
+    throw new Error(`ComfyUI /prompt failed: HTTP ${postRes.status}`);
+  }
+  const { prompt_id: promptId } = z
+    .object({ prompt_id: z.string() })
+    .parse(await postRes.json());
+
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const histRes = await fetch(`${comfyUrl}/history/${promptId}`, {
+      signal: AbortSignal.timeout(5000),
+    });
+    if (histRes.ok) {
+      const hist = z
+        .record(
+          z.string(),
+          z
+            .object({
+              status: z
+                .object({ completed: z.boolean().optional() })
+                .optional(),
+            })
+            .passthrough(),
+        )
+        .parse(await histRes.json());
+      if (hist[promptId]?.status?.completed !== false && hist[promptId]) {
+        return promptId;
+      }
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error(
+    `ComfyUI job ${promptId} did not finish within ${timeoutMs} ms`,
+  );
+}
+
+export type ColdBenchmarkResult = {
+  checkpoint: string;
+  llamaColdMs: number;
+  comfyColdMs: number;
+  batchRecords: CaseRecord[];
+};
+
+export async function runColdBenchmark(args: {
+  comfyUrl: string;
+  comfyCheckpoint?: string;
+  llamaBaseUrl: string;
+  modelId: string;
+  modelPath: string;
+  expectedSha256?: string;
+  hashCachePath?: string;
+  modelSettings: ModelSettings;
+  stateDir: string;
+  startLlamaServer: () => Promise<void>;
+  stopLlamaServer: () => Promise<void>;
+  requestTimeoutMs?: number;
+  now?: () => number;
+}): Promise<ColdBenchmarkResult> {
+  const now = args.now ?? Date.now;
+  mkdirSync(args.stateDir, { recursive: true });
+
+  // a) Check ComfyUI queue is empty and warm ComfyUI with one small picture job.
+  const qRes = await fetch(`${args.comfyUrl}/queue`, {
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!qRes.ok) {
+    throw new Error(`ComfyUI /queue check failed: HTTP ${qRes.status}`);
+  }
+  const q = z
+    .object({
+      queue_running: z.array(z.unknown()),
+      queue_pending: z.array(z.unknown()),
+    })
+    .parse(await qRes.json());
+  if (q.queue_running.length > 0 || q.queue_pending.length > 0) {
+    throw new Error("ComfyUI queue is not empty; refusing cold benchmark.");
+  }
+
+  const checkpoint = await resolveComfyCheckpoint(
+    args.comfyUrl,
+    args.comfyCheckpoint,
+  );
+  await queueAndWaitComfyJob(args.comfyUrl, checkpoint);
+
+  // b) Start the clock when the ComfyUI job finishes.
+  const t1 = now();
+  let llamaColdMs: number;
+  let batchRecords: CaseRecord[];
+  try {
+    // c) POST /free, wait for memory, start llama-server, run one complete batch of 4.
+    const freeRes = await fetch(`${args.comfyUrl}/free`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(15_000),
+      body: JSON.stringify({ unload_models: true, free_memory: true }),
+    });
+    if (!freeRes.ok) {
+      throw new Error(`ComfyUI /free failed: HTTP ${freeRes.status}`);
+    }
+    const statsRes = await fetch(`${args.comfyUrl}/system_stats`, {
+      signal: AbortSignal.timeout(5000),
+    }).catch(() => null);
+    if (statsRes?.ok) {
+      await statsRes.json().catch(() => null);
+    }
+
+    await args.startLlamaServer();
+    const provider = await createLlamaProvider({
+      modelId: args.modelId,
+      modelPath: args.modelPath,
+      ...(args.hashCachePath ? { hashCachePath: args.hashCachePath } : {}),
+      ...(args.expectedSha256 ? { expectedSha256: args.expectedSha256 } : {}),
+      baseUrl: args.llamaBaseUrl,
+      modelSettings: args.modelSettings,
+    });
+    const summary = await runTrial({
+      provider,
+      stateDir: args.stateDir,
+      only: ["generate"],
+      ways: ["direct"],
+      maxTasks: 4,
+      coldStartBeginMs: t1,
+      ...(args.requestTimeoutMs !== undefined
+        ? { requestTimeoutMs: args.requestTimeoutMs }
+        : {}),
+      now,
+    });
+    batchRecords = summary.records;
+    // d) Stop the clock after the batch of 4 finishes.
+    llamaColdMs = now() - t1;
+  } finally {
+    await args.stopLlamaServer();
+  }
+
+  // Other way: stop llama-server, start clock, queue the same small picture job, stop when done.
+  const t2 = now();
+  await queueAndWaitComfyJob(args.comfyUrl, checkpoint);
+  const comfyColdMs = now() - t2;
+
+  const result: ColdBenchmarkResult = {
+    checkpoint,
+    llamaColdMs,
+    comfyColdMs,
+    batchRecords,
+  };
+  writeFileSync(
+    join(args.stateDir, "cold-benchmark.json"),
+    JSON.stringify(
+      {
+        checkpoint,
+        llamaColdMs,
+        comfyColdMs,
+        modelId: args.modelId,
+        modelSettings: args.modelSettings,
+      },
+      null,
+      2,
+    ),
+    "utf8",
+  );
+  return result;
 }

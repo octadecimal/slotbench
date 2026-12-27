@@ -12,7 +12,7 @@ All thresholds are fixed by `docs/plans/animatica-foundation.md#slice-10-prove-m
    - Both clips are compared at the same 8 equally spaced moments (`t_k = k * maxDuration / 8`, `k = 0..7`) of the longer clip (capped at 4000 ms for looping clips) using `momentAt`.
    - Each moment is drawn at `384 x 384` with bilinear sampling and premultiplied alpha against the subject's real WebP RGBA pixels, then 4x4 box-averaged down to `96 x 96`.
    - Relative motion difference `R = sum(|A_k - B_k|) / (0.5 * sum(|A_k - rest| + |B_k - rest|))` across all 8 moments, and `maxFloor = max(|A_k - B_k| / subjectRestMass)` relative to the subject's own nonzero-alpha area at rest.
-   - Two versions differ visibly when **`R >= 0.49`** AND **`maxFloor >= 0.020`**.
+   - Two versions differ visibly when **`R >= 0.35`** AND **`maxFloor >= 0.020`**. Among the calibration cases that pass `maxFloor >= 0.020`, non-different cases have `R` up to `0.1819` (`0.182`) and different cases start at `0.4940` (`0.494`), so `0.35` sits at the midpoint.
    - **Calibration on 4 subjects (outside the fixed set):**
 
 | Subject (bone) | Case | R | Floor | Differ? |

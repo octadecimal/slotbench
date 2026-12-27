@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -12,16 +13,22 @@ import {
 } from "@slotbench/motion";
 import { CHANGE_REQUESTS, FIXED_CASES, PICTURE_PAIRS } from "./fixed-set.js";
 import { compileMoveSelection, MOVE_NAMES } from "./moves.js";
-import { clipsDifferVisibly } from "./rasterizer.js";
+import { clipsDifferVisibly, DIFFER_R_THRESHOLD } from "./rasterizer.js";
 import {
+  buildLlamaServerArgs,
   computeFreezeHash,
   createFakeProvider,
   createLlamaProvider,
   DEFAULT_MODEL_SETTINGS,
+  getModelSettingsForModel,
   getOrComputeModelHash,
   handoffAndLoadModel,
+  loadCompletedRecords,
+  normalizeTextForHash,
+  runColdBenchmark,
   runTrial,
   sha256File,
+  verifyLlamaServerState,
 } from "./runner.js";
 import {
   scoreChangeRequest,
@@ -683,6 +690,345 @@ describe("Runner: images, real SHA-256, clocks, failures, and freeze hash", () =
       expect(part3.totalCompleted).toBe(242);
       expect(part3.stoppedByBudget).toBe(false);
       expect(part3.records.filter((r) => !r.valid)).toEqual([]);
+
+      // Point 6: imageHashes must use repo-relative POSIX paths.
+      const jointsRec = part3.records.find((r) => r.taskKind === "joints");
+      expect(jointsRec?.imageHashes?.[0]?.path).toMatch(
+        /^docs\/plans\/evidence\/animatica-foundation\/motion-trial\/subjects\/.+\.webp$/,
+      );
+
+      // Point 8: blind pair statements file omits listedChanges and source.
+      const blindRaw = readFileSync(
+        join(dir, "pair-statements-blind.json"),
+        "utf8",
+      );
+      expect(blindRaw).not.toContain("listedChanges");
+      expect(blindRaw).not.toContain("trial-redraw");
+      const blindParsed = z
+        .object({
+          pairs: z.array(
+            z.object({
+              pairId: z.string(),
+              subjectName: z.string(),
+              beforeImage: z.string(),
+              afterImage: z.string(),
+              modelId: z.string(),
+              statements: z.array(z.string()),
+            }),
+          ),
+        })
+        .parse(JSON.parse(blindRaw));
+      expect(blindParsed.pairs).toHaveLength(12);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("builds llama-server args from per-model settings, verifies /props+log, and passes thinking off in requests", async () => {
+    const q35Settings = getModelSettingsForModel("Qwen3.5-35B-A3B");
+    const args = buildLlamaServerArgs({
+      port: "8080",
+      modelPath: "C:/models/qwen35.gguf",
+      mmprojPath: "C:/models/mmproj.gguf",
+      modelSettings: q35Settings,
+    });
+    expect(args).toContain("--gpu-layers");
+    expect(args).toContain("all");
+    expect(args).toContain("--reasoning");
+    expect(args).toContain("off");
+    expect(args).toContain("--cpu-moe");
+    expect(args).toContain("--ctx-size");
+    expect(args).toContain("8192");
+    expect(args).toContain("--no-mmproj-offload");
+
+    const dir = mkdtempSync(join(tmpdir(), "motion-props-"));
+    const mFile = join(dir, "m.gguf");
+    writeFileSync(mFile, "weights");
+    let sawThinkingFalse = false;
+    const srv = createServer((req, res) => {
+      if (req.url === "/props") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            default_generation_settings: { params: { reasoning_budget: 0 } },
+            n_gpu_layers: 41,
+          }),
+        );
+        return;
+      }
+      if (req.url === "/v1/chat/completions") {
+        let body = "";
+        req.on("data", (c: Buffer) => {
+          body += c.toString("utf8");
+        });
+        req.on("end", () => {
+          if (body.includes('"enable_thinking":false')) {
+            sawThinkingFalse = true;
+          }
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              choices: [
+                {
+                  finish_reason: "stop",
+                  message: {
+                    content: JSON.stringify({
+                      move: "hop",
+                      boneIds: ["housing"],
+                      lengthMs: 900,
+                      holdMs: 0,
+                      strength: 1,
+                      easing: "even",
+                      loop: false,
+                    }),
+                  },
+                },
+              ],
+            }),
+          );
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const addr = srv.address();
+    const port = typeof addr === "object" && addr ? addr.port : 0;
+    try {
+      const verified = await verifyLlamaServerState({
+        baseUrl: `http://127.0.0.1:${port}`,
+        logText: "load_tensors: offloaded 41/41 layers to GPU\n--reasoning off",
+        modelSettings: { ...q35Settings, serverArgs: args },
+      });
+      expect(verified.thinkingOff).toBe(true);
+      expect(verified.offloadedLayers).toBe("41/41");
+
+      const provider = await createLlamaProvider({
+        modelId: "Qwen3.5-35B-A3B",
+        modelPath: mFile,
+        baseUrl: `http://127.0.0.1:${port}`,
+        modelSettings: { ...q35Settings, serverArgs: args },
+      });
+      await provider.complete({
+        prompt: "test",
+        seed: 1,
+        jsonSchema: { type: "object" },
+      });
+      expect(sawThinkingFalse).toBe(true);
+    } finally {
+      srv.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("records healthy-server failures but aborts without storing when /health fails (dead server)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "motion-health-"));
+    const mFile = join(dir, "m.gguf");
+    writeFileSync(mFile, "weights");
+    let healthOk = true;
+    const srv = createServer((req, res) => {
+      if (req.url === "/health") {
+        res.writeHead(healthOk ? 200 : 503);
+        res.end(healthOk ? '{"status":"ok"}' : '{"status":"dead"}');
+        return;
+      }
+      if (req.url === "/v1/chat/completions") {
+        res.writeHead(500);
+        res.end("model error");
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const addr = srv.address();
+    const port = typeof addr === "object" && addr ? addr.port : 0;
+    try {
+      const provider = await createLlamaProvider({
+        modelId: "test-model",
+        modelPath: mFile,
+        baseUrl: `http://127.0.0.1:${port}`,
+      });
+
+      // Case A: server healthy -> failure IS stored and run continues.
+      const resA = await runTrial({
+        provider,
+        stateDir: dir,
+        only: ["generate"],
+        ways: ["direct"],
+        maxTasks: 1,
+      });
+      expect(resA.completedNow).toBe(1);
+      expect(resA.records[0]?.valid).toBe(false);
+
+      // Case B: server dead (/health fails) -> throws and stores NOTHING for task 2.
+      healthOk = false;
+      await expect(
+        runTrial({
+          provider,
+          stateDir: dir,
+          only: ["generate"],
+          ways: ["direct"],
+          maxTasks: 1,
+        }),
+      ).rejects.toThrow(/unreachable/i);
+      expect(loadCompletedRecords(dir)).toHaveLength(1);
+    } finally {
+      srv.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("measures cold benchmark in both directions with stand-ins and stops server in finally", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "motion-cold-"));
+    const mFile = join(dir, "m.gguf");
+    writeFileSync(mFile, "weights");
+    const events: string[] = [];
+    let promptCounter = 0;
+
+    const comfy = createServer((req, res) => {
+      if (req.url === "/queue") {
+        events.push("comfy:queue");
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ queue_running: [], queue_pending: [] }));
+        return;
+      }
+      if (req.url === "/object_info/CheckpointLoaderSimple") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            CheckpointLoaderSimple: {
+              input: { required: { ckpt_name: [["sdxl_test.safetensors"]] } },
+            },
+          }),
+        );
+        return;
+      }
+      if (req.url === "/prompt") {
+        promptCounter++;
+        events.push(`comfy:prompt:${promptCounter}`);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ prompt_id: `job-${promptCounter}` }));
+        return;
+      }
+      if (req.url?.startsWith("/history/")) {
+        const pid = req.url.split("/").pop() ?? "job-1";
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ [pid]: { status: { completed: true } } }));
+        return;
+      }
+      if (req.url === "/free") {
+        events.push("comfy:free");
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end("{}");
+        return;
+      }
+      if (req.url === "/system_stats") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ devices: [] }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const llama = createServer((req, res) => {
+      if (req.url === "/v1/chat/completions") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            choices: [
+              {
+                finish_reason: "stop",
+                message: {
+                  content: JSON.stringify({
+                    length: 1000,
+                    strength: 1,
+                    hold: 0,
+                    easing: "even",
+                    whole: [
+                      { at: 0, pose: [0, 0, 0, 1, 1] },
+                      { at: 1, pose: [0, 0, 0, 1, 1] },
+                    ],
+                    bones: [],
+                  }),
+                },
+              },
+            ],
+          }),
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((r) => comfy.listen(0, "127.0.0.1", r));
+    await new Promise<void>((r) => llama.listen(0, "127.0.0.1", r));
+    const cAddr = comfy.address();
+    const lAddr = llama.address();
+    const cPort = typeof cAddr === "object" && cAddr ? cAddr.port : 0;
+    const lPort = typeof lAddr === "object" && lAddr ? lAddr.port : 0;
+    let tick = 1000;
+    try {
+      const bench = await runColdBenchmark({
+        comfyUrl: `http://127.0.0.1:${cPort}`,
+        llamaBaseUrl: `http://127.0.0.1:${lPort}`,
+        modelId: "gemma-4-E4B-it",
+        modelPath: mFile,
+        modelSettings: DEFAULT_MODEL_SETTINGS,
+        stateDir: dir,
+        startLlamaServer: () => {
+          events.push("llama:start");
+          return Promise.resolve();
+        },
+        stopLlamaServer: () => {
+          events.push("llama:stop");
+          return Promise.resolve();
+        },
+        now: () => (tick += 250),
+      });
+      expect(bench.checkpoint).toBe("sdxl_test.safetensors");
+      expect(bench.batchRecords).toHaveLength(4);
+      expect(bench.llamaColdMs).toBeGreaterThan(0);
+      expect(bench.comfyColdMs).toBeGreaterThan(0);
+      expect(events).toEqual([
+        "comfy:queue",
+        "comfy:prompt:1",
+        "comfy:free",
+        "llama:start",
+        "llama:stop",
+        "comfy:prompt:2",
+      ]);
+    } finally {
+      comfy.close();
+      llama.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("uses R >= 0.35 threshold, normalizes CRLF/LF for freeze hash, and counts loading in budgetStartMs", async () => {
+    expect(DIFFER_R_THRESHOLD).toBe(0.35);
+
+    const lfHash = createHash("sha256")
+      .update(normalizeTextForHash("line1\nline2\n"), "utf8")
+      .digest("hex");
+    const crlfHash = createHash("sha256")
+      .update(normalizeTextForHash("line1\r\nline2\r\n"), "utf8")
+      .digest("hex");
+    expect(lfHash).toBe(crlfHash);
+
+    const dir = mkdtempSync(join(tmpdir(), "motion-budget-"));
+    try {
+      const res = await runTrial({
+        provider: createFakeProvider(),
+        stateDir: dir,
+        budgetMinutes: 10,
+        budgetStartMs: Date.now() - 11 * 60_000,
+      });
+      expect(res.stoppedByBudget).toBe(true);
+      expect(res.completedNow).toBe(0);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

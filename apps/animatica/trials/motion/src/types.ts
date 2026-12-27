@@ -98,6 +98,10 @@ export type ModelSettings = {
   ctxSize: number;
   thinking: boolean;
   gpuLayers: number | "all";
+  cpuMoe?: boolean | undefined;
+  nCpuMoe?: number | undefined;
+  extraArgs?: readonly string[] | undefined;
+  serverArgs?: readonly string[] | undefined;
 };
 
 export type CaseRecord = {
