@@ -1,0 +1,62 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "login-pages",
+  "tags": ["product:shared"],
+  "targets": {
+    "format": {
+      "command": "prettier --check .",
+      "options": {
+        "cwd": "apps/login-pages"
+      }
+    },
+    "lint": {
+      "command": "eslint .",
+      "cache": true,
+      "inputs": ["default", "{workspaceRoot}/libs/shared/lint/**/*"],
+      "options": {
+        "cwd": "apps/login-pages"
+      }
+    },
+    "typecheck": {
+      "command": "tsc -p tsconfig.json",
+      "cache": true,
+      "options": {
+        "cwd": "apps/login-pages"
+      }
+    },
+    "test": {
+      "command": "vitest run",
+      "cache": true,
+      "options": {
+        "cwd": "apps/login-pages"
+      }
+    },
+    "build": {
+      "command": "node scripts/build.ts",
+      "options": {
+        "cwd": "apps/login-pages"
+      }
+    },
+    "e2e": {
+      "dependsOn": ["build"],
+      "command": "playwright test",
+      "options": {
+        "cwd": "apps/login-pages"
+      }
+    },
+    "compare": {
+      "dependsOn": ["build"],
+      "command": "node scripts/compare.ts",
+      "options": {
+        "cwd": "apps/login-pages"
+      }
+    },
+    "preview": {
+      "options": {
+        "cwd": "apps/login-pages"
+      },
+      "command": "node scripts/preview.ts",
+      "dependsOn": ["build"]
+    }
+  }
+}
