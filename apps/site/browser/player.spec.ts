@@ -314,6 +314,20 @@ for (const size of [
           document.documentElement.dataset.sampledFrames = String(requests - before);
         }));
       });
+      const descriptor = Object.getOwnPropertyDescriptor(MediaQueryList.prototype, "matches");
+      if (descriptor?.get) {
+        let reads = 0;
+        Object.defineProperty(MediaQueryList.prototype, "matches", {
+          configurable: true,
+          get(this: MediaQueryList) {
+            if (this.media.includes("prefers-reduced-motion")) {
+              reads += 1;
+              document.documentElement.dataset.motionReads = String(reads);
+            }
+            return Boolean(descriptor.get?.call(this));
+          },
+        });
+      }
       addEventListener("DOMContentLoaded", () => {
         const video = document.querySelector("video");
         video?.addEventListener("playing", () => {
@@ -358,6 +372,10 @@ for (const size of [
     const resumedAt = await video.evaluate((element) => element instanceof HTMLVideoElement ? element.currentTime : 0);
     await expect.poll(() => video.evaluate((element) => element instanceof HTMLVideoElement ? element.currentTime : 0))
       .toBeGreaterThanOrEqual(resumedAt + 0.3);
+    // Chromium can drop the change event when the setting is read on every frame.
+    const readsBefore = await page.locator("html").getAttribute("data-motion-reads");
+    expect(await sampleFrames()).toBeGreaterThan(0);
+    expect(await page.locator("html").getAttribute("data-motion-reads")).toBe(readsBefore);
     await page.emulateMedia({ reducedMotion: "reduce" });
     await expect(video).toHaveJSProperty("paused", true);
     await page.emulateMedia({ reducedMotion: "no-preference" });
