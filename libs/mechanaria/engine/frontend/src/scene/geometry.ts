@@ -22,18 +22,18 @@ export function restBoxes(scene: Scene): ReadonlyMap<string, RestBox> {
   let reelsToScene: Matrix | undefined;
   let reels: ReelGrid | undefined;
   const reelsGridIn = (toScene: Matrix): ReelGrid => {
+    const inv = relative(toScene, identity);
     const cells: Box[][] = Array.from({ length: columns }, () => []);
     for (let row = 0; row < rows; row++) {
       for (let col = 0; col < columns; col++) {
-        const sprite = scene.reelSprites[row * columns + col];
-        if (!sprite) throw new Error(`Missing reel sprite (${col}, ${row}).`);
-        const local = relative(toScene, sprite.transform);
+        const cell = scene.cells[row * columns + col];
+        if (!cell) throw new Error(`Missing reel cell (${col}, ${row}).`);
         cells[col]!.push(
-          boxThrough(local, {
-            x: 0,
-            y: 0,
-            width: sprite.size.width,
-            height: sprite.size.height,
+          boxThrough(inv, {
+            x: cell.x,
+            y: cell.y,
+            width: cell.width,
+            height: cell.height,
           }),
         );
       }

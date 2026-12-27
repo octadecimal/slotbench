@@ -345,7 +345,8 @@ describe("a scene that is refused", () => {
     ).toThrow("Expected one background and reels");
   });
   it("has a prop without exactly one artwork, glow and shadow", () => {
-    const reason = "Each prop must own one artwork, glow and shadow sprite";
+    const reason =
+      "Each prop must own one artwork, at most one shadow and glow (with plain ones paired), and those sprites must belong to a prop";
     const face = ({ hierarchy }: Scene) => {
       const found = hierarchy.elements.find(({ id }) => id === "face");
       if (!found || !("children" in found)) throw new Error("face");
@@ -391,7 +392,9 @@ describe("a scene that is refused", () => {
           hierarchy.elements.push(lone);
           layouts.landscape.placements["lone"] = place(0, 0);
         }),
-      ).toThrow("Each prop must own one artwork, glow and shadow sprite");
+      ).toThrow(
+        "Each prop must own one artwork, at most one shadow and glow (with plain ones paired), and those sprites must belong to a prop",
+      );
       expect(
         refused(({ hierarchy, layouts }) => {
           hierarchy.roots.push("holder");
@@ -404,7 +407,9 @@ describe("a scene that is refused", () => {
           layouts.landscape.placements["lone"] = place(0, 0);
           layouts.landscape.placements["holder"] = place(0, 0);
         }),
-      ).toThrow("Each prop must own one artwork, glow and shadow sprite");
+      ).toThrow(
+        "Each prop must own one artwork, at most one shadow and glow (with plain ones paired), and those sprites must belong to a prop",
+      );
     },
   );
   it("has two elements or two images with one id", () => {
@@ -454,4 +459,37 @@ it("reads a pivot by its own name only", () => {
     width: 360,
     height: 180,
   });
+});
+
+it("finds the same cells with small symbols and large shadows as with none", () => {
+  const base = document();
+  const small = document() as ReturnType<typeof document> & {
+    grid: { symbolScale?: number };
+    symbols?: unknown[];
+  };
+  small.grid.symbolScale = 0.4;
+  small.variants.push(
+    variant("gem-v", 40, 80, { assetId: "gem", pivot: { x: 20, y: 40 } }),
+    variant("gem-sh-v", 200, 200, {
+      assetId: "gem-sh",
+      pivot: { x: 100, y: 100 },
+    }),
+  );
+  small.symbols = [
+    {
+      id: "gem",
+      name: "Gem",
+      assetId: "gem",
+      variantId: "gem-v",
+      shadow: { assetId: "gem-sh", variantId: "gem-sh-v" },
+      scale: 0.5,
+    },
+  ];
+  small.grid.symbols = small.grid.symbols.map(() => "gem");
+
+  const baseBoxes = restBoxes(readScene(base));
+  const smallBoxes = restBoxes(readScene(small));
+  expect(smallBoxes.get("reels")).toEqual(baseBoxes.get("reels"));
+  expect(readScene(small).smooth).toBe(true);
+  expect(readScene(base).smooth).toBe(false);
 });

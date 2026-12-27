@@ -191,3 +191,59 @@ it("checks rig and movement targets and effect and frames places against the sce
     ],
   );
 });
+
+it("finds the same cells with small symbols and large shadows as with none", () => {
+  const base = BuiltScene.parse(fixture);
+  const placements = base.layouts.landscape.placements;
+  placements["reel-area"]!.scaleX = 0.5;
+  placements["reel-area"]!.scaleY = 2;
+
+  const small = structuredClone(base);
+  small.grid.symbolScale = 0.4;
+  small.variants.push(
+    {
+      id: "gem-v",
+      assetId: "gem",
+      sourceId: "gem-src",
+      crop: {
+        source: { width: 40, height: 80 },
+        region: { x: 0, y: 0, width: 40, height: 80 },
+        output: { width: 40, height: 80 },
+      },
+      pivot: { x: 20, y: 40 },
+    },
+    {
+      id: "gem-sh-v",
+      assetId: "gem-sh",
+      sourceId: "gem-sh-src",
+      crop: {
+        source: { width: 200, height: 200 },
+        region: { x: 0, y: 0, width: 200, height: 200 },
+        output: { width: 200, height: 200 },
+      },
+      pivot: { x: 100, y: 100 },
+    },
+  );
+  small.symbols = [
+    {
+      id: "gem",
+      name: "Gem",
+      assetId: "gem",
+      variantId: "gem-v",
+      shadow: { assetId: "gem-sh", variantId: "gem-sh-v" },
+      scale: 0.5,
+    },
+  ];
+  small.grid.symbols = small.grid.symbols.map(() => "gem");
+
+  const pos = { column: 1, row: 1 };
+  expect(resolvePlace(small, { kind: "reel", ...pos })).toEqual(
+    resolvePlace(base, { kind: "reel", ...pos }),
+  );
+  expect(resolvePlace(small, { kind: "game" }, pos)).toEqual(
+    resolvePlace(base, { kind: "game" }, pos),
+  );
+  expect(resolvePlace(small, { kind: "element", id: "reel-area" })).toEqual(
+    resolvePlace(base, { kind: "element", id: "reel-area" }),
+  );
+});

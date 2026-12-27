@@ -2,6 +2,7 @@ import {
   BuiltScene,
   drawScene,
   type Clip,
+  type DrawnCell,
   type Element,
   type Matrix,
   type Placement,
@@ -59,6 +60,10 @@ export interface Scene {
   readonly elementSprites: ReadonlyMap<string, Sprite>;
   /** Rest reel cell sprites from `drawScene`, in row-major order. */
   readonly reelSprites: readonly Sprite[];
+  /** Grid cells from `drawScene`, in row-major order. */
+  readonly cells: readonly DrawnCell[];
+  /** Whether the scene is drawn smoothly. */
+  readonly smooth: boolean;
   /** Reel mask clip from `drawScene` when the grid carries a `maskId`. */
   readonly reelClip?: Clip;
 }
@@ -72,7 +77,9 @@ export function readScene(json: unknown): Scene {
 
   const elementSprites = new Map<string, Sprite>();
   for (const sprite of drawn.sprites) {
-    if (sprite.kind !== "reels") elementSprites.set(sprite.elementId, sprite);
+    if (sprite.kind !== "reels" && sprite.kind !== "symbolShadow") {
+      elementSprites.set(sprite.elementId, sprite);
+    }
   }
   let reelSprites = drawn.sprites.filter(
     (sprite) => sprite.kind === "reels" && !sprite.extra,
@@ -97,7 +104,11 @@ export function readScene(json: unknown): Scene {
       },
     });
     for (const sprite of allVisible.sprites) {
-      if (sprite.kind !== "reels" && !elementSprites.has(sprite.elementId)) {
+      if (
+        sprite.kind !== "reels" &&
+        sprite.kind !== "symbolShadow" &&
+        !elementSprites.has(sprite.elementId)
+      ) {
         elementSprites.set(sprite.elementId, sprite);
       }
     }
@@ -163,6 +174,8 @@ export function readScene(json: unknown): Scene {
     sprites: drawn.sprites,
     elementSprites,
     reelSprites,
+    cells: drawn.cells,
+    smooth: drawn.smooth,
     ...(reelClip?.imageId !== undefined && { reelClip }),
   };
 }

@@ -6,7 +6,14 @@ import {
   type Point,
   type Region,
 } from "./geometry.js";
-import { BuiltScene, type Element, type Placement } from "./scene.js";
+import {
+  BuiltScene,
+  type Element,
+  type Look,
+  type Placement,
+  type SceneSymbol,
+  type VariantRef,
+} from "./scene.js";
 import { provisionalSymbols, symbolSize } from "./symbols.js";
 
 export type Matrix = {
@@ -19,7 +26,7 @@ export type Matrix = {
 };
 export type Sprite = {
   elementId: string;
-  kind: Exclude<Element["kind"], "group" | "prop">;
+  kind: Exclude<Element["kind"], "group" | "prop"> | "symbolShadow";
   imageId: string;
   size: Dimensions;
   transform: Matrix;
@@ -28,10 +35,47 @@ export type Sprite = {
   clip?: Clip;
   /** A symbol above or below the reel's cells. */
   extra?: true;
+  /** A symbol drawn from a stored picture rather than a provisional shape. */
+  stored?: true;
 };
 /** Shows a sprite only inside this area: a whole rectangle, or a gray picture's coverage. */
 export type Clip = { transform: Matrix; size: Dimensions; imageId?: string };
 export type SceneNode = { world: Matrix; opacity: number; visible: boolean };
+
+export type DrawSceneOptions = {
+  layout?: "landscape" | "portrait" | undefined;
+  look?: string | undefined;
+};
+
+export type DrawnCell = {
+  row: number;
+  column: number;
+  symbol: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+export type GridSpritesOptions = {
+  symbols?: readonly SceneSymbol[] | undefined;
+  variants?:
+    ReadonlyMap<string, VariantRef> | readonly VariantRef[] | undefined;
+  look?: Look | undefined;
+};
+
+export type SceneWarning =
+  | {
+      kind: "missing-portrait-look-picture";
+      elementId: string;
+      lookId: string;
+      message: string;
+    }
+  | {
+      kind: "uneven-portrait-reels-scale";
+      elementId: string;
+      message: string;
+    };
 
 export function transformPoint(m: Matrix, { x, y }: Point): Point {
   return { x: m.a * x + m.c * y + m.tx, y: m.b * x + m.d * y + m.ty };
@@ -189,9 +233,14 @@ export function coveragePicture(
   return bytes;
 }
 
-/** Each reel repeats after this many cells: its own symbols, then the provisional set twice. */
-export function reelLength({ rows }: Pick<Grid, "rows">) {
-  return rows + 2 * provisionalSymbols.length;
+/** Each reel repeats after this many cells: its own symbols, then the strip twice. */
+export function reelLength(
+  { rows }: Pick<Grid, "rows">,
+  symbols?: readonly Pick<SceneSymbol, "id">[],
+) {
+  const stripLength =
+    symbols && symbols.length > 0 ? symbols.length : provisionalSymbols.length;
+  return rows + 2 * stripLength;
 }
 
 // Every symbol needed to cover `window` when the reels have moved `offset` cells
@@ -201,20 +250,33 @@ function reelCells(
   input: Grid,
   window: Pick<Region, "y" | "height">,
   offset = 0,
+  listedSymbols?: readonly Pick<SceneSymbol, "id">[],
 ) {
-  const { opening, columns, rows, symbols, symbolScale } = Grid.parse(input);
-  if (symbolScale !== undefined) {
-    throw new RangeError("grid.symbolScale is not yet supported");
+  const { opening, columns, rows, symbols } = Grid.parse(input);
+  if (listedSymbols !== undefined) {
+    const listedIds = new Set(listedSymbols.map((s) => s.id));
+    const unknown = symbols.find(
+      (symbol) =>
+        !listedIds.has(symbol) && !provisionalSymbols.includes(symbol),
+    );
+    if (unknown !== undefined) {
+      throw new RangeError("Unknown symbol " + unknown);
+    }
+  } else {
+    const unknown = symbols.find(
+      (symbol) => !provisionalSymbols.includes(symbol),
+    );
+    if (unknown !== undefined) {
+      throw new RangeError("Unknown provisional symbol " + unknown);
+    }
   }
-  const unknown = symbols.find(
-    (symbol) => !provisionalSymbols.includes(symbol),
-  );
-  if (unknown !== undefined) {
-    throw new RangeError("Unknown provisional symbol " + unknown);
-  }
+  const strip =
+    listedSymbols && listedSymbols.length > 0
+      ? listedSymbols.map((s) => s.id)
+      : provisionalSymbols;
   const turned = Math.floor(offset);
   const part = offset - turned;
-  const length = reelLength({ rows });
+  const length = rows + 2 * strip.length;
   const x = (i: number) => opening.x + (i * opening.width) / columns;
   const y = (i: number) => opening.y + (i * opening.height) / rows;
   const place = (at: number) =>
@@ -229,15 +291,11 @@ function reelCells(
   return [...own, ...added].flatMap((row) =>
     Array.from({ length: columns }, (_, col) => {
       const index = (((row - turned) % length) + length) % length;
-      const end = provisionalSymbols.indexOf(
-        symbols[(rows - 1) * columns + col]!,
-      );
+      const end = strip.indexOf(symbols[(rows - 1) * columns + col]!);
       const symbol =
         index < rows
           ? symbols[index * columns + col]!
-          : provisionalSymbols[
-              (end + index - rows + 1) % provisionalSymbols.length
-            ]!;
+          : strip[(end + index - rows + 1) % strip.length]!;
       return {
         symbol,
         x: x(col),
@@ -251,8 +309,8 @@ function reelCells(
 }
 
 /** The grid's cells at rest. */
-export function gridCells(grid: Grid) {
-  return reelCells(grid, grid.opening).map(
+export function gridCells(grid: Grid, symbols?: readonly SceneSymbol[]) {
+  return reelCells(grid, grid.opening, 0, symbols).map(
     ({ symbol, x, y, width, height }) => ({ symbol, x, y, width, height }),
   );
 }
@@ -298,6 +356,7 @@ export function gridSprites(
   offset = 0,
   transform = translation(0, 0),
   opacity = 1,
+  options?: GridSpritesOptions,
 ): Sprite[] {
   const { maskId, opening } = grid;
   const clip: Clip | undefined = maskId
@@ -309,57 +368,210 @@ export function gridSprites(
           transform: multiply(transform, translation(opening.x, opening.y)),
           size: { width: opening.width, height: opening.height },
         };
-  return reelCells(
+  const symbolsById = options?.symbols
+    ? new Map(options.symbols.map((s) => [s.id, s]))
+    : undefined;
+  const variantsById = options?.variants
+    ? "get" in options.variants
+      ? options.variants
+      : new Map(options.variants.map((v) => [v.id, v]))
+    : undefined;
+  const look = options?.look;
+  const reelsTint = look?.tints?.[elementId];
+  const lookSymbols = look?.symbols
+    ? new Map(look.symbols.map((s) => [s.id, s]))
+    : undefined;
+  const symbolScale = grid.symbolScale ?? 1;
+
+  const shadowSprites: Sprite[] = [];
+  const symbolSprites: Sprite[] = [];
+
+  for (const cell of reelCells(
     grid,
     maskId ? { y: 0, height: size.height } : opening,
     offset,
-  ).map((cell) => ({
-    elementId,
-    kind: "reels",
-    imageId: cell.symbol,
-    size: symbolSize,
-    transform: multiply(transform, {
-      a: cell.width / symbolSize.width,
-      d: cell.height / symbolSize.height,
-      b: 0,
-      c: 0,
-      tx: cell.x,
-      ty: cell.y,
-    }),
-    opacity,
-    tint: "#ffffff",
-    ...(clip && { clip }),
-    ...(cell.extra && { extra: true }),
-  }));
+    options?.symbols,
+  )) {
+    const sym = symbolsById?.get(cell.symbol);
+    const lookEntry = lookSymbols?.get(cell.symbol);
+    const tint =
+      lookEntry?.variantId !== undefined
+        ? "#ffffff"
+        : (lookEntry?.tint ?? reelsTint ?? "#ffffff");
+
+    if (sym !== undefined) {
+      const variantId = lookEntry?.variantId ?? sym.variantId;
+      const variant = variantsById?.get(variantId);
+      if (!variant) {
+        throw new RangeError("Missing variant " + variantId);
+      }
+      const { output } = variant.crop;
+      const { pivot } = variant;
+      const cx = cell.x + cell.width / 2;
+      const cy = cell.y + cell.height / 2;
+      const fit = Math.min(
+        cell.width / output.width,
+        cell.height / output.height,
+      );
+      const scale = fit * symbolScale * (sym.scale ?? 1);
+
+      if (sym.shadow) {
+        const shVariantId = lookEntry?.shadowVariantId ?? sym.shadow.variantId;
+        const shVariant = variantsById?.get(shVariantId);
+        if (!shVariant) {
+          throw new RangeError("Missing variant " + shVariantId);
+        }
+        const shOutput = shVariant.crop.output;
+        const shPivot = shVariant.pivot;
+        shadowSprites.push({
+          elementId,
+          kind: "symbolShadow",
+          imageId: shVariant.id,
+          size: shOutput,
+          transform: multiply(transform, {
+            a: scale,
+            b: 0,
+            c: 0,
+            d: scale,
+            tx: cx - shPivot.x * scale,
+            ty: cy - shPivot.y * scale,
+          }),
+          opacity,
+          tint: "#ffffff",
+          ...(clip && { clip }),
+          ...(cell.extra && { extra: true }),
+        });
+      }
+
+      symbolSprites.push({
+        elementId,
+        kind: "reels",
+        imageId: variant.id,
+        size: output,
+        transform: multiply(transform, {
+          a: scale,
+          b: 0,
+          c: 0,
+          d: scale,
+          tx: cx - pivot.x * scale,
+          ty: cy - pivot.y * scale,
+        }),
+        opacity,
+        tint,
+        ...(clip && { clip }),
+        ...(cell.extra && { extra: true }),
+        stored: true,
+      });
+    } else {
+      symbolSprites.push({
+        elementId,
+        kind: "reels",
+        imageId: cell.symbol,
+        size: symbolSize,
+        transform: multiply(transform, {
+          a: cell.width / symbolSize.width,
+          d: cell.height / symbolSize.height,
+          b: 0,
+          c: 0,
+          tx: cell.x,
+          ty: cell.y,
+        }),
+        opacity,
+        tint,
+        ...(clip && { clip }),
+        ...(cell.extra && { extra: true }),
+      });
+    }
+  }
+
+  return [...shadowSprites, ...symbolSprites];
+}
+
+function resolveElementPicture(
+  elementId: string,
+  ownVariantId: string,
+  layoutName: "landscape" | "portrait",
+  portraitPictures: Record<string, string> | undefined,
+  look: Look | undefined,
+): { variantId: string; fromLook: boolean } {
+  if (layoutName === "portrait") {
+    const fromPortraitLook = look?.portraitPictures?.[elementId];
+    if (fromPortraitLook !== undefined) {
+      return { variantId: fromPortraitLook, fromLook: true };
+    }
+    const fromPortraitLayout = portraitPictures?.[elementId];
+    if (fromPortraitLayout !== undefined) {
+      return { variantId: fromPortraitLayout, fromLook: false };
+    }
+  }
+  const fromLook = look?.pictures?.[elementId];
+  if (fromLook !== undefined) {
+    return { variantId: fromLook, fromLook: true };
+  }
+  return { variantId: ownVariantId, fromLook: false };
+}
+
+function transformedBounds(
+  transform: Matrix,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+) {
+  let left = Infinity;
+  let top = Infinity;
+  let right = -Infinity;
+  let bottom = -Infinity;
+  for (const px of [x, x + width]) {
+    for (const py of [y, y + height]) {
+      const p = transformPoint(transform, { x: px, y: py });
+      left = Math.min(left, p.x);
+      top = Math.min(top, p.y);
+      right = Math.max(right, p.x);
+      bottom = Math.max(bottom, p.y);
+    }
+  }
+  return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
 // World matrices map anchor-local coordinates. Sprite matrices map actual
 // cropped pixels, so renderers never need to reapply a pivot or safe area.
 // `offset` moves the reels down by that many cells, for a spin.
-export function drawScene(input: BuiltScene, offset = 0) {
+export function drawScene(
+  input: BuiltScene,
+  offset = 0,
+  options?: DrawSceneOptions,
+) {
   const parsed = BuiltScene.parse(input);
   const { hierarchy, layouts, variants, grid, symbols, looks } = parsed;
-  if (
+  const layoutName = options?.layout ?? "landscape";
+  if (layoutName === "portrait" && !layouts.portrait) {
+    throw new RangeError("Scene has no portrait layout");
+  }
+  const layout =
+    layoutName === "portrait" ? layouts.portrait! : layouts.landscape;
+  let look: Look | undefined;
+  if (options?.look !== undefined) {
+    look = looks?.find((l) => l.id === options.look);
+    if (!look) {
+      throw new RangeError(`Unknown look "${options.look}"`);
+    }
+  }
+  const smooth =
     layouts.portrait !== undefined ||
     symbols !== undefined ||
-    looks !== undefined ||
-    grid.symbolScale !== undefined ||
-    hierarchy.elements.some(
-      (e) =>
-        e.kind === "overlay" ||
-        ((e.kind === "shadow" || e.kind === "glow") && "variantId" in e) ||
-        (e.kind === "prop" && e.children.length < 3),
-    )
-  ) {
-    throw new Error(
-      "drawScene does not yet support portrait layouts, listed symbols, looks, symbolScale, overlays, or custom prop shadows/glows",
-    );
-  }
-  const { placements, safeArea, size } = layouts.landscape;
+    looks !== undefined;
+
+  const { placements, safeArea } = layout;
+  const portraitPictures =
+    layoutName === "portrait" ? layouts.portrait?.pictures : undefined;
+  const landscapeSafeArea = layouts.landscape.safeArea;
+  const landscapeSize = layouts.landscape.size;
   const elements = new Map(hierarchy.elements.map((e) => [e.id, e]));
   const artwork = new Map(variants.map((v) => [v.id, v]));
   const nodes = new Map<string, SceneNode>();
   const sprites: Sprite[] = [];
+  const cells: DrawnCell[] = [];
   const root = {
     world: translation(safeArea.x, safeArea.y),
     opacity: 1,
@@ -388,23 +600,50 @@ export function drawScene(input: BuiltScene, offset = 0) {
       }
       continue;
     }
-    if (!visible) continue;
     if (element.kind === "reels") {
-      const relative = multiply(world, translation(-safeArea.x, -safeArea.y));
+      const relative = multiply(
+        world,
+        translation(-landscapeSafeArea.x, -landscapeSafeArea.y),
+      );
+      const restCells = gridCells(grid, symbols);
+      for (const [i, cell] of restCells.entries()) {
+        cells.push({
+          row: Math.floor(i / grid.columns),
+          column: i % grid.columns,
+          symbol: cell.symbol,
+          ...transformedBounds(
+            relative,
+            cell.x,
+            cell.y,
+            cell.width,
+            cell.height,
+          ),
+        });
+      }
+      if (!visible) continue;
       for (const sprite of gridSprites(
         grid,
-        size,
+        landscapeSize,
         id,
         offset,
         relative,
         opacity,
+        { symbols, variants: artwork, look },
       )) {
         sprites.push(sprite);
       }
       continue;
     }
+    if (!visible) continue;
     const owner = "variantId" in element ? element : prop!;
-    const variant = artwork.get(owner.variantId)!;
+    const resolved = resolveElementPicture(
+      owner.id,
+      owner.variantId,
+      layoutName,
+      portraitPictures,
+      look,
+    );
+    const variant = artwork.get(resolved.variantId)!;
     const pivot =
       owner.pivots && Object.hasOwn(owner.pivots, variant.id)
         ? owner.pivots[variant.id]!
@@ -414,12 +653,24 @@ export function drawScene(input: BuiltScene, offset = 0) {
     const { region, output } = variant.crop;
     const sx = region.width / output.width;
     const sy = region.height / output.height;
+    const isPlainEffect =
+      (element.kind === "shadow" || element.kind === "glow") &&
+      !("variantId" in element);
+    const isOwnEffect =
+      (element.kind === "shadow" || element.kind === "glow") &&
+      "variantId" in element;
+    const tint =
+      isPlainEffect || isOwnEffect
+        ? element.tint
+        : resolved.fromLook
+          ? "#ffffff"
+          : (look?.tints?.[owner.id] ?? "#ffffff");
     sprites.push({
       elementId: id,
       kind: element.kind,
       size: output,
       opacity,
-      imageId: "tint" in element ? variant.effects![element.kind] : variant.id,
+      imageId: isPlainEffect ? variant.effects![element.kind] : variant.id,
       transform: multiply(world, {
         a: sx,
         b: 0,
@@ -428,10 +679,56 @@ export function drawScene(input: BuiltScene, offset = 0) {
         tx: -pivot.x * sx,
         ty: -pivot.y * sy,
       }),
-      tint: "tint" in element ? element.tint : "#ffffff",
+      tint,
     });
   }
-  return { nodes, sprites };
+  return { nodes, sprites, cells, smooth };
+}
+
+/** Lists non-fatal warnings about a scene's upright layout and looks. */
+export function sceneWarnings(input: BuiltScene): SceneWarning[] {
+  const parsed = BuiltScene.parse(input);
+  const warnings: SceneWarning[] = [];
+  const portrait = parsed.layouts.portrait;
+  if (!portrait) return warnings;
+
+  if (portrait.pictures && parsed.looks) {
+    for (const look of parsed.looks) {
+      if (!look.pictures) continue;
+      for (const elementId of Object.keys(look.pictures)) {
+        if (
+          Object.hasOwn(portrait.pictures, elementId) &&
+          look.portraitPictures?.[elementId] === undefined
+        ) {
+          warnings.push({
+            kind: "missing-portrait-look-picture",
+            elementId,
+            lookId: look.id,
+            message: `Element "${elementId}" has a portrait picture and a "${look.id}" look picture, but no portrait picture for look "${look.id}".`,
+          });
+        }
+      }
+    }
+  }
+
+  const reels = parsed.hierarchy.elements.find((e) => e.kind === "reels");
+  if (reels) {
+    const { nodes } = drawScene(parsed, 0, { layout: "portrait" });
+    const node = nodes.get(reels.id);
+    if (node) {
+      const sx = Math.hypot(node.world.a, node.world.b);
+      const sy = Math.hypot(node.world.c, node.world.d);
+      if (Math.abs(sx - sy) > 1e-6) {
+        warnings.push({
+          kind: "uneven-portrait-reels-scale",
+          elementId: reels.id,
+          message: `Reels "${reels.id}" has an uneven scale (${sx} x ${sy}) in the portrait layout.`,
+        });
+      }
+    }
+  }
+
+  return warnings;
 }
 
 export function propPivot(size: Dimensions, rgba: Uint8Array): Point {
