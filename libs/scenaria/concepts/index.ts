@@ -3,13 +3,14 @@ import { isDeepStrictEqual } from 'node:util';
 import type { z } from 'zod';
 import { getArtwork, hasFile } from '../artwork/index.ts';
 import {
-  ConceptDraft, frameOpeningFits, frameRailClearanceMessage, FrozenApproval, SplitAgain, Workflow,
+  BuiltScene, ConceptDraft, frameOpeningFits, frameRailClearanceMessage, FrozenApproval, SplitAgain, Workflow,
   type ConceptApproval, type ConceptState, type ConfirmPlan, type SubmitJob, type SubmitSplit,
 } from '../contracts/index.ts';
 import { MissingReference, publishResult, readJob, submitJob } from '../jobs/index.ts';
 import { appendEvent, type Migration, type Snapshot, type Transaction } from '../persistence/src/index.ts';
 import { createProject, type Project } from '../projects/index.ts';
 import { selectConceptWorkflow } from '../provider/workflows.ts';
+import { shownSplit } from '../scene/index.ts';
 import { isSplitPlan, startProgress } from '../splits/index.ts';
 import { currentClaim, InvalidTransition, jobByRequest, projectJobs, type Job } from '../queue/index.ts';
 
@@ -235,6 +236,10 @@ export function splitAgain(tx: Transaction, { projectId, sceneId }: Project, { r
   const frozen = active(tx, projectId)?.frozen;
   if (!frozen?.method || !built(tx, sceneId)) {
     throw new SplitRefused('This scene wasn’t made by splitting its concept. A new project can use the new build.');
+  }
+  const row = tx.get('SELECT document FROM scene_revisions WHERE scene = ? ORDER BY seq DESC LIMIT 1', sceneId);
+  if (row && !shownSplit(BuiltScene.parse(JSON.parse(String(row.document))), {})) {
+    throw new SplitRefused('This scene has parts made for the layers on screen, so its concept can’t be split again.');
   }
   const { approval } = frozen;
   if (!jobByRequest(tx, projectId, requestId) && projectJobs(tx, projectId).some(job =>
