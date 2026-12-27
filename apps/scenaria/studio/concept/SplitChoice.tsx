@@ -54,7 +54,11 @@ export function SplitChoice({ splits: { fixed, last, again }, choice: { methods,
   const choices = useRef<HTMLFieldSetElement>(null);
   const told = methods ? note : '';
   // The dialog's buttons stay in view, so a choice made for the artist, and its reason, must not be behind them.
-  useEffect(() => { if (told) choices.current?.scrollIntoView({ block: 'end' }); }, [told]);
+  useEffect(() => {
+    if (!told) return;
+    choices.current?.querySelector('[role="status"]')?.scrollIntoView({ block: 'nearest' });
+    choices.current?.querySelector('input:checked')?.closest('label')?.scrollIntoView({ block: 'nearest' });
+  }, [told]);
   return <fieldset className="cr-split" ref={choices}>
     <legend>How to split the picture</legend>
     {SplitMethod.options.map(option => {

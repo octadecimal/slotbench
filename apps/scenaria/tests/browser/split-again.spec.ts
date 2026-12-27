@@ -254,6 +254,14 @@ test('a missing model and a refused split say why, and the scene stays', async (
     await expect(dialog.getByRole('alert')).toHaveText('The split didn’t start. Needs Qwen-Image-Layered, which isn’t installed on the computer that runs ComfyUI.');
     await expect(dialog.getByRole('radio', { name: 'One pass', exact: true })).toBeDisabled();
     await expect(dialog.getByRole('radio', { name: 'Step by step', exact: true })).toBeChecked();
+    // The keyboard stays in the dialog after a refusal, and Escape closes the dialog and not Chat behind it.
+    await expect(dialog.getByRole('button', { name: 'Split again' })).toBeFocused();
+    await dialog.getByRole('heading').click();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(chat(page)).toBeVisible();
+    await button(page, 'Split again').click();
+    await expect(dialog.getByRole('radio', { name: 'Step by step', exact: true })).toBeChecked();
     options.frameless = true;
     await dialog.getByRole('button', { name: 'Split again' }).click();
     await expect(chat(page)).toContainText(/Splitting again stopped at “Finding the reel area”\..+The scene hasn’t changed\./, { timeout: 60_000 });
@@ -427,11 +435,20 @@ test('two splits with a 76-character name keep every bar control uncovered and 1
             ...(offline ? ['Retry'] : []), 'Tours', 'Sign out', /(Hide|Show) Chat/, /(Hide|Show) Inspector/]
           : ['Tools', ...(offline ? ['Retry'] : []), 'Tours', 'Sign out', /(Hide|Show) Chat/, /(Hide|Show) Inspector/];
         // Check with 12px less width to confirm >= 12px spare on Linux-wider fonts.
-        await page.setViewportSize({ width: width - 12, height: 720 });
-        if (width - 12 < 1100) await expect(page.locator('.workbench-tools summary')).toBeVisible();
-        expect(await page.locator('.workbench-bar').evaluate(n => n.scrollWidth - n.clientWidth), `spare 12px at ${width}px`).toBe(0);
-        await page.setViewportSize({ width, height: 720 });
-        if (width >= 1100) await expect(page.locator('.workbench-tools summary')).toHaveCount(0);
+        // At 1100px narrow the bar itself so it stays above the 1100px Tools-menu breakpoint.
+        if (width === 1100) {
+          await page.setViewportSize({ width, height: 720 });
+          await expect(page.locator('.workbench-tools summary')).toHaveCount(0);
+          await page.locator('.workbench-bar').evaluate((n, w) => { n.style.width = `${w}px`; }, width - 12);
+          expect(await page.locator('.workbench-bar').evaluate(n => n.scrollWidth - n.clientWidth), `spare 12px at ${width}px`).toBe(0);
+          await page.locator('.workbench-bar').evaluate(n => { n.style.width = ''; });
+        } else {
+          await page.setViewportSize({ width: width - 12, height: 720 });
+          if (width - 12 < 1100) await expect(page.locator('.workbench-tools summary')).toBeVisible();
+          expect(await page.locator('.workbench-bar').evaluate(n => n.scrollWidth - n.clientWidth), `spare 12px at ${width}px`).toBe(0);
+          await page.setViewportSize({ width, height: 720 });
+          if (width >= 1100) await expect(page.locator('.workbench-tools summary')).toHaveCount(0);
+        }
         for (const name of controls) {
           const control = name === 'Tools' ? page.locator('.workbench-tools summary') : page.locator('.workbench-bar').getByRole('button', { name, exact: true });
           await expect(control, `${name} in viewport at ${width}px`).toBeInViewport({ ratio: 1 });
