@@ -2101,6 +2101,9 @@ importers:
       '@slotbench/lint':
         specifier: workspace:*
         version: link:../lint
+      '@slotbench/motion':
+        specifier: workspace:*
+        version: link:../motion
       '@types/node':
         specifier: 24.19.5
         version: 24.19.5

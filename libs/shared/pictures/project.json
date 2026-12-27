@@ -41,7 +41,7 @@
       "dependsOn": ["^build"]
     },
     "test": {
-      "command": "vitest run && node --test routing.test.mjs motion-pack.test.mjs",
+      "command": "vitest run && node --test routing.test.mjs",
       "cache": true,
       "inputs": [
         "picturesCheck",

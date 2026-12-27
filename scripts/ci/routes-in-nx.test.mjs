@@ -260,7 +260,7 @@ const cases = {
     checks: {
       mechanaria: 'mechanaria-client,mechanaria-engine-frontend,mechanaria-studio,mechanaria-studio-preview',
       scenaria: 'scenaria,scenaria-libs',
-      other_projects: 'shared-motion,shared-scene',
+      other_projects: 'shared-motion,shared-pictures,shared-scene',
     },
     rust: false,
   },
@@ -323,7 +323,7 @@ const cases = {
   },
   'a workspace link in a shared library': {
     changes: lockfileChange((text) => addLink(text, 'libs/shared/scene', '../ui')),
-    runs: ['mechanaria', ...scenaria, 'other_projects'], checks: { other_projects: 'shared-motion,shared-scene' },
+    runs: ['mechanaria', ...scenaria, 'other_projects'], checks: { other_projects: 'shared-motion,shared-pictures,shared-scene' },
   },
   'a removed importer with workspace links and an already resolved dependency': {
     changes: lockfileChange((text) => text.replace(/^  apps\/mechanaria\/studio:\n(?: +[^\n]*\n)+/m, '')), runs: mechanaria,
@@ -482,7 +482,7 @@ const cases = {
   },
   'a push of the shared motion library': {
     event: 'push', changes: { 'libs/shared/motion/src/moment.ts': edit }, version: 'uncounted',
-    runs: ['other_projects'], checks: { other_projects: 'shared-motion' }, ships: false,
+    runs: ['other_projects'], checks: { other_projects: 'shared-motion,shared-pictures' }, ships: false,
   },
   "a push of the shared scene library's documents": {
     event: 'push', changes: { 'libs/shared/scene/README.md': edit }, version: 'uncounted', runs: [], ships: false,
