@@ -4,8 +4,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { readPicture, SplitProgress } from '../../../libs/scenaria/splits/index.ts';
 import { renderBuild } from '../worker/build.ts';
 import { creativeWorker } from '../worker/creative.ts';
-import { splitScene } from './split-model.ts';
-import { builtScene, checkSaved, near, splitSetup, splitSize as size, type SplitSetup } from './split-setup.ts';
+import { near, splitScene } from './split-model.ts';
+import { builtScene, checkSaved, splitSetup, splitSize as size, type SplitSetup } from './split-setup.ts';
 
 /** The scene with its Foreground hidden shows nothing of either object. */
 async function checkCleared(f: SplitSetup) {
@@ -60,4 +60,35 @@ void test('a scene with nothing in front has an empty Foreground, and still open
   assert.ok(pixels.every((value, i) => i % 4 < 3 || value === 0));
   const { rgba } = await renderBuild(f.store, builtScene(f)), spun = await renderBuild(f.store, builtScene(f), .5);
   assert.ok(!isDeepStrictEqual(rgba, spun.rgba));
+});
+
+for (const splitsFrame of [true, false]) {
+  void test(`reels that are only found with the objects still there are looked for once more, frame ${splitsFrame ? 'separated' : 'left too'}`, async t => {
+    const f = await splitSetup(t, { splitsFrame, leaves: [0, 1], needsObjects: true });
+    let uncleaned: string | undefined;
+    for (let i = 0; i < 24 && f.job().state !== 'completed'; i++) {
+      assert.ok(await f.turn(creativeWorker(f.db, f.root, { localMaterialRouting: true })), f.job().state);
+      const { stages, pictures } = SplitProgress.parse(f.job().checkpoint);
+      if (stages.length === 1) uncleaned = pictures!.bare;
+      // Only until the reels are found.
+      assert.equal(pictures?.before, stages.at(-1)?.stage === 'objects' ? uncleaned : undefined);
+    }
+    assert.deepEqual(f.stages(), ['splitImage', 'removeForeground', 'removeForeground', 'reelArea', 'reelArea', ...splitsFrame ? [] : ['removeFrame']]);
+    const asked = f.calls.flatMap(({ operation, seed }) => operation.kind === 'reelArea' ? [{ source: operation.sourceId, seed }] : []);
+    assert.equal(asked[1]!.source, uncleaned);
+    assert.notEqual(asked[0]!.source, uncleaned);
+    assert.equal(f.job().retries, 0);
+    await checkSaved(f);
+    await checkCleared(f);
+  });
+}
+
+void test('a second refusal stops the build, and a picture nothing was taken off is asked only once', async t => {
+  for (const [keepsObjects, times] of [[false, 2], [true, 1]] as const) {
+    const f = await splitSetup(t, { leaves: [0], frameless: true, keepsObjects });
+    await f.until(() => f.job().state === 'blocked');
+    assert.deepEqual(f.stages(), ['splitImage', 'removeForeground', ...Array.from({ length: times }, () => 'reelArea')]);
+    assert.match(f.said()!, /^Build stopped at “Finding the reel area”\. This concept has no clear reel area inside a frame\./);
+    assert.equal(f.scene().state, 'unbuilt');
+  }
 });

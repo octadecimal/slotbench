@@ -1467,6 +1467,46 @@ other way with the same row, view, kind, overlap and changed-pixel rules left
 and halos stayed at 55 screens. After seeing the comparison, the owner chose
 to keep the fixes on 26 December 2026.
 
+### Cleaner layers for Combined · 26 December 2026
+
+[Slice 8b](../plans/concept-layers.md#slice-8b-keep-copies-and-leftovers-out-of-the-layers)
+leaves copies out of the Foreground and takes off the named objects that the split
+left behind. The splits saved by Slices 5 and 7, and three splits of the owner's
+scene, were put together with the old and the new steps, at the same seed. The new
+removals and what follows them ran on the 12 GB card. The pictures stay private.
+
+| Saved set | Splits | Screens, before → after | Changed | Named objects whole and only in the Foreground |
+| --- | ---: | ---: | ---: | ---: |
+| Slice 5 | 30 | 21 → 21 | 15 | 24 → 39 of 42 |
+| Slice 7 | 12 | 5 → 5 | 5 | 4 → 10 of 10 |
+| The owner's scene | 3 | 3 → 3 | 3 | 1 → 6 of 6 |
+
+- No screen has a fault at rest, and all pass the reel rule at rest and mid-spin.
+- By eye, no copy is left and no real piece was dropped. The limit was set on
+  Slice 5 alone. There a copy leaves at least 96% of its place unchanged and a real
+  piece at most 61%. The largest share of a real piece in Slice 7 is 66%.
+- A removal gets the concept itself. With the picture without the foreground, one
+  removal painted a new candlestick where the split already had part of the old one.
+- The frame's own edit differs by seed. On the screen where it came out worst, four
+  seeds gave a frame of 0 to 39% of the picture before, and 30 to 35% after.
+- On one Slice 7 scene no reel area was found once its objects were off, but one was
+  found before that. So Combined then asks once more with the earlier picture.
+- Asking with the earlier picture first loses no screen either. But where an object
+  hangs over the opening, a gap stays in the reels behind it, up to 1.4% of the
+  picture.
+- **The frame's shadow** still moves with the frame. On 14 saved frame removals, a
+  strict rule for a darker surface with the same texture found almost none of it.
+  A looser one took part of the frame on two screens and still left most of it.
+
+What stays:
+
+- Something else on an object's side, such as a pillar or steam, counts as the
+  object. The object then stays in the background, on 2 of the Slice 5 screens.
+- An object that the split redrew by half is still there twice when it moves, on
+  one Slice 7 screen, as before.
+- An object that an edit took off can carry a light edge or some of the ground.
+- On one screen a faint light band shows behind the frame when the frame moves.
+
 ### Split builds in the app · 26 December 2026
 
 The first builds with [Slice 8](../plans/concept-layers.md#slice-8-build-scenes-from-the-concept),

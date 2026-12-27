@@ -5,8 +5,8 @@ import { findArtwork } from '../../../libs/scenaria/artwork/index.ts';
 import { checkReels } from '../../../libs/scenaria/scene/index.ts';
 import { readPicture } from '../../../libs/scenaria/splits/index.ts';
 import { renderBuild } from '../worker/build.ts';
-import { splitScene } from './split-model.ts';
-import { builtScene, checkSaved, near, splitSetup, splitSize as size } from './split-setup.ts';
+import { near, splitScene } from './split-model.ts';
+import { builtScene, checkSaved, splitSetup, splitSize as size } from './split-setup.ts';
 
 
 void test('Combined splits a confirmed concept into a scene that opens, looks like the concept and spins', async t => {

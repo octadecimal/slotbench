@@ -42,8 +42,11 @@ export type SplitModelOptions = {
   copies?: readonly number[];
   /** Asked to take an object off, the model gives the picture back. */
   keepsObjects?: boolean;
+  /** Finds the reels only while an object is still in the picture. */
+  needsObjects?: boolean;
 };
 
+export const near = (a: ArrayLike<number>, b: readonly number[], by = 8) => b.every((value, i) => Math.abs(a[i]! - value) <= by);
 const png = (rgba: Uint8Array, size: Dimensions) => sharp(rgba, { raw: { ...size, channels: 4 } }).png().toBuffer();
 const splitterSize = { width: 768, height: 448 };
 
@@ -72,7 +75,9 @@ export function splitModel(db: ReturnType<typeof openDatabase>, resolve: JobLaye
       const { width, height } = layer.size;
       const hues = { 'bright green': [0, 255, 0], 'bright magenta': [255, 0, 255], 'bright blue': [0, 80, 255], 'bright yellow': [255, 240, 0] };
       const key = hues[chooseKeyColor(source).name];
-      const painted = options.frameless ? source : paintSplit(layer.size, (x, y) => within(x, y, options.area ?? inner) ? key
+      const at = (x: number, y: number) => source.subarray((Math.floor(y * height) * width + Math.floor(x * width)) * 4);
+      const cleared = options.needsObjects && [[.15, .7], [.85, .8]].every(([x, y]) => near(at(x!, y!), base()(x!, y!)));
+      const painted = options.frameless || cleared ? source : paintSplit(layer.size, (x, y) => within(x, y, options.area ?? inner) ? key
         : [...source.subarray((Math.floor(y * height) * width + Math.floor(x * width)) * 4).subarray(0, 3)]);
       const { result, provenance } = await layer.finish(painted);
       return OperationResult.parse({ ...result, provider: 'synthetic', layer: { operation, processing: provenance.processing,

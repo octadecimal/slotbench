@@ -291,7 +291,8 @@ export async function runCandidate(arm: Exclude<Arm, 'today'>, run: RunJob, text
       state = splitState(assigned.split, concept, size);
     } else if (next.stage === 'reels') {
       // The model and the mix ask the same question of the same picture, so they share the answer until the mix takes something off.
-      const found = await findReels(run, `${arm === 'mix' && !removals ? 'model' : arm}-reels`, bare, size, seed);
+      let found = await findReels(run, `${arm === 'mix' && !removals ? 'model' : arm}-reels`, bare, size, seed);
+      if (!found.rgba && state.before) found = await findReels(run, 'model-reels', state.before, size, seed);
       if (!found.rgba || (!draw && (state.split.frame || arm === 'model'))) return { ...(found.rgba ? {} : found), bare, ...(rule && { rule }) };
       state = await applyStage(state, next.stage, concept, size, [picture(size, found.rgba)]);
     } else {

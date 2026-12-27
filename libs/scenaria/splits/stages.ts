@@ -18,6 +18,8 @@ export type SplitState = {
   bare: Rgba;
   /** Where the removals so far changed the picture, as 0 or 1. Step by step only. */
   gone?: Uint8Array | undefined;
+  /** `bare` before Combined took a named object off it, until the reel area is found. */
+  before?: Rgba | undefined;
   split: Split;
   /** Where the symbols may show. */
   reel?: Uint8Array | undefined;
@@ -44,6 +46,14 @@ export function planStages(method: SplitMethod, words: StageWords): StageRequest
 export function stagesLeft([finished, ...later]: readonly StageRequest[], { split }: SplitState) {
   const filled = finished?.stage === 'split' ? filledSides(split.foreground) : [];
   return later.filter(({ stage, side }) => stage === 'frame' ? !split.frame : !side || !filled.includes(side));
+}
+
+/**
+ * What to do instead when no reel area was found, or nothing. The clean picture goes first,
+ * because an object over the opening would leave a gap in the reels behind it.
+ */
+export function withoutReels([refused, ...later]: readonly StageRequest[], cleaned: boolean): StageRequest[] | undefined {
+  return cleaned && refused?.stage === 'reels' && refused.source === 'bare' ? [{ ...refused, source: 'before' }, ...later] : undefined;
 }
 
 export function startState(concept: Rgba, size: Dimensions): SplitState {
@@ -85,7 +95,7 @@ export async function applyStage(state: SplitState, stage: SplitStage, concept: 
     case 'objects': {
       if (!state.gone) {
         const left = removeLeftover(size, split, concept, first.pixels);
-        return left === split ? state : splitState(left, concept, size, true);
+        return left === split ? state : { ...splitState(left, concept, size, true), before: state.before ?? bare };
       }
       const next = applyRemoval(concept, size, { bare, foreground: state.gone }, first.pixels);
       return { bare: next.bare, gone: next.foreground,
@@ -93,7 +103,7 @@ export async function applyStage(state: SplitState, stage: SplitStage, concept: 
     }
     case 'reels': {
       const reel = first.pixels.filter((_, i) => i % 4 === 0);
-      return { ...state, reel, split: split.frame
+      return { ...state, before: undefined, reel, split: split.frame
         ? { ...split, carriesPanel: carriesPanel(picture(size, concept), split, reel) } : split };
     }
     case 'frame': {

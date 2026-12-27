@@ -19,7 +19,7 @@ import {
   isSplitPlan, pictureFiles, readState, saveSplit, saveState, splitMethodText, SplitProgress, splitStageText, stagePictures, type SavedSplit,
 } from '../../../libs/scenaria/splits/index.ts';
 import { assembleSplitScene, layerElement } from '../../../libs/scenaria/splits/scene.ts';
-import { applyStage, assembleLayers, planStages, stagesLeft, startState } from '../../../libs/scenaria/splits/stages.ts';
+import { applyStage, assembleLayers, planStages, stagesLeft, startState, withoutReels } from '../../../libs/scenaria/splits/stages.ts';
 import { layerSeed, readImage } from './build-art.ts';
 import { advance, authorized, publishStep, scope, type Guard } from './build-step.ts';
 import { readDirection } from './directions.ts';
@@ -60,7 +60,7 @@ function request(job: Job, plan: ApprovedBreakdown, progress: SplitProgress) {
   const workflow = workflows[kind]!;
   const input = { workflow, seed: layerSeed(job, `split-${stages.length}-${stage}`),
     operation: OperationInput.shape.operation.parse({
-      kind, sourceId: source === 'bare' ? pictures?.bare ?? plan.conceptId : plan.conceptId, dimensions: plan.source,
+      kind, sourceId: (source !== 'concept' && pictures?.[source]) || plan.conceptId, dimensions: plan.source,
       ...(prompt !== undefined && { prompt }),
     }) };
   // Never begin a split that can't finish.
@@ -254,6 +254,11 @@ export function splitHandler(db: Database, root: string, guard: Guard, allowed: 
         if (next) publishResult(tx, projectId, id, { kind: 'splitStage', stage: next.stage,
           pictures: stagePictures(saved.progress, approval.conceptId) });
       });
+    },
+    refused(job) {
+      const progress = SplitProgress.parse(job.checkpoint);
+      const planned = withoutReels(progress.planned ?? [], progress.pictures?.before !== undefined);
+      return planned && advance({ ...progress, planned }, job.progress);
     },
     canPublish(tx, job) {
       if (!authorized(tx, job, guard)) return false;

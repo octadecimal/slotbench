@@ -15,7 +15,7 @@ type Store = Pick<ReturnType<typeof artworkStore>, 'read'>;
 
 /** The pictures of a `SplitState`, by the ID of their saved file. */
 const StatePictures = z.strictObject({
-  bare: Id, gone: Id.exactOptional(), foreground: Id, background: Id,
+  bare: Id, gone: Id.exactOptional(), before: Id.exactOptional(), foreground: Id, background: Id,
   frame: z.strictObject({ coverage: Id, fill: Id }).exactOptional(), carriesPanel: z.boolean().exactOptional(), reel: Id.exactOptional(),
 });
 type StatePictures = z.infer<typeof StatePictures>;
@@ -27,7 +27,7 @@ type StageKind = z.infer<typeof StageKind>;
 export const StageRequest = z.strictObject({
   stage: SplitStage, kind: StageKind,
   /** The picture the model gets. */
-  source: z.enum(['concept', 'bare']),
+  source: z.enum(['concept', 'bare', 'before']),
   prompt: z.string().exactOptional(),
   /** Where Combined takes an object off, unless the split already did. */
   side: z.enum(['left', 'right']).exactOptional(),
@@ -116,10 +116,10 @@ export function pictureFiles(saved: Iterable<readonly [string, Picture]> = []) {
 }
 type PictureFiles = ReturnType<typeof pictureFiles>;
 
-export function saveState({ bare, gone, split, reel }: SplitState, size: Dimensions, files: PictureFiles): StatePictures {
+export function saveState({ bare, gone, before, split, reel }: SplitState, size: Dimensions, files: PictureFiles): StatePictures {
   const whole = (pixels: Uint8Array) => files.save({ ...size, pixels });
   return {
-    bare: whole(bare), ...(gone && { gone: whole(gone) }),
+    bare: whole(bare), ...(gone && { gone: whole(gone) }), ...(before && { before: whole(before) }),
     foreground: files.save(split.foreground), background: files.save(split.background),
     ...(split.frame && { frame: { coverage: files.save(split.frame.coverage), fill: files.save(split.frame.fill) } }),
     ...(split.carriesPanel !== undefined && { carriesPanel: split.carriesPanel }), ...(reel && { reel: whole(reel) }),
@@ -129,12 +129,13 @@ export function saveState({ bare, gone, split, reel }: SplitState, size: Dimensi
 /** The state again, with the pictures it was read from by ID. */
 export async function readState(store: Store, project: string, saved: StatePictures) {
   const pictures = new Map<string, Picture>();
-  for (const id of [saved.bare, saved.gone, saved.foreground, saved.background, saved.frame?.coverage, saved.frame?.fill, saved.reel]) {
+  for (const id of [saved.bare, saved.gone, saved.before, saved.foreground, saved.background, saved.frame?.coverage, saved.frame?.fill, saved.reel]) {
     if (id && !pictures.has(id)) pictures.set(id, await readPicture(store, project, id));
   }
   const at = (id: string) => pictures.get(id)!;
   const state: SplitState = {
-    bare: at(saved.bare).pixels, ...(saved.gone && { gone: at(saved.gone).pixels }), ...(saved.reel && { reel: at(saved.reel).pixels }),
+    bare: at(saved.bare).pixels, ...(saved.gone && { gone: at(saved.gone).pixels }),
+    ...(saved.before && { before: at(saved.before).pixels }), ...(saved.reel && { reel: at(saved.reel).pixels }),
     split: { foreground: at(saved.foreground), background: at(saved.background), carriesPanel: saved.carriesPanel,
       ...(saved.frame && { frame: { coverage: at(saved.frame.coverage), fill: at(saved.frame.fill) } }) },
   };

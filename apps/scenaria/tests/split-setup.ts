@@ -61,8 +61,6 @@ export function builtScene(f: SplitSetup): BuiltScene {
   return scene;
 }
 
-export const near = (a: ArrayLike<number>, b: readonly number[], by = 8) => b.every((value, i) => Math.abs(a[i]! - value) <= by);
-
 /** The saved split gives exactly the layers the scene shows. */
 export async function checkSaved(f: SplitSetup) {
   const { result } = f.view();
