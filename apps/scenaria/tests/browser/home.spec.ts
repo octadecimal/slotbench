@@ -1801,8 +1801,9 @@ test('phone home keeps caption beside Generate concept on at most two lines with
 });
 
 test('home shows 3 skeleton rows without icons while loading, empty state, and wraps 64+ char names from 1440 to 320px', async ({ page }) => {
+  const list = Promise.withResolvers<void>();
   await page.route('**/projects', async route => {
-    await new Promise(resolve => setTimeout(resolve, 450));
+    await list.promise;
     await route.fulfill({ json: [] });
   });
   await page.goto(url);
@@ -1810,6 +1811,7 @@ test('home shows 3 skeleton rows without icons while loading, empty state, and w
   await expect(page.getByRole('status')).toHaveText('Connecting to Scenaria…');
   await expect(page.locator('.ui-skeleton-row')).toHaveCount(3);
   await expect(page.locator('.ui-skeleton-icon')).toHaveCount(0);
+  list.resolve();
   await expect(page.locator('.ui-empty[data-align="start"]')).toBeVisible();
   await expect(page.getByText('Your first project will appear here.')).toBeVisible();
 
