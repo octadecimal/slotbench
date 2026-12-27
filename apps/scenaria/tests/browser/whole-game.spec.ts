@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { composite, drawScene } from '../../../../libs/scenaria/scene/index.ts';
+import { composite, coveragePicture, drawScene, pixelAt } from '../../../../libs/scenaria/scene/index.ts';
 import { scene, syntheticImages } from '../../../../libs/scenaria/testing/index.ts';
 import { slotImages, slotPictures, slotScene, slotSize } from '../slot-fixture.ts';
 import { bundleRenderer, loadWholeGameFixture } from './whole-game-page.ts';
@@ -15,40 +15,73 @@ test.beforeEach(async ({ page }) => {
   await page.addScriptTag({ content: bundle });
 });
 
-function nearOuterEdge(sprites: ReturnType<typeof drawScene>['sprites'], x: number, y: number) {
+function distToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number) {
+  const abx = bx - ax;
+  const aby = by - ay;
+  const lenSq = abx * abx + aby * aby;
+  if (!lenSq) return Math.hypot(px - ax, py - ay);
+  const t = Math.max(0, Math.min(1, ((px - ax) * abx + (py - ay) * aby) / lenSq));
+  return Math.hypot(px - (ax + t * abx), py - (ay + t * aby));
+}
+
+function nearOuterEdge(
+  sprites: ReturnType<typeof drawScene>['sprites'],
+  x: number,
+  y: number,
+  size?: { width: number; height: number },
+  images?: ReadonlyMap<string, Uint8Array>,
+  covCache?: Map<string, Uint8Array>,
+) {
   const px = x + 0.5;
   const py = y + 0.5;
   const eps = 1 / 16 + 1e-9;
   for (const s of sprites) {
+    if (!s.opacity) continue;
+    if (s.clip && size && images) {
+      const key = JSON.stringify(s.clip);
+      let cov = covCache?.get(key);
+      if (!cov) {
+        cov = coveragePicture(s.clip, size, images);
+        covCache?.set(key, cov);
+      }
+      if (!cov[(y * size.width + x) * 4]) continue;
+    }
     const m = s.transform;
-    const det = m.a * m.d - m.b * m.c;
-    if (!det) continue;
-    const dx = px - m.tx;
-    const dy = py - m.ty;
-    const u = (m.d * dx - m.c * dy) / det;
-    const v = (m.a * dy - m.b * dx) / det;
-    const scaleU = Math.abs(det) / Math.hypot(m.c, m.d);
-    const scaleV = Math.abs(det) / Math.hypot(m.a, m.b);
-    const padU = eps / scaleU;
-    const padV = eps / scaleV;
-    if (u < -padU || u > s.size.width + padU || v < -padV || v > s.size.height + padV) continue;
-    const dist = Math.min(
-      Math.abs(u) * scaleU,
-      Math.abs(u - s.size.width) * scaleU,
-      Math.abs(v) * scaleV,
-      Math.abs(v - s.size.height) * scaleV,
-    );
-    if (dist <= eps) return true;
+    const w = s.size.width;
+    const h = s.size.height;
+    const x00 = m.tx;
+    const y00 = m.ty;
+    const x10 = m.tx + m.a * w;
+    const y10 = m.ty + m.b * w;
+    const x11 = x10 + m.c * h;
+    const y11 = y10 + m.d * h;
+    const x01 = m.tx + m.c * h;
+    const y01 = m.ty + m.d * h;
+    if (
+      distToSegment(px, py, x00, y00, x10, y10) <= eps ||
+      distToSegment(px, py, x10, y10, x11, y11) <= eps ||
+      distToSegment(px, py, x11, y11, x01, y01) <= eps ||
+      distToSegment(px, py, x01, y01, x00, y00) <= eps
+    ) {
+      return true;
+    }
   }
   return false;
 }
 
-function diffStats(actual: readonly number[], expected: Uint8Array, size: { width: number; height: number }, sprites: ReturnType<typeof drawScene>['sprites']) {
+function diffStats(
+  actual: readonly number[],
+  expected: Uint8Array,
+  size: { width: number; height: number },
+  sprites: ReturnType<typeof drawScene>['sprites'],
+  images?: ReadonlyMap<string, Uint8Array>,
+) {
   let maxDiff = 0;
   let interiorMaxDiff = 0;
   let edgePixels = 0;
   let totalDiff = 0;
   let count = 0;
+  const covCache = new Map<string, Uint8Array>();
   for (let y = 0; y < size.height; y++) {
     for (let x = 0; x < size.width; x++) {
       const i = (y * size.width + x) * 4;
@@ -60,7 +93,7 @@ function diffStats(actual: readonly number[], expected: Uint8Array, size: { widt
         count++;
       }
       if (pMax > maxDiff) maxDiff = pMax;
-      if (nearOuterEdge(sprites, x, y)) edgePixels++;
+      if (nearOuterEdge(sprites, x, y, size, images, covCache)) edgePixels++;
       else if (pMax > interiorMaxDiff) interiorMaxDiff = pMax;
     }
   }
@@ -114,7 +147,7 @@ test('browser and worker agree within limits across both layouts, both looks, fi
     const size = c.layout === 'portrait' ? c.d.layouts.portrait!.size : c.d.layouts.landscape.size;
     expect([width, height]).toEqual([size.width, size.height]);
     const worker = composite(size, drawn.sprites, rawImages, drawn.smooth);
-    const { maxDiff, interiorMaxDiff, edgePixels, meanDiff } = diffStats(pixels, worker, size, drawn.sprites);
+    const { maxDiff, interiorMaxDiff, edgePixels, meanDiff } = diffStats(pixels, worker, size, drawn.sprites, rawImages);
     console.log(`whole-game ${c.name} ${c.layout}/${c.look ?? 'normal'} offset=${c.offset}: interiorMax=${interiorMaxDiff}, max=${maxDiff}, edgePixels=${edgePixels}, mean=${meanDiff.toFixed(4)}`);
     expect(interiorMaxDiff).toBeLessThanOrEqual(8);
     expect(meanDiff).toBeLessThanOrEqual(1);
@@ -152,6 +185,16 @@ test('portrait spin at three offsets, scaled mask soft edge, and shadow outside 
   expect(result.spins[1]).not.toEqual(result.spins[2]);
   // Outside scaled portrait mask opening (x=15, y=100) must have alpha 0.
   expect(result.reelsOnly[(100 * 180 + 15) * 4 + 3]).toBe(0);
+  // Soft edge of scaled portrait mask must blend coverage (and fail if rounded to 0 or 1).
+  for (const { x, y, expected } of [
+    { x: 45, y: 123, expected: 119 },
+    { x: 127, y: 98, expected: 85 },
+    { x: 44, y: 98, expected: 35 },
+    { x: 126, y: 99, expected: 170 },
+  ]) {
+    const actual = result.reelsOnly[(y * 180 + x) * 4 + 3]!;
+    expect(Math.abs(actual - expected)).toBeLessThanOrEqual(8);
+  }
 });
 
 test('a 300px symbol in a small cell on a light ground has no dark edge in WebGL', async ({ page }) => {
@@ -269,7 +312,7 @@ test('odd-sized pictures (63x65, 1x17, 65x15) agree between browser and worker w
 
   const drawn = drawScene(base);
   const worker = composite(base.layouts.landscape.size, drawn.sprites, imgs, drawn.smooth);
-  const { interiorMaxDiff, meanDiff } = diffStats(pixels, worker, base.layouts.landscape.size, drawn.sprites);
+  const { interiorMaxDiff, meanDiff } = diffStats(pixels, worker, base.layouts.landscape.size, drawn.sprites, imgs);
   console.log(`odd sizes: interiorMax=${interiorMaxDiff}, mean=${meanDiff.toFixed(4)}`);
   expect(interiorMaxDiff).toBeLessThanOrEqual(8);
   expect(meanDiff).toBeLessThanOrEqual(1);
@@ -436,4 +479,110 @@ test('measure one drag frame in whole-game and in a scene of today', async ({ pa
   expect(timings.wholeGameReelsMs).toBeGreaterThan(0);
   expect(timings.wholeGameHostMs).toBeGreaterThan(0);
   expect(timings.todayReelsMs).toBeGreaterThan(0);
+});
+
+test('nearOuterEdge helper checks real segment distance, opacity, and mask coverage', async () => {
+  // A rectangle starting at (5.55, 5.55) has distance hypot(0.05, 0.05) > 1/16 from pixel center (5.5, 5.5).
+  const rectSprite = {
+    elementId: 'rect',
+    kind: 'artwork' as const,
+    imageId: 'rect-1',
+    size: { width: 10, height: 10 },
+    transform: { a: 1, b: 0, c: 0, d: 1, tx: 5.55, ty: 5.55 },
+    opacity: 1,
+    tint: '#ffffff',
+  };
+  expect(nearOuterEdge([rectSprite], 5, 5)).toBe(false);
+
+  // At portrait rest, an error of 128 at (29, 59) (where symbolShadow is hidden by mask) must be reported in interiorMaxDiff.
+  const { doc, rawImages } = await loadWholeGameFixture();
+  const drawn = drawScene(doc, 0, { layout: 'portrait' });
+  const size = doc.layouts.portrait!.size;
+  const worker = composite(size, drawn.sprites, rawImages, drawn.smooth);
+  const actual = Array.from(worker);
+  actual[(59 * size.width + 29) * 4] = (actual[(59 * size.width + 29) * 4]! + 128) % 256;
+  const stats = diffStats(actual, worker, size, drawn.sprites, rawImages);
+  expect(stats.interiorMaxDiff).toBe(128);
+});
+
+test('picking in scenes of today matches the released pixelAt rule with and without a mask, at rest and at 0.35', async ({ page }) => {
+  const base = scene();
+  base.layouts.landscape.placements.frame!.visible = false;
+  base.layouts.landscape.placements.left!.visible = false;
+  base.layouts.landscape.placements.right!.visible = false;
+  base.layouts.landscape.placements.reels = {
+    ...base.layouts.landscape.placements.reels!,
+    position: { x: 0.5, y: 0 },
+    scaleX: 0.9,
+    scaleY: 0.9,
+  };
+  const masked = structuredClone(base);
+  masked.grid.maskId = 'rect-mask';
+  const imgs = syntheticImages();
+  const maskBuf = new Uint8Array(320 * 180 * 4);
+  for (let i = 3; i < maskBuf.length; i += 4) maskBuf[i] = 255;
+  for (let y = 25; y < 155; y++) {
+    for (let x = 58; x < 264; x++) {
+      const i = (y * 320 + x) * 4;
+      maskBuf[i] = 255; maskBuf[i + 1] = 255; maskBuf[i + 2] = 255;
+    }
+  }
+  imgs.set('rect-mask', maskBuf);
+  const serImgs = Object.fromEntries(Array.from(imgs.entries(), ([k, v]) => [k, Array.from(v)]));
+
+  const cases = [
+    { name: 'unmasked-0', doc: base, offset: 0, hasMask: false },
+    { name: 'unmasked-0.35', doc: base, offset: 0.35, hasMask: false },
+    { name: 'masked-0', doc: masked, offset: 0, hasMask: true },
+    { name: 'masked-0.35', doc: masked, offset: 0.35, hasMask: true },
+  ];
+
+  const actualHits = await page.evaluate(async ({ cases, serImgs }) => {
+    const canvas = document.createElement('canvas');
+    const renderer = await SceneRenderer.createSceneRenderer(canvas);
+    const map = new Map(Object.entries(serImgs).map(([k, v]) => [k, Uint8Array.from(v)]));
+    try {
+      return cases.map(c => {
+        const { hitTest } = renderer.render(SceneRenderer.sceneView(c.doc, undefined, c.offset), map);
+        const hits: string[] = [];
+        for (let y = 0; y < 180; y++) {
+          for (let x = 0; x < 320; x++) {
+            hits.push(hitTest({ x, y }).join(','));
+          }
+        }
+        return hits;
+      });
+    } finally {
+      renderer.destroy();
+    }
+  }, { cases, serImgs });
+
+  for (const [ci, c] of cases.entries()) {
+    const view = drawScene(c.doc, c.offset);
+    const reelLocators = view.sprites
+      .filter(s => s.kind === 'reels')
+      .map(s => ({ size: s.size, locate: pixelAt(s.transform) }));
+    const clip = view.sprites.find(s => s.clip)?.clip;
+    const cov = clip ? coveragePicture(clip, { width: 320, height: 180 }, imgs) : undefined;
+    const got = actualHits[ci]!;
+    let diffs = 0;
+    const sampleDiffs: { x: number; y: number; got: string; expected: string }[] = [];
+    for (let y = 0; y < 180; y++) {
+      for (let x = 0; x < 320; x++) {
+        const point = { x: x + 0.5, y: y + 0.5 };
+        const inSprite = reelLocators.some(({ size, locate }) => {
+          const { u, v } = locate(point);
+          return u >= 0 && v >= 0 && u < size.width && v < size.height;
+        });
+        const shown = !cov || cov[(y * 320 + x) * 4]! > 0;
+        const expected = inSprite && shown ? 'reels' : 'plate';
+        const actual = got[y * 320 + x]!;
+        if (actual !== expected) {
+          diffs++;
+          if (sampleDiffs.length < 5) sampleDiffs.push({ x, y, got: actual, expected });
+        }
+      }
+    }
+    expect(diffs, `${c.name} diffs: ${JSON.stringify(sampleDiffs)}`).toBe(0);
+  }
 });

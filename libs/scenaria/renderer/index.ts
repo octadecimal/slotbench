@@ -86,7 +86,7 @@ function buildLayer(view: View, images: Images, texture: TextureLookup,
       continue;
     }
     const shown = coverage;
-    if (view.cells) {
+    if (smooth && view.cells) {
       if (reelsHitAdded) continue;
       reelsHitAdded = true;
       const cellTests = (shown ? view.cells.filter(c => c.row === 0) : view.cells)

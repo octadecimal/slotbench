@@ -6,7 +6,7 @@ import sharp from 'sharp';
 import { z } from 'zod';
 import { BuiltScene } from '../../../libs/scenaria/contracts/index.ts';
 import { sceneView } from '../../../libs/scenaria/renderer/views.ts';
-import { checkReels, composite, drawScene, provisionalSymbols } from '../../../libs/scenaria/scene/index.ts';
+import { checkReels, composite, coveragePicture, drawScene, provisionalSymbols } from '../../../libs/scenaria/scene/index.ts';
 import { scene, syntheticImages } from '../../../libs/scenaria/testing/index.ts';
 import { renderBuild } from '../worker/build-art.ts';
 import { slotMask, slotScene, slotSize } from './slot-fixture.ts';
@@ -94,20 +94,30 @@ void test('portrait layout scales the soft reel mask edge, keeps shadows outside
   const idx = (135 * landSize.width + 225) * 4;
   assert.notEqual(withSh[idx], noSh[idx]);
 
-  // Verify portrait scaled mask soft edge has intermediate coverage (neither 0 nor 255) and matches expected blend.
+  // Verify portrait scaled mask soft edge matches expected coverage * unmasked alpha (and fails if coverage is rounded).
   const reelsOnly = sceneView(doc, 'reels', 0, { layout: 'portrait' });
   const reelsRgba = composite(portSize, reelsOnly.sprites, images, true);
+  const unmaskedSprites = reelsOnly.sprites.map(s => {
+    const copy = { ...s };
+    delete copy.clip;
+    return copy;
+  });
+  const noMaskRgba = composite(portSize, unmaskedSprites, images, true);
+  const maskCov = coveragePicture(reelsOnly.sprites.find(s => s.clip)!.clip!, portSize, images);
   // Outside the opening (x=15, y=100) alpha must be 0.
   assert.equal(reelsRgba[(100 * portSize.width + 15) * 4 + 3], 0);
-  // At (x=25, y=105), inside the scaled window edge where mask coverage is 85/255 or 170/255 (strictly between 0 and 255).
-  let softPixels = 0;
-  for (let y = 95; y < 130; y++) {
-    for (let x = 22; x < 70; x++) {
-      const a = reelsRgba[(y * portSize.width + x) * 4 + 3]!;
-      if (a > 0 && a < 255) softPixels++;
-    }
+  for (const { x, y, unmaskedAlpha, coverage, expected } of [
+    { x: 45, y: 123, unmaskedAlpha: 179, coverage: 170, expected: 119 },
+    { x: 127, y: 98, unmaskedAlpha: 255, coverage: 85, expected: 85 },
+    { x: 44, y: 98, unmaskedAlpha: 106, coverage: 85, expected: 35 },
+    { x: 126, y: 99, unmaskedAlpha: 255, coverage: 170, expected: 170 },
+  ]) {
+    const idx = (y * portSize.width + x) * 4;
+    assert.equal(noMaskRgba[idx + 3], unmaskedAlpha, `unmasked alpha at (${x}, ${y})`);
+    assert.equal(maskCov[idx], coverage, `mask coverage at (${x}, ${y})`);
+    const actual = reelsRgba[idx + 3]!;
+    assert.ok(Math.abs(actual - expected) <= 1, `masked alpha at (${x}, ${y}): got ${actual}, expected ${expected}±1`);
   }
-  assert.ok(softPixels > 0, 'expected intermediate alpha pixels along scaled portrait mask edge');
 });
 
 void test('a 300px symbol drawn in a small cell on a light ground has its center color, blended edge, and no dark halo', () => {
@@ -176,27 +186,35 @@ void test('checkReels gives the same answer for listed symbols (including dot id
   assert.equal(today.passes, true);
   assert.equal(today.fits, true);
 
-  // Passing sprites from drawScene of a whole-game scene (with stored symbols of non-32x32 size and symbolShadow) works.
+  // Whole-game grid gives the exact same result as the same grid of built-in shapes, at rest and at 0.25.
   const { doc } = await loadWholeGame();
   const landSize = doc.layouts.landscape.size;
   const { data: maskRgba } = await sharp(fixturePath('whole-game/reel-mask.png')).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   const wgMask = new Uint8Array(landSize.width * landSize.height);
   for (let i = 0; i < wgMask.length; i++) wgMask[i] = maskRgba[i * 4]!;
-  const wgSprites = drawScene(doc, 0.25).sprites.filter(s => s.kind === 'reels' || s.kind === 'symbolShadow');
-  const wgResult = checkReels({ grid: doc.grid, size: landSize, mask: wgMask, offset: 0.25, sprites: wgSprites });
-  assert.equal(wgResult.outside, 0);
-  // Also verify full-cell stored sprites pass checkReels when all symbols match cell size.
-  const fullDoc = structuredClone(doc);
-  delete fullDoc.grid.symbolScale;
-  const dotVariant = fullDoc.variants.find(v => v.id === 'sym-dot-1')!;
-  dotVariant.crop = {
-    source: { width: 50, height: 36 }, region: { x: 0, y: 0, width: 50, height: 36 }, output: { width: 50, height: 36 },
+  const wgBuiltinGrid = {
+    ...doc.grid,
+    symbols: Array.from({ length: doc.grid.symbols.length }, () => provisionalSymbols[0]!),
   };
-  dotVariant.pivot = { x: 25, y: 18 };
-  fullDoc.grid.symbols = Array.from({ length: 9 }, () => 'sym.dot');
-  const fullSprites = drawScene(fullDoc, 0).sprites.filter(s => s.kind === 'reels' || s.kind === 'symbolShadow');
-  const fullResult = checkReels({ grid: fullDoc.grid, size: landSize, mask: wgMask, offset: 0, sprites: fullSprites });
-  assert.equal(fullResult.uncovered, 0);
-  assert.equal(fullResult.outside, 0);
-  assert.equal(fullResult.passes, true);
+  for (const offset of [0, 0.25]) {
+    assert.deepEqual(
+      checkReels({ grid: doc.grid, size: landSize, mask: wgMask, offset }),
+      checkReels({ grid: wgBuiltinGrid, size: landSize, mask: wgMask, offset }),
+    );
+  }
+
+  // Passing stored symbol sprites or symbolShadow sprites to checkReels throws RangeError.
+  const wgSprites = drawScene(doc, 0).sprites;
+  const storedSprite = wgSprites.find(s => s.kind === 'reels' && s.stored);
+  const shadowSprite = wgSprites.find(s => s.kind === 'symbolShadow');
+  assert.ok(storedSprite);
+  assert.ok(shadowSprite);
+  assert.throws(
+    () => checkReels({ grid: doc.grid, size: landSize, mask: wgMask, offset: 0, sprites: [storedSprite] }),
+    RangeError,
+  );
+  assert.throws(
+    () => checkReels({ grid: doc.grid, size: landSize, mask: wgMask, offset: 0, sprites: [shadowSprite] }),
+    RangeError,
+  );
 });
