@@ -278,6 +278,7 @@ export async function newProjectFromConcept(
   ownerId: string,
   sourceProjectId: string,
   { requestId, conceptId }: z.infer<typeof ConceptProject>,
+  authorize?: (tx: Transaction) => void,
 ): Promise<StartedConcept> {
   const prepared = db.read(tx => {
     const sourceProject = ownedProject(tx, ownerId, sourceProjectId);
@@ -339,6 +340,7 @@ export async function newProjectFromConcept(
     derivatives: [],
   };
   return store.publish(newProjectId, record, [{ id: newConceptId, bytes: file.bytes }], tx => {
+    authorize?.(tx);
     if (!ownedProject(tx, ownerId, sourceProjectId)) throw new MissingReference();
     const { project, created } = createProject(tx, ownerId, { name, requestId }, newProjectId);
     if (!created) throw new RequestConflict();

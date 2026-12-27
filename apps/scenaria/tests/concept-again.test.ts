@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { copyFile, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import fsPromises from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -227,6 +228,34 @@ void test('denies unauthenticated, cross-account, and split-disabled requests wi
   });
   assert.equal(refused.statusCode, 400);
   assert.deepEqual(await readdir(f.artworkRoot), beforeFiles);
+  assert.equal(f.worker.read(tx => listProjects(tx, f.owner)).length, 1);
+});
+
+void test('session revocation during staging aborts with 401 and publishes no project', async t => {
+  const f = await setup(t, true);
+  const row = f.worker.read(tx => tx.get('SELECT batch, slot FROM artwork_files WHERE project = ? AND id = ?',
+    f.source.projectId, f.conceptId))!;
+  const filePath = join(f.artworkRoot, String(row.batch), String(row.slot));
+  const originalReadFile = fsPromises.readFile;
+  let revoked = false;
+  Reflect.set(fsPromises, 'readFile', async (
+    path: Parameters<typeof originalReadFile>[0],
+    options?: Parameters<typeof originalReadFile>[1],
+  ) => {
+    const result = options === undefined ? await originalReadFile(path) : await originalReadFile(path, options);
+    if (!revoked && path === filePath) {
+      revoked = true;
+      f.worker.write(tx => tx.run('DELETE FROM sessions'));
+    }
+    return result;
+  });
+  t.after(() => { Reflect.set(fsPromises, 'readFile', originalReadFile); });
+
+  const response = await f.request(`/projects/${f.source.projectId}/concepts/project`, {
+    requestId: 'revoked-during-stage', conceptId: f.conceptId,
+  });
+  assert.equal(revoked, true);
+  assert.equal(response.statusCode, 401);
   assert.equal(f.worker.read(tx => listProjects(tx, f.owner)).length, 1);
 });
 

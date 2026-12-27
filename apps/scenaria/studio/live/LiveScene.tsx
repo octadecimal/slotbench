@@ -1134,9 +1134,10 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
         setPending(true);
         fail('');
         void onNewProject(conceptId).catch(err => {
+          setPending(false);
           if (denied(err)) expire();
           else fail(err instanceof BuildRefused ? err.message : 'Could not create a new project. Try again.');
-        }).finally(() => setPending(false));
+        });
       }}>New project from this concept</Button>}</div>
       {!account.generationDisabled && snapshot.jobs.filter(job => job.state === 'blocked' && !job.comparisonId).map(job =>
         <Blocked key={job.id} document={document} jobId={job.id} jobs={snapshot.jobs}

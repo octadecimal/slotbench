@@ -132,15 +132,44 @@ test('shows server 400 refusal reason on both pages and deduplicates rapid secon
     await page.unroute(/\/project\//);
     expect(requestIds).toHaveLength(1);
 
-    // Build scene and verify 400 refusal reason on finished scene too.
+    // Build scene and verify 400 refusal reason, 14px inset, recovery, and delayed second click on finished scene too.
     await button(page, 'Build Scene').first().click();
     await page.getByRole('radio', { name: 'Combined', exact: true }).check();
     await button(page, 'Confirm build').click();
     await expect(chat(page)).toContainText('Scene ready for editing.', { timeout: 60_000 });
+
+    const sceneBtn = button(page, 'New project from this concept');
+    const [infoBox, btnBox] = await Promise.all([
+      page.locator('.conversation-project .project-info > strong').boundingBox(),
+      sceneBtn.boundingBox(),
+    ]);
+    expect(infoBox && btnBox && Math.abs(btnBox.x - infoBox.x) <= 1).toBe(true);
+
     fail400 = true;
-    await button(page, 'New project from this concept').click();
+    await sceneBtn.click();
     await expect(page.getByText('A saved picture is missing or damaged.')).toBeVisible();
     await expect(page.getByText(/Job API returned 400/)).toHaveCount(0);
+    await expect(sceneBtn).toBeEnabled();
+
+    fail400 = false;
+    requestIds.length = 0;
+    const sceneUrl = page.url();
+    let releaseSceneNav!: () => void;
+    const sceneNavHeld = new Promise<void>(resolve => { releaseSceneNav = resolve; });
+    await page.route(/\/project\//, async route => {
+      if (route.request().isNavigationRequest() && route.request().url() !== sceneUrl) {
+        await sceneNavHeld;
+      }
+      await route.continue();
+    });
+    await sceneBtn.click();
+    await expect.poll(() => requestIds.length).toBe(1);
+    await expect(sceneBtn).toBeDisabled();
+    await sceneBtn.click({ force: true, noWaitAfter: true });
+    releaseSceneNav();
+    await page.waitForURL(url => url.href !== sceneUrl);
+    await page.unroute(/\/project\//);
+    expect(requestIds).toHaveLength(1);
   } finally {
     await stack.close();
   }

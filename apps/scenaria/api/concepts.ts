@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Controller, Get, NotFoundException, Param, Post, Req } from '@nestjs/common';
+import { BadRequestException, ConflictException, Controller, Get, NotFoundException, Param, Post, Req, UnauthorizedException } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import { artworkStore, DamagedFile, UnknownFile } from '../../../libs/scenaria/artwork/index.ts';
 import { concepts, confirm, editPlan, newProjectFromConcept, NoFrameRailSpace, saveDraft, SplitRefused, startConcept } from '../../../libs/scenaria/concepts/index.ts';
@@ -113,7 +113,11 @@ export function conceptController(
         try { await existing.promise; } catch { /* Previous attempt failed; re-check before starting. */ }
         existing = inflight.get(key);
       }
-      const task = newProjectFromConcept(db, store, account.id, id, input);
+      const task = newProjectFromConcept(db, store, account.id, id, input, tx => {
+        const current = requireAccount(tx, req);
+        if (current.id !== account.id) throw new UnauthorizedException();
+        if (!canSplit(current.username)) throw new SplitRefused('This app can’t split a concept into layers.');
+      });
       inflight.set(key, { sourceProjectId: id, conceptId: input.conceptId, promise: task });
       try {
         return await run(task);
