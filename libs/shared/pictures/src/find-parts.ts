@@ -1,6 +1,8 @@
 import {
+  backgroundRemovalRequirements,
   defineImageHostJob,
   ImageHostError,
+  removeBackground,
   type ImageHost,
   type ImageHostGraph,
   type ImageHostGraphNode,
@@ -12,12 +14,14 @@ import {
 } from "@slotbench/image-host";
 import { z } from "zod";
 import {
+  assertMaskPicture,
   assertRgbaPicture,
   assertValidSize,
   DEFAULT_MAX_FILE_BYTES,
   encodeModelPngOnBackdrop,
   ensureHostDependencies,
   type JobMetadata,
+  type MaskPicture,
   type PixelPicture,
   type Point,
 } from "./types.js";
@@ -97,31 +101,30 @@ export interface FindPartsInput {
   readonly sideConvention?: PartSideConvention;
   readonly threshold?: number;
   readonly refineIterations?: number;
-  readonly foregroundAlpha?: Uint8Array;
+  readonly foregroundMask?: MaskPicture;
   readonly prefix?: string;
   readonly maxFileBytes?: number;
   readonly timeoutMs?: number;
 }
 
+export type PartState = "found" | "unclear" | "missing";
+
 export interface PartMaskReport {
   readonly name: string;
+  readonly state: PartState;
   readonly rawArea: number;
-  readonly foregroundArea: number;
-  readonly ownedArea: number;
-  readonly found: boolean;
-  readonly mask: Uint8Array;
+  readonly claimedArea: number;
+  readonly exclusiveArea: number;
+  readonly claimedMask: Uint8Array;
+  readonly exclusiveMask: Uint8Array;
 }
 
-export interface SameAreaPair {
+export interface PartOverlap {
   readonly parts: readonly [string, string];
-  readonly area: number;
-  readonly overlapArea: number;
-}
-
-export interface PartNotFound {
-  readonly name: string;
-  readonly rawArea: number;
-  readonly foregroundArea: number;
+  readonly sharedArea: number;
+  readonly unionArea: number;
+  readonly ratio: number;
+  readonly duplicate: boolean;
 }
 
 export interface FindPartsAssembly {
@@ -129,13 +132,9 @@ export interface FindPartsAssembly {
   readonly size: ImageSize;
   readonly foregroundArea: number;
   readonly parts: readonly PartMaskReport[];
-  readonly notFound: readonly PartNotFound[];
-  readonly sameAreaPairs: readonly SameAreaPair[];
+  readonly overlaps: readonly PartOverlap[];
+  readonly duplicatePairs: readonly PartOverlap[];
   readonly unclaimed: {
-    readonly area: number;
-    readonly mask: Uint8Array;
-  };
-  readonly ambiguous: {
     readonly area: number;
     readonly mask: Uint8Array;
   };
@@ -164,6 +163,18 @@ export async function buildFindPartsJob(
   input: FindPartsInput,
 ): Promise<ImageHostJob> {
   assertRgbaPicture(input.picture, "find-parts picture");
+  if (input.foregroundMask) {
+    assertMaskPicture(input.foregroundMask, "find-parts foregroundMask");
+    if (
+      input.foregroundMask.width !== input.picture.width ||
+      input.foregroundMask.height !== input.picture.height
+    ) {
+      throw new ImageHostError(
+        "failed",
+        `Foreground mask dimensions (${String(input.foregroundMask.width)}x${String(input.foregroundMask.height)}) do not match picture dimensions (${String(input.picture.width)}x${String(input.picture.height)})`,
+      );
+    }
+  }
   const size = { width: input.picture.width, height: input.picture.height };
   const parsedParts = PartsListSchema.safeParse(input.parts);
   if (!parsedParts.success) {
@@ -195,7 +206,6 @@ export async function buildFindPartsJob(
       format: "png",
       size,
       maxFileBytes,
-      maxTotalBytes: maxFileBytes * parts.length,
     },
     ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
     uploads: [{ bytes: png, format: "png" }],
@@ -285,9 +295,9 @@ export interface RawPartMask {
 }
 
 /**
- * Assemble raw SAM 3.1 masks without filling in guesses.
- * Pixels claimed by 0 parts stay in `unclaimed`; pixels claimed by 2+ parts
- * stay in `ambiguous`; pairs with equal area are recorded in `sameAreaPairs`.
+ * Assemble raw SAM 3.1 masks keeping every claim without guessing.
+ * A pair is a duplicate when `sharedArea / unionArea >= 0.9`.
+ * A part is `"unclear"` when it is in a duplicate pair or when its exclusive area is less than half of its claimed area.
  */
 export function assemblePartMasks(
   rawParts: readonly RawPartMask[],
@@ -322,33 +332,39 @@ export function assemblePartMasks(
     }
   }
 
-  const rawMasks = rawParts.map((part) => {
-    const binary = new Uint8Array(pixelCount);
+  const claimedMasks = rawParts.map(() => new Uint8Array(pixelCount));
+  const exclusiveMasks = rawParts.map(() => new Uint8Array(pixelCount));
+  const rawAreas = new Int32Array(rawParts.length);
+  const claimedAreas = new Int32Array(rawParts.length);
+  const exclusiveAreas = new Int32Array(rawParts.length);
+
+  for (let p = 0; p < rawParts.length; p++) {
+    const rgba = rawParts[p]!.rgba;
+    const claimed = claimedMasks[p]!;
     let rawArea = 0;
-    let fgArea = 0;
+    let claimedArea = 0;
     for (let i = 0; i < pixelCount; i++) {
-      if (part.rgba[i * 4]! >= 128) {
-        binary[i] = 1;
+      if (rgba[i * 4]! >= 128) {
         rawArea++;
-        if (foreground[i] === 1) fgArea++;
+        if (foreground[i] === 1) {
+          claimed[i] = 255;
+          claimedArea++;
+        }
       }
     }
-    return { name: part.name, binary, rawArea, foregroundArea: fgArea };
-  });
+    rawAreas[p] = rawArea;
+    claimedAreas[p] = claimedArea;
+  }
 
-  const ownedMasks = rawParts.map(() => new Uint8Array(pixelCount));
-  const ownedAreas = new Int32Array(rawParts.length);
   const unclaimedMask = new Uint8Array(pixelCount);
-  const ambiguousMask = new Uint8Array(pixelCount);
   let unclaimedArea = 0;
-  let ambiguousArea = 0;
 
   for (let i = 0; i < pixelCount; i++) {
     if (foreground[i] !== 1) continue;
     let claims = 0;
     let soleOwner = -1;
-    for (let p = 0; p < rawMasks.length; p++) {
-      if (rawMasks[p]!.binary[i] === 1) {
+    for (let p = 0; p < rawParts.length; p++) {
+      if (claimedMasks[p]![i] === 255) {
         claims++;
         soleOwner = p;
       }
@@ -357,59 +373,64 @@ export function assemblePartMasks(
       unclaimedMask[i] = 255;
       unclaimedArea++;
     } else if (claims === 1) {
-      ownedMasks[soleOwner]![i] = 255;
-      ownedAreas[soleOwner]!++;
-    } else {
-      ambiguousMask[i] = 255;
-      ambiguousArea++;
+      exclusiveMasks[soleOwner]![i] = 255;
+      exclusiveAreas[soleOwner]!++;
     }
   }
 
-  const sameAreaPairs: SameAreaPair[] = [];
-  for (let a = 0; a < rawMasks.length; a++) {
-    for (let b = a + 1; b < rawMasks.length; b++) {
-      const partA = rawMasks[a]!;
-      const partB = rawMasks[b]!;
-      if (
-        partA.foregroundArea > 0 &&
-        partA.foregroundArea === partB.foregroundArea
-      ) {
-        let overlapArea = 0;
-        for (let i = 0; i < pixelCount; i++) {
-          if (
-            foreground[i] === 1 &&
-            partA.binary[i] === 1 &&
-            partB.binary[i] === 1
-          ) {
-            overlapArea++;
-          }
+  const overlaps: PartOverlap[] = [];
+  const duplicatePairs: PartOverlap[] = [];
+  const inDuplicate = new Set<number>();
+
+  for (let a = 0; a < rawParts.length; a++) {
+    for (let b = a + 1; b < rawParts.length; b++) {
+      const maskA = claimedMasks[a]!;
+      const maskB = claimedMasks[b]!;
+      let sharedArea = 0;
+      for (let i = 0; i < pixelCount; i++) {
+        if (maskA[i] === 255 && maskB[i] === 255) {
+          sharedArea++;
         }
-        sameAreaPairs.push({
-          parts: [partA.name, partB.name],
-          area: partA.foregroundArea,
-          overlapArea,
-        });
+      }
+      if (sharedArea === 0) continue;
+      const unionArea = claimedAreas[a]! + claimedAreas[b]! - sharedArea;
+      const ratio = unionArea > 0 ? sharedArea / unionArea : 0;
+      const duplicate = ratio >= 0.9;
+      const overlap: PartOverlap = {
+        parts: [rawParts[a]!.name, rawParts[b]!.name],
+        sharedArea,
+        unionArea,
+        ratio,
+        duplicate,
+      };
+      overlaps.push(overlap);
+      if (duplicate) {
+        duplicatePairs.push(overlap);
+        inDuplicate.add(a);
+        inDuplicate.add(b);
       }
     }
   }
 
-  const notFound: PartNotFound[] = [];
-  const parts: PartMaskReport[] = rawMasks.map((entry, idx) => {
-    const found = entry.foregroundArea > 0;
-    if (!found) {
-      notFound.push({
-        name: entry.name,
-        rawArea: entry.rawArea,
-        foregroundArea: entry.foregroundArea,
-      });
+  const parts: PartMaskReport[] = rawParts.map((part, idx) => {
+    const claimedArea = claimedAreas[idx]!;
+    const exclusiveArea = exclusiveAreas[idx]!;
+    let state: PartState;
+    if (claimedArea === 0) {
+      state = "missing";
+    } else if (inDuplicate.has(idx) || exclusiveArea * 2 < claimedArea) {
+      state = "unclear";
+    } else {
+      state = "found";
     }
     return {
-      name: entry.name,
-      rawArea: entry.rawArea,
-      foregroundArea: entry.foregroundArea,
-      ownedArea: ownedAreas[idx]!,
-      found,
-      mask: ownedMasks[idx]!,
+      name: part.name,
+      state,
+      rawArea: rawAreas[idx]!,
+      claimedArea,
+      exclusiveArea,
+      claimedMask: claimedMasks[idx]!,
+      exclusiveMask: exclusiveMasks[idx]!,
     };
   });
 
@@ -418,10 +439,9 @@ export function assemblePartMasks(
     size,
     foregroundArea,
     parts,
-    notFound,
-    sameAreaPairs,
+    overlaps,
+    duplicatePairs,
     unclaimed: { area: unclaimedArea, mask: unclaimedMask },
-    ambiguous: { area: ambiguousArea, mask: ambiguousMask },
   };
 }
 
@@ -429,7 +449,7 @@ export function parseFindPartsResult(
   result: ImageHostResult,
   input: Pick<
     FindPartsInput,
-    "parts" | "picture" | "foregroundAlpha" | "sideConvention"
+    "parts" | "picture" | "foregroundMask" | "sideConvention"
   >,
 ): FindPartsResult {
   const size = { width: input.picture.width, height: input.picture.height };
@@ -453,7 +473,7 @@ export function parseFindPartsResult(
   const assembly = assemblePartMasks(
     rawParts,
     size,
-    input.foregroundAlpha,
+    input.foregroundMask?.data,
     input.sideConvention ?? PART_SIDE_CONVENTION,
   );
   return {
@@ -462,6 +482,13 @@ export function parseFindPartsResult(
     clientId: result.clientId,
     ...assembly,
   };
+}
+
+function hasAnyTransparency(picture: PixelPicture): boolean {
+  for (let i = 3; i < picture.data.byteLength; i += 4) {
+    if (picture.data[i]! < 255) return true;
+  }
+  return false;
 }
 
 export async function findParts(
@@ -473,6 +500,41 @@ export async function findParts(
   signal.throwIfAborted();
   const job = await buildFindPartsJob(input);
   await ensureHostDependencies(host, findPartsRequirements, signal);
+
+  let foregroundMask = input.foregroundMask;
+  if (!foregroundMask) {
+    const { width, height, data } = input.picture;
+    if (hasAnyTransparency(input.picture)) {
+      const alpha = new Uint8Array(width * height);
+      for (let i = 0; i < alpha.length; i++) {
+        alpha[i] = data[i * 4 + 3]!;
+      }
+      foregroundMask = { width, height, data: alpha };
+    } else {
+      await ensureHostDependencies(host, backgroundRemovalRequirements, signal);
+      const cutout = await removeBackground(
+        host,
+        {
+          rgba: data,
+          size: { width, height },
+          prefix: `${input.prefix ?? "animatica_parts"}_fg`,
+          ...(input.maxFileBytes !== undefined
+            ? { maxFileBytes: input.maxFileBytes }
+            : {}),
+          ...(input.timeoutMs !== undefined
+            ? { timeoutMs: input.timeoutMs }
+            : {}),
+        },
+        signal,
+        report,
+      );
+      foregroundMask = { width, height, data: cutout.alpha };
+    }
+  }
+
   const result = await host.run(job, signal, report);
-  return parseFindPartsResult(result, input);
+  return parseFindPartsResult(result, {
+    ...input,
+    foregroundMask,
+  });
 }

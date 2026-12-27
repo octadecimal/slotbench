@@ -148,9 +148,16 @@ export async function runPicturesCli(
     const inputPath = parseFlag(argv, "--input");
     if (!inputPath) throw new Error("find-parts requires --input <png>");
     const picture = await readDecodedPicture(inputPath);
-    const fgAlpha = new Uint8Array(picture.width * picture.height);
-    for (let i = 0; i < fgAlpha.length; i++) {
-      fgAlpha[i] = picture.data[i * 4 + 3]!;
+    const fgPath = parseFlag(argv, "--foreground");
+    const foregroundMask = fgPath ? await readDecodedMask(fgPath) : undefined;
+    if (
+      foregroundMask &&
+      (foregroundMask.width !== picture.width ||
+        foregroundMask.height !== picture.height)
+    ) {
+      throw new Error(
+        `Foreground mask dimensions (${String(foregroundMask.width)}x${String(foregroundMask.height)}) do not match picture dimensions (${String(picture.width)}x${String(picture.height)})`,
+      );
     }
     const partsRaw =
       parseFlag(argv, "--parts") ??
@@ -166,7 +173,7 @@ export async function runPicturesCli(
         picture,
         parts: queries,
         sideConvention: PART_SIDE_CONVENTION,
-        foregroundAlpha: fgAlpha,
+        ...(foregroundMask ? { foregroundMask } : {}),
       },
       signal,
     );
@@ -175,7 +182,7 @@ export async function runPicturesCli(
     promptId = result.promptId;
     for (const part of result.parts) {
       const name = `part-${part.name}.png`;
-      const buf = await sharp(part.mask, {
+      const buf = await sharp(part.claimedMask, {
         raw: { width: picture.width, height: picture.height, channels: 1 },
       })
         .png()

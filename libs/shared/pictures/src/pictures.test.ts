@@ -91,6 +91,15 @@ async function startComfyDouble(options: DoubleOptions = {}) {
     ],
     ["text_encoders", ["umt5_xxl_fp8_e4m3fn_scaled.safetensors"]],
     ["vae", ["wan_2.1_vae.safetensors"]],
+    [
+      "rmbg",
+      [
+        "BiRefNet/BiRefNet-general.safetensors",
+        "BiRefNet/birefnet.py",
+        "BiRefNet/BiRefNet_config.py",
+        "BiRefNet/config.json",
+      ],
+    ],
   ]);
   if (options.missingFiles) {
     for (const [folder, list] of files) {
@@ -145,6 +154,7 @@ async function startComfyDouble(options: DoubleOptions = {}) {
                   ],
                   clip_name: [["umt5_xxl_fp8_e4m3fn_scaled.safetensors"]],
                   vae_name: [["wan_2.1_vae.safetensors"]],
+                  model: [["BiRefNet-general"]],
                   image: [["example.png"]],
                 },
               },
@@ -379,42 +389,112 @@ describe("pure job builders and parsers", () => {
     expect(graph["21"]?.inputs.positive_coords).toBe('[{"x":24,"y":14}]');
   });
 
-  it("keeps doubt as doubt in assemblePartMasks: unclaimed, overlapping, same-area, and not-found", () => {
-    const size = { width: 4, height: 2 }; // 8 pixels
-    const fgAlpha = new Uint8Array([255, 255, 255, 255, 255, 255, 255, 0]); // 7 foreground pixels
-
-    const makeMask = (indices: readonly number[]) => {
-      const rgba = new Uint8Array(8 * 4);
-      for (const i of indices) {
-        rgba[i * 4] = 255;
+  it("find-parts keeps every claim, detects fox boot duplicates (4059/4060/4057), marks robot arms/legs unclear, and gives 181743 foreground / 85118 unclaimed", async () => {
+    const fixturesDir = join(import.meta.dirname, "fixtures");
+    const loadMask = async (name: string) => {
+      const { data, info } = await sharp(join(fixturesDir, name))
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      const out = new Uint8Array(info.width * info.height);
+      for (let i = 0; i < out.length; i++) out[i] = data[i * info.channels]!;
+      return { width: info.width, height: info.height, data: out };
+    };
+    const toRgba = (mask: Uint8Array) => {
+      const rgba = new Uint8Array(mask.length * 4);
+      for (let i = 0; i < mask.length; i++) {
+        rgba[i * 4] = mask[i]!;
         rgba[i * 4 + 3] = 255;
       }
       return rgba;
     };
 
-    const assembly = assemblePartMasks(
+    // 1. Recorded neutral fox with BiRefNet alpha and 8 SAM masks
+    const foxFg = await loadMask("fox-fg-alpha.webp");
+    const foxNames = [
+      "head",
+      "torso",
+      "left-arm",
+      "right-arm",
+      "left-leg",
+      "right-leg",
+      "tail",
+      "object",
+    ];
+    const foxMasks = await Promise.all(
+      foxNames.map(async (name) => ({
+        name,
+        rgba: toRgba((await loadMask(`fox-sam-${name}.webp`)).data),
+      })),
+    );
+    const foxResult = assemblePartMasks(
+      foxMasks,
+      { width: foxFg.width, height: foxFg.height },
+      foxFg.data,
+    );
+    expect(foxResult.foregroundArea).toBe(181_743);
+    expect(foxResult.unclaimed.area).toBe(85_118);
+
+    const leftLeg = foxResult.parts.find((p) => p.name === "left-leg")!;
+    const rightLeg = foxResult.parts.find((p) => p.name === "right-leg")!;
+    expect(leftLeg.claimedArea).toBe(4059);
+    expect(rightLeg.claimedArea).toBe(4060);
+    expect(leftLeg.state).toBe("unclear");
+    expect(rightLeg.state).toBe("unclear");
+
+    const bootPair = foxResult.overlaps.find(
+      (o) => o.parts[0] === "left-leg" && o.parts[1] === "right-leg",
+    )!;
+    expect(bootPair.sharedArea).toBe(4057);
+    expect(bootPair.duplicate).toBe(true);
+
+    // 2. Recorded robot SAM masks: arms and legs are unclear, not found
+    const robotFg = await loadMask("robot-fg-alpha.webp");
+    const robotNames = [
+      "head",
+      "torso",
+      "left-arm",
+      "right-arm",
+      "left-leg",
+      "right-leg",
+    ];
+    const robotMasks = await Promise.all(
+      robotNames.map(async (name) => ({
+        name,
+        rgba: toRgba((await loadMask(`robot-sam-${name}.webp`)).data),
+      })),
+    );
+    const robotResult = assemblePartMasks(
+      robotMasks,
+      { width: robotFg.width, height: robotFg.height },
+      robotFg.data,
+    );
+    for (const limb of ["left-arm", "right-arm", "left-leg", "right-leg"]) {
+      expect(robotResult.parts.find((p) => p.name === limb)?.state).toBe(
+        "unclear",
+      );
+    }
+
+    // 3. Two masks of equal size that do not touch are NOT a duplicate and both are found
+    const size = { width: 4, height: 2 };
+    const fg = new Uint8Array(8).fill(255);
+    const makeSmall = (idx: readonly number[]) => {
+      const rgba = new Uint8Array(8 * 4);
+      for (const i of idx) {
+        rgba[i * 4] = 255;
+        rgba[i * 4 + 3] = 255;
+      }
+      return rgba;
+    };
+    const disjoint = assemblePartMasks(
       [
-        { name: "left-arm", rgba: makeMask([0, 1]) }, // 2 px (overlaps right-arm on px 1)
-        { name: "right-arm", rgba: makeMask([1, 2]) }, // 2 px (same area as left-arm!)
-        { name: "head", rgba: makeMask([3, 4]) }, // 2 px (also same area, 0 overlap with arms)
-        { name: "tail", rgba: makeMask([]) }, // 0 px (not found)
+        { name: "left-arm", rgba: makeSmall([0, 1]) },
+        { name: "right-arm", rgba: makeSmall([6, 7]) },
       ],
       size,
-      fgAlpha,
+      fg,
     );
-
-    expect(assembly.sideConvention).toBe("viewer");
-    expect(assembly.foregroundArea).toBe(7);
-    expect(assembly.notFound).toEqual([
-      { name: "tail", rawArea: 0, foregroundArea: 0 },
-    ]);
-    expect(assembly.unclaimed.area).toBe(2); // pixels 5 and 6 are never guessed
-    expect(assembly.ambiguous.area).toBe(1); // pixel 1 claimed by both arms
-    expect(assembly.sameAreaPairs).toEqual([
-      { parts: ["left-arm", "right-arm"], area: 2, overlapArea: 1 },
-      { parts: ["left-arm", "head"], area: 2, overlapArea: 0 },
-      { parts: ["right-arm", "head"], area: 2, overlapArea: 0 },
-    ]);
+    expect(disjoint.duplicatePairs).toEqual([]);
+    expect(disjoint.parts.map((p) => p.state)).toEqual(["found", "found"]);
 
     const parsed = parseFindPartsResult(
       {
@@ -423,47 +503,28 @@ describe("pure job builders and parsers", () => {
         pictures: [
           {
             bytes: new Uint8Array(),
-            rgba: makeMask([0, 1]),
+            rgba: makeSmall([0, 1]),
             format: "png",
             size,
             filename: "1.png",
           },
           {
             bytes: new Uint8Array(),
-            rgba: makeMask([1, 2]),
+            rgba: makeSmall([6, 7]),
             format: "png",
             size,
             filename: "2.png",
           },
-          {
-            bytes: new Uint8Array(),
-            rgba: makeMask([3, 4]),
-            format: "png",
-            size,
-            filename: "3.png",
-          },
-          {
-            bytes: new Uint8Array(),
-            rgba: makeMask([]),
-            format: "png",
-            size,
-            filename: "4.png",
-          },
         ],
       },
       {
-        parts: [
-          { name: "left-arm" },
-          { name: "right-arm" },
-          { name: "head" },
-          { name: "tail" },
-        ],
+        parts: [{ name: "left-arm" }, { name: "right-arm" }],
         picture: {
           width: size.width,
           height: size.height,
-          data: new Uint8Array(size.width * size.height * 4),
+          data: new Uint8Array(8 * 4),
         },
-        foregroundAlpha: fgAlpha,
+        foregroundMask: { width: size.width, height: size.height, data: fg },
       },
     );
     expect(parsed.job).toEqual(FIND_PARTS_JOB);

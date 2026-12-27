@@ -23,11 +23,11 @@ export {
   type FindPartsInput,
   type FindPartsResult,
   type PartMaskReport,
-  type PartNotFound,
+  type PartOverlap,
   type PartQuery,
   type PartSideConvention,
+  type PartState,
   type RawPartMask,
-  type SameAreaPair,
 } from "./find-parts.js";
 export {
   buildMakeFramesBurstJob,
