@@ -141,8 +141,8 @@ function placed(x: number, y: number, opacity = 1, rotation = 0): Placement {
   };
 }
 
-export function sceneLayers(pixelAligned = false) {
-  const scene: BuiltScene = {
+export function demoScene(pixelAligned = false): BuiltScene {
+  return {
     projectId: "demo",
     sceneId: "demo",
     revisionId: "1",
@@ -213,7 +213,10 @@ export function sceneLayers(pixelAligned = false) {
       },
     ],
   };
-  return drawScene(scene).sprites.flatMap((sprite) => {
+}
+
+export function sceneLayers(pixelAligned = false) {
+  return drawScene(demoScene(pixelAligned)).sprites.flatMap((sprite) => {
     const { kind } = sprite;
     if (kind !== "shadow" && kind !== "glow" && kind !== "artwork") return [];
     return [{ ...sprite, kind } satisfies RigLayer];

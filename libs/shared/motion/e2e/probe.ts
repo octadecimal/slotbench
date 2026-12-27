@@ -17,6 +17,17 @@ import {
   sceneLayers,
   size,
 } from "../demo/fixture.js";
+import {
+  outlineCheck,
+  groupedSheet,
+  particleCalls,
+  productExamples,
+  symbolCells,
+  releasePlayer,
+  updateAndForget,
+  translucentGlow,
+  winFrames,
+} from "./player-probe.js";
 
 function canvas(width: number, height: number) {
   const result = document.createElement("canvas");
@@ -285,6 +296,15 @@ const motionProbe = {
   atlasCoordinates,
   releaseResources,
   drawingStates,
+  winFrames,
+  particleCalls,
+  productExamples,
+  symbolCells,
+  updateAndForget,
+  releasePlayer,
+  outlineCheck,
+  groupedSheet,
+  translucentGlow,
 };
 declare global {
   interface Window {
