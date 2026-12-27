@@ -8,7 +8,7 @@ createRoot(document.getElementById("root")!).render(
       <Landscape variant="mountains" animated />
     </section>
     <section className="landscape-frame workspace-frame" aria-label="C2">
-      <Landscape />
+      <Landscape variant="c2" />
     </section>
     <section className="landscape-frame workspace-frame" aria-label="Skyline">
       <Landscape variant="skyline" />
