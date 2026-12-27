@@ -261,7 +261,7 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
           </div>
         </div>
         <div className="cr-tray">
-          {directions.map(d => <Button key={d.plan.conceptId} aria-pressed={d === current}
+          {directions.map(d => <Button key={d.plan.conceptId} wrap aria-pressed={d === current}
             disabled={pending || sent} onClick={() => { choose(d.plan.conceptId); select(''); }}>
             <span aria-hidden="true">{d.image}</span>{d.title}
           </Button>)}

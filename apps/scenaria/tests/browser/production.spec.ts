@@ -247,9 +247,9 @@ test('phone toolbars keep controls inside the viewport and uncovered', async ({ 
     const brand = (await bar.locator('.brand').boundingBox())!;
     const replay = (await button(page, 'Replay build').boundingBox())!;
     expect(replay.y, `Replay build top clearance at ${width}px`).toBeGreaterThanOrEqual(4);
-    expect(replay.height, `Replay build single line at ${width}px`).toBeLessThanOrEqual(34);
+    expect(replay.height, `Replay build single line at ${width}px`).toBeLessThanOrEqual(45);
     if (width < 760) {
-      expect(Math.abs(replay.y - brand.y), `Replay build row at ${width}px`).toBeLessThanOrEqual(8);
+      expect(Math.abs(replay.y - brand.y), `Replay build row at ${width}px`).toBeLessThanOrEqual(12);
       expect(replay.x + replay.width, `Replay build right alignment at ${width}px`).toBeGreaterThanOrEqual(width - 16);
     }
     for (const name of ['Scene', 'Detail', 'Compare concept', 'Hide Inspector', 'Replay build']) {

@@ -1,4 +1,3 @@
-.production .ember-button:disabled { opacity: .5; cursor: default; }
 .production .workspace-tools { gap: 8px; }
 .production .workspace-tools label { display: flex; gap: 6px; align-items: center; }
 .production .workspace-tools input { width: 95px; }
@@ -9,7 +8,7 @@
 .production .production-form, .production .production-tools { display: grid; gap: 12px; }
 .production .production-tools fieldset { display: grid; gap: 12px; border: 0; margin: 0; padding: 0; min-width: 0; }
 .production .production-form { border-top: 1px solid var(--line); padding-top: 12px; gap: 8px; }
-.production .production-form button:first-child { justify-self: start; border-radius: 20px; }
+.production .production-form .button:first-child { justify-self: start; }
 .production .production-tools p:not(.production-warning) { color: var(--muted); }
 .production .production-tools input, .production .production-tools progress { display: block; margin: 5px 0 0; width: 100%; }
 .production .production-tools input[type=number], .production textarea {
@@ -48,5 +47,5 @@
 .production .remove { color: var(--color-remove); }
 @media (width < 760px) {
   .production .app-bar > .app-status { order: 1; flex: 1 0 100%; margin: 0; }
-  .production .app-bar > .ember-button { margin-left: auto; }
+  .production .app-bar > .button { margin-left: auto; }
 }

@@ -348,3 +348,15 @@ for (const way of ['a click into a field', 'Tab into the editor'] as const) {
     expect(await held.evaluate(node => node === document.activeElement)).toBe(true);
   });
 }
+
+test('clicking aria-disabled Back keeps focus in the tour card so Escape closes it', async ({ page }) => {
+  await home(page, { reduced: true });
+  await start(page);
+  const back = button(page, 'Back');
+  await expect(back).toHaveAttribute('aria-disabled', 'true');
+  const box = (await back.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(back).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(card(page)).toHaveCount(0);
+});

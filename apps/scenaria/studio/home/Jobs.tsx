@@ -103,8 +103,8 @@ export function EarlierMessages({ reader, fallback }: {
       if (control && document.activeElement === control) fallback?.()?.focus({ preventScroll: true });
     };
   }, [fallback]);
-  return reader.history.before ? <button type="button" className="ember-button" ref={button} aria-disabled={reader.loadingEarlier}
-    aria-busy={reader.loadingEarlier} onClick={() => { void reader.earlier(); }}>Earlier messages</button> : null;
+  return reader.history.before ? <Button ref={button} aria-disabled={reader.loadingEarlier}
+    aria-busy={reader.loadingEarlier} onClick={() => { void reader.earlier(); }}>Earlier messages</Button> : null;
 }
 
 export function HistoryControls({ reader, hideEarlier = false, earlierFallback }: {
@@ -167,10 +167,10 @@ export function JobStatus({ job, busy, control, production, conceptProgress, sta
     {state === 'interrupted' && <>
       <p role="alert">{warning}</p>
       <div className="cr-row">
-        <Button disabled={!canGenerate || !warning || busy} onClick={() => control(job, { kind: 'retry', attempt, acknowledged: true })}>
+        <Button wrap disabled={!canGenerate || !warning || busy} onClick={() => control(job, { kind: 'retry', attempt, acknowledged: true })}>
           Retry anyway
         </Button>
-        <Button disabled={busy} onClick={() => control(job, { kind: 'dismiss', attempt })}>Dismiss</Button>
+        <Button wrap disabled={busy} onClick={() => control(job, { kind: 'dismiss', attempt })}>Dismiss</Button>
       </div>
     </>}
   </div>;

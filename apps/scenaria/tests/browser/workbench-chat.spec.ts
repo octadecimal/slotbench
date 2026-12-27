@@ -634,12 +634,53 @@ test('comparison bar stays on one line at 1440px and card links and status surfa
   await expect(cardLink).toHaveCSS('color', 'rgb(235, 226, 218)');
   await cardLink.hover();
   await expect(cardLink).toHaveCSS('color', 'rgb(255, 250, 245)');
+  // R2: card buttons do not clip horizontally.
+  for (const btn of await group.locator('.button').all()) {
+    const fits = await btn.evaluate(node => node.scrollWidth <= node.clientWidth + 2);
+    expect(fits).toBe(true);
+  }
   await group.getByRole('button', { name: 'Compare Kontext' }).click();
   await expect(page.getByRole('button', { name: 'Keep original', exact: true })).toBeVisible();
+  // R9: Return to current scene is 28px high at 1440px.
+  const returnBtn = (await page.locator('.comparison-return.button').boundingBox())!;
+  expect(returnBtn.height).toBe(28);
   const tops = await page.locator('.workbench-scene-status > *').evaluateAll(nodes =>
     nodes.map(node => Math.round(node.getBoundingClientRect().top)),
   );
   expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(6);
+  // R9: issue card comparison button is >= 32px at 390px.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const issueBtn = (await issue.locator('.button').first().boundingBox())!;
+  expect(issueBtn.height).toBeGreaterThanOrEqual(32);
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole('button', { name: 'Collapse Chat', exact: true }).click();
   await expect(page.locator('.workbench-rail-attention')).toHaveCSS('background-color', 'rgb(58, 48, 32)');
+});
+
+test('narrow 260px Chat wraps Compare Structure Control and long Select layer buttons inside their card', async ({ page }) => {
+  await open(page, 1440, 900);
+  const divider = page.getByRole('separator', { name: 'Resize Chat' });
+  await divider.focus();
+  await page.keyboard.press('Home');
+  await expect(divider).toHaveAttribute('aria-valuenow', '260');
+  const chat = page.getByRole('region', { name: 'Chat', exact: true });
+  const find = chat.getByRole('searchbox', { name: 'Find in Chat' });
+  await find.fill('oxblood');
+  await chat.getByRole('region', { name: 'Find results' }).getByRole('button', { name: /oxblood/ }).click();
+  const group = chat.getByRole('region', { name: 'Local comparison 1', exact: true });
+  const selectBtn = group.getByRole('button', { name: /^Select / });
+  await selectBtn.evaluate(node => { node.textContent = 'Select GoldenLanternWithRedSilkTasselsAndAPaintedPorcelainShade'; });
+  const cardRect = (await group.boundingBox())!;
+  for (const name of ['Compare Structure Control', /^Select /]) {
+    const btn = group.getByRole('button', { name }).first();
+    await expect(btn).toBeVisible();
+    const fits = await btn.evaluate(node => node.scrollWidth <= node.clientWidth + 2);
+    expect(fits, `${String(name)} fits at 260px`).toBe(true);
+    const btnRect = (await btn.boundingBox())!;
+    expect(btnRect.x + btnRect.width, `${String(name)} inside card at 260px`).toBeLessThanOrEqual(cardRect.x + cardRect.width + 1);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  const cardRectPhone = (await group.boundingBox())!;
+  const selectRectPhone = (await selectBtn.boundingBox())!;
+  expect(selectRectPhone.x + selectRectPhone.width, 'unbroken Select inside card at 390px').toBeLessThanOrEqual(cardRectPhone.x + cardRectPhone.width + 1);
 });

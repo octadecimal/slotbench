@@ -73,7 +73,7 @@ export function BuildProgress({ snapshot, current, status, projectInfo, editPlan
       </div>}
       inspector={<div className="scene-fields">
         {plan && <Button aria-pressed={file === plan.conceptId} onClick={() => inspect('')}>Approved concept</Button>}
-        {previews.map(({ id, name }) => <Button key={id} aria-pressed={file === id} onClick={() => inspect(id)}>{name}</Button>)}
+        {previews.map(({ id, name }) => <Button key={id} wrap aria-pressed={file === id} onClick={() => inspect(id)}>{name}</Button>)}
       </div>} />
   </Frame>;
 }

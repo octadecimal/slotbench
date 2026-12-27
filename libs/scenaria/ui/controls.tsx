@@ -1,11 +1,16 @@
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type ComponentPropsWithRef, type PointerEvent } from 'react';
+import { Button as SharedButton } from '@slotbench/ui/button';
+import { FieldError as SharedFieldError } from '@slotbench/ui/field-error';
 
-type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
-  tone?: 'primary' | 'quiet';
+type ButtonProps = Omit<ComponentPropsWithRef<typeof SharedButton>, 'variant'> & {
+  tone?: 'primary' | 'quiet' | undefined;
+  icon?: boolean | undefined;
 };
 
-export function Button({ tone, className, ...props }: ButtonProps) {
-  return <button type="button" {...props} className={['ember-button', tone, className].filter(Boolean).join(' ')} />;
+export function Button({ tone, size, wrap, icon, className, type = 'button', ...props }: ButtonProps) {
+  const variant = tone === 'primary' ? 'primary' : tone === 'quiet' ? 'quiet' : 'secondary';
+  const classes = [icon ? 'button-icon' : undefined, className].filter(Boolean).join(' ') || undefined;
+  return <SharedButton type={type} variant={variant} size={size} wrap={wrap} className={classes} {...props} />;
 }
 
 export function PanelToggle({ label, expanded, controls, onToggle }: {
@@ -27,6 +32,7 @@ export function PanelToggle({ label, expanded, controls, onToggle }: {
     window.addEventListener('keydown', dismiss);
     return () => window.removeEventListener('keydown', dismiss);
   }, [open]);
+  const text = label.slice(0, 1).toUpperCase() + label.slice(1);
   return <span className="panel-toggle"
     onMouseEnter={() => { setHovered(true); setDismissed(false); }}
     onMouseLeave={() => setHovered(false)}>
@@ -34,7 +40,7 @@ export function PanelToggle({ label, expanded, controls, onToggle }: {
       onFocus={() => { setFocused(true); setDismissed(false); }}
       onBlur={() => setFocused(false)}
       onClick={onToggle}>
-      {label}
+      {text}
     </Button>
     {open && <span className="panel-hint" role="tooltip">{action}</span>}
   </span>;
@@ -100,6 +106,6 @@ export function Divider({ label, controls, axis, value, min, max, step, unitsPer
   />;
 }
 
-export function FieldError({ id, children }: { id: string; children: string }) {
-  return <p id={id} className="ember-error" role="alert">{children}</p>;
+export function FieldError({ id, children }: { id: string; children?: string | undefined }) {
+  return <SharedFieldError id={id}>{children}</SharedFieldError>;
 }

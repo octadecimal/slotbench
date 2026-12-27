@@ -62,17 +62,23 @@ body:has(.scenaria) { margin: 0; }
 .prompt-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; color: var(--muted); }
 .prompt-actions > button { flex: none; white-space: nowrap; margin-left: auto; }
 .workspace-home section > h2 { font-size: 16px; margin-bottom: 12px; }
-.project-row.ember-button {
+.project-row.button {
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 12px;
   width: 100%;
+  height: auto;
   padding: 10px 14px 10px 10px;
   text-align: left;
   background: var(--panel);
   border-color: var(--line);
+  color: var(--text);
+  font-weight: 400;
+  line-height: 20px;
 }
-.project-row:hover { background: var(--row-hover); }
+.project-row.button:hover { background: var(--row-hover); }
+.project-row strong { font-weight: var(--font-weight-medium); }
 .project-thumb { width: 88px; overflow: hidden; border-radius: 6px; outline: 1px solid var(--line); }
 .project-details { display: grid; gap: 2px; flex: 1; }
 .project-details span { color: var(--muted); font-size: 12px; font-weight: 400; }
@@ -92,7 +98,6 @@ body:has(.scenaria) { margin: 0; }
   border-bottom: 1px solid var(--line);
 }
 .workspace-toolbar > :first-child .panel-hint { left: 0; right: auto; }
-.workspace-toolbar > :first-child button::first-letter { text-transform: uppercase; }
 .workspace-tools { display: flex; justify-content: center; align-items: center; gap: 14px; }
 .workspace-tools h1 { font-size: 14px; }
 .workspace-body { display: flex; min-width: 0; overflow: auto; }
@@ -129,6 +134,11 @@ body:has(.scenaria) { margin: 0; }
 }
 .layer-list { list-style: none; padding: 3px 7px; margin: 0; }
 .layer-list .layer-list { padding: 0 0 0 13px; }
+.layer-list .button {
+  justify-content: flex-start;
+  line-height: 20px;
+  text-align: left;
+}
 .layer-list button {
   width: 100%;
   display: flex;
@@ -193,7 +203,7 @@ body:has(.scenaria) { margin: 0; }
   .app-bar { flex-wrap: wrap; gap: 6px 8px; padding: 6px 12px; }
   .app-location { padding-left: 8px; }
   .app-bar:not(.workbench-bar) .user-menu { gap: 8px; }
-  .app-bar:not(.workbench-bar) .user-menu .ember-button { padding-inline: 8px; }
+  .app-bar:not(.workbench-bar) .user-menu .button { padding-inline: 8px; }
   .workspace { grid-template-rows: auto minmax(0, 1fr); }
   .workspace-toolbar { gap: 6px; padding: 6px 8px; }
   .workspace-toolbar > :last-child { grid-column: 3; grid-row: 1; }

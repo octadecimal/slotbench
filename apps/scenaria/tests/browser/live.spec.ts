@@ -1380,6 +1380,38 @@ test('earlier Chat issues keep their focused comparison and retry controls', asy
   });
 });
 
+test('clicking aria-disabled Earlier messages twice keeps focus and moves it to Find in Chat when loaded', async ({ page }) => {
+  await withProject(page, async () => {
+    await page.route('**/jobs', async route => {
+      const snapshot = JobSnapshot.parse(await (await route.fetch()).json());
+      const last = snapshot.chat.entries.at(-1)!;
+      snapshot.chat = { before: last.sequence, entries: [last] };
+      await route.fulfill({ json: snapshot });
+    });
+    let requests = 0;
+    const held = Promise.withResolvers<void>();
+    await page.route('**/chat?*', async route => {
+      requests++;
+      await held.promise;
+      await route.continue();
+    });
+    await page.reload();
+    const earlier = button(page, 'Earlier messages');
+    await expect(earlier).toBeVisible();
+    const box = (await earlier.boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(earlier).toHaveAttribute('aria-disabled', 'true');
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await page.keyboard.press('Enter');
+    await expect(earlier).toBeFocused();
+    expect(requests).toBe(1);
+    held.resolve();
+    await expect(earlier).toHaveCount(0);
+    await expect(page.getByRole('searchbox', { name: 'Find in Chat' })).toBeFocused();
+    expect(requests).toBe(1);
+  });
+});
+
 test('a failed identity check keeps unsaved work hidden until the same session is verified', async ({ page }) => {
   await withProject(page, async () => {
     await page.route('**/jobs', async route => {

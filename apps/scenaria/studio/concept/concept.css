@@ -7,7 +7,6 @@
     & .workspace-toolbar > :last-child { grid-column: 3; grid-row: 1; }
     & .workspace-tools { grid-column: 1 / -1; flex-wrap: wrap; gap: 6px; }
   }
-  & button:disabled { opacity: .55; cursor: default; }
   & .workspace-inspector { overflow: auto; }
   & .workspace-inspector > * { flex-shrink: 0; }
   & .panel-hint { left: 0; right: auto; }
@@ -32,6 +31,8 @@
   & pre { white-space: pre-wrap; }
 }
 .cr-heading, .cr-tray, .cr-row { display: flex; align-items: center; gap: 6px; }
+.cr-row > .button { flex: none; }
+.layer-list .cr-row > .button { flex: 1; min-width: 0; }
 .cr-heading { padding: 10px 8px; flex-wrap: wrap; color: var(--muted); }
 .cr-heading > :last-child { margin-left: auto; }
 .cr-fields { border-top: 1px solid var(--line); display: grid; gap: 9px; padding: 12px; }
@@ -56,15 +57,16 @@
   background: var(--chrome);
   border-top: 1px solid var(--line);
 }
-.cr-tray button { flex: none; padding: 8px; }
+.cr-tray button { flex: none; flex-direction: column; gap: 0; height: auto; padding: 8px; line-height: 20px; }
 .cr-tray span { display: block; width: 120px; margin-bottom: 4px; }
 .cr-grid { position: absolute; background: #261932; }
 .cr-regions { position: absolute; inset: 0; }
 .cr-region { position: absolute; }
-.cr-region .ember-button {
+.cr-region .button {
   padding: 0;
   position: absolute;
   min-height: 0;
+  height: auto;
   border-radius: 1px;
   border: 1px solid white;
   touch-action: none;
@@ -93,7 +95,7 @@
 /* Off center, to leave the tour's card room beside it. */
 @media (width < 1200px) { .cr-confirm:not(:modal) { right: 96px; } }
 .cr-confirm h2 { margin-bottom: 12px; font-size: 17px; }
-.cr-confirm :is(.cr-note, .ember-error) { max-width: 42ch; margin-top: 12px; overflow-wrap: anywhere; }
+.cr-confirm :is(.cr-note, .ui-field-error) { max-width: 42ch; margin-top: 12px; overflow-wrap: anywhere; }
 .cr-split { max-width: 46ch; margin: 14px 0 0; padding: 0; border: 0; display: grid; gap: 10px; }
 .cr-split legend { margin-bottom: 8px; padding: 0; font-weight: 600; }
 .cr-split label { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; }

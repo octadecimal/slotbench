@@ -922,3 +922,40 @@ test('phone workbench bar keeps every control inside the viewport and uncovered'
     }
   }
 });
+
+test('layer rows align left without clipping and mark selection on the left', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const row = page.locator('.layer-list .scene-layer > .button').first();
+  await row.click();
+  await expect(row).toHaveAttribute('aria-pressed', 'true');
+  const metrics = await row.evaluate(node => {
+    const rowBox = node.getBoundingClientRect();
+    const mark = node.querySelector('.layer-mark')!;
+    const markBox = mark.getBoundingClientRect();
+    const name = node.querySelector('.workbench-layer-name')!;
+    const nameStyle = getComputedStyle(name);
+    return {
+      iconOffset: markBox.left - rowBox.left,
+      lineHeight: parseFloat(nameStyle.lineHeight),
+      scrollHeight: name.scrollHeight,
+      clientHeight: name.clientHeight,
+      boxShadow: getComputedStyle(node).boxShadow,
+    };
+  });
+  expect(metrics.iconOffset).toBeLessThanOrEqual(12);
+  expect(metrics.lineHeight).toBeGreaterThanOrEqual(18);
+  expect(metrics.scrollHeight).toBeLessThanOrEqual(metrics.clientHeight + 1);
+  expect(metrics.boxShadow).toContain('2px 0px');
+  expect(metrics.boxShadow).not.toContain('-2px');
+
+  // R7: panel heading collapse buttons are 28x28 until Slice 3.
+  const collapseBox = (await page.locator('.workbench-collapse.button').first().boundingBox())!;
+  expect(collapseBox.width).toBe(28);
+  expect(collapseBox.height).toBe(28);
+
+  // R6: collapsed rail icon starts at the top of the rail at 768px.
+  await page.setViewportSize({ width: 768, height: 900 });
+  await page.getByRole('button', { name: 'Collapse Chat', exact: true }).click();
+  const railIcon = (await page.locator('.workbench-rail[data-pane-rail="Chat"] svg').boundingBox())!;
+  expect(railIcon.y).toBeLessThan(120);
+});

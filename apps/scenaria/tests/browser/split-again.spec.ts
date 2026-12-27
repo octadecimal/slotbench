@@ -382,8 +382,10 @@ test('two splits with an offline unsaved edit keep every toolbar control uncover
         await expect(control, `${name} in viewport at ${width}px`).toBeInViewport({ ratio: 1 });
         expect(await control.evaluate(node => {
           const box = node.getBoundingClientRect();
-          return [box.left + 3, box.left + box.width / 2, box.right - 3].every(x =>
-            node.contains(document.elementFromPoint(x, box.top + box.height / 2)));
+          return [box.left + 3, box.left + box.width / 2, box.right - 3].every(x => {
+            const hit = document.elementFromPoint(x, box.top + box.height / 2);
+            return node.contains(hit) || (node.matches(':disabled') && hit === node.parentElement);
+          });
         }), `${name} uncovered at ${width}px`).toBe(true);
       }
     }

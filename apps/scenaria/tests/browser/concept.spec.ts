@@ -188,7 +188,8 @@ test('corrects an opening and a subject in source pixels at two zoom levels', as
   }
 });
 
-test('phone concept review keeps signed-in header on one 48px row at 390px and keeps focus clearance at 360px', async ({ page }) => {
+// 44px phone buttons (Slice 2) + 6px top/bottom focus-ring padding (Slice 1) + 1px border = 57px; Slice 5 redraws this bar.
+test('phone concept review keeps signed-in header on one 57px row at 390px and keeps focus clearance at 360px', async ({ page }) => {
   const demo = await homePreview(0);
   try {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -204,7 +205,7 @@ test('phone concept review keeps signed-in header on one 48px row at 390px and k
       const bar = (await page.locator('.concept-review .app-bar').boundingBox())!;
       const brand = (await page.locator('.concept-review .app-bar .brand').boundingBox())!;
       expect(brand.y, `signed-in brand top clearance at ${width}px`).toBeGreaterThanOrEqual(4);
-      if (width === 390) expect(bar.height, 'signed-in concept review bar height at 390px').toBeLessThanOrEqual(49);
+      if (width === 390) expect(bar.height, 'signed-in concept review bar height at 390px').toBeLessThanOrEqual(57);
       for (const name of ['Tours', 'Sign out']) {
         const control = button(page, name);
         await expect(control, `${name} in viewport at ${width}px`).toBeInViewport({ ratio: 1 });
@@ -225,4 +226,27 @@ test('phone concept review keeps signed-in header on one 48px row at 390px and k
     const brand = (await page.locator('.concept-review .app-bar .brand').boundingBox())!;
     expect(brand.y, `/concept-review brand top clearance at ${width}px`).toBeGreaterThanOrEqual(4);
   }
+});
+
+test('long concept layer name wraps without blocking its checkbox and tray thumbnail sits above caption', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/concept-review');
+  await expect(page.getByRole('heading', { name: 'Concept review' })).toBeVisible();
+
+  // R5: concept tray thumbnail sits above its caption.
+  const trayBtn = page.locator('.cr-tray .button').first();
+  const traySpan = trayBtn.locator('> span').first();
+  const trayBox = (await trayBtn.boundingBox())!;
+  const spanBox = (await traySpan.boundingBox())!;
+  expect(trayBox.height).toBeGreaterThanOrEqual(spanBox.height + 16);
+  expect(trayBox.width).toBeLessThan(160);
+
+  // R1: long layer name wraps without covering the grouping checkbox.
+  await button(page, 'Edit').click();
+  await page.locator('.layer-list').getByRole('button', { name: /Left lantern/ }).click();
+  const longName = 'Golden lantern with red silk tassels and a painted porcelain shade';
+  await page.getByLabel('Name').fill(longName);
+  const checkbox = page.getByRole('checkbox', { name: 'Group ' + longName });
+  await checkbox.click();
+  await expect(checkbox).toBeChecked();
 });
