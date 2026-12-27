@@ -79,7 +79,14 @@ test('sign-in page places the form beside the carousel and stacks them on narrow
   expect(await box(page, '.sign-in-top')).toMatchObject({ height: 52 });
   expect(panel).toMatchObject({ x: 14, y: 66, width: 362 });
   expect(feature).toMatchObject({ x: 14, width: 362 });
-  await expect(page.locator('.sign-in-backdrop')).toBeHidden();
+  // The dusk scenery runs along the bottom, with its sun in view below the carousel.
+  const backdrop = await box(page, '.sign-in-backdrop');
+  const sun = await box(page, '.sign-in-backdrop circle');
+  expect(backdrop).toMatchObject({ x: 0, width: 390, height: 160 });
+  expect(backdrop.y + backdrop.height).toBeCloseTo(await page.evaluate(() => document.documentElement.scrollHeight), 0);
+  expect(sun.x).toBeGreaterThan(0);
+  expect(sun.x + sun.width).toBeLessThan(390);
+  expect(sun.y + sun.height / 2).toBeGreaterThan(feature.y + feature.height);
   expect((await tab(page, 0).boundingBox())!.height).toBe(44);
 });
 

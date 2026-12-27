@@ -211,6 +211,21 @@ test("renders the sign-in form and carousel across widths without clipping or ov
       expect(panelBox.right).toBeLessThanOrEqual(carouselBox.left + 1);
     }
 
+    if (size.width <= 640) {
+      // The landscape runs along the bottom, with its sun in view below the carousel.
+      const landscape = page.locator(".sign-in-landscape");
+      const [art, sun, pageHeight] = await Promise.all([
+        landscape.boundingBox(),
+        landscape.locator("circle").boundingBox(),
+        page.evaluate(() => document.documentElement.scrollHeight),
+      ]);
+      if (!art || !sun) throw new Error("Missing landscape or sun");
+      expect(art.y + art.height).toBeCloseTo(pageHeight, 0);
+      expect(sun.x).toBeGreaterThan(0);
+      expect(sun.x + sun.width).toBeLessThan(size.width);
+      expect(sun.y + sun.height / 2).toBeGreaterThan(carouselBox.bottom);
+    }
+
     const tabs = carousel.getByRole("tab");
     await expect(tabs).toHaveCount(5);
     for (let i = 0; i < 5; i += 1) {
