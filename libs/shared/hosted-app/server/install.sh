@@ -53,25 +53,36 @@ rollback() {
 trap rollback EXIT
 trap '' HUP INT TERM
 for dir in "$root" "$config" "$helpers"; do
-  mkdir "$dir"
+  mkdir -m 0700 "$dir"
   created+=("$dir")
 done
-mkdir -p "$root"/{animatica,mechanaria}/releases "$root/node/bin" "$helpers/.ssh"
-install -m 0755 "$node" "$root/node/bin/node"
+# A parent's default ACL overrides umask and would also reach future releases.
+python3 -I - "$root" "$config" "$helpers" <<'PY'
+import os, sys
+for path in sys.argv[1:]:
+    for acl in ("system.posix_acl_default", "system.posix_acl_access"):
+        if acl in os.listxattr(path):
+            os.removexattr(path, acl)
+    os.chown(path, 0, 0)
+    os.chmod(path, 0o755)
+PY
+install -d -o root -g root -m 0755 "$root"/{animatica,mechanaria}{,/releases} "$root"/node{,/bin} "$helpers/.ssh"
+install -o root -g root -m 0755 "$node" "$root/node/bin/node"
 [[ $("$root/node/bin/node" --version) == "v$version" ]] || refuse 'wrong Node copy'
-install -m 0755 "$src/activate.py" "$helpers/activate"
-install -m 0755 "$src/forced-command.sh" "$helpers/forced-command"
-printf 'from="100.64.0.0/10",restrict,command="%s/forced-command" %s\n' "$helpers" "$key" > "$helpers/.ssh/authorized_keys"
-install -m 0644 "$src/tunnel.yml" "$config/tunnel.yml"
+install -o root -g root -m 0755 "$src/activate.py" "$helpers/activate"
+install -o root -g root -m 0755 "$src/forced-command.sh" "$helpers/forced-command"
+printf 'from="100.64.0.0/10",restrict,command="%s/forced-command" %s\n' "$helpers" "$key" \
+  | install -o root -g root -m 0644 /dev/stdin "$helpers/.ssh/authorized_keys"
+install -o root -g root -m 0644 "$src/tunnel.yml" "$config/tunnel.yml"
 for unit in "${units[@]}"; do
   file=$unit
   if [[ $unit == animatica.service || $unit == mechanaria.service ]]; then file=app.service; fi
-  install -m 0644 "$src/$file" "$config/$unit"
+  install -o root -g root -m 0644 "$src/$file" "$config/$unit"
   ln -T "$config/$unit" "$system/$unit"
   created+=("$system/$unit")
   unlink "$config/$unit"
 done
-install -m 0440 /dev/stdin "$config/policy" <<< "$rule"
+install -o root -g root -m 0440 /dev/stdin "$config/policy" <<< "$rule"
 ln -T "$config/policy" "$policy"
 created+=("$policy")
 unlink "$config/policy"

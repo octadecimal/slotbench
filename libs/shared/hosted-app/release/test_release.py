@@ -107,6 +107,14 @@ class ReleaseTests(unittest.TestCase):
             self.send()
         self.service.assert_not_called()
 
+    def test_writable_installation_directories_are_refused(self):
+        for path in (self.root, self.app, self.app / "releases"):
+            path.chmod(0o775)
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "unsafe installation directory"):
+                self.send()
+            path.chmod(0o755)
+        self.service.assert_not_called()
+
     def test_links_and_lock(self):
         (self.pages / "loop").symlink_to(self.pages)
         with self.assertRaises(ValueError):

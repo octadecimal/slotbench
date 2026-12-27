@@ -22,6 +22,25 @@ policy=/etc/sudoers.d/$account
 config=/etc/slotbench-apps
 units=(animatica.socket animatica.service mechanaria.socket mechanaria.service slotbench-apps-tunnel.service)
 paths=("$root" "$policy" "$helpers" "$config" "${units[@]/#//etc/systemd/system/}")
+permissions() {
+  stat -c '%n %U:%G %a' "$@"
+  if command -v getfacl >/dev/null; then
+    getfacl -p "$@"
+  else
+    python3 -I - "$@" <<'PY'
+import os, sys
+for path in sys.argv[1:]:
+    print(path, {k: os.getxattr(path, k).hex() for k in os.listxattr(path) if k.startswith("system.posix_acl_")})
+PY
+  fi
+}
+expect_mode() {
+  local mode=$1 path
+  shift
+  for path in "$@"; do
+    [[ $(stat -c '%u:%g:%a' "$path") == "0:0:$mode" ]] || { permissions "$path"; exit 1; }
+  done
+}
 absent() {
   for path in "${paths[@]}"; do [[ ! -e $path && ! -L $path ]] || exit 1; done
   if getent passwd "$account" || getent group "$account"; then exit 1; fi
@@ -79,7 +98,30 @@ PATH="$tmp/bin:$PATH" bash "$src/install.sh" "$tmp/key.pub" "$node" || status=$?
 [[ $status == 42 ]]
 absent
 
+# Record what a plain mkdir inherits on this runner, without changing /opt.
+(
+  umask 022
+  probe=$(mktemp -d /opt/hosting-probe.XXXXXXXX)
+  trap 'rm -rf "$probe"' EXIT
+  mkdir "$probe/plain"
+  permissions /opt "$probe/plain"
+)
 bash "$src/install.sh" "$tmp/key.pub" "$node"
+dirs=("$root" "$root"/{animatica,mechanaria}{,/releases} "$root"/node{,/bin} "$config" "$helpers" "$helpers/.ssh")
+cleanup() {
+  local status=$?
+  if (( status != 0 )); then permissions /opt "${dirs[@]}" >&2; fi
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+expect_mode 755 "${dirs[@]}" "$root/node/bin/node" "$helpers/activate" "$helpers/forced-command"
+expect_mode 644 "$helpers/.ssh/authorized_keys" "$config/tunnel.yml" "${units[@]/#//etc/systemd/system/}"
+expect_mode 440 "$policy"
+python3 -I - "${dirs[@]}" <<'PY'
+import os, sys
+for path in sys.argv[1:]:
+    assert not any(k.startswith("system.posix_acl_") for k in os.listxattr(path)), path
+PY
 refused "$tmp/key.pub" "$node"
 for unit in "${units[@]}"; do
   [[ $(systemctl show "$unit" -p ActiveState --value) == inactive ]]
@@ -94,7 +136,6 @@ cmp "$node/bin/node" "$root/node/bin/node"
 cmp "$src/tunnel.yml" "$config/tunnel.yml"
 cmp "$src/activate.py" "$helpers/activate"
 cmp "$src/forced-command.sh" "$helpers/forced-command"
-[[ $(stat -c '%u:%a' "$policy") == 0:440 ]]
 [[ $(<"$policy") == "$account ALL=(root) NOPASSWD: $helpers/activate \"\"" ]]
 [[ $(<"$helpers/.ssh/authorized_keys") == "from=\"100.64.0.0/10\",restrict,command=\"$helpers/forced-command\" $(cut -d' ' -f1-2 "$tmp/key.pub")" ]]
 if sudo -u "$account" sudo -n -- "$helpers/activate" extra; then exit 1; fi
@@ -110,6 +151,8 @@ send() {
 }
 check_app() {
   local url=http://127.0.0.1:$2
+  expect_mode 755 "$root/$1/current/." "$root/$1/current/public"
+  expect_mode 644 "$root/$1/current/server.ts" "$root/$1/current/public/index.html"
   [[ $(curl -fsS "$url/healthz") == "{\"sha\":\"$sha\"}" ]]
   curl -fsS "$url/" | cmp - "$root/$1/current/public/index.html"
   systemctl is-enabled --quiet "$1.service"
