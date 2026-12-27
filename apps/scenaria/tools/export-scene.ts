@@ -35,9 +35,9 @@ export function formatExportReport(result: ExportSceneResult): string {
 
   lines.push('', 'Provenance and licenses:');
   for (const item of result.provenance) {
-    const note = item.note ? ` (${item.note})` : '';
+    const notes = item.notes.length > 0 ? ` (${item.notes.join('; ')})` : '';
     lines.push(
-      `  ${item.id} -> ${item.file} | model: ${item.model} | workflow: ${item.workflow} | license: ${item.license} | commercial: ${item.commercialUse}${note}`,
+      `  ${item.id} -> ${item.file} | models: ${item.models.join(', ')} | workflows: ${item.workflows.join(', ')} | licenses: ${item.licenses.join(', ')} | commercial: ${item.commercialUse}${notes}`,
     );
   }
 
@@ -69,10 +69,11 @@ async function main(argv: readonly string[]) {
     throw new Error('Missing required arguments.\n' + usage());
   }
 
-  const db = await openApiDatabase(values.db);
+  const db = await openApiDatabase(values.db, { readOnly: true });
   try {
     const result = await exportScene({
       db,
+      dbPath: values.db,
       artworkRoot: values.artwork,
       scope: { ownerId: values.owner, projectId: values.project },
       gameDir: values.game,
