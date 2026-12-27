@@ -1,5 +1,6 @@
 import type { Matrix, Point } from "@slotbench/scene";
 import type { Clip } from "./clip.js";
+import { clipEnd } from "./clip-end.js";
 import type { MotionDocument } from "./document.js";
 import type { LiveEffect } from "./effect.js";
 import { effectAt, type EffectMoment } from "./effect-moment.js";
@@ -20,14 +21,16 @@ import type { Sequence } from "./sequence.js";
 
 export type MomentOptions = {
   seed?: number;
-  /** Start times relative to this clip. Equal starts play in order. A null
-   * position marks an earlier play started without a reel position. */
-  earlier?: readonly {
-    clip: Clip;
-    start: number;
-    position?: ReelPosition | null;
-  }[];
+  /** Boundaries in milliseconds relative to this clip. */
+  earlier?: readonly Playing[];
   position?: ReelPosition;
+};
+
+export type Playing = {
+  clip: Clip;
+  start: number;
+  end?: number;
+  position?: ReelPosition | undefined;
 };
 
 export type MovementMoment = {
@@ -68,7 +71,7 @@ function compose(parent: Matrix, local: Matrix): Matrix {
   };
 }
 
-const blendMs = 120;
+export const blendMs = 120;
 function validTracks(clip: Movement, boneIds: Set<string>): boolean {
   const tracks = new Set(clip.bones.map(({ boneId }) => boneId));
   return (
@@ -95,8 +98,7 @@ type MovementStart = {
   clip: Movement;
   start: number;
   end: number;
-  key: string;
-  cell?: string;
+  position: ReelPosition | undefined;
 };
 
 function movementStart(
@@ -105,73 +107,104 @@ function movementStart(
   end: number,
   position?: ReelPosition,
 ): MovementStart {
-  const target = targetKey(clip.target);
-  const cell =
-    clip.target.kind === "symbol" && position
-      ? placeKey({ kind: "reel", ...position })
-      : undefined;
-  return cell
-    ? { clip, start, end, key: target + ":" + cell, cell }
-    : { clip, start, end, key: target };
+  return {
+    clip,
+    start,
+    end,
+    position: clip.target.kind === "symbol" ? position : undefined,
+  };
 }
 
-function blendedPose(
-  current: MovementStart,
-  time: number,
-  starts: readonly MovementStart[],
-  boneIds: Set<string>,
-): Sample {
-  const target = targetKey(current.clip.target);
-  const candidates = starts
-    .filter(
-      (entry) =>
-        targetKey(entry.clip.target) === target &&
-        (!current.cell || !entry.cell || entry.cell === current.cell) &&
-        entry.start <= time &&
-        validTracks(entry.clip, boneIds),
-    )
-    .sort((a, b) => a.start - b.start);
-  const currentIndex = candidates.indexOf(current);
-  if (currentIndex < 0) {
-    const active = candidates.indexOf(
-      candidates.filter(({ end }) => time < end).at(-1)!,
-    );
-    if (active < 0) return { whole: rest, bones: new Map() };
-    candidates.splice(active + 1);
-  } else {
-    candidates.splice(currentIndex + 1);
+function movementKey({ clip, position }: MovementStart) {
+  return (
+    targetKey(clip.target) +
+    (position ? placeKey({ kind: "reel", ...position }) : "")
+  );
+}
+
+function blendedPose(starts: readonly MovementStart[], time: number) {
+  const sample = ({ clip, start }: MovementStart) =>
+    sampleMovement(clip, time - start);
+  const ordered = [...starts].sort((a, b) => a.start - b.start);
+  function winner(time: number, before = false) {
+    for (let index = ordered.length - 1; index >= 0; index--) {
+      const { start, end } = ordered[index]!;
+      if (before ? start < time && time <= end : start <= time && time < end)
+        return index;
+    }
+    return -1;
+  }
+  const current = winner(time);
+  if (current < 0) return;
+
+  function at(index: number, boundary: number, depth: number): Sample {
+    const entry = ordered[index]!;
+    const to = sample(entry);
+    if (!depth) return to;
+    let change = entry.start;
+    for (const other of ordered.slice(index + 1)) {
+      if (other.end <= boundary && other.end > change) {
+        change = other.end;
+      }
+    }
+    if (time - change >= blendMs) return to;
+    const previous = winner(change, true);
+    return previous < 0
+      ? to
+      : blend(at(previous, change, depth - 1), to, (time - change) / blendMs);
   }
 
-  const latest = candidates.at(-1)!;
-  const chain = [latest];
-  let cell = current.cell ?? latest.cell;
-  // Walk backwards through overlaps so an expired clip can still contribute to a blend.
-  const limit = currentIndex < 0 ? 3 : 4;
-  for (
-    let index = candidates.length - 2;
-    index >= 0 && chain.length < limit;
-    index--
-  ) {
-    const next = chain[0]!;
-    if (time - next.start >= blendMs) break;
-    const earlier = candidates[index]!;
-    if (
-      earlier.end >= next.start &&
-      (!cell || !earlier.cell || earlier.cell === cell)
-    ) {
-      chain.unshift(earlier);
-      cell ??= earlier.cell;
+  return at(current, time, 3);
+}
+
+export function clipIndex(motion: MotionDocument) {
+  const clips = new Map<string, Clip | undefined>();
+  for (const clip of motion.clips)
+    clips.set(clip.id, clips.has(clip.id) ? undefined : clip);
+  return clips;
+}
+
+function blockMovement(
+  entry: NonNullable<ReturnType<typeof sequenceEntries>>[number],
+  position?: ReelPosition,
+) {
+  const place = placedAt(entry.place, position);
+  return entry.clip.kind === "movement"
+    ? movementStart(
+        entry.clip,
+        entry.start,
+        entry.end,
+        place?.kind === "reel" ? place : undefined,
+      )
+    : undefined;
+}
+
+export function movementStarts(
+  clips: ReadonlyMap<string, Clip | undefined>,
+  playings: readonly Playing[],
+) {
+  const starts: MovementStart[] = [];
+  for (const {
+    clip,
+    start,
+    end = start + clipEnd(clip),
+    position,
+  } of playings) {
+    if (end <= start) continue;
+    if (clip.kind === "movement")
+      starts.push(movementStart(clip, start, end, position));
+    if (clip.kind === "sequence") {
+      for (const block of sequenceEntries(clips, clip, start, position, end) ??
+        []) {
+        const movement = blockMovement(block, position);
+        if (movement) starts.push(movement);
+      }
     }
   }
-  let pose = sampleMovement(chain[0]!.clip, time - chain[0]!.start);
-  for (const entry of chain.slice(1)) {
-    const elapsed = time - entry.start;
-    pose = blend(pose, sampleMovement(entry.clip, elapsed), elapsed / blendMs);
-  }
-  return pose;
+  return starts;
 }
 
-function leafAt(
+export function leafAt(
   clip: Exclude<LeafClip, Movement>,
   time: number,
   place: Place,
@@ -241,73 +274,50 @@ export function momentAt(
     return leafAt(clip, time, clip.place, options);
   }
 
-  const clips = new Map<string, Clip | undefined>();
-  if (
-    clip.kind === "sequence" ||
-    options.earlier?.some((entry) => entry.clip.kind === "sequence")
-  ) {
-    for (const item of motion.clips)
-      clips.set(item.id, clips.has(item.id) ? undefined : item);
-  }
-
-  const starts: MovementStart[] = [];
-  function movementFromBlock(
-    entry: NonNullable<ReturnType<typeof sequenceEntries>>[number],
-    position: ReelPosition | undefined,
-  ) {
-    const place = placedAt(entry.place, position);
-    return entry.clip.kind === "movement"
-      ? movementStart(
-          entry.clip,
-          entry.start,
-          entry.end,
-          place?.kind === "reel" ? place : undefined,
-        )
-      : undefined;
-  }
-  for (const entry of options.earlier ?? []) {
-    if (!Number.isFinite(entry.start) || entry.start > 0) continue;
-    const position =
-      entry.position === null
-        ? undefined
-        : (entry.position ?? options.position);
-    if (entry.clip.kind === "movement") {
-      starts.push(movementStart(entry.clip, entry.start, Infinity, position));
-    } else if (entry.clip.kind === "sequence") {
-      for (const block of sequenceEntries(
-        clips,
-        entry.clip,
-        entry.start,
-        position,
-        0,
-      ) ?? []) {
-        const start = movementFromBlock(block, position);
-        if (start) starts.push(start);
-      }
-    }
-  }
+  const starts = movementStarts(
+    clipIndex(motion),
+    (options.earlier ?? [])
+      .filter(({ start }) => Number.isFinite(start) && start <= 0)
+      .map((entry) =>
+        "position" in entry ? entry : { ...entry, position: options.position },
+      ),
+  );
   if (clip.kind === "movement") {
-    const current = movementStart(clip, 0, Infinity, options.position);
-    starts.push(current);
-    return movementAt(motion, current, time, starts);
+    const current = movementStart(
+      clip,
+      Math.min(0, time),
+      Infinity,
+      options.position,
+    );
+    const rig = findRig(motion, current);
+    return (
+      rig &&
+      drawMovement(
+        rig,
+        time < 0 ? [current] : [...starts, current],
+        time,
+        options.position,
+      )
+    );
   }
 
-  const entries = sequenceEntries(clips, clip, 0, options.position);
+  const entries = sequenceEntries(clipIndex(motion), clip, 0, options.position);
   if (!entries) return missingPosition;
   const movements = new Map<string, MovementStart>();
   const active = new Map<string, MovementStart>();
   for (const entry of entries) {
-    const start = movementFromBlock(entry, options.position);
+    const start = blockMovement(entry, options.position);
     if (!start) continue;
     movements.set(entry.id, start);
     starts.push(start);
-    const previous = active.get(start.key);
+    const key = movementKey(start);
+    const previous = active.get(key);
     if (
       start.start <= time &&
       time < start.end &&
       (!previous || previous.start <= start.start)
     ) {
-      active.set(start.key, start);
+      active.set(key, start);
     }
   }
   const result: SequenceMoment = { kind: "sequence", blocks: [] };
@@ -319,8 +329,14 @@ export function momentAt(
     const moment =
       entry.clip.kind === "movement"
         ? movement &&
-          active.get(movement.key) === movement &&
-          movementAt(motion, movement, time, starts)
+          active.get(movementKey(movement)) === movement &&
+          sequenceMovement(
+            motion,
+            movement,
+            time,
+            starts,
+            place.kind === "reel" ? place : undefined,
+          )
         : leafAt(entry.clip, time - entry.start, entry.place, options);
     if (moment)
       result.blocks.push({
@@ -333,36 +349,63 @@ export function momentAt(
   return result;
 }
 
-function movementAt(
+function findRig(motion: MotionDocument, { clip }: MovementStart) {
+  const rigs = motion.rigs.filter(
+    (rig) => targetKey(rig.target) === targetKey(clip.target),
+  );
+  const rig = rigs[0];
+  return rig &&
+    rigs.length === 1 &&
+    validTracks(clip, new Set(rig.bones.map(({ id }) => id)))
+    ? rig
+    : undefined;
+}
+
+function sequenceMovement(
   motion: MotionDocument,
   current: MovementStart,
   time: number,
   starts: readonly MovementStart[],
-): MovementMoment | undefined {
-  const { clip } = current;
-  const target = targetKey(clip.target);
-  const rigs = motion.rigs.filter((rig) => targetKey(rig.target) === target);
-  const rig = rigs[0];
-  if (!rig || rigs.length !== 1) return undefined;
+  position?: ReelPosition,
+) {
+  const rig = findRig(motion, current);
+  return rig && drawMovement(rig, starts, time, position);
+}
 
+export function drawMovement(
+  rig: MotionDocument["rigs"][number],
+  starts: readonly MovementStart[],
+  time: number,
+  position?: ReelPosition,
+): MovementMoment | undefined {
   const bones = boneOrder(rig.bones);
   const boneIds = new Set(bones.map(({ id }) => id));
   if (
     bones.length !== rig.bones.length ||
-    !validTracks(clip, boneIds) ||
     new Set(rig.parts.map(({ id }) => id)).size !== rig.parts.length
   ) {
     return undefined;
   }
-  const pose = blendedPose(current, time, starts, boneIds);
-  const whole = transform(pose.whole, rig.variant.pivot);
+  const target = targetKey(rig.target);
+  const candidates = starts.filter(
+    (entry) =>
+      targetKey(entry.clip.target) === target &&
+      (!position ||
+        !entry.position ||
+        (position.column === entry.position.column &&
+          position.row === entry.position.row)) &&
+      validTracks(entry.clip, boneIds),
+  );
+  const pose = blendedPose(candidates, time);
+  if (!pose && rig.target.kind === "symbol") return;
+  const whole = transform(pose?.whole ?? rest, rig.variant.pivot);
   const matrices = new Map<string, Matrix>();
   for (const bone of bones) {
     const parent =
       bone.parentId === undefined ? whole : matrices.get(bone.parentId)!;
     matrices.set(
       bone.id,
-      compose(parent, transform(pose.bones.get(bone.id) ?? rest, bone.joint)),
+      compose(parent, transform(pose?.bones.get(bone.id) ?? rest, bone.joint)),
     );
   }
 
@@ -390,5 +433,5 @@ function movementAt(
     }
     parts.push({ id, points });
   }
-  return { kind: "movement", target: clip.target, parts };
+  return { kind: "movement", target: rig.target, parts };
 }

@@ -1,5 +1,13 @@
-import { Container, Sprite } from "pixi.js";
+import {
+  Container,
+  Matrix,
+  Mesh,
+  MeshGeometry,
+  Sprite,
+  Texture,
+} from "pixi.js";
 import { moments, openBigWin } from "../demo/big-win.js";
+import { previewProof, stageProof } from "../demo/examples.js";
 
 export async function winFrames(density: number, scale: number) {
   const win = await openBigWin(density, scale);
@@ -44,8 +52,9 @@ export async function winFrames(density: number, scale: number) {
   ).length;
   const stillPlaying = !win.rest.renderable;
   player.stop(id!);
-  const restored = win.rest.renderable;
+  const restRig = !win.rest.renderable;
   player.destroy();
+  const restored = win.rest.renderable && restRig;
   win.destroy();
   return {
     identical,
@@ -78,6 +87,113 @@ export async function particleCalls() {
   player.destroy();
   win.destroy();
   return sizes;
+}
+
+export async function updateAndForget() {
+  const win = await openBigWin();
+  const player = win.player();
+  const target = { kind: "element", id: "kite" } as const;
+  const image = (time: number) => {
+    player.draw(time);
+    win.app.render();
+    return win.app.canvas.toDataURL();
+  };
+  const idle = player.play("Swing", 0, { target })!;
+  const baseline = image(310);
+  const document = structuredClone(win.motion);
+  const mesh = document.rigs[0]!.parts[0]!.mesh;
+  mesh.vertices.push(mesh.vertices[0]!);
+  const movement = document.clips.find((clip) => clip.name === "Swing");
+  if (movement?.kind !== "movement") throw new Error("Missing movement");
+  movement.strength = 0;
+  const frames = document.clips.find((clip) => clip.name === "Burst");
+  if (frames?.kind !== "frames") throw new Error("Missing frames");
+  frames.sheet = "coin";
+  player.play("Burst", 0);
+  player.update(document);
+  const edited = image(310);
+  const sprite = win.screenFront.children[0];
+  const changedSheet =
+    sprite instanceof Sprite &&
+    sprite.texture.source === win.pictures.get("coin")?.source;
+  const rigMesh = win.kite.children[1]?.children[0]?.children[0];
+  const changedMesh =
+    rigMesh instanceof Mesh &&
+    rigMesh.geometry instanceof MeshGeometry &&
+    rigMesh.geometry.positions.length === mesh.vertices.length * 2;
+  player.stop(idle, 400);
+  const beforeEnd = image(310);
+  player.update({
+    ...document,
+    clips: document.clips.filter((clip) => clip !== frames),
+  });
+  image(310);
+  const removed = win.screenFront.children.length === 0;
+  player.update(document);
+  player.forget(600);
+  const objects = () =>
+    win.kite.children.length + win.screenFront.children.length;
+  function run(round: number) {
+    const start = round * 2000 + 2000;
+    player.play("Swing", start, { target });
+    player.play("Burst", start);
+    player.draw(start + 310);
+    player.forget(start + 1900);
+  }
+  for (let round = 0; round < 10; round++) run(round);
+  const warm = objects();
+  function measure(round: number) {
+    const time = round * 2000 + 2000;
+    const play = player.play("Swing", time, { target })!;
+    const begin = performance.now();
+    for (let index = 0; index < 100; index++) player.draw(time + 310);
+    const elapsed = performance.now() - begin;
+    player.stop(play);
+    player.forget(time);
+    return elapsed;
+  }
+  const initialDraw = measure(10);
+  const begin = performance.now();
+  for (let round = 10; round < 2010; round++) run(round);
+  const elapsed = performance.now() - begin;
+  const final = objects();
+  const finalDraw = measure(2010);
+  player.destroy();
+  win.destroy();
+  return {
+    edited: edited !== baseline,
+    preserved: edited === beforeEnd,
+    warm,
+    final,
+    elapsed,
+    changedSheet,
+    changedMesh,
+    removed,
+    initialDraw,
+    finalDraw,
+  };
+}
+
+export async function productExamples() {
+  const win = await openBigWin();
+  const clip = win.motion.clips.find(({ name }) => name === "Big win")!;
+  const stage = win.player();
+  const finished: number[] = [];
+  const missing = stageProof(stage, clip, 180, (id) => finished.push(id));
+  stage.destroy();
+  const preview = win.player();
+  previewProof(preview, win.motion);
+  preview.destroy();
+  const shape = win.player();
+  shape.play("Sparkle", 0, { position: { column: 0, row: 0 } });
+  shape.draw(100);
+  const star = win.reelFront.children[0]?.children[0];
+  const mipmaps =
+    star instanceof Sprite && star.texture.source.autoGenerateMipmaps;
+  const size = star instanceof Sprite && star.texture.width;
+  shape.destroy();
+  win.destroy();
+  return { finished, missing, mipmaps, size };
 }
 
 export async function releasePlayer(density: number) {
@@ -158,6 +274,7 @@ export async function releasePlayer(density: number) {
 
 export async function outlineCheck(density: number, name: "Sheen" | "Glow") {
   const win = await openBigWin(density);
+  win.bindings.rig = () => undefined;
   const player = win.player();
   const gl = win.app.canvas.getContext("webgl2")!;
   const { width, height } = win.app.canvas;
@@ -167,8 +284,7 @@ export async function outlineCheck(density: number, name: "Sheen" | "Glow") {
     gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
     return pixels;
   };
-  const place = win.bindings.place({ kind: "element", id: "kite" })!;
-  const { artwork } = place;
+  const artwork = win.bindings.artwork({ kind: "element", id: "kite" });
   if (!(artwork instanceof Container)) throw new Error("Missing demo artwork");
   const before = take();
   artwork.renderable = false;
@@ -225,4 +341,105 @@ export async function outlineCheck(density: number, name: "Sheen" | "Glow") {
     antialias: filter?.antialias,
     restored,
   };
+}
+
+export async function translucentGlow(density: number, scale: number) {
+  const win = await openBigWin(density);
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 32;
+  const context = canvas.getContext("2d")!;
+  context.fillStyle = "#bbb";
+  context.fillRect(0, 0, 32, 32);
+  const texture = Texture.from(canvas, true);
+  const art = win.app.stage.addChild(new Sprite(texture));
+  art.alpha = 0.5;
+  art.position.set(44, 32);
+  art.scale.set(scale);
+  win.rest.visible = false;
+  win.bindings.rig = () => undefined;
+  win.bindings.artwork = () => art;
+  const player = win.player();
+  const gl = win.app.canvas.getContext("webgl2")!;
+  function line() {
+    win.app.render();
+    const row = new Uint8Array(32 * scale * density * 4);
+    gl.readPixels(
+      44 * density,
+      win.app.canvas.height - 1 - (32 + 16 * scale) * density,
+      row.length / 4,
+      1,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      row,
+    );
+    return row;
+  }
+  const before = line();
+  player.play("Glow", 0);
+  player.draw(310);
+  const after = line();
+  let changed = 0;
+  for (let index = 0; index < before.length; index += 4) {
+    if (Math.abs(before[index]! - after[index]!) > 8) changed++;
+  }
+  const middle = Math.floor(before.length / 8) * 4;
+  const center =
+    [...after.slice(middle, middle + 4)].join() ===
+    [...before.slice(middle, middle + 4)].join();
+  player.destroy();
+  win.destroy();
+  texture.destroy(true);
+  return { changed, center };
+}
+
+export async function groupedSheet() {
+  const win = await openBigWin(2, 0.5);
+  const group = win.app.stage.addChild(new Container());
+  const transform = new Matrix().scale(1.2, 0.8).rotate(0.4).translate(11, 4);
+  group.setFromMatrix(transform);
+  const front = group.addChild(new Container());
+  front.setFromMatrix(transform.clone().invert());
+  win.bindings.front = () => front;
+  win.bindings.rig = () => undefined;
+  win.rest.visible = false;
+  const player = win.player();
+  player.play("Burst", 10);
+  player.draw(220);
+  const second = front.children[0];
+  if (!(second instanceof Sprite)) throw new Error("Missing frame sprite");
+  const marker = front.addChild(new Container());
+  player.play("Burst", 0);
+  player.draw(220);
+  const first = front.children[0];
+  if (!(first instanceof Sprite)) throw new Error("Missing earlier frame");
+  const ordered = front.children[1] === second && front.children[2] === marker;
+  second.visible = false;
+  first.rotation = Math.PI / 4;
+  first.scale.set(1.7);
+  const { x, y } = first.getGlobalPosition();
+  win.app.render();
+  const gl = win.app.canvas.getContext("webgl2")!;
+  const pixels = new Uint8Array(
+    win.app.canvas.width * win.app.canvas.height * 4,
+  );
+  gl.readPixels(
+    0,
+    0,
+    win.app.canvas.width,
+    win.app.canvas.height,
+    gl.RGBA,
+    gl.UNSIGNED_BYTE,
+    pixels,
+  );
+  let orange = 0;
+  let yellow = 0;
+  for (let index = 0; index < pixels.length; index += 4) {
+    if (pixels[index]! > 160 && pixels[index + 2]! < 120) {
+      if (pixels[index + 1]! > 140) yellow++;
+      else orange++;
+    }
+  }
+  player.destroy();
+  win.destroy();
+  return { ordered, x, y, orange, yellow };
 }

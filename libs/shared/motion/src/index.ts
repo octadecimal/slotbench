@@ -1,4 +1,5 @@
 export { Clip } from "./clip.js";
+export { clipEnd } from "./clip-end.js";
 export { MotionDocument, motionChecksum, readMotion } from "./document.js";
 export { LiveEffect, type ParticleRecipe } from "./effect.js";
 export { type EffectMoment, type Particle } from "./effect-moment.js";

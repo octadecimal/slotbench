@@ -1,11 +1,5 @@
 import { Application, Container, Matrix, Sprite, Texture } from "pixi.js";
-import {
-  readMotion,
-  resolvePlace,
-  type Clip,
-  type Place,
-  type ResolvedPlace,
-} from "@slotbench/motion";
+import { readMotion, type Clip } from "@slotbench/motion";
 import { playMotion, type MotionScene } from "@slotbench/motion/pixi";
 import { drawScene } from "@slotbench/scene";
 import { picturesFor } from "./drawing.js";
@@ -62,12 +56,21 @@ export async function openBigWin(
     position: { x: 25, y: 72 },
     visible: true,
   };
+  scene.grid.columns = 3;
+  scene.grid.symbols = ["sun", "sun", "sun"];
   const { rig, clip } = fixture(true);
   const pictures = picturesFor(true, sheetScale);
   pictures.set("coin", sheet(sheetScale, false));
   pictures.set("burst", sheet(sheetScale, true));
   const definition: Clip[] = [
     clip,
+    {
+      ...clip,
+      id: "idle",
+      name: "idle",
+      strength: 0.25,
+      loop: { start: 0, end: clip.length },
+    },
     {
       ...clip,
       id: "hop",
@@ -136,6 +139,31 @@ export async function openBigWin(
       recipe: { kind: "glow", color: 0xffc365, opacity: 0.7, radius: 3 },
     },
     {
+      kind: "effect",
+      id: "sparkle",
+      name: "Sparkle",
+      place: { kind: "game" },
+      length: 400,
+      recipe: {
+        kind: "particles",
+        emission: { kind: "burst", count: 3 },
+        life: [400, 400],
+        speed: [4, 8],
+        angle: [-3, -1],
+        drag: 0,
+        gravity: 0,
+        spin: [1, 2],
+        spread: [4, 4],
+        size: [[0, 7]],
+        opacity: [
+          [0, 1],
+          [1, 0],
+        ],
+        color: [[0, 0xffd779]],
+        sprite: { kind: "shape", shape: "star" },
+      },
+    },
+    {
       kind: "frames",
       id: "burst",
       name: "Burst",
@@ -192,25 +220,18 @@ export async function openBigWin(
   app.stage.addChild(kite);
   const kiteFront = app.stage.addChild(new Container());
   const screenFront = app.stage.addChild(new Container());
-  const boxes = new Map<string, ResolvedPlace>();
   const bindings: MotionScene = {
+    layout: scene,
     pictures,
-    rig: () => ({ parent: kite, rest, artwork: artwork!, layers }),
-    place(place: Exclude<Place, { kind: "game" }>) {
-      const key = JSON.stringify(place);
-      let resolved = boxes.get(key);
-      if (!resolved) {
-        resolved = resolvePlace(scene, place);
-        boxes.set(key, resolved);
-      }
-      if (resolved.kind !== "placed") return;
-      const { box, elementId } = resolved;
-      if (elementId === "kite")
-        return { box, front: kiteFront, artwork: artwork! };
-      if (elementId === "reels")
-        return { box, front: reelFront, artwork: reelPicture };
-      return { box, front: screenFront };
-    },
+    rig: () => ({ parent: kite, rest, layers }),
+    artwork: (place) =>
+      place.kind === "element"
+        ? artwork
+        : place.kind === "reel"
+          ? reelPicture
+          : undefined,
+    front: (id) =>
+      id === "kite" ? kiteFront : id === "reels" ? reelFront : screenFront,
   };
   return {
     app,

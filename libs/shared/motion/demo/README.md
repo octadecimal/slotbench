@@ -4,16 +4,19 @@ From the repository root, run `corepack pnpm exec nx run shared-motion:build`,
 then `corepack pnpm --filter @slotbench/motion exec vite --port 5387`.
 Open `http://localhost:5387/demo/`. Scrub the slider to compare a bending
 picture with a rig made of two cut parts. The same slider seeks Big win through
-two movements, a coin shower, a sheen and a frame sequence.
+two movements, a coin shower, a sheen and a frame sequence. The win interrupts
+the kite's idle movement and blends back when the sequence ends.
 
 Run the Chromium checks with `corepack pnpm exec nx run shared-motion:e2e`.
 
-`playMotion(scene, motion)` takes a validated document and the scene renderer's
-bindings. Supply the pictures, the rig slots where the scene draws their rest
-artwork, and the foreground slots returned from resolving clip places. Use
-`resolvePlace` with the current scene layout for the boxes and element IDs.
-The scene owns the bindings, textures, depth and clock. Use a new player after
-replacing the scene's rig slots or the motion document.
+`playMotion(scene, motion)` draws on WebGL. Supply a validated motion document,
+the scene layout, pictures, and slots for rigs, unrigged artwork and foreground
+draws. Call `update(motion)` after changing the document or scene bindings.
+Clip instances keep their IDs and times across changes.
+
+Pack each sheet on a grid with at least two transparent pixels on all four
+edges of every picture at full size. Full-size and half-size sheet dimensions
+must both divide evenly into whole cells.
 
 ```ts
 // Animatica. Seek the same scheduled clip in either direction.
@@ -32,8 +35,10 @@ player.draw(gameTime);
 if (first !== undefined) player.stop(first);
 ```
 
-Clip instances remain seekable until stopped. Call `draw` on the existing
-render loop and call `destroy` before releasing the scene.
+Use `stop(id, time)` for a timed stop that remains seekable and can blend back
+to the previous movement. Use `stop(id)` for a snap. A forward-only game clock
+can call `forget(time)` to release expired playings after their blend window.
+Call `destroy` before releasing the scene's containers and pictures.
 
 `createRigDrawing` takes a caller-owned Pixi container and textures, a rig,
 and the visible layers in scene drawing order. Pass each layer's transform

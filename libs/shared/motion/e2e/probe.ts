@@ -19,8 +19,12 @@ import {
 } from "../demo/fixture.js";
 import {
   outlineCheck,
+  groupedSheet,
   particleCalls,
+  productExamples,
   releasePlayer,
+  updateAndForget,
+  translucentGlow,
   winFrames,
 } from "./player-probe.js";
 
@@ -293,8 +297,12 @@ const motionProbe = {
   drawingStates,
   winFrames,
   particleCalls,
+  productExamples,
+  updateAndForget,
   releasePlayer,
   outlineCheck,
+  groupedSheet,
+  translucentGlow,
 };
 declare global {
   interface Window {

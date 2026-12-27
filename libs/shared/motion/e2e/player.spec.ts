@@ -78,3 +78,62 @@ test("batches 28 coins of different frames in one draw", async ({ page }) => {
     [28 * 6],
   );
 });
+
+test("edits a playing clip, keeps a timed stop seekable and forgets 2,000 rounds", async ({
+  page,
+}) => {
+  const result = await page.evaluate(() =>
+    window.motionProbe.updateAndForget(),
+  );
+  expect(result.edited).toBe(true);
+  expect(result.preserved).toBe(true);
+  expect(result).toMatchObject({
+    changedSheet: true,
+    changedMesh: true,
+    removed: true,
+  });
+  expect(result.final).toBe(result.warm);
+  expect(result.elapsed).toBeLessThan(60_000);
+  expect(result.finalDraw).toBeLessThan(result.initialDraw * 3 + 20);
+});
+
+test("runs both product examples and renders a 128-pixel mipmapped shape", async ({
+  page,
+}) => {
+  expect(
+    await page.evaluate(() => window.motionProbe.productExamples()),
+  ).toEqual({
+    finished: [2],
+    missing: undefined,
+    mipmaps: true,
+    size: 128,
+  });
+});
+
+test("glows at a translucent square's edges without coloring its center", async ({
+  page,
+}) => {
+  for (const [density, scale] of [
+    [1, 1],
+    [2, 0.5],
+  ] as const) {
+    expect(
+      await page.evaluate(
+        ({ density, scale }) =>
+          window.motionProbe.translucentGlow(density, scale),
+        { density, scale },
+      ),
+    ).toEqual({ changed: 6, center: true });
+  }
+});
+
+test("keeps order and scene pixels in a transformed group without half-sheet bleed", async ({
+  page,
+}) => {
+  const result = await page.evaluate(() => window.motionProbe.groupedSheet());
+  expect(result.ordered).toBe(true);
+  expect(result.x).toBeCloseTo(64);
+  expect(result.y).toBeCloseTo(56);
+  expect(result.orange).toBeGreaterThan(50);
+  expect(result.yellow).toBe(0);
+});

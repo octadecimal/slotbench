@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import {
+  clipEnd,
   markersBetween,
   momentAt,
   motionChecksum,
@@ -13,6 +14,7 @@ import {
   type Pose,
   type Sequence,
 } from "./index.js";
+import { clipIndex, drawMovement, movementStarts } from "./moment.js";
 import { maxDuration } from "./limits.js";
 
 const target = { kind: "element", id: "fox" } as const;
@@ -487,8 +489,8 @@ describe("momentAt", () => {
     ).toEqual([12, 2]);
     const a = { clip: clip("a", 5), start: 0 };
     const b = { clip: clip("b", 10), start: 0 };
-    expect(pointAt(moving, 0, 0, { earlier: [a, b] })).toEqual([9, 2]);
-    expect(pointAt(moving, 0, 0, { earlier: [b, a] })).toEqual([14, 2]);
+    expect(pointAt(moving, 0, 0, { earlier: [a, b] })).toEqual([4, 2]);
+    expect(pointAt(moving, 0, 0, { earlier: [b, a] })).toEqual([4, 2]);
     expect(pointAt(moving, -1, 0, { earlier: [a, b] })).toEqual([4, 2]);
   });
 
@@ -550,6 +552,18 @@ describe("sequences", () => {
       }),
     );
     expect(at(sequence, 800)[0]?.id).toBe("earlier");
+    for (const time of [920, 800, 860, 800]) {
+      const returning = momentAt(document(), first, time - 500)!;
+      const oldX = momentAt(document(), second, time - 600)!.parts[0]!
+        .points[0]![0];
+      const newX = returning.parts[0]!.points[0]![0];
+      expect(at(sequence, time)[0]?.moment).toMatchObject({ kind: "movement" });
+      const moment = at(sequence, time)[0]?.moment;
+      assert(moment?.kind === "movement");
+      expect(moment.parts[0]!.points[0]![0]).toBeCloseTo(
+        oldX + (newX - oldX) * ((time - 800) / 120),
+      );
+    }
     expect(at(sequence, 1999)[0]?.moment).toEqual(
       momentAt(document(), first, 1499),
     );
@@ -561,7 +575,7 @@ describe("sequences", () => {
     };
     expect(at(tied, 500)[0]).toMatchObject({
       id: "earlier",
-      moment: momentAt(document(), second, 0),
+      moment: momentAt(document(), first, 0),
     });
   });
 
@@ -603,7 +617,7 @@ describe("sequences", () => {
     ).toEqual(momentAt(motion, first, 1500));
   });
 
-  it("ignores blocks of an earlier sequence that had yet to start", () => {
+  it("blends from a later-starting block of an earlier sequence", () => {
     const a = clip("a", 0);
     const future = clip("future", 400);
     const c = clip("c", 100);
@@ -627,7 +641,7 @@ describe("sequences", () => {
     expect(
       momentAt(motion, seq2, 350, { earlier: [{ clip: seq1, start: -300 }] }),
     ).toMatchObject({
-      blocks: [{ id: "c", moment: momentAt(motion, c, 0) }],
+      blocks: [{ id: "c", moment: momentAt(motion, future, 50) }],
     });
   });
 
@@ -686,7 +700,7 @@ describe("sequences", () => {
     ).toEqual(winPose);
     expect(
       momentAt(motion, fixed, 0, {
-        earlier: [{ clip: idle, start: -125, position: null }],
+        earlier: [{ clip: idle, start: -125, position: undefined }],
         position: otherCell,
       }),
     ).toMatchObject({ blocks: [{ moment: idlePose }] });
@@ -838,4 +852,66 @@ describe("sequences", () => {
       expect(() => readMotion(input(invalid))).toThrow();
     }
   });
+});
+
+it("interrupts one of four rigs and returns at the same moments in either seek direction", () => {
+  const motion: MotionDocument = document();
+  const restRig = motion.rigs[0]!;
+  const idles = ["fox", "bear", "owl", "bee"].map((id) => ({
+    ...clip("idle-" + id),
+    target: { ...target, id },
+    loop: { start: 0, end: 1000 },
+  }));
+  motion.rigs = idles.map(({ target }) => ({ ...restRig, target }));
+  const win = { ...clip("win", 40), length: 200 };
+  expect(clipEnd(win)).toBe(200);
+  expect(clipEnd(idles[0]!)).toBe(Infinity);
+  expect(
+    clipEnd({
+      ...idles[0]!,
+      loop: { start: 999, end: 1000 },
+      length: 500,
+      hold: 200,
+    }),
+  ).toBe(700);
+  const starts = movementStarts(clipIndex(motion), [
+    ...idles.map((clip) => ({ clip, start: 0 })),
+    { clip: win, start: 200 },
+  ]);
+  motion.clips.push(win);
+  const sequenceWin: Sequence = {
+    kind: "sequence",
+    id: "round",
+    name: "Round",
+    markers: [],
+    length: 200,
+    blocks: [{ id: "win", clipId: win.id, start: 0, length: 250 }],
+  };
+  const sequenceStarts = movementStarts(clipIndex(motion), [
+    ...idles.map((clip) => ({ clip, start: 0 })),
+    { clip: sequenceWin, start: 200 },
+  ]);
+  const [fox, bear, owl, bee] = motion.rigs;
+  for (const [time, x] of [
+    [460, 24],
+    [260, 24],
+    [520, 4],
+    [400, 44],
+    [460, 24],
+  ] as const) {
+    expect(drawMovement(fox!, starts, time)?.parts[0]?.points[0]?.[0]).toBe(x);
+    expect(drawMovement(fox!, sequenceStarts, time)).toEqual(
+      drawMovement(fox!, starts, time),
+    );
+    for (const rig of [bear!, owl!, bee!]) {
+      expect(drawMovement(rig, starts, time)?.parts[0]?.points[0]?.[0]).toBe(4);
+    }
+  }
+  const again = movementStarts(clipIndex(motion), [
+    ...idles.map((clip) => ({ clip, start: 0 })),
+    { clip: win, start: 200 },
+    { clip: { ...win, id: "again", whole: track(pose(80)) }, start: 460 },
+  ]);
+  expect(drawMovement(fox!, again, 460)?.parts[0]?.points[0]?.[0]).toBe(24);
+  expect(drawMovement(fox!, again, 520)?.parts[0]?.points[0]?.[0]).toBe(44);
 });

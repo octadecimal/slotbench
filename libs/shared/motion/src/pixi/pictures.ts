@@ -57,24 +57,26 @@ export function frameDrawing(source: Texture, sheet: Sheet) {
 
 function shapeTexture(shape: "circle" | "star") {
   const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 64;
+  canvas.width = canvas.height = 128;
   const context = canvas.getContext("2d")!;
   context.fillStyle = "#fff";
   context.beginPath();
   if (shape === "circle") {
-    context.arc(32, 32, 31, 0, Math.PI * 2);
+    context.arc(64, 64, 62, 0, Math.PI * 2);
   } else {
     for (let point = 0; point < 10; point++) {
       const angle = (point * Math.PI) / 5 - Math.PI / 2;
-      const radius = point % 2 ? 14 : 31;
+      const radius = point % 2 ? 28 : 62;
       context.lineTo(
-        32 + Math.cos(angle) * radius,
-        32 + Math.sin(angle) * radius,
+        64 + Math.cos(angle) * radius,
+        64 + Math.sin(angle) * radius,
       );
     }
   }
   context.fill();
-  return Texture.from(canvas, true);
+  const texture = Texture.from(canvas, true);
+  texture.source.autoGenerateMipmaps = true;
+  return texture;
 }
 
 export function particleDrawing(

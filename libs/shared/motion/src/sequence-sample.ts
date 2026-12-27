@@ -21,7 +21,7 @@ export function sequenceEntries(
   sequence: Sequence,
   origin: number,
   position?: ReelPosition,
-  latestStart = Infinity,
+  end = Infinity,
 ) {
   const entries: {
     id: string;
@@ -37,7 +37,7 @@ export function sequenceEntries(
       !clip ||
       clip.kind === "sequence" ||
       block.start >= sequence.length ||
-      start > latestStart
+      start >= end
     )
       continue;
     const place = blockPlace(clip, block.place);
@@ -48,7 +48,10 @@ export function sequenceEntries(
       clip,
       place,
       start,
-      end: origin + Math.min(block.start + block.length, sequence.length),
+      end: Math.min(
+        end,
+        origin + Math.min(block.start + block.length, sequence.length),
+      ),
     });
   }
   return entries;
