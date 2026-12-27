@@ -1,5 +1,5 @@
 import { artworkStore, getArtwork } from '../../../libs/scenaria/artwork/index.ts';
-import { splitLayers, type LayersInput } from '../../../libs/scenaria/concept-layers/index.ts';
+import { splitLayers } from '../../../libs/scenaria/concept-layers/index.ts';
 import { RepairSplit } from '../../../libs/scenaria/contracts/index.ts';
 import { appendChat, publishResult } from '../../../libs/scenaria/jobs/index.ts';
 import type { openDatabase, Snapshot } from '../../../libs/scenaria/persistence/src/index.ts';
@@ -12,12 +12,6 @@ import { advance, publishStep, scope } from './build-step.ts';
 import type { Handler } from './runner.ts';
 import { layerRecords, savedPictures } from './split-layers.ts';
 
-const same = (a: LayersInput, b: LayersInput) => ([a.foreground, a.frame?.coverage, a.reelMask] as const)
-  .every((picture, i) => {
-    const other = [b.foreground, b.frame?.coverage, b.reelMask][i];
-    return !picture || !other || Buffer.compare(picture.pixels, other.pixels) === 0;
-  });
-
 /** Corrects the edge of a finished split's layer from the artist's marks. It needs no image model. */
 export function repairHandler(db: ReturnType<typeof openDatabase>, root: string): Handler {
   const store = artworkStore(db, root);
@@ -29,7 +23,7 @@ export function repairHandler(db: ReturnType<typeof openDatabase>, root: string)
     const saved = await savedPictures(() => readSplit(store, projectId, shown));
     if (!saved) return { kind: 'blocked', reason: 'invalid_artwork' };
     const input = repairInput(saved.input, layer, marks);
-    if (same(saved.input, input)) return { kind: 'blocked', message: 'The marks don’t change this edge.' };
+    if (!input) return { kind: 'blocked', message: 'The marks don’t change this edge.' };
     const { grid, layouts: { landscape: { size } } } = scene;
     let fits = true;
     if (layer === 'reels') {
