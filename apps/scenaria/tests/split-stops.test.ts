@@ -9,6 +9,7 @@ import { claimNext, controlJob, getJob, InvalidTransition, settle } from '../../
 import { concepts, splitAgain } from '../../../libs/scenaria/concepts/index.ts';
 import { creativeWorker } from '../worker/creative.ts';
 import { SplitProgress } from '../../../libs/scenaria/splits/index.ts';
+import { checkMethod } from '../../../libs/scenaria/splits/models.ts';
 import { builtScene, splitSetup, type SplitSetup } from './split-setup.ts';
 
 void test('a concept with no reel area stops at once, with the reason and another way to go', async t => {
@@ -29,6 +30,17 @@ void test('the models of every stage are checked before the first one starts', a
   await f.until(() => f.job().state === 'blocked');
   assert.deepEqual(f.stages(), []);
   assert.match(f.said()!, /Needs FLUX\.1 Kontext, which isn’t installed on the computer that runs ComfyUI\. Restore it, or choose another way/);
+});
+
+void test('Combined says when the model that takes off an object is missing', async t => {
+  const f = await splitSetup(t);
+  f.missing.set('flux-remove-foreground', ['flux1-dev-kontext_fp8_scaled.safetensors']);
+  const status = await checkMethod('combined', f.dependencies);
+  assert.ok(status.status === 'missing');
+  assert.match(status.reason, /^Needs FLUX\.1 Kontext, which isn’t installed/);
+  await f.until(() => f.job().state === 'blocked');
+  assert.deepEqual(f.stages(), []);
+  assert.match(f.said()!, /Needs FLUX\.1 Kontext/);
 });
 
 void test('a model that goes missing stops the build, named, with the finished stages saved', async t => {

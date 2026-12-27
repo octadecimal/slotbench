@@ -16,7 +16,7 @@ import { prepareLayer, ReelAreaRefused } from '../../../libs/scenaria/provider/l
 import { lookupLayer, prepareConcept, type Graph } from '../../../libs/scenaria/provider/workflows.ts';
 import { checkReels, composite, drawScene, gridSprites, provisionalSymbols, type Sprite } from '../../../libs/scenaria/scene/index.ts';
 import { fitGrid } from '../../../libs/scenaria/scene/fit-grid.ts';
-import { applyStage, assembleLayers, fitConcept, nextStage, splitState, startState } from '../../../libs/scenaria/splits/stages.ts';
+import { applyStage, assembleLayers, fitConcept, planStages, splitState, stagesLeft, startState, withoutReels } from '../../../libs/scenaria/splits/stages.ts';
 import { checkProp } from './trial-props.ts';
 import { prepareRequest, render } from './trial-requests.ts';
 
@@ -281,26 +281,33 @@ const methods = { staged: 'step-by-step', model: 'one-pass', mix: 'combined' } a
 /** Runs one candidate on one concept with the app's own stages. Every step gets one try. */
 export async function runCandidate(arm: Exclude<Arm, 'today'>, run: RunJob, text: string, seed: number, concept: Rgba,
   { size = conceptSize, draw = true }: { size?: Dimensions; draw?: boolean } = {}): Promise<Candidate> {
-  const words = { ...removalWords(readDirection(text)), concept: text };
-  let state = startState(concept, size), rule: string | undefined;
-  for (let done = 0; ; done++) {
-    const next = nextStage(methods[arm], words, done, !!state.split.frame);
-    if (!next) break;
+  let planned = planStages(methods[arm], { ...removalWords(readDirection(text)), concept: text });
+  let state = startState(concept, size), rule: string | undefined, removals = 0;
+  for (let next = planned[0]; next; next = planned[0]) {
     const { bare } = state;
     if (next.stage === 'split') {
       const assigned = await splitByModel(run, text, seed, concept, size);
       rule = assigned.found ?? 'none';
       state = splitState(assigned.split, concept, size);
     } else if (next.stage === 'reels') {
-      // The model and the mix ask the same question of the same picture, so they share the answer.
-      const found = await findReels(run, `${arm === 'staged' ? arm : 'model'}-reels`, bare, size, seed);
+      // The model and the mix ask the same question of the same picture, so they share the answer until the mix takes something off.
+      const earlier = next.source === 'before' && state.before;
+      const found = await findReels(run, `${arm === 'mix' && (earlier || !removals) ? 'model' : arm}-reels`, earlier || bare, size, seed);
+      const again = found.rgba ? undefined : withoutReels(planned, state.before !== undefined);
+      if (again) {
+        planned = again;
+        continue;
+      }
       if (!found.rgba || (!draw && (state.split.frame || arm === 'model'))) return { ...(found.rgba ? {} : found), bare, ...(rule && { rule }) };
-      state = await applyStage(state, next.stage, concept, size, [picture(size, found.rgba)]);
+      state = await applyStage(state, next, concept, size, [picture(size, found.rgba)]);
     } else {
-      const { pictures } = await run(next.stage === 'frame' ? `${arm}-frame` : `staged-object-${done}`, prefix => prepareEdit(bare, size, next.prompt!, seed, prefix));
+      const name = next.stage === 'frame' ? `${arm}-frame` : `${arm}-object-${next.side ?? removals}`;
+      if (next.stage === 'objects') removals++;
+      const { pictures } = await run(name, prefix => prepareEdit(next.source === 'concept' ? concept : bare, size, next.prompt!, seed, prefix));
       if (!draw && next.stage === 'frame') return { bare };
-      state = await applyStage(state, next.stage, concept, size, [picture(size, pictures[0]!)]);
+      state = await applyStage(state, next, concept, size, [picture(size, pictures[0]!)]);
     }
+    planned = stagesLeft(planned, state);
   }
   return { ...assembleSplit(concept, size, state.split, state.bare, state.reel!), bare: state.bare, ...(rule && { rule }) };
 }

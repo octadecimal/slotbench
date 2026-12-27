@@ -46,6 +46,7 @@ export function creativeWorker(db: Database, root: string, {
   const handler: Handler = {
     input: job => handlerFor(job).input(job),
     prepare: (job, result) => handlerFor(job).prepare(job, result),
+    refused: job => handlerFor(job).refused?.(job),
     canPublish: (tx, job, step) => handlerFor(job).canPublish(tx, job, step),
     publish: (tx, job, step) => handlerFor(job).publish(tx, job, step),
     stopped: (tx, job, now, reason, message) => handlerFor(job).stopped?.(tx, job, now, reason, message),

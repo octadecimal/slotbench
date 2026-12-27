@@ -12,9 +12,11 @@ import { compareRevision, editScene, finishedSplits, restore, RevisionConflict, 
 import { restoreScene, type Change } from '../../../libs/scenaria/revisions/changes.ts';
 import { lastShown, LockError, showSplit, swapTo, type SwapSplit } from '../../../libs/scenaria/scene/index.ts';
 import { backupPoint, restorePoint, validateInventory, type PrivateStore } from '../hosted/recovery.ts';
+import { readPicture } from '../../../libs/scenaria/splits/index.ts';
 import type { SplitMethod } from '../../../libs/scenaria/splits/saved.ts';
 import { renderBuild } from '../worker/build.ts';
-import { builtScene, splitSetup, type SplitSetup } from './split-setup.ts';
+import { near, splitScene } from './split-model.ts';
+import { builtScene, splitSetup, splitSize, type SplitSetup } from './split-setup.ts';
 
 function again(f: SplitSetup) {
   const scope = { ownerId: f.ownerId, projectId: f.projectId };
@@ -63,6 +65,28 @@ void test('a scene is split again, compared, applied, undone and redone', async 
   assert.deepEqual(content(undone.scene), content(first));
   const redone = s.edit(undone.inverse!);
   assert.deepEqual(content(redone.scene), content(applied.scene));
+});
+
+void test('splitting again takes off what the split left behind and keeps no copy', async t => {
+  const f = await splitSetup(t, { method: 'one-pass', splitsFrame: true, leaves: [0, 1], copies: [0] });
+  await f.until(() => f.job().state === 'completed');
+  const s = again(f), front = async (index: number) => {
+    const { pixels } = await readPicture(f.store, f.projectId, s.list().splits.at(index)!.layers.foreground.id);
+    return pixels.filter((_, i) => i % 4 === 3).reduce((sum, value) => sum + (value >= 128 ? 1 : 0), 0);
+  };
+  assert.equal(await front(0), 0);
+  const { length } = f.stages();
+  assert.equal((await s.finish(s.start('combined'))).state, 'completed');
+  assert.deepEqual(f.stages().slice(length), ['splitImage', 'removeForeground', 'removeForeground', 'reelArea']);
+  assert.ok(await front(1) > 0);
+  // Applied, the scene shows neither object once its Foreground is hidden.
+  const { scene } = s.edit(s.swap(1));
+  scene.layouts.landscape.placements[scene.hierarchy.elements.find(e => e.kind === 'foreground')!.id]!.visible = false;
+  const { rgba } = await renderBuild(f.store, scene);
+  for (const [x, y] of [[.15, .7], [.85, .8]] as const) {
+    const at = rgba.subarray((Math.floor(y * splitSize.height) * splitSize.width + Math.floor(x * splitSize.width)) * 4).subarray(0, 3);
+    assert.ok(near(at, splitScene.framed(x, y)), `behind ${x},${y}: ${at.join()}`);
+  }
 });
 
 void test('a Frame and Panel that come back are as the scene last showed them', async t => {

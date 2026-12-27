@@ -19,6 +19,8 @@ export interface Handler extends Publisher {
   // `later` holds the workflows of the steps after this one, when none may start without them all.
   input(job: Job): (Omit<OperationInput, 'requestId'> & { later?: Workflow[] }) | LocalStep;
   prepare(job: Job, result: OperationResult): Promise<Decision>;
+  /** Another way to go on when the picture has no reel area. Without one the job stops. */
+  refused?(job: Job): Decision | undefined;
 }
 interface Options {
   now?: () => number;
@@ -169,7 +171,7 @@ async function perform(
     if (received) return { kind: 'reject' };
     if (error instanceof InvalidLayerArtwork) return { kind: 'blocked', reason: 'invalid_artwork' };
     // Another seed hardly ever finds a reel area where this one didn't.
-    if (error instanceof ReelAreaRefused) return { kind: 'blocked', message: error.message };
+    if (error instanceof ReelAreaRefused) return handler.refused?.(job) ?? { kind: 'blocked', message: error.message };
     if (error && typeof error === 'object' && 'kind' in error) {
       if (error.kind === 'missing_dependency') return missing(provider, input, input.workflow, 'missing_dependency');
       if (error.kind === 'unavailable') return { kind: 'offline' };

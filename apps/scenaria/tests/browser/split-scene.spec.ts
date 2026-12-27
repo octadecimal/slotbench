@@ -79,6 +79,7 @@ test('the plan has three layers, and the build opens a scene with them', async (
     expect(stages()).toEqual(['splitImage', 'reelArea', 'removeFrame']);
     const layers = page.locator('.workbench-layers');
     const rows = layers.locator('.scene-layer > button:first-child');
+    await expect(rows).toHaveCount(6);
     expect(await rows.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))))
       .toEqual(['Diving gear', 'Reels', 'Frame', 'Runtime reels', 'Panel', 'Background']);
     for (const name of ['Diving gear', 'Frame', 'Panel', 'Background']) {
@@ -163,7 +164,7 @@ test('an approval saved while building is off keeps its way to split', async ({ 
 });
 
 test('a build with no reel area says why, and its button opens the choice again', async ({ page }) => {
-  const stack = await journeyPreview(0, undefined, { split: { frameless: true } });
+  const stack = await journeyPreview(0, undefined, { split: { needsObjects: true, splitsFrame: false } });
   const { options, stages } = stack.models!;
   try {
     await concept(page, stack);
@@ -186,7 +187,7 @@ test('a build with no reel area says why, and its button opens the choice again'
     // The first refusal is final.
     expect(stages()).toEqual(['splitImage', 'reelArea']);
 
-    options.frameless = false;
+    options.needsObjects = false;
     options.keepsFrame = true;
     await button(page, 'Try another way to split').click();
     const dialog = page.getByRole('dialog');

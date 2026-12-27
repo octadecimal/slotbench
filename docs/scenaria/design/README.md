@@ -302,12 +302,15 @@ merges.
 
 | Method | How it splits | In the comparison |
 | --- | --- | --- |
-| **Combined**, the default | Splits the whole picture at once with Qwen-Image-Layered. If the frame was left in the background, a Kontext edit takes it off. | Mix |
+| **Combined**, the default | Splits the whole picture at once with Qwen-Image-Layered. Kontext edits then take off what it left in the background: first the objects the concept's text names at the sides, then the frame. | Mix, which took off only the frame |
 | **One pass** | Splits the whole picture at once with Qwen-Image-Layered. The frame often stays in the background. | Model |
 | **Step by step** | Takes off the objects, then the frame, with Kontext edits. | Staged |
 
 - All three find the reel area with a Kontext edit. If there is none, the build
   stops at once and says so.
+- In Combined and One pass, a piece of the Foreground that shows the same as what
+  is behind it is left out, so hiding or moving the Foreground shows no second
+  copy. A Foreground can be empty.
 - A frame that can't be separated stays in the background. The scene still
   opens and plays, and Chat says so.
 - The app never switches the method by itself. A method whose models are

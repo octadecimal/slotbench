@@ -7,7 +7,7 @@ import { Id, Workflow, type Dimensions } from '../contracts/index.ts';
 import type { Layers, LayersInput, Picture } from '../concept-layers/index.ts';
 import { selectLayerWorkflow } from '../provider/workflows.ts';
 import { SplitMethod, SplitStage, type SavedSplit, type StagePictures } from './saved.ts';
-import type { SplitState, StageRequest } from './stages.ts';
+import type { SplitState } from './stages.ts';
 
 export * from './saved.ts';
 
@@ -15,16 +15,28 @@ type Store = Pick<ReturnType<typeof artworkStore>, 'read'>;
 
 /** The pictures of a `SplitState`, by the ID of their saved file. */
 const StatePictures = z.strictObject({
-  bare: Id, gone: Id.exactOptional(), foreground: Id, background: Id,
+  bare: Id, gone: Id.exactOptional(), before: Id.exactOptional(), foreground: Id, background: Id,
   frame: z.strictObject({ coverage: Id, fill: Id }).exactOptional(), carriesPanel: z.boolean().exactOptional(), reel: Id.exactOptional(),
 });
 type StatePictures = z.infer<typeof StatePictures>;
 
-const kinds = ['splitImage', 'removeForeground', 'reelArea', 'removeFrame'] as const satisfies readonly StageRequest['kind'][];
+const StageKind = z.enum(['splitImage', 'removeForeground', 'reelArea', 'removeFrame']);
+type StageKind = z.infer<typeof StageKind>;
+
+/** One stage and everything the model is asked. */
+export const StageRequest = z.strictObject({
+  stage: SplitStage, kind: StageKind,
+  /** The picture the model gets. */
+  source: z.enum(['concept', 'bare', 'before']),
+  prompt: z.string().exactOptional(),
+  /** Where Combined takes an object off, unless the split already did. */
+  side: z.enum(['left', 'right']).exactOptional(),
+});
+export type StageRequest = z.infer<typeof StageRequest>;
 
 /** The kinds of stage that a method can need. */
-const methodKinds: Readonly<Record<SplitMethod, readonly StageRequest['kind'][]>> = {
-  combined: ['splitImage', 'reelArea', 'removeFrame'],
+const methodKinds: Readonly<Record<SplitMethod, readonly StageKind[]>> = {
+  combined: ['splitImage', 'removeForeground', 'reelArea', 'removeFrame'],
   'one-pass': ['splitImage', 'reelArea'],
   'step-by-step': ['removeForeground', 'reelArea', 'removeFrame'],
 };
@@ -35,16 +47,23 @@ export const SplitProgress = z.strictObject({
   /** The concept's own text. */
   direction: z.string(),
   // Pinned at confirmation, so a later version never changes a waiting build.
-  workflows: z.partialRecord(z.enum(kinds), Workflow),
-  stages: z.array(z.strictObject({ stage: SplitStage, artworkId: Id })).max(4),
+  workflows: z.partialRecord(StageKind, Workflow),
+  stages: z.array(z.strictObject({ stage: SplitStage, artworkId: Id })).max(5),
+  /**
+   * The stages still to do, with their words, so that a later version never reads them
+   * another way. Empty until the first turn. A build that began before stages were saved has none.
+   */
+  planned: z.array(StageRequest).max(5).exactOptional(),
   pictures: StatePictures.exactOptional(),
-}).refine(({ method, workflows }) => methodKinds[method].every(kind => workflows[kind]), 'Expected a workflow for each stage of the method')
+}).refine(({ method, workflows, planned }) => methodKinds[method]
+  .every(kind => workflows[kind] ?? (!planned && method === 'combined' && kind === 'removeForeground')), 'Expected a workflow for each stage of the method')
+  .refine(({ method, planned = [] }) => planned.every(({ kind }) => methodKinds[method].includes(kind)), 'Expected only stages of the method')
   .refine(({ stages, pictures }) => !!pictures === stages.length > 0 && !!pictures?.reel === stages.some(({ stage }) => stage === 'reels'),
     'Expected the pictures of the finished stages');
 export type SplitProgress = z.infer<typeof SplitProgress>;
 
 export function startProgress(method: SplitMethod, direction: string): SplitProgress {
-  return { method, direction, workflows: splitWorkflows(method), stages: [] };
+  return { method, direction, workflows: splitWorkflows(method), stages: [], planned: [] };
 }
 
 export function splitWorkflows(method: SplitMethod): SplitProgress['workflows'] {
@@ -98,10 +117,10 @@ export function pictureFiles(saved: Iterable<readonly [string, Picture]> = []) {
 }
 type PictureFiles = ReturnType<typeof pictureFiles>;
 
-export function saveState({ bare, gone, split, reel }: SplitState, size: Dimensions, files: PictureFiles): StatePictures {
+export function saveState({ bare, gone, before, split, reel }: SplitState, size: Dimensions, files: PictureFiles): StatePictures {
   const whole = (pixels: Uint8Array) => files.save({ ...size, pixels });
   return {
-    bare: whole(bare), ...(gone && { gone: whole(gone) }),
+    bare: whole(bare), ...(gone && { gone: whole(gone) }), ...(before && { before: whole(before) }),
     foreground: files.save(split.foreground), background: files.save(split.background),
     ...(split.frame && { frame: { coverage: files.save(split.frame.coverage), fill: files.save(split.frame.fill) } }),
     ...(split.carriesPanel !== undefined && { carriesPanel: split.carriesPanel }), ...(reel && { reel: whole(reel) }),
@@ -111,12 +130,13 @@ export function saveState({ bare, gone, split, reel }: SplitState, size: Dimensi
 /** The state again, with the pictures it was read from by ID. */
 export async function readState(store: Store, project: string, saved: StatePictures) {
   const pictures = new Map<string, Picture>();
-  for (const id of [saved.bare, saved.gone, saved.foreground, saved.background, saved.frame?.coverage, saved.frame?.fill, saved.reel]) {
+  for (const id of [saved.bare, saved.gone, saved.before, saved.foreground, saved.background, saved.frame?.coverage, saved.frame?.fill, saved.reel]) {
     if (id && !pictures.has(id)) pictures.set(id, await readPicture(store, project, id));
   }
   const at = (id: string) => pictures.get(id)!;
   const state: SplitState = {
-    bare: at(saved.bare).pixels, ...(saved.gone && { gone: at(saved.gone).pixels }), ...(saved.reel && { reel: at(saved.reel).pixels }),
+    bare: at(saved.bare).pixels, ...(saved.gone && { gone: at(saved.gone).pixels }),
+    ...(saved.before && { before: at(saved.before).pixels }), ...(saved.reel && { reel: at(saved.reel).pixels }),
     split: { foreground: at(saved.foreground), background: at(saved.background), carriesPanel: saved.carriesPanel,
       ...(saved.frame && { frame: { coverage: at(saved.frame.coverage), fill: at(saved.frame.fill) } }) },
   };

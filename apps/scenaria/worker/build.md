@@ -25,25 +25,59 @@ Each model stage is one saved step:
 | Stage | Combined | One pass | Step by step |
 | --- | --- | --- | --- |
 | Splitting the picture | First | First | |
-| Taking off the objects | | | First, once or twice |
+| Taking off the objects | Then, once for each named object the split left behind | | First, once or twice |
 | Finding the reel area | Then | Then | Then |
 | Taking off the frame | Last, if the split left the frame behind | | Last |
 
-[stages.ts](../../../libs/scenaria/splits/stages.ts) decides the next stage and
-works on its pictures, for this worker and for the trial runner in
-[trial-layers.ts](../tools/trial-layers.ts). After a stage, the worker saves the
+[stages.ts](../../../libs/scenaria/splits/stages.ts) plans the stages and works
+on their pictures, for this worker and for the trial runner in
+[trial-layers.ts](../tools/trial-layers.ts). The checkpoint's `planned` holds the
+stages still to come, each with its words. They are saved before the first stage
+runs and again after each one, because only the finished split shows which
+objects and whether the frame are left. After a stage, the worker saves the
 model's own pictures and every picture that the later steps need, and names them
 in the checkpoint. So a build that was interrupted never runs a finished stage
 again.
 
+- **Left behind.** `filledSides` looks at the split's Foreground. A named object
+  is taken off only when little of the Foreground stands on its side of the
+  picture's lower half. Something else there, such as a pillar, also counts, and
+  the object then stays in the background. The edit gets the concept itself, because
+  the split can hold a part of the object already.
+- **What a removal takes.** `removeLeftover` takes only what changed on the object's
+  own side, and leaves a change higher up there alone. What else the edit changed
+  doesn't matter for the size an object needs. The Foreground gets the part that looks
+  different without the object. The strip around it that looks the same only fills the
+  layers behind, where it can't cover a symbol. A large hole over the opening stays
+  open in the Foreground for the same reason. Where the edit shows more of the frame's
+  outer edge, the Frame gets it. Behind the frame, the colors of the scenery around it
+  replace the object.
+- **Copies.** `dropCopies` leaves out each piece of the Foreground that shows the
+  same as the background and frame behind it. A see-through part is judged by itself,
+  and a piece whose own color differs stays, however thin or faint, even when it is
+  lighter in one half and darker in the other. The limits sit
+  between the copies and the real pieces of the [saved splits](../../../docs/scenaria/journey-verification.md#cleaner-layers-for-combined--26-december-2026).
+- **Scenery in the opening.** Once the reel area is known, `clearOpening` moves
+  solid pieces of the Foreground that lie wholly inside it to the background, where
+  they can't cut the symbols. What reaches over the edge stays, however little. So does
+  what fills a side where a named object stands, and what a removal took off, even in
+  part. A named object that stands in front of the opening in the concept is meant to
+  cover part of a symbol there.
+- **Older builds.** A checkpoint without `planned` began before these rules.
+  It keeps the words it was read with then, runs no extra removal and keeps its
+  copies, so it ends as it would have ended.
 - **Models.** Before the first stage the worker checks every workflow the method
   pins, then each stage's own before it runs. A missing model stops the build
   and Chat names it.
 - **Retries.** Each stage has two and the job six, each with a new seed. An
   interrupted stage keeps its seed. When none is left, Chat says that the model
   didn't return pictures that can be used.
-- **No reel area.** `ReelAreaRefused` stops the build at once with its own
-  reason. The worker never changes the method. The editor offers the choice.
+- **No reel area.** `ReelAreaRefused` stops the build with its own reason. The
+  worker never changes the method. The editor offers the choice. Only when
+  Combined took an object off first does it ask once more, with the picture from
+  before that, which the checkpoint keeps as `pictures.before`. The clean
+  picture goes first, because an object over the opening leaves a gap in the
+  reels behind it.
 - **Lost pictures.** A saved picture that is missing or damaged stops the build at
   once, because another try would only read it again. So does a checkpoint
   without the method's workflows or the pictures of its finished stages.
@@ -62,7 +96,7 @@ refuses to change one layer's artwork alone.
 
 ### Splitting again
 
-A `splitAgain` job runs the same stages with the same checks and retries on a
+A `splitAgain` job runs the same stages with the same rules and retries on a
 finished scene's concept, with new seeds. Its last step saves the layers and a
 `{ kind: 'split', split }` result, and never changes the scene. Whatever needs
 every finished split reads `savedSplits` in
@@ -115,8 +149,9 @@ each request receives only its own part:
 
 One rule decides each split. An object or frame leaves the setting only when
 the words clearly name it and its place, such as "at each side", "on the left"
-or "flanked by twin tigers". A counted pair such as "with two statues" also
-counts. Everything else stays in the setting as written, so an unclear prompt
+or "flanked by twin tigers". A full sentence works too: "On the left, a red fox
+sits on a rock" names "a red fox on a rock". A counted pair such as "with two
+statues" also counts. Everything else stays in the setting as written, so an unclear prompt
 can put an object in the background, but it doesn't give a prop half a phrase or
 drop scenery. [The corpus](../tests/directions.test.ts) records what each
 kind of wording does.
@@ -139,7 +174,9 @@ Known limits:
 - A side holds one object. With "a skull and a raven on the left", the raven
   becomes the prop and the skull stays in the background.
 - An object in motion, such as "a lion on the left jumping through a hoop",
-  stays in the background.
+  stays in the background. So does one that a sentence places far away, such as "a
+  castle stands in the distance". "A lamp with a mountain in the background" names the
+  lamp.
 - "A sphinx and a falcon" that only flank the scene stay in the background,
   because nothing says which side each is on.
 - After words about what to avoid, a single word such as "fog", or a clause with

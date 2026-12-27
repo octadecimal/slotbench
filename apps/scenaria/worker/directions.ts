@@ -56,9 +56,12 @@ const newObject = `(?:${article}|two|twin|matching|paired) `;
 const reelFrame = '(?:(?:reel |picture )?frame|reels?|grid|opening)';
 const ofFrame = `(?: (?:of|beside|near|next to) (?:the )?(?:${reelFrame}|scene|image|picture|screen))?`;
 const side = '(?:the )?(?:(?:far|upper|lower|top|bottom)[ -])*(left|right)(?: (?:side|corner|edge|foreground))?';
+const prepositions = 'against|at|atop|before|behind|below|beside|between|beyond|by|close to|in|inside|near|next to|on|over|to|under|upon';
+const carrying = 'carrying|holding|showing|wearing';
 const eachSide = '(?:the )?(?:(?:each|either|both|opposite) (?:(?:far|upper|lower) )?(?:sides?|corners?|ends?)|(?:lower|bottom|front) corners?'
   + '|left and (?:the |on the )?right(?: sides?)?)';
-const posture = '(?:stands|sits|rests|lies|is|are|(?<=s |(?<!speci)men )(?:stand|sit|rest|lie))';
+const stays = 'stands|sits|rests|lies|(?<=s |(?<!speci)men )(?:stand|sit|rest|lie)';
+const posture = `(?:${stays}|is|are)`;
 // A position ends its phrase. "To the left through a village" is a route.
 const phraseEnd = `(?=$|[,.!?:)]| (?:and|with|while|holding|wearing|${posture})\\b)`;
 const anySide = side.replace('(left|right)', '(?:left|right)');
@@ -192,6 +195,41 @@ function pairMember(text: string, placed: boolean) {
       (whole, on: string, base: string) => isPlural(base.replace(/^.* /, '')) ? on + one(base) : whole);
 }
 
+// The verb of "a fox stands on a rock", with a word such as "guard" or "open" that only it explains.
+const staysPut = new RegExp(`^(.+?) (?:(?:that|which|who) (stands?|sits?|rests?|lies?)|(${stays}))(?: (?!and |or )[\\w-]+)??(?=$|,| (?:${prepositions}|${carrying}|with) )`, 'i');
+// Where an object stands in the picture says nothing about the object itself.
+const exactly = '(?: (?:just|right|directly|partly|slightly))?';
+const besideFrame = new RegExp(`${exactly} (?:in front of|${prepositions}) the (?:[\\w'’-]+ ){0,6}?`
+  + `(?:${reelFrame}|scene|image|picture|screen|left|right|corner|side|edge)(?: (?:side|corner|edge|rails?))?(?=$|,| (?:and|with|${carrying}) )`, 'gi');
+const elsewhere = /\b(?:behind|beyond|distan(?:t|ce)|far|horizon|background|backdrop|away|overhead)\b/i;
+// A dancing bear can stand still. A bear dancing can't.
+const moving = new RegExp(` (?:climbing|dancing|drifting|floating|flowing|flying|galloping|jumping|leaping|moving|rolling|running|sailing|soaring|spinning|swaying`
+  + `|swimming|swinging|walking|wandering)(?=$|,|(?: (?:just|right|(?!(?:\\w*fly|family|lily)\\b)\\w+ly))? (?:and|across|along|around|down|past|through|toward|towards|up|with|${prepositions}|in front)\\b)`
+  + `| (?:that|which|who) (?!(?:${stays}|stand|sit|rest|lie|is|are|has|have)\\b)`, 'i');
+// How far away the object is, not something with it or behind it.
+const faraway = new RegExp(`(?:^(?:there )?${posture}| (?:${stays}|(?:that|which|who) (?:stand|sit|rest|lie)))(?:(?! (?:and|with|while|before|against|in front of|${carrying}) ).)* (?:distan(?:t|ce)|far|horizon|background|backdrop)\\b`, 'i');
+// "A pair of lamp" is no subject, so its "stands" are things.
+const severalOf = /\b(?:pair|couple|trio|row|line|group|cluster|collection|series|set) of (?:.* )?([\w-]+)$/i;
+const verbFirst = new RegExp(`^(?:there )?${posture} `, 'i');
+
+/** The object of "a fox stands in front of the frame" or "stands a fox", without its verb and its place. */
+function standingObject(sentence: string, named: string | undefined) {
+  const text = sentence.replace(/[.!? ]+$/, '').replace(verbFirst, '');
+  const read = named ? objectName(text) ?? named : text;
+  const [whole = '', subject = '', which = '', verb = which] = staysPut.exec(read) ?? [];
+  const [, several] = severalOf.exec(subject) ?? [];
+  // "Two lamp stands" and "a brass stand" are objects, not sentences.
+  const stands = several && !which && !isPlural(several) ? false
+    : /s$/i.test(verb) ? /^(?:an?|one|the) /i.test(subject) : isPlural(several ?? headNoun(subject).replace(/^.* /, ''));
+  const rest = stands ? read.slice(whole.length) : '';
+  const object = stands ? subject + rest : read;
+  // A roof belongs to the castle, so what follows it says where the castle is. A mountain peak doesn't.
+  if (faraway.test(sentence.replace(/ with ([\w '’-]+?)(?= in the )/i, (detail, part: string) => isPart(part) && !placeWord.test(part) ? '' : detail))) return;
+  if (named) return object;
+  if (!(stands || verbFirst.test(sentence)) || elsewhere.test(text) || moving.test(text)) return;
+  return objectName(object.replace(besideFrame, ''));
+}
+
 // Separate the object just before a position from the setting in front of it.
 function placedObject(text: string, { opening, balanced, pair }: { opening: boolean; balanced: boolean; pair: boolean }) {
   const spoken = text.replace(/[, ]+$/, '');
@@ -282,7 +320,7 @@ function takePositions(text: string, opening: boolean, props: Props) {
   return rest + text.slice(start);
 }
 
-function takeLeads(note: string, props: Props) {
+function takeLeads(note: string, props: Props, sentences: boolean) {
   const leads = [...note.matchAll(sideLead)];
   // "A fox, on the left, and a lamp, on the right" names each object first.
   if (leads[0]?.index && note.slice(leads[0].index + leads[0][0].length, leads[1]?.index).search(position) >= 0) return note;
@@ -300,7 +338,8 @@ function takeLeads(note: string, props: Props) {
       remainder = object.slice(join + 5) + (remainder && `, ${remainder}`);
       object = object.slice(0, join);
     }
-    const name = objectName(object.replace(new RegExp(`^${posture} `, 'i'), ''));
+    const named = objectName(object.replace(new RegExp(`^${posture} `, 'i'), ''));
+    const name = sentences ? standingObject(object, named) : named;
     const place = (lead[1] ?? lead[2])!.toLowerCase() === 'left' ? 'left' : 'right';
     if (!name || props[place]) rest += note.slice(lead.index, leads[i + 1]?.index);
     else {
@@ -422,7 +461,8 @@ function setsScene(note: string) {
   return parts.slice(parts.findLastIndex(part => avoided.test(part)) + 1).some(part => !layoutDetail(part));
 }
 
-export function readDirection(direction: string) {
+/** `sentences` is off only for a build that began before objects were read from full sentences. */
+export function readDirection(direction: string, sentences = true) {
   const setting: string[] = [];
   const finish: string[] = [];
   const props: Props = { left: undefined, right: undefined, pair: undefined, beside: undefined };
@@ -435,7 +475,7 @@ export function readDirection(direction: string) {
       continue;
     }
     const note = raw.replace(stageCommand, '');
-    const rest = takePositions(takeLeads(takeFlanks(note, props), props), index === 0, props);
+    const rest = takePositions(takeLeads(takeFlanks(note, props), props, sentences), index === 0, props);
     const layer = readNote(rest === note ? note : rest.replace(/^(?:[, ]|and )+/i, ''), props);
     if (layer.setting) setting.push(layer.setting);
     if (layer.finish) finish.push(layer.finish.replace(size, '').replace(/ {2,}/g, ' ').trim());

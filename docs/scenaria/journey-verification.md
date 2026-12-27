@@ -1467,6 +1467,85 @@ other way with the same row, view, kind, overlap and changed-pixel rules left
 and halos stayed at 55 screens. After seeing the comparison, the owner chose
 to keep the fixes on 26 December 2026.
 
+### Cleaner layers for Combined · 26 December 2026
+
+[Slice 8b](../plans/concept-layers.md#slice-8b-keep-copies-and-leftovers-out-of-the-layers)
+leaves copies out of the Foreground and takes off the named objects that the split
+left behind. The splits saved by Slices 5 and 7, and three splits of the owner's
+scene, were put together with the old and the new steps, at the same seed. The new
+removals and what follows them ran on the 12 GB card. The pictures stay private.
+
+| Saved set | Splits | Screens, before → after | Changed | Named objects whole and only in the Foreground |
+| --- | ---: | ---: | ---: | ---: |
+| Slice 5 | 30 | 21 → 21 | 18 | 24 → 39 of 42 |
+| Slice 7 | 12 | 5 → 5 | 5 | 4 → 10 of 10 |
+| The owner's scene | 3 | 3 → 3 | 3 | 1 → 6 of 6 |
+
+- No screen has a fault at rest, and all pass the reel rule at rest and mid-spin.
+- By eye, no copy is left and no real piece was dropped. The limit was set on
+  Slice 5 alone. There a copy leaves at least 96% of its place unchanged and a real
+  piece at most 61%. The largest share of a real piece in Slice 7 is 66%.
+- A removal gets the concept itself. With the picture without the foreground, one
+  removal painted a new candlestick where the split already had part of the old one.
+- Blurring hides thin and faint pieces, so where a piece looks the same, its color is
+  compared too. On average the large copies are within 5 levels, and the thinnest real
+  piece is 18 off. A wire that is lighter in one half and darker in the other would
+  average out, so the differences are also added without their signs. A copy is up to
+  21 levels off that way, because its texture is painted again. The limit is 24.
+- A hole in an object stays open where symbols can show through it. In a nest of twigs
+  on two Slice 5 screens, symbols now show between the twigs. Such holes were at most
+  6 levels off between the concept and the edit, and a dark part of a chest was 13.
+- Scenery inside the opening moved to the background on 4 screens: far hills, far
+  animals on two, and two loose sparks. Nothing that hangs over the frame moved.
+- On three screens an object covered the frame's outer edge. The Frame now has that
+  edge.
+- On one Slice 7 scene no reel area was found once its objects were off, but one was
+  found before that. So Combined then asks once more with the earlier picture.
+- Asking with the earlier picture first loses no screen either. But where an object
+  hangs over the opening, a gap stays in the reels behind it, up to 1.4% of the
+  picture.
+- **The frame's shadow** still moves with the frame. On 14 saved frame removals, a
+  strict rule for a darker surface with the same texture found almost none of it.
+  A looser one took part of the frame on two screens and still left most of it.
+
+Three scenes were then built in the app with Combined, from concepts seen before.
+The splits have new seeds, so not every difference comes from this change.
+
+| Scene | Concept | Build | Off at rest | Faults at rest |
+| --- | ---: | ---: | ---: | ---: |
+| The owner's scene | 25 s | 222 s | 0.82% | 0 |
+| Scene with ivy over the rails | 36 s | 272 s | 1.02% | 0 |
+| Scene with branches over the corners | 37 s | 245 s | 0.28% | 0 |
+
+- All pass the reel rule at rest and mid-spin, and no stage was tried again.
+- Of the 6 named objects, none is there twice, and all stand in the Foreground. A small
+  part of one object stays in the background on each scene.
+- The steps changed a little after this run. Its saved model pictures were put together
+  again with the final steps, and all three scenes stayed exactly the same.
+
+What stays:
+
+- Something else on an object's side, such as a pillar or steam, counts as the
+  object. The object then stays in the background, on 2 of the Slice 5 screens.
+- An object that the split redrew by half is still there twice when it moves, on
+  one Slice 7 screen, as before.
+- An object that an edit took off can carry some of the ground or a thin light edge.
+  On one Slice 5 screen a carved ornament of the frame goes with the object, and on
+  another the lit wood behind a glowing one. The edit really changed both.
+- Behind the frame's covered edge, the background has a smooth patch without detail.
+  It shows only when the frame is hidden or moves.
+- Along that edge, a light line shows when the Foreground is hidden. Painting the
+  edit's own soft edge there removed it, but left an outline of the frame in the
+  background.
+- The frame's own edit can leave part of the frame in the background, or give the
+  Frame some of the ground. The size of the cover doesn't show this. On the scene
+  where it came out worst, two splits were tried with four seeds each. Before, the
+  left rail was whole in 3 of 8 and no frame was found in 2. After, a frame was found
+  in all 6 that still fit the final steps, but its left rail was broken in each.
+  At rest, faint thin lines show along the pieces, on 0.95% of the picture.
+- On one more screen the frame's edit leaves a light band in the background behind
+  the upper rail, and on another a dark strip of ground joins the Frame.
+
 ### Split builds in the app · 26 December 2026
 
 The first builds with [Slice 8](../plans/concept-layers.md#slice-8-build-scenes-from-the-concept),

@@ -18,7 +18,7 @@ import {
   isSplitPlan, pictureFiles, readState, saveSplit, saveState, splitMethodText, SplitProgress, splitStageText, stagePictures, type SavedSplit,
 } from '../../../libs/scenaria/splits/index.ts';
 import { assembleSplitScene, layerElement } from '../../../libs/scenaria/splits/scene.ts';
-import { applyStage, assembleLayers, nextStage, stageCount, startState } from '../../../libs/scenaria/splits/stages.ts';
+import { applyStage, assembleLayers, planStages, stagesLeft, startState, withoutReels } from '../../../libs/scenaria/splits/stages.ts';
 import { layerSeed, readImage } from './build-art.ts';
 import { advance, authorized, publishStep, scope, type Guard } from './build-step.ts';
 import { readDirection } from './directions.ts';
@@ -39,24 +39,31 @@ function canSplit(plan: ApprovedBreakdown) {
     && opening.width >= columns && opening.height >= rows && symbols.every(id => provisionalSymbols.includes(id));
 }
 
-function words({ direction }: SplitProgress) {
-  return { ...removalWords(readDirection(direction)), concept: direction };
+/**
+ * The stages still to do. A build that began before they were saved goes on with the
+ * words and stages it had then, so it takes nothing off that it didn't plan to.
+ */
+function stagesToDo({ method, direction, stages, pictures, planned }: SplitProgress) {
+  if (planned) return planned;
+  const words = { ...removalWords(readDirection(direction, false)), named: [], concept: direction };
+  return planStages(method, words).slice(stages.length).filter(({ stage }) => stage !== 'frame' || !pictures?.frame);
 }
 
 /** The stage a job is at, with everything the model is asked. A retry gets a new seed, and a resumed stage keeps its own. */
 function request(job: Job, plan: ApprovedBreakdown, progress: SplitProgress) {
-  const { method, stages, pictures, workflows } = progress;
-  const next = nextStage(method, words(progress), stages.length, !!pictures?.frame);
+  const { stages, pictures, workflows } = progress;
+  const [next] = stagesToDo(progress);
   if (!next) return;
-  const { kind, stage, prompt, source } = next;
+  const { kind, stage, side, prompt, source } = next;
   const workflow = workflows[kind]!;
+  const sourceId = (source !== 'concept' && pictures?.[source]) || plan.conceptId;
   const input = { workflow, seed: layerSeed(job, `split-${stages.length}-${stage}`),
     operation: OperationInput.shape.operation.parse({
-      kind, sourceId: source === 'bare' ? pictures?.bare ?? plan.conceptId : plan.conceptId, dimensions: plan.source,
+      kind, sourceId, dimensions: plan.source,
       ...(prompt !== undefined && { prompt }),
     }) };
   // Never begin a split that can't finish.
-  return { stage, prompt, input: { ...input, later: stages.length ? [] : Object.values(workflows).filter(other => !equal(other, workflow)) } };
+  return { stage, ...(side && { side }), prompt, sourceId, input: { ...input, later: stages.length ? [] : Object.values(workflows).filter(other => !equal(other, workflow)) } };
 }
 
 const damaged: Decision = { kind: 'blocked', reason: 'invalid_artwork' };
@@ -102,7 +109,8 @@ async function stageRecord(store: Store, job: Job, plan: ApprovedBreakdown, prog
   const pictures = modelPictures(result, stage === 'split', plan);
   if (!pictures) return 'rejected';
   const { concept, state, files } = await before(store, job.projectId, plan, progress);
-  const saved = saveState(await applyStage(state, stage, concept.pixels, plan.source, pictures), plan.source, files);
+  const after = await applyStage(state, asked, concept.pixels, plan.source, pictures, !progress.planned);
+  const saved = saveState(after, plan.source, files);
   const { dimensions, layer, workflow, provider, model } = result;
   const { original, additionalPictures = [], processing, seed, settings = {} } = layer!;
   const { width, height } = dimensions;
@@ -114,10 +122,11 @@ async function stageRecord(store: Store, job: Job, plan: ApprovedBreakdown, prog
       crop: { source: dimensions, output: dimensions, region: { x: 0, y: 0, ...dimensions } } },
     workflow, provider, model, prompt: asked.prompt ?? '',
     settings: jsonRecord({ stage, operation: asked.input.operation, processing, seed, settings }),
-    references: [...new Set([plan.conceptId, ...files.reused()])],
+    references: [...new Set([plan.conceptId, asked.sourceId, ...files.reused()])],
     derivatives: [...raw, ...derived].map(file => file.id),
   }, [{ id, bytes: original }, ...raw, ...derived]);
-  return { insert, progress: { ...progress, stages: [...progress.stages, { stage, artworkId: id }], pictures: saved } };
+  return { insert, progress: { ...progress, stages: [...progress.stages, { stage, artworkId: id }], pictures: saved,
+    ...(progress.planned && { planned: stagesLeft(progress.planned, after) }) } };
 }
 
 /** Saves the split and each layer. */
@@ -181,8 +190,11 @@ export function splitHandler(db: Database, root: string, guard: Guard, allowed: 
       const progress = checkpoint.data;
       const { stages } = progress;
       if (job.progress === 0) return { local: () => new Promise(resolve => {
-        const first = request(job, approval, progress);
-        resolve(stages.length || !first ? { kind: 'blocked' } : advance(progress, 0.01, (tx, { projectId, id }) =>
+        const { direction } = progress;
+        const started = progress.planned ? { ...progress,
+          planned: planStages(method, { ...removalWords(readDirection(direction)), concept: direction }) } : progress;
+        const first = request(job, approval, started);
+        resolve(stages.length || !first ? { kind: 'blocked' } : advance(started, 0.01, (tx, { projectId, id }) =>
           publishResult(tx, projectId, id, { kind: 'splitStage', stage: first.stage, pictures: {} })));
       }) };
       if (job.progress >= 0.9) return { local: () => new Promise(resolve => { resolve(finish(job, approval, progress)); }) };
@@ -198,12 +210,17 @@ export function splitHandler(db: Database, root: string, guard: Guard, allowed: 
       if (!saved) return damaged;
       if (saved === 'rejected') return { kind: 'reject' };
       const next = request(job, approval, saved.progress);
-      const done = saved.progress.stages.length / stageCount(progress.method, words(progress));
+      const { length } = saved.progress.stages, done = length / (length + stagesToDo(saved.progress).length);
       return advance(saved.progress, 0.01 + 0.8 * done, (tx, { projectId, id }) => {
         saved.insert(tx);
         if (next) publishResult(tx, projectId, id, { kind: 'splitStage', stage: next.stage,
           pictures: stagePictures(saved.progress, approval.conceptId) });
       });
+    },
+    refused(job) {
+      const progress = SplitProgress.parse(job.checkpoint);
+      const planned = withoutReels(progress.planned ?? [], progress.pictures?.before !== undefined);
+      return planned && advance({ ...progress, planned }, job.progress);
     },
     canPublish(tx, job) {
       if (!authorized(tx, job, guard)) return false;
