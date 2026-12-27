@@ -35,6 +35,7 @@ import {
   makeFramesBurst,
   makeFramesTurn,
   packCutParts,
+  packCoinFramesIntoSheet,
   packFrameSheet,
   PAINT_IN_JOB,
   paintIn,
@@ -44,7 +45,6 @@ import {
   parseRedrawNeutralResult,
   REDRAW_NEUTRAL_JOB,
   redrawNeutral,
-  renderTurningFrames,
   runPicturesCli,
   TRIAL_BACKDROP_RGB,
   type PixelPicture,
@@ -657,6 +657,161 @@ describe("pure job builders and parsers", () => {
     }
   });
 
+  it("coin refuses empty or <16px cutouts, caps default fps at 120, keeps unbroken runs and 85% fill on coin-96.webp, and mirrors red/blue disc", async () => {
+    // 1. Empty cutout refused
+    await expect(
+      packCoinFramesIntoSheet(
+        { width: 32, height: 32, data: new Uint8Array(32 * 32 * 4) },
+        PROMPT_ID,
+        "c1",
+        { count: 12, side: 64 },
+      ),
+    ).rejects.toThrow();
+
+    // 2. Box under 16px refused
+    const tiny = new Uint8Array(32 * 32 * 4);
+    for (let y = 10; y < 20; y++) {
+      for (let x = 10; x < 20; x++) {
+        tiny[(y * 32 + x) * 4 + 3] = 255;
+      }
+    }
+    await expect(
+      packCoinFramesIntoSheet(
+        { width: 32, height: 32, data: tiny },
+        PROMPT_ID,
+        "c1",
+        { count: 12, side: 64 },
+      ),
+    ).rejects.toThrow();
+
+    // 3. Recorded coin-96.webp (reduced, not cropped): unbroken runs, >=85% fill at frame 0, distinct frames, closed loop
+    const fixturesDir = join(import.meta.dirname, "fixtures");
+    const coinRaw = await sharp(join(fixturesDir, "coin-96.webp"))
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const coinPic: PixelPicture = {
+      width: coinRaw.info.width,
+      height: coinRaw.info.height,
+      data: new Uint8Array(coinRaw.data),
+    };
+
+    const extractCell = (
+      sheet: {
+        width: number;
+        rgba: Uint8Array;
+        columns: number;
+        cellSize: { width: number; height: number };
+      },
+      idx: number,
+    ) => {
+      const cw = sheet.cellSize.width;
+      const ch = sheet.cellSize.height;
+      const ox = (idx % sheet.columns) * cw;
+      const oy = Math.floor(idx / sheet.columns) * ch;
+      const cell = new Uint8Array(cw * ch * 4);
+      for (let y = 0; y < ch; y++) {
+        const srcOff = ((oy + y) * sheet.width + ox) * 4;
+        cell.set(sheet.rgba.subarray(srcOff, srcOff + cw * 4), y * cw * 4);
+      }
+      return { cw, ch, cell };
+    };
+
+    const frameDiff = (a: Uint8Array, b: Uint8Array) => {
+      let sum = 0;
+      for (let i = 0; i < a.length; i++) sum += Math.abs(a[i]! - b[i]!);
+      return sum;
+    };
+
+    for (const count of [12, 16, 24]) {
+      const sheet = await packCoinFramesIntoSheet(coinPic, PROMPT_ID, "c1", {
+        count,
+        side: 64,
+      });
+      expect(sheet.fps).toBe(Math.min(120, count * 2));
+      const cells = Array.from({ length: count }, (_, i) =>
+        extractCell(sheet, i),
+      );
+      const hashes = new Set(
+        cells.map((c) => Buffer.from(c.cell).toString("base64")),
+      );
+      expect(hashes.size).toBe(count);
+
+      for (const { cw, ch, cell } of cells) {
+        for (let y = 0; y < ch; y++) {
+          let runs = 0;
+          let inRun = false;
+          for (let x = 0; x < cw; x++) {
+            const on = cell[(y * cw + x) * 4 + 3]! >= 128;
+            if (on && !inRun) {
+              runs++;
+              inRun = true;
+            } else if (!on) {
+              inRun = false;
+            }
+          }
+          expect(runs).toBeLessThanOrEqual(1);
+        }
+      }
+
+      const f0 = cells[0]!;
+      let minX = f0.cw;
+      let maxX = -1;
+      for (let y = 0; y < f0.ch; y++) {
+        for (let x = 0; x < f0.cw; x++) {
+          if (f0.cell[(y * f0.cw + x) * 4 + 3]! >= 128) {
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+          }
+        }
+      }
+      expect(maxX - minX + 1).toBeGreaterThanOrEqual(Math.floor(64 * 0.85));
+
+      let maxStep = 0;
+      for (let i = 0; i < count - 1; i++) {
+        maxStep = Math.max(
+          maxStep,
+          frameDiff(cells[i]!.cell, cells[i + 1]!.cell),
+        );
+      }
+      expect(
+        frameDiff(cells[count - 1]!.cell, cells[0]!.cell),
+      ).toBeLessThanOrEqual(maxStep);
+    }
+
+    // 4. Red-left / blue-right disc mirrors at middle frame
+    const disc = new Uint8Array(64 * 64 * 4);
+    for (let y = 0; y < 64; y++) {
+      for (let x = 0; x < 64; x++) {
+        const dx = x - 31.5;
+        const dy = y - 31.5;
+        if (dx * dx + dy * dy <= 28 * 28) {
+          const off = (y * 64 + x) * 4;
+          disc[off] = x < 32 ? 255 : 0;
+          disc[off + 2] = x < 32 ? 0 : 255;
+          disc[off + 3] = 255;
+        }
+      }
+    }
+    const discSheet = await packCoinFramesIntoSheet(
+      { width: 64, height: 64, data: disc },
+      PROMPT_ID,
+      "c1",
+      { count: 12, side: 32 },
+    );
+    const f0 = extractCell(discSheet, 0);
+    const fMid = extractCell(discSheet, 6);
+    const midY = Math.floor(f0.ch / 2);
+    const leftX = Math.floor(f0.cw * 0.3);
+    const rightX = Math.floor(f0.cw * 0.7);
+    expect(f0.cell[(midY * f0.cw + leftX) * 4]!).toBeGreaterThan(
+      f0.cell[(midY * f0.cw + leftX) * 4 + 2]!,
+    );
+    expect(fMid.cell[(midY * fMid.cw + rightX) * 4]!).toBeGreaterThan(
+      fMid.cell[(midY * fMid.cw + rightX) * 4 + 2]!,
+    );
+  });
+
   it("burst transparency uses effects-art brightness formula with blend 'add', and coin renders 12/16/24 distinct closed-loop frames", async () => {
     // 1. Brightness extraction exact formula on [128, 64, 0, 255]
     const extracted = extractBrightnessAlpha(
@@ -692,16 +847,11 @@ describe("pure job builders and parsers", () => {
       height: coinRaw.info.height,
       data: new Uint8Array(coinRaw.data),
     };
-    for (const count of [12, 16, 24]) {
-      const frames = renderTurningFrames(coinPic, count);
-      expect(frames.length).toBe(count);
-      const hashes = new Set(
-        frames.map((f) => Buffer.from(f.data).toString("base64")),
-      );
-      expect(hashes.size).toBe(count);
-      // Back face (index count/2) differs from front face (index 0)
-      expect(frames[count / 2]!.data).not.toEqual(frames[0]!.data);
-    }
+    const coinSheet = await packCoinFramesIntoSheet(coinPic, PROMPT_ID, "c1", {
+      count: 12,
+      side: 64,
+    });
+    expect(coinSheet.count).toBe(12);
 
     // 4. Burst job requests 4n+1 >= max(25, count+3) and defaults fps = count / (kept / 16)
     const burstJob = buildMakeFramesBurstJob({
@@ -791,12 +941,6 @@ describe("pure job builders and parsers", () => {
     );
     expect(extracted[3]).toBe(0);
     expect(extracted[7]).toBe(243);
-
-    const turnFrames = renderTurningFrames(
-      { width: 12, height: 12, data: f1Data },
-      4,
-    );
-    expect(turnFrames.length).toBe(4);
 
     const burstJob = buildMakeFramesBurstJob({
       prompt: "fire burst",
@@ -1195,7 +1339,7 @@ describe("host integration and Desktop CLI against loopback double", () => {
         {
           prompt: "coin",
           size: { width: 16, height: 16 },
-          frameSize: { width: 16, height: 16 },
+          side: 16,
           count: 4,
         },
         AbortSignal.timeout(5000),

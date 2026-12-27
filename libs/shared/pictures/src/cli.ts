@@ -433,7 +433,7 @@ export async function runPicturesCli(
         {
           prompt,
           size: { width, height },
-          frameSize: { width: side, height: side },
+          side,
           count,
           ...(fpsArg !== undefined ? { fps: Number(fpsArg) } : {}),
         },

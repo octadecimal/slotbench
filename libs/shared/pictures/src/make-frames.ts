@@ -164,7 +164,7 @@ export interface CoinEdgeColor {
 export interface MakeFramesTurnInput {
   readonly prompt: string;
   readonly size: ImageSize;
-  readonly frameSize?: ImageSize;
+  readonly side?: number;
   readonly count: number;
   readonly columns?: number;
   readonly fps?: number;
@@ -298,7 +298,7 @@ export function extractBrightnessAlpha(
   return out;
 }
 
-function sampleBilinear(
+function sampleBilinearPremultiplied(
   src: PixelPicture,
   u: number,
   v: number,
@@ -312,96 +312,203 @@ function sampleBilinear(
   const tx = fx - x0;
   const ty = fy - y0;
 
+  const w00 = (1 - tx) * (1 - ty);
+  const w10 = tx * (1 - ty);
+  const w01 = (1 - tx) * ty;
+  const w11 = tx * ty;
+
   const idx00 = (y0 * src.width + x0) * 4;
   const idx10 = (y0 * src.width + x1) * 4;
   const idx01 = (y1 * src.width + x0) * 4;
   const idx11 = (y1 * src.width + x1) * 4;
 
-  const bilerp = (offset: number): number => {
-    const top =
-      src.data[idx00 + offset]! * (1 - tx) + src.data[idx10 + offset]! * tx;
-    const bot =
-      src.data[idx01 + offset]! * (1 - tx) + src.data[idx11 + offset]! * tx;
-    return top * (1 - ty) + bot * ty;
-  };
+  const a00 = src.data[idx00 + 3]!;
+  const a10 = src.data[idx10 + 3]!;
+  const a01 = src.data[idx01 + 3]!;
+  const a11 = src.data[idx11 + 3]!;
 
-  return [bilerp(0), bilerp(1), bilerp(2), bilerp(3)];
+  const a = a00 * w00 + a10 * w10 + a01 * w01 + a11 * w11;
+  if (a <= 0) return [0, 0, 0, 0];
+
+  const pr =
+    src.data[idx00]! * a00 * w00 +
+    src.data[idx10]! * a10 * w10 +
+    src.data[idx01]! * a01 * w01 +
+    src.data[idx11]! * a11 * w11;
+  const pg =
+    src.data[idx00 + 1]! * a00 * w00 +
+    src.data[idx10 + 1]! * a10 * w10 +
+    src.data[idx01 + 1]! * a01 * w01 +
+    src.data[idx11 + 1]! * a11 * w11;
+  const pb =
+    src.data[idx00 + 2]! * a00 * w00 +
+    src.data[idx10 + 2]! * a10 * w10 +
+    src.data[idx01 + 2]! * a01 * w01 +
+    src.data[idx11 + 2]! * a11 * w11;
+
+  return [pr / a, pg / a, pb / a, a];
+}
+
+async function prepareCoinSource(
+  src: PixelPicture,
+  doubleSide: number,
+): Promise<PixelPicture> {
+  assertRgbaPicture(src, "turn source");
+  let minX = src.width;
+  let minY = src.height;
+  let maxX = -1;
+  let maxY = -1;
+  for (let y = 0; y < src.height; y++) {
+    for (let x = 0; x < src.width; x++) {
+      if (src.data[(y * src.width + x) * 4 + 3]! >= 32) {
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX < minX || maxY < minY) {
+    throw new ImageHostError(
+      "failed",
+      "Coin cutout has no visible pixels with alpha >= 32",
+    );
+  }
+  const boxW = maxX - minX + 1;
+  const boxH = maxY - minY + 1;
+  if (boxW < 16 || boxH < 16) {
+    throw new ImageHostError(
+      "failed",
+      `Coin cutout bounding box (${String(boxW)}x${String(boxH)}) must be at least 16x16 pixels`,
+    );
+  }
+  const cropped = new Uint8Array(boxW * boxH * 4);
+  for (let y = 0; y < boxH; y++) {
+    const srcOff = ((minY + y) * src.width + minX) * 4;
+    cropped.set(src.data.subarray(srcOff, srcOff + boxW * 4), y * boxW * 4);
+  }
+  const resized = await sharp(cropped, {
+    raw: { width: boxW, height: boxH, channels: 4 },
+  })
+    .resize(doubleSide, doubleSide, {
+      fit: "contain",
+      background: { r: 0, g: 0, b: 0, alpha: 0 },
+    })
+    .ensureAlpha()
+    .raw()
+    .toBuffer();
+  return {
+    width: doubleSide,
+    height: doubleSide,
+    data: new Uint8Array(resized),
+  };
 }
 
 /**
- * Render one coin turning frame at phase `t` in `[0, 1)` following `effects-art.mjs` `coinFrame`:
- * mirrored back face, ridged thickness edge, moving glare, and bilinear sampling.
+ * Render one coin turning frame at `2 * side` and downsample `2x2` to `side`
+ * using premultiplied alpha everywhere.
  */
 export function renderCoinFrame(
-  src: PixelPicture,
+  src2x: PixelPicture,
   side: number,
   t: number,
   edgeColor: CoinEdgeColor = DEFAULT_COIN_EDGE_COLOR,
 ): PixelPicture {
-  const raw = new Uint8Array(side * side * 4);
+  const doubleSide = side * 2;
+  const hiRes = new Uint8Array(doubleSide * doubleSide * 4);
   const c = Math.cos(t * 2 * Math.PI);
   const s = Math.sin(t * 2 * Math.PI);
   const forward = c >= 0 ? 1 : -1;
-  const center = side / 2;
-  const radius = side * 0.439;
+  const center = doubleSide / 2;
+  const radius = doubleSide * 0.439;
   const width = Math.max(Math.abs(c), 0.025);
-  const thickness = Math.abs(s) * side * 0.06;
+  const thickness = Math.abs(s) * doubleSide * 0.06;
 
-  for (let y = 0; y < side; y++) {
+  for (let y = 0; y < doubleSide; y++) {
     const qy = (y + 0.5 - center) / radius;
     if (Math.abs(qy) >= 1) continue;
     const edge = Math.sqrt(1 - qy * qy) * radius * width;
     const shift = Math.sign(s) * forward * (thickness / 2);
 
-    for (let x = 0; x < side; x++) {
+    for (let x = 0; x < doubleSide; x++) {
       const qx = x + 0.5 - center;
       const fx = (qx - shift) / (radius * width);
-      const i = 4 * (y * side + x);
-      if (Math.abs(qx - shift) < edge) {
+      const i = 4 * (y * doubleSide + x);
+      const onRim = Math.abs(qx) < edge + thickness * 0.5;
+      const onFace = Math.abs(qx - shift) < edge;
+
+      let rimR = 0;
+      let rimG = 0;
+      let rimB = 0;
+      let rimA = 0;
+      if (onRim) {
+        const ridge =
+          Math.floor((qy + 1) * doubleSide * 0.67) % 3 === 0 ? 0.7 : 1;
+        rimR = Math.min(255, (edgeColor.r + 45 * width) * ridge);
+        rimG = Math.min(255, (edgeColor.g + 32 * width) * ridge);
+        rimB = Math.min(255, edgeColor.b * ridge);
+        rimA = 255;
+      }
+
+      if (onFace) {
         const u = ((fx * c) / Math.max(Math.abs(c), 0.001) + 1) * 0.5;
         const v = (qy + 1) * 0.5;
-        const [sr, sg, sb, sa] = sampleBilinear(src, u, v);
+        const [sr, sg, sb, sa] = sampleBilinearPremultiplied(src2x, u, v);
         const glare =
           Math.exp(
             -((fx - 0.85 * Math.sin(t * 2 * Math.PI + 0.7) + qy * 0.42) ** 2) /
               0.045,
           ) * 0.28;
         const shade = 0.63 + 0.37 * width;
-        raw[i] = Math.round(Math.min(255, sr * shade + 255 * glare));
-        raw[i + 1] = Math.round(Math.min(255, sg * shade + 198 * glare));
-        raw[i + 2] = Math.round(Math.min(255, sb * shade + 100 * glare));
-        raw[i + 3] = Math.round(sa);
-      } else if (Math.abs(qx) < edge + thickness * 0.5) {
-        const ridge = Math.floor((qy + 1) * side * 0.67) % 3 === 0 ? 0.7 : 1;
-        raw[i] = Math.round(Math.min(255, (edgeColor.r + 45 * width) * ridge));
-        raw[i + 1] = Math.round(
-          Math.min(255, (edgeColor.g + 32 * width) * ridge),
-        );
-        raw[i + 2] = Math.round(Math.min(255, edgeColor.b * ridge));
-        raw[i + 3] = 255;
+        const faceR = Math.min(255, sr * shade + 255 * glare);
+        const faceG = Math.min(255, sg * shade + 198 * glare);
+        const faceB = Math.min(255, sb * shade + 100 * glare);
+        const fa = sa / 255;
+        const invFa = 1 - fa;
+        const outA = sa + rimA * invFa;
+        if (outA > 0) {
+          hiRes[i] = Math.round((faceR * sa + rimR * rimA * invFa) / outA);
+          hiRes[i + 1] = Math.round((faceG * sa + rimG * rimA * invFa) / outA);
+          hiRes[i + 2] = Math.round((faceB * sa + rimB * rimA * invFa) / outA);
+          hiRes[i + 3] = Math.round(outA);
+        }
+      } else if (onRim) {
+        hiRes[i] = Math.round(rimR);
+        hiRes[i + 1] = Math.round(rimG);
+        hiRes[i + 2] = Math.round(rimB);
+        hiRes[i + 3] = 255;
       }
     }
   }
-  return { width: side, height: side, data: raw };
-}
 
-/**
- * Render `count` turning frames from one transparent picture.
- */
-export function renderTurningFrames(
-  picture: PixelPicture,
-  count: number,
-  options?: { readonly side?: number; readonly edgeColor?: CoinEdgeColor },
-): readonly PixelPicture[] {
-  assertRgbaPicture(picture, "turn source");
-  if (!Number.isInteger(count) || count < 1 || count > MAX_SHEET_FRAMES) {
-    throw new ImageHostError("failed", "Invalid turning frame count");
+  // Average 2x2 pixels down to `side` with premultiplied alpha
+  const out = new Uint8Array(side * side * 4);
+  for (let y = 0; y < side; y++) {
+    for (let x = 0; x < side; x++) {
+      let sumA = 0;
+      let sumPr = 0;
+      let sumPg = 0;
+      let sumPb = 0;
+      for (let dy = 0; dy < 2; dy++) {
+        for (let dx = 0; dx < 2; dx++) {
+          const idx = ((y * 2 + dy) * doubleSide + (x * 2 + dx)) * 4;
+          const a = hiRes[idx + 3]!;
+          sumA += a;
+          sumPr += hiRes[idx]! * a;
+          sumPg += hiRes[idx + 1]! * a;
+          sumPb += hiRes[idx + 2]! * a;
+        }
+      }
+      const dstIdx = (y * side + x) * 4;
+      if (sumA > 0) {
+        out[dstIdx] = Math.round(sumPr / sumA);
+        out[dstIdx + 1] = Math.round(sumPg / sumA);
+        out[dstIdx + 2] = Math.round(sumPb / sumA);
+        out[dstIdx + 3] = Math.round(sumA / 4);
+      }
+    }
   }
-  const side = options?.side ?? Math.max(picture.width, picture.height);
-  const edgeColor = options?.edgeColor ?? DEFAULT_COIN_EDGE_COLOR;
-  return Array.from({ length: count }, (_, i) =>
-    renderCoinFrame(picture, side, i / count, edgeColor),
-  );
+  return { width: side, height: side, data: out };
 }
 
 /**
@@ -633,12 +740,12 @@ export function buildMakeFramesTurnJob(
   input: MakeFramesTurnInput,
 ): ImageHostJob {
   assertGeneratedSize(input.size);
-  const fps = input.fps ?? input.count * 2;
-  const frameSize = input.frameSize ?? { width: 64, height: 64 };
+  const side = input.side ?? 64;
+  const fps = input.fps ?? Math.min(MAX_FPS, input.count * 2);
   validateSheetParams(
     input.count,
     MAX_SHEET_FRAMES,
-    frameSize,
+    { width: side, height: side },
     input.columns,
     fps,
   );
@@ -782,52 +889,82 @@ export async function parseMakeFramesBurstResult(
 }
 
 /**
- * Render each coin frame directly into the preallocated sheet without holding all frames in memory.
+ * Trim across all coin frames in two passes (common box first, then straight into the sheet)
+ * without ever holding all frames in memory.
  */
-export function packCoinFramesIntoSheet(
+export async function packCoinFramesIntoSheet(
   transparentSource: PixelPicture,
   promptId: string,
   clientId: string,
   input: Pick<
     MakeFramesTurnInput,
-    "count" | "columns" | "fps" | "repeat" | "frameSize" | "edgeColor"
+    "count" | "columns" | "fps" | "repeat" | "side" | "edgeColor"
   >,
-): MakeFramesResult {
-  assertRgbaPicture(transparentSource, "turn source");
-  const side = input.frameSize
-    ? Math.max(input.frameSize.width, input.frameSize.height)
-    : 64;
-  const fps = input.fps ?? input.count * 2;
-  const { columns, rows, cellWidth, cellHeight } = validateSheetParams(
+): Promise<MakeFramesResult> {
+  const side = input.side ?? 64;
+  const fps = input.fps ?? Math.min(MAX_FPS, input.count * 2);
+  validateSheetParams(
     input.count,
     MAX_SHEET_FRAMES,
     { width: side, height: side },
     input.columns,
     fps,
   );
-  const sheetWidth = columns * cellWidth;
-  const sheetHeight = rows * cellHeight;
-  const sheetRgba = new Uint8Array(sheetWidth * sheetHeight * 4);
-  const padLeft = Math.floor((cellWidth - side) / 2);
-  const padTop = Math.floor((cellHeight - side) / 2);
+  const src2x = await prepareCoinSource(transparentSource, side * 2);
   const edgeColor = input.edgeColor ?? DEFAULT_COIN_EDGE_COLOR;
 
+  // Pass 1: common union trim box across all frames
+  let minX = side;
+  let minY = side;
+  let maxX = -1;
+  let maxY = -1;
   for (let idx = 0; idx < input.count; idx++) {
-    const frame = renderCoinFrame(
-      transparentSource,
-      side,
-      idx / input.count,
-      edgeColor,
-    );
+    const frame = renderCoinFrame(src2x, side, idx / input.count, edgeColor);
+    for (let y = 0; y < side; y++) {
+      for (let x = 0; x < side; x++) {
+        if (frame.data[(y * side + x) * 4 + 3]! > 0) {
+          if (x < minX) minX = x;
+          if (y < minY) minY = y;
+          if (x > maxX) maxX = x;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+  }
+  if (maxX < minX || maxY < minY) {
+    throw new ImageHostError("failed", "Coin frames contain no visible pixels");
+  }
+  const trimBounds: Region = {
+    x: minX,
+    y: minY,
+    width: maxX - minX + 1,
+    height: maxY - minY + 1,
+  };
+
+  const columns = input.columns ?? Math.ceil(Math.sqrt(input.count));
+  const rows = Math.ceil(input.count / columns);
+  const cellWidth = evenAtLeast(trimBounds.width + SHEET_EDGE_PADDING * 2);
+  const cellHeight = evenAtLeast(trimBounds.height + SHEET_EDGE_PADDING * 2);
+  const sheetWidth = columns * cellWidth;
+  const sheetHeight = rows * cellHeight;
+  assertSheetFitsLimits(sheetWidth, sheetHeight);
+
+  const sheetRgba = new Uint8Array(sheetWidth * sheetHeight * 4);
+  const padLeft = Math.floor((cellWidth - trimBounds.width) / 2);
+  const padTop = Math.floor((cellHeight - trimBounds.height) / 2);
+
+  // Pass 2: render each frame straight into the sheet
+  for (let idx = 0; idx < input.count; idx++) {
+    const frame = renderCoinFrame(src2x, side, idx / input.count, edgeColor);
     const col = idx % columns;
     const row = Math.floor(idx / columns);
     const dstOriginX = col * cellWidth + padLeft;
     const dstOriginY = row * cellHeight + padTop;
-    for (let ty = 0; ty < side; ty++) {
-      const srcOffset = ty * side * 4;
+    for (let ty = 0; ty < trimBounds.height; ty++) {
+      const srcOffset = ((trimBounds.y + ty) * side + trimBounds.x) * 4;
       const dstOffset = ((dstOriginY + ty) * sheetWidth + dstOriginX) * 4;
       sheetRgba.set(
-        frame.data.subarray(srcOffset, srcOffset + side * 4),
+        frame.data.subarray(srcOffset, srcOffset + trimBounds.width * 4),
         dstOffset,
       );
     }
@@ -847,7 +984,7 @@ export function packCoinFramesIntoSheet(
     columns,
     rows,
     cellSize: { width: cellWidth, height: cellHeight },
-    trimBounds: { x: 0, y: 0, width: side, height: side },
+    trimBounds,
     fps,
     repeat: input.repeat ?? true,
   };

@@ -54,7 +54,6 @@ export {
   parseMakeFramesBurstResult,
   pickBurstFrameIndices,
   renderCoinFrame,
-  renderTurningFrames,
   SHEET_EDGE_PADDING,
   type CoinEdgeColor,
   type FrameBlendMode,
