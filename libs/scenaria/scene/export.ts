@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { BuiltScene } from '@slotbench/scene';
 import { Artwork, artworkStore } from '../artwork/index.ts';
@@ -43,6 +44,7 @@ export type ExportSceneOptions = {
   readonly gameDir: string;
   readonly sceneName?: string;
   readonly removeStale?: boolean;
+  readonly onBeforeRename?: (targetPath: string) => void | Promise<void>;
 };
 
 export type ExportSceneResult = {
@@ -50,6 +52,7 @@ export type ExportSceneResult = {
   readonly sceneName: string;
   readonly revisionId: string;
   readonly gameJsonUpdated: boolean;
+  readonly gameJsonStatus: 'updated' | 'not_found' | 'unresolved_key';
   readonly writtenImages: readonly string[];
   readonly staleImages: readonly string[];
   readonly removedStaleImages: readonly string[];
@@ -70,14 +73,18 @@ function normalizeForOverlap(p: string) {
   return process.platform === 'win32' ? p.toLowerCase() : p;
 }
 
+function escapesRoot(rel: string) {
+  return rel === '..' || rel.startsWith(`..${sep}`) || rel.startsWith('../') || isAbsolute(rel);
+}
+
 function pathsOverlap(a: string, b: string) {
   const na = normalizeForOverlap(a);
   const nb = normalizeForOverlap(b);
   if (na === nb) return true;
   const relAB = relative(na, nb);
-  if (relAB && !relAB.startsWith('..') && !isAbsolute(relAB)) return true;
+  if (relAB && !escapesRoot(relAB)) return true;
   const relBA = relative(nb, na);
-  return Boolean(relBA && !relBA.startsWith('..') && !isAbsolute(relBA));
+  return Boolean(relBA && !escapesRoot(relBA));
 }
 
 async function assertSafePath(rootDir: string, relativeParts: readonly string[], expectFile = false) {
@@ -95,7 +102,7 @@ async function assertSafePath(rootDir: string, relativeParts: readonly string[],
     }
     current = join(current, part);
     const rel = relative(resolvedRoot, current);
-    if (rel.startsWith('..') || isAbsolute(rel)) {
+    if (escapesRoot(rel)) {
       throw new Error(`Path escapes target directory: ${current}`);
     }
     try {
@@ -113,7 +120,7 @@ async function assertSafePath(rootDir: string, relativeParts: readonly string[],
       if (stat.isDirectory()) {
         const real = await fs.realpath(current);
         const realRel = relative(realRoot, real);
-        if (realRel.startsWith('..') || isAbsolute(realRel)) {
+        if (escapesRoot(realRel)) {
           throw new Error(`Directory resolves outside target root: ${current}`);
         }
       }
@@ -175,23 +182,157 @@ function collectUsedImageIds(scene: BuiltScene): string[] {
   return [...imageIds].sort();
 }
 
-function escapeRegExp(text: string) {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function findSceneRevisionSpan(rawText: string, sceneKey: string): { start: number; end: number } | undefined {
+  let pos = 0;
+  const len = rawText.length;
+
+  const skipWs = () => {
+    while (pos < len && (rawText[pos] === ' ' || rawText[pos] === '\t' || rawText[pos] === '\n' || rawText[pos] === '\r')) {
+      pos++;
+    }
+  };
+
+  const readString = (): { start: number; end: number; value: string } => {
+    const start = pos;
+    pos++; // skip opening quote
+    while (pos < len) {
+      const ch = rawText[pos]!;
+      if (ch === '\\') {
+        pos += 2;
+      } else if (ch === '"') {
+        pos++;
+        const raw = rawText.slice(start, pos);
+        return { start, end: pos, value: String(JSON.parse(raw)) };
+      } else {
+        pos++;
+      }
+    }
+    throw new Error('Unterminated JSON string');
+  };
+
+  const skipValue = () => {
+    skipWs();
+    const ch = rawText[pos];
+    if (ch === '"') {
+      readString();
+      return;
+    }
+    if (ch === '{' || ch === '[') {
+      const close = ch === '{' ? '}' : ']';
+      pos++;
+      skipWs();
+      if (rawText[pos] === close) {
+        pos++;
+        return;
+      }
+      while (pos < len) {
+        if (ch === '{') {
+          skipWs();
+          readString();
+          skipWs();
+          pos++; // ':'
+        }
+        skipValue();
+        skipWs();
+        if (rawText[pos] === ',') {
+          pos++;
+        } else if (rawText[pos] === close) {
+          pos++;
+          return;
+        } else {
+          break;
+        }
+      }
+      return;
+    }
+    while (pos < len && !',}] \t\n\r'.includes(rawText[pos]!)) pos++;
+  };
+
+  const scanObject = (onEntry: (key: string) => boolean | void) => {
+    skipWs();
+    if (rawText[pos] !== '{') return;
+    pos++;
+    skipWs();
+    if (rawText[pos] === '}') {
+      pos++;
+      return;
+    }
+    while (pos < len) {
+      skipWs();
+      const key = readString();
+      skipWs();
+      if (rawText[pos] !== ':') return;
+      pos++;
+      skipWs();
+      const handled = onEntry(key.value);
+      if (handled === true) return;
+      skipWs();
+      if (rawText[pos] === ',') {
+        pos++;
+      } else if (rawText[pos] === '}') {
+        pos++;
+        return;
+      } else {
+        return;
+      }
+    }
+  };
+
+  let result: { start: number; end: number } | undefined;
+  scanObject(rootKey => {
+    if (rootKey !== 'scenes') {
+      skipValue();
+      return;
+    }
+    scanObject(sKey => {
+      if (sKey !== sceneKey) {
+        skipValue();
+        return;
+      }
+      scanObject(propKey => {
+        if (propKey !== 'revision') {
+          skipValue();
+          return;
+        }
+        if (rawText[pos] === '"') {
+          const span = readString();
+          result = { start: span.start, end: span.end };
+          return true;
+        }
+        skipValue();
+      });
+      return true;
+    });
+    return true;
+  });
+  return result;
 }
 
 function replaceSceneRevisionInRawGameJson(
   rawText: string,
   sceneKey: string,
-  oldRevision: string | undefined,
   newRevision: string,
+  originalParsed: Record<string, unknown>,
 ): string | undefined {
-  if (oldRevision === undefined) return undefined;
-  const keyPattern = new RegExp(
-    `("${escapeRegExp(sceneKey)}"\\s*:\\s*\\{[^{}]*?"revision"\\s*:\\s*)"${escapeRegExp(oldRevision)}"`,
-  );
-  const match = keyPattern.exec(rawText);
-  if (!match) return undefined;
-  return rawText.slice(0, match.index) + match[1]! + JSON.stringify(newRevision) + rawText.slice(match.index + match[0].length);
+  const span = findSceneRevisionSpan(rawText, sceneKey);
+  if (!span) return undefined;
+  const candidate = rawText.slice(0, span.start) + JSON.stringify(newRevision) + rawText.slice(span.end);
+  const parsed: unknown = JSON.parse(candidate);
+  if (!isPlainRecord(parsed) || !isPlainRecord(parsed.scenes)) return undefined;
+  const entry = parsed.scenes[sceneKey];
+  if (!isPlainRecord(entry) || entry.revision !== newRevision) return undefined;
+  const origScenes = originalParsed.scenes;
+  if (!isPlainRecord(origScenes)) return undefined;
+  const origEntry = origScenes[sceneKey];
+  const restored = {
+    ...parsed,
+    scenes: {
+      ...parsed.scenes,
+      [sceneKey]: isPlainRecord(origEntry) ? { ...entry, revision: origEntry.revision } : origEntry,
+    },
+  };
+  if (!isDeepStrictEqual(restored, originalParsed)) return undefined;
+  return candidate;
 }
 
 /**
@@ -272,6 +413,10 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
           if (visitedRecords.has(rec)) continue;
           visitedRecords.add(rec);
           models.add(rec.model);
+          for (const key of ['segmenter', 'controlNet', 'checkpoint', 'unet', 'model'] as const) {
+            const aux = rec.settings[key];
+            if (typeof aux === 'string' && aux.length > 0) models.add(aux);
+          }
           workflows.add(`${rec.workflow.id}/${rec.workflow.version}`);
           queue.push(rec.variant.id, rec.variant.sourceId);
           if (rec.variant.maskId) queue.push(rec.variant.maskId);
@@ -314,16 +459,26 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
   const gameJsonPath = await assertSafePath(gameDir, ['game.json'], true);
 
   let existingManifest: AssetManifest = { images: {}, sounds: {} };
+  let protoImageEntry: { levels: { file: string }[] } | undefined;
   try {
     const rawManifest = await fs.readFile(manifestPath, 'utf8');
-    existingManifest = AssetManifest.parse(JSON.parse(rawManifest));
+    const parsedRaw: unknown = JSON.parse(rawManifest);
+    if (isPlainRecord(parsedRaw) && isPlainRecord(parsedRaw.images) && Object.hasOwn(parsedRaw.images, '__proto__')) {
+      protoImageEntry = z.strictObject({ levels: z.array(ManifestLevel).length(1) }).parse(parsedRaw.images['__proto__']);
+    }
+    existingManifest = AssetManifest.parse(parsedRaw);
   } catch (error) {
     if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
       throw error;
     }
   }
 
-  for (const entry of Object.values(existingManifest.images)) {
+  const existingImageEntries: [string, { levels: { file: string }[] }][] = Object.entries(existingManifest.images);
+  if (protoImageEntry !== undefined) {
+    existingImageEntries.push(['__proto__', protoImageEntry]);
+  }
+
+  for (const [, entry] of existingImageEntries) {
     const file = entry.levels[0]!.file;
     validateRelativeManifestPath(file);
     await assertSafePath(gameDir, ['assets', ...file.split('/')], true);
@@ -390,14 +545,15 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
 
   // 4. Compute manifest updates and prove ownership of stale entries before deletion
   const usedIdSet = new Set(imageIds);
-  const staleImages = Object.keys(existingManifest.images)
+  const staleImages = existingImageEntries
+    .map(([id]) => id)
     .filter(id => !usedIdSet.has(id))
     .sort();
 
   const nextImagesMap = new Map<string, { levels: { file: string }[] }>();
   const removedStaleImages: string[] = [];
 
-  for (const [id, entry] of Object.entries(existingManifest.images)) {
+  for (const [id, entry] of existingImageEntries) {
     if (usedIdSet.has(id)) continue;
     const file = entry.levels[0]!.file;
     const ownedRecord = artworkFilesMap.get(id);
@@ -439,15 +595,14 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
   for (const entry of nextImagesMap.values()) checkCasePath(entry.levels[0]!.file);
   for (const entry of Object.values(existingManifest.sounds)) checkCasePath(entry.levels[0]!.file);
 
-  const sortedImages: AssetManifest['images'] = {};
-  for (const id of [...nextImagesMap.keys()].sort()) {
-    sortedImages[id] = nextImagesMap.get(id)!;
-  }
+  // Use Object.fromEntries so keys such as "__proto__" remain own enumerable properties.
+  const sortedImages = Object.fromEntries(
+    [...nextImagesMap.keys()].sort().map(id => [id, nextImagesMap.get(id)!]),
+  ) as AssetManifest['images'];
 
-  const sortedSounds: AssetManifest['sounds'] = {};
-  for (const id of Object.keys(existingManifest.sounds).sort()) {
-    sortedSounds[id] = existingManifest.sounds[id]!;
-  }
+  const sortedSounds = Object.fromEntries(
+    Object.keys(existingManifest.sounds).sort().map(id => [id, existingManifest.sounds[id]!]),
+  ) as AssetManifest['sounds'];
 
   const nextManifest: AssetManifest = {
     ...(existingManifest.$schema !== undefined ? { $schema: existingManifest.$schema } : {}),
@@ -475,10 +630,7 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
       throw new Error('game.json must contain a scenes object');
     }
     const existingEntry = scenesObj[targetGameSceneKey];
-    const oldRevision = isPlainRecord(existingEntry) && typeof existingEntry.revision === 'string'
-      ? existingEntry.revision
-      : undefined;
-    const targeted = replaceSceneRevisionInRawGameJson(rawGameJson, targetGameSceneKey, oldRevision, scene.revisionId);
+    const targeted = replaceSceneRevisionInRawGameJson(rawGameJson, targetGameSceneKey, scene.revisionId, existingGameJson);
     if (targeted !== undefined) {
       nextGameJsonText = targeted;
     } else {
@@ -492,17 +644,67 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
     }
   }
 
-  // 5. Stage all temp files first, then atomically rename into place (preserving hardlinked originals)
+  const gameJsonStatus: ExportSceneResult['gameJsonStatus'] = nextGameJsonText !== undefined
+    ? 'updated'
+    : existingGameJson !== undefined
+      ? 'unresolved_key'
+      : 'not_found';
+
+  // Verify writability of all existing targets and deepest existing ancestor directories before staging
+  const assertWritableTarget = async (targetPath: string) => {
+    try {
+      await fs.access(targetPath, fs.constants.W_OK);
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+        let dir = dirname(targetPath);
+        for (;;) {
+          try {
+            await fs.access(dir, fs.constants.W_OK);
+            return;
+          } catch (dirErr) {
+            if (dirErr instanceof Error && 'code' in dirErr && dirErr.code === 'ENOENT') {
+              const parent = dirname(dir);
+              if (parent === dir) return;
+              dir = parent;
+              continue;
+            }
+            throw dirErr;
+          }
+        }
+      }
+      throw error;
+    }
+  };
+
+  for (const img of loadedImages.values()) {
+    await assertWritableTarget(join(assetsDir, ...img.manifestFile.split('/')));
+  }
+  await assertWritableTarget(manifestPath);
+  await assertWritableTarget(sceneJsonPath);
+  if (nextGameJsonText !== undefined) {
+    await assertWritableTarget(gameJsonPath);
+  }
+
+  // 5. Stage all temp files first, then atomically rename into place with rollback on failure
   await fs.mkdir(join(gameDir, 'scene'), { recursive: true });
   await fs.mkdir(join(assetsDir, 'images'), { recursive: true });
 
-  const staged: { tmp: string; target: string }[] = [];
+  const staged: { tmp: string; target: string; priorBytes: Buffer | undefined }[] = [];
   const stageFile = async (target: string, content: Buffer | string) => {
+    let priorBytes: Buffer | undefined;
+    try {
+      priorBytes = await fs.readFile(target);
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
+        throw error;
+      }
+    }
     const tmp = join(dirname(target), `.export-tmp-${randomUUID()}`);
     await fs.writeFile(tmp, content);
-    staged.push({ tmp, target });
+    staged.push({ tmp, target, priorBytes });
   };
 
+  const completed: { target: string; priorBytes: Buffer | undefined }[] = [];
   try {
     const writtenImages: string[] = [];
     for (const id of imageIds) {
@@ -518,10 +720,28 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
       await stageFile(gameJsonPath, Buffer.from(nextGameJsonText, 'utf8'));
     }
 
-    for (const { tmp, target } of staged) {
-      await fs.rename(tmp, target);
+    try {
+      for (const item of staged) {
+        if (options.onBeforeRename) {
+          await options.onBeforeRename(item.target);
+        }
+        await fs.rename(item.tmp, item.target);
+        completed.push({ target: item.target, priorBytes: item.priorBytes });
+      }
+      staged.length = 0;
+    } catch (renameError) {
+      for (let i = completed.length - 1; i >= 0; i--) {
+        const entry = completed[i]!;
+        if (entry.priorBytes !== undefined) {
+          const rollbackTmp = join(dirname(entry.target), `.export-rollback-${randomUUID()}`);
+          await fs.writeFile(rollbackTmp, entry.priorBytes).catch(() => undefined);
+          await fs.rename(rollbackTmp, entry.target).catch(() => undefined);
+        } else {
+          await fs.unlink(entry.target).catch(() => undefined);
+        }
+      }
+      throw renameError;
     }
-    staged.length = 0;
 
     for (const filePath of filesToUnlink) {
       try {
@@ -569,6 +789,7 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
       sceneName: targetGameSceneKey ?? options.sceneName ?? scene.sceneId,
       revisionId: scene.revisionId,
       gameJsonUpdated: nextGameJsonText !== undefined,
+      gameJsonStatus,
       writtenImages,
       staleImages,
       removedStaleImages: removedStaleImages.sort(),

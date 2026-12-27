@@ -18,8 +18,10 @@ export function formatExportReport(result: ExportSceneResult): string {
     `Images written: ${result.writtenImages.length}`,
   ];
 
-  if (result.gameJsonUpdated) {
+  if (result.gameJsonStatus === 'updated') {
     lines.push(`game.json updated: scenes.${result.sceneName}.revision = "${result.revisionId}"`);
+  } else if (result.gameJsonStatus === 'unresolved_key') {
+    lines.push(`game.json has no matching scene key; pass --scene-name <name> to set revision = "${result.revisionId}"`);
   } else {
     lines.push(`game.json not found; set scenes.${result.sceneName}.revision = "${result.revisionId}"`);
   }

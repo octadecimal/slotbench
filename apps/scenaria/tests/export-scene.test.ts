@@ -721,3 +721,168 @@ void test('Finding 11: exports whole-game.json fixture with all layouts, looks, 
   assert.equal(exported.looks?.length, doc.looks?.length);
   assert.equal(exported.symbols?.length, doc.symbols?.length);
 });
+
+void test('Review2 Finding 1: induced later rename failure restores prior files and removes newly created ones', async t => {
+  const f = await setupFixture(t);
+  await fs.mkdir(join(f.gameDir, 'assets', 'images'), { recursive: true });
+  await fs.mkdir(join(f.gameDir, 'scene'), { recursive: true });
+  const priorManifest = JSON.stringify({ images: { keep: { levels: [{ file: 'images/keep.png' }] } }, sounds: {} });
+  const priorScene = '{"prior":true}';
+  const priorGame = '{\n  "schemaVersion": 1,\n  "title": "T",\n  "scenes": {\n    "pocket-table": { "revision": "old" }\n  }\n}\n';
+  await fs.writeFile(join(f.gameDir, 'assets', 'manifest.json'), priorManifest);
+  await fs.writeFile(join(f.gameDir, 'scene', 'scene.json'), priorScene);
+  await fs.writeFile(join(f.gameDir, 'game.json'), priorGame);
+
+  await assert.rejects(
+    exportScene({
+      db: f.db,
+      artworkRoot: f.artworkRoot,
+      scope: { ownerId: f.ownerId, projectId: f.projectId },
+      gameDir: f.gameDir,
+      onBeforeRename: target => {
+        if (target.endsWith('game.json')) {
+          throw new Error('Induced rename failure');
+        }
+      },
+    }),
+    /Induced rename failure/,
+  );
+
+  // Prior files are restored and newly created images are removed
+  assert.equal(await fs.readFile(join(f.gameDir, 'assets', 'manifest.json'), 'utf8'), priorManifest);
+  assert.equal(await fs.readFile(join(f.gameDir, 'scene', 'scene.json'), 'utf8'), priorScene);
+  assert.equal(await fs.readFile(join(f.gameDir, 'game.json'), 'utf8'), priorGame);
+  await assert.rejects(fs.stat(join(f.gameDir, 'assets', 'images', 'plate-1.png')));
+});
+
+void test('Review2 Finding 2: game.json revision replacement is scoped to scenes[key].revision only', async t => {
+  const f = await setupFixture(t);
+  const rawGame = [
+    '{',
+    '  "schemaVersion": 1,',
+    '  "title": "T",',
+    '  "text": {',
+    '    "en": { "revision": "1", "title": "English" }',
+    '  },',
+    '  "scenes": {',
+    '    "en": { "revision": "1" }',
+    '  }',
+    '}',
+    '',
+  ].join('\n');
+  await fs.writeFile(join(f.gameDir, 'game.json'), rawGame);
+
+  const res = await exportScene({
+    db: f.db,
+    artworkRoot: f.artworkRoot,
+    scope: { ownerId: f.ownerId, projectId: f.projectId },
+    gameDir: f.gameDir,
+  });
+
+  assert.equal(res.gameJsonUpdated, true);
+  const parsed = z.strictObject({
+    schemaVersion: z.number(),
+    title: z.string(),
+    text: z.strictObject({ en: z.strictObject({ revision: z.string(), title: z.string() }) }),
+    scenes: z.strictObject({ en: z.strictObject({ revision: z.string() }) }),
+  }).parse(JSON.parse(await fs.readFile(join(f.gameDir, 'game.json'), 'utf8')));
+
+  assert.equal(parsed.text.en.revision, '1');
+  assert.equal(parsed.scenes.en.revision, f.revisionId);
+});
+
+void test('Review2 Finding 3: rejects gameDir inside artworkRoot even when folder name starts with ..', async t => {
+  const f = await setupFixture(t);
+  const trickyDir = join(f.artworkRoot, '..game');
+  await fs.mkdir(trickyDir, { recursive: true });
+
+  await assert.rejects(
+    exportScene({
+      db: f.db,
+      artworkRoot: f.artworkRoot,
+      scope: { ownerId: f.ownerId, projectId: f.projectId },
+      gameDir: trickyDir,
+    }),
+    /overlap|artwork/i,
+  );
+  await assert.rejects(fs.stat(join(trickyDir, 'scene', 'scene.json')));
+});
+
+void test('Review2 Finding 4: provenance includes recorded auxiliary models in settings', async t => {
+  const f = await setupFixture(t);
+  f.db.write(tx => {
+    const row = tx.get('SELECT record FROM artwork_variants WHERE project = ? AND id = ?', f.projectId, 'frame-1')!;
+    const rec = Artwork.parse(JSON.parse(String(row.record)));
+    const updated: Artwork = {
+      ...rec,
+      model: 'flux1-dev-fp8.safetensors',
+      workflow: { id: 'flux-control', version: 'v1' },
+      settings: {
+        controlNet: 'flux1-dev-controlnet-union-pro-2.0.safetensors',
+        segmenter: 'BiRefNet-general',
+      },
+    };
+    tx.run('UPDATE artwork_variants SET record = ? WHERE project = ? AND id = ?', JSON.stringify(updated), f.projectId, 'frame-1');
+  });
+
+  const res = await exportScene({
+    db: f.db,
+    artworkRoot: f.artworkRoot,
+    scope: { ownerId: f.ownerId, projectId: f.projectId },
+    gameDir: f.gameDir,
+  });
+
+  const frameProv = res.provenance.find(p => p.id === 'frame-1');
+  assert.ok(frameProv);
+  assert.ok(frameProv.models.includes('flux1-dev-fp8.safetensors'));
+  assert.ok(frameProv.models.includes('flux1-dev-controlnet-union-pro-2.0.safetensors'));
+  assert.ok(frameProv.models.includes('BiRefNet-general'));
+  assert.ok(frameProv.notes.some(n => n.includes('training images')));
+});
+
+void test('Review2 Finding 5: preserves __proto__ image key in existing manifest without --remove-stale', async t => {
+  const f = await setupFixture(t);
+  await fs.mkdir(join(f.gameDir, 'assets', 'images'), { recursive: true });
+  await fs.writeFile(join(f.gameDir, 'assets', 'images', 'proto.png'), Buffer.from('proto'));
+  await fs.writeFile(
+    join(f.gameDir, 'assets', 'manifest.json'),
+    '{\n  "images": {\n    "__proto__": { "levels": [{ "file": "images/proto.png" }] }\n  },\n  "sounds": {}\n}\n',
+  );
+
+  await exportScene({
+    db: f.db,
+    artworkRoot: f.artworkRoot,
+    scope: { ownerId: f.ownerId, projectId: f.projectId },
+    gameDir: f.gameDir,
+  });
+
+  const rawManifest = await fs.readFile(join(f.gameDir, 'assets', 'manifest.json'), 'utf8');
+  assert.match(rawManifest, /"__proto__"/);
+});
+
+void test('Review2 Finding 6: CLI distinguishes unresolved game.json scene key from missing game.json', async t => {
+  const f = await setupFixture(t);
+  await fs.writeFile(
+    join(f.gameDir, 'game.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      title: 'Two Scenes',
+      scenes: {
+        first: { revision: '1' },
+        second: { revision: '1' },
+      },
+    }),
+  );
+
+  const { stdout } = await execFileAsync(process.execPath, [
+    'tools/export-scene.ts',
+    '--db', f.dbPath,
+    '--artwork', f.artworkRoot,
+    '--owner', f.ownerId,
+    '--project', f.projectId,
+    '--game', f.gameDir,
+  ], { cwd: join(import.meta.dirname, '..') });
+
+  assert.doesNotMatch(stdout, /game\.json not found/);
+  assert.match(stdout, /--scene-name/);
+});
