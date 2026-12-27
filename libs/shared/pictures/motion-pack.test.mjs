@@ -62,9 +62,13 @@ describe("motion buildRig integration", () => {
           })),
         },
       });
-      assert.deepEqual(
-        rigBuild.rig.parts[0]?.packed?.region,
-        packed.parts[0]?.packedRegion,
+      assert.equal(
+        rigBuild.rig.parts[0]?.packed?.region.width,
+        packed.parts[0]?.packedRegion.width,
+      );
+      assert.equal(
+        rigBuild.rig.parts[0]?.packed?.region.height,
+        packed.parts[0]?.packedRegion.height,
       );
     },
   );

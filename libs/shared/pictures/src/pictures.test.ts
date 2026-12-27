@@ -19,6 +19,8 @@ import { z } from "zod";
 import {
   assemblePartMasks,
   buildFindPartsJob,
+  buildHalfPackedPartsPixels,
+  buildHalfSheetPixels,
   buildMakeFramesBurstJob,
   buildMakeFramesTurnJob,
   buildPaintInJob,
@@ -1203,8 +1205,8 @@ describe("pure job builders and parsers", () => {
     const packed = packCutParts(cut);
     expect(packed.parts[0]?.sourceRegion).toEqual(ring.region);
     expect(packed.parts[0]?.packedRegion).toEqual({
-      x: 1,
-      y: 1,
+      x: 2,
+      y: 2,
       width: 6,
       height: 6,
     });
@@ -1223,6 +1225,102 @@ describe("pure job builders and parsers", () => {
     expect(variants.full.avif.byteLength).toBeGreaterThan(0);
     expect(variants.half.webp.byteLength).toBeGreaterThan(0);
     expect(variants.half.avif.byteLength).toBeGreaterThan(0);
+  });
+
+  it("half-size cell shrinks 6x6 cell with 2x2 square to 3x3 with all 8 outer pixels alpha 0, and refuses non-6-even cells or mismatched sheet size", async () => {
+    // 1. 6x6 cell with 2x2 opaque square in center -> 3x3 half cell with all 8 outer pixels alpha 0
+    const cell6 = new Uint8Array(6 * 6 * 4);
+    for (let y = 2; y <= 3; y++) {
+      for (let x = 2; x <= 3; x++) {
+        const off = (y * 6 + x) * 4;
+        cell6[off] = 255;
+        cell6[off + 3] = 255;
+      }
+    }
+    const half = await buildHalfSheetPixels({
+      width: 6,
+      height: 6,
+      data: cell6,
+      columns: 1,
+      rows: 1,
+      cellSize: { width: 6, height: 6 },
+    });
+    expect(half.width).toBe(3);
+    expect(half.height).toBe(3);
+    for (let y = 0; y < 3; y++) {
+      for (let x = 0; x < 3; x++) {
+        if (x === 1 && y === 1) continue;
+        expect(half.data[(y * 3 + x) * 4 + 3]).toBe(0);
+      }
+    }
+
+    // 2. Refuses cell < 6 or odd cell or mismatched sheet dimensions
+    await expect(
+      buildHalfSheetPixels({
+        width: 4,
+        height: 4,
+        data: new Uint8Array(4 * 4 * 4),
+        columns: 1,
+        rows: 1,
+        cellSize: { width: 4, height: 4 },
+      }),
+    ).rejects.toThrow();
+    await expect(
+      buildHalfSheetPixels({
+        width: 8,
+        height: 6,
+        data: new Uint8Array(8 * 6 * 4),
+        columns: 1,
+        rows: 1,
+        cellSize: { width: 6, height: 6 },
+      }),
+    ).rejects.toThrow();
+  });
+
+  it("packed parts use even positions, even atlas size, >=2px border, and half-size keeps odd-size 20x5 upright edges >= 120 alpha", async () => {
+    const p1 = new Uint8Array(20 * 5 * 4);
+    for (let y = 0; y < 5; y++) {
+      for (let x = 0; x < 20; x++) {
+        const off = (y * 20 + x) * 4;
+        p1[off] = 200;
+        p1[off + 3] = 255;
+      }
+    }
+    const p2 = new Uint8Array(7 * 7 * 4).fill(255);
+    const packed = packCutParts([
+      {
+        id: "bar",
+        region: { x: 0, y: 0, width: 20, height: 5 },
+        picture: { width: 20, height: 5, data: p1 },
+      },
+      {
+        id: "sq",
+        region: { x: 0, y: 0, width: 7, height: 7 },
+        picture: { width: 7, height: 7, data: p2 },
+      },
+    ]);
+    expect(packed.size.width % 2).toBe(0);
+    expect(packed.size.height % 2).toBe(0);
+    for (const part of packed.parts) {
+      expect(part.packedRegion.x % 2).toBe(0);
+      expect(part.packedRegion.y % 2).toBe(0);
+      expect(part.packedRegion.x).toBeGreaterThanOrEqual(2);
+      expect(part.packedRegion.y).toBeGreaterThanOrEqual(2);
+    }
+
+    const halfPacked = await buildHalfPackedPartsPixels(packed);
+    // 20x5 padded to 20x6 -> half 10x3 at (r.x/2, r.y/2); upright edges at x=0 and x=9 must have alpha >= 120
+    const r0 = packed.parts[0]!.packedRegion;
+    const hx0 = r0.x / 2;
+    const hy0 = r0.y / 2;
+    for (let y = 0; y < 3; y++) {
+      expect(
+        halfPacked.data[((hy0 + y) * halfPacked.width + hx0) * 4 + 3],
+      ).toBeGreaterThanOrEqual(120);
+      expect(
+        halfPacked.data[((hy0 + y) * halfPacked.width + (hx0 + 9)) * 4 + 3],
+      ).toBeGreaterThanOrEqual(120);
+    }
   });
 
   it("shrinks each sheet cell individually so an opaque cell never leaks into an empty neighbor and outer rows stay empty", async () => {

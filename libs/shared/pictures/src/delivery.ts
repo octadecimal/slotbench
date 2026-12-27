@@ -1,4 +1,4 @@
-import { type ImageSize } from "@slotbench/image-host";
+import { ImageHostError, type ImageSize } from "@slotbench/image-host";
 import sharp from "sharp";
 import type { PackedCutParts } from "./pack-parts.js";
 import { assertRgbaPicture, type PixelPicture } from "./types.js";
@@ -114,6 +114,83 @@ function blitSubRect(
   }
 }
 
+export async function buildHalfSheetPixels(sheet: {
+  readonly width: number;
+  readonly height: number;
+  readonly data: Uint8Array;
+  readonly columns: number;
+  readonly rows: number;
+  readonly cellSize: ImageSize;
+}): Promise<PixelPicture> {
+  assertRgbaPicture(
+    { width: sheet.width, height: sheet.height, data: sheet.data },
+    "delivery sheet",
+  );
+  const cellW = sheet.cellSize.width;
+  const cellH = sheet.cellSize.height;
+  if (cellW < 6 || cellW % 2 !== 0 || cellH < 6 || cellH % 2 !== 0) {
+    throw new ImageHostError(
+      "failed",
+      "Sheet cell dimensions must be even and at least 6",
+    );
+  }
+  if (
+    sheet.width !== sheet.columns * cellW ||
+    sheet.height !== sheet.rows * cellH
+  ) {
+    throw new ImageHostError(
+      "failed",
+      "Sheet dimensions must equal columns * cellWidth and rows * cellHeight",
+    );
+  }
+  const halfCellW = cellW / 2;
+  const halfCellH = cellH / 2;
+  const halfWidth = sheet.columns * halfCellW;
+  const halfHeight = sheet.rows * halfCellH;
+  const halfRgba = new Uint8Array(halfWidth * halfHeight * 4);
+
+  const innerW = cellW - 4;
+  const innerH = cellH - 4;
+  const halfInnerW = halfCellW - 2;
+  const halfInnerH = halfCellH - 2;
+
+  for (let row = 0; row < sheet.rows; row++) {
+    for (let col = 0; col < sheet.columns; col++) {
+      const srcX = col * cellW;
+      const srcY = row * cellH;
+      const dstX = col * halfCellW;
+      const dstY = row * halfCellH;
+      const inner = extractSubRect(
+        sheet.data,
+        sheet.width,
+        srcX + 2,
+        srcY + 2,
+        innerW,
+        innerH,
+      );
+      const shrunk = await sharp(inner, {
+        raw: { width: innerW, height: innerH, channels: 4 },
+      })
+        .resize(halfInnerW, halfInnerH, {
+          fit: "fill",
+          kernel: "lanczos3",
+        })
+        .raw()
+        .toBuffer();
+      blitSubRect(
+        halfRgba,
+        halfWidth,
+        dstX + 1,
+        dstY + 1,
+        halfInnerW,
+        halfInnerH,
+        new Uint8Array(shrunk),
+      );
+    }
+  }
+  return { width: halfWidth, height: halfHeight, data: halfRgba };
+}
+
 /**
  * Encode a frame sheet at full and half size, shrinking each cell individually
  * so nothing leaks into neighbor cells and outer rows/columns of each half cell stay empty.
@@ -126,94 +203,73 @@ export async function encodeSheetDeliveryVariants(sheet: {
   readonly rows: number;
   readonly cellSize: ImageSize;
 }): Promise<DeliveryVariants> {
-  assertRgbaPicture(
-    { width: sheet.width, height: sheet.height, data: sheet.data },
-    "delivery sheet",
-  );
-  const cellW = sheet.cellSize.width;
-  const cellH = sheet.cellSize.height;
-  const halfCellW = Math.max(1, Math.floor(cellW / 2));
-  const halfCellH = Math.max(1, Math.floor(cellH / 2));
-  const halfWidth = sheet.columns * halfCellW;
-  const halfHeight = sheet.rows * halfCellH;
+  const half = await buildHalfSheetPixels(sheet);
+  const [fullEncoded, halfEncoded] = await Promise.all([
+    encodePair(sheet.data, { width: sheet.width, height: sheet.height }),
+    encodePair(half.data, { width: half.width, height: half.height }),
+  ]);
+  return { full: fullEncoded, half: halfEncoded };
+}
+
+export async function buildHalfPackedPartsPixels(
+  packed: PackedCutParts,
+): Promise<PixelPicture> {
+  assertRgbaPicture(packed.picture, "delivery packed parts");
+  if (packed.size.width % 2 !== 0 || packed.size.height % 2 !== 0) {
+    throw new ImageHostError(
+      "failed",
+      "Packed parts atlas dimensions must be even",
+    );
+  }
+  const halfWidth = packed.size.width / 2;
+  const halfHeight = packed.size.height / 2;
   const halfRgba = new Uint8Array(halfWidth * halfHeight * 4);
 
-  for (let row = 0; row < sheet.rows; row++) {
-    for (let col = 0; col < sheet.columns; col++) {
-      const srcX = col * cellW;
-      const srcY = row * cellH;
-      const dstX = col * halfCellW;
-      const dstY = row * halfCellH;
-
-      if (cellW >= 6 && cellH >= 6 && halfCellW >= 4 && halfCellH >= 4) {
-        const innerW = cellW - 4;
-        const innerH = cellH - 4;
-        const halfInnerW = halfCellW - 2;
-        const halfInnerH = halfCellH - 2;
-        const inner = extractSubRect(
-          sheet.data,
-          sheet.width,
-          srcX + 2,
-          srcY + 2,
-          innerW,
-          innerH,
-        );
-        const shrunk = await sharp(inner, {
-          raw: { width: innerW, height: innerH, channels: 4 },
-        })
-          .resize(halfInnerW, halfInnerH, {
-            fit: "contain",
-            background: { r: 0, g: 0, b: 0, alpha: 0 },
-            kernel: "lanczos3",
-          })
-          .raw()
-          .toBuffer();
-        blitSubRect(
-          halfRgba,
-          halfWidth,
-          dstX + 1,
-          dstY + 1,
-          halfInnerW,
-          halfInnerH,
-          new Uint8Array(shrunk),
-        );
-      } else {
-        const cell = extractSubRect(
-          sheet.data,
-          sheet.width,
-          srcX,
-          srcY,
-          cellW,
-          cellH,
-        );
-        const shrunk = await sharp(cell, {
-          raw: { width: cellW, height: cellH, channels: 4 },
-        })
-          .resize(halfCellW, halfCellH, {
-            fit: "contain",
-            background: { r: 0, g: 0, b: 0, alpha: 0 },
-            kernel: "lanczos3",
-          })
-          .raw()
-          .toBuffer();
-        blitSubRect(
-          halfRgba,
-          halfWidth,
-          dstX,
-          dstY,
-          halfCellW,
-          halfCellH,
-          new Uint8Array(shrunk),
-        );
-      }
+  for (const part of packed.parts) {
+    const r = part.packedRegion;
+    if (r.x % 2 !== 0 || r.y % 2 !== 0) {
+      throw new ImageHostError(
+        "failed",
+        `Packed part ${part.id} position must be even`,
+      );
     }
+    const paddedW = r.width % 2 === 0 ? r.width : r.width + 1;
+    const paddedH = r.height % 2 === 0 ? r.height : r.height + 1;
+    const partRaw = extractSubRect(
+      packed.picture.data,
+      packed.size.width,
+      r.x,
+      r.y,
+      r.width,
+      r.height,
+    );
+    let srcBuf = partRaw;
+    if (paddedW !== r.width || paddedH !== r.height) {
+      srcBuf = new Uint8Array(paddedW * paddedH * 4);
+      blitSubRect(srcBuf, paddedW, 0, 0, r.width, r.height, partRaw);
+    }
+    const hw = paddedW / 2;
+    const hh = paddedH / 2;
+    const shrunk = await sharp(srcBuf, {
+      raw: { width: paddedW, height: paddedH, channels: 4 },
+    })
+      .resize(hw, hh, {
+        fit: "fill",
+        kernel: "lanczos3",
+      })
+      .raw()
+      .toBuffer();
+    blitSubRect(
+      halfRgba,
+      halfWidth,
+      r.x / 2,
+      r.y / 2,
+      hw,
+      hh,
+      new Uint8Array(shrunk),
+    );
   }
-
-  const [full, half] = await Promise.all([
-    encodePair(sheet.data, { width: sheet.width, height: sheet.height }),
-    encodePair(halfRgba, { width: halfWidth, height: halfHeight }),
-  ]);
-  return { full, half };
+  return { width: halfWidth, height: halfHeight, data: halfRgba };
 }
 
 /**
@@ -223,41 +279,10 @@ export async function encodeSheetDeliveryVariants(sheet: {
 export async function encodePackedPartsDeliveryVariants(
   packed: PackedCutParts,
 ): Promise<DeliveryVariants> {
-  assertRgbaPicture(packed.picture, "delivery packed parts");
-  const halfWidth = Math.max(1, Math.ceil(packed.size.width / 2));
-  const halfHeight = Math.max(1, Math.ceil(packed.size.height / 2));
-  const halfRgba = new Uint8Array(halfWidth * halfHeight * 4);
-
-  for (const part of packed.parts) {
-    const r = part.packedRegion;
-    const partRaw = extractSubRect(
-      packed.picture.data,
-      packed.size.width,
-      r.x,
-      r.y,
-      r.width,
-      r.height,
-    );
-    const hw = Math.max(1, Math.round(r.width / 2));
-    const hh = Math.max(1, Math.round(r.height / 2));
-    const dx = Math.min(halfWidth - hw, Math.max(0, Math.floor(r.x / 2)));
-    const dy = Math.min(halfHeight - hh, Math.max(0, Math.floor(r.y / 2)));
-    const shrunk = await sharp(partRaw, {
-      raw: { width: r.width, height: r.height, channels: 4 },
-    })
-      .resize(hw, hh, {
-        fit: "contain",
-        background: { r: 0, g: 0, b: 0, alpha: 0 },
-        kernel: "lanczos3",
-      })
-      .raw()
-      .toBuffer();
-    blitSubRect(halfRgba, halfWidth, dx, dy, hw, hh, new Uint8Array(shrunk));
-  }
-
-  const [full, half] = await Promise.all([
+  const half = await buildHalfPackedPartsPixels(packed);
+  const [fullEncoded, halfEncoded] = await Promise.all([
     encodePair(packed.picture.data, packed.size),
-    encodePair(halfRgba, { width: halfWidth, height: halfHeight }),
+    encodePair(half.data, { width: half.width, height: half.height }),
   ]);
-  return { full, half };
+  return { full: fullEncoded, half: halfEncoded };
 }

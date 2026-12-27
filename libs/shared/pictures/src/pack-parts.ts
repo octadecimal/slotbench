@@ -1,4 +1,8 @@
-import { ImageHostError, type ImageSize } from "@slotbench/image-host";
+import {
+  IMAGE_HOST_LIMITS,
+  ImageHostError,
+  type ImageSize,
+} from "@slotbench/image-host";
 import {
   assertRgbaPicture,
   assertSheetFitsLimits,
@@ -155,8 +159,10 @@ export function packCutParts(parts: readonly CutPartPixels[]): PackedCutParts {
   }
 
   const hasEffects = parts.some((part) => part.effects !== undefined);
+  let totalBoxPixels = 0;
   for (const part of parts) {
     assertRgbaPicture(part.picture, `part ${part.id}`);
+    totalBoxPixels += part.region.width * part.region.height;
     if (
       part.picture.width !== part.region.width ||
       part.picture.height !== part.region.height
@@ -188,14 +194,27 @@ export function packCutParts(parts: readonly CutPartPixels[]): PackedCutParts {
       }
     }
   }
+  const budgetMultiplier = hasEffects ? 3 : 1;
+  if (totalBoxPixels * budgetMultiplier > IMAGE_HOST_LIMITS.maxTotalPixels) {
+    throw new ImageHostError(
+      "failed",
+      "Total cut part pixels exceed 33,554,432 pixel limit",
+    );
+  }
+
+  const evenAtLeast = (value: number): number =>
+    value % 2 === 0 ? value : value + 1;
 
   const area = parts.reduce(
-    (sum, { region: { width, height } }) => sum + (width + 2) * (height + 2),
+    (sum, { region: { width, height } }) =>
+      sum + evenAtLeast(width + 4) * evenAtLeast(height + 4),
     0,
   );
-  const rowWidth = Math.max(
-    Math.ceil(Math.sqrt(area)),
-    ...parts.map(({ region }) => region.width + 2),
+  const rowWidth = evenAtLeast(
+    Math.max(
+      Math.ceil(Math.sqrt(area)),
+      ...parts.map(({ region }) => evenAtLeast(region.width + 4)),
+    ),
   );
 
   let width = 0;
@@ -206,16 +225,18 @@ export function packCutParts(parts: readonly CutPartPixels[]): PackedCutParts {
 
   const placements: PackedPartPlacement[] = parts.map((part) => {
     const { width: w, height: h } = part.region;
-    if (x + w + 2 > rowWidth) {
+    const cellW = evenAtLeast(w + 4);
+    const cellH = evenAtLeast(h + 4);
+    if (x + cellW > rowWidth) {
       x = 0;
       y += rowHeight;
       rowHeight = 0;
     }
-    const packedRegion: Region = { x: x + 1, y: y + 1, width: w, height: h };
-    rowHeight = Math.max(rowHeight, h + 2);
-    x += w + 2;
-    width = Math.max(width, x);
-    height = y + rowHeight;
+    const packedRegion: Region = { x: x + 2, y: y + 2, width: w, height: h };
+    rowHeight = Math.max(rowHeight, cellH);
+    x += cellW;
+    width = evenAtLeast(Math.max(width, x));
+    height = evenAtLeast(y + rowHeight);
     return {
       id: part.id,
       sourceRegion: part.region,

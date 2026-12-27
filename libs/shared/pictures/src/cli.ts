@@ -10,10 +10,7 @@ import {
 } from "@slotbench/image-host";
 import sharp from "sharp";
 import { z } from "zod";
-import {
-  encodeDeliveryVariants,
-  encodeSheetDeliveryVariants,
-} from "./delivery.js";
+import { encodeSheetDeliveryVariants } from "./delivery.js";
 import { findParts, PART_SIDE_CONVENTION } from "./find-parts.js";
 import { makeFramesBurst, makeFramesTurn } from "./make-frames.js";
 import { paintIn } from "./paint-in.js";
@@ -450,10 +447,13 @@ export async function runPicturesCli(
       await writeFile(join(outDir, "coin-sheet.png"), sheetPng);
       files.push("coin-sheet.png");
 
-      const delivery = await encodeDeliveryVariants({
+      const delivery = await encodeSheetDeliveryVariants({
         width: result.width,
         height: result.height,
         data: result.rgba,
+        columns: result.columns,
+        rows: result.rows,
+        cellSize: result.cellSize,
       });
       await writeFile(join(outDir, "coin-sheet-full.webp"), delivery.full.webp);
       await writeFile(join(outDir, "coin-sheet-full.avif"), delivery.full.avif);

@@ -4,6 +4,8 @@ export {
   type CliRunReport,
 } from "./cli.js";
 export {
+  buildHalfPackedPartsPixels,
+  buildHalfSheetPixels,
   DELIVERY_AVIF_OPTIONS,
   DELIVERY_WEBP_OPTIONS,
   encodeDeliveryVariants,
