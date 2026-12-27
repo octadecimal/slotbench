@@ -495,6 +495,82 @@ it("finds missing leaf tips in their own territory", () => {
   expect(rig.bones.find(({ id }) => id === "arm")?.tip?.x).toBeGreaterThan(80);
 });
 
+it("keeps the feet bound to the torso when finding the arm tip", () => {
+  const image = picture(96, 96, (x, y) =>
+    (x >= 10 && x < 52 && y >= 22 && y < 89) ||
+    (x >= 19 && x < 35 && y >= 8 && y < 24) ||
+    (x >= 51 && x < 67 && y >= 21 && y < 31) ||
+    (x >= 60 && x < 67 && y >= 29 && y < 58)
+      ? 255
+      : 0,
+  );
+  const { rig } = buildRig({
+    target,
+    variant,
+    picture: image,
+    bones: [
+      {
+        id: "torso",
+        name: "Torso",
+        joint: { x: 12, y: 24 },
+        tip: { x: 48, y: 86 },
+      },
+      { id: "head", name: "Head", parentId: "torso", joint: { x: 27, y: 22 } },
+      { id: "arm", name: "Arm", parentId: "torso", joint: { x: 63, y: 24 } },
+    ],
+  });
+  const tip = rig.bones.find(({ id }) => id === "arm")!.tip!;
+  expect(tip.x).toBeGreaterThanOrEqual(60);
+  expect(tip.y).toBeGreaterThan(54);
+  expect(tip.y).toBeLessThan(58);
+  const feet = rig.parts[0]!.mesh.vertices.filter(
+    ([x, y]) => x >= 10 && x <= 52 && y > 80,
+  );
+  expect(feet.length).toBeGreaterThan(0);
+  expect(
+    feet.every(([, , weights]) => weights.every(([id]) => id !== "arm")),
+  ).toBe(true);
+});
+
+it("keeps the inward arm's hand out of the torso's tip search territory", () => {
+  const image = picture(96, 96, (x, y) =>
+    (x >= 29 && x < 51 && y >= 20 && y < 60) ||
+    (x >= 29 && x < 37 && y >= 59 && y < 89) ||
+    (x >= 43 && x < 51 && y >= 59 && y < 89) ||
+    (x >= 50 && x < 68 && y >= 21 && y < 28) ||
+    (y >= 26 && y < 68 && Math.abs(x - (65 - (y - 26) / 4)) < 3)
+      ? 255
+      : 0,
+  );
+  const { rig } = buildRig({
+    target,
+    variant,
+    picture: image,
+    bones: [
+      { id: "torso", name: "Torso", joint: { x: 38, y: 24 } },
+      { id: "arm", name: "Arm", parentId: "torso", joint: { x: 69, y: 24 } },
+      {
+        id: "left",
+        name: "Left leg",
+        parentId: "torso",
+        joint: { x: 33, y: 58 },
+        tip: { x: 33, y: 87 },
+      },
+      {
+        id: "right",
+        name: "Right leg",
+        parentId: "torso",
+        joint: { x: 47, y: 58 },
+        tip: { x: 47, y: 87 },
+      },
+    ],
+  });
+  const tip = rig.bones.find(({ id }) => id === "arm")!.tip!;
+  expect(tip.x).toBeGreaterThan(51);
+  expect(tip.x).toBeLessThan(58);
+  expect(tip.y).toBeGreaterThan(64);
+});
+
 it("inherits two eligible bones per cut when refit omits their IDs", () => {
   const image = picture(96, 96, () => 255);
   const part = picture(24, 24, () => 255);

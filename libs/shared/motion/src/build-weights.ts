@@ -94,7 +94,11 @@ export function findTips(
 ) {
   const entries = eligible.map((bone) => {
     const tips = tipPoints(bone, bones);
-    return { bone, tips, distance: field(shape, bone.joint, [bone.joint]) };
+    return {
+      bone,
+      tips,
+      distance: field(shape, bone.joint, [bone.tip ?? bone.joint]),
+    };
   });
   return new Map(
     entries

@@ -45,6 +45,7 @@ export type RigPictureInput = {
 
 export type RigBuildInput = RigPictureInput & {
   target: RigTarget;
+  /** A bone whose far end holds artwork, such as a torso without leg bones, needs a tip. */
   bones?: readonly Bone[];
 };
 
