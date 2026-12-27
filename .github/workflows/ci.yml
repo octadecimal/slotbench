@@ -575,6 +575,18 @@ jobs:
         env:
           PROJECTS: ${{ fromJSON(needs.hygiene.outputs.route).projects.other_projects }}
         run: corepack pnpm check --projects="$PROJECTS"
+      - name: Install Chromium for motion drawing tests
+        if: >-
+          contains(format(',{0},', fromJSON(needs.hygiene.outputs.route).projects.other_projects), ',shared-motion,') ||
+          startsWith(fromJSON(needs.hygiene.outputs.route).projects.other_projects, '*,')
+        working-directory: libs/shared/motion
+        timeout-minutes: 4
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/install-playwright.sh" --only-shell chromium
+      - name: Test motion drawing in Chromium
+        if: >-
+          contains(format(',{0},', fromJSON(needs.hygiene.outputs.route).projects.other_projects), ',shared-motion,') ||
+          startsWith(fromJSON(needs.hygiene.outputs.route).projects.other_projects, '*,')
+        run: corepack pnpm exec nx run shared-motion:e2e
 
   browser_api:
     outputs:

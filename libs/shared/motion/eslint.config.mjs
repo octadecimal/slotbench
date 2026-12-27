@@ -5,7 +5,8 @@ import tseslint from "typescript-eslint";
 
 export default defineConfig([
   { ignores: ["dist/**"] },
-  productBoundaries("shared"),
+  // The demo and browser checks exercise the compiled public exports.
+  productBoundaries("shared", ["^@slotbench/motion(/pixi)?$"]),
   { linterOptions: { noInlineConfig: true } },
   {
     files: ["**/*.ts"],

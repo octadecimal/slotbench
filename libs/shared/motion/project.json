@@ -50,10 +50,17 @@
       "dependsOn": ["^build"]
     },
     "test": {
-      "command": "vitest run && node --test compiled.test.mjs mesh-quality.test.mjs",
+      "command": "vitest run && node --test compiled.test.mjs mesh-quality.test.mjs pixi-size.test.mjs",
       "cache": true,
       "inputs": ["motionCheck", "^default"],
       "outputs": [],
+      "options": {
+        "cwd": "libs/shared/motion"
+      },
+      "dependsOn": ["build"]
+    },
+    "e2e": {
+      "command": "playwright test",
       "options": {
         "cwd": "libs/shared/motion"
       },
