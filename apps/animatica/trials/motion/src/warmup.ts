@@ -295,79 +295,109 @@ try {
     );
   }
 
-  // Point 1: warm-up fox subject (outside fixed set, from warmup-assets/fox.webp).
-  const foxImgPath = join(WARMUP_ASSETS_DIR, "fox.webp");
-  const { data: foxRaw, info: foxInfo } = await sharp(foxImgPath)
+  // Point 1: warm-up drawn mascot subject (outside fixed set, from warmup-assets/mascot-before.webp).
+  const mascotImgPath = join(WARMUP_ASSETS_DIR, "mascot-before.webp");
+  const { data: mascotRaw, info: mascotInfo } = await sharp(mascotImgPath)
     .ensureAlpha()
     .raw()
     .toBuffer({ resolveWithObject: true });
-  const foxPx: PixelPicture = {
-    width: foxInfo.width,
-    height: foxInfo.height,
-    data: new Uint8Array(foxRaw),
+  const mascotPx: PixelPicture = {
+    width: mascotInfo.width,
+    height: mascotInfo.height,
+    data: new Uint8Array(mascotRaw),
   };
   const rigBuild = buildRig({
     variant: {
-      id: "warmup-fox:base",
-      assetId: "warmup-fox",
-      sourceId: "warmup-fox",
+      id: "warmup-mascot:base",
+      assetId: "warmup-mascot",
+      sourceId: "warmup-mascot",
       crop: {
-        source: { width: foxPx.width, height: foxPx.height },
-        region: { x: 0, y: 0, width: foxPx.width, height: foxPx.height },
-        output: { width: foxPx.width, height: foxPx.height },
+        source: { width: mascotPx.width, height: mascotPx.height },
+        region: { x: 0, y: 0, width: mascotPx.width, height: mascotPx.height },
+        output: { width: mascotPx.width, height: mascotPx.height },
       },
-      pivot: { x: foxPx.width / 2, y: foxPx.height / 2 },
+      pivot: { x: mascotPx.width / 2, y: mascotPx.height / 2 },
     },
-    picture: foxPx,
-    target: { kind: "symbol", id: "warmup-fox" },
+    picture: mascotPx,
+    target: { kind: "symbol", id: "warmup-mascot" },
     bones: [
       {
         id: "body",
-        name: "Fox Body",
-        joint: { x: 256, y: 260 },
-        tip: { x: 256, y: 180 },
+        name: "Body",
+        joint: { x: 256, y: 270 },
+        tip: { x: 256, y: 185 },
+      },
+      {
+        id: "head",
+        name: "Head",
+        parentId: "body",
+        joint: { x: 256, y: 178 },
+        tip: { x: 256, y: 75 },
+      },
+      {
+        id: "arm",
+        name: "Arm",
+        parentId: "body",
+        joint: { x: 318, y: 205 },
+        tip: { x: 210, y: 250 },
       },
       {
         id: "tail",
-        name: "Fox Tail",
+        name: "Tail",
         parentId: "body",
-        joint: { x: 320, y: 310 },
-        tip: { x: 420, y: 270 },
+        joint: { x: 315, y: 365 },
+        tip: { x: 408, y: 300 },
       },
     ],
   });
   const rig = rigBuild.rig;
-  const foxSubj: SubjectDef = {
-    id: "warmup-fox",
-    name: "Fox",
+  const mascotSubj: SubjectDef = {
+    id: "warmup-mascot",
+    name: "Drawn Mascot",
     kind: "character",
-    source: "trial",
+    source: "drawn-in-code",
     sourceDetail: "warmup-outside-fixed-set",
-    imageRelPath: "warmup-assets/fox.webp",
-    bbox: { x: 96, y: 80, width: 320, height: 340 },
+    imageRelPath: "warmup-assets/mascot-before.webp",
+    bbox: { x: 138, y: 38, width: 280, height: 408 },
     markedJoints: [
       {
         id: "body",
-        name: "Fox Body",
+        name: "Body",
         description: "torso center",
-        joint: { x: 256, y: 260 },
-        tip: { x: 256, y: 180 },
+        joint: { x: 256, y: 270 },
+        tip: { x: 256, y: 185 },
+      },
+      {
+        id: "head",
+        name: "Head",
+        description: "neck base of head",
+        parentId: "body",
+        joint: { x: 256, y: 178 },
+        tip: { x: 256, y: 75 },
+      },
+      {
+        id: "arm",
+        name: "Arm",
+        description: "shoulder of arm holding wand",
+        parentId: "body",
+        joint: { x: 318, y: 205 },
+        tip: { x: 210, y: 250 },
       },
       {
         id: "tail",
-        name: "Fox Tail",
+        name: "Tail",
         description: "base of tail",
         parentId: "body",
-        joint: { x: 320, y: 310 },
-        tip: { x: 420, y: 270 },
+        joint: { x: 315, y: 365 },
+        tip: { x: 408, y: 300 },
       },
     ],
     rig,
   };
   const textures = new Map<string, FrameBuffer>([
     [
-      "warmup-fox:base",
-      { width: foxPx.width, height: foxPx.height, data: foxPx.data },
+      "warmup-mascot:base",
+      { width: mascotPx.width, height: mascotPx.height, data: mascotPx.data },
     ],
   ]);
   const boneIds = rig.bones.map((b) => b.id);
@@ -384,7 +414,7 @@ try {
     },
     {
       id: "part-only",
-      text: "wag the Fox Tail briskly while keeping the Fox Body steady",
+      text: "wag the Tail briskly while keeping the Body steady",
     },
   ] as const;
 
@@ -404,8 +434,8 @@ try {
       const taskId = `warmup:${modelId}:${way}:t${temp}:${reqId}:v${v}`;
       const prompt =
         way === "direct"
-          ? buildDirectGenerationPrompt(foxSubj, reqText, v)
-          : buildMoveSelectionPrompt(foxSubj, reqText, v);
+          ? buildDirectGenerationPrompt(mascotSubj, reqText, v)
+          : buildMoveSelectionPrompt(mascotSubj, reqText, v);
 
       const prev = existingById.get(taskId);
       let rawResponse = prev?.rawResponse ?? "";
@@ -554,7 +584,7 @@ try {
     };
     const chgPrompt = buildChangePrompt(
       baseClip,
-      "Make the fox wag its tail twice as long.",
+      "Swing the tail to the other side first",
     );
     const chgRes = await callChat({
       prompt: chgPrompt,
@@ -570,8 +600,16 @@ try {
         clips: [parsed],
       });
       const c = doc.clips[0];
+      const tailTrack =
+        c?.kind === "movement"
+          ? c.bones.find((b) => b.boneId === "tail")
+          : undefined;
+      const firstTurn = tailTrack?.keys.find((k) => Math.abs(k.pose[2]) > 1e-4);
       changeValid =
-        c?.kind === "movement" && c.length >= 1800 && c.length <= 2200;
+        c?.kind === "movement" &&
+        c.length === baseClip.length &&
+        firstTurn !== undefined &&
+        firstTurn.pose[2] < 0;
     } catch {
       changeValid = false;
     }
@@ -589,17 +627,17 @@ try {
     changeValid = existingById.get(chgTaskId)?.valid ?? false;
   }
 
-  // Joints picture (outside fixed set: fox.webp)
+  // Joints picture (outside fixed set: mascot-before.webp)
   let jointsValid = false;
   const jointsTaskId = `warmup:${modelId}:joints`;
   if (!existingById.has(jointsTaskId) && Date.now() < deadlineMs) {
-    const jPrompt = buildJointsPrompt(foxSubj);
+    const jPrompt = buildJointsPrompt(mascotSubj);
     const jointsRes = await callChat({
       prompt: jPrompt,
       seed: 8200,
       temperature: 0.2,
       jsonSchema: jointsJsonSchema(rig.bones.map((b) => b.name)),
-      imagePaths: [foxImgPath],
+      imagePaths: [mascotImgPath],
     });
     try {
       const jParsed = z

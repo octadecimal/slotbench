@@ -2,7 +2,9 @@ import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
@@ -15,6 +17,7 @@ import { CHANGE_REQUESTS, FIXED_CASES, PICTURE_PAIRS } from "./fixed-set.js";
 import { compileMoveSelection, MOVE_NAMES } from "./moves.js";
 import { clipsDifferVisibly, DIFFER_R_THRESHOLD } from "./rasterizer.js";
 import {
+  assertWarmupAssetsDistinctFromTestSet,
   buildLlamaServerArgs,
   computeFreezeHash,
   createFakeProvider,
@@ -1067,6 +1070,51 @@ describe("Runner: images, real SHA-256, clocks, failures, and freeze hash", () =
       expect(res.completedNow).toBe(0);
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects warm-up pictures that match any test picture on a small gray overlap (proven with fox vs gen-wizard)", async () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const warmupDir = join(here, "..", "warmup-assets");
+    await expect(
+      assertWarmupAssetsDistinctFromTestSet({ warmupDir }),
+    ).resolves.toBeUndefined();
+
+    // Prove in a temporary folder that a resized Fox Wizard with a solid background fails against gen-wizard.
+    const tmpWarmup = mkdtempSync(join(tmpdir(), "warmup-leak-"));
+    try {
+      const wizardPath = join(
+        here,
+        "..",
+        "..",
+        "..",
+        "..",
+        "..",
+        "docs",
+        "plans",
+        "evidence",
+        "animatica-foundation",
+        "motion-trial",
+        "subjects",
+        "gen-wizard.webp",
+      );
+      const foxBuf = await sharp(readFileSync(wizardPath))
+        .flatten({ background: { r: 30, g: 45, b: 60 } })
+        .resize(320, 320)
+        .webp()
+        .toBuffer();
+      writeFileSync(join(tmpWarmup, "fox.webp"), foxBuf);
+
+      await expect(
+        assertWarmupAssetsDistinctFromTestSet({ warmupDir: tmpWarmup }),
+      ).rejects.toThrow(/gen-wizard\.webp/i);
+    } finally {
+      rmSync(tmpWarmup, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 50,
+      });
     }
   });
 });

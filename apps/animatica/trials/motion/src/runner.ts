@@ -225,6 +225,7 @@ const HashCacheEntrySchema = z.object({
   size: z.number(),
   mtimeMs: z.number(),
   sha256: z.string(),
+  firstAttemptSha256: z.string().optional(),
 });
 const HashCacheSchema = z.record(z.string(), HashCacheEntrySchema);
 
@@ -233,6 +234,7 @@ export async function getOrComputeModelHash(args: {
   cachePath: string;
   expectedSha256?: string;
   requireCached?: boolean;
+  retryOnMismatch?: boolean;
 }): Promise<string> {
   const st = statSync(args.modelPath);
   const cache = existsSync(args.cachePath)
@@ -261,20 +263,28 @@ export async function getOrComputeModelHash(args: {
     );
   }
 
-  const sha256 = await sha256File(args.modelPath);
+  let sha256 = await sha256File(args.modelPath);
+  let firstAttemptSha256: string | undefined;
   if (
     args.expectedSha256 &&
     sha256.toLowerCase() !== args.expectedSha256.toLowerCase()
   ) {
-    throw new Error(
-      `Model SHA-256 mismatch for ${args.modelPath}: got ${sha256}, expected ${args.expectedSha256}`,
-    );
+    if (args.retryOnMismatch) {
+      firstAttemptSha256 = sha256;
+      sha256 = await sha256File(args.modelPath);
+    }
+    if (sha256.toLowerCase() !== args.expectedSha256.toLowerCase()) {
+      throw new Error(
+        `Model SHA-256 mismatch for ${args.modelPath}: got ${sha256}, expected ${args.expectedSha256}`,
+      );
+    }
   }
   cache[args.modelPath] = {
     path: args.modelPath,
     size: st.size,
     mtimeMs: st.mtimeMs,
     sha256,
+    ...(firstAttemptSha256 ? { firstAttemptSha256 } : {}),
   };
   mkdirSync(dirname(args.cachePath), { recursive: true });
   writeFileSync(args.cachePath, JSON.stringify(cache, null, 2));
@@ -1602,9 +1612,9 @@ export async function runColdBenchmark(args: {
       for (let v = 0; v < 4; v++) {
         const t0 = now();
         const res = await provider.complete({
-          prompt: `Warm-up motion clip version ${v + 1} for a standing fox wagging its tail gently. Bones: body, tail. Return valid JSON.`,
+          prompt: `Warm-up motion clip version ${v + 1} for a drawn mascot waving its tail gently. Bones: body, head, arm, tail. Return valid JSON.`,
           seed: 9000 + v,
-          jsonSchema: directMovementJsonSchema(["body", "tail"]),
+          jsonSchema: directMovementJsonSchema(["body", "head", "arm", "tail"]),
           ...(args.requestTimeoutMs !== undefined
             ? { timeoutMs: args.requestTimeoutMs }
             : {}),
@@ -1618,12 +1628,12 @@ export async function runColdBenchmark(args: {
           modelFileHash: provider.modelFileHash,
           modelSettings: args.modelSettings,
           way: "direct",
-          caseId: "warmup-fox",
+          caseId: "warmup-mascot",
           versionIndex: v,
           batchSize: 4,
           seed: 9000 + v,
           timestamp: new Date(now()).toISOString(),
-          prompt: "warmup-fox",
+          prompt: "warmup-mascot",
           rawResponse: res.content,
           repairCount: 0,
           elapsedMs,
@@ -1680,4 +1690,100 @@ export async function runColdBenchmark(args: {
     "utf8",
   );
   return result;
+}
+
+type SmallGrayImage = {
+  lum: Float64Array;
+  alpha: Uint8Array;
+};
+
+async function loadSmallGrayImage(imgPath: string): Promise<SmallGrayImage> {
+  const { data } = await sharp(readFileSync(imgPath))
+    .ensureAlpha()
+    .resize(32, 32, {
+      fit: "contain",
+      background: { r: 0, g: 0, b: 0, alpha: 0 },
+    })
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const n = 32 * 32;
+  const lum = new Float64Array(n);
+  const alpha = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    const o = i * 4;
+    lum[i] =
+      0.299 * (data[o] ?? 0) +
+      0.587 * (data[o + 1] ?? 0) +
+      0.114 * (data[o + 2] ?? 0);
+    alpha[i] = data[o + 3] ?? 0;
+  }
+  return { lum, alpha };
+}
+
+function overlapCorrelation(a: SmallGrayImage, b: SmallGrayImage): number {
+  let count = 0;
+  let sumA = 0;
+  let sumB = 0;
+  for (let i = 0; i < a.lum.length; i++) {
+    if ((a.alpha[i] ?? 0) > 20 && (b.alpha[i] ?? 0) > 20) {
+      count++;
+      sumA += a.lum[i] ?? 0;
+      sumB += b.lum[i] ?? 0;
+    }
+  }
+  if (count < 50) return 0;
+  const meanA = sumA / count;
+  const meanB = sumB / count;
+  let num = 0;
+  let denA = 0;
+  let denB = 0;
+  for (let i = 0; i < a.lum.length; i++) {
+    if ((a.alpha[i] ?? 0) > 20 && (b.alpha[i] ?? 0) > 20) {
+      const da = (a.lum[i] ?? 0) - meanA;
+      const db = (b.lum[i] ?? 0) - meanB;
+      num += da * db;
+      denA += da * da;
+      denB += db * db;
+    }
+  }
+  const denom = Math.sqrt(denA * denB);
+  return denom > 0 ? num / denom : 0;
+}
+
+export async function assertWarmupAssetsDistinctFromTestSet(args: {
+  warmupDir: string;
+  testDirs?: readonly string[];
+  correlationThreshold?: number;
+}): Promise<void> {
+  const threshold = args.correlationThreshold ?? 0.85;
+  const testDirs = args.testDirs ?? [
+    join(EVIDENCE_DIR, "subjects"),
+    join(EVIDENCE_DIR, "pairs"),
+  ];
+  const warmupFiles = readdirSync(args.warmupDir)
+    .filter((f) => /\.(webp|png)$/i.test(f))
+    .sort()
+    .map((f) => join(args.warmupDir, f));
+  const testFiles: string[] = [];
+  for (const d of testDirs) {
+    if (!existsSync(d)) continue;
+    for (const f of readdirSync(d).sort()) {
+      if (/\.(webp|png)$/i.test(f)) testFiles.push(join(d, f));
+    }
+  }
+
+  const loadedTest = await Promise.all(
+    testFiles.map(async (p) => ({ path: p, img: await loadSmallGrayImage(p) })),
+  );
+  for (const wp of warmupFiles) {
+    const wImg = await loadSmallGrayImage(wp);
+    for (const t of loadedTest) {
+      const corr = overlapCorrelation(wImg, t.img);
+      if (corr >= threshold) {
+        throw new Error(
+          `Warm-up picture ${wp} matches test picture ${t.path} (overlap gray correlation=${corr.toFixed(4)} >= ${threshold})`,
+        );
+      }
+    }
+  }
 }

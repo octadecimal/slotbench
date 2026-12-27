@@ -253,6 +253,7 @@ try {
         modelPath: f.path,
         cachePath,
         expectedSha256: f.expectedSha256,
+        retryOnMismatch: true,
       });
       results.push({ path: f.path, sha256, matched: true });
     }
