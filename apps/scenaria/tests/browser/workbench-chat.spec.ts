@@ -729,7 +729,7 @@ test('narrow 260px Chat wraps Compare Structure Control and long Select layer bu
   // However long the attention list is, the messages stay in view.
   const attentionList = chat.locator('.conversation-attention ul');
   await attentionList.evaluate(node => { for (let i = 0; i < 5; i++) node.append(node.children[0]!.cloneNode(true)); });
-  expect((await chat.locator('.conversation-timeline').boundingBox())!.height, 'timeline keeps room beside a long attention list').toBeGreaterThan(150);
+  expect((await chat.locator('.workbench-scroll').boundingBox())!.height, 'scroll area keeps room beside a long attention list').toBeGreaterThan(150);
   await attentionList.evaluate(node => { while (node.children.length > 2) node.lastElementChild!.remove(); });
 
   const find = chat.getByRole('searchbox', { name: 'Find in Chat' });

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { colorNames } from '@slotbench/ui/color-names';
@@ -105,4 +105,30 @@ void test('Scenaria field outlines meet 3:1 contrast on cards and panels', () =>
     const ratio = contrast('--color-line-strong', surface);
     assert.ok(ratio >= 3, `--color-line-strong on ${surface} contrast is ${ratio.toFixed(2)}, expected >= 3`);
   }
+});
+
+function cssFilesIn(dir: string): string[] {
+  const files: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) files.push(...cssFilesIn(full));
+    else if (entry.isFile() && entry.name.endsWith('.css')) files.push(full);
+  }
+  return files;
+}
+
+void test('Scenaria styles use no old color names or old button/error classes', () => {
+  const root = join(import.meta.dirname, '..', '..', '..');
+  const sheets = [
+    ...cssFilesIn(join(root, 'libs', 'scenaria', 'ui')),
+    ...cssFilesIn(join(root, 'apps', 'scenaria', 'studio')),
+  ];
+  const old = /--(?:canvas|chrome|panel|well|raised|raised-hover|row-hover|line|line-strong|text|secondary|muted|accent|accent-ink|accent-hover|danger|danger-soft|workbench-quiet|workbench-preview|workbench-warning)(?![\w-])|\.(?:ember-button|ember-error)(?![\w-])/u;
+  const hits: string[] = [];
+  for (const file of sheets) {
+    const source = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//gu, '');
+    const match = old.exec(source);
+    if (match) hits.push(`${file}: ${match[0]}`);
+  }
+  assert.deepEqual(hits, []);
 });

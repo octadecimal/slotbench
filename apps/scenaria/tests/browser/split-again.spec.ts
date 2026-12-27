@@ -427,11 +427,20 @@ test('two splits with a 76-character name keep every bar control uncovered and 1
             ...(offline ? ['Retry'] : []), 'Tours', 'Sign out', /(Hide|Show) Chat/, /(Hide|Show) Inspector/]
           : ['Tools', ...(offline ? ['Retry'] : []), 'Tours', 'Sign out', /(Hide|Show) Chat/, /(Hide|Show) Inspector/];
         // Check with 12px less width to confirm >= 12px spare on Linux-wider fonts.
-        await page.setViewportSize({ width: width - 12, height: 720 });
-        if (width - 12 < 1100) await expect(page.locator('.workbench-tools summary')).toBeVisible();
-        expect(await page.locator('.workbench-bar').evaluate(n => n.scrollWidth - n.clientWidth), `spare 12px at ${width}px`).toBe(0);
-        await page.setViewportSize({ width, height: 720 });
-        if (width >= 1100) await expect(page.locator('.workbench-tools summary')).toHaveCount(0);
+        // At 1100px narrow the bar itself so it stays above the 1100px Tools-menu breakpoint.
+        if (width === 1100) {
+          await page.setViewportSize({ width, height: 720 });
+          await expect(page.locator('.workbench-tools summary')).toHaveCount(0);
+          await page.locator('.workbench-bar').evaluate((n, w) => { n.style.width = `${w}px`; }, width - 12);
+          expect(await page.locator('.workbench-bar').evaluate(n => n.scrollWidth - n.clientWidth), `spare 12px at ${width}px`).toBe(0);
+          await page.locator('.workbench-bar').evaluate(n => { n.style.width = ''; });
+        } else {
+          await page.setViewportSize({ width: width - 12, height: 720 });
+          if (width - 12 < 1100) await expect(page.locator('.workbench-tools summary')).toBeVisible();
+          expect(await page.locator('.workbench-bar').evaluate(n => n.scrollWidth - n.clientWidth), `spare 12px at ${width}px`).toBe(0);
+          await page.setViewportSize({ width, height: 720 });
+          if (width >= 1100) await expect(page.locator('.workbench-tools summary')).toHaveCount(0);
+        }
         for (const name of controls) {
           const control = name === 'Tools' ? page.locator('.workbench-tools summary') : page.locator('.workbench-bar').getByRole('button', { name, exact: true });
           await expect(control, `${name} in viewport at ${width}px`).toBeInViewport({ ratio: 1 });

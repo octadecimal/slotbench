@@ -10,10 +10,10 @@
 .live-prompt { display: block; width: 100%; margin-top: 6px; resize: vertical; }
 .live-actions .ui-field { display: block; width: 100%; margin-top: 4px; height: var(--control-height); padding: 0 10px; border-radius: var(--radius-control); }
 .live-actions:empty { display: none; }
-.live-actions { border-bottom: 1px solid var(--line); }
-.live-actions input[type=range] { display: block; width: 100%; height: var(--control-height); margin-top: 4px; accent-color: var(--accent); }
+.live-actions { border-bottom: 1px solid var(--color-line); }
+.live-actions input[type=range] { display: block; width: 100%; height: var(--control-height); margin-top: 4px; accent-color: var(--color-action); }
 .scene-editor .chat-content .button { white-space: normal; height: auto; min-height: 32px; overflow-wrap: anywhere; }
-.scene-editor .app-bar .brand { text-decoration: none; color: var(--text); }
+.scene-editor .app-bar .brand { text-decoration: none; color: var(--color-foreground); }
 /* Drawing a shape change. The pad covers the board, at the prop's source scale. */
 /* It takes the whole canvas area, not only the scene's frame, so a small prop is large enough to draw on. */
 .scene-board:has(> .shape-step) { position: static; }
@@ -24,20 +24,20 @@
 .shape-step[data-busy="true"] .shape-pad { cursor: progress; }
 .shape-part { position: absolute; border: 2px solid var(--color-preview); background: #6fd3e81f; pointer-events: none; }
 .shape-part::after { content: "Part to stretch"; position: absolute; left: 0; top: -20px; font-size: var(--text-eyebrow); font-weight: 550; white-space: nowrap; color: var(--color-preview); }
-.shape-part:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.shape-part:focus-visible { outline: 2px solid var(--color-foreground); outline-offset: 2px; }
 .shape-controls { display: grid; gap: 12px; }
-.shape-controls blockquote { margin: 0; padding-left: 9px; border-left: 2px solid var(--line-strong); color: var(--text); font-size: var(--text-body); }
-.shape-controls progress { width: 100%; accent-color: var(--accent); }
+.shape-controls blockquote { margin: 0; padding-left: 9px; border-left: 2px solid var(--color-line-strong); color: var(--color-foreground); font-size: var(--text-body); }
+.shape-controls progress { width: 100%; accent-color: var(--color-action); }
 .scene-fields .shape-quiet { margin: 0; font-size: var(--text-label); }
 .scene-fields .shape-warning { margin: 0; border-left: 3px solid var(--color-warning); padding: 2px 0 2px 9px; font-size: var(--text-label); }
 .scene-fields .shape-note { margin: 0; border: 1px solid var(--color-warning); border-radius: var(--radius-menu-item); padding: 6px 8px; color: var(--color-warning); font-size: var(--text-label); }
 .scene-fields .shape-note:empty { margin-top: -12px; border: 0; padding: 0; }
-.shape-field { display: grid; gap: 4px; font-size: var(--text-label); color: var(--muted); }
+.shape-field { display: grid; gap: 4px; font-size: var(--text-label); color: var(--color-muted); }
 .shape-swatches { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-.shape-swatches button { width: 28px; height: 28px; border-radius: var(--radius-control); border: 2px solid var(--line-strong); cursor: pointer; padding: 0; }
-.shape-swatches button[aria-pressed="true"] { border-color: var(--text); box-shadow: 0 0 0 2px var(--accent); }
-.shape-swatches button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
-.scene-fields .shape-swatches input[type=color] { width: 34px; height: 28px; padding: 0; border: 2px solid var(--line-strong); border-radius: var(--radius-control); background: none; cursor: pointer; }
+.shape-swatches button { width: 28px; height: 28px; border-radius: var(--radius-control); border: 2px solid var(--color-line-strong); cursor: pointer; padding: 0; }
+.shape-swatches button[aria-pressed="true"] { border-color: var(--color-foreground); box-shadow: 0 0 0 2px var(--color-action); }
+.shape-swatches button:focus-visible { outline: 2px solid var(--color-foreground); outline-offset: 2px; }
+.scene-fields .shape-swatches input[type=color] { width: 34px; height: 28px; padding: 0; border: 2px solid var(--color-line-strong); border-radius: var(--radius-control); background: none; cursor: pointer; }
 .shape-swatches label { display: inline-flex; gap: 6px; align-items: center; }
 .scene-fields .shape-check { display: flex; gap: 8px; align-items: center; font-size: var(--text-label); }
 .shape-check input { width: 16px; height: 16px; }
@@ -48,7 +48,7 @@
 .scene-board:has(> .split-boards) { position: static; }
 .workbench-grid:has(.split-boards) { position: relative; }
 .workbench-grid .artboard-image:has(> .split-boards) { outline: 0; box-shadow: none; }
-.split-boards { position: absolute; inset: 0; z-index: 1; padding: 12px; display: flex; flex-wrap: wrap; gap: 12px; place-content: safe center; align-items: center; overflow: auto; background: var(--canvas); }
+.split-boards { position: absolute; inset: 0; z-index: 1; padding: 12px; display: flex; flex-wrap: wrap; gap: 12px; place-content: safe center; align-items: center; overflow: auto; background: var(--color-canvas); }
 .split-boards figure { width: min(100%, calc((50cqh - 46px) * var(--art-ratio))); margin: 0; }
 @container (min-aspect-ratio: 13 / 10) { .split-boards figure { width: min(calc(50% - 6px), calc((100cqh - 50px) * var(--art-ratio))); } }
 .split-boards figcaption { margin-bottom: 6px; font-size: var(--text-body); font-weight: 550; }
@@ -58,7 +58,7 @@
 .split-list legend { margin-bottom: 6px; padding: 0; font-weight: 550; }
 .split-list label { display: flex; gap: 8px; align-items: baseline; }
 .split-list input { flex: none; margin: 0; }
-.split-list small { display: block; color: var(--muted); }
+.split-list small { display: block; color: var(--color-muted); }
 .split-list .ui-chip { margin-left: auto; }
 @media (min-width: 1100px) {
   .live-build-status { flex-wrap: nowrap; }
