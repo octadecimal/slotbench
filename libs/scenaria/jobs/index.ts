@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import { hasFile } from '../artwork/index.ts';
+import { hasFile, findArtwork } from '../artwork/index.ts';
 import { BuiltScene } from '../contracts/scene.ts';
 import {
   ChatMessage, ChatPage, JobPayload, JobResult, JobSnapshot, JobView, ProjectEvent,
   type JobControl,
 } from '../contracts/jobs.ts';
+import { WholeGameDisabled } from '../contracts/tries.ts';
 import {
   appendEvent, latestSequence, type Migration, type Snapshot, type Transaction,
 } from '../persistence/src/index.ts';
@@ -105,6 +106,28 @@ export function publishResult(tx: Transaction, project: string, jobId: string, i
     case 'split': checkFiles(tx, project, splitFiles(result.split)); break;
     case 'repair': checkFiles(tx, project, splitFiles(result.repaired)); break;
     case 'candidate': checkFiles(tx, project, [result.variantId]); break;
+    case 'tries': {
+      const first = requireJob(tx, project, result.firstJobId);
+      const firstPayload = JobPayload.parse(first.payload);
+      if (firstPayload.kind !== 'step' || firstPayload.step !== result.step) {
+        throw new MissingReference();
+      }
+      if (result.pick && result.firstJobId !== jobId) {
+        throw new InvalidTransition();
+      }
+      const readyIds = result.tries.flatMap(t => t.status === 'ready' ? [t.variantId] : []);
+      checkFiles(tx, project, readyIds);
+      if (readyIds.some(id => !findArtwork(tx, project, id))) {
+        throw new MissingReference();
+      }
+      if (result.pick?.choice.kind === 'try') {
+        checkFiles(tx, project, [result.pick.choice.variantId]);
+        if (!findArtwork(tx, project, result.pick.choice.variantId)) {
+          throw new MissingReference();
+        }
+      }
+      break;
+    }
   }
   tx.run(`INSERT INTO job_results(project, job, result) VALUES (?, ?, ?)
     ON CONFLICT(project, job) DO UPDATE SET result = excluded.result`, project, jobId, JSON.stringify(result));
@@ -171,13 +194,19 @@ export function requestMessage(input: JobPayload, requestId: string): ChatMessag
     case 'retryElement': return { kind: 'action', action: {
       kind: 'retryElement', requestId, issueId: input.issueId, elementId: input.elementId,
     } };
+    case 'step': return { kind: 'action', action: {
+      kind: 'step', step: input.step, ...(input.firstJobId && { firstJobId: input.firstJobId }),
+    } };
   }
 }
 
 // Domain handlers validate their own current scene/draft before submitting a frozen input.
 export function submitJob(tx: Transaction, project: string, requestId: string, input: JobPayload,
-  checkpoint: Job['checkpoint'] = null, comparisonId?: string) {
+  checkpoint: Job['checkpoint'] = null, comparisonId?: string, options?: { wholeGame?: boolean }) {
   const payload = JobPayload.parse(input);
+  if (payload.kind === 'step' && !options?.wholeGame) {
+    throw new WholeGameDisabled('wholeGame is disabled');
+  }
   const prior = jobByRequest(tx, project, requestId);
   if (prior) {
     if (prior.comparisonId !== comparisonId || !isDeepStrictEqual(prior.payload, payload)) throw new InvalidTransition();
@@ -228,6 +257,23 @@ export function submitJob(tx: Transaction, project: string, requestId: string, i
           AND w.state NOT IN (?, ?, ?, ?) LIMIT 1`,
       project, payload.jobId, payload.elementId, ...terminal);
       if (conflict) throw new InvalidTransition();
+      break;
+    }
+    case 'step': {
+      if (payload.firstJobId) {
+        const first = requireJob(tx, project, payload.firstJobId);
+        const firstPayload = JobPayload.parse(first.payload);
+        if (firstPayload.kind !== 'step' || firstPayload.step !== payload.step || firstPayload.firstJobId !== undefined) {
+          throw new InvalidTransition();
+        }
+      }
+      const { operation } = payload;
+      const files = [
+        ...('sourceId' in operation ? [operation.sourceId] : []),
+        ...('maskId' in operation ? [operation.maskId] : []),
+        ...('references' in operation ? operation.references : []),
+      ];
+      checkFiles(tx, project, files);
       break;
     }
   }

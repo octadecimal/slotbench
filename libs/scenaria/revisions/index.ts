@@ -2,12 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { getArtwork } from '../artwork/index.ts';
-import { ApprovedBreakdown, BuiltScene, EventEnvelope, Id, type SceneDocument } from '../contracts/index.ts';
+import { ApprovedBreakdown, BuiltScene, EventEnvelope, Id, WholeGameDisabled, type SceneDocument } from '../contracts/index.ts';
 import { savedRepairs, savedSplits } from '../jobs/index.ts';
 import { appendEvent, latestSequence, type Snapshot, type Transaction } from '../persistence/src/index.ts';
 import { ownedProject, type Project } from '../projects/index.ts';
 import {
-  applyEdit, Edit, EditCommand, initializeScene, InitializeScene, isWholeGameEdit, lastShown, LockError, SceneConflict,
+  applyEdit, Edit, EditCommand, initializeFromPieces as applyInitializeFromPieces, InitializeFromPieces,
+  initializeScene, InitializeScene, isWholeGameEdit, lastShown, LockError, SceneConflict,
   undoGuard, type FinishedSplits,
 } from '../scene/index.ts';
 import { shownLayers, type SavedSplit } from '../splits/saved.ts';
@@ -31,7 +32,7 @@ type Authority = { actor: 'artist'; confirmation?: string | undefined } | { acto
 type Result = { scene: BuiltScene; inverse?: ReturnType<typeof applyEdit>['inverse']; rebased?: true };
 
 export class RevisionMissing extends Error {}
-export class WholeGameDisabled extends Error {}
+export { WholeGameDisabled };
 export class RevisionConflict extends Error {
   readonly saved: BuiltScene;
   constructor(saved: BuiltScene) {
@@ -121,6 +122,7 @@ function parsePoint(raw: unknown) {
 }
 
 const initialization = z.strictObject({ approval: ApprovedBreakdown, command: InitializeScene, promptId: Id });
+const piecesInitialization = z.strictObject({ command: InitializeFromPieces, promptId: Id });
 const editRequest = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('manual'), actor: z.literal('artist'), command: EditCommand,
     confirmation: z.string().optional() }),
@@ -154,6 +156,13 @@ function validateReplay(tx: Snapshot, entry: Point, request: unknown, inverse: u
     return;
   }
   if (entry.kind === 'prompt' && !entry.changes.length) {
+    const piecesInit = piecesInitialization.safeParse(request);
+    if (piecesInit.success) {
+      const { command, promptId } = piecesInit.data;
+      if (entry.actor !== 'director' || promptId !== entry.promptId || command.commandId !== entry.commandId
+        || command.document.projectId !== project || command.document.sceneId !== scene) throw new RevisionMissing();
+      return;
+    }
     const { command, approval, promptId } = initialization.parse(request);
     if (entry.actor !== 'director' || promptId !== entry.promptId || command.commandId !== entry.commandId
       || command.approvalId !== approval.approvalId || command.planRevision !== approval.planRevision
@@ -274,6 +283,23 @@ export function initialize(tx: Transaction, scope: Scope, approval: ApprovedBrea
     projectId, conceptId, source.width, source.height)) throw new RevisionMissing();
   const { scene, commandId, actor } = initializeScene({ state: 'unbuilt', projectId, sceneId },
     request.approval, command, { actor: 'director', revisionId: randomUUID() });
+  return commit(tx, project, scope, request, { scene }, { actor, commandId, kind: 'prompt', promptId, changes: [] });
+}
+
+export function initializeFromPieces(tx: Transaction, scope: Scope, input: InitializeFromPieces,
+  promptId: string, options?: { wholeGame?: boolean }) {
+  const project = owned(tx, scope);
+  const { projectId, sceneId } = project;
+  const request = piecesInitialization.parse(JSON.parse(JSON.stringify({
+    command: InitializeFromPieces.parse(input), promptId: Id.parse(promptId),
+  })));
+  const { command } = request;
+  const prior = replay(tx, project, scope, command.commandId, request);
+  if (prior) return prior.result;
+  if (!options?.wholeGame) throw new WholeGameDisabled('wholeGame is disabled');
+  if (hasScene(tx, project)) throw new RevisionConflict(load(tx, project));
+  const { scene, commandId, actor } = applyInitializeFromPieces({ state: 'unbuilt', projectId, sceneId },
+    command, { actor: 'director', revisionId: randomUUID() });
   return commit(tx, project, scope, request, { scene }, { actor, commandId, kind: 'prompt', promptId, changes: [] });
 }
 

@@ -1,0 +1,536 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test, { type TestContext } from 'node:test';
+import sharp from 'sharp';
+import { artworkStore } from '../../../libs/scenaria/artwork/index.ts';
+import {
+  BuiltScene, GamePlan, JobPayload, JobResult, StepJob, TriesResult,
+  type ImageOperations, type OperationInput,
+} from '../../../libs/scenaria/contracts/index.ts';
+import { appendChat, publishResult, readJob, submitJob } from '../../../libs/scenaria/jobs/index.ts';
+import { appMigrations } from '../../../libs/scenaria/migrations/index.ts';
+import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
+import { createProject, insertAccount, projectMigrations } from '../../../libs/scenaria/projects/index.ts';
+import { ProviderError } from '../../../libs/scenaria/provider/index.ts';
+import { controlJob, getJob } from '../../../libs/scenaria/queue/index.ts';
+import { initializeFromPieces, openScene, WholeGameDisabled } from '../../../libs/scenaria/revisions/index.ts';
+import { backupPoint, RecoveryError, restorePoint, validateInventory, type PrivateStore } from '../hosted/recovery.ts';
+import { creativeWorker } from '../worker/creative.ts';
+import { runTurn } from '../worker/runner.ts';
+
+function setupDb(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'scenaria-tries-'));
+  const artRoot = join(dir, 'art');
+  const db = openDatabase(join(dir, 'scenaria.sqlite'));
+  db.migrate(projectMigrations);
+  const ownerId = db.write(tx => insertAccount(tx, 'artist', 'unused'));
+  const { projectId, sceneId } = db.write(tx =>
+    createProject(tx, ownerId, { requestId: 'create-proj', name: 'Tries Test' }).project);
+  db.migrate(appMigrations);
+  t.after(() => {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return { dir, artRoot, db, ownerId, projectId, sceneId };
+}
+
+function memoryStore(): PrivateStore {
+  const objects = new Map<string, Buffer>();
+  return {
+    async put(key, source) { objects.set(key, await readFile(source)); },
+    async get(key, destination) {
+      const value = objects.get(key);
+      if (!value) throw new Error(`Missing object: ${key}`);
+      await writeFile(destination, value);
+    },
+  };
+}
+
+/** Builds a valid PNG with an injected tEXt chunk containing secret workflow metadata. */
+async function pngWithWorkflowChunk(width: number, height: number, fill: [number, number, number, number], text: string) {
+  const rgba = new Uint8Array(width * height * 4);
+  for (let i = 0; i < rgba.length; i += 4) {
+    rgba[i] = fill[0];
+    rgba[i + 1] = fill[1];
+    rgba[i + 2] = fill[2];
+    rgba[i + 3] = fill[3];
+  }
+  const clean = await sharp(rgba, { raw: { width, height, channels: 4 } }).png().toBuffer();
+  const keyword = Buffer.from('workflow\0' + text, 'latin1');
+  const chunk = Buffer.alloc(12 + keyword.length);
+  chunk.writeUInt32BE(keyword.length, 0);
+  chunk.write('tEXt', 4, 4, 'latin1');
+  keyword.copy(chunk, 8);
+  // CRC32 over type + data
+  const crcTable = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    crcTable[n] = c >>> 0;
+  }
+  let crc = 0xffffffff;
+  for (let i = 4; i < 8 + keyword.length; i++) {
+    crc = crcTable[(crc ^ chunk[i]!) & 0xff]! ^ (crc >>> 8);
+  }
+  chunk.writeUInt32BE((crc ^ 0xffffffff) >>> 0, 8 + keyword.length);
+  // Insert right before IEND (last 12 bytes)
+  const iendStart = clean.length - 12;
+  return {
+    rgba,
+    png: Buffer.concat([clean.subarray(0, iendStart), chunk, clean.subarray(iendStart)]),
+  };
+}
+
+const samplePlan = {
+  placeAndMood: 'Moonlit enchanted pond at dusk',
+  title: 'Moonlit Pond',
+  host: 'Copper lantern keeper',
+  sidePiece: 'Stone frog',
+  frame: 'Carved dark wood frame',
+  grid: { columns: 5, rows: 3 },
+  windows: 'single' as const,
+  bonusLook: true,
+  symbols: [
+    { id: 'sym.lotus', name: 'Golden lotus' },
+    { id: 'sym_koi', name: 'Koi fish' },
+  ],
+};
+
+function conceptStepInput(plan = samplePlan): StepJob {
+  return StepJob.parse({
+    kind: 'step',
+    step: 'concept',
+    workflow: { id: 'flux-concept', version: 'v2' },
+    operation: {
+      kind: 'concept',
+      prompt: 'Moonlit pond slot game',
+      dimensions: { width: 64, height: 64 },
+      references: [],
+    },
+    plan,
+    areas: [{ id: 'frame', name: 'Frame', kind: 'frame', region: { x: 8, y: 8, width: 48, height: 48 } }],
+  });
+}
+
+function fakeProvider(
+  handler: (input: OperationInput, callIndex: number) => Promise<{ rgba: Uint8Array; png?: Buffer; dimensions?: { width: number; height: number } }>,
+): ImageOperations {
+  let calls = 0;
+  return {
+    available: () => Promise.resolve(true),
+    async run(input) {
+      calls++;
+      const out = await handler(input, calls);
+      const dimensions = out.dimensions ?? ('dimensions' in input.operation ? input.operation.dimensions : { width: 64, height: 64 });
+      if (input.operation.kind === 'concept') {
+        return {
+          requestId: input.requestId,
+          dimensions,
+          workflow: input.workflow,
+          provider: 'comfyui',
+          model: 'test-model',
+          rgba: new Uint8Array(out.rgba),
+          ...(out.png && {
+            png: new Uint8Array(out.png),
+            provenance: {
+              requestId: input.requestId,
+              dimensions,
+              workflow: input.workflow,
+              provider: 'comfyui',
+              model: 'test-model',
+              seed: input.seed ?? 0,
+              prompt: input.operation.prompt,
+              ...(input.operation.instructions !== undefined && { instructions: input.operation.instructions }),
+              references: input.operation.references,
+              settings: {},
+            },
+          }),
+        };
+      }
+      return {
+        requestId: input.requestId,
+        dimensions,
+        workflow: input.workflow,
+        provider: 'comfyui',
+        model: 'test-model',
+        rgba: new Uint8Array(out.rgba),
+        layer: {
+          operation: input.operation,
+          original: out.png ? new Uint8Array(out.png) : new Uint8Array([1]),
+          processing: 'test',
+          ...(input.seed !== undefined && { seed: input.seed }),
+          settings: {},
+        },
+      };
+    },
+  };
+}
+
+void test('all specified record shapes validate and reject invalid inputs', () => {
+  assert.ok(GamePlan.parse(samplePlan));
+  assert.throws(() => GamePlan.parse({
+    ...samplePlan,
+    symbols: [{ id: 'dup', name: 'A' }, { id: 'dup', name: 'B' }],
+  }));
+  assert.throws(() => GamePlan.parse({
+    ...samplePlan,
+    symbols: [{ id: 'bad id!', name: 'A' }],
+  }));
+
+  const stepPayload = JobPayload.parse(conceptStepInput());
+  assert.equal(stepPayload.kind, 'step');
+  assert.equal(stepPayload.count, 3);
+
+  const result = JobResult.parse({
+    kind: 'tries',
+    step: 'concept',
+    firstJobId: 'job-1',
+    tries: [
+      {
+        index: 1,
+        status: 'ready',
+        variantId: 'var-1',
+        seed: 42,
+        measures: { outsideChange: 0.12, hardlyChanged: false, gridDistance: 2.5, openingSize: { width: 40, height: 30 }, windowOpenShare: { width: 0.82, height: 0.77 } },
+        remadeReason: 'Made again: nothing bounded the reels at the bottom.',
+      },
+      { index: 2, status: 'failed', seed: 43, reason: 'The image model did not return a usable picture.' },
+    ],
+    pick: {
+      requestId: 'pick-req-1',
+      choice: { kind: 'try', jobId: 'job-1', variantId: 'var-1' },
+      replaces: { kind: 'keep' },
+      pickedAt: new Date().toISOString(),
+    },
+  });
+  assert.equal(result.kind, 'tries');
+});
+
+void test('wholeGame off by default refuses step submission, worker execution, and piece initialization', async t => {
+  const { db, artRoot, ownerId, projectId, sceneId } = setupDb(t);
+
+  assert.throws(
+    () => db.write(tx => submitJob(tx, projectId, 'req-off', conceptStepInput())),
+    WholeGameDisabled,
+  );
+
+  // Even if a step job exists in the DB, a default worker (wholeGame: false) refuses it without calling provider.
+  const job = db.write(tx => submitJob(tx, projectId, 'req-on', conceptStepInput(), null, undefined, { wholeGame: true }));
+  let providerCalled = false;
+  const worker = creativeWorker(db, artRoot); // wholeGame defaults to false
+  const provider: ImageOperations = {
+    available: () => Promise.resolve(true),
+    run() {
+      providerCalled = true;
+      return Promise.reject(new Error('Should not run'));
+    },
+  };
+  await runTurn(db, provider, worker.handler);
+  assert.equal(providerCalled, false);
+  const blocked = db.read(tx => readJob(tx, projectId, job.id));
+  assert.equal(blocked.state, 'blocked');
+
+  // initializeFromPieces is also gated off by default.
+  const doc = BuiltScene.parse({
+    schemaVersion: 1,
+    state: 'built',
+    projectId,
+    sceneId,
+    revisionId: 'rev-1',
+    layouts: {
+      landscape: {
+        size: { width: 64, height: 64 },
+        safeArea: { x: 0, y: 0, width: 64, height: 64 },
+        placements: {
+          bg: { position: { x: 0, y: 0 }, scaleX: 1, scaleY: 1, rotation: 0, opacity: 1, visible: true },
+          reels: { position: { x: 0, y: 0 }, scaleX: 1, scaleY: 1, rotation: 0, opacity: 1, visible: true },
+        },
+      },
+    },
+    grid: { columns: 5, rows: 3, opening: { x: 8, y: 8, width: 48, height: 48 }, symbols: Array(15).fill('sun') },
+    hierarchy: {
+      roots: ['bg', 'reels'],
+      elements: [
+        { kind: 'background', id: 'bg', name: 'Background', assetId: 'a1', variantId: 'v1' },
+        { kind: 'reels', id: 'reels', name: 'Reels' },
+      ],
+    },
+    variants: [{ id: 'v1', assetId: 'a1', sourceId: 'v1', pivot: { x: 0, y: 0 }, crop: { source: { width: 64, height: 64 }, region: { x: 0, y: 0, width: 64, height: 64 }, output: { width: 64, height: 64 } } }],
+  });
+  assert.throws(
+    () => db.write(tx => initializeFromPieces(tx, { ownerId, projectId }, {
+      type: 'InitializeFromPieces',
+      commandId: 'cmd-1',
+      conceptJobId: job.id,
+      plan: samplePlan,
+      pieces: [{ elementId: 'bg', variantId: 'v1', stepJobId: job.id }],
+      document: doc,
+    }, 'prompt-1')),
+    WholeGameDisabled,
+  );
+});
+
+void test('stop after 1 try and after 2 tries, going on makes only the missing ones, and strips workflow metadata', async t => {
+  const { db, artRoot, projectId } = setupDb(t);
+  const job = db.write(tx => submitJob(tx, projectId, 'req-resume', conceptStepInput(), null, undefined, { wholeGame: true }));
+  // Idempotent retry of submitJob
+  const same = db.write(tx => submitJob(tx, projectId, 'req-resume', conceptStepInput(), null, undefined, { wholeGame: true }));
+  assert.equal(same.id, job.id);
+
+  const seenSeeds: number[] = [];
+  const provider = fakeProvider(async (input, callIndex) => {
+    seenSeeds.push(input.seed ?? -1);
+    return pngWithWorkflowChunk(64, 64, [callIndex * 40, 100, 150, 255], '{"prompt":"secret-comfy-workflow"}');
+  });
+
+  // Run 1 try, then simulate worker stop/restart.
+  const worker1 = creativeWorker(db, artRoot, { wholeGame: true });
+  assert.equal(await runTurn(db, provider, worker1.handler), true);
+  let current = db.read(tx => readJob(tx, projectId, job.id));
+  assert.equal(current.state, 'queued');
+  assert.equal(current.result?.kind, 'tries');
+  assert.equal(current.result.tries.length, 1);
+
+  // Run 2nd try with a fresh worker instance.
+  const worker2 = creativeWorker(db, artRoot, { wholeGame: true });
+  assert.equal(await runTurn(db, provider, worker2.handler), true);
+  current = db.read(tx => readJob(tx, projectId, job.id));
+  assert.equal(current.state, 'queued');
+  assert.equal(current.result?.kind, 'tries');
+  assert.equal(current.result.tries.length, 2);
+
+  // Run 3rd try -> completes with only 3 total provider calls and distinct seeds.
+  const worker3 = creativeWorker(db, artRoot, { wholeGame: true });
+  assert.equal(await runTurn(db, provider, worker3.handler), true);
+  assert.equal(await runTurn(db, provider, worker3.handler), false);
+
+  current = db.read(tx => readJob(tx, projectId, job.id));
+  assert.equal(current.state, 'completed');
+  assert.equal(current.progress, 1);
+  assert.equal(seenSeeds.length, 3);
+  assert.equal(new Set(seenSeeds).size, 3);
+  assert.equal(current.result?.kind, 'tries');
+  assert.equal(current.result.tries.length, 3);
+
+  // Verify saved PNG holds no workflow text.
+  const store = artworkStore(db, artRoot);
+  const firstTry = current.result.tries[0]!;
+  assert.equal(firstTry.status, 'ready');
+  const saved = await store.read(projectId, firstTry.variantId);
+  assert.equal(saved.bytes.includes(Buffer.from('secret-comfy-workflow')), false);
+  assert.equal(saved.bytes.includes(Buffer.from('workflow')), false);
+});
+
+void test('one rejected picture is sent once, recorded as failed, and job completes; all three fail', async t => {
+  const { db, artRoot, projectId } = setupDb(t);
+  const worker = creativeWorker(db, artRoot, { wholeGame: true });
+
+  // Case A: 1st rejected, 2nd and 3rd succeed.
+  const jobA = db.write(tx => submitJob(tx, projectId, 'req-one-fail', conceptStepInput(), null, undefined, { wholeGame: true }));
+  let callsA = 0;
+  const providerA = fakeProvider(async (_input, callIndex) => {
+    callsA = callIndex;
+    if (callIndex === 1) throw new ProviderError('failed', 'Rejected output');
+    return pngWithWorkflowChunk(64, 64, [50, 120, 200, 255], 'secret');
+  });
+  for (let i = 0; i < 3; i++) assert.equal(await runTurn(db, providerA, worker.handler), true);
+  assert.equal(callsA, 3);
+  const viewA = db.read(tx => readJob(tx, projectId, jobA.id));
+  assert.equal(viewA.state, 'completed');
+  assert.equal(viewA.result?.kind, 'tries');
+  assert.deepEqual(viewA.result.tries.map(x => x.status), ['failed', 'ready', 'ready']);
+
+  // Case B: all 3 fail.
+  const jobB = db.write(tx => submitJob(tx, projectId, 'req-all-fail', conceptStepInput(), null, undefined, { wholeGame: true }));
+  let callsB = 0;
+  const providerB = fakeProvider((_input, callIndex) => {
+    callsB = callIndex;
+    return Promise.reject(new ProviderError('failed', 'Rejected'));
+  });
+  for (let i = 0; i < 3; i++) assert.equal(await runTurn(db, providerB, worker.handler), true);
+  assert.equal(callsB, 3);
+  const viewB = db.read(tx => readJob(tx, projectId, jobB.id));
+  assert.equal(viewB.state, 'completed');
+  assert.equal(viewB.result?.kind, 'tries');
+  assert.deepEqual(viewB.result.tries.map(x => x.status), ['failed', 'failed', 'failed']);
+});
+
+void test('cancel after two keeps both', async t => {
+  const { db, artRoot, projectId } = setupDb(t);
+  const worker = creativeWorker(db, artRoot, { wholeGame: true });
+  const job = db.write(tx => submitJob(tx, projectId, 'req-cancel', conceptStepInput(), null, undefined, { wholeGame: true }));
+  const provider = fakeProvider(async (_input, i) => pngWithWorkflowChunk(64, 64, [i * 50, 80, 90, 255], 'wf'));
+
+  assert.equal(await runTurn(db, provider, worker.handler), true);
+  assert.equal(await runTurn(db, provider, worker.handler), true);
+  db.write(tx => controlJob(tx, projectId, job.id, { kind: 'cancel' }));
+
+  const view = db.read(tx => readJob(tx, projectId, job.id));
+  assert.equal(view.state, 'cancelled');
+  assert.equal(view.result?.kind, 'tries');
+  assert.equal(view.result.tries.length, 2);
+  const store = artworkStore(db, artRoot);
+  for (const entry of view.result.tries) {
+    assert.equal(entry.status, 'ready');
+    const file = await store.read(projectId, entry.variantId);
+    assert.equal(file.width, 64);
+  }
+});
+
+void test('inpaint step measures outsideChange and hardlyChanged', async t => {
+  const { db, artRoot, projectId } = setupDb(t);
+  const store = artworkStore(db, artRoot);
+  const srcId = randomUUID();
+  const { png: srcPng } = await pngWithWorkflowChunk(32, 32, [100, 100, 100, 255], 'src');
+  await store.publish(projectId, {
+    variant: {
+      id: srcId, assetId: srcId, sourceId: srcId, pivot: { x: 16, y: 16 },
+      crop: { source: { width: 32, height: 32 }, region: { x: 0, y: 0, width: 32, height: 32 }, output: { width: 32, height: 32 } },
+    },
+    prompt: 'source', provider: 'comfyui', model: 'test', workflow: { id: 'flux-concept', version: 'v1' },
+    settings: {}, references: [], derivatives: [],
+  }, [{ id: srcId, bytes: srcPng }]);
+
+  const stepInput = StepJob.parse({
+    kind: 'step',
+    step: 'empty-bg',
+    workflow: { id: 'flux-empty', version: 'v1' },
+    operation: {
+      kind: 'inpaint',
+      sourceId: srcId,
+      dimensions: { width: 32, height: 32 },
+      regions: [{ x: 8, y: 8, width: 16, height: 16 }],
+      prompt: 'empty background',
+    },
+    count: 1,
+  });
+  const job = db.write(tx => submitJob(tx, projectId, 'req-measure', stepInput, null, undefined, { wholeGame: true }));
+  const worker = creativeWorker(db, artRoot, { wholeGame: true });
+  const provider = fakeProvider(async () => pngWithWorkflowChunk(32, 32, [100, 100, 100, 255], 'unchanged'));
+  assert.equal(await runTurn(db, provider, worker.handler), true);
+
+  const view = db.read(tx => readJob(tx, projectId, job.id));
+  assert.equal(view.result?.kind, 'tries');
+  const t1 = view.result.tries[0]!;
+  assert.equal(t1.status, 'ready');
+  assert.equal(t1.measures.hardlyChanged, true);
+  assert.equal(t1.measures.outsideChange, 0);
+});
+
+void test('backup and recovery check tries, pick, first job, and name a missing picture', async t => {
+  const { dir, db, artRoot, ownerId, projectId, sceneId } = setupDb(t);
+  const worker = creativeWorker(db, artRoot, { wholeGame: true });
+  const provider = fakeProvider(async (_input, i) => pngWithWorkflowChunk(64, 64, [i * 30, 110, 180, 255], 'wf'));
+
+  const firstJob = db.write(tx => submitJob(tx, projectId, 'req-first', conceptStepInput(), null, undefined, { wholeGame: true }));
+  for (let i = 0; i < 3; i++) await runTurn(db, provider, worker.handler);
+
+  const secondJob = db.write(tx => submitJob(tx, projectId, 'req-more', {
+    ...conceptStepInput(),
+    firstJobId: firstJob.id,
+  }, null, undefined, { wholeGame: true }));
+  for (let i = 0; i < 3; i++) await runTurn(db, provider, worker.handler);
+
+  const secondView = db.read(tx => readJob(tx, projectId, secondJob.id));
+  assert.equal(secondView.result?.kind, 'tries');
+  const pickedTry = secondView.result.tries[0]!;
+  assert.equal(pickedTry.status, 'ready');
+
+  // Record a pick on the first job referencing the second job's try.
+  db.write(tx => {
+    const firstView = readJob(tx, projectId, firstJob.id);
+    const firstResult = TriesResult.parse(firstView.result);
+    const choice = { kind: 'try' as const, jobId: secondJob.id, variantId: pickedTry.variantId };
+    publishResult(tx, projectId, firstJob.id, {
+      ...firstResult,
+      pick: { requestId: 'pick-1', choice, replaces: null, pickedAt: new Date().toISOString() },
+    });
+    appendChat(tx, projectId, firstJob.id, {
+      kind: 'action',
+      action: { kind: 'pickTry', requestId: 'pick-1', firstJobId: firstJob.id, choice },
+    });
+    const doc = BuiltScene.parse({
+      schemaVersion: 1,
+      state: 'built',
+      projectId,
+      sceneId,
+      revisionId: 'rev-init',
+      layouts: {
+        landscape: {
+          size: { width: 64, height: 64 },
+          safeArea: { x: 0, y: 0, width: 64, height: 64 },
+          placements: {
+            bg: { position: { x: 0, y: 0 }, scaleX: 1, scaleY: 1, rotation: 0, opacity: 1, visible: true },
+            reels: { position: { x: 0, y: 0 }, scaleX: 1, scaleY: 1, rotation: 0, opacity: 1, visible: true },
+          },
+        },
+      },
+      grid: { columns: 5, rows: 3, opening: { x: 8, y: 8, width: 48, height: 48 }, symbols: Array(15).fill('sun') },
+      hierarchy: {
+        roots: ['bg', 'reels'],
+        elements: [
+          { kind: 'background', id: 'bg', name: 'Background', assetId: pickedTry.variantId, variantId: pickedTry.variantId },
+          { kind: 'reels', id: 'reels', name: 'Reels' },
+        ],
+      },
+      variants: [{ id: pickedTry.variantId, assetId: pickedTry.variantId, sourceId: pickedTry.variantId, pivot: { x: 32, y: 32 }, crop: { source: { width: 64, height: 64 }, region: { x: 0, y: 0, width: 64, height: 64 }, output: { width: 64, height: 64 } } }],
+    });
+    initializeFromPieces(tx, { ownerId, projectId }, {
+      type: 'InitializeFromPieces',
+      commandId: 'init-pieces-1',
+      conceptJobId: firstJob.id,
+      plan: samplePlan,
+      pieces: [{ elementId: 'bg', variantId: pickedTry.variantId, stepJobId: secondJob.id }],
+      document: doc,
+    }, firstJob.id, { wholeGame: true });
+  });
+
+  // Full backup & restore pass.
+  const store = memoryStore();
+  const pointId = await backupPoint(dir, store);
+  const restored = mkdtempSync(join(tmpdir(), 'scenaria-tries-restored-'));
+  await restorePoint(pointId, restored, store);
+  const restoredDb = openDatabase(join(restored, 'scenaria.sqlite'));
+  t.after(() => {
+    restoredDb.close();
+    rmSync(restored, { recursive: true, force: true });
+  });
+  assert.equal(restoredDb.read(tx => openScene(tx, { ownerId, projectId }).scene.state), 'built');
+
+  // Missing picture on an unpicked try (not in scene) fails backup/inventory with RecoveryError.
+  const unpickedTry = secondView.result.tries[1]!;
+  assert.equal(unpickedTry.status, 'ready');
+  db.write(tx => {
+    tx.run('DELETE FROM artwork_variants WHERE project=? AND id=?', projectId, unpickedTry.variantId);
+  });
+  assert.throws(() => validateInventory(db), RecoveryError);
+});
+
+void test('today concept jobs are still stored and retried up to 3 attempts on rejection', async t => {
+  const { db, artRoot, projectId } = setupDb(t);
+  const worker = creativeWorker(db, artRoot); // wholeGame off
+  const job = db.write(tx => submitJob(tx, projectId, 'legacy-concept', {
+    kind: 'concept',
+    prompt: 'Legacy concept prompt',
+    references: [],
+    dimensions: { width: 64, height: 64 },
+  }));
+
+  let calls = 0;
+  const provider = fakeProvider(async (_input, callIndex) => {
+    calls = callIndex;
+    if (callIndex < 3) throw new ProviderError('failed', 'Transient reject');
+    return pngWithWorkflowChunk(64, 64, [10, 20, 30, 255], 'legacy');
+  });
+
+  assert.equal(await runTurn(db, provider, worker.handler), true);
+  assert.equal(db.read(tx => getJob(tx, projectId, job.id)?.stepRetries), 1);
+  assert.equal(await runTurn(db, provider, worker.handler), true);
+  assert.equal(await runTurn(db, provider, worker.handler), true);
+  assert.equal(calls, 3);
+  assert.equal(db.read(tx => readJob(tx, projectId, job.id)).state, 'completed');
+});

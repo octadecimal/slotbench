@@ -475,7 +475,7 @@ Rules:
 - **Merge:** on green
 - **Depends on:** Slice 4, shared-scene-format/4
 - **Risk:** data, shared protocol
-- **Touches:** `libs/scenaria/contracts/**`, `libs/scenaria/jobs/**`, `libs/scenaria/queue/**`, `libs/scenaria/tries/**`, `libs/scenaria/concepts/**`, `libs/scenaria/scene/commands.ts`, `libs/scenaria/revisions/index.ts`, `apps/scenaria/worker/**`, `apps/scenaria/api/jobs.ts`, `apps/scenaria/hosted/**`, `apps/scenaria/tests/tries.test.ts`
+- **Touches:** `libs/scenaria/contracts/**`, `libs/scenaria/jobs/**`, `libs/scenaria/queue/**`, `libs/scenaria/tries/**`, `libs/scenaria/concepts/**`, `libs/scenaria/scene/commands.ts`, `libs/scenaria/revisions/index.ts`, `apps/scenaria/worker/**`, `apps/scenaria/api/jobs.ts`, `apps/scenaria/studio/home/Jobs.tsx`, `apps/scenaria/hosted/**`, `apps/scenaria/tests/tries.test.ts`
 
 **Outcome** A step with three tries can run, stop, go on and be backed up. **Changes for members** None. No screen starts such a job yet.
 

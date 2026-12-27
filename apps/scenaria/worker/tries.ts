@@ -1,0 +1,176 @@
+import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual as equal } from 'node:util';
+import sharp from 'sharp';
+import { z } from 'zod';
+import { artworkStore } from '../../../libs/scenaria/artwork/index.ts';
+import { StepJob, type OperationResult } from '../../../libs/scenaria/contracts/index.ts';
+import { publishResult } from '../../../libs/scenaria/jobs/index.ts';
+import type { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
+import { ProviderError } from '../../../libs/scenaria/provider/index.ts';
+import { currentClaim, type Job } from '../../../libs/scenaria/queue/index.ts';
+import { firstStepJobId, measureTry, parseTriesCheckpoint, trySeed } from '../../../libs/scenaria/tries/index.ts';
+import { readImage } from './build-art.ts';
+import { advance, publishStep, type BuildStep } from './build-step.ts';
+import type { JobLayerResolver } from './layer-provider.ts';
+import type { Handler } from './runner.ts';
+
+type Database = ReturnType<typeof openDatabase>;
+
+async function stripMetadata(result: OperationResult): Promise<Buffer> {
+  if (result.png) {
+    return sharp(result.png, { ignoreIcc: true }).png().toBuffer();
+  }
+  return sharp(result.rgba, {
+    raw: { width: result.dimensions.width, height: result.dimensions.height, channels: 4 },
+  }).png().toBuffer();
+}
+
+export function stepResolver(db: Database, root: string, wholeGame: boolean): JobLayerResolver {
+  const store = artworkStore(db, root);
+  return async (job, operation, signal) => {
+    if (!wholeGame) throw new ProviderError('failed', 'Whole-game steps are disabled');
+    const payload = StepJob.parse(job.payload);
+    if (!equal(operation, payload.operation) || !('sourceId' in operation)) {
+      throw new ProviderError('failed', 'Mismatched step operation');
+    }
+    const image = await readImage(store, job.projectId, operation.sourceId);
+    signal.throwIfAborted();
+    return { source: image.rgba };
+  };
+}
+
+export function triesHandler(db: Database, artworkRoot: string, wholeGame = false): Handler {
+  const store = artworkStore(db, artworkRoot);
+
+  function isAuthorized(tx: Parameters<typeof currentClaim>[0], job: Job) {
+    if (!wholeGame || !job.claim) return false;
+    return currentClaim(tx, { ...job, claim: job.claim })?.state === 'running';
+  }
+
+  function authorized(job: Job) {
+    return db.read(tx => isAuthorized(tx, job));
+  }
+
+  function recordFailure(job: Job, reason: string): BuildStep | undefined {
+    const payload = StepJob.parse(job.payload);
+    const checkpoint = parseTriesCheckpoint(job.checkpoint);
+    const tryIndex = checkpoint.tries.length + 1;
+    if (tryIndex > payload.count) return undefined;
+    const seed = trySeed(job.id, tryIndex);
+    const nextTries = [...checkpoint.tries, { index: tryIndex, status: 'failed' as const, seed, reason }];
+    const progress = nextTries.length / payload.count;
+    const firstJobId = firstStepJobId(job, payload);
+    return advance(z.json().parse({ tries: nextTries }), progress, (tx, { projectId, id }) => {
+      publishResult(tx, projectId, id, {
+        kind: 'tries',
+        step: payload.step,
+        firstJobId,
+        tries: nextTries,
+      });
+    });
+  }
+
+  return {
+    input(job) {
+      if (!wholeGame) {
+        return {
+          local: () => Promise.resolve({
+            kind: 'blocked',
+            reason: 'unknown_workflow',
+            message: 'Whole-game steps are disabled on this worker.',
+          }),
+        };
+      }
+      const payload = StepJob.parse(job.payload);
+      const checkpoint = parseTriesCheckpoint(job.checkpoint);
+      const tryIndex = checkpoint.tries.length + 1;
+      if (tryIndex > payload.count) {
+        return { local: () => Promise.resolve({ kind: 'blocked' }) };
+      }
+      return {
+        workflow: payload.workflow,
+        seed: trySeed(job.id, tryIndex),
+        operation: payload.operation,
+      };
+    },
+
+    async prepare(job, result) {
+      if (!authorized(job)) return { kind: 'blocked' };
+      const payload = StepJob.parse(job.payload);
+      const checkpoint = parseTriesCheckpoint(job.checkpoint);
+      const tryIndex = checkpoint.tries.length + 1;
+      if (tryIndex > payload.count) return { kind: 'blocked' };
+      if (!equal(result.workflow, payload.workflow)) return { kind: 'reject' };
+      if ('dimensions' in payload.operation && !equal(result.dimensions, payload.operation.dimensions)) {
+        return { kind: 'reject' };
+      }
+
+      const seed = trySeed(job.id, tryIndex);
+      const strippedPng = await stripMetadata(result);
+      const sourceRgba = 'sourceId' in payload.operation
+        ? (await readImage(store, job.projectId, payload.operation.sourceId)).rgba
+        : undefined;
+      const regions = 'region' in payload.operation
+        ? [payload.operation.region]
+        : 'regions' in payload.operation ? payload.operation.regions : undefined;
+      const measures = measureTry({
+        dimensions: result.dimensions,
+        rgba: result.rgba,
+        ...(sourceRgba && { sourceRgba }),
+        ...(regions && { regions }),
+        ...(payload.areas && { areas: payload.areas }),
+      });
+
+      const variantId = randomUUID();
+      const { dimensions, provider, model, workflow, requestId } = result;
+      const register = await store.stagePublication(job.projectId, {
+        variant: {
+          id: variantId,
+          assetId: variantId,
+          sourceId: variantId,
+          pivot: { x: dimensions.width / 2, y: dimensions.height / 2 },
+          crop: { source: dimensions, output: dimensions, region: { x: 0, y: 0, ...dimensions } },
+        },
+        prompt: 'prompt' in payload.operation ? payload.operation.prompt : payload.step,
+        provider,
+        model,
+        workflow,
+        references: 'references' in payload.operation ? payload.operation.references : [],
+        derivatives: [],
+        settings: { step: payload.step, tryIndex, seed, requestId },
+      }, [{ id: variantId, bytes: strippedPng }]);
+
+      const nextTries = [
+        ...checkpoint.tries,
+        { index: tryIndex, status: 'ready' as const, variantId, seed, measures },
+      ];
+      const progress = nextTries.length / payload.count;
+      const firstJobId = firstStepJobId(job, payload);
+      return advance(z.json().parse({ tries: nextTries }), progress, (tx, { projectId, id }) => {
+        register(tx);
+        publishResult(tx, projectId, id, {
+          kind: 'tries',
+          step: payload.step,
+          firstJobId,
+          tries: nextTries,
+        });
+      });
+    },
+
+    maxStepRetries: () => 0,
+
+    exhausted(job) {
+      return recordFailure(job, 'The image model did not return a usable picture.');
+    },
+
+    canPublish(tx, job) {
+      return isAuthorized(tx, job);
+    },
+
+    publish: publishStep,
+
+    stopped() {
+      return 'blocked';
+    },
+  };
+}

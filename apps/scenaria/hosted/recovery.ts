@@ -105,17 +105,29 @@ export function validateInventory(db: ReturnType<typeof openDatabase>) {
           throw new RecoveryError('Retry job has no matching issue report');
         }
       }
+      if (payload?.kind === 'step' && payload.firstJobId) {
+        const first = getJob(tx, project, payload.firstJobId);
+        const firstPayload = first && JobPayload.safeParse(first.payload).data;
+        if (!first || firstPayload?.kind !== 'step' || firstPayload.step !== payload.step || firstPayload.firstJobId !== undefined) {
+          throw new RecoveryError('Step job missing first job in project');
+        }
+      }
       const links = payload?.kind === 'concept' ? payload.references
         : payload?.kind === 'build' ? [payload.approval.conceptId, ...payload.references]
         : payload?.kind === 'splitAgain' ? [payload.approval.conceptId]
-        : payload?.kind === 'refine' ? [payload.variantId] : [];
+        : payload?.kind === 'refine' ? [payload.variantId]
+        : payload?.kind === 'step' ? [
+          ...('sourceId' in payload.operation ? [payload.operation.sourceId] : []),
+          ...('maskId' in payload.operation ? [payload.operation.maskId] : []),
+          ...('references' in payload.operation ? payload.operation.references : []),
+        ] : [];
       if (links.some(id => !hasFile(tx, project, id))) throw new RecoveryError('Missing job input');
     }
     for (const row of tx.all('SELECT project,job,result FROM job_results')) {
       const project = String(row.project), job = getJob(tx, project, String(row.job));
       if (!job) throw new RecoveryError('Result has no job in its project');
       const result = JobResult.parse(JSON.parse(String(row.result)));
-      validateResult(tx, project, result, revisions);
+      validateResult(tx, project, result, revisions, job);
       if (result.kind === 'repair') validateRepair(tx, job, result);
     }
     validateConcepts(tx, projects);

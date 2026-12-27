@@ -16,6 +16,7 @@ export function messageText(message: ChatMessage) {
       cancel: 'Cancellation requested', pause: 'Pause requested', resume: 'Resume requested',
       retry: 'Retry requested', dismiss: 'Interruption dismissed', build: 'Build approved',
       refine: 'Refinement requested', retryElement: 'Element retry requested', select: 'Candidate selected',
+      step: 'Step requested', pickTry: 'Try picked',
     })[message.action.kind];
     default: return message.text;
   }
