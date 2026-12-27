@@ -475,10 +475,35 @@ export function parseFindPartsResult(
     return { name: part.name, rgba: picture.rgba };
   });
 
+  let foregroundAlpha: Uint8Array;
+  if (input.foregroundMask) {
+    assertMaskPicture(input.foregroundMask, "find-parts foregroundMask");
+    if (
+      input.foregroundMask.width !== size.width ||
+      input.foregroundMask.height !== size.height
+    ) {
+      throw new ImageHostError(
+        "failed",
+        "Foreground mask dimensions do not match picture dimensions",
+      );
+    }
+    foregroundAlpha = input.foregroundMask.data;
+  } else if (hasAnyTransparency(input.picture)) {
+    foregroundAlpha = new Uint8Array(size.width * size.height);
+    for (let i = 0; i < foregroundAlpha.length; i++) {
+      foregroundAlpha[i] = input.picture.data[i * 4 + 3]!;
+    }
+  } else {
+    throw new ImageHostError(
+      "failed",
+      "Opaque picture requires a foregroundMask",
+    );
+  }
+
   const assembly = assemblePartMasks(
     rawParts,
     size,
-    input.foregroundMask?.data,
+    foregroundAlpha,
     input.sideConvention ?? PART_SIDE_CONVENTION,
   );
   return {

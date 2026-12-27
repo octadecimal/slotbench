@@ -139,6 +139,9 @@ export async function buildRedrawNeutralJob(
   const seeds = input.seeds ?? REDRAW_NEUTRAL_DEFAULT_SEEDS;
   assertValidSeed(seeds[0], "redraw seed 0");
   assertValidSeed(seeds[1], "redraw seed 1");
+  if (seeds[0] === seeds[1]) {
+    throw new ImageHostError("failed", "Redraw seeds must be distinct");
+  }
   const prompt = buildRedrawNeutralPrompt(moveParts.data, input.promptSuffix);
   const maxFileBytes = input.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
   const [seedA, seedB] = seeds;

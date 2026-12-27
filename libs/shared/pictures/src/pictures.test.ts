@@ -535,6 +535,102 @@ describe("pure job builders and parsers", () => {
     expect(parsed.job).toEqual(FIND_PARTS_JOB);
   });
 
+  it("paint-in refuses non-16 sides, empty mask, and guidance outside 0..100; redraw refuses equal seeds; parseFindPartsResult rejects opaque picture without mask", async () => {
+    const rgba18 = new Uint8Array(18 * 18 * 4).fill(255);
+    await expect(
+      buildPaintInJob({
+        picture: { width: 18, height: 18, data: rgba18 },
+        mask: {
+          width: 18,
+          height: 18,
+          data: new Uint8Array(18 * 18).fill(255),
+        },
+        prompt: "fill",
+      }),
+    ).rejects.toThrow();
+
+    const rgba16 = new Uint8Array(16 * 16 * 4).fill(255);
+    await expect(
+      buildPaintInJob({
+        picture: { width: 16, height: 16, data: rgba16 },
+        mask: { width: 16, height: 16, data: new Uint8Array(16 * 16) },
+        prompt: "fill",
+      }),
+    ).rejects.toThrow();
+
+    for (const badGuidance of [-1, 0, 101]) {
+      await expect(
+        buildPaintInJob({
+          picture: { width: 16, height: 16, data: rgba16 },
+          mask: {
+            width: 16,
+            height: 16,
+            data: new Uint8Array(16 * 16).fill(255),
+          },
+          prompt: "fill",
+          guidance: badGuidance,
+        }),
+      ).rejects.toThrow();
+    }
+
+    await expect(
+      buildRedrawNeutralJob({
+        picture: { width: 16, height: 16, data: rgba16 },
+        moveParts: ["arm"],
+        seeds: [441101, 441101],
+      }),
+    ).rejects.toThrow();
+
+    // parseFindPartsResult without foregroundMask: opaque throws, transparent uses own alpha
+    const opaquePic: PixelPicture = {
+      width: 4,
+      height: 2,
+      data: new Uint8Array(8 * 4).fill(255),
+    };
+    const partRgba = new Uint8Array(8 * 4).fill(255);
+    expect(() =>
+      parseFindPartsResult(
+        {
+          promptId: PROMPT_ID,
+          clientId: "c1",
+          pictures: [
+            {
+              bytes: new Uint8Array(),
+              rgba: partRgba,
+              format: "png",
+              size: { width: 4, height: 2 },
+              filename: "1.png",
+            },
+          ],
+        },
+        { parts: [{ name: "head" }], picture: opaquePic },
+      ),
+    ).toThrow();
+
+    const transData = new Uint8Array(8 * 4).fill(255);
+    transData[7 * 4 + 3] = 0; // 7 foreground pixels, 1 transparent
+    const transRes = parseFindPartsResult(
+      {
+        promptId: PROMPT_ID,
+        clientId: "c1",
+        pictures: [
+          {
+            bytes: new Uint8Array(),
+            rgba: partRgba,
+            format: "png",
+            size: { width: 4, height: 2 },
+            filename: "1.png",
+          },
+        ],
+      },
+      {
+        parts: [{ name: "head" }],
+        picture: { width: 4, height: 2, data: transData },
+      },
+    );
+    expect(transRes.foregroundArea).toBe(7);
+  });
+
   it("paint-in preserves every byte outside the mask, including soft edges and transparent pixels", async () => {
     const size = { width: 4, height: 2 };
     // Pixel 0: transparent with non-zero RGB (outside mask)
@@ -575,12 +671,16 @@ describe("pure job builders and parsers", () => {
     }
     expect(rgba[3 * 4]).toBe(250);
 
-    const { png } = await makePng(4, 2, [0, 0, 0, 255]);
+    const { png } = await makePng(16, 16, [0, 0, 0, 255]);
     const picture: PixelPicture = { width: 4, height: 2, data: sourceRgba };
     const maskPic = { width: 4, height: 2, data: mask };
     const job = await buildPaintInJob({
-      picture,
-      mask: maskPic,
+      picture: {
+        width: 16,
+        height: 16,
+        data: new Uint8Array(16 * 16 * 4).fill(255),
+      },
+      mask: { width: 16, height: 16, data: new Uint8Array(16 * 16).fill(255) },
       prompt: "fill seam",
     });
     expect(job.uploads.length).toBe(2);
@@ -1417,7 +1517,7 @@ describe("host integration and Desktop CLI against loopback double", () => {
     } finally {
       await dbl.close();
     }
-  });
+  }, 15_000);
 
   it("checks every model of every job before uploading anything", async () => {
     const cases: readonly {

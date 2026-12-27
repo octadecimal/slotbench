@@ -10,6 +10,7 @@ import {
   type ReportImageHostProgress,
 } from "@slotbench/image-host";
 import {
+  assertGeneratedSize,
   assertMaskPicture,
   assertPrefixWithSuffixes,
   assertRgbaPicture,
@@ -170,6 +171,10 @@ export async function buildPaintInJob(
     );
   }
   const size = { width: input.picture.width, height: input.picture.height };
+  assertGeneratedSize(size);
+  if (!input.mask.data.some((value) => value > 0)) {
+    throw new ImageHostError("failed", "Paint-in mask must not be empty");
+  }
   const prompt = input.prompt.trim();
   if (!prompt) {
     throw new ImageHostError("failed", "Paint-in requires a non-empty prompt");
@@ -183,8 +188,11 @@ export async function buildPaintInJob(
     throw new ImageHostError("failed", "Invalid paint-in denoise");
   }
   const guidance = input.guidance ?? 3.5;
-  if (!Number.isFinite(guidance) || guidance <= 0) {
-    throw new ImageHostError("failed", "Invalid paint-in guidance");
+  if (!Number.isFinite(guidance) || guidance <= 0 || guidance > 100) {
+    throw new ImageHostError(
+      "failed",
+      "Paint-in guidance must be greater than 0 and at most 100",
+    );
   }
   const maxFileBytes = input.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
   const [sourcePng, maskPng] = await Promise.all([
