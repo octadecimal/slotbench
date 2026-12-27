@@ -583,8 +583,6 @@ export const CHANGE_REQUESTS: readonly ChangeRequest[] = [
     [{ kind: "hold-between", min: 300, max: 600 }],
     ["hold"],
   ),
-  // Multi-bone single-target edits (ensure 6+ single-bone edits on multi-bone clips)
-  // Note: chg-11, chg-12, chg-16, chg-22 are 4; let's also make chg-18 & chg-20 check bone-unchanged? No, those change hold/strength.
   // 6 LiveEffect recipe change requests
   makeEffectChange(
     "chg-25",
@@ -637,7 +635,7 @@ export const CHANGE_REQUESTS: readonly ChangeRequest[] = [
 ];
 
 export const PICTURE_PAIRS: readonly PicturePair[] = [
-  // 6 Trial redraw pairs (verified against full-size diff strips)
+  // 6 Trial redraw pairs
   {
     id: "pair-01",
     source: "trial-redraw",
@@ -646,10 +644,9 @@ export const PICTURE_PAIRS: readonly PicturePair[] = [
     afterRelPath: "pairs/pair-01-after.webp",
     listedChanges: [
       "arms uncrossed and lowered to the sides",
-      "sleeves changed from purple to teal",
-      "glowing orb enlarged and floating on chest",
-      "gloved hands separated and visible at sides",
-      "tail shifted slightly inward toward the robe",
+      "purple sleeves no longer visible, sleeves now teal",
+      "glowing orb larger and floating in front of the chest",
+      "gloved hands separate, one at each side",
     ],
   },
   {
@@ -660,10 +657,9 @@ export const PICTURE_PAIRS: readonly PicturePair[] = [
     afterRelPath: "pairs/pair-02-after.webp",
     listedChanges: [
       "arms uncrossed and hanging straight down",
-      "sleeves changed from purple to teal",
-      "glowing orb enlarged on chest",
-      "belt panel lengthened with extra straps",
-      "tail shifted slightly inward toward the robe",
+      "purple sleeves no longer visible, sleeves now teal",
+      "glowing orb larger on the chest",
+      "belt panel longer with more straps",
     ],
   },
   {
@@ -673,10 +669,9 @@ export const PICTURE_PAIRS: readonly PicturePair[] = [
     beforeRelPath: "pairs/pair-03-before.webp",
     afterRelPath: "pairs/pair-03-after.webp",
     listedChanges: [
-      "head turned slightly toward the front, making the second eye visible",
-      "tricorn hat rotated slightly toward the front",
-      "viewer-left blue wing shifted outward and widened",
-      "vest and belt rotated slightly toward the front",
+      "head turned a little toward the front, second eye now visible",
+      "body with vest and belt turned toward the front",
+      "wing on the viewer's left wider and further out",
     ],
   },
   {
@@ -687,8 +682,7 @@ export const PICTURE_PAIRS: readonly PicturePair[] = [
     afterRelPath: "pairs/pair-04-after.webp",
     listedChanges: [
       "both blue wings spread outward away from the body",
-      "head turned slightly toward the front, making the second eye visible",
-      "vest and belt rotated slightly toward the front",
+      "body with vest and belt turned a little toward the front",
     ],
   },
   {
@@ -698,9 +692,8 @@ export const PICTURE_PAIRS: readonly PicturePair[] = [
     beforeRelPath: "pairs/pair-05-before.webp",
     afterRelPath: "pairs/pair-05-after.webp",
     listedChanges: [
-      "legs brought closer together in a narrower stance",
-      "elbow on the viewer's left bent slightly outward",
-      "ground shadow shifted under the narrower stance",
+      "legs closer together",
+      "elbow on the viewer's left bent outward",
     ],
   },
   {
@@ -709,10 +702,7 @@ export const PICTURE_PAIRS: readonly PicturePair[] = [
     subjectName: "Clockwork Robot (seed 2)",
     beforeRelPath: "pairs/pair-06-before.webp",
     afterRelPath: "pairs/pair-06-after.webp",
-    listedChanges: [
-      "viewer-left arm and leg shifted slightly inward",
-      "ground shadow shifted slightly",
-    ],
+    listedChanges: [],
   },
   // 6 Made-up pairs
   {

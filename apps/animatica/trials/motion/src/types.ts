@@ -92,15 +92,25 @@ export type PairJudgment = {
   }[];
 };
 
+export type ModelSettings = {
+  temperature: number;
+  maxTokens: number;
+  ctxSize: number;
+  thinking: boolean;
+  gpuLayers: number | "all";
+};
+
 export type CaseRecord = {
   freezeHash: string;
   taskId: string;
   taskKind: "generate" | "change" | "joints" | "pair-diff";
   modelId: string;
   modelFileHash: string;
+  modelSettings: ModelSettings;
   way?: GenerationWay | undefined;
   caseId?: string | undefined;
   versionIndex?: number | undefined;
+  batchSize?: number | undefined;
   seed: number;
   timestamp: string;
   prompt: string;

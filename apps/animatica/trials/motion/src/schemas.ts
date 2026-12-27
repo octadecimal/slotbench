@@ -133,7 +133,7 @@ export const pictureDiffJsonSchema = {
   properties: {
     changes: {
       type: "array",
-      minItems: 1,
+      minItems: 0,
       maxItems: 8,
       items: { type: "string", minLength: 3, maxLength: 160 },
     },

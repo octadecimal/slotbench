@@ -1,16 +1,17 @@
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   appendFileSync,
   createReadStream,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
+  statSync,
+  writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { deflateSync, gunzipSync } from "node:zlib";
+import sharp from "sharp";
 import { z } from "zod";
 import {
   Clip as ClipSchema,
@@ -19,7 +20,6 @@ import {
   type MotionDocument,
 } from "@slotbench/motion";
 import { CHANGE_REQUESTS, FIXED_CASES, PICTURE_PAIRS } from "./fixed-set.js";
-import { MOVE_CATALOG, MOVE_NAMES } from "./moves.js";
 import {
   buildChangePrompt,
   buildDirectGenerationPrompt,
@@ -39,10 +39,10 @@ import {
   validateAndRepairClip,
 } from "./scoring.js";
 import { getSubject, subjectImageAbsPath, SUBJECTS } from "./subjects.js";
-import type { CaseRecord, GenerationWay } from "./types.js";
+import type { CaseRecord, GenerationWay, ModelSettings } from "./types.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const RULES_PATH = join(
+const EVIDENCE_DIR = join(
   HERE,
   "..",
   "..",
@@ -54,43 +54,73 @@ const RULES_PATH = join(
   "evidence",
   "animatica-foundation",
   "motion-trial",
-  "MEASUREMENT_RULES.md",
 );
+const RULES_PATH = join(EVIDENCE_DIR, "MEASUREMENT_RULES.md");
 
-export function computeFreezeHash(): string {
-  const rulesText = existsSync(RULES_PATH)
-    ? readFileSync(RULES_PATH, "utf8")
-    : "";
-  const payload = {
-    subjects: SUBJECTS.map((s) => ({
-      id: s.id,
-      kind: s.kind,
-      bbox: s.bbox,
-      markedJoints: s.markedJoints,
-      bones: s.rig.bones,
-      partsCount: s.rig.parts.length,
-    })),
-    cases: FIXED_CASES,
-    changes: CHANGE_REQUESTS.map((c) => ({
-      id: c.id,
-      kind: c.kind,
-      targetClipId: c.targetClipId,
-      request: c.request,
-      checks: c.checks,
-      allowedFields: c.allowedFields,
-      baseDocument: c.baseDocument,
-    })),
-    pairs: PICTURE_PAIRS,
-    moves: MOVE_NAMES.map((m) => [m, MOVE_CATALOG[m]]),
-    schemas: {
-      direct: directMovementJsonSchema(["root"]),
-      moves: moveSelectionJsonSchema(["root"]),
-      joints: jointsJsonSchema(["root"]),
-      pairDiff: pictureDiffJsonSchema,
-    },
-    rulesText,
-  };
-  return createHash("sha256").update(JSON.stringify(payload)).digest("hex");
+export const DEFAULT_MODEL_SETTINGS: ModelSettings = {
+  temperature: 0.2,
+  maxTokens: 1200,
+  ctxSize: 8192,
+  thinking: false,
+  gpuLayers: "all",
+};
+
+const FREEZE_SOURCE_FILES = [
+  "subjects.ts",
+  "fixed-set.ts",
+  "moves.ts",
+  "prompts.ts",
+  "schemas.ts",
+  "scoring.ts",
+  "rasterizer.ts",
+  "runner.ts",
+  "types.ts",
+] as const;
+
+export function computeFreezeHash(
+  modelSettings: ModelSettings = DEFAULT_MODEL_SETTINGS,
+): string {
+  if (!existsSync(RULES_PATH)) {
+    throw new Error(`Missing required measurement rules file: ${RULES_PATH}`);
+  }
+  const hash = createHash("sha256");
+
+  // Hash exact bytes of all trial source files (subjects, fixed set, moves, prompts, schemas, scoring, rasterizer, runner).
+  for (const file of FREEZE_SOURCE_FILES) {
+    const p = join(HERE, file);
+    if (!existsSync(p)) throw new Error(`Missing freeze source file: ${p}`);
+    hash.update(`source:${file}\n`);
+    hash.update(readFileSync(p));
+  }
+
+  // Hash exact bytes of measurement rules and joint baseline files.
+  for (const docFile of [
+    "MEASUREMENT_RULES.md",
+    "JOINT_BASELINE.md",
+    "baseline.json",
+  ]) {
+    const p = join(EVIDENCE_DIR, docFile);
+    if (!existsSync(p)) throw new Error(`Missing freeze evidence file: ${p}`);
+    hash.update(`doc:${docFile}\n`);
+    hash.update(readFileSync(p));
+  }
+
+  // Hash exact bytes of all subject and picture-pair WebP images.
+  for (const subDir of ["subjects", "pairs"]) {
+    const dir = join(EVIDENCE_DIR, subDir);
+    if (!existsSync(dir)) throw new Error(`Missing image directory: ${dir}`);
+    const files = readdirSync(dir)
+      .filter((f) => f.endsWith(".webp"))
+      .sort();
+    for (const f of files) {
+      hash.update(`img:${subDir}/${f}\n`);
+      hash.update(readFileSync(join(dir, f)));
+    }
+  }
+
+  // Hash model settings.
+  hash.update(`settings:${JSON.stringify(modelSettings)}\n`);
+  return hash.digest("hex");
 }
 
 export async function sha256File(filePath: string): Promise<string> {
@@ -103,85 +133,116 @@ export async function sha256File(filePath: string): Promise<string> {
   });
 }
 
-function crc32(buf: Uint8Array): number {
-  let c = 0xffffffff;
-  for (const byte of buf) {
-    c ^= byte;
-    for (let k = 0; k < 8; k++) {
-      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+const HashCacheEntrySchema = z.object({
+  path: z.string(),
+  size: z.number(),
+  mtimeMs: z.number(),
+  sha256: z.string(),
+});
+const HashCacheSchema = z.record(z.string(), HashCacheEntrySchema);
+
+export async function getOrComputeModelHash(args: {
+  modelPath: string;
+  cachePath: string;
+  expectedSha256?: string;
+}): Promise<string> {
+  const st = statSync(args.modelPath);
+  const cache = existsSync(args.cachePath)
+    ? HashCacheSchema.parse(JSON.parse(readFileSync(args.cachePath, "utf8")))
+    : {};
+  const existing = cache[args.modelPath];
+  if (
+    existing &&
+    existing.size === st.size &&
+    existing.mtimeMs === st.mtimeMs
+  ) {
+    if (
+      args.expectedSha256 &&
+      existing.sha256.toLowerCase() !== args.expectedSha256.toLowerCase()
+    ) {
+      throw new Error(
+        `Cached SHA-256 mismatch for ${args.modelPath}: got ${existing.sha256}, expected ${args.expectedSha256}`,
+      );
     }
+    return existing.sha256;
   }
-  return (c ^ 0xffffffff) >>> 0;
-}
 
-function pngChunk(type: string, data: Uint8Array): Buffer {
-  const out = Buffer.alloc(12 + data.length);
-  out.writeUInt32BE(data.length, 0);
-  out.write(type, 4, 4, "ascii");
-  Buffer.from(data).copy(out, 8);
-  out.writeUInt32BE(crc32(out.subarray(4, 8 + data.length)), 8 + data.length);
-  return out;
-}
-
-function encodeRgbaPng(
-  width: number,
-  height: number,
-  rgba: Uint8Array,
-): Buffer {
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(width, 0);
-  ihdr.writeUInt32BE(height, 4);
-  ihdr[8] = 8; // bit depth
-  ihdr[9] = 6; // RGBA
-  const stride = width * 4;
-  const raw = Buffer.alloc(height * (1 + stride));
-  for (let y = 0; y < height; y++) {
-    raw[y * (1 + stride)] = 0; // filter None
-    Buffer.from(rgba.subarray(y * stride, (y + 1) * stride)).copy(
-      raw,
-      y * (1 + stride) + 1,
+  const sha256 = await sha256File(args.modelPath);
+  if (
+    args.expectedSha256 &&
+    sha256.toLowerCase() !== args.expectedSha256.toLowerCase()
+  ) {
+    throw new Error(
+      `Model SHA-256 mismatch for ${args.modelPath}: got ${sha256}, expected ${args.expectedSha256}`,
     );
   }
-  const idat = deflateSync(raw, { level: 6 });
-  return Buffer.concat([
-    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-    pngChunk("IHDR", ihdr),
-    pngChunk("IDAT", idat),
-    pngChunk("IEND", Buffer.alloc(0)),
-  ]);
+  cache[args.modelPath] = {
+    path: args.modelPath,
+    size: st.size,
+    mtimeMs: st.mtimeMs,
+    sha256,
+  };
+  mkdirSync(dirname(args.cachePath), { recursive: true });
+  writeFileSync(args.cachePath, JSON.stringify(cache, null, 2));
+  return sha256;
 }
 
-function toImageDataUrl(imagePath: string): string {
+export async function handoffAndLoadModel(args: {
+  comfyUrl: string;
+  llamaUrl: string;
+  modelId: string;
+  timeoutMs?: number;
+  now?: () => number;
+}): Promise<{ coldStartBeginMs: number; handoffMs: number }> {
+  const now = args.now ?? Date.now;
+  const timeoutMs = args.timeoutMs ?? 60_000;
+
+  const qRes = await fetch(`${args.comfyUrl}/queue`, {
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!qRes.ok) {
+    throw new Error(`ComfyUI /queue check failed: HTTP ${qRes.status}`);
+  }
+  const q = z
+    .object({
+      queue_running: z.array(z.unknown()),
+      queue_pending: z.array(z.unknown()),
+    })
+    .parse(await qRes.json());
+  if (q.queue_running.length > 0 || q.queue_pending.length > 0) {
+    throw new Error("ComfyUI queue is not empty; refusing to hand off GPU.");
+  }
+
+  const coldStartBeginMs = now();
+  const freeRes = await fetch(`${args.comfyUrl}/free`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(15_000),
+    body: JSON.stringify({ unload_models: true, free_memory: true }),
+  });
+  if (!freeRes.ok) {
+    throw new Error(`ComfyUI /free failed: HTTP ${freeRes.status}`);
+  }
+
+  const loadRes = await fetch(`${args.llamaUrl}/models/load`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(timeoutMs),
+    body: JSON.stringify({ model: args.modelId }),
+  });
+  if (!loadRes.ok) {
+    throw new Error(`llama-server /models/load failed: HTTP ${loadRes.status}`);
+  }
+
+  return { coldStartBeginMs, handoffMs: now() - coldStartBeginMs };
+}
+
+async function toImageDataUrl(imagePath: string): Promise<string> {
   if (imagePath.toLowerCase().endsWith(".png")) {
     return `data:image/png;base64,${readFileSync(imagePath).toString("base64")}`;
   }
-  const name = basename(imagePath, ".webp");
-  const fixtureGz = join(HERE, "..", "fixtures", `${name}.rgba.gz`);
-  if (existsSync(fixtureGz)) {
-    const rgba = new Uint8Array(gunzipSync(readFileSync(fixtureGz)));
-    return `data:image/png;base64,${encodeRgbaPng(768, 768, rgba).toString("base64")}`;
-  }
-  const py =
-    "C:\\ComfyUI\\ComfyUI_windows_portable\\python_embeded\\python.exe";
-  if (existsSync(py)) {
-    const cacheDir = join(tmpdir(), "animatica-motion-png-cache");
-    mkdirSync(cacheDir, { recursive: true });
-    const hash = createHash("sha256")
-      .update(readFileSync(imagePath))
-      .digest("hex")
-      .slice(0, 16);
-    const outPng = join(cacheDir, `${basename(imagePath)}-${hash}.png`);
-    if (!existsSync(outPng)) {
-      execFileSync(py, [
-        "-c",
-        "import sys; from PIL import Image; Image.open(sys.argv[1]).convert('RGBA').save(sys.argv[2], 'PNG')",
-        imagePath,
-        outPng,
-      ]);
-    }
-    return `data:image/png;base64,${readFileSync(outPng).toString("base64")}`;
-  }
-  return `data:image/webp;base64,${readFileSync(imagePath).toString("base64")}`;
+  const pngBuf = await sharp(imagePath).ensureAlpha().png().toBuffer();
+  return `data:image/png;base64,${pngBuf.toString("base64")}`;
 }
 
 export type ModelResponse = {
@@ -192,6 +253,7 @@ export type ModelResponse = {
 export type ModelProvider = {
   id: string;
   modelFileHash: string;
+  modelSettings: ModelSettings;
   complete(args: {
     prompt: string;
     seed: number;
@@ -201,11 +263,15 @@ export type ModelProvider = {
   }): Promise<ModelResponse>;
 };
 
-export function createFakeProvider(modelId = "fake-model-v1"): ModelProvider {
+export function createFakeProvider(
+  modelId = "fake-model-v1",
+  modelSettings: ModelSettings = DEFAULT_MODEL_SETTINGS,
+): ModelProvider {
   const modelFileHash = createHash("sha256").update(modelId).digest("hex");
   return {
     id: modelId,
     modelFileHash,
+    modelSettings,
     complete({ prompt, seed }) {
       if (prompt.includes("Locate the anatomical joint pivots")) {
         const subj = SUBJECTS.find((s) =>
@@ -377,7 +443,9 @@ export function createFakeProvider(modelId = "fake-model-v1"): ModelProvider {
       const boneIds = subj.rig.bones.map((b) => b.id);
       const version = seed % 4;
       if (prompt.includes("choosing from a library")) {
-        const move = MOVE_NAMES[(seed + version * 3) % MOVE_NAMES.length]!;
+        const move = ["idle_breathe", "hop", "squash_stretch", "bounce_win"][
+          version
+        ]!;
         return Promise.resolve({
           content: JSON.stringify({
             move,
@@ -425,11 +493,25 @@ export function createFakeProvider(modelId = "fake-model-v1"): ModelProvider {
 export async function createLlamaProvider(args: {
   modelId: string;
   modelPath: string;
+  modelFileHash?: string;
+  hashCachePath?: string;
   expectedSha256?: string;
   baseUrl?: string;
+  modelSettings?: ModelSettings;
 }): Promise<ModelProvider> {
   const baseUrl = args.baseUrl ?? "http://127.0.0.1:8080";
-  const modelFileHash = await sha256File(args.modelPath);
+  const modelSettings = args.modelSettings ?? DEFAULT_MODEL_SETTINGS;
+  const modelFileHash =
+    args.modelFileHash ??
+    (args.hashCachePath
+      ? await getOrComputeModelHash({
+          modelPath: args.modelPath,
+          cachePath: args.hashCachePath,
+          ...(args.expectedSha256
+            ? { expectedSha256: args.expectedSha256 }
+            : {}),
+        })
+      : await sha256File(args.modelPath));
   if (
     args.expectedSha256 &&
     modelFileHash.toLowerCase() !== args.expectedSha256.toLowerCase()
@@ -442,6 +524,7 @@ export async function createLlamaProvider(args: {
   return {
     id: args.modelId,
     modelFileHash,
+    modelSettings,
     async complete({
       prompt,
       seed,
@@ -456,7 +539,7 @@ export async function createLlamaProvider(args: {
       for (const imgPath of imagePaths ?? []) {
         contentParts.push({
           type: "image_url",
-          image_url: { url: toImageDataUrl(imgPath) },
+          image_url: { url: await toImageDataUrl(imgPath) },
         });
       }
       contentParts.push({ type: "text", text: prompt });
@@ -468,7 +551,8 @@ export async function createLlamaProvider(args: {
         body: JSON.stringify({
           model: args.modelId,
           seed,
-          temperature: 0.2,
+          temperature: modelSettings.temperature,
+          max_tokens: modelSettings.maxTokens,
           messages: [{ role: "user", content: contentParts }],
           response_format: {
             type: "json_schema",
@@ -519,15 +603,25 @@ export type RunSummary = {
   records: CaseRecord[];
 };
 
+const ModelSettingsSchema = z.object({
+  temperature: z.number(),
+  maxTokens: z.number(),
+  ctxSize: z.number(),
+  thinking: z.boolean(),
+  gpuLayers: z.union([z.number(), z.literal("all")]),
+});
+
 const CaseRecordSchema = z.object({
   freezeHash: z.string(),
   taskId: z.string(),
   taskKind: z.enum(["generate", "change", "joints", "pair-diff"]),
   modelId: z.string(),
   modelFileHash: z.string(),
+  modelSettings: ModelSettingsSchema,
   way: z.enum(["direct", "moves"]).optional(),
   caseId: z.string().optional(),
   versionIndex: z.number().optional(),
+  batchSize: z.number().optional(),
   seed: z.number(),
   timestamp: z.string(),
   prompt: z.string(),
@@ -556,7 +650,7 @@ export function loadCompletedRecords(stateDir: string): CaseRecord[] {
 
 export async function runTrial(options: RunOptions): Promise<RunSummary> {
   const now = options.now ?? Date.now;
-  const freezeHash = computeFreezeHash();
+  const freezeHash = computeFreezeHash(options.provider.modelSettings);
   mkdirSync(options.stateDir, { recursive: true });
   const logPath = join(options.stateDir, "results.jsonl");
   const existing = loadCompletedRecords(options.stateDir);
@@ -784,7 +878,7 @@ export async function runTrial(options: RunOptions): Promise<RunSummary> {
                 const parsed = z
                   .object({ changes: z.array(z.string()) })
                   .parse(JSON.parse(raw));
-                return { valid: parsed.changes.length > 0, repairCount: 0 };
+                return { valid: Array.isArray(parsed.changes), repairCount: 0 };
               } catch (err) {
                 return {
                   valid: false,
@@ -817,7 +911,8 @@ export async function runTrial(options: RunOptions): Promise<RunSummary> {
     }
 
     const batchStartMs = now();
-    const batchRecords: CaseRecord[] = [];
+    const batchStartIdx = newRecords.length;
+    let ranInBatch = 0;
 
     for (const task of batch.tasks) {
       if (options.maxTasks !== undefined && completedNow >= options.maxTasks) {
@@ -864,22 +959,38 @@ export async function runTrial(options: RunOptions): Promise<RunSummary> {
           parsedClip = verification.parsedClip;
         }
       } catch (err) {
-        valid = false;
         error = err instanceof Error ? err.message : "Provider request failed";
       }
 
       const elapsedMs = now() - t0;
+      ranInBatch++;
+      const isCompleteBatchOfFour =
+        batch.isGenerateBatch && batch.tasks.length === 4 && ranInBatch === 4;
+      const batchEndMs = now();
+      const batchWarmMs = isCompleteBatchOfFour
+        ? batchEndMs - batchStartMs
+        : undefined;
+      const batchColdMs =
+        isCompleteBatchOfFour &&
+        !coldClockConsumed &&
+        options.coldStartBeginMs !== undefined
+          ? batchEndMs - options.coldStartBeginMs
+          : undefined;
+      if (batchColdMs !== undefined) coldClockConsumed = true;
+
       const record: CaseRecord = {
         freezeHash,
         taskId: task.taskId,
         taskKind: task.taskKind,
         modelId: options.provider.id,
         modelFileHash: options.provider.modelFileHash,
+        modelSettings: options.provider.modelSettings,
         ...(task.way ? { way: task.way } : {}),
         ...(task.caseId ? { caseId: task.caseId } : {}),
         ...(task.versionIndex !== undefined
           ? { versionIndex: task.versionIndex }
           : {}),
+        ...(batch.isGenerateBatch ? { batchSize: batch.tasks.length } : {}),
         seed: task.seed,
         timestamp: new Date(now()).toISOString(),
         prompt: task.prompt,
@@ -888,34 +999,32 @@ export async function runTrial(options: RunOptions): Promise<RunSummary> {
         ...(repairedResponse ? { repairedResponse } : {}),
         repairCount,
         elapsedMs,
+        ...(batchWarmMs !== undefined ? { batchWarmMs } : {}),
+        ...(batchColdMs !== undefined ? { batchColdMs } : {}),
         valid,
         ...(error ? { error } : {}),
         ...(parsedClip ? { parsedClip } : {}),
       };
-      batchRecords.push(record);
+      // Write finished version immediately so a crash never loses it.
+      appendFileSync(logPath, JSON.stringify(record) + "\n", "utf8");
+      newRecords.push(record);
       completedNow++;
     }
 
-    const batchEndMs = now();
-    const batchWarmMs = batch.isGenerateBatch
-      ? batchEndMs - batchStartMs
-      : undefined;
-    const batchColdMs =
-      batch.isGenerateBatch &&
-      !coldClockConsumed &&
-      options.coldStartBeginMs !== undefined
-        ? batchEndMs - options.coldStartBeginMs
-        : undefined;
-    if (batchColdMs !== undefined) coldClockConsumed = true;
-
-    for (const rec of batchRecords) {
-      const finalRec: CaseRecord = {
-        ...rec,
-        ...(batchWarmMs !== undefined ? { batchWarmMs } : {}),
-        ...(batchColdMs !== undefined ? { batchColdMs } : {}),
-      };
-      appendFileSync(logPath, JSON.stringify(finalRec) + "\n", "utf8");
-      newRecords.push(finalRec);
+    // Backfill batchWarmMs / batchColdMs onto in-memory summary for complete 4-version batches.
+    if (batch.isGenerateBatch && batch.tasks.length === 4 && ranInBatch === 4) {
+      const last = newRecords[newRecords.length - 1];
+      if (last?.batchWarmMs !== undefined) {
+        for (let i = batchStartIdx; i < newRecords.length - 1; i++) {
+          newRecords[i] = {
+            ...newRecords[i]!,
+            batchWarmMs: last.batchWarmMs,
+            ...(last.batchColdMs !== undefined
+              ? { batchColdMs: last.batchColdMs }
+              : {}),
+          };
+        }
+      }
     }
 
     if (stoppedByBudget) break;

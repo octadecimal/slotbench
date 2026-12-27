@@ -1,7 +1,6 @@
-import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { gunzipSync } from "node:zlib";
+import sharp from "sharp";
 import type { Rig } from "@slotbench/motion";
 import {
   buildRig,
@@ -13,7 +12,6 @@ import type { VariantRef } from "@slotbench/scene";
 import type { MarkedJoint, SubjectDef } from "./types.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const FIXTURES_DIR = join(HERE, "..", "fixtures");
 const EVIDENCE_DIR = join(
   HERE,
   "..",
@@ -30,15 +28,48 @@ const EVIDENCE_DIR = join(
 
 const pixelCache = new Map<string, PixelPicture>();
 
-export function loadFixturePixels(name: string): PixelPicture {
+export async function preloadWebpPixels(name: string): Promise<PixelPicture> {
   const cached = pixelCache.get(name);
   if (cached) return cached;
-  const gz = readFileSync(join(FIXTURES_DIR, `${name}.rgba.gz`));
-  const data = new Uint8Array(gunzipSync(gz));
-  const pic: PixelPicture = { width: 768, height: 768, data };
+  const webpPath = join(EVIDENCE_DIR, "subjects", `${name}.webp`);
+  const { data, info } = await sharp(webpPath)
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const pic: PixelPicture = {
+    width: info.width,
+    height: info.height,
+    data: new Uint8Array(data),
+  };
   pixelCache.set(name, pic);
   return pic;
 }
+
+export function loadFixturePixels(name: string): PixelPicture {
+  const cached = pixelCache.get(name);
+  if (!cached) {
+    throw new Error(`Pixels not preloaded for "${name}"`);
+  }
+  return cached;
+}
+
+const PRELOAD_NAMES = [
+  "gen-scarab",
+  "emerald-crown",
+  "gen-wizard",
+  "gen-wizard-body",
+  "gen-wizard-arm",
+  "clockwork-owl",
+  "coral-knight",
+  "coral-knight-body",
+  "coral-knight-arm",
+  "gen-lantern",
+  "treasure-chest",
+  "treasure-chest-body",
+  "treasure-chest-lid",
+  "gen-palm",
+];
+await Promise.all(PRELOAD_NAMES.map((n) => preloadWebpPixels(n)));
 
 export function subjectImageAbsPath(relPath: string): string {
   return join(EVIDENCE_DIR, relPath);

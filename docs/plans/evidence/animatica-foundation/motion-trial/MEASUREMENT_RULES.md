@@ -9,10 +9,47 @@ All thresholds are fixed by `docs/plans/animatica-foundation.md#slice-10-prove-m
    - The resulting clip must pass `readMotion` and `problems(doc)` from `@slotbench/motion` with zero problems.
 
 2. **Differ visibly (>= 18 of 24 cases)**
-   - Both clips are compared at the same 8 equally spaced moments (`t_k = k * maxDuration / 8`, `k = 0..7`) of the longer clip (capped at 4000 ms for looping clips) using `momentAt` and rasterized against the subject's real RGBA pixels to `192 x 192` frames.
-   - Two frames differ visibly when at least `25.0%` of canvas pixels have mean channel difference `> 12 / 255` OR the mean absolute difference over active pixels is `>= 45 / 255`.
-   - Calibration on `emerald-crown` (`hop`): `strength +5%` gives `13.55%` / `17.30` MAD (below threshold); `length +3%` gives `21.12%` / `32.78` MAD (below threshold); `hop vs idle_sway` gives `37.97%` / `69.40` MAD (above threshold). Single-bone rig sanity checks use `2.0%` / `4.0` MAD against rest.
-   - Two versions differ visibly if at least one of those 8 moments differs visibly.
+   - Both clips are compared at the same 8 equally spaced moments (`t_k = k * maxDuration / 8`, `k = 0..7`) of the longer clip (capped at 4000 ms for looping clips) using `momentAt`.
+   - Each moment is drawn at `384 x 384` with bilinear sampling and premultiplied alpha against the subject's real WebP RGBA pixels, then 4x4 box-averaged down to `96 x 96`.
+   - Relative motion difference `R = sum(|A_k - B_k|) / (0.5 * sum(|A_k - rest| + |B_k - rest|))` across all 8 moments, and `maxFloor = max(|A_k - B_k| / subjectRestMass)` relative to the subject's own nonzero-alpha area at rest.
+   - Two versions differ visibly when **`R >= 0.49`** AND **`maxFloor >= 0.020`**.
+   - **Calibration on 4 subjects (outside the fixed set):**
+
+| Subject (bone) | Case | R | Floor | Differ? |
+| --- | --- | ---: | ---: | --- |
+| `gen-lantern` (`tassel`) | same clip | 0.0000 | 0.0000 | false |
+| `gen-lantern` (`tassel`) | strength +5% | 0.0610 | 0.0032 | false |
+| `gen-lantern` (`tassel`) | length +3% | 0.1694 | 0.0090 | false |
+| `gen-lantern` (`tassel`) | another move | 1.2783 | 0.0600 | true |
+| `gen-lantern` (`tassel`) | strength x1.6 | 0.5037 | 0.0311 | true |
+| `gen-lantern` (`tassel`) | length x1.6 | 1.3949 | 0.0816 | true |
+| `gen-lantern` (`tassel`) | opposite direction | 1.4418 | 0.3860 | true |
+| `gen-lantern` (`tassel`) | another bone | 1.7099 | 0.3129 | true |
+| `clockwork-owl` (`left_wing`) | same clip | 0.0000 | 0.0000 | false |
+| `clockwork-owl` (`left_wing`) | strength +5% | 0.0634 | 0.0025 | false |
+| `clockwork-owl` (`left_wing`) | length +3% | 0.4981 | 0.0161 | false |
+| `clockwork-owl` (`left_wing`) | another move | 1.8344 | 0.2360 | true |
+| `clockwork-owl` (`left_wing`) | strength x1.6 | 0.5159 | 0.0222 | true |
+| `clockwork-owl` (`left_wing`) | length x1.6 | 1.7603 | 0.0472 | true |
+| `clockwork-owl` (`left_wing`) | opposite direction | 1.4842 | 0.2895 | true |
+| `clockwork-owl` (`left_wing`) | another bone | 1.9997 | 0.0760 | true |
+| `emerald-crown` (`crown`) | same clip | 0.0000 | 0.0000 | false |
+| `emerald-crown` (`crown`) | strength +5% | 0.0751 | 0.0161 | false |
+| `emerald-crown` (`crown`) | length +3% | 0.1163 | 0.0238 | false |
+| `emerald-crown` (`crown`) | another move | 1.1748 | 0.2565 | true |
+| `emerald-crown` (`crown`) | strength x1.6 | 0.5962 | 0.1350 | true |
+| `emerald-crown` (`crown`) | length x1.6 | 1.1401 | 0.1714 | true |
+| `emerald-crown` (`crown`) | opposite direction | 1.2762 | 0.3343 | true |
+| `emerald-crown` (`crown`) | another bone | 0.4940 | 0.0943 | true |
+| `gen-palm` (`canopy`) | same clip | 0.0000 | 0.0000 | false |
+| `gen-palm` (`canopy`) | strength +5% | 0.0633 | 0.0087 | false |
+| `gen-palm` (`canopy`) | length +3% | 0.1819 | 0.0262 | false |
+| `gen-palm` (`canopy`) | another move | 1.4193 | 0.2711 | true |
+| `gen-palm` (`canopy`) | strength x1.6 | 0.5401 | 0.0867 | true |
+| `gen-palm` (`canopy`) | length x1.6 | 1.3586 | 0.2016 | true |
+| `gen-palm` (`canopy`) | opposite direction | 1.3992 | 0.3208 | true |
+| `gen-palm` (`canopy`) | another bone | 1.2877 | 0.2245 | true |
+
    - A case passes when all 6 pairs among its 4 versions differ visibly.
 
 3. **Change requests (>= 27 of 30, and none changes another clip)**
@@ -21,8 +58,9 @@ All thresholds are fixed by `docs/plans/animatica-foundation.md#slice-10-prove-m
    - Every expected directional/value check (both-ended numeric bounds, easing, loop state, and single-bone isolation via `bone-unchanged`) must pass.
 
 4. **Warm and cold latency clocks (<= 60 s warm, <= 150 s cold)**
+   - Only complete batches of 4 versions (`batchSize === 4`) are timed for `batchWarmMs` and `batchColdMs`; incomplete resumed batches record `batchSize < 4` and omit batch clock fields.
    - **Warm clock (60 s):** Starts immediately before sending request 1 of the 4-version batch (with the model already loaded on `llama-server`) and stops after all 4 replies are received, validated, and any single repair is completed.
-   - **Cold clock (150 s):** Starts immediately after the preceding ComfyUI image job finishes (at `POST /free` to ComfyUI) and includes VRAM release, `POST /models/load`, and the full 4-version batch.
+   - **Cold clock (150 s):** Starts immediately after the preceding ComfyUI image job finishes (at `POST /free` to ComfyUI) and includes VRAM release, `POST /models/load`, and the full 4-version batch. Model SHA-256 hashing is cached separately before the run so it never warms the OS file cache right before a cold measurement; Stage B records both warm-page-cache reloads and cold-cache loads after ComfyUI eviction.
 
 5. **Joint placement (beats Slice 3a shapes-only baseline)**
    - For each hand-marked joint, distance is Euclidean pixel distance divided by the subject's foreground bounding-box height (`dist / bbox.height`).

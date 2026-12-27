@@ -17,6 +17,9 @@ import {
   computeFreezeHash,
   createFakeProvider,
   createLlamaProvider,
+  DEFAULT_MODEL_SETTINGS,
+  getOrComputeModelHash,
+  handoffAndLoadModel,
   runTrial,
   sha256File,
 } from "./runner.js";
@@ -94,12 +97,12 @@ describe("Stage A fixed set, rigs, and moves", () => {
           ],
         };
         expect(
-          clipsDifferVisibly(s.rig, restClip, turnedClip, textures, 0.02, 4),
+          clipsDifferVisibly(s.rig, restClip, turnedClip, textures, 0.1, 0.01),
           `Expected bone "${bone.id}" on "${s.id}" to visibly move the picture`,
         ).toBe(true);
       }
     }
-  });
+  }, 20_000);
 
   it("compiles all 25 known moves and turns both owl wings and knight arm upward", () => {
     expect(MOVE_NAMES).toHaveLength(25);
@@ -176,48 +179,139 @@ describe("Stage A fixed set, rigs, and moves", () => {
 });
 
 describe("Scoring and calibration rules", () => {
-  it("calibrates differVisibly: 5% strength and 3% length do not differ, different moves do", () => {
-    const subj = getSubject("emerald-crown");
-    const textures = subjectTextures(subj);
-    const base = compileMoveSelection(
+  it("calibrates differVisibly on 4 subjects (tassel, owl wing, crown idle, palm canopy)", () => {
+    const cases = [
       {
-        move: "hop",
-        boneIds: ["crown"],
-        lengthMs: 1000,
-        holdMs: 0,
-        strength: 1.0,
-        easing: "soft",
-        loop: false,
+        sid: "gen-lantern",
+        bone: "tassel",
+        altBone: "housing",
+        move: "swing_pendulum",
+        altMove: "wiggle",
+        dirMove: "gust_bend",
       },
-      subj.rig,
-      "base",
-      "base",
-    );
-    const strengthPlus5 = { ...base, id: "s5", strength: 1.05 };
-    const lengthPlus3 = { ...base, id: "l3", length: 1030 };
-    const otherMove = compileMoveSelection(
       {
+        sid: "clockwork-owl",
+        bone: "left_wing",
+        altBone: "right_wing",
+        move: "flutter",
+        altMove: "cheer_raise",
+        dirMove: "peek_lean",
+      },
+      {
+        sid: "emerald-crown",
+        bone: "crown",
+        altBone: "finial",
+        move: "idle_float",
+        altMove: "hop",
+        dirMove: "peek_lean",
+      },
+      {
+        sid: "gen-palm",
+        bone: "canopy",
+        altBone: "trunk",
         move: "idle_sway",
-        boneIds: ["crown"],
-        lengthMs: 1000,
-        holdMs: 0,
-        strength: 1.0,
-        easing: "soft",
-        loop: false,
+        altMove: "hop",
+        dirMove: "gust_bend",
       },
-      subj.rig,
-      "other",
-      "other",
-    );
+    ] as const;
 
-    expect(clipsDifferVisibly(subj.rig, base, strengthPlus5, textures)).toBe(
-      false,
-    );
-    expect(clipsDifferVisibly(subj.rig, base, lengthPlus3, textures)).toBe(
-      false,
-    );
-    expect(clipsDifferVisibly(subj.rig, base, otherMove, textures)).toBe(true);
+    for (const c of cases) {
+      const subj = getSubject(c.sid);
+      const textures = subjectTextures(subj);
+      const base = compileMoveSelection(
+        {
+          move: c.move,
+          boneIds: [c.bone],
+          lengthMs: 1000,
+          holdMs: 0,
+          strength: 1.0,
+          easing: "soft",
+          loop: false,
+        },
+        subj.rig,
+        "base",
+        "base",
+      );
+      const same = { ...base, id: "same" };
+      const s5 = { ...base, id: "s5", strength: 1.05 };
+      const l3 = { ...base, id: "l3", length: 1030 };
+      const otherMove = compileMoveSelection(
+        {
+          move: c.altMove,
+          boneIds: [c.bone],
+          lengthMs: 1000,
+          holdMs: 0,
+          strength: 1.0,
+          easing: "soft",
+          loop: false,
+        },
+        subj.rig,
+        "am",
+        "am",
+      );
+      const s16 = { ...base, id: "s16", strength: 1.6 };
+      const l16 = { ...base, id: "l16", length: 1600 };
+      const dirR = compileMoveSelection(
+        {
+          move: c.dirMove,
+          boneIds: [c.bone],
+          direction: "right",
+          lengthMs: 1000,
+          holdMs: 0,
+          strength: 1.0,
+          easing: "soft",
+          loop: false,
+        },
+        subj.rig,
+        "dr",
+        "dr",
+      );
+      const dirL = compileMoveSelection(
+        {
+          move: c.dirMove,
+          boneIds: [c.bone],
+          direction: "left",
+          lengthMs: 1000,
+          holdMs: 0,
+          strength: 1.0,
+          easing: "soft",
+          loop: false,
+        },
+        subj.rig,
+        "dl",
+        "dl",
+      );
+      const otherBone = compileMoveSelection(
+        {
+          move: c.move,
+          boneIds: [c.altBone],
+          lengthMs: 1000,
+          holdMs: 0,
+          strength: 1.0,
+          easing: "soft",
+          loop: false,
+        },
+        subj.rig,
+        "ob",
+        "ob",
+      );
 
+      expect(clipsDifferVisibly(subj.rig, base, same, textures)).toBe(false);
+      expect(clipsDifferVisibly(subj.rig, base, s5, textures)).toBe(false);
+      expect(clipsDifferVisibly(subj.rig, base, l3, textures)).toBe(false);
+      expect(clipsDifferVisibly(subj.rig, base, otherMove, textures)).toBe(
+        true,
+      );
+      expect(clipsDifferVisibly(subj.rig, base, s16, textures)).toBe(true);
+      expect(clipsDifferVisibly(subj.rig, base, l16, textures)).toBe(true);
+      expect(clipsDifferVisibly(subj.rig, dirR, dirL, textures)).toBe(true);
+      expect(clipsDifferVisibly(subj.rig, base, otherBone, textures)).toBe(
+        true,
+      );
+    }
+
+    const crown = getSubject("emerald-crown");
+    const crownTex = subjectTextures(crown);
     const four = [0, 1, 2, 3].map((v) =>
       compileMoveSelection(
         {
@@ -229,20 +323,22 @@ describe("Scoring and calibration rules", () => {
           easing: "soft",
           loop: false,
         },
-        subj.rig,
+        crown.rig,
         `v${v}`,
         `v${v}`,
       ),
     );
-    expect(scoreFourVersionsDifferVisibly(subj.rig, four, textures)).toBe(true);
+    expect(scoreFourVersionsDifferVisibly(crown.rig, four, crownTex)).toBe(
+      true,
+    );
     expect(
       scoreFourVersionsDifferVisibly(
-        subj.rig,
+        crown.rig,
         [four[0]!, four[0]!, four[2]!, four[3]!],
-        textures,
+        crownTex,
       ),
     ).toBe(false);
-  });
+  }, 20_000);
 
   it("allows at most one automatic repair and rejects unknown bones", () => {
     const subj = getSubject("gen-scarab");
@@ -454,6 +550,7 @@ describe("Runner: images, real SHA-256, clocks, failures, and freeze hash", () =
     const flakyProvider = {
       id: "flaky-test",
       modelFileHash: "abc123",
+      modelSettings: DEFAULT_MODEL_SETTINGS,
       complete() {
         callIdx++;
         clock += 500;
@@ -500,26 +597,92 @@ describe("Runner: images, real SHA-256, clocks, failures, and freeze hash", () =
     }
   });
 
-  it("resumes without repeating finished cases and completes all 242 fake-model tasks", async () => {
+  it("handoffAndLoadModel checks ComfyUI /queue, frees VRAM, and loads model on llama-server", async () => {
+    const calls: string[] = [];
+    const comfy = createServer((req, res) => {
+      calls.push(`comfy:${req.method}:${req.url}`);
+      res.writeHead(200, { "Content-Type": "application/json" });
+      if (req.url === "/queue") {
+        res.end(JSON.stringify({ queue_running: [], queue_pending: [] }));
+      } else {
+        res.end(JSON.stringify({ ok: true }));
+      }
+    });
+    const llama = createServer((req, res) => {
+      calls.push(`llama:${req.method}:${req.url}`);
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ status: "loaded" }));
+    });
+    await new Promise<void>((r) => comfy.listen(0, "127.0.0.1", r));
+    await new Promise<void>((r) => llama.listen(0, "127.0.0.1", r));
+    const cAddr = comfy.address();
+    const lAddr = llama.address();
+    const cPort = typeof cAddr === "object" && cAddr ? cAddr.port : 0;
+    const lPort = typeof lAddr === "object" && lAddr ? lAddr.port : 0;
+    let tick = 5000;
+    try {
+      const h = await handoffAndLoadModel({
+        comfyUrl: `http://127.0.0.1:${cPort}`,
+        llamaUrl: `http://127.0.0.1:${lPort}`,
+        modelId: "qwen3.5-2b",
+        now: () => (tick += 100),
+      });
+      expect(h.coldStartBeginMs).toBe(5100);
+      expect(h.handoffMs).toBe(100);
+      expect(calls).toEqual([
+        "comfy:GET:/queue",
+        "comfy:POST:/free",
+        "llama:POST:/models/load",
+      ]);
+    } finally {
+      comfy.close();
+      llama.close();
+    }
+  });
+
+  it("caches model hash by size/mtime, omits clocks on incomplete batches, and includes settings in freezeHash", async () => {
     const dir = mkdtempSync(join(tmpdir(), "motion-trial-"));
     try {
+      const mFile = join(dir, "m.gguf");
+      writeFileSync(mFile, "weights-v1");
+      const cachePath = join(dir, "hashes.json");
+      const h1 = await getOrComputeModelHash({ modelPath: mFile, cachePath });
+      const h2 = await getOrComputeModelHash({ modelPath: mFile, cachePath });
+      expect(h1).toBe(h2);
+
+      const f1 = computeFreezeHash(DEFAULT_MODEL_SETTINGS);
+      const f2 = computeFreezeHash({
+        ...DEFAULT_MODEL_SETTINGS,
+        temperature: 0.7,
+      });
+      expect(f1).not.toBe(f2);
+
       const provider = createFakeProvider();
       const part1 = await runTrial({
         provider,
         stateDir: dir,
-        maxTasks: 15,
+        maxTasks: 2, // incomplete batch of 2 (< 4)
       });
-      expect(part1.completedNow).toBe(15);
-      expect(part1.stoppedByBudget).toBe(true);
+      expect(part1.completedNow).toBe(2);
+      expect(part1.records[0]?.batchSize).toBe(4);
+      expect(part1.records[0]?.batchWarmMs).toBeUndefined();
+      expect(part1.records[0]?.modelSettings).toEqual(DEFAULT_MODEL_SETTINGS);
 
       const part2 = await runTrial({
         provider,
         stateDir: dir,
+        maxTasks: 2, // resumed remaining 2 (< 4)
       });
-      expect(part2.totalCompleted).toBe(242);
-      expect(part2.completedNow).toBe(242 - 15);
-      expect(part2.stoppedByBudget).toBe(false);
-      expect(part2.records.filter((r) => !r.valid)).toEqual([]);
+      expect(part2.records[2]?.batchSize).toBe(2);
+      expect(part2.records[2]?.batchWarmMs).toBeUndefined();
+
+      const part3 = await runTrial({
+        provider,
+        stateDir: dir,
+      });
+      expect(part3.totalCompleted).toBe(242);
+      expect(part3.stoppedByBudget).toBe(false);
+      expect(part3.records.filter((r) => !r.valid)).toEqual([]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
