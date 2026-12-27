@@ -100,6 +100,8 @@ export function isConceptLayerOperation<T extends { kind: string }>(operation: T
   return operation.kind === 'removeForeground' || operation.kind === 'removeFrame' || operation.kind === 'splitImage';
 }
 
+export const InpaintOperation = z.strictObject({ kind: z.literal('inpaint'), ...source, regions: z.array(Region).min(1), prompt });
+
 export const OperationInput = z.strictObject({
   requestId: Id,
   workflow: Workflow,
@@ -113,7 +115,7 @@ export const OperationInput = z.strictObject({
     // The source is a picture with its foreground removed. The result is the reel mask, as gray.
     z.strictObject({ kind: z.literal('reelArea'), ...source }),
     ...ConceptLayerOperation.options,
-    z.strictObject({ kind: z.literal('inpaint'), ...source, regions: z.array(Region).min(1), prompt }),
+    InpaintOperation,
     z.strictObject({ kind: z.literal('refine'), ...source, maskId: Id, marks: z.array(mark).min(1) }),
     z.strictObject({ kind: z.literal('regenerate'), ...source, region: Region, prompt,
       drawing: ShapeDrawing.exactOptional() }),

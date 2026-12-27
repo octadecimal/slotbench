@@ -137,7 +137,7 @@ export function savedRepairs(tx: Snapshot, project: string): SplitRepair[] {
   return tx.all(`SELECT result FROM job_results WHERE project=? AND result ->> '$.kind'='repair'
     ORDER BY result ->> '$.repaired.createdAt', rowid`, project).flatMap(row => {
     const result = JobResult.parse(JSON.parse(String(row.result)));
-    return result.kind === 'repair' ? [{ of: result.of, layer: result.layer, repaired: result.repaired }] : [];
+    return result.kind === 'repair' ? [{ of: result.of, layer: result.layer, ...result.fill && { fill: result.fill }, repaired: result.repaired }] : [];
   });
 }
 
@@ -161,7 +161,7 @@ export function requestMessage(input: JobPayload, requestId: string): ChatMessag
     case 'concept': return { kind: 'prompt', prompt: input.prompt };
     case 'build': return { kind: 'action', action: { kind: 'build', approvalId: input.approval.approvalId } };
     case 'splitAgain': return { kind: 'action', action: { kind: 'splitAgain', method: input.method } };
-    case 'repairSplit': return { kind: 'action', action: { kind: 'repairSplit', revisionId: input.revisionId, layer: input.layer } };
+    case 'repairSplit': return { kind: 'action', action: { kind: 'repairSplit', revisionId: input.revisionId, layer: input.layer, ...input.fill && { fill: input.fill } } };
     case 'refine': {
       const { change, ...target } = input;
       return change.kind === 'prompt'

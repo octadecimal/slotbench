@@ -60,6 +60,8 @@ const layerIds = { extract: 'biref-cut', refine: 'guided-mask', regenerate: 'flu
   inpaint: 'flux-empty', reconstruct: 'flux-plate', reelArea: 'flux-reel-area',
   removeForeground: 'flux-remove-foreground', removeFrame: 'flux-remove-frame', splitImage: 'qwen-image-layered' } as const;
 const sceneryId = 'flux-scenery';
+// Local fill's graph with words of its own, for a layer that isn't scenery.
+const layerFillId = 'flux-layer-fill';
 const artworkId = 'flux-artwork';
 const controlId = 'flux-control';
 const kontextId = 'flux-kontext';
@@ -79,7 +81,7 @@ export function selectLayerWorkflow(kind: keyof typeof layerIds, recorded?: Work
   }
   const recordedId = parsed.data?.id;
   let id: string = layerIds[kind];
-  if (kind === 'inpaint' && (recordedId === layerIds.reconstruct || recordedId === sceneryId)) id = recordedId;
+  if (kind === 'inpaint' && (recordedId === layerIds.reconstruct || recordedId === sceneryId || recordedId === layerFillId)) id = recordedId;
   if (kind === 'regenerate' && (recordedId === artworkId || isTrialDesign(recordedId))) {
     id = recordedId;
   }
@@ -87,11 +89,16 @@ export function selectLayerWorkflow(kind: keyof typeof layerIds, recorded?: Work
     throw new ProviderError('failed', 'Mismatched layer workflow');
   }
   if (parsed.data && choice !== 'latest') return parsed.data;
-  if ([sceneryId, controlId, kontextId, outlineId, layerIds.reelArea,
+  if ([sceneryId, layerFillId, controlId, kontextId, outlineId, layerIds.reelArea,
     layerIds.removeForeground, layerIds.removeFrame, layerIds.splitImage].includes(id)) return { id, version: 'v1' };
   if (id === 'biref-cut' || id === 'flux-variant') return { id, version: 'v4' };
   const version = id === 'flux-plate' ? 'v6' : 'v2';
   return { id, version };
+}
+
+/** The workflow that paints a hidden area of a split's layer. Local fill's own words are about scenery. */
+export function selectFillWorkflow(scenery: boolean) {
+  return selectLayerWorkflow('inpaint', { id: scenery ? layerIds.reconstruct : layerFillId, version: 'v1' }, 'latest');
 }
 
 // Automatic repairs and strategy changes use preservation prompts.
@@ -174,6 +181,7 @@ const layers = new Map<string, Entry & LocalProcessing>([
   }],
   [artworkId + '/v2', { ...isolatedArtwork, processing: 'artwork-v2', lighting: 'silhouette-v1' }],
   ['flux-plate/v6', { ...localFill, processing: 'plate-v8' }],
+  [layerFillId + '/v1', { ...reconstruct, processing: 'plate-v8' }],
   ['flux-empty/v2', { ...empty, processing: 'plate-v4' }],
   ['biref-cut/v4', { ...extract, processing: 'cutout-v6', lighting: 'silhouette-v1' }],
   ['guided-mask/v2', { ...refine, processing: 'cutout-v2', lighting: 'silhouette-v1' }],

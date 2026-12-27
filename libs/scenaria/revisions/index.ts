@@ -371,7 +371,7 @@ export function finishedSplits(tx: Snapshot, scope: Scope): FinishedSplits {
       ...layers.frame && { frame: variant(layers.frame) }, foreground: variant(layers.foreground) } });
   return {
     splits: savedSplits(tx, project.projectId).map(offer),
-    repairs: savedRepairs(tx, project.projectId).map(({ of, layer, repaired }) => ({ ...offer(repaired), of, layer })),
+    repairs: savedRepairs(tx, project.projectId).map(({ repaired, ...kind }) => ({ ...offer(repaired), ...kind })),
     last: { ...frame && { frame }, ...panel && { panel } },
   };
 }

@@ -101,6 +101,17 @@ export function splitModel(db: ReturnType<typeof openDatabase>, resolve: JobLaye
         layer: { ...evidence, original: first!.png, additionalPictures: rest } });
     }
     const size = operation.dimensions;
+    if (operation.kind === 'inpaint') {
+      const { prompt, regions } = operation;
+      const at = prompt.includes('panel surface') ? () => panel : / rail | in it run on /.test(prompt) ? base() : scenery;
+      const painted = new Uint8Array(source), whole = paintSplit(size, at);
+      for (const { x, y, width, height } of regions) for (let row = y; row < y + height; row++) {
+        const from = (row * size.width + x) * 4;
+        painted.set(whole.subarray(from, from + width * 4), from);
+      }
+      const made = await picture(painted, size);
+      return OperationResult.parse({ ...identity, dimensions: size, rgba: made.rgba, layer: { ...evidence, original: made.png } });
+    }
     // An edit takes the object on the side it names, or else all of them.
     const side = operation.kind === 'removeForeground' ? ['left', 'right'].findIndex(name => operation.prompt.includes(` on the ${name},`)) : -1;
     const painted = operation.kind === 'removeFrame' ? options.keepsFrame ? new Uint8Array(source) : paintSplit(size, scenery)

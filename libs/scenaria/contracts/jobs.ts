@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { Dimensions, Id, Point, Region } from './geometry.ts';
-import { RepairLayer, SavedSplit, SplitMethod, SplitRepair, SplitStage, StagePictures } from '../splits/saved.ts';
+import { isEdgeLayer, isFillLayer, repairKind, SavedSplit, SplitMethod, SplitRepair, SplitStage, StagePictures } from '../splits/saved.ts';
 import { ApprovedBreakdown } from './scene.ts';
 import { EventEnvelope, JobState, OperationSteps, ShapeDrawing } from './operations.ts';
 
@@ -45,12 +45,16 @@ export const Refinement = z.strictObject({
     z.strictObject({ kind: z.literal('shape'), prompt: text, drawing: ShapeDrawing }),
   ]),
 });
-/** Corrects the edge of one layer in the split that this revision shows. The marks are on the concept. */
-export const RepairSplit = z.strictObject({ kind: z.literal('repairSplit'), revisionId: Id, layer: RepairLayer, marks });
+/**
+ * Corrects one layer in the split that this revision shows: its edge, or with `fill` a hidden area, where Keep
+ * marks what to paint. The marks are on the concept.
+ */
+const repair = { revisionId: Id, ...repairKind, marks };
+export const RepairSplit = z.strictObject({ kind: z.literal('repairSplit'), ...repair });
 export type RepairSplit = z.infer<typeof RepairSplit>;
 const fewPoints = (list: z.infer<typeof marks>) => list.reduce((n, m) => n + m.points.length, 0) <= 16384;
-export const SubmitRepair = z.strictObject({ requestId, ...RepairSplit.omit({ kind: true }).shape })
-  .refine(({ marks }) => fewPoints(marks));
+export const SubmitRepair = z.strictObject({ requestId, ...repair })
+  .refine(({ marks, layer, fill }) => fewPoints(marks) && (fill ? isFillLayer(layer) : isEdgeLayer(layer)));
 export type SubmitRepair = z.infer<typeof SubmitRepair>;
 export const SubmitComparison = z.strictObject({
   actionId: requestId, ...target, intent: z.enum(['appearance', 'material']), prompt: text,
@@ -106,7 +110,7 @@ export const JobResult = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('build'), revisionId: Id, previews: z.array(Id), split: SavedSplit.optional() }),
   // One candidate for every layer and the reel mask at once.
   z.strictObject({ kind: z.literal('split'), split: SavedSplit }),
-  // The same for a split whose edge was corrected.
+  // The same for a split with a corrected edge or a filled area.
   SplitRepair.extend({ kind: z.literal('repair') }),
   z.strictObject({ kind: z.literal('candidate'), elementId: Id, variantId: Id }),
 ]);
@@ -129,7 +133,7 @@ export const ChatMessage = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('action'), action: z.union([
     JobControl, z.strictObject({ kind: z.literal('build'), approvalId: Id }),
     z.strictObject({ kind: z.literal('splitAgain'), method: SplitMethod }),
-    z.strictObject({ kind: z.literal('repairSplit'), revisionId: Id, layer: RepairLayer }),
+    z.strictObject({ kind: z.literal('repairSplit'), revisionId: Id, ...repairKind }),
     z.strictObject({ kind: z.literal('refine'), ...target }),
     SelectCandidate.extend({ kind: z.literal('select') }),
   ]) }),

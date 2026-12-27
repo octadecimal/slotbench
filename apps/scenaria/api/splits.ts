@@ -1,18 +1,20 @@
 import { BadRequestException, ConflictException, Controller, Get, NotFoundException, Param, Post, Req } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
+import { artworkStore } from '../../../libs/scenaria/artwork/index.ts';
 import { splitAgain, SplitRefused } from '../../../libs/scenaria/concepts/index.ts';
 import { Id, SubmitRepair, SubmitSplit } from '../../../libs/scenaria/contracts/index.ts';
 import type { openDatabase, Snapshot } from '../../../libs/scenaria/persistence/src/index.ts';
 import { ownedProject } from '../../../libs/scenaria/projects/index.ts';
 import { jobByRequest } from '../../../libs/scenaria/queue/index.ts';
 import { finishedSplits, RevisionConflict, RevisionMissing } from '../../../libs/scenaria/revisions/index.ts';
-import { RepairRefused, repairSplit } from '../../../libs/scenaria/splits/repair-request.ts';
+import { checkFill, RepairRefused, repairSplit } from '../../../libs/scenaria/splits/repair-request.ts';
 import { checkMethod, type CheckModels } from '../../../libs/scenaria/splits/models.ts';
 import { command, parse } from './jobs.ts';
 
 /** Splits a finished scene's picture again, and lists every finished split. Applying one is an edit of the scene. */
-export function splitController(db: ReturnType<typeof openDatabase>,
+export function splitController(db: ReturnType<typeof openDatabase>, artworkRoot: string | undefined,
   requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string }, checkModels?: CheckModels) {
+  const store = artworkRoot && artworkStore(db, artworkRoot);
   function project(tx: Snapshot, req: FastifyRequest, id: string) {
     const ownerId = requireAccount(tx, req).id;
     const found = Id.safeParse(id).success && ownedProject(tx, ownerId, id);
@@ -48,10 +50,11 @@ export function splitController(db: ReturnType<typeof openDatabase>,
     }
 
     @Post('repairs')
-    repair(@Req() req: FastifyRequest, @Param('project') id: string) {
-      db.read(tx => project(tx, req, id));
+    async repair(@Req() req: FastifyRequest, @Param('project') id: string) {
+      const scope = db.read(tx => project(tx, req, id));
       const input = parse(SubmitRepair, req.body);
       try {
+        if (input.fill && store) await checkFill(db, store, scope, input);
         return command(() => db.write(tx => {
           const { ownerId, projectId } = project(tx, req, id);
           return repairSplit(tx, { ownerId, projectId }, input);

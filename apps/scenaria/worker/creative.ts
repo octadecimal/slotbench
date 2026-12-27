@@ -7,7 +7,7 @@ import { buildHandler, buildResolver } from './build.ts';
 import { conceptHandler } from './concepts.ts';
 import { layerProvider, type JobLayerResolver } from './layer-provider.ts';
 import { splitHandler, splitResolver } from './split-build.ts';
-import { repairHandler } from './split-repair.ts';
+import { fillResolver, repairHandler } from './split-repair.ts';
 import { refinementHandler, refinementResolver } from './refinements.ts';
 import type { Handler } from './runner.ts';
 
@@ -28,6 +28,7 @@ export function creativeWorker(db: Database, root: string, {
   const refine = refinementHandler(db, root, localRedesign, trial, localMaterialRouting);
   const resolveBuild = buildResolver(db, root, currentApproval);
   const resolveSplit = splitResolver(db, root, currentSplit);
+  const resolveFill = fillResolver(db, root);
   const resolveRefinement = refinementResolver(db, root);
 
   function handlerFor(job: Job) {
@@ -55,7 +56,7 @@ export function creativeWorker(db: Database, root: string, {
   const resolve: JobLayerResolver = (job, operation, signal) => {
     const payload = JobPayload.parse(job.payload);
     const resolver = payload.kind === 'splitAgain' || (payload.kind === 'build' && payload.method) ? resolveSplit
-      : payload.kind === 'build' ? resolveBuild : resolveRefinement;
+      : payload.kind === 'build' ? resolveBuild : payload.kind === 'repairSplit' ? resolveFill : resolveRefinement;
     return resolver(job, operation, signal);
   };
 

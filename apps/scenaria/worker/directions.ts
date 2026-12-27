@@ -1,4 +1,6 @@
 import type { ApprovedBreakdown, Region } from '../../../libs/scenaria/contracts/index.ts';
+import { framePhrase as namedFrame } from '../../../libs/scenaria/concept-layers/assembly.ts';
+import type { FillLayer } from '../../../libs/scenaria/splits/saved.ts';
 import type { Subject } from './build-art.ts';
 
 const genericProp = /^(?:(left|right)\s+)?(?:subject|prop)$/i;
@@ -546,4 +548,19 @@ export function propDirection({ name, region }: Pick<Subject, 'name' | 'region'>
     + `its ${region.width > region.height ? 'width' : 'height'} filling three quarters of the image, `
     + 'isolated on a plain flat light gray studio backdrop.'
     + (!identity && direction.setting ? ` It is a keepsake that symbolizes this theme: ${direction.setting}` : '');
+}
+
+/**
+ * The words for one hidden area of a split's layer. A model paints whatever it reads, so they name only what
+ * belongs there. Without a layer of its own, the frame is a part of the Background.
+ */
+export function fillDirection(layer: FillLayer, framed: boolean, artDirection: string) {
+  const { setting, finish } = readDirection(artDirection);
+  const frame = namedFrame(finish), style = artStyle.exec(artDirection.replace(/\s+/g, ' '))?.[0];
+  const painted = style ? ` ${style.charAt(0).toUpperCase() + style.slice(1)}.` : '';
+  if (layer === 'frame') return `Close view along one straight, unbroken rail of ${frame}. The rail runs on through the whole area `
+    + `with the same material, thickness, molding, edges, light and fine texture as on both sides of it.${painted}`;
+  if (layer === 'panel') return `One plain, continuous panel surface, evenly lit. Its material, color, light and fine texture run on through the whole area.${painted}`;
+  return framed ? sceneryDirection('Background', artDirection)
+    : `The scenery and ${frame} in it run on through the whole area, with the same surfaces, light and fine texture as around it.${setting ? `\nSetting: ${setting}` : ''}`;
 }
