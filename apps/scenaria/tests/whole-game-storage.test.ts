@@ -11,12 +11,12 @@ import { BuiltScene as FrozenBuiltScene } from '../../../libs/shared/scene/test-
 import { artworkStore } from '../../../libs/scenaria/artwork/index.ts';
 import { BuiltScene } from '../../../libs/scenaria/contracts/index.ts';
 import { appMigrations } from '../../../libs/scenaria/migrations/index.ts';
-import { appendEvent, openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
+import { appendEvent, openDatabase, type Transaction } from '../../../libs/scenaria/persistence/src/index.ts';
 type Db = ReturnType<typeof openDatabase>;
 import { createProject, insertAccount, projectMigrations } from '../../../libs/scenaria/projects/index.ts';
 import { compareRevision, editScene, openScene, restore, RevisionConflict } from '../../../libs/scenaria/revisions/index.ts';
 import { restorable, restoreScene, sameJson } from '../../../libs/scenaria/revisions/changes.ts';
-import { SceneConflict } from '../../../libs/scenaria/scene/index.ts';
+import { SceneConflict, type Edit } from '../../../libs/scenaria/scene/index.ts';
 import { layerScene } from '../../../libs/scenaria/testing/index.ts';
 import { backupPoint, restorePoint, validateInventory, type PrivateStore } from '../hosted/recovery.ts';
 
@@ -196,55 +196,213 @@ function collectSchemaPaths(schema: unknown, prefix = '', seen = new Set<object>
   return paths;
 }
 
-void test('Row 4: schema field coverage — compare and restore know every field of BuiltScene', () => {
+void test('Row 4: schema field coverage — every field of BuiltScene is driven through compare and restore', () => {
   const paths = collectSchemaPaths(BuiltScene);
   assert.ok(paths.size > 40, `Expected full schema walk, got ${paths.size} paths`);
 
-  // Every field path in BuiltScene must be explicitly classified here.
-  // If a new field is added to BuiltScene later, this test fails until compare/restore handles it.
-  const knownFields = new Set([
-    'projectId', 'sceneId', 'state', 'schemaVersion', 'revisionId',
-    'hierarchy', 'hierarchy.roots', 'hierarchy.elements',
-    'hierarchy.elements[].id', 'hierarchy.elements[].name', 'hierarchy.elements[].kind',
-    'hierarchy.elements[].children', 'hierarchy.elements[].lock',
-    'hierarchy.elements[].assetId', 'hierarchy.elements[].variantId', 'hierarchy.elements[].pivots',
-    'hierarchy.elements[].pivots.*', 'hierarchy.elements[].pivots.*.x', 'hierarchy.elements[].pivots.*.y',
-    'hierarchy.elements[].tint', 'hierarchy.elements[].castBy',
-    'layouts', 'layouts.landscape', 'layouts.landscape.size', 'layouts.landscape.size.width', 'layouts.landscape.size.height',
-    'layouts.landscape.safeArea', 'layouts.landscape.safeArea.x', 'layouts.landscape.safeArea.y',
-    'layouts.landscape.safeArea.width', 'layouts.landscape.safeArea.height',
-    'layouts.landscape.placements', 'layouts.landscape.placements.*',
-    'layouts.landscape.placements.*.position', 'layouts.landscape.placements.*.position.x', 'layouts.landscape.placements.*.position.y',
-    'layouts.landscape.placements.*.scaleX', 'layouts.landscape.placements.*.scaleY',
-    'layouts.landscape.placements.*.rotation', 'layouts.landscape.placements.*.visible', 'layouts.landscape.placements.*.opacity',
-    'layouts.portrait', 'layouts.portrait.size', 'layouts.portrait.size.width', 'layouts.portrait.size.height',
-    'layouts.portrait.safeArea', 'layouts.portrait.safeArea.x', 'layouts.portrait.safeArea.y',
-    'layouts.portrait.safeArea.width', 'layouts.portrait.safeArea.height',
-    'layouts.portrait.placements', 'layouts.portrait.placements.*',
-    'layouts.portrait.placements.*.position', 'layouts.portrait.placements.*.position.x', 'layouts.portrait.placements.*.position.y',
-    'layouts.portrait.placements.*.scaleX', 'layouts.portrait.placements.*.scaleY',
-    'layouts.portrait.placements.*.rotation', 'layouts.portrait.placements.*.visible', 'layouts.portrait.placements.*.opacity',
-    'layouts.portrait.pictures',
-    'grid', 'grid.columns', 'grid.rows', 'grid.opening', 'grid.opening.x', 'grid.opening.y', 'grid.opening.width', 'grid.opening.height',
-    'grid.symbols', 'grid.maskId', 'grid.symbolScale',
-    'variants', 'variants[].id', 'variants[].assetId', 'variants[].sourceId',
-    'variants[].crop', 'variants[].crop.source', 'variants[].crop.source.width', 'variants[].crop.source.height',
-    'variants[].crop.region', 'variants[].crop.region.x', 'variants[].crop.region.y', 'variants[].crop.region.width', 'variants[].crop.region.height',
-    'variants[].crop.output', 'variants[].crop.output.width', 'variants[].crop.output.height',
-    'variants[].pivot', 'variants[].pivot.x', 'variants[].pivot.y',
-    'variants[].maskId', 'variants[].effects', 'variants[].effects.shadow', 'variants[].effects.glow',
-    'symbols', 'symbols[].id', 'symbols[].name', 'symbols[].assetId', 'symbols[].variantId',
-    'symbols[].shadow', 'symbols[].shadow.assetId', 'symbols[].shadow.variantId', 'symbols[].scale',
-    'looks', 'looks[].id', 'looks[].name', 'looks[].pictures', 'looks[].portraitPictures',
-    'looks[].tints', 'looks[].tints.*', 'looks[].symbols',
-    'looks[].symbols[].id', 'looks[].symbols[].variantId', 'looks[].symbols[].shadowVariantId', 'looks[].symbols[].tint',
-    'animation', 'animation.motion', 'animation.pictures', 'animation.fitted',
-    'animation.fitted[].target', 'animation.fitted[].target.kind', 'animation.fitted[].target.id',
-    'animation.fitted[].look', 'animation.fitted[].layout', 'animation.fitted[].variant', 'animation.fitted[].kept',
-  ]);
+  const base = wholeGameFixture();
+  const clone = () => structuredClone(base);
+  const swapOrder = (arr: string[]) => [arr[1]!, arr[0]!, ...arr.slice(2)];
 
-  const unknown = [...paths].filter(p => !knownFields.has(p));
-  assert.deepEqual(unknown, [], `Schema has fields unknown to compare/restore: ${unknown.join(', ')}`);
+  type FieldCase =
+    | { kind: 'restored'; mutate: (t: BuiltScene, from: BuiltScene) => void }
+    | { kind: 'refused'; mutate: (t: BuiltScene, from: BuiltScene) => void }
+    | { kind: 'kept-animation'; mutate: (t: BuiltScene, from: BuiltScene) => void }
+    | { kind: 'preserved-lock'; mutate: (t: BuiltScene, from: BuiltScene) => void }
+    | { kind: 'ignored-identity' }
+    | { kind: 'covered-by-parent' };
+
+  const cases: Record<string, FieldCase> = {
+    projectId: { kind: 'ignored-identity' },
+    sceneId: { kind: 'ignored-identity' },
+    state: { kind: 'ignored-identity' },
+    schemaVersion: { kind: 'ignored-identity' },
+    revisionId: { kind: 'ignored-identity' },
+
+    hierarchy: { kind: 'covered-by-parent' },
+    'hierarchy.roots': { kind: 'restored', mutate: t => { t.hierarchy.roots = swapOrder(t.hierarchy.roots); } },
+    'hierarchy.elements': { kind: 'covered-by-parent' },
+    'hierarchy.elements[].id': { kind: 'refused', mutate: t => { t.hierarchy.elements[0]!.id = 'renamed-id'; } },
+    'hierarchy.elements[].name': { kind: 'refused', mutate: t => { t.hierarchy.elements[0]!.name = 'Renamed'; } },
+    'hierarchy.elements[].kind': { kind: 'refused', mutate: t => {
+      const ov = t.hierarchy.elements.find(e => e.id === 'overlay')!;
+      if (ov.kind === 'overlay') (ov as { kind: string }).kind = 'frame';
+    } },
+    'hierarchy.elements[].children': { kind: 'restored', mutate: t => {
+      const g = t.hierarchy.elements.find(e => e.id === 'reels-group')!;
+      if (g.kind === 'group') g.children = ['overlay', 'frame', 'reels', 'frame-shadow'];
+    } },
+    'hierarchy.elements[].lock': { kind: 'preserved-lock', mutate: t => { t.hierarchy.elements[0]!.lock = 'layout'; } },
+    'hierarchy.elements[].assetId': { kind: 'refused', mutate: t => {
+      const logo = t.hierarchy.elements.find(e => e.id === 'logo')!;
+      if ('assetId' in logo) logo.assetId = 'other-asset';
+    } },
+    'hierarchy.elements[].variantId': { kind: 'refused', mutate: (t, from) => {
+      const bg = t.hierarchy.elements.find(e => e.id === 'bg')!;
+      const v = structuredClone(t.variants.find(x => x.id === 'bg-land-1')!);
+      v.id = 'bg-land-2';
+      from.variants.push(structuredClone(v));
+      t.variants.push(v);
+      if ('variantId' in bg) bg.variantId = 'bg-land-2';
+    } },
+    'hierarchy.elements[].pivots': { kind: 'covered-by-parent' },
+    'hierarchy.elements[].pivots.*': { kind: 'covered-by-parent' },
+    'hierarchy.elements[].pivots.*.x': { kind: 'restored', mutate: t => {
+      const ov = t.hierarchy.elements.find(e => e.id === 'overlay')!;
+      if ('variantId' in ov) ov.pivots = { [ov.variantId]: { x: 15, y: 0 } };
+    } },
+    'hierarchy.elements[].pivots.*.y': { kind: 'restored', mutate: t => {
+      const ov = t.hierarchy.elements.find(e => e.id === 'overlay')!;
+      if ('variantId' in ov) ov.pivots = { [ov.variantId]: { x: 0, y: 25 } };
+    } },
+    'hierarchy.elements[].tint': { kind: 'restored', mutate: t => {
+      const sh = t.hierarchy.elements.find(e => e.id === 'frame-shadow')!;
+      if ('tint' in sh) sh.tint = '#112233';
+    } },
+    'hierarchy.elements[].castBy': { kind: 'refused', mutate: t => {
+      const sh = t.hierarchy.elements.find(e => e.id === 'frame-shadow')!;
+      if ('castBy' in sh) sh.castBy = 'bg';
+    } },
+
+    layouts: { kind: 'covered-by-parent' },
+    'layouts.landscape': { kind: 'covered-by-parent' },
+    'layouts.landscape.size': { kind: 'covered-by-parent' },
+    'layouts.landscape.size.width': { kind: 'refused', mutate: t => { t.layouts.landscape.size.width += 10; } },
+    'layouts.landscape.size.height': { kind: 'refused', mutate: t => { t.layouts.landscape.size.height += 10; } },
+    'layouts.landscape.safeArea': { kind: 'covered-by-parent' },
+    'layouts.landscape.safeArea.x': { kind: 'refused', mutate: t => { t.layouts.landscape.safeArea.x += 1; } },
+    'layouts.landscape.safeArea.y': { kind: 'refused', mutate: t => { t.layouts.landscape.safeArea.y += 1; } },
+    'layouts.landscape.safeArea.width': { kind: 'refused', mutate: t => { t.layouts.landscape.safeArea.width -= 1; } },
+    'layouts.landscape.safeArea.height': { kind: 'refused', mutate: t => { t.layouts.landscape.safeArea.height -= 1; } },
+    'layouts.landscape.placements': { kind: 'covered-by-parent' },
+    'layouts.landscape.placements.*': { kind: 'covered-by-parent' },
+    'layouts.landscape.placements.*.position': { kind: 'covered-by-parent' },
+    'layouts.landscape.placements.*.position.x': { kind: 'restored', mutate: t => { t.layouts.landscape.placements.overlay!.position.x += 7; } },
+    'layouts.landscape.placements.*.position.y': { kind: 'restored', mutate: t => { t.layouts.landscape.placements.overlay!.position.y += 7; } },
+    'layouts.landscape.placements.*.scaleX': { kind: 'restored', mutate: t => { t.layouts.landscape.placements['frame-shadow']!.scaleX = 1.5; } },
+    'layouts.landscape.placements.*.scaleY': { kind: 'restored', mutate: t => { t.layouts.landscape.placements['frame-shadow']!.scaleY = 1.5; } },
+    'layouts.landscape.placements.*.rotation': { kind: 'refused', mutate: t => { t.layouts.landscape.placements.logo!.rotation = 0.25; } },
+    'layouts.landscape.placements.*.visible': { kind: 'restored', mutate: t => { t.layouts.landscape.placements.overlay!.visible = false; } },
+    'layouts.landscape.placements.*.opacity': { kind: 'restored', mutate: t => { t.layouts.landscape.placements['frame-shadow']!.opacity = 0.4; } },
+
+    'layouts.portrait': { kind: 'refused', mutate: t => { delete t.layouts.portrait; } },
+    'layouts.portrait.size': { kind: 'covered-by-parent' },
+    'layouts.portrait.size.width': { kind: 'refused', mutate: t => { t.layouts.portrait!.size.width += 10; } },
+    'layouts.portrait.size.height': { kind: 'refused', mutate: t => { t.layouts.portrait!.size.height += 10; } },
+    'layouts.portrait.safeArea': { kind: 'covered-by-parent' },
+    'layouts.portrait.safeArea.x': { kind: 'refused', mutate: t => { t.layouts.portrait!.safeArea.x += 1; } },
+    'layouts.portrait.safeArea.y': { kind: 'refused', mutate: t => { t.layouts.portrait!.safeArea.y += 1; } },
+    'layouts.portrait.safeArea.width': { kind: 'refused', mutate: t => { t.layouts.portrait!.safeArea.width -= 1; } },
+    'layouts.portrait.safeArea.height': { kind: 'refused', mutate: t => { t.layouts.portrait!.safeArea.height -= 1; } },
+    'layouts.portrait.placements': { kind: 'covered-by-parent' },
+    'layouts.portrait.placements.*': { kind: 'covered-by-parent' },
+    'layouts.portrait.placements.*.position': { kind: 'covered-by-parent' },
+    'layouts.portrait.placements.*.position.x': { kind: 'refused', mutate: t => { t.layouts.portrait!.placements.logo!.position.x += 5; } },
+    'layouts.portrait.placements.*.position.y': { kind: 'refused', mutate: t => { t.layouts.portrait!.placements.logo!.position.y += 5; } },
+    'layouts.portrait.placements.*.scaleX': { kind: 'refused', mutate: t => { t.layouts.portrait!.placements.logo!.scaleX = 2; } },
+    'layouts.portrait.placements.*.scaleY': { kind: 'refused', mutate: t => { t.layouts.portrait!.placements.logo!.scaleY = 2; } },
+    'layouts.portrait.placements.*.rotation': { kind: 'refused', mutate: t => { t.layouts.portrait!.placements.logo!.rotation = 0.5; } },
+    'layouts.portrait.placements.*.visible': { kind: 'refused', mutate: t => { t.layouts.portrait!.placements.logo!.visible = false; } },
+    'layouts.portrait.placements.*.opacity': { kind: 'refused', mutate: t => { t.layouts.portrait!.placements.logo!.opacity = 0.5; } },
+    'layouts.portrait.pictures': { kind: 'refused', mutate: t => { t.layouts.portrait!.pictures!.bg = 'bg-land-1'; } },
+
+    grid: { kind: 'covered-by-parent' },
+    'grid.columns': { kind: 'refused', mutate: t => { t.grid.columns = 4; } },
+    'grid.rows': { kind: 'refused', mutate: t => { t.grid.rows = 4; } },
+    'grid.opening': { kind: 'covered-by-parent' },
+    'grid.opening.x': { kind: 'restored', mutate: t => { t.grid.opening.x += 2; } },
+    'grid.opening.y': { kind: 'restored', mutate: t => { t.grid.opening.y += 2; } },
+    'grid.opening.width': { kind: 'restored', mutate: t => { t.grid.opening.width -= 2; } },
+    'grid.opening.height': { kind: 'restored', mutate: t => { t.grid.opening.height -= 2; } },
+    'grid.symbols': { kind: 'refused', mutate: t => { t.grid.symbols[0] = t.grid.symbols[1]!; } },
+    'grid.maskId': { kind: 'refused', mutate: t => { delete t.grid.maskId; } },
+    'grid.symbolScale': { kind: 'refused', mutate: t => { t.grid.symbolScale = 0.75; } },
+
+    variants: { kind: 'covered-by-parent' },
+    'variants[].id': { kind: 'refused', mutate: t => { t.variants.push({ ...t.variants[0]!, id: 'extra-v' }); } },
+    'variants[].assetId': { kind: 'refused', mutate: t => { t.variants.push({ ...t.variants[0]!, id: 'extra-v', assetId: 'other' }); } },
+    'variants[].sourceId': { kind: 'refused', mutate: t => { t.variants.push({ ...t.variants[0]!, id: 'extra-v', sourceId: 'other' }); } },
+    'variants[].crop': { kind: 'covered-by-parent' },
+    'variants[].crop.source': { kind: 'covered-by-parent' },
+    'variants[].crop.source.width': { kind: 'refused', mutate: t => { t.variants[0]!.crop.source.width += 1; } },
+    'variants[].crop.source.height': { kind: 'refused', mutate: t => { t.variants[0]!.crop.source.height += 1; } },
+    'variants[].crop.region': { kind: 'covered-by-parent' },
+    'variants[].crop.region.x': { kind: 'refused', mutate: t => { t.variants[0]!.crop.region.x += 1; } },
+    'variants[].crop.region.y': { kind: 'refused', mutate: t => { t.variants[0]!.crop.region.y += 1; } },
+    'variants[].crop.region.width': { kind: 'refused', mutate: t => { t.variants[0]!.crop.region.width -= 1; } },
+    'variants[].crop.region.height': { kind: 'refused', mutate: t => { t.variants[0]!.crop.region.height -= 1; } },
+    'variants[].crop.output': { kind: 'covered-by-parent' },
+    'variants[].crop.output.width': { kind: 'refused', mutate: t => { t.variants[0]!.crop.output.width += 1; } },
+    'variants[].crop.output.height': { kind: 'refused', mutate: t => { t.variants[0]!.crop.output.height += 1; } },
+    'variants[].pivot': { kind: 'covered-by-parent' },
+    'variants[].pivot.x': { kind: 'refused', mutate: t => { t.variants[0]!.pivot.x += 1; } },
+    'variants[].pivot.y': { kind: 'refused', mutate: t => { t.variants[0]!.pivot.y += 1; } },
+    'variants[].maskId': { kind: 'refused', mutate: t => { t.variants[0]!.maskId = 'other-mask'; } },
+    'variants[].effects': { kind: 'covered-by-parent' },
+    'variants[].effects.shadow': { kind: 'refused', mutate: t => { t.variants.find(v => v.effects)!.effects!.shadow = 'other-sh'; } },
+    'variants[].effects.glow': { kind: 'refused', mutate: t => { t.variants.find(v => v.effects)!.effects!.glow = 'other-gl'; } },
+
+    symbols: { kind: 'refused', mutate: t => { delete t.symbols; } },
+    'symbols[].id': { kind: 'refused', mutate: t => { t.symbols![0]!.id = 'other_sym'; } },
+    'symbols[].name': { kind: 'refused', mutate: t => { t.symbols![0]!.name = 'Other'; } },
+    'symbols[].assetId': { kind: 'refused', mutate: t => { t.symbols![0]!.assetId = 'other-asset'; } },
+    'symbols[].variantId': { kind: 'refused', mutate: t => { t.symbols![0]!.variantId = 'other-var'; } },
+    'symbols[].shadow': { kind: 'refused', mutate: t => { delete t.symbols![0]!.shadow; } },
+    'symbols[].shadow.assetId': { kind: 'refused', mutate: t => { t.symbols![0]!.shadow!.assetId = 'other-sh'; } },
+    'symbols[].shadow.variantId': { kind: 'refused', mutate: t => { t.symbols![0]!.shadow!.variantId = 'other-sh-v'; } },
+    'symbols[].scale': { kind: 'refused', mutate: t => { t.symbols![0]!.scale = 0.5; } },
+
+    looks: { kind: 'refused', mutate: t => { delete t.looks; } },
+    'looks[].id': { kind: 'refused', mutate: t => { t.looks![0]!.id = 'other-look'; } },
+    'looks[].name': { kind: 'refused', mutate: t => { t.looks![0]!.name = 'Other'; } },
+    'looks[].pictures': { kind: 'refused', mutate: t => { t.looks![0]!.pictures = {}; } },
+    'looks[].portraitPictures': { kind: 'refused', mutate: t => { t.looks![0]!.portraitPictures = {}; } },
+    'looks[].tints': { kind: 'covered-by-parent' },
+    'looks[].tints.*': { kind: 'refused', mutate: t => { t.looks![0]!.tints!.bg = '#112233'; } },
+    'looks[].symbols': { kind: 'refused', mutate: t => { delete t.looks![0]!.symbols; } },
+    'looks[].symbols[].id': { kind: 'refused', mutate: t => { t.looks![0]!.symbols![0]!.id = 'other'; } },
+    'looks[].symbols[].variantId': { kind: 'refused', mutate: t => { t.looks![0]!.symbols![0]!.variantId = 'v2'; } },
+    'looks[].symbols[].shadowVariantId': { kind: 'refused', mutate: t => { t.looks![0]!.symbols![0]!.shadowVariantId = 's2'; } },
+    'looks[].symbols[].tint': { kind: 'refused', mutate: t => { t.looks![0]!.symbols![0]!.tint = '#112233'; } },
+
+    animation: { kind: 'kept-animation', mutate: t => { delete t.animation; } },
+    'animation.motion': { kind: 'kept-animation', mutate: t => { t.animation!.motion = 'c'.repeat(64); } },
+    'animation.pictures': { kind: 'kept-animation', mutate: t => { t.animation!.pictures.push('p2'); } },
+    'animation.fitted': { kind: 'kept-animation', mutate: t => { t.animation!.fitted = []; } },
+    'animation.fitted[].target': { kind: 'covered-by-parent' },
+    'animation.fitted[].target.kind': { kind: 'kept-animation', mutate: t => { t.animation!.fitted[0]!.target = { kind: 'symbol', id: 's' }; } },
+    'animation.fitted[].target.id': { kind: 'kept-animation', mutate: t => { t.animation!.fitted[0]!.target.id = 'other'; } },
+    'animation.fitted[].look': { kind: 'kept-animation', mutate: t => { t.animation!.fitted[0]!.look = 'bonus'; } },
+    'animation.fitted[].layout': { kind: 'kept-animation', mutate: t => { t.animation!.fitted[0]!.layout = 'portrait'; } },
+    'animation.fitted[].variant': { kind: 'kept-animation', mutate: t => { t.animation!.fitted[0]!.variant = 'other'; } },
+    'animation.fitted[].kept': { kind: 'kept-animation', mutate: t => { t.animation!.fitted[0]!.kept = 'other'; } },
+  };
+
+  const unknown = [...paths].filter(p => !(p in cases));
+  assert.deepEqual(unknown, [], `Schema has fields without a compare/restore case: ${unknown.join(', ')}`);
+
+  for (const [path, spec] of Object.entries(cases)) {
+    if (spec.kind === 'ignored-identity' || spec.kind === 'covered-by-parent') continue;
+    const from = clone();
+    const target = clone();
+    spec.mutate(target, from);
+    if (spec.kind === 'restored') {
+      const { scene, changes } = restoreScene(from, target, sameJson, 'r', randomUUID);
+      assert.ok(changes.length > 0, `${path}: expected restore changes`);
+      assert.deepEqual(scene, { ...target, revisionId: scene.revisionId }, `${path}: restored scene mismatch`);
+    } else if (spec.kind === 'refused') {
+      assert.equal(restorable(from, target, sameJson), null, `${path}: restorable must be null`);
+      assert.throws(() => restoreScene(from, target, sameJson, 'r', randomUUID), SceneConflict, `${path}: restoreScene must refuse`);
+    } else if (spec.kind === 'kept-animation') {
+      const { scene, changes } = restoreScene(from, target, sameJson, 'r', randomUUID);
+      assert.equal(changes.length, 0, `${path}: animation change should produce 0 edits`);
+      assert.deepEqual(scene.animation, from.animation, `${path}: restore must keep current animation`);
+    } else if (spec.kind === 'preserved-lock') {
+      const { scene, changes } = restoreScene(from, target, sameJson, 'r', randomUUID);
+      assert.equal(changes.length, 0, `${path}: lock change should produce 0 edits`);
+      assert.equal(scene.hierarchy.elements[0]!.lock, from.hierarchy.elements[0]!.lock, `${path}: lock preserved`);
+    }
+  }
 });
 
 void test('Row 4: compare and restore refuse every new-part difference except animation, and keep current animation', async t => {
@@ -292,6 +450,7 @@ void test('Row 4: compare and restore refuse every new-part difference except an
       if ('castBy' in sh) sh.castBy = 'bg';
     }],
     ['own-picture shadow vs plain shadow (one version has variantId)', s => {
+      // Same element count and same variants; only host-shadow/host-glow differ in having variantId
       const idx = s.hierarchy.elements.findIndex(e => e.id === 'host-shadow');
       s.hierarchy.elements[idx] = { id: 'host-shadow', name: 'Host shadow', kind: 'shadow', tint: '#ffffff' };
       const host = s.hierarchy.elements.find(e => e.id === 'host')!;
@@ -331,6 +490,17 @@ void test('Row 4: compare and restore refuse every new-part difference except an
       `restoreScene must refuse ${label}`,
     );
   }
+
+  // Direct one-side-only variantId check with identical element count and variants
+  const oneSideFrom = wholeGameFixture();
+  const oneSideTo = wholeGameFixture();
+  const shIdx = oneSideTo.hierarchy.elements.findIndex(e => e.id === 'spin-shadow');
+  oneSideTo.hierarchy.elements[shIdx] = {
+    id: 'spin-shadow', name: 'Spin shadow', kind: 'shadow', tint: '#081018',
+    assetId: 'host-shadow', variantId: 'host-shadow-land-1',
+  };
+  assert.equal(restorable(oneSideFrom, oneSideTo, sameJson), null, 'one-side variantId must not be restorable');
+  assert.throws(() => restoreScene(oneSideFrom, oneSideTo, sameJson, 'r', randomUUID), SceneConflict);
 
   // Verify DB compareRevision and restore refuse a stored non-restorable revision without mutating DB
   const badTarget = structuredClone(restored.scene);
@@ -393,16 +563,81 @@ void test('Row 5: backup and recovery preserve scenes with new parts and missing
   assert.ok(raw.length > 0);
 });
 
-void test('Existing scenes without new parts are stored byte-for-byte as before after edits', () => {
-  const before = BuiltScene.parse(layerScene());
-  const frozenBefore = FrozenBuiltScene.parse(layerScene());
-  const jsonBefore = JSON.stringify(frozenBefore);
+void test('Existing scenes without new parts are stored byte-for-byte in the database after every kind of edit, undo, and redo', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'existing-scene-bytes-'));
+  const db = openDatabase(join(dir, 'scenaria.sqlite'));
+  db.migrate(projectMigrations);
+  const ownerId = db.write(tx => insertAccount(tx, 'artist', 'unused'));
+  const { projectId, sceneId } = db.write(tx => createProject(tx, ownerId, { requestId: 'create', name: 'Existing' }).project);
+  db.migrate(appMigrations);
+  t.after(() => {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
 
-  // Edit and undo via restoreScene
-  const after = structuredClone(before);
-  after.revisionId = 'after-rev';
-  after.layouts.landscape.placements.foreground!.visible = false;
-  const { scene: back } = restoreScene(after, before, sameJson, 'restore-existing', () => before.revisionId);
-  assert.equal(JSON.stringify(back), jsonBefore);
-  assert.ok(FrozenBuiltScene.safeParse(back).success);
+  const before = FrozenBuiltScene.parse({ ...layerScene(), projectId, sceneId });
+  const store = artworkStore(db, join(dir, 'art'));
+  const seen = new Set<string>();
+  const altBg = { ...before.variants.find(v => v.id === 'scenery-1')!, id: 'scenery-2' };
+  for (const v of [...before.variants, altBg]) {
+    const files: { id: string; bytes: Buffer }[] = [{ id: v.id, bytes: await pngBytes(v.crop.output.width, v.crop.output.height) }];
+    if (v.sourceId !== v.id && !seen.has(v.sourceId)) {
+      seen.add(v.sourceId);
+      files.push({ id: v.sourceId, bytes: await pngBytes(v.crop.source.width, v.crop.source.height) });
+    }
+    if (v.maskId && !seen.has(v.maskId)) {
+      seen.add(v.maskId);
+      files.push({ id: v.maskId, bytes: await pngBytes(v.crop.output.width, v.crop.output.height, 1) });
+    }
+    await store.publish(projectId, {
+      variant: v, prompt: 'existing', provider: 'fixture', model: 'test',
+      workflow: { id: 'test', version: '1' }, settings: {}, references: [], derivatives: [],
+    }, files);
+  }
+  const { width, height } = before.layouts.landscape.size;
+  await store.publish(projectId, {
+    variant: {
+      id: 'mask-carrier', assetId: 'mask-carrier', sourceId: 'mask-carrier',
+      crop: { source: { width: 40, height: 80 }, region: { x: 0, y: 0, width: 40, height: 80 }, output: { width: 40, height: 80 } },
+      pivot: { x: 20, y: 40 },
+    },
+    prompt: 'mask', provider: 'fixture', model: 'test',
+    workflow: { id: 'test', version: '1' }, settings: {}, references: [], derivatives: [before.grid.maskId!],
+  }, [
+    { id: 'mask-carrier', bytes: await pngBytes(40, 80) },
+    { id: before.grid.maskId!, bytes: await pngBytes(width, height, 1) },
+  ]);
+
+  db.write((tx: Transaction) => {
+    tx.run('INSERT INTO scene_revisions(scene, id, document) VALUES (?, ?, ?)', sceneId, before.revisionId, JSON.stringify(before));
+  });
+  const scope = { ownerId, projectId };
+  let headRev = before.revisionId;
+  let seq = 0;
+
+  const checkStoredBytes = (label: string) => {
+    const raw = db.read(tx => String(tx.get('SELECT document FROM scene_revisions WHERE scene=? ORDER BY seq DESC LIMIT 1', sceneId)?.document));
+    const parsedByFrozen = FrozenBuiltScene.parse(JSON.parse(raw));
+    assert.equal(raw, JSON.stringify(parsedByFrozen), `${label}: stored JSON must match frozen schema serialization byte for byte`);
+  };
+
+  const runEdit = (label: string, target: string, edit: Edit) => {
+    const res = db.write(tx => editScene(tx, scope, { commandId: `ex-${++seq}`, expectedRevision: headRev, target, edit }));
+    headRev = res.scene.revisionId;
+    checkStoredBytes(`${label} apply`);
+    const undone = db.write(tx => editScene(tx, scope, { commandId: `ex-${++seq}`, expectedRevision: headRev, ...res.inverse! }));
+    headRev = undone.scene.revisionId;
+    checkStoredBytes(`${label} undo`);
+    const redone = db.write(tx => editScene(tx, scope, { commandId: `ex-${++seq}`, expectedRevision: headRev, ...undone.inverse! }));
+    headRev = redone.scene.revisionId;
+    checkStoredBytes(`${label} redo`);
+  };
+
+  runEdit('MoveElement', 'foreground', { type: 'MoveElement', position: { x: 170, y: 95 } });
+  runEdit('ResizeElement', 'frame', { type: 'ResizeElement', scaleX: 1.1 });
+  runEdit('SetVisibility', 'panel', { type: 'SetVisibility', visible: false });
+  runEdit('ReorderElement', 'frame', { type: 'ReorderElement', siblings: ['panel', 'reels', 'frame'] });
+  runEdit('SetGridOpening', 'reels', { type: 'SetGridOpening', opening: { x: 84, y: 44, width: 152, height: 92 } });
+  runEdit('SetPivot', 'scenery', { type: 'SetPivot', variantId: 'scenery-1', pivot: { x: 100, y: 60 } });
+  runEdit('SetLock', 'scenery', { type: 'SetLock', lock: 'layout' });
 });

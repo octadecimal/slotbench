@@ -174,11 +174,12 @@ export function showSplit(scene: BuiltScene, { maskId, layers }: SwapSplit): Swa
     const panel = name === 'frame' ? elements.findIndex(e => e.kind === 'panel') : -1;
     elements.splice(panel < 0 ? elements.length : panel, 0, element);
   }
-  const symbolVariantIds = new Set(
-    (scene.symbols ?? []).flatMap(s => s.shadow ? [s.variantId, s.shadow.variantId] : [s.variantId]),
+  const symbolAssets = new Set(
+    (scene.symbols ?? []).flatMap(s => s.shadow ? [s.assetId, s.shadow.assetId] : [s.assetId]),
   );
-  const symbolVariants = scene.variants.filter(v => symbolVariantIds.has(v.id));
-  scene.variants = [...splitVariants(layers), ...symbolVariants];
+  const seen = new Set<string>();
+  scene.variants = [...splitVariants(layers), ...scene.variants.filter(v => symbolAssets.has(v.assetId))]
+    .filter(v => !seen.has(v.id) && seen.add(v.id));
   scene.grid.maskId = maskId;
   return previous;
 }

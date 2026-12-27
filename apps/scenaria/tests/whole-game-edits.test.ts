@@ -129,15 +129,16 @@ function assertUnchanged(db: Db, projectId: string, sceneId: string, before: Ret
   assert.equal(after.jobs, before.jobs, `${label}: job queued`);
 }
 
-function expectNewPartsKept(before: BuiltScene, after: BuiltScene) {
-  assert.deepEqual(after.layouts.portrait, before.layouts.portrait);
-  assert.deepEqual(after.grid.symbolScale, before.grid.symbolScale);
-  assert.deepEqual(after.symbols, before.symbols);
-  assert.deepEqual(after.looks, before.looks);
-  assert.deepEqual(after.animation, before.animation);
+function expectNewPartsKept(before: BuiltScene, after: BuiltScene, label = 'parts') {
+  assert.deepEqual(after.layouts.portrait, before.layouts.portrait, `${label}: portrait`);
+  assert.deepEqual(after.grid.symbolScale, before.grid.symbolScale, `${label}: symbolScale`);
+  assert.deepEqual(after.symbols, before.symbols, `${label}: symbols`);
+  assert.deepEqual(after.looks, before.looks, `${label}: looks`);
+  assert.deepEqual(after.animation, before.animation, `${label}: animation`);
   assert.deepEqual(
     after.hierarchy.elements.filter(e => e.kind === 'overlay' || ('variantId' in e && (e.kind === 'shadow' || e.kind === 'glow'))),
     before.hierarchy.elements.filter(e => e.kind === 'overlay' || ('variantId' in e && (e.kind === 'shadow' || e.kind === 'glow'))),
+    `${label}: overlay/own-picture effects`,
   );
 }
 
@@ -153,35 +154,40 @@ void test('Row 1: landscape edits, undo, redo, rebase, and snapshot keep every n
     return res;
   };
 
-  // Move, resize, visibility, lock, grid opening
-  const moved = apply('logo', { type: 'MoveElement', position: { x: 150, y: 20 } });
-  assert.equal(moved.scene.layouts.landscape.placements.logo!.position.x, 150);
-  expectNewPartsKept(initial, moved.scene);
+  // Move, resize, visibility, lock, grid opening, effect, pivot, reorder — with undo & redo, comparing every new part after each step
+  const step = (label: string, target: string, edit: Edit, editsNewPart = false) => {
+    const beforeStep = head;
+    const applied = apply(target, edit);
+    if (!editsNewPart) expectNewPartsKept(beforeStep, applied.scene, `${label} (apply)`);
+    const undone = apply(applied.inverse!.target, applied.inverse!.edit, head.revisionId, applied.inverse!.expected);
+    expectNewPartsKept(beforeStep, undone.scene, `${label} (undo)`);
+    const redone = apply(undone.inverse!.target, undone.inverse!.edit, head.revisionId, undone.inverse!.expected);
+    if (!editsNewPart) expectNewPartsKept(beforeStep, redone.scene, `${label} (redo)`);
+    return redone;
+  };
 
-  const resized = apply('host', { type: 'ResizeElement', scaleX: 1.2 });
+  const moved = step('MoveElement', 'logo', { type: 'MoveElement', position: { x: 150, y: 20 } });
+  assert.equal(moved.scene.layouts.landscape.placements.logo!.position.x, 150);
+
+  const resized = step('ResizeElement', 'host', { type: 'ResizeElement', scaleX: 1.2 });
   assert.equal(resized.scene.layouts.landscape.placements.host!.scaleX, 1.2);
 
-  // Rebase MoveElement on spin over earlier unrelated edit (resized)
+  // Rebase MoveElement on spin over earlier unrelated edit (moved)
   const rebased = apply('spin', { type: 'MoveElement', position: { x: 240, y: 130 } }, moved.scene.revisionId);
   assert.equal(rebased.rebased, true);
+  expectNewPartsKept(initial, rebased.scene, 'rebase');
 
   // Valid reorder keeping overlay before reels (before locking frame)
-  const reordered = apply('frame', { type: 'ReorderElement', siblings: ['overlay', 'frame', 'reels', 'frame-shadow'] });
+  const reordered = step('ReorderElement', 'frame', { type: 'ReorderElement', siblings: ['overlay', 'frame', 'reels', 'frame-shadow'] });
   const reelsGroup = reordered.scene.hierarchy.elements.find(e => e.id === 'reels-group');
   assert.ok(reelsGroup && 'children' in reelsGroup);
   assert.deepEqual(reelsGroup.children, ['overlay', 'frame', 'reels', 'frame-shadow']);
 
-  apply('overlay', { type: 'SetVisibility', visible: false });
-  apply('frame', { type: 'SetLock', lock: 'layout' });
-  apply('reels', { type: 'SetGridOpening', opening: { x: 40, y: 20, width: 140, height: 100 } });
-  apply('frame-shadow', { type: 'AdjustEffect', opacity: 0.5, tint: '#203040' });
-  apply('overlay', { type: 'SetPivot', variantId: 'overlay-1', pivot: { x: 12, y: 14 } });
-
-  // Undo and redo of MoveElement keep all new parts
-  const undone = apply('logo', moved.inverse!.edit, head.revisionId, moved.inverse!.expected);
-  assert.equal(undone.scene.layouts.landscape.placements.logo!.position.x, initial.layouts.landscape.placements.logo!.position.x);
-  const redone = apply('logo', undone.inverse!.edit, head.revisionId, undone.inverse!.expected);
-  assert.equal(redone.scene.layouts.landscape.placements.logo!.position.x, 150);
+  step('SetVisibility', 'overlay', { type: 'SetVisibility', visible: false });
+  step('SetLock', 'frame', { type: 'SetLock', lock: 'layout' });
+  step('SetGridOpening', 'reels', { type: 'SetGridOpening', opening: { x: 40, y: 20, width: 140, height: 100 } });
+  step('AdjustEffect', 'frame-shadow', { type: 'AdjustEffect', opacity: 0.5, tint: '#203040' }, true);
+  step('SetPivot', 'overlay', { type: 'SetPivot', variantId: 'overlay-1', pivot: { x: 12, y: 14 } }, true);
 
   // Named snapshot
   const snap = db.write(tx => snapshot(tx, scope, { commandId: 'snap-1', expectedRevision: head.revisionId, name: 'v1' }));
@@ -362,6 +368,78 @@ void test('Row 2: changing a piece picture is refused for portrait/look pictures
   );
   assertUnchanged(withCastByProp.db, withCastByProp.project.projectId, withCastByProp.project.sceneId, beforeCastProp, 'prop with castBy glow');
 
+  // Three otherwise-eligible props (maskId, effects, stored files), each blocked by ONE protection alone:
+  // 1) portrait picture, 2) look picture, 3) castBy shadow
+  const singleRuleDb = await seedWholeGameDb(t, scene => {
+    delete scene.grid.maskId;
+    const spinBase = scene.variants.find(v => v.id === 'spin-1')!;
+    const mkProp = (id: string) => {
+      const vId = `${id}-v1`;
+      const altId = `${id}-alt`;
+      scene.variants.push(
+        { ...spinBase, id: vId, assetId: id, sourceId: `${id}-src`, maskId: `${id}-mask`, effects: { shadow: `${id}-sh`, glow: `${id}-gl` } },
+        { ...spinBase, id: altId, assetId: id, sourceId: `${id}-src`, maskId: `${id}-mask`, effects: { shadow: `${id}-sh`, glow: `${id}-gl` } },
+      );
+      scene.hierarchy.roots.push(id);
+      scene.hierarchy.elements.push(
+        { id, name: id, kind: 'prop', assetId: id, variantId: vId, children: [`${id}-art`, `${id}-s`, `${id}-g`] },
+        { id: `${id}-art`, name: `${id} art`, kind: 'artwork' },
+        { id: `${id}-s`, name: `${id} shadow`, kind: 'shadow', tint: '#000000' },
+        { id: `${id}-g`, name: `${id} glow`, kind: 'glow', tint: '#ffffff' },
+      );
+      for (const pid of [id, `${id}-art`, `${id}-s`, `${id}-g`]) {
+        scene.layouts.landscape.placements[pid] = structuredClone(scene.layouts.landscape.placements['spin']!);
+        scene.layouts.portrait!.placements[pid] = structuredClone(scene.layouts.portrait!.placements['spin']!);
+      }
+      return { vId, altId };
+    };
+    const pPort = mkProp('prop-portrait');
+    scene.layouts.portrait!.pictures!['prop-portrait'] = pPort.altId;
+    const pLook = mkProp('prop-look');
+    scene.looks![0]!.pictures!['prop-look'] = pLook.altId;
+    mkProp('prop-castby');
+    const shBase = scene.variants.find(v => v.id === 'frame-shadow-1')!;
+    scene.variants.push({ ...shBase, id: 'prop-castby-own-sh-1', assetId: 'prop-castby-own-sh' });
+    scene.hierarchy.roots.push('prop-castby-own-sh');
+    scene.hierarchy.elements.push({
+      id: 'prop-castby-own-sh', name: 'Cast shadow', kind: 'shadow', tint: '#000000',
+      assetId: 'prop-castby-own-sh', variantId: 'prop-castby-own-sh-1', castBy: 'prop-castby',
+    });
+    scene.layouts.landscape.placements['prop-castby-own-sh'] = structuredClone(scene.layouts.landscape.placements['spin']!);
+    scene.layouts.portrait!.placements['prop-castby-own-sh'] = structuredClone(scene.layouts.portrait!.placements['spin']!);
+  });
+
+  const singleEligible = singleRuleDb.db.read(tx => comparisonReadiness(tx, singleRuleDb.scope, 'material')).eligible.map(e => e.elementId);
+  assert.deepEqual(singleEligible, ['spin'], 'only spin is eligible; portrait, look, and castBy props are excluded');
+  for (const propId of ['prop-portrait', 'prop-look', 'prop-castby'] as const) {
+    const beforeSingle = dbState(singleRuleDb.db, singleRuleDb.project.projectId, singleRuleDb.project.sceneId);
+    assert.throws(
+      () => singleRuleDb.db.write(tx => requestComparison(tx, singleRuleDb.scope, {
+        actionId: `cmp-${propId}`, revisionId: singleRuleDb.initial.revisionId, elementId: propId,
+        variantId: `${propId}-v1`, prompt: 'gold', intent: 'material',
+      }, 'material')),
+      Error,
+      `requestComparison refused for ${propId}`,
+    );
+    assert.throws(
+      () => singleRuleDb.db.write(tx => requestRefinement(tx, singleRuleDb.scope, {
+        requestId: `ref-${propId}`,
+        payload: { kind: 'refine', revisionId: singleRuleDb.initial.revisionId, elementId: propId, variantId: `${propId}-v1`, change: { kind: 'prompt', prompt: 'gold' } },
+      })),
+      Error,
+      `requestRefinement refused for ${propId}`,
+    );
+    assert.throws(
+      () => singleRuleDb.db.write(tx => editScene(tx, singleRuleDb.scope, {
+        commandId: `sel-${propId}`, expectedRevision: singleRuleDb.initial.revisionId, target: propId,
+        edit: { type: 'SelectVariant', variantId: `${propId}-alt` },
+      })),
+      RevisionConflict,
+      `SelectVariant refused for ${propId}`,
+    );
+    assertUnchanged(singleRuleDb.db, singleRuleDb.project.projectId, singleRuleDb.project.sceneId, beforeSingle, propId);
+  }
+
   // Verify frozen schema refuses whole-game.json
   assert.equal(FrozenBuiltScene.safeParse(wholeGameFixture()).success, false);
 });
@@ -377,9 +455,12 @@ void test('Row 3: SwapSplit and splitAgain keep symbols and animation, and refus
     assert.ok(await f.turn());
   }
 
-  // Add 4 symbols (with their variants) and an animation to the current scene
+  // Add 4 symbols (with their variants), plus an extra unused symbol variant (disk-night) and a shared-variant symbol
   const wg = wholeGameFixture();
-  const symbolVariants = wg.variants.filter(v => wg.symbols!.some(s => s.variantId === v.id || s.shadow?.variantId === v.id));
+  const baseSymVariants = wg.variants.filter(v => wg.symbols!.some(s => s.variantId === v.id || s.shadow?.variantId === v.id));
+  const diskVar = baseSymVariants.find(v => v.id === wg.symbols![0]!.variantId)!;
+  const diskNight = { ...diskVar, id: 'disk-night' };
+  const symbolVariants = [...baseSymVariants.filter(v => v.assetId !== wg.symbols![1]!.assetId), diskNight];
   const store = f.store;
   for (const v of symbolVariants) {
     const files: { id: string; bytes: Buffer }[] = [{ id: v.id, bytes: await pngBytes(v.crop.output.width, v.crop.output.height) }];
@@ -400,12 +481,16 @@ void test('Row 3: SwapSplit and splitAgain keep symbols and animation, and refus
 
   const baseScene = f.db.read(tx => openScene(tx, scope)).scene;
   assert.equal(baseScene.state, 'built');
+  const sharedLayerVariant = baseScene.variants[0]!;
+  const symbolsWithShared = structuredClone(wg.symbols!);
+  symbolsWithShared[1]!.assetId = sharedLayerVariant.assetId;
+  symbolsWithShared[1]!.variantId = sharedLayerVariant.id;
   const withSymbolsAndAnim: BuiltScene = {
     ...baseScene,
     revisionId: 'with-sym-anim',
     variants: [...baseScene.variants, ...symbolVariants],
-    symbols: wg.symbols,
-    animation: wg.animation,
+    symbols: symbolsWithShared,
+    animation: { ...wg.animation!, pictures: [...wg.animation!.pictures, diskNight.id] },
   };
   f.db.write(tx => {
     tx.run('INSERT INTO scene_revisions(scene, id, document) VALUES (?, ?, ?)',
@@ -438,18 +523,21 @@ void test('Row 3: SwapSplit and splitAgain keep symbols and animation, and refus
   const swapped = f.db.write(tx => editScene(tx, scope, {
     commandId: 'swap-1', expectedRevision: withSymbolsAndAnim.revisionId, target: 'reels', edit: swapEdit,
   }));
-  assert.deepEqual(swapped.scene.symbols, wg.symbols);
-  assert.deepEqual(swapped.scene.animation, wg.animation);
+  assert.deepEqual(swapped.scene.symbols, symbolsWithShared);
+  assert.deepEqual(swapped.scene.animation, withSymbolsAndAnim.animation);
   for (const sv of symbolVariants) {
     assert.ok(swapped.scene.variants.some(v => v.id === sv.id), `kept symbol variant ${sv.id}`);
   }
+  assert.equal(new Set(swapped.scene.variants.map(v => v.id)).size, swapped.scene.variants.length, 'no duplicate variants');
 
   // Swap back via undo
   const swappedBack = f.db.write(tx => editScene(tx, scope, {
     commandId: 'swap-back', expectedRevision: swapped.scene.revisionId, ...swapped.inverse!,
   }));
-  assert.deepEqual(swappedBack.scene.symbols, wg.symbols);
-  assert.deepEqual(swappedBack.scene.animation, wg.animation);
+  assert.deepEqual(swappedBack.scene.symbols, symbolsWithShared);
+  assert.deepEqual(swappedBack.scene.animation, withSymbolsAndAnim.animation);
+  assert.ok(swappedBack.scene.variants.some(v => v.id === diskNight.id), 'kept disk-night after undo');
+  assert.equal(new Set(swappedBack.scene.variants.map(v => v.id)).size, swappedBack.scene.variants.length, 'no duplicate variants after undo');
 
   // Refusals for SwapSplit and splitAgain: portrait, look, overlay, own-picture shadow/glow, prop
   const refusalVariants: Array<[string, (s: BuiltScene) => BuiltScene]> = [
