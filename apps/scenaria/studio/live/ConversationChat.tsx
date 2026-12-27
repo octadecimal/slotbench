@@ -80,6 +80,7 @@ export function useConversationChat({ conversation, reader, selected, select, re
   const [away, setAway] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const timeline = useRef<HTMLDivElement>(null);
+  const results = useRef<HTMLElement>(null);
   const position = useRef<{ key: string; offset: number } | undefined>(undefined);
   const following = useRef(true);
   const explicitLayout = useRef(false);
@@ -179,7 +180,10 @@ export function useConversationChat({ conversation, reader, selected, select, re
       scroll.scrollTop = scroll.scrollHeight;
     } else if (target) {
       revealAnchor(target);
-      (target.querySelector<HTMLElement>('button:not(:disabled)') ?? target).focus({ preventScroll: true });
+      const control = target.querySelector<HTMLElement>('button:not(:disabled)');
+      (control ?? target).focus({ preventScroll: true });
+      // In a short window the control can be lower than the part of the card that fits.
+      if (control) scroll.scrollTop += Math.max(0, control.getBoundingClientRect().bottom + 8 - scroll.getBoundingClientRect().bottom);
     } else if (newTail && following.current && !explicitLayout.current) {
       const pair = newComparison && findAnchor(newComparison.key);
       if (pair) revealAnchor(pair);
@@ -196,6 +200,11 @@ export function useConversationChat({ conversation, reader, selected, select, re
       following.current = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 24;
     }
     recordScroll(scroll);
+    // The whole panel scrolls in a short window. Bring the messages into it, with Find above them.
+    const pane = scroll.parentElement;
+    if (pane && (destination === 'latest' || target)) {
+      pane.scrollTop += scroll.getBoundingClientRect().bottom - pane.getBoundingClientRect().bottom;
+    }
     if (destination) setDestination(undefined);
   });
   useEffect(() => {
@@ -299,6 +308,10 @@ export function useConversationChat({ conversation, reader, selected, select, re
           pair: conversation.comparisons.get(row.entry.comparisonId ?? '') }] : []),
   ].filter(hit => hit.text.toLowerCase().includes(needle)) : [];
   const entryCount = conversation.entries.length + earlier.length;
+  const showing = finding && !!needle;
+  useLayoutEffect(() => {
+    if (showing) results.current?.scrollIntoView({ block: 'nearest' });
+  }, [showing, hits.length]);
   return {
     revealComparison: (pair: ConversationComparison, jobId?: string) =>
       reveal(jobId ? 'method:' + jobId : pair.key, pair, false),
@@ -340,7 +353,7 @@ export function useConversationChat({ conversation, reader, selected, select, re
         </label>
         <div className={segmentedClassName('conversation-filters')} role="group" aria-label="Show">{filters.map(name =>
           <button key={name} type="button" aria-pressed={filter === name} onClick={() => setFilter(name)}>{name}</button>)}</div>
-        {finding && needle && <section className="conversation-results" aria-label="Find results">
+        {showing && <section ref={results} className="conversation-results" aria-label="Find results">
           <h3>{hits.length ? hits.length + (hits.length === 1 ? ' match in Chat' : ' matches in Chat') : 'No loaded matches'}</h3>
           {hits.slice(0, 8).map(hit => <button key={hit.key} {...tour('hit')} onClick={() => reveal(hit.key, hit.pair)}>
             {hit.pair ? thumbnail(hit.pair) : <WorkbenchIcon name="Chat" small />}
@@ -353,7 +366,7 @@ export function useConversationChat({ conversation, reader, selected, select, re
       </div>
     </>,
     timeline: <div ref={timeline} className="conversation-timeline">
-      <HistoryControls reader={reader} hideEarlier={finding && !!needle} earlierFallback={earlierFallback} />
+      <HistoryControls reader={reader} hideEarlier={showing} earlierFallback={earlierFallback} />
       {earlier.length > 0 && <section className="conversation-phase" hidden={filter === 'Issues' && !earlier.some(pair => attention(pair).length)}>
         <h3>Earlier comparisons</h3>
         {earlier.map(pair => <div key={pair.key} hidden={filter === 'Issues' && !attention(pair).length}>{comparison(pair)}</div>)}
