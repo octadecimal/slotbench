@@ -477,7 +477,7 @@ Rules:
 - **Status:** authorized on Dec 27, 2026
 - **Merge:** on green
 - **Depends on:** shared-scene-format/3, shared-scene-format/4, scenaria-shared-ui/3, scenaria-shared-ui/4
-- **Touches:** `apps/scenaria/studio/scene/**`, `apps/scenaria/studio/live/**`, `apps/scenaria/tests/browser/whole-game-editor.spec.ts`
+- **Touches:** `apps/scenaria/studio/scene/**`, `apps/scenaria/studio/live/**`, `apps/scenaria/tests/whole-game-preview.ts`, `apps/scenaria/tests/browser/whole-game-editor.spec.ts`
 
 **Outcome** Today's editor opens a whole game without hiding, breaking or offering anything wrong. **Changes for members** None on today's scenes.
 

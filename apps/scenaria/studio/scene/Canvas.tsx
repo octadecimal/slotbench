@@ -142,7 +142,8 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
     }
   }, [drag, editable, scene, selected, error]);
   const display = drag?.change ? {
-    ...scene, layouts: { landscape: { ...layout, placements: { ...layout.placements, [drag.target]: drag.pose } } },
+    ...scene,
+    layouts: { ...scene.layouts, landscape: { ...layout, placements: { ...layout.placements, [drag.target]: drag.pose } } },
   } : scene;
   const isolate = solo && !before && layout.placements[selected] ? selected : undefined;
   useEffect(() => {
@@ -188,7 +189,7 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
     };
     paint.current();
   }, [renderer, display, isolate, before, split, artwork, inspection, still]);
-  useSpin({ turn, paint, spinning, still, length: reelLength(scene.grid) });
+  useSpin({ turn, paint, spinning, still, length: reelLength(scene.grid, scene.symbols) });
 
   function point(event: { clientX: number; clientY: number }) {
     const rect = host.current!.getBoundingClientRect();

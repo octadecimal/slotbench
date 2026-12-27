@@ -69,7 +69,7 @@ function Boards({ scenes, artwork, spinning, onDraw }: {
     paint.current();
   }, [renderers, scenes, artwork, onDraw]);
   useEffect(() => () => onDraw(undefined), [onDraw]);
-  useSpin({ turn, paint, spinning, length: reelLength(scenes[0]!.scene.grid) });
+  useSpin({ turn, paint, spinning, length: reelLength(scenes[0]!.scene.grid, scenes[0]!.scene.symbols) });
   return <div className="split-boards">
     {scenes.map(({ label }, i) => <figure key={i} aria-label={label}>
       <figcaption>{label}</figcaption>

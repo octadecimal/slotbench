@@ -4,12 +4,14 @@ import { JobControl, SubmitRefinement, SubmitRepair, type ComparisonReceipt,
 import { JobHttpError } from '../../../../libs/scenaria/job-client/index.ts';
 import { planRefinementRoute, workflowMethodLabel } from '../../../../libs/scenaria/refinements/routing.ts';
 import { sceneView } from '../../../../libs/scenaria/renderer/index.ts';
+import { canChangePicture } from '../../../../libs/scenaria/scene/index.ts';
 import { Button, Chip, SelectField, segmentedClassName, TextAreaField } from '../../../../libs/scenaria/ui/index.tsx';
 import { controlJob, GenerationReady, JobStatus, useChatHistory, type IssueEntry } from '../home/Jobs.tsx';
 import { denied, type Session } from '../home/http.ts';
 import { BuildRefused } from '../concept/plan.ts';
 import type { SceneController } from '../scene/controller.ts';
 import type { Inspection } from '../scene/Canvas.tsx';
+import { pictureProtectionReason } from '../scene/protection.ts';
 import { SceneEditor } from '../scene/SceneEditor.tsx';
 import { Candidate, inspect, type Mark } from './inspection.tsx';
 import { Blocked, endedWithoutResult } from './Blocked.tsx';
@@ -99,9 +101,11 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
   const { scene } = controller;
   const element = scene.hierarchy.elements.find(e => e.id === selected);
   const variant = element && 'variantId' in element ? scene.variants.find(v => v.id === element.variantId) : undefined;
+  const canRedesign = canChangePicture(scene, selected);
+  const protectionReason = pictureProtectionReason(scene, selected);
   // The layers of a split concept agree only with each other, so none is painted again alone.
   const repaintable = element && 'variantId' in element && element.kind !== 'foreground' && element.kind !== 'panel'
-    && !(scene.grid.maskId && element.kind !== 'prop') ? element : undefined;
+    && canRedesign ? element : undefined;
   const draft = prompts.get(selected);
   const prompt = draft?.text ?? '';
   const concept = conceptId ?? scene.variants.find(v => v.assetId === variant?.assetId)?.sourceId
@@ -164,11 +168,11 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
     },
   });
   // Room is measured on the prop's outline. Skip it until a request asks for a shape change.
-  const roomKey = variant && element?.kind === 'prop' ? scene.revisionId + ':' + variant.id : '';
+  const roomKey = variant && element?.kind === 'prop' && canRedesign ? scene.revisionId + ':' + variant.id : '';
   const room = useMemo(() => roomKey ? drawingRoom(scene, selected, document.artwork()) : undefined,
     // The revision and variant identify the scene, selection and artwork.
     [roomKey]);
-  const saved = variant && element?.kind === 'prop' && !shape.step
+  const saved = variant && element?.kind === 'prop' && canRedesign && !shape.step
     ? savedDrawing(document.drawings, selected, variant.id, room?.room) : undefined;
   const groups = snapshot.comparisons ?? [];
   const selectedGroups = groups.filter(group => group.request.elementId === selected);
@@ -181,7 +185,7 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
   const displayedGroup = redesign?.group ?? selectedGroups.find(group => group.request.actionId === savedGroup) ?? ownGroup;
   const confirmed = unconfirmed && groups.some(group => group.request.actionId === unconfirmed.actionId);
   const unverified = confirmed ? undefined : unconfirmed;
-  const eligible = advertisement?.eligible.some(target => target.revisionId === scene.revisionId
+  const eligible = canRedesign && advertisement?.eligible.some(target => target.revisionId === scene.revisionId
     && target.elementId === selected && target.variantId === variant?.id);
   const material = advertisement?.intent === 'material';
   const pairsSettled = snapshot.jobs.every(job => !job.comparisonId ||
@@ -325,6 +329,10 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
 
   async function submitComparison(text: string, replay?: SubmitComparison) {
     if (posting.current || !ready || signal.aborted || !variant || !text.trim()) return;
+    if (!canChangePicture(scene, selected)) {
+      fail(pictureProtectionReason(scene, selected) ?? 'This piece can’t be redesigned on its own.');
+      return;
+    }
     if (replay && (replay.elementId !== selected || replay.variantId !== variant.id)) return;
     const token = generation.current;
     const revisionId = scene.revisionId;
@@ -482,6 +490,10 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
     if (window.document.activeElement === window.document.body) pairView.current?.querySelector('button')?.focus();
   }, [drawnOpen]);
   function draw(elementId: string, text: string, drawing?: ShapeDrawing, run = false) {
+    if (!canChangePicture(scene, elementId)) {
+      fail(pictureProtectionReason(scene, elementId) ?? 'This piece can’t be redesigned on its own.');
+      return;
+    }
     // A prop being painted shows that run with its own drawing. No other drawing opens under it.
     const running = painting.get(elementId);
     if (running) {
@@ -858,7 +870,7 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
       {item && pair && <>
         <p className="shape-warning">The whole prop was painted again. Check the details away from your drawing before you apply.</p>
         {/* Painting from a drawing needs the local generator. */}
-        {!account.generationDisabled && account.localMaterialRouting && <>
+        {!account.generationDisabled && account.localMaterialRouting && canRedesign && <>
           <Button disabled={!ready || pending || !!outdated || item.current !== item.variantId || !room || painting.has(selected)}
             onClick={() => draw(selected, pair.prompt, pair.drawing, true)}>Try again</Button>
           <p className="shape-quiet">Paints the same drawing again. Each try comes out a little different.</p>
@@ -928,7 +940,7 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
           kind: 'retryElement', issueId: flag.issueId, elementId: selected, strategy: strategies.get(flag.issueId) || undefined,
         }); }}>Retry element</Button>}
       </div>)}
-      {!account.generationDisabled && element?.kind === 'prop' && variant.maskId && <Button {...tour('refine')} disabled={pending} onClick={() =>
+      {!account.generationDisabled && element?.kind === 'prop' && variant.maskId && canRedesign && <Button {...tour('refine')} disabled={pending} onClick={() =>
         { void show(selected, async () => {
           await document.image(variant.sourceId, variant.crop.source);
           return { kind: 'mask', id: variant.id, marks: [] };
@@ -1048,7 +1060,7 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
         <p>{painting.has(shape.step.elementId) ? 'Working on ' + shape.step.name + '.'
           : 'Drawing a change. Finish or close it in the Inspector to write a new prompt.'}</p>
       </div> : !inspection && !account.generationDisabled && <div {...tour('composer')} className="conversation-composer">
-      {!account.generationDisabled && element?.kind === 'prop' && variant && !inspection && (() => {
+      {!account.generationDisabled && element?.kind === 'prop' && variant && canRedesign && !inspection && (() => {
         // Without the local worker only a shape request is named, to say why it falls back.
         const planned = prompt.trim() ? planRefinementRoute(prompt, element.name, variant, !!account.localMaterialRouting, !!room) : undefined;
         const fallback = planned?.kind === 'default' && (planned.reason === 'shape-hosted' || planned.reason === 'shape-room');
@@ -1102,7 +1114,8 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
         </div>}
       </>;
       })()}
-        {!account.generationDisabled && element?.kind !== 'prop' && !edge && <p>{scene.hierarchy.elements.some(e => e.kind === 'prop')
+        {!account.generationDisabled && !canRedesign && protectionReason && !edge ? <p>{protectionReason}</p>
+          : !account.generationDisabled && element?.kind !== 'prop' && !edge && <p>{scene.hierarchy.elements.some(e => e.kind === 'prop')
           ? 'Select a prop to refine it.' : splits.known ? `Select the Foreground${scene.hierarchy.elements.some(e => e.kind === 'frame')
             ? ', the Frame' : ''} or Runtime reels to refine its edge.${loadMethods ? ` Local fill paints hidden areas of ${(['background', 'panel', 'frame'] as const)
             .filter(kind => scene.hierarchy.elements.some(e => e.kind === kind)).map(kind => 'the ' + repairLayerText[kind]).join(', ').replace(/, (?=[^,]*$)/, ' and ')}.` : ''}` : 'This scene has no props to refine.'}</p>}
