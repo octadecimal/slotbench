@@ -740,7 +740,11 @@ button {
   }
 }
 
-.ui-field-error:empty {
+/* Once shown, the message keeps its place while its text is announced again. */
+.ui-field-error.shown {
+  min-height: 20px;
+}
+.ui-field-error:empty:not(.shown) {
   position: absolute;
   width: 1px;
   height: 1px;

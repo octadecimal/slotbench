@@ -110,26 +110,45 @@ test("sign-in clears the password, repeats the notice, and leaves no data behind
   await page.waitForLoadState("networkidle");
   const url = page.url();
   const requests: string[] = [];
+  const messages: string[] = [];
   page.on("request", (request) => requests.push(request.url()));
+  page.on("console", (message) => messages.push(message.text()));
+  // Record each change, because a repeated message looks the same afterwards.
+  await page.evaluate(() => {
+    const line = document.querySelector("#login-error")!;
+    new MutationObserver(() => {
+      const seen = line.getAttribute("data-seen") ?? "";
+      line.setAttribute("data-seen", `${seen}${line.textContent || "-"}|`);
+    }).observe(line, { childList: true });
+  });
   const user = page.getByLabel("Username");
   const password = page.getByLabel("Password");
   const button = page.getByRole("button", { name: "Sign in", exact: true });
   for (const filled of [true, false]) {
-    for (const enter of [false, true]) {
+    for (const control of [button, user, password]) {
       await user.fill(filled ? "test" : "");
       await password.fill(filled ? "test" : "");
-      const clearedNotice = page.getByRole("alert");
-      if (enter) await password.press("Enter");
-      else await button.click();
-      await expect(clearedNotice).toHaveText(notice);
+      const line = page.getByRole("alert");
+      await line.evaluate((node) => node.removeAttribute("data-seen"));
+      const repeated = (await line.textContent()) !== "";
+      const top = (await button.boundingBox())?.y;
+      if (control === button) await button.click();
+      else await control.press("Enter");
+      if (repeated) expect((await button.boundingBox())?.y).toBe(top);
+      await expect(line).toHaveAttribute(
+        "data-seen",
+        repeated ? `-|${notice}|` : `${notice}|`,
+      );
+      await expect(line).toHaveText(notice);
       await expect(password).toHaveValue("");
       await expect(password).not.toHaveAttribute("aria-invalid", "true");
       await expect(button).toBeEnabled();
-      await expect(enter ? password : button).toBeFocused();
+      await expect(control).toBeFocused();
       expect(page.url()).toBe(url);
     }
   }
   expect(requests).toEqual([]);
+  expect(messages).toEqual([]);
   expect(await context.cookies()).toEqual([]);
   expect(
     await page.evaluate(async () => ({
@@ -147,6 +166,9 @@ test("a failed script leaves a still first scene and no submit path", async ({
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await expect(page.locator(".car-slide.on")).toHaveCount(1);
+  await expect(
+    page.getByRole("button", { name: "Play carousel" }),
+  ).toBeDisabled();
   const url = page.url();
   const requests: string[] = [];
   page.on("request", (request) => requests.push(request.url()));
@@ -213,6 +235,38 @@ test("rotates, wraps, pauses, and supports keyboard and reduced motion", async (
   await expect(
     page.getByRole("button", { name: "Sign in", exact: true }),
   ).toHaveCSS("transition-duration", "0s");
+
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await expect(
+    page.getByRole("button", { name: "Pause carousel" }),
+  ).toBeEnabled();
+  await page.locator("h1").click();
+  await page.clock.runFor(5200);
+  await expect(selected(page)).toHaveAttribute("id", "car-tab-1");
+});
+
+test("waits while its browser tab is hidden and replays the slide on return", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await page.goto("/");
+  await page.clock.runFor(4000);
+  const setHidden = (hidden: boolean) =>
+    page.evaluate((value) => {
+      Object.defineProperty(document, "hidden", {
+        configurable: true,
+        value,
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, hidden);
+  await setHidden(true);
+  await page.clock.runFor(20000);
+  await expect(selected(page)).toHaveAttribute("id", "car-tab-0");
+  await setHidden(false);
+  await page.clock.runFor(5000);
+  await expect(selected(page)).toHaveAttribute("id", "car-tab-0");
+  await page.clock.runFor(200);
+  await expect(selected(page)).toHaveAttribute("id", "car-tab-1");
 });
 
 test("keeps the leaving animation running, resets it when hidden, and drops a displaced slide", async ({

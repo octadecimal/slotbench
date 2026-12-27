@@ -12,6 +12,7 @@ function announceSignInNotice() {
   clearTimeout(announcement);
   announcement = window.setTimeout(() => {
     notice.textContent = SIGN_IN_NOTICE;
+    notice.classList.add("shown");
   }, 50);
 }
 
