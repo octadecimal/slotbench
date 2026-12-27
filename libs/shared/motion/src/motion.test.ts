@@ -115,18 +115,15 @@ describe("motion files", () => {
     const input = document();
     const [body, sleeve] = input.rigs[0]!.parts;
     const effects = { shadow: "packed-shadow", glow: "packed-glow" };
-    Object.assign(body!, {
-      pictureId: "packed",
-      pictureRegion: { x: 0, y: 0, width: 20, height: 20 },
-      effects,
-    });
-    Object.assign(sleeve!, {
-      pictureId: "packed",
-      pictureRegion: { x: 20, y: 0, width: 4, height: 4 },
-      effects,
-    });
+    const size = { width: 24, height: 20 };
+    const bodyPacked = { size, region: { x: 0, y: 0, width: 20, height: 20 } };
+    const sleevePacked = { size, region: { x: 20, y: 0, width: 4, height: 4 } };
+    input.rigs[0]!.parts = [
+      { ...body!, pictureId: "packed", packed: bodyPacked, effects },
+      { ...sleeve!, pictureId: "packed", packed: sleevePacked, effects },
+    ];
     const parsed = readMotion(JSON.stringify(input));
-    expect(parsed.rigs[0]?.parts).toEqual([body, sleeve]);
+    expect(parsed.rigs[0]?.parts).toEqual(input.rigs[0]?.parts);
     expect(problems(parsed)).toEqual([]);
     expect(
       momentAt(parsed, bend, 500)?.parts.map(({ points }) => points[0]),
@@ -134,6 +131,33 @@ describe("motion files", () => {
       [3, 3],
       [2, 4],
     ]);
+
+    const rig = input.rigs[0]!;
+    const [back, cut] = rig.parts;
+    for (const invalid of [
+      { region: sleevePacked.region },
+      { size },
+      { size, region: { ...sleevePacked.region, x: 21 } },
+      { size, region: { ...sleevePacked.region, y: 17 } },
+    ]) {
+      expect(() =>
+        readMotion({
+          ...input,
+          rigs: [{ ...rig, parts: [back, { ...cut, packed: invalid }] }],
+        }),
+      ).toThrow();
+    }
+  });
+
+  it("round-trips a bone tip without changing the calculated pose", () => {
+    const input = document();
+    const expected = momentAt(input, bend, 500);
+    expect(expected).toBeDefined();
+    const tip = { x: 7, y: 3 };
+    input.rigs[0]!.bones[0]!.tip = tip;
+    const parsed = readMotion(JSON.stringify(input));
+    expect(parsed.rigs[0]?.bones[0]?.tip).toEqual(tip);
+    expect(momentAt(parsed, parsed.clips[0]!, 500)).toEqual(expected);
   });
 
   it("rejects strengths outside the inclusive zero-to-two range", () => {
@@ -146,17 +170,23 @@ describe("motion files", () => {
     }
   });
 
-  it("trims names and flags duplicate clip names on the same subject", () => {
+  it("reports duplicate clip IDs and trimmed names while playing the supplied clip", () => {
     const input = document();
     input.rigs[0]!.bones[0]!.name = "  Right arm ";
-    input.clips.push({ ...bend, id: "duplicate", name: " bend " });
+    input.clips.push({ ...bend, name: " bend ", whole: track(pose(10)) });
     const parsed = readMotion(input);
     expect(parsed.rigs[0]?.bones[0]?.name).toBe("Right arm");
     expect(parsed.clips.at(-1)?.name).toBe("bend");
     expect(problems(input).map(({ code }) => code)).toEqual([
+      "duplicate-clip",
       "duplicate-clip-name",
     ]);
-    expect(momentAt(parsed, bend, 500)).toBeUndefined();
+    expect(
+      momentAt(parsed, parsed.clips[0]!, 500)?.parts[0]?.points[0],
+    ).toEqual([3, 3]);
+    expect(
+      momentAt(parsed, parsed.clips.at(-1)!, 500)?.parts[0]?.points[0],
+    ).toEqual([13, 3]);
   });
 
   it.each([
@@ -391,10 +421,19 @@ describe("momentAt", () => {
       whole: track(pose(), pose(16)),
     };
     expect(pointAt({ ...moving, length: 800 }, 1600)).toEqual([20, 2]);
+    for (const time of [1100, 1600]) {
+      expect(pointAt({ ...moving, length: 900 }, time)).toEqual([20, 2]);
+    }
     expect(pointAt(moving, 1200)).toEqual([20, 2]);
     const restored = { ...moving, length: 1400 };
     expect(pointAt(restored, 1600)).toEqual(pointAt(restored, 1100));
     expect(restored.loop).toEqual({ start: 1100, end: 1600 });
+  });
+
+  it("scales displacement at half and double strength", () => {
+    const moving = { ...clip("strength"), whole: track(pose(8)) };
+    expect(pointAt({ ...moving, strength: 0.5 }, 500)).toEqual([8, 2]);
+    expect(pointAt({ ...moving, strength: 2 }, 500)).toEqual([20, 2]);
   });
 
   it("advances both movements at three blend moments", () => {

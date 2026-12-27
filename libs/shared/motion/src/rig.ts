@@ -1,4 +1,11 @@
-import { Id, Point, Region, VariantRef } from "@slotbench/scene";
+import {
+  contains,
+  Dimensions,
+  Id,
+  Point,
+  Region,
+  VariantRef,
+} from "@slotbench/scene";
 import { z } from "zod";
 
 export const RigTarget = z.strictObject({
@@ -12,15 +19,23 @@ const bone = z.strictObject({
   name: z.string().trim().min(1),
   parentId: Id.optional(),
   joint: Point,
+  tip: Point.optional(),
 });
 
 const weight = z.tuple([Id, z.number().min(0).max(1)]);
 const vertex = z.tuple([z.number(), z.number(), z.array(weight).min(1).max(4)]);
+// Original pixel coordinates are shared by the artwork, shadow and glow.
+const packed = z
+  .strictObject({ size: Dimensions, region: Region })
+  .refine(({ size, region }) => contains(size, region), {
+    path: ["region"],
+    message: "Region exceeds packed picture dimensions",
+  });
 const part = z.strictObject({
   id: Id,
   pictureId: Id,
   region: Region, // cut picture's placement in the variant's output pixels
-  pictureRegion: Region.optional(), // same source rectangle in artwork and effect pictures
+  packed: packed.optional(),
   effects: z.strictObject({ shadow: Id, glow: Id }).optional(),
   mesh: z.strictObject({
     vertices: z.array(vertex).min(3),

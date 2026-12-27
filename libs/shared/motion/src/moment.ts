@@ -120,13 +120,7 @@ export function momentAt(
   if (
     bones.length !== rig.bones.length ||
     !validTracks(clip, boneIds) ||
-    new Set(rig.parts.map(({ id }) => id)).size !== rig.parts.length ||
-    motion.clips.filter(({ id }) => id === clip.id).length > 1 ||
-    motion.clips.filter(
-      (other) =>
-        targetKey(other.target) === target &&
-        other.name.trim() === clip.name.trim(),
-    ).length > 1
+    new Set(rig.parts.map(({ id }) => id)).size !== rig.parts.length
   ) {
     return undefined;
   }
