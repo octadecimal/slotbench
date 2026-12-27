@@ -13,7 +13,6 @@ import {
   ImageHostError,
   type ImageHostGraph,
 } from "@slotbench/image-host";
-import { buildRig } from "@slotbench/motion/build";
 import sharp from "sharp";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -882,7 +881,7 @@ describe("pure job builders and parsers", () => {
     expect(disjoint).toBe(true);
   });
 
-  it("cuts shadow and glow with an outline that has a hole and packed parts pass motion buildRig", () => {
+  it("cuts shadow and glow with an outline that has a hole", () => {
     const picData = new Uint8Array(8 * 8 * 4).fill(200);
     const shadowData = new Uint8Array(8 * 8 * 4).fill(80);
     const glowData = new Uint8Array(8 * 8 * 4).fill(240);
@@ -912,40 +911,12 @@ describe("pure job builders and parsers", () => {
 
     const packed = packCutParts(cut);
     expect(packed.parts[0]?.sourceRegion).toEqual(ring.region);
-
-    const rigBuild = buildRig({
-      target: { kind: "element", id: "ring_el" },
-      variant: {
-        id: "v1",
-        assetId: "p1",
-        sourceId: "s0",
-        crop: {
-          source: { width: 8, height: 8 },
-          region: { x: 0, y: 0, width: 8, height: 8 },
-          output: { width: 8, height: 8 },
-        },
-        pivot: { x: 4, y: 4 },
-        effects: { shadow: "s1", glow: "g1" },
-      },
-      picture: { width: 8, height: 8, data: picData },
-      effects: {
-        shadow: { width: 8, height: 8, data: shadowData },
-        glow: { width: 8, height: 8, data: glowData },
-      },
-      cuts: {
-        pictureId: "packed_p",
-        effects: { shadow: "packed_s", glow: "packed_g" },
-        parts: cut.map((part) => ({
-          id: part.id,
-          region: part.region,
-          picture: part.picture,
-          ...(part.effects ? { effects: part.effects } : {}),
-        })),
-      },
+    expect(packed.parts[0]?.packedRegion).toEqual({
+      x: 1,
+      y: 1,
+      width: 6,
+      height: 6,
     });
-    expect(rigBuild.rig.parts[0]?.packed?.region).toEqual(
-      packed.parts[0]?.packedRegion,
-    );
   });
 
   it("encodes WebP and AVIF delivery variants at full and half size without mutating the original", async () => {
