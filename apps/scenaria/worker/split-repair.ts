@@ -32,7 +32,7 @@ export function repairHandler(db: ReturnType<typeof openDatabase>, root: string)
       if (!mask.some(value => value >= 128)) return { kind: 'blocked', message: 'The marks leave no reel area.' };
       // Measured from the split itself, or one correction after another could take the reel area out of the frame.
       const split = db.read(tx => savedSplits(tx, projectId)).find(({ id }) => id === of)!;
-      const first = shown === split ? saved : await savedPictures(() => readSplit(store, projectId, split));
+      const first = shown.id === split.id ? saved : await savedPictures(() => readSplit(store, projectId, split));
       if (!first) return { kind: 'blocked', reason: 'invalid_artwork' };
       const fault = reelAreaFault(first.input, input);
       if (fault) return { kind: 'blocked', message: fault };

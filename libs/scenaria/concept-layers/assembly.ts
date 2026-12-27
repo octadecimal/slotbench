@@ -346,6 +346,9 @@ export type Split = {
  * exactly, and the concept's rail shows in between. That sliver belongs to the
  * Frame, and what is behind it comes from the background's fill.
  */
+/** How far past the reel area the Frame gets a strip of its own, in pixels, where the split first met a rail. */
+export const stripWidth = 5;
+
 export function assemblyInput(concept: Rgba, size: Dimensions, split: Split, bare: Rgba, reel: Uint8Array): LayersInput {
   const input = { concept: picture(size, concept), foreground: split.foreground, background: split.background, frame: split.frame, reelMask: picture(size, reel) };
   const panel = split.frame && split.carriesPanel ? picture(size, reel.map(value => value ? 255 : 0)) : undefined;
@@ -353,7 +356,7 @@ export function assemblyInput(concept: Rgba, size: Dimensions, split: Split, bar
   if (split.frame) {
     const inside = reel.map(value => value ? 1 : 0);
     const own = splitLayers({ ...input, foreground: empty(size), reelMask: empty(size) }).frame!;
-    const edge = grow(inside, size, 5), beside = grow(inside.map((_, i) => own[i * 4 + 3]! > 128 ? 1 : 0), size, 9);
+    const edge = grow(inside, size, stripWidth), beside = grow(inside.map((_, i) => own[i * 4 + 3]! > 128 ? 1 : 0), size, 9);
     const coverage = inside.map((_, i) => Math.max(own[i * 4 + 3]!, edge[i] && beside[i] && reel[i]! < 255 ? 255 : 0));
     // A color picture any size becomes one of the concept's size where the foreground hides everything.
     const scaled = (fill: Picture) => splitLayers({ ...input, frame: undefined, foreground: picture(size, new Uint8Array(reel.length).fill(255)), background: fill, reelMask: empty(size) }).background;

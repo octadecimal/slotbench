@@ -1,6 +1,6 @@
 // Corrects the edge of one layer of a saved split from the artist's marks. Every layer is then made again
 // by `splitLayers`, so the ones behind take the concept's pixels wherever they now show.
-import { connectedTo, fillHoles, grow, shrink, soften, withoutForeground } from '../concept-layers/assembly.ts';
+import { connectedTo, fillHoles, grow, shrink, soften, stripWidth, withoutForeground } from '../concept-layers/assembly.ts';
 import { scale, type LayersInput, type Picture } from '../concept-layers/index.ts';
 import type { Dimensions, OperationInput } from '../contracts/index.ts';
 import { guidance, withinBrushBudget } from '../provider/masks.ts';
@@ -100,7 +100,7 @@ function corrected(input: LayersInput, layer: RepairLayer, size: Dimensions, { k
   if (frame && own) {
     // The rail beside a moved edge belongs to the Frame, as where the split first met the reel area. So does
     // everything that a smaller opening gives up along the rail, or it would stay behind when the Frame moves.
-    const edge = grow(reel.map(value => value ? 1 : 0), size, 5), near = grow(changed, size, 5);
+    const edge = grow(reel.map(value => value ? 1 : 0), size, stripWidth), near = grow(changed, size, stripWidth);
     const rail = own.map(value => value > 128 ? 1 : 0), beside = grow(rail, size, 9);
     // An edge close to the outside of the rail must not take scenery from past it.
     const enclosed = fillHoles(rail, size), closed = before.every((value, i) => !value || enclosed[i]);

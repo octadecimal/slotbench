@@ -1,6 +1,6 @@
 // Keeps a corrected reel mask one whole opening inside the frame. `checkReels` measures how a mask cuts the
 // symbols, not its shape: one with a hole, or a second part above the frame, passes there too.
-import { connectedTo, fillHoles, grow, parts, shrink } from '../concept-layers/assembly.ts';
+import { connectedTo, fillHoles, grow, parts, shrink, stripWidth } from '../concept-layers/assembly.ts';
 import { scale, type LayersInput } from '../concept-layers/index.ts';
 import type { Dimensions } from '../contracts/index.ts';
 
@@ -83,7 +83,7 @@ function withoutScraps(marked: Mask, before: Mask, { keep, remove }: Painted, si
 
 /**
  * Whether the marks took the reel area out through the frame. One that is closed around the reel area tells what is
- * outside. Where the Foreground hides part of it, it doesn't. Then a column or row counts where the frame stood on the
+ * outside. Where leaves hide part of it, it doesn't. Then a column or row counts where the frame stood on the
  * way out before and nothing of it is left, by how far the reel area now goes past the frame's last pixel. Where
  * the Foreground hides the frame, nobody knows where it ends, so what is behind the Foreground doesn't count.
  * Nor do a few pixels, because the frame may be open or thin in places.
@@ -91,9 +91,10 @@ function withoutScraps(marked: Mask, before: Mask, { keep, remove }: Painted, si
 function breaksOut(before: LayersInput, was: Mask, is: Mask, size: Dimensions) {
   if (!before.frame) return false;
   const { width, height } = size, depth = scrapDepth(size);
-  const own = least(scale(before.frame.coverage, size, 1), 128);
-  // The split adds a thin strip along the reel area, which is no rail. The Frame can go on under the symbols.
-  const beside = grow(least(was, 1), size, 6), enclosed = fillHoles(own.map((value, i) => value && !beside[i] ? 1 : 0), size);
+  const coverage = scale(before.frame.coverage, size, 1), own = least(coverage, 128);
+  // The split adds a thin strip along the reel area, also along leaves that hide whether there is a rail. So only what
+  // the Frame has past that strip closes it. The Frame can go on under the symbols.
+  const strip = grow(least(was, 1), size, stripWidth), enclosed = fillHoles(coverage.map((value, i) => value && !strip[i] ? 1 : 0), size);
   if (was.every((value, i) => value < 128 || enclosed[i])) {
     // The frame is closed around the reel area, so only the soft edge of a mark can be past it. A frame can reach the
     // edge of the picture. Going out there would still cut it open.

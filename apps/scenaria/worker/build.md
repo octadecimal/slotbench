@@ -81,7 +81,8 @@ reel area in parts, with a new hole, or out through the Frame, which
 the scraps that a stroke leaves along an uneven edge, and never undoes a mark. A
 split without a Frame doesn't tell where the frame is, so only the first two are
 checked there. A Frame that is closed around the reel area lets nothing past it.
-Where the Foreground hides part of one, a narrow way out can pass. The limit is
+Where leaves hide part of one, or a rail is under 6 px wide, a narrow way out
+can pass. The limit is
 that of the split itself, also after other corrections. The
 `{ kind: 'repair', of, layer, repaired }` result names the split it corrects, and
 `repaired` has the form of a split. `savedRepairs` reads them. Each repair saves

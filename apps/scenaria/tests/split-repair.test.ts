@@ -199,6 +199,16 @@ void test('a corrected reel area stays one whole opening inside the frame', asyn
   await r.correct('reels', stroke('keep', 4, [200, 62], [380, 62]), stroke('keep', 6, [200, 70], [380, 70]));
 });
 
+void test('a thin rail that nothing hides still closes the frame', async t => {
+  // The top rail is 6 px wide, from y 101 to 106.
+  const { f, r } = await ready(t, { method: 'one-pass', splitsFrame: true, size: { width: 1152, height: 672 }, opening: [.245, 107 / 672, .755, .76] });
+  const { job } = await r.finish(r.ask('reels', [stroke('keep', 10, [580, 106])]));
+  assert.equal(job.state, 'blocked');
+  assert.match(f.said()!, /break through the frame\. Leave some of the frame/);
+  // Up to the middle of the rail is fine.
+  await r.correct('reels', stroke('keep', 4, [540, 108], [620, 108]));
+});
+
 void test('corrections one after another don’t take the reel area out of the frame', async t => {
   const { f, r } = await ready(t), [split] = f.db.read(tx => savedSplits(tx, f.projectId)), was = await look(f, split!);
   let refused = 0;
