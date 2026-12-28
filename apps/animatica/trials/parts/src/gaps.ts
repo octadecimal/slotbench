@@ -15,12 +15,14 @@ export type RegionPlace = {
   maxX: number;
   maxY: number;
   pixels: number;
+  widthPx?: number;
 };
 
 export type GapStepResult = {
   boneId: string;
   angleDeg: number;
   maxNewGapPixels: number;
+  maxNewGapWidthPx: number;
   newGapPlace: RegionPlace | null;
   poseSpacePixels: number;
   poseSpacePlace: RegionPlace | null;
@@ -33,6 +35,7 @@ export type GapStepResult = {
 export type GapCheckResult = {
   passed: boolean;
   maxNewGapPixels: number;
+  maxNewGapWidthPx: number;
   poseSpacePixels: number;
   openNotchPixels: number;
   stepsChecked: number;
@@ -252,13 +255,74 @@ function summarizePixels(pixels: readonly number[], size: number): RegionPlace {
   };
 }
 
+export function computeGapWidthPx(pixels: number[], size: number): number {
+  if (pixels.length === 0) return 0;
+  const gapSet = new Set<number>(pixels);
+  let maxMinDist = 0;
+  for (const p of pixels) {
+    const gx = p % size;
+    const gy = (p / size) | 0;
+    let bestD2 = Infinity;
+    for (let r = 1; ; r++) {
+      const maxCheck = r * r;
+      if (maxCheck >= bestD2) break;
+      for (let dy = -r; dy <= r; dy++) {
+        const ny = gy + dy;
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
+          const nx = gx + dx;
+          const outOfBounds = nx < 0 || ny < 0 || nx >= size || ny >= size;
+          if (outOfBounds || !gapSet.has(ny * size + nx)) {
+            const d2 = dx * dx + dy * dy;
+            if (d2 < bestD2) bestD2 = d2;
+          }
+        }
+      }
+      if (bestD2 <= r * r) break;
+    }
+    maxMinDist = Math.max(maxMinDist, Math.sqrt(bestD2));
+  }
+  return Math.round(maxMinDist * 2);
+}
+
+export function measurePartWidthAtJoint(
+  pic: RgbaPicture,
+  joint: { x: number; y: number },
+  tip?: { x: number; y: number },
+): number {
+  const dx = (tip?.x ?? joint.x) - joint.x;
+  const dy = (tip?.y ?? joint.y - 1) - joint.y;
+  const len = Math.hypot(dx, dy);
+  // Perpendicular unit vector across the part at the joint (horizontal for vertical head/neck)
+  const px = len > 1e-6 ? -dy / len : 1;
+  const py = len > 1e-6 ? dx / len : 0;
+  let minProj = Infinity;
+  let maxProj = -Infinity;
+  const maxScan = Math.max(pic.width, pic.height);
+  for (let s = -maxScan; s <= maxScan; s++) {
+    const x = Math.round(joint.x + px * s);
+    const y = Math.round(joint.y + py * s);
+    if (x < 0 || y < 0 || x >= pic.width || y >= pic.height) continue;
+    if (
+      (pic.data[(y * pic.width + x) * 4 + 3] ?? 0) > VISIBLE_ALPHA_THRESHOLD
+    ) {
+      minProj = Math.min(minProj, s);
+      maxProj = Math.max(maxProj, s);
+    }
+  }
+  if (!Number.isFinite(minProj) || !Number.isFinite(maxProj)) return 24;
+  return Math.max(12, Math.round(maxProj - minProj + 1));
+}
+
 export function classifyTransparentSpaces(
   rendered: Uint8Array,
   restData: Uint8Array,
   size: number,
   alphaThreshold = VISIBLE_ALPHA_THRESHOLD,
+  notchNeighborhood?: { cx: number; cy: number; radius: number },
 ): {
   maxNewGapPixels: number;
+  maxNewGapWidthPx: number;
   newGapPlace: RegionPlace | null;
   poseSpacePixels: number;
   poseSpacePlace: RegionPlace | null;
@@ -273,6 +337,7 @@ export function classifyTransparentSpaces(
   const { out } = connectedComponents(transparent, size);
 
   let maxNewGapPixels = 0;
+  let maxNewGapPixelsList: number[] = [];
   let newGapPlace: RegionPlace | null = null;
   const posePixelsAll: number[] = [];
   const notchMask = new Uint8Array(n);
@@ -296,23 +361,40 @@ export function classifyTransparentSpaces(
       // Connected empty space, surrounded by character, every pixel visible at rest => gap.
       if (comp.area > maxNewGapPixels) {
         maxNewGapPixels = comp.area;
+        maxNewGapPixelsList = comp.pixels;
         newGapPlace = summarizePixels(comp.pixels, size);
       }
     } else {
       // Touches background at rest (open or enclosed by pose):
       // - background-at-rest pixels inside an enclosed space => pose space
-      // - formerly-visible pixels => notch
+      // - formerly-visible pixels within joint neighborhood => notch
       for (const p of comp.pixels) {
         if ((restData[p * 4 + 3] ?? 0) <= alphaThreshold) {
           if (!touchesBorder) {
             posePixelsAll.push(p);
           }
         } else {
+          if (notchNeighborhood) {
+            const x = p % size;
+            const y = (p / size) | 0;
+            if (
+              Math.hypot(x - notchNeighborhood.cx, y - notchNeighborhood.cy) >
+              notchNeighborhood.radius
+            ) {
+              continue;
+            }
+          }
           notchMask[p] = 1;
           hasNotchPixels = true;
         }
       }
     }
+  }
+
+  const maxNewGapWidthPx =
+    maxNewGapPixels > 0 ? computeGapWidthPx(maxNewGapPixelsList, size) : 0;
+  if (newGapPlace) {
+    newGapPlace = { ...newGapPlace, widthPx: maxNewGapWidthPx };
   }
 
   let openNotchPixels = 0;
@@ -333,6 +415,7 @@ export function classifyTransparentSpaces(
 
   return {
     maxNewGapPixels,
+    maxNewGapWidthPx,
     newGapPlace,
     poseSpacePixels,
     poseSpacePlace,
@@ -382,6 +465,7 @@ export function checkSoftJointGaps(params: {
   stepDeg?: number;
   bandScale?: number;
   requireArmOrWingBones?: boolean;
+  notchRadii?: Readonly<Record<string, number>>;
 }): GapCheckResult {
   const maxHolePixels = params.maxHolePixels ?? MAX_ALLOWED_HOLE_PIXELS;
   const stepDeg = params.stepDeg ?? 5;
@@ -394,6 +478,7 @@ export function checkSoftJointGaps(params: {
     return {
       passed: false,
       maxNewGapPixels: 0,
+      maxNewGapWidthPx: 0,
       poseSpacePixels: 0,
       openNotchPixels: 0,
       stepsChecked: 0,
@@ -410,6 +495,7 @@ export function checkSoftJointGaps(params: {
       return {
         passed: false,
         maxNewGapPixels: 0,
+        maxNewGapWidthPx: 0,
         poseSpacePixels: 0,
         openNotchPixels: 0,
         stepsChecked: 0,
@@ -427,6 +513,7 @@ export function checkSoftJointGaps(params: {
       return {
         passed: false,
         maxNewGapPixels: 0,
+        maxNewGapWidthPx: 0,
         poseSpacePixels: 0,
         openNotchPixels: 0,
         stepsChecked: 0,
@@ -440,6 +527,7 @@ export function checkSoftJointGaps(params: {
       return {
         passed: false,
         maxNewGapPixels: 0,
+        maxNewGapWidthPx: 0,
         poseSpacePixels: 0,
         openNotchPixels: 0,
         stepsChecked: 0,
@@ -492,6 +580,7 @@ export function checkSoftJointGaps(params: {
     return {
       passed: false,
       maxNewGapPixels: 0,
+      maxNewGapWidthPx: 0,
       poseSpacePixels: 0,
       openNotchPixels: 0,
       stepsChecked: 0,
@@ -506,10 +595,23 @@ export function checkSoftJointGaps(params: {
   let worstStep: GapStepResult | null = null;
   let worstNotchStep: GapStepResult | null = null;
   let globalMaxNewGap = 0;
+  let globalMaxNewGapWidth = 0;
   let globalMaxPoseSpace = 0;
   let globalMaxNotch = 0;
 
   for (const sweep of boneSweeps) {
+    const bone = softRig.bones.find((b) => b.id === sweep.boneId);
+    const partPic = params.partPictures[sweep.boneId];
+    const notchRadius =
+      params.notchRadii?.[sweep.boneId] ??
+      (bone && partPic
+        ? measurePartWidthAtJoint(partPic, bone.joint, bone.tip)
+        : undefined);
+    const notchNeighborhood =
+      bone && notchRadius !== undefined
+        ? { cx: bone.joint.x, cy: bone.joint.y, radius: notchRadius }
+        : undefined;
+
     for (const angleDeg of sweep.angles) {
       const clip = makeTurnClip(softRig, sweep.boneId, angleDeg);
       const rendered = rasterizeRigAtMoment(
@@ -524,12 +626,15 @@ export function checkSoftJointGaps(params: {
         rendered,
         params.restPicture.data,
         params.size,
+        VISIBLE_ALPHA_THRESHOLD,
+        notchNeighborhood,
       );
 
       const stepRes: GapStepResult = {
         boneId: sweep.boneId,
         angleDeg,
         maxNewGapPixels: classified.maxNewGapPixels,
+        maxNewGapWidthPx: classified.maxNewGapWidthPx,
         newGapPlace: classified.newGapPlace,
         poseSpacePixels: classified.poseSpacePixels,
         poseSpacePlace: classified.poseSpacePlace,
@@ -560,6 +665,7 @@ export function checkSoftJointGaps(params: {
           classified.poseSpacePixels > worstStep.poseSpacePixels)
       ) {
         globalMaxNewGap = Math.max(globalMaxNewGap, classified.maxNewGapPixels);
+        globalMaxNewGapWidth = classified.maxNewGapWidthPx;
         worstStep = stepRes;
       } else {
         globalMaxNewGap = Math.max(globalMaxNewGap, classified.maxNewGapPixels);
@@ -570,6 +676,7 @@ export function checkSoftJointGaps(params: {
   return {
     passed: globalMaxNewGap <= maxHolePixels,
     maxNewGapPixels: globalMaxNewGap,
+    maxNewGapWidthPx: globalMaxNewGapWidth,
     poseSpacePixels: globalMaxPoseSpace,
     openNotchPixels: globalMaxNotch,
     stepsChecked: steps.length,

@@ -971,4 +971,141 @@ describe("Slice 11 plan table measurements (Part 2 rules and limits)", () => {
     expect(res.find((r) => r.partId === "body-back")).toBeUndefined();
     expect(res.find((r) => r.partId === "head")?.noEligiblePixels).toBe(true);
   });
+
+  it("reports gap width (2 * max distance to non-gap) and scopes notches to joint neighborhood", () => {
+    const size = 64;
+    const { partPictures } = makeMovingTestRig(size, 0);
+    // Arm with a rounded shoulder cap centered at joint (22, 33) (as rigbuild produces):
+    // turning it gives 0 gaps and 0 notches inside the joint neighborhood (radius 10),
+    // even though the arm tip moves away outside the circle.
+    const cappedArm = makeRgba(
+      size,
+      (x, y) =>
+        (x >= 6 && x <= 22 && y >= 28 && y <= 38) ||
+        Math.hypot(x - 22, y - 33) <= 5.5,
+      [90, 90, 200, 255],
+    );
+    const cappedRest = compositePartsOver(
+      [
+        partPictures["head"]!.data,
+        partPictures["body"]!.data,
+        cappedArm,
+        partPictures["right-arm"]!.data,
+      ],
+      size * size,
+    );
+    const cappedBuilt = buildRig({
+      target: { kind: "element", id: "char" },
+      variant: makeTestVariant(size),
+      picture: { width: size, height: size, data: cappedRest },
+      bones: [
+        {
+          id: "body",
+          name: "Body",
+          joint: { x: 32, y: 54 },
+          tip: { x: 32, y: 24 },
+        },
+        {
+          id: "head",
+          name: "Head",
+          joint: { x: 32, y: 24 },
+          tip: { x: 32, y: 10 },
+          parentId: "body",
+        },
+        {
+          id: "left-arm",
+          name: "Left arm",
+          joint: { x: 22, y: 33 },
+          tip: { x: 6, y: 33 },
+          parentId: "body",
+        },
+        {
+          id: "right-arm",
+          name: "Right arm",
+          joint: { x: 42, y: 33 },
+          tip: { x: 57, y: 33 },
+          parentId: "body",
+        },
+      ],
+      cuts: {
+        pictureId: "packed",
+        parts: [
+          {
+            id: "head",
+            region: { x: 0, y: 0, width: size, height: size },
+            picture: {
+              width: size,
+              height: size,
+              data: partPictures["head"]!.data,
+            },
+            boneIds: ["head"],
+          },
+          {
+            id: "body",
+            region: { x: 0, y: 0, width: size, height: size },
+            picture: {
+              width: size,
+              height: size,
+              data: partPictures["body"]!.data,
+            },
+            boneIds: ["body"],
+          },
+          {
+            id: "left-arm",
+            region: { x: 0, y: 0, width: size, height: size },
+            picture: { width: size, height: size, data: cappedArm },
+            boneIds: ["left-arm"],
+          },
+          {
+            id: "right-arm",
+            region: { x: 0, y: 0, width: size, height: size },
+            picture: {
+              width: size,
+              height: size,
+              data: partPictures["right-arm"]!.data,
+            },
+            boneIds: ["right-arm"],
+          },
+        ],
+      },
+    });
+    const clean = checkSoftJointGaps({
+      rig: cappedBuilt.rig,
+      partPictures: {
+        ...partPictures,
+        "left-arm": { width: size, height: size, data: cappedArm },
+      },
+      restPicture: { width: size, height: size, data: cappedRest },
+      size,
+      stepDeg: 15,
+      bandScale: size / 1024,
+      notchRadii: { "left-arm": 10, "right-arm": 10, head: 10 },
+    });
+    expect(clean.passed).toBe(true);
+    expect(clean.maxNewGapPixels).toBe(0);
+    expect(clean.maxNewGapWidthPx).toBe(0);
+    // Within the 10px joint neighborhood, the ~6x10 upper-arm pixels inside the radius
+    // vacate their resting horizontal footprint when turned -75° (59 px), while all
+    // distal arm pixels outside the 10px radius are excluded.
+    expect(clean.openNotchPixels).toBe(59);
+
+    // A 3x5 enclosed gap has max distance 2 from a non-gap pixel at its center -> width 4 px
+    const restSolid = makeRgba(
+      size,
+      (x, y) => x >= 10 && x <= 50 && y >= 10 && y <= 50,
+    );
+    const turnedWith3x5Gap = makeRgba(
+      size,
+      (x, y) =>
+        x >= 10 &&
+        x <= 50 &&
+        y >= 10 &&
+        y <= 50 &&
+        !(x >= 28 && x <= 30 && y >= 28 && y <= 32),
+    );
+    const gapRes = classifyTransparentSpaces(turnedWith3x5Gap, restSolid, size);
+    expect(gapRes.maxNewGapPixels).toBe(15);
+    expect(gapRes.maxNewGapWidthPx).toBe(4);
+    expect(gapRes.newGapPlace?.widthPx).toBe(4);
+  });
 });

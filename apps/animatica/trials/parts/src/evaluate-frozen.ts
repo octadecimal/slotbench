@@ -5,11 +5,80 @@ import { fileURLToPath } from "node:url";
 import { buildRig } from "@slotbench/motion/build";
 import type { VariantRef } from "@slotbench/scene";
 import sharp from "sharp";
-import type { RgbaPicture } from "./gaps.js";
+import type { RegionPlace, RgbaPicture } from "./gaps.js";
 import { evaluateWholePicture, type Point2D } from "./measurements.js";
 import { FIXED_RIGBUILD_OPTIONS, tryBuildRigFromDir } from "./rigbuild.js";
 
 const DEFAULT_PARTS_2_ROOT = "C:\\code\\animatica-character-parts-2";
+
+async function saveEnlargedRestVsTurnedCrop(
+  restRgba: Uint8Array,
+  turnedRgba: Uint8Array,
+  size: number,
+  place: RegionPlace,
+  outPath: string,
+  pad = 32,
+  scale = 4,
+): Promise<void> {
+  const x0 = Math.max(0, place.minX - pad);
+  const y0 = Math.max(0, place.minY - pad);
+  const x1 = Math.min(size - 1, place.maxX + pad);
+  const y1 = Math.min(size - 1, place.maxY + pad);
+  const cw = x1 - x0 + 1;
+  const ch = y1 - y0 + 1;
+  const dividerW = 4;
+  const outW = cw * scale * 2 + dividerW;
+  const outH = ch * scale;
+  const out = new Uint8Array(outW * outH * 4);
+
+  // Fill bright background (#fde047) and dark divider (#0f172a)
+  for (let y = 0; y < outH; y++) {
+    for (let x = 0; x < outW; x++) {
+      const idx = (y * outW + x) * 4;
+      if (x >= cw * scale && x < cw * scale + dividerW) {
+        out[idx] = 15;
+        out[idx + 1] = 23;
+        out[idx + 2] = 42;
+        out[idx + 3] = 255;
+      } else {
+        out[idx] = 253;
+        out[idx + 1] = 224;
+        out[idx + 2] = 71;
+        out[idx + 3] = 255;
+      }
+    }
+  }
+
+  const paintPanel = (src: Uint8Array, offsetX: number) => {
+    for (let sy = 0; sy < ch; sy++) {
+      for (let sx = 0; sx < cw; sx++) {
+        const si = ((y0 + sy) * size + (x0 + sx)) * 4;
+        const a = (src[si + 3] ?? 0) / 255;
+        if (a <= 0) continue;
+        const r = Math.round((src[si] ?? 0) * a + 253 * (1 - a));
+        const g = Math.round((src[si + 1] ?? 0) * a + 224 * (1 - a));
+        const b = Math.round((src[si + 2] ?? 0) * a + 71 * (1 - a));
+        for (let dy = 0; dy < scale; dy++) {
+          for (let dx = 0; dx < scale; dx++) {
+            const di =
+              ((sy * scale + dy) * outW + (offsetX + sx * scale + dx)) * 4;
+            out[di] = r;
+            out[di + 1] = g;
+            out[di + 2] = b;
+            out[di + 3] = 255;
+          }
+        }
+      }
+    }
+  };
+
+  paintPanel(restRgba, 0);
+  paintPanel(turnedRgba, cw * scale + dividerW);
+
+  await sharp(out, { raw: { width: outW, height: outH, channels: 4 } })
+    .png()
+    .toFile(outPath);
+}
 
 async function evaluateFrozenOne(
   parts2Root: string,
@@ -117,7 +186,9 @@ async function evaluateFrozenOne(
   });
 
   let worstGapPath: string | null = null;
+  let worstGapCropPath: string | null = null;
   let worstNotchPath: string | null = null;
+  let worstNotchCropPath: string | null = null;
   if (evalRes.gaps) {
     mkdirSync(worstOutDir, { recursive: true });
     if (evalRes.gaps.worstStep) {
@@ -130,6 +201,19 @@ async function evaluateFrozenOne(
       })
         .png()
         .toFile(worstGapPath);
+      if (evalRes.gaps.worstStep.newGapPlace) {
+        worstGapCropPath = join(
+          worstOutDir,
+          `${character}-worst-gap-${evalRes.gaps.worstStep.boneId}-${evalRes.gaps.worstStep.angleDeg}-crop.png`,
+        );
+        await saveEnlargedRestVsTurnedCrop(
+          restPic.data,
+          evalRes.gaps.worstStep.rendered,
+          N,
+          evalRes.gaps.worstStep.newGapPlace,
+          worstGapCropPath,
+        );
+      }
     }
     if (evalRes.gaps.worstNotchStep) {
       worstNotchPath = join(
@@ -141,6 +225,19 @@ async function evaluateFrozenOne(
       })
         .png()
         .toFile(worstNotchPath);
+      if (evalRes.gaps.worstNotchStep.openNotchPlace) {
+        worstNotchCropPath = join(
+          worstOutDir,
+          `${character}-worst-notch-${evalRes.gaps.worstNotchStep.boneId}-${evalRes.gaps.worstNotchStep.angleDeg}-crop.png`,
+        );
+        await saveEnlargedRestVsTurnedCrop(
+          restPic.data,
+          evalRes.gaps.worstNotchStep.rendered,
+          N,
+          evalRes.gaps.worstNotchStep.openNotchPlace,
+          worstNotchCropPath,
+        );
+      }
     }
   }
 
@@ -152,6 +249,7 @@ async function evaluateFrozenOne(
       ? {
           passed: evalRes.gaps.passed,
           maxNewGapPixels: evalRes.gaps.maxNewGapPixels,
+          maxNewGapWidthPx: evalRes.gaps.maxNewGapWidthPx,
           poseSpacePixels: evalRes.gaps.poseSpacePixels,
           openNotchPixels: evalRes.gaps.openNotchPixels,
           stepsChecked: evalRes.gaps.stepsChecked,
@@ -160,6 +258,7 @@ async function evaluateFrozenOne(
                 boneId: evalRes.gaps.worstStep.boneId,
                 angleDeg: evalRes.gaps.worstStep.angleDeg,
                 maxNewGapPixels: evalRes.gaps.worstStep.maxNewGapPixels,
+                maxNewGapWidthPx: evalRes.gaps.worstStep.maxNewGapWidthPx,
                 newGapPlace: evalRes.gaps.worstStep.newGapPlace,
                 poseSpacePixels: evalRes.gaps.worstStep.poseSpacePixels,
                 poseSpacePlace: evalRes.gaps.worstStep.poseSpacePlace,
@@ -175,10 +274,13 @@ async function evaluateFrozenOne(
                 openNotchPlace: evalRes.gaps.worstNotchStep.openNotchPlace,
                 poseSpacePixels: evalRes.gaps.worstNotchStep.poseSpacePixels,
                 maxNewGapPixels: evalRes.gaps.worstNotchStep.maxNewGapPixels,
+                maxNewGapWidthPx: evalRes.gaps.worstNotchStep.maxNewGapWidthPx,
               }
             : null,
           worstGapPath,
+          worstGapCropPath,
           worstNotchPath,
+          worstNotchCropPath,
         }
       : null,
   };

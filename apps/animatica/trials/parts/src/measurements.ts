@@ -820,7 +820,17 @@ export function evaluateWholePicture(params: {
       ).find((w) => w.partId === "tail") ?? null)
     : null;
 
-  const gaps = params.gapInput ? checkSoftJointGaps(params.gapInput) : null;
+  const gapNotchRadii: Record<string, number> = {
+    ...(params.gapInput?.notchRadii ?? {}),
+  };
+  if (rigBuild.ok && params.gapInput) {
+    for (const limb of rigBuild.outputs.stats.limbs) {
+      gapNotchRadii[limb.id] ??= limb.cap;
+    }
+  }
+  const gaps = params.gapInput
+    ? checkSoftJointGaps({ ...params.gapInput, notchRadii: gapNotchRadii })
+    : null;
 
   const shiftError = rigBuild.ok
     ? rigBuild.outputs.stats.shift.e
@@ -930,7 +940,7 @@ export function evaluateWholePicture(params: {
           ? { reason: "gap check not run" }
           : !gaps.passed
             ? {
-                reason: `new gap ${gaps.maxNewGapPixels} px > 4 px at ${gaps.worstStep?.boneId ?? "?"} ${gaps.worstStep?.angleDeg ?? "?"}°`,
+                reason: `new gap ${gaps.maxNewGapPixels} px (width ${gaps.maxNewGapWidthPx} px) > 4 px at ${gaps.worstStep?.boneId ?? "?"} ${gaps.worstStep?.angleDeg ?? "?"}°`,
               }
             : {}),
     },
