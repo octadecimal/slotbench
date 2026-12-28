@@ -682,14 +682,20 @@ async function writeGame(
       t.scale,
     );
     const frame = list[name].reels.frame;
+    const bothPictures = (box: PictureWithSecond) => [
+      box,
+      ...(box.secondPicture ? [{ ...box, picture: box.secondPicture }] : []),
+    ];
     const frameHalves =
       name === "portrait" && frame
         ? (
             await Promise.all(
-              (["left", "right"] as const).map(async (half) => {
-                const box = await visibleBox(frame, half);
-                return box ? [{ ...box, id: "frame" }] : [];
-              }),
+              bothPictures(frame).flatMap((picture) =>
+                (["left", "right"] as const).map(async (half) => {
+                  const box = await visibleBox(picture, half);
+                  return box ? [{ ...box, id: "frame" }] : [];
+                }),
+              ),
             )
           ).flat()
         : [];
@@ -708,10 +714,12 @@ async function writeGame(
               ? [{ ...list[name].winPose, id: list[name].winPose.insteadOf }]
               : []),
           ].flatMap(({ id, shadow, ...piece }) =>
-            [piece, ...(shadow ? [shadow] : [])].map(async (picture) => {
-              const box = await visibleBox(picture);
-              return box ? [{ ...box, id }] : [];
-            }),
+            [...bothPictures(piece), ...(shadow ? [shadow] : [])].map(
+              async (picture) => {
+                const box = await visibleBox(picture);
+                return box ? [{ ...box, id }] : [];
+              },
+            ),
           ),
         )
       ).flat(),

@@ -577,8 +577,10 @@ for (const start of [
         jump(9);
       });
       expect(await hasPlate()).toBe(false);
+      expect(await hasSecondBackground()).toBe(true);
       await page.keyboard.press("Space");
       await expect(up).toBeEnabled();
+      expect(await hasSecondBackground()).toBe(false);
       expect(server.closed().map(({ as, total }) => [as, total])).toEqual([
         ["settled", "0"],
         ["settled", "1000000"],

@@ -7,15 +7,19 @@ import wholeGame from "@slotbench/scene/fixtures/whole-game.json" with { type: "
 export async function expectWholeGamePicture(
   page: Page,
   layout: "landscape" | "portrait",
+  look?: "bonus",
 ) {
   const ours = await page.locator("canvas").screenshot();
   const reference = await readFile(
     new URL(
-      `../../../../libs/shared/scene/fixtures/whole-game-${layout}.png`,
+      `../../../../libs/shared/scene/fixtures/whole-game-${layout}${look ? `-${look}` : ""}.png`,
       import.meta.url,
     ),
   );
-  const { sprites } = drawScene(BuiltScene.parse(wholeGame), 0, { layout });
+  const { sprites } = drawScene(BuiltScene.parse(wholeGame), 0, {
+    layout,
+    look,
+  });
   const boxOf = ({
     size: { width, height },
     transform,

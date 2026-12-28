@@ -1,4 +1,5 @@
 import type * as FsPromises from "node:fs/promises";
+import { createHash } from "node:crypto";
 import type * as GameCheckModule from "mechanaria-engine-core/game-check";
 import {
   copyFile,
@@ -477,6 +478,19 @@ it("regenerates Sample Six from its carved frame, including both looks", async (
       JSON.parse(await readFile(join(target, "scene/scene.json"), "utf8")),
     );
     expect(made.looks?.map(({ id }) => id)).toEqual(["second"]);
+    for (const layout of ["landscape", "portrait"] as const) {
+      const normal = drawScene(made, 0, { layout }).sprites;
+      const bonus = drawScene(made, 0, { layout, look: "second" }).sprites;
+      const picture = (sprites: typeof normal, id: string) =>
+        sprites.find(({ elementId }) => elementId === id);
+      expect(picture(bonus, "reel-frame")?.imageId).toBe("reel-frame-second");
+      expect(picture(bonus, "art-piece-plant")?.imageId).toBe(
+        "piece-plant-second",
+      );
+      expect(picture(bonus, "art-piece-gardener")).toEqual(
+        picture(normal, "art-piece-gardener"),
+      );
+    }
     expect(made.layouts.portrait?.placements["reel-area"]?.scaleX).toBe(0.75);
     expect(made.grid.opening).toEqual({
       x: 350,
@@ -546,6 +560,40 @@ it("regenerates Sample Six from its carved frame, including both looks", async (
     await rm(root, { recursive: true, force: true });
   }
 }, 30_000);
+
+it("keeps the earlier background-only scene and assets byte for byte", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mechanaria-legacy-look-"));
+  try {
+    const input = join(root, "pictures");
+    await samplePictures(input);
+    const path = join(input, "pictures.json");
+    const list = picturesSchema.parse(JSON.parse(await readFile(path, "utf8")));
+    for (const layout of [list.landscape, list.portrait]) {
+      delete layout.reels.frame.secondPicture;
+      for (const piece of layout.pieces) delete piece.secondPicture;
+    }
+    await writeFile(path, JSON.stringify(list));
+    const game = join(root, "game");
+    await makeGame(input, game);
+    // These trees were made before Slice 7, with the final control placement from Slice 3a.
+    for (const [dir, expected] of Object.entries({
+      scene: "f3cd092b757aba62110feb5aa41b9e389540c4b026ec721e11361cb73c3fef58",
+      assets:
+        "041129ca60b59df38f4052266413db43c496844671ae0005037ee277f18eadab",
+    })) {
+      const hash = createHash("sha256");
+      for (const file of (await filesIn(join(game, dir))).sort()) {
+        hash
+          .update(`${dir}/${file}\0`)
+          .update(await readFile(join(game, dir, file)))
+          .update("\0");
+      }
+      expect(hash.digest("hex"), dir).toBe(expected);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 it.each(["landscape", "portrait"] as const)(
   "puts the %s pictures at their authored boxes",
@@ -1039,6 +1087,22 @@ it("measures a raised arm only if it reaches the controls", async () => {
     ]);
     warnings.length = 0;
     list.landscape.winPose.y = 398;
+    await writeFile(join(root, "pictures.json"), JSON.stringify(list));
+    await makeGame(root, join(root, "game"), (message: string) =>
+      warnings.push(message),
+    );
+    expect(warnings).toContain(
+      'landscape/controls: too little room beside piece "figure".',
+    );
+
+    warnings.length = 0;
+    delete list.landscape.winPose;
+    delete list.portrait.winPose;
+    list.landscape.pieces[0] = {
+      ...figure,
+      y: 398,
+      secondPicture: "cheering.png",
+    };
     await writeFile(join(root, "pictures.json"), JSON.stringify(list));
     await makeGame(root, join(root, "game"), (message: string) =>
       warnings.push(message),

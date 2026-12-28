@@ -45,16 +45,21 @@ export async function samplePictures(folder: string) {
       .toFile(join(folder, file));
     return file;
   }
-  const frame = await image(
-    "frame",
-    960,
-    450,
-    `
+  const frameArt = `
     <path d="M143 217l57-31v62Zm674 0-57-31v62Z" fill="#164b52" stroke="#0c3343" stroke-width="6"/>
     <path d="${rim} ${strips}" fill-rule="evenodd" fill="#164b52"/>
     <path d="${rim}" fill="none" stroke="#0c3343" stroke-width="10"/>
     <path d="${strips}" fill="none" stroke="#f3bc66" stroke-opacity=".8" stroke-width="2"/>
-    <path d="M210 217l8-11 8 11-8 11Zm524 0 8-11 8 11-8 11Z" fill="#f3bc66"/>`,
+    <path d="M210 217l8-11 8 11-8 11Zm524 0 8-11 8 11-8 11Z" fill="#f3bc66"/>`;
+  const frame = await image("frame", 960, 450, frameArt);
+  const secondFrame = await image(
+    "frame-evening",
+    960,
+    450,
+    frameArt
+      .replaceAll("#164b52", "#62364b")
+      .replaceAll("#0c3343", "#2c173e")
+      .replaceAll("#f3bc66", "#ffb677"),
   );
   const shade = await image(
     "frame-shadow",
@@ -70,14 +75,19 @@ export async function samplePictures(folder: string) {
     rectangle(520, 290, "#88af9b") +
       '<path d="M0 107H520M0 197H520" stroke="#7ca592" stroke-width="2"/>',
   );
-  const plant = await image(
-    "plant",
-    170,
-    236,
-    `
+  const plantArt = `
     <path d="M85 181V39" stroke="#244e4d" stroke-width="12"/>
     <path d="M85 108Q10 111 14 49Q69 35 85 108ZM85 132Q91 60 156 63Q165 126 85 132ZM85 70Q42 33 74 8Q111 25 85 70Z" fill="#d0ac5d" stroke="#244e4d" stroke-width="6"/>
-    <path d="M47 162H126L112 223H62Z" fill="#de7955" stroke="#244e4d" stroke-width="7"/>`,
+    <path d="M47 162H126L112 223H62Z" fill="#de7955" stroke="#244e4d" stroke-width="7"/>`;
+  const plant = await image("plant", 170, 236, plantArt);
+  const secondPlant = await image(
+    "plant-evening",
+    170,
+    236,
+    plantArt
+      .replaceAll("#244e4d", "#343052")
+      .replaceAll("#d0ac5d", "#dda4da")
+      .replaceAll("#de7955", "#b860a5"),
   );
   const figure = async (name: string, cheer: boolean) =>
     image(
@@ -208,12 +218,18 @@ export async function samplePictures(folder: string) {
           width: 500 * scale,
           height: 270 * scale,
         },
-        frame: placed(frame, 0, 0, 960, 450),
+        frame: { ...placed(frame, 0, 0, 960, 450), secondPicture: secondFrame },
         board: placed(board, 220, 70, 520, 290),
         shadow: placed(shade, 0, 0, 960, 450),
       },
       pieces: [
-        { id: "plant", picture: plant, stands: "behind", ...plantBox },
+        {
+          id: "plant",
+          picture: plant,
+          secondPicture: secondPlant,
+          stands: "behind",
+          ...plantBox,
+        },
         {
           id: "gardener",
           picture: resting,

@@ -1529,6 +1529,17 @@
       "pivot": { "x": 0, "y": 0 }
     },
     {
+      "id": "piece-plant-second",
+      "assetId": "piece-plant",
+      "sourceId": "piece-plant-second",
+      "crop": {
+        "source": { "width": 170, "height": 236 },
+        "region": { "width": 170, "height": 236, "x": 0, "y": 0 },
+        "output": { "width": 170, "height": 236 }
+      },
+      "pivot": { "x": 0, "y": 0 }
+    },
+    {
       "id": "reel-board-1",
       "assetId": "reel-board",
       "sourceId": "reel-board-1",
@@ -1752,6 +1763,17 @@
       "id": "reel-frame-1",
       "assetId": "reel-frame",
       "sourceId": "reel-frame-1",
+      "crop": {
+        "source": { "width": 960, "height": 450 },
+        "region": { "width": 960, "height": 450, "x": 0, "y": 0 },
+        "output": { "width": 960, "height": 450 }
+      },
+      "pivot": { "x": 0, "y": 0 }
+    },
+    {
+      "id": "reel-frame-second",
+      "assetId": "reel-frame",
+      "sourceId": "reel-frame-second",
       "crop": {
         "source": { "width": 960, "height": 450 },
         "region": { "width": 960, "height": 450, "x": 0, "y": 0 },
@@ -2052,8 +2074,14 @@
     {
       "id": "second",
       "name": "Second",
-      "pictures": { "game-background": "game-background-second" },
+      "pictures": {
+        "piece-plant": "piece-plant-second",
+        "reel-frame": "reel-frame-second",
+        "game-background": "game-background-second"
+      },
       "portraitPictures": {
+        "piece-plant": "piece-plant-second",
+        "reel-frame": "reel-frame-second",
         "game-background": "game-background-second-upright"
       }
     }
