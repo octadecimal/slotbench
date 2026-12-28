@@ -497,7 +497,7 @@ If nothing passes for motion, the slice still merges with its result. The editor
 
 The slice covers:
 
-- The method in [Characters in parts](#characters-in-parts), written down as fixed rules before the first measured picture. The frog, the raccoon and the parrot were used to find the rules, so they do not count.
+- The method in [Characters in parts](#characters-in-parts), written down as fixed rules before the first measured picture. The frog, the raccoon and the parrot were used to find the rules, so they do not count. Two rules were found after the folder was frozen and belong to the method: the arm's inner end is never taller than the sleeve where it joins, and half-clear edge pixels take the color of the nearest solid pixel of the same part.
 - Twelve other characters in four styles: the trial's three and nine new ones. Eight stand upright and have arms, two are birds and two go on four legs. At least two hold a prop in one hand, and at least three have a tail.
 - The parts that must be found: head, body and both arms, or both wings. A prop in a hand moves with that arm. A tail may stay with the body. A tail or a leg as its own part is measured and reported, and does not decide whether a picture passes.
 - Two pictures made for cutting for each character, with the prompt of the second trial (`scripts/rigrun.mjs`) and not the one of Slice 9. Their seeds are fixed in advance, and nobody picks the better one.
@@ -515,7 +515,7 @@ A picture passes when all of these hold with nothing corrected. A pixel is visib
 | Does every pixel belong to a part? | Less than 2% belong to none |
 | Are the parts right? | None of the parts that must be found is missing or swapped. No pixel of a neighbor moves with the wrong part, and nothing painted is out of place, where a person can see it |
 | Did the edit that removes the head leave the body in place? | The mean difference on the inside of the body, away from the head and the outline, is less than 5 of 255, after a shift of at most 6 pixels. `rigbuild.mjs` has the rule |
-| Is there a gap at a joint? | No hole that the character surrounds, of more than 4 pixels, in steps of 10 degrees: arms and wings up to 60 degrees both ways from the picture made for cutting, the head up to 20. An open notch at the edge is counted apart and judged by eye |
+| Is there a gap at a joint? | No hole that the character surrounds, of more than 4 pixels, in steps of 5 degrees: arms and wings from 75 degrees down to 60 up, counted from the picture made for cutting, and the head up to 20 both ways. Arms hang at 62 to 72 degrees down in the trial. An open notch at the edge is counted apart and judged by eye |
 
 The results set three rules:
 
@@ -567,7 +567,7 @@ The slice covers:
 - Refitting to another picture made for cutting keeps the turns by bone, and takes a new offset and scale. Refitting to a picture that already stands at rest drops the stance, or the arms would turn twice. The caller says which of the two it is.
 - `problems(scene, motion)` names a stance for a bone that the rig does not have, and a rig with a stance whose shadow or glow would have to be cut.
 
-**Verify** Tests use the frog and the raccoon at a reduced size, and the trial's fox. In steps of 10 degrees, counted from the picture made for cutting, no hole that the character surrounds appears at an arm between 60 degrees down and 60 degrees up, or at the head up to 20 degrees. The parent part does not move when only the arm or the head turns. A round trip through a refit gives the same rig, with a soft joint and with a stance. A stance is dropped when the new picture stands at rest. The player's drawing at rest and the picture from the new function agree within the [limit for two drawings](shared-scene-format.md#drawing). Pixels within one pixel of a part's edge are left out of its first number. Every existing test passes, and rigs that do not ask for a soft joint keep the same weights. The pull request has pictures of both characters, hard joint beside soft joint, at rest and at the ends of each turn.
+**Verify** Tests use the frog and the raccoon at a reduced size, and the trial's fox. In steps of 5 degrees, counted from the picture made for cutting, no hole that the character surrounds appears at an arm between 75 degrees down and 60 degrees up, or at the head up to 20 degrees. The parent part does not move when only the arm or the head turns. A round trip through a refit gives the same rig, with a soft joint and with a stance. A stance is dropped when the new picture stands at rest. The player's drawing at rest and the picture from the new function agree within the [limit for two drawings](shared-scene-format.md#drawing). Pixels within one pixel of a part's edge are left out of its first number. Every existing test passes, and rigs that do not ask for a soft joint keep the same weights. The pull request has pictures of both characters, hard joint beside soft joint, at rest and at the ends of each turn.
 
 ### Slice 11c: Show another picture of a part
 
