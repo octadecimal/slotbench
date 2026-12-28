@@ -241,6 +241,19 @@ test("old anchors, metadata, product statuses and link targets", async ({ page }
     for (const link of links) {
       expect([...paths, ...external, AUTHOR_URL, "/blog", "#suite", "#access"]).toContain(link);
     }
+    const targets = await page.locator("a[href]").evaluateAll((anchors) => anchors.map((anchor) => ({
+      href: anchor.getAttribute("href"),
+      target: anchor.getAttribute("target"),
+      rel: anchor.getAttribute("rel"),
+    })));
+    for (const link of targets) {
+      if (link.href?.startsWith("https://") && !link.href.startsWith("https://slotbench.com/")) {
+        expect(link.target, link.href).toBe("_blank");
+        expect(link.rel?.split(/\s+/), link.href).toContain("noopener");
+      } else {
+        expect(link.target, link.href ?? "missing href").toBeNull();
+      }
+    }
     await page.locator(".signin summary").click();
     await expect(page.locator(".signin a")).toHaveCount(2);
     await expect(page.locator(".signin .shut small")).toHaveText(["Not open yet", "Not open yet"]);
