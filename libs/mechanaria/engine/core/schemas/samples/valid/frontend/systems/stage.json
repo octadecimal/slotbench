@@ -29,6 +29,14 @@
       },
       "finishes": "reordered"
     },
+    "setLook": {
+      "about": "Changes the scene's look at once. Omit the look to restore the normal one.",
+      "with": {
+        "scene": { "type": "scene" },
+        "look": { "type": "text", "optional": true }
+      },
+      "finishes": "lookSet"
+    },
     "move": {
       "about": "Moves an element to a distance from its rest position.",
       "with": {
@@ -69,6 +77,13 @@
     "sceneOn": { "with": { "scene": { "type": "scene" } } },
     "sceneOff": { "with": { "scene": { "type": "scene" } } },
     "reordered": { "with": { "scene": { "type": "scene" } } },
+    "lookSet": {
+      "with": {
+        "scene": { "type": "scene" },
+        "look": { "type": "text", "optional": true },
+        "problem": { "type": "text", "optional": true }
+      }
+    },
     "moved": { "with": { "element": { "type": "element" } } },
     "faded": { "with": { "element": { "type": "element" } } },
     "elementShown": { "with": { "element": { "type": "element" } } },
@@ -77,6 +92,11 @@
   "reads": {
     "scenes": {
       "about": "The ids of the scenes on stage, front first.",
+      "gives": "data"
+    },
+    "look": {
+      "about": "The scene's current look, or null for normal.",
+      "with": { "scene": { "type": "scene" } },
       "gives": "data"
     }
   }

@@ -11,6 +11,7 @@ import {
   resolveGraph,
   type ResolvedGroup,
   type ResolvedModule,
+  type FoundBlock,
   type SceneTree,
 } from "../graph/index.ts";
 import type { MathFacts } from "../math/index.ts";
@@ -22,6 +23,8 @@ import { symbolProblems } from "./symbol-problems.ts";
 export interface CheckedScene extends SceneTree {
   readonly grid: { readonly columns: number; readonly rows: number };
   readonly symbols: { has(id: string): boolean } | readonly string[];
+  readonly looks?: { has(id: string): boolean } | readonly string[];
+  readonly warnings?: readonly { readonly message: string }[];
 }
 
 /** What one side of a game is checked with. Nothing here runs. */
@@ -77,16 +80,16 @@ export function gameCheck({
       at: `${side}/orchestrations`,
       message: `Nothing answers the event "${kind}".${claimedBy.length > 0 ? " It is claimed, but one that no claim reaches would be passed over." : ""} Add an orchestration, or answer it with nothing.`,
     }));
+  const blocks = orchestrationsIn(top).flatMap(blocksOf);
   return {
     errors: [
       ...errors,
       ...unanswered,
       ...gridProblems(game, math, scenes),
-      ...once(
-        orchestrationsIn(top).flatMap((one) =>
-          symbolProblems(blocksOf(one), math.symbols),
-        ),
-      ),
+      ...once([
+        ...symbolProblems(blocks, math.symbols),
+        ...lookProblems(blocks, scenes),
+      ]),
     ],
     warnings: [
       ...warnings,
@@ -96,8 +99,54 @@ export function gameCheck({
         message,
       })),
       ...once(jumpWarnings(top)),
+      ...Object.entries(scenes).flatMap(([id, scene]) =>
+        (scene.warnings ?? []).map(({ message }): Problem => ({
+          rule: "schema",
+          at: `scenes/${id}`,
+          message,
+        })),
+      ),
     ],
   };
+}
+
+function lookProblems(
+  blocks: readonly FoundBlock[],
+  scenes: Readonly<Record<string, CheckedScene>>,
+): Problem[] {
+  return blocks.flatMap(({ block, at }): Problem[] => {
+    if (
+      block.block !== "call" ||
+      block.target !== "stage" ||
+      block.trigger !== "setLook"
+    )
+      return [];
+    const { scene, look } = block.with;
+    if (
+      !scene ||
+      !("value" in scene) ||
+      typeof scene.value !== "string" ||
+      !look ||
+      !("value" in look) ||
+      typeof look.value !== "string"
+    )
+      return [];
+    const found = own(scenes, scene.value);
+    if (!found) return [];
+    const looks = found.looks;
+    if (
+      looks &&
+      ("has" in looks ? looks.has(look.value) : looks.includes(look.value))
+    )
+      return [];
+    return [
+      {
+        rule: 18,
+        at: `${at}/with/look/value`,
+        message: `The scene "${scene.value}" has no look "${look.value}".`,
+      },
+    ];
+  });
 }
 
 /** Whether every link led somewhere. What is missing may be what answers an event. */

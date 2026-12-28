@@ -117,21 +117,78 @@ function makeTextures(ids: readonly string[]) {
 }
 
 function sceneTextures(scene: ReturnType<typeof readScene>) {
+  const layouts = [
+    scene,
+    scene.portrait,
+    ...[...(scene.looks?.values() ?? [])].flatMap(({ landscape, portrait }) => [
+      landscape,
+      portrait,
+    ]),
+  ];
   return makeTextures([
     ...new Set([
-      ...[scene, ...(scene.portrait ? [scene.portrait] : [])].flatMap(
-        ({ elementSprites }) =>
-          [...elementSprites.values()].map(({ imageId }) => imageId),
+      ...layouts.flatMap((layout) =>
+        layout
+          ? [
+              ...[...layout.elementSprites.values()].map(
+                ({ imageId }) => imageId,
+              ),
+              ...[...layout.symbols.values()].flatMap(({ symbol, shadow }) => [
+                symbol.id,
+                ...(shadow ? [shadow.id] : []),
+              ]),
+            ]
+          : [],
       ),
-      ...[...scene.symbols.values()].flatMap(({ symbol, shadow }) => [
-        symbol.id,
-        ...(shadow ? [shadow.id] : []),
-      ]),
     ]),
   ]);
 }
 
 describe("buildScene", () => {
+  it("reuses every node and texture over repeated look changes and a turn", () => {
+    const scene = readScene(wholeGame);
+    const textures = sceneTextures(scene);
+    const table = buildScene(scene, textures, () => {}, new Texture());
+    const host = table.elements.get("host")!;
+    const reel = table.elements.get("reels")!.reel(0);
+    const symbol = reel.attachSymbol({ x: 110, y: 72 });
+    symbol.show("sym.dot");
+    host.move(13, -5);
+    reel.move(0, 30);
+    const nodes = (parent: Container): Container[] => [
+      parent,
+      ...parent.children.flatMap(nodes),
+    ];
+    const all = nodes(table.container);
+    const shown = all.filter((node) => node instanceof Sprite);
+    const dot = shown.find((sprite) => sprite.texture.label === "sym-dot-1");
+    expect(dot).toBeDefined();
+    table.setLook("bonus");
+    expect(dot?.texture).toBe(textures.get("sym-dot-bonus-1"));
+    const first = shown.map((sprite) => sprite.texture);
+    for (let i = 0; i < 49; i++) {
+      table.setLook(undefined);
+      table.setLook("bonus");
+    }
+    expect(nodes(table.container).map(({ uid }) => uid)).toEqual(
+      all.map(({ uid }) => uid),
+    );
+    expect(
+      shown.every((sprite, index) => sprite.texture === first[index]),
+    ).toBe(true);
+    table.turn(true);
+    table.layoutChanged();
+    expect(
+      shown.some(
+        (sprite) => sprite.texture === textures.get("host-shadow-port-bonus-1"),
+      ),
+    ).toBe(true);
+    expect(host.pose).toMatchObject({ x: 13, y: -5 });
+    expect(reel.pose.y).toBe(30);
+    symbol.remove();
+    table.setLook(undefined);
+    expect(dot?.destroyed).toBe(true);
+  });
   it("turns the same parts during a move and fade, with layout visibility after a snap", async () => {
     const source = structuredClone(wholeGame);
     source.layouts.portrait.placements.spin.visible = false;

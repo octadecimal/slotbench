@@ -37,3 +37,57 @@ it("has every word that the page itself says, in each language", () => {
     );
   }
 });
+
+it("reports an unknown look at its call and includes the scene's drawing warnings", () => {
+  const changed: Game = {
+    ...game,
+    frontend: {
+      ...game.frontend,
+      orchestrations: {
+        ...game.frontend.orchestrations,
+        lookAtStart: {
+          title: "Change the look",
+          on: { round: "round-started" },
+          phase: "before",
+          do: [
+            {
+              block: "call",
+              target: "stage",
+              trigger: "setLook",
+              wait: true,
+              with: {
+                scene: { value: "pocket-table" },
+                look: { value: "missing" },
+              },
+            },
+          ],
+        },
+      },
+    },
+  };
+  const check = checkFrontend({
+    game: changed,
+    facts,
+    scene: {
+      ...scene,
+      warnings: [
+        {
+          kind: "missing-portrait-look-picture",
+          elementId: "table",
+          lookId: "bonus",
+          message: "Missing upright bonus table.",
+        },
+      ],
+    },
+  });
+  expect(check.errors).toContainEqual({
+    rule: 18,
+    at: "frontend/orchestrations/lookAtStart/do/0/with/look/value",
+    message: 'The scene "pocket-table" has no look "missing".',
+  });
+  expect(check.warnings).toContainEqual({
+    rule: "schema",
+    at: "scenes/pocket-table",
+    message: "Missing upright bonus table.",
+  });
+});

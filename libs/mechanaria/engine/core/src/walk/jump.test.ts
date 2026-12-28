@@ -16,6 +16,8 @@ import {
   wait,
 } from "../graph/stand-ins.test-support.ts";
 import { answer, everything, play, rounds } from "./stage.test-support.ts";
+import { createStandInClock } from "../systems/clock/index.ts";
+import { createStandInStage } from "../systems/frontend/stage/index.ts";
 
 const { frontend, options } = everything;
 
@@ -121,6 +123,48 @@ const counting = {
 };
 
 describe("a jump", () => {
+  it("restores the stage look at the cursor on resume, jump back and skip", async () => {
+    const stage = createStandInStage(createStandInClock().system, {
+      table: { elements: {}, looks: ["bonus", "dusk"] },
+    });
+    const setLook = (look?: string) => ({
+      block: "call",
+      target: "stage",
+      trigger: "setLook",
+      with: {
+        scene: { value: "table" },
+        ...(look && { look: { value: look } }),
+      },
+    });
+    const { engine } = play(
+      {
+        orchestrations: {
+          special: onRound("grid-revealed", [setLook("bonus")]),
+          finish: onRound("round-completed", [setLook()]),
+        },
+      },
+      { systems: [stage], scenes: { table: { elements: [] } } },
+    );
+    const look = () => stage.running.read("look", { scene: "table" });
+    const heard: string[] = [];
+    stage.running.listen((event) => heard.push(event));
+    await stage.running.call("setLook", { scene: "table", look: "dusk" });
+    const round = rounds.win;
+    const during =
+      round.events.findIndex(
+        ({ payload }) => payload.kind === "grid-revealed",
+      ) + 1;
+    expect(during).toBeGreaterThan(0);
+    engine.resumeAt(answer(round), during);
+    expect(look()).toBe("bonus");
+    engine.jumpTo(0);
+    expect(look()).toBe("dusk");
+    engine.jumpTo(during);
+    expect(look()).toBe("bonus");
+    engine.skip();
+    expect(look()).toBeNull();
+    expect(heard).toEqual(["lookSet"]);
+  });
   it("starts from the fields as they were when the round came", async () => {
     const stage = play(counting);
     stage.engine.resumeAt(answer(rounds.loss));

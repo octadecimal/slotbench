@@ -133,6 +133,41 @@ async function pictures(folder: string): Promise<PicturesList> {
   };
 }
 
+it("refuses a second frame with different open pixels and names their place", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mechanaria-second-frame-"));
+  try {
+    const input = join(root, "pictures");
+    await samplePictures(input);
+    const original = picturesSchema.parse(
+      JSON.parse(await readFile(join(input, "pictures.json"), "utf8")),
+    );
+    const list = {
+      ...original,
+      portrait: {
+        ...original.portrait,
+        reels: {
+          ...original.portrait.reels,
+          frame: {
+            ...original.portrait.reels.frame,
+            secondPicture: "blocked.png",
+          },
+        },
+      },
+    };
+    await sharp({
+      create: { width: 960, height: 450, channels: 4, background: "#440088" },
+    })
+      .png()
+      .toFile(join(input, "blocked.png"));
+    await writeFile(join(input, "pictures.json"), JSON.stringify(list));
+    await expect(makeGame(input, join(root, "game"))).rejects.toThrow(
+      /portrait\/reels\/frame\/secondPicture.*blocked\.png.*opening.*\(\d+, \d+\)/s,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 it("makes a deterministic game and refuses an unowned file before replacing it", async () => {
   const root = await mkdtemp(join(tmpdir(), "make-game-"));
   try {

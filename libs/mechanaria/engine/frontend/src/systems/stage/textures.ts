@@ -11,11 +11,16 @@ import { identity } from "../../scene/matrix.ts";
  */
 export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
   const layouts = scenes.flatMap((scene) =>
-    scene.portrait ? [scene, scene.portrait] : [scene],
+    [
+      { landscape: scene, portrait: scene.portrait },
+      ...(scene.looks?.values() ?? []),
+    ].flatMap(({ landscape, portrait }) =>
+      portrait ? [landscape, portrait] : [landscape],
+    ),
   );
   const images = [
     ...layouts.flatMap(({ elements }) => elements.flatMap(imagesIn)),
-    ...scenes.flatMap(({ symbols }) =>
+    ...layouts.flatMap(({ symbols }) =>
       [...symbols.values()].flatMap(({ symbol, shadow }) => [
         symbol,
         ...(shadow ? [shadow] : []),
