@@ -365,7 +365,7 @@ Rules:
 
 ### Slice 2: Start again from a finished concept
 
-- **Status:** authorized on Dec 27, 2026
+- **Status:** merged in #791
 - **Merge:** on green
 - **Depends on:** Slice 1
 - **Risk:** data
@@ -380,7 +380,7 @@ Rules:
 
 ### Slice 2a: Guide each concept with a drawn grid
 
-- **Status:** authorized on Dec 27, 2026
+- **Status:** merged in #809
 - **Merge:** on green
 - **Risk:** data
 - **Touches:** `libs/scenaria/provider/**`, `libs/scenaria/concepts/**`, `libs/scenaria/splits/models.ts`, `apps/scenaria/worker/concepts.ts`, `apps/scenaria/worker/runner.ts`, `apps/scenaria/worker/build.md`, `apps/scenaria/api/**`, `apps/scenaria/tools/local.ts`, `apps/scenaria/hosted/**`, `apps/scenaria/README.md`, `docs/scenaria/design/README.md`, `docs/plans/scenaria-whole-game.md`, `apps/scenaria/tests/**`
@@ -504,7 +504,7 @@ The models and their licenses are then read again, because both change fast. The
 
 ### Slice 4: Edit both layouts and looks
 
-- **Status:** authorized on Dec 27, 2026
+- **Status:** merged in #794
 - **Merge:** on green
 - **Depends on:** shared-scene-format/2, shared-scene-format/4
 - **Risk:** data, shared protocol
@@ -552,7 +552,7 @@ The models and their licenses are then read again, because both change fast. The
 
 ### Slice 7: Keep steps and tries
 
-- **Status:** authorized on Dec 27, 2026
+- **Status:** merged in #802
 - **Merge:** on green
 - **Depends on:** Slice 4, shared-scene-format/4
 - **Risk:** data, shared protocol
@@ -567,7 +567,7 @@ The models and their licenses are then read again, because both change fast. The
 
 ### Slice 8: Pick a try and ask for more
 
-- **Status:** authorized on Dec 27, 2026
+- **Status:** merged in #814
 - **Merge:** on green
 - **Depends on:** Slice 7
 - **Risk:** data, shared protocol
@@ -575,7 +575,7 @@ The models and their licenses are then read again, because both change fast. The
 
 **Outcome** The server keeps one pick for each step. **Changes for members** None. The routes exist only while `wholeGame` is on. It holds the pick, **Keep it as it is**, three more tries, and the list of steps with their tries, by the rules in [Tries and picks](#tries-and-picks).
 
-**Verify** The same request twice is one pick. Two tabs pick at once, and the second gets a conflict. An old request that comes again after a newer pick changes nothing. Refused: a pick or three more while any job of the step is queued, waiting, running, paused or interrupted, a try of another project, of another step or of an older concept, and a failed try. A pick from the second job lands on the first. A cancelled job, and an interrupted one that was dismissed, can be picked from.
+**Verify** The same request twice is one pick. Two tabs pick at once, and the second gets a conflict. An old request that comes again after a newer pick changes nothing. Refused: a pick or three more while any job of the step is queued, waiting, running, paused or interrupted, a try of another project or of another step, which includes the same step of an older concept, and a failed try. A pick on the older concept's own step works. A pick from the second job lands on the first. A cancelled job, and an interrupted one that was dismissed, can be picked from.
 
 ### Slice 8a: Turn an idea into a game plan
 
@@ -601,7 +601,7 @@ The models and their licenses are then read again, because both change fast. The
 
 ### Slice 9: Draw the guide, windows and overlay by code
 
-- **Status:** authorized on Dec 27, 2026
+- **Status:** merged in #789
 - **Merge:** on green
 - **Touches:** `libs/scenaria/reel-art/**`, `apps/scenaria/tests/reel-art.test.ts`
 
@@ -628,7 +628,7 @@ The models and their licenses are then read again, because both change fast. The
 
 ### Slice 11: Copy a scene into a game's folder
 
-- **Status:** authorized on Dec 27, 2026
+- **Status:** merged in #795
 - **Merge:** on green
 - **Depends on:** shared-scene-format/2
 - **Touches:** `apps/scenaria/tools/export-scene.ts`, `apps/scenaria/api/database.ts`, `apps/scenaria/package.json`, `libs/scenaria/package.json`, `pnpm-lock.yaml`, `libs/scenaria/persistence/src/index.ts`, `libs/scenaria/scene/export.ts`, `libs/scenaria/provider/licenses.ts`, `apps/scenaria/tests/export-scene.test.ts`, `apps/scenaria/README.md`
