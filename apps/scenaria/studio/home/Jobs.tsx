@@ -138,11 +138,12 @@ export function Chat({ snapshot, client, expire, renderIssue }: {
 
 export const GenerationReady = createContext(true);
 
-export function JobStatus({ job, busy, control, production, conceptProgress, stage }: {
+export function JobStatus({ job, busy, control, production, conceptProgress, stage, allowRestart = true }: {
   production?: boolean;
   /** What a running job is doing, where no other place says it. */
   stage?: string | undefined;
   conceptProgress?: { steps?: { step: number; total: number } | undefined } | undefined;
+  allowRestart?: boolean;
   job: JobView; busy: boolean; control: (job: JobView, command: JobControl) => void;
 }) {
   const canGenerate = useContext(GenerationReady);
@@ -161,14 +162,14 @@ export function JobStatus({ job, busy, control, production, conceptProgress, sta
         <Button disabled={busy} onClick={() => control(job, { kind: 'cancel' })}>Cancel job</Button>
         {production && state !== 'paused' && <Button disabled={busy || job.pauseRequested}
           onClick={() => control(job, { kind: 'pause' })}>{job.pauseRequested ? 'Pausing…' : 'Pause'}</Button>}
-        {state === 'paused' && <Button disabled={busy} onClick={() => control(job, { kind: 'resume' })}>Resume</Button>}
+        {allowRestart && state === 'paused' && <Button disabled={busy} onClick={() => control(job, { kind: 'resume' })}>Resume</Button>}
       </div></>}
     {state === 'interrupted' && <>
       <p role="alert">{warning}</p>
       <div className="cr-row">
-        <Button wrap disabled={!canGenerate || !warning || busy} onClick={() => control(job, { kind: 'retry', attempt, acknowledged: true })}>
+        {allowRestart && <Button wrap disabled={!canGenerate || !warning || busy} onClick={() => control(job, { kind: 'retry', attempt, acknowledged: true })}>
           Retry anyway
-        </Button>
+        </Button>}
         <Button wrap disabled={busy} onClick={() => control(job, { kind: 'dismiss', attempt })}>Dismiss</Button>
       </div>
     </>}

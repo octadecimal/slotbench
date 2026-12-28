@@ -69,7 +69,7 @@ function Boards({ scenes, artwork, spinning, onDraw }: {
     paint.current();
   }, [renderers, scenes, artwork, onDraw]);
   useEffect(() => () => onDraw(undefined), [onDraw]);
-  useSpin({ turn, paint, spinning, length: reelLength(scenes[0]!.scene.grid) });
+  useSpin({ turn, paint, spinning, length: reelLength(scenes[0]!.scene.grid, scenes[0]!.scene.symbols) });
   return <div className="split-boards">
     {scenes.map(({ label }, i) => <figure key={i} aria-label={label}>
       <figcaption>{label}</figcaption>
@@ -153,7 +153,6 @@ export function useSplits({ scene, controller, document, snapshot, entries, read
   const { size } = scene.layouts.landscape;
   const { maskId } = scene.grid;
   const isSplit = !!shownSplit(scene, {});
-  const offered = !!load && isSplit;
   const repairs = isSplit ? snapshot.jobs.flatMap(({ result }) => result?.kind === 'repair' ? [result] : [])
     .sort((a, b) => a.repaired.createdAt.localeCompare(b.repaired.createdAt)) : [];
   const saved = isSplit ? snapshot.jobs.flatMap(({ result }) => result && 'split' in result && result.split ? [result.split] : [])
@@ -161,6 +160,7 @@ export function useSplits({ scene, controller, document, snapshot, entries, read
   // A scene that uses a corrected edge still belongs to the split it corrects.
   const shown = shownLayers(maskId, saved, repairs);
   const inUse = saved.find(split => split.id === shown?.of);
+  const offered = !!load && !!inUse;
   const refined = !!inUse && shown?.shown !== inUse;
   /** The corrected edges of one layer that this scene can use, oldest first. */
   const repairsOf = (layer: RepairLayer) => repairs.filter(repair => repair.of === inUse?.id && repair.layer === layer);

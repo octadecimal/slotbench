@@ -1,9 +1,10 @@
 import { Field, SelectField } from '@slotbench/ui/field';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Lock, type BuiltScene, type Element } from '../../../../libs/scenaria/contracts/index.ts';
-import type { Edit } from '../../../../libs/scenaria/scene/index.ts';
+import { canChangePicture, type Edit } from '../../../../libs/scenaria/scene/index.ts';
 import { Button, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
 import { tour } from '../tours/controls.ts';
+import { pictureProtectionReason } from './protection.ts';
 
 function NumberField({ label, value, commit, min, max }: {
   label: string; value: number; commit: (n: number) => void; min?: number; max?: number;
@@ -92,11 +93,11 @@ export function Inspector({ scene, element, disabled, edit }: {
       <ColorField value={element.tint} commit={tint => edit({ type: 'AdjustEffect', tint })} />
     </div>}
     {variant && pivot && <>
-      {!(scene.grid.maskId && element.kind !== 'prop') && <label>Artwork variant<SelectField value={variant.id}
+      {canChangePicture(scene, element.id) ? <label>Artwork variant<SelectField value={variant.id}
         onChange={e => edit({ type: 'SelectVariant', variantId: e.target.value })}>
         {scene.variants.filter(v => v.assetId === variant.assetId).map(v =>
           <option key={v.id}>{v.id}</option>)}
-      </SelectField></label>}
+      </SelectField></label> : <p>{pictureProtectionReason(scene, element.id)}</p>}
       <div className="scene-grid">
         {(['x', 'y'] as const).map(axis => <NumberField key={axis} label={'Pivot ' + axis.toUpperCase()} value={pivot[axis]}
           commit={value => edit({ type: 'SetPivot', variantId: variant.id, pivot: { ...pivot, [axis]: value } })} />)}

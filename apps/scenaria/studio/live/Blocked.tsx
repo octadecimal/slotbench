@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
 import { Id, OperationInput, RetryElement, Workflow, type BuiltScene, type JobView, type ShapeDrawing } from '../../../../libs/scenaria/contracts/index.ts';
+import { canChangePicture } from '../../../../libs/scenaria/scene/index.ts';
 import { Button, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
 import { denied } from '../home/http.ts';
+import { pictureProtectionReason } from '../scene/protection.ts';
 import { Rejected } from '../scene/revisions.ts';
 import type { DocumentSession } from './session.ts';
 
@@ -78,15 +80,18 @@ export function Blocked({ document, signal, expire, jobId, jobs, scene, ready, s
         payload: { ...target, change: { kind: 'prompt', prompt: operation.prompt } } } };
     }
   }
-  const next = !released && !failed && details.canUpgrade && upgrade();
+  const allowed = canChangePicture(scene, elementId);
+  const protection = pictureProtectionReason(scene, elementId);
+  const next = allowed && !released && !failed && details.canUpgrade && upgrade();
   // A rejected drawing can be painted again or changed while its artwork is still selected.
-  const drawing = operation.kind === 'regenerate' && operation.sourceId === current.sourceId
+  const drawing = allowed && operation.kind === 'regenerate' && operation.sourceId === current.sourceId
     && (details.blockedReason === 'rejected_output' || details.blockedReason === 'detached_output') ? operation.drawing : undefined;
   return <div className="live-issue">
     <strong>{element.name} · {workflow.id} {workflow.version}</strong>
     <p>{details.warning ?? 'Workflow blocked.'}</p>
     {recovery}
-    {!released && !failed && details.canUpgrade && !next && <p>Select the original artwork to upgrade this request.</p>}
+    {!allowed && protection && <p>{protection}</p>}
+    {allowed && !released && !failed && details.canUpgrade && !next && <p>Select the original artwork to upgrade this request.</p>}
     {next && <Button wrap disabled={!ready} onClick={() => {
       void (async () => {
         if (!window.confirm('Run this request again with the latest workflow for ' + element.name + '?')) return;

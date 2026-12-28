@@ -226,7 +226,10 @@ function view(tx: Snapshot, job: Job) {
   const { projectId, id, requestId, state, progress, attempt, pauseRequested } = job;
   const row = tx.get('SELECT result FROM job_results WHERE project = ? AND job = ?', projectId, id);
   const result: unknown = row ? JSON.parse(String(row.result)) : null;
+  const payload = JobPayload.safeParse(job.payload).data;
+  const refinement = !job.comparisonId && (payload?.kind === 'refine' || payload?.kind === 'retryElement');
   return JobView.parse({ id, requestId, ...(job.comparisonId && { comparisonId: job.comparisonId }), state, progress, attempt, pauseRequested,
+    ...(refinement && { refinementElementId: payload.elementId }),
     warning: state === 'interrupted' ? retryWarning : null, result });
 }
 
