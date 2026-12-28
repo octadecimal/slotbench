@@ -4,7 +4,7 @@
 **Area:** Shared
 **Affects:** Animatica, Mechanaria, Scenaria
 
-Proposed on Dec 27, 2026, after a trial on three made-up games and a trial of one game in Mechanaria's engine. Slices 1 to 4 merged on Dec 27, 2026 and are live on www.scenaria.app. Nothing stores a scene in the new form yet. Slices 5 to 8 and 10 are proposed. Slice 9, a light in the scene, was released the same day (Decision 10). Slice 9b, daylight, was released on Dec 28, 2026 (Decision 12). Slice 9a, shading for a piece or a symbol, is proposed. No slice authorizes a server setting, a database migration, a change to a stored scene, or paid inference.
+Proposed on Dec 27, 2026, after a trial on three made-up games and a trial of one game in Mechanaria's engine. Slices 1 to 4 merged on Dec 27, 2026 and are live on www.scenaria.app. Nothing stores a scene in the new form yet. Slices 5, 5a, 6, 7 and 8, with which Mechanaria plays such a scene, were released on Dec 28, 2026 (Decision 13). Slice 10 is proposed until Slices 5 and 7 are merged. Slice 9, a light in the scene, was released the same day (Decision 10). Slice 9b, daylight, was released on Dec 28, 2026 (Decision 12). Slice 9a, shading for a piece or a symbol, is proposed. No slice authorizes a server setting, a database migration, a change to a stored scene, or paid inference.
 
 [Planning index](../plans.md) · [Decisions](#decisions) · [Decided for the owner](#decided-for-the-owner-can-be-changed) · [Design](#design) · [Compatibility and rollback](#compatibility-and-rollback) · [What the engine trial lacked](#what-the-engine-trial-lacked-and-who-owns-it) · [What can start together](#what-can-start-together) · [Slices](#slices) · [Later](#later) · [Set aside](#considered-and-set-aside) · [Risks](#risks)
 
@@ -36,6 +36,7 @@ The owner made these. Slices cite them by number.
 10. A light in the scene casts the shadows of the pieces around it. After trying a small demo with a lantern that can be dragged: *"Well damn then. Let's make that a feature in Scenaria then!"* Before that: *"I just want to caution against us forgetting about the ultimate task at hand here."* (Dec 27, 2026). So it is small, and nothing waits for it.
 11. The light gives soft, moving shadows, and the pictures stay as they are painted. On a demo that also shaded every piece like a solid body: *"Looks cool, but ends up looking like some 3d demo and we lose that premium slot game feel. I'm really looking for just the dynamic, soft shadows, and a cool tech demo doesn't hurt. That said, it does have its place for some elements or scenes, for example the graveyard symbols look pretty cool. It'd be nice to adjust these"* (Dec 27, 2026). So such shading is a separate small slice, off at the start and set for each piece or symbol.
 12. A light is a choice for each scene: not everyone wants one and not every game needs one. It can also be the sun by day, because *"soft, subtle shadows that match the light source sell a picture"*. Shadows have an amount of their own, from 0 to 1 (Dec 28, 2026).
+13. Slices 5, 5a, 6, 7 and 8 are released. Asked whether Mechanaria may learn to play these games for real, with symbols as pictures with shadows that spin past properly, upright on a phone and turned in the middle of a round, and with another look in a bonus round: *"Absolutely!"* (Dec 28, 2026). The games stay local, and no live site changes.
 
 ## Decided for the owner, can be changed
 
@@ -266,7 +267,7 @@ One game of the first trial was played in Mechanaria's engine by hand, with work
 ## What can start together
 
 - **Slices 1 to 4** are merged. Animatica's [Slice 7a](animatica-foundation.md#slice-7a-check-animations-against-their-scene) no longer waits for this plan, and the owner ended its hold on Dec 28, 2026.
-- **Once the owner releases them:** Slices 5, 5a, 6 and 7, one after the other, because each changes Mechanaria's stage. Slice 8 follows Slice 6 and can run beside Slice 7. Both change the Symbols module, and the later one rebases.
+- **Released (Decision 13):** Slices 5, 5a, 6 and 7, one after the other, because each changes Mechanaria's stage. Slice 8 follows Slice 6 and can run beside Slice 7. Both change the Symbols module, and the later one rebases.
 - **Slice 9 is released.** It starts after Slice 6 of Scenaria's whole-game plan, because both change how edits are kept. Slice 9b follows it, then Slice 6a there. Only those and Slices 9a and 10 here wait for it. Slice 10 does not wait for Slice 9a.
 - **Scenaria's whole-game plan** can be written now. Its picture making needs only Slice 1. Its first stored scene needs Slices 3 and 4 and the list above.
 - **[Scenaria's shared interface](scenaria-shared-ui.md) Slices 2 to 6** own `apps/scenaria/studio`, `libs/scenaria/ui` and the existing files in `apps/scenaria/tests`. No slice here edits those. New tests are new files. Three things in the studio are left for Scenaria's whole-game plan. The spin preview passes no symbol list to `reelLength`. A redesign is still offered for pieces that Slice 4 protects. And `Canvas.tsx` drops the upright layout from the scene that it draws during a drag, which would switch smooth drawing off. Until that plan stores a scene with new parts, none of them can show.
@@ -347,10 +348,12 @@ Rules:
 
 ### Slice 5: Mechanaria plays upright
 
-- **Status:** proposed
+- **Status:** authorized on Dec 28, 2026
 - **Merge:** on green
 - **Depends on:** Slice 3
 - **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/studio/preview/**`, `apps/mechanaria/client/**`
+
+Picked for a build by the user on Dec 28, 2026.
 
 **Outcome** A game with an upright layout opens in it on an upright screen, plays there, and fills the window.
 
@@ -367,10 +370,12 @@ The slice covers:
 
 ### Slice 5a: Turn in the middle of a round
 
-- **Status:** proposed
+- **Status:** authorized on Dec 28, 2026
 - **Merge:** on green
 - **Depends on:** Slice 5
 - **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/modules/label/**`, `libs/mechanaria/modules/counter/**`, `libs/mechanaria/modules/win-highlight/**`, `libs/mechanaria/studio/preview/**`, `apps/mechanaria/client/**`
+
+Picked for a build by the user on Dec 28, 2026.
 
 **Outcome** A game turns with the phone at any moment, and the round goes on.
 
@@ -387,10 +392,12 @@ The slice covers:
 
 ### Slice 6: Symbol pictures on moving reels
 
-- **Status:** proposed
+- **Status:** authorized on Dec 28, 2026
 - **Merge:** on green
 - **Depends on:** Slice 5a, animatica-foundation/11a
 - **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/modules/symbols/**`, `libs/mechanaria/groups/reel-set/**`, `libs/mechanaria/games/pocket-lines/**`, `libs/mechanaria/studio/**`, `apps/mechanaria/client/**`
+
+Picked for a build by the user on Dec 28, 2026.
 
 **Outcome** Pocket Lines shows its symbols as pictures with shadows, spins them, and plays in both layouts.
 
@@ -409,10 +416,12 @@ Foundation [Slice 13](animatica-foundation.md#slice-13-animated-symbols-on-the-r
 
 ### Slice 7: Switch to the bonus look
 
-- **Status:** proposed
+- **Status:** authorized on Dec 28, 2026
 - **Merge:** on green
 - **Depends on:** Slice 6
 - **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/modules/symbols/**`, `libs/mechanaria/studio/**`, `apps/mechanaria/client/**`
+
+Picked for a build by the user on Dec 28, 2026.
 
 **Outcome** An orchestration, which is a game's list of what happens when, can put a scene into another look and back.
 
@@ -430,10 +439,12 @@ The slice covers:
 
 ### Slice 8: Reels show every symbol as they spin
 
-- **Status:** proposed
+- **Status:** authorized on Dec 28, 2026
 - **Merge:** on green
 - **Depends on:** Slice 6
 - **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/modules/reels/**`, `libs/mechanaria/modules/symbols/**`, `libs/mechanaria/groups/reel-set/**`, `apps/mechanaria/client/**`
+
+Picked for a build by the user on Dec 28, 2026.
 
 **Outcome** A spinning reel shows the game's symbols going by, and not the same three again and again.
 
