@@ -9,13 +9,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { CHANGE_REQUESTS, FIXED_CASES } from "./fixed-set.js";
+import { CHANGE_REQUESTS, FIXED_CASES, PICTURE_PAIRS } from "./fixed-set.js";
 import { startJudgeServer } from "./judge-server.js";
 import {
   buildDirectGenerationPrompt,
   extractRequestFromPrompt,
 } from "./prompts.js";
 import { buildFixedReport, formatFixedReportMarkdown } from "./report.js";
+import { scorePicturePairsTotal } from "./scoring.js";
 import { getSubject } from "./subjects.js";
 
 describe("Stage C report and judging page", () => {
@@ -284,6 +285,89 @@ describe("Stage C report and judging page", () => {
       }
     } finally {
       server.close();
+      rmSync(dir, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 50,
+      });
+    }
+  });
+
+  it("scores distinct listed changes via covers, rejects missing/repeated/out-of-range pairs, and loads per-model pair-judgments.json", () => {
+    // 1) Two statements on one listed change count once; one statement covering two counts two
+    const basePairs = PICTURE_PAIRS.map((p, idx) => {
+      if (idx === 0) {
+        return {
+          pairId: p.id,
+          statements: [
+            {
+              text: "stmt 1 on change 1",
+              verdict: "right-listed" as const,
+              reason: "ok",
+              covers: [1],
+            },
+            {
+              text: "stmt 2 on change 1",
+              verdict: "right-listed" as const,
+              reason: "ok",
+              covers: [1],
+            },
+            {
+              text: "stmt covering rest",
+              verdict: "right-listed" as const,
+              reason: "ok",
+              covers: p.listedChanges.slice(1).map((_, i) => i + 2),
+            },
+          ],
+        };
+      }
+      return {
+        pairId: p.id,
+        statements:
+          p.listedChanges.length > 0
+            ? [
+                {
+                  text: "all changes",
+                  verdict: "right-listed" as const,
+                  reason: "ok",
+                  covers: p.listedChanges.map((_, i) => i + 1),
+                },
+              ]
+            : [],
+      };
+    });
+    const res = scorePicturePairsTotal(PICTURE_PAIRS, basePairs);
+    expect(res.totalListed).toBe(31);
+    expect(res.rightListed).toBe(31);
+    expect(res.recall).toBe(1);
+
+    // 2) Missing pair throws
+    expect(() =>
+      scorePicturePairsTotal(PICTURE_PAIRS, basePairs.slice(1)),
+    ).toThrow(/Missing blind judgment/);
+
+    // 3) Report loads per-model pair-judgments.json
+    const dir = mkdtempSync(join(tmpdir(), "motion-pair-file-"));
+    try {
+      const fixedDir = join(dir, "fixed");
+      const mDir = join(fixedDir, "Qwen3-VL-8B-Instruct");
+      mkdirSync(mDir, { recursive: true });
+      writeFileSync(
+        join(mDir, "pair-judgments.json"),
+        JSON.stringify({
+          modelId: "Qwen3-VL-8B-Instruct",
+          judge: "blind-test",
+          pairs: basePairs,
+        }),
+      );
+      const rep = buildFixedReport({ fixedDir });
+      const m = rep.models.find((x) => x.modelId === "Qwen3-VL-8B-Instruct")!;
+      expect(m.pairDiff.status).toBe("scored");
+      expect(m.pairDiff.listedRecall).toBe(1);
+      expect(m.pairDiff.passes).toBe(true);
+      expect(rep.rawAnswersBaselineCommit).toContain("82e2a12f");
+    } finally {
       rmSync(dir, {
         recursive: true,
         force: true,

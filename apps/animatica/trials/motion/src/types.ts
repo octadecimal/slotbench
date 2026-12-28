@@ -100,6 +100,7 @@ export type PairJudgment = {
     text: string;
     verdict: PairStatementJudgment;
     reason: string;
+    covers: readonly number[];
   }[];
 };
 

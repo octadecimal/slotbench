@@ -701,19 +701,59 @@ export function scorePicturePairsTotal(
   passed: boolean;
 } {
   const totalListed = pairs.reduce((s, p) => s + p.listedChanges.length, 0);
+  const byPairId = new Map<string, PairJudgment>();
+  const knownIds = new Set(pairs.map((p) => p.id));
+  for (const j of judgments) {
+    if (!knownIds.has(j.pairId)) {
+      throw new Error(`Unknown pairId in blind judgments: ${j.pairId}`);
+    }
+    if (byPairId.has(j.pairId)) {
+      throw new Error(`Repeated blind judgment for pair ${j.pairId}`);
+    }
+    byPairId.set(j.pairId, j);
+  }
+
   let rightListed = 0;
   let rightUnlisted = 0;
   let maxFalsePerPair = 0;
 
   for (const pair of pairs) {
-    const j = judgments.find((item) => item.pairId === pair.id);
-    if (!j) continue;
+    const j = byPairId.get(pair.id);
+    if (!j) {
+      throw new Error(`Missing blind judgment for pair ${pair.id}`);
+    }
+    const covered = new Set<number>();
     let falseInPair = 0;
     for (const st of j.statements) {
-      if (st.verdict === "right-listed") rightListed++;
-      else if (st.verdict === "right-unlisted") rightUnlisted++;
-      else falseInPair++;
+      if (st.verdict === "right-listed") {
+        if (st.covers.length === 0) {
+          throw new Error(
+            `Pair ${pair.id} right-listed statement must have non-empty covers`,
+          );
+        }
+        for (const idx of st.covers) {
+          if (
+            !Number.isInteger(idx) ||
+            idx < 1 ||
+            idx > pair.listedChanges.length
+          ) {
+            throw new Error(
+              `Pair ${pair.id} cover index ${idx} out of range 1..${pair.listedChanges.length}`,
+            );
+          }
+          covered.add(idx);
+        }
+      } else {
+        if (st.covers.length > 0) {
+          throw new Error(
+            `Pair ${pair.id} ${st.verdict} statement must have empty covers`,
+          );
+        }
+        if (st.verdict === "right-unlisted") rightUnlisted++;
+        else falseInPair++;
+      }
     }
+    rightListed += covered.size;
     maxFalsePerPair = Math.max(maxFalsePerPair, falseInPair);
   }
 

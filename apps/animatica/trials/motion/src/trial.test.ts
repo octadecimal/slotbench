@@ -450,15 +450,17 @@ describe("Scoring and calibration rules", () => {
     const judgments: PairJudgment[] = PICTURE_PAIRS.map((p) => ({
       pairId: p.id,
       statements: [
-        ...p.listedChanges.map((text) => ({
+        ...p.listedChanges.map((text, idx) => ({
           text,
           verdict: "right-listed" as const,
           reason: "observed in pair",
+          covers: [idx + 1],
         })),
         {
           text: "extra true detail",
           verdict: "right-unlisted" as const,
           reason: "visible but unlisted",
+          covers: [],
         },
       ],
     }));

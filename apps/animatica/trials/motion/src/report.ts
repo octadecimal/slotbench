@@ -80,7 +80,28 @@ export type ModelStandaloneReport = {
   };
 };
 
+export const PairJudgmentsFileSchema = z.object({
+  modelId: z.string(),
+  judge: z.string(),
+  pairs: z.array(
+    z.object({
+      pairId: z.string(),
+      statements: z.array(
+        z.object({
+          text: z.string(),
+          verdict: z.enum(["right-listed", "right-unlisted", "false"]),
+          reason: z.string(),
+          covers: z.array(z.number().int()),
+        }),
+      ),
+    }),
+  ),
+});
+
 export type FixedReport = {
+  rawAnswersBaselineCommit: string;
+  scoringUpdatedAfterRun: boolean;
+  scoringChangesNote: string;
   models: ModelStandaloneReport[];
   modelWays: ModelWayReport[];
   passingPairs: { modelId: string; way: GenerationWay }[];
@@ -137,7 +158,7 @@ export function buildFixedReport(options: {
   fixedDir: string;
   warmupDir?: string;
   judgeAnswersPath?: string;
-  blindJudgmentsPath?: string;
+  pairJudgmentFiles?: Readonly<Record<string, string>>;
   models?: readonly string[];
 }): FixedReport {
   const modelIds = options.models ?? [
@@ -145,31 +166,6 @@ export function buildFixedReport(options: {
     "Qwen3-VL-8B-Instruct",
     "Qwen4-35B-A3B",
   ];
-
-  const blindJudgments =
-    options.blindJudgmentsPath && existsSync(options.blindJudgmentsPath)
-      ? z
-          .array(
-            z
-              .object({
-                pairId: z.string(),
-                modelId: z.string().optional(),
-                statements: z.array(
-                  z.object({
-                    text: z.string(),
-                    verdict: z.enum([
-                      "right-listed",
-                      "right-unlisted",
-                      "false",
-                    ]),
-                    reason: z.string(),
-                  }),
-                ),
-              })
-              .passthrough(),
-          )
-          .parse(JSON.parse(readFileSync(options.blindJudgmentsPath, "utf8")))
-      : null;
 
   const modelStandalones: ModelStandaloneReport[] = [];
   const modelWays: ModelWayReport[] = [];
@@ -227,23 +223,40 @@ export function buildFixedReport(options: {
       baselineMeanNormError !== null &&
       meanNormError < baselineMeanNormError;
 
-    // Standalone: pair-diff
+    // Standalone: pair-diff (per-model pair-judgments.json)
     const pairRecs = exactRecords.filter((r) => r.taskKind === "pair-diff");
     let pairStatus: "pending_blind_judge" | "scored" = "pending_blind_judge";
     let listedRecall: number | null = null;
     let maxFalsePerPair: number | null = null;
     let pairPasses: boolean | null = null;
-    if (blindJudgments) {
-      const modelJudgments = blindJudgments.filter(
-        (j) => j.modelId === modelId,
-      );
-      if (modelJudgments.length > 0) {
-        const tot = scorePicturePairsTotal(PICTURE_PAIRS, modelJudgments);
-        pairStatus = "scored";
-        listedRecall = tot.recall;
-        maxFalsePerPair = tot.maxFalsePerPair;
-        pairPasses = tot.passed;
+    const explicitPairFile = options.pairJudgmentFiles?.[modelId];
+    const defaultPairFile = join(
+      options.fixedDir,
+      modelId,
+      "pair-judgments.json",
+    );
+    const pairFilePath =
+      explicitPairFile ??
+      (existsSync(defaultPairFile) ? defaultPairFile : undefined);
+    if (pairFilePath) {
+      if (!existsSync(pairFilePath)) {
+        throw new Error(
+          `Missing pair judgments file for ${modelId}: ${pairFilePath}`,
+        );
       }
+      const parsedFile = PairJudgmentsFileSchema.parse(
+        JSON.parse(readFileSync(pairFilePath, "utf8")),
+      );
+      if (parsedFile.modelId !== modelId) {
+        throw new Error(
+          `pair-judgments.json modelId mismatch: expected ${modelId}, got ${parsedFile.modelId}`,
+        );
+      }
+      const tot = scorePicturePairsTotal(PICTURE_PAIRS, parsedFile.pairs);
+      pairStatus = "scored";
+      listedRecall = tot.recall;
+      maxFalsePerPair = tot.maxFalsePerPair;
+      pairPasses = tot.passed;
     }
 
     modelStandalones.push({
@@ -483,6 +496,10 @@ export function buildFixedReport(options: {
   }
 
   return {
+    rawAnswersBaselineCommit: "82e2a12f39ad928415c97d4abd23eacfa72fb6dc",
+    scoringUpdatedAfterRun: true,
+    scoringChangesNote:
+      "Raw answers were generated at 82e2a12f; scoring.ts was updated afterwards for change-request loop:null normalization and distinct listed-change pair recall without invalidating the raw runs.",
     models: modelStandalones,
     modelWays,
     passingPairs,
@@ -494,6 +511,8 @@ export function buildFixedReport(options: {
 export function formatFixedReportMarkdown(report: FixedReport): string {
   const lines: string[] = [
     "# Animatica Foundation Slice 10: Fixed-Set Report",
+    "",
+    `> Raw answers baseline: \`${report.rawAnswersBaselineCommit}\`. ${report.scoringChangesNote}`,
     "",
     "| Model | Way | Valid | Repaired | Still | Loop Mismatch | Differ | Change (as run / corr) | Warm med (max, over) | Cold med (max, over) | Auto Pass |",
     "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",

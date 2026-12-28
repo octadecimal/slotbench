@@ -77,4 +77,5 @@ All thresholds are fixed by `docs/plans/animatica-foundation.md#slice-10-prove-m
 6. **Picture pair diff (>= 80% of all listed changes, <= 1 false change per pair)**
    - Token-overlap matching is used only as a hint.
    - Official scoring uses blind judgment of each model statement against both pictures (`right-listed`, `right-unlisted`, `false`) with a one-line reason. `right-unlisted` is reported separately and does not count as a false change.
+   - **Distinct listed-change recall (Dec 28, 2026):** Decided after the runs and before any verdict was known; no model's answers change. Each `PairJudgment` statement carries `covers: number[]` (1-based indices into `listedChanges`, non-empty iff `verdict === "right-listed"`, rejected if outside `1..listedChanges.length`). Recall is the union of `covers` per pair across all 31 listed changes; missing or repeated pairs are rejected rather than skipped.
    - Passes when `right-listed / totalListed >= 0.80` across all 12 pairs and every pair has at most 1 `false` statement.
