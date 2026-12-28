@@ -230,8 +230,8 @@ function play(
   };
 }
 
-function playRound(name: keyof typeof rounds) {
-  const played = play();
+function playRound(name: keyof typeof rounds, ids: readonly string[] = []) {
+  const played = play(ids);
   const { graph, clock, report, read, until } = played;
   const engine = createEngine({ graph, clock: clock.system, report });
   engine.start({
@@ -427,6 +427,27 @@ const idsOn = (visible: ReturnType<ReturnType<typeof play>["visible"]>) =>
   visible.map((reel) =>
     reel.filter(({ row }) => row > 0 && row < 3).map(({ symbol }) => symbol),
   );
+
+it("jumps from a moving strip to the round's grid immediately", async () => {
+  const { engine, answer, frame, visible, clock } = playRound(
+    "win",
+    pictureIds(6),
+  );
+  engine.present(answer);
+  for (let step = 0; step < 12; step++) await frame();
+  expect(
+    visible()
+      .flat()
+      .some(({ symbol }) => symbol.startsWith("art-")),
+  ).toBe(true);
+  const revealed = answer.round.events.findIndex(
+    ({ payload }) => payload.kind === "grid-revealed",
+  );
+  expect(revealed).toBeGreaterThan(0);
+  engine.jumpTo(revealed + 1);
+  expect(idsOn(visible())).toEqual(gridOf("win"));
+  expect(clock.waiting()).toBe(0);
+});
 
 it.each(["stopAtOnce", "snap"] as const)(
   "shows the current grid immediately on %s",
