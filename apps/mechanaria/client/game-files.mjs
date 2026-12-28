@@ -1,0 +1,114 @@
+import { readFile, realpath } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { check, mustPass } from "mechanaria-engine-core/contract";
+import { assetManifestSchema } from "mechanaria-engine-core/systems/frontend/assets";
+import { readGameFolder } from "mechanaria-game-folder";
+
+const pocket = dirname(
+  fileURLToPath(import.meta.resolve("mechanaria-pocket-lines/game.json")),
+);
+const publicDocs = [
+  "game.json",
+  "scene/scene.json",
+  "math/facts.json",
+  "assets/manifest.json",
+];
+
+function mount(server, prefix, files) {
+  const paths = new Map(
+    [...files].map(([name, bytes]) => [prefix + name, bytes]),
+  );
+  server.middlewares.use((request, response, next) => {
+    const path = request.url?.split("?", 1)[0] ?? "";
+    const decoded = path.replace(/%(2f|5c)/gi, "/").replaceAll("\\", "/");
+    if (decoded !== prefix.slice(0, -1) && !decoded.startsWith(prefix))
+      return next();
+    const bytes = paths.get(path);
+    if (!bytes) {
+      response.statusCode = 404;
+      return response.end();
+    }
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      response.writeHead(405, { allow: "GET, HEAD" });
+      return response.end();
+    }
+    response.writeHead(200, {
+      "content-type": path.endsWith(".json")
+        ? "application/json"
+        : "application/octet-stream",
+      "content-length": bytes.length,
+      "x-content-type-options": "nosniff",
+    });
+    response.end(request.method === "HEAD" ? undefined : bytes);
+  });
+}
+
+async function builtFiles(out) {
+  const root = await realpath(out);
+  const read = async (name) => {
+    const path = resolve(root, "game", name);
+    if ((await realpath(path)) !== path)
+      throw new Error(`game/${name} has moved since the build.`);
+    return readFile(path);
+  };
+  const manifest = mustPass(
+    "assets/manifest.json",
+    check(assetManifestSchema, JSON.parse(await read("assets/manifest.json"))),
+  );
+  const paths = new Set(publicDocs);
+  for (const { levels } of [
+    ...Object.values(manifest.images),
+    ...Object.values(manifest.sounds),
+  ]) {
+    for (const { file } of levels) paths.add(`assets/${file}`);
+  }
+  return new Map(
+    await Promise.all([...paths].map(async (name) => [name, await read(name)])),
+  );
+}
+
+export async function gameFiles({ folder, preview }) {
+  const opened = preview ? undefined : await readGameFolder(folder ?? pocket);
+  return {
+    name: "mechanaria-game-files",
+    async configureServer(server) {
+      mount(server, "/game/", opened.files);
+      const fixed =
+        folder === undefined ? opened : await readGameFolder(pocket);
+      mount(server, "/e2e/pocket-lines/", fixed.files);
+    },
+    async configurePreviewServer(server) {
+      mount(
+        server,
+        "/game/",
+        await builtFiles(
+          resolve(server.config.root, server.config.build.outDir),
+        ),
+      );
+    },
+    transformIndexHtml(_html, { path }) {
+      if (
+        !opened ||
+        !path.endsWith("/workbench.html") ||
+        path.startsWith("/e2e/")
+      )
+        return;
+      return [
+        {
+          tag: "script",
+          attrs: { type: "application/json", id: "recorded-rounds" },
+          children: JSON.stringify(
+            Object.fromEntries(opened.rounds),
+          ).replaceAll("<", "\\u003c"),
+          injectTo: "head",
+        },
+      ];
+    },
+    generateBundle() {
+      for (const [file, source] of opened.files) {
+        this.emitFile({ type: "asset", fileName: `game/${file}`, source });
+      }
+    },
+  };
+}

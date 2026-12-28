@@ -2,7 +2,7 @@ import type { Data, ModuleContext } from "mechanaria-engine-core/contract";
 import { stage } from "mechanaria-engine-core/systems/frontend/stage";
 import { openGame } from "../../src/open-game.ts";
 import { registry } from "../../src/registry.ts";
-import pocketLines from "mechanaria-pocket-lines/game.json" with { type: "json" };
+import { loadPageGame } from "../../src/game-files.ts";
 
 declare global {
   interface Window {
@@ -38,4 +38,4 @@ for (const library of registry) {
     return running;
   };
 }
-window.turnGame = await openGame(document, pocketLines);
+window.turnGame = await openGame(document, loadPageGame(document));

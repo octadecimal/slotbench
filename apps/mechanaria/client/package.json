@@ -29,6 +29,7 @@
     "@playwright/test": "1.66.0",
     "@types/node": "24.19.5",
     "eslint": "10.17.0",
+    "mechanaria-game-folder": "workspace:*",
     "mechanaria-tools": "workspace:*",
     "prettier": "3.10.3",
     "typescript": "6.0.3",

@@ -60,6 +60,7 @@
       "command": "vite",
       "cache": false,
       "continuous": true,
+      "dependsOn": ["^build"],
       "options": {
         "cwd": "{projectRoot}"
       }

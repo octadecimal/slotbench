@@ -15,11 +15,10 @@ test("the scene without its game looks as Scenaria draws it", async ({
   const changed = structuredClone(pocketTable);
   changed.layouts.landscape.placements.table.visible = false;
   let gameSceneLoads = 0;
-  await page.route("**/pocket-lines/scene/scene.json*", async (route) => {
+  await page.route("**/game/scene/scene.json*", async (route) => {
     gameSceneLoads += 1;
     await route.fulfill({
-      contentType: "text/javascript",
-      body: `export default ${JSON.stringify(changed)};`,
+      json: changed,
     });
   });
   await page.goto("/");
@@ -30,7 +29,7 @@ test("the scene without its game looks as Scenaria draws it", async ({
 
   await page.route(
     (url) =>
-      url.pathname.startsWith("/images/") ||
+      url.pathname.startsWith("/game/assets/images/") ||
       url.pathname.includes("/pocket-lines/assets/"),
     (route) => route.abort(),
   );
