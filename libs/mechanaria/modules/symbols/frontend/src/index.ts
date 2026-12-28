@@ -101,9 +101,6 @@ function symbolsOn(
     let current: Reel = [];
     let start: Reel | undefined;
     let landing: Reel | undefined;
-    let lastCell = -1;
-    let lastTarget: number | undefined;
-    let lastResult: Reel | undefined;
     let moved = false;
     let phase: number | undefined;
     const fromList = (cell: number) => {
@@ -137,7 +134,6 @@ function symbolsOn(
             ? ((phase ?? 0) + frame.distance) % list.length
             : undefined;
         start = landing = undefined;
-        lastCell = -1;
         atRest();
         return;
       }
@@ -154,15 +150,6 @@ function symbolsOn(
       const whole = Math.floor(distance);
       const resultGrid =
         landsAt === undefined ? undefined : (landing ?? current);
-      if (
-        whole === lastCell &&
-        landsAt === lastTarget &&
-        resultGrid === lastResult
-      )
-        return;
-      lastCell = whole;
-      lastTarget = landsAt;
-      lastResult = resultGrid;
       for (const [i, draw] of slots.entries()) {
         if (i < above - rollingAbove) {
           draw(undefined);

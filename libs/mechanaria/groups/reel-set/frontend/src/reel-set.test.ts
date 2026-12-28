@@ -491,6 +491,32 @@ it.each([
   },
 );
 
+it.each([
+  // At full speed the first reel has come 3 to 4 cells. It needs 3 more for the grid.
+  [{ above: 1, below: 0 }, 7],
+  [{ above: 1, below: 2 }, 9],
+  [{ above: 4, below: 1 }, 10],
+] as const)(
+  "lands far enough for the rows around the grid: %o",
+  async (padding, target) => {
+    const { graph, running, frame, parts } = play(
+      pictureIds(12),
+      false,
+      true,
+      padding,
+    );
+    graph.model.write("shown.grid", gridOf("win"));
+    let aimedAt: number | undefined;
+    parts[0]!.onRoll((motion) => {
+      if (motion && motion !== "move") aimedAt ??= motion.landsAt;
+    });
+    void running.call("spin");
+    void running.call("stop");
+    for (let step = 0; step < 20; step++) await frame();
+    expect(aimedAt).toBe(target);
+  },
+);
+
 it("applies a late grid write at rest while the landing keeps its first result", async () => {
   const { graph, running, frame, until, heard, visible } = play(pictureIds(12));
   graph.model.write("shown.grid", gridOf("win"));
