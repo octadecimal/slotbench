@@ -1,6 +1,6 @@
 // The demo scene twice, under two ids, and once with its reel area moved and at half
 // its size. The test drives the stage from outside.
-import pocketTable from "@slotbench/scene/fixtures/pocket-table.json" with { type: "json" };
+import pocketTable from "mechanaria-pocket-lines/scene/scene.json" with { type: "json" };
 import { readScene } from "mechanaria-engine-frontend/scene";
 import type { Assets } from "mechanaria-engine-core/systems/frontend/assets";
 import { createAssets } from "mechanaria-engine-frontend/systems/assets";

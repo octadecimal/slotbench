@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import pocketTable from "@slotbench/scene/fixtures/pocket-table.json" with { type: "json" };
+import { BuiltScene } from "@slotbench/scene";
+import pocketTable from "mechanaria-pocket-lines/scene/scene.json" with { type: "json" };
 import {
   defineGroup,
   defineModule,
@@ -23,32 +23,64 @@ const drafts = new URL("engine/core/schemas/samples/valid/", libraries);
 const json = (url: URL) => JSON.parse(readFileSync(url, "utf8")) as unknown;
 
 const scene = readScene(pocketTable);
-const sharedFixture = (name: string) =>
-  fileURLToPath(import.meta.resolve(`@slotbench/scene/fixtures/${name}`));
 const { images } = assetManifestSchema.parse(
   json(new URL("assets/manifest.json", game)),
 );
 const elements = scene.elements.flatMap(withChildren);
 
+function pictureIds(document: BuiltScene) {
+  // Element, layout, look and symbol bindings all use the scene's variant table.
+  const ids = new Set(document.animation?.pictures);
+  for (const { id, maskId, effects } of document.variants) {
+    ids.add(id);
+    if (maskId !== undefined) ids.add(maskId);
+    if (effects) {
+      ids.add(effects.shadow);
+      ids.add(effects.glow);
+    }
+  }
+  if (document.grid.maskId !== undefined) ids.add(document.grid.maskId);
+  return ids;
+}
+
+function filesFor(ids: ReadonlySet<string>) {
+  return [...ids].map((id) => {
+    const file = Object.hasOwn(images, id)
+      ? images[id]?.levels[0]?.file
+      : undefined;
+    if (file === undefined)
+      throw new Error(
+        `No file for picture "${id}" in the Pocket Lines manifest.`,
+      );
+    return file;
+  });
+}
+
+it("names a missing picture in the scene's manifest", () => {
+  const changed = BuiltScene.parse({
+    ...pocketTable,
+    grid: { ...pocketTable.grid, maskId: "missing-reel-mask" },
+  });
+  expect(() => filesFor(pictureIds(changed))).toThrow(
+    'No file for picture "missing-reel-mask"',
+  );
+});
+
 it("has a file of the right size for each image of the scene, and no other", () => {
+  const ids = pictureIds(BuiltScene.parse(pocketTable));
+  const used = new Set(filesFor(ids));
   const shown = elements.flatMap(({ image }) => (image ? [image] : []));
-  const used = new Set<string>();
   for (const { id, width, height } of shown) {
     const file = images[id]?.levels[0]?.file ?? `no file for ${id}`;
     const png = readFileSync(new URL(`assets/${file}`, game));
-    // Keep the game's image assets identical to the shared scene fixture's copy.
-    expect(png.equals(readFileSync(sharedFixture(file)))).toBe(true);
     // A PNG file has its width and height at bytes 16 and 20.
     expect([id, png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([
       id,
       width,
       height,
     ]);
-    used.add(file);
   }
-  expect(Object.keys(images).sort()).toEqual(
-    [...new Set(shown.map(({ id }) => id))].sort(),
-  );
+  expect(Object.keys(images).sort()).toEqual([...ids].sort());
   const files = readdirSync(new URL("assets/images/", game));
   expect(files.map((name) => `images/${name}`).sort()).toEqual(
     [...used].sort(),
