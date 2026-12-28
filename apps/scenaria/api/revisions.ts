@@ -2,7 +2,9 @@ import {
   BadRequestException, ConflictException, Controller, ForbiddenException, Get, NotFoundException, Param, Post, Req,
 } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
+import sharp from 'sharp';
 import { z } from 'zod';
+import { artworkStore, hasFile } from '../../../libs/scenaria/artwork/index.ts';
 import type { openDatabase, Snapshot } from '../../../libs/scenaria/persistence/src/index.ts';
 import {
   compareRevision, editScene, history, openScene, restore, RestoreCommand,
@@ -23,15 +25,33 @@ function respond<T>(operation: () => T) {
   } catch (error) {
     if (error instanceof RevisionMissing) throw new NotFoundException();
     if (error instanceof WholeGameDisabled) throw new ForbiddenException(error.message);
-    if (error instanceof RevisionConflict) throw new ConflictException({ code: 'conflict', saved: error.saved });
+    if (error instanceof RevisionConflict) {
+      throw new ConflictException({
+        code: 'conflict',
+        saved: error.saved,
+        ...(error.reason !== undefined && { reason: error.reason }),
+      });
+    }
     if (error instanceof LockError) throw new ConflictException({ code: 'locked', confirmation: error.confirmation });
     if (error instanceof z.ZodError) throw new BadRequestException();
     throw error;
   }
 }
 
+async function verifySolidGrayMask(db: ReturnType<typeof openDatabase>, artworkRoot: string, projectId: string, maskId: string) {
+  const exists = db.read(tx => hasFile(tx, projectId, maskId));
+  if (!exists) return;
+  const { bytes } = await artworkStore(db, artworkRoot).read(projectId, maskId);
+  const { data } = await sharp(bytes).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i] !== data[i + 1] || data[i] !== data[i + 2] || data[i + 3] !== 255) {
+      throw new BadRequestException('Reel mask must be a solid gray picture');
+    }
+  }
+}
+
 export function revisionController(db: ReturnType<typeof openDatabase>,
-  requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string }, wholeGame = false) {
+  requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string }, wholeGame = false, artworkRoot?: string) {
   function scope(tx: Snapshot, req: FastifyRequest, projectId: string) {
     return { ownerId: requireAccount(tx, req).id, projectId };
   }
@@ -44,12 +64,15 @@ export function revisionController(db: ReturnType<typeof openDatabase>,
     }
 
     @Post('commands')
-    edit(@Req() req: FastifyRequest, @Param('projectId') project: string) {
+    async edit(@Req() req: FastifyRequest, @Param('projectId') project: string) {
       // Reject invalid sessions before parsing or taking the writer lock.
       // scope rechecks the session in the protected transaction.
       db.read(tx => requireAccount(tx, req));
+      const { command, confirmation } = respond(() => manual.parse(req.body));
+      if (wholeGame && artworkRoot && command.edit.type === 'SetReelWindows' && command.edit.maskId) {
+        await verifySolidGrayMask(db, artworkRoot, project, command.edit.maskId);
+      }
       return respond(() => {
-        const { command, confirmation } = manual.parse(req.body);
         return db.write(tx => {
           const owner = scope(tx, req, project);
           // Only Apply may introduce pending artwork into the scene. Later

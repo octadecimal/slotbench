@@ -16,8 +16,9 @@ import { createProject, insertAccount, projectMigrations } from '../../../libs/s
 import {
   compareRevision, editScene, restore, RevisionConflict, WholeGameDisabled,
 } from '../../../libs/scenaria/revisions/index.ts';
+import { restorable, sameJson } from '../../../libs/scenaria/revisions/changes.ts';
 import { applyEdit, LockError, SceneConflict, snapshotOverlay, type Edit } from '../../../libs/scenaria/scene/index.ts';
-import { approval, scene as legacyScene } from '../../../libs/scenaria/testing/index.ts';
+import { approval, layerScene, scene as legacyScene } from '../../../libs/scenaria/testing/index.ts';
 import 'tsx/esm';
 import { validateInventory } from '../hosted/recovery.ts';
 import { SessionToken } from './response.ts';
@@ -490,7 +491,7 @@ void test('SetSymbolPicture: shadow and bonus picture both replaced, one cleared
 });
 
 void test('SetReelWindows: windows with and without an overlay, undo, redo, restore, locks, and HTTP pending check', async t => {
-  const { db, scope, store, projectId, initial } = await seedSceneDb(t, wholeGameFixture());
+  const { db, dir, scope, store, projectId, initial } = await seedSceneDb(t, wholeGameFixture());
   const opts = { wholeGame: true };
   let head = initial;
   let seq = 0;
@@ -565,7 +566,7 @@ void test('SetReelWindows: windows with and without an overlay, undo, redo, rest
 
   // HTTP check: pending refinement variant in SetReelWindows is rejected (404), valid edit succeeds (201)
   const app = await createApi({
-    db, origin: 'http://127.0.0.1:4185', key: randomBytes(32), artworkRoot: join(tmpdir(), 'unused'), wholeGame: true,
+    db, origin: 'http://127.0.0.1:4185', key: randomBytes(32), artworkRoot: join(dir, 'art'), wholeGame: true,
   });
   t.after(() => app.close());
   await app.listen(0, '127.0.0.1');
@@ -615,4 +616,265 @@ void test('SetReelWindows: windows with and without an overlay, undo, redo, rest
     }),
   });
   assert.equal(okRes.status, 201);
+});
+
+void test('review regressions: dangling grid ids, bulk integrity, locks, split/mask provenance, undo normalization, restore edges, and HTTP reasons', async t => {
+  const { db, dir, scope, store, projectId, initial } = await seedSceneDb(t, wholeGameFixture());
+  const opts = { wholeGame: true };
+  let head = initial;
+  let seq = 0;
+  const apply = (target: string, edit: Edit, expectedRevision = head.revisionId, expected?: Edit, actor: 'artist' | 'director' = 'artist') => {
+    const res = db.write(tx => editScene(tx, scope, {
+      commandId: `reg-${++seq}`, expectedRevision, target, edit, ...(expected && { expected }),
+    }, actor === 'artist' ? { actor } : { actor, promptId: 'p-reg' }, opts));
+    head = res.scene;
+    return res;
+  };
+
+  // 1. Dangling grid symbols refused when symbols: null
+  const noLookSyms = { ...structuredClone(initial.looks![0]!) };
+  delete noLookSyms.symbols;
+  apply('bg', { type: 'SetLook', look: noLookSyms });
+  assert.throws(() => apply('reels', { type: 'SetSymbols', symbols: null }), RevisionConflict);
+
+  // 2. Bulk SetSymbols refuses stale shadow or look picture when replacing symbol variantId
+  const symWithShadow = initial.symbols!.find(s => s.shadow !== undefined)!;
+  const symBaseVar = initial.variants.find(v => v.id === symWithShadow.variantId)!;
+  const symBulkNewVar = await publishVariant(store, projectId, symBaseVar, 'bulk-new-sym');
+  const bulkStaleShadow = head.symbols!.map(s => (s.id === symWithShadow.id ? { ...s, variantId: symBulkNewVar.id } : s));
+  assert.throws(
+    () => applyEdit(head, {
+      commandId: 'bulk-stale-sh', expectedRevision: head.revisionId, target: 'reels',
+      edit: { type: 'SetSymbols', symbols: bulkStaleShadow, variants: [symBulkNewVar] },
+    }, { actor: 'artist', revisionId: 'r-bulk-sh' }),
+    err => err instanceof SceneConflict && err.message.includes('shadow'),
+  );
+  // Restore look with picture for symWithShadow and test bulk SetSymbols refuses stale look picture
+  const lookWithPic = {
+    ...noLookSyms,
+    symbols: [{ id: symWithShadow.id, variantId: symBaseVar.id }],
+  };
+  apply('bg', { type: 'SetLook', look: lookWithPic });
+  const bulkClearedShadow = head.symbols!.map(s => (s.id === symWithShadow.id ? { id: s.id, name: s.name, assetId: s.assetId, variantId: symBulkNewVar.id } : s));
+  assert.throws(
+    () => applyEdit(head, {
+      commandId: 'bulk-stale-look', expectedRevision: head.revisionId, target: 'reels',
+      edit: { type: 'SetSymbols', symbols: bulkClearedShadow, variants: [symBulkNewVar] },
+    }, { actor: 'artist', revisionId: 'r-bulk-look' }),
+    err => err instanceof SceneConflict && err.message.includes(lookWithPic.id),
+  );
+
+  // 3. Per-symbol scale blocked by reels layout lock; allowed by reels artwork lock
+  apply('reels', { type: 'SetLock', lock: 'layout' });
+  assert.throws(() => apply('reels', {
+    type: 'SetSymbols',
+    symbols: head.symbols!.map((s, i) => (i === 0 ? { ...s, scale: 0.7 } : s)),
+  }), LockError);
+  apply('reels', { type: 'SetLock', lock: 'artwork' });
+  const scaledOk = apply('reels', {
+    type: 'SetSymbols',
+    symbols: head.symbols!.map((s, i) => (i === 0 ? { ...s, scale: 0.7 } : s)),
+  });
+  assert.equal(scaledOk.scene.symbols![0]!.scale, 0.7);
+  apply('reels', { type: 'SetLock', lock: null });
+
+  // 4. Overlay lock: all blocks changing lock, pivots, portraitPicture, and looks tint; director cannot change lock
+  const origOv = snapshotOverlay(head)!;
+  const ovVar = head.variants.find(v => v.id === origOv.variantId)!;
+  const noOvForCmp = apply('reels', { type: 'SetReelWindows', overlay: null });
+  apply('reels', { type: 'SetReelWindows', overlay: origOv, variants: [ovVar] });
+  apply('overlay', { type: 'SetLock', lock: 'all' });
+  assert.throws(() => apply('reels', {
+    type: 'SetReelWindows',
+    overlay: { ...origOv, lock: undefined },
+  }, head.revisionId, undefined, 'director'), LockError);
+  assert.throws(() => apply('reels', {
+    type: 'SetReelWindows',
+    overlay: { ...origOv, looks: [{ lookId: lookWithPic.id, tint: '#123456' }] },
+  }), LockError);
+  // compareRevision on locked overlay change must NOT throw LockError; restore still enforces LockError
+  const cmpLocked = db.read(tx => compareRevision(tx, scope, noOvForCmp.scene.revisionId, opts));
+  assert.ok(cmpLocked.changes && cmpLocked.changes.length > 0);
+  assert.throws(() => db.write(tx => restore(tx, scope, {
+    commandId: 'restore-locked-ov', expectedRevision: head.revisionId, revisionId: noOvForCmp.scene.revisionId,
+  }, opts)), LockError);
+  apply('overlay', { type: 'SetLock', lock: null });
+
+  // 5. Overlay undo without index/portraitPlacement + inactive pivot variants
+  const ovVarBase = head.variants.find(v => v.id === origOv.variantId)!;
+  const ovInactivePivotVar = await publishVariant(store, projectId, ovVarBase, 'ov-pivot-var', origOv.assetId);
+  const ovWithPivot = {
+    ...origOv,
+    pivots: { [ovInactivePivotVar.id]: { x: 10, y: 20 } },
+  };
+  apply('reels', { type: 'SetReelWindows', overlay: ovWithPivot, variants: [ovInactivePivotVar] });
+  const rmOv = apply('reels', { type: 'SetReelWindows', overlay: null });
+  const undoRmOv = apply(rmOv.inverse!.target, rmOv.inverse!.edit, head.revisionId, rmOv.inverse!.expected);
+  assert.ok(undoRmOv.scene.variants.some(v => v.id === ovInactivePivotVar.id));
+  assert.deepEqual(snapshotOverlay(undoRmOv.scene)?.pivots, { [ovInactivePivotVar.id]: { x: 10, y: 20 } });
+
+  // Add overlay omitting index and portraitPlacement, then immediate undo
+  apply('reels', { type: 'SetReelWindows', overlay: null });
+  const omittedOv = { ...origOv };
+  delete omittedOv.index;
+  delete omittedOv.portraitPlacement;
+  const addedOv = apply('reels', { type: 'SetReelWindows', overlay: omittedOv, variants: [ovVarBase] });
+  const undoneAddedOv = apply(addedOv.inverse!.target, addedOv.inverse!.edit, head.revisionId, addedOv.inverse!.expected);
+  assert.equal(undoneAddedOv.scene.hierarchy.elements.some(e => e.kind === 'overlay'), false);
+
+  // 6. SetSymbolPicture: tint-only look preserved on null; adding shadowVariantId to picture-only look undoes cleanly
+  const tintSym = head.symbols!.find(s => s.id !== symWithShadow.id)!;
+  const tintSymBase = head.variants.find(v => v.id === tintSym.variantId)!;
+  const tintSymNew = await publishVariant(store, projectId, tintSymBase, 'tint-sym-new');
+  apply('bg', {
+    type: 'SetLook',
+    look: {
+      ...head.looks![0]!,
+      symbols: [
+        { id: symWithShadow.id, variantId: symBaseVar.id },
+        { id: tintSym.id, tint: '#abcdef' },
+      ],
+    },
+  });
+  const keepTint = apply('reels', {
+    type: 'SetSymbolPicture',
+    symbolId: tintSym.id,
+    variantId: tintSymNew.id,
+    ...(tintSym.shadow && { shadow: { ...tintSym.shadow } }),
+    looks: { [lookWithPic.id]: null },
+    variants: [tintSymNew],
+  });
+  assert.equal(keepTint.scene.looks![0]!.symbols!.find(s => s.id === tintSym.id)?.tint, '#abcdef');
+  const undoneTint = apply(keepTint.inverse!.target, keepTint.inverse!.edit, head.revisionId, keepTint.inverse!.expected);
+  assert.equal(undoneTint.scene.looks![0]!.symbols!.find(s => s.id === tintSym.id)?.tint, '#abcdef');
+
+  // Add shadowVariantId to picture-only look entry, then undo
+  const shVar = head.variants.find(v => v.id === symWithShadow.shadow!.variantId)!;
+  const addedLookShadow = apply('reels', {
+    type: 'SetSymbolPicture',
+    symbolId: symWithShadow.id,
+    variantId: symBulkNewVar.id,
+    shadow: { ...symWithShadow.shadow! },
+    looks: { [lookWithPic.id]: { variantId: symBaseVar.id, shadowVariantId: shVar.id } },
+    variants: [symBulkNewVar],
+  });
+  const undoneLookShadow = apply(addedLookShadow.inverse!.target, addedLookShadow.inverse!.edit, head.revisionId, addedLookShadow.inverse!.expected);
+  assert.equal(undoneLookShadow.scene.looks![0]!.symbols!.find(s => s.id === symWithShadow.id)?.shadowVariantId, undefined);
+
+  // 7. Restore combined symbol removal + mask change
+  const mask4 = 'mask-4';
+  await publishMask(store, projectId, initial.variants[0]!, mask4, initial.layouts.landscape.size);
+  const beforeCombined = head;
+  const removedSym = head.symbols![head.symbols!.length - 1]!;
+  const keptSyms = head.symbols!.slice(0, -1);
+  const replacedGrid = {
+    columns: head.grid.columns,
+    rows: head.grid.rows,
+    symbols: head.grid.symbols.map(id => (id === removedSym.id ? keptSyms[0]!.id : id)),
+  };
+  apply('reels', { type: 'SetSymbols', symbols: keptSyms, grid: replacedGrid });
+  apply('reels', { type: 'SetReelWindows', maskId: mask4 });
+  const restoredCombined = db.write(tx => restore(tx, scope, {
+    commandId: 'reg-restore-combined', expectedRevision: head.revisionId, revisionId: beforeCombined.revisionId,
+  }, opts));
+  head = restoredCombined.scene;
+  assert.equal(head.symbols!.length, beforeCombined.symbols!.length);
+  assert.equal(head.grid.maskId, beforeCombined.grid.maskId);
+
+  // 8. Split scene invariants & opening-only without mask & symbolScale on split scenes
+  const split = layerScene();
+  assert.throws(() => applyEdit(split, {
+    commandId: 'split-clear-mask', expectedRevision: split.revisionId, target: 'reels',
+    edit: { type: 'SetReelWindows', maskId: null },
+  }, { actor: 'artist', revisionId: 'r-split-clear' }), SceneConflict);
+  const splitScaled = structuredClone(split);
+  splitScaled.grid.symbolScale = 0.75;
+  assert.ok(restorable(split, splitScaled, sameJson)?.some(c => c.edit.type === 'SetSymbols'));
+
+  const masklessFrom = wholeGameFixture();
+  delete masklessFrom.grid.maskId;
+  const masklessTo = structuredClone(masklessFrom);
+  masklessTo.grid.opening = { ...masklessTo.grid.opening, x: masklessTo.grid.opening.x + 2 };
+  assert.ok(restorable(masklessFrom, masklessTo, sameJson)?.some(c => c.edit.type === 'SetReelWindows'));
+
+  // 9. HTTP named refusal reasons + mask provenance + solid grayscale check
+  const app = await createApi({
+    db, origin: 'http://127.0.0.1:4186', key: randomBytes(32), artworkRoot: join(dir, 'art'), wholeGame: true,
+  });
+  t.after(() => app.close());
+  await app.listen(0, '127.0.0.1');
+  const url = await app.getUrl();
+  const digest = await hash('test');
+  db.write(tx => tx.run('UPDATE accounts SET password_hash=? WHERE username=?', digest, 'artist'));
+  const gs = await fetch(url + '/session');
+  const gsJson = SessionToken.parse(await gs.json());
+  const gc = gs.headers.getSetCookie().map(c => c.split(';')[0]).join('; ');
+  const lr = await fetch(url + '/session', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'http://127.0.0.1:4186', 'x-csrf-token': gsJson.csrfToken, cookie: gc },
+    body: JSON.stringify({ username: 'artist', password: 'test' }),
+  });
+  const lrJson = SessionToken.parse(await lr.json());
+  const ac = lr.headers.getSetCookie().map(c => c.split(';')[0]).join('; ');
+
+  // HTTP named refusal for missing shadow
+  const missingShadowRes = await fetch(`${url}/projects/${projectId}/scene/commands`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'http://127.0.0.1:4186', 'x-csrf-token': lrJson.csrfToken, cookie: ac },
+    body: JSON.stringify({
+      command: {
+        commandId: 'http-missing-sh', expectedRevision: head.revisionId, target: 'reels',
+        edit: { type: 'SetSymbolPicture', symbolId: symWithShadow.id, variantId: symBulkNewVar.id },
+      },
+    }),
+  });
+  assert.equal(missingShadowRes.status, 409);
+  const missingShadowBody: unknown = await missingShadowRes.json();
+  assert.ok(typeof missingShadowBody === 'object' && missingShadowBody !== null);
+  assert.equal('code' in missingShadowBody ? missingShadowBody.code : undefined, 'conflict');
+  const reason = 'reason' in missingShadowBody && typeof missingShadowBody.reason === 'string'
+    ? missingShadowBody.reason : '';
+  assert.ok(reason.includes('shadow'));
+
+  // Mask provenance: using non-derivative artwork variant id as maskId is refused (RevisionMissing in DB, 400/404 over HTTP)
+  const bgVar = head.variants.find(v => v.assetId === 'bg')!;
+  assert.throws(() => apply('reels', { type: 'SetReelWindows', maskId: bgVar.id }), Error);
+  const nonDerivMaskRes = await fetch(`${url}/projects/${projectId}/scene/commands`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'http://127.0.0.1:4186', 'x-csrf-token': lrJson.csrfToken, cookie: ac },
+    body: JSON.stringify({
+      command: {
+        commandId: 'http-non-deriv-mask', expectedRevision: head.revisionId, target: 'reels',
+        edit: { type: 'SetReelWindows', maskId: bgVar.id },
+      },
+    }),
+  });
+  assert.ok(nonDerivMaskRes.status === 400 || nonDerivMaskRes.status === 404);
+
+  // HTTP solid grayscale check: RGBA non-grayscale derivative mask is refused (400)
+  const badColorMask = 'bad-color-mask';
+  const badRaw = new Uint8Array(head.layouts.landscape.size.width * head.layouts.landscape.size.height * 4);
+  for (let i = 0; i < badRaw.length; i += 4) {
+    badRaw[i] = 255; badRaw[i + 1] = 0; badRaw[i + 2] = 0; badRaw[i + 3] = 255;
+  }
+  const badMaskBytes = await sharp(badRaw, { raw: { ...head.layouts.landscape.size, channels: 4 } }).png().toBuffer();
+  await store.publish(projectId, {
+    variant: { ...structuredClone(initial.variants[0]!), id: 'bad-mask-carrier', assetId: 'bad-mask-carrier' },
+    prompt: 'bad-mask', provider: 'fixture', model: 'test', workflow: { id: 'test', version: '1' },
+    settings: {}, references: [], derivatives: [badColorMask],
+  }, [
+    { id: 'bad-mask-carrier', bytes: await pngBytes(initial.variants[0]!.crop.output.width, initial.variants[0]!.crop.output.height) },
+    { id: badColorMask, bytes: badMaskBytes },
+  ]);
+  const badColorMaskRes = await fetch(`${url}/projects/${projectId}/scene/commands`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'http://127.0.0.1:4186', 'x-csrf-token': lrJson.csrfToken, cookie: ac },
+    body: JSON.stringify({
+      command: {
+        commandId: 'http-bad-color-mask', expectedRevision: head.revisionId, target: 'reels',
+        edit: { type: 'SetReelWindows', maskId: badColorMask },
+      },
+    }),
+  });
+  assert.equal(badColorMaskRes.status, 400);
 });

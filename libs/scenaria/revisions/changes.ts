@@ -105,10 +105,15 @@ export function previousValue(scene: BuiltScene, { target, edit }: Change): Edit
       for (const look of scene.looks ?? []) {
         if (!edit.looks || !Object.hasOwn(edit.looks, look.id)) continue;
         const entry = look.symbols?.find(s => s.id === edit.symbolId);
+        const spec = edit.looks[look.id];
         if (entry && (entry.variantId !== undefined || entry.shadowVariantId !== undefined)) {
+          const addingShadow = entry.shadowVariantId === undefined && spec !== null
+            && edit.shadow !== null && typeof spec?.shadowVariantId === 'string';
           oldLooks[look.id] = {
             ...(entry.variantId !== undefined && { variantId: entry.variantId }),
-            ...(entry.shadowVariantId !== undefined && { shadowVariantId: entry.shadowVariantId }),
+            ...(entry.shadowVariantId !== undefined
+              ? { shadowVariantId: entry.shadowVariantId }
+              : addingShadow ? { shadowVariantId: null } : {}),
           };
           if (entry.variantId !== undefined) oldIds.push(entry.variantId);
           if (entry.shadowVariantId !== undefined) oldIds.push(entry.shadowVariantId);
@@ -267,7 +272,8 @@ export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: 
   if (!equal(before.size, after.size) || !equal(before.safeArea, after.safeArea)) incompatible();
   if (!overlayChanged && elements.size !== target.hierarchy.elements.length) incompatible();
 
-  const unblocked = structuredClone(current);
+  let unblocked = structuredClone(current);
+  for (const el of unblocked.hierarchy.elements) delete el.lock;
   const supplied = new Set<string>();
   const missingVariants = (ids: Iterable<string>) => {
     const missing = referencedVariants(target, ids).filter(
@@ -286,7 +292,8 @@ export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: 
   }
 
   const bgId = current.hierarchy.elements.find(e => e.kind === 'background')!.id;
-  const targetSymbolIds = new Set((target.symbols ?? []).map(s => s.id));
+  const targetSymbolsById = new Map((target.symbols ?? []).map(s => [s.id, s]));
+  const currentSymbolsById = new Map((current.symbols ?? []).map(s => [s.id, s]));
 
   // Phase 1: remove portrait/looks that target drops or that block a SelectVariant or symbol removal.
   const oldP = current.layouts.portrait;
@@ -313,8 +320,18 @@ export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: 
     const blocksSelect = [...selectIds].some(id =>
       (oldLook.pictures && Object.hasOwn(oldLook.pictures, id))
       || (oldLook.portraitPictures && Object.hasOwn(oldLook.portraitPictures, id)));
-    const blocksSymbolRemoval = oldLook.symbols?.some(s => !targetSymbolIds.has(s.id)) ?? false;
-    if (!targetEntry || blocksSelect || blocksSymbolRemoval || targetEntry.index < lastTargetIdx) {
+    const blocksSymbolChange = oldLook.symbols?.some(s => {
+      const nextSym = targetSymbolsById.get(s.id);
+      const prevSym = currentSymbolsById.get(s.id);
+      if (!nextSym) return true;
+      if (s.shadowVariantId !== undefined && !nextSym.shadow) return true;
+      if (prevSym && nextSym.variantId !== prevSym.variantId
+        && (s.variantId !== undefined || s.shadowVariantId !== undefined)) {
+        return true;
+      }
+      return false;
+    }) ?? false;
+    if (!targetEntry || blocksSelect || blocksSymbolChange || targetEntry.index < lastTargetIdx) {
       changes.push({ target: bgId, edit: { type: 'RemoveLook', lookId: oldLook.id } });
       removedLookIds.add(oldLook.id);
     } else {
@@ -327,17 +344,25 @@ export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: 
   }
 
   const reels = target.hierarchy.elements.find(element => element.kind === 'reels');
+  const simulate = (edit: Edit) => {
+    const next = applyEdit(unblocked, { target: reels!.id, edit, commandId: 'cmp', expectedRevision: unblocked.revisionId },
+      { actor: 'artist', revisionId: 'cmp-' + edit.type }).scene;
+    next.revisionId = unblocked.revisionId;
+    unblocked = next;
+  };
   if (!equal(unblocked.symbols, target.symbols)
     || unblocked.grid.columns !== target.grid.columns
     || unblocked.grid.rows !== target.grid.rows
     || !equal(unblocked.grid.symbols, target.grid.symbols)
     || unblocked.grid.symbolScale !== target.grid.symbolScale) {
-    if (!reels || (shownSplit(current, {}) && shownSplit(target, {}))) incompatible();
     const symbolsChanged = !equal(unblocked.symbols, target.symbols);
     const gridChanged = unblocked.grid.columns !== target.grid.columns
       || unblocked.grid.rows !== target.grid.rows
       || !equal(unblocked.grid.symbols, target.grid.symbols);
     const scaleChanged = unblocked.grid.symbolScale !== target.grid.symbolScale;
+    if (!reels || ((symbolsChanged || gridChanged) && shownSplit(current, {}) && shownSplit(target, {}))) {
+      incompatible();
+    }
     const variants = symbolsChanged && target.symbols ? missingVariants(symbolListVariantIds(target.symbols)) : [];
     const symEdit: Edit = {
       type: 'SetSymbols',
@@ -347,19 +372,7 @@ export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: 
       ...(variants.length && { variants }),
     };
     changes.push({ target: reels.id, edit: symEdit });
-    if (symbolsChanged) {
-      if (target.symbols) unblocked.symbols = structuredClone(target.symbols);
-      else delete unblocked.symbols;
-    }
-    if (gridChanged) {
-      unblocked.grid.columns = target.grid.columns;
-      unblocked.grid.rows = target.grid.rows;
-      unblocked.grid.symbols = [...target.grid.symbols];
-    }
-    if (scaleChanged) {
-      if (target.grid.symbolScale !== undefined) unblocked.grid.symbolScale = target.grid.symbolScale;
-      else delete unblocked.grid.symbolScale;
-    }
+    simulate(symEdit);
   }
 
   if (grid.maskId !== nextGrid.maskId || overlayChanged) {
@@ -375,19 +388,21 @@ export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: 
       ...(variants.length && { variants }),
     };
     changes.push({ target: reels.id, edit: winEdit });
-    // Apply winEdit onto unblocked so the element loop sees the updated overlay & elements.
-    const nextUnblocked = applyEdit(unblocked, { target: reels.id, edit: winEdit, commandId: 'cmp', expectedRevision: unblocked.revisionId },
-      { actor: 'artist', revisionId: 'cmp-win' }).scene;
-    nextUnblocked.revisionId = unblocked.revisionId;
-    unblocked.grid = nextUnblocked.grid;
-    unblocked.hierarchy = nextUnblocked.hierarchy;
-    unblocked.layouts = nextUnblocked.layouts;
-    unblocked.looks = nextUnblocked.looks;
-    if (!unblocked.looks) delete unblocked.looks;
-    unblocked.variants = nextUnblocked.variants;
+    simulate(winEdit);
   } else if (!equal(opening, nextOpening)) {
-    if (!reels || !grid.maskId) incompatible();
-    changes.push({ target: reels.id, edit: { type: 'SetGridOpening', opening: nextOpening } });
+    if (!reels) incompatible();
+    const isWholeGame = (s: BuiltScene) => Boolean(
+      s.layouts.portrait || s.looks?.length || s.symbols !== undefined || s.grid.symbolScale !== undefined
+      || s.hierarchy.elements.some(e => e.kind === 'prop' || e.kind === 'overlay'
+        || ('variantId' in e && (e.kind === 'shadow' || e.kind === 'glow'))),
+    );
+    if (grid.maskId) {
+      changes.push({ target: reels.id, edit: { type: 'SetGridOpening', opening: nextOpening } });
+    } else if (isWholeGame(current) || isWholeGame(target)) {
+      changes.push({ target: reels.id, edit: { type: 'SetReelWindows', opening: nextOpening } });
+    } else {
+      incompatible();
+    }
   }
 
   const unblockedBefore = unblocked.layouts.landscape;

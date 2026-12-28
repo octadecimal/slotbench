@@ -5,7 +5,7 @@ import {
   Region, SceneSymbol, SymbolId,
   UnbuiltScene, VariantRef, type Element, type SceneDocument,
 } from '../contracts/index.ts';
-import { bareSwap, leaving, showSplit, SwapSplit } from './swap.ts';
+import { bareSwap, leaving, showSplit, shownSplit, SwapSplit } from './swap.ts';
 
 // Supplied by the caller after authentication. The repository assigns a
 // fresh revision and commits the result only against the same current head.
@@ -44,7 +44,7 @@ export type GridSymbolsUpdate = z.infer<typeof GridSymbolsUpdate>;
 
 export const SymbolLookPicture = z.strictObject({
   variantId: Id.optional(),
-  shadowVariantId: Id.optional(),
+  shadowVariantId: Id.nullable().optional(),
 }).refine(v => v.variantId !== undefined || v.shadowVariantId !== undefined,
   'Look symbol picture must specify variantId or shadowVariantId');
 export type SymbolLookPicture = z.infer<typeof SymbolLookPicture>;
@@ -158,11 +158,35 @@ export function undoGuard(edit: Edit): Edit {
     case 'SelectVariant': return { type: edit.type, variantId: edit.variantId };
     case 'SetPortraitLayout': return { type: edit.type, layout: edit.layout };
     case 'SetLook': return { type: edit.type, look: edit.look };
-    case 'SetSymbols':
-    case 'SetSymbolPicture':
+    case 'SetSymbols': {
+      const rest = { ...edit };
+      delete rest.variants;
+      return rest;
+    }
+    case 'SetSymbolPicture': {
+      const rest = { ...edit };
+      delete rest.variants;
+      if (rest.looks) {
+        rest.looks = Object.fromEntries(
+          Object.entries(rest.looks).map(([k, v]) => {
+            if (!v || v.shadowVariantId !== null) return [k, v];
+            const copy = { ...v };
+            delete copy.shadowVariantId;
+            return [k, copy];
+          }),
+        );
+      }
+      return rest;
+    }
     case 'SetReelWindows': {
       const rest = { ...edit };
       delete rest.variants;
+      if (rest.overlay) {
+        const ov = { ...rest.overlay };
+        delete ov.index;
+        delete ov.portraitPlacement;
+        rest.overlay = ov;
+      }
       return rest;
     }
     case 'SwapSplit': return bareSwap(edit);
@@ -303,7 +327,15 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
     ? structuredClone(scene.looks?.find(l => l.id === (edit.type === 'SetLook' ? edit.look.id : edit.lookId)))
     : undefined;
   const beforeWindows = edit.type === 'SetReelWindows'
-    ? { maskId: scene.grid.maskId ?? null, opening: structuredClone(scene.grid.opening), overlay: snapshotOverlay(scene) }
+    ? {
+      maskId: scene.grid.maskId ?? null,
+      opening: structuredClone(scene.grid.opening),
+      overlay: snapshotOverlay(scene),
+      wasSplit: shownSplit(scene, {}) !== undefined,
+    }
+    : undefined;
+  const beforeSymbols = edit.type === 'SetSymbols'
+    ? { symbols: structuredClone(scene.symbols), grid: structuredClone(scene.grid) }
     : undefined;
   // Validate on the private copy before offering to override any locks.
   const previous = write(scene, element, siblings, command);
@@ -341,7 +373,7 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
   }
   for (let ancestor = parent; ancestor; ancestor = parents.get(ancestor.id)) affected.add(ancestor);
   const blockedSet = new Set(
-    beforePortrait || beforeLook || beforeWindows || edit.type === 'SetPortraitLayout' || edit.type === 'SetLook'
+    beforePortrait || beforeLook || beforeWindows || beforeSymbols || edit.type === 'SetPortraitLayout' || edit.type === 'SetLook'
       ? []
       : [...affected].filter(e => e.lock && (protects(e.lock, edit) || swapped?.left.includes(e))),
   );
@@ -392,6 +424,10 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
       if (reelsEl) addBlocked(reelsEl.id, 'artwork');
     }
   } else if (beforeWindows) {
+    if (beforeWindows.wasSplit && edit.type === 'SetReelWindows'
+      && edit.maskId !== undefined && edit.maskId !== beforeWindows.maskId) {
+      throw new SceneConflict('Use SwapSplit to change a split scene mask');
+    }
     const afterMaskId = result.data.grid.maskId ?? null;
     const afterOpening = result.data.grid.opening;
     if (beforeWindows.maskId !== afterMaskId) addBlocked(target, 'artwork');
@@ -404,14 +440,39 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
           || oldOverlay.variantId !== afterOverlay.variantId) {
           addBlocked(oldOverlay.id, 'artwork');
           addBlocked(oldOverlay.id, 'layout');
-        } else if (JSON.stringify(oldOverlay.placement) !== JSON.stringify(afterOverlay.placement)
-          || JSON.stringify(oldOverlay.portraitPlacement) !== JSON.stringify(afterOverlay.portraitPlacement)
-          || oldOverlay.index !== afterOverlay.index) {
-          addBlocked(oldOverlay.id, 'layout');
+        } else {
+          if (oldOverlay.lock !== afterOverlay.lock) {
+            if (actor !== 'artist') throw new LockError();
+            if (oldOverlay.lock) addBlocked(oldOverlay.id, oldOverlay.lock === 'all' ? 'layout' : oldOverlay.lock);
+          }
+          if (JSON.stringify(oldOverlay.placement) !== JSON.stringify(afterOverlay.placement)
+            || JSON.stringify(oldOverlay.portraitPlacement) !== JSON.stringify(afterOverlay.portraitPlacement)
+            || oldOverlay.index !== afterOverlay.index) {
+            addBlocked(oldOverlay.id, 'layout');
+          }
+          if (JSON.stringify(oldOverlay.pivots) !== JSON.stringify(afterOverlay.pivots)
+            || oldOverlay.portraitPicture !== afterOverlay.portraitPicture
+            || JSON.stringify(oldOverlay.looks) !== JSON.stringify(afterOverlay.looks)) {
+            addBlocked(oldOverlay.id, 'artwork');
+          }
         }
       } else if (afterOverlay && parent) {
         addBlocked(parent.id, 'layout');
       }
+    }
+  } else if (beforeSymbols) {
+    const stripScale = (syms?: SceneSymbol[]) => syms?.map(s => {
+      const copy = { ...s };
+      delete copy.scale;
+      return copy;
+    });
+    if (JSON.stringify(stripScale(beforeSymbols.symbols)) !== JSON.stringify(stripScale(result.data.symbols))) {
+      addBlocked(target, 'artwork');
+    }
+    const scales = (syms?: SceneSymbol[]) => syms?.map(s => [s.id, s.scale ?? null]);
+    if (JSON.stringify(beforeSymbols.grid) !== JSON.stringify(result.data.grid)
+      || JSON.stringify(scales(beforeSymbols.symbols)) !== JSON.stringify(scales(result.data.symbols))) {
+      addBlocked(target, 'layout');
     }
   }
   const blocked = [...blockedSet];
@@ -460,6 +521,7 @@ export function symbolListVariantIds(symbols: readonly SceneSymbol[]): string[] 
 export function overlayVariantIds(overlay: OverlaySpec): string[] {
   return [
     overlay.variantId,
+    ...Object.keys(overlay.pivots ?? {}),
     ...(overlay.portraitPicture ? [overlay.portraitPicture] : []),
     ...(overlay.looks ?? []).flatMap(l => [l.picture, l.portraitPicture].filter((id): id is string => id !== undefined)),
   ];
@@ -474,7 +536,7 @@ export function editVariantIds(edit: Edit): string[] {
       edit.variantId,
       ...(edit.shadow ? [edit.shadow.variantId] : []),
       ...Object.values(edit.looks ?? {}).flatMap(l =>
-        l ? [l.variantId, l.shadowVariantId].filter((id): id is string => id !== undefined) : []),
+        l ? [l.variantId, l.shadowVariantId].filter((id): id is string => typeof id === 'string') : []),
     ];
     case 'SetReelWindows': return edit.overlay ? overlayVariantIds(edit.overlay) : [];
     default: return [];
@@ -712,6 +774,21 @@ function write(scene: BuiltScene, element: Element, siblings: string[], { edit, 
     case 'SetSymbols': {
       if (element.kind !== 'reels') throw new SceneConflict('Expected reels');
       addVariants(scene, edit.variants);
+      if (edit.symbols !== undefined && edit.symbols !== null && scene.symbols !== undefined) {
+        for (const oldSym of scene.symbols) {
+          const newSym = edit.symbols.find(s => s.id === oldSym.id);
+          if (!newSym || newSym.variantId === oldSym.variantId) continue;
+          if (oldSym.shadow && newSym.shadow?.variantId === oldSym.shadow.variantId) {
+            throw new SceneConflict(`Symbol ${oldSym.id} has a shadow (${oldSym.shadow.variantId}) that must be replaced or cleared`);
+          }
+          for (const look of scene.looks ?? []) {
+            const entry = look.symbols?.find(s => s.id === oldSym.id);
+            if (entry && (entry.variantId !== undefined || entry.shadowVariantId !== undefined)) {
+              throw new SceneConflict(`Symbol ${oldSym.id} has a picture in look ${look.id} that must be replaced or cleared`);
+            }
+          }
+        }
+      }
       const prior: typeof edit = { type };
       const oldIds: string[] = [];
       if (edit.symbols !== undefined) {
@@ -730,6 +807,12 @@ function write(scene: BuiltScene, element: Element, siblings: string[], { edit, 
         prior.symbolScale = scene.grid.symbolScale ?? null;
         if (edit.symbolScale === null) delete scene.grid.symbolScale;
         else scene.grid.symbolScale = edit.symbolScale;
+      }
+      if (scene.symbols === undefined) {
+        const invalid = scene.grid.symbols.find(id => !provisionalSymbols.includes(id));
+        if (invalid !== undefined) {
+          throw new SceneConflict(`Grid symbol ${invalid} is not a built-in symbol`);
+        }
       }
       const variants = referencedVariants(scene, oldIds);
       if (variants.length) prior.variants = variants;
@@ -760,9 +843,13 @@ function write(scene: BuiltScene, element: Element, siblings: string[], { edit, 
         if (!hasSpec) continue;
         const spec = edit.looks![look.id]!;
         if (hasPicture) {
+          const addingShadow = entry.shadowVariantId === undefined && spec !== null
+            && edit.shadow !== null && typeof spec.shadowVariantId === 'string';
           oldLooks[look.id] = {
             ...(entry.variantId !== undefined && { variantId: entry.variantId }),
-            ...(entry.shadowVariantId !== undefined && { shadowVariantId: entry.shadowVariantId }),
+            ...(entry.shadowVariantId !== undefined
+              ? { shadowVariantId: entry.shadowVariantId }
+              : addingShadow ? { shadowVariantId: null } : {}),
           };
           if (entry.variantId !== undefined) oldIds.push(entry.variantId);
           if (entry.shadowVariantId !== undefined) oldIds.push(entry.shadowVariantId);
@@ -790,16 +877,19 @@ function write(scene: BuiltScene, element: Element, siblings: string[], { edit, 
         if (!edit.looks || !Object.hasOwn(edit.looks, look.id)) continue;
         const spec = edit.looks[look.id]!;
         const idx = look.symbols?.findIndex(s => s.id === edit.symbolId) ?? -1;
+        const oldEntry = idx >= 0 ? look.symbols![idx] : undefined;
         if (spec === null) {
-          if (idx >= 0) {
+          if (idx >= 0 && oldEntry && (oldEntry.variantId !== undefined || oldEntry.shadowVariantId !== undefined)) {
             look.symbols!.splice(idx, 1);
             if (!look.symbols!.length) delete look.symbols;
           }
         } else {
+          const shadowVar = edit.shadow !== null && typeof spec.shadowVariantId === 'string'
+            ? spec.shadowVariantId : undefined;
           const nextEntry = {
             id: edit.symbolId,
             ...(spec.variantId !== undefined && { variantId: spec.variantId }),
-            ...(edit.shadow !== null && spec.shadowVariantId !== undefined && { shadowVariantId: spec.shadowVariantId }),
+            ...(shadowVar !== undefined && { shadowVariantId: shadowVar }),
           };
           if (idx >= 0) look.symbols![idx] = nextEntry;
           else (look.symbols ??= []).push(nextEntry);

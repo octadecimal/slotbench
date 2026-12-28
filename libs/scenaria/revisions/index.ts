@@ -38,9 +38,11 @@ export class RevisionMissing extends Error {}
 export { WholeGameDisabled };
 export class RevisionConflict extends Error {
   readonly saved: BuiltScene;
-  constructor(saved: BuiltScene) {
-    super('Scene conflict');
+  readonly reason: string | undefined;
+  constructor(saved: BuiltScene, reason?: string) {
+    super(reason ?? 'Scene conflict');
     this.saved = saved;
+    this.reason = reason;
   }
 }
 
@@ -71,8 +73,16 @@ function validateArtwork(tx: Snapshot, project: Project, scene: BuiltScene) {
   if (missing) throw new RevisionMissing();
   const { maskId } = scene.grid;
   const { width, height } = scene.layouts.landscape.size;
-  if (maskId && !tx.get('SELECT 1 FROM artwork_files WHERE project=? AND id=? AND width=? AND height=?',
-    project.projectId, maskId, width, height)) throw new RevisionMissing();
+  if (maskId) {
+    if (!tx.get('SELECT 1 FROM artwork_files WHERE project=? AND id=? AND width=? AND height=?',
+      project.projectId, maskId, width, height)) throw new RevisionMissing();
+    const isDerivative = tx.get(`SELECT 1 FROM artwork_variants v, json_each(v.record, '$.derivatives') d
+      WHERE v.project=? AND d.value=? LIMIT 1`, project.projectId, maskId);
+    const isReelMaskAsset = tx.get(`SELECT 1 FROM artwork_variants
+      WHERE project=? AND id=? AND json_extract(record, '$.variant.assetId')='reel-mask' LIMIT 1`,
+    project.projectId, maskId);
+    if (!isDerivative && !isReelMaskAsset) throw new RevisionMissing();
+  }
   return scene;
 }
 
@@ -382,8 +392,10 @@ function checked<T>(saved: BuiltScene, apply: () => T, reviewedRevision = saved.
     return apply();
   } catch (error) {
     // Confirmation must describe a head the artist has actually reviewed.
-    if (error instanceof SceneConflict
-      || (error instanceof LockError && error.confirmation && reviewedRevision !== saved.revisionId)) {
+    if (error instanceof SceneConflict) {
+      throw new RevisionConflict(saved, error.message);
+    }
+    if (error instanceof LockError && error.confirmation && reviewedRevision !== saved.revisionId) {
       throw new RevisionConflict(saved);
     }
     throw error;
