@@ -6,7 +6,7 @@
 
 Proposed on Dec 26, 2026 from a design discussion with the owner and a feasibility trial. Merging this plan authorizes its slices, with the merge policies below. The editor has [its own plan](animatica-studio.md), which builds on this one. No slice authorizes a server or repository setting, a model download that the owner has not approved, or paid or external inference. Slice 8 changes code that Scenaria ships, so [merging it deploys www.scenaria.app](../../apps/scenaria/AGENTS.md#deployment). It waits for the owner's test.
 
-On Dec 27, 2026, everything that a scene itself holds moved to [the shared scene format](shared-scene-format.md), which changes the format once for all three products. Slices 6 and 7 are replaced by it. The slices here that build on the format wait until the owner resumes Animatica.
+On Dec 27, 2026, everything that a scene itself holds moved to [the shared scene format](shared-scene-format.md), which changes the format once for all three products. Slices 6 and 7 are replaced by it. The slices here that build on the format waited until the owner resumed Animatica, on Dec 28, 2026. Asked "May Animatica start again?", they answered "Yes".
 
 [Planning index](../plans.md) · [Decisions](#decisions) · [Design](#design) · [Not proven yet](#not-proven-yet) · [For the owner to settle](#for-the-owner-to-settle) · [What can start together](#what-can-start-together) · [Slices](#slices) · [Later](#later) · [Set aside](#considered-and-set-aside) · [Risks](#risks) · [Evidence](#evidence)
 
@@ -217,7 +217,7 @@ None blocks merging this plan. The owner answered questions 3 and 4 on Dec 26, 2
 - **After Slice 1:** Slices 2, 3, 3a and 4, side by side.
 - **Slice 8** starts when Scenaria's open work on building from the concept is merged, because both change the provider.
 - **Slices 10 and 11** are measurements. They run on Desktop, one at a time, because they share its graphics card.
-- **Slice 7a** needs the first two slices of [the shared scene format](shared-scene-format.md), and waits until the owner resumes Animatica.
+- **Slice 7a** needs the first two slices of [the shared scene format](shared-scene-format.md).
 - **Slices 11a, 12 and 13** change Mechanaria. The last two follow the player and Slice 7a. They also follow the Mechanaria slices of the shared scene format, which change the same stage.
 
 ## Slices
@@ -352,7 +352,6 @@ Nothing was built from it. Symbol pictures are part of the same change. Slices 2
 - **Status:** authorized on Dec 26, 2026
 - **Merge:** on green
 - **Depends on:** Slice 3, Slice 5, shared-scene-format/2
-- **Gates:** the owner resumes Animatica
 - **Touches:** `libs/shared/motion/**`
 
 **Outcome** One function says everything that does not fit between a scene and its animations, in every layout and look. Both products and the editor use it.

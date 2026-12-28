@@ -16,7 +16,7 @@ Proposed on Dec 26, 2026 at the owner's request. The owner approved the design a
 
 - **Mechanaria's studio needs no server to run the game.** It plays recorded rounds in the browser, and opens and saves its file through one small [storage interface](../../libs/mechanaria/studio/editing/src/storage). An online studio needs another storage and little else.
 - **Pocket Lines needs its server,** which keeps rounds in one journal file and has no accounts.
-- **Animatica has no app yet.** Its [editor plan](animatica-studio.md) is on hold.
+- **Animatica has no app yet.** Its [editor plan](animatica-studio.md) was on hold until Dec 28, 2026, and is being built.
 - **Scenaria's way of deploying fits both.** CI packs a ZIP. A receiver on the server checks it, switches one link, checks health and goes back by itself. Its scripts name Scenaria and its database throughout, so this plan makes a shorter copy.
 
 ## Decisions
@@ -24,7 +24,7 @@ Proposed on Dec 26, 2026 at the owner's request. The owner approved the design a
 1. Animatica and Mechanaria get deployed, on the same server as Emotiona (user, Dec 26, 2026).
 2. The addresses are `animatica.app` and `mechanaria.app`, both in the owner's Cloudflare account. The spelling `machinaria.app` belongs to someone else. Never configure or test it (user and a check, Dec 26, 2026).
 3. The sign-in screens are separate work with their own plan and pull requests: "page alone for now, no working sign-in yet" (user, Dec 26, 2026). Working sign-in belongs to this plan.
-4. Animatica's editor stays on hold (user, Dec 26, 2026). Nothing here ends or needs the end of that hold.
+4. Animatica's editor was on hold (user, Dec 26, 2026) until the owner resumed it (user, Dec 28, 2026). Neither changes the holds in this plan.
 5. One Slotbench account will serve all products, in a later plan ([monorepo Decision 9](slotbench-monorepo.md#decisions)).
 
 Decisions 6 to 10 were recommendations. The owner accepted them all with "as recommended, merge" (user, Dec 26, 2026).
