@@ -91,8 +91,27 @@ test("the graveyard symbols switch between paint and shape", async ({ page }) =>
   await expect(scene).toHaveAttribute("data-look", "relief");
   await scene.click({ position: { x: 100, y: 60 } });
   await expect(scene).toHaveAttribute("data-look", "paint");
+  const paint = await look(scene);
   await scene.click({ position: { x: 100, y: 60 } });
   await expect(scene).toHaveAttribute("data-look", "relief");
+  const relief = await look(scene);
+  expect(Math.max(...paint.map((value, i) => Math.abs(value - (relief[i] ?? 0))))).toBeGreaterThan(20);
+});
+
+test.describe("on a touch screen", () => {
+  test.use({ hasTouch: true });
+
+  test("the pumpkin walks on after a tap", async ({ page }) => {
+    await page.goto(post);
+    const scene = page.locator('[data-light="symbols"]');
+    await scene.scrollIntoViewIfNeeded();
+    await expect(scene).toHaveClass(/ready/);
+    await scene.tap({ position: { x: 100, y: 60 } });
+    await page.waitForTimeout(2500);
+    const waiting = brightness(await look(scene), 0, 8);
+    // It waits four seconds for another tap, then goes on along its way.
+    await expect.poll(async () => brightness(await look(scene), 0, 8), { timeout: 20_000 }).toBeLessThan(waiting * 0.85);
+  });
 });
 
 test("without WebGL the stills stay", async ({ page }) => {

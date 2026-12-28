@@ -105,7 +105,7 @@ async function carry(stage, { name, scene, route, pace, rest, back, day = false,
   canvas.setAttribute('aria-hidden', 'true');
   const { draw, drift } = await light(canvas, scene);
   const [left, top, width, height] = scene.view ?? [0, 0, ...scene.size];
-  const intro = day ? SUNSET : 0;
+  const intro = day && !still.matches ? SUNSET : 0;
   const start = along(route, 0);
   /** @type {Triple} */
   let lamp = [...start];
@@ -120,6 +120,7 @@ async function carry(stage, { name, scene, route, pace, rest, back, day = false,
   let chosen = false;
   let held = false;
   let dragging = false;
+  let touch = false;
   let swing = 0;
   let turning = 0;
   let sharpness = 1;
@@ -159,7 +160,7 @@ async function carry(stage, { name, scene, route, pace, rest, back, day = false,
       // In daylight the lamp stays where it is.
       if (!sun) goal = along(route, Math.max(0, time - intro) / pace);
       if (!scene.view && Math.floor((time - intro) / 9) > spins) spin();
-      if (fades && !chosen) rounded = time % 8 > 4;
+      if (fades && !chosen) rounded = time % 8 < 4;
     },
     draw(delta, _unit, time, moving) {
       fit(delta);
@@ -216,6 +217,7 @@ async function carry(stage, { name, scene, route, pace, rest, back, day = false,
   stage.addEventListener('pointerdown', (event) => {
     if (onButton(event)) return;
     dragging = true;
+    touch = event.pointerType !== 'mouse';
     aim(event);
   }, { signal });
   stage.addEventListener('pointermove', (event) => { if (!onButton(event) && (event.pointerType === 'mouse' || dragging)) aim(event); }, { signal });
@@ -236,14 +238,17 @@ async function carry(stage, { name, scene, route, pace, rest, back, day = false,
     control.take();
   }
   const [reelsLeft, reelsTop, reelsWidth, reelsHeight] = scene.reels.box;
-  stage.addEventListener('click', (event) => {
-    if (onButton(event)) return;
-    const box = stage.getBoundingClientRect();
-    const across = left + (event.clientX - box.left) / box.width * width - reelsLeft;
-    const down = top + (event.clientY - box.top) / box.height * height - reelsTop;
-    if (across > 0 && down > 0 && across < reelsWidth && down < reelsHeight) act();
-  }, { signal });
   if (!scene.view || fades) {
+    stage.addEventListener('click', (event) => {
+      if (onButton(event)) return;
+      const box = stage.getBoundingClientRect();
+      const across = left + (event.clientX - box.left) / box.width * width - reelsLeft;
+      const down = top + (event.clientY - box.top) / box.height * height - reelsTop;
+      if (across < 0 || down < 0 || across > reelsWidth || down > reelsHeight) return;
+      act();
+      // A finger never leaves the picture the way a mouse does, so the scene takes over again by itself.
+      if (touch) control.give(4000);
+    }, { signal });
     // The same thing for the keyboard. The mouse goes straight through it.
     const button = document.createElement('button');
     button.type = 'button';

@@ -85,8 +85,10 @@ float inside(sampler2D shape, vec4 sizes, vec2 at) {
 // an edge blurs more the further its shadow falls. Shadows also fade with distance, at the rate 'fade', and start softly.
 float behind(sampler2D shape, vec4 stands, vec4 sizes, vec3 from, vec3 p, vec2 along, float flame, float fade) {
   vec2 across = vec2(-along.y, along.x);
-  float t = dot(across, stands.xy - from.xz) / dot(across, p.xz - from.xz);
-  if (!(t > 0. && t < sizes.z)) return 1.;
+  float reaches = dot(across, p.xz - from.xz);
+  if (abs(reaches) < .001) return 1.;
+  float t = dot(across, stands.xy - from.xz) / reaches;
+  if (t <= 0. || t >= sizes.z) return 1.;
   vec3 q = mix(from, p, t);
   if (q.y < 0.) return 1.;
   float edge = inside(shape, sizes, vec2(dot(q.xz - stands.xy, along) + stands.z, q.y));
@@ -103,9 +105,10 @@ float past(sampler2D shape, vec4 stands, vec4 sizes, vec3 p) {
   vec2 away = stands.xy - lamp.xz;
   float angle = atan(away.y * (away.x < 0. ? -1. : 1.), max(abs(away.x), .001));
   float one = min(0., angle - .75), other = max(0., angle + .75);
-  float a = behind(shape, stands, sizes, from, p, vec2(cos(one), sin(one)), 13., 700.);
-  float b = behind(shape, stands, sizes, from, p, vec2(cos(other), sin(other)), 13., 700.);
-  return mix(1., mix(b, a, smoothstep(-.3, .3, angle)), smoothstep(2., 45., length(away)));
+  float turn = smoothstep(-.3, .3, angle), clear = 0.;
+  if (turn > 0.) clear += turn * behind(shape, stands, sizes, from, p, vec2(cos(one), sin(one)), 13., 700.);
+  if (turn < 1.) clear += (1. - turn) * behind(shape, stands, sizes, from, p, vec2(cos(other), sin(other)), 13., 700.);
+  return mix(1., clear, smoothstep(2., 45., length(away)));
 }
 float open(vec3 p, int self) {
   float o = 1.;
@@ -130,12 +133,14 @@ void main() {
   float land = smoothstep(horizon - 6., horizon + 26., px.y);
   vec3 p = vec3(px.x, 0, (ground - px.y) / slant);
   // A shadow takes away some of the moonlight too, so it still shows where the lamp is weak.
-  float near = fall(distance(lamp, p)) * land, clear = open(p, -1), light = near * clear;
+  float near = fall(distance(lamp, p)) * land, clear = land > 0. ? open(p, -1) : 1., light = near * clear;
   float shade = (1. - clear) * power * min(1., near * 2.2) * .68;
   // Whatever is painted at the back is far away, so the lamp only grazes it.
   light += (1. - land) * .06 * fall(distance(lamp, vec3(px.x, max(horizon - px.y, 0.), (ground - horizon) / slant)));
   float close = 1.;
+  if (land > 0.) {
 ${casters.map((i) => `  if (count > ${i}) close *= touch(shape${i}, stand[${i}], size[${i}], p);`).join('\n')}
+  }
   // The painted sun turns into a moon.
   float m = distance(px, disc.xy) / disc.z;
   vec3 paint = linear(day), c = faded(paint, mix(max(pale, exp(-m * .35)), 0., land)) * dark * mix(1., close, land) * (1. - shade);
