@@ -161,7 +161,12 @@ test('packaged private dev plays the sign-in carousel under its content security
         });
       }
     });
-    const response = await page.goto(fixture.origin);
+    // The page can ask for its first font after the load event, and fonts.ready
+    // resolves at once while none is loading. Listen for it before navigating.
+    const [, response] = await Promise.all([
+      page.waitForResponse(font => new URL(font.url()).pathname.endsWith('.woff2')),
+      page.goto(fixture.origin),
+    ]);
     // The page needs no inline styles, whether or not the policy allows them.
     expect(await response!.text()).not.toMatch(/<style|\sstyle=/);
     await page.evaluate(() => document.fonts.ready);
