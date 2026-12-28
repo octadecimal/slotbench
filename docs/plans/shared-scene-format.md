@@ -4,7 +4,7 @@
 **Area:** Shared
 **Affects:** Animatica, Mechanaria, Scenaria
 
-Proposed on Dec 27, 2026, after a trial on three made-up games and a trial of one game in Mechanaria's engine. Slices 1 to 4 merged on Dec 27, 2026 and are live on www.scenaria.app. Nothing stores a scene in the new form yet. Slices 5 to 8 and 10 are proposed. Slice 9, a light in the scene, was released the same day (Decision 10). Slice 9b, daylight, was released on Dec 28, 2026 (Decision 12). Slice 9a, shading for a piece or a symbol, is proposed. No slice authorizes a server setting, a database migration, a change to a stored scene, or paid inference.
+Proposed on Dec 27, 2026, after a trial on three made-up games and a trial of one game in Mechanaria's engine. Slices 1 to 4 merged on Dec 27, 2026 and are live on www.scenaria.app. Nothing stores a scene in the new form yet. Slices 5 to 8, in which Mechanaria plays such a scene, were released on Dec 28, 2026 (Decision 13). Slice 10 is proposed. Slice 9, a light in the scene, was released the same day (Decision 10). Slice 9b, daylight, was released on Dec 28, 2026 (Decision 12). Slice 9a, shading for a piece or a symbol, is proposed. No slice authorizes a server setting, a database migration, a change to a stored scene, or paid inference.
 
 [Planning index](../plans.md) · [Decisions](#decisions) · [Decided for the owner](#decided-for-the-owner-can-be-changed) · [Design](#design) · [Compatibility and rollback](#compatibility-and-rollback) · [What the engine trial lacked](#what-the-engine-trial-lacked-and-who-owns-it) · [What can start together](#what-can-start-together) · [Slices](#slices) · [Later](#later) · [Set aside](#considered-and-set-aside) · [Risks](#risks)
 
@@ -36,6 +36,8 @@ The owner made these. Slices cite them by number.
 10. A light in the scene casts the shadows of the pieces around it. After trying a small demo with a lantern that can be dragged: *"Well damn then. Let's make that a feature in Scenaria then!"* Before that: *"I just want to caution against us forgetting about the ultimate task at hand here."* (Dec 27, 2026). So it is small, and nothing waits for it.
 11. The light gives soft, moving shadows, and the pictures stay as they are painted. On a demo that also shaded every piece like a solid body: *"Looks cool, but ends up looking like some 3d demo and we lose that premium slot game feel. I'm really looking for just the dynamic, soft shadows, and a cool tech demo doesn't hurt. That said, it does have its place for some elements or scenes, for example the graveyard symbols look pretty cool. It'd be nice to adjust these"* (Dec 27, 2026). So such shading is a separate small slice, off at the start and set for each piece or symbol.
 12. A light is a choice for each scene: not everyone wants one and not every game needs one. It can also be the sun by day, because *"soft, subtle shadows that match the light source sell a picture"*. Shadows have an amount of their own, from 0 to 1 (Dec 28, 2026).
+13. Asked whether Slices 5, 5a, 6, 7 and 8 may be built, so that a game with pictures made in Scenaria can be played in Mechanaria: *"Absolutely!"* (Dec 28, 2026).
+14. Animatica is resumed (Dec 28, 2026). This ends the hold in Decision 8. Which of its slices starts when is in its own plans.
 
 ## Decided for the owner, can be changed
 
@@ -265,8 +267,8 @@ One game of the first trial was played in Mechanaria's engine by hand, with work
 
 ## What can start together
 
-- **Slices 1 to 4** are merged. Animatica's [Slice 7a](animatica-foundation.md#slice-7a-check-animations-against-their-scene) no longer waits for this plan, only for its own list and its hold (Decision 8).
-- **Once the owner releases them:** Slices 5, 5a, 6 and 7, one after the other, because each changes Mechanaria's stage. Slice 8 follows Slice 6 and can run beside Slice 7. Both change the Symbols module, and the later one rebases.
+- **Slices 1 to 4** are merged. Animatica's [Slice 7a](animatica-foundation.md#slice-7a-check-animations-against-their-scene) no longer waits for this plan, only for its own list. Its hold is over (Decision 14).
+- **Released** (Decision 13): Slices 5, 5a, 6 and 7, one after the other, because each changes Mechanaria's stage. Slice 8 follows Slice 6 and can run beside Slice 7. Both change the Symbols module, and the later one rebases.
 - **Slice 9 is released.** It starts after Slice 6 of Scenaria's whole-game plan, because both change how edits are kept. Slice 9b follows it, then Slice 6a there. Only those and Slices 9a and 10 here wait for it. Slice 10 does not wait for Slice 9a.
 - **Scenaria's whole-game plan** can be written now. Its picture making needs only Slice 1. Its first stored scene needs Slices 3 and 4 and the list above.
 - **[Scenaria's shared interface](scenaria-shared-ui.md) Slices 2 to 6** own `apps/scenaria/studio`, `libs/scenaria/ui` and the existing files in `apps/scenaria/tests`. No slice here edits those. New tests are new files. Three things in the studio are left for Scenaria's whole-game plan. The spin preview passes no symbol list to `reelLength`. A redesign is still offered for pieces that Slice 4 protects. And `Canvas.tsx` drops the upright layout from the scene that it draws during a drag, which would switch smooth drawing off. Until that plan stores a scene with new parts, none of them can show.
@@ -347,7 +349,7 @@ Rules:
 
 ### Slice 5: Mechanaria plays upright
 
-- **Status:** proposed
+- **Status:** authorized on Dec 28, 2026
 - **Merge:** on green
 - **Depends on:** Slice 3
 - **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/studio/preview/**`, `apps/mechanaria/client/**`
@@ -367,7 +369,7 @@ The slice covers:
 
 ### Slice 5a: Turn in the middle of a round
 
-- **Status:** proposed
+- **Status:** authorized on Dec 28, 2026
 - **Merge:** on green
 - **Depends on:** Slice 5
 - **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/modules/label/**`, `libs/mechanaria/modules/counter/**`, `libs/mechanaria/modules/win-highlight/**`, `libs/mechanaria/studio/preview/**`, `apps/mechanaria/client/**`
@@ -387,7 +389,7 @@ The slice covers:
 
 ### Slice 6: Symbol pictures on moving reels
 
-- **Status:** proposed
+- **Status:** authorized on Dec 28, 2026
 - **Merge:** on green
 - **Depends on:** Slice 5a, animatica-foundation/11a
 - **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/modules/symbols/**`, `libs/mechanaria/groups/reel-set/**`, `libs/mechanaria/games/pocket-lines/**`, `libs/mechanaria/studio/**`, `apps/mechanaria/client/**`
@@ -409,7 +411,7 @@ Foundation [Slice 13](animatica-foundation.md#slice-13-animated-symbols-on-the-r
 
 ### Slice 7: Switch to the bonus look
 
-- **Status:** proposed
+- **Status:** authorized on Dec 28, 2026
 - **Merge:** on green
 - **Depends on:** Slice 6
 - **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/modules/symbols/**`, `libs/mechanaria/studio/**`, `apps/mechanaria/client/**`
@@ -430,7 +432,7 @@ The slice covers:
 
 ### Slice 8: Reels show every symbol as they spin
 
-- **Status:** proposed
+- **Status:** authorized on Dec 28, 2026
 - **Merge:** on green
 - **Depends on:** Slice 6
 - **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/modules/reels/**`, `libs/mechanaria/modules/symbols/**`, `libs/mechanaria/groups/reel-set/**`, `apps/mechanaria/client/**`
@@ -469,7 +471,7 @@ The slice covers:
 
 - **A page for measuring,** started by a command and never part of the app: a background of 2304 × 1344, six `lit` pieces of 500 × 800 and a light that moves by itself. It shows the time for each frame with and without the light, and for making the pictures. Its pictures are made up, so it can be opened on a phone.
 
-**Verify** All reference pictures of today stay the same, byte for byte, and so does the stored form of every scene without a light. New reference pictures show the light left, right, in front of and behind a piece, near, far, off, in the second look and in upright. The browser and the worker agree on each within the [limit](#drawing). A light that moves in small steps past a piece at its own depth, over its foot and through every step of softness never makes a shadow jump or pulse: no pixel changes by more than a stated amount from one step to the next. A light exactly on a foot. A prop that is turned, scaled unevenly, or inside such a group. A foot, a flame and a light's ground point above the horizon, and a shadow that would pass it. A piece without a shadow of its own, and one with its shadow outside and `castBy`. A light that goes off brings each piece's own shadow back, and the scene stays smooth. Values out of range, two lights, a light on a `lit` prop and a look's light without a light are refused by name. An older release refuses such a scene, shown with the frozen schema. The measuring page runs in the automatic browser test, which reports its times and has no limit. The limits hold on the owner's phone, and are checked before Slice 6a merges: a frame of the moving light takes at most 16 milliseconds, of which the light takes at most 4, and making the pictures takes at most 500, once.
+**Verify** All reference pictures of today stay the same, byte for byte, and so does the stored form of every scene without a light. New reference pictures show the light left, right, in front of and behind a piece, near, far, off, in the second look and in upright. The browser and the worker agree on each within the [limit](#drawing). A light that moves in small steps past a piece at its own depth, over its foot and through every step of softness never makes a shadow jump or pulse: no pixel changes by more than a stated amount from one step to the next. A light exactly on a foot. A prop that is turned, scaled unevenly, or inside such a group. A foot, a flame and a light's ground point above the horizon, and a shadow that would pass it. A piece without a shadow of its own, and one with its shadow outside and `castBy`. A light that goes off brings each piece's own shadow back, and the scene stays smooth. Values out of range, two lights, a light on a `lit` prop and a look's light without a light are refused by name. An older release refuses such a scene, shown with the frozen schema. The measuring page runs in the automatic browser test, which reports its times and has no limit. The limits for the owner's phone are checked in [Slice 10](#slice-10-mechanaria-shows-the-light), before a player sees a light: a frame of the moving light takes at most 16 milliseconds, of which the light takes at most 4, and making the pictures takes at most 500, once.
 
 ### Slice 9b: Daylight, and how strong a shadow is
 
@@ -486,7 +488,7 @@ The slice covers:
 - What Slice 9 refuses and keeps for a lamp holds for a sun as well: edits, restores, splits, Mechanaria's reader and `wholeGame`. **Every check now asks which kind of light it is, and looks at all lights of the scene and not at the first one.** A sun's strength can be edited and restored as a lamp's can, and a color for it is refused.
 - The shared calculation also takes a direction and a rise that are not stored yet, as it takes a place for the lamp, so that turning the sun does not check the whole scene again.
 
-**Verify** The lamp's reference pictures of Slice 9 stay the same with every amount at 1. New ones show the sun from four sides, low and high, in both layouts, at amounts 0, 0.5 and 1, with a frame, and with the lamp on. The browser and the worker agree within the [limit](#drawing). A direction that turns in small steps through a full circle, and an amount that goes from 0 to 1, never make a shadow jump. No light passes through a frame's opening, and the gap between a frame's legs stays open. The paint under a shadow keeps its texture: a striped ground still shows its stripes. A look with the sun off and the lamp on, and the other way round. At full strength, two shadows that fade into each other are as dark as one where both cover the ground fully, and at most 7 of 255 darker at a soft edge. A picture of the frame without a foot, in upright and in a look. With no light on, a piece with an amount of 0 shows its own shadow. A second sun, a sun inside a prop, a color for a sun, a foot outside its picture, a look's sun without a sun, and values out of range are refused by name. The measuring page can show the sun, with six pieces and a frame, and the limits of Slice 9 hold for it too.
+**Verify** The lamp's reference pictures of Slice 9 stay the same with every amount at 1. New ones show the sun from four sides, low and high, in both layouts, at amounts 0, 0.5 and 1, with a frame, and with the lamp on. The browser and the worker agree within the [limit](#drawing). A direction that turns in small steps through a full circle, and an amount that goes from 0 to 1, never make a shadow jump. No light passes through a frame's opening, and the gap between a frame's legs stays open. The paint under a shadow keeps its texture: a striped ground still shows its stripes. A look with the sun off and the lamp on, and the other way round. At full strength, two shadows that fade into each other are as dark as one where both cover the ground fully, and at most 7 of 255 darker at a soft edge. A picture of the frame without a foot, in upright and in a look. With no light on, a piece with an amount of 0 shows its own shadow. A second sun, a sun inside a prop, a color for a sun, a foot outside its picture, a look's sun without a sun, and values out of range are refused by name. The measuring page can show the sun, with six pieces and a frame. The limits of Slice 9 are for it too, and Slice 10 checks them.
 
 ### Slice 9a: Shading for a piece or a symbol
 
@@ -514,9 +516,10 @@ The slice covers:
 **Outcome** A game shows its scene's light as Scenaria does, also while the light or a piece moves. **Changes for members** None yet. No game has a light.
 
 - The stage draws what the shared library gives it, with the pictures that it makes. A light or a piece that a module moves brings its shadows along in the same frame. A change of look changes the light too.
+- **It merges only after the check on the owner's phone.** The measuring page of Slices 9 and 9b keeps the limits of Slice 9 there, once with a lamp and once with a sun: at most 16 milliseconds for a frame, of which the light takes at most 4, and at most 500 once for making the pictures. If it does not, the pull request says what was measured, and no game shows a light. Until then only Scenaria's local app on a computer draws one ([Decision 34 there](scenaria-whole-game.md#decisions)).
 - This opens the way for a lantern that swings in a bonus round. The clip for that is Animatica's.
 
-**Verify** The scenes of Slices 9 and 9b match their reference pictures within the [limit](#drawing). A piece and a light move at once, and a snap lands in the same picture as the way there. A turn of the screen and a change of look in the middle of it. The time for each frame on the owner's phone keeps the limits in Slice 9. The pull request has a short clip.
+**Verify** The scenes of Slices 9 and 9b match their reference pictures within the [limit](#drawing). A piece and a light move at once, and a snap lands in the same picture as the way there. A turn of the screen and a change of look in the middle of it. In the game itself, the time for each frame on the owner's phone keeps the same limits, with a lamp and with a sun. The pull request has a short clip.
 
 ## Later
 
