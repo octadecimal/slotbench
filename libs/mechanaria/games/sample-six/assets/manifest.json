@@ -93,7 +93,8 @@
     "symbol-top": { "levels": [{ "file": "images/pictures/top.png" }] },
     "symbol-shadow-top": {
       "levels": [{ "file": "images/symbol-shadow-top.png" }]
-    }
+    },
+    "special-win": { "levels": [{ "file": "images/special-win.png" }] }
   },
   "sounds": {
     "reel-spin": {
@@ -115,6 +116,10 @@
     "button-click": {
       "levels": [{ "file": "sounds/button-click.wav" }],
       "seconds": 0.05
+    },
+    "special-win": {
+      "levels": [{ "file": "sounds/special-win.wav" }],
+      "seconds": 0.62
     }
   }
 }

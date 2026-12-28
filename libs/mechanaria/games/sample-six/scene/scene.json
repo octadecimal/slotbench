@@ -6,6 +6,7 @@
   "revisionId": "1",
   "hierarchy": {
     "roots": [
+      "special-win",
       "hud",
       "win-pose",
       "game-logo",
@@ -350,6 +351,15 @@
         "assetId": "win-pose",
         "variantId": "win-pose-1",
         "children": ["art-win-pose", "shadow-win-pose"]
+      },
+      { "id": "special-win-art", "name": "artwork", "kind": "artwork" },
+      {
+        "id": "special-win",
+        "name": "Special win",
+        "kind": "prop",
+        "assetId": "special-win",
+        "variantId": "special-win",
+        "children": ["special-win-art"]
       }
     ]
   },
@@ -853,6 +863,22 @@
           "rotation": 0,
           "visible": false,
           "opacity": 1
+        },
+        "special-win-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "special-win": {
+          "position": { "x": 560, "y": 255 },
+          "scaleX": 1.096421052631579,
+          "scaleY": 1.096421052631579,
+          "rotation": 0,
+          "visible": false,
+          "opacity": 1
         }
       }
     },
@@ -1352,6 +1378,22 @@
           "position": { "x": 17, "y": 472 },
           "scaleX": 0.6,
           "scaleY": 0.6,
+          "rotation": 0,
+          "visible": false,
+          "opacity": 1
+        },
+        "special-win-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "special-win": {
+          "position": { "x": 224, "y": 333.5 },
+          "scaleX": 0.8223157894736841,
+          "scaleY": 0.8223157894736841,
           "rotation": 0,
           "visible": false,
           "opacity": 1
@@ -1925,6 +1967,17 @@
         "output": { "width": 148, "height": 148 }
       },
       "pivot": { "x": 74, "y": 74 }
+    },
+    {
+      "id": "special-win",
+      "assetId": "special-win",
+      "sourceId": "special-win",
+      "crop": {
+        "source": { "width": 380, "height": 108 },
+        "region": { "width": 380, "height": 108, "x": 0, "y": 0 },
+        "output": { "width": 380, "height": 108 }
+      },
+      "pivot": { "x": 190, "y": 54 }
     }
   ],
   "symbols": [

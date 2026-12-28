@@ -8,6 +8,7 @@ import { fitScene } from "mechanaria-engine-frontend/scene";
 import sharp from "sharp";
 import { createServer as vite } from "vite";
 import { createServer } from "./server.ts";
+import { listenToSpeakers, soundsInOrder } from "./speakers.ts";
 import { holdTime } from "./time.ts";
 
 const games = new URL("../../../../libs/mechanaria/games/", import.meta.url);
@@ -162,6 +163,114 @@ test("rejects an old server before making a session", async ({ page }) => {
   await expect(page.getByRole("alert")).toContainText("server is too old");
   expect(started).toBe(0);
 });
+
+for (const upright of [false, true]) {
+  test(`Sample Six announces only its feature in ${upright ? "portrait" : "landscape"}`, async ({
+    page,
+  }, info) => {
+    const folder = await copy("sample-six");
+    const dev = await client(folder);
+    const tall = { width: 390, height: 664 };
+    const wide = { width: 640, height: 360 };
+    const start = upright ? tall : wide;
+    try {
+      const address = dev.resolvedUrls?.local[0];
+      if (!address) throw new Error("The client did not start.");
+      await listenToSpeakers(page);
+      await page.setViewportSize(start);
+      await page.clock.install();
+      await server.start({
+        game: folder,
+        rounds: "loss,line-win,feature,feature,feature",
+      });
+      const ready = session(page);
+      await page.goto(address);
+      await ready;
+      const spin = page.getByRole("button", { name: "Spin", exact: true });
+      const up = page.getByRole("button", { name: "Raise the bet" });
+      await expect(up).toBeEnabled();
+      await holdTime(page);
+      const canvas = page.locator("canvas");
+      const hasPlate = async (capture?: string) => {
+        const picture = await canvas.screenshot(
+          capture ? { path: info.outputPath(capture) } : {},
+        );
+        const {
+          data,
+          info: { channels },
+        } = await sharp(picture).raw().toBuffer({ resolveWithObject: true });
+        let pixels = 0;
+        for (let i = 0; i < data.length; i += channels) {
+          if (data[i] === 42 && data[i + 1] === 25 && data[i + 2] === 62)
+            pixels++;
+        }
+        return pixels > 1_000;
+      };
+      const startRound = async () => {
+        const response = page.waitForResponse(
+          (answer) => new URL(answer.url()).pathname === "/api/spin",
+        );
+        await page.keyboard.press("Space");
+        await response;
+        await expect(up).toBeDisabled();
+      };
+      const finish = async () => {
+        await page.clock.runFor(16_000);
+        await expect(up).toBeEnabled();
+        expect(await hasPlate()).toBe(false);
+      };
+      const soundCount = async (sound: string) =>
+        (await soundsInOrder(page)).filter((id) => id === sound).length;
+      const advanceUntil = async (sound: string, count: number) => {
+        for (let i = 0; i < 70 && (await soundCount(sound)) < count; i++)
+          await page.clock.runFor(100);
+        expect(await soundCount(sound), sound).toBe(count);
+      };
+      expect(await hasPlate()).toBe(false);
+      await startRound();
+      await finish();
+      await startRound();
+      await advanceUntil("line-win", 1);
+      expect(await hasPlate("line.png")).toBe(false);
+      await finish();
+      expect(await soundCount("620 ms")).toBe(0);
+
+      await startRound();
+      await advanceUntil("620 ms", 1);
+      expect(await hasPlate("feature.png")).toBe(true);
+      await page.setViewportSize(upright ? wide : tall);
+      expect(await hasPlate("turned.png")).toBe(true);
+      await finish();
+      await page.setViewportSize(start);
+
+      await startRound();
+      await advanceUntil("620 ms", 2);
+      expect(await hasPlate()).toBe(true);
+      await expect(spin).toBeEnabled();
+      await page.keyboard.press("Space");
+      await expect(up).toBeEnabled();
+      expect(await hasPlate()).toBe(false);
+
+      await startRound();
+      await advanceUntil("620 ms", 3);
+      expect(await hasPlate()).toBe(true);
+      const resumed = session(page);
+      await page.reload();
+      await resumed;
+      await expect(up).toBeEnabled();
+      expect(await hasPlate()).toBe(false);
+      expect(server.closed().map(({ as, total }) => [as, total])).toEqual([
+        ["settled", "0"],
+        ["settled", "1000000"],
+        ["settled", "4000000"],
+        ["settled", "4000000"],
+        ["settled", "4000000"],
+      ]);
+    } finally {
+      await dev.close();
+    }
+  });
+}
 
 test("dev checks the frontend before serving the game", async () => {
   const folder = await copy();

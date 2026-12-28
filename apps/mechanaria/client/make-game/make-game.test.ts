@@ -392,8 +392,9 @@ it("regenerates Sample Six from its carved frame, including both looks", async (
         },
       ],
     });
-    expect(game.frontend.orchestrations["poseAtStart"]).toMatchObject({
-      on: { round: "round-started" },
+    expect(game.frontend.orchestrations["restorePose"]).toMatchObject({
+      on: { round: "round-completed" },
+      phase: "after",
       do: [
         { block: "call", trigger: "hide" },
         { block: "call", trigger: "show" },

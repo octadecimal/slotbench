@@ -26,6 +26,7 @@
     "assets/images/pictures/portrait-evening.png",
     "assets/images/pictures/top.png",
     "assets/images/reel-mask.png",
+    "assets/images/special-win.png",
     "assets/images/spin-mask.png",
     "assets/images/spin.png",
     "assets/images/symbol-shadow-high-1.png",
@@ -42,6 +43,7 @@
     "assets/sounds/line-win.wav",
     "assets/sounds/reel-spin.wav",
     "assets/sounds/reel-stop.wav",
+    "assets/sounds/special-win.wav",
     "game.json",
     "made.json",
     "scene/scene.json"

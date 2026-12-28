@@ -61,6 +61,7 @@ import {
   readouts,
   readoutWidths,
 } from "./controls.ts";
+import { featurePlate, featureSeconds, featureSound } from "./feature.ts";
 
 const games = join(import.meta.dirname, "../../../../libs/mechanaria/games");
 const sample = join(games, "sample-six");
@@ -743,6 +744,55 @@ async function writeGame(
     });
   }
 
+  const feature = "special-win";
+  const featureImage = `images/${feature}.png`;
+  const featureAudio = `sounds/${feature}.wav`;
+  await sharp(Buffer.from(featurePlate.svg))
+    .png(png)
+    .toFile(join(folder, "assets", featureImage));
+  await writeFile(join(folder, "assets", featureAudio), featureSound());
+  images[feature] = { levels: [{ file: featureImage }] };
+  variants.push(
+    variant(
+      feature,
+      feature,
+      featurePlate,
+      featurePlate.width / 2,
+      featurePlate.height / 2,
+    ),
+  );
+  const overReels = (name: LayoutName) => {
+    const { x, y, width, height } = measured[name].bounds;
+    const safe = sceneLayouts[name].safeArea;
+    const scale = Math.min(
+      (0.84 * width) / featurePlate.width,
+      (0.5 * height) / featurePlate.height,
+    );
+    return placement(
+      x + width / 2 - safe.x,
+      y + height / 2 - safe.y,
+      scale,
+      scale,
+      false,
+    );
+  };
+  add(
+    { kind: "artwork", id: "special-win-art", name: "artwork" },
+    placement(),
+    placement(),
+  );
+  add(
+    {
+      kind: "prop",
+      id: feature,
+      name: "Special win",
+      assetId: feature,
+      variantId: feature,
+      children: ["special-win-art"],
+    },
+    overReels("landscape"),
+    overReels("portrait"),
+  );
   const scene = BuiltScene.parse({
     projectId: "made-game",
     sceneId,
@@ -750,7 +800,7 @@ async function writeGame(
     schemaVersion: 1,
     revisionId: "1",
     hierarchy: {
-      roots: [...back, "win-outlines", ...front, "hud"].reverse(),
+      roots: [...back, "win-outlines", ...front, "hud", feature].reverse(),
       elements,
     },
     layouts: sceneLayouts,
@@ -790,10 +840,10 @@ async function writeGame(
             call("show", "win-pose"),
           ],
         },
-        poseAtStart: {
+        restorePose: {
           title: "Restore the figure",
-          on: { round: "round-started" },
-          phase: "before",
+          on: { round: "round-completed" },
+          phase: "after",
           do: [
             call("hide", "win-pose"),
             call("show", "piece-" + pose.insteadOf),
@@ -832,16 +882,75 @@ async function writeGame(
     title: list.title,
     scenes: { [sceneId]: { revision: scene.revisionId } },
     math: { identity: loss.snapshotId },
+    text: { en: { ...pocketGame.text.en, specialWin: "Special win" } },
+    sounds: {
+      ...pocketGame.sounds,
+      [feature]: { title: "Special win", kind: "effect" },
+    },
     frontend: {
       ...pocketGame.frontend,
       children: {
         ...pocketGame.frontend.children,
         hud: { ...hud, references: hudReferences },
         ...labels,
+        feature: {
+          library: "mechanaria-label-frontend",
+          version: "0.1.0",
+          settings: { word: "specialWin", size: 48, color: "#fff0bc" },
+          references: { word: { scene: sceneId, element: feature } },
+        },
       },
       orchestrations: {
         ...pocketGame.frontend.orchestrations,
         ...orchestrations,
+        announceFeature: {
+          title: "Announce a special win",
+          on: { round: "win-rules-evaluated" },
+          phase: "before",
+          do: [
+            {
+              block: "for-each",
+              item: "win",
+              in: { from: "event.payload.candidates" },
+              do: [
+                {
+                  block: "if",
+                  condition: {
+                    left: { from: "win.ruleId" },
+                    is: "equal",
+                    right: { value: "feature" },
+                  },
+                  then: [
+                    {
+                      block: "if",
+                      condition: {
+                        left: { from: "win.disposition" },
+                        is: "equal",
+                        right: { value: "accepted" },
+                      },
+                      then: [
+                        call("show", feature),
+                        {
+                          block: "call",
+                          target: "audio",
+                          trigger: "play",
+                          wait: false,
+                          with: { sound: { value: feature } },
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        dismissFeature: {
+          title: "Take the announcement away",
+          on: { round: "round-completed" },
+          phase: "after",
+          do: [call("hide", feature)],
+        },
       },
     },
   };
@@ -865,7 +974,13 @@ async function writeGame(
     throw new Error(
       checked.errors.map(({ at, message }) => `${at}: ${message}`).join("\n"),
     );
-  const manifest = { images, sounds: originalAssets.sounds };
+  const manifest = {
+    images,
+    sounds: {
+      ...originalAssets.sounds,
+      [feature]: { levels: [{ file: featureAudio }], seconds: featureSeconds },
+    },
+  };
   assetManifestSchema.parse(manifest);
   await writeJson(join(folder, "scene/scene.json"), scene);
   await writeJson(join(folder, "game.json"), game);

@@ -32,7 +32,8 @@
       "title": "Button click",
       "kind": "effect",
       "placeholder": true
-    }
+    },
+    "special-win": { "title": "Special win", "kind": "effect" }
   },
   "text": {
     "en": {
@@ -45,7 +46,8 @@
       "serverAway": "The server does not answer. Trying again.",
       "roundOpen": "Your round is not finished yet. One moment.",
       "balanceTooLow": "Your balance is too low for this bet.",
-      "roundVoided": "The round did not count. You have your bet back."
+      "roundVoided": "The round did not count. You have your bet back.",
+      "specialWin": "Special win"
     }
   },
   "frontend": {
@@ -126,6 +128,14 @@
         "references": {
           "root": { "scene": "pocket-table", "element": "win-readout" }
         }
+      },
+      "feature": {
+        "library": "mechanaria-label-frontend",
+        "version": "0.1.0",
+        "settings": { "word": "specialWin", "size": 48, "color": "#fff0bc" },
+        "references": {
+          "word": { "scene": "pocket-table", "element": "special-win" }
+        }
       }
     },
     "orchestrations": {
@@ -180,10 +190,10 @@
           }
         ]
       },
-      "poseAtStart": {
+      "restorePose": {
         "title": "Restore the figure",
-        "on": { "round": "round-started" },
-        "phase": "before",
+        "on": { "round": "round-completed" },
+        "phase": "after",
         "do": [
           {
             "block": "call",
@@ -205,6 +215,77 @@
                   "scene": "pocket-table",
                   "element": "piece-gardener"
                 }
+              }
+            }
+          }
+        ]
+      },
+      "announceFeature": {
+        "title": "Announce a special win",
+        "on": { "round": "win-rules-evaluated" },
+        "phase": "before",
+        "do": [
+          {
+            "block": "for-each",
+            "item": "win",
+            "in": { "from": "event.payload.candidates" },
+            "do": [
+              {
+                "block": "if",
+                "condition": {
+                  "left": { "from": "win.ruleId" },
+                  "is": "equal",
+                  "right": { "value": "feature" }
+                },
+                "then": [
+                  {
+                    "block": "if",
+                    "condition": {
+                      "left": { "from": "win.disposition" },
+                      "is": "equal",
+                      "right": { "value": "accepted" }
+                    },
+                    "then": [
+                      {
+                        "block": "call",
+                        "target": "stage",
+                        "trigger": "show",
+                        "with": {
+                          "element": {
+                            "value": {
+                              "scene": "pocket-table",
+                              "element": "special-win"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "block": "call",
+                        "target": "audio",
+                        "trigger": "play",
+                        "wait": false,
+                        "with": { "sound": { "value": "special-win" } }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "dismissFeature": {
+        "title": "Take the announcement away",
+        "on": { "round": "round-completed" },
+        "phase": "after",
+        "do": [
+          {
+            "block": "call",
+            "target": "stage",
+            "trigger": "hide",
+            "with": {
+              "element": {
+                "value": { "scene": "pocket-table", "element": "special-win" }
               }
             }
           }
