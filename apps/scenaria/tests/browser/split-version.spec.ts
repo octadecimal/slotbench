@@ -84,11 +84,13 @@ test('a local v5 concept falls back while Step by step can’t run, and a repeat
   try {
     await open(page, stack);
     await expect(page.getByRole('heading', { name: 'Concept review' })).toBeVisible();
-    // Only Step by step needs this one alone.
+    // Step by step and Combined both take objects off with this one, so One pass is what's left.
     stack.models!.missing.set('flux-remove-foreground', ['flux1-dev-kontext_fp8_scaled.safetensors']);
     await button(page, 'Build Scene').first().click();
     await expect(method(page, 'Step by step')).toBeDisabled();
+    await expect(method(page, 'Combined')).toBeDisabled();
     await expect(method(page, 'One pass')).toBeChecked();
+    await expect(method(page, 'One pass')).toHaveAccessibleDescription(new RegExp(warning));
     await expect(dialog.getByRole('status')).toContainText('needs a model that isn’t installed');
     await button(page, 'Cancel').click();
     stack.models!.missing.clear();
@@ -97,6 +99,27 @@ test('a local v5 concept falls back while Step by step can’t run, and a repeat
     await page.getByRole('button', { name: 'Concept 2', exact: true }).click({ timeout: 60_000 });
     await button(page, 'Build Scene').first().click();
     await offers(page, 'Step by step', true);
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});
+
+test('two concepts of different versions in one project each start by their own', async ({ page }) => {
+  const stack = await journeyPreview(0, undefined, { split: {}, conceptVersion: 'v1' });
+  try {
+    await open(page, stack);
+    await expect(page.getByRole('heading', { name: 'Concept review' })).toBeVisible();
+    await stack.stopApi();
+    await stack.startApi(true, 'v5');
+    await page.reload();
+    await page.getByRole('button', { name: 'Explore variations' }).click();
+    for (const [concept, chosen, warns] of [['Concept 2', 'Step by step', true], ['Concept 1', 'Combined', false]] as const) {
+      await page.getByRole('button', { name: concept, exact: true }).click({ timeout: 60_000 });
+      await button(page, 'Build Scene').first().click();
+      await offers(page, chosen, warns);
+      await button(page, 'Cancel').click();
+    }
   } finally {
     await page.close();
     await stack.close();

@@ -40,8 +40,8 @@ the single-file FLUX.1 dev FP8 checkpoint `flux1-dev-fp8.safetensors`
 in the configured checkpoints directory. Provision it separately on the
 trusted host. No custom nodes, external inference or downloads are needed
 by the adapter. The workflow uses Euler with the simple schedule, 20 steps,
-guidance 3.5, CFG 1 and full denoise. It remains the default concept
-workflow everywhere until comparison results authorize a default change.
+guidance 3.5, CFG 1 and full denoise. It is the default concept workflow of
+the hosted app, and of the local app when `SCENARIA_GUIDED_CONCEPTS=0`.
 A new graph or settings change needs a new version and a trusted run.
 
 [`flux-concept/v5`](workflows.ts) is what the local app gives a new concept. It

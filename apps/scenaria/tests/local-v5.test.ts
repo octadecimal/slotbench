@@ -9,6 +9,7 @@ import 'tsx/esm';
 import { conceptWorkflow } from '../../../libs/scenaria/concepts/index.ts';
 import { ConceptApproval, ConceptState, JobView, StartedConcept, type ImageOperations, type Workflow } from '../../../libs/scenaria/contracts/index.ts';
 import { insertAccount } from '../../../libs/scenaria/projects/index.ts';
+import { ProviderError } from '../../../libs/scenaria/provider/workflows.ts';
 import { SplitMethod } from '../../../libs/scenaria/splits/saved.ts';
 import { conceptHandler } from '../worker/concepts.ts';
 import { runTurn } from '../worker/runner.ts';
@@ -66,16 +67,9 @@ void test('a new concept and a repeat in the local app both have version 5', asy
   assert.deepEqual(await marked(f, first.project.projectId), ['v5', 'v5']);
 });
 
-void test('each concept is marked by its own version, also beside others and after a copy', async t => {
+void test('each concept is marked by its own version, also after a copy', async t => {
   // The app now makes version 1, so every other version here is a stored one.
   const f = await localApp(t, workflow('v1'));
-  const { project } = await start(f, 'pin-v1-first');
-  await run(f);
-  for (const version of versions.slice(1)) {
-    await f.request('/concepts', { requestId: `pin-${version}-other`, payload });
-    await run(f);
-  }
-  assert.deepEqual(await marked(f, project.projectId), []);
   for (const version of versions) {
     const made = await start(f, `pin-${version}-own`);
     await run(f);
@@ -88,14 +82,52 @@ void test('each concept is marked by its own version, also beside others and aft
   }
 });
 
-void test('a job that waits keeps its version after the default changes', async t => {
+void test('one project with concepts of two versions marks only the version 5 one', async t => {
+  const f = await localApp(t);
+  for (const version of versions.slice(0, -1)) {
+    const { project } = await start(f, `pin-${version}-first`);
+    await run(f);
+    bodyOf(await f.request(`/projects/${project.projectId}/jobs`, { requestId: 'repeat', payload }), JobView);
+    await run(f);
+    const { directions, localV5 } = await state(f, project.projectId);
+    assert.deepEqual(directions.map(({ jobId }) => stored(f, jobId)), [version, 'v5']);
+    assert.deepEqual(localV5, [directions[1]!.plan.conceptId], version);
+  }
+});
+
+void test('a job that waits keeps its version after the default changes, and a new one gets the new default', async t => {
   const f = await localApp(t, workflow('v1'));
   const { project, job } = await start(f, 'waiting');
   const resume = await f.disconnect();
-  await resume(true);
+  await resume(true, undefined, { localConceptDefault: workflow('v5') });
   await run(f);
-  assert.equal(stored(f, job.id), 'v1');
-  assert.deepEqual(await marked(f, project.projectId), []);
+  const added = bodyOf(await f.request(`/projects/${project.projectId}/jobs`, { requestId: 'after', payload }), JobView);
+  await run(f);
+  assert.deepEqual([stored(f, job.id), stored(f, added.id)], ['v1', 'v5']);
+  assert.deepEqual(await marked(f, project.projectId), ['v5']);
+});
+
+const lost: ImageOperations = {
+  available: () => Promise.resolve(true),
+  run: () => Promise.reject(new ProviderError('interrupted', 'The reply was lost.')),
+};
+
+void test('a retried job keeps its version after the default changes', async t => {
+  for (const [version, next] of [['v1', 'v5'], ['v5', 'v1']] as const) {
+    const f = await localApp(t, workflow(version));
+    const { project, job } = await start(f, 'interrupted');
+    await runTurn(f.worker, lost, conceptHandler(f.worker, f.artworkRoot, true));
+    const resume = await f.disconnect();
+    await resume(true, undefined, { localConceptDefault: workflow(next) });
+    const url = `/projects/${project.projectId}/jobs/${job.id}`;
+    const stopped = bodyOf(await f.request(url), JobView);
+    assert.equal(stopped.state, 'interrupted');
+    bodyOf(await f.request(url + '/control', { kind: 'retry', attempt: stopped.attempt, acknowledged: true }), JobView);
+    await run(f);
+    assert.equal(bodyOf(await f.request(url), JobView).state, 'completed');
+    assert.equal(stored(f, job.id), version);
+    assert.deepEqual(await marked(f, project.projectId), version === 'v5' ? ['v5'] : []);
+  }
 });
 
 void test('every way to split can still be approved for a version 5 concept', async t => {

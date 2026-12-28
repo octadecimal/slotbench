@@ -46,13 +46,13 @@ export async function journeyPreview(port = 0, comfyOrigin?: string, { split, fo
   let ui: Awaited<ReturnType<typeof preview>> | undefined;
   let loop: Promise<void> | undefined;
   let checkModels: Parameters<typeof createApi>[0]['checkModels'];
-  const startApi = async (buildEnabled = true) => {
+  const startApi = async (buildEnabled = true, version = conceptVersion) => {
     apiDb = await openApiDatabase(database);
     api = await createApi({ db: apiDb, origin, key, artworkRoot, buildEnabled,
       localMaterialRouting: localMaterialRouting && !unchecked,
       ...(localMaterialRouting && !unchecked && { checkModels: (workflow, signal) => checkModels!(workflow, signal) }),
       ...(unchecked && { splitConcepts: true }),
-      ...(conceptVersion && { localConceptDefault: { id: 'flux-concept', version: conceptVersion } }) });
+      ...(version && { localConceptDefault: { id: 'flux-concept', version } }) });
     await api.listen(apiPort, '127.0.0.1');
     apiPort = Number(new URL(await api.getUrl()).port);
   };

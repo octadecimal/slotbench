@@ -12,9 +12,11 @@ import 'tsx/esm';
 
 const { createApi } = await import('../api/http.ts');
 
+type ConceptOptions = Pick<Parameters<typeof createApi>[0], 'localConceptDefault' | 'localConceptWorkflow' | 'guidedConcepts'>;
+
 /** With `checkModels`, the app offers the ways to split a concept, as the local one does. */
 export async function conceptFixture(buildEnabled = true, checkModels?: CheckModels,
-  options: Pick<Parameters<typeof createApi>[0], 'localConceptDefault' | 'localConceptWorkflow' | 'guidedConcepts'> = {}) {
+  options: ConceptOptions = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'scenaria-concepts-'));
   const path = join(dir, 'db.sqlite');
   const artworkRoot = join(dir, 'artwork');
@@ -42,9 +44,9 @@ export async function conceptFixture(buildEnabled = true, checkModels?: CheckMod
   const disconnect = async () => {
     await api.close();
     db.close();
-    return async (enabled = buildEnabled, splitConcepts?: boolean) => {
+    return async (enabled = buildEnabled, splitConcepts?: boolean, changed: ConceptOptions = {}) => {
       db = openDatabase(path);
-      api = await createApi({ db, ...config, buildEnabled: enabled,
+      api = await createApi({ db, ...config, ...changed, buildEnabled: enabled,
         ...(splitConcepts !== undefined && { splitConcepts }) });
     };
   };
