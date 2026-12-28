@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { mustPass } from "mechanaria-engine-core/contract";
+import { defineGroup, mustPass } from "mechanaria-engine-core/contract";
 import { checkGame } from "mechanaria-engine-core/document";
 import { engineFields } from "mechanaria-engine-core/engine";
 import { gameCheck } from "mechanaria-engine-core/game-check";
@@ -100,7 +100,11 @@ const libraries = [reels, symbols, reelSet];
 /** 160 by 160 for each cell. */
 const opening = { x: 0, y: 0, width: 800, height: 480 };
 
-function play(ids: readonly string[] = [], upright = false) {
+function play(
+  ids: readonly string[] = [],
+  upright = false,
+  stopAtOnce = false,
+) {
   const clock = createStandInClock();
   const stage = createStandInStage(clock.system, {
     table: {
@@ -124,7 +128,22 @@ function play(ids: readonly string[] = [], upright = false) {
     buildGraph({
       game,
       side: "frontend",
-      libraries,
+      libraries: stopAtOnce
+        ? [
+            reels,
+            symbols,
+            defineGroup({
+              ...group,
+              exposes: {
+                ...group.exposes,
+                triggers: {
+                  ...group.exposes.triggers,
+                  stopAtOnce: { child: "reels", trigger: "stopAtOnce" },
+                },
+              },
+            }),
+          ]
+        : libraries,
       systems: [clock, stage, createStandInAudio(clock.system, {})],
       engineFields,
       scenes,
@@ -409,6 +428,29 @@ const idsOn = (visible: ReturnType<ReturnType<typeof play>["visible"]>) =>
     reel.filter(({ row }) => row > 0 && row < 3).map(({ symbol }) => symbol),
   );
 
+it.each(["stopAtOnce", "snap"] as const)(
+  "shows the current grid immediately on %s",
+  async (how) => {
+    const { graph, clock, running, visible, frame } = play(
+      pictureIds(6),
+      false,
+      true,
+    );
+    graph.model.write("shown.grid", oldGrid);
+    void running.call("spin");
+    for (let step = 0; step < 12; step++) await frame();
+    const before = visible();
+    graph.model.write("shown.grid", gridOf("loss"));
+    expect(visible()).toEqual(before);
+    if (how === "snap") graph.snap();
+    else await running.call(how);
+    expect(clock.waiting()).toBe(0);
+    expect(idsOn(visible())).toEqual(gridOf("loss"));
+    await frame();
+    expect(idsOn(visible())).toEqual(gridOf("loss"));
+  },
+);
+
 describe.each([false, true])("listed reels (upright: %s)", (upright) => {
   it.each([1, 2, 6, 12])(
     "moves each visible symbol down and introduces all %i pictures from above",
@@ -463,7 +505,7 @@ describe.each([false, true])("listed reels (upright: %s)", (upright) => {
   );
 });
 
-it.each([1, 2, 6, 12])(
+it.each([0, 1, 2, 6, 12])(
   "lands continuously with %i pictures and the legacy event times",
   async (count) => {
     const collect = async (
@@ -544,7 +586,7 @@ it.each([1, 2, 6, 12])(
     };
     const win = await collect("win", pictureIds(count));
     const loss = await collect("loss", pictureIds(count), true);
-    expect(win.before).toEqual(loss.before);
+    if (count > 0) expect(win.before).toEqual(loss.before);
     expect(win.times).toEqual(loss.times);
     expect(win.times).toEqual((await collect("win", [])).times);
     expect(win.times).toEqual([

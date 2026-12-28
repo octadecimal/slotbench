@@ -145,6 +145,44 @@ function sceneTextures(scene: ReturnType<typeof readScene>) {
 }
 
 describe("buildScene", () => {
+  it("reuses the reel's Pixi nodes and prepared textures across strip frames", () => {
+    const scene = readScene(wholeGame);
+    const textures = sceneTextures(scene);
+    const table = buildScene(scene, textures, () => {}, new Texture());
+    const reel = table.elements.get("reels")!.reel(0);
+    const symbol = reel.attachSymbol({ x: 110, y: 72 });
+    const descendants = (node: Container): Container[] => [
+      node,
+      ...node.children.flatMap(descendants),
+    ];
+    const before = descendants(table.container);
+    const ids = [...scene.symbols.keys()];
+    const slots = before.filter(
+      (node) => node instanceof Sprite && !node.visible,
+    );
+    const prepared = new Set(textures.values());
+    const seen = new Set<Texture>();
+    reel.onRoll((frame) =>
+      symbol.show(
+        frame === undefined
+          ? undefined
+          : ids[Math.floor(frame.distance) % ids.length],
+      ),
+    );
+    for (let frame = 0; frame < 24; frame++) {
+      reel.roll((frame % 2) * 40, { distance: frame / 2 });
+      const nodes = descendants(table.container);
+      expect(nodes.map(({ uid }) => uid)).toEqual(before.map(({ uid }) => uid));
+      for (const node of slots)
+        if (node.visible) {
+          expect(prepared.has(node.texture)).toBe(true);
+          seen.add(node.texture);
+        }
+    }
+    expect(seen).toContain(textures.get("sym-dot-1"));
+    expect(seen.size).toBeGreaterThan(2);
+  });
+
   it("reuses every node and texture over repeated look changes and a turn", () => {
     const scene = readScene(wholeGame);
     const textures = sceneTextures(scene);

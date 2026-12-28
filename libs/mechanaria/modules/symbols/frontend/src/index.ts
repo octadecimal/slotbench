@@ -100,6 +100,9 @@ function symbolsOn(
     let current: Reel = [];
     let start: Reel | undefined;
     let landing: Reel | undefined;
+    let lastCell = -1;
+    let lastTarget: number | undefined;
+    let lastResult: Reel | undefined;
     const fromList = (cell: number) => list[(column - cell - 1) % list.length];
     const atRest = () => {
       for (const [i, draw] of slots.entries()) {
@@ -116,18 +119,33 @@ function symbolsOn(
     part.onRoll((frame) => {
       if (!frame) {
         start = landing = undefined;
+        lastCell = -1;
         atRest();
         return;
       }
       start ??= current;
       const { distance, landsAt } = frame;
-      if (landsAt !== undefined) landing ??= current;
+      // Keep the landing grid once its first picture can reach the opening.
+      if (landsAt !== undefined && distance + rows + above - 1 > landsAt) {
+        landing ??= current;
+      }
       const whole = Math.floor(distance);
+      const resultGrid =
+        landsAt === undefined ? undefined : (landing ?? current);
+      if (
+        whole === lastCell &&
+        landsAt === lastTarget &&
+        resultGrid === lastResult
+      )
+        return;
+      lastCell = whole;
+      lastTarget = landsAt;
+      lastResult = resultGrid;
       for (const [i, draw] of slots.entries()) {
         const cell = i - above - whole;
         const result = cell + (landsAt ?? 0);
-        if (landing && result >= 0 && result < rows)
-          draw(landing[result] ?? null);
+        if (resultGrid && result >= 0 && result < rows)
+          draw(resultGrid[result] ?? null);
         else if (cell >= 0)
           draw(cell < rows ? (start[cell] ?? null) : undefined);
         else draw(fromList(cell));
