@@ -312,7 +312,6 @@ for (const start of [
       await listenToSpeakers(page);
       await page.setViewportSize(start);
       await page.clock.install();
-      await drawLess(page);
       await server.start({
         game: folder,
         rounds: "loss,line-win,feature,line-win,feature,feature,feature",
@@ -439,6 +438,8 @@ for (const start of [
       expect(await soundCount("620 ms")).toBe(0);
       expect(await figure(await picture())).toEqual(restingFigure);
 
+      // The times are measured. The other five rounds need only some of their pictures.
+      await drawLess(page);
       await startRound();
       await advanceUntil("620 ms", 1);
       await page.clock.runFor(650);
