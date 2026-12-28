@@ -1,9 +1,4 @@
-import {
-  transformPoint,
-  type Matrix,
-  type SceneNode,
-  type Sprite,
-} from "./drawing.js";
+import { type Matrix, type SceneNode, type Sprite } from "./drawing.js";
 import type { Dimensions, Point } from "./geometry.js";
 import type { Element, Layout, Look, Placement } from "./scene.js";
 
@@ -157,20 +152,12 @@ export function drawLight(
         const skew = (directionX * length) / h;
         const flat =
           sign * Math.max(0.12, (Math.abs(directionZ) * length * depth) / h);
-        const q: Matrix = {
-          a: m.a - skew * m.b,
-          b: -flat * m.b,
-          c: m.c - skew * m.d,
-          d: -flat * m.d,
-          tx: m.tx - skew * (m.ty - foot.y),
-          ty: foot.y - flat * (m.ty - foot.y),
-        };
         const border = softnessRadius(size, 3) + mipBorder;
         const back = Math.max(
           0,
           ...[-border, size.width + border].flatMap((u) =>
             [-border, size.height + border].map(
-              (v) => foot.y - transformPoint(q, { x: u, y: v }).y,
+              (v) => flat * (m.b * u + m.d * v + m.ty - foot.y),
             ),
           ),
         );
@@ -178,9 +165,16 @@ export function drawLight(
         const shadowAlpha =
           (1 - (1 - alpha) ** weight) * fade((shorten * Math.abs(flat)) / 0.12);
         if (!shadowAlpha) continue;
-        q.b *= shorten;
-        q.d *= shorten;
-        q.ty = foot.y + (q.ty - foot.y) * shorten;
+        const across = skew * shorten;
+        const down = flat * shorten;
+        const q: Matrix = {
+          a: m.a - across * m.b,
+          b: -down * m.b,
+          c: m.c - across * m.d,
+          d: -down * m.d,
+          tx: m.tx - across * (m.ty - foot.y),
+          ty: foot.y - down * (m.ty - foot.y),
+        };
         for (const [step, mix] of [
           [low, 1 - fraction],
           [low + 1, fraction],
@@ -307,22 +301,21 @@ export function lightEffectPixels(
   return rgba;
 }
 
-/** Prepares all four pictures of one artwork before moving the light. */
-export function prepareLightPictures(
-  sprite: Sprite,
-  images: ReadonlyMap<string, Uint8Array>,
-) {
-  for (let step = 0; step < 4; step++) {
+/** Describes all four shadow textures so the renderer can upload them before motion. */
+export function shadowPictureSprites(sprite: Sprite): Sprite[] {
+  return [0, 1, 2, 3].map((step) => {
     const pad = softnessRadius(sprite.size, step) + mipBorder;
     const size = {
       width: sprite.size.width + 2 * pad,
       height: sprite.size.height + 2 * pad,
     };
-    lightEffectPixels(
-      { ...sprite, imageId: lightPictureId(sprite.imageId, step, pad), size },
-      images,
-    );
-  }
+    return {
+      ...sprite,
+      kind: "lightEffect",
+      imageId: lightPictureId(sprite.imageId, step, pad),
+      size,
+    };
+  });
 }
 
 export function lightEffectSource(sprite: Sprite) {

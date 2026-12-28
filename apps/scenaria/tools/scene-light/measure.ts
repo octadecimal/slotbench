@@ -1,6 +1,6 @@
-import { prepareLightPictures, prepareSceneDrawing } from '@slotbench/scene';
+import { shadowPictureSprites, prepareSceneDrawing } from '@slotbench/scene';
 import { createSceneRenderer } from '../../../../libs/scenaria/renderer/index.ts';
-import { syntheticLightImages, syntheticScene } from './synthetic.ts';
+import { benchmarkLightPosition, syntheticLightImages, syntheticScene } from './synthetic.ts';
 
 const canvas = document.querySelector('canvas')!;
 const toggle = document.querySelector<HTMLButtonElement>('#toggle')!;
@@ -15,10 +15,14 @@ async function measure() {
   if (!gl) throw new Error('WebGL is unavailable');
   const size = scene.layouts.landscape.size;
   const parents = new Map<string, string>();
+  renderer.render({ ...draw(0, { lighting: false }), size, parents }, images);
+  gl.finish();
   const start = performance.now();
-  for (const sprite of draw(0, { lighting: false }).sprites) {
-    if (sprite.kind === 'artwork') prepareLightPictures(sprite, images);
-  }
+  const first = draw();
+  const shadowPictures = first.sprites.flatMap(sprite => sprite.kind === 'artwork' ? shadowPictureSprites(sprite) : []);
+  // Render the atlas pictures once to include upload and mipmaps in preparation.
+  renderer.render({ ...first, sprites: [...first.sprites, ...shadowPictures], size, parents }, images);
+  gl.finish();
   show('preparation', performance.now() - start);
   let lightOn = true;
   toggle.addEventListener('click', () => {
@@ -26,10 +30,11 @@ async function measure() {
     toggle.setAttribute('aria-pressed', String(lightOn));
   });
 
-  const renderUnlit = () => renderer.render({ ...draw(0, { lighting: false }), size, parents }, images);
-  const renderLit = (time: number) => {
-    const position = { x: 1152 + 910 * Math.sin(time / 1800), y: 504 + 260 * Math.cos(time / 1500) };
-    renderer.render({ ...draw(0, undefined, position), size, parents }, images);
+  const timed = (render: () => void) => {
+    const start = performance.now();
+    render();
+    gl.finish();
+    return performance.now() - start;
   };
   const sum = { lit: 0, unlit: 0 };
   const last = document.getElementById('last')!;
@@ -37,29 +42,26 @@ async function measure() {
   const worst = { lit: 0, delta: 0 };
   let count = 0;
   let warmup = 12;
+  let litFirst = true;
   function frame(time: number) {
-    const t0 = performance.now();
-    if (lightOn) renderLit(time);
-    else renderUnlit();
-    gl!.finish();
-    const lit = performance.now() - t0;
-    // Draw the comparison to a second frame during the same callback, then leave
-    // the selected drawing visible. Keep the extra draw out of the measurements.
+    const positions = new Map([['lamp', benchmarkLightPosition(time)]]);
+    const renderUnlit = () => renderer.render({ ...draw(0, { lighting: false }, positions), size, parents }, images);
     if (lightOn) {
-      const t1 = performance.now();
-      renderUnlit();
+      const renderLight = () => renderer.render({ ...draw(0, undefined, positions), size, parents }, images);
+      const lit = litFirst ? timed(renderLight) : undefined;
+      const unlit = timed(renderUnlit);
+      const litTime = lit ?? timed(renderLight);
+      if (litFirst) renderLight();
       gl!.finish();
-      const unlit = performance.now() - t1;
-      renderLit(time);
-      gl!.finish();
+      litFirst = !litFirst;
       if (warmup) warmup--;
       else {
-        const delta = lit - unlit;
-        last.textContent = `Last frame pair: ${lit.toFixed(2)} ms with light, ${unlit.toFixed(2)} ms without.`;
-        worst.lit = Math.max(worst.lit, lit);
+        const delta = litTime - unlit;
+        last.textContent = `Last frame pair: ${litTime.toFixed(2)} ms with light, ${unlit.toFixed(2)} ms without.`;
+        worst.lit = Math.max(worst.lit, litTime);
         worst.delta = Math.max(worst.delta, delta);
         peak.textContent = `Worst frame: ${worst.lit.toFixed(2)} ms. Largest light delta: ${worst.delta.toFixed(2)} ms.`;
-        sum.lit += lit;
+        sum.lit += litTime;
         sum.unlit += unlit;
         count++;
         if (count === 12) {
@@ -71,7 +73,7 @@ async function measure() {
           count = 0;
         }
       }
-    }
+    } else renderUnlit();
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);

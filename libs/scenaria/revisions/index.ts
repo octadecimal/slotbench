@@ -542,6 +542,7 @@ function affectsLight(scene: BuiltScene, target: string, edit: Edit) {
   const elements = scene.hierarchy.elements;
   const light = elements.find(e => e.kind === 'light');
   if (!light || light.id === target) return light !== undefined;
+  if (edit.type === 'ReorderElement') return edit.siblings.includes(light.id);
   if (edit.type !== 'MoveElement' && edit.type !== 'ResizeElement' && edit.type !== 'SetVisibility' && edit.type !== 'SetLock') return false;
   const parent = (id: string) => elements.find(e => 'children' in e && e.children.includes(id));
   for (let node = parent(light.id); node; node = parent(node.id)) {

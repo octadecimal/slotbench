@@ -30,7 +30,8 @@ function refuseLight(scene: BuiltScene) {
 const notASplit = 'This scene wasn’t made by splitting its concept.';
 
 function hasUnkeptSplitParts(scene: BuiltScene): boolean {
-  return scene.layouts.portrait !== undefined
+  return scene.layouts.landscape.ground !== undefined
+    || scene.layouts.portrait !== undefined
     || Boolean(scene.looks?.length)
     || scene.hierarchy.elements.some(e =>
       e.kind === 'overlay' || ((e.kind === 'shadow' || e.kind === 'glow') && 'variantId' in e));

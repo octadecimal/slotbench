@@ -56,6 +56,6 @@ export {
 export {
   lightEffectPixels,
   lightEffectSource,
-  prepareLightPictures,
+  shadowPictureSprites,
 } from "./light.js";
 export { provisionalSymbols, symbolImage, symbolSize } from "./symbols.js";

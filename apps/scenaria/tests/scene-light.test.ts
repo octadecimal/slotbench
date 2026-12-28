@@ -12,7 +12,7 @@ import { sceneView } from '../../../libs/scenaria/renderer/index.ts';
 import { applyEdit, LockError, type Edit } from '../../../libs/scenaria/scene/commands.ts';
 import { renderBuild } from '../worker/build-art.ts';
 import { lightCases, lightFixturePose } from '../tools/scene-light/cases.ts';
-import { placement, syntheticLightImages, syntheticScene } from '../tools/scene-light/synthetic.ts';
+import { benchmarkLightPosition, placement, syntheticLightImages, syntheticScene } from '../tools/scene-light/synthetic.ts';
 
 const fixture = (path: string) => new URL(import.meta.resolve('@slotbench/scene/fixtures/' + path));
 
@@ -80,7 +80,7 @@ function oneCaster() {
 void test('the floor point controls the pool, and shadows stay below the horizon through a transformed group', () => {
   const scene = oneCaster();
   const draw = prepareSceneDrawing(scene);
-  const pool = (y: number) => draw(0, undefined, { x: 140, y }).sprites.filter(s => s.blend === 'screen');
+  const pool = (y: number) => draw(0, undefined, new Map([['lamp', { x: 140, y }]])).sprites.filter(s => s.blend === 'screen');
   assert.equal(pool(52).length, 1);
   assert.equal(pool(54).length, 1);
   assert.equal(pool(54.001).length, 2);
@@ -110,7 +110,7 @@ void test('successive steps over the foot, at equal depth, and across each softn
   const draw = prepareSceneDrawing(scene);
   const size = scene.layouts.landscape.size;
   const images = syntheticLightImages(scene);
-  const exact = draw(0, undefined, { x: 140, y: 99 });
+  const exact = draw(0, undefined, new Map([['lamp', { x: 140, y: 99 }]]));
   assert.ok(!exact.sprites.some(s => /^:light:[0-3]:/.test(s.imageId)));
   const paths = [
     (t: number) => ({ x: 140 + t, y: 99 }),
@@ -122,7 +122,7 @@ void test('successive steps over the foot, at equal depth, and across each softn
   for (const [path, point] of paths.entries()) {
     let previous: Uint8Array | undefined;
     for (let step = -10; step <= 10; step++) {
-      const { sprites } = draw(0, undefined, point(step * 0.025));
+      const { sprites } = draw(0, undefined, new Map([['lamp', point(step * 0.025)]]));
       const current = composite(size, sprites, images, true);
       if (previous) {
         let max = 0;
@@ -132,7 +132,7 @@ void test('successive steps over the foot, at equal depth, and across each softn
       previous = current;
     }
   }
-  const shadow = draw(0, undefined, { x: 75, y: 80 }).sprites.find(s => /^:light:[0-3]:/.test(s.imageId))!;
+  const shadow = draw(0, undefined, new Map([['lamp', { x: 75, y: 80 }]])).sprites.find(s => /^:light:[0-3]:/.test(s.imageId))!;
   assert.equal(lightEffectPixels(shadow, images), lightEffectPixels(shadow, images));
 });
 
@@ -164,13 +164,20 @@ void test('Split again and split corrections refuse an existing scene light by n
   const f = await splitSetup(t);
   await f.until(() => f.job().state === 'completed');
   const scene = builtScene(f);
+  const scope = { projectId: f.projectId, ownerId: f.ownerId };
+  const withGround = { ...scene, revisionId: 'with-ground', layouts: {
+    landscape: { ...scene.layouts.landscape, ground: { top: 0, depth: 0.3 } },
+  } };
+  f.db.write(tx => tx.run('INSERT INTO scene_revisions(scene, id, document) VALUES (?, ?, ?)',
+    scene.sceneId, withGround.revisionId, JSON.stringify(BuiltScene.parse(withGround))));
+  assert.throws(() => f.db.read(tx => markedLayers(tx, scope, { revisionId: withGround.revisionId, layer: 'frame' })),
+    /parts made for the layers/);
   scene.revisionId = 'with-lamp';
   scene.hierarchy.roots.unshift('lamp');
   scene.hierarchy.elements.push({ id: 'lamp', name: 'Lantern', kind: 'light', tint: '#ffb254', reach: 75, height: 18 });
   scene.layouts.landscape.placements.lamp = placement(50, 50);
   f.db.write(tx => tx.run('INSERT INTO scene_revisions(scene, id, document) VALUES (?, ?, ?)',
     scene.sceneId, scene.revisionId, JSON.stringify(BuiltScene.parse(scene))));
-  const scope = { projectId: f.projectId, ownerId: f.ownerId };
   assert.throws(() => f.db.write(tx => splitAgain(tx, f.project, { requestId: 'light-again', method: 'combined' }, true)), /light \(lamp\)/);
   assert.throws(() => f.db.read(tx => markedLayers(tx, scope, { revisionId: scene.revisionId, layer: 'frame' })), /light \(lamp\)/);
 });
@@ -216,4 +223,55 @@ void test('cast shadow opacity has the 0.92 ceiling even at full power', () => {
   assert.ok(casts.length > 0);
   const opacity = 1 - casts.reduce((transmission, sprite) => transmission * (1 - sprite.opacity), 1);
   assert.ok(Math.abs(opacity - 0.92) < 1e-8);
+});
+
+void test('a diagonal cast shortens along the same ray at the horizon', () => {
+  const scene = oneCaster();
+  scene.layouts.landscape.placements['piece-0']!.position = { x: 140, y: 80 };
+  scene.layouts.landscape.placements.lamp = placement(65, 126);
+  const cast = () => drawScene(scene).sprites.find(s => /^:light:[0-3]:/.test(s.imageId))!.transform;
+  scene.layouts.landscape.ground!.top = 0;
+  const full = cast();
+  scene.layouts.landscape.ground!.top = 72;
+  const short = cast();
+  assert.ok(Math.abs(short.d) < Math.abs(full.d));
+  assert.ok(Math.abs(short.c / full.c - short.d / full.d) < 1e-10, 'both axes shorten by the same factor');
+});
+
+void test('moving the artwork child keeps the contact at its drawn pivot', () => {
+  const scene = oneCaster();
+  const changed = applyEdit(scene, {
+    target: 'piece-0-art', edit: { type: 'MoveElement', position: { x: 9, y: 4 } },
+    commandId: 'move-art', expectedRevision: scene.revisionId,
+  }, { actor: 'artist', revisionId: 'moved' }).scene;
+  const { sprites } = drawScene(changed);
+  const contact = sprites.find(s => s.elementId === 'piece-0' && s.imageId === ':light:spot')!;
+  const center = transformPoint(contact.transform, { x: contact.size.width / 2, y: contact.size.height / 2 });
+  assert.deepEqual(center, { x: 149, y: 121 });
+});
+
+void test('prepared positions move both the carrier and the caster without changing the scene', () => {
+  const scene = syntheticScene();
+  const draw = prepareSceneDrawing(scene);
+  const positions = new Map([['piece-3', { x: 235, y: 120 }], ['piece-0', { x: 46, y: 118 }]]);
+  const expected = structuredClone(scene);
+  for (const [id, position] of positions) expected.layouts.landscape.placements[id]!.position = position;
+  assert.deepEqual(draw(0, undefined, positions), drawScene(expected));
+  assert.deepEqual(draw(), drawScene(scene));
+  assert.throws(() => draw(0, undefined, new Map([['piece-0', { x: Infinity, y: 0 }]])));
+});
+
+void test('measurement motion blends softness steps on multiple pieces at the tuned reach', () => {
+  const draw = prepareSceneDrawing(syntheticScene(true));
+  for (let time = 0; time <= 50_000; time += 250) {
+    const steps = new Map<string, Set<string>>();
+    for (const sprite of draw(0, undefined, new Map([['lamp', benchmarkLightPosition(time)]])).sprites) {
+      const step = /^:light:([0-3]):/.exec(sprite.imageId)?.[1];
+      if (!step) continue;
+      const seen = steps.get(sprite.elementId) ?? new Set<string>();
+      seen.add(step);
+      steps.set(sprite.elementId, seen);
+    }
+    assert.ok([...steps.values()].filter(seen => seen.size > 1).length >= 2, 'time ' + time);
+  }
 });

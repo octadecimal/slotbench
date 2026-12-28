@@ -888,6 +888,9 @@ void test('scene light survives move, restore, prop removal and undo, backup and
   const { db, dir, scope, initial } = await seedWholeGameDb(t, syntheticScene());
   const run = (commandId: string, expectedRevision: string, target: string, edit: Edit, wholeGame = true) =>
     db.write(tx => editScene(tx, scope, { commandId, expectedRevision, target, edit }, { actor: 'artist' }, { wholeGame }));
+  assert.throws(() => run('reorder-off', initial.revisionId, 'piece-3-art', {
+    type: 'ReorderElement', siblings: ['lamp', 'piece-3-art'],
+  }, false), /wholeGame.*light/);
   const move: Edit = { type: 'MoveElement', position: { x: 11, y: 18 } };
   assert.throws(() => run('off', initial.revisionId, 'lamp', move, false), /wholeGame.*light/);
   assert.throws(() => run('carrier-off', initial.revisionId, 'piece-3', move, false), /wholeGame.*light/);

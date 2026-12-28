@@ -74,12 +74,33 @@ test('the synthetic measurement page reports times at phone width', async ({ pag
   const server = await preview({ root, logLevel: 'error', build: { outDir: dist }, preview: { host: '127.0.0.1', port: 0 } });
   try {
     await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(() => {
+      let mipmaps = 0;
+      for (const gl of [WebGLRenderingContext, WebGL2RenderingContext]) {
+        const generate: unknown = Reflect.get(gl.prototype, 'generateMipmap');
+        if (typeof generate !== 'function') throw new Error('WebGL mipmap method is missing');
+        gl.prototype.generateMipmap = function (this: WebGLRenderingContext | WebGL2RenderingContext, target: number) {
+          mipmaps++;
+          Reflect.apply(generate, this, [target]);
+        };
+      }
+      Object.defineProperty(window, 'lightMipmaps', { get: () => mipmaps });
+    });
     await page.goto(server.resolvedUrls!.local[0]!);
+    await expect(page.locator('#preparation')).toHaveText(/^[\d.]+ ms$/);
+    const mipmaps = () => page.evaluate(() => {
+      const count: unknown = Reflect.get(window, 'lightMipmaps');
+      if (typeof count !== 'number') throw new Error('WebGL mipmap count is missing');
+      return count;
+    });
+    const prepared = await mipmaps();
+    expect(prepared).toBeGreaterThanOrEqual(25);
     for (const id of ['preparation', 'lit', 'unlit', 'delta']) {
       const output = page.locator('#' + id);
       await expect(output).toHaveText(/^-?[\d.]+ ms$/, { timeout: 40_000 });
       console.log(`scene light ${id} ${await output.textContent()}`);
     }
+    expect(await mipmaps()).toBe(prepared);
     await expect(page.getByRole('alert')).toBeEmpty();
     await page.getByRole('button', { name: 'Show light' }).click();
     await expect(page.getByRole('button', { name: 'Show light' })).toHaveAttribute('aria-pressed', 'false');

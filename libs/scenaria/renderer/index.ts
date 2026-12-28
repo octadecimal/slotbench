@@ -15,7 +15,7 @@ export type RenderOptions = {
 type Images = ReadonlyMap<string, Uint8Array>;
 type Hit = { sprite: Sprite; id: string; pixels: Uint8Array; cell?: (point: Point) => boolean };
 type Rasterize = (clip: Clip, size: Dimensions, images: Images) => Uint8Array;
-type TextureLookup = (bytes: Uint8Array, size: Dimensions, smooth: boolean, lightSource?: Uint8Array) => Texture;
+type TextureLookup = (bytes: Uint8Array, size: Dimensions, smooth: boolean, lightSource?: Uint8Array | null) => Texture;
 
 // How far to move a clipped reel's symbols, in picture pixels, so that a pixel center
 // between two symbol pixels falls clearly on the one the worker picks. Graphics cards
@@ -70,7 +70,7 @@ function buildLayer(view: View, images: Images, texture: TextureLookup,
       throw new RangeError('Missing or incorrectly sized RGBA image ' + imageId);
     }
     const sourceId = item.kind === 'lightEffect' ? lightEffectSource(item) : undefined;
-    const source = sourceId === undefined ? undefined : images.get(sourceId);
+    const source = sourceId === undefined ? (item.kind === 'lightEffect' ? null : undefined) : images.get(sourceId);
     const parent = inReels ? reels! : layer;
     const sprite = parent.addChild(new Sprite({ texture: texture(pixels, size, smooth, source), label: inReels ? imageId : elementId }));
     const matrix = new Matrix(m.a, m.b, m.c, m.d, m.tx, m.ty);
@@ -144,7 +144,7 @@ export async function createSceneRenderer(canvas: HTMLCanvasElement) {
   const symbols = new Map<string, Uint8Array>();
   const nearestTextures = new Map<Uint8Array, Texture>();
   const smoothTextures = new Map<Uint8Array, Texture>();
-  const textureSources = new WeakMap<Uint8Array, Uint8Array>();
+  const textureSources = new WeakMap<Uint8Array, Uint8Array | null>();
   // A spin reuses its coverage, because only the symbols move.
   let rasters = new Map<string, { mask: Uint8Array | undefined; coverage: Uint8Array }>();
   let stage = new Container();
@@ -161,7 +161,7 @@ export async function createSceneRenderer(canvas: HTMLCanvasElement) {
     const usedNearest = new Set<Uint8Array>();
     const usedSmooth = new Set<Uint8Array>();
     const texture: TextureLookup = (bytes, size, smooth, lightSource) => {
-      if (lightSource) textureSources.set(bytes, lightSource);
+      if (lightSource !== undefined) textureSources.set(bytes, lightSource);
       const cache = smooth ? smoothTextures : nearestTextures;
       const used = smooth ? usedSmooth : usedNearest;
       used.add(bytes);
@@ -211,7 +211,7 @@ export async function createSceneRenderer(canvas: HTMLCanvasElement) {
     for (const [cache, used] of [[nearestTextures, usedNearest], [smoothTextures, usedSmooth]] as const) {
       for (const [bytes, cached] of cache) {
         const source = textureSources.get(bytes);
-        if (used.has(bytes) || (source && loaded.has(source))) continue;
+        if (used.has(bytes) || source === null || (source && loaded.has(source))) continue;
         cached.destroy(true);
         cache.delete(bytes);
       }

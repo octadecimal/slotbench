@@ -4,7 +4,7 @@ import {
   Grid,
   type CropTransform,
   type Dimensions,
-  type Point,
+  Point,
   type Region,
 } from "./geometry.js";
 import {
@@ -597,18 +597,21 @@ export function drawScene(
   return drawValidatedScene(BuiltScene.parse(input), offset, options);
 }
 
-/** Parse once for a sequence of poses. The interactive caller supplies the light's position. */
+/** Parse once for a sequence of poses. The interactive caller supplies positions in the selected layout. */
 export function prepareSceneDrawing(input: BuiltScene) {
   const parsed = BuiltScene.parse(input);
-  return (offset = 0, options?: DrawSceneOptions, lightPosition?: Point) =>
-    drawValidatedScene(parsed, offset, options, lightPosition);
+  return (
+    offset = 0,
+    options?: DrawSceneOptions,
+    positions?: ReadonlyMap<string, Point>,
+  ) => drawValidatedScene(parsed, offset, options, positions);
 }
 
 function drawValidatedScene(
   parsed: BuiltScene,
   offset: number,
   options?: DrawSceneOptions,
-  lightPosition?: Point,
+  positions?: ReadonlyMap<string, Point>,
 ) {
   const { hierarchy, layouts, variants, grid, symbols, looks } = parsed;
   const layoutName = options?.layout ?? "landscape";
@@ -660,11 +663,12 @@ function drawValidatedScene(
     const { id, parent, prop } = pending.pop()!;
     const element = elements.get(id)!;
     const placement = own(placements, id)!;
+    const position = positions?.get(id);
     const node = inherit(
       parent,
-      element.kind === "light" && lightPosition
-        ? { ...placement, position: lightPosition }
-        : placement,
+      position === undefined
+        ? placement
+        : { ...placement, position: Point.parse(position) },
     );
     nodes.set(id, node);
     const { visible, world, opacity } = node;
@@ -761,7 +765,7 @@ function drawValidatedScene(
     };
     sprites.push(sprite);
     if (lamp && prop?.lit && element.kind === "artwork" && opacity > 0) {
-      const { tx: x, ty: y } = nodes.get(prop.id)!.world;
+      const { tx: x, ty: y } = world;
       litPieces.push({ sprite, foot: { x, y }, elementId: prop.id });
     }
     if (lamp && element.kind === "shadow") {

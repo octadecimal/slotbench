@@ -103,3 +103,7 @@ export function syntheticLightImages(scene: BuiltScene) {
     return [id, bytes] as const;
   }));
 }
+
+export function benchmarkLightPosition(time: number): Point {
+  return { x: 1152 + 800 * Math.sin(time / 1800), y: 516 + 18 * Math.cos(time / 1500) };
+}
