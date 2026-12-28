@@ -1,3 +1,4 @@
+import wholeGame from "@slotbench/scene/fixtures/whole-game.json" with { type: "json" };
 import { Container, Graphics, Sprite, Texture } from "pixi.js";
 import { describe, expect, it } from "vitest";
 import { readScene } from "../../scene/index.ts";
@@ -111,6 +112,71 @@ function makeTextures(ids: readonly string[]) {
 }
 
 describe("buildScene", () => {
+  it.each(["landscape", "portrait"] as const)(
+    "draws the %s overlay and separate effects in tree order, with unexpanded rest boxes",
+    (layout) => {
+      const base = readScene(wholeGame);
+      const scene = layout === "landscape" ? base : base.portrait!;
+      const hostShadow =
+        layout === "landscape" ? "host-shadow-land-1" : "host-shadow-port-1";
+      const textures = makeTextures([
+        "bg-land-1",
+        "bg-port-1",
+        "frame-1",
+        "frame-shadow-1",
+        "overlay-1",
+        "logo-1",
+        "host-1",
+        hostShadow,
+        "spin-1",
+        "spin-shadow-1",
+        "spin-glow-1",
+      ]);
+      const { elements } = buildScene(scene, textures, () => {});
+      const element = (id: string) => {
+        const found = elements.get(id);
+        if (!found) throw new Error(`No element "${id}".`);
+        return found;
+      };
+      const childrenOf = (id: string) =>
+        [...elements]
+          .filter(
+            ([, child]) => child.container.parent === element(id).container,
+          )
+          .map(([id]) => id);
+      expect(childrenOf("logo")).toEqual(["logo-art"]);
+      expect(childrenOf("host")).toEqual(["host-art", "host-shadow"]);
+      expect(element("host").rest).toEqual({
+        x: -22,
+        y: -68,
+        width: 44,
+        height: 72,
+      });
+      expect(element("spin").rest).toEqual(element("spin-art").rest);
+      const frame = element("frame").rest;
+      expect(frame.x).toBeCloseTo(-83);
+      expect(frame.y).toBeCloseTo(-62);
+      expect(frame.width).toBeCloseTo(166);
+      expect(frame.height).toBeCloseTo(124);
+      const picture = (id: string) =>
+        element(id).container.children.find((child) => child instanceof Sprite)
+          ?.texture.label;
+      expect(picture("host-shadow")).toBe(hostShadow);
+      expect(picture("frame-shadow")).toBe("frame-shadow-1");
+      expect(picture("overlay")).toBe("overlay-1");
+      const group = element("reels-group").container;
+      expect(group.children.slice(0, 4)).toEqual(
+        ["frame-shadow", "reels", "overlay", "frame"].map(
+          (id) => element(id).container,
+        ),
+      );
+      // The frame names its shadow through castBy, but the shadow moves with the group.
+      element("frame").move(50, 30);
+      expect(element("frame-shadow").container.position.x).toBeCloseTo(123);
+      expect(element("frame-shadow").container.position.y).toBeCloseTo(82);
+    },
+  );
+
   it("draws visible images and reels in the exact painter order of scene.sprites", () => {
     const scene = readScene(sampleDocument());
     const textures = makeTextures([

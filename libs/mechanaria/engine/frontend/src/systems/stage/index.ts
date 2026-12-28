@@ -7,7 +7,7 @@ import {
   type StageRun,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { Container, WebGLRenderer } from "pixi.js";
-import type { Scene } from "../../scene/index.ts";
+import { fitScene, type Scene } from "../../scene/index.ts";
 import { buildScene } from "./build-scene.ts";
 import type { CanvasCorners } from "./drawn-part.ts";
 import { loadTextures } from "./textures.ts";
@@ -82,6 +82,7 @@ async function openStage(
   { canvas, clock, assets, scenes, onStage, afterDraw }: StageOptions,
   taken: (() => void)[],
 ): Promise<Omit<PageStage, "stop">> {
+  const upright = canvas.clientHeight > canvas.clientWidth;
   const { textures, reelMasks, close } = await loadTextures(
     Object.values(scenes),
     assets,
@@ -123,13 +124,23 @@ async function openStage(
   taken.push(() => canvas.removeEventListener("webglcontextrestored", changed));
 
   const built = new Map(
-    Object.entries(scenes).map(([id, scene]) => [
-      id,
-      {
-        size: scene.size,
-        ...buildScene(scene, textures, changed, reelMasks.get(scene)),
-      },
-    ]),
+    Object.entries(scenes).map(([id, scene]) => {
+      const layout = (upright && scene.portrait) || scene;
+      const maskId = layout.reelClip?.imageId;
+      return [
+        id,
+        {
+          size: layout.size,
+          safeArea: scene.portrait ? layout.safeArea : undefined,
+          ...buildScene(
+            layout,
+            textures,
+            changed,
+            maskId === undefined ? undefined : reelMasks.get(maskId),
+          ),
+        },
+      ] as const;
+    }),
   );
   const element = elementFinder(
     new Map([...built].map(([id, { elements }]) => [id, elements])),
@@ -139,13 +150,10 @@ async function openStage(
     const { clientWidth: width, clientHeight: height } = canvas;
     // A canvas that is not shown has no size, and WebGL needs one.
     renderer.resize(Math.max(1, width), Math.max(1, height), devicePixelRatio);
-    for (const { size, container } of built.values()) {
-      const scale = Math.min(width / size.width, height / size.height);
+    for (const { size, safeArea, container } of built.values()) {
+      const { scale, x, y } = fitScene({ width, height }, size, safeArea);
       container.scale.set(scale);
-      container.position.set(
-        (width - size.width * scale) / 2,
-        (height - size.height * scale) / 2,
-      );
+      container.position.set(x, y);
     }
     changed();
   };
@@ -196,6 +204,7 @@ async function openStage(
       );
       return (stage.running.read("scenes") as readonly string[])
         .flatMap((id) => [...(built.get(id)?.elements.values() ?? [])])
+        .filter((one) => one.pickable)
         .map((one) => there.get(one))
         .find((one) => one !== undefined);
     },
