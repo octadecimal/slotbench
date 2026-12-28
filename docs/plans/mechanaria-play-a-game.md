@@ -26,6 +26,7 @@ A trial made finished pictures for more than ten games. They move only in demo p
 
 1. Asked whether Mechanaria may learn to play these games for real: "Absolutely!" (the owner, Dec 28, 2026).
 2. The games' pictures come from models whose license is not settled for this repository, which is public. So they stay outside it. The code and a made-up sample game are in it.
+3. After playing the first game, the owner wants its wins to feel premium, in every game (Dec 28, 2026). About the real game: "The overall win presentation […] is actually underwhelming. All it does is show win boxes, and the [figure] snaps to a winning static frame. Nothing very exciting about that." About the trial's page of wins: "I like the particles, animated symbols. I would like to see a bit more flair/premium-ness with the win boxes. This is overall a great foundation, but we still have room for a "premium" look." About its jump: "I feel like during the "jump" the character just moves up into the air, there's no "anticipation" or build-up to his jump (bending knees, generating force for the jump, etc)".
 
 ## Decided for the owner, can be changed
 
@@ -34,6 +35,8 @@ A trial made finished pictures for more than ten games. They move only in demo p
 - **Plain buttons first,** the ones that Pocket Lines has. Displays in the game's own style come [later](#later).
 - **The first game is chosen** (Dec 28, 2026), of the trial's two leading ones. Its reels are evenly spaced, and its figure is the only one that also exists in movable parts, for later. The brief of Slice 4 names it.
 - **The special moment of the math is a short change of look,** and not free spins. Mechanaria cannot play free spins yet. **The first play comes before that change of look,** and has a clear announcement in its place. The second look follows as the very next step, with [Slice 7 of the format plan](shared-scene-format.md#slice-7-switch-to-the-bonus-look).
+- **Everything moves with one player** (Dec 28, 2026): the one that [Animatica](animatica-foundation.md) already has, and not a second one inside Mechanaria. See [One way to move](#one-way-to-move).
+- **All of a win's numbers are first values.** They come from a trial that goes on, so each is a setting that is changed in one place.
 
 ## Design
 
@@ -61,6 +64,31 @@ A folder holds everything about one game, in the form that Pocket Lines has: `ga
 - **On a win** the figure changes to its cheering pose if the list has one, and back. **On `feature`** a plate with large words beside the reels says that it is a special win, with a sound of its own, until the end of the round. From [Slice 7 of the format plan](shared-scene-format.md#slice-7-switch-to-the-bonus-look) on, the scene also goes to its second look and back at the end of the round. The second look uses the second pictures that the list names: a background, and from that slice on also a frame and pieces. If the list names none at all, it is a tint.
 - **Before the first round** the reels show the scene's grid at rest, never an empty board. The command writes a grid without a win, with each of the six symbols at least once.
 
+### A win
+
+A win has a size, and the size decides everything else. It is the whole win of the round divided by its bet, taken from the record of the round before the first box shows. It decides nothing about money.
+
+| Size | Win ÷ bet | Share of this math's wins | Length with one line | Figure | Pieces in the air |
+| --- | --- | --- | --- | --- | --- |
+| Small | under 3 | 60% | 1.3 s | changes its pose in a short squash, no jump | 16 |
+| Medium | from 3 | 31% | 2.2 s | one jump | 44 |
+| Big | from 8 | 9%, one round in 33 | 2.7 s | three jumps, each lower | 96 |
+
+- **The length** counts from the moment when all reels rest until the next spin is free. The boxes come first, 600 ms for each line, and the count takes the rest. With several lines the boxes share at most 1,200 ms, and the time beyond 600 ms is added to the length. So no win is longer than 3.3 s, unless its sign for a special win asks for more. Today one line takes 1.8 s, two take 3.6 s and more lines take longer still, because each line has a count of its own. That sign still stays for at least 2.5 s after the boxes.
+- **The count is one movement,** also over several lines. It slows down at its end, reaches the amount after three quarters of its time, and then stands still.
+- **Everything is on screen until the round ends,** as Slice 4a made it: the boxes, the amount and the cheering figure.
+- **A press skips at any moment.** All of it ends at once, and the final amount is right.
+- **One strength,** from 0 to 1, scales every movement and light of a win. At 0 a win is a steady box, an amount and a pose. A player whose device asks for less movement gets the strength 0, also when they change that during play. The lengths stay the same.
+- **All numbers stand in one file of the command,** for every game. A game's list can change the strength and the two limits between the sizes. After a change, the command makes the folder again.
+
+### One way to move
+
+Symbols, figures and particles move only as clips of the [motion format](animatica-foundation.md), played by its own player, which [Slice 12 of Animatica's foundation](animatica-foundation.md#slice-12-mechanaria-plays-animations) connects to Mechanaria. A second way would have to be taken out again, and it would look different from what Animatica shows.
+
+- **The command writes the clips by rule** into the motion document of the game's folder. A clip needs only the finished picture: it moves the picture as a whole, or bends it along a few joints in a row. No picture is cut.
+- **A clip has a fixed name,** such as `win-big` of the figure or `win` of a symbol. The game's file asks for the name only and does not know who made the clip.
+- **A clip from Animatica replaces the rule by its name.** The list may name a motion document. Where it has a clip of the same name for the same figure or symbol, that clip and its rig go into the folder and the rule writes none. Everything else keeps its rule. So a figure can later wave an arm, and nothing in Mechanaria changes.
+
 ## What can start together
 
 - **At once:** Slice 1. **After [Slice 11a of Animatica's foundation](animatica-foundation.md#slice-11a-give-pocket-lines-a-scene-of-its-own) and Slice 5a of the format plan:** Slice 2. The first gives Pocket Lines its scene in its own folder, and the second changes the same client.
@@ -71,6 +99,10 @@ A folder holds everything about one game, in the form that Pocket Lines has: `ga
 - **Right after it:** Slices 7 and 8 of the format plan. The real game gets each of them when its preview starts again. Slice 7 there needs only Slice 3a and Slice 8 only Slice 6 there, so they go first if Slice 4 has to wait for its pictures.
 - **In a row, with one builder:** Slice 5a of the format plan, Slice 3, Slice 6 of the format plan, Slices 2, 3a and 4, then Slices 7 and 8 of the format plan.
 - Slices 6 to 8 of the format plan change little in the same client. The later one rebases.
+- **Better wins, playable first:** Slice 5, right after Slice 4a. It needs no clips.
+- **Beside it:** [Slice 12 of Animatica's foundation](animatica-foundation.md#slice-12-mechanaria-plays-animations), which can start as soon as Slice 8 of the format plan is merged, because both change the stage. It is now the piece that most of the wish waits for, so it goes before the other open work of that plan. Slice 5 and Slice 12 both change the stage a little. The later one rebases.
+- **After both:** Slice 6, the figure and the particles. **After it, and Slice 13 of Animatica's foundation:** Slice 7, the symbols.
+- **The reels:** Slice 8 comes after Slice 7. It needs no clips, so it goes earlier if Slice 6 or 7 has to wait. It and Slice 13 of Animatica's foundation both change the reels and are never built at the same time.
 
 ## Slices
 
@@ -175,19 +207,111 @@ The first play showed two faults: the sign for a special win covers the middle r
 
 **Verify** In the browser at 640 × 360, 1280 × 720, 390 × 664, 390 × 844 and 360 × 640, no pixel of the sign lies over the opening, the logo, a piece, a pose, a button or a readout, and its words are readable. A round with one line, with several lines, with a special win and with both keeps the boxes until its end, also after a turn and a jump in the count; a reload shows the settled round without boxes. All event times equal those before. Pictures of Sample Six and Pocket Lines before and after.
 
+### Slice 5: Boxes with flair, and wins in three sizes
+
+- **Status:** authorized on Dec 28, 2026
+- **Merge:** on green
+- **Depends on:** Slice 4a
+- **Gates:** the trial has delivered its rules for a win as numbers in one file, `win-rules.json`, with the box that was chosen from its three; the brief of this slice gives the file's place and checksum
+- **Touches:** `apps/mechanaria/**`, `libs/mechanaria/engine/**`, `libs/mechanaria/modules/**`, `libs/mechanaria/groups/win-presentation/**`, `libs/mechanaria/games/**`, `libs/mechanaria/studio/**`, `libs/mechanaria/AGENTS.md`, `pnpm-lock.yaml`
+
+**Outcome** A win looks precious, and a big one is clearly more than a small one, in every game. **Changes for members** The demo's gold boxes glow and move, and a bigger win builds longer.
+
+Only the box waits for the gate. The sizes, the count and the strength are built first.
+
+- **A small module gives a win its [size](#a-win),** and the times of its boxes and of its count, from the accepted wins and the bet. An orchestration can only compare, not divide. The module is part of the `win-presentation` group, which announces the size once for each round. That call holds up nothing. The count takes its time from the call and not from a setting.
+- **The box is made of light and material:** the one that was chosen in the trial. In short, it has a soft glow behind the symbol, a line with a bright and a dark edge, a light that runs along it, and a slow pulse. It arrives a little too large and settles, reel by reel from the left, 90 ms apart. Its color comes from the game's list and is gold without one.
+- **Behind the symbols and in front of the frame.** The glow is drawn on the empty reels, under the symbols, and the line in front of the frame as today. So the module gets a second, optional place to draw. The stage's shapes get a soft edge and a change of color across them, and nothing else.
+- **A medium and a big win dim what did not win:** the empty reels around the winning cells, and the scene around the board, by 22% and 46%. The command adds a dark picture behind the board for the scene. The dimming goes in 300 ms when the round ends.
+- **The amount** grows with the size and beats softly while it counts. It never covers a symbol.
+- The page tells the stage whether the player's device asks for less movement, and the modules read it there.
+- What does not change: the order of the round's events, the sounds, the figure, which still changes its picture at once, and the special win's sign.
+
+**Verify** Wins just under, at and just over both limits, at each bet, and a round with several lines and a special win have the right size. The lengths are those of [the table](#a-win) within one frame, for one, two and five lines, at each size. The count never goes back, never stops between lines and ends on the recorded amount. A press at the first box, between two boxes, in the count and after the count ends the round with the right amount and nothing left on screen that belongs to the win. A turn of the screen and a jump in each of these moments show the right boxes, and a reload shows the settled round. With a strength of 0 and with less movement asked for, two pictures 200 ms apart differ only in the amount. No glow or line lies over the logo, a button or a readout. Boxes at 390 pixels wide. With the browser's processor slowed four times, a big win keeps 50 frames a second. The pull request shows Sample Six in all three sizes beside today's box, in both layouts, and a clip of a big win. Captures of the real game go to the owner outside the repository.
+
+### Slice 6: A figure that jumps, and particles
+
+- **Status:** authorized on Dec 28, 2026
+- **Merge:** on green
+- **Depends on:** Slice 5, animatica-foundation/12
+- **Touches:** `apps/mechanaria/**`, `libs/mechanaria/engine/**`, `libs/mechanaria/games/**`, `libs/shared/motion/**`, `pnpm-lock.yaml`
+
+**Outcome** The figure gathers itself, jumps, lands with weight and goes back to its place, and a win throws petals or sparks into the air. **Changes for members** None in the demo, which has no figure.
+
+- **A jump has three parts.** Of its time, 30% is the wind-up: the figure goes down, wider and lower, and pushes off. 56% is in the air, on the path of a thrown thing, stretched at the start. 14% is the landing, wide and low again. A medium win has one jump of 780 ms, a big one three of 640 ms with heights of 1, 0.62 and 0.34. After them the figure sways a little until the win ends.
+- **The change of pose is hidden in the movement.** The first picture winds up. At the push-off, where the figure is fastest and most stretched, the cheering picture takes over at the same height and with the same stretch. On the way back both pictures meet in a short squash. For a small win one such squash is all. No frame shows both pictures or neither.
+- **The feet are the fixed point,** the middle of the picture's lower edge or of its shadow. The shadow stays on the ground, because the clip moves the figure's one joint and not the piece as a whole. A jump is lower if the figure would leave the picture or cover the special win's sign.
+- **The way back never holds up a spin.** It starts when the round ends, and goes on while the next one begins. If the next win comes before it is over, it ends at once.
+- **At rest the figure breathes,** by 1% of its height.
+- **Particles** start with the first box, in the number of the table, fall slowly and sway. The list can name up to three small pictures for them, and without one they are soft sparks in the box's color. None is larger than a third of a cell.
+- **The logo** swells by 14% and comes back.
+- A list without a pose for a win gets the same jump with the one picture. A list without a figure gets the particles and the logo.
+- **The list can name a motion document,** as [One way to move](#one-way-to-move) says.
+
+**Verify** A test steps through each size frame by frame: the lowest point comes before the figure leaves the ground, the feet are on the ground in the wind-up and the landing within 1 pixel, the outline's height and foot do not jump at the change of picture by more than 2 pixels beyond their movement, and exactly one of the two pictures is visible. The shadow does not leave the ground. A press, a turn and a jump in the wind-up, in the air, at the change of picture and on the way back leave the figure at rest or in the model's pose, never between. The next spin starts as soon as without the figure. Twenty wins in a row, pressed through as fast as possible, leave no particle and no clip behind. Less movement and a strength of 0 show the change of pose alone. A motion document with one clip for the figure replaces that clip and no other, and a clip with a wrong picture is refused by name. The same list gives the same folder, byte for byte. With the processor slowed four times, a big win keeps 50 frames a second. The pull request has a clip of each size and the frames of one jump in a row.
+
+### Slice 7: Symbols that move in their own way
+
+- **Status:** authorized on Dec 28, 2026
+- **Merge:** on green
+- **Depends on:** Slice 6, animatica-foundation/13
+- **Touches:** `apps/mechanaria/**`, `libs/mechanaria/games/**`, `libs/mechanaria/modules/symbols/**`, `libs/mechanaria/groups/**`, `libs/shared/motion/**`
+
+**Outcome** Each winning symbol moves as the thing it shows: a fish bends, a coin turns, a bell swings, a flower swells. **Changes for members** None in the demo, whose two symbols move since Slice 13 of Animatica's foundation.
+
+- **The list gives each symbol one of four moves,** in an optional field `move`:
+
+| Move | What it does | Fixed at |
+| --- | --- | --- |
+| `bend` | bends along a row of joints, most at the free end | the left side, or another one that the list names |
+| `turn` | turns once around its upright axis in 650 ms, with the same picture on its back, then a light runs over it | the middle |
+| `swing` | swings by 0.22 radians to each side, and less each time | the middle of its top |
+| `swell` | grows by up to 10% and comes back | the middle of its foot |
+
+- **Without the field a symbol swells,** which suits every picture. Whoever makes the list chooses the move from what the picture shows. A person can change it.
+- **Winning symbols start one after the other,** 130 ms from reel to reel. Each first pops by 20% in 260 ms and then makes its move until the win ends. It stays inside 99% of its strip. Copies in several lines move once and not again for each line.
+- **The others step back** to 45% of their strength on a medium and a big win, and come back when the round ends. A symbol in the special win counts as a winner.
+- **A landing symbol is squashed** by up to 19% and springs back within 260 ms, on the reel that just stopped.
+- Symbols on a moving reel stay still pictures, and at rest none moves. Fifteen moving symbols would cost a phone too much.
+- The clips are played with the triggers that [Slice 13 of Animatica's foundation](animatica-foundation.md#slice-13-animated-symbols-on-the-reels) adds, and this slice adds no second way. A symbol's clip from Animatica replaces its rule by name.
+
+**Verify** Sample Six has each of the four moves and one symbol without the field. In each cell of the grid and in both layouts, no move crosses its strip, and none is cut by the mask. `turn` never shows a mirrored symbol. Five equal symbols in a row start in order. A press, a turn of the screen and a jump in each move leave every symbol at rest or in the model's state. The next spin starts as soon as before, with no symbol faded. An unknown move is refused by name. Less movement and a strength of 0 show still symbols. With the processor slowed four times, fifteen winning symbols keep 50 frames a second, or the report gives the number and what costs most. The pull request has a clip of each move.
+
+### Slice 8: Reels with weight
+
+- **Status:** authorized on Dec 28, 2026
+- **Merge:** on green
+- **Depends on:** Slice 5
+- **Touches:** `libs/mechanaria/modules/reels/**`, `libs/mechanaria/groups/reel-set/**`, `libs/mechanaria/engine/**`, `apps/mechanaria/**`, `libs/mechanaria/games/**`
+
+**Outcome** A spin has weight: the reels pull back, blur, stop one after another with a spring, and slow down when a special win is near. **Changes for members** The demo's reels move this way too, but never slow down for a special win, because it has none.
+
+- **The start:** each reel pulls back by 0.14 of a cell in 150 ms and then runs, 80 ms after the one before it.
+- **Speed shows as a blur.** The stage makes one smeared copy of each symbol when the scene loads, and shows more of it the faster the reel is, fully from 14 cells a second. Nothing is blurred while playing.
+- **The stop:** the first reel stops 1.2 s after its start, each next one 280 ms later. It goes past its place and springs back, less each time, and rests 320 ms later. So a spin takes about 2.6 s until all reels rest, and today 1.1 s. A press ends the spin as it does today.
+- **Tension** uses only what already stands. When two of the special win's symbols are on reels that stopped, each reel that still runs takes longer, by 0.8, 1.2 and 1.2 s, runs slower at its end, and the scene around the board goes darker by up to 42%. It ends when the third one lands or the last reel stops. It never depends on the result that is still hidden, so it also comes when nothing follows. The symbol and the number are settings, and without them there is no tension.
+- Each of these has a setting, and at 0 the reels are as today. Less movement asked for: no pulling back, no spring and no darkening. The blur stays, because it calms a fast reel.
+
+**Verify** The times of start, stop and rest for each reel within one frame. The strip has no jump in place and none in speed beyond the pull and the spring. In every round of the package, tension comes exactly when two of the symbols stand on stopped reels and another reel still runs; the report says in how many of a thousand rounds. A press during the start, at full speed, in the tension and in the spring stops on the recorded grid. A turn and a reload in each of them. The four measures of the reels' edge hold at ten moments, also with the blur. The symbols that pass are still those of [Slice 8 of the format plan](shared-scene-format.md#slice-8-reels-show-every-symbol-as-they-spin). The frame rate with the processor slowed four times is not lower than before. The pull request has a clip of a plain spin and of one with tension, before and after.
+
 ## Later
 
 None of these is authorized here.
 
 - **Displays and buttons in the game's own style.** The list then names their pictures too. Scenaria would paint them.
 - **Free spins and other features.** Emotiona has them. Mechanaria needs the record of a round with more kinds of events, a second mode, and screens for its start and end. It is the first real step after this plan.
-- **A win marker in the shape of the reels,** and moving parts: Animatica's clips on symbols and figures.
+- **A win marker in the shape of the reels.**
+- **Figures in parts,** which wave and look, from [Animatica](animatica-foundation.md). Their clips take the place of the ones made by rule.
+- **Sounds for the three sizes of a win,** for a landing and for the tension. Until then the ones of today play.
+- **A big win that throws the scene's own things into the air,** such as leaves or flowers.
 - **Scenaria makes such a game itself.** Its [whole-game plan](scenaria-whole-game.md) ends there, with its own export in place of the command here. This plan is the short way for pictures that exist already.
 - **The studio opens any folder,** and the shared game file with id, title and math for all products.
 - **A picture of twice the size.** The trial's pictures are 1152 × 672 and look soft on a large screen.
 
 ## Risks
 
+- **A whole picture that is squashed can look like rubber.** So the squash is small, and the strength is one number. If the owner does not like it, a figure in parts is the next try and not a stronger squash.
+- **The trial goes on while this is built.** A new number there changes one file here. A new idea is a new slice.
 - **The trial's pieces are not all whole.** Only six of its ten games have side pieces that can move. The first game is picked for that.
 - **The list grows with every new wish.** It has only what the scene format can hold. Anything else is refused.
 - **Two ways to make a game's folder** can drift apart, this command and Scenaria's export. Both write the same shared format, and the page checks both in the same way.
