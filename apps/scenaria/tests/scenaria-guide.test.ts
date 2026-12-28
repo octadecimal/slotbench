@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdtempDisposableSync } from 'node:fs';
-import { cp, mkdir, readFile, readdir } from 'node:fs/promises';
-import fs from 'node:fs/promises';
+import { mkdtempDisposableSync, writeFileSync } from 'node:fs';
+import { cp, mkdir, readFile, readdir, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { z } from 'zod';
 import 'tsx/esm';
 import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { conceptGuideSpec, type Graph } from '../../../libs/scenaria/provider/workflows.ts';
@@ -27,6 +27,7 @@ type Box = typeof scene.inner;
 const within = (x: number, y: number, [left, top, right, bottom]: Box) => x >= left && x < right && y >= top && y < bottom;
 const objectAt = (x: number, y: number) => scene.objects.findIndex(({ box }) => within(x, y, box));
 const whole = (x: number, y: number) => scene.objects[objectAt(x, y)]?.color ?? scene.framed(x, y);
+const conceptPicture = { size: conceptSize, rgba: paintSplit(conceptSize, whole) };
 
 const textOf = (graph: Graph) => Object.values(graph).filter(node => node.class_type === 'CLIPTextEncode').map(node => String(node.inputs.text)).join('');
 const seedOf = (graph: Graph) => Object.values(graph).flatMap(({ inputs }) => inputs.seed ?? inputs.noise_seed ?? [])[0];
@@ -53,7 +54,7 @@ const perfect: Paint = (graph, input) => {
       piece((x, y) => scene.objects[objectAt(x, y)]?.color),
     ].map(rgba => ({ size: of, rgba }));
   }
-  if (!input || isControlNet(graph)) return [{ size: conceptSize, rgba: paintSplit(conceptSize, whole) }];
+  if (!input || isControlNet(graph)) return [conceptPicture];
   const color = /one flat solid (.+?) color/.exec(text)?.[1];
   const side = ['left', 'right'].findIndex(name => text.includes(` on the ${name},`));
   return [repaint(input, (x, y, given) => color ? within(x, y, scene.inner) ? keys[color] : undefined
@@ -76,15 +77,7 @@ function installed(withControlNet = true) {
 void test('local API submits the fixed guide matrix once across restart, then runs the selected splits and one retry', async t => {
   const out = mkdtempDisposableSync(join(tmpdir(), 'scenaria-guide-'));
   t.after(() => out.remove());
-  let lock = process.platform === 'win32';
-  const rename = fs.rename;
-  t.mock.method(fs, 'rename', async (oldPath: Parameters<typeof rename>[0], newPath: Parameters<typeof rename>[1]) => {
-    if (lock && String(oldPath).startsWith(join(out.path, 'artwork', 'stage-'))) {
-      lock = false;
-      throw Object.assign(new Error('Synthetic Windows sharing violation'), { code: 'EPERM' });
-    }
-    await rename(oldPath, newPath);
-  });
+  const stopFile = join(out.path, 'STOP');
   const games = [
     { id: 'amber', text: 'A flat amber test clearing. A small teal robot on the left, a red cube on the right.' },
     { id: 'pearl', text: 'A flat pearl test courtyard. A small orange cone on the left, a blue cylinder on the right.' },
@@ -98,8 +91,10 @@ void test('local API submits the fixed guide matrix once across restart, then ru
     diffusion_models: ['flux1-dev-kontext_fp8_scaled.safetensors', 'qwen_image_layered_fp8mixed.safetensors'],
     text_encoders: ['qwen_2.5_vl_7b_fp8_scaled.safetensors'], vae: ['qwen_image_layered_vae.safetensors'],
   };
+  let stopAfterPicture = 19;
   const host = await trialHost(installed(), (graph, input) => {
     if (fail && seedOf(graph) === 111) { fail = false; throw new Error('Synthetic execution failure'); }
+    if (host.state.graphs.length === stopAfterPicture) writeFileSync(stopFile, '');
     return perfect(graph, input);
   }, inventory);
   let loseReply = false;
@@ -125,16 +120,21 @@ void test('local API submits the fixed guide matrix once across restart, then ru
   await assert.rejects(runGuide(raw, out.path, host.origin), /concept dependency is missing.*amber-v3-1/);
   assert.match(await readFile(join(out.path, 'index.html'), 'utf8'), /controlnet-union/);
   assert.equal(host.state.graphs.length, 1);
-  assert.equal(lock, false);
   inventory.controlnet = [controlNet];
   loseReply = true;
   await assert.rejects(runGuide(raw, out.path, host.origin), /recovery for amber-v3-1 at attempt 1/);
   await assert.rejects(runGuide(raw, out.path, host.origin), /recovery for amber-v3-1 at attempt 1/);
   assert.equal(host.state.graphs.length, 2);
-  await assert.rejects(runGuide(raw, out.path, host.origin, undefined, {
-    recovery: { requestId: 'amber-v3-1', attempt: 1 }, stop(n) { if (n === 17) throw stop; },
-  }), stop);
+  assert.equal((await runGuide(raw, out.path, host.origin, undefined, {
+    recovery: { requestId: 'amber-v3-1', attempt: 1 },
+  })).stopped, true);
   assert.equal(host.state.graphs.length, 19);
+  const saved = (await readdir(out.path)).filter(name => name.includes('-v'));
+  assert.equal(saved.length, 18);
+  await readFile(join(out.path, 'pearl-v4-13', 'result.json'));
+  assert.equal((await runGuide(raw, out.path, host.origin)).stopped, true);
+  assert.equal(host.state.graphs.length, 19);
+  await unlink(stopFile);
   await runGuide(raw, out.path, host.origin);
   const graphs = host.state.graphs.filter((_, i) => i !== 1);
   const graphSeeds = graphs.map(seedOf);
@@ -163,6 +163,11 @@ void test('local API submits the fixed guide matrix once across restart, then ru
   assert.ok(missing.checks?.some(item => item.status === 'missing_dependency'));
   inventory.diffusion_models = diffusion;
   fail = true;
+  stopAfterPicture = 39;
+  assert.equal((await runGuide(raw, out.path, host.origin, selection)).stopped, true);
+  assert.equal(host.state.graphs.length, 39);
+  await readFile(join(out.path, 'amber-v3-2-combined-1', 'stage-00', 'evidence.json'));
+  await unlink(stopFile);
   await assert.rejects(runGuide(raw, out.path, host.origin, selection, { stop(n) { if (n === 4) throw stop; } }), stop);
   let recovery: { requestId: string; attempt: number } | undefined;
   await assert.rejects(runGuide(raw, out.path, host.origin, selection, { afterTurn() {
@@ -184,15 +189,26 @@ void test('local API submits the fixed guide matrix once across restart, then ru
   assert.equal(fail, false);
   const first = await readFile(join(out.path, 'amber-v3-2-combined-0', 'result.json'), 'utf8');
   assert.ok(first.includes('"state": "blocked"') && first.includes('The image model didn’t return pictures that can be used.'));
-  assert.match(await readFile(join(out.path, 'amber-v3-2-combined-1', 'result.json'), 'utf8'), /"seed": 112/);
+  const resumed = join(out.path, 'amber-v3-2-combined-1');
+  assert.match(await readFile(join(resumed, 'result.json'), 'utf8'), /"seed": 112/);
+  const modelStages = await Promise.all((await readdir(resumed)).filter(name => /^stage-\d+$/.test(name))
+    .map(async name => readFile(join(resumed, name, 'evidence.json'), 'utf8')));
+  assert.equal(modelStages.filter(contents => contents.includes('"kind": "splitImage"')).length, 1);
   assert.ok(host.state.graphs.slice(36).some(graph => seedOf(graph) === 112));
-  await runGuide(raw, out.path, host.origin, selection);
+  const updated = { ...selection, manual: { ...selection.manual, 'violet-one-pass': 'Updated synthetic visual failure' } };
+  await runGuide(raw, out.path, host.origin, updated);
   assert.equal(host.state.graphs.length, after);
   const page = await readFile(join(out.path, 'index.html'), 'utf8');
   assert.match(page, /Synthetic missing side piece/);
   assert.match(page, /reassembled\.png/);
-  assert.match(page, /Synthetic visual failure/);
-  assert.equal(page.match(/Manual failure · Synthetic visual failure/g)?.length, 1);
+  assert.equal(page.match(/Manual failure · Updated synthetic visual failure/g)?.length, 1);
+  assert.ok(!page.includes('Manual failure · Synthetic visual failure'));
+  const recoveredSplit = z.object({ recovered: z.unknown(), job: z.object({ attempt: z.number() }),
+    messages: z.array(z.string()), priorBlockMessages: z.array(z.string()) }).parse(JSON.parse(first));
+  assert.ok(recoveredSplit.recovered);
+  assert.equal(recoveredSplit.job.attempt, 1);
+  assert.ok(recoveredSplit.priorBlockMessages.some(message => message.includes('Needs ')));
+  assert.ok(!recoveredSplit.messages.some(message => message.includes('Needs ')));
   assert.match(page, /Shared failure at split · seed 111 · combined, one-pass/);
   assert.equal((await readdir(out.path)).filter(name => /v3-\d+-(combined|one-pass|step-by-step)-0$/.test(name)).length, 9);
   const realParked = process.env.SCENARIA_GUIDE_VERIFY_PARKED === '1';
@@ -202,9 +218,9 @@ void test('local API submits the fixed guide matrix once across restart, then ru
     assembly, directions,
     stages: { ...stages,
       planStages(method: Parameters<typeof stages.planStages>[0], words: Parameters<typeof stages.planStages>[1]) {
-        change = method === 'one-pass' && words.concept.includes('pearl') ? 'stage'
-          : method === 'one-pass' && words.concept.includes('amber') ? 'source'
-            : method === 'combined' && words.concept.includes('violet') ? 'fallback' : undefined;
+        change = method === 'one-pass' && words.concept.includes('amber') ? 'source'
+          : method === 'combined' && words.concept.includes('violet') ? 'fallback'
+            : method === 'step-by-step' && words.concept.includes('pearl') ? undefined : 'stage';
         const plan = stages.planStages(method, words);
         return change === 'stage' ? plan.slice(1) : plan;
       },
@@ -232,7 +248,8 @@ void test('local API submits the fixed guide matrix once across restart, then ru
       },
     },
   };
-  const offline = realParked ? await loadParked() : synthetic;
+  await using parked = realParked ? await loadParked() : undefined;
+  const offline = parked ?? synthetic;
   const duplicate = join(out.path, 'pearl-v3-11-step-by-step-0');
   await cp(join(duplicate, 'stage-00'), join(duplicate, 'stage-99'), { recursive: true });
   const partial = join(out.path, 'pond-v3-31-one-pass-0');

@@ -2,7 +2,7 @@ import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { JobView } from '../../../libs/scenaria/contracts/index.ts';
-import { digest } from './scenaria-guide-local.ts';
+import { DependencyRecovery, digest } from './scenaria-guide-local.ts';
 
 export const GuideFile = z.object({
   file: z.string().regex(/^[a-z0-9-]+\.png$/), sha256: z.hash('sha256'),
@@ -10,6 +10,8 @@ export const GuideFile = z.object({
 const Entry = z.object({
   id: z.string(), game: z.string(), version: z.string(), seed: z.number(), job: JobView.optional(),
   conceptRequest: z.string().optional(), messages: z.array(z.string()).default([]),
+  recovered: DependencyRecovery.optional(), priorBlockMessages: z.array(z.string()).default([]),
+  missing: z.boolean().optional(),
   method: z.string().optional(), index: z.number().optional(), picture: GuideFile.optional(),
   pictures: z.array(GuideFile).default([]), refusal: z.unknown().optional(),
   manual: z.union([z.string(), z.object({ reason: z.string(), stage: z.string() })]).optional(),
@@ -47,14 +49,19 @@ export async function writeGuidePage(out: string) {
     const stages = (await readdir(join(out, dir.name))).filter(name => /^stage-\d+$/.test(name));
     const raw = await Promise.all(stages.map(async stage => ({ stage, value: await optional(join(out, dir.name, stage, 'evidence.json'), evidence) })));
     const offline = await optional(join(out, dir.name, 'parked.json'), parked);
-    return { ...result, raw, offline };
+    const recovered = result.missing && !result.recovered
+      ? await optional(join(out, dir.name, 'dependency-recovery.json'), DependencyRecovery) : undefined;
+    return { ...result, raw, offline, ...(recovered && {
+      recovered, job: undefined, priorBlockMessages: result.messages, messages: [],
+    }) };
   }))).filter(row => row !== undefined);
   const concepts = rows.filter(row => !row.method);
   const splits = rows.filter(row => row.method);
   const header = '<!doctype html><html lang="en"><meta charset="utf-8"><title>Scenaria concept comparison</title>'
     + '<style>body{font:15px/1.4 system-ui;margin:24px;color:#202020}table{width:100%;border-collapse:collapse}td,th{border:1px solid #aaa;padding:8px;text-align:left;vertical-align:top}img{width:100%;background:#ddd}figure{margin:0}code{overflow-wrap:anywhere}.pictures,.comparison{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:8px}</style>'
     + '<h1>Scenaria concept comparison</h1><p>Check the four reel edges, both side pieces, board cleanliness and the look separately.</p>';
-  const cell = (row: typeof rows[number]) => '<p>' + escape(row.version + ' · seed ' + row.seed + ' · ' + (row.job?.state ?? 'refused')) + '</p>'
+  const cell = (row: typeof rows[number]) => '<p>' + escape(row.version + ' · seed ' + row.seed + ' · ' +
+    (row.job?.state ?? (row.recovered ? 'Resumed, result pending' : 'refused'))) + '</p>'
     + (row.job?.warning ? '<p>' + escape(row.job.warning) + '</p>' : '')
     + (row.picture ? figures(row.conceptRequest ?? row.id, [row.picture]) : '')
     + (row.pictures.length || row.offline ? '<div class="comparison"><section><h4>Current cutting</h4>' + figures(row.id, row.pictures)
@@ -62,6 +69,8 @@ export async function writeGuidePage(out: string) {
       + (row.offline ? '<section><h4>Parked cutting</h4><p>' + escape(row.offline.message) + '</p>' + figures(row.id, row.offline.pictures) + '</section>' : '')
       + '</div>' : '')
     + row.messages.map(message => '<p>' + escape(message) + '</p>').join('')
+    + (row.recovered ? detail('Resumed after restoring a dependency · same attempt',
+      row.priorBlockMessages.map(message => '<p>' + escape(message) + '</p>').join('')) : '')
     + (row.index === 0 && row.manual ? '<p>Manual failure · ' + escape(typeof row.manual === 'string' ? row.manual : row.manual.reason) + '</p>' : '')
     + (row.refusal ? '<p>' + escape(JSON.stringify(row.refusal)) + '</p>' : '')
     + '<p><a href="' + escape(row.id) + '/result.json">Job record</a></p>'

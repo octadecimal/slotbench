@@ -12,7 +12,7 @@ import { getJob } from '../../../libs/scenaria/queue/index.ts';
 import { SplitMethod, splitWorkflows } from '../../../libs/scenaria/splits/index.ts';
 import { checkGridFit } from '../../../libs/scenaria/scene/index.ts';
 import { renderBuild } from '../worker/build-art.ts';
-import { digest, json, list, record, save, withGuideApp } from './scenaria-guide-local.ts';
+import { checkStop, DependencyRecovery, digest, GuideStopped, json, list, readRecord, record, save, withGuideApp } from './scenaria-guide-local.ts';
 import { GuideFile, writeGuidePage } from './scenaria-guide-report.ts';
 
 const versions = ['v1', 'v3', 'v4'] as const;
@@ -72,17 +72,22 @@ export async function runGuide(raw: string, out: string, endpoint: string,
   if (await readFile(identity, 'utf8') !== digest(raw)) throw new Error('The manifest changed since this run started');
   const pins = new Map(concepts.map(entry => [entry.id, entry.seed]));
   const workflow = new Map(concepts.map(entry => [entry.id, model(entry.version)]));
-  await withGuideApp(out, endpoint, pins, workflow, async ({ db, store, request, run }) => {
+  const stopped = await withGuideApp(out, endpoint, pins, workflow, async ({ db, store, request, run }) => {
     async function evidence(projectId: string, job: JobView | undefined) {
       const internal = job && db.read(tx => getJob(tx, projectId, job.id));
-      const messages = job && ChatPage.parse((await request('/projects/' + projectId + '/chat')).body).entries
-        .filter(entry => entry.jobId === job.id && entry.attempt === job.attempt)
-        .flatMap(({ message }) => 'text' in message ? [message.text] : []);
-      return { internal, messages, missing: internal?.blockedReason === 'missing_dependency' };
+      const recovered = job && await readRecord(join(out, job.requestId, 'dependency-recovery.json'), DependencyRecovery);
+      const entries = job ? ChatPage.parse((await request('/projects/' + projectId + '/chat')).body).entries
+        .filter(entry => entry.jobId === job.id) : [];
+      const through = recovered?.through ?? 0;
+      const messages = entries.flatMap(({ sequence, attempt, message }) =>
+        sequence > through && attempt === job?.attempt && 'text' in message ? [message.text] : []);
+      const priorBlockMessages = entries.flatMap(({ sequence, message }) => sequence <= through && 'text' in message ? [message.text] : []);
+      return { internal, messages, recovered, priorBlockMessages, missing: internal?.blockedReason === 'missing_dependency' };
     }
     let count = 0;
     const results = [];
     for (const { text, ...entry } of concepts) {
+      checkStop(out);
       const { id } = entry;
       const folder = join(out, id);
       await mkdir(folder, { recursive: true });
@@ -125,7 +130,7 @@ export async function runGuide(raw: string, out: string, endpoint: string,
       if (previous && games.some(({ id }) => JSON.stringify(previous.games[id]) !== JSON.stringify(selection.games[id]))) {
         throw new Error('The planner selection changed');
       }
-      Object.assign(selection.manual, previous?.manual ?? {});
+      selection.manual = { ...previous?.manual, ...selection.manual };
       await record(selectionFile, selection);
       for (const { id: game } of games) {
         const selected = selection.games[game]?.selected;
@@ -135,6 +140,7 @@ export async function runGuide(raw: string, out: string, endpoint: string,
         for (const method of methods) {
           const name = game + '-' + method;
           for (const [index, seed] of manifest.splitSeeds.entries()) {
+            checkStop(out);
             const id = concept.id + '-' + method + '-' + index;
             const folder = join(out, id);
             await mkdir(folder, { recursive: true });
@@ -190,20 +196,18 @@ export async function runGuide(raw: string, out: string, endpoint: string,
       }
     }
     await writeGuidePage(out);
-  }, options.recovery, options.afterTurn);
-  return {};
+  }, options.recovery, options.afterTurn).catch(error => {
+    if (!(error instanceof GuideStopped)) throw error;
+    return true;
+  });
+  if (stopped) await writeGuidePage(out);
+  return { stopped: stopped === true };
 }
 
 const ConceptResult = z.object({
   id: z.string(), game: key, version: z.enum(versions), seed, projectId: z.uuid(), job: JobView,
   conceptId: z.uuid().optional(), picture: GuideFile.optional(), missing: z.boolean().optional(),
 });
-
-async function readRecord<T>(file: string, schema: z.ZodType<T>) {
-  try { return schema.parse(await json(file)); } catch (error) {
-    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
-  }
-}
 
 if (import.meta.main) {
   const { values: { manifest, out, comfy, selection, 'check-only': check, 'retry-interrupted': retry } } = parseArgs({ options: {
@@ -216,11 +220,12 @@ if (import.meta.main) {
   }
   const confirmed = retry && /^([a-z0-9-]+):(\d+)$/.exec(retry);
   if (retry && (!confirmed || check)) throw new Error('Use --retry-interrupted REQUEST:ATTEMPT after verifying the previous dispatch');
-  const { checks } = await runGuide(await readFile(manifest, 'utf8'), out ? resolve(out) : '', comfy,
+  const { checks, stopped } = await runGuide(await readFile(manifest, 'utf8'), out ? resolve(out) : '', comfy,
     selection ? await json(selection) : undefined, { check: check === true,
       ...(confirmed && { recovery: { requestId: confirmed[1]!, attempt: Number(confirmed[2]) } }) });
   if (checks) {
     console.log(JSON.stringify(checks, null, 2));
     if (checks.some(item => item.status !== 'ready')) process.exitCode = 1;
   }
+  if (stopped) console.log('Stopped between pictures. Remove STOP to continue.');
 }

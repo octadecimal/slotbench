@@ -96,15 +96,22 @@ For a manual retry, add the reason in `manual` under `GAME-METHOD` and repeat
 the same command. Use `{reason, stage}` when the visual failure is attributable
 to a particular split stage. Each split gets at most one retry.
 
-Restart with the same arguments after a stop between jobs or after restoring
-a missing dependency. An uncertain in-flight dispatch stops the run and prints
+Create an empty file named `STOP` in the output directory to hand over safely.
+Scenaria finishes and saves the current picture before stopping. Remove `STOP`
+and restart with the same arguments to continue from the saved job state.
+After restoring a missing dependency, restart with the same arguments. The
+comparison page shows the earlier block separately from the current result.
+An uncertain in-flight dispatch stops the run and prints
 its request and attempt. Once the previous app is stopped and the previous
 dispatch is accounted for, append `--retry-interrupted REQUEST:ATTEMPT` to
 explicitly allow that one attempt to run again. Completed split stages stay saved.
 
-Run `node --import tsx tools/scenaria-guide-parked.ts OUTPUT` for the offline
-comparison. It reads the pinned parked revision from local Git and verifies the
-saved PNG checksums. It reports a stopping point if a required output is missing
+For the offline comparison, first make sure local Git has the exact parked
+commit `e89c25659caee6a130c2890e376a1bda9c8ef8ad`. A shallow checkout may
+need `git fetch origin scenaria-whole-game-2a-cutting-parked`. Verify the
+commit is available with `git cat-file -t e89c25659caee6a130c2890e376a1bda9c8ef8ad`.
+Then run `node --import tsx tools/scenaria-guide-parked.ts OUTPUT`. It verifies
+the saved PNG checksums. It reports a stopping point if a required output is missing
 or a later model input differs. The capture records images returned by the image
 host client. An execution or transport failure can leave no image to capture.
 

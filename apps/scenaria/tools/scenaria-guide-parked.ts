@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile } from 'node:fs/promises';
+import { mkdir, mkdtempDisposable, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import sharp from 'sharp';
@@ -30,25 +30,31 @@ export async function loadParked() {
   if (actual !== revision) throw new Error('The pinned parked branch is unavailable: ' + revision);
   const cache = fileURLToPath(new URL('../node_modules/.cache/', import.meta.url));
   await mkdir(cache, { recursive: true });
-  const root = await mkdtemp(join(cache, 'scenaria-parked-'));
-  const archive = join(root, 'files.tar');
-  execFileSync('git', ['archive', '--output=' + archive, actual, 'libs/scenaria', 'apps/scenaria/worker', 'apps/scenaria/package.json'], { cwd });
-  execFileSync('tar', ['-xf', archive, '-C', root]);
-  const from = (path: string) => pathToFileURL(join(root, path)).href;
-  async function load<T>(path: string, ...names: (keyof T & string)[]) {
-    const url = from(path);
-    return z.custom<T>(value => !!value && typeof value === 'object' && names.every(name => typeof Reflect.get(value, name) === 'function'),
-      'Missing parked exports in ' + url).parse(await import(url));
+  const temporary = await mkdtempDisposable(join(cache, 'scenaria-parked-'));
+  try {
+    const root = temporary.path;
+    const archive = join(root, 'files.tar');
+    execFileSync('git', ['archive', '--output=' + archive, actual, 'libs/scenaria', 'apps/scenaria/worker', 'apps/scenaria/package.json'], { cwd });
+    execFileSync('tar', ['-xf', archive, '-C', root]);
+    const from = (path: string) => pathToFileURL(join(root, path)).href;
+    async function load<T>(path: string, ...names: (keyof T & string)[]) {
+      const url = from(path);
+      return z.custom<T>(value => !!value && typeof value === 'object' && names.every(name => typeof Reflect.get(value, name) === 'function'),
+        'Missing parked exports in ' + url).parse(await import(url));
+    }
+    const stages = await load<typeof import('../../../libs/scenaria/splits/stages.ts')>('libs/scenaria/splits/stages.ts',
+      'planStages', 'stagesLeft', 'withoutReels', 'startState', 'fitConcept', 'applyStage', 'assembleLayers');
+    const assembly = await load<typeof import('../../../libs/scenaria/concept-layers/assembly.ts')>('libs/scenaria/concept-layers/assembly.ts', 'removalWords');
+    const provider = await load<typeof import('../../../libs/scenaria/provider/layers.ts')>('libs/scenaria/provider/layers.ts', 'prepareLayer', 'ReelAreaRefused');
+    const directions = await load<typeof import('../worker/directions.ts')>('apps/scenaria/worker/directions.ts', 'readDirection');
+    return { stages, assembly, provider, directions, [Symbol.asyncDispose]: () => temporary.remove() };
+  } catch (error) {
+    await temporary.remove();
+    throw error;
   }
-  const stages = await load<typeof import('../../../libs/scenaria/splits/stages.ts')>('libs/scenaria/splits/stages.ts',
-    'planStages', 'stagesLeft', 'withoutReels', 'startState', 'fitConcept', 'applyStage', 'assembleLayers');
-  const assembly = await load<typeof import('../../../libs/scenaria/concept-layers/assembly.ts')>('libs/scenaria/concept-layers/assembly.ts', 'removalWords');
-  const provider = await load<typeof import('../../../libs/scenaria/provider/layers.ts')>('libs/scenaria/provider/layers.ts', 'prepareLayer', 'ReelAreaRefused');
-  const directions = await load<typeof import('../worker/directions.ts')>('apps/scenaria/worker/directions.ts', 'readDirection');
-  return { stages, assembly, provider, directions };
 }
 
-export async function compareParked(out: string, parked: Awaited<ReturnType<typeof loadParked>>) {
+export async function compareParked(out: string, parked: Omit<Awaited<ReturnType<typeof loadParked>>, typeof Symbol.asyncDispose>) {
   const { stages, assembly, provider, directions } = parked;
   for (const id of await list(out)) {
     if (!/^[a-z0-9-]+-v[34]-\d+-(combined|one-pass|step-by-step)-[01]$/.test(id)) continue;
@@ -150,5 +156,6 @@ export async function compareParked(out: string, parked: Awaited<ReturnType<type
 if (import.meta.main) {
   const out = process.argv[2];
   if (!out) throw new Error('Supply the existing trial output directory');
-  await compareParked(resolve(out), await loadParked());
+  await using parked = await loadParked();
+  await compareParked(resolve(out), parked);
 }

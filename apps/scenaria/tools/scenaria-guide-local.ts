@@ -1,11 +1,12 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { hash } from '@node-rs/argon2';
 import { z } from 'zod';
 import { artworkStore } from '../../../libs/scenaria/artwork/index.ts';
-import { JobView, type Workflow } from '../../../libs/scenaria/contracts/index.ts';
+import { ChatPage, JobView, type Workflow } from '../../../libs/scenaria/contracts/index.ts';
 import { credentials, insertAccount } from '../../../libs/scenaria/projects/index.ts';
 import { getJob, retryMissingDependency, runningClaim, settle } from '../../../libs/scenaria/queue/index.ts';
 import { openApiDatabase } from '../api/database.ts';
@@ -14,6 +15,16 @@ import { runTurn } from '../worker/runner.ts';
 
 export const digest = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
 export const json = async (file: string): Promise<unknown> => JSON.parse(await readFile(file, 'utf8'));
+export async function readRecord<T>(file: string, schema: z.ZodType<T>) {
+  try { return schema.parse(await json(file)); } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
+  }
+}
+export const DependencyRecovery = z.object({ through: z.int().nonnegative(), reason: z.literal('missing_dependency') });
+export class GuideStopped extends Error {}
+export function checkStop(out: string) {
+  if (existsSync(join(out, 'STOP'))) throw new GuideStopped('Stopped between pictures. Remove STOP to continue.');
+}
 export const list = (folder: string): Promise<string[]> => readdir(folder).catch((error: NodeJS.ErrnoException): string[] => {
   if (error.code !== 'ENOENT') throw error;
   return [];
@@ -88,7 +99,13 @@ export async function withGuideApp(out: string, endpoint: string, pins: Readonly
       const refresh = async () => JobView.parse((await request(project + '/jobs/' + job.id)).body);
       const internal = () => db.read(tx => getJob(tx, project.slice('/projects/'.length), job.id));
       const before = internal();
+      checkStop(out);
       if (before?.state === 'blocked' && before.blockedReason === 'missing_dependency') {
+        const { entries } = ChatPage.parse((await request(project + '/chat')).body);
+        await record(join(out, before.requestId, 'dependency-recovery.json'), {
+          through: Math.max(0, ...entries.filter(entry => entry.jobId === job.id).map(entry => entry.sequence)),
+          reason: before.blockedReason,
+        });
         db.write(tx => retryMissingDependency(tx, before.projectId, before.id));
         job = await refresh();
       }
@@ -106,8 +123,9 @@ export async function withGuideApp(out: string, endpoint: string, pins: Readonly
         job = await refresh();
       }
       while (job.state === 'queued' || job.state === 'waiting') {
+        checkStop(out);
         if (await runTurn(db, provider, worker.handler)) afterTurn?.();
-        else await delay(Math.max(50, (internal()?.readyAt ?? 0) - Date.now()));
+        else await delay(Math.min(500, Math.max(50, (internal()?.readyAt ?? 0) - Date.now())));
         job = await refresh();
       }
       if (job.state === 'running' || job.state === 'interrupted' || job.state === 'paused') {
