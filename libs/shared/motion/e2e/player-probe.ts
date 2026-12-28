@@ -954,9 +954,6 @@ export function wholePieceShadow() {
   // Grouped, rotated & flipped caster vs castBy follower in another group + replaced containers before update()
   const stage = new Container();
   const rigGroup = stage.addChild(new Container());
-  rigGroup.position.set(100, 50);
-  rigGroup.scale.set(-1, 1);
-  rigGroup.rotation = Math.PI / 2;
   const rigParent = rigGroup.addChild(new Container());
   const shadowGroup = stage.addChild(new Container());
   shadowGroup.position.set(20, 30);
@@ -976,6 +973,45 @@ export function wholePieceShadow() {
   });
   const beforeBind = snapshot(currentShadow);
   const rest = new Container();
+  const boneOnlyMove: Movement = {
+    kind: "movement",
+    id: "bone-only",
+    name: "BoneOnly",
+    target: { kind: "element", id: "hero" },
+    length: 1000,
+    strength: 1,
+    hold: 0,
+    easing: "even",
+    bones: [
+      {
+        boneId: "root",
+        keys: [
+          { at: 0, pose: [0, 0, 0.5, 1, 1] },
+          { at: 1, pose: [0, 0, 0.5, 1, 1] },
+        ],
+      },
+    ],
+  };
+  const moveRight40: Movement = {
+    kind: "movement",
+    id: "right40",
+    name: "Right40",
+    target: { kind: "element", id: "hero" },
+    length: 1000,
+    strength: 1,
+    hold: 0,
+    easing: "even",
+    whole: [
+      { at: 0, pose: [40, 0, 0, 1, 1] },
+      { at: 1, pose: [40, 0, 0, 1, 1] },
+    ],
+    bones: [],
+  };
+  const groupMotion = readMotion({
+    schemaVersion: 1,
+    rigs: [makeRigFor(vLand)],
+    clips: [move, boneOnlyMove, moveRight40],
+  });
   const groupPlayer = playMotion(
     {
       layout: scene,
@@ -999,20 +1035,36 @@ export function wholePieceShadow() {
         ],
       }),
     },
-    motion,
+    groupMotion,
   );
   const afterBind = snapshot(currentShadow);
   groupPlayer.draw(0);
   const afterRestDraw = snapshot(currentShadow);
-  const playId = groupPlayer.play("Hop", 0, {
+
+  // Bone-only clip does not touch follower
+  const bonePlay = groupPlayer.play("BoneOnly", 0, {
     target: { kind: "element", id: "hero" },
   })!;
   groupPlayer.draw(0);
+  const afterBoneOnly = snapshot(currentShadow);
+  groupPlayer.stop(bonePlay);
+
+  // Move rigGroup DURING clip: 90 deg rotation and 2x scale -> (40, 0) in rig becomes (0, 80) in stage!
+  const rightPlay = groupPlayer.play("Right40", 100, {
+    target: { kind: "element", id: "hero" },
+  })!;
+  rigGroup.scale.set(2, 2);
+  rigGroup.rotation = Math.PI / 2;
+  groupPlayer.draw(100);
   currentShadow.updateLocalTransform();
-  const worldPos = currentShadow.getGlobalPosition();
-  groupPlayer.stop(playId, 500);
+  const movedDuringGroup = {
+    x: currentShadow.position.x,
+    y: currentShadow.position.y,
+  };
+  groupPlayer.stop(rightPlay, 500);
   groupPlayer.draw(500);
   const afterEnd = snapshot(currentShadow);
+
   groupPlayer.play("Hop", 600, { target: { kind: "element", id: "hero" } });
   groupPlayer.draw(600);
   // Replace container before update()
@@ -1020,25 +1072,127 @@ export function wholePieceShadow() {
   currentShadow = shadowGroup.addChild(new Container());
   currentShadow.position.set(5, 8);
   currentShadow.scale.set(-1, 1);
-  groupPlayer.update(motion);
+  groupPlayer.update(groupMotion);
   const oldRestored = snapshot(oldShadow);
   groupPlayer.draw(600);
   groupPlayer.destroy();
   const newRestored = snapshot(currentShadow);
 
+  // Glow follower inside a prop
+  const glowScene = BuiltScene.parse({
+    ...scene,
+    looks: undefined,
+    hierarchy: {
+      roots: ["bg", "prop-hero", "reels"],
+      elements: [
+        scene.hierarchy.elements[0]!,
+        {
+          id: "prop-hero",
+          name: "Prop",
+          kind: "prop",
+          assetId: "hero-a",
+          variantId: "hero-land",
+          children: ["prop-art", "prop-glow"],
+        },
+        { id: "prop-art", name: "Art", kind: "artwork" },
+        {
+          id: "prop-glow",
+          name: "Glow",
+          kind: "glow",
+          tint: "#ffffff",
+          assetId: "sh-a",
+          variantId: "sh-v",
+        },
+        { id: "reels", name: "Reels", kind: "reels" },
+      ],
+    },
+    layouts: {
+      landscape: {
+        ...scene.layouts.landscape,
+        placements: {
+          bg: scene.layouts.landscape.placements.bg!,
+          "prop-hero": scene.layouts.landscape.placements.hero!,
+          "prop-art": {
+            position: { x: 0, y: 0 },
+            scaleX: 1,
+            scaleY: 1,
+            rotation: 0,
+            visible: true,
+            opacity: 1,
+          },
+          "prop-glow": {
+            position: { x: 3, y: 4 },
+            scaleX: 1,
+            scaleY: 1,
+            rotation: 0,
+            visible: true,
+            opacity: 1,
+          },
+          reels: scene.layouts.landscape.placements.reels!,
+        },
+      },
+    },
+  });
+  const glowStage = new Container();
+  const glowParent = glowStage.addChild(new Container());
+  const glowBox = glowStage.addChild(new Container());
+  glowBox.position.set(10, 20);
+  const glowPlayer = playMotion(
+    {
+      layout: glowScene,
+      pictures,
+      shownPictures: scenePictures(glowScene, "landscape"),
+      front: () => undefined,
+      artwork: (place) =>
+        place.kind === "element" && place.id === "prop-glow"
+          ? glowBox
+          : undefined,
+      rig: () => ({
+        parent: glowParent,
+        rest: new Container(),
+        layers: [
+          {
+            kind: "artwork",
+            transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+            opacity: 1,
+            tint: "#ffffff",
+          },
+        ],
+      }),
+    },
+    readMotion({
+      schemaVersion: 1,
+      rigs: [
+        { ...makeRigFor(vLand), target: { kind: "element", id: "prop-hero" } },
+      ],
+      clips: [
+        {
+          ...moveRight40,
+          target: { kind: "element", id: "prop-hero" },
+        },
+      ],
+    }),
+  );
+  glowPlayer.play("Right40", 0, {
+    target: { kind: "element", id: "prop-hero" },
+  });
+  glowPlayer.draw(0);
+  const glowMovedX = glowBox.position.x;
+  glowPlayer.destroy();
+
   return {
     landscape: testCombo("landscape"),
     portrait: testCombo("portrait"),
     bonus: testCombo("landscape", "bonus"),
-    groupedMoved:
-      Math.abs(worldPos.x - (20 + 15)) > 1 ||
-      Math.abs(worldPos.y - (30 + 25)) > 1,
+    movedDuringGroup,
+    afterBoneOnly,
     beforeBind,
     afterBind,
     afterRestDraw,
     afterEnd,
     oldRestored,
     newRestored,
+    glowMovedX,
   };
 }
 
@@ -1256,6 +1410,11 @@ export function emptySceneAndMissingSymbol() {
     [{ ...makeRigFor(v1), target: { kind: "symbol", id: "sym.1" } }],
     new Map(),
   );
+  const elemDuplicateForSamePicture = tryTarget(
+    { kind: "element", id: "hero" },
+    [makeRigFor(v1), makeRigFor(v1)],
+    new Map([["element:hero", "v1"]]),
+  );
 
   // momentAt vs player parity for element with position and sequence with two subjects
   const elemTarget = { kind: "element", id: "hero" } as const;
@@ -1360,6 +1519,7 @@ export function emptySceneAndMissingSymbol() {
     symSingle,
     symTwoNoMap,
     symMissingInMap,
+    elemDuplicateForSamePicture,
     parityMatch:
       actualElemX !== undefined &&
       actualElemX === expectedElemX &&

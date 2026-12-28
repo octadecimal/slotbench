@@ -24,6 +24,8 @@ export type MomentOptions = {
   /** Boundaries in milliseconds relative to this clip. */
   earlier?: readonly Playing[];
   position?: ReelPosition;
+  /** Optional map from subject key to the shown variant id (from `scenePictures(...)`).
+   * Without it, a subject with one rig plays it and one with several rests. */
   pictures?: ReadonlyMap<string, string> | undefined;
 };
 
@@ -305,6 +307,8 @@ export function momentAt(
       .map((entry) =>
         "position" in entry ? entry : { ...entry, position: options.position },
       ),
+  ).filter((entry) =>
+    validTracks(entry.clip, subjectBoneIds(motion, entry.clip.target)),
   );
   if (clip.kind === "movement") {
     const current = movementStart(
@@ -333,6 +337,9 @@ export function momentAt(
   for (const entry of entries) {
     const start = blockMovement(entry, options.position);
     if (!start) continue;
+    if (!validTracks(start.clip, subjectBoneIds(motion, start.clip.target))) {
+      continue;
+    }
     movements.set(entry.id, start);
     starts.push(start);
     const key = movementKey(start);
@@ -375,22 +382,30 @@ export function momentAt(
   return result;
 }
 
+export function chooseRig(
+  rigs: readonly MotionDocument["rigs"][number][],
+  target: RigTarget,
+  pictures?: ReadonlyMap<string, string>,
+) {
+  const key = targetKey(target);
+  const candidates = rigs.filter((rig) => targetKey(rig.target) === key);
+  let matching: typeof candidates;
+  if (pictures) {
+    const variantId = pictures.get(key);
+    if (variantId === undefined) return undefined;
+    matching = candidates.filter((r) => r.variant.id === variantId);
+  } else {
+    matching = candidates;
+  }
+  return matching.length === 1 ? matching[0] : undefined;
+}
+
 function findRig(
   motion: MotionDocument,
   { clip }: MovementStart,
   pictures?: ReadonlyMap<string, string>,
 ) {
-  const key = targetKey(clip.target);
-  const rigs = motion.rigs.filter((rig) => targetKey(rig.target) === key);
-  let matching: typeof rigs;
-  if (pictures) {
-    const variantId = pictures.get(key);
-    if (variantId === undefined) return undefined;
-    matching = rigs.filter((r) => r.variant.id === variantId);
-  } else {
-    matching = rigs;
-  }
-  const rig = matching.length === 1 ? matching[0] : undefined;
+  const rig = chooseRig(motion.rigs, clip.target, pictures);
   return rig && validTracks(clip, subjectBoneIds(motion, clip.target))
     ? rig
     : undefined;

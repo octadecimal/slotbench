@@ -312,27 +312,41 @@ describe("scene and animation checks (animatica-foundation/7a)", () => {
 
   it("reports a layer that left the scene when its picture was split again", async () => {
     const scene = BuiltScene.parse(pocketFixture);
-    // Remove the foreground layer (or frame) from the scene
+    const frameEl = scene.hierarchy.elements.find(
+      (e) => e.id === "reel-frame",
+    )!;
+    expect(frameEl.kind).toBe("frame");
     scene.hierarchy.roots = scene.hierarchy.roots.filter(
-      (id) => id !== "frame",
+      (id) => id !== "reel-frame",
     );
     scene.hierarchy.elements = scene.hierarchy.elements.filter(
-      (e) => e.id !== "frame",
+      (e) => e.id !== "reel-frame",
     );
-    delete scene.layouts.landscape.placements.frame;
-    if (scene.layouts.portrait) delete scene.layouts.portrait.placements.frame;
+    if ("assetId" in frameEl) {
+      scene.variants = scene.variants.filter(
+        (v) => v.assetId !== frameEl.assetId,
+      );
+    }
+    delete scene.layouts.landscape.placements["reel-frame"];
+    if (scene.layouts.portrait)
+      delete scene.layouts.portrait.placements["reel-frame"];
     const validAfterSplit = BuiltScene.parse(scene);
+    expect(
+      validAfterSplit.hierarchy.elements.some((e) => e.id === "reel-frame"),
+    ).toBe(false);
     const v = validAfterSplit.variants[0]!;
     const motion = readMotion({
       schemaVersion: 1,
-      rigs: [makeRig({ kind: "element", id: "frame" }, v)],
-      clips: [makeMove("sway", { kind: "element", id: "frame" })],
+      rigs: [makeRig({ kind: "element", id: "reel-frame" }, v)],
+      clips: [makeMove("sway", { kind: "element", id: "reel-frame" })],
     });
     const checksum = await motionChecksum(motion);
     validAfterSplit.animation = {
       motion: checksum,
       pictures: [],
-      fitted: [{ target: { kind: "element", id: "frame" }, variant: v.id }],
+      fitted: [
+        { target: { kind: "element", id: "reel-frame" }, variant: v.id },
+      ],
     };
 
     const issues = problems(validAfterSplit, { document: motion, checksum });
@@ -711,16 +725,13 @@ describe("scene and animation checks (animatica-foundation/7a)", () => {
     const bg = scene.hierarchy.elements.find((e) => e.kind === "background")!;
     if (!("variantId" in bg)) throw new Error("Expected background variantId");
     const bgBase = scene.variants.find((v) => v.id === bg.variantId)!;
-    const bgPort = { ...bgBase, id: "bg-port" };
-    scene.variants.push(bgPort);
+    const bgOld = { ...bgBase, id: "bg-old" };
+    scene.variants.push(bgOld);
     scene.looks = [];
-    scene.layouts.portrait!.pictures = {
-      ...scene.layouts.portrait!.pictures,
-      [bg.id]: bgPort.id,
-    };
+    delete scene.layouts.portrait!.pictures;
     const motion = readMotion({
       schemaVersion: 1,
-      rigs: [makeRig({ kind: "element", id: bg.id }, bgBase)],
+      rigs: [makeRig({ kind: "element", id: bg.id }, bgOld)],
       clips: [],
     });
     const checksum = await motionChecksum(motion);
@@ -730,20 +741,27 @@ describe("scene and animation checks (animatica-foundation/7a)", () => {
       fitted: [
         {
           target: { kind: "element", id: bg.id },
-          variant: bgBase.id,
-          kept: bgPort.id,
+          variant: bgOld.id,
+          kept: bgBase.id,
         },
         {
           target: { kind: "element", id: bg.id },
-          variant: bgBase.id,
-          layout: "portrait",
+          variant: bgOld.id,
         },
       ],
     };
-    const issues = problems(scene, { document: motion, checksum });
     expect(
-      issues.map(({ code, source, path }) => [code, source, path]),
+      problems(scene, { document: motion, checksum }).map(
+        ({ code, source, path }) => [code, source, path],
+      ),
     ).toEqual([["picture-changed", "scene", ["animation", "fitted", 1]]]);
+
+    scene.animation.fitted.reverse();
+    expect(
+      problems(scene, { document: motion, checksum }).map(
+        ({ code, source, path }) => [code, source, path],
+      ),
+    ).toEqual([["picture-changed", "scene", ["animation", "fitted", 0]]]);
   });
 
   it("reports picture-kept when a portrait entry declined the new portrait picture even though an unchanged landscape entry has no kept", async () => {
@@ -1307,5 +1325,116 @@ describe("scene and animation checks (animatica-foundation/7a)", () => {
     expect(
       problems(scene, { document: m1, checksum: cs1 }).map((i) => i.code),
     ).toEqual(["picture-changed"]);
+  });
+
+  it("ignores invalid movements before choosing the active sequence block or starting a blend", () => {
+    const scene = BuiltScene.parse(wholeGameFixture);
+    const v = scene.variants[0]!;
+    const target = { kind: "element", id: "frame" } as const;
+    const rig = makeRig(target, v, [
+      { id: "body", name: "Body", joint: { x: 0, y: 0 } },
+    ]);
+    const valid = makeMove("valid", target, ["body"], [20, 0, 0, 1, 1]);
+    const invalid = makeMove(
+      "invalid",
+      target,
+      ["unknown-bone"],
+      [99, 0, 0, 1, 1],
+    );
+    const seq: Sequence = {
+      kind: "sequence",
+      id: "seq",
+      name: "seq",
+      length: 1000,
+      markers: [],
+      blocks: [
+        { id: "b1", clipId: "valid", start: 0, length: 1000 },
+        { id: "b2", clipId: "invalid", start: 200, length: 800 },
+      ],
+    };
+    const motion = readMotion({
+      schemaVersion: 1,
+      rigs: [rig],
+      clips: [valid, invalid, seq],
+    });
+    const seqMoment = momentAt(motion, seq, 350);
+    expect(seqMoment.kind).toBe("sequence");
+    if (seqMoment.kind === "sequence") {
+      expect(seqMoment.blocks).toHaveLength(1);
+      expect(seqMoment.blocks[0]?.moment.kind).toBe("movement");
+      if (seqMoment.blocks[0]?.moment.kind === "movement") {
+        expect(seqMoment.blocks[0].moment.whole.tx).toBeCloseTo(20);
+      }
+    }
+
+    // Invalid earlier clip must not start a blend into a valid movement
+    const blended = momentAt(motion, valid, 50, {
+      earlier: [{ clip: invalid, start: -50 }],
+    });
+    expect(blended?.whole.tx).toBeCloseTo(20);
+  });
+
+  it("reports missing-layout and missing-look even when the fitted entry's target is missing", async () => {
+    const scene = cleanBaseScene();
+    delete scene.layouts.portrait;
+    const motion = readMotion({ schemaVersion: 1, rigs: [], clips: [] });
+    const checksum = await motionChecksum(motion);
+    scene.animation = {
+      motion: checksum,
+      pictures: [],
+      fitted: [
+        {
+          target: { kind: "element", id: "gone-element" },
+          layout: "portrait",
+          look: "gone-look",
+          variant: "v1",
+        },
+      ],
+    };
+    expect(
+      problems(scene, { document: motion, checksum }).map((i) => [
+        i.code,
+        i.source,
+        i.path,
+      ]),
+    ).toEqual([
+      ["missing-layout", "scene", ["animation", "fitted", 0, "layout"]],
+      ["missing-look", "scene", ["animation", "fitted", 0, "look"]],
+      ["missing-element", "scene", ["animation", "fitted", 0, "target", "id"]],
+    ]);
+  });
+
+  it("falls back to a kept decision on another view when no entry exists for the view showing the new picture", async () => {
+    const scene = cleanBaseScene();
+    const prop = scene.hierarchy.elements.find((e) => e.kind === "prop")!;
+    if (!("variantId" in prop)) throw new Error("Expected prop variantId");
+    const vLand = scene.variants.find((v) => v.id === prop.variantId)!;
+    const vPortNew = { ...vLand, id: "prop-port-new" };
+    scene.variants.push(vPortNew);
+    scene.layouts.portrait!.pictures = { [prop.id]: vPortNew.id };
+    const motion = readMotion({
+      schemaVersion: 1,
+      rigs: [makeRig({ kind: "element", id: prop.id }, vLand)],
+      clips: [],
+    });
+    const checksum = await motionChecksum(motion);
+    scene.animation = {
+      motion: checksum,
+      pictures: [],
+      fitted: [
+        {
+          target: { kind: "element", id: prop.id },
+          variant: vLand.id,
+          kept: vPortNew.id,
+        },
+      ],
+    };
+    expect(
+      problems(scene, { document: motion, checksum }).map((i) => [
+        i.code,
+        i.source,
+        i.path,
+      ]),
+    ).toEqual([["picture-kept", "scene", ["animation", "fitted", 0]]]);
   });
 });

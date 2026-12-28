@@ -5,6 +5,7 @@ import type { Clip } from "../clip.js";
 import type { MotionDocument } from "../document.js";
 import {
   blendMs,
+  chooseRig,
   clipIndex,
   drawMovement,
   leafAt,
@@ -28,7 +29,8 @@ import { createRigDrawing, type RigLayer } from "./rig-drawing.js";
 export type MotionScene = {
   layout: BuiltScene;
   pictures: ReadonlyMap<string, Texture>;
-  /** Optional map from subject key to the shown variant id.
+  /** Optional map from subject key to the shown variant id (from `scenePictures(...)`).
+   * Without it, a subject with one rig plays it and one with several rests.
    * Slice 12 will pass kept prop variants here so a kept prop shows its earlier picture. */
   shownPictures?: ReadonlyMap<string, string> | undefined;
   /** Active layout and look for placing effects and frame sheets. */
@@ -82,13 +84,13 @@ type Started = {
 };
 type Follower = {
   container: Container;
+  rigParent: Container;
+  layerMatrix: Matrix;
   originalLocal: Matrix;
   origPos: { x: number; y: number };
   origScale: { x: number; y: number };
   origRotation: number;
   origSkew: { x: number; y: number };
-  pInvC: Matrix;
-  cInvP: Matrix;
   active: boolean;
 };
 type RigView = {
@@ -152,17 +154,7 @@ export function playMotion(
   let clips = clipIndex(motion);
 
   function rigForTarget(target: RigTarget) {
-    const key = targetKey(target);
-    const candidates = motion.rigs.filter((r) => targetKey(r.target) === key);
-    let matching: typeof candidates;
-    if (scene.shownPictures) {
-      const variantId = scene.shownPictures.get(key);
-      if (variantId === undefined) return undefined;
-      matching = candidates.filter((r) => r.variant.id === variantId);
-    } else {
-      matching = candidates;
-    }
-    return matching.length === 1 ? matching[0] : undefined;
+    return chooseRig(motion.rigs, target, scene.shownPictures);
   }
 
   function collectFollowers(
@@ -198,21 +190,15 @@ export function playMotion(
       const container = scene.artwork({ kind: "element", id: el.id });
       if (!container) continue;
       container.updateLocalTransform();
-      const originalLocal = container.localTransform.clone();
-      const anc = container.parent
-        ? commonAncestor(rigParent, container.parent)
-        : null;
-      const cMat = matrixToAncestor(rigParent, anc).append(layerMatrix);
-      const pMat = matrixToAncestor(container.parent, anc);
       result.push({
         container,
-        originalLocal,
+        rigParent,
+        layerMatrix,
+        originalLocal: container.localTransform.clone(),
         origPos: { x: container.position.x, y: container.position.y },
         origScale: { x: container.scale.x, y: container.scale.y },
         origRotation: container.rotation,
         origSkew: { x: container.skew.x, y: container.skew.y },
-        pInvC: pMat.clone().invert().append(cMat),
-        cInvP: cMat.clone().invert().append(pMat),
         active: false,
       });
     }
@@ -258,25 +244,36 @@ export function playMotion(
       const chosen = rigForTarget(rig.target);
       if (!chosen) continue;
       const view = bind(chosen);
-      if (view) showRig(view, drawMovement(chosen, [], 0), false);
+      if (view) showRig(view, drawMovement(chosen, [], 0));
     }
   }
 
-  function showRig(
-    view: RigView,
-    moment: MovementMoment | undefined,
-    playing = false,
-  ) {
+  function isIdentity({ a, b, c, d, tx, ty }: MovementMoment["whole"]) {
+    return a === 1 && b === 0 && c === 0 && d === 1 && tx === 0 && ty === 0;
+  }
+
+  function showRig(view: RigView, moment: MovementMoment | undefined) {
     view.rest.renderable = !moment && view.renderable;
     view.drawing.draw(moment);
+    const moveWhole = moment !== undefined && !isIdentity(moment.whole);
     for (const follower of view.followers) {
-      if (moment && playing) {
+      if (moveWhole) {
         const { a, b, c, d, tx, ty } = moment.whole;
         const whole = new Matrix(a, b, c, d, tx, ty);
-        const next = follower.pInvC
+        const anc = follower.container.parent
+          ? commonAncestor(follower.rigParent, follower.container.parent)
+          : null;
+        const cMat = matrixToAncestor(follower.rigParent, anc).append(
+          follower.layerMatrix,
+        );
+        const pMat = matrixToAncestor(follower.container.parent, anc);
+        const next = pMat
           .clone()
+          .invert()
+          .append(cMat)
           .append(whole)
-          .append(follower.cInvP)
+          .append(cMat.clone().invert())
+          .append(pMat)
           .append(follower.originalLocal);
         follower.container.setFromMatrix(next);
         follower.active = true;
@@ -338,16 +335,7 @@ export function playMotion(
         position,
         subjectBoneIds(motion, rig.target),
       );
-      const playing = starts.some(
-        (s) =>
-          targetKey(s.clip.target) === targetKey(rig.target) &&
-          (rig.target.kind === "element" ||
-            (s.position?.column === position?.column &&
-              s.position?.row === position?.row)) &&
-          s.start <= time &&
-          time < s.end,
-      );
-      showRig(view, moment, playing);
+      showRig(view, moment);
       if (moment && place && drawing.artwork)
         animated.set(place, drawing.artwork);
     }

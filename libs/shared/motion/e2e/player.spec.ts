@@ -189,7 +189,9 @@ test("moves an own-picture shadow with the whole piece without bending and match
     expect(combo.deltaY).toBeCloseTo(-10);
     expect(combo.unbentA).toBeCloseTo(1);
   }
-  expect(result.groupedMoved).toBe(true);
+  expect(result.movedDuringGroup.x).toBeCloseTo(15);
+  expect(result.movedDuringGroup.y).toBeCloseTo(25 + 80);
+  expect(result.afterBoneOnly).toEqual(result.beforeBind);
   expect(result.afterBind).toEqual(result.beforeBind);
   expect(result.afterRestDraw).toEqual(result.beforeBind);
   expect(result.afterEnd).toEqual(result.beforeBind);
@@ -203,6 +205,7 @@ test("moves an own-picture shadow with the whole piece without bending and match
     kx: 0,
     ky: 0,
   });
+  expect(result.glowMovedX).toBeCloseTo(50);
 });
 
 test("places effects in portrait and look views", async ({ page }) => {
@@ -224,6 +227,10 @@ test("plays an empty dummy scene, rests an unknown symbol, and matches momentAt 
   expect(result.symSingle).toEqual({ bound: "v1", restVisible: false });
   expect(result.symTwoNoMap).toEqual({ bound: undefined, restVisible: true });
   expect(result.symMissingInMap).toEqual({
+    bound: undefined,
+    restVisible: true,
+  });
+  expect(result.elemDuplicateForSamePicture).toEqual({
     bound: undefined,
     restVisible: true,
   });

@@ -134,6 +134,16 @@ export function problems(
       if (list) list.push({ index, entry });
       else fittedByTarget.set(tKey, [{ index, entry }]);
 
+      if (entry.layout === "portrait" && !scene.layouts.portrait) {
+        add("missing-layout", "scene", "animation", "fitted", index, "layout");
+      }
+      if (
+        entry.look !== undefined &&
+        !scene.looks?.some((l) => l.id === entry.look)
+      ) {
+        add("missing-look", "scene", "animation", "fitted", index, "look");
+      }
+
       if (entry.target.kind === "element") {
         if (!elements?.has(entry.target.id)) {
           add(
@@ -160,16 +170,6 @@ export function problems(
         continue;
       }
       validTargets.add(tKey);
-
-      if (entry.layout === "portrait" && !scene.layouts.portrait) {
-        add("missing-layout", "scene", "animation", "fitted", index, "layout");
-      }
-      if (
-        entry.look !== undefined &&
-        !scene.looks?.some((l) => l.id === entry.look)
-      ) {
-        add("missing-look", "scene", "animation", "fitted", index, "look");
-      }
     }
   }
 
