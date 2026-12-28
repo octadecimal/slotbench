@@ -29,7 +29,9 @@ test("the scene without its game looks as Scenaria draws it", async ({
   const gamePixel = await colorsAt(page, [[20, 20]]);
 
   await page.route(
-    (url) => url.pathname.startsWith("/images/"),
+    (url) =>
+      url.pathname.startsWith("/images/") ||
+      url.pathname.includes("/pocket-lines/assets/"),
     (route) => route.abort(),
   );
   await page.goto("/e2e/pages/scene.html");

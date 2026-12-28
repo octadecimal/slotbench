@@ -1,6 +1,6 @@
-import { readFileSync } from "node:fs";
 import { expect, test as base, type Page } from "@playwright/test";
 import { BuiltScene } from "@slotbench/scene";
+import pocketTable from "mechanaria-pocket-lines/scene/scene.json" with { type: "json" };
 import { compare } from "./pictures.ts";
 import { createServer } from "./server.ts";
 import { holdTime } from "./time.ts";
@@ -127,17 +127,7 @@ test("Pocket Lines plays at its upright button positions, even when the backdrop
   server,
 }) => {
   await server.start({ rounds: "loss,win" });
-  const scene = BuiltScene.parse(
-    JSON.parse(
-      readFileSync(
-        new URL(
-          "../../../../libs/shared/scene/fixtures/pocket-table.json",
-          import.meta.url,
-        ),
-        "utf8",
-      ),
-    ),
-  );
+  const scene = BuiltScene.parse(pocketTable);
   const portrait = structuredClone(scene.layouts.landscape);
   portrait.size.height = 1800;
   portrait.safeArea.height = 1200;
@@ -146,7 +136,7 @@ test("Pocket Lines plays at its upright button positions, even when the backdrop
   portrait.placements["bet-plus"]!.position.x = 1070;
   scene.layouts.portrait = portrait;
   // Replace only the scene document delivered to the real game.
-  await page.route("**/fixtures/pocket-table.json*", (route) =>
+  await page.route("**/pocket-lines/scene/scene.json*", (route) =>
     route.fulfill({
       contentType: "text/javascript",
       body: `export default ${JSON.stringify(scene)};`,
