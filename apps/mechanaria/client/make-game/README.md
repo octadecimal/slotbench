@@ -5,161 +5,29 @@ A folder of finished pictures is described by `pictures.json` in that folder. Bu
 ```sh
 corepack pnpm exec nx run shared-scene:build
 node apps/mechanaria/client/make-game/check-pictures.ts <folder>
+node apps/mechanaria/client/make-game/make-game.ts <pictures-folder> <game-folder>
+```
+
+The maker checks the opening against the frame, fits the reels and controls in
+both layouts, and writes the scene, game document, assets and Sample Six math.
+Use an empty folder outside Git. Rerunning the command replaces the output
+listed in that folder's `made.json`. The Sample Six folder in this checkout is
+the one in-repository destination. Its existing math and library files stay in
+place.
+
+To regenerate Sample Six from the repository root:
+
+```sh
+node apps/mechanaria/client/make-game/sample-pictures.ts libs/mechanaria/games/sample-six/pictures
+node apps/mechanaria/client/make-game/make-game.ts libs/mechanaria/games/sample-six/pictures libs/mechanaria/games/sample-six
+node apps/mechanaria/client/make-game/capture.ts libs/mechanaria/games/sample-six <captures-folder>
 ```
 
 ## Example
 
-```json
-{
-  "version": 1,
-  "title": "Sample Six",
-  "symbols": {
-    "low-1": { "picture": "symbols/low-1.png" },
-    "low-2": { "picture": "symbols/low-2.png", "scale": 0.9 },
-    "low-3": { "picture": "symbols/low-3.png", "scale": 1.1 },
-    "high-1": { "picture": "symbols/high-1.png" },
-    "high-2": { "picture": "symbols/high-2.png" },
-    "top": { "picture": "symbols/top.png", "scale": 1.2 }
-  },
-  "landscape": {
-    "size": { "width": 1152, "height": 672 },
-    "safeArea": { "x": 40, "y": 0, "width": 1072, "height": 672 },
-    "background": "landscape/plate.png",
-    "secondBackground": "landscape/plate-night.png",
-    "reels": {
-      "opening": "landscape/opening.png",
-      "cells": { "x": 300.5, "y": 120, "width": 560, "height": 400 },
-      "board": {
-        "picture": "landscape/empty-reels.png",
-        "x": 292,
-        "y": 112,
-        "width": 576,
-        "height": 416
-      },
-      "frame": {
-        "picture": "landscape/frame.png",
-        "x": 0,
-        "y": 0,
-        "width": 1152,
-        "height": 672
-      },
-      "shadow": {
-        "picture": "landscape/lip-shadow.png",
-        "x": 0,
-        "y": 0,
-        "width": 1152,
-        "height": 672
-      }
-    },
-    "pieces": [
-      {
-        "id": "tree",
-        "picture": "landscape/tree.png",
-        "x": 900,
-        "y": 60,
-        "width": 240,
-        "height": 600,
-        "stands": "behind",
-        "shadow": {
-          "picture": "landscape/tree-shadow.png",
-          "x": 910,
-          "y": 580,
-          "width": 220,
-          "height": 80
-        }
-      },
-      {
-        "id": "figure",
-        "picture": "landscape/figure.png",
-        "x": 20,
-        "y": 250,
-        "width": 220,
-        "height": 400,
-        "stands": "in front"
-      }
-    ],
-    "logo": {
-      "picture": "landscape/logo.png",
-      "x": 400,
-      "y": 10,
-      "width": 350,
-      "height": 90
-    },
-    "winPose": {
-      "insteadOf": "figure",
-      "picture": "landscape/figure-cheers.png",
-      "x": 10,
-      "y": 230,
-      "width": 240,
-      "height": 420,
-      "shadow": {
-        "picture": "landscape/figure-cheers-shadow.png",
-        "x": 20,
-        "y": 610,
-        "width": 220,
-        "height": 40
-      }
-    }
-  },
-  "portrait": {
-    "size": { "width": 672, "height": 1152 },
-    "safeArea": { "x": 0, "y": 40, "width": 672, "height": 1072 },
-    "background": "portrait/plate.png",
-    "secondBackground": "portrait/plate-night.png",
-    "reels": {
-      "opening": "portrait/opening.png",
-      "cells": { "x": 56, "y": 320, "width": 560, "height": 400 },
-      "board": {
-        "picture": "portrait/empty-reels.png",
-        "x": 48,
-        "y": 312,
-        "width": 576,
-        "height": 416
-      },
-      "frame": {
-        "picture": "portrait/frame.png",
-        "x": 0,
-        "y": 0,
-        "width": 672,
-        "height": 1152
-      },
-      "shadow": {
-        "picture": "portrait/lip-shadow.png",
-        "x": 0,
-        "y": 0,
-        "width": 672,
-        "height": 1152
-      }
-    },
-    "pieces": [
-      {
-        "id": "figure",
-        "picture": "portrait/figure.png",
-        "x": 20,
-        "y": 720,
-        "width": 180,
-        "height": 340,
-        "stands": "in front"
-      }
-    ],
-    "logo": {
-      "picture": "portrait/logo.png",
-      "x": 161,
-      "y": 60,
-      "width": 350,
-      "height": 90
-    },
-    "winPose": {
-      "insteadOf": "figure",
-      "picture": "portrait/figure-cheers.png",
-      "x": 10,
-      "y": 700,
-      "width": 200,
-      "height": 360
-    }
-  }
-}
-```
+The [Sample Six picture list](../../../../libs/mechanaria/games/sample-six/pictures/pictures.json) is a complete working example.
+
+If a run leaves a lock, remove it only after confirming the maker has stopped. If restoration fails, the error names the backup folder.
 
 ## Fields
 
