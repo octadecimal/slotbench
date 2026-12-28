@@ -1879,6 +1879,7 @@ export async function runColdBenchmark(args: {
   modelSettings: ModelSettings;
   stateDir: string;
   way?: GenerationWay;
+  stopFile?: string;
   startLlamaServer: () => Promise<void>;
   stopLlamaServer: () => Promise<void>;
   queryGpuMemoryUsedMb?: () => Promise<number | null>;
@@ -1888,7 +1889,16 @@ export async function runColdBenchmark(args: {
 }): Promise<ColdBenchmarkResult> {
   const now = args.now ?? Date.now;
   const way = args.way ?? "direct";
+  const stopFile = args.stopFile ?? DEFAULT_STOP_FILE;
   const queryMem = args.queryGpuMemoryUsedMb ?? defaultQueryGpuMemoryUsedMb;
+  if (
+    existsSync(join(args.stateDir, "results.jsonl")) ||
+    existsSync(join(args.stateDir, "cold-benchmark.json"))
+  ) {
+    throw new Error(
+      `Cold benchmark folder already has answers: ${args.stateDir}`,
+    );
+  }
   mkdirSync(args.stateDir, { recursive: true });
   const vramLogPath = join(args.stateDir, "nvidia-smi-vram.jsonl");
   writeFileSync(vramLogPath, "", "utf8");
@@ -1909,7 +1919,38 @@ export async function runColdBenchmark(args: {
   }, 1000);
 
   try {
+    const freeComfyStrict = async () => {
+      const freeRes = await fetch(`${args.comfyUrl}/free`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(15_000),
+        body: JSON.stringify({ unload_models: true, free_memory: true }),
+      });
+      if (!freeRes.ok) {
+        throw new Error(`ComfyUI /free failed: HTTP ${freeRes.status}`);
+      }
+      const vramDeadline = Date.now() + 60_000;
+      const vramStart = now();
+      let freed = false;
+      while (Date.now() < vramDeadline) {
+        const usedMb = await queryMem();
+        if (usedMb !== null && usedMb < 3500) {
+          freed = true;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      const waitMs = now() - vramStart;
+      if (!freed) {
+        throw new Error(
+          `GPU memory did not drop below 3500 MiB within 60 s after ComfyUI /free`,
+        );
+      }
+      return waitMs;
+    };
+
     // a) Check ComfyUI queue is empty and warm ComfyUI with one small picture job (flux1-dev-fp8.safetensors, 300 s first load).
+    if (isStopRequested(stopFile)) throw new CardStopError(stopFile);
     const qRes = await fetch(`${args.comfyUrl}/queue`, {
       signal: AbortSignal.timeout(5000),
     });
@@ -1927,7 +1968,16 @@ export async function runColdBenchmark(args: {
     }
 
     const checkpoint = args.comfyCheckpoint ?? "flux1-dev-fp8.safetensors";
-    await queueAndWaitComfyJob(args.comfyUrl, checkpoint, 300_000);
+    try {
+      await queueAndWaitComfyJob(args.comfyUrl, checkpoint, 300_000);
+    } catch (err) {
+      try {
+        await freeComfyStrict();
+      } catch {
+        // preserve original job error
+      }
+      throw err;
+    }
 
     // b) Start the clock when the ComfyUI job finishes.
     const t1 = now();
@@ -1936,34 +1986,9 @@ export async function runColdBenchmark(args: {
     let batchRecords: CaseRecord[];
     try {
       // c) POST /free, wait until nvidia-smi shows < 3,500 MiB (max 60 s), start llama-server, run batch of 4.
-      const freeRes = await fetch(`${args.comfyUrl}/free`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: AbortSignal.timeout(15_000),
-        body: JSON.stringify({ unload_models: true, free_memory: true }),
-      });
-      if (!freeRes.ok) {
-        throw new Error(`ComfyUI /free failed: HTTP ${freeRes.status}`);
-      }
+      vramWaitMs = await freeComfyStrict();
 
-      const vramDeadline = Date.now() + 60_000;
-      const vramStart = now();
-      let freed = false;
-      while (Date.now() < vramDeadline) {
-        const usedMb = await queryMem();
-        if (usedMb !== null && usedMb < 3500) {
-          freed = true;
-          break;
-        }
-        await new Promise((r) => setTimeout(r, 500));
-      }
-      vramWaitMs = now() - vramStart;
-      if (!freed) {
-        throw new Error(
-          `GPU memory did not drop below 3500 MiB within 60 s after ComfyUI /free`,
-        );
-      }
-
+      if (isStopRequested(stopFile)) throw new CardStopError(stopFile);
       await args.startLlamaServer();
       const provider = await createLlamaProvider({
         modelId: args.modelId,
@@ -2039,6 +2064,7 @@ export async function runColdBenchmark(args: {
     }
 
     // Other way: stop llama-server, start clock, queue the same small picture job, stop when done.
+    if (isStopRequested(stopFile)) throw new CardStopError(stopFile);
     const t2 = now();
     await queueAndWaitComfyJob(args.comfyUrl, checkpoint);
     const comfyColdMs = now() - t2;
@@ -2091,12 +2117,14 @@ export async function runHandoverBenchmark(args: {
   comfyUrl: string;
   comfyCheckpoint?: string;
   stateDir: string;
+  stopFile?: string;
   startLlamaServer: () => Promise<void>;
   stopLlamaServer: () => Promise<void>;
   queryGpuMemoryUsedMb?: () => Promise<number | null>;
   now?: () => number;
 }): Promise<HandoverBenchmarkResult> {
   const now = args.now ?? Date.now;
+  const stopFile = args.stopFile ?? DEFAULT_STOP_FILE;
   const queryMem = args.queryGpuMemoryUsedMb ?? defaultQueryGpuMemoryUsedMb;
   const checkpoint = args.comfyCheckpoint ?? "flux1-dev-fp8.safetensors";
   mkdirSync(args.stateDir, { recursive: true });
@@ -2125,25 +2153,34 @@ export async function runHandoverBenchmark(args: {
   }, 1000);
 
   const freeComfy = async () => {
-    try {
-      await fetch(`${args.comfyUrl}/free`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: AbortSignal.timeout(15_000),
-        body: JSON.stringify({ unload_models: true, free_memory: true }),
-      });
-    } catch {
-      // best effort cleanup
+    const freeRes = await fetch(`${args.comfyUrl}/free`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(15_000),
+      body: JSON.stringify({ unload_models: true, free_memory: true }),
+    });
+    if (!freeRes.ok) {
+      throw new Error(`ComfyUI /free failed: HTTP ${freeRes.status}`);
     }
     const deadline = Date.now() + 60_000;
+    let freed = false;
     while (Date.now() < deadline) {
       const m = await queryMem();
-      if (m !== null && m < 3500) break;
+      if (m !== null && m < 3500) {
+        freed = true;
+        break;
+      }
       await new Promise((r) => setTimeout(r, 500));
+    }
+    if (!freed) {
+      throw new Error(
+        "GPU memory did not drop below 3500 MiB within 60 s after ComfyUI /free",
+      );
     }
   };
 
   try {
+    if (isStopRequested(stopFile)) throw new CardStopError(stopFile);
     // Ensure queue starts empty
     const qRes = await fetch(`${args.comfyUrl}/queue`, {
       signal: AbortSignal.timeout(5000),
@@ -2162,6 +2199,7 @@ export async function runHandoverBenchmark(args: {
     }
 
     // Baseline: single 256x256 ComfyUI job alone
+    if (isStopRequested(stopFile)) throw new CardStopError(stopFile);
     stepPeakVram = await sampleVram();
     const tBase = now();
     try {
@@ -2172,32 +2210,13 @@ export async function runHandoverBenchmark(args: {
     const baselineJobMs = now() - tBase;
     const baselinePeakVramMb = stepPeakVram;
 
-    // Case (a): stand-in job is already in ComfyUI's queue when we want the card
+    // Case (a): stand-in job is already in ComfyUI's queue when we want the card (same workflow + clock + checks job result)
+    if (isStopRequested(stopFile)) throw new CardStopError(stopFile);
     stepPeakVram = await sampleVram();
     const tA = now();
     try {
-      await postComfyJob(args.comfyUrl, checkpoint);
-      const deadline = Date.now() + 300_000;
-      while (Date.now() < deadline) {
-        const curQRes = await fetch(`${args.comfyUrl}/queue`, {
-          signal: AbortSignal.timeout(5000),
-        });
-        if (curQRes.ok) {
-          const curQ = z
-            .object({
-              queue_running: z.array(z.unknown()),
-              queue_pending: z.array(z.unknown()),
-            })
-            .parse(await curQRes.json());
-          if (
-            curQ.queue_running.length === 0 &&
-            curQ.queue_pending.length === 0
-          ) {
-            break;
-          }
-        }
-        await new Promise((r) => setTimeout(r, 250));
-      }
+      const pidA = await postComfyJob(args.comfyUrl, checkpoint);
+      await waitComfyPrompt(args.comfyUrl, pidA, 300_000);
     } finally {
       await freeComfy();
     }
@@ -2205,6 +2224,7 @@ export async function runHandoverBenchmark(args: {
     const caseAPeakVramMb = stepPeakVram;
 
     // Case (b): job arrives while 35B is loaded and idle
+    if (isStopRequested(stopFile)) throw new CardStopError(stopFile);
     let caseBJobMs = 0;
     let caseBPassed = false;
     let caseBError: string | null = null;
@@ -2213,6 +2233,7 @@ export async function runHandoverBenchmark(args: {
     try {
       await args.startLlamaServer();
       caseBIdleLlamaVramMb = await sampleVram();
+      if (isStopRequested(stopFile)) throw new CardStopError(stopFile);
       const tB = now();
       try {
         await queueAndWaitComfyJob(args.comfyUrl, checkpoint, 300_000);

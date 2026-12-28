@@ -16,6 +16,7 @@
     "@slotbench/lint": "workspace:*",
     "@types/node": "24.19.5",
     "eslint": "10.17.0",
+    "playwright": "1.66.1",
     "prettier": "3.10.3",
     "typescript": "6.0.3",
     "typescript-eslint": "8.75.0",

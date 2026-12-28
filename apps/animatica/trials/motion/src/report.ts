@@ -222,6 +222,10 @@ export function buildFixedReport(options: {
       for (const cd of coldDirs) {
         const coldPath = join(modelDir, cd, "cold-benchmark.json");
         if (!existsSync(coldPath)) continue;
+        const coldRecs = readJsonlRecords(join(modelDir, cd, "results.jsonl"));
+        if (coldRecs.filter((r) => r.taskKind === "generate").length !== 4) {
+          continue;
+        }
         const parsed = z
           .object({
             llamaColdMs: z.number().optional(),
@@ -789,12 +793,26 @@ if (
         type: "string",
         default: "apps/animatica/trials/motion/runs/warmup-2",
       },
+      "pair-judgments-dir": { type: "string" },
+      "judge-answers": { type: "string" },
       format: { type: "string", default: "markdown" },
     },
   });
+  const pairJudgmentFiles: Record<string, string> = {};
+  if (values["pair-judgments-dir"]) {
+    const pjDir = resolve(values["pair-judgments-dir"]);
+    for (const m of ["Qwen3.5-2B", "Qwen3-VL-8B-Instruct", "Qwen4-35B-A3B"]) {
+      const p = join(pjDir, `pair-judgments-${m}.json`);
+      if (existsSync(p)) pairJudgmentFiles[m] = p;
+    }
+  }
   const rep = buildFixedReport({
     fixedDir: resolve(values["fixed-dir"]),
     warmupDir: resolve(values["warmup-dir"]),
+    ...(Object.keys(pairJudgmentFiles).length > 0 ? { pairJudgmentFiles } : {}),
+    ...(values["judge-answers"]
+      ? { judgeAnswersPath: resolve(values["judge-answers"]) }
+      : {}),
   });
   if (values.format === "json") {
     console.log(JSON.stringify(rep, null, 2));

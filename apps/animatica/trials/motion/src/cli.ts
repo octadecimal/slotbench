@@ -394,6 +394,7 @@ try {
           ? { comfyCheckpoint: values["comfy-checkpoint"] }
           : {}),
         stateDir: values["state-dir"],
+        stopFile,
         startLlamaServer: startServer,
         stopLlamaServer: stopServer,
         queryGpuMemoryUsedMb: queryGpuMem,
@@ -422,6 +423,7 @@ try {
         modelSettings,
         stateDir: values["state-dir"],
         ...(coldWay ? { way: coldWay } : {}),
+        stopFile,
         startLlamaServer: startServer,
         stopLlamaServer: stopServer,
         queryGpuMemoryUsedMb: queryGpuMem,

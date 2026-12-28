@@ -1041,7 +1041,7 @@ const INDEX_HTML = `<!doctype html>
       <h1>Motion check</h1>
       <p>Judge the movement, not the drawing. Bends are normal because the figures aren't cut into parts yet.</p>
       <p id="start-estimate"></p>
-      <p>Every tap is saved right away, and you can stop at any time.</p>
+      <p>Each answer is saved when you go on, and you can stop at any time.</p>
       <button id="btn-start" class="next-full-btn" type="button">Start</button>
     </div>
 
@@ -1062,6 +1062,8 @@ const INDEX_HTML = `<!doctype html>
 
       <p class="judge-hint">Which would you keep after a small adjustment? Tap all that fit.</p>
 
+      <div id="saving-status" class="notice" style="display:none;background:#e8f1ff;border-color:#9ec5fe;color:#0b49ad;">Saving…</div>
+      <div id="draft-badge" class="notice" style="display:none;">Not saved yet</div>
       <div id="save-error" class="notice" style="display:none;background:#fef3f2;border-color:#fecdca;color:#b42318;">
         <span id="save-error-text"></span>
         <button id="btn-retry-save" class="nav-btn" type="button" style="margin-left:8px;">Try again</button>
@@ -1361,9 +1363,26 @@ export async function startJudgeServer(options: {
                 .max(20),
             })
             .parse(JSON.parse(Buffer.concat(chunks).toString("utf8")));
-          if (!SUBJECTS.some((s) => s.id === parsed.subjectId)) {
+          const subj = SUBJECTS.find((s) => s.id === parsed.subjectId);
+          if (!subj) {
             res.writeHead(404, { "Content-Type": "application/json" });
             res.end(JSON.stringify({ error: "Unknown subjectId" }));
+            return;
+          }
+          const expectedIds = new Set(subj.markedJoints.map((j) => j.id));
+          const gotIds = new Set(parsed.markedJoints.map((j) => j.id));
+          if (
+            gotIds.size !== parsed.markedJoints.length ||
+            gotIds.size !== expectedIds.size ||
+            [...gotIds].some((id) => !expectedIds.has(id))
+          ) {
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(
+              JSON.stringify({
+                error:
+                  "Joints list must match the subject's exact joint IDs with no missing, unknown, or duplicate IDs",
+              }),
+            );
             return;
           }
           const overrides = loadTab2();

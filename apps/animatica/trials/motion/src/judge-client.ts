@@ -1,3 +1,5 @@
+import { z } from "zod";
+import type { Movement, Rig } from "@slotbench/motion";
 import { mountVersionPlayer, type ActivePlayer } from "./player-mount.js";
 
 type VersionItem = {
@@ -34,6 +36,11 @@ type CasesResponse = {
   answers: Record<string, SavedAnswer>;
 };
 
+type Draft = {
+  keptSlots: string[];
+  baseRevision: number;
+};
+
 type Tab2Subject = {
   id: string;
   name: string;
@@ -49,8 +56,18 @@ type Tab2Pair = {
   listedChanges: string[];
 };
 
-import { z } from "zod";
-import type { Movement, Rig } from "@slotbench/motion";
+const DraftSchema = z.object({
+  keptSlots: z.array(z.string()),
+  baseRevision: z.number().int().min(0),
+});
+
+const SavedAnswerSchema = z.object({
+  itemId: z.string(),
+  keptSlots: z.array(z.string()),
+  none: z.boolean(),
+  revision: z.number(),
+  updatedAt: z.string(),
+});
 
 let casesData: CasesResponse | null = null;
 let currentRoundIndex = 0;
@@ -61,23 +78,57 @@ let pausedElapsedMs = 0;
 let rafId: number | null = null;
 let activePlayers: ActivePlayer[] = [];
 let tab2Loaded = false;
-let saveQueue: Promise<void> = Promise.resolve();
-const pendingChoices = new Map<
-  string,
-  { keptSlots: string[]; none: boolean }
->();
-let lastFailedSave: {
-  itemId: string;
-  keptSlots: string[];
-  none: boolean;
-} | null = null;
-const itemEpochs = new Map<string, number>();
-const itemTailQueues = new Map<string, Promise<void>>();
-const itemInFlightCount = new Map<string, number>();
-let stepInFlight = false;
+let saving = false;
+let pendingRetryKind: "next" | "none" | "finish" | null = null;
+
+function draftKey(itemId: string): string {
+  return `judge-draft:${itemId}`;
+}
+
+function loadDraft(itemId: string): Draft | null {
+  try {
+    const raw = localStorage.getItem(draftKey(itemId));
+    if (!raw) return null;
+    return DraftSchema.parse(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+function saveDraft(itemId: string, draft: Draft) {
+  try {
+    localStorage.setItem(draftKey(itemId), JSON.stringify(draft));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function clearDraft(itemId: string) {
+  try {
+    localStorage.removeItem(draftKey(itemId));
+  } catch {
+    // ignore
+  }
+}
 
 function isJudged(ans: SavedAnswer | undefined): boolean {
   return Boolean(ans && (ans.none || ans.keptSlots.length > 0));
+}
+
+function isItemDone(itemId: string): boolean {
+  if (loadDraft(itemId) !== null) return false;
+  return isJudged(casesData?.answers[itemId]);
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
 }
 
 function showSaveError(msg: string | null, retryable = true) {
@@ -96,15 +147,32 @@ function showSaveError(msg: string | null, retryable = true) {
   box.style.display = "block";
 }
 
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className?: string,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
+function setLocked(locked: boolean) {
+  saving = locked;
+  const statusEl = document.getElementById("saving-status");
+  if (statusEl) {
+    statusEl.style.display = locked ? "block" : "none";
+  }
+  const ids = [
+    "btn-none",
+    "btn-next",
+    "btn-prev",
+    "btn-round-1",
+    "btn-round-2",
+    "tab-judge",
+    "tab-optional",
+    "btn-another-round",
+    "btn-retry-save",
+  ];
+  for (const id of ids) {
+    const btn = document.getElementById(id);
+    if (btn instanceof HTMLButtonElement) btn.disabled = locked;
+  }
+  document
+    .querySelectorAll<HTMLButtonElement>("button[data-slot]")
+    .forEach((b) => {
+      b.disabled = locked;
+    });
 }
 
 function destroyActivePlayers() {
@@ -146,133 +214,6 @@ function startAnimationLoop() {
   }
 }
 
-async function performSaveJudgment(
-  itemId: string,
-  keptSlots: string[],
-  none: boolean,
-  epochAtEnqueue: number,
-): Promise<boolean> {
-  if (!casesData) return false;
-  if ((itemEpochs.get(itemId) ?? 0) !== epochAtEnqueue) {
-    return false;
-  }
-  const expectedRevision = casesData.answers[itemId]?.revision ?? 0;
-  try {
-    const res = await fetch("/api/judge", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ itemId, keptSlots, none, expectedRevision }),
-    });
-    if (res.status === 409) {
-      const conflict = z
-        .object({
-          error: z.string(),
-          current: z
-            .object({
-              itemId: z.string(),
-              keptSlots: z.array(z.string()),
-              none: z.boolean(),
-              revision: z.number(),
-              updatedAt: z.string(),
-            })
-            .nullable(),
-        })
-        .parse(await res.json());
-      // Drop all waiting saves of this item
-      itemEpochs.set(itemId, (itemEpochs.get(itemId) ?? 0) + 1);
-      if (conflict.current) {
-        casesData.answers[itemId] = conflict.current;
-      } else {
-        delete casesData.answers[itemId];
-      }
-      pendingChoices.delete(itemId);
-      if (lastFailedSave?.itemId === itemId) lastFailedSave = null;
-      showSaveError(
-        "Saved from another window — showing the latest answer.",
-        false,
-      );
-      renderCurrentCaseControls();
-      return false;
-    }
-    if (!res.ok) {
-      lastFailedSave = { itemId, keptSlots, none };
-      showSaveError("Could not save your answer. Nothing was lost.", true);
-      return false;
-    }
-    const saved = z
-      .object({
-        itemId: z.string(),
-        keptSlots: z.array(z.string()),
-        none: z.boolean(),
-        revision: z.number(),
-        updatedAt: z.string(),
-      })
-      .parse(await res.json());
-    casesData.answers[itemId] = saved;
-    const latestPending = pendingChoices.get(itemId);
-    if (
-      latestPending &&
-      latestPending.none === saved.none &&
-      JSON.stringify(latestPending.keptSlots) ===
-        JSON.stringify(saved.keptSlots)
-    ) {
-      pendingChoices.delete(itemId);
-    }
-    if (lastFailedSave?.itemId === itemId) lastFailedSave = null;
-    showSaveError(null);
-    renderCurrentCaseControls();
-    return true;
-  } catch {
-    lastFailedSave = { itemId, keptSlots, none };
-    showSaveError(
-      "Could not reach the server to save. Nothing was lost.",
-      true,
-    );
-    return false;
-  }
-}
-
-function enqueueSaveJudgment(
-  itemId: string,
-  keptSlots: string[],
-  none: boolean,
-): Promise<boolean> {
-  const epochAtEnqueue = itemEpochs.get(itemId) ?? 0;
-  pendingChoices.set(itemId, { keptSlots: [...keptSlots], none });
-  if (lastFailedSave?.itemId === itemId) lastFailedSave = null;
-  renderCurrentCaseControls();
-
-  const prevCount = itemInFlightCount.get(itemId) ?? 0;
-  itemInFlightCount.set(itemId, prevCount + 1);
-
-  const prevItemQueue = itemTailQueues.get(itemId) ?? Promise.resolve();
-  const next = saveQueue
-    .then(() => prevItemQueue)
-    .then(() => performSaveJudgment(itemId, keptSlots, none, epochAtEnqueue))
-    .finally(() => {
-      const c = (itemInFlightCount.get(itemId) ?? 1) - 1;
-      if (c <= 0) itemInFlightCount.delete(itemId);
-      else itemInFlightCount.set(itemId, c);
-    });
-  const settled = next.then(
-    () => undefined,
-    () => undefined,
-  );
-  saveQueue = settled;
-  itemTailQueues.set(itemId, settled);
-  return next;
-}
-
-async function flushCurrentItemSaves(): Promise<boolean> {
-  const item = currentRoundItems()[currentIndex];
-  if (!item) return true;
-  const tail = itemTailQueues.get(item.itemId);
-  if (tail) await tail;
-  if (lastFailedSave?.itemId === item.itemId) return false;
-  if (pendingChoices.has(item.itemId)) return false;
-  return true;
-}
-
 function currentRoundItems(): JudgeCase[] {
   return casesData?.rounds[currentRoundIndex]?.items ?? [];
 }
@@ -292,12 +233,10 @@ function updateOptionalTabVisibility() {
   if (!casesData) return;
   const round1Items = casesData.rounds[0]?.items ?? [];
   const round1Done =
-    round1Items.length > 0 &&
-    round1Items.every((it) => isJudged(casesData?.answers[it.itemId]));
+    round1Items.length > 0 && round1Items.every((it) => isItemDone(it.itemId));
   const items = currentRoundItems();
   const allJudged =
-    items.length > 0 &&
-    items.every((it) => isJudged(casesData?.answers[it.itemId]));
+    items.length > 0 && items.every((it) => isItemDone(it.itemId));
   const tabBtn = document.getElementById("tab-optional");
   if (tabBtn) {
     tabBtn.style.display = allJudged ? "inline-block" : "none";
@@ -311,6 +250,65 @@ function updateOptionalTabVisibility() {
   const r2Btn = document.getElementById("btn-round-2");
   if (r1Btn) r1Btn.classList.toggle("active", currentRoundIndex === 0);
   if (r2Btn) r2Btn.classList.toggle("active", currentRoundIndex === 1);
+}
+
+function effectiveChoice(itemId: string): {
+  keptSlots: string[];
+  none: boolean;
+  isDraft: boolean;
+} {
+  const draft = loadDraft(itemId);
+  if (draft) {
+    return {
+      keptSlots: [...draft.keptSlots],
+      none: false,
+      isDraft: true,
+    };
+  }
+  const ans = casesData?.answers[itemId];
+  return {
+    keptSlots: ans ? [...ans.keptSlots] : [],
+    none: Boolean(ans?.none),
+    isDraft: false,
+  };
+}
+
+function renderCurrentCaseControls() {
+  if (!casesData) return;
+  const items = currentRoundItems();
+  const item = items[currentIndex];
+  if (!item) return;
+  const choice = effectiveChoice(item.itemId);
+  const answeredCount = items.filter((it) => isItemDone(it.itemId)).length;
+  const progressEl = document.getElementById("progress-line");
+  if (progressEl) {
+    progressEl.textContent = `${currentIndex + 1} of ${items.length} (${answeredCount} judged)`;
+  }
+  const draftBadge = document.getElementById("draft-badge");
+  if (draftBadge) {
+    draftBadge.style.display = choice.isDraft ? "block" : "none";
+  }
+  for (const v of item.versions) {
+    const btn = document.querySelector<HTMLButtonElement>(
+      `button[data-slot="${v.slotId}"]`,
+    );
+    if (btn) {
+      const active = !choice.none && choice.keptSlots.includes(v.slotId);
+      btn.classList.toggle("selected", active);
+      btn.setAttribute("aria-pressed", String(active));
+    }
+  }
+  const nextBtn = document.getElementById("btn-next");
+  if (nextBtn) {
+    nextBtn.style.display =
+      !choice.none && choice.keptSlots.length > 0 ? "block" : "none";
+  }
+  const noneBtn = document.getElementById("btn-none");
+  if (noneBtn) {
+    noneBtn.classList.toggle("selected", choice.none);
+    noneBtn.setAttribute("aria-pressed", String(choice.none));
+  }
+  updateOptionalTabVisibility();
 }
 
 function renderDoneScreen() {
@@ -348,6 +346,7 @@ function renderDoneScreen() {
     li.appendChild(left);
     li.appendChild(el("span", undefined, summary));
     li.addEventListener("click", () => {
+      if (saving) return;
       showPanel("judge");
       void renderCase(idx);
     });
@@ -355,59 +354,12 @@ function renderDoneScreen() {
   });
 }
 
-function effectiveChoice(itemId: string): {
-  keptSlots: string[];
-  none: boolean;
-} {
-  const pending = pendingChoices.get(itemId);
-  if (pending) return pending;
-  const ans = casesData?.answers[itemId];
-  return {
-    keptSlots: ans ? [...ans.keptSlots] : [],
-    none: Boolean(ans?.none),
-  };
-}
-
-function renderCurrentCaseControls() {
-  if (!casesData) return;
-  const items = currentRoundItems();
-  const item = items[currentIndex];
-  if (!item) return;
-  const choice = effectiveChoice(item.itemId);
-  const answeredCount = items.filter((it) =>
-    isJudged(casesData?.answers[it.itemId]),
-  ).length;
-  const progressEl = document.getElementById("progress-line");
-  if (progressEl) {
-    progressEl.textContent = `${currentIndex + 1} of ${items.length} (${answeredCount} judged)`;
-  }
-  for (const v of item.versions) {
-    const btn = document.querySelector<HTMLButtonElement>(
-      `button[data-slot="${v.slotId}"]`,
-    );
-    if (btn) {
-      const active = !choice.none && choice.keptSlots.includes(v.slotId);
-      btn.classList.toggle("selected", active);
-      btn.setAttribute("aria-pressed", String(active));
-    }
-  }
-  const nextBtn = document.getElementById("btn-next");
-  if (nextBtn) {
-    nextBtn.style.display =
-      !choice.none && choice.keptSlots.length > 0 ? "block" : "none";
-  }
-  const noneBtn = document.getElementById("btn-none");
-  if (noneBtn) {
-    noneBtn.classList.toggle("selected", choice.none);
-    noneBtn.setAttribute("aria-pressed", String(choice.none));
-  }
-  updateOptionalTabVisibility();
-}
-
 async function renderCase(index: number) {
   const items = currentRoundItems();
   if (!casesData || items.length === 0) return;
   showPanel("judge");
+  showSaveError(null);
+  pendingRetryKind = null;
   currentIndex = Math.max(0, Math.min(index, items.length - 1));
   const item = items[currentIndex]!;
   destroyActivePlayers();
@@ -437,12 +389,22 @@ async function renderCase(index: number) {
       btn.type = "button";
       btn.dataset.slot = v.slotId;
       btn.addEventListener("click", () => {
+        if (saving) return;
         const prev = effectiveChoice(item.itemId);
         const currentKept = !prev.none ? [...prev.keptSlots] : [];
         const nextKept = currentKept.includes(v.slotId)
           ? currentKept.filter((s) => s !== v.slotId)
           : [...currentKept, v.slotId];
-        void enqueueSaveJudgment(item.itemId, nextKept, false);
+        if (nextKept.length === 0) {
+          clearDraft(item.itemId);
+        } else {
+          const baseRevision =
+            loadDraft(item.itemId)?.baseRevision ??
+            casesData?.answers[item.itemId]?.revision ??
+            0;
+          saveDraft(item.itemId, { keptSlots: nextKept, baseRevision });
+        }
+        renderCurrentCaseControls();
       });
       card.appendChild(stageHost);
       card.appendChild(btn);
@@ -481,6 +443,132 @@ async function renderCase(index: number) {
   startAnimationLoop();
 }
 
+async function tryFinishRound() {
+  if (!casesData) return;
+  const items = currentRoundItems();
+  const firstDraft = items.findIndex((it) => loadDraft(it.itemId) !== null);
+  if (firstDraft >= 0) {
+    await renderCase(firstDraft);
+    return;
+  }
+
+  setLocked(true);
+  try {
+    const freshRes = await fetch("/api/cases", {
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!freshRes.ok) {
+      pendingRetryKind = "finish";
+      showSaveError("Could not check. Try again", true);
+      return;
+    }
+    const fresh = z
+      .object({
+        rounds: z.array(z.custom<JudgeRound>()),
+        answers: z.record(z.string(), SavedAnswerSchema),
+      })
+      .parse(await freshRes.json());
+    casesData.answers = fresh.answers;
+    const firstMissing = items.findIndex((it) => !isItemDone(it.itemId));
+    if (firstMissing >= 0) {
+      await renderCase(firstMissing);
+      return;
+    }
+    pendingRetryKind = null;
+    showSaveError(null);
+    renderDoneScreen();
+  } catch {
+    pendingRetryKind = "finish";
+    showSaveError("Could not check. Try again", true);
+  } finally {
+    setLocked(false);
+  }
+}
+
+async function saveCurrentAndAdvance(mode: "next" | "none") {
+  if (!casesData || saving) return;
+  const items = currentRoundItems();
+  const item = items[currentIndex];
+  if (!item) return;
+
+  const draft = loadDraft(item.itemId);
+  const keptSlots =
+    mode === "none"
+      ? []
+      : (draft?.keptSlots ?? effectiveChoice(item.itemId).keptSlots);
+  const none = mode === "none";
+  if (!none && keptSlots.length === 0) return;
+
+  const expectedRevision =
+    draft?.baseRevision ?? casesData.answers[item.itemId]?.revision ?? 0;
+
+  setLocked(true);
+  try {
+    const res = await fetch("/api/judge", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(10_000),
+      body: JSON.stringify({
+        itemId: item.itemId,
+        keptSlots,
+        none,
+        expectedRevision,
+      }),
+    });
+    if (res.status === 409) {
+      const conflict = z
+        .object({
+          error: z.string(),
+          current: SavedAnswerSchema.nullable(),
+        })
+        .parse(await res.json());
+      if (conflict.current) {
+        casesData.answers[item.itemId] = conflict.current;
+      } else {
+        delete casesData.answers[item.itemId];
+      }
+      clearDraft(item.itemId);
+      pendingRetryKind = null;
+      showSaveError(
+        "Saved from another window — showing the latest answer.",
+        false,
+      );
+      renderCurrentCaseControls();
+      return;
+    }
+    if (!res.ok) {
+      pendingRetryKind = mode;
+      showSaveError("Could not save. Try again", true);
+      return;
+    }
+    const saved = SavedAnswerSchema.parse(await res.json());
+    casesData.answers[item.itemId] = saved;
+    clearDraft(item.itemId);
+    pendingRetryKind = null;
+    showSaveError(null);
+    setLocked(false);
+
+    const nextAfter = items.findIndex(
+      (it, idx) => idx > currentIndex && !isItemDone(it.itemId),
+    );
+    if (nextAfter >= 0) {
+      await renderCase(nextAfter);
+    } else {
+      const anyUnjudged = items.findIndex((it) => !isItemDone(it.itemId));
+      if (anyUnjudged >= 0) {
+        await renderCase(anyUnjudged);
+      } else {
+        await tryFinishRound();
+      }
+    }
+  } catch {
+    pendingRetryKind = mode;
+    showSaveError("Could not save. Try again", true);
+  } finally {
+    if (saving) setLocked(false);
+  }
+}
+
 async function loadTab2() {
   if (tab2Loaded) return;
   tab2Loaded = true;
@@ -511,6 +599,7 @@ async function loadTab2() {
   for (const subj of data.subjects) {
     const card = el("div", "tab2-card");
     card.appendChild(el("div", "tab2-title", subj.name));
+    const statusMsg = el("div", "progress");
     const wrap = el("div", "joint-canvas-wrap");
     const img = el("img", "joint-img");
     img.src = subj.imageUrl;
@@ -555,19 +644,32 @@ async function loadTab2() {
       const opt = select.options[selectedJointIdx];
       if (opt) opt.textContent = `${j.name} (${j.x}, ${j.y})`;
       renderDots();
-      void fetch("/api/tab2/joints", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          subjectId: subj.id,
-          markedJoints: subj.markedJoints,
-        }),
-      });
+      statusMsg.textContent = "Saving…";
+      void (async () => {
+        try {
+          const r = await fetch("/api/tab2/joints", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              subjectId: subj.id,
+              markedJoints: subj.markedJoints,
+            }),
+          });
+          if (r.ok) {
+            statusMsg.textContent = "Saved";
+          } else {
+            statusMsg.textContent = `Could not save (HTTP ${r.status})`;
+          }
+        } catch {
+          statusMsg.textContent = "Could not reach server to save";
+        }
+      })();
     });
 
     wrap.appendChild(dotsLayer);
     card.appendChild(select);
     card.appendChild(wrap);
+    card.appendChild(statusMsg);
     subjGrid.appendChild(card);
   }
   host.appendChild(subjGrid);
@@ -599,25 +701,33 @@ async function loadTab2() {
     textarea.value = pp.listedChanges.join("\n");
     const saveBtn = el("button", "nav-btn", "Save list");
     saveBtn.type = "button";
+    const statusMsg = el("div", "progress");
     saveBtn.addEventListener("click", () => {
       const listedChanges = textarea.value
         .split(/\r?\n/)
         .map((s) => s.trim())
         .filter(Boolean);
+      statusMsg.textContent = "Saving…";
       void (async () => {
-        await fetch("/api/tab2/pairs", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ pairId: pp.id, listedChanges }),
-        });
-        saveBtn.textContent = "Saved";
-        setTimeout(() => {
-          saveBtn.textContent = "Save list";
-        }, 1200);
+        try {
+          const r = await fetch("/api/tab2/pairs", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ pairId: pp.id, listedChanges }),
+          });
+          if (r.ok) {
+            statusMsg.textContent = "Saved";
+          } else {
+            statusMsg.textContent = `Could not save (HTTP ${r.status})`;
+          }
+        } catch {
+          statusMsg.textContent = "Could not reach server to save";
+        }
       })();
     });
     card.appendChild(textarea);
     card.appendChild(saveBtn);
+    card.appendChild(statusMsg);
     pairGrid.appendChild(card);
   }
   host.appendChild(pairGrid);
@@ -628,12 +738,12 @@ async function init() {
   casesData = z
     .object({
       rounds: z.array(z.custom<JudgeRound>()),
-      answers: z.record(z.string(), z.custom<SavedAnswer>()),
+      answers: z.record(z.string(), SavedAnswerSchema),
     })
     .parse(await res.json());
 
   const firstPendingRound = casesData.rounds.findIndex((r) =>
-    r.items.some((it) => !isJudged(casesData?.answers[it.itemId])),
+    r.items.some((it) => !isItemDone(it.itemId)),
   );
   currentRoundIndex = firstPendingRound >= 0 ? firstPendingRound : 0;
 
@@ -663,149 +773,66 @@ async function init() {
     startAnimationLoop();
   });
 
-  const advanceOrDone = async () => {
-    const items = currentRoundItems();
-    if (currentIndex + 1 < items.length) {
-      await renderCase(currentIndex + 1);
-      return;
-    }
-    try {
-      const freshRes = await fetch("/api/cases");
-      if (freshRes.ok && casesData) {
-        const fresh = z
-          .object({
-            rounds: z.array(z.custom<JudgeRound>()),
-            answers: z.record(z.string(), z.custom<SavedAnswer>()),
-          })
-          .parse(await freshRes.json());
-        casesData.answers = fresh.answers;
-        const freshItems = currentRoundItems();
-        const firstMissing = freshItems.findIndex(
-          (it) => !isJudged(casesData?.answers[it.itemId]),
-        );
-        if (firstMissing >= 0) {
-          await renderCase(firstMissing);
-          return;
-        }
-      }
-    } catch {
-      showSaveError(
-        "Could not confirm saved answers with the server. Try again.",
-        true,
-      );
-      return;
-    }
-    renderDoneScreen();
-  };
-
   document.getElementById("btn-none")?.addEventListener("click", () => {
-    const item = currentRoundItems()[currentIndex];
-    if (
-      !item ||
-      stepInFlight ||
-      (itemInFlightCount.get(item.itemId) ?? 0) > 0
-    ) {
-      return;
-    }
-    stepInFlight = true;
-    void (async () => {
-      try {
-        const ok = await enqueueSaveJudgment(item.itemId, [], true);
-        if (ok && currentRoundItems()[currentIndex]?.itemId === item.itemId) {
-          await advanceOrDone();
-        }
-      } finally {
-        stepInFlight = false;
-      }
-    })();
-  });
-
-  document.getElementById("btn-retry-save")?.addEventListener("click", () => {
-    if (!lastFailedSave || stepInFlight) return;
-    const { itemId, keptSlots, none } = lastFailedSave;
-    void enqueueSaveJudgment(itemId, keptSlots, none);
-  });
-
-  document.getElementById("btn-round-1")?.addEventListener("click", () => {
-    if (!casesData || stepInFlight) return;
-    stepInFlight = true;
-    void (async () => {
-      try {
-        const ok = await flushCurrentItemSaves();
-        if (!ok) return;
-        currentRoundIndex = 0;
-        const firstUnjudged = currentRoundItems().findIndex(
-          (it) => !isJudged(casesData?.answers[it.itemId]),
-        );
-        await renderCase(firstUnjudged >= 0 ? firstUnjudged : 0);
-      } finally {
-        stepInFlight = false;
-      }
-    })();
-  });
-
-  document.getElementById("btn-round-2")?.addEventListener("click", () => {
-    if (!casesData || casesData.rounds.length < 2 || stepInFlight) return;
-    stepInFlight = true;
-    void (async () => {
-      try {
-        const ok = await flushCurrentItemSaves();
-        if (!ok) return;
-        currentRoundIndex = 1;
-        const firstUnjudged = currentRoundItems().findIndex(
-          (it) => !isJudged(casesData?.answers[it.itemId]),
-        );
-        await renderCase(firstUnjudged >= 0 ? firstUnjudged : 0);
-      } finally {
-        stepInFlight = false;
-      }
-    })();
-  });
-
-  document.getElementById("btn-prev")?.addEventListener("click", () => {
-    if (stepInFlight) return;
-    stepInFlight = true;
-    void (async () => {
-      try {
-        const ok = await flushCurrentItemSaves();
-        if (!ok) return;
-        await renderCase(currentIndex - 1);
-      } finally {
-        stepInFlight = false;
-      }
-    })();
+    void saveCurrentAndAdvance("none");
   });
 
   document.getElementById("btn-next")?.addEventListener("click", () => {
-    const item = currentRoundItems()[currentIndex];
-    if (
-      !item ||
-      stepInFlight ||
-      (itemInFlightCount.get(item.itemId) ?? 0) > 0
-    ) {
+    void saveCurrentAndAdvance("next");
+  });
+
+  document.getElementById("btn-retry-save")?.addEventListener("click", () => {
+    if (saving) return;
+    if (pendingRetryKind === "finish") {
+      void tryFinishRound();
       return;
     }
-    stepInFlight = true;
-    void (async () => {
-      try {
-        const ok = await flushCurrentItemSaves();
-        if (ok && currentRoundItems()[currentIndex]?.itemId === item.itemId) {
-          await advanceOrDone();
-        }
-      } finally {
-        stepInFlight = false;
-      }
-    })();
+    const item = currentRoundItems()[currentIndex];
+    if (!item) return;
+    const draft = loadDraft(item.itemId);
+    if (draft && draft.keptSlots.length > 0) {
+      void saveCurrentAndAdvance("next");
+    } else {
+      void saveCurrentAndAdvance("none");
+    }
+  });
+
+  document.getElementById("btn-round-1")?.addEventListener("click", () => {
+    if (!casesData || saving) return;
+    currentRoundIndex = 0;
+    const firstUnjudged = currentRoundItems().findIndex(
+      (it) => !isItemDone(it.itemId),
+    );
+    void renderCase(firstUnjudged >= 0 ? firstUnjudged : 0);
+  });
+
+  document.getElementById("btn-round-2")?.addEventListener("click", () => {
+    if (!casesData || casesData.rounds.length < 2 || saving) return;
+    currentRoundIndex = 1;
+    const firstUnjudged = currentRoundItems().findIndex(
+      (it) => !isItemDone(it.itemId),
+    );
+    void renderCase(firstUnjudged >= 0 ? firstUnjudged : 0);
+  });
+
+  document.getElementById("btn-prev")?.addEventListener("click", () => {
+    if (saving) return;
+    void renderCase(currentIndex - 1);
   });
 
   document.getElementById("btn-start")?.addEventListener("click", () => {
+    if (saving) return;
     void renderCase(0);
   });
 
   document
     .getElementById("btn-another-round")
     ?.addEventListener("click", () => {
-      if (casesData && currentRoundIndex + 1 < casesData.rounds.length) {
+      if (
+        casesData &&
+        !saving &&
+        currentRoundIndex + 1 < casesData.rounds.length
+      ) {
         currentRoundIndex++;
         void renderCase(0);
       }
@@ -815,20 +842,21 @@ async function init() {
   const tab2Btn = document.getElementById("tab-optional");
 
   tab1Btn?.addEventListener("click", () => {
+    if (saving) return;
     tab1Btn.classList.add("active");
     tab2Btn?.classList.remove("active");
     const items = currentRoundItems();
     const allDone =
-      items.length > 0 &&
-      items.every((it) => isJudged(casesData?.answers[it.itemId]));
+      items.length > 0 && items.every((it) => isItemDone(it.itemId));
     if (allDone) {
-      renderDoneScreen();
+      void tryFinishRound();
     } else {
       void renderCase(currentIndex);
     }
   });
 
   tab2Btn?.addEventListener("click", () => {
+    if (saving) return;
     tab2Btn.classList.add("active");
     tab1Btn?.classList.remove("active");
     destroyActivePlayers();
@@ -838,23 +866,20 @@ async function init() {
 
   updateOptionalTabVisibility();
   const items = currentRoundItems();
-  const answeredInRound = items.filter((it) =>
-    isJudged(casesData?.answers[it.itemId]),
-  ).length;
+  const answeredInRound = items.filter((it) => isItemDone(it.itemId)).length;
   const estMins = Math.max(1, Math.round((items.length * 15) / 60));
   const estEl = document.getElementById("start-estimate");
   if (estEl) {
     estEl.textContent = `About ${estMins} minutes (${items.length} items).`;
   }
 
-  if (answeredInRound === 0) {
+  const hasAnyDraft = items.some((it) => loadDraft(it.itemId) !== null);
+  if (answeredInRound === 0 && !hasAnyDraft) {
     showPanel("start");
   } else if (answeredInRound >= items.length) {
-    renderDoneScreen();
+    await tryFinishRound();
   } else {
-    const firstUnjudged = items.findIndex(
-      (it) => !isJudged(casesData?.answers[it.itemId]),
-    );
+    const firstUnjudged = items.findIndex((it) => !isItemDone(it.itemId));
     await renderCase(firstUnjudged >= 0 ? firstUnjudged : 0);
   }
 }

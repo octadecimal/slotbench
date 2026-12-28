@@ -859,6 +859,32 @@ describe("Stage C report and judging page", () => {
         .split("\n");
       expect(vramLines.length).toBeGreaterThanOrEqual(1);
 
+      // Re-running cold benchmark into the same folder must be refused
+      await expect(
+        runColdBenchmark({
+          comfyUrl,
+          llamaBaseUrl: llamaUrl,
+          modelId: "Qwen4-35B-A3B",
+          modelPath: modelFile,
+          hashCachePath,
+          requireCachedHash: false,
+          way: "moves",
+          modelSettings: {
+            temperature: 0.7,
+            maxTokens: 3072,
+            ctxSize: 8192,
+            thinking: false,
+            gpuLayers: "all",
+            parallel: 1,
+            imageMinTokens: 1024,
+            nCpuMoe: 24,
+          },
+          stateDir: coldDir,
+          startLlamaServer: () => Promise.resolve(),
+          stopLlamaServer: () => Promise.resolve(),
+        }),
+      ).rejects.toThrow(/already has answers/);
+
       const handoverDir = join(dir, "handover");
       const hoRes = await runHandoverBenchmark({
         comfyUrl,

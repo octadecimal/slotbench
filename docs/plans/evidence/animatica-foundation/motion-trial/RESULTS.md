@@ -4,13 +4,13 @@
 
 - **Raw answers baseline commit:** `82e2a12f39ad928415c97d4abd23eacfa72fb6dc` (`animatica-foundation-10`)
 - **Durable raw archive (outside Git):**
-  - Desktop: `C:\code\animatica-motion-trial\f10-fixed-raw.tgz` (SHA-256 `9ec5692f344a1f742cfc37e77869eb341adac12c211320fcd65e326dfc48950e`) and unpacked copies in `C:\code\animatica-motion-trial\runs-fixed` (`SHA256SUMS.txt`).
-  - Strix: `C:\Users\<user>\animatica-evidence\foundation-10-raw` (same archive, SHA-256 `9ec5692f344a1f742cfc37e77869eb341adac12c211320fcd65e326dfc48950e`).
+  - Desktop: `C:\code\animatica-motion-trial\f10-fixed-raw.tgz` (SHA-256 `9ec5692f344a1f742cfc37e77869eb341adac12c211320fcd65e326dfc48950e`) and `C:\code\animatica-motion-trial\f10-coldmoves-raw.tgz` (SHA-256 `550e2bd1fd18505f2dbd3a6238bc406c7ade71883a6838d2e957c741a22191e9`), unpacked in `C:\code\animatica-motion-trial\runs-fixed` (`SHA256SUMS.txt`).
+  - Strix: `C:\Users\<user>\animatica-evidence\foundation-10-raw` (same archives and SHA-256s).
 - **Blind judgment files (outside Git, in `C:\code\animatica-briefs\pair-judging\`):**
   - `pair-judgments-Qwen3.5-2B.json` (SHA-256 `289b19c65a0697e64effd0b013d02fd5ea013d8f2e86c3e8a2df3219e32e8ad6`)
   - `pair-judgments-Qwen3-VL-8B-Instruct.json` (SHA-256 `ec89f845809d91c9ed607f8c9eb71a33d7fcf39a091bf01efd9a088112489d64`)
   - `pair-judgments-Qwen4-35B-A3B.json` (SHA-256 `17dfd84818d4d941330426fff0aa33ce4f06b3c9f305ad657a0ecb851889fccd`)
-- **Regenerating the report:** Run `buildFixedReport({ fixedDir, pairJudgmentFiles, judgeAnswersPath })` via `apps/animatica/trials/motion/dist/report.js` (with `--fixed-dir` and `--pair-judgments` / `--judge-answers` or via `stage-c` script).
+- **Regenerating the report:** `node apps/animatica/trials/motion/dist/report.js --fixed-dir C:\code\animatica-motion-trial\runs-fixed --pair-judgments-dir C:\code\animatica-briefs\pair-judging --format markdown` (optionally add `--judge-answers C:\code\animatica-motion-trial\judge-state\judge-answers.json`).
 - **Settings chosen from the warm-up (Dec 28, 2026, before any fixed case had run):**
   - **Temperatures:** `0.7` for `generate` (at `0.2` the 4 versions were too alike); `0.2` for `exact` (`change`, `joints`, `pair-diff`).
   - **Answer limit:** `maxTokens: 3072` (within `ctxSize: 8192`, `thinking: false`, `parallel: 1`, `imageMinTokens: 1024`).
@@ -45,18 +45,18 @@ All models ran locally on `127.0.0.1` via **llama.cpp b13368** (MIT license; CUD
 | `Qwen3-VL-8B-Instruct` | `direct` | 97.9% (94/96) PASS | 2 / 1 | 0 | 0 | 19/24 PASS | 21/30 -> 22/30 FAIL | 17.0s / 50.8s (0/24) PASS | 40.7s / 40.7s PASS | NO |
 | `Qwen3-VL-8B-Instruct` | `moves` | 100.0% (96/96) PASS | 0 / 0 | 0 | 8 | 23/24 PASS | 21/30 -> 22/30 FAIL | 2.7s / 3.2s (0/24) PASS | not measured | NO |
 | `Qwen4-35B-A3B` | `direct` | 88.5% (85/96) FAIL | 11 / 0 | 1 | 14 | 17/24 FAIL | 26/30 -> 27/30 PASS | 58.4s / 84.2s (11/24) PASS* | 86.6s / 87.6s PASS | NO |
-| `Qwen4-35B-A3B` | `moves` | **100.0% (96/96) PASS** | 0 / 0 | 1 | 10 | **23/24 PASS** | **26/30 -> 27/30 PASS** | **9.4s / 29.5s (0/24) PASS** | **not measured** | **All measured pass; cold open** |
+| `Qwen4-35B-A3B` | `moves` | **100.0% (96/96) PASS** | 0 / 0 | 1 | 10 | **23/24 PASS** | **26/30 -> 27/30 PASS** | **9.4s / 29.5s (0/24) PASS** | **82.7s / 100.4s (0/2) PASS** | **YES** |
 
 - **\*Warm 60 s rule note:** The median rule (`<= 60 s` median across full batches) was fixed at 11:48 UTC before any fixed-set result; `Qwen4-35B-A3B direct` passes on median (`58.4 s`), though `11 of 24` batches exceeded `60 s` (max `84.2 s`) so by a maximum ("every batch") rule it would fail (`84.2 s`), and it fails anyway.
-- **Cold-start note:** Cold times (`cold-1`, `cold-2`) were measured for `direct` only (`Qwen3.5-2B`'s `cold-1` batch had one invalid answer, `3/4` valid). Cold start for `moves` is not measured yet (open until Section C runs).
+- **Cold-start note:** For `direct`, cold times (`cold-1`, `cold-2`) were measured only with the model still in main memory (`Qwen3.5-2B`'s `cold-1` batch had one invalid answer, `3/4` valid); a really cold start of `direct` from disk was not measured. For `Qwen4-35B-A3B` `moves`, `cold-moves-1` (`100.4 s`, `4/4` valid; card memory filled ~35 s after ComfyUI freed it, most likely read from disk) and `cold-moves-2` (`65.1 s`, `4/4` valid; card memory filled ~17 s after ComfyUI freed it, comparable to `direct`'s `87.6 s` and `85.7 s`) give a median of `82.7 s`.
 - **What-if (not a score):** Of `Qwen4-35B-A3B` `direct`'s 11 invalid answers (all 11 received a repair attempt and all 11 remained invalid), 7 only repeat an identical bone track (`"The movement already has a track for this bone"`). Dropping identical repeats would give `92/96` (`95.8%`).
-- **Change-request `loop: null` diffs & `35B` real failures:** `chg-10` (`"Stop looping so it plays once"`) flipped from `false` to `true` for both `Qwen3-VL-8B-Instruct` (`21 -> 22`) and `Qwen4-35B-A3B` (`26 -> 27`, passing the `>= 27/30` limit only with this correction). `otherClipsChanged = 0` for all models. The 3 remaining `Qwen4-35B-A3B` change failures: `chg-20` halved only the head's angle (`0.2` to `0.1`) instead of `strength` (check expected `strength` in `0.35..0.65` with `bones` unchanged — defensible reading); `chg-28` doubled the sparkles' speed (`[60, 140]` to `[120, 280]`) instead of what the fixed check expected (`recipe.gravity` in `-220..-60` with `recipe.speed` unchanged — defensible reading); `chg-30` doubled the radius (`[32, 64]`) but left `opacity` at `0.85` (check expected `opacity` in `0.30..0.70`), so the owner would see a glow that is wider without softening.
+- **Change-request `loop: null` diffs & `35B` real failures:** `chg-10` (`"Stop looping so it plays once"`) flipped from `false` to `true` for both `Qwen3-VL-8B-Instruct` (`21 -> 22`) and `Qwen4-35B-A3B` (`26 -> 27`, passing the `>= 27/30` limit only with this correction). `otherClipsChanged = 0` for all models. The 3 remaining `Qwen4-35B-A3B` change failures: `chg-20` expected `strength` in `0.30–0.65` (base `strength: 1`, `head` angle `0.2`), and the raw answer halved only `head` angle (`0.2 -> 0.1`) leaving `strength: 1` (defensible reading); `chg-28` expected `recipe.gravity` in `-250` to `-120` (base `gravity: -80`, `speed: [60, 140]`), and the raw answer doubled `speed` (`[60, 140] -> [120, 280]`) leaving `gravity: -80` (defensible reading); `chg-30` expected `recipe.radius` in `25–60` AND `recipe.opacity` in `0.20–0.60` (base `radius: 18`, `opacity: 0.85`), and the raw answer changed `radius` `18 -> 36` while leaving `opacity` at `0.85`, so the owner would see a glow that is wider without softening.
 - **`35B moves` loop mismatches (10 of 96):** Eight are `case-04` (idle hover) and `case-24` (bonus celebration wiggle) where looping fits the motion even though the prompt lacked the word "loop", while two (`case-08:v3` wave and `case-23:v3` wind gust) loop continuously when the owner would expect a single action.
 - **Estimated token usage (`generate`):** `2B direct` ~108.2K prompt / ~26.5K response; `2B moves` ~117.8K / ~4.1K; `8B direct` ~110.3K / ~19.8K; `8B moves` ~117.4K / ~3.8K; `35B direct` ~112.5K / ~28.5K; `35B moves` ~117.8K / ~4.1K.
 
 ## 4. Cold Handoff & ComfyUI Behavior
 
-Every cold measurement (`direct` only) started after a `flux1-dev-fp8.safetensors` (`256 x 256`, 4 steps) ComfyUI job and `POST /free` (`{"unload_models":true,"free_memory":true}`):
+Every cold measurement started after a `flux1-dev-fp8.safetensors` (`256 x 256`, 4 steps) ComfyUI job and `POST /free` (`{"unload_models":true,"free_memory":true}`):
 
 | Model | Run | VRAM wait (< 3,500 MiB) | `llama-server` cold + 4-version batch | ComfyUI usable again |
 | --- | --- | ---: | ---: | ---: |
@@ -64,8 +64,12 @@ Every cold measurement (`direct` only) started after a `flux1-dev-fp8.safetensor
 | `Qwen3-VL-8B-Instruct` | `cold-1` (`direct`) | 0.7 s | 40.7 s | 8.2 s |
 | `Qwen4-35B-A3B` | `cold-1` (`direct`) | 0.6 s | 87.6 s | 9.4 s |
 | `Qwen4-35B-A3B` | `cold-2` (`direct`) | 0.6 s | 85.7 s | 9.6 s |
+| `Qwen4-35B-A3B` | `cold-moves-1` (`moves`, 4/4 valid, peak 10,548 MiB) | 0.6 s | 100.4 s | 9.1 s |
+| `Qwen4-35B-A3B` | `cold-moves-2` (`moves`, 4/4 valid, peak 10,411 MiB) | 0.6 s | 65.1 s | 9.3 s |
 
-- **Not measured yet:** Cold `moves` runs (`cold-moves-1`, `cold-moves-2`), and ComfyUI hand-over with another user's job already in the queue or arriving while `Qwen4-35B-A3B` is loaded and idle (prepared in Section C).
+- **Hand-over (`handover`, 1-second `nvidia-smi` log):**
+  - Baseline (`6.4 s`, peak `11,720 MiB`) and the queued-job case (`5.8 s`, peak `11,368 MiB`) include freeing the memory; the concurrent case does not, so do not compare those.
+  - Concurrent ComfyUI `256 x 256` job arriving while `Qwen4-35B-A3B` is loaded and idle (`10,531 MiB` idle): succeeded in `21.9 s` (`11,832 MiB` peak from the 1-second log), comparable with `comfyColdMs` (`9.1 s` and `9.3 s` alone — same workflow and same clock).
 
 ## 5. Standalone Tasks: Joints vs Shapes-Only Baseline
 
@@ -93,5 +97,5 @@ All three models beat the Slice 3a shapes-only baseline (`0.1815` mean normalize
 
 ## 7. What Was Not Measured
 
-- **Owner judgment ("worth keeping after a small adjustment", `>= 18/24`):** Pending owner review on the live judging page (Round 1: 28 items, ~7 minutes; Round 2 optional: 28 items, ~7 minutes). The 4 hand-written controls per round come from the first trial's `trial-rigs` (`gen-scarab.json`, `gen-lantern.json`, `gen-palm.json`) with `crown` mapped to `canopy` and `case` mapped to `housing` (our rigs' joints sit up to ~20 px from the trial's, so conversion is verified on clip turns/scales/offsets at 20 moments); because each control's 4 variants only vary strength (`0.7x`, `1.3x`) and duration (`1.3x`), they resemble each other more than a model's 4 versions and never count in the 24-case score.
+- **Owner judgment ("worth keeping after a small adjustment", `>= 18/24`):** Pending owner review on the live judging page (Round 1: 28 items, ~7 minutes; Round 2 optional: 28 items, ~7 minutes). The 4 hand-written controls per round come from the first trial's `trial-rigs` (`gen-scarab.json` and `gen-palm.json`, with `crown` mapped to `canopy`). Real joint distances between `trial-rigs` and `subjects.ts`: `gen-scarab` (`root` `12.0 px`, `shell` `12.0 px`, `crest` `47.0 px`); `gen-palm` (`root` `44.0 px`, `trunk` `140.1 px`, `crown -> canopy` `18.1 px`). Because of these joint offsets, `stage-c.test.ts` compares local clip values (root offset, root angle, scale, mapped bone angle at 20 moments), not the drawn result; because each control's 4 variants only vary strength (`0.7x`, `1.3x`) and duration (`1.3x`), they resemble each other more than a model's 4 versions (and could be identified by analysing strengths in the page's JSON, which is accepted because the owner judges what the page shows, not its data) and never count in the 24-case score.
 - **2B / 8B / 35B `exact` failures:** All failed answers are counted as invalid and preserved in `C:\code\animatica-motion-trial\runs-fixed`; no failed answers were re-asked of the model beyond the single automatic JSON/clamp repair, and none were dropped.
