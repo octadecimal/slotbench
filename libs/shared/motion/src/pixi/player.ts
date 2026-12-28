@@ -264,7 +264,8 @@ export function playMotion(
 
   function invertible(m: Matrix) {
     const det = m.a * m.d - m.b * m.c;
-    return det !== 0 && Number.isFinite(det);
+    const norm = m.a * m.a + m.b * m.b + m.c * m.c + m.d * m.d;
+    return Number.isFinite(det) && Math.abs(det) > 1e-12 * norm;
   }
 
   function showRig(view: RigView, moment: MovementMoment | undefined) {

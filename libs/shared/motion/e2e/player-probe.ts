@@ -1594,3 +1594,254 @@ export function emptySceneAndMissingSymbol() {
       actualSymX === expectedSymX,
   };
 }
+
+export function rotatedZeroScaleGroups() {
+  const scene = makeRigFixtureScene();
+  const vLand = scene.variants.find((v) => v.id === "hero-land")!;
+  const pictures = new Map([[vLand.id, Texture.WHITE]]);
+  const shown = scenePictures(scene, "landscape");
+  const motion = readMotion({
+    schemaVersion: 1,
+    rigs: [{ ...makeRigFor(vLand), target: { kind: "element", id: "hero" } }],
+    clips: [
+      {
+        kind: "movement",
+        id: "right40",
+        name: "Right40",
+        target: { kind: "element", id: "hero" },
+        length: 1000,
+        strength: 1,
+        hold: 0,
+        easing: "even",
+        whole: [
+          { at: 0, pose: [40, 0, 0, 1, 1] },
+          { at: 1, pose: [40, 0, 0, 1, 1] },
+        ],
+        bones: [],
+      },
+    ],
+  });
+
+  // Caster's side: outer group rotated 0.1, child rotated 0.3, outer scale (0, 1)
+  const cStage = new Container();
+  const cOuter = cStage.addChild(new Container());
+  cOuter.rotation = 0.1;
+  const cChild = cOuter.addChild(new Container());
+  cChild.rotation = 0.3;
+  const cShadow = cStage.addChild(new Container());
+  cShadow.position.set(15, 25);
+  const cPlayer = playMotion(
+    {
+      layout: scene,
+      pictures,
+      shownPictures: shown,
+      front: () => undefined,
+      artwork: (place) =>
+        place.kind === "element" && place.id === "hero-shadow"
+          ? cShadow
+          : undefined,
+      rig: () => ({
+        parent: cChild,
+        rest: new Container(),
+        layers: [
+          {
+            kind: "artwork",
+            transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+            opacity: 1,
+            tint: "#ffffff",
+          },
+        ],
+      }),
+    },
+    motion,
+  );
+  cPlayer.play("Right40", 0, { target: { kind: "element", id: "hero" } });
+  cPlayer.draw(0);
+  cOuter.scale.set(0, 1);
+  cPlayer.draw(0);
+  const casterZero = { x: cShadow.position.x, y: cShadow.position.y };
+  cOuter.scale.set(1, 1);
+  cPlayer.draw(0);
+  const casterRecovered = { x: cShadow.position.x, y: cShadow.position.y };
+  cOuter.scale.set(0.001, 1);
+  cPlayer.draw(0);
+  const casterSmallScale = { x: cShadow.position.x, y: cShadow.position.y };
+  cPlayer.destroy();
+
+  // Follower's side: outer group rotated 0.1, child rotated 0.3, outer scale (0, 1)
+  const fStage = new Container();
+  const fRigParent = fStage.addChild(new Container());
+  const fOuter = fStage.addChild(new Container());
+  fOuter.rotation = 0.1;
+  const fChild = fOuter.addChild(new Container());
+  fChild.rotation = 0.3;
+  const fShadow = fChild.addChild(new Container());
+  fShadow.position.set(15, 25);
+  const fPlayer = playMotion(
+    {
+      layout: scene,
+      pictures,
+      shownPictures: shown,
+      front: () => undefined,
+      artwork: (place) =>
+        place.kind === "element" && place.id === "hero-shadow"
+          ? fShadow
+          : undefined,
+      rig: () => ({
+        parent: fRigParent,
+        rest: new Container(),
+        layers: [
+          {
+            kind: "artwork",
+            transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+            opacity: 1,
+            tint: "#ffffff",
+          },
+        ],
+      }),
+    },
+    motion,
+  );
+  fPlayer.play("Right40", 0, { target: { kind: "element", id: "hero" } });
+  fPlayer.draw(0);
+  fOuter.scale.set(0, 1);
+  fPlayer.draw(0);
+  const followerZero = { x: fShadow.position.x, y: fShadow.position.y };
+  fOuter.scale.set(1, 1);
+  fPlayer.draw(0);
+  const followerRecovered = { x: fShadow.position.x, y: fShadow.position.y };
+  fOuter.scale.set(0.001, 1);
+  fPlayer.draw(0);
+  const followerSmallScale = { x: fShadow.position.x, y: fShadow.position.y };
+  fPlayer.destroy();
+
+  return {
+    casterZero,
+    casterRecovered,
+    casterSmallScale,
+    followerZero,
+    followerRecovered,
+    followerSmallScale,
+  };
+}
+
+export function updateSubjectBones() {
+  const scene = makeRigFixtureScene();
+  const vLand = scene.variants.find((v) => v.id === "hero-land")!;
+  const vPort = scene.variants.find((v) => v.id === "hero-port")!;
+  const pictures = new Map([
+    [vLand.id, Texture.WHITE],
+    [vPort.id, Texture.WHITE],
+  ]);
+  const rigLand = {
+    ...makeRigFor(vLand),
+    target: { kind: "element" as const, id: "hero" },
+  };
+  const rigPortBase = {
+    ...makeRigFor(vPort),
+    target: { kind: "element" as const, id: "hero" },
+  };
+  const rigPortWithExtra = {
+    ...rigPortBase,
+    bones: [
+      ...rigPortBase.bones,
+      {
+        id: "extra",
+        name: "Extra",
+        joint: { x: 10, y: 10 },
+      },
+    ],
+  };
+  const clip = {
+    kind: "movement" as const,
+    id: "move-extra",
+    name: "MoveExtra",
+    target: { kind: "element" as const, id: "hero" },
+    length: 1000,
+    strength: 1,
+    hold: 0,
+    easing: "even" as const,
+    whole: [
+      {
+        at: 0,
+        pose: [40, 0, 0, 1, 1] as [number, number, number, number, number],
+      },
+      {
+        at: 1,
+        pose: [40, 0, 0, 1, 1] as [number, number, number, number, number],
+      },
+    ],
+    bones: [
+      {
+        boneId: "extra",
+        keys: [
+          {
+            at: 0,
+            pose: [0, 0, 0.5, 1, 1] as [number, number, number, number, number],
+          },
+          {
+            at: 1,
+            pose: [0, 0, 0.5, 1, 1] as [number, number, number, number, number],
+          },
+        ],
+      },
+    ],
+  };
+  const docWithoutExtra = readMotion({
+    schemaVersion: 1,
+    rigs: [rigLand, rigPortBase],
+    clips: [clip],
+  });
+  const docWithExtra = readMotion({
+    schemaVersion: 1,
+    rigs: [rigLand, rigPortWithExtra],
+    clips: [clip],
+  });
+
+  const parent = new Container();
+  const rest = new Container();
+  const player = playMotion(
+    {
+      layout: scene,
+      pictures,
+      shownPictures: scenePictures(scene, "landscape"),
+      front: () => undefined,
+      artwork: () => undefined,
+      rig: () => ({
+        parent,
+        rest,
+        layers: [
+          {
+            kind: "artwork",
+            transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+            opacity: 1,
+            tint: "#ffffff",
+          },
+        ],
+      }),
+    },
+    docWithoutExtra,
+  );
+  const meshX = () => {
+    const m = parent.children[0]?.children[0]?.children[0];
+    return m instanceof Mesh && m.geometry instanceof MeshGeometry
+      ? m.geometry.positions[0]
+      : undefined;
+  };
+  player.play("MoveExtra", 0, { target: { kind: "element", id: "hero" } });
+  player.draw(0);
+  const firstX = meshX();
+
+  player.update(docWithExtra);
+  player.play("MoveExtra", 0, { target: { kind: "element", id: "hero" } });
+  player.draw(0);
+  const afterGainX = meshX();
+
+  player.update(docWithoutExtra);
+  player.play("MoveExtra", 0, { target: { kind: "element", id: "hero" } });
+  player.draw(0);
+  const afterLossX = meshX();
+
+  player.destroy();
+  return { firstX, afterGainX, afterLossX };
+}

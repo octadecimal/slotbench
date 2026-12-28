@@ -24,6 +24,8 @@ import {
   wholePieceShadow,
   emptySceneAndMissingSymbol,
   effectPlacesInView,
+  rotatedZeroScaleGroups,
+  updateSubjectBones,
   particleCalls,
   productExamples,
   symbolCells,
@@ -312,6 +314,8 @@ const motionProbe = {
   wholePieceShadow,
   emptySceneAndMissingSymbol,
   effectPlacesInView,
+  rotatedZeroScaleGroups,
+  updateSubjectBones,
   translucentGlow,
 };
 declare global {
