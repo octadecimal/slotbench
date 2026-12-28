@@ -15,7 +15,7 @@ The rounds are the values recorded in the package's `events.ndjson`, laid out fo
 
 ## Rebuild
 
-Emotiona's export test [sample_six.rs](../../../../emotiona/export/tests/suite/sample_six.rs) builds the package and pins its SHA-256. It reads no file here. With `SAMPLE_SIX_OUT` set, it writes the files above. Run this from the repository root in Bash:
+Emotiona's export test [sample_six.rs](../../../../emotiona/export/tests/suite/sample_six.rs) builds the package and pins its SHA-256. It reads no file here. With `SAMPLE_SIX_OUT` set, it writes `sample-six.tar`, `identity.json`, and the three recorded rounds (`rounds/loss.json`, `rounds/line-win.json`, `rounds/feature.json`), not `facts.json`. Run this from the repository root in Bash:
 
 ```sh
 SAMPLE_SIX_OUT="$PWD/libs/mechanaria/games/sample-six/math" cargo test --locked -p emotiona-export --test suite sample_six
@@ -31,4 +31,4 @@ Remove-Item Env:SAMPLE_SIX_OUT
 corepack pnpm --filter mechanaria-sample-six exec prettier --write math
 ```
 
-When the bytes change on purpose, the test writes the files and then fails on the old pin. Put the new SHA-256 in the test, the new `mathHash` wherever the game pins it, and the facts that the server's test expects in `facts.json`.
+When the bytes change on purpose, the test writes `sample-six.tar`, `identity.json`, and the three recorded rounds and then fails on the old pin. Put the new SHA-256 in both tests ([sample_six.rs](../../../../emotiona/export/tests/suite/sample_six.rs) and [src/math.test.ts](../src/math.test.ts)), the new `mathHash` wherever the game pins it, and update `facts.json` to match the `math.facts` that the server's test ([sample-six-math.test.ts](../../../../../../apps/mechanaria/server/src/sample-six-math.test.ts)) expects.

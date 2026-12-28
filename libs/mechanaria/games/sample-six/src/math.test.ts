@@ -39,6 +39,9 @@ function appliedCandidates(round: unknown): Candidate[] {
     });
 }
 
+const EXPECTED_SHA256 =
+  "7595942cc3cabb65e2e48115eb44d1ce2414f8778847850e3f230015f6387a97";
+
 const archive = readFileSync(join(math, "sample-six.tar"));
 const rounds: unknown[] = entry(archive, "events.ndjson")
   .trimEnd()
@@ -46,12 +49,14 @@ const rounds: unknown[] = entry(archive, "events.ndjson")
   .map((line): unknown => JSON.parse(line));
 
 describe("the committed math package", () => {
-  it("has the identities written beside it", () => {
+  it("has the pinned SHA-256 and identities written beside it", () => {
     const manifest: unknown = JSON.parse(entry(archive, "manifest.json"));
+    const sha256 = createHash("sha256").update(archive).digest("hex");
 
+    expect(sha256).toBe(EXPECTED_SHA256);
     expect(readJson("identity.json")).toEqual({
       archive: "sample-six.tar",
-      sha256: createHash("sha256").update(archive).digest("hex"),
+      sha256,
       mathHash: expect.any(String) as unknown,
     });
     expect(manifest).toHaveProperty(

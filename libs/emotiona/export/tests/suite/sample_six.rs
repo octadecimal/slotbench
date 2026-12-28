@@ -327,7 +327,7 @@ fn independent_check_of_win_rules_by_hand() {
     ];
     assert_eq!(win_rules::total(&rules.evaluate(definition, &loss)), 0);
 
-    // 3x `low-1` on `middle` (row 1 on reels 0..3) -> 1 * WAGER.
+    // 3x `low-1` on `middle` ([1, 1, 1, 1, 1]) only -> 1 * WAGER.
     let middle_low1 = [
         ["low-2", "low-1", "low-3"],
         ["high-1", "low-1", "high-2"],
@@ -340,7 +340,33 @@ fn independent_check_of_win_rules_by_hand() {
         u128::from(WAGER)
     );
 
-    // 4x `high-2` on `v` ([0, 1, 2, 1, 0]) -> 5 * WAGER.
+    // 3x `low-2` on `top` ([0, 0, 0, 0, 0]) only -> 1 * WAGER.
+    let top_low2 = [
+        ["low-2", "low-1", "low-3"],
+        ["low-2", "high-1", "low-1"],
+        ["low-2", "high-2", "low-2"],
+        ["high-1", "low-2", "high-2"],
+        ["low-3", "high-1", "low-1"],
+    ];
+    assert_eq!(
+        win_rules::total(&rules.evaluate(definition, &top_low2)),
+        u128::from(WAGER)
+    );
+
+    // 3x `high-1` on `bottom` ([2, 2, 2, 2, 2]) only -> 2 * WAGER.
+    let bottom_high1 = [
+        ["low-1", "low-2", "high-1"],
+        ["low-3", "high-2", "high-1"],
+        ["low-2", "low-1", "high-1"],
+        ["high-2", "low-3", "low-2"],
+        ["low-1", "high-2", "low-3"],
+    ];
+    assert_eq!(
+        win_rules::total(&rules.evaluate(definition, &bottom_high1)),
+        2 * u128::from(WAGER)
+    );
+
+    // 4x `high-2` on `v` ([0, 1, 2, 1, 0]) only -> 5 * WAGER.
     let v_high2 = [
         ["high-2", "low-1", "low-3"],
         ["low-2", "high-2", "low-1"],
@@ -351,6 +377,32 @@ fn independent_check_of_win_rules_by_hand() {
     assert_eq!(
         win_rules::total(&rules.evaluate(definition, &v_high2)),
         5 * u128::from(WAGER)
+    );
+
+    // 3x `low-3` on `caret` ([2, 1, 0, 1, 2]) only -> 1 * WAGER.
+    let caret_low3 = [
+        ["low-1", "low-2", "low-3"],
+        ["high-1", "low-3", "low-1"],
+        ["low-3", "high-2", "low-2"],
+        ["high-2", "low-1", "high-1"],
+        ["low-2", "high-1", "low-1"],
+    ];
+    assert_eq!(
+        win_rules::total(&rules.evaluate(definition, &caret_low3)),
+        u128::from(WAGER)
+    );
+
+    // 3x `low-3` on the three right reels of `middle` -> 0 (left-to-right only).
+    let right_to_left_middle = [
+        ["low-1", "low-2", "high-1"],
+        ["high-2", "low-1", "low-2"],
+        ["low-2", "low-3", "high-2"],
+        ["high-1", "low-3", "low-1"],
+        ["low-1", "low-3", "high-2"],
+    ];
+    assert_eq!(
+        win_rules::total(&rules.evaluate(definition, &right_to_left_middle)),
+        0
     );
 
     // 3x `top` scattered -> `feature` pays 4 * WAGER.
