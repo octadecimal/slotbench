@@ -85,6 +85,7 @@ function sample(name: string) {
           columns: math.grid.reels,
           rows: math.grid.rows,
         },
+        symbols: [],
         elements: z
           .array(elementSchema)
           .parse(parsed.scenes?.[id]?.elements ?? []),

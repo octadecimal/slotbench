@@ -135,6 +135,8 @@ export class DrawnPart implements StagePart {
   attachText({ size, color, align = "center", within }: TextLook): TextNode {
     const side = { left: 0, center: 0.5, right: 1 }[align];
     const text = new Text({
+      // Without words there is nothing to draw, also not after the graphics were lost.
+      visible: false,
       anchor: { x: side, y: 0.5 },
       // Letters stay sharp on a large window.
       resolution: 2,
@@ -161,6 +163,7 @@ export class DrawnPart implements StagePart {
       write: (words) => {
         if (text.destroyed) throw removed("text");
         text.text = words;
+        text.visible = words !== "";
         fit();
       },
       remove() {
