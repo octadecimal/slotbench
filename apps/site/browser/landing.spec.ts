@@ -198,7 +198,7 @@ test("old anchors, metadata, product statuses and link targets", async ({ page }
     await expect(page.locator('meta[name="robots"]')).toHaveCount(0);
     const links = await page.locator("a").evaluateAll((anchors) => anchors.map((a) => a.getAttribute("href")));
     for (const link of links) {
-      expect([...paths, ...external, "#suite", "#access"]).toContain(link);
+      expect([...paths, ...external, "/blog", "#suite", "#access"]).toContain(link);
     }
     await page.locator(".signin summary").click();
     await expect(page.locator(".signin a")).toHaveCount(2);

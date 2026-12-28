@@ -2,10 +2,12 @@ const pictures = "/blog/one-picture";
 const twoColumns = "(max-width: 699.98px) calc(100vw - 40px), 512px";
 const threeColumns = "(max-width: 699.98px) calc(100vw - 40px), 336px";
 const fourColumns = "(max-width: 699.98px) calc(50vw - 25px), 244px";
+const headline = "One picture in, one slot game out";
+const date = '<time datetime="2026-12-27">December 27, 2026</time>';
 
 export const onePictureMetadata = {
   path: "blog/one-picture-one-slot-game",
-  title: "One picture in, one slot game out | Slotbench",
+  title: `${headline} | Slotbench`,
   description: "Two days, eight games and some strange failures, including a man with a furnace for a stomach. This is us figuring out Scenaria, told mostly in pictures.",
   image: `${pictures}/share.jpg`,
   imageAlt: "A wild west slot game built from one generated picture",
@@ -29,13 +31,24 @@ function image(
   return `<img src="${src}"${responsive} alt="${alt}" width="${width}" height="${height}"${lazy} decoding="async">`;
 }
 
+export function onePictureEntry() {
+  return `<a class="entry" href="/${onePictureMetadata.path}">
+      ${image("game-west", "", 1152, 604, 640, "(max-width: 699.98px) calc(100vw - 70px), 560px", "eager")}
+      <div>
+        <p class="kicker">${date}</p>
+        <h2>${headline}</h2>
+        <p>${onePictureMetadata.description}</p>
+      </div>
+    </a>`;
+}
+
 export function onePicture(scenariaCard: string) {
   return `<main id="top">
 <article class="post wrap">
   <div class="head">
-    <p class="kicker"><time datetime="2026-12-27">December 27, 2026</time></p>
+    <p class="kicker"><a href="/blog">Blog</a> · ${date}</p>
     <h1>One picture in, one slot&nbsp;game&nbsp;out</h1>
-    <p class="lede">Two days, eight games and some strange failures, including a man with a furnace for a stomach. This is us figuring out Scenaria, told mostly in pictures.</p>
+    <p class="lede">${onePictureMetadata.description}</p>
   </div>
   <div class="shots s2">
     <figure>${image("game-west", "Wild west slot game with a five by three board", 1152, 604, 640, twoColumns, "eager")}<figcaption>Wild west</figcaption></figure>
