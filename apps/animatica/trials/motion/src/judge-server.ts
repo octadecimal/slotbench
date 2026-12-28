@@ -16,7 +16,7 @@ import { getSubject, SUBJECTS, subjectImageAbsPath } from "./subjects.js";
 import type { GenerationWay } from "./types.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = join(HERE, "..", "..", "..", "..");
+const REPO_ROOT = join(HERE, "..", "..", "..", "..", "..");
 const WARMUP_ASSETS_DIR = join(HERE, "..", "warmup-assets");
 
 export type PublicJudgeItem = {

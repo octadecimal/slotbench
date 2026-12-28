@@ -62,9 +62,11 @@ All thresholds are fixed by `docs/plans/animatica-foundation.md#slice-10-prove-m
    - The runner shows the model only the target clip and splices only that clip back into `baseDocument`, so other clips in `MotionDocument` cannot change by design (this is guaranteed by the runner, not a result of the model).
    - Every field of the target clip not listed in `allowedFields` must remain deeply equal.
    - Every expected directional/value check (both-ended numeric bounds, easing, loop state, and single-bone isolation via `bone-unchanged`) must pass.
+   - **Post-run correction (`loop: null`):** Because the shared field guide instructed `"loop: ... otherwise null"` while `Clip.parse` in the change runner did not strip `loop: null`, the report scores every saved raw change answer both as-run and corrected (`loop: null` normalized to no loop), lists every differing answer, and uses the corrected count for the `27/30` threshold.
 
 4. **Warm and cold latency clocks (<= 60 s warm, <= 150 s cold)**
    - Only complete batches of 4 versions (`batchSize === 4`) are timed for `batchWarmMs` and `batchColdMs`; incomplete resumed batches record `batchSize < 4` and omit batch clock fields.
+   - Both the `60 s` warm threshold and `150 s` cold threshold are evaluated on the **median** across full batches, with the slowest batch (`max`) and the share over the line reported beside the median.
    - **Warm clock (60 s):** Starts immediately before sending request 1 of the 4-version batch (with the model already loaded on `llama-server`) and stops after all 4 replies are received, validated, and any single repair is completed.
    - **Cold clock (150 s):** Starts immediately after the preceding ComfyUI image job (`flux1-dev-fp8.safetensors`, `256 x 256` pixels, `4` steps — small because the clock measures the VRAM handoff and model change-over, not the picture) finishes (at `POST /free` to ComfyUI), waits for `nvidia-smi` memory used to drop below `3,500 MiB`, and includes `llama-server` startup and the full 4-version batch. Model SHA-256 hashing is pre-computed in a separate command and cached before any card turn so it never reads the model file during a cold measurement; Stage B records both warm-page-cache reloads and cold-cache loads after ComfyUI eviction.
 

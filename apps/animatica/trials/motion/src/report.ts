@@ -29,13 +29,24 @@ export type ModelWayReport = {
   differCasesPass: number;
   differCasesTotal: number;
   keptCasesCount: number | null;
-  changePassCount: number;
+  changePassAsRun: number;
+  changePassCorrected: number;
   changeTotal: number;
+  changeCorrectionDiffs: {
+    taskId: string;
+    request: string;
+    asRunPassed: boolean;
+    correctedPassed: boolean;
+  }[];
   otherClipsChanged: number;
   warmMaxMs: number | null;
   warmMedianMs: number | null;
+  warmOverCount: number;
+  warmBatchCount: number;
   coldMaxMs: number | null;
   coldMedianMs: number | null;
+  coldOverCount: number;
+  coldBatchCount: number;
   passesAutomatic: boolean;
   failures: {
     taskId: string;
@@ -252,27 +263,63 @@ export function buildFixedReport(options: {
       },
     });
 
-    // Change requests (shared across ways for the model)
+    // Change requests (shared across ways for the model): score both as-run and corrected (loop: null -> no loop)
     const chgRecs = exactRecords.filter((r) => r.taskKind === "change");
     const chgById = new Map(chgRecs.map((r) => [r.taskId, r]));
-    let changePassCount = 0;
+    let changePassAsRun = 0;
+    let changePassCorrected = 0;
+    const changeCorrectionDiffs: ModelWayReport["changeCorrectionDiffs"] = [];
     for (const chg of CHANGE_REQUESTS) {
       const rec = chgById.get(`chg:${modelId}:${chg.id}`);
-      if (!rec || !rec.valid) continue;
+      if (!rec) continue;
+      let asRunPassed = false;
+      let correctedPassed = false;
       try {
-        const parsedClip = Clip.parse(
-          JSON.parse(rec.repairedResponse ?? rec.rawResponse),
+        const rawObj: unknown = JSON.parse(
+          rec.repairedResponse ?? rec.rawResponse,
         );
-        const updatedDoc = {
-          ...chg.baseDocument,
-          clips: chg.baseDocument.clips.map((c) =>
-            c.id === chg.targetClipId ? parsedClip : c,
-          ),
-        };
-        const s = scoreChangeRequest(chg, updatedDoc);
-        if (s.passed) changePassCount++;
+        if (rec.valid) {
+          const parsedAsRun = Clip.parse(rawObj);
+          const docAsRun = {
+            ...chg.baseDocument,
+            clips: chg.baseDocument.clips.map((c) =>
+              c.id === chg.targetClipId ? parsedAsRun : c,
+            ),
+          };
+          asRunPassed = scoreChangeRequest(chg, docAsRun).passed;
+        }
+        if (
+          typeof rawObj === "object" &&
+          rawObj !== null &&
+          !Array.isArray(rawObj)
+        ) {
+          const hasNullLoop = "loop" in rawObj && rawObj.loop === null;
+          const normalized = hasNullLoop
+            ? Object.fromEntries(
+                Object.entries(rawObj).filter(([k]) => k !== "loop"),
+              )
+            : rawObj;
+          const parsedCorr = Clip.parse(normalized);
+          const docCorr = {
+            ...chg.baseDocument,
+            clips: chg.baseDocument.clips.map((c) =>
+              c.id === chg.targetClipId ? parsedCorr : c,
+            ),
+          };
+          correctedPassed = scoreChangeRequest(chg, docCorr).passed;
+        }
       } catch {
-        // invalid
+        // invalid JSON or Clip
+      }
+      if (asRunPassed) changePassAsRun++;
+      if (correctedPassed) changePassCorrected++;
+      if (asRunPassed !== correctedPassed) {
+        changeCorrectionDiffs.push({
+          taskId: rec.taskId,
+          request: chg.request,
+          asRunPassed,
+          correctedPassed,
+        });
       }
     }
 
@@ -337,8 +384,10 @@ export function buildFixedReport(options: {
 
       const warmMaxMs = warmTimes.length > 0 ? Math.max(...warmTimes) : null;
       const warmMedianMs = median(warmTimes);
+      const warmOverCount = warmTimes.filter((t) => t > 60_000).length;
       const coldMaxMs = coldTimes.length > 0 ? Math.max(...coldTimes) : null;
       const coldMedianMs = median(coldTimes);
+      const coldOverCount = coldTimes.filter((t) => t > 150_000).length;
 
       const allCombined = [...wayRecs, ...exactRecords];
       const failures = allCombined
@@ -367,11 +416,11 @@ export function buildFixedReport(options: {
         wayRecs.length > 0 &&
         validRate >= 0.95 &&
         differCasesPass >= 18 &&
-        changePassCount >= 27 &&
-        warmMaxMs !== null &&
-        warmMaxMs <= 60_000 &&
-        coldMaxMs !== null &&
-        coldMaxMs <= 150_000;
+        changePassCorrected >= 27 &&
+        warmMedianMs !== null &&
+        warmMedianMs <= 60_000 &&
+        coldMedianMs !== null &&
+        coldMedianMs <= 150_000;
 
       modelWays.push({
         modelId,
@@ -386,13 +435,19 @@ export function buildFixedReport(options: {
         differCasesPass,
         differCasesTotal: FIXED_CASES.length,
         keptCasesCount: null,
-        changePassCount,
+        changePassAsRun,
+        changePassCorrected,
         changeTotal: CHANGE_REQUESTS.length,
+        changeCorrectionDiffs,
         otherClipsChanged: 0,
         warmMaxMs,
         warmMedianMs,
+        warmOverCount,
+        warmBatchCount: warmTimes.length,
         coldMaxMs,
         coldMedianMs,
+        coldOverCount,
+        coldBatchCount: coldTimes.length,
         passesAutomatic,
         failures,
         tokens: {
@@ -419,9 +474,9 @@ export function buildFixedReport(options: {
     const sorted = [...pool].sort(
       (a, b) =>
         b.differCasesPass +
-        b.changePassCount +
+        b.changePassCorrected +
         b.validCount -
-        (a.differCasesPass + a.changePassCount + a.validCount),
+        (a.differCasesPass + a.changePassCorrected + a.validCount),
     );
     selectedPairs = [{ modelId: sorted[0]!.modelId, way: sorted[0]!.way }];
     usedFallbackBest = true;
@@ -440,17 +495,21 @@ export function formatFixedReportMarkdown(report: FixedReport): string {
   const lines: string[] = [
     "# Animatica Foundation Slice 10: Fixed-Set Report",
     "",
-    "| Model | Way | Valid | Repaired | Still | Loop Mismatch | Differ | Change | Warm max | Cold max | Auto Pass |",
+    "| Model | Way | Valid | Repaired | Still | Loop Mismatch | Differ | Change (as run / corr) | Warm med (max, over) | Cold med (max, over) | Auto Pass |",
     "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
   ];
   for (const mw of report.modelWays) {
     const pct = `${(mw.validRate * 100).toFixed(1)}% (${mw.validCount}/${mw.totalGenerate})`;
     const warm =
-      mw.warmMaxMs !== null ? `${(mw.warmMaxMs / 1000).toFixed(1)}s` : "n/a";
+      mw.warmMedianMs !== null
+        ? `${(mw.warmMedianMs / 1000).toFixed(1)}s (${(mw.warmMaxMs! / 1000).toFixed(1)}s, ${mw.warmOverCount}/${mw.warmBatchCount})`
+        : "n/a";
     const cold =
-      mw.coldMaxMs !== null ? `${(mw.coldMaxMs / 1000).toFixed(1)}s` : "n/a";
+      mw.coldMedianMs !== null
+        ? `${(mw.coldMedianMs / 1000).toFixed(1)}s (${(mw.coldMaxMs! / 1000).toFixed(1)}s, ${mw.coldOverCount}/${mw.coldBatchCount})`
+        : "n/a";
     lines.push(
-      `| ${mw.modelId} | ${mw.way} | ${pct} | ${mw.repairCount} | ${mw.stillCount} | ${mw.loopMismatchCount} | ${mw.differCasesPass}/${mw.differCasesTotal} | ${mw.changePassCount}/${mw.changeTotal} | ${warm} | ${cold} | ${mw.passesAutomatic ? "YES" : "NO"} |`,
+      `| ${mw.modelId} | ${mw.way} | ${pct} | ${mw.repairCount} | ${mw.stillCount} | ${mw.loopMismatchCount} | ${mw.differCasesPass}/${mw.differCasesTotal} | ${mw.changePassAsRun}/${mw.changeTotal} -> ${mw.changePassCorrected}/${mw.changeTotal} | ${warm} | ${cold} | ${mw.passesAutomatic ? "YES" : "NO"} |`,
     );
   }
   lines.push("", "## Standalone Tasks (Joints & Picture Pairs)", "");

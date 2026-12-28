@@ -86,6 +86,10 @@ describe("Stage C report and judging page", () => {
       const targetClip = chg.baseDocument.clips.find(
         (c) => c.id === chg.targetClipId,
       )!;
+      const chgLoopNull = CHANGE_REQUESTS.find((c) => c.id === "chg-10");
+      const loopNullClip = chgLoopNull?.baseDocument.clips.find(
+        (c) => c.id === chgLoopNull.targetClipId,
+      );
       const exactLines = [
         JSON.stringify({
           taskId: `chg:Qwen3-VL-8B-Instruct:${chg.id}`,
@@ -97,6 +101,20 @@ describe("Stage C report and judging page", () => {
           repairCount: 0,
           elapsedMs: 900,
         }),
+        ...(chgLoopNull && loopNullClip
+          ? [
+              JSON.stringify({
+                taskId: `chg:Qwen3-VL-8B-Instruct:${chgLoopNull.id}`,
+                taskKind: "change",
+                modelId: "Qwen3-VL-8B-Instruct",
+                prompt: "change prompt",
+                rawResponse: JSON.stringify({ ...loopNullClip, loop: null }),
+                valid: false,
+                repairCount: 0,
+                elapsedMs: 850,
+              }),
+            ]
+          : []),
         JSON.stringify({
           taskId: `joints:Qwen3-VL-8B-Instruct:${subj.id}`,
           taskKind: "joints",
@@ -127,7 +145,12 @@ describe("Stage C report and judging page", () => {
       expect(row.repairCount).toBe(1);
       expect(row.differCasesPass).toBe(1);
       expect(row.warmMaxMs).toBe(5000);
-      expect(row.failures).toHaveLength(1);
+      expect(row.warmMedianMs).toBe(5000);
+      expect(row.warmOverCount).toBe(0);
+      expect(row.changePassCorrected).toBeGreaterThanOrEqual(
+        row.changePassAsRun,
+      );
+      expect(row.failures).toHaveLength(2);
       expect(row.failures[0]?.finishReason).toBe("length");
       expect(row.passesAutomatic).toBe(false);
       expect(report.usedFallbackBest).toBe(true);
