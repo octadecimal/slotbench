@@ -3,6 +3,7 @@ import test from 'node:test';
 import { isDeepStrictEqual } from 'node:util';
 import { findArtwork } from '../../../libs/scenaria/artwork/index.ts';
 import { checkReels } from '../../../libs/scenaria/scene/index.ts';
+import { fitGrid } from '../../../libs/scenaria/scene/fit-grid.ts';
 import { readPicture } from '../../../libs/scenaria/splits/index.ts';
 import { renderBuild } from '../worker/build.ts';
 import { near, splitScene } from './split-model.ts';
@@ -100,4 +101,45 @@ void test('Step by step takes off each object and then the frame, and saves ever
     const record = f.db.read(tx => findArtwork(tx, f.projectId, artworkId))!;
     assert.ok(record.settings.operation && Number.isInteger(record.settings.seed));
   }
+});
+
+void test('First split build fits a misfit grid opening to the reel mask without mutating approval', async t => {
+  const fullSize = { width: 1152, height: 672 };
+  const maskBox = [355 / fullSize.width, 67 / fullSize.height, (355 + 451) / fullSize.width, (67 + 418) / fullSize.height] as const;
+  const areaMask = (px: number, py: number) => {
+    if (px < 355 || px >= 355 + 451 || py < 67 || py >= 67 + 418) return false;
+    return py < 67 + 418 - 100 || (px >= 355 + 15 && px < 355 + 451 - 15);
+  };
+  const f = await splitSetup(t, { method: 'one-pass', size: fullSize, opening: maskBox, areaMask });
+  assert.deepEqual(f.plan.grid.opening, { x: 241, y: 134, width: 670, height: 404 });
+  await f.until(() => f.job().state === 'completed');
+
+  const scene = builtScene(f);
+  const mask = await readPicture(f.store, f.projectId, scene.grid.maskId!);
+  const approvedRest = checkReels({ grid: f.plan.grid, size: fullSize, mask: mask.pixels });
+  assert.equal(approvedRest.fits, false);
+  assert.equal(approvedRest.hidden.length, 6);
+
+  const expected = fitGrid(mask.pixels, fullSize, f.plan.grid);
+  assert.deepEqual(scene.grid.opening, expected.opening);
+  assert.deepEqual(f.plan.grid.opening, { x: 241, y: 134, width: 670, height: 404 });
+
+  const rest = checkReels({ grid: scene.grid, size: fullSize, mask: mask.pixels });
+  const mid = checkReels({ grid: scene.grid, size: fullSize, mask: mask.pixels, offset: 0.5 });
+  assert.equal(rest.hidden.length, 0);
+  assert.ok(rest.fits && rest.passes && mid.passes);
+});
+
+void test('First split build falls back to the approved grid when no acceptable fit exists', async t => {
+  const fullSize = { width: 1152, height: 672 };
+  const maskBox = [355 / fullSize.width, 67 / fullSize.height, (355 + 451) / fullSize.width, (67 + 418) / fullSize.height] as const;
+  // A 100x80 notch in the top-center keeps >= 70% row coverage so fitGrid keeps it, but symbols leak outside the mask.
+  const areaMask = (px: number, py: number) => {
+    if (px < 355 || px >= 355 + 451 || py < 67 || py >= 67 + 418) return false;
+    return !(py < 67 + 80 && px >= 530 && px < 630);
+  };
+  const f = await splitSetup(t, { method: 'one-pass', size: fullSize, opening: maskBox, areaMask });
+  await f.until(() => f.job().state === 'completed');
+  const scene = builtScene(f);
+  assert.deepEqual(scene.grid.opening, f.plan.grid.opening);
 });
