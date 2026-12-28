@@ -4,14 +4,15 @@ import {
   Id,
   Point,
   Region,
+  SymbolId,
   VariantRef,
 } from "@slotbench/scene";
 import { z } from "zod";
 
-export const RigTarget = z.strictObject({
-  kind: z.enum(["element", "symbol"]),
-  id: Id,
-});
+export const RigTarget = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("element"), id: Id }),
+  z.strictObject({ kind: z.literal("symbol"), id: SymbolId }),
+]);
 export type RigTarget = z.infer<typeof RigTarget>;
 
 const bone = z.strictObject({
@@ -57,4 +58,9 @@ export const Rig = z.strictObject({
 });
 export type Rig = z.infer<typeof Rig>;
 
-export { boneOrder, normalized, targetKey } from "./rig-sample.js";
+export {
+  boneOrder,
+  normalized,
+  rigPictureKey,
+  targetKey,
+} from "./rig-sample.js";

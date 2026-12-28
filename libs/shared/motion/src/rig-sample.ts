@@ -2,6 +2,9 @@ import type { Rig, RigTarget } from "./rig.js";
 
 export const targetKey = ({ kind, id }: RigTarget) => `${kind}:${id}`;
 
+export const rigPictureKey = (target: RigTarget, variantId: string) =>
+  JSON.stringify([target.kind, target.id, variantId]);
+
 export function boneOrder(bones: Rig["bones"]): Rig["bones"] {
   const ordered: Rig["bones"] = [];
   const children = new Map<string, Rig["bones"]>();

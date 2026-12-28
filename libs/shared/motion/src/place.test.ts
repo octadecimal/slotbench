@@ -107,14 +107,16 @@ it("locates missing scene elements and missing or nested clips without playing t
     markers: [],
   };
   const motion = readMotion({ schemaVersion: 1, rigs: [], clips: [sequence] });
-  expect(problems(scene, motion).map(({ code, path }) => [code, path])).toEqual(
-    [
-      ["position-out-of-grid", ["clips", 0, "blocks", 0, "place"]],
-      ["missing-clip", ["clips", 0, "blocks", 0, "clipId"]],
-      ["missing-element", ["clips", 0, "blocks", 1, "place", "id"]],
-      ["nested-sequence", ["clips", 0, "blocks", 1, "clipId"]],
-    ],
-  );
+  expect(
+    problems(scene, { document: motion, checksum: "" }).map(
+      ({ code, path }) => [code, path],
+    ),
+  ).toEqual([
+    ["position-out-of-grid", ["clips", 0, "blocks", 0, "place"]],
+    ["missing-clip", ["clips", 0, "blocks", 0, "clipId"]],
+    ["missing-element", ["clips", 0, "blocks", 1, "place", "id"]],
+    ["nested-sequence", ["clips", 0, "blocks", 1, "clipId"]],
+  ]);
   expect(momentAt(motion, sequence, 1000)).toEqual({
     kind: "sequence",
     blocks: [],
@@ -182,14 +184,16 @@ it("checks rig and movement targets and effect and frames places against the sce
       },
     ],
   });
-  expect(problems(scene, motion).map(({ code, path }) => [code, path])).toEqual(
-    [
-      ["missing-element", ["rigs", 0, "target", "id"]],
-      ["missing-element", ["clips", 0, "target", "id"]],
-      ["missing-element", ["clips", 1, "place", "id"]],
-      ["position-out-of-grid", ["clips", 2, "place"]],
-    ],
-  );
+  expect(
+    problems(scene, { document: motion, checksum: "" }).map(
+      ({ code, path }) => [code, path],
+    ),
+  ).toEqual([
+    ["missing-element", ["rigs", 0, "target", "id"]],
+    ["missing-element", ["clips", 0, "target", "id"]],
+    ["missing-element", ["clips", 1, "place", "id"]],
+    ["position-out-of-grid", ["clips", 2, "place"]],
+  ]);
 });
 
 it("finds the same cells with small symbols and large shadows as with none", () => {

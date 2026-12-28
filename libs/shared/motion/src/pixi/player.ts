@@ -1,15 +1,17 @@
 import type { BuiltScene } from "@slotbench/scene";
-import type { Container, Texture } from "pixi.js";
+import { Container, Matrix, type Texture } from "pixi.js";
 import { clipEnd } from "../clip-end.js";
 import type { Clip } from "../clip.js";
 import type { MotionDocument } from "../document.js";
 import {
   blendMs,
+  chooseRig,
   clipIndex,
   drawMovement,
   leafAt,
   movementStarts,
   rigKey,
+  subjectBoneIds,
   type MovementMoment,
   type MomentOptions,
 } from "../moment.js";
@@ -27,6 +29,17 @@ import { createRigDrawing, type RigLayer } from "./rig-drawing.js";
 export type MotionScene = {
   layout: BuiltScene;
   pictures: ReadonlyMap<string, Texture>;
+  /** Optional map from subject key to the shown variant id (from `scenePictures(...)`).
+   * Without it, a subject with one rig plays it and one with several rests.
+   * Slice 12 will pass kept prop variants here so a kept prop shows its earlier picture. */
+  shownPictures?: ReadonlyMap<string, string> | undefined;
+  /** Active layout and look for placing effects and frame sheets. */
+  view?:
+    | {
+        layout?: "landscape" | "portrait" | undefined;
+        look?: string | undefined;
+      }
+    | undefined;
   /** In a transformed group, give this slot the inverse of the group's rest
    * world transform so that its local coordinates are scene pixels. */
   front(elementId?: string): Container | undefined;
@@ -69,6 +82,17 @@ type Started = {
   seed?: number;
   visuals: Map<string, Visual>;
 };
+type Follower = {
+  container: Container;
+  rigParent: Container;
+  layerMatrix: Matrix;
+  originalLocal: Matrix;
+  origPos: { x: number; y: number };
+  origScale: { x: number; y: number };
+  origRotation: number;
+  origSkew: { x: number; y: number };
+  active: boolean;
+};
 type RigView = {
   rig: Rig;
   position: ReelPosition | undefined;
@@ -76,8 +100,41 @@ type RigView = {
   drawing: ReturnType<typeof createRigDrawing>;
   rest: Container;
   renderable: boolean;
+  subjectBones: ReadonlySet<string>;
+  followers: Follower[];
 };
 type Effect = NonNullable<ReturnType<typeof leafAt>>;
+
+function commonAncestor(a: Container, b: Container): Container | null {
+  const ancestors = new Set<Container>();
+  for (let cur: Container | null = a; cur; cur = cur.parent) {
+    ancestors.add(cur);
+  }
+  for (let cur: Container | null = b; cur; cur = cur.parent) {
+    if (ancestors.has(cur)) return cur;
+  }
+  return null;
+}
+
+function matrixToAncestor(
+  node: Container | null,
+  ancestor: Container | null,
+): Matrix {
+  const chain: Container[] = [];
+  for (
+    let cur: Container | null = node;
+    cur && cur !== ancestor;
+    cur = cur.parent
+  ) {
+    chain.push(cur);
+  }
+  const m = new Matrix();
+  for (let i = chain.length - 1; i >= 0; i--) {
+    chain[i]!.updateLocalTransform();
+    m.append(chain[i]!.localTransform);
+  }
+  return m;
+}
 
 function checkTime(time: number) {
   if (!Number.isFinite(time)) throw new RangeError("Invalid motion time");
@@ -97,6 +154,58 @@ export function playMotion(
   let destroyed = false;
   let clips = clipIndex(motion);
 
+  function rigForTarget(target: RigTarget) {
+    return chooseRig(motion.rigs, target, scene.shownPictures);
+  }
+
+  function collectFollowers(
+    rig: Rig,
+    rigParent: Container,
+    layers: readonly RigLayer[],
+  ): Follower[] {
+    if (rig.target.kind !== "element") return [];
+    const elements = scene.layout.hierarchy.elements;
+    const propOf = new Map<string, string>();
+    for (const e of elements) {
+      if (e.kind === "prop") {
+        for (const childId of e.children) propOf.set(childId, e.id);
+      }
+    }
+    const artLayer = layers.find((l) => l.kind === "artwork") ?? layers[0];
+    if (!artLayer) return [];
+    const { a, b, c, d, tx, ty } = artLayer.transform;
+    const layerMatrix = new Matrix(a, b, c, d, tx, ty);
+    const result: Follower[] = [];
+    for (const el of elements) {
+      if (
+        (el.kind !== "shadow" && el.kind !== "glow") ||
+        !("variantId" in el)
+      ) {
+        continue;
+      }
+      const casterId =
+        "castBy" in el && el.castBy !== undefined
+          ? el.castBy
+          : propOf.get(el.id);
+      if (casterId !== rig.target.id) continue;
+      const container = scene.artwork({ kind: "element", id: el.id });
+      if (!container) continue;
+      container.updateLocalTransform();
+      result.push({
+        container,
+        rigParent,
+        layerMatrix,
+        originalLocal: container.localTransform.clone(),
+        origPos: { x: container.position.x, y: container.position.y },
+        origScale: { x: container.scale.x, y: container.scale.y },
+        origRotation: container.rotation,
+        origSkew: { x: container.skew.x, y: container.skew.y },
+        active: false,
+      });
+    }
+    return result;
+  }
+
   function bind(rig: Rig, position?: ReelPosition) {
     const target = targetKey(rig.target);
     const key = rigKey(rig.target, position);
@@ -108,7 +217,7 @@ export function playMotion(
       rig.target.kind === "element"
         ? target
         : position && placeKey({ kind: "reel", ...position });
-    const view = {
+    const view: RigView = {
       rig,
       position,
       place,
@@ -120,22 +229,83 @@ export function playMotion(
       ),
       rest: binding.rest,
       renderable: binding.rest.renderable,
+      subjectBones: subjectBoneIds(motion, rig.target),
+      followers: collectFollowers(rig, binding.parent, binding.layers),
     };
     rigs.set(key, view);
     return view;
   }
 
   function bindElements() {
+    const seen = new Set<string>();
     for (const rig of motion.rigs) {
       if (rig.target.kind !== "element") continue;
-      const view = bind(rig);
-      if (view) showRig(view, drawMovement(rig, [], 0));
+      const key = targetKey(rig.target);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const chosen = rigForTarget(rig.target);
+      if (!chosen) continue;
+      const view = bind(chosen);
+      if (view) showRig(view, drawMovement(chosen, [], 0));
     }
+  }
+
+  function isIdentity({ a, b, c, d, tx, ty }: MovementMoment["whole"]) {
+    return a === 1 && b === 0 && c === 0 && d === 1 && tx === 0 && ty === 0;
+  }
+
+  function restoreFollower(follower: Follower) {
+    follower.container.position.set(follower.origPos.x, follower.origPos.y);
+    follower.container.scale.set(follower.origScale.x, follower.origScale.y);
+    follower.container.rotation = follower.origRotation;
+    follower.container.skew.set(follower.origSkew.x, follower.origSkew.y);
+    follower.active = false;
+  }
+
+  function invertible(m: Matrix) {
+    const det = m.a * m.d - m.b * m.c;
+    const norm = m.a * m.a + m.b * m.b + m.c * m.c + m.d * m.d;
+    return Number.isFinite(det) && Math.abs(det) > 1e-12 * norm;
   }
 
   function showRig(view: RigView, moment: MovementMoment | undefined) {
     view.rest.renderable = !moment && view.renderable;
     view.drawing.draw(moment);
+    const moveWhole = moment !== undefined && !isIdentity(moment.whole);
+    for (const follower of view.followers) {
+      if (moveWhole) {
+        const { a, b, c, d, tx, ty } = moment.whole;
+        const whole = new Matrix(a, b, c, d, tx, ty);
+        const anc = follower.container.parent
+          ? commonAncestor(follower.rigParent, follower.container.parent)
+          : null;
+        const cMat = matrixToAncestor(follower.rigParent, anc).append(
+          follower.layerMatrix,
+        );
+        const pMat = matrixToAncestor(follower.container.parent, anc);
+        if (!invertible(cMat) || !invertible(pMat)) {
+          if (follower.active) restoreFollower(follower);
+          continue;
+        }
+        const next = pMat
+          .clone()
+          .invert()
+          .append(cMat)
+          .append(whole)
+          .append(cMat.clone().invert())
+          .append(pMat)
+          .append(follower.originalLocal);
+        follower.container.setFromMatrix(next);
+        follower.container.updateLocalTransform();
+        follower.container.position.x +=
+          next.tx - follower.container.localTransform.tx;
+        follower.container.position.y +=
+          next.ty - follower.container.localTransform.ty;
+        follower.active = true;
+      } else if (follower.active) {
+        restoreFollower(follower);
+      }
+    }
   }
 
   function release(play: Started) {
@@ -169,16 +339,14 @@ export function playMotion(
     );
     for (const { clip, start, end, position } of starts) {
       if (clip.target.kind === "symbol" && start <= time && time < end) {
-        const rig = motion.rigs.find(
-          (rig) => targetKey(rig.target) === targetKey(clip.target),
-        );
+        const rig = rigForTarget(clip.target);
         if (rig) bind(rig, position);
       }
     }
     const animated = new Map<string, Container>();
     for (const view of rigs.values()) {
-      const { rig, position, place, drawing } = view;
-      const moment = drawMovement(rig, starts, time, position);
+      const { rig, position, place, drawing, subjectBones } = view;
+      const moment = drawMovement(rig, starts, time, position, subjectBones);
       showRig(view, moment);
       if (moment && place && drawing.artwork)
         animated.set(place, drawing.artwork);
@@ -233,7 +401,13 @@ export function playMotion(
       const place = placeKey(moment.place);
       let resolved = boxes.get(place);
       if (!resolved) {
-        resolved = resolvePlace(scene.layout, moment.place);
+        resolved = resolvePlace(
+          scene.layout,
+          moment.place,
+          undefined,
+          scene.view?.layout,
+          scene.view?.look,
+        );
         boxes.set(place, resolved);
       }
       if (resolved.kind !== "placed") continue;
