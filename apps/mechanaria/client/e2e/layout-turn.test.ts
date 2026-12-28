@@ -83,6 +83,40 @@ test("the whole game and its fitted texts match a freshly opened layout after th
   }
 });
 
+test("whoever hears a turn sees the scene at its new size, and an error there leaves it whole", async ({
+  page,
+}) => {
+  await page.setViewportSize(wide);
+  await page.goto(fixture);
+  await expect(page).toHaveTitle("Ready");
+  await at(page, false);
+  const errors: string[] = [];
+  page.on("pageerror", ({ message }) => errors.push(message));
+  await page.evaluate((spin) => {
+    const { fixtureStage } = window;
+    fixtureStage.system.element(spin).onLayout(() => {
+      document.body.dataset["corner"] = JSON.stringify(
+        fixtureStage.corners(spin)?.[0],
+      );
+      throw new Error("This listener fails.");
+    });
+  }, spin);
+  // Twice as large, so the scale changes with the layout.
+  await page.setViewportSize({ width: 360, height: 640 });
+  await expect(page.locator("body")).toHaveAttribute("data-corner", /./);
+  const corner = await page.evaluate(
+    (spin) => window.fixtureStage.corners(spin)?.[0],
+    spin,
+  );
+  expect(corner?.x).toBeCloseTo(228);
+  expect(corner?.y).toBeCloseTo(500);
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-corner",
+    JSON.stringify(corner),
+  );
+  expect(errors).toEqual(["This listener fails."]);
+});
+
 test("a hidden canvas keeps its layout and two resizes in one frame use the last size", async ({
   page,
 }) => {

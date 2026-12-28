@@ -13,9 +13,9 @@ const canvas = (page: Page) => page.locator("canvas");
 const picture = (page: Page, path?: string) =>
   canvas(page).screenshot(path ? { path } : {});
 
-async function open(page: Page, size = wide, centered = false) {
+async function open(page: Page, size = wide) {
   await page.setViewportSize(size);
-  await givePocketLinesPortrait(page, centered);
+  await givePocketLinesPortrait(page);
   await listenToSpeakers(page);
   await page.route(
     (url) => url.pathname === "/src/index.ts",
@@ -41,7 +41,7 @@ test("turning at each part of a recorded win leaves the round, model, journal an
     const page = await context.newPage();
     try {
       await page.clock.install();
-      await open(page, wide, true);
+      await open(page);
       await holdTime(page);
       // Leave symbols from a completed round on the reels before capturing the next spin.
       await page.mouse.click(332.5, 189.5);
@@ -65,8 +65,16 @@ test("turning at each part of a recorded win leaves the round, model, journal an
         await release;
         await route.fulfill({ response });
       });
+      const fromButton = () => page.evaluate(() => window.fromButton());
+      const atRest = await fromButton();
       const turn = async (size: typeof wide) => {
-        if (turns) await page.setViewportSize(size);
+        if (turns) {
+          await page.setViewportSize(size);
+          // The spin button is at 1250 in one layout and at 230 in the other.
+          await expect
+            .poll(async () => (await fromButton()) - atRest)
+            .toBe(size === tall ? 1020 : 0);
+        }
         await picture(page);
       };
       await turn(tall); // At rest.

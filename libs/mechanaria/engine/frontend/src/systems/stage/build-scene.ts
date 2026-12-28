@@ -176,20 +176,23 @@ export function buildScene(
       .toReversed(),
   );
   let current: "landscape" | "portrait" | undefined;
+  /** Gives every part its new rest, and returns whether anything changed. */
   const turn = (tall: boolean) => {
     const next = tall && portrait ? "portrait" : "landscape";
-    if (current !== next) {
-      const turned = current !== undefined;
-      current = next;
-      for (const apply of updates[next]) apply();
-      if (turned) for (const part of elements.values()) part.layoutChanged();
-    }
+    if (current === next) return false;
+    current = next;
+    for (const apply of updates[next]) apply();
+    return true;
   };
   turn(upright);
   return {
     container,
     elements,
     turn,
+    /** Tells who listens. Call it after a turn, once the scene also has its new size. */
+    layoutChanged() {
+      for (const part of elements.values()) part.layoutChanged();
+    },
     get layout() {
       return current === "portrait" && portrait ? portrait.layout : scene;
     },

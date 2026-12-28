@@ -103,6 +103,53 @@ it("follows layout visibility only until somebody shows or hides the element", a
   standIn.turn(true);
   standIn.turn(false);
   expect(part.pose.visible).toBe(false);
+  await running.call("show", { element: button });
+  part.show(false);
+  running.snap();
+  expect(part.pose.visible).toBe(false);
+});
+
+it("tells a listener once for each turn, also when it leaves and joins again", () => {
+  const { standIn, system } = setUp();
+  const part = system.element(button);
+  let heard = 0;
+  let leave = () => {};
+  const listener = () => {
+    heard++;
+    leave();
+    leave = part.onLayout(listener);
+  };
+  leave = part.onLayout(listener);
+  standIn.turn(true);
+  expect(heard).toBe(1);
+  standIn.turn(false);
+  expect(heard).toBe(2);
+});
+
+it("moves and scales the opening with its element, for all others", () => {
+  const sign = { x: 0, y: 0, width: 20, height: 20 };
+  const standIn = createStandInStage(createStandInClock().system, {
+    table: {
+      elements: { sign, cells: { x: 0, y: 0, width: 100, height: 50 } },
+      portrait: {
+        elements: { sign, cells: { x: 20, y: 200, width: 50, height: 25 } },
+      },
+      reels: {
+        element: "cells",
+        opening: { x: 10, y: 10, width: 80, height: 30 },
+        columns: 2,
+        rows: 1,
+      },
+    },
+  });
+  const opening = () =>
+    standIn.system.element({ scene: "table", element: "sign" }).grid.opening;
+  const ownGrid = standIn.system.element(cells).grid;
+  // From the middle of the sign, which is at 10, 10.
+  expect(opening()).toEqual({ x: 0, y: 0, width: 80, height: 30 });
+  standIn.turn(true);
+  expect(opening()).toEqual({ x: 15, y: 195, width: 40, height: 15 });
+  expect(standIn.system.element(cells).grid).toBe(ownGrid);
 });
 
 it("uses its own descriptor as its sample", () => {

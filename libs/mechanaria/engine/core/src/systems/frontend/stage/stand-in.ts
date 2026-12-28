@@ -19,7 +19,7 @@ export type StandInElement = Box & { readonly visible?: boolean };
 
 export interface StandInScene {
   readonly elements: Readonly<Record<string, StandInElement>>;
-  /** Upright places for the same elements, sharing the same reel area. */
+  /** Upright places for the same elements. The opening moves and scales with its element. */
   readonly portrait?: Pick<StandInScene, "elements">;
   readonly reels?: {
     /** The element that is the reel area. */
@@ -62,11 +62,19 @@ export function createStandInStage(
   const turns = Object.entries(scenes).flatMap(
     ([id, { elements, reels, portrait }]) => {
       if (!portrait) return [];
+      const uprightReels = reels && {
+        ...reels,
+        opening: moveWith(
+          reels.opening,
+          elements[reels.element],
+          portrait.elements[reels.element],
+        ),
+      };
       return [...(built.get(id) ?? [])].map(([name, part]) => {
         const upright = portrait.elements[name];
         if (!upright) throw new Error(`"${name}" has no upright place.`);
         const landscape = measure(elements[name]!, reels);
-        const next = measure(upright, reels);
+        const next = measure(upright, uprightReels);
         return { part, landscape, next };
       });
     },
@@ -128,7 +136,10 @@ class RecordedPart implements StagePart {
     return () => void this.#listeners.delete(listener);
   }
   layoutChanged() {
-    for (const listener of this.#listeners) listener();
+    // A listener may leave or join while it is told. One that joins hears the next turn.
+    for (const listener of [...this.#listeners]) {
+      if (this.#listeners.has(listener)) listener();
+    }
   }
   show(visible: boolean, byTrigger = false) {
     this.#visibility = byTrigger ? "trigger" : "module";
@@ -195,6 +206,19 @@ class RecordedElement extends RecordedPart implements StageElement {
   reel(column: number) {
     return reelOf(this.#name, this.#reels, column);
   }
+}
+
+/** Where a box is after the element that it lies on went from one place to another. */
+function moveWith(box: Box, from?: Box, to?: Box): Box {
+  if (!from || !to) return box;
+  const across = to.width / from.width;
+  const down = to.height / from.height;
+  return {
+    x: to.x + (box.x - from.x) * across,
+    y: to.y + (box.y - from.y) * down,
+    width: box.width * across,
+    height: box.height * down,
+  };
 }
 
 function measure(

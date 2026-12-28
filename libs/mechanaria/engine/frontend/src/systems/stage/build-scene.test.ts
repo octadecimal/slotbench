@@ -144,6 +144,10 @@ describe("buildScene", () => {
     const reelRest = reel.rest;
     const seen: boolean[] = [];
     const leave = reel.onLayout(() => seen.push(part.visibleAtRest));
+    const turn = (upright: boolean) => {
+      table.turn(upright);
+      table.layoutChanged();
+    };
     const picture = (id: string) =>
       table.elements
         .get(id)
@@ -153,7 +157,7 @@ describe("buildScene", () => {
     expect(reelMask?.texture).toBe(mask);
     expect(background?.texture.label).toBe("bg-land-1");
     expect(part.pose.visible).toBe(true);
-    table.turn(true);
+    turn(true);
     expect(part.pose.visible).toBe(false);
     expect(part.visibleAtRest).toBe(false);
     expect(picture("bg")).toBe(background);
@@ -165,7 +169,7 @@ describe("buildScene", () => {
     leave();
 
     await stage.running.call("hide", { element: reference });
-    table.turn(false);
+    turn(false);
     expect(part.pose.visible).toBe(false);
     await stage.running.call("show", { element: reference });
     const heard: string[] = [];
@@ -182,7 +186,7 @@ describe("buildScene", () => {
       ms: 160,
     });
     clock.advance(80);
-    table.turn(true);
+    turn(true);
     expect(part.pose).toEqual({ x: 10, y: -5, opacity: 0.75, visible: true });
     expect(heard).toEqual([]);
     clock.advance(80);
@@ -191,13 +195,62 @@ describe("buildScene", () => {
     expect(heard).toEqual(["moved", "faded"]);
     stage.running.snap();
     expect(part.pose.visible).toBe(false);
-    table.turn(false);
+    turn(false);
     expect(part.pose.visible).toBe(true);
     part.show(false);
     stage.running.snap();
-    table.turn(true);
-    table.turn(false);
+    turn(true);
+    turn(false);
     expect(part.pose.visible).toBe(false);
+    await stage.running.call("show", { element: reference });
+    part.show(false);
+    stage.running.snap();
+    expect(part.pose.visible).toBe(false);
+  });
+
+  it("tells every part of a turn after all have their new rest and grid, until it leaves", () => {
+    const scene = readScene(wholeGame);
+    const table = buildScene(
+      scene,
+      makeTextures(
+        [scene, scene.portrait!].flatMap(({ elementSprites }) =>
+          [...elementSprites.values()].map(({ imageId }) => imageId),
+        ),
+      ),
+      () => {},
+    );
+    const parts = [...table.elements];
+    const now = () =>
+      JSON.stringify(parts.map(([, { rest, grid }]) => [rest, grid]));
+    const before = now();
+    const heard: string[] = [];
+    for (const [, part] of parts) {
+      let leave = () => {};
+      const listener = () => {
+        heard.push(now());
+        // It joins again at once, and still hears one turn once.
+        leave();
+        leave = part.onLayout(listener);
+      };
+      leave = part.onLayout(listener);
+      const text = part.attachText({ size: 10, color: "#ffffff" });
+      text.remove();
+    }
+    const opening = () => {
+      const { x, y, width, height } = table.elements.get("logo")!.grid.opening;
+      return [x, y, width, height].map((one) => Number(one.toFixed(6)));
+    };
+    // The opening at 64, 34, seen from the logo at 139, 14 of the safe area at 20, 10.
+    expect(opening()).toEqual([-95, 10, 150, 108]);
+    expect(table.turn(true)).toBe(true);
+    expect(heard).toEqual([]);
+    table.layoutChanged();
+    expect(heard).toEqual(parts.map(() => now()));
+    expect(now()).not.toBe(before);
+    // The reels go to -27.1, 54 at 0.9 of their size, and the logo to 80, 24. So 44, 24
+    // on the reels is at 12.5, 75.6.
+    expect(opening()).toEqual([-67.5, 51.6, 135, 97.2]);
+    expect(table.turn(true)).toBe(false);
   });
 
   it.each(["landscape", "portrait"] as const)(

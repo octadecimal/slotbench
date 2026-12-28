@@ -21,8 +21,6 @@ const test = base.extend<{ server: ReturnType<typeof createServer> }>({
     await server.end();
   },
 });
-// One after the other, because they share the port of the server.
-test.describe.configure({ mode: "default" });
 // A small picture is drawn quickly.
 test.use({ viewport: { width: 800, height: 450 } });
 

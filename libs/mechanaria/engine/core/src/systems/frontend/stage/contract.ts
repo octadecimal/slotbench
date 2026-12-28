@@ -38,7 +38,7 @@ export interface StagePart {
   /** Moves it at once, to this far from rest. For a motion, call it on each frame. */
   move(x: number, y: number): void;
   fade(opacity: number): void;
-  /** Overrides the layout's visibility, through turns and snaps. */
+  /** Overrides the layout's visibility, through turns and snaps, until a trigger does. */
   show(visible: boolean): void;
   /** In front of its art and of what was attached before. */
   attachText(look: TextLook): TextNode;

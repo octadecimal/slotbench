@@ -26,7 +26,6 @@ export type CanvasCorners = readonly [
   CanvasPoint,
 ];
 
-/** Where the scene puts a part, and whom to tell when something about it changes. */
 /** An element or a reel that is drawn by a Pixi container. */
 export class DrawnPart implements StagePart {
   readonly container: Container;
@@ -63,7 +62,10 @@ export class DrawnPart implements StagePart {
     return () => void this.#listeners.delete(listener);
   }
   layoutChanged() {
-    for (const listener of this.#listeners) listener();
+    // A listener may leave or join while it is told. One that joins hears the next turn.
+    for (const listener of [...this.#listeners]) {
+      if (this.#listeners.has(listener)) listener();
+    }
   }
 
   move(x: number, y: number) {

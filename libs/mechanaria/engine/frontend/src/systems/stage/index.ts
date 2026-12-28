@@ -151,8 +151,10 @@ async function openStage(
     // A canvas that is not shown has no size, and WebGL needs one.
     renderer.resize(Math.max(1, width), Math.max(1, height), devicePixelRatio);
     if (width === 0 || height === 0) return;
+    const turned = [...built.values()].filter(({ built }) =>
+      built.turn(height > width),
+    );
     for (const { fillsSafeArea, built: scene } of built.values()) {
-      scene.turn(height > width);
       const { size, safeArea } = scene.layout;
       const { scale, x, y } = fitScene(
         { width, height },
@@ -164,6 +166,7 @@ async function openStage(
       container.position.set(x, y);
     }
     changed();
+    for (const { built } of turned) built.layoutChanged();
   };
   fit();
   const resizes = new ResizeObserver(fit);
@@ -200,7 +203,7 @@ async function openStage(
       if (stopped || !("element" in reference)) return undefined;
       return built
         .get(reference.scene)
-        ?.built?.elements.get(reference.element)
+        ?.built.elements.get(reference.element)
         ?.corners(root);
     },
     frontAt(references, { clientX, clientY }) {

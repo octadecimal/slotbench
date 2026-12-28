@@ -131,6 +131,16 @@ describe("a mark", () => {
     expect(started()).toEqual(["chime"]);
   });
 
+  it("stays away on a turn once its time is over", () => {
+    const { mark, marked, turn, clock } = open();
+    void mark([1, 1]);
+    clock.advance(48);
+    expect(marked()).toEqual([[1, 1]]);
+    clock.advance(100);
+    turn(true);
+    expect(marked()).toEqual([]);
+  });
+
   it("settles when another overtakes it", async () => {
     const { mark, marked, clock, heard, started } = open();
     void mark([0, 0]);
