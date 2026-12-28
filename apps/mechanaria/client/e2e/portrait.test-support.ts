@@ -11,10 +11,7 @@ export async function givePocketLinesPortrait(page: Page) {
   portrait.placements["spin-button"]!.position.x = 230;
   portrait.placements["bet-plus"]!.position.x = 1070;
   scene.layouts.portrait = portrait;
-  await page.route("**/pocket-lines/scene/scene.json*", (route) =>
-    route.fulfill({
-      contentType: "text/javascript",
-      body: `export default ${JSON.stringify(scene)};`,
-    }),
+  await page.route("**/game/scene/scene.json*", (route) =>
+    route.fulfill({ json: scene }),
   );
 }

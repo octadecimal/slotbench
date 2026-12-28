@@ -11,7 +11,6 @@ import {
   type StageOptions,
 } from "mechanaria-engine-frontend/systems/stage";
 import manifest from "mechanaria-pocket-lines/assets/manifest.json" with { type: "json" };
-import { scenes } from "../../src/start-systems.ts";
 
 declare global {
   interface Window {
@@ -28,9 +27,12 @@ declare global {
 const canvas = document.querySelector("canvas");
 if (!canvas) throw new Error("The page has no canvas.");
 const clock = createClock().system;
-const assets = createAssets(manifest, new URL("/", location.href).href);
+const assets = createAssets(
+  manifest,
+  new URL("../pocket-lines/assets/", location.href).href,
+);
 await assets.load();
-const scene = scenes["pocket-table"];
+const scene = readScene(pocketTable);
 const moved = structuredClone(pocketTable);
 const { placements } = moved.layouts.landscape;
 placements["reel-area"].position = { x: 50, y: 20 };

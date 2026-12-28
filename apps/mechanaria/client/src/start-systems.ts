@@ -1,20 +1,14 @@
-import pocketTable from "mechanaria-pocket-lines/scene/scene.json" with { type: "json" };
-import { mustPass, check } from "mechanaria-engine-core/contract";
-import { assetManifestSchema } from "mechanaria-engine-core/systems/frontend/assets";
 import type {
   SceneSounds,
   SoundBank,
 } from "mechanaria-engine-core/systems/frontend/audio";
-import { readScene } from "mechanaria-engine-frontend/scene";
 import { createAssets } from "mechanaria-engine-frontend/systems/assets";
 import { createAudio } from "mechanaria-engine-frontend/systems/audio";
 import { createClock } from "mechanaria-engine-frontend/systems/clock";
 import { createInput } from "mechanaria-engine-frontend/systems/input";
 import { createStage } from "mechanaria-engine-frontend/systems/stage";
-import manifest from "mechanaria-pocket-lines/assets/manifest.json" with { type: "json" };
-
-/** The scenes of the game, by id. */
-export const scenes = { "pocket-table": readScene(pocketTable) };
+import type { PageGame } from "./game-files.ts";
+import { scenesOf } from "./game-parts.ts";
 
 /** What a page needs of a game besides its files. */
 interface Given {
@@ -37,17 +31,18 @@ export function showFailure(page: Document, error: unknown) {
 /** Loads the game's files, and starts the systems of the page. */
 export async function startSystems(
   page: Document,
-  { bank = {}, plays = {}, onStage = Object.keys(scenes) }: Given = {},
+  {
+    scene,
+    manifest,
+    assetsAt,
+  }: Pick<PageGame, "scene" | "manifest" | "assetsAt">,
+  { bank = {}, plays = {}, onStage = [scene.id] }: Given = {},
 ) {
   const canvas = page.querySelector("canvas");
   const progress = page.querySelector("progress");
   if (!canvas || !progress) throw new Error("The page has no canvas.");
   const clock = createClock();
-  const assets = createAssets(
-    mustPass("The asset manifest", check(assetManifestSchema, manifest)),
-    // Vite serves the game's assets folder beside the page.
-    page.baseURI,
-  );
+  const assets = createAssets(manifest, assetsAt);
   const stopShowing = clock.system.eachFrame(() => {
     progress.value = assets.running.read("progress") as number;
   });
@@ -57,7 +52,7 @@ export async function startSystems(
       canvas,
       clock: clock.system,
       assets: assets.system,
-      scenes,
+      scenes: scenesOf({ scene }),
       onStage,
     });
     const audio = await createAudio({

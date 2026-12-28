@@ -10,6 +10,7 @@ import {
 } from "mechanaria-engine-core/systems/frontend/network";
 import type { Engine } from "mechanaria-engine-core/walk";
 import {
+  checkGameFingerprint,
   checkRoundAnswer,
   checkSession,
   checkWireError,
@@ -32,8 +33,15 @@ export interface NetworkOptions {
   readonly storage: () => Memory;
   /** Hears of what should not happen. The game goes on. Never holds the session's id. */
   readonly report: (failure: unknown) => void;
+  readonly game?: {
+    readonly fingerprint: string;
+    readonly mathIdentity: string;
+    readonly base: string;
+    readonly failed: (failure: Error) => void;
+  };
   /** For tests. */
   readonly post?: Post;
+  readonly get?: (path: string, signal: AbortSignal) => Promise<Response>;
 }
 
 export interface PageNetwork extends RunningSystem<Network> {
@@ -50,15 +58,30 @@ const pauses = [250, 500, 1000, 2000, 4000] as const;
 /** After this the server is asked again. The same request is safe to repeat. */
 const patience = 5_000;
 
-const postJson: Post = async (path, message, signal) => {
-  const response = await fetch(path, {
+const postJson = async (
+  at: string,
+  message: object,
+  signal: AbortSignal,
+  fingerprint?: string,
+): Promise<unknown> => {
+  const response = await fetch(at, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: {
+      "content-type": "application/json",
+      ...(fingerprint && { "x-mechanaria-game": fingerprint }),
+    },
     body: JSON.stringify(message),
     signal,
   });
   return response.json();
 };
+
+class GameConnectionError extends Error {}
+
+const differentGame = () =>
+  new GameConnectionError(
+    "The page and server have different games. Open the same game's folder on both.",
+  );
 
 /** Checks the answer to one spin. One for another spin is of no use. */
 const checkAnswerTo =
@@ -83,10 +106,14 @@ export function createNetwork({
   clock,
   storage,
   report,
-  post = postJson,
+  game,
+  post,
+  get,
 }: NetworkOptions): PageNetwork {
-  const memory = createMemory(storage, report);
+  const memory = createMemory(storage, report, game?.mathIdentity);
   const over = new AbortController();
+  const address = (path: string) =>
+    game ? new URL(`.${path}`, game.base).href : path;
   let engine: Parameters<PageNetwork["start"]>[0] | undefined;
   let announce: (
     event: string,
@@ -111,18 +138,26 @@ export function createNetwork({
   /** Asks once. Without an answer that can be used, it is `lost`. */
   const askOnce = async <Answer>(
     path: string,
-    message: object,
+    message: object | undefined,
     check: (json: unknown) => Checked<Answer>,
-  ): Promise<Answer | WireError["error"] | "lost"> => {
+  ): Promise<Answer | WireError["error"] | "lost" | "old-server"> => {
     const late = new AbortController();
     const callOff = clock.after(patience, () => late.abort());
     let json: unknown;
     try {
-      json = await post(
-        path,
-        message,
-        AbortSignal.any([over.signal, late.signal]),
-      );
+      const signal = AbortSignal.any([over.signal, late.signal]);
+      if (message === undefined) {
+        const response = await (get
+          ? get(path, signal)
+          : fetch(address(path), { signal }));
+        if (response.status === 404) return "old-server";
+        if (!response.ok) return "lost";
+        json = await response.json();
+      } else {
+        json = await (post
+          ? post(path, message, signal)
+          : postJson(address(path), message, signal, game?.fingerprint));
+      }
     } catch {
       return "lost";
     } finally {
@@ -147,13 +182,16 @@ export function createNetwork({
    */
   const ask = async <Answer extends object>(
     path: string,
-    message: object,
+    message: object | undefined,
     check: (json: unknown) => Checked<Answer>,
     again: (answer: Answer | WireError["error"]) => boolean,
   ): Promise<Answer | WireError["error"]> => {
     for (let tries = 0; ; tries += 1) {
       const answer = await askOnce(path, message, check);
       over.signal.throwIfAborted();
+      if (answer === "old-server")
+        throw new GameConnectionError("The server is too old for this page.");
+      if (answer === "different-game") throw differentGame();
       const isAway = answer === "lost" || answer === "unavailable";
       if (!isAway && !again(answer)) {
         if (trouble) announce("reconnected");
@@ -205,6 +243,19 @@ export function createNetwork({
 
   /** Gets a session and shows how its last round ended. Gives what is to be done then. */
   const begin = async (): Promise<() => void> => {
+    if (game) {
+      const serverGame = await ask(
+        "/api/game",
+        undefined,
+        checkGameFingerprint,
+        () => false,
+      );
+      if (
+        typeof serverGame !== "object" ||
+        serverGame.fingerprint !== game.fingerprint
+      )
+        throw differentGame();
+    }
     const { sessionId, asked } = memory.read();
     let session = await openSession();
     const isAsked = () =>
@@ -263,6 +314,11 @@ export function createNetwork({
       let finish: () => void;
       try {
         finish = await work();
+      } catch (error) {
+        if (!(error instanceof GameConnectionError)) throw error;
+        over.abort();
+        game?.failed(error);
+        return;
       } finally {
         asking = undefined;
       }
@@ -277,6 +333,7 @@ export function createNetwork({
       triggers: {
         requestRound: ({ bet }) =>
           ifFree(async () => {
+            over.signal.throwIfAborted();
             const { sessionId } = memory.read();
             if (sessionId === undefined) {
               throw new Error("There is no session.");

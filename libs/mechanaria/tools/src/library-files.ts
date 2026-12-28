@@ -94,7 +94,11 @@ const toolsInputs = [
 const compilerOf = (
   { type, side }: Library,
   folder: string,
-  settings: string = reactTypes.includes(type) ? "react" : side,
+  settings: string = reactTypes.includes(type)
+    ? "react"
+    : type === "folder"
+      ? "backend"
+      : side,
 ) => [
   posix.relative(folder, "tsconfig.base.json"),
   `mechanaria-tools/tsconfig/${settings}.json`,

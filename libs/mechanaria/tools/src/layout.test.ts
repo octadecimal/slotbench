@@ -38,6 +38,19 @@ let workspace: TemporaryWorkspace;
 let projects: GraphProject[];
 const made: Library[] = [];
 
+it("recognizes the Node game-folder project as a shared library", () => {
+  const reader = {
+    name: "mechanaria-game-folder",
+    root: "libs/mechanaria/engine/game-folder",
+    tags: ["product:mechanaria", "type:folder", "side:shared"],
+  };
+  const root = fileURLToPath(new URL("../../../../", import.meta.url));
+  expect(layoutProblems(root, [reader])).toEqual([]);
+  expect(
+    layoutProblems(root, [{ ...reader, tags: reader.tags.slice(0, -1) }]),
+  ).toEqual([expect.stringContaining("the tag list")]);
+});
+
 beforeAll(async () => {
   workspace = new TemporaryWorkspace();
   workspace.copy(core, "libs/mechanaria/engine/core", "mechanaria-engine-core");

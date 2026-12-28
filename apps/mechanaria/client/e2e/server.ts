@@ -56,8 +56,9 @@ export function createServer() {
     readFileSync(join(data, "journal.ndjson"), "utf8")
       .split("\n")
       .filter((line) => line !== "")
-      .map((line) => JSON.parse(line) as RoundRecord)
-      .filter(({ module }) => module === "round-store");
+      .map((line) => JSON.parse(line) as RoundRecord);
+  const rounds = () =>
+    records().filter(({ module }) => module === "round-store");
 
   /** Ends it as a crash does. It hears of nothing. */
   const kill = async () => {
@@ -101,10 +102,11 @@ export function createServer() {
     /** The next start is on a folder that knows nobody. */
     forget: () => (data = newFolder()),
     /** How many rounds were opened, closed or not. */
-    opened: () => records().filter(({ step }) => step === "opened").length,
+    opened: () => rounds().filter(({ step }) => step === "opened").length,
+    entries: () => records().map(({ module }) => module),
     /** The journal of a replay, without the ids assigned to this request. */
     replay: () =>
-      records().map(({ step, bet, as, balance, recorded }) => ({
+      rounds().map(({ step, bet, as, balance, recorded }) => ({
         step,
         bet,
         as,
@@ -113,7 +115,7 @@ export function createServer() {
       })),
     /** Every closed round, in the order in which they closed. */
     closed: (): Closed[] => {
-      const all = records();
+      const all = rounds();
       const of = (round: string, step: string) =>
         all.find((one) => one.round === round && one.step === step);
       return all

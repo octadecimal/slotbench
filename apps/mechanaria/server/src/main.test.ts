@@ -1,6 +1,13 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -92,6 +99,14 @@ it.each([
   [[], "Name the folder for the journal"],
   [["--data", "x", "--port", "many"], "The port is a number"],
   [["--data", "x", "--pause-after", "lunch"], "--pause-after is one of"],
+  [
+    ["--data", "x", "--host", "0.0.0.0", "--rounds", "win"],
+    "Only a local server",
+  ],
+  [
+    ["--data", "x", "--rounds", "unknown"],
+    'Unknown recorded round "unknown". Choose from loss, win.',
+  ],
 ])("says how it is used, given %j", limit, async (given, reason) => {
   const { closed, said } = run(...given);
   const [code] = (await closed) as [number];
@@ -100,3 +115,69 @@ it.each([
     expect.stringContaining(reason) as string,
   ]);
 });
+
+it(
+  "opens a game relative to the command and refuses two bad files before making a journal",
+  limit,
+  async () => {
+    const source = new URL(
+      "../../../../libs/mechanaria/games/pocket-lines/",
+      import.meta.url,
+    );
+    const title = "Spaced ü game";
+    const copy = join(folder, title);
+    mkdirSync(copy);
+    for (const part of ["game.json", "scene", "assets", "math"]) {
+      cpSync(new URL(part, source), join(copy, part), { recursive: true });
+    }
+    const launch = run(
+      "--game",
+      title,
+      "--data",
+      "other-journal",
+      "--port",
+      "0",
+    );
+    const url = await launch.says(/Listening on (\S+)/);
+    expect(await newSession(url)).toMatch(/^[A-Za-z0-9_-]{22,128}$/);
+    await kill(launch.child);
+    writeFileSync(join(copy, "game.json"), "{");
+    rmSync(join(copy, "assets/images/table.png"));
+    const broken = run("--game", title, "--data", "bad-journal", "--port", "0");
+    const [code] = (await broken.closed) as [number];
+    expect(code).toBe(1);
+    expect(broken.said()).toMatch(
+      /game\.json:[\s\S]*assets\/images\/table\.png:/,
+    );
+    expect(existsSync(join(folder, "bad-journal"))).toBe(false);
+  },
+);
+
+it(
+  "reports a game with no rehearsal rounds before making a journal",
+  limit,
+  async () => {
+    const source = new URL(
+      "../../../../libs/mechanaria/games/pocket-lines/",
+      import.meta.url,
+    );
+    const copy = join(folder, "no-rehearsals");
+    mkdirSync(copy);
+    for (const part of ["game.json", "scene", "assets", "math"]) {
+      cpSync(new URL(part, source), join(copy, part), { recursive: true });
+    }
+    rmSync(join(copy, "math/rounds"), { recursive: true });
+    const launch = run(
+      "--game",
+      copy,
+      "--data",
+      "no-rounds-journal",
+      "--rounds",
+      "win",
+    );
+    const [code] = (await launch.closed) as [number];
+    expect(code).toBe(1);
+    expect(launch.said()).toContain("This game has no recorded rounds.");
+    expect(existsSync(join(folder, "no-rounds-journal"))).toBe(false);
+  },
+);
