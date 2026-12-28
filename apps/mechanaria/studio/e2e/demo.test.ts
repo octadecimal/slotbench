@@ -3,11 +3,10 @@
 // this is on a copy of the game, which the test makes and deletes.
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import process from "node:process";
-import { pathToFileURL } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import { createServer, type ViteDevServer } from "vite";
 import {
@@ -42,16 +41,12 @@ async function folderFor(prefix: string) {
 
 /** A game server on the copy, once it listens, which is after its checks. */
 async function startServer(program: string, options: string[], copy: string) {
-  const child: ChildProcess = spawn(
-    process.execPath,
-    [
-      "--import",
-      pathToFileURL(join(app, "e2e/read-copy.test-support.ts")).href,
-      join(repository, "apps/mechanaria/server/src", program),
-      ...options,
-    ],
-    { env: { ...process.env, MECHANARIA_GAME_COPY: copy } },
-  );
+  const child: ChildProcess = spawn(process.execPath, [
+    join(repository, "apps/mechanaria/server/src", program),
+    "--game",
+    copy,
+    ...options,
+  ]);
   const stop = async () => {
     if (child.exitCode !== null || child.signalCode !== null) return;
     const closed = once(child, "close");
@@ -70,8 +65,6 @@ async function startServer(program: string, options: string[], copy: string) {
     }
     child.on("close", () => reject(new Error(`It ended, and said: ${said}`)));
   });
-  // Without this it would have checked the game's own file.
-  expect(said).toContain(`Reading the copy ${copy}`);
   return stop;
 }
 
@@ -83,38 +76,46 @@ const playedServer = (copy: string, data: string, port: number) =>
     copy,
   );
 
-/** The demo client, which takes the copy where it imports the game. */
+/** The demo client takes the checked copy at startup. */
 async function startClient(copy: string, serverPort: number, port: number) {
   const cacheDir = join(client, "node_modules/.vite", `studio-demo-${port}`);
   stops.push(() => rm(cacheDir, { recursive: true, force: true }));
-  const before = process.env["MECHANARIA_SERVER_PORT"];
-  // The client's settings read this when they are loaded.
-  process.env["MECHANARIA_SERVER_PORT"] = String(serverPort);
+  const settings = {
+    MECHANARIA_SERVER_PORT: String(serverPort),
+    MECHANARIA_GAME: copy,
+  };
+  const previous = Object.entries(settings).map(([key, value]) => {
+    const before = process.env[key];
+    process.env[key] = value;
+    return [key, before] as const;
+  });
   let server: ViteDevServer;
   try {
     server = await createServer({
       root: client,
       cacheDir,
       logLevel: "warn",
-      resolve: { alias: { "mechanaria-pocket-lines/game.json": copy } },
       // The page loads again only when the test says so, not when the copy changes.
       server: { port, strictPort: true, hmr: false },
     });
   } finally {
-    if (before === undefined) delete process.env["MECHANARIA_SERVER_PORT"];
-    else process.env["MECHANARIA_SERVER_PORT"] = before;
+    for (const [key, before] of previous) {
+      if (before === undefined) delete process.env[key];
+      else process.env[key] = before;
+    }
   }
-  stops.push(() => server.close());
+  let closing: Promise<void> | undefined;
+  const close = () => (closing ??= server.close());
+  stops.push(close);
   await server.listen();
-  return `http://127.0.0.1:${port}/`;
+  return { url: `http://127.0.0.1:${port}/`, close };
 }
 
 /** The game document as the client gives it to its page now. */
 async function served(page: Page, url: string) {
-  const entry = await (await page.request.get(`${url}src/index.ts`)).text();
-  const path = /from "\/([^"]*game\.json[^"]*)"/.exec(entry)?.[1];
-  if (!path) throw new Error(`The page imports no game: ${entry}`);
-  return (await page.request.get(`${url}${path}`)).text();
+  const response = await page.request.get(`${url}game/game.json`);
+  expect(response.ok()).toBe(true);
+  return response.text();
 }
 
 /** Waits for the client to run the game, which it does only after its checks. */
@@ -165,12 +166,25 @@ test("a setting saved with edit shows in the demo client after a reload", async 
   const folder = await folderFor(join(app, ".copy", "demo-"));
   const data = await folderFor(join(tmpdir(), "studio-demo-"));
   const copy = join(folder, "game.json");
-  await copyFile(gameFile, copy);
+  await Promise.all(
+    ["game.json", "scene", "assets", "math"].map((part) =>
+      cp(join(dirname(gameFile), part), join(folder, part), {
+        recursive: true,
+      }),
+    ),
+  );
   const { serverPort, stopServer } = await onFreePort(async (serverPort) => ({
     serverPort,
-    stopServer: await playedServer(copy, data, serverPort),
+    stopServer: await playedServer(folder, data, serverPort),
   }));
-  const demo = await onFreePort((port) => startClient(copy, serverPort, port));
+  const {
+    port,
+    url: demo,
+    close: stopClient,
+  } = await onFreePort(async (port) => ({
+    port,
+    ...(await startClient(folder, serverPort, port)),
+  }));
 
   await page.clock.install();
   await page.goto(demo);
@@ -207,13 +221,14 @@ test("a setting saved with edit shows in the demo client after a reload", async 
   const stopChecked = await startServer(
     "main.ts",
     ["--data", checked, "--port", "0"],
-    copy,
+    folder,
   );
   await stopChecked();
 
-  await playedServer(copy, data, serverPort);
-  // Vite notices the change in its own time.
-  await slow.poll(() => served(page, demo)).not.toBe(stale);
+  expect(await served(page, demo)).toBe(stale);
+  await stopClient();
+  await playedServer(folder, data, serverPort);
+  await startClient(folder, serverPort, port);
   expect(await served(page, demo)).toMatch(/stagger\D+(2000|2e3)/);
   await page.reload();
   await runs(page);
