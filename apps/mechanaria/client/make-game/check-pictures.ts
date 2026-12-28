@@ -269,7 +269,7 @@ async function exactCaseMismatch(
       const lower = segment.toLowerCase();
       const match = entries.find((e) => e.toLowerCase() === lower);
       return match
-        ? `expected exact case "${match}" on disk, found "${segment}"`
+        ? `the exact case on disk is "${match}", not "${segment}"`
         : "missing file";
     }
     current = join(current, segment);
@@ -298,10 +298,6 @@ export async function checkPicturesFolder(
   const listPath = join(folderReal, "pictures.json");
   let bytes: Buffer;
   try {
-    const listReal = await realpath(listPath);
-    if (!isInside(folderReal, listReal)) {
-      return fail("pictures.json", "pictures.json links outside the folder.");
-    }
     const mismatch = await exactCaseMismatch(
       folderReal,
       "pictures.json",
@@ -309,6 +305,10 @@ export async function checkPicturesFolder(
     );
     if (mismatch) {
       return fail("pictures.json", `pictures.json: ${mismatch}.`);
+    }
+    const listReal = await realpath(listPath);
+    if (!isInside(folderReal, listReal)) {
+      return fail("pictures.json", "pictures.json links outside the folder.");
     }
     const listStat = await stat(listReal);
     if (!listStat.isFile()) {
