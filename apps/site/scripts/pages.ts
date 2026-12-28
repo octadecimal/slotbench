@@ -297,7 +297,7 @@ ${post || blogIndex ? '<link rel="stylesheet" href="/blog.css">\n' : ""}<script 
 ${main}
 <footer>
   <div class="wrap">
-    <span>© 2026 <a href="https://www.octadecimal.com" target="_blank" rel="noopener">Dylan Heyes</a></span>
+    <span class="copyright">© 2026 <a href="https://www.octadecimal.com" target="_blank" rel="noopener">Dylan Heyes</a></span>
     <span class="links">${product
       ? `<a href="/">All of Slotbench</a>${product.signin ? `<a href="${product.signin}" target="_blank" rel="noopener">Sign in to ${product.name}</a>` : ""}`
       : products.map(({ id, name }) => `<a href="/${id}">${name}</a>`).join("") + '<a href="/blog">Blog</a>'}<a href="${anchorPrefix}#access">Early access</a></span>
