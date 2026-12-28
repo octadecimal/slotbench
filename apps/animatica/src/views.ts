@@ -9,6 +9,7 @@ export type ViewRegistry = Readonly<
   Partial<Record<ViewRegion, readonly ComponentType[]>>
 >;
 
+// A rail view's scrolling list carries the .rail-list class.
 export const views: ViewRegistry = {
   top: [DemoDownloadMeter],
   rail: [SceneRail],

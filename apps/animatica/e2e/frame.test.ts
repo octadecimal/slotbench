@@ -180,7 +180,7 @@ test("breakpoints, fonts, titles, touch-action, rail scroll, time strip, header 
     "0",
   );
   await page.locator(".game-name").hover();
-  await expect(page.getByRole("tooltip")).toHaveCount(0);
+  await expect(page.locator(".name-tip")).toHaveCount(0);
 
   // Header controls stay inside the viewport for both "Honey Hollow" and a 60-char name.
   const longName = "A".repeat(60);
@@ -230,8 +230,10 @@ test("breakpoints, fonts, titles, touch-action, rail scroll, time strip, header 
   await expect(gameName).toHaveAttribute("tabindex", "0");
   await page.keyboard.press("Tab");
   await expect(gameName).toBeFocused();
-  const tip = page.getByRole("tooltip");
+  await expect(gameName).not.toHaveAttribute("aria-describedby", /.*/);
+  const tip = page.locator(".name-tip");
   await expect(tip).toBeVisible();
+  await expect(tip).toHaveAttribute("aria-hidden", "true");
   await expect(tip).toHaveText(longName);
   const tipBox761 = await tip.boundingBox();
   expect(tipBox761).not.toBeNull();
@@ -239,6 +241,12 @@ test("breakpoints, fonts, titles, touch-action, rail scroll, time strip, header 
   expect((tipBox761?.x ?? 0) + (tipBox761?.width ?? 0)).toBeLessThanOrEqual(
     761,
   );
+
+  // Moving the pointer away while focused keeps the tip open.
+  await gameName.hover();
+  await page.mouse.move(0, 0);
+  await expect(gameName).toBeFocused();
+  await expect(tip).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(tip).toBeVisible();
@@ -255,25 +263,61 @@ test("breakpoints, fonts, titles, touch-action, rail scroll, time strip, header 
   await expect(tip).toBeVisible();
   await expect(tip).toHaveText(longName);
 
-  // Rail scroll: heading stays fixed while list scrolls.
+  // A 120-char scene name at 1241px wraps inside .name-tip with white-space: normal.
+  await page.mouse.move(0, 0);
+  await page.setViewportSize({ width: 1241, height: 900 });
+  const veryLongName = "Scene ".repeat(20);
+  await page.evaluate((nextName) => {
+    const sceneName = document.querySelector(".scene-chip b");
+    if (sceneName) sceneName.textContent = nextName;
+  }, veryLongName);
+  const sceneName = page.locator(".scene-chip b");
+  await expect(sceneName).toHaveAttribute("tabindex", "0");
+  await sceneName.focus();
+  await expect(tip).toBeVisible();
+  await expect(tip).toHaveCSS("white-space", "normal");
+  const tipBox1241 = await tip.boundingBox();
+  expect(tipBox1241).not.toBeNull();
+  expect(tipBox1241?.x ?? -1).toBeGreaterThanOrEqual(0);
+  expect((tipBox1241?.x ?? 0) + (tipBox1241?.width ?? 0)).toBeLessThanOrEqual(
+    1241,
+  );
+  expect(tipBox1241?.height ?? 0).toBeGreaterThan(20);
+
+  // Rail scroll: heading stays fixed while .rail-list scrolls and a second view below keeps its height.
   await page.setViewportSize({ width: 1024, height: 768 });
   const headingBefore = await page
     .locator(".rail-heading")
     .evaluate((el) => el.getBoundingClientRect().top);
-  const headingAfter = await page.evaluate(() => {
+  const railMetrics = await page.evaluate(() => {
     const body = document.querySelector(".rail-body");
     const ul = document.createElement("ul");
+    ul.className = "rail-list";
     for (let i = 0; i < 40; i++) {
       const li = document.createElement("li");
       li.style.height = "32px";
       li.textContent = `Row ${i.toString()}`;
       ul.appendChild(li);
     }
+    const second = document.createElement("div");
+    second.dataset.secondView = "true";
+    second.style.height = "36px";
+    second.style.flex = "none";
+    second.textContent = "Second view";
     body?.appendChild(ul);
+    body?.appendChild(second);
     ul.scrollTop = 300;
-    return document.querySelector(".rail-heading")?.getBoundingClientRect().top;
+    return {
+      headingAfter: document
+        .querySelector(".rail-heading")
+        ?.getBoundingClientRect().top,
+      scrollTop: ul.scrollTop,
+      secondHeight: second.getBoundingClientRect().height,
+    };
   });
-  expect(headingAfter).toBe(headingBefore);
+  expect(railMetrics.scrollTop).toBeGreaterThan(0);
+  expect(railMetrics.headingAfter).toBe(headingBefore);
+  expect(railMetrics.secondHeight).toBe(36);
 
   // .time-strip:empty hides when empty, shows when populated, hides when cleared.
   const strip = page.locator(".time-strip");
@@ -295,24 +339,35 @@ test("breakpoints, fonts, titles, touch-action, rail scroll, time strip, header 
     const details = document.querySelector(".details");
     if (!moments || !details) return null;
     const controls = document.createElement("div");
-    controls.style.width = "551px";
-    controls.style.height = "32px";
-    controls.style.flex = "none";
+    controls.style.cssText =
+      "display:flex;justify-content:flex-end;width:551px;height:32px;flex:none;";
+    const last = document.createElement("span");
+    last.textContent = "Big win";
+    last.style.cssText = "width:60px;flex:none;";
+    controls.appendChild(last);
     moments.appendChild(controls);
+    moments.scrollLeft = 200;
     const mr = moments.getBoundingClientRect();
     const dr = details.getBoundingClientRect();
+    const lr = last.getBoundingClientRect();
     return {
       height: mr.height,
+      scrollLeft: moments.scrollLeft,
       scrollWidth: moments.scrollWidth,
       clientWidth: moments.clientWidth,
+      lastRight: lr.right,
       momentsRight: mr.right,
       detailsLeft: dr.left,
     };
   });
   expect(momentsMetrics).not.toBeNull();
   expect(momentsMetrics?.height).toBe(52);
+  expect(momentsMetrics?.scrollLeft).toBeGreaterThan(0);
   expect(momentsMetrics?.scrollWidth).toBeGreaterThan(
     momentsMetrics?.clientWidth ?? 0,
+  );
+  expect(momentsMetrics?.lastRight).toBeLessThanOrEqual(
+    momentsMetrics?.momentsRight ?? 0,
   );
   expect(momentsMetrics?.momentsRight).toBeLessThanOrEqual(
     momentsMetrics?.detailsLeft ?? 0,

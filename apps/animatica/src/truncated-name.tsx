@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 interface TruncatedNameProps {
   readonly as: "h1" | "b";
@@ -13,13 +13,16 @@ export function TruncatedName({
 }: TruncatedNameProps) {
   const ref = useRef<HTMLElement>(null);
   const tipRef = useRef<HTMLSpanElement>(null);
-  const tipId = useId();
   const [truncated, setTruncated] = useState(false);
-  const [open, setOpen] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
   const [position, setPosition] = useState<{ top: number; left: number }>({
     top: 0,
     left: 8,
   });
+
+  const open = truncated && !dismissed && (hovered || focused);
 
   useEffect(() => {
     const el = ref.current;
@@ -28,7 +31,11 @@ export function TruncatedName({
     const measure = () => {
       const isCut = el.scrollWidth > el.clientWidth;
       setTruncated(isCut);
-      if (!isCut) setOpen(false);
+      if (!isCut) {
+        setHovered(false);
+        setFocused(false);
+        setDismissed(false);
+      }
     };
 
     measure();
@@ -85,30 +92,35 @@ export function TruncatedName({
         ref={setRef}
         className={className}
         tabIndex={truncated ? 0 : undefined}
-        aria-describedby={truncated && open ? tipId : undefined}
         onMouseEnter={() => {
-          if (truncated) setOpen(true);
+          if (truncated) {
+            setDismissed(false);
+            setHovered(true);
+          }
         }}
         onMouseLeave={() => {
-          setOpen(false);
+          setHovered(false);
         }}
         onFocus={() => {
-          if (truncated) setOpen(true);
+          if (truncated) {
+            setDismissed(false);
+            setFocused(true);
+          }
         }}
         onBlur={() => {
-          setOpen(false);
+          setFocused(false);
+          setDismissed(false);
         }}
         onKeyDown={(event) => {
-          if (event.key === "Escape") setOpen(false);
+          if (event.key === "Escape") setDismissed(true);
         }}
       >
         {name}
       </Tag>
-      {truncated && open ? (
+      {open ? (
         <span
           ref={tipRef}
-          id={tipId}
-          role="tooltip"
+          aria-hidden="true"
           className="name-tip"
           style={{
             top: `${position.top.toString()}px`,

@@ -100,6 +100,7 @@ body {
   color: var(--color-foreground);
   box-shadow: 0 8px 24px var(--color-shadow);
   font: 550 12px/16px var(--font-sans);
+  white-space: normal;
   overflow-wrap: anywhere;
   pointer-events: none;
 }
@@ -228,7 +229,7 @@ body {
   flex-direction: column;
 }
 
-.rail-body > :last-child:not(.rail-heading) {
+.rail-list {
   flex: 1;
   min-height: 0;
   overflow: auto;
