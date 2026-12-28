@@ -5,7 +5,7 @@
 **Follows:** [Layers from the concept](concept-layers.md)
 **Affects:** Animatica, Emotiona, Mechanaria
 
-Proposed on Dec 27, 2026, after trials on three made-up games. It also builds on [the shared scene format](shared-scene-format.md), called the format plan here. On Dec 27, 2026 the owner released Slices 1 to 11 with 2a and 2b (Decision 21). Slices 2c and 3a are the second halves of 2a and 3, and released with them. Later that day the owner released Slice 8a and parked Slices 3 and 3a (Decision 28). Every later slice is `proposed` and may not be built until the owner releases it. Switching the live site to the split and any update of its worker are not released. Merging a slice that changes Scenaria's code [deploys www.scenaria.app](../../apps/scenaria/AGENTS.md#deployment). No slice changes the database's tables, adds a hosted service or costs money by default. Slice 8a uses a subscription that the owner already has, within its allowance, and costs money only if the user chooses OpenRouter. Slices 1, 2a, 2b, 12 and 30 change how the live site makes pictures, and each needs the owner's word for that.
+Proposed on Dec 27, 2026, after trials on three made-up games. It also builds on [the shared scene format](shared-scene-format.md), called the format plan here. On Dec 27, 2026 the owner released Slices 1 to 11 with 2a and 2b (Decision 21). Slices 2c and 3a are the second halves of 2a and 3, and released with them. Later that day the owner released Slice 8a and parked Slices 3 and 3a (Decision 28), and released Slice 6a (Decision 29). Every later slice is `proposed` and may not be built until the owner releases it. Switching the live site to the split and any update of its worker are not released. Merging a slice that changes Scenaria's code [deploys www.scenaria.app](../../apps/scenaria/AGENTS.md#deployment). No slice changes the database's tables, adds a hosted service or costs money by default. Slice 8a uses a subscription that the owner already has, within its allowance, and costs money only if the user chooses OpenRouter. Slices 1, 2a, 2b, 12 and 30 change how the live site makes pictures, and each needs the owner's word for that.
 
 [Planning index](../plans.md) · [Summary](#summary-for-the-owner) · [Decisions](#decisions) · [Decided for the owner](#decided-for-the-owner-can-be-changed) · [Design](#design) · [Models](#models) · [Not proven yet](#not-proven-yet) · [What can start together](#what-can-start-together) · [Slices](#slices) · [Later](#later) · [Set aside](#considered-and-set-aside) · [Risks](#risks)
 
@@ -33,7 +33,7 @@ You write your idea in a sentence and choose the grid. An agent turns it into a 
 | 2 Separate pieces | Slices 15 to 17, 23 and 27 |
 | 3 Two layouts in one scene | Slices 4 and 25 |
 | 4 A picture for every symbol | Slice 21 |
-| 5 Shadows apart, set in Scenaria | Slice 17 takes them from the concept, Slice 24 adjusts them |
+| 5 Shadows apart, set in Scenaria | Slice 17 takes them from the concept, Slice 24 adjusts them, and Slice 6a lets a light in the scene cast them |
 | 6 Reel windows and overlay | Slices 9 and 22. The check in motion is Mechanaria's, in [Slice 6 of the format plan](shared-scene-format.md#slice-6-symbol-pictures-on-moving-reels) |
 | 7 Wins | Slice 28 makes the pictures. Showing them needs a later Mechanaria plan |
 | 8 Bonus look | Slice 26 |
@@ -47,7 +47,7 @@ You write your idea in a sentence and choose the grid. An agent turns it into a 
 
 ### What starts first
 
-**You released Slices 1 to 11, with 2a and 2b,** on Dec 27. They can be built without another answer. Slices 2c and 3a are the second halves of the Slices 2a and 3 that you released. Slices 1 and 2a to 2c come first. The live site changes only after your answer to question 1. The local app stops painting from words when Slice 1 merges. The pond's splits and the memory check of [Slice 1](#slice-1-keep-the-concept-on-the-live-site) are done. The trial of the reels is done, so Slice 2c can be built. Its pictures wait until the graphics card is free, because the brainstorm goes first. **You also released Slice 8a, and parked Slices 3 and 3a** with their downloads (Decision 28). Slice 2b waits until Slice 2c has made the guide the default.
+**You released Slices 1 to 11, with 2a and 2b,** on Dec 27, and Slice 6a, the light that casts the shadows, the same evening. They can be built without another answer. Slices 2c and 3a are the second halves of the Slices 2a and 3 that you released. Slices 1 and 2a to 2c come first. The live site changes only after your answer to question 1. The local app stops painting from words when Slice 1 merges. The pond's splits and the memory check of [Slice 1](#slice-1-keep-the-concept-on-the-live-site) are done. The trial of the reels is done, so Slice 2c can be built. Its pictures wait until the graphics card is free, because the brainstorm goes first. **You also released Slice 8a, and parked Slices 3 and 3a** with their downloads (Decision 28). Slice 2b waits until Slice 2c has made the guide the default.
 
 ### What you must decide, in this order
 
@@ -102,6 +102,7 @@ The owner's own words, Dec 26 and 27, 2026. Slices cite them by number.
 26. "For most slot games, we want reels not cells." So the normal look is one tall strip for each reel, without lines between the rows, and a window for each cell stays a choice for some games. A trial the same evening held it at the first try ([Words that worked](#words-that-worked)). What this plan says about cells in the guide and in the words of Slice 2a describes the earlier trials.
 27. On models that may not be used commercially: "That's okay, we're just in exploration, this is really just a personal hobby project."
 28. Asked whether Slice 8a may be built and whether the test of other models can be parked: "Ok and as a back-up I'm open to using OpenRouter for LLM calls too, but prefer using subscription". So Slice 8a is released, with the subscription as the normal way and OpenRouter as a second choice that only the user makes. Slices 3 and 3a and their downloads are parked, not dropped.
+29. On a small demo where every piece's shadow turns away from a lantern that can be dragged: "Well damn then. Let's make that a feature in Scenaria then!" Shortly before: "I just want to caution against us forgetting about the ultimate task at hand here." So Slice 6a is released, small and beside the main line, and no other slice waits for it.
 
 ## Decided for the owner, can be changed
 
@@ -271,6 +272,7 @@ Backup and recovery of the whole server refuse receipts of edits, job results, c
 - **The game plan's `windows` gets a third value, `columns`,** one strip for each reel, and it is the start. Slice 8a adds it, and it has to be in before Slice 15's gate too. Slice 9 draws it already, as windows with a space between the reels and none between the rows.
 - **A fourth optional field, `idea`,** holds the user's own words (Slice 8a). It has to be in before Slice 15's gate, and the same rule for rollbacks holds for it.
 - **A server setting, `wholeGame`, is off by default.** While it is off, the server refuses the new edits, jobs and restores, and the worker refuses the new steps. Only the local app may turn it on until Slice 30.
+- **A light in a scene (Slice 6a) has the same rule.** Its scenes and its edits need the release that has the format plan's Slice 9 and Slice 6a. The gate of Slice 15 names both, because the setting that Slice 15 turns on for lasting projects also brings the light.
 - **Slice 15 stores the first new record.** Its gate is that plan's list: the hosted app, the hosted worker and each local Scenaria run a release with Slices 4 to 8, 8a and 13 here, all four added fields of the game plan, and Slices 1 to 4 there. After that a rollback must not go past that release, which its pull request names.
 
 ### Edits
@@ -311,6 +313,7 @@ Windows and shadows are drawn by code when a slider stops. The worker takes one 
 - **Two parts** (Decision 17). A contact shadow is a soft dark patch where the piece meets the ground: strength and width. A cast shadow is the piece's own outline laid on the ground: direction, length, softness, strength, and how it fades with distance. `propContact` in the shared library already finds the line of the ground for a start.
 - **Around them:** falls on ground, wall or nothing, and a color. All can differ in upright. **Use on every piece** copies them.
 - **The settings are stored in the artwork record of the shadow's picture,** never in the scene format.
+- **A third choice is the scene's light** (Decision 29, Slice 6a). A lantern, a fire or the moon has a place in the scene. The shadow of each piece that takes it turns away from it, gets longer, softer and fainter with distance, and the side that faces it is lit. It has two uses: seeing at once how a piece sits while a scene is arranged, and night or bonus looks. Each piece has one of the three, never two, and the start stays the concept's own (Decision 23). How it is stored and drawn, and what it cannot do, is in [the format plan](shared-scene-format.md#a-light-in-the-scene).
 - A shadow is soft, so it is stored at the concept's size and placed at twice the scale. A symbol's shadow keeps the size of its symbol, as the format asks.
 
 ### Sizes
@@ -377,7 +380,7 @@ Mockup revision 7 has eleven screens. The owner has not approved it yet, so it i
 ## What can start together
 
 - **At once:** Slices 1, 2a and 9. The real pictures of Slice 2c wait until the graphics card is free. **After Slice 1:** Slice 2. **After Slice 2a:** Slice 2c. The runner that it needs is merged (#801). **After Slice 2c:** Slice 2b. Slices 1 and 2a both add a setting for the live site. Slices 2a and 2b touch the worker's concepts, and Slices 1, 2 and 2b share pages with Slice 5 of the shared interface. The later one rebases, and the live fix waits for none of them.
-- **After the format plan's Slice 2:** Slice 11. **After its Slice 4 as well:** Slice 4. Then Slices 5 and 6 in order, with Slices 7, 8 and 8a beside them. Both lines touch `libs/scenaria/revisions/index.ts`, and the later one rebases.
+- **After the format plan's Slice 2:** Slice 11. **After its Slice 4 as well:** Slice 4. Then Slices 5 and 6 in order, with Slices 7, 8 and 8a beside them. After Slice 6 come the format plan's Slice 9 and then Slice 6a, beside the main line. Nothing waits for these two. Both lines touch `libs/scenaria/revisions/index.ts`, and the later one rebases.
 - **After the shared interface's Slices 3 and 4:** Slice 10. All screens wait for those two as well. They own `apps/scenaria/studio`, and new tests here are new files.
 - **After Slices 7, 9 and 11:** Slice 13, with the models of today. **Parked:** Slices 3, 3a and 12. **The main line** is then Slices 14, 15, 16 and 17. It comes before every slice on logo, symbols, panels and looks.
 - **After Slice 17:** Slice 18, and then 19 to 28. Slice 19 also needs Slices 2b and 8a. Two or three can run side by side. Each adds one entry to the scene page and one to the worker's list of steps, and the later one rebases.
@@ -610,6 +613,29 @@ The models and their licenses are then read again, because both change fast. The
 
 **Verify** A new picture for a host with a shadow and a light that are not its children, an upright and a bonus picture is one step and one undo. The same with both as its children. A set that leaves any of them out is refused by name. A piece and the background in one set. A locked piece protects its shadow and its light. So does a lock on one of them or its group. One tab moves a piece and another changes its shadow or its light, and the second gets a conflict. A removed piece with a shadow, a light, a bonus and an upright picture comes back whole by undo and by restore. The generated series of edits from [the rule for undo](#edits) cover these edits too. Backup and recovery pass.
 
+### Slice 6a: A light that casts the shadows
+
+- **Status:** authorized on Dec 27, 2026
+- **Merge:** on green
+- **Depends on:** Slice 6, Slice 10, shared-scene-format/9
+- **Risk:** data, shared protocol
+- **Touches:** `libs/scenaria/contracts/**`, `libs/scenaria/scene/**`, `libs/scenaria/revisions/**`, `apps/scenaria/api/revisions.ts`, `apps/scenaria/api/http.ts`, `apps/scenaria/studio/scene/**`, `apps/scenaria/studio/live/**`, `apps/scenaria/hosted/README.md`, `docs/scenaria/design/README.md`, `apps/scenaria/tests/whole-game-storage.test.ts`, `apps/scenaria/tests/scene-light-edits.test.ts`, `apps/scenaria/tests/browser/scene-light-edit.spec.ts`, `scripts/ci/scenaria-browser-times.json`
+
+**Outcome** In the local app, the user puts a light into a scene, drags it, and sees every shadow follow (Decision 29). Here "the light" is that one. The light that a piece itself has in the concept, elsewhere in this plan, is a glow in the format. **Changes for members** None on the live site, where `wholeGame` is off.
+
+- **Edits:** add, change and remove the light, set where the ground ends and how flat it looks in a layout, and choose the light for one or several pieces. A look's strength and color for the light go through today's `SetLook`. They follow [the rule for undo](#edits). Removing a prop takes the light that it carries along, with its entries in looks. The undo of that is refused by name if the scene has another light by then.
+- **Locks:** a lock on the layout protects the light's place. A lock on the artwork protects its reach, height and color, and a piece's choice of shadow. The background's lock on the layout protects the ground.
+- **Add light** stands with the scene's pieces. With a prop selected, the light belongs to that prop and moves with it. With anything else or nothing selected, it stands by itself, as a small lamp mark that only the editor shows and that can be dragged. It is not offered when the scene has a light, or for a prop that takes the light, and says why.
+- **A new light** has the color `#ffb254` and a strength of 0.6. Its reach is a third of the layout's width and its height a thirtieth, as in the demo. The pieces stay on **From the picture** until the user changes them.
+- **For a piece:** **Shadow** with **From the picture** and **From the light**, and **Use the light on every piece**, which is one undo and leaves out the piece that carries it. **For the light:** Strength, Reach, Height and Color. **For the scene:** Ground, as a line that can be dragged, and its flatness. The page shows the landscape layout in its normal look, as today. Upright and looks get their controls with their own screens.
+- **Everything moves while dragging,** also with a finger. It uses the shared calculation for each step, and does not check the whole scene again. One drag is one saved edit.
+- It uses the parts and the style of today's side panel. It has no mockup of its own. The owner saw the effect in the demo and judges the controls in the preview. Slice 24 later moves the choice into its Shadow panel.
+- **The preview** is a local app with a database of its own. It opens a made-up scene, and one with real pictures that stay outside the repository. A light in a lasting project waits for the same list as Slice 15, with a release that has both this slice and the format's Slice 9.
+- **Before it merges,** the measuring page of the format's Slice 9 keeps its limits on the owner's phone. If it does not, the pull request says what was measured, and the slice waits.
+- **It does not hold up anything.** If it and the splits, the default of Slice 2c or a first screen need the same person, machine or file, this slice waits.
+
+**Verify** Each edit is applied, undone, redone, rebased and restored, with the generated series of edits. A lantern that is dragged takes its light along, and one undo brings both back. A piece goes from the picture to the light and back, and its own shadow is unchanged. A locked piece, a locked light and a light on a locked prop. One tab moves the lantern and another changes its light. A second light, a light on a `lit` piece and values out of range are refused by name. A lantern is removed, another light is added, and the undo is refused. With `wholeGame` off, each edit and a restore of such a version is refused, and the page offers no light. Upright and a look keep their own place and strength. Backup and recovery pass. Drags with a mouse and with a finger, at a computer's and a phone's width. The report has the measured times and a short clip.
+
 ### Slice 7: Keep steps and tries
 
 - **Status:** merged in #802
@@ -772,7 +798,7 @@ The models and their licenses are then read again, because both change fast. The
 - **Status:** proposed
 - **Merge:** on green
 - **Depends on:** Slice 9, Slice 13, Slice 14
-- **Gates:** each reader in the format plan's list "Before anything writes a new part" runs a release with Slices 4 to 8, 8a and 13 here, all four added fields of the game plan, and Slices 1 to 4 there, for which the hosted worker needs the owner's word
+- **Gates:** each reader in the format plan's list "Before anything writes a new part" runs a release with Slices 4 to 8, 8a and 13 here, all four added fields of the game plan, Slice 6a here if it is merged, and Slices 1 to 4 there, with its Slice 9 if Slice 6a is merged, for which the hosted worker needs the owner's word
 - **Risk:** data
 - **Touches:** `apps/scenaria/worker/pieces/**`, `libs/scenaria/pieces/**`, `apps/scenaria/api/**`, `apps/scenaria/studio/concept/**`, `apps/scenaria/tools/local.ts`, `apps/scenaria/tests/pieces.test.ts`, `apps/scenaria/tests/browser/pieces.spec.ts`
 
@@ -930,7 +956,7 @@ The models and their licenses are then read again, because both change fast. The
 **Outcome** The user sets each shadow with sliders and sees it move (Decisions 6 and 17). **Changes for members** A Shadow panel for each standing piece. It starts with **From the concept** and its strength. **Drawn** has the settings of [the two parts](#shadows), **Use on every piece**, **Reset** and **Same in Upright**.
 
 - One piece of code for the live picture and the final one. The panel reads its settings back from the artwork's record. The shadow is made again when its piece gets a new picture. It is found through the parent or `castBy`.
-- **From the concept** is the picture of Slice 17, and switching back brings it back unchanged. A piece that the concept did not have, such as the logo, and a piece that was moved far or turned, are offered the drawn one. A light has its strength only.
+- **From the concept** is the picture of Slice 17, and switching back brings it back unchanged. A piece that the concept did not have, such as the logo, and a piece that was moved far or turned, are offered the drawn one. The panel also takes over **From the light** of Slice 6a. A glow has its strength only.
 - **The owner sees the result in a real scene.** "I think so" was about the tool reaching a good shadow, so the report shows each piece before and after, and says so if one does not look right.
 
 **Verify** A new picture shows within 50 milliseconds while a slider moves. Live and final are at most 3 of 255 apart. A piece with two feet, one with a hole, one on a wall, and one that was moved, scaled and turned. A shadow that leaves the scene, and one that falls over another piece. From the concept to drawn and back gives the same picture. **Use on every piece** is one undo. Values out of range are refused.
