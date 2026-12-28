@@ -439,6 +439,20 @@ for (const start of [
         }
         return pixels > 1_000;
       };
+      const hasSecondBackground = async () => {
+        const {
+          data,
+          info: { channels },
+        } = await sharp(await picture())
+          .raw()
+          .toBuffer({ resolveWithObject: true });
+        let pixels = 0;
+        for (let i = 0; i < data.length; i += channels) {
+          if (data[i] === 46 && data[i + 1] === 64 && data[i + 2] === 94)
+            pixels++;
+        }
+        return pixels > 1_000;
+      };
       const figure = async (shot: Buffer) => {
         const { width, height } = start;
         const landmark = upright
@@ -485,6 +499,7 @@ for (const start of [
         expect(await soundCount(sound), sound).toBe(count);
       };
       expect(await hasPlate("rest.png")).toBe(false);
+      expect(await hasSecondBackground()).toBe(false);
       const restingFigure = await figure(await picture());
       const lossStarted = await page.evaluate(() => Date.now());
       await startRound();
@@ -498,6 +513,7 @@ for (const start of [
       await startRound();
       await advanceUntil("line-win", 1);
       expect(await hasPlate()).toBe(false);
+      expect(await hasSecondBackground()).toBe(false);
       await advanceUntil("count-up-tick", 1);
       expect(
         (await figure(await picture("line.png"))).equals(restingFigure),
@@ -512,13 +528,16 @@ for (const start of [
       await advanceUntil("620 ms", 1);
       await page.clock.runFor(650);
       expect(await hasPlate("feature.png")).toBe(true);
+      expect(await hasSecondBackground()).toBe(true);
       await page.setViewportSize(upright ? wide : tall);
       expect(await hasPlate("turned.png")).toBe(true);
+      expect(await hasSecondBackground()).toBe(true);
       await page.clock.runFor(1850);
       expect(await hasPlate()).toBe(true);
       await page.clock.runFor(800);
       await expect(up).toBeEnabled();
       expect(await hasPlate()).toBe(false);
+      expect(await hasSecondBackground()).toBe(false);
       await page.setViewportSize(start);
       const nextLineSound = (await soundCount("line-win")) + 1;
       await startRound();
@@ -536,6 +555,7 @@ for (const start of [
       await page.keyboard.press("Space");
       await expect(up).toBeEnabled();
       expect(await hasPlate()).toBe(false);
+      expect(await hasSecondBackground()).toBe(false);
 
       await startRound();
       await advanceUntil("620 ms", 3);
@@ -545,6 +565,7 @@ for (const start of [
       await resumed;
       await expect(up).toBeEnabled();
       expect(await hasPlate()).toBe(false);
+      expect(await hasSecondBackground()).toBe(false);
 
       await startRound();
       await advanceUntil("620 ms", 1);

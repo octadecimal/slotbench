@@ -260,6 +260,15 @@
                         }
                       },
                       {
+                        "block": "call",
+                        "target": "stage",
+                        "trigger": "setLook",
+                        "with": {
+                          "scene": { "value": "pocket-table" },
+                          "look": { "value": "second" }
+                        }
+                      },
+                      {
                         "block": "set",
                         "field": "specialWin.pending",
                         "to": { "value": true }
@@ -315,6 +324,12 @@
                 "value": { "scene": "pocket-table", "element": "special-win" }
               }
             }
+          },
+          {
+            "block": "call",
+            "target": "stage",
+            "trigger": "setLook",
+            "with": { "scene": { "value": "pocket-table" } }
           }
         ]
       }
