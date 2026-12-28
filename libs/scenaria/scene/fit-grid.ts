@@ -67,25 +67,30 @@ function centerOnStrips(grid: Grid, size: Dimensions, mask: Uint8Array, base: Re
   const colStep = grid.opening.width / columns;
   if (centers.every((center, c) => Math.abs(grid.opening.x + (c + 0.5) * colStep - center) <= 2)) return undefined;
 
-  const uBar = columns / 2;
-  const yBar = centers.reduce((sum, value) => sum + value, 0) / columns;
-  let num = 0, den = 0;
-  for (let c = 0; c < columns; c++) {
-    const du = c + 0.5 - uBar;
-    num += du * (centers[c]! - yBar);
-    den += du * du;
+  const span = centers[columns - 1]! - centers[0]!;
+  const minWidth = Math.max(columns, Math.floor((span - 4) * columns / (columns - 1)));
+  const maxWidth = Math.min(size.width, Math.ceil((span + 4) * columns / (columns - 1)));
+  let best: { region: Region; maxError: number } | undefined;
+  for (let width = minWidth; width <= maxWidth; width++) {
+    const step = width / columns;
+    let xMin = 0;
+    let xMax = size.width - width;
+    for (let c = 0; c < columns; c++) {
+      const offset = (c + 0.5) * step;
+      xMin = Math.max(xMin, Math.ceil(centers[c]! - 2 - offset));
+      xMax = Math.min(xMax, Math.floor(centers[c]! + 2 - offset));
+    }
+    for (let x = xMin; x <= xMax; x++) {
+      let maxError = 0;
+      for (let c = 0; c < columns; c++) {
+        maxError = Math.max(maxError, Math.abs(x + (c + 0.5) * step - centers[c]!));
+      }
+      if (maxError <= 2 && (!best || maxError < best.maxError)) {
+        best = { region: { x, y: Math.round(base.y), width, height: Math.round(base.height) }, maxError };
+      }
+    }
   }
-  const step = num / den;
-  if (step <= 0) return undefined;
-  const x = yBar - step * uBar;
-  const width = step * columns;
-  const rounded = { x: Math.round(x), y: base.y, width: Math.round(width), height: base.height };
-  const exact = { x: Math.round(x * 10) / 10, y: base.y, width: Math.round(width * 10) / 10, height: base.height };
-  const within = (region: Region) => centers.every((center, c) =>
-    Math.abs(region.x + (c + 0.5) * (region.width / columns) - center) <= 2);
-  if (within(rounded)) return rounded;
-  if (within(exact)) return exact;
-  return undefined;
+  return best?.region;
 }
 
 /** Checks whether `grid` fits `mask` at rest and mid-spin, proposing a conservative `fitGrid` opening if not. */

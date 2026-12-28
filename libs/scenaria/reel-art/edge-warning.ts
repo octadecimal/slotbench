@@ -1,4 +1,3 @@
-import { parts } from '../concept-layers/assembly.ts';
 import type { Dimensions } from '../contracts/index.ts';
 import { acceptPaintedOpening } from './opening-acceptance.ts';
 import { removeDetachedOpening } from './opening-components.ts';
@@ -6,9 +5,15 @@ import { paintedOpening, type PaintedOpening } from './painted-opening.ts';
 
 export type EdgeSide = 'left' | 'right' | 'top' | 'bottom';
 
+export type SideCount = {
+  samples: number;
+  movedInBy3: number;
+  warns: boolean;
+};
+
 export type EdgeAssessment =
-  | { kind: 'ok'; result: PaintedOpening }
-  | { kind: 'warn'; sides: readonly EdgeSide[]; result: PaintedOpening }
+  | { kind: 'ok'; result: PaintedOpening; sides: Readonly<Record<EdgeSide, SideCount>> }
+  | { kind: 'warn'; warnedSides: readonly EdgeSide[]; result: PaintedOpening; sides: Readonly<Record<EdgeSide, SideCount>> }
   | { kind: 'uncertain' };
 
 /** Runs the Slice 2d painted-opening finder without modifying any scene or layer. */
@@ -18,135 +23,87 @@ export function findPaintedOpening(bare: Uint8Array, given: Uint8Array, size: Di
 }
 
 /**
- * Checks whether the painted-opening finder would move any side inward by at least 3 pixels
- * (scaled from 1152 x 672) along more than 5% of that side's middle span, or gives up.
+ * Measures inward edge movement against `README.md` ("The measure"), scaled from 1152 x 672:
+ * - Left/right: rows 230..429 (scaled)
+ * - Top/bottom: columns 350..799 (scaled), excluding divider columns (<= 200 scaled reel pixels in either mask)
+ * - Side warns when > 5% of its samples moved inward by >= 3 pixels (scaled).
  */
+export function measureEdgeWarning(given: Uint8Array, found: Uint8Array, size: Dimensions): {
+  sides: Record<EdgeSide, SideCount>;
+  warnedSides: EdgeSide[];
+} {
+  const { width, height } = size;
+  const scaleX = width / 1152;
+  const scaleY = height / 672;
+  const yStart = Math.max(0, Math.round(230 * scaleY));
+  const yEnd = Math.min(height - 1, Math.round(430 * scaleY) - 1);
+  const xStart = Math.max(0, Math.round(350 * scaleX));
+  const xEnd = Math.min(width - 1, Math.round(800 * scaleX) - 1);
+  const dividerMax = 200 * scaleY;
+  const thresholdX = 3 * scaleX;
+  const thresholdY = 3 * scaleY;
+
+  let leftSamples = 0, leftMoved = 0, rightSamples = 0, rightMoved = 0;
+  for (let y = yStart; y <= yEnd; y++) {
+    const row = y * width;
+    let gx0 = -1, fx0 = -1, gx1 = -1, fx1 = -1;
+    for (let x = 0; x < width; x++) {
+      if (gx0 < 0 && given[row + x]! > 127) gx0 = x;
+      if (fx0 < 0 && found[row + x]! > 127) fx0 = x;
+      if (gx0 >= 0 && fx0 >= 0) break;
+    }
+    for (let x = width - 1; x >= 0; x--) {
+      if (gx1 < 0 && given[row + x]! > 127) gx1 = x;
+      if (fx1 < 0 && found[row + x]! > 127) fx1 = x;
+      if (gx1 >= 0 && fx1 >= 0) break;
+    }
+    if (gx0 >= 0 && fx0 >= 0) {
+      leftSamples++;
+      if (fx0 - gx0 >= thresholdX) leftMoved++;
+    }
+    if (gx1 >= 0 && fx1 >= 0) {
+      rightSamples++;
+      if (gx1 - fx1 >= thresholdX) rightMoved++;
+    }
+  }
+
+  let topSamples = 0, topMoved = 0, bottomSamples = 0, bottomMoved = 0;
+  for (let x = xStart; x <= xEnd; x++) {
+    let gy0 = -1, fy0 = -1, gy1 = -1, fy1 = -1;
+    for (let y = 0; y < height; y++) {
+      const i = y * width + x;
+      if (given[i]! > 127) {
+        if (gy0 < 0) gy0 = y;
+        gy1 = y;
+      }
+      if (found[i]! > 127) {
+        if (fy0 < 0) fy0 = y;
+        fy1 = y;
+      }
+    }
+    if (gy0 < 0 || fy0 < 0 || gy1 - gy0 + 1 <= dividerMax || fy1 - fy0 + 1 <= dividerMax) continue;
+    topSamples++;
+    if (fy0 - gy0 >= thresholdY) topMoved++;
+    bottomSamples++;
+    if (gy1 - fy1 >= thresholdY) bottomMoved++;
+  }
+
+  const sides: Record<EdgeSide, SideCount> = {
+    left: { samples: leftSamples, movedInBy3: leftMoved, warns: leftSamples > 0 && leftMoved > 0.05 * leftSamples },
+    top: { samples: topSamples, movedInBy3: topMoved, warns: topSamples > 0 && topMoved > 0.05 * topSamples },
+    right: { samples: rightSamples, movedInBy3: rightMoved, warns: rightSamples > 0 && rightMoved > 0.05 * rightSamples },
+    bottom: { samples: bottomSamples, movedInBy3: bottomMoved, warns: bottomSamples > 0 && bottomMoved > 0.05 * bottomSamples },
+  };
+  const warnedSides = (['left', 'top', 'right', 'bottom'] as const).filter(side => sides[side].warns);
+  return { sides, warnedSides };
+}
+
+/** Checks whether the painted-opening finder warns on any side or gives up. */
 export function assessReelEdge(bare: Uint8Array, given: Uint8Array, size: Dimensions, columns: number): EdgeAssessment {
   const result = findPaintedOpening(bare, given, size, columns);
   if (result.uncertain) return { kind: 'uncertain' };
-
-  const { width, height } = size;
-  let left = width, right = -1, top = height, bottom = -1, area = 0;
-  for (let i = 0; i < given.length; i++) {
-    if (given[i]! < 128) continue;
-    const x = i % width, y = Math.floor(i / width);
-    left = Math.min(left, x);
-    right = Math.max(right, x);
-    top = Math.min(top, y);
-    bottom = Math.max(bottom, y);
-    area++;
-  }
-  if (right < left || bottom < top) return { kind: 'uncertain' };
-
-  const found = result.mask;
-  const span = right - left + 1, tall = bottom - top + 1;
-  const padX = Math.floor(span * 0.1), padY = Math.floor(tall * 0.1);
-  const x0 = left + padX, x1 = right - padX;
-  const y0 = top + padY, y1 = bottom - padY;
-  const thresholdX = 3 * width / 1152;
-  const thresholdY = 3 * height / 672;
-
-  // Exclude columns in divider gaps between distinct strips so painted dividers do not trigger top/bottom warnings.
-  const dividerColumns = new Set<number>();
-  if (columns > 1) {
-    const open = found.map(value => Number(value >= 128));
-    const { labels, sizes } = parts(open, size);
-    const strips = sizes
-      .map((pixels, label) => ({ pixels, label, left: width }))
-      .filter(({ pixels, label }) => label > 0 && pixels >= area / (3 * columns));
-    if (strips.length === columns) {
-      const byLabel = new Map(strips.map(strip => [strip.label, strip]));
-      for (let i = 0; i < labels.length; i++) {
-        const strip = byLabel.get(labels[i]!);
-        if (strip) strip.left = Math.min(strip.left, i % width);
-      }
-      strips.sort((a, b) => a.left - b.left);
-      const order = new Map(strips.map(({ label }, column) => [label, column]));
-      const first = new Int32Array(columns), last = new Int32Array(columns);
-      const dividerWidth = span / (4 * columns);
-      const gapHits = new Int32Array(width);
-      for (let y = top; y <= bottom; y++) {
-        const row = y * width;
-        first.fill(width);
-        last.fill(-1);
-        for (let x = left; x <= right; x++) {
-          const column = order.get(labels[row + x]!);
-          if (column === undefined) continue;
-          first[column] = Math.min(first[column]!, x);
-          last[column] = x;
-        }
-        for (let column = 1; column < columns; column++) {
-          const start = last[column - 1]! + 1, end = first[column]!;
-          if (start > 0 && end < width && end - start <= dividerWidth) {
-            for (let x = start; x < end; x++) gapHits[x] = (gapHits[x] ?? 0) + 1;
-          }
-        }
-      }
-      for (let x = x0; x <= x1; x++) {
-        if ((gapHits[x] ?? 0) > tall * 0.25) dividerColumns.add(x);
-      }
-    }
-  }
-
-  const sides: EdgeSide[] = [];
-
-  if (y1 >= y0) {
-    let leftSamples = 0, leftMoved = 0, rightSamples = 0, rightMoved = 0;
-    for (let y = y0; y <= y1; y++) {
-      const row = y * width;
-      let gx0 = -1, fx0 = -1, gx1 = -1, fx1 = -1;
-      for (let x = left; x <= right; x++) {
-        if (gx0 < 0 && given[row + x]! >= 128) gx0 = x;
-        if (fx0 < 0 && found[row + x]! >= 128) fx0 = x;
-        if (gx0 >= 0 && fx0 >= 0) break;
-      }
-      for (let x = right; x >= left; x--) {
-        if (gx1 < 0 && given[row + x]! >= 128) gx1 = x;
-        if (fx1 < 0 && found[row + x]! >= 128) fx1 = x;
-        if (gx1 >= 0 && fx1 >= 0) break;
-      }
-      if (gx0 >= 0 && fx0 >= 0) {
-        leftSamples++;
-        if (fx0 - gx0 >= thresholdX) leftMoved++;
-      }
-      if (gx1 >= 0 && fx1 >= 0) {
-        rightSamples++;
-        if (gx1 - fx1 >= thresholdX) rightMoved++;
-      }
-    }
-    if (leftSamples > 0 && leftMoved > 0.05 * leftSamples) sides.push('left');
-    if (rightSamples > 0 && rightMoved > 0.05 * rightSamples) sides.push('right');
-  }
-
-  if (x1 >= x0) {
-    let topSamples = 0, topMoved = 0, bottomSamples = 0, bottomMoved = 0;
-    for (let x = x0; x <= x1; x++) {
-      if (dividerColumns.has(x)) continue;
-      let gy0 = -1, fy0 = -1, gy1 = -1, fy1 = -1;
-      for (let y = top; y <= bottom; y++) {
-        if (gy0 < 0 && given[y * width + x]! >= 128) gy0 = y;
-        if (fy0 < 0 && found[y * width + x]! >= 128) fy0 = y;
-        if (gy0 >= 0 && fy0 >= 0) break;
-      }
-      for (let y = bottom; y >= top; y--) {
-        if (gy1 < 0 && given[y * width + x]! >= 128) gy1 = y;
-        if (fy1 < 0 && found[y * width + x]! >= 128) fy1 = y;
-        if (gy1 >= 0 && fy1 >= 0) break;
-      }
-      if (gy0 >= 0 && fy0 >= 0) {
-        topSamples++;
-        if (fy0 - gy0 >= thresholdY) topMoved++;
-      }
-      if (gy1 >= 0 && fy1 >= 0) {
-        bottomSamples++;
-        if (gy1 - fy1 >= thresholdY) bottomMoved++;
-      }
-    }
-    if (topSamples > 0 && topMoved > 0.05 * topSamples) sides.push('top');
-    if (bottomSamples > 0 && bottomMoved > 0.05 * bottomSamples) sides.push('bottom');
-  }
-
-  return sides.length ? { kind: 'warn', sides, result } : { kind: 'ok', result };
+  const { sides, warnedSides } = measureEdgeWarning(given, result.mask, size);
+  return warnedSides.length ? { kind: 'warn', warnedSides, result, sides } : { kind: 'ok', result, sides };
 }
 
 const sidePhrase: Readonly<Record<EdgeSide, string>> = {
@@ -162,7 +119,7 @@ export function edgeWarningText(assessment: EdgeAssessment, splitAgain: boolean)
   if (assessment.kind === 'uncertain') {
     return 'Scenaria couldn’t check the reels’ edge. Look at all four sides, and correct the reel area by hand if needed.';
   }
-  const phrases = assessment.sides.map(side => sidePhrase[side]);
+  const phrases = assessment.warnedSides.map(side => sidePhrase[side]);
   const joined = phrases.length === 1
     ? phrases[0]!
     : `${phrases.slice(0, -1).join(', ')} and ${phrases.at(-1)!}`;

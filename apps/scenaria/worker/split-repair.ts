@@ -16,7 +16,7 @@ import { checkReels } from '../../../libs/scenaria/scene/index.ts';
 import { isEdgeLayer, isFillLayer, pictureFiles, readSplit, repairLayerText, repairName, saveSplit } from '../../../libs/scenaria/splits/index.ts';
 import { fillLayer, fillRequest } from '../../../libs/scenaria/splits/fill.ts';
 import { repairInput, tighterReelInput } from '../../../libs/scenaria/splits/repair.ts';
-import { reelAreaFault } from '../../../libs/scenaria/splits/reel-area.ts';
+import { isVerticalStripMask, reelAreaFault } from '../../../libs/scenaria/splits/reel-area.ts';
 import { markedLayers, nothingHidden } from '../../../libs/scenaria/splits/repair-request.ts';
 import { layerSeed } from './build-art.ts';
 import { advance, publishStep, scope } from './build-step.ts';
@@ -69,7 +69,7 @@ export function fillResolver(db: Database, root: string): JobLayerResolver {
 export function repairHandler(db: Database, root: string, allowed: boolean, localTighterEdge = false): Handler {
   const store = artworkStore(db, root);
 
-  async function validateAndSaveReels(job: Job, found: NonNullable<Awaited<ReturnType<typeof marked>>>, input: LayersInput): Promise<Decision> {
+  async function validateAndSaveReels(job: Job, found: NonNullable<Awaited<ReturnType<typeof marked>>>, input: LayersInput, allowStrips: boolean): Promise<Decision> {
     const { projectId } = job, { of, shown, scene, saved } = found;
     const { grid, layouts: { landscape: { size } } } = scene;
     const mask = input.reelMask.pixels;
@@ -78,7 +78,7 @@ export function repairHandler(db: Database, root: string, allowed: boolean, loca
     const split = db.read(tx => savedSplits(tx, projectId)).find(({ id }) => id === of)!;
     const first = shown.id === split.id ? saved : await savedPictures(() => readSplit(store, projectId, split));
     if (!first) return { kind: 'blocked', reason: 'invalid_artwork' };
-    const fault = reelAreaFault(first.input, input, grid.columns);
+    const fault = reelAreaFault(first.input, input, grid.columns, allowStrips);
     if (fault) return { kind: 'blocked', message: fault };
     const rest = checkReels({ grid, size, mask }), middle = checkReels({ grid, size, mask, offset: .5 });
     if (!rest.passes || !middle.passes) return { kind: 'blocked', message: 'The reel area wouldn’t cut the symbols cleanly there.' };
@@ -88,11 +88,14 @@ export function repairHandler(db: Database, root: string, allowed: boolean, loca
   async function repair(job: Job): Promise<Decision> {
     const found = await marked(db, store, job);
     if (!found) return { kind: 'blocked', reason: 'invalid_artwork' };
-    const { saved, asked } = found;
+    const { saved, asked, scene: { grid, layouts: { landscape: { size } } } } = found;
     if (!isEdgeLayer(asked.layer) || !asked.marks) return { kind: 'blocked' };
     const input = repairInput(saved.input, asked.layer, asked.marks);
     if (!input) return { kind: 'blocked', message: 'The marks don’t change this edge.' };
-    if (asked.layer === 'reels') return validateAndSaveReels(job, found, input);
+    if (asked.layer === 'reels') {
+      const existingStrips = isVerticalStripMask(scale(saved.input.reelMask, size, 1), size, grid.columns);
+      return validateAndSaveReels(job, found, input, existingStrips);
+    }
     return save(job, found, { input, layers: splitLayers(input) }, '');
   }
 
@@ -107,7 +110,7 @@ export function repairHandler(db: Database, root: string, allowed: boolean, loca
     }
     const input = tighterReelInput(saved.input, opening.mask);
     if (!input) return { kind: 'blocked', message: 'The finder found no tighter edge for this reel area.' };
-    return validateAndSaveReels(job, found, input);
+    return validateAndSaveReels(job, found, input, true);
   }
 
   /** Saves the layers made again as a candidate, with the model's own picture when there is one. */

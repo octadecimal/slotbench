@@ -1058,7 +1058,7 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
   return <SceneEditor controller={controller} title={project.name} session={document.session}
     sceneLighting={account.sceneLighting}
     artwork={document.artwork} controls={tours ?? status} account={accountControls} production={{
-      selected, currentArtwork, keepChatDuringReview: !!redesign && pointerChatPreview.current,
+      selected, currentArtwork, keepChatDuringReview: !!redesign && pointerChatPreview.current, stripEdge: splits.stripEdge,
       inspection: redesign && inspection && element ? {
         ...inspection,
         sides: [originalActive ? 'Original' : 'Original · saved', redesign.method + (reviewMethod?.live ? ' · in scene' : ' · candidate')],

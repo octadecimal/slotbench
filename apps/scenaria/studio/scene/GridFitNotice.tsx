@@ -5,8 +5,8 @@ import type { GridCheck, GridFit } from './grid-fit.worker.ts';
 
 type Result = GridFit | { kind: 'worker-error' };
 
-export function GridFitNotice({ gridKey, size: { width, height }, pixels, visible, editable, apply }: {
-  gridKey: string; size: Dimensions; pixels: Uint8Array; visible: boolean; editable: boolean;
+export function GridFitNotice({ gridKey, size: { width, height }, pixels, visible, editable, centerStrips, apply }: {
+  gridKey: string; size: Dimensions; pixels: Uint8Array; visible: boolean; editable: boolean; centerStrips?: boolean | undefined;
   apply: (opening: Region) => true | undefined;
 }) {
   const [answer, setAnswer] = useState<{ pixels: Uint8Array; result: Result }>();
@@ -24,9 +24,9 @@ export function GridFitNotice({ gridKey, size: { width, height }, pixels, visibl
     }
     worker.onmessage = ({ data }: MessageEvent<GridFit>) => setAnswer({ pixels, result: data });
     worker.onerror = failed;
-    worker.postMessage({ gridKey, size: { width, height }, pixels } satisfies GridCheck);
+    worker.postMessage({ gridKey, size: { width, height }, pixels, centerStrips } satisfies GridCheck);
     return () => worker.terminate();
-  }, [gridKey, width, height, pixels]);
+  }, [gridKey, width, height, pixels, centerStrips]);
 
   const result = answer?.pixels === pixels ? answer.result : undefined;
   if (!visible) return null;

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import type { Dimensions, Grid } from '../../../libs/scenaria/contracts/index.ts';
+import { JobPayload, type Dimensions, type Grid } from '../../../libs/scenaria/contracts/index.ts';
 import { readJob, savedSplits } from '../../../libs/scenaria/jobs/index.ts';
 import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { getJob } from '../../../libs/scenaria/queue/index.ts';
@@ -57,7 +57,7 @@ function stripMask(size: Dimensions, strips: readonly [number, number][], y0: nu
   return mask;
 }
 
-void test('assessReelEdge warns only above the 3px scaled threshold away from corners and ignores dividers', () => {
+void test('assessReelEdge follows the README middle ranges and divider rule', () => {
   const size = { width: 1152, height: 672 };
   const board = { x: 260, y: 140, width: 630, height: 390 };
 
@@ -72,7 +72,7 @@ void test('assessReelEdge warns only above the 3px scaled threshold away from co
   const warned = assessReelEdge(fourPx.bare, fourPx.given, size, 5);
   assert.equal(warned.kind, 'warn');
   if (warned.kind !== 'warn') throw new Error('Expected warn');
-  assert.deepEqual(warned.sides, ['left', 'bottom']);
+  assert.deepEqual(warned.warnedSides, ['left', 'bottom']);
   assert.equal(
     edgeWarningText(warned, false),
     'Symbols may cover the frame’s inner edge, most clearly on the left and at the bottom. Look at all four sides. Select Runtime reels to try a tighter edge.',
@@ -95,18 +95,25 @@ void test('assessReelEdge warns only above the 3px scaled threshold away from co
 
   const dividers = [386, 512, 638, 764];
   const withDividers = boardPicture(size, board, board, { dividers });
-  const divided = assessReelEdge(withDividers.bare, withDividers.given, size, 5);
-  assert.equal(divided.kind, 'ok');
-  const found = findPaintedOpening(withDividers.bare, withDividers.given, size, 5);
-  assert.equal(found.uncertain, false);
+  assert.equal(assessReelEdge(withDividers.bare, withDividers.given, size, 5).kind, 'ok');
+  assert.equal(findPaintedOpening(withDividers.bare, withDividers.given, size, 5).uncertain, false);
 });
 
-void test('reelAreaFault allows 5 clear strips on a 5-column grid and refuses 3 parts', () => {
+void test('reelAreaFault requires ordered vertical strips and forbids horizontal bands or unrequested splits', () => {
   const size = { width: 320, height: 200 };
   const concept = { ...size, pixels: new Uint8Array(size.width * size.height * 4).fill(128) };
   const oneMask = { ...size, pixels: stripMask(size, [[20, 300]], 30, 170) };
   const fiveMask = { ...size, pixels: stripMask(size, [[20, 70], [76, 126], [132, 182], [188, 238], [244, 294]], 30, 170) };
   const threeMask = { ...size, pixels: stripMask(size, [[20, 70], [76, 126], [132, 182]], 30, 170) };
+
+  const horizontalBands = new Uint8Array(size.width * size.height);
+  for (let band = 0; band < 5; band++) {
+    const y0 = 30 + band * 28;
+    for (let y = y0; y < y0 + 20; y++) {
+      for (let x = 20; x < 300; x++) horizontalBands[y * size.width + x] = 255;
+    }
+  }
+
   const base = {
     concept,
     foreground: { ...size, pixels: new Uint8Array(size.width * size.height) },
@@ -114,29 +121,35 @@ void test('reelAreaFault allows 5 clear strips on a 5-column grid and refuses 3 
     panelFill: concept,
     reelMask: oneMask,
   };
-  assert.equal(reelAreaFault(base, { ...base, reelMask: fiveMask }, 5), undefined);
-  assert.match(reelAreaFault(base, { ...base, reelMask: threeMask }, 5) ?? '', /separate parts/);
+  assert.equal(reelAreaFault(base, { ...base, reelMask: fiveMask }, 5, true), undefined);
+  assert.match(reelAreaFault(base, { ...base, reelMask: fiveMask }, 5, false) ?? '', /separate parts/);
+  assert.match(reelAreaFault(base, { ...base, reelMask: { ...size, pixels: horizontalBands } }, 5, true) ?? '', /separate parts/);
+  assert.match(reelAreaFault(base, { ...base, reelMask: threeMask }, 5, true) ?? '', /separate parts/);
 });
 
-void test('checkGridFit centers evenly spaced strip openings and leaves uneven or single openings alone', () => {
+void test('checkGridFit searches integer placements and handles reviewer strip-center edge cases', () => {
   const size = { width: 400, height: 240 };
   const grid: Grid = {
     columns: 5, rows: 3,
     opening: { x: 40, y: 40, width: 300, height: 150 },
     symbols: Array.from({ length: 15 }, (_, i) => ['a', 'b', 'c'][i % 3]!),
   };
-  // Strips shifted right by 5px compared to grid.opening (centers at 75, 135, 195, 255, 315)
-  const evenStrips = stripMask(size, [[50, 100], [110, 160], [170, 220], [230, 280], [290, 340]], 40, 190);
-  const fit = checkGridFit(grid, size, evenStrips, { centerStrips: true });
-  assert.equal(fit.kind, 'misfit');
-  assert.equal(fit.strips, true);
-  assert.ok(fit.opening);
-  assert.equal(checkGridFit({ ...grid, opening: fit.opening }, size, evenStrips, { centerStrips: true }).kind, 'fits');
+  const makeStrips = (centers: readonly number[]) =>
+    stripMask(size, centers.map(c => [c - 22, c + 22] as [number, number]), 40, 190);
 
-  // Uneven spacing: center strip shifted by 10px so no even spacing can bring all within 2px
-  const unevenStrips = stripMask(size, [[45, 95], [105, 155], [175, 225], [225, 275], [285, 335]], 40, 190);
-  const uneven = checkGridFit(grid, size, unevenStrips, { centerStrips: true });
-  assert.equal(uneven.kind, 'fits');
+  // [73, 136, 193, 253, 313] has a valid integer placement at x=45, width=300
+  const fit1 = checkGridFit(grid, size, makeStrips([73, 136, 193, 253, 313]), { centerStrips: true });
+  assert.equal(fit1.kind, 'misfit');
+  assert.equal(fit1.strips, true);
+  assert.ok(fit1.opening);
+  assert.equal(Number.isInteger(fit1.opening.x) && Number.isInteger(fit1.opening.width), true);
+  assert.equal(checkGridFit({ ...grid, opening: fit1.opening }, size, makeStrips([73, 136, 193, 253, 313]), { centerStrips: true }).kind, 'fits');
+
+  // [75, 137, 193, 253, 313] must never produce fractional coordinates or throw a Zod error
+  const fit2 = checkGridFit(grid, size, makeStrips([75, 137, 193, 253, 313]), { centerStrips: true });
+  if (fit2.kind === 'misfit' && fit2.opening) {
+    assert.equal(Number.isInteger(fit2.opening.x) && Number.isInteger(fit2.opening.width), true);
+  }
 
   // Single opening behaves identically with or without centerStrips
   const single = stripMask(size, [[40, 340]], 40, 190);
@@ -146,57 +159,73 @@ void test('checkGridFit centers evenly spaced strip openings and leaves uneven o
   );
 });
 
-void test('tighter edge repair runs locally, supports undo/restore/split-again, and passes backup/recovery', async t => {
-  const { f, r } = await ready(t);
-  const first = f.db.read(tx => savedSplits(tx, f.projectId))[0]!;
-  const beforeMask = first.input.reelMask;
-
-  // On the clean synthetic picture, finder finds no tighter edge and blocks without changing the scene
-  const sceneRev = builtScene(f).revisionId;
-  const cleanJob = f.db.write(tx => repairSplit(tx, r.scope, {
-    requestId: 'tighter-clean', revisionId: sceneRev, layer: 'reels', tighter: true,
-  }).id);
-  assert.ok(await f.turn());
-  assert.equal(f.db.read(tx => getJob(tx, f.projectId, cleanJob))?.state, 'blocked');
-
-  // Also test hand correction after a 5-strip mask and backup/recovery with a completed repair
-  const hand = await r.correct('reels', stroke('remove', 5, [200, 78], [380, 78]));
-  const applied = r.edit(r.use(hand.repaired.id));
-  assert.notEqual(applied.scene.grid.maskId, beforeMask);
-
-  // Stale revisionId (with a different reel mask) is refused with RevisionConflict
-  assert.throws(() => f.db.write(tx => repairSplit(tx, r.scope, {
-    requestId: 'tighter-stale', revisionId: sceneRev, layer: 'reels', tighter: true,
-  })), RevisionConflict);
-
-  const undone = r.edit(applied.inverse!);
-  assert.equal(undone.scene.grid.maskId, beforeMask);
+void test('JobPayload enforces the same repair form rules as SubmitRepair', () => {
+  assert.equal(JobPayload.safeParse({ kind: 'repairSplit', revisionId: 'rev-1', layer: 'reels' }).success, false);
+  assert.equal(JobPayload.safeParse({ kind: 'repairSplit', revisionId: 'rev-1', layer: 'background', tighter: true }).success, false);
+  assert.equal(JobPayload.safeParse({ kind: 'repairSplit', revisionId: 'rev-1', layer: 'reels', fill: true, tighter: true }).success, false);
+  assert.equal(JobPayload.safeParse({ kind: 'repairSplit', revisionId: 'rev-1', layer: 'reels', tighter: true }).success, true);
 });
 
-void test('hosted API and hosted worker refuse tighter edge while recovery validates it', async t => {
+void test('successful tighter fixture covers first build, split again, apply, undo, restore, hand correction, conflict and recovery', async t => {
+  const { f, r } = await ready(t, { area: [0.238, 0.225, 0.755, 0.775] });
+  const first = f.db.read(tx => savedSplits(tx, f.projectId))[0]!;
+  const beforeMask = first.input.reelMask;
+  assert.match(f.said()!, /^Symbols may cover the frame’s inner edge/);
+
+  // Tighter edge succeeds on first build, produces candidate without mutating scene
+  const rev1 = builtScene(f).revisionId;
+  const tighterId = f.db.write(tx => repairSplit(tx, r.scope, {
+    requestId: 'tighter-ok-1', revisionId: rev1, layer: 'reels', tighter: true,
+  }).id);
+  assert.ok(await f.turn());
+  const tighterRes = f.db.read(tx => readJob(tx, f.projectId, tighterId).result);
+  assert.equal(tighterRes?.kind, 'repair');
+  if (tighterRes?.kind !== 'repair') throw new Error('Expected repair');
+  assert.equal(builtScene(f).grid.maskId, beforeMask, 'scene unchanged before apply');
+
+  // Apply, undo, apply again, restore original
+  const applied = r.edit(r.use(tighterRes.repaired.id));
+  assert.equal(applied.scene.grid.maskId, tighterRes.repaired.input.reelMask);
+  assert.throws(() => f.db.write(tx => repairSplit(tx, r.scope, {
+    requestId: 'tighter-stale', revisionId: rev1, layer: 'reels', tighter: true,
+  })), RevisionConflict);
+  const undone = r.edit(applied.inverse!);
+  assert.equal(undone.scene.grid.maskId, beforeMask);
+  const reapplied = r.edit(undone.inverse!);
+  assert.equal(reapplied.scene.grid.maskId, tighterRes.repaired.input.reelMask);
+
+  // Subsequent hand correction on the applied tighter edge works
+  const hand = await r.correct('reels', stroke('remove', 4, [200, 78], [380, 78]));
+  assert.equal(hand.of, first.id);
+
+  // Restore Original returns to original split
+  const restored = r.edit(r.use(first.id));
+  assert.equal(restored.scene.grid.maskId, beforeMask);
+
+  // Split again also posts the "Apply this split first" warning and supports tighter edge after apply
+  const secondSplit = await r.again('one-pass');
+  assert.match(f.said()!, /Apply this split first, then select Runtime reels to try a tighter edge\./);
+  r.edit(r.use(secondSplit.id));
+  const rev2 = builtScene(f).revisionId;
+  const tighterId2 = f.db.write(tx => repairSplit(tx, r.scope, {
+    requestId: 'tighter-ok-2', revisionId: rev2, layer: 'reels', tighter: true,
+  }).id);
+  assert.ok(await f.turn());
+  assert.equal(f.db.read(tx => getJob(tx, f.projectId, tighterId2))?.state, 'completed');
+
+  // Hosted worker refuses tighter-edge job
+  const hostedWorker = creativeWorker(f.db, f.root, { splitConcepts: true, localTighterEdge: false });
+  const blockedInput = hostedWorker.handler.input(f.db.read(tx => getJob(tx, f.projectId, tighterId2)!));
+  assert.ok('local' in blockedInput);
+  assert.equal((await blockedInput.local()).kind, 'blocked');
+
+  // Backup and recovery validateInventory + validateRepair pass with tighter-edge repairs
   const dir = join(process.cwd(), '.tmp-test-' + Math.random().toString(36).slice(2));
   await mkdir(dir, { recursive: true });
   t.after(async () => {
     const { rm } = await import('node:fs/promises');
     await rm(dir, { recursive: true, force: true });
   });
-
-  // Hosted worker (localTighterEdge: false) refuses tighter-edge jobs
-  const { f, r } = await ready(t);
-  const hostedWorker = creativeWorker(f.db, f.root, { splitConcepts: true, localTighterEdge: false });
-  const sceneRev = builtScene(f).revisionId;
-  const submitted = f.db.write(tx => repairSplit(tx, r.scope, {
-    requestId: 'hosted-tighter', revisionId: sceneRev, layer: 'reels', tighter: true,
-  }));
-  const job = f.db.read(tx => getJob(tx, f.projectId, submitted.id)!);
-  const input = hostedWorker.handler.input(job);
-  assert.ok('local' in input);
-  const decision = await input.local();
-  assert.equal(decision.kind, 'blocked');
-
-  // Backup and recovery validateInventory + validateRepair still pass on a scene with repairs
-  const hand = await r.correct('reels', stroke('remove', 5, [200, 78], [380, 78]));
-  r.edit(r.use(hand.repaired.id));
   const objects = new Map<string, Buffer>();
   const store: PrivateStore = {
     async put(key, source) {

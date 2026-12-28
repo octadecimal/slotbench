@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { Dimensions, Id, Point, Region } from './geometry.ts';
-import { isEdgeLayer, isFillLayer, repairKind, SavedSplit, SplitMethod, SplitRepair, SplitStage, StagePictures } from '../splits/saved.ts';
+import { isEdgeLayer, isFillLayer, RepairLayer, repairKind, SavedSplit, SplitMethod, SplitRepair, SplitStage, StagePictures } from '../splits/saved.ts';
 import { ApprovedBreakdown } from './scene.ts';
 import { EventEnvelope, JobState, OperationSteps, ShapeDrawing } from './operations.ts';
 import { PickChoice, StepJob, TriesResult } from './tries.ts';
@@ -51,13 +51,18 @@ export const Refinement = z.strictObject({
  * marks what to paint. The marks are on the concept.
  */
 const repair = { revisionId: Id, ...repairKind, marks: marks.exactOptional(), tighter: z.literal(true).exactOptional() };
-export const RepairSplit = z.strictObject({ kind: z.literal('repairSplit'), ...repair });
-export type RepairSplit = z.infer<typeof RepairSplit>;
 const fewPoints = (list: z.infer<typeof marks>) => list.reduce((n, m) => n + m.points.length, 0) <= 16384;
-export const SubmitRepair = z.strictObject({ requestId, ...repair })
-  .refine(({ marks: list, layer, fill, tighter }) => tighter
-    ? layer === 'reels' && !fill && !list
-    : !!list && fewPoints(list) && (fill ? isFillLayer(layer) : isEdgeLayer(layer)));
+const validRepair = ({ marks: list, layer, fill, tighter }: {
+  marks?: z.infer<typeof marks> | undefined;
+  layer: z.infer<typeof RepairLayer>;
+  fill?: true | undefined;
+  tighter?: true | undefined;
+}) => (tighter
+  ? layer === 'reels' && !fill && !list
+  : !!list && fewPoints(list) && (fill ? isFillLayer(layer) : isEdgeLayer(layer)));
+export const RepairSplit = z.strictObject({ kind: z.literal('repairSplit'), ...repair }).refine(validRepair);
+export type RepairSplit = z.infer<typeof RepairSplit>;
+export const SubmitRepair = z.strictObject({ requestId, ...repair }).refine(validRepair);
 export type SubmitRepair = z.infer<typeof SubmitRepair>;
 export const SubmitComparison = z.strictObject({
   actionId: requestId, ...target, intent: z.enum(['appearance', 'material']), prompt: text,
