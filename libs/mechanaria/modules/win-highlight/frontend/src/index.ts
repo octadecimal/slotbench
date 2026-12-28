@@ -47,7 +47,10 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     new Promise<void>((resolve) => {
       draw(positions, 0);
       const start = timer.now();
+      let opacity = 0;
+      const leave = cells?.onLayout(() => draw(positions, opacity));
       const stop = () => {
+        leave?.();
         stopFrames();
         drawing?.draw([]);
         marking = undefined;
@@ -59,7 +62,10 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       const stopFrames = timer.eachFrame((at) => {
         const share = (at - start) / time;
         if (share >= 1) end();
-        else draw(positions, Math.min(1, share / fading, (1 - share) / fading));
+        else {
+          opacity = Math.min(1, share / fading, (1 - share) / fading);
+          draw(positions, opacity);
+        }
       });
       marking = { stop, end };
       sound?.play();

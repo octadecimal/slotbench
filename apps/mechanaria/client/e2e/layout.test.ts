@@ -34,7 +34,7 @@ test("the stage decodes the scene images and shared reel mask once across both l
   await expect(page.locator("html")).toHaveAttribute("data-decodes", "13");
 });
 
-test("a canvas that turns tall during startup opens portrait and keeps it after resize", async ({
+test("a canvas that turns tall during startup opens portrait and turns back on resize", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 320, height: 180 });
@@ -69,9 +69,8 @@ test("a canvas that turns tall during startup opens portrait and keeps it after 
     );
   expect(await pointAt(132, 268)).toBe(true);
   await page.setViewportSize({ width: 320, height: 180 });
-  // Height caps the scale at 180/280, and the safe area stays centered.
-  await expect.poll(() => pointAt(187, 159)).toBe(true);
-  expect(await pointAt(278, 146)).toBe(false);
+  await expect.poll(() => pointAt(278, 146)).toBe(true);
+  expect(await pointAt(187, 159)).toBe(false);
   // The preview marks use these same corners.
   expect(
     await page.evaluate(() =>
@@ -80,10 +79,10 @@ test("a canvas that turns tall during startup opens portrait and keeps it after 
         ?.map(({ x, y }) => [Number(x.toFixed(1)), Number(y.toFixed(1))]),
     ),
   ).toEqual([
-    [175.4, 147.9],
-    [198.6, 147.9],
-    [198.6, 171],
-    [175.4, 171],
+    [260, 128],
+    [296, 128],
+    [296, 164],
+    [260, 164],
   ]);
   const square = await page.context().newPage();
   await square.setViewportSize({ width: 180, height: 180 });
