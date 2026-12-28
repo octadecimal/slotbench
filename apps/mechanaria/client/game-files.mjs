@@ -1,6 +1,7 @@
 import { readFile, realpath } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 import { check, mustPass } from "mechanaria-engine-core/contract";
 import { assetManifestSchema } from "mechanaria-engine-core/systems/frontend/assets";
 import { readGameFolder } from "mechanaria-game-folder";
@@ -18,15 +19,21 @@ const publicDocs = [
 
 function mount(server, prefix, files) {
   const paths = new Map(
-    [...files].map(([name, bytes]) => [prefix + name, bytes]),
+    [...files].map(([name, bytes]) => [
+      prefix + name,
+      {
+        bytes,
+        gzip: name.endsWith(".json") ? gzipSync(bytes) : undefined,
+      },
+    ]),
   );
   server.middlewares.use((request, response, next) => {
     const path = request.url?.split("?", 1)[0] ?? "";
     const decoded = path.replace(/%(2f|5c)/gi, "/").replaceAll("\\", "/");
     if (decoded !== prefix.slice(0, -1) && !decoded.startsWith(prefix))
       return next();
-    const bytes = paths.get(path);
-    if (!bytes) {
+    const file = paths.get(path);
+    if (!file) {
       response.statusCode = 404;
       return response.end();
     }
@@ -34,11 +41,23 @@ function mount(server, prefix, files) {
       response.writeHead(405, { allow: "GET, HEAD" });
       return response.end();
     }
+    const acceptsGzip =
+      file.gzip &&
+      request.headers["accept-encoding"]?.split(",").some((entry) => {
+        const [encoding, quality] = entry.trim().split(/\s*;\s*/, 2);
+        return (
+          encoding === "gzip" &&
+          (quality === undefined || Number(quality.slice(2)) > 0)
+        );
+      });
+    const bytes = acceptsGzip ? file.gzip : file.bytes;
     response.writeHead(200, {
-      "content-type": path.endsWith(".json")
+      "content-type": file.gzip
         ? "application/json"
         : "application/octet-stream",
       "content-length": bytes.length,
+      ...(file.gzip && { vary: "Accept-Encoding" }),
+      ...(acceptsGzip && { "content-encoding": "gzip" }),
       "x-content-type-options": "nosniff",
     });
     response.end(request.method === "HEAD" ? undefined : bytes);
@@ -99,8 +118,19 @@ export async function gameFiles({ folder, preview }) {
     },
     transformIndexHtml(_html, { path }) {
       if (!opened || path.startsWith("/e2e/")) return;
+      const preload = publicDocs.map((file) => ({
+        tag: "link",
+        attrs: {
+          rel: "preload",
+          as: "fetch",
+          crossorigin: "anonymous",
+          href: `./game/${file}`,
+        },
+        injectTo: "head-prepend",
+      }));
       if (!path.endsWith("/workbench.html")) {
         return [
+          ...preload,
           {
             tag: "meta",
             attrs: { name: "mechanaria-game", content: opened.fingerprint },
@@ -109,6 +139,7 @@ export async function gameFiles({ folder, preview }) {
         ];
       }
       return [
+        ...preload,
         {
           tag: "script",
           attrs: { type: "application/json", id: "recorded-rounds" },

@@ -115,6 +115,38 @@ it("names the archive when it is damaged and its checksum differs", async () => 
   );
 });
 
+it("refuses an intact archive with a different pinned checksum", async () => {
+  const path = join(folder, "math/identity.json");
+  const identity = (await readFile(path, "utf8")).replace(
+    /"sha256": "[a-f0-9]+"/,
+    `"sha256": "${"0".repeat(64)}"`,
+  );
+  await writeFile(path, identity);
+  await expect(readGameFolder(folder)).rejects.toThrow(
+    /math\/pocket-lines\.tar:.*checksum/,
+  );
+});
+
+it("accepts the Sample Six folder copied by hand", async () => {
+  const made = join(temp, "Sample Six");
+  await mkdir(made);
+  await Promise.all(
+    ["game.json", "scene", "assets", "math"].map((part) =>
+      cp(join(sample, part), join(made, part), { recursive: true }),
+    ),
+  );
+  const opened = await readGameFolder(made);
+  expect([...opened.facts.symbols].sort()).toEqual([
+    "high-1",
+    "high-2",
+    "low-1",
+    "low-2",
+    "low-3",
+    "top",
+  ]);
+  expect([...opened.rounds.keys()]).toEqual(["feature", "line-win", "loss"]);
+});
+
 it("names facts from other math", async () => {
   await cp(join(sample, "math/facts.json"), join(folder, "math/facts.json"));
   await expect(readGameFolder(folder)).rejects.toThrow(

@@ -7,7 +7,7 @@
 // With it, a pick fails once they are played.
 import { parseArgs } from "node:util";
 import { createStandInRandom } from "mechanaria-engine-core/systems/backend/random/stand-in";
-import { openServerGame, recordedRound } from "./game-folder.ts";
+import { openServerGame, rehearse } from "./game-folder.ts";
 import { pausableSteps } from "./pause.ts";
 import { startServer } from "./start.ts";
 
@@ -22,13 +22,11 @@ const { values } = parseArgs({
     "pause-after": { type: "string" },
   },
 });
-const { game, math, rounds, fingerprint } = await openServerGame(values.game);
+const opened = await openServerGame(values.game);
+const { game, math, fingerprint } = opened;
 const operator = game.backend.children["operator"];
 if (!operator || !("library" in operator))
   throw new Error("The game needs an operator.");
-const picks = values.rounds
-  ?.split(",")
-  .map((name) => recordedRound(rounds, name));
 const pauseAfter = pausableSteps.find((one) => one === values["pause-after"]);
 
 await startServer({
@@ -46,17 +44,7 @@ await startServer({
     },
   },
   fingerprint,
-  math: picks
-    ? {
-        ...math,
-        pick() {
-          const round = picks.shift();
-          if (!round)
-            throw new Error("There are no more recorded rounds to play.");
-          return round;
-        },
-      }
-    : math,
+  math: values.rounds === undefined ? math : rehearse(opened, values.rounds),
   data: values.data,
   port: Number(values.port),
   ...(values.seed && { random: createStandInRandom(Number(values.seed)) }),

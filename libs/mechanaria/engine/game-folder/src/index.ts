@@ -35,7 +35,8 @@ const reason = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 
 async function inside(root: string, name: string) {
-  const path = await realpath(join(root, name));
+  const expected = join(root, name);
+  const path = await realpath(expected);
   const fromRoot = relative(root, path);
   if (
     isAbsolute(fromRoot) ||
@@ -44,6 +45,8 @@ async function inside(root: string, name: string) {
   ) {
     throw new Error("This path leads outside the game folder.");
   }
+  if (path !== expected)
+    throw new Error("A game file cannot be a link to another path.");
   return path;
 }
 

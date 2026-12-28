@@ -59,6 +59,7 @@
     "check-default-build": {
       "command": "node build-game.mjs --check-default",
       "cache": false,
+      "dependsOn": ["^build"],
       "options": {
         "cwd": "{projectRoot}"
       }

@@ -44,7 +44,12 @@ async function destination(path) {
 
 async function mustBeOutsideGit(target) {
   for (let folder = target; ; folder = dirname(folder)) {
-    if (await entry(join(folder, ".git")))
+    if (
+      (await entry(join(folder, ".git"))) ||
+      ((await entry(join(folder, "HEAD")))?.isFile() &&
+        (await entry(join(folder, "objects")))?.isDirectory() &&
+        (await entry(join(folder, "config")))?.isFile())
+    )
       throw new Error(
         "MECHANARIA_OUT must be outside Git repositories and worktrees.",
       );

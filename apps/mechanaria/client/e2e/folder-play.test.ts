@@ -134,9 +134,14 @@ for (const changed of ["title", "scene", "math"] as const) {
       );
     }
     await server.start({ game: folder });
+    let requests = 0;
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/api/session") requests++;
+    });
     await page.goto("/");
     await expect(page.getByRole("alert")).toContainText("different games");
     await page.keyboard.press("Space");
+    expect(requests).toBe(0);
     expect(server.entries()).toEqual(["server"]);
   });
 }

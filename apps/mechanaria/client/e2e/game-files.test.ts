@@ -121,6 +121,11 @@ test("an outside build refuses Git paths, junctions into Git and unrelated files
     await expect(buildGame(join(link, "forbidden-build"))).rejects.toThrow(
       "outside Git repositories and worktrees",
     );
+    const bare = join(directory, "bare.git");
+    await promisify(execFile)("git", ["init", "--bare", bare]);
+    await expect(buildGame(join(bare, "forbidden-build"))).rejects.toThrow(
+      "outside Git repositories and worktrees",
+    );
     const unrelated = join(directory, "unrelated");
     await mkdir(unrelated);
     const note = join(unrelated, "keep.txt");

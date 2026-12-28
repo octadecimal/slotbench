@@ -99,6 +99,10 @@ it.each([
   [[], "Name the folder for the journal"],
   [["--data", "x", "--port", "many"], "The port is a number"],
   [["--data", "x", "--pause-after", "lunch"], "--pause-after is one of"],
+  [
+    ["--data", "x", "--rounds", "unknown"],
+    'Unknown recorded round "unknown". Choose from loss, win.',
+  ],
 ])("says how it is used, given %j", limit, async (given, reason) => {
   const { closed, said } = run(...given);
   const [code] = (await closed) as [number];
@@ -142,5 +146,34 @@ it(
       /game\.json:[\s\S]*assets\/images\/table\.png:/,
     );
     expect(existsSync(join(folder, "bad-journal"))).toBe(false);
+  },
+);
+
+it(
+  "reports a game with no rehearsal rounds before making a journal",
+  limit,
+  async () => {
+    const source = new URL(
+      "../../../../libs/mechanaria/games/pocket-lines/",
+      import.meta.url,
+    );
+    const copy = join(folder, "no-rehearsals");
+    mkdirSync(copy);
+    for (const part of ["game.json", "scene", "assets", "math"]) {
+      cpSync(new URL(part, source), join(copy, part), { recursive: true });
+    }
+    rmSync(join(copy, "math/rounds"), { recursive: true });
+    const launch = run(
+      "--game",
+      copy,
+      "--data",
+      "no-rounds-journal",
+      "--rounds",
+      "win",
+    );
+    const [code] = (await launch.closed) as [number];
+    expect(code).toBe(1);
+    expect(launch.said()).toContain("This game has no recorded rounds.");
+    expect(existsSync(join(folder, "no-rounds-journal"))).toBe(false);
   },
 );
