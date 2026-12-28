@@ -71,7 +71,8 @@ const byPath = /^Projects cannot be imported by a relative or absolute path/;
 const one = "libs/one/game";
 const reader = "libs/shared/reader";
 const animatica = "apps/animatica";
-const motionPixi = "Only apps/animatica/src/live-picture may import";
+const motionPixi =
+  "Only apps/animatica/src/live-picture and apps/animatica/trials/motion/src/player-mount may import";
 const bypasses = [
   'export * from "../../../libs/shared/motion/src/pixi/index.js";',
   'export * from "../../../libs/shared/motion/dist/pixi/index.js";',
@@ -155,6 +156,10 @@ await test("a project imports only its own product and shared libraries", async 
     'export * from "@slotbench/motion/pixi";',
   );
   write(
+    `${animatica}/trials/motion/src/player-mount.ts`,
+    'export * from "@slotbench/motion/pixi";',
+  );
+  write(
     `${animatica}/src/forbidden.js`,
     'export const load = () => import("@slotbench/motion/pixi");',
   );
@@ -176,7 +181,7 @@ for (const folder of ${JSON.stringify([one, reader])}) {
   }
 }
 const animatica = new ESLint({ cwd: ${JSON.stringify(join(root, animatica))} });
-for (const { filePath, messages } of await animatica.lintFiles(["src/live-picture.ts", "src/forbidden.js", "src/views/live-picture.ts", "src/bypass-*.ts"])) {
+for (const { filePath, messages } of await animatica.lintFiles(["src/live-picture.ts", "trials/motion/src/player-mount.ts", "src/forbidden.js", "src/views/live-picture.ts", "src/bypass-*.ts"])) {
   found[filePath.replaceAll("\\\\", "/").split("/src/").at(-1)] = messages.map(({ message }) => message);
 }
 console.log("found" + JSON.stringify(found));
@@ -196,6 +201,7 @@ console.log("found" + JSON.stringify(found));
     "only the Animatica app's live-picture module can import drawing",
     () => {
       assert.deepEqual(found["live-picture.ts"], []);
+      assert.deepEqual(found["player-mount.ts"], []);
       for (const [i, code] of bypasses.entries())
         assert.ok(
           found[`bypass-${i}.ts`]?.some((message) =>
