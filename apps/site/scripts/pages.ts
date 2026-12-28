@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { breed, breedEntry, breedMetadata } from "./breed.ts";
+import { lantern, lanternMetadata } from "./lantern.ts";
 import { onePicture, onePictureEntry, onePictureMetadata } from "./one-picture.ts";
 
 type PostMetadata = {
@@ -9,6 +10,7 @@ type PostMetadata = {
   description: string;
   image: string;
   imageAlt: string;
+  draft?: boolean;
 };
 
 type Product = {
@@ -268,7 +270,7 @@ function page(main: string, { product, post, blogIndex = false }: {
 <title>${title}</title>
 <meta name="description" content="${description}">
 <meta name="theme-color" content="${product?.color ?? "#111116"}">
-<link rel="canonical" href="${url}">
+${post?.draft ? '<meta name="robots" content="noindex">\n' : ""}<link rel="canonical" href="${url}">
 <meta property="og:type" content="${post ? "article" : "website"}">
 <meta property="og:url" content="${url}">
 <meta property="og:title" content="${title}">
@@ -329,6 +331,7 @@ const pages: [string, string][] = [
   ["blog", page(blog(), { blogIndex: true })],
   [onePictureMetadata.path, page(onePicture(card(scenaria)), { post: onePictureMetadata })],
   [breedMetadata.path, page(breed(card(emotiona)), { post: breedMetadata })],
+  [lanternMetadata.path, page(lantern(card(scenaria)), { post: lanternMetadata })],
 ];
 for (const [name, html] of pages) {
   const file = new URL(`../site/${name}.html`, import.meta.url);

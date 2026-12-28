@@ -133,6 +133,8 @@ async function carry(stage, { name, scene, route, pace, rest, back, day = false,
   let power = 0;
   let paint = repaint ? 0 : 1;
   let repainted = false;
+  // Set once a visitor uses the sun button.
+  let chosen = false;
   let held = false;
   let swing = 0;
   let turning = 0;
@@ -163,7 +165,7 @@ async function carry(stage, { name, scene, route, pace, rest, back, day = false,
   const control = run(stage, name, {
     alive: true,
     auto(time) {
-      if (day) sun = time < 1.5;
+      if (day && !chosen) sun = time < 1.5;
       goal = along(route, Math.max(0, time - intro) / pace);
       if (Math.floor((time - intro) / 9) > spins) spin();
       if (repaint) repainted = time % 14 > 8;
@@ -211,7 +213,7 @@ async function carry(stage, { name, scene, route, pace, rest, back, day = false,
     const z = Math.max(8, Math.min(back, (scene.ground - rest - y) / scene.slant));
     goal = [Math.max(20, Math.min(width - 20, x)), Math.max(rest, scene.ground - y - z * scene.slant), z];
     held = true;
-    sun = false;
+    if (!chosen) sun = false;
     control.take();
   }
   /** @param {Event} event */
@@ -230,6 +232,18 @@ async function carry(stage, { name, scene, route, pace, rest, back, day = false,
     const y = (event.clientY - box.top) / box.height * height - top;
     if (x > 0 && y > 0 && x < wide && y < high) spin();
   });
+  if (day) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'sun';
+    const label = () => button.setAttribute('aria-label', `Turn the sun ${sun ? 'off' : 'on'} in the ${name}`);
+    button.addEventListener('click', () => { chosen = true; sun = !sun; label(); control.take(); control.give(1500); });
+    // The sun also sets by itself.
+    button.addEventListener('focus', label);
+    button.addEventListener('pointerenter', label);
+    label();
+    stage.append(button);
+  }
   // If the browser takes the graphics away, the still comes back.
   canvas.addEventListener('webglcontextlost', () => { stage.classList.remove('ready'); canvas.remove(); });
   stage.prepend(canvas);
