@@ -313,16 +313,19 @@ test.describe("spin captures", () => {
           document.addEventListener("DOMContentLoaded", () => {
             document.documentElement.dataset["decodes"] = String(decodes);
           });
-          window.createImageBitmap = new Proxy(window.createImageBitmap, {
-            apply(target, receiver, args): Promise<ImageBitmap> {
-              document.documentElement.dataset["decodes"] = String(++decodes);
-              return Reflect.apply(
-                target,
-                receiver,
-                args,
-              ) as Promise<ImageBitmap>;
+          window.createImageBitmap = new Proxy(
+            window.createImageBitmap.bind(window),
+            {
+              apply(target, receiver, args): Promise<ImageBitmap> {
+                document.documentElement.dataset["decodes"] = String(++decodes);
+                return Reflect.apply(
+                  target,
+                  receiver,
+                  args,
+                ) as Promise<ImageBitmap>;
+              },
             },
-          });
+          );
         });
         await server.start({ game: folder, rounds: "loss" });
         await page.clock.install();
