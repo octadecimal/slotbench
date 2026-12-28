@@ -122,36 +122,44 @@ async function openStage(
   canvas.addEventListener("webglcontextrestored", changed);
   taken.push(() => canvas.removeEventListener("webglcontextrestored", changed));
 
-  const upright = canvas.clientHeight > canvas.clientWidth;
+  const upright =
+    canvas.clientWidth > 0 && canvas.clientHeight > canvas.clientWidth;
   const built = new Map(
     Object.entries(scenes).map(([id, scene]) => {
-      const layout = (upright && scene.portrait) || scene;
-      const maskId = layout.reelClip?.imageId;
+      const maskId = scene.reelClip?.imageId;
       return [
         id,
         {
-          size: layout.size,
-          safeArea: scene.portrait ? layout.safeArea : undefined,
-          ...buildScene(
-            layout,
+          fillsSafeArea: scene.portrait !== undefined,
+          built: buildScene(
+            scene,
             textures,
             changed,
             maskId === undefined ? undefined : reelMasks.get(maskId),
+            upright,
           ),
         },
       ] as const;
     }),
   );
   const element = elementFinder(
-    new Map([...built].map(([id, { elements }]) => [id, elements])),
+    new Map([...built].map(([id, { built }]) => [id, built.elements])),
   );
 
   const fit = () => {
     const { clientWidth: width, clientHeight: height } = canvas;
     // A canvas that is not shown has no size, and WebGL needs one.
     renderer.resize(Math.max(1, width), Math.max(1, height), devicePixelRatio);
-    for (const { size, safeArea, container } of built.values()) {
-      const { scale, x, y } = fitScene({ width, height }, size, safeArea);
+    if (width === 0 || height === 0) return;
+    for (const { fillsSafeArea, built: scene } of built.values()) {
+      scene.turn(height > width);
+      const { size, safeArea } = scene.layout;
+      const { scale, x, y } = fitScene(
+        { width, height },
+        size,
+        fillsSafeArea ? safeArea : undefined,
+      );
+      const { container } = scene;
       container.scale.set(scale);
       container.position.set(x, y);
     }
@@ -171,7 +179,7 @@ async function openStage(
       root.removeChildren();
       for (const id of ids.toReversed()) {
         const scene = built.get(id);
-        if (scene) root.addChild(scene.container);
+        if (scene) root.addChild(scene.built.container);
       }
       changed();
     },
@@ -192,7 +200,7 @@ async function openStage(
       if (stopped || !("element" in reference)) return undefined;
       return built
         .get(reference.scene)
-        ?.elements.get(reference.element)
+        ?.built?.elements.get(reference.element)
         ?.corners(root);
     },
     frontAt(references, { clientX, clientY }) {
@@ -203,7 +211,7 @@ async function openStage(
           .filter(([one]) => one.isAt(root, clientX - left, clientY - top)),
       );
       return (stage.running.read("scenes") as readonly string[])
-        .flatMap((id) => [...(built.get(id)?.elements.values() ?? [])])
+        .flatMap((id) => [...(built.get(id)?.built.elements.values() ?? [])])
         .filter((one) => one.pickable)
         .map((one) => there.get(one))
         .find((one) => one !== undefined);

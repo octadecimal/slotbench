@@ -25,9 +25,18 @@ function open({
   const clock = createStandInClock();
   const stage = createStandInStage(clock.system, {
     table: {
-      elements: { outlines: { x: 0, y: 0, width: 500, height: 300 } },
+      elements: {
+        outlines: { x: 0, y: 0, width: 500, height: 300 },
+        reels: { x: 0, y: 0, width: 500, height: 300 },
+      },
+      portrait: {
+        elements: {
+          outlines: { x: -200, y: 0, width: 500, height: 300 },
+          reels: { x: 0, y: 0, width: 500, height: 300 },
+        },
+      },
       reels: {
-        element: "outlines",
+        element: "reels",
         opening: { x: 0, y: 0, width: 500, height: 300 },
         columns: 5,
         rows: 3,
@@ -37,24 +46,11 @@ function open({
   const audio = createStandInAudio(clock.system, {
     chime: { kind: "effect", loops: false, volume: 1 },
   });
-  /** What moves the reel area, as the stage tells of it. */
-  let moved = 0;
   const element = stage.system.element(cells);
-  const seen = {
-    attachDrawing: () => element.attachDrawing(),
-    get grid() {
-      const cells = element.grid.cells.map((reel) =>
-        reel.map((cell) => ({ ...cell, x: cell.x + moved })),
-      );
-      return { ...element.grid, cells };
-    },
-  };
   const systems: Record<string, unknown> = {
     clock: clock.system,
     audio: audio.system,
-    stage: {
-      element: (reference: unknown) => (reference ? seen : undefined),
-    },
+    stage: stage.system,
   };
   const running = winHighlight.create({
     settings: { time },
@@ -76,7 +72,7 @@ function open({
     shapes,
     playing: audio.playing,
     started: audio.started,
-    moveReels: (by: number) => (moved = by),
+    turn: stage.turn.bind(stage),
     /** The reel and the row of each outline, by the middle of it. */
     marked: () =>
       shapes().map((shape) => {
@@ -124,13 +120,15 @@ describe("a mark", () => {
     expect(clock.waiting()).toBe(0);
   });
 
-  it("stays on its cells when the reel area moves", () => {
-    const { mark, marked, moveReels, clock } = open();
+  it("moves the outline to the upright cells before another frame or sound", () => {
+    const { mark, marked, turn, clock, started, shapes } = open();
     void mark([1, 1]);
     clock.advance(16);
-    moveReels(200);
-    clock.advance(16);
+    expect(marked()).toEqual([[1, 1]]);
+    turn(true);
     expect(marked()).toEqual([[3, 1]]);
+    expect(shapes()[0]?.opacity).toBe(1);
+    expect(started()).toEqual(["chime"]);
   });
 
   it("settles when another overtakes it", async () => {

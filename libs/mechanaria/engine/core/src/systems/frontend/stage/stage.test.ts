@@ -23,9 +23,18 @@ function setUp() {
       rows: 2,
     },
   };
-  const standIn = createStandInStage(clock.system, { table, end: table }, [
-    "table",
-  ]);
+  const portrait = {
+    elements: {
+      ...table.elements,
+      button: { x: 200, y: 100, width: 40, height: 80, visible: false },
+      note: { x: 0, y: 0, width: 20, height: 20, visible: true },
+    },
+  };
+  const standIn = createStandInStage(
+    clock.system,
+    { table: { ...table, portrait }, end: table },
+    ["table"],
+  );
   const heard: [string, Data][] = [];
   standIn.running.listen((event, data) => heard.push([event, data]));
   const pose = () => standIn.system.element(button).pose;
@@ -33,6 +42,68 @@ function setUp() {
 }
 
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+it("turns every element before notifying and keeps a running pose", async () => {
+  const { clock, standIn, running, system, heard } = setUp();
+  const part = system.element(button);
+  const note = system.element({ scene: "table", element: "note" });
+  const reel = system.element(cells).reel(0);
+  const rest = reel.rest;
+  const seen: number[][] = [];
+  const leave = part.onLayout(() =>
+    seen.push([part.rest.width, part.grid.opening.x, note.rest.width]),
+  );
+  const reelSaw: number[] = [];
+  const leaveReel = reel.onLayout(() => reelSaw.push(note.rest.width));
+  const moved = running.call("move", {
+    element: button,
+    x: 20,
+    y: 10,
+    ms: 160,
+  });
+  const faded = running.call("fade", { element: button, to: 0.5, ms: 160 });
+  clock.advance(80);
+  standIn.turn(true);
+  expect(seen).toEqual([[40, -220, 20]]);
+  expect(reelSaw).toEqual([20]);
+  expect(reel.rest).toBe(rest);
+  expect(system.element(button)).toBe(part);
+  expect(part.pose).toEqual({ x: 10, y: 5, opacity: 0.75, visible: false });
+  expect(heard).toHaveLength(0);
+  clock.advance(80);
+  await Promise.all([moved, faded]);
+  expect(part.pose).toEqual({ x: 20, y: 10, opacity: 0.5, visible: false });
+  expect(heard.map(([event]) => event)).toEqual(["moved", "faded"]);
+  standIn.turn(true);
+  leave();
+  leaveReel();
+  standIn.turn(false);
+  expect(seen).toHaveLength(1);
+  expect(reelSaw).toEqual([20]);
+});
+
+it("follows layout visibility only until somebody shows or hides the element", async () => {
+  const { standIn, running, system } = setUp();
+  const part = system.element(button);
+  standIn.turn(true);
+  expect(part.visibleAtRest).toBe(false);
+  expect(part.pose.visible).toBe(false);
+  await running.call("hide", { element: button });
+  standIn.turn(false);
+  expect(part.pose.visible).toBe(false);
+  await running.call("show", { element: button });
+  standIn.turn(true);
+  expect(part.pose.visible).toBe(true);
+  running.snap();
+  expect(part.pose.visible).toBe(false);
+  standIn.turn(false);
+  expect(part.pose.visible).toBe(true);
+  part.show(false);
+  running.snap();
+  standIn.turn(true);
+  standIn.turn(false);
+  expect(part.pose.visible).toBe(false);
+});
 
 it("uses its own descriptor as its sample", () => {
   const sample = samplesIn("valid/frontend/systems").find(

@@ -17,6 +17,9 @@ export default defineConfig({
   use: {
     ...devices["Desktop Chrome"],
     baseURL: url,
+    launchOptions: {
+      args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+    },
     // The size of the scene, so that one pixel of the page is one of the scene.
     viewport: { width: 1600, height: 900 },
   },

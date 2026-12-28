@@ -1,4 +1,9 @@
 import wholeGame from "@slotbench/scene/fixtures/whole-game.json" with { type: "json" };
+import { createStandInClock } from "mechanaria-engine-core/systems/clock";
+import {
+  elementFinder,
+  runStage,
+} from "mechanaria-engine-core/systems/frontend/stage";
 import { Container, Graphics, Sprite, Texture } from "pixi.js";
 import { describe, expect, it } from "vitest";
 import { readScene } from "../../scene/index.ts";
@@ -112,11 +117,93 @@ function makeTextures(ids: readonly string[]) {
 }
 
 describe("buildScene", () => {
+  it("turns the same parts during a move and fade, with layout visibility after a snap", async () => {
+    const source = structuredClone(wholeGame);
+    source.layouts.portrait.placements.spin.visible = false;
+    const scene = readScene(source);
+    const textures = makeTextures([
+      ...new Set(
+        [scene, scene.portrait!].flatMap(({ elementSprites }) =>
+          [...elementSprites.values()].map(({ imageId }) => imageId),
+        ),
+      ),
+    ]);
+    const mask = new Texture({ label: "reel-mask" });
+    const table = buildScene(scene, textures, () => {}, mask);
+    const clock = createStandInClock();
+    const stage = runStage({
+      element: elementFinder(new Map([[scene.id, table.elements]])),
+      clock: clock.system,
+      scenes: [scene.id],
+      onStage: [scene.id],
+      arrange() {},
+    });
+    const reference = { scene: scene.id, element: "spin" };
+    const part = stage.system.element(reference);
+    const reel = table.elements.get("reels")!.reel(0);
+    const reelRest = reel.rest;
+    const seen: boolean[] = [];
+    const leave = reel.onLayout(() => seen.push(part.visibleAtRest));
+    const picture = (id: string) =>
+      table.elements
+        .get(id)
+        ?.container.children.find((child) => child instanceof Sprite);
+    const background = picture("bg");
+    const reelMask = picture("reels");
+    expect(reelMask?.texture).toBe(mask);
+    expect(background?.texture.label).toBe("bg-land-1");
+    expect(part.pose.visible).toBe(true);
+    table.turn(true);
+    expect(part.pose.visible).toBe(false);
+    expect(part.visibleAtRest).toBe(false);
+    expect(picture("bg")).toBe(background);
+    expect(background?.texture.label).toBe("bg-port-1");
+    expect(picture("reels")).toBe(reelMask);
+    expect(table.elements.get("reels")!.reel(0)).toBe(reel);
+    expect(reel.rest).toBe(reelRest);
+    expect(seen).toEqual([false]);
+    leave();
+
+    await stage.running.call("hide", { element: reference });
+    table.turn(false);
+    expect(part.pose.visible).toBe(false);
+    await stage.running.call("show", { element: reference });
+    const heard: string[] = [];
+    stage.running.listen((event) => heard.push(event));
+    const moved = stage.running.call("move", {
+      element: reference,
+      x: 20,
+      y: -10,
+      ms: 160,
+    });
+    const faded = stage.running.call("fade", {
+      element: reference,
+      to: 0.5,
+      ms: 160,
+    });
+    clock.advance(80);
+    table.turn(true);
+    expect(part.pose).toEqual({ x: 10, y: -5, opacity: 0.75, visible: true });
+    expect(heard).toEqual([]);
+    clock.advance(80);
+    await Promise.all([moved, faded]);
+    expect(part.pose).toEqual({ x: 20, y: -10, opacity: 0.5, visible: true });
+    expect(heard).toEqual(["moved", "faded"]);
+    stage.running.snap();
+    expect(part.pose.visible).toBe(false);
+    table.turn(false);
+    expect(part.pose.visible).toBe(true);
+    part.show(false);
+    stage.running.snap();
+    table.turn(true);
+    table.turn(false);
+    expect(part.pose.visible).toBe(false);
+  });
+
   it.each(["landscape", "portrait"] as const)(
     "draws the %s overlay and separate effects in tree order, with unexpanded rest boxes",
     (layout) => {
       const base = readScene(wholeGame);
-      const scene = layout === "landscape" ? base : base.portrait!;
       const hostShadow =
         layout === "landscape" ? "host-shadow-land-1" : "host-shadow-port-1";
       const textures = makeTextures([
@@ -127,12 +214,19 @@ describe("buildScene", () => {
         "overlay-1",
         "logo-1",
         "host-1",
-        hostShadow,
+        "host-shadow-land-1",
+        "host-shadow-port-1",
         "spin-1",
         "spin-shadow-1",
         "spin-glow-1",
       ]);
-      const { elements } = buildScene(scene, textures, () => {});
+      const { elements } = buildScene(
+        base,
+        textures,
+        () => {},
+        undefined,
+        layout === "portrait",
+      );
       const element = (id: string) => {
         const found = elements.get(id);
         if (!found) throw new Error(`No element "${id}".`);

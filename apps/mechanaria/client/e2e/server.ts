@@ -102,6 +102,15 @@ export function createServer() {
     forget: () => (data = newFolder()),
     /** How many rounds were opened, closed or not. */
     opened: () => records().filter(({ step }) => step === "opened").length,
+    /** The journal of a replay, without the ids assigned to this request. */
+    replay: () =>
+      records().map(({ step, bet, as, balance, recorded }) => ({
+        step,
+        bet,
+        as,
+        balance,
+        recorded,
+      })),
     /** Every closed round, in the order in which they closed. */
     closed: (): Closed[] => {
       const all = records();
