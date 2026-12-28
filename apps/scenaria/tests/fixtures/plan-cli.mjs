@@ -13,7 +13,20 @@ const unrelated = '22222222-2222-4222-8222-222222222222';
 if (args[0] === '--version') {
   console.log('1.6.4');
 } else if (args[0] === 'usage') {
-  if (existsSync(join(directory, 'slow-probe'))) await new Promise(resolve => setTimeout(resolve, 5000));
+  if (existsSync(join(directory, 'slow-probe'))) {
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
+    await writeFile(join(directory, 'probe-child'), String(child.pid));
+    await new Promise(resolve => setTimeout(resolve, 5000));
+  }
+  if (existsSync(join(directory, 'interrupted-probe'))) process.kill(process.pid, 'SIGTERM');
+  if (existsSync(join(directory, 'large-probe'))) {
+    await new Promise(resolve => process.stdout.write('x'.repeat(600_000), resolve));
+    process.exit(0);
+  }
+  if (existsSync(join(directory, 'malformed-probe'))) {
+    console.log('not JSON');
+    process.exit(0);
+  }
   if (existsSync(join(directory, 'signed-out'))) process.exit(1);
   console.log(JSON.stringify({ command: { data: { groups: [
     { buckets: [{ id: 'gemini-weekly', remaining_fraction: existsSync(join(directory, 'exhausted')) ? 0 : 0.5 }] },

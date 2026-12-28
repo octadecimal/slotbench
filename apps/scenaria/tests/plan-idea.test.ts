@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -163,9 +163,37 @@ void test('the model-facing example satisfies the strict proposal contract', () 
   const result = readProposal(IdeaRequest.parse({ ...initial, idea: example[1] }), example[2]);
   assert.ok(!Array.isArray(result));
   assert.equal(result.plan.colors, 'Cobalt, coral and spring green');
+  assert.match(result.plan.frame ?? '', /^(?:surround\b)|(?:\bsurround)$/);
   assert.equal(result.plan.symbols.length, 10);
   assert.equal(result.plan.conceptSymbols?.length, 6);
   assert.equal(result.changes[0]?.original, 'on a floating pincushion');
+});
+
+void test('semantic retry feedback lists all independently invalid fields together', () => {
+  const input = IdeaRequest.parse({ ...initial, symbols: [{ id: 'math-symbol', name: 'Gold shell' }] });
+  assert.deepEqual(readProposal(input, JSON.stringify({
+    ...proposal, conceptSymbols: ['unknown-id'],
+    changes: [{ field: 'host', original: 'not part of the idea', reason: 'Reason' }],
+  })), [
+    'symbols: expected null because givenSymbols is present.',
+    'conceptSymbols: expected one to six distinct IDs from givenSymbols.',
+    'changes.original: expected an exact excerpt from idea, or an exact supplied symbol name for conceptSymbols.',
+  ]);
+});
+
+void test('suggesting symbols again replaces generated IDs and their dependent selection', () => {
+  const initialPlan = readProposal(IdeaRequest.parse(initial), JSON.stringify(proposal));
+  assert.ok(!Array.isArray(initialPlan));
+  const oldSymbols = Array.from({ length: 11 }, (_, index) => ({ id: `old-${index}`, name: `Old symbol ${index}` }));
+  const plan = { ...initialPlan.plan, symbols: oldSymbols, conceptSymbols: ['old-10'] };
+  const request = { ...initial, plan, suggestAgain: 'symbols' };
+  assert.equal(IdeaRequest.safeParse({ ...request, symbols: oldSymbols }).success, false);
+  assert.equal(IdeaRequest.safeParse({ ...request, userFields: ['conceptSymbols'] }).success, false);
+  const result = readProposal(IdeaRequest.parse(request), JSON.stringify({ ...proposal, title: 'Other title' }));
+  assert.ok(!Array.isArray(result));
+  assert.equal(result.plan.title, plan.title);
+  assert.equal(result.plan.symbols[0]?.id, 'symbol-1-gold-shell');
+  assert.deepEqual(result.plan.conceptSymbols, result.plan.symbols.slice(0, 6).map(symbol => symbol.id));
 });
 
 void test('OpenRouter stand-in observes only explicit calls and returns fixed failure codes', async t => {
@@ -199,6 +227,47 @@ void test('OpenRouter stand-in observes only explicit calls and returns fixed fa
   }
   await rm(path);
   assert.equal(planner.status().openrouter.hasKey, false);
+});
+
+void test('OpenRouter propagates cancellation to an in-flight request', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'scenaria-router-abort-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, 'key');
+  await writeFile(path, 'sk-or-v1-' + 'b'.repeat(64), { mode: 0o600 });
+  const stop = new AbortController();
+  const openrouter = openRouterPlanSource(path, 'test-model', 0.001, (_url, options) =>
+    new Promise((_resolve, reject) => {
+      assert.ok(options?.signal);
+      const requestSignal = options.signal;
+      requestSignal.addEventListener('abort', () => reject(new DOMException('Request aborted', 'AbortError')), { once: true });
+    }));
+  const planner = ideaPlanner({ ...standIns(() => { assert.fail('subscription must never be a fallback'); }), openrouter });
+  const pending = planner.plan(IdeaRequest.parse({ ...initial, source: 'openrouter' }), stop.signal);
+  stop.abort();
+  await assert.rejects(pending, { message: 'timeout' });
+});
+
+void test('plan-key rejects an invalid key and overwrite, creates a private file, and removes it', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'scenaria-key-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const script = fileURLToPath(new URL('../tools/plan-key.ts', import.meta.url));
+  const key = 'sk-or-v1-' + 'a'.repeat(64);
+  const path = join(directory, 'plan-idea.openrouter.key');
+  const command = (action: string, input = '') => spawnSync(process.execPath, [script, action, join(directory, 'test.sqlite')], {
+    input, encoding: 'utf8', windowsHide: true,
+  });
+  assert.equal(command('set', 'invalid').status, 1);
+  assert.equal(existsSync(path), false);
+  const created = command('set', key);
+  assert.equal(created.status, 0);
+  assert.equal(created.stdout, '');
+  const overwrite = command('set', key);
+  assert.equal(overwrite.status, 1);
+  assert.equal(overwrite.stderr.includes(key), false);
+  assert.equal(await readFile(path, 'utf8'), key + '\n');
+  if (process.platform !== 'win32') assert.equal((await stat(path)).mode & 0o777, 0o600);
+  assert.equal(command('remove').status, 0);
+  assert.equal(existsSync(path), false);
 });
 
 void test('subscription uses a private workspace, sends after journaling, and cleans only its own conversation', async t => {
@@ -285,8 +354,37 @@ void test('a killed allowance probe reports a timeout and safe process diagnosti
     assert.deepEqual([last.phase, last.ended, last.exitCode], [phase, ended, exitCode]);
     assert.ok(Number.isFinite(Date.parse(last.started)) && last.milliseconds >= 0);
   }
+  const probeChild = Number(await readFile(join(directory, 'probe-child'), 'utf8'));
+  assert.ok(Number.isInteger(probeChild) && probeChild > 0);
+  const processStat = `/proc/${probeChild}/stat`;
+  if (process.platform === 'linux' && existsSync(processStat)) {
+    assert.match(await readFile(processStat, 'utf8'), /\) Z /);
+  } else {
+    assert.throws(() => process.kill(probeChild, 0), { code: 'ESRCH' });
+  }
+  assert.equal(z.object({ title: z.string() }).parse(JSON.parse(await source.ask(data, signal))).title, 'Ocean');
+  assert.deepEqual(await readdir(settings.journal), []);
+  for (const marker of ['large-probe', 'malformed-probe', ...(process.platform === 'win32' ? [] : ['interrupted-probe'])]) {
+    const path = join(directory, marker);
+    await writeFile(path, '');
+    await assert.rejects(source.ask(data, signal), { message: 'failed' });
+    await rm(path);
+    if (marker === 'interrupted-probe') assert.equal(trace.at(-1)?.ended, 'killed');
+  }
   const absent = subscriptionPlanSource({ ...settings, command: join(directory, 'missing.exe') });
   await assert.rejects(absent.ask(data, signal), { message: 'missing' });
   assert.equal(trace.at(-1)?.ended, 'never_started');
   assert.match(trace.find(({ phase }) => phase === 'answer')?.inputSha256 ?? '', /^[a-f0-9]{64}$/);
+  if (process.platform !== 'win32') {
+    const link = join(directory, 'agy');
+    await symlink(process.execPath, link);
+    const linked = subscriptionPlanSource({ ...settings, command: link });
+    assert.equal(linked.installed(), true);
+    await linked.ask(data, signal);
+    const nonExecutable = join(directory, 'non-executable');
+    await writeFile(nonExecutable, '', { mode: 0o600 });
+    const unavailable = subscriptionPlanSource({ ...settings, command: nonExecutable });
+    assert.equal(unavailable.installed(), false);
+    await assert.rejects(unavailable.ask(data, signal), { message: 'missing' });
+  }
 });

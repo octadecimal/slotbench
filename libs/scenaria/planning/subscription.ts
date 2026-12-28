@@ -1,11 +1,12 @@
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createInterface } from 'node:readline';
-import { constants, existsSync } from 'node:fs';
-import { access, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { accessSync, constants, existsSync, statSync } from 'node:fs';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import { devNull, homedir, tmpdir } from 'node:os';
 import { Transform } from 'node:stream';
+import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import { rules } from './idea.ts';
@@ -17,6 +18,7 @@ const environment = Object.fromEntries(Object.entries(process.env).filter(([name
   /^(HOME|USERPROFILE|HOMEDRIVE|HOMEPATH|APPDATA|LOCALAPPDATA|SYSTEMROOT|WINDIR|TEMP|TMP|LANG|XDG_CONFIG_HOME)$/i.test(name)));
 const safeOptions = { env: environment, windowsHide: true };
 const noteId = z.uuid();
+const activeNotes = new Set<string>();
 const quota = z.object({
   command: z.object({ data: z.object({ groups: z.array(z.object({
     buckets: z.array(z.object({ id: z.string(), remaining_fraction: z.number().optional() })),
@@ -57,6 +59,7 @@ function running(pid: number) {
     return true;
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ESRCH') return false;
+    if (error instanceof Error && 'code' in error && error.code === 'EPERM') return true;
     throw error;
   }
 }
@@ -96,8 +99,15 @@ export function subscriptionPlanSource(options: {
   const { command, commandArgs = [], enabled, model, journal, account = homedir(),
     commandTimeoutMs = 15_000, report } = options;
   const store = join(account, '.gemini/antigravity-cli');
-  const installed = () => isAbsolute(command) && (!windows || command.toLowerCase().endsWith('.exe'))
-    && existsSync(command);
+  function installed() {
+    if (!isAbsolute(command) || windows && !command.toLowerCase().endsWith('.exe')) return false;
+    try {
+      accessSync(command, constants.X_OK);
+      return statSync(command).isFile();
+    } catch {
+      return false;
+    }
+  }
   function record(phase: Phase, since: number, ended: End, exitCode: number | null, error: string | null, inputSha256?: string) {
     report?.({
       phase, started: new Date(since).toISOString(), milliseconds: Date.now() - since,
@@ -107,21 +117,53 @@ export function subscriptionPlanSource(options: {
 
   async function call(phase: Phase, args: string[], cwd: string, signal: AbortSignal) {
     const since = Date.now();
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(commandTimeoutMs)]);
+    if (deadline.aborted) {
+      record(phase, since, 'never_started', null, 'Command timed out');
+      throw new PlanningError('timeout');
+    }
+    const child = spawn(command, [...commandArgs, ...args], {
+      ...safeOptions, cwd, stdio: ['ignore', 'pipe', 'ignore'], detached: !windows,
+    });
+    let spawnError: NodeJS.ErrnoException | undefined;
+    child.on('error', error => { spawnError = error; });
+    const closed = new Promise<void>(resolve => { child.once('close', () => resolve()); });
+    const limit = new AbortController();
+    const stop = AbortSignal.any([deadline, limit.signal]);
+    const chunks: Buffer[] = [];
+    let size = 0;
+    child.stdout.on('data', (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > 512 * 1024) limit.abort();
+      else chunks.push(chunk);
+    });
+    let interrupt: (() => void) | undefined;
     try {
-      const result = await exec(command, [...commandArgs, ...args], {
-        ...safeOptions, cwd, signal, timeout: commandTimeoutMs, maxBuffer: 512 * 1024,
+      const interrupted = new Promise<void>(resolve => {
+        interrupt = () => resolve();
+        if (stop.aborted) resolve();
+        else stop.addEventListener('abort', interrupt, { once: true });
       });
-      record(phase, since, 'exited', 0, null);
-      return result;
-    } catch (error) {
-      const code = error instanceof Error && 'code' in error ? error.code : null;
-      const killed = signal.aborted || error instanceof Error && 'killed' in error && error.killed === true;
-      const missing = code === 'ENOENT' || code === 'EACCES';
-      const ended = killed ? 'killed' : missing ? 'never_started' : typeof code === 'number' ? 'exited' : 'unknown';
-      record(phase, since, ended, typeof code === 'number' ? code : null,
-        killed ? 'Command timed out' : missing ? 'Could not start command' : 'Command failed');
-      if (killed) throw new PlanningError('timeout');
-      throw new PlanningError(phase === 'allowance' && !missing ? 'signed_out' : missing ? 'missing' : 'failed');
+      await Promise.race([closed, interrupted]);
+      if (stop.aborted) {
+        const killed = child.pid ? await stopTree(child.pid) : false;
+        child.stdout.destroy();
+        await Promise.race([closed, delay(2000, undefined, { ref: false })]);
+        record(phase, since, killed ? 'killed' : !child.pid ? 'never_started' : 'unknown', null,
+          deadline.aborted ? 'Command timed out' : 'Command exceeded its output limit');
+        throw new PlanningError(deadline.aborted ? 'timeout' : 'failed');
+      }
+      const { exitCode, signalCode } = child;
+      if (exitCode === 0 && !spawnError) {
+        record(phase, since, 'exited', 0, null);
+        return Buffer.concat(chunks).toString('utf8');
+      }
+      const missing = spawnError?.code === 'ENOENT' || spawnError?.code === 'EACCES';
+      record(phase, since, !child.pid ? 'never_started' : signalCode ? 'killed' : 'exited', exitCode,
+        missing ? 'Could not start command' : signalCode ? 'Command was interrupted' : 'Command failed');
+      throw new PlanningError(missing ? 'missing' : phase === 'allowance' && exitCode !== null ? 'signed_out' : 'failed');
+    } finally {
+      if (interrupt) stop.removeEventListener('abort', interrupt);
     }
   }
 
@@ -145,7 +187,9 @@ export function subscriptionPlanSource(options: {
       if (!entry.isFile() || !noteId.safeParse(entry.name).success) continue;
       const owner = Number(await readFile(join(journal, entry.name), 'utf8'));
       if (!Number.isSafeInteger(owner) || owner <= 0) throw new PlanningError('cleanup');
-      if (running(owner)) throw new PlanningError('busy');
+      if (activeNotes.has(join(journal, entry.name)) || owner !== process.pid && running(owner)) {
+        throw new PlanningError('busy');
+      }
       await clean(folder, entry.name);
     }
   }
@@ -171,10 +215,12 @@ export function subscriptionPlanSource(options: {
 
   async function checkAllowance(folder: string, signal: AbortSignal) {
     const version = await call('version', ['--version'], folder, signal);
-    if (version.stdout.trim() !== '1.6.4') throw new PlanningError('disabled');
-    const usage = (await call('allowance', ['usage', '--json'], folder, signal)).stdout;
-    const parsed = quota.safeParse(JSON.parse(usage));
-    if (!parsed.success) throw new PlanningError('signed_out');
+    if (version.trim() !== '1.6.4') throw new PlanningError('disabled');
+    const usage = await call('allowance', ['usage', '--json'], folder, signal);
+    let json: unknown;
+    try { json = JSON.parse(usage); } catch { throw new PlanningError('failed'); }
+    const parsed = quota.safeParse(json);
+    if (!parsed.success) throw new PlanningError('failed');
     const prefix = model.startsWith('gemini-') ? 'gemini-' : '3p-';
     const buckets = parsed.data.command.data.groups.flatMap(group => group.buckets).filter(bucket => bucket.id.startsWith(prefix));
     if (!buckets.length) throw new PlanningError('failed');
@@ -221,6 +267,7 @@ export function subscriptionPlanSource(options: {
           const candidate = parsed.data.conversation_id;
           await writeFile(join(journal, candidate), String(process.pid), { flag: 'wx', mode: 0o600, flush: true });
           id = candidate;
+          activeNotes.add(join(journal, id));
           signal.throwIfAborted();
           child.stdin.write(input);
           continue;
@@ -244,18 +291,23 @@ export function subscriptionPlanSource(options: {
       const wasRunning = child.exitCode === null && child.signalCode === null;
       let killed = false;
       try {
-        if (child.pid) killed = await stopTree(child.pid);
+        if (child.pid) killed = await stopTree(child.pid).catch((error: unknown) => {
+          const note = id && join(journal, id);
+          if (note) void closed.then(() => activeNotes.delete(note));
+          child.stdin.destroy();
+          throw error;
+        });
         child.stdin.destroy();
-        await Promise.race([closed, new Promise<void>(resolve => {
-          const timer = setTimeout(resolve, 2000);
-          timer.unref();
-        })]);
+        await Promise.race([closed, delay(2000, undefined, { ref: false })]);
       } finally {
-        const ended = !child.pid ? 'never_started' : killed && wasRunning ? 'killed'
-          : child.exitCode !== null || child.signalCode ? 'exited' : 'unknown';
+        // A POSIX group can still accept SIGKILL after its leader exited on its own.
+        const ended = !child.pid ? 'never_started' : child.exitCode !== null && (!windows || !killed || child.exitCode !== 1)
+          ? 'exited' : child.signalCode || killed && wasRunning ? 'killed' : 'unknown';
         record('answer', since, ended, child.exitCode, failure, inputSha256);
       }
-      if (id) await clean(folder, id);
+      if (id) {
+        try { await clean(folder, id); } finally { activeNotes.delete(join(journal, id)); }
+      }
     }
   }
 
@@ -273,11 +325,10 @@ export function subscriptionPlanSource(options: {
     },
     async ask(data, signal) {
       if (!enabled) throw new PlanningError('disabled');
-      if (!installed() || !(await lstat(command)).isFile()) {
+      if (!installed()) {
         record('version', Date.now(), 'never_started', null, 'Could not start command');
         throw new PlanningError('missing');
       }
-      await access(command, constants.X_OK);
       const folder = await mkdtemp(join(await realpath(tmpdir()), 'scenaria-plan-'));
       try {
         await prepare(folder);

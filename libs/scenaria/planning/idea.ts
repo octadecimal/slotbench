@@ -29,10 +29,11 @@ export const IdeaRequest = z.strictObject({
   userFields: z.array(fields).max(fields.options.length).default([]),
   suggestAgain: fields.optional(),
   source: z.enum(['subscription', 'openrouter']),
-}).refine(({ plan, userFields, suggestAgain }) =>
+}).refine(({ plan, symbols, userFields, suggestAgain }) =>
   new Set(userFields).size === userFields.length
     && userFields.every(field => plan?.[field] !== undefined)
-    && (!suggestAgain || !!plan && !userFields.includes(suggestAgain)))
+    && (!suggestAgain || !!plan && !userFields.includes(suggestAgain))
+    && (suggestAgain !== 'symbols' || !symbols && !userFields.includes('conceptSymbols')))
   .transform(input => ({
     ...input,
     grid: input.suggestAgain && input.plan ? input.plan.grid : input.grid,
@@ -89,28 +90,32 @@ export function readProposal(input: IdeaRequest, text: string): IdeaReply | stri
   const canReplace = (field: z.infer<typeof fields>) => !input.userFields.includes(field)
     && (!input.suggestAgain || input.suggestAgain === field);
   const current = input.plan;
-  const preserve = Object.fromEntries(fields.options.filter(field => !canReplace(field))
+  const preserve = Object.fromEntries(fields.options.filter(field => !canReplace(field)
+    && !(input.suggestAgain === 'symbols' && field === 'conceptSymbols'))
     .map(field => [field, current?.[field]]));
   const given = suppliedSymbols(input);
-  if (given && names !== null) return ['symbols: expected null because givenSymbols is present.'];
-  if (!given && !names) return ['symbols: expected ten names because givenSymbols is absent.'];
+  const feedback: string[] = [];
+  if (given && names !== null) feedback.push('symbols: expected null because givenSymbols is present.');
+  if (!given && !names) feedback.push('symbols: expected ten names because givenSymbols is absent.');
   const symbols = given ?? (names ?? []).map((name, index) => {
     const slug = name.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 52);
-    const currentId = input.suggestAgain === 'symbols' ? current?.symbols[index]?.id : undefined;
-    return { id: currentId ?? `symbol-${index + 1}${slug && '-' + slug}`, name };
+    return { id: `symbol-${index + 1}${slug && '-' + slug}`, name };
   });
   if (!given && new Set(symbols.map(({ name }) => name.trim().toLowerCase())).size !== symbols.length) {
-    return ['symbols: expected ten distinct names.'];
+    feedback.push('symbols: expected ten distinct names.');
   }
   const selected = conceptSymbols.map(selection => symbols.find(symbol => (given ? symbol.id : symbol.name) === selection)?.id);
-  if (selected.some(id => id === undefined) || new Set(selected).size !== selected.length
-    || !given && selected.length !== 6) return [given
-      ? 'conceptSymbols: expected one to six distinct IDs from givenSymbols.'
-      : 'conceptSymbols: expected six distinct names from symbols.'];
+  const distinct = new Set(conceptSymbols).size === conceptSymbols.length;
+  const unknownSelection = (given || names) && selected.some(id => id === undefined);
+  if (!distinct || unknownSelection || !given && selected.length !== 6) {
+    feedback.push(given ? 'conceptSymbols: expected one to six distinct IDs from givenSymbols.'
+      : 'conceptSymbols: expected six distinct names from symbols.');
+  }
   if (changes.some(({ field, original }) => !input.idea.includes(original)
       && (field !== 'conceptSymbols' || !given?.some(symbol => symbol.name === original)))) {
-    return ['changes.original: expected an exact excerpt from idea, or an exact supplied symbol name for conceptSymbols.'];
+    feedback.push('changes.original: expected an exact excerpt from idea, or an exact supplied symbol name for conceptSymbols.');
   }
+  if (feedback.length) return feedback;
   const result = GamePlan.safeParse({
     ...art, grid: input.grid, windows: input.windows, bonusLook: input.bonusLook,
     idea: input.idea, symbols, conceptSymbols: selected, ...preserve,
@@ -169,7 +174,7 @@ Example reply for "A button mender on a floating pincushion in the morning":
   "title": "The Button Mender",
   "host": "a small stout button mender in a cobalt waistcoat, standing, facing the viewer",
   "sidePiece": "a separate wicker sewing basket with a broad flat base",
-  "frame": "painted wood surround with braided cord",
+  "frame": "painted wood and braided cord surround",
   "symbols": ["coral pincushion", "gold thimble", "blue spool", "green button", "purple fabric roll", "orange chalk wedge", "pink ribbon bow", "bright red clasp", "turquoise buckle", "yellow felt patch"],
   "conceptSymbols": ["coral pincushion", "gold thimble", "blue spool", "green button", "purple fabric roll", "orange chalk wedge"],
   "changes": [{"field": "placeAndMood", "original": "on a floating pincushion", "reason": "An open hill gives the figure and basket solid ground beside the reels. The pincushion becomes a symbol."}]
