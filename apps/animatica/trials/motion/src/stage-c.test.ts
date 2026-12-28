@@ -906,6 +906,163 @@ describe("Stage C report and judging page", () => {
       expect(
         readFileSync(join(handoverDir, "handover-benchmark.json"), "utf8"),
       ).toContain("baselineJobMs");
+
+      // Point 1: stop file created during /queue check stops before submitting /prompt
+      const stopFile = join(dir, "card-stop.txt");
+      let promptsBeforeStop = promptCount;
+      const stopQueueServer = createServer((req, res) => {
+        if (req.url === "/queue") {
+          writeFileSync(stopFile, "stop");
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ queue_running: [], queue_pending: [] }));
+          return;
+        }
+        if (req.url === "/prompt") promptsBeforeStop++;
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end("{}");
+      });
+      await new Promise<void>((r) => stopQueueServer.listen(0, "127.0.0.1", r));
+      const sqAddr = stopQueueServer.address();
+      if (!sqAddr || typeof sqAddr === "string") throw new Error("addr");
+      try {
+        await expect(
+          runColdBenchmark({
+            comfyUrl: `http://127.0.0.1:${sqAddr.port}`,
+            llamaBaseUrl: llamaUrl,
+            modelId: "Qwen4-35B-A3B",
+            modelPath: modelFile,
+            hashCachePath,
+            requireCachedHash: false,
+            way: "moves",
+            stopFile,
+            modelSettings: {
+              temperature: 0.7,
+              maxTokens: 3072,
+              ctxSize: 8192,
+              thinking: false,
+              gpuLayers: "all",
+              parallel: 1,
+              imageMinTokens: 1024,
+            },
+            stateDir: join(dir, "cold-stop-check"),
+            startLlamaServer: () => Promise.resolve(),
+            stopLlamaServer: () => Promise.resolve(),
+          }),
+        ).rejects.toThrow(/stopped: the card is asked for/);
+        expect(promptsBeforeStop).toBe(promptCount);
+      } finally {
+        stopQueueServer.close();
+      }
+
+      // Point 2: failed first job + failed /free reports BOTH errors
+      const failBothServer = createServer((req, res) => {
+        if (req.url === "/queue") {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ queue_running: [], queue_pending: [] }));
+          return;
+        }
+        if (req.url === "/prompt") {
+          res.writeHead(500);
+          res.end("prompt exploded");
+          return;
+        }
+        if (req.url === "/free") {
+          res.writeHead(500);
+          res.end("free exploded");
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+      await new Promise<void>((r) => failBothServer.listen(0, "127.0.0.1", r));
+      const fbAddr = failBothServer.address();
+      if (!fbAddr || typeof fbAddr === "string") throw new Error("addr");
+      try {
+        await expect(
+          runColdBenchmark({
+            comfyUrl: `http://127.0.0.1:${fbAddr.port}`,
+            llamaBaseUrl: llamaUrl,
+            modelId: "Qwen4-35B-A3B",
+            modelPath: modelFile,
+            hashCachePath,
+            requireCachedHash: false,
+            way: "moves",
+            modelSettings: {
+              temperature: 0.7,
+              maxTokens: 3072,
+              ctxSize: 8192,
+              thinking: false,
+              gpuLayers: "all",
+              parallel: 1,
+              imageMinTokens: 1024,
+            },
+            stateDir: join(dir, "cold-fail-both"),
+            startLlamaServer: () => Promise.resolve(),
+            stopLlamaServer: () => Promise.resolve(),
+          }),
+        ).rejects.toThrow(/cleanup also failed/);
+      } finally {
+        failBothServer.close();
+      }
+
+      // Point 3: report rejects 4 duplicate versions or empty responses, and takes way from record
+      const repDir = join(dir, "cold-report-check");
+      const dupDir = join(repDir, "Qwen4-35B-A3B", "cold-moves-dup");
+      const emptyDir = join(repDir, "Qwen4-35B-A3B", "cold-moves-empty");
+      const validDir = join(repDir, "Qwen4-35B-A3B", "cold-named-other");
+      mkdirSync(join(repDir, "Qwen4-35B-A3B", "generate"), { recursive: true });
+      mkdirSync(join(repDir, "Qwen4-35B-A3B", "exact"), { recursive: true });
+      writeFileSync(
+        join(repDir, "Qwen4-35B-A3B", "generate", "results.jsonl"),
+        "",
+      );
+      writeFileSync(
+        join(repDir, "Qwen4-35B-A3B", "exact", "results.jsonl"),
+        "",
+      );
+      for (const d of [dupDir, emptyDir, validDir]) {
+        mkdirSync(d, { recursive: true });
+        writeFileSync(
+          join(d, "cold-benchmark.json"),
+          JSON.stringify({ llamaColdMs: 50000 }),
+        );
+      }
+      const mkRec = (v: number, raw: string) =>
+        JSON.stringify({
+          taskId: `gen:Qwen4-35B-A3B:moves:case-01:v${v}`,
+          taskKind: "generate",
+          modelId: "Qwen4-35B-A3B",
+          way: "moves",
+          caseId: "case-01",
+          versionIndex: v,
+          prompt: "p",
+          rawResponse: raw,
+          valid: raw.length > 2,
+          repairCount: 0,
+          elapsedMs: 100,
+        });
+      writeFileSync(
+        join(dupDir, "results.jsonl"),
+        [0, 0, 0, 0].map((v) => mkRec(v, "{}")).join("\n") + "\n",
+      );
+      writeFileSync(
+        join(emptyDir, "results.jsonl"),
+        [0, 1, 2, 3].map((v) => mkRec(v, "")).join("\n") + "\n",
+      );
+      writeFileSync(
+        join(validDir, "results.jsonl"),
+        [0, 1, 2, 3].map((v) => mkRec(v, v === 3 ? "bad" : "{}")).join("\n") +
+          "\n",
+      );
+      const repCheck = buildFixedReport({
+        fixedDir: repDir,
+        models: ["Qwen4-35B-A3B"],
+      });
+      const mwMoves = repCheck.modelWays.find(
+        (m) => m.modelId === "Qwen4-35B-A3B" && m.way === "moves",
+      )!;
+      expect(mwMoves.coldBatchCount).toBe(1);
+      expect(mwMoves.coldMeasurements[0]?.name).toBe("cold-named-other");
     } finally {
       comfyServer.close();
       llamaServer.close();

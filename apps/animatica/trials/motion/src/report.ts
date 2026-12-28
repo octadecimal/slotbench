@@ -223,7 +223,24 @@ export function buildFixedReport(options: {
         const coldPath = join(modelDir, cd, "cold-benchmark.json");
         if (!existsSync(coldPath)) continue;
         const coldRecs = readJsonlRecords(join(modelDir, cd, "results.jsonl"));
-        if (coldRecs.filter((r) => r.taskKind === "generate").length !== 4) {
+        const gen4 = coldRecs.filter(
+          (r) =>
+            r.taskKind === "generate" &&
+            r.modelId === modelId &&
+            typeof r.caseId === "string" &&
+            r.caseId.length > 0 &&
+            (r.way === "direct" || r.way === "moves") &&
+            typeof r.versionIndex === "number" &&
+            r.rawResponse.length > 0,
+        );
+        if (gen4.length !== 4) continue;
+        const caseId0 = gen4[0]!.caseId!;
+        const way0 = gen4[0]!.way!;
+        const distinctVersions = new Set(gen4.map((r) => r.versionIndex!));
+        if (
+          distinctVersions.size !== 4 ||
+          !gen4.every((r) => r.caseId === caseId0 && r.way === way0)
+        ) {
           continue;
         }
         const parsed = z
@@ -234,10 +251,7 @@ export function buildFixedReport(options: {
           })
           .parse(JSON.parse(readFileSync(coldPath, "utf8")));
         if (typeof parsed.llamaColdMs === "number") {
-          const targetWay: GenerationWay = cd.startsWith("cold-moves-")
-            ? "moves"
-            : "direct";
-          coldMeasurementsByWay[targetWay].push({
+          coldMeasurementsByWay[way0].push({
             name: cd,
             llamaColdMs: parsed.llamaColdMs,
             comfyColdMs: parsed.comfyColdMs ?? null,

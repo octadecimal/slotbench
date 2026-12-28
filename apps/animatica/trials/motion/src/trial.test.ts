@@ -1064,6 +1064,7 @@ describe("Runner: images, real SHA-256, clocks, failures, and freeze hash", () =
         "llama:start",
         "llama:stop",
         "comfy:prompt:2",
+        "comfy:free",
       ]);
     } finally {
       comfy.close();

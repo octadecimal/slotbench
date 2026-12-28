@@ -1968,13 +1968,19 @@ export async function runColdBenchmark(args: {
     }
 
     const checkpoint = args.comfyCheckpoint ?? "flux1-dev-fp8.safetensors";
+    if (isStopRequested(stopFile)) throw new CardStopError(stopFile);
     try {
       await queueAndWaitComfyJob(args.comfyUrl, checkpoint, 300_000);
     } catch (err) {
       try {
         await freeComfyStrict();
-      } catch {
-        // preserve original job error
+      } catch (cleanErr) {
+        const jobMsg = err instanceof Error ? err.message : String(err);
+        const cleanMsg =
+          cleanErr instanceof Error ? cleanErr.message : String(cleanErr);
+        throw new Error(`${jobMsg}; cleanup also failed: ${cleanMsg}`, {
+          cause: cleanErr,
+        });
       }
       throw err;
     }
@@ -2003,6 +2009,7 @@ export async function runColdBenchmark(args: {
           : {}),
         baseUrl: args.llamaBaseUrl,
         modelSettings: args.modelSettings,
+        stopFile,
       });
       if (args.warmupOnly) {
         batchRecords = [];
@@ -2050,6 +2057,7 @@ export async function runColdBenchmark(args: {
           ways: [way],
           maxTasks: 4,
           coldStartBeginMs: t1,
+          stopFile,
           ...(args.requestTimeoutMs !== undefined
             ? { requestTimeoutMs: args.requestTimeoutMs }
             : {}),
@@ -2063,11 +2071,16 @@ export async function runColdBenchmark(args: {
       await args.stopLlamaServer();
     }
 
-    // Other way: stop llama-server, start clock, queue the same small picture job, stop when done.
+    // Other way: stop llama-server, start clock, queue the same small picture job, stop when done, then free ComfyUI.
     if (isStopRequested(stopFile)) throw new CardStopError(stopFile);
     const t2 = now();
-    await queueAndWaitComfyJob(args.comfyUrl, checkpoint);
-    const comfyColdMs = now() - t2;
+    let comfyColdMs: number;
+    try {
+      await queueAndWaitComfyJob(args.comfyUrl, checkpoint);
+      comfyColdMs = now() - t2;
+    } finally {
+      await freeComfyStrict();
+    }
 
     const result: ColdBenchmarkResult = {
       checkpoint,
@@ -2203,6 +2216,7 @@ export async function runHandoverBenchmark(args: {
     stepPeakVram = await sampleVram();
     const tBase = now();
     try {
+      if (isStopRequested(stopFile)) throw new CardStopError(stopFile);
       await queueAndWaitComfyJob(args.comfyUrl, checkpoint, 300_000);
     } finally {
       await freeComfy();
@@ -2215,6 +2229,7 @@ export async function runHandoverBenchmark(args: {
     stepPeakVram = await sampleVram();
     const tA = now();
     try {
+      if (isStopRequested(stopFile)) throw new CardStopError(stopFile);
       const pidA = await postComfyJob(args.comfyUrl, checkpoint);
       await waitComfyPrompt(args.comfyUrl, pidA, 300_000);
     } finally {
