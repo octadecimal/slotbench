@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { hash } from '@node-rs/argon2';
 import { z } from 'zod';
 import { GamePlan } from '../../../libs/scenaria/contracts/tries.ts';
-import { IdeaRequest } from '../../../libs/scenaria/planning/idea.ts';
+import { IdeaRequest, readProposal } from '../../../libs/scenaria/planning/idea.ts';
 import { openRouterPlanSource } from '../../../libs/scenaria/planning/openrouter.ts';
 import { ideaPlanner, type PlanSources } from '../../../libs/scenaria/planning/service.ts';
 import { subscriptionPlanSource } from '../../../libs/scenaria/planning/subscription.ts';
@@ -132,6 +132,19 @@ void test('one request runs at a time and only the explicitly selected source ru
   await assert.rejects(planner.plan(IdeaRequest.parse(initial), signal), { message: 'busy' });
   ready.resolve(JSON.stringify(proposal));
   await pending;
+});
+
+void test('one complete JSON fence is accepted and surrounding prose or extra fences are refused', () => {
+  const input = IdeaRequest.parse(initial);
+  const json = JSON.stringify(proposal);
+  const fence = '```';
+  const wrapped = fence + 'json\r\n' + json + '\r\n' + fence;
+  assert.equal(readProposal(input, wrapped)?.plan.title, 'Ocean');
+  assert.equal(readProposal(input, fence + '\n' + json + '\n' + fence)?.plan.title, 'Ocean');
+  for (const bad of ['Here is the reply:\n' + wrapped, wrapped + '\nEnjoy', wrapped + '\n' + wrapped,
+    wrapped.slice(0, -1), fence + 'json\n{}\n' + fence]) {
+    assert.equal(readProposal(input, bad), undefined);
+  }
 });
 
 void test('OpenRouter stand-in observes only explicit calls and returns fixed failure codes', async t => {

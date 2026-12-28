@@ -61,9 +61,10 @@ function suppliedSymbols(input: IdeaRequest) {
 }
 
 export function readProposal(input: IdeaRequest, text: string): IdeaReply | undefined {
+  const fence = /^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i.exec(text.trim());
   let json: unknown;
   try {
-    json = JSON.parse(text);
+    json = JSON.parse(fence?.[1] ?? text);
   } catch {
     return;
   }
