@@ -28,6 +28,7 @@ Mechanaria is the slot game engine. Its design is in the [engine plan](../../doc
 - `import()` takes a plain string, so that lint can check it.
 - A view never imports another view, the core, the preview or `engine/frontend`. Views meet only through selection and commands, and editing passes on the core's types that they need.
 - In the studio app, a file in `src` does not import from `server`. The server may import from `src`.
+- In the client app, a file in `src` does not import from `make-game`, which runs in Node with tests that end in `.test.ts`.
 - Editing uses no React and no browser API. Only the theme, the studio app, its parts and its views use React, at the versions that Emotiona's Studio uses.
 - The studio libraries' names are `mechanaria-studio-<name>`, as in `mechanaria-studio-rail`, and the app's is `mechanaria-studio`.
 - A folder's path gives the library's name and tags. [libraries.ts](tools/src/libraries.ts) is the one table of names, tags and imports.

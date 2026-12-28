@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import { z } from 'zod';
+import { BuiltScene } from '../../../libs/scenaria/contracts/index.ts';
 import { SceneController, type Session } from '../studio/scene/controller.ts';
 import { revisions, type Write } from '../studio/scene/revisions.ts';
 import { applyEdit, EditCommand } from '../../../libs/scenaria/scene/index.ts';
@@ -9,8 +12,26 @@ import { promiseOf } from '../../../libs/scenaria/testing/async.ts';
 const move = { target: 'left', edit: { type: 'MoveElement', position: { x: 78, y: 164 } } } as const;
 const hide = { target: 'right', edit: { type: 'SetVisibility', visible: false } } as const;
 
-function setup(save: Session['api']['save']) {
-  const initial = scene(true);
+void test('a queued move can cross a remote ground change', async t => {
+  const writes: Write[] = [];
+  const { controller, close } = setup(request => {
+    writes.push(request);
+    assert.equal(request.path, '/commands');
+    if (request.path !== '/commands') throw new Error('Expected edit');
+    if (writes.length === 1) request.onRebase?.();
+    const base = scene(true);
+    base.revisionId = request.body.command.expectedRevision;
+    base.layouts.landscape.ground = { top: 10, depth: 0.3 };
+    return Promise.resolve(applyEdit(base, request.body.command, { actor: 'artist', revisionId: 'remote-' + writes.length }).scene);
+  });
+  t.after(close);
+  controller.edit(move);
+  controller.edit(hide);
+  await t.waitFor(() => assert.equal(writes.length, 2));
+  assert.equal(controller.conflict, undefined);
+});
+
+function setup(save: Session['api']['save'], initial = scene(true)) {
   let account = 'owner';
   const api = revisions(() => promiseOf(() => Response.json({ scene: initial })));
   const controller = new SceneController(initial, {
@@ -19,6 +40,29 @@ function setup(save: Session['api']['save']) {
   const close = controller.connect();
   return { controller, close, switchOwner: () => { account = 'other'; controller.retry(); } };
 }
+
+void test('frame shadow undo uses the inverse for the measured feet returned by the server', async t => {
+  const initial = BuiltScene.parse(JSON.parse(readFileSync(
+    new URL(import.meta.resolve('@slotbench/scene/fixtures/whole-game.json')), 'utf8')));
+  let head = initial;
+  const writes: Write[] = [];
+  const api = revisions((_path, body) => promiseOf(() => {
+    const { command } = z.object({ command: EditCommand }).parse(body);
+    const result = applyEdit(head, command, { actor: 'artist', revisionId: 'canonical-' + writes.length,
+      ...(writes.length === 1 && { verifiedFrameFeet: { 'frame-1': { x: 3, y: 4 } } }) });
+    head = result.scene;
+    return Response.json(result);
+  }));
+  const { controller, close } = setup(write => { writes.push(write); return api.save(write); }, initial);
+  t.after(close);
+  controller.edit({ target: 'frame', edit: { type: 'SetLightShadows', pieces: [
+    { id: 'frame', amount: 1, feet: { 'frame-1': { x: 2, y: 4 } } },
+  ] } });
+  await t.waitFor(() => assert.equal(controller.scene.revisionId, 'canonical-1'));
+  controller.step('undo');
+  await t.waitFor(() => assert.equal(writes.length, 2));
+  await t.waitFor(() => assert.deepEqual(head.hierarchy, initial.hierarchy));
+});
 
 void test('an in-flight receipt cannot start the next write under a new account', async t => {
   const receipt = Promise.withResolvers<ReturnType<typeof scene>>();

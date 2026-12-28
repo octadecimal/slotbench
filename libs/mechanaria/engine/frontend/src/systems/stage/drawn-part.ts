@@ -161,6 +161,7 @@ export class DrawnPart implements StagePart {
 
 export class DrawnElement extends DrawnPart implements StageElement {
   readonly grid: ReelGrid;
+  readonly pickable: boolean;
   readonly #id: string;
   readonly #reels: readonly DrawnPart[];
 
@@ -171,11 +172,13 @@ export class DrawnElement extends DrawnPart implements StageElement {
     atRest: AtRest,
     grid: ReelGrid,
     reels: readonly DrawnPart[],
+    pickable: boolean,
   ) {
     super(container, rest, atRest);
     this.#id = id;
     this.grid = grid;
     this.#reels = reels;
+    this.pickable = pickable;
   }
   reel(column: number) {
     return reelOf(this.#id, this.#reels, column);

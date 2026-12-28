@@ -1,0 +1,23 @@
+{
+  "name": "mechanaria-sample-six",
+  "version": "0.1.0",
+  "private": true,
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./*"
+  },
+  "prettier": "mechanaria-tools/prettier.json",
+  "dependencies": {
+    "mechanaria-engine-core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "eslint": "10.17.0",
+    "mechanaria-tools": "workspace:*",
+    "prettier": "3.10.3",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}

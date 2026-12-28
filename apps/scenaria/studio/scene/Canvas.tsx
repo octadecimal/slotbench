@@ -1,13 +1,15 @@
 import { chipClassName, Dot } from '@slotbench/ui/chip';
+import { isLamp } from '@slotbench/scene';
 import { MenuKey } from '@slotbench/ui/menu';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import { flushSync } from 'react-dom';
 import type { BuiltScene, Placement, Point } from '../../../../libs/scenaria/contracts/index.ts';
-import { createSceneRenderer, sceneView, type View } from '../../../../libs/scenaria/renderer/index.ts';
+import { createSceneRenderer, prepareSceneView, sceneView, type View } from '../../../../libs/scenaria/renderer/index.ts';
 import { drawScene, reelLength, ReelMaskError, transformPoint } from '../../../../libs/scenaria/scene/index.ts';
 import { Button, capturePointer, Divider, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
 import { tour } from '../tours/controls.ts';
 import type { Change } from './revisions.ts';
+import { LightingSlider, type LightingDraft } from './Lighting.tsx';
 import type { Turn } from './spin.ts';
 import { useSpin } from './useSpin.ts';
 
@@ -44,8 +46,9 @@ function refreshDrag(drag: Drag, scene: BuiltScene): Drag | undefined {
   // Hidden subtrees lose their bounds. An already transparent effect still
   // has a resize handle, even when a save replaces the scene object.
   const { sprites } = sceneView(scene, drag.target);
-  if (!sprites.length || (!sprites.some(sprite => sprite.opacity > 0)
-    && sceneView(drag.base, drag.target).sprites.some(sprite => sprite.opacity > 0))) return;
+  const light = scene.hierarchy.elements.find(e => e.id === drag.target)?.kind === 'light';
+  if (!light && (!sprites.length || (!sprites.some(sprite => sprite.opacity > 0)
+    && sceneView(drag.base, drag.target).sprites.some(sprite => sprite.opacity > 0)))) return;
   // A press has no movement to lose yet. Use the new pose for its full
   // pointer delta. A moved resize handle or an active drag needs a fresh start.
   if ((drag.change || drag.resize) && !samePlacement(drag, scene)) return;
@@ -67,10 +70,9 @@ function bounds(view: View, crop = { x: 0, y: 0, ...view.size }) {
   };
 }
 
-function adjust(drag: Drag, start: Point, point: Point): Drag {
+function adjust(drag: Drag, start: Point, point: Point, nodes: ReturnType<typeof drawScene>['nodes']): Drag {
   const { base, target } = drag;
   const pose = base.layouts.landscape.placements[target]!;
-  const { nodes } = drawScene(base);
   const { tx, ty } = nodes.get(target)!.world;
   if (drag.resize) {
     const distance = (p: Point) => Math.hypot(p.x - tx, p.y - ty);
@@ -98,7 +100,7 @@ export type Inspection = {
 };
 
 export function Canvas({ scene, artwork, selected, select, edit, localActions, solo, before, editable, comparison, inspection,
-  exitInspection, currentArtwork, spinning = false }: {
+  exitInspection, currentArtwork, spinning = false, lighting }: {
   inspection?: Inspection | undefined;
   exitInspection?: (() => void) | undefined;
   currentArtwork?: string | undefined;
@@ -107,6 +109,7 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
   scene: BuiltScene; artwork: Artwork; selected: string; select: (id: string) => void;
   localActions: number;
   edit: (change: Change) => void; solo: boolean; before: BuiltScene | undefined; editable: boolean; comparison: string;
+  lighting?: { draft?: LightingDraft | undefined; preview: (draft?: LightingDraft) => void } | undefined;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -122,6 +125,8 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
   const paint = useRef<() => void>(undefined);
   const [cancelled, setCancelled] = useState(false);
   const layout = scene.layouts.landscape;
+  const preparedView = useMemo(() => prepareSceneView(scene), [scene]);
+  const anchors = useMemo(() => drawScene(scene, 0, { lighting: false }).nodes, [scene]);
   useLayoutEffect(() => { setCancelled(false); }, [localActions, selected]);
   useLayoutEffect(() => {
     if (!drag) return;
@@ -141,10 +146,14 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
       setDrag({ ...drag, invalid: true });
     }
   }, [drag, editable, scene, selected, error]);
-  const display = drag?.change ? {
+  const draft = lighting?.draft;
+  const groundDraft = draft && 'ground' in draft ? draft.ground : undefined;
+  const ground = layout.ground ?? { top: layout.size.height / 3, depth: 0.3 };
+  const display = drag?.change && drag.resize ? {
     ...scene,
     layouts: { ...scene.layouts, landscape: { ...layout, placements: { ...layout.placements, [drag.target]: drag.pose } } },
   } : scene;
+  const positions = useMemo(() => drag?.change && !drag.resize ? new Map([[drag.target, drag.pose.position]]) : undefined, [drag]);
   const isolate = solo && !before && layout.placements[selected] ? selected : undefined;
   useEffect(() => {
     const canvas = document.createElement('canvas');
@@ -176,7 +185,10 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
       try {
         const images = before ? new Map([...artwork(before), ...artwork(display)]) : artwork(display);
         const previous = before ? sceneView(before) : inspection?.before;
-        hit.current = renderer.render(inspection?.view ?? sceneView(display, isolate, turn.current.offset), images, {
+        const options = { ...(draft && 'direction' in draft && { sun: draft }), ...(groundDraft && { ground: groundDraft }) };
+        const view = inspection?.view ?? (display === scene ? preparedView(isolate, turn.current.offset, options, positions)
+          : sceneView(display, isolate, turn.current.offset, options));
+        hit.current = renderer.render(view, images, {
           ...(inspection && { crop: inspection.crop }),
           ...(previous && { compare: { before: previous, split: split / 100 } }),
         });
@@ -188,7 +200,7 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
       }
     };
     paint.current();
-  }, [renderer, display, isolate, before, split, artwork, inspection, still]);
+  }, [renderer, display, scene, preparedView, positions, isolate, before, split, artwork, inspection, still, draft, groundDraft]);
   useSpin({ turn, paint, spinning, still, length: reelLength(scene.grid, scene.symbols) });
 
   function point(event: { clientX: number; clientY: number }) {
@@ -198,7 +210,8 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
   }
 
   function prepareSelection(event: PointerEvent<HTMLDivElement>) {
-    if (!editable || before || event.button !== 0 || event.target instanceof HTMLButtonElement) return;
+    if (!editable || before || event.button !== 0 || event.target instanceof HTMLButtonElement
+      || (event.target instanceof Element && event.target.closest('[role="slider"]'))) return;
     const field = event.currentTarget.ownerDocument.activeElement;
     if (field instanceof HTMLInputElement && field.closest('.workspace-inspector')) {
       // Committing the draft can remove a warning and shift the board.
@@ -211,11 +224,12 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
     if (!editable || before || !hit.current || event.button !== 0) return;
     // After a native dialog, the next down may precede any hover or loss of capture.
     if (drag && drag.id !== event.pointerId) return;
-    const resize = event.target instanceof HTMLButtonElement;
+    const lampId = event.target instanceof HTMLButtonElement ? event.target.dataset.lamp : undefined;
+    const resize = event.target instanceof HTMLButtonElement && !lampId;
     const origin = pickPoints.get(event.nativeEvent) ?? point(event);
     setCancelled(false);
     const path = hit.current.hitTest(origin);
-    const target = resize ? selected : event.ctrlKey ? path.at(-1) : path.includes(selected) ? selected : path[0];
+    const target = lampId ?? (resize ? selected : event.ctrlKey ? path.at(-1) : path.includes(selected) ? selected : path[0]);
     select(target ?? '');
     if (!target) return;
     capturePointer(event);
@@ -230,10 +244,15 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
     setDrag(undefined);
     if (event.button === 0 && drag.change && editable) edit(drag.change);
   }
-  const box = layout.placements[selected] && !before && !inspection && !error && bounds(sceneView(display, selected));
+  const box = layout.placements[selected] && !before && !inspection && !error && bounds(display === scene
+    ? preparedView(selected, 0, undefined, positions) : sceneView(display, selected));
   const candidateBox = !error && inspection?.candidateFocus && bounds(inspection.candidateFocus, inspection.crop);
   const label = inspection?.label ?? (before ? comparison : spinning ? 'Spin preview' : isolate ? 'Solo' : 'Current scene');
   const selection = scene.hierarchy.elements.find(element => element.id === selected);
+  const showLighting = !before && !inspection && !isolate && !error ? lighting : undefined;
+  const lamp = showLighting && scene.hierarchy.elements.find(node => isLamp(node) && scene.hierarchy.roots.includes(node.id));
+  const flame = lamp && (positions?.get(lamp.id) ?? layout.placements[lamp.id]!.position);
+  const background = showLighting && scene.hierarchy.elements.find(node => node.kind === 'background');
   const artboardStyle: CSSProperties & { '--art-ratio': number } = { '--art-ratio': layout.size.width / layout.size.height };
   const splitStyle: CSSProperties & { '--split': string } = { '--split': split + '%' };
   return <>
@@ -268,12 +287,38 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
               return;
             }
             // Map both ends through the current board rectangle after a refresh.
-            setDrag(adjust(drag, point(drag), point(event)));
+            setDrag(adjust(drag, point(drag), point(event), anchors));
           }}
           onPointerCancel={cancel}
           onLostPointerCapture={cancel}
           onPointerUp={finish}>
           <div id={id} ref={host} hidden={!!error} />
+          {lamp && flame && <button type="button" data-lamp={lamp.id} aria-label="Move lamp"
+            aria-pressed={selected === lamp.id} className="scene-lamp-mark" disabled={!editable}
+            style={{ left: (flame.x + layout.safeArea.x) / layout.size.width * 100 + '%',
+              top: (flame.y + layout.safeArea.y) / layout.size.height * 100 + '%' }}
+            onClick={event => { if (event.detail === 0) select(lamp.id); }}
+            onKeyDown={event => {
+              const steps: Record<string, Point> = {
+                ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 },
+                ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 },
+              };
+              const step = steps[event.key];
+              if (!step) return;
+              event.preventDefault();
+              event.stopPropagation();
+              const scale = event.shiftKey ? 10 : 1;
+              edit({ target: lamp.id, edit: { type: 'MoveElement', layout: 'landscape',
+                position: { x: flame.x + step.x * scale, y: flame.y + step.y * scale } } });
+            }} />}
+          {showLighting && background && selected === background.id && scene.hierarchy.elements.some(node => node.kind === 'light') &&
+            <LightingSlider label="Ground line" value={groundDraft?.top ?? ground.top} max={layout.size.height}
+              disabled={!editable} revision={scene.revisionId} className="scene-ground-line"
+              preview={top => showLighting.preview(top === undefined ? undefined : { ground: { ...ground, top } })}
+              commit={top => {
+                if (top !== ground.top) edit({ target: background.id,
+                  edit: { type: 'SetSceneGround', layout: 'landscape', ground: { ...ground, top } } });
+              }} />}
           {box && <div {...tour('selection')} className="scene-box" style={box}><button {...tour('resize')} aria-label="Resize selection" disabled={!editable}
             onKeyDown={event => {
               const direction = event.key === 'ArrowUp' ? 1 : event.key === 'ArrowDown' ? -1 : 0;

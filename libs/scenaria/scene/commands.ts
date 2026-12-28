@@ -9,6 +9,10 @@ import {
 import { bareSwap, leaving, showSplit, shownSplit, SwapSplit } from './swap.ts';
 import { SceneConflict } from './conflict.ts';
 import {
+  lightKindOf, readLightShadows, readSceneLight, SetLightShadows, SetSceneGround, SetSceneLight,
+  writeLightShadows, writeSceneLight,
+} from './lights.ts';
+import {
   castEffects, ownEffects, pictureEntry, pieceArtworkAssets, propMembers, propSnapshot, readPicture,
   SetPieceEffects, SetPiecePictures, SetProp, snapshotNodes, writeEffects, writePictures, writeProp,
 } from './pieces.ts';
@@ -20,6 +24,7 @@ const context = z.strictObject({
   actor: z.enum(['artist', 'director']),
   revisionId: Id,
   confirmation: z.string().optional(),
+  verifiedFrameFeet: z.record(Id, Point).optional(),
 });
 export type CommandContext = z.infer<typeof context>;
 
@@ -136,6 +141,9 @@ export const Edit = z.discriminatedUnion('type', [
   SetPiecePictures,
   SetPieceEffects,
   SetProp,
+  SetSceneLight,
+  SetLightShadows,
+  SetSceneGround,
   // Aimed at the reels, whose mask it changes with every layer.
   SwapSplit,
 ]);
@@ -158,6 +166,9 @@ export function isWholeGameEdit(edit: Edit): boolean {
     case 'SetPiecePictures':
     case 'SetPieceEffects':
     case 'SetProp':
+    case 'SetSceneLight':
+    case 'SetLightShadows':
+    case 'SetSceneGround':
       return true;
     default:
       return false;
@@ -284,7 +295,7 @@ export function initializeFromPieces(current: SceneDocument, input: InitializeFr
 export function applyEdit(current: BuiltScene, input: EditCommand, authority: CommandContext) {
   const scene = BuiltScene.parse(current);
   const command = EditCommand.parse(input);
-  const { actor, revisionId, confirmation } = context.parse(authority);
+  const { actor, revisionId, confirmation, verifiedFrameFeet } = context.parse(authority);
   const { commandId, target, edit } = command;
   if (command.expectedRevision !== scene.revisionId || scene.revisionId === revisionId) {
     throw new SceneConflict('Expected a current base and a fresh revision');
@@ -295,7 +306,7 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
     if ('children' in node) for (const id of node.children) parents.set(id, node);
   }
   const element = elements.get(target);
-  if (!element && edit.type !== 'SetProp') throw new SceneConflict('Missing target');
+  if (!element && edit.type !== 'SetProp' && edit.type !== 'SetSceneLight') throw new SceneConflict('Missing target');
   const parent = parents.get(target);
   const siblings = parent && 'children' in parent ? parent.children : scene.hierarchy.roots;
   if (edit.type === 'SetLock' && actor !== 'artist') throw new LockError();
@@ -342,12 +353,33 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
     addVariants(scene, edit.variants);
     writeProp(scene, target, edit, command.expected?.type === 'SceneParts');
     if (!edit.nodes) pruneUnusedVariants(scene);
+  } else if (edit.type === 'SetSceneLight') {
+    if (edit.light && command.expected === undefined
+      && canonical(edit.light.looks ?? []) !== canonical(readSceneLight(current, target)?.looks ?? [])) {
+      throw new SceneConflict('Use SetLook to change light settings in a look');
+    }
+    writeSceneLight(scene, target, edit);
+  } else if (edit.type === 'SetLightShadows') {
+    if (!edit.pieces.some(p => p.id === target)) throw new SceneConflict('Expected a shadow choice on the target');
+    writeLightShadows(scene, verifiedFrameFeet === undefined ? edit : {
+      ...edit, pieces: edit.pieces.map(piece =>
+        elements.get(piece.id)?.kind === 'frame' ? { ...piece, feet: verifiedFrameFeet } : piece),
+    });
+  } else if (edit.type === 'SetSceneGround') {
+    if (element?.kind !== 'background') throw new SceneConflict('Expected background');
+    const layout = scene.layouts[edit.layout];
+    if (!layout) throw new SceneConflict('Scene has no ' + edit.layout + ' layout');
+    if (edit.ground) {
+      if (edit.ground.top > layout.size.height) throw new SceneConflict('Ground top exceeds ' + edit.layout + ' height');
+      layout.ground = edit.ground;
+    } else delete layout.ground;
   } else {
     write(scene, element!, siblings, command);
   }
   scene.revisionId = revisionId;
   const result = BuiltScene.safeParse(scene);
-  if (!result.success) throw new SceneConflict('Invalid scene after ' + edit.type, { cause: result.error });
+  if (!result.success) throw new SceneConflict('Invalid scene after ' + edit.type + ': ' + result.error.issues[0]?.message,
+    { cause: result.error });
 
   const affected = new Set<Element>(swapped?.layers);
   if (previous.type === 'ReorderElement') {
@@ -375,6 +407,7 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
   const blockedSet = new Set(
     beforePortrait || beforeLook || beforeWindows || beforeSymbols || edit.type === 'SetPortraitLayout' || edit.type === 'SetLook'
       || edit.type === 'SetPiecePictures' || edit.type === 'SetPieceEffects' || edit.type === 'SetProp'
+      || edit.type === 'SetSceneLight' || edit.type === 'SetLightShadows' || edit.type === 'SetSceneGround'
       ? []
       : [...affected].filter(e => e.lock && (protects(e.lock, edit) || swapped?.left.includes(e))),
   );
@@ -408,7 +441,29 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
   const pictureDependentChild = (child: Element) =>
     child.kind === 'artwork' || ((child.kind === 'shadow' || child.kind === 'glow') && !('variantId' in child));
   const tintDependentChild = (child: Element) => child.kind === 'artwork';
-  if (edit.type === 'SetPiecePictures') {
+  if (edit.type === 'SetSceneLight' && previous.type === 'SetSceneLight') {
+    const before = previous.light, after = readSceneLight(result.data, target);
+    if (!before && after?.element.lock && actor !== 'artist') throw new LockError();
+    const position = (light: typeof before) =>
+      light && [light.parent, light.index, light.landscape, light.portrait, light.looks?.flatMap(entry =>
+        entry.light?.strength !== undefined || entry.sun ? [[entry.id, entry.light?.strength ?? entry.sun?.strength]] : []) ?? []];
+    const artwork = (light: typeof before) => {
+      if (!light) return null;
+      const definition = { ...light.element };
+      delete definition.lock;
+      return [definition, light.looks?.flatMap(entry => entry.light?.tint ? [[entry.id, entry.light.tint]] : []) ?? []];
+    };
+    for (const kind of ['layout', 'artwork'] as const) {
+      const part = kind === 'layout' ? position : artwork;
+      if (canonical(part(before)) === canonical(part(after))) continue;
+      addBlocked(target, kind);
+      if (after?.parent) addBlocked(after.parent, kind);
+    }
+  } else if (edit.type === 'SetLightShadows') {
+    for (const { id } of edit.pieces) addBlocked(id, 'artwork');
+  } else if (edit.type === 'SetSceneGround') {
+    addBlocked(target, 'layout');
+  } else if (edit.type === 'SetPiecePictures') {
     for (const { id } of edit.pictures) {
       addBlocked(id, 'artwork', allDescendants);
     }
@@ -754,6 +809,46 @@ function projection(scene: BuiltScene, { target, edit }: Operation): Expected {
     return symbols?.length ? [{ id: look.id, symbols }] : [];
   }).sort(byId);
   switch (edit.type) {
+    case 'SetSceneLight': {
+      const saved = readSceneLight(scene, target);
+      const element = saved && { ...saved.element };
+      if (element) delete element.lock;
+      include(edit.lightKind + ' ' + target, saved && { ...saved, element });
+      include(edit.lightKind + ' in the scene', scene.hierarchy.elements.find(e => lightKindOf(e) === edit.lightKind)?.id);
+      include('light portrait layout', Boolean(scene.layouts.portrait));
+      affected.add(target);
+      for (const entry of [saved, edit.light]) {
+        if (!entry) continue;
+        if (!entry.parent) include('root draw order', scene.hierarchy.roots);
+        else {
+          ancestors.add(entry.parent);
+          const carrier = elements.get(entry.parent);
+          include('carrier ' + entry.parent, {
+            children: carrier && 'children' in carrier ? carrier.children : undefined,
+            lit: carrier?.kind === 'prop' ? carrier.lit : undefined,
+            placements: [scene.layouts.landscape.placements[entry.parent], scene.layouts.portrait?.placements[entry.parent]],
+          });
+        }
+      }
+      break;
+    }
+    case 'SetLightShadows':
+      for (const { id } of edit.pieces) {
+        const piece = elements.get(id);
+        affected.add(id);
+        include('shadow choice on ' + id, piece && {
+          ...piece, lock: undefined, landscapePicture: 'variantId' in piece ? piece.variantId : undefined,
+          portraitPicture: scene.layouts.portrait?.pictures?.[id],
+          lookPictures: (scene.looks ?? []).flatMap(l => l.pictures?.[id] || l.portraitPictures?.[id]
+            ? [[l.id, l.pictures?.[id], l.portraitPictures?.[id]]] : []).sort(),
+        });
+      }
+      break;
+    case 'SetSceneGround':
+      affected.add(target);
+      include(edit.layout + ' ground', scene.layouts[edit.layout]?.ground);
+      include(edit.layout + ' ground layout', scene.layouts[edit.layout]?.size);
+      break;
     case 'MoveElement':
     case 'ResizeElement':
     case 'SetVisibility':
@@ -894,6 +989,7 @@ function projection(scene: BuiltScene, { target, edit }: Operation): Expected {
       const known = new Map(current.map(n => [n.element.id, n]));
       const assets = new Set<string>();
       include('prop portrait layout', Boolean(scene.layouts.portrait));
+      if (entries.some(n => isLamp(n.element))) include('lamp in the scene', scene.hierarchy.elements.find(isLamp)?.id);
       for (const { element, parent } of entries) {
         affected.add(element.id);
         const node = known.get(element.id);
@@ -963,6 +1059,9 @@ export function inverseFor(before: BuiltScene, command: Operation) {
 // Read only the fields the command would have saved for undo. In particular,
 // partial resizes and effect adjustments leave the other fields untouched.
 function previousValue(scene: BuiltScene, { target, edit }: Pick<EditCommand, 'target' | 'edit'>): Edit | undefined {
+  if (edit.type === 'SetSceneLight') return { ...edit, light: readSceneLight(scene, target) };
+  if (edit.type === 'SetLightShadows') return readLightShadows(scene, edit);
+  if (edit.type === 'SetSceneGround') return { ...edit, ground: scene.layouts[edit.layout]?.ground ?? null };
   if (edit.type === 'SetPiecePictures') {
     const prior = edit.pictures.map(p => readPicture(scene, p));
     const variants = referencedVariants(scene, edit.dropVariants ?? []);

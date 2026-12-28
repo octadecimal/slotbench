@@ -4,7 +4,7 @@ import { contains, Region, type Dimensions, type Point } from '../contracts/inde
 import { coveragePicture, pixelAt, symbolImage, type Clip, type Matrix as SceneMatrix } from '../scene/index.ts';
 import { layerPath, type View } from './views.ts';
 
-export { conceptView, sceneView, type View } from './views.ts';
+export { conceptView, prepareSceneView, sceneView, type View } from './views.ts';
 
 export type RenderOptions = {
   crop?: Region;

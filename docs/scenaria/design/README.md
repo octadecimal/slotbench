@@ -31,6 +31,19 @@ with props until
 [Slice 8 of the layers plan](../../plans/concept-layers.md#slice-8-build-scenes-from-the-concept)
 merges.
 
+## Scene lighting demo
+
+Scene lighting is optional in the local lighting demo. Add a lamp or sun from
+the Layers panel, then choose which pieces take their shadows from it. A prop
+can carry the lamp. A standalone lamp moves on the canvas, and the sun turns
+with the Direction dial. Select Background to adjust the ground line and
+flatness. Each drag makes one undoable edit.
+
+After building Scenaria, run `node --import tsx tests/whole-game-preview.ts 4326 --scene-lighting`
+from `apps/scenaria` to open a temporary demo. See the
+[lighting measurement instructions](../../../apps/scenaria/hosted/README.md#whole-game-scene-format-rollout)
+for the separate phone performance check.
+
 ## First milestone
 
 **D8 · Complete one creative loop.** Start from a prompt, generate a real

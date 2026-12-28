@@ -4,7 +4,7 @@ import type {
   ReelGrid,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { around, boxThrough, identity, relative } from "./matrix.ts";
-import type { Scene, SceneElement } from "./read-scene.ts";
+import type { SceneLayout, SceneElement } from "./read-scene.ts";
 
 /** What an element is at rest, in its own coordinates. */
 export interface RestBox {
@@ -15,7 +15,7 @@ export interface RestBox {
 }
 
 /** Measures every element of a scene, by id, from `drawScene`'s transforms and sprites. */
-export function restBoxes(scene: Scene): ReadonlyMap<string, RestBox> {
+export function restBoxes(scene: SceneLayout): ReadonlyMap<string, RestBox> {
   const measured = new Map<string, { own: Box; toScene: Matrix }>();
   const { columns, rows } = scene.grid;
 
