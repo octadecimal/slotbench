@@ -58,7 +58,7 @@ A folder holds everything about one game, in the form that Pocket Lines has: `ga
 - **A symbol fills 90% of its strip's width or 84% of its row's height,** whichever comes first, with its own proportions. The list can make one larger or smaller. Taller ones touched each other in the trial.
 - **Shadows keep the pieces on the ground.** A piece and the pose for a win can each bring a shadow picture. The command draws a soft one under each symbol.
 - **The buttons and readouts** are Pocket Lines' own plain pictures. In landscape they stand in one row under the reels, and in upright in two rows under the board, inside the safe area. Places for them in the list can come later.
-- **On a win** the figure changes to its cheering pose if the list has one, and back. **On `feature`** a plate with large words over the reels says that it is a special win, with a sound of its own, until the end of the round. From [Slice 7 of the format plan](shared-scene-format.md#slice-7-switch-to-the-bonus-look) on, the scene also goes to its second look and back at the end of the round. The second look uses the second pictures that the list names: a background, and from that slice on also a frame and pieces. If the list names none at all, it is a tint.
+- **On a win** the figure changes to its cheering pose if the list has one, and back. **On `feature`** a plate with large words beside the reels says that it is a special win, with a sound of its own, until the end of the round. From [Slice 7 of the format plan](shared-scene-format.md#slice-7-switch-to-the-bonus-look) on, the scene also goes to its second look and back at the end of the round. The second look uses the second pictures that the list names: a background, and from that slice on also a frame and pieces. If the list names none at all, it is a tint.
 - **Before the first round** the reels show the scene's grid at rest, never an empty board. The command writes a grid without a win, with each of the six symbols at least once.
 
 ## What can start together
@@ -67,6 +67,7 @@ A folder holds everything about one game, in the form that Pocket Lines has: `ga
 - **After Slice 1:** Slice 3, which makes the folder and needs nothing of the engine. The form of the list is merged (#854).
 - **After Slices 2 and 3, and Slice 6 of the format plan,** which brings the symbols as pictures: Slice 3a, which plays the folder.
 - **Then the first play:** Slice 4. It waits neither for the second look nor for the symbols that go by in a spin.
+- **After the first play:** Slice 4a, on top of Slice 8 of the format plan.
 - **Right after it:** Slices 7 and 8 of the format plan. The real game gets each of them when its preview starts again. Slice 7 there needs only Slice 3a and Slice 8 only Slice 6 there, so they go first if Slice 4 has to wait for its pictures.
 - **In a row, with one builder:** Slice 5a of the format plan, Slice 3, Slice 6 of the format plan, Slices 2, 3a and 4, then Slices 7 and 8 of the format plan.
 - Slices 6 to 8 of the format plan change little in the same client. The later one rebases.
@@ -156,6 +157,23 @@ A folder holds everything about one game, in the form that Pocket Lines has: `ga
 - **The pull request merges on green, and the owner plays from the preview** when it suits them: it starts on their phone, can be played with a thumb and runs smoothly. What they find becomes a small pull request of its own.
 
 **Verify** Fifty rounds in a row in the browser, with every picture loaded and no error. A win, a loss and a `feature`, each in landscape and upright, and a turn of the screen in a spin. At ten moments of a spin and at rest, the four measures hold, against the marked inner edge. Reloading in the middle of a round ends it with the same result. Captures at 390 pixels wide go to the coordinator, who judges whether dark symbols stand out from their reels. The report says how large the pictures are together and how long the first start takes.
+
+### Slice 4a: See what won
+
+- **Status:** authorized on Dec 28, 2026
+- **Merge:** on green
+- **Depends on:** Slice 4, shared-scene-format/8
+- **Touches:** `apps/mechanaria/client/**`, `libs/mechanaria/modules/win-highlight/**`, `libs/mechanaria/groups/win-presentation/**`, `libs/mechanaria/games/sample-six/**`, `docs/plans/mechanaria-play-a-game.md`
+
+**Outcome** During a win a player sees every winning symbol, and which ones they are, until the win has been counted. **Changes for members** In the demo, the gold boxes stay until the end of the round.
+
+The first play showed two faults: the sign for a special win covers the middle row, and the gold boxes are gone before the amount is counted.
+
+- **The sign covers no symbol.** The command looks for its place above the opening and below it, and takes the one in which the sign becomes larger. It keeps clear of the logo, the pieces with all their poses, and the buttons and readouts. Only the frame and the background may lie behind it. If neither place is large enough to read it, the command warns with the layout.
+- **The gold boxes stay.** The wins are marked one after another as before. Then all winning cells stay marked together through the count and the cheer, until the round is completed. A round takes as long as before.
+- A turn of the screen, a reload and a jump in that time show the boxes again. A stop, the next spin and a round without a win show none.
+
+**Verify** In the browser at 640 × 360, 1280 × 720, 390 × 664, 390 × 844 and 360 × 640, no pixel of the sign lies over the opening, the logo, a piece, a pose, a button or a readout, and its words are readable. A round with one line, with several lines, with a special win and with both keeps the boxes until its end, also after a turn and a reload in the count. All event times equal those before. Pictures of Sample Six and Pocket Lines before and after.
 
 ## Later
 
