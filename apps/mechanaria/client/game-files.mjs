@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { check, mustPass } from "mechanaria-engine-core/contract";
 import { assetManifestSchema } from "mechanaria-engine-core/systems/frontend/assets";
 import { readGameFolder } from "mechanaria-game-folder";
+import { checkFrontend } from "./src/check-frontend.ts";
 
 const pocket = dirname(
   fileURLToPath(import.meta.resolve("mechanaria-pocket-lines/game.json")),
@@ -70,6 +71,15 @@ async function builtFiles(out) {
 
 export async function gameFiles({ folder, preview }) {
   const opened = preview ? undefined : await readGameFolder(folder ?? pocket);
+  if (opened) {
+    const { errors } = checkFrontend(opened);
+    if (errors.length)
+      throw new Error(
+        errors
+          .map(({ at, message }) => `game.json ${at}: ${message}`)
+          .join("\n"),
+      );
+  }
   return {
     name: "mechanaria-game-files",
     async configureServer(server) {
