@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { constants, existsSync } from 'node:fs';
 import { access, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
@@ -28,6 +29,28 @@ const event = z.discriminatedUnion('event', [
   }) }),
 ]);
 
+type Phase = 'version' | 'allowance' | 'answer' | 'cleanup';
+type End = 'exited' | 'killed' | 'never_started' | 'unknown';
+
+export interface SubscriptionTrace {
+  phase: Phase;
+  started: string;
+  milliseconds: number;
+  ended: End;
+  exitCode: number | null;
+  error: string | null;
+  inputSha256?: string;
+}
+
+const agentInstructions = `---
+name: scenaria-plan
+description: Propose structured artwork fields for a slot game.
+excludeDefaultComponents: true
+tools: []
+---
+${rules}
+`;
+
 function running(pid: number) {
   try {
     process.kill(pid, 0);
@@ -40,18 +63,23 @@ function running(pid: number) {
 
 async function stopTree(pid: number) {
   if (!windows) {
-    try { process.kill(-pid, 'SIGKILL'); }
+    try {
+      process.kill(-pid, 'SIGKILL');
+      return true;
+    }
     catch (error) {
       if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) throw error;
+      return false;
     }
-    return;
   }
-  if (!running(pid)) return;
+  if (!running(pid)) return false;
   try {
     await exec(join(process.env.SystemRoot ?? 'C:/Windows', 'System32/taskkill.exe'),
       ['/pid', String(pid), '/t', '/f'], { ...safeOptions, timeout: 2500 });
+    return true;
   } catch {
     if (running(pid)) throw new PlanningError('cleanup');
+    return false;
   }
 }
 
@@ -62,20 +90,46 @@ export function subscriptionPlanSource(options: {
   model: string;
   journal: string;
   account?: string;
+  commandTimeoutMs?: number;
+  report?: (trace: SubscriptionTrace) => void;
 }): PlanSources['subscription'] & { recover(): Promise<void> } {
-  const { command, commandArgs = [], enabled, model, journal, account = homedir() } = options;
+  const { command, commandArgs = [], enabled, model, journal, account = homedir(),
+    commandTimeoutMs = 15_000, report } = options;
   const store = join(account, '.gemini/antigravity-cli');
   const installed = () => isAbsolute(command) && (!windows || command.toLowerCase().endsWith('.exe'))
     && existsSync(command);
-  function call(args: string[], cwd: string, signal: AbortSignal) {
-    return exec(command, [...commandArgs, ...args], { ...safeOptions, cwd, signal, timeout: 15_000, maxBuffer: 512 * 1024 });
+  function record(phase: Phase, since: number, ended: End, exitCode: number | null, error: string | null, inputSha256?: string) {
+    report?.({
+      phase, started: new Date(since).toISOString(), milliseconds: Date.now() - since,
+      ended, exitCode, error, ...(inputSha256 && { inputSha256 }),
+    });
+  }
+
+  async function call(phase: Phase, args: string[], cwd: string, signal: AbortSignal) {
+    const since = Date.now();
+    try {
+      const result = await exec(command, [...commandArgs, ...args], {
+        ...safeOptions, cwd, signal, timeout: commandTimeoutMs, maxBuffer: 512 * 1024,
+      });
+      record(phase, since, 'exited', 0, null);
+      return result;
+    } catch (error) {
+      const code = error instanceof Error && 'code' in error ? error.code : null;
+      const killed = signal.aborted || error instanceof Error && 'killed' in error && error.killed === true;
+      const missing = code === 'ENOENT' || code === 'EACCES';
+      const ended = killed ? 'killed' : missing ? 'never_started' : typeof code === 'number' ? 'exited' : 'unknown';
+      record(phase, since, ended, typeof code === 'number' ? code : null,
+        killed ? 'Command timed out' : missing ? 'Could not start command' : 'Command failed');
+      if (killed) throw new PlanningError('timeout');
+      throw new PlanningError(phase === 'allowance' && !missing ? 'signed_out' : missing ? 'missing' : 'failed');
+    }
   }
 
   async function clean(folder: string, id: string) {
     try {
       const database = join(store, 'conversations', id + '.db');
       if (existsSync(database)) {
-        await call(['conversations', 'clean', '--yes', id], folder, AbortSignal.timeout(6000));
+        await call('cleanup', ['conversations', 'clean', '--yes', id], folder, AbortSignal.timeout(6000));
         if (existsSync(database)) throw new PlanningError('cleanup');
       }
       await rm(join(store, 'brain', id), { recursive: true, force: true });
@@ -103,14 +157,7 @@ export function subscriptionPlanSource(options: {
     }
     const agents = join(folder, '.agents');
     await mkdir(join(agents, 'agents'), { recursive: true });
-    await writeFile(join(agents, 'agents/scenaria-plan.md'), `---
-name: scenaria-plan
-description: Propose structured artwork fields for a slot game.
-excludeDefaultComponents: true
-tools: []
----
-${rules}
-`);
+    await writeFile(join(agents, 'agents/scenaria-plan.md'), agentInstructions);
     for (const kind of ['plugins', 'skills']) {
       const names = new Set<string>();
       for (const config of ['.gemini/config', '.agents']) {
@@ -123,17 +170,9 @@ ${rules}
   }
 
   async function checkAllowance(folder: string, signal: AbortSignal) {
-    const version = await call(['--version'], folder, signal);
+    const version = await call('version', ['--version'], folder, signal);
     if (version.stdout.trim() !== '1.6.4') throw new PlanningError('disabled');
-    let usage: string;
-    try {
-      usage = (await call(['usage', '--json'], folder, signal)).stdout;
-    } catch (error) {
-      if (signal.aborted || error instanceof Error && 'killed' in error && error.killed === true) {
-        throw new PlanningError('timeout');
-      }
-      throw new PlanningError('signed_out');
-    }
+    const usage = (await call('allowance', ['usage', '--json'], folder, signal)).stdout;
     const parsed = quota.safeParse(JSON.parse(usage));
     if (!parsed.success) throw new PlanningError('signed_out');
     const prefix = model.startsWith('gemini-') ? 'gemini-' : '3p-';
@@ -143,12 +182,16 @@ ${rules}
   }
 
   async function askInFolder(data: string, folder: string, signal: AbortSignal) {
-    const child = spawn(command, [
+    const since = Date.now();
+    const args = [
       ...commandArgs, '--no-server', '--disable-slash-commands', '--mode', 'plan', '--sandbox',
       '--agent', 'scenaria-plan', '--model', model, '--settings', '{"useG1Credits":false}',
       '--input-format', 'stream-json', '--output-format', 'stream-json',
       '--log-file', devNull,
-    ], { ...safeOptions, cwd: folder, stdio: ['pipe', 'pipe', 'ignore'], detached: !windows });
+    ];
+    const input = JSON.stringify({ event: 'user', message: { content: data } }) + '\n';
+    const inputSha256 = createHash('sha256').update(JSON.stringify({ args, agentInstructions, input })).digest('hex');
+    const child = spawn(command, args, { ...safeOptions, cwd: folder, stdio: ['pipe', 'pipe', 'ignore'], detached: !windows });
     let id: string | undefined;
     let size = 0;
     const bounded = new Transform({
@@ -165,6 +208,7 @@ ${rules}
     const interrupt = () => bounded.destroy(new PlanningError('timeout'));
     signal.addEventListener('abort', interrupt, { once: true });
     const closed = new Promise<void>(resolve => { child.once('close', () => resolve()); });
+    let failure: string | null = null;
     try {
       signal.throwIfAborted();
       for await (const line of lines) {
@@ -178,7 +222,7 @@ ${rules}
           await writeFile(join(journal, candidate), String(process.pid), { flag: 'wx', mode: 0o600, flush: true });
           id = candidate;
           signal.throwIfAborted();
-          child.stdin.write(JSON.stringify({ event: 'user', message: { content: data } }) + '\n');
+          child.stdin.write(input);
           continue;
         }
         if (parsed.data.result.status !== 'SUCCESS') {
@@ -190,16 +234,27 @@ ${rules}
         if (id) return parsed.data.result.response ?? '';
       }
       throw new PlanningError('failed');
+    } catch (error) {
+      failure = error instanceof PlanningError ? error.code : 'Command failed';
+      throw error;
     } finally {
       signal.removeEventListener('abort', interrupt);
       lines.close();
       child.stdout.destroy();
-      if (child.pid) await stopTree(child.pid);
-      child.stdin.destroy();
-      await Promise.race([closed, new Promise<void>(resolve => {
-        const timer = setTimeout(resolve, 2000);
-        timer.unref();
-      })]);
+      const wasRunning = child.exitCode === null && child.signalCode === null;
+      let killed = false;
+      try {
+        if (child.pid) killed = await stopTree(child.pid);
+        child.stdin.destroy();
+        await Promise.race([closed, new Promise<void>(resolve => {
+          const timer = setTimeout(resolve, 2000);
+          timer.unref();
+        })]);
+      } finally {
+        const ended = !child.pid ? 'never_started' : killed && wasRunning ? 'killed'
+          : child.exitCode !== null || child.signalCode ? 'exited' : 'unknown';
+        record('answer', since, ended, child.exitCode, failure, inputSha256);
+      }
       if (id) await clean(folder, id);
     }
   }
@@ -218,7 +273,10 @@ ${rules}
     },
     async ask(data, signal) {
       if (!enabled) throw new PlanningError('disabled');
-      if (!installed() || !(await lstat(command)).isFile()) throw new PlanningError('missing');
+      if (!installed() || !(await lstat(command)).isFile()) {
+        record('version', Date.now(), 'never_started', null, 'Could not start command');
+        throw new PlanningError('missing');
+      }
       await access(command, constants.X_OK);
       const folder = await mkdtemp(join(await realpath(tmpdir()), 'scenaria-plan-'));
       try {

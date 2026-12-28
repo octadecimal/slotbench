@@ -12,10 +12,10 @@ import { fileURLToPath } from 'node:url';
 import { hash } from '@node-rs/argon2';
 import { z } from 'zod';
 import { GamePlan } from '../../../libs/scenaria/contracts/tries.ts';
-import { IdeaRequest, readProposal } from '../../../libs/scenaria/planning/idea.ts';
+import { ideaData, IdeaRequest, readProposal } from '../../../libs/scenaria/planning/idea.ts';
 import { openRouterPlanSource } from '../../../libs/scenaria/planning/openrouter.ts';
 import { ideaPlanner, type PlanSources } from '../../../libs/scenaria/planning/service.ts';
-import { subscriptionPlanSource } from '../../../libs/scenaria/planning/subscription.ts';
+import { subscriptionPlanSource, type SubscriptionTrace } from '../../../libs/scenaria/planning/subscription.ts';
 import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { insertAccount } from '../../../libs/scenaria/projects/index.ts';
 import 'tsx/esm';
@@ -234,4 +234,38 @@ void test('subscription uses a private workspace, sends after journaling, and cl
   for (const pid of pids) assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
   assert.deepEqual(await readdir(journal), []);
   assert.deepEqual(await readdir(store), [before + '.db']);
+});
+
+void test('a killed allowance probe reports a timeout and safe process diagnostics', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'scenaria-probe-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const commandArgs = [fileURLToPath(new URL('./fixtures/plan-cli.mjs', import.meta.url)), directory];
+  const trace: SubscriptionTrace[] = [];
+  const settings = {
+    command: process.execPath, commandArgs, enabled: true, model: 'gemini-test',
+    account: directory, journal: join(directory, 'notes'), commandTimeoutMs: 750,
+    report: (entry: SubscriptionTrace) => { trace.push(entry); },
+  };
+  const source = subscriptionPlanSource(settings);
+  const data = ideaData(IdeaRequest.parse(initial), false);
+  await writeFile(join(directory, 'reply'), JSON.stringify(proposal));
+  for (const [marker, message, phase, ended, exitCode] of [
+    ['slow-probe', 'timeout', 'allowance', 'killed', null],
+    ['signed-out', 'signed_out', 'allowance', 'exited', 1],
+    ['exit-before-init', 'failed', 'answer', 'exited', 7],
+    ['cleanup-fails', 'cleanup', 'cleanup', 'exited', 9],
+  ] as const) {
+    const path = join(directory, marker);
+    await writeFile(path, '');
+    await assert.rejects(source.ask(data, signal), { message });
+    await rm(path);
+    const last = trace.at(-1);
+    assert.ok(last?.error);
+    assert.deepEqual([last.phase, last.ended, last.exitCode], [phase, ended, exitCode]);
+    assert.ok(Number.isFinite(Date.parse(last.started)) && last.milliseconds >= 0);
+  }
+  const absent = subscriptionPlanSource({ ...settings, command: join(directory, 'missing.exe') });
+  await assert.rejects(absent.ask(data, signal), { message: 'missing' });
+  assert.equal(trace.at(-1)?.ended, 'never_started');
+  assert.match(trace.find(({ phase }) => phase === 'answer')?.inputSha256 ?? '', /^[a-f0-9]{64}$/);
 });

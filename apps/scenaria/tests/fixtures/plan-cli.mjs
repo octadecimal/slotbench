@@ -13,12 +13,14 @@ const unrelated = '22222222-2222-4222-8222-222222222222';
 if (args[0] === '--version') {
   console.log('1.6.4');
 } else if (args[0] === 'usage') {
+  if (existsSync(join(directory, 'slow-probe'))) await new Promise(resolve => setTimeout(resolve, 5000));
   if (existsSync(join(directory, 'signed-out'))) process.exit(1);
   console.log(JSON.stringify({ command: { data: { groups: [
     { buckets: [{ id: 'gemini-weekly', remaining_fraction: existsSync(join(directory, 'exhausted')) ? 0 : 0.5 }] },
   ] } } }));
 } else if (args[0] === 'conversations') {
   assert.deepEqual(args, ['conversations', 'clean', '--yes', owned]);
+  if (existsSync(join(directory, 'cleanup-fails'))) process.exit(9);
   await rm(join(store, owned + '.db'));
 } else {
   assert.equal(Object.keys(process.env).some(name => name.startsWith('SCENARIA_')), false);
@@ -27,6 +29,7 @@ if (args[0] === '--version') {
   assert.equal(process.cwd().startsWith(directory), false);
   const agent = await readFile('.agents/agents/scenaria-plan.md', 'utf8');
   assert.match(agent, /tools: \[\]/);
+  if (existsSync(join(directory, 'exit-before-init'))) process.exit(7);
   await mkdir(store, { recursive: true });
   if (!existsSync(join(store, unrelated + '.db'))) await writeFile(join(store, unrelated + '.db'), 'untouched');
   await writeFile(join(store, owned + '.db'), '');
