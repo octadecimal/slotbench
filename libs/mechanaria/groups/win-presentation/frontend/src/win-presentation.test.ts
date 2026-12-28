@@ -314,11 +314,7 @@ describe("a round", () => {
       ]),
     );
     await pass();
-    expect(seen.marked).toEqual([
-      "",
-      "0,0 1,0 2,0 3,0",
-      "",
-    ]);
+    expect(seen.marked).toEqual(["", "0,0 1,0 2,0 3,0", ""]);
     expect(seen.amount.at(-1)).toBe("$4.00");
     expect(read("shown.win")).toBe("400");
   });

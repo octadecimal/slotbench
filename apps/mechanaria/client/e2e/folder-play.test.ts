@@ -8,6 +8,7 @@ import { verifyArchive } from "@emotiona/consumer";
 import { expect, test } from "@playwright/test";
 import { BuiltScene } from "@slotbench/scene";
 import { fitScene } from "mechanaria-engine-frontend/scene";
+import { checkRecordedRound } from "mechanaria-engine-core/wire";
 import sharp from "sharp";
 import { createServer as vite } from "vite";
 import { copyGame, session } from "./game-folder.ts";
@@ -850,16 +851,14 @@ test("Sample Six places special-win clear of every forbidden area at all five si
                 fit.x +
                 (layout.safeArea.x +
                   reelArea.position.x +
-                  (scene.grid.opening.x -
-                    scene.layouts.landscape.safeArea.x) *
+                  (scene.grid.opening.x - scene.layouts.landscape.safeArea.x) *
                     reelArea.scaleX) *
                   fit.scale,
               y:
                 fit.y +
                 (layout.safeArea.y +
                   reelArea.position.y +
-                  (scene.grid.opening.y -
-                    scene.layouts.landscape.safeArea.y) *
+                  (scene.grid.opening.y - scene.layouts.landscape.safeArea.y) *
                     reelArea.scaleY) *
                   fit.scale,
               width: scene.grid.opening.width * reelArea.scaleX * fit.scale,
@@ -896,7 +895,8 @@ test("Sample Six places special-win clear of every forbidden area at all five si
         return { ...box, mask };
       };
       const sign = await boxAndMask("special-win");
-      const second = scene.looks?.[0]?.portraitPictures ?? scene.looks?.[0]?.pictures ?? {};
+      const second =
+        scene.looks?.[0]?.portraitPictures ?? scene.looks?.[0]?.pictures ?? {};
       const secondLand = scene.looks?.[0]?.pictures ?? {};
       const secondId = (id: string) =>
         mode === "portrait" ? second[id] : secondLand[id];
@@ -975,15 +975,17 @@ test("Sample Six places special-win clear of every forbidden area at all five si
             overlapPixels++;
           }
         }
-        expect(
-          overlapPixels,
-          `${viewport.width}x${viewport.height}`,
-        ).toBe(0);
+        expect(overlapPixels, `${viewport.width}x${viewport.height}`).toBe(0);
       }
       // Also confirm the sign plate is visibly drawn on screen at its box.
-      const shot = await page
-        .locator("canvas")
-        .screenshot({ clip: { x: Math.round(sign.x), y: Math.round(sign.y), width: Math.round(sign.width), height: Math.round(sign.height) } });
+      const shot = await page.locator("canvas").screenshot({
+        clip: {
+          x: Math.round(sign.x),
+          y: Math.round(sign.y),
+          width: Math.round(sign.width),
+          height: Math.round(sign.height),
+        },
+      });
       const { data, info } = await sharp(shot)
         .raw()
         .toBuffer({ resolveWithObject: true });
@@ -1009,21 +1011,23 @@ test("Sample Six and Pocket Lines keep all winning gold boxes through count, tur
   );
   if (!checked.ok || checked.archive.kind !== "run-package")
     throw new Error("Sample Six has no usable archive");
+  const rounds = checked.archive.rounds.flatMap((rd) => {
+    const res = checkRecordedRound(rd);
+    return res.ok ? [res.value] : [];
+  });
   const pick = (wantLines: (n: number) => boolean, wantFeature: number) =>
-    checked.archive.kind === "run-package"
-      ? checked.archive.rounds.find((rd) => {
-          const ev = rd.events.find(
-            (e) => e.payload.kind === "win-rules-evaluated",
-          );
-          if (!ev || ev.payload.kind !== "win-rules-evaluated") return false;
-          const acc = ev.payload.candidates.filter(
-            (c) => c.disposition === "accepted",
-          );
-          const lines = acc.filter((c) => c.ruleId !== "feature").length;
-          const feat = acc.filter((c) => c.ruleId === "feature").length;
-          return wantLines(lines) && feat === wantFeature;
-        })
-      : undefined;
+    rounds.find((rd) => {
+      const ev = rd.events.find(
+        (e) => e.payload.kind === "win-rules-evaluated",
+      );
+      if (!ev || ev.payload.kind !== "win-rules-evaluated") return false;
+      const acc = ev.payload.candidates.filter(
+        (c) => c.disposition === "accepted",
+      );
+      const lines = acc.filter((c) => c.ruleId !== "feature").length;
+      const feat = acc.filter((c) => c.ruleId === "feature").length;
+      return wantLines(lines) && feat === wantFeature;
+    });
   const cases = [
     ["one-line", pick((n) => n === 1, 0)],
     ["several-lines", pick((n) => n >= 2, 0)],
@@ -1091,16 +1095,14 @@ test("Sample Six and Pocket Lines keep all winning gold boxes through count, tur
                 fit.x +
                 (layout.safeArea.x +
                   reelArea.position.x +
-                  (scene.grid.opening.x -
-                    scene.layouts.landscape.safeArea.x) *
+                  (scene.grid.opening.x - scene.layouts.landscape.safeArea.x) *
                     reelArea.scaleX) *
                   fit.scale,
               y:
                 fit.y +
                 (layout.safeArea.y +
                   reelArea.position.y +
-                  (scene.grid.opening.y -
-                    scene.layouts.landscape.safeArea.y) *
+                  (scene.grid.opening.y - scene.layouts.landscape.safeArea.y) *
                     reelArea.scaleY) *
                   fit.scale,
               width: scene.grid.opening.width * reelArea.scaleX * fit.scale,
@@ -1246,7 +1248,11 @@ test("Sample Six and Pocket Lines keep all winning gold boxes through count, tur
       await page.clock.runFor(100);
     }
     const layout = pocketScene.layouts.landscape;
-    const fit = fitScene({ width: 640, height: 360 }, layout.size, layout.safeArea);
+    const fit = fitScene(
+      { width: 640, height: 360 },
+      layout.size,
+      layout.safeArea,
+    );
     const open = {
       x: fit.x + pocketScene.grid.opening.x * fit.scale,
       y: fit.y + pocketScene.grid.opening.y * fit.scale,

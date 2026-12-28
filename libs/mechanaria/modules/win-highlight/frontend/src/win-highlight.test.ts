@@ -268,7 +268,12 @@ describe("hold and replay", () => {
   it("replays mark, hold, and clear without events or sounds, and restores on remember", () => {
     const { marked, running, heard, started } = open();
     const restore = running.replay!.remember();
-    running.replay!.apply("mark", { positions: [[0, 0], [1, 1]] });
+    running.replay!.apply("mark", {
+      positions: [
+        [0, 0],
+        [1, 1],
+      ],
+    });
     expect(marked()).toEqual([]);
     running.replay!.apply("hold", {});
     expect(marked()).toEqual([

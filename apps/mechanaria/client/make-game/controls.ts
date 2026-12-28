@@ -362,10 +362,7 @@ export function placeSpecialWin(
       let bestLeft = 0;
       let bestDist = Infinity;
       for (const { start, end } of intervals) {
-        if (
-          centeredLeft >= start - 1e-8 &&
-          centeredLeft + visW <= end + 1e-8
-        ) {
+        if (centeredLeft >= start - 1e-8 && centeredLeft + visW <= end + 1e-8) {
           bestLeft = centeredLeft;
           bestDist = 0;
           break;

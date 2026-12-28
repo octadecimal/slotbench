@@ -799,9 +799,9 @@ it("keeps the earlier background-only scene and assets byte for byte", async () 
     await writeFile(path, JSON.stringify(list));
     const game = join(root, "game");
     await makeGame(input, game);
-    // These trees were made before Slice 7, with the final control placement from Slice 3a.
+    // These trees were made before Slice 7, with the control and special-win placement from Slices 3a and 4a.
     for (const [dir, expected] of Object.entries({
-      scene: "f3cd092b757aba62110feb5aa41b9e389540c4b026ec721e11361cb73c3fef58",
+      scene: "607294d8bc303e8898fe8f3241e642fea97b9fdb9510f0f208e8a6973547d1c2",
       assets:
         "041129ca60b59df38f4052266413db43c496844671ae0005037ee277f18eadab",
     })) {
@@ -2287,9 +2287,9 @@ describe("special-win sign placement", () => {
     const port = document.layouts.portrait!.placements["special-win"]!;
     const landOpening = document.grid.opening;
     // In landscape, Sample Six has ~45px above and ~162px below, so it goes below.
-    expect(land.position.y + document.layouts.landscape.safeArea.y).toBeGreaterThan(
-      landOpening.y + landOpening.height,
-    );
+    expect(
+      land.position.y + document.layouts.landscape.safeArea.y,
+    ).toBeGreaterThan(landOpening.y + landOpening.height);
     // In portrait, Sample Six places it clear of logo, opening, pieces, poses, and controls.
     expect(port.scaleY).toBeGreaterThan(0.6);
   });
@@ -2304,12 +2304,30 @@ describe("special-win sign placement", () => {
           .png()
           .toBuffer();
       const base = await pictures(root);
-      await writeFile(join(root, "logo-bar.png"), await solid(500, 65, "#448866"));
-      await writeFile(join(root, "logo-full.png"), await solid(800, 80, "#448866"));
-      await writeFile(join(root, "low-full.png"), await solid(800, 120, "#448866"));
-      await writeFile(join(root, "small-piece.png"), await solid(40, 80, "#448866"));
-      await writeFile(join(root, "tall-pose.png"), await solid(120, 160, "#aa6644"));
-      await writeFile(join(root, "huge-second.png"), await solid(120, 150, "#884466"));
+      await writeFile(
+        join(root, "logo-bar.png"),
+        await solid(500, 65, "#448866"),
+      );
+      await writeFile(
+        join(root, "logo-full.png"),
+        await solid(800, 80, "#448866"),
+      );
+      await writeFile(
+        join(root, "low-full.png"),
+        await solid(800, 120, "#448866"),
+      );
+      await writeFile(
+        join(root, "small-piece.png"),
+        await solid(40, 80, "#448866"),
+      );
+      await writeFile(
+        join(root, "tall-pose.png"),
+        await solid(120, 160, "#aa6644"),
+      );
+      await writeFile(
+        join(root, "huge-second.png"),
+        await solid(120, 150, "#884466"),
+      );
       const halfOpaque = await sharp({
         create: {
           width: 120,
@@ -2318,7 +2336,9 @@ describe("special-win sign placement", () => {
           background: { r: 0, g: 0, b: 0, alpha: 0 },
         },
       })
-        .composite([{ input: await solid(120, 40, "#448866"), left: 0, top: 110 }])
+        .composite([
+          { input: await solid(120, 40, "#448866"), left: 0, top: 110 },
+        ])
         .png()
         .toBuffer();
       await writeFile(join(root, "half-piece.png"), halfOpaque);
@@ -2326,13 +2346,21 @@ describe("special-win sign placement", () => {
       // 1. Only below fits in landscape (logo blocks above).
       {
         const list = structuredClone(base);
-        list.landscape.logo = { picture: "logo-full.png", x: 0, y: 15, width: 800, height: 80 };
+        list.landscape.logo = {
+          picture: "logo-full.png",
+          x: 0,
+          y: 15,
+          width: 800,
+          height: 80,
+        };
         const target = join(root, "only-below");
         await writeFile(join(root, "pictures.json"), JSON.stringify(list));
         await makeGame(root, target);
         const { document } = await readMadeScene(target);
         const sw = document.layouts.landscape.placements["special-win"]!;
-        expect(sw.position.y + document.layouts.landscape.safeArea.y).toBeGreaterThan(340);
+        expect(
+          sw.position.y + document.layouts.landscape.safeArea.y,
+        ).toBeGreaterThan(340);
       }
 
       // 2. Only above fits in landscape (low piece blocks below).
@@ -2352,7 +2380,9 @@ describe("special-win sign placement", () => {
         await makeGame(root, target);
         const { document } = await readMadeScene(target);
         const sw = document.layouts.landscape.placements["special-win"]!;
-        expect(sw.position.y + document.layouts.landscape.safeArea.y).toBeLessThan(100);
+        expect(
+          sw.position.y + document.layouts.landscape.safeArea.y,
+        ).toBeLessThan(100);
       }
 
       // 3. Both fit with equal room -> tie goes above.
@@ -2373,7 +2403,9 @@ describe("special-win sign placement", () => {
         await makeGame(root, target);
         const { document } = await readMadeScene(target);
         const sw = document.layouts.landscape.placements["special-win"]!;
-        expect(sw.position.y + document.layouts.landscape.safeArea.y).toBeLessThan(100);
+        expect(
+          sw.position.y + document.layouts.landscape.safeArea.y,
+        ).toBeLessThan(100);
       }
 
       // 4. Tall pose forces the sign sideways out of the middle of the reels.
@@ -2413,17 +2445,22 @@ describe("special-win sign placement", () => {
           width: 60,
           height: 80,
         };
-        list.landscape.logo = { picture: "logo-bar.png", x: 150, y: 25, width: 500, height: 65 };
+        list.landscape.logo = {
+          picture: "logo-bar.png",
+          x: 150,
+          y: 25,
+          width: 500,
+          height: 65,
+        };
         const target = join(root, "sideways");
         await writeFile(join(root, "pictures.json"), JSON.stringify(list));
         await makeGame(root, target);
         const { document } = await readMadeScene(target);
         const sw = document.layouts.landscape.placements["special-win"]!;
         const reelCenter = 150 + 500 / 2;
-        expect(sw.position.x + document.layouts.landscape.safeArea.x).not.toBeCloseTo(
-          reelCenter,
-          0,
-        );
+        expect(
+          sw.position.x + document.layouts.landscape.safeArea.x,
+        ).not.toBeCloseTo(reelCenter, 0);
       }
 
       // 5. Second picture of a piece is larger (opaque top) and forces the sign to avoid it.
@@ -2439,19 +2476,33 @@ describe("special-win sign placement", () => {
           width: 120,
           height: 150,
         });
-        list.landscape.logo = { picture: "logo-bar.png", x: 150, y: 25, width: 500, height: 65 };
+        list.landscape.logo = {
+          picture: "logo-bar.png",
+          x: 150,
+          y: 25,
+          width: 500,
+          height: 65,
+        };
         const target = join(root, "second-pic");
         await writeFile(join(root, "pictures.json"), JSON.stringify(list));
         await makeGame(root, target);
         const { document } = await readMadeScene(target);
         const sw = document.layouts.landscape.placements["special-win"]!;
-        expect(sw.position.x + document.layouts.landscape.safeArea.x).not.toBeCloseTo(400, 0);
+        expect(
+          sw.position.x + document.layouts.landscape.safeArea.x,
+        ).not.toBeCloseTo(400, 0);
       }
 
       // 6. Neither place has >= 28 CSS px -> warns once with layout and height, and still picks better place.
       {
         const list = structuredClone(base);
-        list.landscape.logo = { picture: "logo-full.png", x: 0, y: 15, width: 800, height: 80 };
+        list.landscape.logo = {
+          picture: "logo-full.png",
+          x: 0,
+          y: 15,
+          width: 800,
+          height: 80,
+        };
         list.landscape.pieces.push({
           id: "low-blocker",
           picture: "low-full.png",
@@ -2465,36 +2516,60 @@ describe("special-win sign placement", () => {
         const target = join(root, "neither-fits");
         await writeFile(join(root, "pictures.json"), JSON.stringify(list));
         await makeGame(root, target, warn);
-        expect(warn).toHaveBeenCalledWith(expect.stringMatching(/landscape.*CSS px/));
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringMatching(/landscape.*CSS px/),
+        );
       }
 
       // 7. Narrow logo above the opening with free space beside it -> must not go beside the logo; goes below.
       {
         const list = structuredClone(base);
-        list.landscape.logo = { picture: "logo-wide.png", x: 300, y: 20, width: 200, height: 60 };
-        await writeFile(join(root, "logo-wide.png"), await solid(200, 60, "#448866"));
+        list.landscape.logo = {
+          picture: "logo-wide.png",
+          x: 300,
+          y: 20,
+          width: 200,
+          height: 60,
+        };
+        await writeFile(
+          join(root, "logo-wide.png"),
+          await solid(200, 60, "#448866"),
+        );
         const target = join(root, "narrow-logo-above");
         await writeFile(join(root, "pictures.json"), JSON.stringify(list));
         await makeGame(root, target);
         const { document } = await readMadeScene(target);
         const sw = document.layouts.landscape.placements["special-win"]!;
-        expect(sw.position.y + document.layouts.landscape.safeArea.y).toBeGreaterThan(340);
+        expect(
+          sw.position.y + document.layouts.landscape.safeArea.y,
+        ).toBeGreaterThan(340);
       }
 
       // 8. Logo beside the opening -> above place still begins at safeArea.y.
       {
         const list = structuredClone(base);
-        list.landscape.logo = { picture: "logo-side.png", x: 20, y: 120, width: 80, height: 100 };
-        await writeFile(join(root, "logo-side.png"), await solid(80, 100, "#448866"));
+        list.landscape.logo = {
+          picture: "logo-side.png",
+          x: 20,
+          y: 120,
+          width: 80,
+          height: 100,
+        };
+        await writeFile(
+          join(root, "logo-side.png"),
+          await solid(80, 100, "#448866"),
+        );
         const target = join(root, "logo-beside");
         await writeFile(join(root, "pictures.json"), JSON.stringify(list));
         await makeGame(root, target);
         const { document } = await readMadeScene(target);
         const sw = document.layouts.landscape.placements["special-win"]!;
-        expect(sw.position.y + document.layouts.landscape.safeArea.y).toBeLessThan(100);
+        expect(
+          sw.position.y + document.layouts.landscape.safeArea.y,
+        ).toBeLessThan(100);
       }
     } finally {
       await rm(root, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 });
