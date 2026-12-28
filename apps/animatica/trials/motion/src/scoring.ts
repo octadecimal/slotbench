@@ -161,8 +161,10 @@ export function validateAndRepairClip(
       }
     }
 
+    const { loop: rawLoop, ...restParsed } = parsed;
     const baseObj: Record<string, unknown> = {
-      ...parsed,
+      ...restParsed,
+      ...(rawLoop !== null && rawLoop !== undefined ? { loop: rawLoop } : {}),
       kind: "movement",
       id: clipId,
       name: clipName,
@@ -671,6 +673,20 @@ export function scorePicturePairHint(
     hintRecall,
     hintUnmatched: predictedChanges.length - matchedPreds.size,
   };
+}
+
+export function requestWantsLoop(request: string): boolean {
+  if (/\bno\s+loop\b/i.test(request)) return false;
+  return /\bloop(?:ing)?\b/i.test(request);
+}
+
+export function extractCompactJson(raw: string): string | null {
+  const { text } = extractJsonCandidate(raw);
+  try {
+    return JSON.stringify(JSON.parse(text));
+  } catch {
+    return null;
+  }
 }
 
 export function scorePicturePairsTotal(

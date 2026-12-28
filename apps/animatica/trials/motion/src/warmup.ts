@@ -23,6 +23,7 @@ import {
   buildJointsPrompt,
   buildMoveSelectionPrompt,
   buildPairDiffPrompt,
+  summarizeDirectClipForPrompt,
 } from "./prompts.js";
 import {
   measureClipDifference,
@@ -45,6 +46,7 @@ import {
   pictureDiffJsonSchema,
 } from "./schemas.js";
 import {
+  extractCompactJson,
   scaleJointsFrom1000ToPixels,
   scoreJoints,
   validateAndRepairClip,
@@ -67,6 +69,7 @@ const { values } = parseArgs({
     "state-dir": { type: "string", required: true },
     "budget-minutes": { type: "string", default: "10" },
     "max-tasks": { type: "string" },
+    "only-generate": { type: "boolean", default: false },
     "no-start-server": { type: "boolean", default: false },
     "stop-file": { type: "string", default: DEFAULT_STOP_FILE },
     "stop-poll-ms": { type: "string", default: "2000" },
@@ -489,14 +492,15 @@ try {
   ) => {
     const clips: Movement[] = [];
     const tpsList: number[] = [];
+    const priorLines: string[] = [];
     let validCount = 0;
 
     for (let v = 0; v < 4; v++) {
       const taskId = `warmup:${modelId}:${way}:t${temp}:${reqId}:v${v}`;
       const prompt =
         way === "direct"
-          ? buildDirectGenerationPrompt(mascotSubj, reqText, v)
-          : buildMoveSelectionPrompt(mascotSubj, reqText, v);
+          ? buildDirectGenerationPrompt(mascotSubj, reqText, v, priorLines)
+          : buildMoveSelectionPrompt(mascotSubj, reqText, v, priorLines);
 
       const prev = existingById.get(taskId);
       let rawResponse = prev?.rawResponse ?? "";
@@ -557,6 +561,14 @@ try {
           if (valid && val.clip?.kind === "movement") {
             validCount++;
             clips.push(val.clip);
+            if (way === "direct") {
+              priorLines.push(
+                `v${v + 1}: ${summarizeDirectClipForPrompt(val.clip)}`,
+              );
+            } else {
+              const compact = extractCompactJson(r.content);
+              if (compact) priorLines.push(`v${v + 1}: ${compact}`);
+            }
           }
         } catch (err) {
           if (err instanceof CardStopError) {
@@ -585,6 +597,14 @@ try {
         if (prev.valid && val.valid && val.clip?.kind === "movement") {
           validCount++;
           clips.push(val.clip);
+          if (way === "direct") {
+            priorLines.push(
+              `v${v + 1}: ${summarizeDirectClipForPrompt(val.clip)}`,
+            );
+          } else {
+            const compact = extractCompactJson(rawResponse);
+            if (compact) priorLines.push(`v${v + 1}: ${compact}`);
+          }
         }
       }
     }
@@ -639,7 +659,11 @@ try {
   // Change request (outside fixed set)
   let changeValid = false;
   const chgTaskId = `warmup:${modelId}:change`;
-  if (!existingById.has(chgTaskId) && Date.now() < deadlineMs) {
+  if (
+    !values["only-generate"] &&
+    !existingById.has(chgTaskId) &&
+    Date.now() < deadlineMs
+  ) {
     const baseClip: Movement = {
       kind: "movement",
       id: "warmup-wag",
@@ -710,7 +734,11 @@ try {
   let jointsMeanNorm: number | null = null;
   let jointsMeanPx: number | null = null;
   const jointsTaskId = `warmup:${modelId}:joints`;
-  if (!existingById.has(jointsTaskId) && Date.now() < deadlineMs) {
+  if (
+    !values["only-generate"] &&
+    !existingById.has(jointsTaskId) &&
+    Date.now() < deadlineMs
+  ) {
     const jPrompt = buildJointsPrompt(mascotSubj);
     const jointsRes = await callChat({
       prompt: jPrompt,
@@ -779,7 +807,11 @@ try {
   // Picture pair (outside fixed set: mascot-before.webp vs mascot-after.webp)
   let pairValid = false;
   const pairTaskId = `warmup:${modelId}:pair`;
-  if (!existingById.has(pairTaskId) && Date.now() < deadlineMs) {
+  if (
+    !values["only-generate"] &&
+    !existingById.has(pairTaskId) &&
+    Date.now() < deadlineMs
+  ) {
     const mascotBeforePath = join(WARMUP_ASSETS_DIR, "mascot-before.webp");
     const mascotAfterPath = join(WARMUP_ASSETS_DIR, "mascot-after.webp");
     const pPrompt = buildPairDiffPrompt("Mascot");

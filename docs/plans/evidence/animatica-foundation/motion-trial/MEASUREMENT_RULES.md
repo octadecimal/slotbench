@@ -5,10 +5,14 @@ All thresholds are fixed by `docs/plans/animatica-foundation.md#slice-10-prove-m
 1. **Valid clip rate (>= 95%, after at most one automatic repair)**
    - A raw model reply is parsed as JSON.
    - At most **one** automatic repair is permitted: either extracting JSON from surrounding prose/markdown fences, OR clamping out-of-range numeric fields (`at` in `[0,1]`, `strength` in `[0.1,2]`, `length` in `[300,10000]`, `hold` in `[0,3000]`) and deduplicating/sorting keyframe times.
+   - In the `direct` schema, `loop` is required as either `{"start":0,"end":<ms>}` or `null`; normalizing `loop: null` to no loop before validation does not count as a repair.
    - HTTP errors, request timeouts, length-truncated replies (`finish_reason === "length"`), and unknown bone IDs are recorded as failed answers and never retried.
    - The resulting clip must pass `readMotion` and `problems(doc)` from `@slotbench/motion` with zero problems.
    - **Still clips:** Each valid movement clip is also drawn at 8 equally spaced moments (`384 -> 96` premultiplied RGBA) and compared to the rest pose. If `maxFloor = max(|A_k - rest| / subjectRestMass) < 0.020`, the clip is marked `still` and counted separately beside the valid count (it remains a valid clip and does not alter any plan threshold).
    - **Raw out-of-range fields:** Any clip whose raw `length`/`lengthMs` (`300..10000`), `hold`/`holdMs` (`0..3000`), `strength` (`0.1..2`), or `at` (`0..1`) was outside the allowed range before clamping is counted as repaired and records its raw out-of-range values.
+   - **Loop mismatches:** Valid generated clips whose `loop` presence disagrees with whether the request asks for looping are counted separately for `direct` and `moves` beside the thresholds.
+   - **Sequential version context:** Within each 4-version generation batch, versions 2, 3, and 4 receive the earlier valid versions of that same case and way (`moves` as compact JSON; `direct` as a short summary of length, hold, strength, easing, loop, and max offset/angle per track), both in full runs and when resuming mid-batch.
+   - **Fixed-run temperatures:** `generate` runs at temperature `0.7` (because at `0.2` the 4 versions were too alike), while `change`, `joints`, and `pair-diff` run at temperature `0.2` (exact tasks need no variety), stored in `runs/fixed/<model>/generate` and `runs/fixed/<model>/exact` and joined when reading results.
 
 2. **Differ visibly (>= 18 of 24 cases)**
    - Both clips are compared at the same 8 equally spaced moments (`t_k = k * maxDuration / 8`, `k = 0..7`) of the longer clip (capped at 4000 ms for looping clips) using `momentAt`.

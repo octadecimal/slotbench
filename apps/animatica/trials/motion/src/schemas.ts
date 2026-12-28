@@ -26,7 +26,7 @@ export function directMovementJsonSchema(boneIds: readonly string[]) {
   return {
     type: "object",
     additionalProperties: false,
-    required: ["length", "strength", "hold", "easing", "bones"],
+    required: ["length", "strength", "hold", "easing", "loop", "bones"],
     properties: {
       length: {
         type: "integer",
@@ -45,13 +45,18 @@ export function directMovementJsonSchema(boneIds: readonly string[]) {
       },
       easing: { type: "string", enum: ["even", "soft", "snappy", "bouncy"] },
       loop: {
-        type: "object",
-        additionalProperties: false,
-        required: ["start", "end"],
-        properties: {
-          start: { type: "integer", minimum: 0 },
-          end: { type: "integer", minimum: 1 },
-        },
+        anyOf: [
+          {
+            type: "object",
+            additionalProperties: false,
+            required: ["start", "end"],
+            properties: {
+              start: { type: "integer", minimum: 0 },
+              end: { type: "integer", minimum: 1 },
+            },
+          },
+          { type: "null" },
+        ],
       },
       whole: {
         type: "array",

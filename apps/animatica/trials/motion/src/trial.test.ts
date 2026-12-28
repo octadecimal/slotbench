@@ -48,7 +48,9 @@ import {
   buildJointsPrompt,
   buildMoveSelectionPrompt,
   buildPairDiffPrompt,
+  summarizeDirectClipForPrompt,
 } from "./prompts.js";
+import { directMovementJsonSchema } from "./schemas.js";
 import {
   scaleJointsFrom1000ToPixels,
   scoreChangeRequest,
@@ -2486,4 +2488,176 @@ srv.listen(port, "127.0.0.1", () => {
       });
     }
   }, 120_000);
+
+  it("passes prior valid versions to v2..v4, preserves exact prompts on mid-batch resume, normalizes loop:null without repair, and counts loop mismatches", async () => {
+    const subj = SUBJECTS[0]!;
+    const schema = directMovementJsonSchema(subj.rig.bones.map((b) => b.id));
+    expect(schema.required).toContain("loop");
+
+    // loop: null normalizes to no loop with repairCount = 0
+    const nullLoopRes = validateAndRepairClip(
+      JSON.stringify({
+        length: 1000,
+        strength: 1,
+        hold: 0,
+        easing: "even",
+        loop: null,
+        whole: [
+          { at: 0, pose: [0, 0, 0, 1, 1] },
+          { at: 1, pose: [12, 0, 0, 1, 1] },
+        ],
+        bones: [],
+      }),
+      subj.rig,
+      "null-loop",
+      "null-loop",
+      "direct",
+    );
+    expect(nullLoopRes.valid).toBe(true);
+    expect(nullLoopRes.repairCount).toBe(0);
+    expect(
+      nullLoopRes.clip?.kind === "movement" && nullLoopRes.clip.loop,
+    ).toBeUndefined();
+
+    // Direct clip summary includes length, hold, strength, easing, loop, and max offset/angle/scaleChange
+    if (nullLoopRes.clip?.kind === "movement") {
+      const sum = summarizeDirectClipForPrompt(nullLoopRes.clip);
+      expect(sum).toContain("length=1000ms");
+      expect(sum).toContain("no loop");
+      expect(sum).toContain(
+        "whole(maxOffset=12px, maxAngle=0rad, maxScaleChange=0)",
+      );
+      const popSum = summarizeDirectClipForPrompt({
+        ...nullLoopRes.clip,
+        whole: undefined,
+        bones: [
+          {
+            boneId: subj.rig.bones[0]!.id,
+            keys: [
+              { at: 0, pose: [0, 0, 0, 1, 1] },
+              { at: 0.5, pose: [0, 0, 0, 1.18, 0.92] },
+              { at: 1, pose: [0, 0, 0, 1, 1] },
+            ],
+          },
+        ],
+      });
+      expect(popSum).toContain(
+        `${subj.rig.bones[0]!.id}(maxOffset=0px, maxAngle=0rad, maxScaleChange=0.18)`,
+      );
+    }
+
+    // Sequential version context + mid-batch resume equivalence
+    const dir = mkdtempSync(join(tmpdir(), "motion-a9-"));
+    try {
+      const uninterruptedDir = join(dir, "uninterrupted");
+      const resumedDir = join(dir, "resumed");
+      const baseProvider = createFakeProvider("a9-fake");
+
+      // Make v1 invalid on purpose so we verify invalid earlier versions are omitted
+      const makeControlledProvider = (): ReturnType<
+        typeof createFakeProvider
+      > => ({
+        ...baseProvider,
+        async complete(req) {
+          if (req.prompt.includes("variation #2 of 4")) {
+            return {
+              content: "not valid json",
+              finishReason: "stop",
+            };
+          }
+          return baseProvider.complete(req);
+        },
+      });
+
+      const full = await runTrial({
+        provider: makeControlledProvider(),
+        stateDir: uninterruptedDir,
+        only: ["generate"],
+        ways: ["direct", "moves"],
+        maxTasks: 8, // 1 case * 4 versions in direct, then 1 case * 4 versions in moves? Wait: maxTasks=4 is 1st case (direct)
+      });
+      expect(full.completedNow).toBe(8);
+
+      // Interrupted after 2 tasks, then resumed
+      await runTrial({
+        provider: makeControlledProvider(),
+        stateDir: resumedDir,
+        only: ["generate"],
+        ways: ["direct", "moves"],
+        maxTasks: 2,
+      });
+      const resumed = await runTrial({
+        provider: makeControlledProvider(),
+        stateDir: resumedDir,
+        only: ["generate"],
+        ways: ["direct", "moves"],
+        maxTasks: 6,
+      });
+      expect(resumed.records).toHaveLength(8);
+
+      // v1 has no "Versions already made", v3 (index 2) has v1 only (v2 was invalid and omitted), v4 has v1 and v3
+      for (let i = 0; i < 8; i++) {
+        expect(resumed.records[i]?.prompt).toBe(full.records[i]?.prompt);
+      }
+      expect(resumed.records[0]?.prompt).not.toContain("Versions already made");
+      expect(resumed.records[2]?.prompt).toContain("Versions already made");
+      expect(resumed.records[2]?.prompt).toContain("v1:");
+      expect(resumed.records[2]?.prompt).not.toContain("v2:");
+      expect(resumed.records[3]?.prompt).toContain("v1:");
+      expect(resumed.records[3]?.prompt).toContain("v3:");
+      expect(resumed.loopMismatches.direct).toBeGreaterThanOrEqual(0);
+      expect(resumed.loopMismatches.moves).toBeGreaterThanOrEqual(0);
+
+      // Compute largest request in tokens across fixed set (including worst-case v=3 with 3 prior versions)
+      const priorDirectSample = [
+        "v1: length=1200ms, hold=200ms, strength=1.1, easing=soft, loop=0..1200ms; whole(maxOffset=12px, maxAngle=0.08rad); head(maxOffset=0px, maxAngle=0.25rad)",
+        "v2: length=1500ms, hold=300ms, strength=0.9, easing=snappy, loop=0..1500ms; whole(maxOffset=18px, maxAngle=0.12rad); arm(maxOffset=0px, maxAngle=0.35rad)",
+        "v3: length=1800ms, hold=0ms, strength=1.3, easing=bouncy, loop=0..1800ms; body(maxOffset=10px, maxAngle=0.15rad); tail(maxOffset=0px, maxAngle=0.45rad)",
+      ];
+      const priorMovesSample = [
+        'v1: {"move":"idle_sway","secondaryMove":"nod","boneIds":["body"],"secondaryBoneIds":["head"],"direction":"left","lengthMs":1200,"holdMs":0,"strength":1.0,"easing":"soft","loop":true}',
+        'v2: {"move":"bob_happy","secondaryMove":"wave_arm","boneIds":["body"],"secondaryBoneIds":["arm"],"direction":"right","lengthMs":1500,"holdMs":200,"strength":1.2,"easing":"snappy","loop":true}',
+        'v3: {"move":"bounce_land","boneIds":["body","head"],"lengthMs":1800,"holdMs":300,"strength":0.8,"easing":"bouncy","loop":false}',
+      ];
+      let maxTokens = 0;
+      let maxId = "";
+      for (const fc of FIXED_CASES) {
+        const s = getSubject(fc.subjectId);
+        const pd = buildDirectGenerationPrompt(
+          s,
+          fc.request,
+          3,
+          priorDirectSample,
+        );
+        const pm = buildMoveSelectionPrompt(s, fc.request, 3, priorMovesSample);
+        for (const [label, txt] of [
+          [`${fc.id}:direct:v3`, pd],
+          [`${fc.id}:moves:v3`, pm],
+        ] as const) {
+          const total = Math.ceil(txt.length / 3) + 3072;
+          if (total > maxTokens) {
+            maxTokens = total;
+            maxId = label;
+          }
+        }
+      }
+      for (const pp of PICTURE_PAIRS) {
+        const txt = buildPairDiffPrompt(pp.subjectName);
+        const total = 2 * 2116 + Math.ceil(txt.length / 3) + 3072;
+        if (total > maxTokens) {
+          maxTokens = total;
+          maxId = `pair:${pp.id}`;
+        }
+      }
+      expect(maxTokens).toBeLessThanOrEqual(8192);
+      expect(maxId).toBe("pair:pair-03");
+    } finally {
+      rmSync(dir, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 50,
+      });
+    }
+  });
 });

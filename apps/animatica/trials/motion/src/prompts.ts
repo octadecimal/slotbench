@@ -1,4 +1,4 @@
-import type { Clip } from "@slotbench/motion";
+import type { Clip, Movement } from "@slotbench/motion";
 import { MOVE_CATALOG, MOVE_NAMES } from "./moves.js";
 import { MOVEMENT_RANGES, type SubjectDef } from "./types.js";
 
@@ -14,7 +14,7 @@ const MOVEMENT_FIELDS_GUIDE = [
   `- hold: whole milliseconds (${MOVEMENT_RANGES.holdMin} to ${MOVEMENT_RANGES.holdMax}), pause at the final pose after length before ending or looping.`,
   `- strength: number (${MOVEMENT_RANGES.strengthMin} to ${MOVEMENT_RANGES.strengthMax}), multiplier where 1 plays offsets and angles as written.`,
   EASING_GUIDE,
-  '- loop: optional object {"start":0,"end":<ms>} in whole milliseconds (start < end). end counts from the clip\'s start and stops at length + hold: normally start 0 and end equal to length, or length + hold when the pause should repeat too; omit loop when not looping.',
+  '- loop: {"start":0,"end":<ms>} for a looping request, otherwise null. end is in whole milliseconds (start < end), counts from the clip\'s start, and stops at length + hold: normally start 0 and end equal to length, or length + hold when the pause should repeat too.',
   "- whole: optional array of keyframes moving the entire subject together.",
   "- bones: array of {boneId, keys} for individual bone pivots (omit bones that stay still).",
   `- keys: array of {at, pose} with strictly increasing at (${MOVEMENT_RANGES.atMin} to ${MOVEMENT_RANGES.atMax}) and pose [dx, dy, angleRadians, scaleX, scaleY] (rest is [0,0,0,1,1]).`,
@@ -29,7 +29,7 @@ const MOVEMENT_SIZE_GUIDE = [
 ].join("\n");
 
 const DIRECT_WORKED_EXAMPLE =
-  'Worked example (Wall Clock, bones: face, hand, request "the hand ticks forward three steps, once"):\n{"length":1500,"hold":300,"strength":1,"easing":"snappy","whole":[{"at":0,"pose":[0,0,0,1,1]},{"at":0.15,"pose":[0,-2,0,1,1]},{"at":0.3,"pose":[0,0,0,1,1]},{"at":0.5,"pose":[0,-2,0,1,1]},{"at":0.65,"pose":[0,0,0,1,1]},{"at":0.85,"pose":[0,-2,0,1,1]},{"at":1,"pose":[0,0,0,1,1]}],"bones":[{"boneId":"hand","keys":[{"at":0,"pose":[0,0,0,1,1]},{"at":0.15,"pose":[0,0,0.35,1,1]},{"at":0.3,"pose":[0,0,0.35,1,1]},{"at":0.5,"pose":[0,0,0.7,1,1]},{"at":0.65,"pose":[0,0,0.7,1,1]},{"at":0.85,"pose":[0,0,1.05,1,1]},{"at":1,"pose":[0,0,1.05,1,1]}]}]}';
+  'Worked example (Wall Clock, bones: face, hand, request "the hand ticks forward three steps, once"):\n{"length":1500,"hold":300,"strength":1,"easing":"snappy","loop":null,"whole":[{"at":0,"pose":[0,0,0,1,1]},{"at":0.15,"pose":[0,-2,0,1,1]},{"at":0.3,"pose":[0,0,0,1,1]},{"at":0.5,"pose":[0,-2,0,1,1]},{"at":0.65,"pose":[0,0,0,1,1]},{"at":0.85,"pose":[0,-2,0,1,1]},{"at":1,"pose":[0,0,0,1,1]}],"bones":[{"boneId":"hand","keys":[{"at":0,"pose":[0,0,0,1,1]},{"at":0.15,"pose":[0,0,0.35,1,1]},{"at":0.3,"pose":[0,0,0.35,1,1]},{"at":0.5,"pose":[0,0,0.7,1,1]},{"at":0.65,"pose":[0,0,0.7,1,1]},{"at":0.85,"pose":[0,0,1.05,1,1]},{"at":1,"pose":[0,0,1.05,1,1]}]}]}';
 
 const MOVES_WORKED_EXAMPLE =
   'Worked example (Snowman, bones: body, hat, request "melt down sadly, once"):\n{"move":"slump","secondaryMove":"peek_lean","boneIds":["body"],"secondaryBoneIds":["hat"],"direction":"right","lengthMs":1800,"holdMs":300,"strength":0.9,"easing":"soft","loop":false}';
@@ -43,11 +43,74 @@ function boneSummary(subject: SubjectDef): string {
     .join("\n");
 }
 
+export function summarizeDirectClipForPrompt(clip: Movement): string {
+  const loopText = clip.loop
+    ? `loop=${clip.loop.start}..${clip.loop.end}ms`
+    : "no loop";
+  const parts: string[] = [
+    `length=${clip.length}ms, hold=${clip.hold}ms, strength=${clip.strength}, easing=${clip.easing}, ${loopText}`,
+  ];
+  const summarizeKeys = (keys: readonly { pose: readonly number[] }[]) => {
+    let maxOffset = 0;
+    let maxAngle = 0;
+    let maxScaleChange = 0;
+    for (const k of keys) {
+      const dx = k.pose[0] ?? 0;
+      const dy = k.pose[1] ?? 0;
+      const ang = Math.abs(k.pose[2] ?? 0);
+      const sx = Math.abs((k.pose[3] ?? 1) - 1);
+      const sy = Math.abs((k.pose[4] ?? 1) - 1);
+      const dist = Math.hypot(dx, dy);
+      if (dist > maxOffset) maxOffset = dist;
+      if (ang > maxAngle) maxAngle = ang;
+      if (sx > maxScaleChange) maxScaleChange = sx;
+      if (sy > maxScaleChange) maxScaleChange = sy;
+    }
+    return {
+      maxOffset: Math.round(maxOffset * 10) / 10,
+      maxAngle: Math.round(maxAngle * 100) / 100,
+      maxScaleChange: Math.round(maxScaleChange * 100) / 100,
+    };
+  };
+  if (clip.whole && clip.whole.length > 0) {
+    const s = summarizeKeys(clip.whole);
+    if (s.maxOffset > 0 || s.maxAngle > 0 || s.maxScaleChange > 0) {
+      parts.push(
+        `whole(maxOffset=${s.maxOffset}px, maxAngle=${s.maxAngle}rad, maxScaleChange=${s.maxScaleChange})`,
+      );
+    }
+  }
+  for (const b of clip.bones) {
+    const s = summarizeKeys(b.keys);
+    if (s.maxOffset > 0 || s.maxAngle > 0 || s.maxScaleChange > 0) {
+      parts.push(
+        `${b.boneId}(maxOffset=${s.maxOffset}px, maxAngle=${s.maxAngle}rad, maxScaleChange=${s.maxScaleChange})`,
+      );
+    }
+  }
+  return parts.join("; ");
+}
+
+function priorVersionsBlock(
+  versionIndex: number,
+  priorVersions?: readonly string[],
+): string | null {
+  if (versionIndex <= 0 || !priorVersions || priorVersions.length === 0) {
+    return null;
+  }
+  return [
+    "Versions already made (make this one clearly different from each of them, and still fulfil the request):",
+    ...priorVersions,
+  ].join("\n");
+}
+
 export function buildDirectGenerationPrompt(
   subject: SubjectDef,
   request: string,
   versionIndex: number,
+  priorVersions?: readonly string[],
 ): string {
+  const priorBlock = priorVersionsBlock(versionIndex, priorVersions);
   return [
     `You are an animation keyframe author for a 2D slot game engine.`,
     `Subject: ${subject.name} (${subject.kind}, 768x768 output pixels).`,
@@ -57,6 +120,7 @@ export function buildDirectGenerationPrompt(
     MOVEMENT_SIZE_GUIDE,
     DIRECT_WORKED_EXAMPLE,
     `Request: "${request}"`,
+    ...(priorBlock ? [priorBlock] : []),
     `Create distinct variation #${versionIndex + 1} of 4 (vary timing, amplitude, easing, or secondary bone motion while fulfilling the request).`,
     `Respond ONLY with compact valid JSON on a single line (no extra whitespace or markdown) matching the schema.`,
   ].join("\n\n");
@@ -66,10 +130,12 @@ export function buildMoveSelectionPrompt(
   subject: SubjectDef,
   request: string,
   versionIndex: number,
+  priorVersions?: readonly string[],
 ): string {
   const catalog = MOVE_NAMES.map(
     (name) => `- ${name}: ${MOVE_CATALOG[name].description}`,
   ).join("\n");
+  const priorBlock = priorVersionsBlock(versionIndex, priorVersions);
   return [
     `You are an animation director choosing from a library of ${MOVE_NAMES.length} known moves.`,
     `Subject: ${subject.name} (${subject.kind}, 768x768 output pixels).`,
@@ -79,6 +145,7 @@ export function buildMoveSelectionPrompt(
     `Known moves:\n${catalog}`,
     MOVES_WORKED_EXAMPLE,
     `Request: "${request}"`,
+    ...(priorBlock ? [priorBlock] : []),
     `Create distinct variation #${versionIndex + 1} of 4 (vary move choice, secondaryMove, direction, boneIds, strength, lengthMs, or easing while fulfilling the request).`,
     `Respond ONLY with compact valid JSON on a single line (no extra whitespace or markdown) matching the schema.`,
   ].join("\n\n");

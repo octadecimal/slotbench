@@ -31,6 +31,7 @@ import {
   buildJointsPrompt,
   buildMoveSelectionPrompt,
   buildPairDiffPrompt,
+  summarizeDirectClipForPrompt,
 } from "./prompts.js";
 import { measureClipMotionFromRest } from "./rasterizer.js";
 import {
@@ -40,6 +41,8 @@ import {
   pictureDiffJsonSchema,
 } from "./schemas.js";
 import {
+  extractCompactJson,
+  requestWantsLoop,
   scaleJointsFrom1000ToPixels,
   scoreChangeRequest,
   scoreJoints,
@@ -991,6 +994,7 @@ export type RunSummary = {
   completedNow: number;
   totalCompleted: number;
   stoppedByBudget: boolean;
+  loopMismatches: { direct: number; moves: number };
   records: CaseRecord[];
 };
 
@@ -1078,6 +1082,67 @@ export async function runTrial(options: RunOptions): Promise<RunSummary> {
       ? (options.budgetStartMs ?? now()) + options.budgetMinutes * 60_000
       : Infinity;
 
+  const priorSummariesByCaseWay = new Map<
+    string,
+    { v: number; line: string }[]
+  >();
+  const recordPriorSummary = (
+    way: GenerationWay,
+    caseId: string,
+    v: number,
+    line: string,
+  ) => {
+    const key = `${way}:${caseId}`;
+    const list = priorSummariesByCaseWay.get(key) ?? [];
+    if (!list.some((item) => item.v === v)) {
+      list.push({ v, line });
+      list.sort((a, b) => a.v - b.v);
+      priorSummariesByCaseWay.set(key, list);
+    }
+  };
+  const caseById = new Map(FIXED_CASES.map((c) => [c.id, c]));
+  for (const r of existing) {
+    if (
+      r.taskKind !== "generate" ||
+      !r.valid ||
+      !r.way ||
+      !r.caseId ||
+      r.versionIndex === undefined
+    ) {
+      continue;
+    }
+    if (r.way === "direct") {
+      const fc = caseById.get(r.caseId);
+      if (!fc) continue;
+      const subject = getSubject(fc.subjectId);
+      const val = validateAndRepairClip(
+        r.repairedResponse ?? r.rawResponse,
+        subject.rig,
+        `${r.caseId}-v${r.versionIndex}`,
+        `${r.caseId}-v${r.versionIndex}`,
+        "direct",
+      );
+      if (val.valid && val.clip?.kind === "movement") {
+        recordPriorSummary(
+          "direct",
+          r.caseId,
+          r.versionIndex,
+          `v${r.versionIndex + 1}: ${summarizeDirectClipForPrompt(val.clip)}`,
+        );
+      }
+    } else {
+      const compact = extractCompactJson(r.rawResponse);
+      if (compact) {
+        recordPriorSummary(
+          "moves",
+          r.caseId,
+          r.versionIndex,
+          `v${r.versionIndex + 1}: ${compact}`,
+        );
+      }
+    }
+  }
+
   type QueuedTask = {
     taskId: string;
     taskKind: CaseRecord["taskKind"];
@@ -1086,6 +1151,7 @@ export async function runTrial(options: RunOptions): Promise<RunSummary> {
     versionIndex?: number;
     seed: number;
     prompt: string;
+    buildPrompt?: () => string;
     imagePaths?: readonly string[];
     jsonSchema: Record<string, unknown>;
     runVerify: (raw: string) => {
@@ -1117,10 +1183,14 @@ export async function runTrial(options: RunOptions): Promise<RunSummary> {
         for (let v = 0; v < 4; v++) {
           const taskId = `gen:${options.provider.id}:${way}:${c.id}:v${v}`;
           if (doneIds.has(taskId)) continue;
-          const prompt =
-            way === "direct"
-              ? buildDirectGenerationPrompt(subject, c.request, v)
-              : buildMoveSelectionPrompt(subject, c.request, v);
+          const buildPrompt = () => {
+            const priors = (priorSummariesByCaseWay.get(`${way}:${c.id}`) ?? [])
+              .filter((p) => p.v < v)
+              .map((p) => p.line);
+            return way === "direct"
+              ? buildDirectGenerationPrompt(subject, c.request, v, priors)
+              : buildMoveSelectionPrompt(subject, c.request, v, priors);
+          };
           const jsonSchema =
             way === "direct"
               ? directMovementJsonSchema(boneIds)
@@ -1132,7 +1202,8 @@ export async function runTrial(options: RunOptions): Promise<RunSummary> {
             caseId: c.id,
             versionIndex: v,
             seed: 1000 + FIXED_CASES.indexOf(c) * 10 + v,
-            prompt,
+            prompt: "",
+            buildPrompt,
             jsonSchema,
             runVerify: (raw) => {
               const res = validateAndRepairClip(
@@ -1378,9 +1449,10 @@ export async function runTrial(options: RunOptions): Promise<RunSummary> {
       let error: string | undefined;
       let parsedClip: Clip | undefined;
 
+      const taskPrompt = task.buildPrompt ? task.buildPrompt() : task.prompt;
       try {
         const res = await options.provider.complete({
-          prompt: task.prompt,
+          prompt: taskPrompt,
           seed: task.seed,
           jsonSchema: task.jsonSchema,
           ...(task.imagePaths ? { imagePaths: task.imagePaths } : {}),
@@ -1402,6 +1474,33 @@ export async function runTrial(options: RunOptions): Promise<RunSummary> {
           repairedResponse = verification.repairedResponse;
           error = verification.error;
           parsedClip = verification.parsedClip;
+          if (
+            valid &&
+            task.taskKind === "generate" &&
+            task.way &&
+            task.caseId &&
+            task.versionIndex !== undefined &&
+            parsedClip?.kind === "movement"
+          ) {
+            if (task.way === "direct") {
+              recordPriorSummary(
+                "direct",
+                task.caseId,
+                task.versionIndex,
+                `v${task.versionIndex + 1}: ${summarizeDirectClipForPrompt(parsedClip)}`,
+              );
+            } else {
+              const compact = extractCompactJson(rawResponse);
+              if (compact) {
+                recordPriorSummary(
+                  "moves",
+                  task.caseId,
+                  task.versionIndex,
+                  `v${task.versionIndex + 1}: ${compact}`,
+                );
+              }
+            }
+          }
         }
       } catch (err) {
         if (err instanceof CardStopError) {
@@ -1457,7 +1556,7 @@ export async function runTrial(options: RunOptions): Promise<RunSummary> {
         ...(batch.isGenerateBatch ? { batchSize: batch.tasks.length } : {}),
         seed: task.seed,
         timestamp: new Date(now()).toISOString(),
-        prompt: task.prompt,
+        prompt: taskPrompt,
         ...(imageHashes ? { imageHashes } : {}),
         rawResponse,
         ...(repairedResponse ? { repairedResponse } : {}),
@@ -1501,11 +1600,35 @@ export async function runTrial(options: RunOptions): Promise<RunSummary> {
   const allRecords = [...existing, ...newRecords];
   writeBlindPairStatementsFile(options.stateDir, allRecords);
 
+  const loopMismatches = { direct: 0, moves: 0 };
+  for (const r of allRecords) {
+    if (r.taskKind !== "generate" || !r.valid || !r.way || !r.caseId) {
+      continue;
+    }
+    const fc = caseById.get(r.caseId);
+    if (!fc) continue;
+    const subject = getSubject(fc.subjectId);
+    const clipId = `${r.caseId}-v${r.versionIndex ?? 0}`;
+    const val = validateAndRepairClip(
+      r.repairedResponse ?? r.rawResponse,
+      subject.rig,
+      clipId,
+      clipId,
+      r.way,
+    );
+    if (val.valid && val.clip?.kind === "movement") {
+      if (Boolean(val.clip.loop) !== requestWantsLoop(fc.request)) {
+        loopMismatches[r.way]++;
+      }
+    }
+  }
+
   return {
     freezeHash,
     completedNow,
     totalCompleted: existing.length + completedNow,
     stoppedByBudget,
+    loopMismatches,
     records: allRecords,
   };
 }

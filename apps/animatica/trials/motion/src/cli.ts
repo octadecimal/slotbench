@@ -501,6 +501,7 @@ try {
         completedNow: summary.completedNow,
         totalCompleted: summary.totalCompleted,
         stoppedByBudget: summary.stoppedByBudget,
+        loopMismatches: summary.loopMismatches,
         validCount: summary.records.filter((r) => r.valid).length,
         stillCount: summary.records.filter((r) => r.still).length,
       }),
