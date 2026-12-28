@@ -422,7 +422,8 @@ test('ci.yml gives the check job the route, to confirm every part by its name', 
   assert.deepEqual(names(['site']), []);
 });
 
-test('ci.yml runs each browser test of Mechanaria in one of its two parts', () => {
+// routes-in-nx.test.mjs shows that these two commands divide the projects.
+test('ci.yml runs the browser tests of Mechanaria in its two parts', () => {
   const job = jobBlock('mechanaria');
   assert.ok(job.startsWith('    name: mechanaria (${{ matrix.part }})\n'));
   assert.match(job, new RegExp(`^        part: \\[${mechanariaParts.join(', ')}\\]$`, 'm'));
@@ -431,8 +432,9 @@ test('ci.yml runs each browser test of Mechanaria in one of its two parts', () =
   const [others, client] = steps;
   assert.match(others, /^        if: matrix\.part == 'checks'$/m);
   assert.match(others, / nx run-many --projects="\$PROJECTS" --exclude=mechanaria-client --targets=e2e --parallel=1$/m);
-  assert.match(client, /^        if: matrix\.part == 'client' && contains\(fromJSON\(needs\.hygiene\.outputs\.route\)\.projects\.mechanaria, 'mechanaria-client'\)$/m);
-  assert.match(client, / nx run mechanaria-client:e2e$/m);
+  assert.match(client, /^        if: matrix\.part == 'client'$/m);
+  assert.match(client, / nx run-many --projects="\$PROJECTS" --exclude='\*,!mechanaria-client' --targets=e2e --parallel=1$/m);
+  for (const step of steps) assert.match(step, /^          PROJECTS: \$\{\{ fromJSON\(needs\.hygiene\.outputs\.route\)\.projects\.mechanaria \}\}$/m);
 });
 
 test('Scenaria requires a successful latest job for every browser shard', () => {

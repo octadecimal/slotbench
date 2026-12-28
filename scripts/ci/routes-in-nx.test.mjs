@@ -514,6 +514,29 @@ const cases = {
   },
 };
 
+// The route names the affected projects, or the tag of all of them when it cannot tell.
+describe('the two parts of the Mechanaria job test each app in a browser once', { concurrency: 4 }, () => {
+  const workflow = readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8');
+  const exclusions = [...workflow.matchAll(/ nx run-many --projects="\$PROJECTS" --exclude=(\S+) --targets=e2e /g)].map(([, value]) => value.replaceAll("'", ''));
+  const withBrowserTests = async (projects, exclude) => JSON.parse((await runFile(process.execPath, [
+    fileURLToPath(import.meta.resolve('nx')), 'show', 'projects', `--projects=${projects}`, '--with-target=e2e', '--json', ...(exclude ? [`--exclude=${exclude}`] : []),
+  ], { cwd: root, env: { ...process.env, NX_DAEMON: 'false', NX_NO_CLOUD: 'true', FORCE_COLOR: '0' } })).stdout);
+  for (const [projects, apps] of [
+    ['tag:product:mechanaria', ['mechanaria-client', 'mechanaria-studio']],
+    ['mechanaria-client,mechanaria-engine-core,mechanaria-studio', ['mechanaria-client', 'mechanaria-studio']],
+    ['mechanaria-client', ['mechanaria-client']],
+    ['mechanaria-studio', ['mechanaria-studio']],
+    ['mechanaria-engine-core', []],
+  ]) {
+    test(projects, async () => {
+      assert.equal(exclusions.length, 2);
+      const [all, ...parts] = await Promise.all([undefined, ...exclusions].map((exclude) => withBrowserTests(projects, exclude)));
+      for (const app of apps) assert.ok(all.includes(app), app);
+      assert.deepEqual(parts.flat().sort(), all.sort());
+    });
+  }
+});
+
 const sorted = (list) => list.split(',').sort().join();
 describe('the route of a change to', { concurrency: Math.min(8, availableParallelism()) }, () => {
   for (const [name, { runs, ships = false, hosted = false, checks = {}, parts, version, rust: checksRust, ...change }] of Object.entries(cases)) {

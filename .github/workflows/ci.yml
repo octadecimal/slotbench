@@ -333,8 +333,10 @@ jobs:
           PROJECTS: ${{ fromJSON(needs.hygiene.outputs.route).projects.mechanaria }}
         run: corepack pnpm exec nx run-many --projects="$PROJECTS" --exclude=mechanaria-client --targets=e2e --parallel=1
       - name: Test the client in a browser
-        if: matrix.part == 'client' && contains(fromJSON(needs.hygiene.outputs.route).projects.mechanaria, 'mechanaria-client')
-        run: corepack pnpm exec nx run mechanaria-client:e2e
+        if: matrix.part == 'client'
+        env:
+          PROJECTS: ${{ fromJSON(needs.hygiene.outputs.route).projects.mechanaria }}
+        run: corepack pnpm exec nx run-many --projects="$PROJECTS" --exclude='*,!mechanaria-client' --targets=e2e --parallel=1
 
   # Scenaria: its checks, its browser tests, and the release of the build that they tested.
   scenaria:
