@@ -120,6 +120,8 @@ export function selectRepairWorkflow(choice?: 'latest') {
 }
 
 export const guidedConceptWorkflow = Object.freeze({ id: 'flux-concept', version: 'v2' } as const);
+/** What a new concept in the local app gets, unless its setting turns the guide off. */
+export const localConceptWorkflowDefault = Object.freeze({ id: 'flux-concept', version: 'v5' } as const);
 
 export type ConceptGuideSpec = {
   readonly width: number;

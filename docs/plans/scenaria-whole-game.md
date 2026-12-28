@@ -500,7 +500,7 @@ Rules:
 - **Status:** authorized on Dec 27, 2026
 - **Merge:** on green
 - **Depends on:** Slice 2a
-- **Touches:** `apps/scenaria/tools/**`, `apps/scenaria/api/**`, `apps/scenaria/hosted/**`, `apps/scenaria/worker/concepts.ts`, `apps/scenaria/worker/creative.ts`, `apps/scenaria/worker/layer-provider.ts`, `apps/scenaria/worker/runner.ts`, `apps/scenaria/worker/build.md`, `apps/scenaria/README.md`, `libs/scenaria/queue/**`, `libs/scenaria/provider/**`, `libs/scenaria/concepts/**`, `libs/scenaria/concept-layers/**`, `libs/scenaria/splits/**`, `docs/scenaria/design/README.md`, `docs/plans/scenaria-whole-game.md`, `apps/scenaria/tests/**`
+- **Touches:** `apps/scenaria/tools/**`, `apps/scenaria/api/**`, `apps/scenaria/hosted/**`, `apps/scenaria/worker/concepts.ts`, `apps/scenaria/worker/creative.ts`, `apps/scenaria/worker/layer-provider.ts`, `apps/scenaria/worker/runner.ts`, `apps/scenaria/worker/build.md`, `apps/scenaria/README.md`, `libs/scenaria/queue/**`, `libs/scenaria/provider/**`, `libs/scenaria/concepts/**`, `libs/scenaria/concept-layers/**`, `libs/scenaria/splits/**`, `libs/scenaria/contracts/**`, `apps/scenaria/studio/**`, `docs/scenaria/design/README.md`, `docs/plans/scenaria-whole-game.md`, `apps/scenaria/tests/**`
 
 **What waits.** Only the pictures of the extra round and the splits, which need the graphics card. The slice is finished only when its results are in this plan and, if a version passed, the guide with strips is the default of the local app.
 
@@ -535,6 +535,30 @@ Rules:
 - **Then the splits must be good enough:** with the cutting as it is then, at least one of the three ways works on all three concepts, at the latest with the retry. If none does, no default changes, and the owner decides.
 - **No default changes before the owner has judged the pictures.** If neither version passes, the slice ends there: version 1 stays the default, the results go into this plan, and there is no further round of words in this slice after version 5. The setting of Slice 2a and the live site's switch are then taken out with their instructions, so nothing can make new concepts of version 2.
 - **The default is one small change** after that answer. The setting of Slice 2a can still choose version 1. From then on, that setting and the live site's switch bring the version that was taken, and nothing makes new concepts of version 2. The live switch stays off, and the live worker must know the taken version before it is turned on. `apps/scenaria/hosted/dev/README.md` says so.
+
+#### Results of the splits, Dec 28, 2026
+
+The nine splits ran on version 5, one concept from each of the three new games in all three ways. A failed split ran once more.
+
+| Nine splits that worked | First try | With the one retry |
+| --- | --- | --- |
+| Before the fix | 3 | 3 |
+| After the fix | 6 | 8 |
+
+- **Before the fix only Step by step worked.** The app did not recognize a board divided by painted lines. It now does, and refuses gaps between painted strips (#817).
+- **Step by step and Combined worked on all three concepts at the first try.** So the cutting is good enough to take a default.
+- **One pass worked on none at the first try and on two after the retry.** In the desert game the left vase stayed in the scenery both times. In the other two games a side piece stayed on the frame at the first try.
+- **Combined has faults that do not stop a split from working:** an extra urn of the meadow concept stays on the frame, a faint second copy of the desert jar shows in the scenery, and a patch shaped like the can stays on the snow game's frame.
+- **The parked cutting is not used.** On the same saved pictures it lost the left side piece in all three games.
+- All cells show at rest with the measured grid. The side pieces were checked apart, because a whole picture can hide a piece stuck to the frame or scenery.
+
+**What follows in the local app** (decided by the planner and the coordinator; the owner's approval of the pictures and the screens is outstanding):
+
+- A new concept has version 5 without a setting, also from **Explore variations**. `SCENARIA_GUIDED_CONCEPTS=0` chooses version 1.
+- For a version 5 concept, **Step by step** is chosen first, and **One pass** says "May leave a side piece in the scenery or on the frame." Combined has no warning. All three ways can be chosen. Each concept goes by its own version.
+- **Split again** starts with the way of the split in use, as before.
+- Older concepts, stored jobs and the hosted app behave as before. No stored scene or format changed.
+- **Not done here:** the live site's switch still brings version 2. It is off, and it must bring version 5 before it is turned on.
 
 **Verify** With a stand-in that answers as the real host does: a full run of the script, a failed try, and a stop of the script and of the app half way, after which only what is not done runs again and nothing runs twice. The hosted app refuses a job that names its version or its seed. Each picture's stored game, version and seed match the request that made it. A job of version 2, 3 or 4 that waits, runs or is tried again keeps its words and its guide, also through backup and recovery. If a version is taken, a new job in the local app then has it without a setting, and the hosted API still writes version 1. The splits that count as working meet the rule above. The parked cutting gets exactly the saved pictures, by their checksums. A change to the cutting leaves every split alone that worked before it. The page is shown to the owner without private pictures in the repository. The report says where the pictures are and gives their checksums, for Slice 2b.
 

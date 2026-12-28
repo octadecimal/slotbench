@@ -35,6 +35,8 @@ type Props = {
   canReconfirm?: boolean;
   busy?: boolean;
   splits?: Splits | undefined;
+  /** The concepts that the local app made with version 5 of the concept workflow. */
+  localV5?: readonly string[] | undefined;
   /** Open the confirmation at once, to choose another way to split. */
   confirming?: boolean;
   /** Whether the confirmation holds the whole page. In a tour's sample it holds only the workspace. */
@@ -108,7 +110,7 @@ function Confirmation({ plan, title, newBuild, splits, refused, sent, modal, can
 }
 
 export function ConceptReview({ directions, project, prompt, onExplore, onChange, onApprove, onNewProject,
-  exactPreview, status, chat, frozen = false, newBuild = false, canReconfirm = false, busy = false, splits, confirming = false,
+  exactPreview, status, chat, frozen = false, newBuild = false, canReconfirm = false, busy = false, splits, localV5, confirming = false,
   modal = true }: Props) {
   const prefix = useId();
   const [choice, choose] = useState(directions[0].plan.conceptId);
@@ -289,7 +291,8 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
         toggleEdit={() => { setEditing(!editing); setCompare(false); }}
         invalid={!valid} selected={active} select={select} edit={edit} /></div>}
     />
-    {confirmation && !stale && <Confirmation plan={confirmation} title={title} newBuild={newBuild} splits={splits} refused={error} sent={sent} modal={modal}
+    {confirmation && !stale && <Confirmation plan={confirmation} title={title} newBuild={newBuild}
+      splits={splits && { ...splits, localV5: localV5?.includes(confirmation.conceptId) }} refused={error} sent={sent} modal={modal}
       cancel={dismiss} approve={method => { void approve(method); }} />}
   </main>;
 }

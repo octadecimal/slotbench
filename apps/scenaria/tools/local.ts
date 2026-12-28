@@ -9,6 +9,8 @@
  *
  * Start from `apps/scenaria` (with `--import tsx` for NestJS decorators):
  *   node --import tsx tools/local.ts [--whole-game] [--guided-concepts]
+ *
+ * New concepts use the guide with reel strips. SCENARIA_GUIDED_CONCEPTS=0 turns it off.
  */
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -19,6 +21,7 @@ import { preview } from 'vite';
 import { openApiDatabase } from '../api/database.ts';
 import { createApi } from '../api/http.ts';
 import { ideaSettings, refuseRetiredSettings, wholeGameSetting } from '../api/settings.ts';
+import { localConceptWorkflowDefault } from '../../../libs/scenaria/provider/workflows.ts';
 import { openRouterPlanSource } from '../../../libs/scenaria/planning/openrouter.ts';
 import { subscriptionPlanSource } from '../../../libs/scenaria/planning/subscription.ts';
 import type { PlanSources } from '../../../libs/scenaria/planning/service.ts';
@@ -87,7 +90,7 @@ export async function startLocalScenaria(options: LocalScenariaOptions = {}) {
   const splitConcepts = options.splitConcepts ?? (process.env.SCENARIA_SPLIT_CONCEPTS !== undefined
     ? process.env.SCENARIA_SPLIT_CONCEPTS === '1'
     : true);
-  const guidedConcepts = options.guidedConcepts ?? (process.env.SCENARIA_GUIDED_CONCEPTS === '1');
+  const guidedConcepts = options.guidedConcepts ?? (process.env.SCENARIA_GUIDED_CONCEPTS !== '0');
   const key = loadSessionKey(dbPath, options.sessionKey);
 
   const db = await openApiDatabase(dbPath);
@@ -135,7 +138,7 @@ export async function startLocalScenaria(options: LocalScenariaOptions = {}) {
       checkModels: (workflow, signal) => provider.dependencies(workflow, signal),
       splitConcepts,
       wholeGame,
-      guidedConcepts,
+      ...(guidedConcepts && { localConceptDefault: localConceptWorkflowDefault }),
       ...(planSources && { planSources }),
       localStop: stop.signal,
     });

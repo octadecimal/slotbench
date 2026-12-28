@@ -39,6 +39,8 @@ export const ConceptApproval = z.strictObject({
 export type ConceptApproval = z.infer<typeof ConceptApproval>;
 export const ConceptState = z.strictObject({
   directions: z.array(ConceptDraft), current: ConceptApproval.nullable(),
+  /** The concepts that the local app made with version 5 of the concept workflow. It is read, never saved. */
+  localV5: z.array(Id).exactOptional(),
 });
 export type ConceptState = z.infer<typeof ConceptState>;
 export const EditPlan = z.strictObject({ approvalId: Id });
