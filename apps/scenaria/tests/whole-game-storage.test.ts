@@ -1007,12 +1007,23 @@ void test('new lighting commands persist only in the isolated preview and rebase
     assert.throws(() => db.write(tx => editScene(tx, scope, command, undefined, options)), WholeGameDisabled);
   }
   const lit = db.write(tx => editScene(tx, scope, command, undefined, preview)).scene;
+  const remove = db.write(tx => editScene(tx, scope, {
+    commandId: 'remove-lamp-with-carrier', expectedRevision: lit.revisionId, target: 'lamp',
+    edit: { type: 'SetSceneLight', lightKind: 'lamp', light: null },
+  }, undefined, preview));
+  assert.throws(() => db.write(tx => editScene(tx, scope, {
+    commandId: 'stale-carrier-move', expectedRevision: lit.revisionId, target: 'host',
+    edit: { type: 'MoveElement', position: { x: 12, y: 30 } },
+  }, undefined, preview)), RevisionConflict);
+  const withLamp = db.write(tx => editScene(tx, scope, {
+    ...remove.inverse!, commandId: 'replace-carried-lamp', expectedRevision: remove.scene.revisionId,
+  }, undefined, preview)).scene;
   const other = db.write(tx => editScene(tx, scope, {
-    commandId: 'move-logo', expectedRevision: lit.revisionId, target: 'logo',
+    commandId: 'move-logo', expectedRevision: withLamp.revisionId, target: 'logo',
     edit: { type: 'MoveElement', position: { x: 10, y: 30 } },
   }, undefined, preview)).scene;
   const ground = db.write(tx => editScene(tx, scope, {
-    commandId: 'lower-ground', expectedRevision: lit.revisionId, target: 'bg',
+    commandId: 'lower-ground', expectedRevision: withLamp.revisionId, target: 'bg',
     edit: { type: 'SetSceneGround', layout: 'landscape', ground: { top: 18, depth: 0.2 } },
   }, undefined, preview));
   assert.equal(ground.rebased, true);
@@ -1039,4 +1050,30 @@ void test('new lighting commands persist only in the isolated preview and rebase
   } finally {
     copy.close();
   }
+});
+
+void test('a database with lighting disabled refuses deleting a lit prop', async t => {
+  const { db, scope, initial } = await seedWholeGameDb(t, withDaylight(syntheticScene(), 1, true));
+  assert.throws(() => db.write(tx => editScene(tx, scope, {
+    commandId: 'delete-lit', expectedRevision: initial.revisionId, target: 'piece-0',
+    edit: { type: 'SetProp', nodes: null },
+  }, undefined, { wholeGame: true })), WholeGameDisabled);
+});
+
+void test('adding a standalone lamp conflicts with a concurrent sun insertion', async t => {
+  const { db, scope, initial } = await seedWholeGameDb(t);
+  const options = { wholeGame: true, sceneLighting: true };
+  const placement = { position: { x: 5, y: 8 }, rotation: 0, scaleX: 1, scaleY: 1, opacity: 0.6, visible: true };
+  const common = { index: 0, landscape: placement, portrait: placement };
+  db.write(tx => editScene(tx, scope, { target: 'lamp', commandId: 'standalone-lamp', expectedRevision: initial.revisionId,
+    edit: { type: 'SetSceneLight', lightKind: 'lamp', light: { ...common,
+      element: { id: 'lamp', kind: 'light', name: 'Lamp', reach: 100, height: 10, tint: '#ffb254' },
+    } },
+  }, undefined, options));
+  assert.throws(() => db.write(tx => editScene(tx, scope, {
+    target: 'sun', commandId: 'concurrent-sun', expectedRevision: initial.revisionId,
+    edit: { type: 'SetSceneLight', lightKind: 'sun', light: { ...common,
+      element: { id: 'sun', kind: 'light', name: 'Sun', sun: { direction: 20, rise: 45 } },
+    } },
+  }, undefined, options)), RevisionConflict);
 });

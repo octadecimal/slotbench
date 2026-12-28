@@ -57,7 +57,7 @@ export function writeSceneLight(scene: BuiltScene, id: string, edit: SetSceneLig
 
   const parent = (key?: string) => elements.find(e => e.id === key);
   const carrier = parent(light?.parent);
-  if (light?.parent && (lightKind === 'sun' || !carrier || carrier.kind !== 'prop' && carrier.kind !== 'group')) {
+  if (light?.parent && carrier?.kind !== 'group' && (carrier?.kind !== 'prop' || lightKind !== 'lamp')) {
     throw new SceneConflict(`Invalid parent for ${lightKind} ${id}`);
   }
   if (carrier?.kind === 'prop' && carrier.lit) throw new SceneConflict(`Lamp cannot belong to lit piece ${carrier.name}`);
@@ -71,7 +71,7 @@ export function writeSceneLight(scene: BuiltScene, id: string, edit: SetSceneLig
   if (old) siblings(old.parent).splice(old.index!, 1);
   if (light) {
     const next = siblings(light.parent);
-    const index = light.index ?? next.length;
+    const index = light.index ?? (old && old.parent === light.parent ? old.index : undefined) ?? next.length;
     if (index > next.length) throw new SceneConflict(`Draw position changed on ${id}`);
     next.splice(index, 0, id);
     const stored = { ...light.element };

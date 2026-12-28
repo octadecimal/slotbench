@@ -14,7 +14,7 @@ import {
 } from '../../../libs/scenaria/revisions/index.ts';
 import { verifiedReelMask } from '../../../libs/scenaria/revisions/mask.ts';
 import {
-  EditCommand, editVariantIds, LockError,
+  EditCommand, editVariantIds, LockError, type CommandContext,
 } from '../../../libs/scenaria/scene/index.ts';
 
 // Only the candidate endpoint may supply a computed registration. Manual
@@ -76,16 +76,26 @@ export function revisionController(db: ReturnType<typeof openDatabase>,
         return owner;
       }
       let verifiedMaskId: string | undefined;
+      let verifiedFrameFeet: CommandContext['verifiedFrameFeet'];
       if (wholeGame && artworkRoot && command.edit.type === 'SetReelWindows' && command.edit.maskId) {
         respond(() => db.read(commandOwner));
         verifiedMaskId = await verifySolidGrayMask(db, artworkRoot, project, command.edit.maskId);
       }
       if (sceneLighting && command.edit.type === 'SetLightShadows' && command.expected === undefined) {
-        if (!artworkRoot) throw new BadRequestException('Frame artwork is unavailable');
-        const base = respond(() => db.read(tx => openRevision(tx, commandOwner(tx), command.expectedRevision)));
-        const frame = base.hierarchy.elements.find(e => e.kind === 'frame');
+        const base = respond(() => db.read(tx => {
+          const owner = commandOwner(tx);
+          try {
+            return openRevision(tx, owner, command.expectedRevision);
+          } catch (error) {
+            if (!(error instanceof RevisionMissing)) throw error;
+            // The command transaction owns conflict and receipt replay handling.
+            return undefined;
+          }
+        }));
+        const frame = base?.hierarchy.elements.find(e => e.kind === 'frame');
         const choice = frame && command.edit.pieces.find(p => p.id === frame.id);
-        if (frame && choice && choice.amount !== null && (choice.feet !== undefined || !frame.lit)) {
+        if (base && frame && choice && choice.amount !== null && (choice.feet !== undefined || !frame.lit)) {
+          if (!artworkRoot) throw new BadRequestException('Frame artwork is unavailable');
           const pictures = new Set([frame.variantId, base.layouts.portrait?.pictures?.[frame.id],
             ...(base.looks ?? []).flatMap(l => [l.pictures?.[frame.id], l.portraitPictures?.[frame.id]])]);
           const store = artworkStore(db, artworkRoot);
@@ -99,7 +109,7 @@ export function revisionController(db: ReturnType<typeof openDatabase>,
             const foot = propContact(info, alpha)?.pivot;
             if (foot) feet[id] = foot;
           }
-          choice.feet = feet;
+          verifiedFrameFeet = feet;
         }
       }
       return respond(() => {
@@ -134,7 +144,8 @@ export function revisionController(db: ReturnType<typeof openDatabase>,
             )) throw new RevisionMissing();
           }
           return editScene(tx, owner, command, { actor: 'artist', confirmation },
-            { wholeGame, sceneLighting, ...(verifiedMaskId !== undefined && { verifiedMaskId }) });
+            { wholeGame, sceneLighting, ...(verifiedMaskId !== undefined && { verifiedMaskId }),
+              ...(verifiedFrameFeet !== undefined && { verifiedFrameFeet }) });
         });
       });
     }

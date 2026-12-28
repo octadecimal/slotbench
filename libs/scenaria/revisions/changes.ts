@@ -9,6 +9,13 @@ import { lightKindOf, readSceneLight } from '../scene/lights.ts';
 
 export type Change = Pick<EditCommand, 'target' | 'edit' | 'expected'>;
 
+export function structuralLight(scene: BuiltScene, { target, edit }: Change) {
+  if (edit.type !== 'SetSceneLight') return false;
+  const before = readSceneLight(scene, target);
+  return !before || !edit.light || before.parent !== edit.light.parent
+    || (edit.light.index ?? before.index) !== before.index;
+}
+
 function layoutOf(edit: Edit): 'landscape' | 'portrait' | undefined {
   switch (edit.type) {
     case 'MoveElement':
@@ -76,7 +83,8 @@ export function independent(scene: BuiltScene, a: Change, b: Change) {
   if (a.edit.type === 'SetSceneLight' || b.edit.type === 'SetSceneLight'
     || a.edit.type === 'SetLightShadows' || b.edit.type === 'SetLightShadows'
     || a.edit.type === 'SetSceneGround' || b.edit.type === 'SetSceneGround') {
-    if (a.edit.type === 'SetSceneLight' && b.edit.type === 'SetSceneLight' && a.edit.lightKind === b.edit.lightKind) return false;
+    if (a.edit.type === 'SetSceneLight' && b.edit.type === 'SetSceneLight'
+      && (a.edit.lightKind === b.edit.lightKind || structuralLight(scene, a) || structuralLight(scene, b))) return false;
     if (isPortraitEdit(a.edit) || isPortraitEdit(b.edit)) return false;
     if ((a.edit.type === 'SetSceneLight' && isLookEdit(b.edit)) || (b.edit.type === 'SetSceneLight' && isLookEdit(a.edit))) return false;
     if ((a.edit.type === 'SetLightShadows' && isLookEdit(b.edit)) || (b.edit.type === 'SetLightShadows' && isLookEdit(a.edit))) return false;
@@ -362,7 +370,9 @@ export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: 
         stageLight({ target: node.id, edit: { type: 'SetSceneLight', lightKind, light: null } });
       }
     }
-    if (from.layouts.portrait?.ground && !target.layouts.portrait) {
+    const ground = from.layouts.portrait?.ground;
+    const portrait = target.layouts.portrait;
+    if (ground && (!portrait || ground.top > portrait.size.height)) {
       stageLight({ target: bgId, edit: { type: 'SetSceneGround', layout: 'portrait', ground: null } });
     }
   }

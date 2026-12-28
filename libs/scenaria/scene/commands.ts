@@ -24,6 +24,7 @@ const context = z.strictObject({
   actor: z.enum(['artist', 'director']),
   revisionId: Id,
   confirmation: z.string().optional(),
+  verifiedFrameFeet: z.record(Id, Point).optional(),
 });
 export type CommandContext = z.infer<typeof context>;
 
@@ -294,7 +295,7 @@ export function initializeFromPieces(current: SceneDocument, input: InitializeFr
 export function applyEdit(current: BuiltScene, input: EditCommand, authority: CommandContext) {
   const scene = BuiltScene.parse(current);
   const command = EditCommand.parse(input);
-  const { actor, revisionId, confirmation } = context.parse(authority);
+  const { actor, revisionId, confirmation, verifiedFrameFeet } = context.parse(authority);
   const { commandId, target, edit } = command;
   if (command.expectedRevision !== scene.revisionId || scene.revisionId === revisionId) {
     throw new SceneConflict('Expected a current base and a fresh revision');
@@ -360,7 +361,10 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
     writeSceneLight(scene, target, edit);
   } else if (edit.type === 'SetLightShadows') {
     if (!edit.pieces.some(p => p.id === target)) throw new SceneConflict('Expected a shadow choice on the target');
-    writeLightShadows(scene, edit);
+    writeLightShadows(scene, verifiedFrameFeet === undefined ? edit : {
+      ...edit, pieces: edit.pieces.map(piece =>
+        elements.get(piece.id)?.kind === 'frame' ? { ...piece, feet: verifiedFrameFeet } : piece),
+    });
   } else if (edit.type === 'SetSceneGround') {
     if (element?.kind !== 'background') throw new SceneConflict('Expected background');
     const layout = scene.layouts[edit.layout];

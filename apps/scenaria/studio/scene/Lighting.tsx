@@ -48,7 +48,7 @@ export function AddSceneLight({ scene, element, disabled, select, edit }: Contro
     const parent = lightKind === 'lamp' && element?.kind === 'prop' ? element : undefined;
     const { width } = scene.layouts.landscape.size;
     const pose = (layout: Layout): Placement => ({
-      position: parent ? { x: 0, y: -layout.size.width / 30 }
+      position: parent ? { x: 0, y: -width / 30 }
         : { x: layout.size.width / 2 - layout.safeArea.x, y: layout.size.height * 0.65 - layout.safeArea.y },
       rotation: 0, scaleX: 1, scaleY: 1, opacity: 0.6, visible: true,
     });
@@ -177,7 +177,7 @@ export function LightingSlider({ label, value, max, circular = false, disabled, 
     onPointerDown={event => {
       event.stopPropagation();
       if (disabled || event.button !== 0 || drag.current) return;
-      event.currentTarget.focus();
+      event.preventDefault();
       capturePointer(event);
       const height = event.currentTarget.parentElement?.getBoundingClientRect().height || 1;
       const active = { id: event.pointerId, start: value, y: event.clientY, scale: max / height, revision };

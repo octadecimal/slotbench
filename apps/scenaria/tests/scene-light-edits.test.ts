@@ -156,6 +156,32 @@ void test('the prepared ground preview agrees with the saved scene and leaves th
   assert.throws(() => draw(0, { ground: { top: -1, depth: 0.3 } }), /preview ground/);
 });
 
+void test('restoring a shorter portrait lowers its ground before resizing', () => {
+  const from = fixture();
+  const portrait = from.layouts.portrait!;
+  portrait.ground = { top: portrait.size.height, depth: 0.3 };
+  const target = structuredClone(from);
+  const shorter = target.layouts.portrait!;
+  shorter.size.height--;
+  shorter.safeArea.height = shorter.size.height - shorter.safeArea.y;
+  shorter.ground = { top: 0, depth: 0.3 };
+  let step = 0;
+  const restored = restoreScene(from, target, sameJson, 'restore', () => 'shorter-' + ++step, true, true);
+  assert.deepEqual(restored.scene.layouts.portrait, shorter);
+});
+
+void test('restoring a valid shared-format scene keeps a sun in its group', () => {
+  const from = fixture();
+  const target = apply(from, 'sun', sun).scene;
+  const group = target.hierarchy.elements.find(e => e.id === 'reels-group');
+  assert.ok(group?.kind === 'group');
+  target.hierarchy.roots = target.hierarchy.roots.filter(id => id !== 'sun');
+  group.children.push('sun');
+  let step = 0;
+  const restored = restoreScene(from, BuiltScene.parse(target), sameJson, 'restore', () => 'grouped-' + ++step, true, true);
+  assert.ok(sameJson(restored.scene, { ...target, revisionId: restored.scene.revisionId }));
+});
+
 void test('sun shadow crossfade keeps full coverage within rounding and soft edges within seven levels', () => {
   const draw = prepareSceneDrawing(withDaylight(syntheticScene()));
   const shadows = (direction: number) => draw(0, { sun: { direction, rise: 45 }, ground: { top: 0, depth: 0.3 } })

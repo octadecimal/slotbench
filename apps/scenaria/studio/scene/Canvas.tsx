@@ -210,7 +210,8 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
   }
 
   function prepareSelection(event: PointerEvent<HTMLDivElement>) {
-    if (!editable || before || event.button !== 0 || event.target instanceof HTMLButtonElement) return;
+    if (!editable || before || event.button !== 0 || event.target instanceof HTMLButtonElement
+      || (event.target instanceof Element && event.target.closest('[role="slider"]'))) return;
     const field = event.currentTarget.ownerDocument.activeElement;
     if (field instanceof HTMLInputElement && field.closest('.workspace-inspector')) {
       // Committing the draft can remove a warning and shift the board.

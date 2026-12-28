@@ -12,10 +12,10 @@ import { getJob } from '../queue/index.ts';
 import {
   applyEdit, Edit, EditCommand, editVariantIds, Expected, initializeFromPieces as applyInitializeFromPieces, InitializeFromPieces,
   initializeScene, InitializeScene, isWholeGameEdit, lastShown, LockError, SceneConflict,
-  inverseFor, type FinishedSplits,
+  inverseFor, type CommandContext, type FinishedSplits,
 } from '../scene/index.ts';
 import { shownLayers, type SavedSplit } from '../splits/saved.ts';
-import { checkLightRestore, historyEntries, independent, restorable, restoreScene } from './changes.ts';
+import { checkLightRestore, historyEntries, independent, restorable, restoreScene, structuralLight } from './changes.ts';
 import { SnapshotName } from './snapshot.ts';
 
 export const SnapshotCommand = z.strictObject({
@@ -387,6 +387,12 @@ function canRebase(tx: Snapshot, saved: BuiltScene, command: EditCommand, window
     : tx.get('SELECT seq FROM scene_receipts WHERE scene=? AND revision=? ORDER BY seq LIMIT 1',
       saved.sceneId, command.expectedRevision)?.seq;
   if (base === undefined) return false;
+  const readBase = (id: string | undefined) => {
+    const row = id && tx.get('SELECT document FROM scene_revisions WHERE scene=? AND id=?', saved.sceneId, id);
+    return row ? BuiltScene.parse(JSON.parse(String(row.document))) : undefined;
+  };
+  const reviewed = command.edit.type === 'SetSceneLight' ? readBase(command.expectedRevision) : undefined;
+  if (command.edit.type === 'SetSceneLight' && !reviewed) return false;
   // Live edits check through the head. Recovery stops before this command,
   // so neither the edit itself nor later changes can invalidate its rebase.
   const later = window
@@ -394,7 +400,13 @@ function canRebase(tx: Snapshot, saved: BuiltScene, command: EditCommand, window
     : tx.all('SELECT point FROM scene_receipts WHERE scene=? AND seq>?', saved.sceneId, base);
   return later.every(row => {
     const entry = parsePoint(row.point);
-    return entry.kind !== 'restore' && entry.changes.every(change => independent(saved, command, change));
+    return entry.kind !== 'restore' && entry.changes.every(change => {
+      if (change.edit.type === 'SetSceneLight') {
+        const previous = readBase(parentRevision(tx, saved.sceneId, entry.revisionId)?.id);
+        if (!previous || (reviewed && structuralLight(reviewed, command)) || !independent(previous, command, change)) return false;
+      }
+      return independent(saved, command, change);
+    });
   });
 }
 
@@ -439,7 +451,10 @@ function validatePieceArtwork(tx: Snapshot, project: Project, edit: Edit) {
   }
 }
 
-type RevisionOptions = { wholeGame?: boolean; sceneLighting?: boolean; verifiedMaskId?: string };
+type RevisionOptions = {
+  wholeGame?: boolean; sceneLighting?: boolean; verifiedMaskId?: string;
+  verifiedFrameFeet?: CommandContext['verifiedFrameFeet'];
+};
 
 export function editScene(tx: Transaction, scope: Scope, input: EditCommand,
   authority: Authority = { actor: 'artist' }, options?: RevisionOptions) {
@@ -488,7 +503,9 @@ export function editScene(tx: Transaction, scope: Scope, input: EditCommand,
     throw new RevisionConflict(saved);
   }
   const { scene, inverse } = checked(saved, () => applyEdit(saved, { ...command, expectedRevision: saved.revisionId },
-    { actor, revisionId: randomUUID(), confirmation }), command.expectedRevision);
+    { actor, revisionId: randomUUID(), confirmation,
+      ...(options?.verifiedFrameFeet !== undefined && { verifiedFrameFeet: options.verifiedFrameFeet }),
+    }), command.expectedRevision);
   validatePieceArtwork(tx, project, edit);
   validateMaskWrite(tx, project.projectId, saved.grid.maskId, scene.grid.maskId, options?.verifiedMaskId);
   return commit(tx, project, scope, request, { scene, ...(actor === 'artist' && { inverse }), ...(rebased && { rebased }) },
@@ -557,7 +574,9 @@ function affectsLight(scene: BuiltScene, target: string, edit: Edit) {
     const previous = scene.looks?.find(l => l.id === (edit.type === 'SetLook' ? edit.look.id : edit.lookId));
     return !isDeepStrictEqual(previous?.light, next?.light) || !isDeepStrictEqual(previous?.sun, next?.sun);
   }
-  if (edit.type === 'SetProp' && edit.nodes?.some(n => n.element.kind === 'light' || n.element.kind === 'prop' && n.element.lit)) {
+  if (edit.type === 'SetProp' && (edit.nodes
+    ? edit.nodes.some(n => n.element.kind === 'light' || n.element.kind === 'prop' && n.element.lit)
+    : elements.some(e => e.id === target && e.kind === 'prop' && e.lit))) {
     return true;
   }
   const parent = (id: string) => elements.find(e => 'children' in e && e.children.includes(id));

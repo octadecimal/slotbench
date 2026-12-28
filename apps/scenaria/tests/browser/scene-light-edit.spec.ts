@@ -4,6 +4,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { z } from 'zod';
 import { BuiltScene } from '../../../../libs/scenaria/contracts/index.ts';
 import { isLamp, isSun } from '@slotbench/scene';
+import { applyEdit, LockError } from '../../../../libs/scenaria/scene/index.ts';
 
 async function withEditor(page: Page, enabled: boolean, check: (readScene: () => Promise<BuiltScene>) => Promise<void>) {
   const server = fork('tests/whole-game-preview.ts', ['0', ...(enabled ? ['--scene-lighting'] : [])], { execArgv: ['--import', 'tsx'] });
@@ -45,6 +46,41 @@ test('lamp, sun, ground and measured frame choice save through the editor', asyn
   await page.setViewportSize({ width: 1500, height: 900 });
   await withEditor(page, true, async readScene => {
     const baseline = await readScene();
+    const token = z.object({ csrfToken: z.string() }).parse(await (await page.request.get(new URL('/session', page.url()).href)).json()).csrfToken;
+    const post = (data: object) => page.request.post(new URL('/projects/' + baseline.projectId + '/scene/commands', page.url()).href, {
+      headers: { 'x-csrf-token': token }, data,
+    });
+    const locked = await post({ command: { commandId: 'lock-frame-for-measurement', expectedRevision: baseline.revisionId,
+      target: 'frame', edit: { type: 'SetLock', lock: 'artwork' } } });
+    expect(locked.ok()).toBe(true);
+    const lockedScene = await readScene();
+    const choice = { commandId: 'measure-locked-frame', expectedRevision: lockedScene.revisionId,
+      target: 'frame', edit: { type: 'SetLightShadows', pieces: [{ id: 'frame', amount: 1 }] } } as const;
+    const attempted = { ...choice, edit: { ...choice.edit, pieces: [...choice.edit.pieces] } };
+    const confirmation = (() => {
+      try {
+        applyEdit(lockedScene, attempted, { actor: 'artist', revisionId: 'test-locked-preview' });
+      } catch (error) {
+        if (!(error instanceof LockError)) throw error;
+        return error.confirmation;
+      }
+      throw new Error('Expected the frame artwork lock to require confirmation');
+    })();
+    expect(confirmation).toBeTruthy();
+    const measured = await post({ command: attempted, confirmation });
+    expect(measured.status()).toBe(201);
+    const response = await post({ command: {
+        commandId: 'unknown-shadow-base', expectedRevision: 'missing-rev', target: 'logo',
+        edit: { type: 'SetLightShadows', pieces: [{ id: 'logo', amount: 1 }] },
+      } });
+    expect(response.status()).toBe(409);
+    const unlocked = await post({ command: { commandId: 'unlock-frame-after-measurement', expectedRevision: (await readScene()).revisionId,
+      target: 'frame', edit: { type: 'SetLock', lock: null } } });
+    expect(unlocked.ok()).toBe(true);
+    const reset = await post({ command: { commandId: 'reset-frame-after-measurement', expectedRevision: (await readScene()).revisionId,
+      target: 'frame', edit: { type: 'SetLightShadows', pieces: [{ id: 'frame', amount: null }] } } });
+    expect(reset.ok()).toBe(true);
+    await page.reload();
     const layers = page.locator('.workbench-layers');
     const add = page.getByLabel('Add light');
     const command = () => page.waitForResponse(response => response.url().endsWith('/commands') && response.request().method() === 'POST');
@@ -82,6 +118,8 @@ test('lamp, sun, ground and measured frame choice save through the editor', asyn
     await edit(() => add.selectOption('sun'));
     const dial = page.getByRole('slider', { name: 'Direction' });
     await expect(dial).toHaveAttribute('aria-valuenow', '45');
+    const rise = page.getByRole('spinbutton', { name: 'How high' });
+    await rise.fill('50');
     await dial.scrollIntoViewIfNeeded();
     const sunBox = (await dial.boundingBox())!;
     const x = sunBox.x + sunBox.width / 2, y = sunBox.y + sunBox.height / 2;
@@ -93,6 +131,8 @@ test('lamp, sun, ground and measured frame choice save through the editor', asyn
     expect((await readScene()).hierarchy.elements.find(isSun)?.sun.direction).toBe(45);
     await edit(() => page.mouse.up());
     expect((await readScene()).hierarchy.elements.find(isSun)?.sun.direction).toBe(90);
+    await edit(() => rise.press('Enter'));
+    expect((await readScene()).hierarchy.elements.find(isSun)?.sun.rise).toBe(50);
     await edit(() => dial.press('End'));
     await edit(() => dial.press('ArrowRight'));
     expect((await readScene()).hierarchy.elements.find(isSun)?.sun.direction).toBe(0);
