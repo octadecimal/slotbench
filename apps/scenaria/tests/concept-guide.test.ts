@@ -1091,4 +1091,130 @@ void test('non-guided splits keep side objects and hanging ornaments, One pass/i
     const cleared = clearOpening(split, concept, size, reel);
     assert.equal(countSolid(cleared.foreground.pixels, opening), 0, 'all 10,192 opening pixels cleared');
   }
+
+  // 6a. Bright neutral side artwork (RGB 240, RGB 210) with gray RGB 100 board at 1152x672:
+  // all 160,864 exposed board pixels clear and Combined keeps both removals.
+  {
+    const full = fullSize;
+    const openBox: readonly [number, number, number, number] = [312, 166, 840, 494];
+    const fBox: readonly [number, number, number, number] = [296, 150, 856, 510];
+    const lObj: readonly [number, number, number, number] = [60, 340, 352, 620];
+    const rObj: readonly [number, number, number, number] = [800, 340, 1090, 620];
+    const fBg = new Uint8Array(full.width * full.height * 4);
+    fillRect(fBg, full.width, [0, 0, full.width, full.height], [40, 80, 110]);
+    const fConcept = fBg.slice();
+    fillRect(fConcept, full.width, fBox, [180, 160, 120]);
+    fillRect(fConcept, full.width, openBox, [100, 100, 100]);
+    fillRect(fConcept, full.width, lObj, [240, 240, 240]);
+    fillRect(fConcept, full.width, rObj, [210, 210, 210]);
+    const fCov = new Uint8Array(full.width * full.height);
+    for (let y = fBox[1]; y < fBox[3]; y++) for (let x = fBox[0]; x < fBox[2]; x++) fCov[y * full.width + x] = 255;
+    for (let y = openBox[1]; y < openBox[3]; y++) for (let x = openBox[0]; x < openBox[2]; x++) fCov[y * full.width + x] = 0;
+    const fFill = fBg.slice();
+    fillRect(fFill, full.width, fBox, [180, 160, 120]);
+    const fFg = new Uint8Array(full.width * full.height);
+    for (const b of [openBox, lObj, rObj]) {
+      for (let y = b[1]; y < b[3]; y++) for (let x = b[0]; x < b[2]; x++) fFg[y * full.width + x] = 255;
+    }
+    const fReel = new Uint8Array(full.width * full.height);
+    for (let y = openBox[1]; y < openBox[3]; y++) for (let x = openBox[0]; x < openBox[2]; x++) fReel[y * full.width + x] = 255;
+    const fSplit = {
+      foreground: { ...full, pixels: fFg },
+      background: { ...full, pixels: fBg },
+      frame: { coverage: { ...full, pixels: fCov }, fill: { ...full, pixels: fFill } },
+    };
+    assert.equal(hasForegroundBoard(fSplit, fConcept), true, 'bright neutral side pieces must not hide gray RGB 100 board');
+    const fStages = stagesLeft(planStages('combined', words), { bare: fBg, split: fSplit, hasBoard: true });
+    assert.deepEqual(fStages.filter(s => s.stage === 'objects').map(s => s.side), ['left', 'right']);
+    const fCleared = clearOpening(fSplit, fConcept, full, fReel);
+    let exposedRemaining = 0;
+    for (let y = openBox[1]; y < openBox[3]; y++) for (let x = openBox[0]; x < openBox[2]; x++) {
+      const inLeft = x >= lObj[0] && x < lObj[2] && y >= lObj[1] && y < lObj[3];
+      const inRight = x >= rObj[0] && x < rObj[2] && y >= rObj[1] && y < rObj[3];
+      if (!inLeft && !inRight && fCleared.foreground.pixels[y * full.width + x]! >= 128) exposedRemaining++;
+    }
+    assert.equal(exposedRemaining, 0, 'all 160,864 exposed RGB 100 board pixels cleared');
+    assert.equal(fCleared.foreground.pixels[450 * full.width + 332], 255, 'RGB 240 left overlap preserved');
+    assert.equal(fCleared.foreground.pixels[450 * full.width + 820], 255, 'RGB 210 right overlap preserved');
+  }
+
+  // 6b. No-board side objects with smooth horizontal gradients retain all 20,520 pixels.
+  {
+    const left: readonly [number, number, number, number] = [10, 32, 118, 127];
+    const right: readonly [number, number, number, number] = [122, 32, 230, 127];
+    const concept = bg.slice();
+    fillRect(concept, size.width, frameBox, [150, 150, 150]);
+    fillRect(concept, size.width, opening, [60, 60, 60]);
+    for (let y = left[1]; y < left[3]; y++) {
+      for (let x = left[0]; x < left[2]; x++) {
+        const t = (x - left[0]) / (left[2] - left[0] - 1);
+        const p = (y * size.width + x) * 4;
+        concept[p] = Math.round(230 - 180 * t);
+        concept[p + 1] = Math.round(60 + 140 * t);
+        concept[p + 2] = Math.round(40 + 170 * t);
+        concept[p + 3] = 255;
+      }
+      for (let x = right[0]; x < right[2]; x++) {
+        const t = (right[2] - 1 - x) / (right[2] - right[0] - 1);
+        const p = (y * size.width + x) * 4;
+        concept[p] = Math.round(40 + 190 * t);
+        concept[p + 1] = Math.round(180 - 110 * t);
+        concept[p + 2] = Math.round(220 - 160 * t);
+        concept[p + 3] = 255;
+      }
+    }
+    const fg = new Uint8Array(size.width * size.height);
+    for (const b of [left, right]) for (let y = b[1]; y < b[3]; y++) for (let x = b[0]; x < b[2]; x++) fg[y * size.width + x] = 255;
+    const split = { foreground: { ...size, pixels: fg }, background: { ...size, pixels: bg }, frame };
+    assert.equal(hasForegroundBoard(split, concept), false, 'gradient side objects without board must not classify as board');
+    const cleared = clearOpening(split, concept, size, reel);
+    assert.equal(cleared, split);
+    assert.equal(countSolid(cleared.foreground.pixels, [0, 0, 240, 160]), 20520, 'all 20,520 gradient object pixels retained');
+  }
+
+  // 6c. Small 150-pixel ornament crossing 2px into opening ([105,25,135,30]) stays whole in both One pass and Combined.
+  {
+    const crossOrn: readonly [number, number, number, number] = [105, 25, 135, 30]; // 30x5 = 150 px, y=28..29 inside opening
+    const concept = bg.slice();
+    fillRect(concept, size.width, frameBox, [150, 150, 150]);
+    fillRect(concept, size.width, opening, [30, 30, 30]);
+    fillRect(concept, size.width, crossOrn, [200, 60, 190]);
+    const fg = new Uint8Array(size.width * size.height);
+    for (const b of [opening, crossOrn]) for (let y = b[1]; y < b[3]; y++) for (let x = b[0]; x < b[2]; x++) fg[y * size.width + x] = 255;
+    const split = { foreground: { ...size, pixels: fg }, background: { ...size, pixels: bg }, frame };
+    assert.equal(hasForegroundBoard(split, concept), true);
+
+    const onePass = await applyStage({ bare: bg, split, hasBoard: true }, { stage: 'reels' }, concept, size, [reelPic]);
+    assert.equal(countSolid(onePass.split.foreground.pixels, crossOrn), 150, 'One pass keeps all 150 pixels of small ornament crossing opening edge');
+    assert.equal(onePass.split.foreground.pixels[80 * size.width + 120], 0, 'board center cleared behind reels');
+
+    let st = await applyStage({ bare: bg, split, hasBoard: true }, { stage: 'objects', side: 'left' }, concept, size, [{ ...size, pixels: concept }]);
+    st = await applyStage(st, { stage: 'objects', side: 'right' }, concept, size, [{ ...size, pixels: concept }]);
+    st = await applyStage(st, { stage: 'reels' }, concept, size, [reelPic]);
+    assert.equal(countSolid(st.split.foreground.pixels, crossOrn), 150, 'Combined keeps all 150 pixels of small ornament crossing opening edge');
+    assert.equal(st.split.foreground.pixels[80 * size.width + 120], 0);
+  }
+
+  // 6d. Fragmented 512-speck exterior mask runs without allocating dense per-component palettes.
+  {
+    const concept = bg.slice();
+    fillRect(concept, size.width, frameBox, [150, 150, 150]);
+    fillRect(concept, size.width, opening, [30, 30, 30]);
+    const fg = new Uint8Array(size.width * size.height);
+    for (let y = opening[1]; y < opening[3]; y++) for (let x = opening[0]; x < opening[2]; x++) fg[y * size.width + x] = 255;
+    let specks = 0;
+    for (let y = 0; y < 16 && specks < 512; y += 2) {
+      for (let x = 0; x < 240 && specks < 512; x += 2) {
+        fg[y * size.width + x] = 255;
+        const p = (y * size.width + x) * 4;
+        concept[p] = 200; concept[p + 1] = 100; concept[p + 2] = 50; concept[p + 3] = 255;
+        specks++;
+      }
+    }
+    assert.equal(specks, 512);
+    const split = { foreground: { ...size, pixels: fg }, background: { ...size, pixels: bg }, frame };
+    assert.equal(hasForegroundBoard(split, concept), true);
+    const cleared = clearOpening(split, concept, size, reel);
+    assert.equal(countSolid(cleared.foreground.pixels, opening), 0, '512 exterior specks do not block board clearing');
+  }
 });

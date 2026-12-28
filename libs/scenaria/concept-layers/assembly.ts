@@ -767,44 +767,93 @@ function boardMarginZone(opening: Mask, size: Dimensions): Mask {
   return growBox(opening, size, rx, ry);
 }
 
-const fineL = 26, fineA = 61, fineB = 61;
-const fineSize = fineL * fineA * fineB;
-function fineBin(l: number, a: number, b: number) {
-  const bl = Math.max(0, Math.min(fineL - 1, Math.floor(l / 4)));
-  const ba = Math.max(0, Math.min(fineA - 1, Math.floor((a + 120) / 4)));
-  const bb = Math.max(0, Math.min(fineB - 1, Math.floor((b + 120) / 4)));
-  return (bl * fineA + ba) * fineB + bb;
+const fineStep = 10;
+const coarseStep = 20;
+
+function packBin(l: number, a: number, b: number, step: number) {
+  const bl = Math.max(0, Math.min(63, Math.round(l / step)));
+  const ba = Math.max(0, Math.min(63, Math.round((a + 160) / step)));
+  const bb = Math.max(0, Math.min(63, Math.round((b + 160) / step)));
+  return (bl << 12) | (ba << 6) | bb;
 }
 
-const coarseL = 11, coarseA = 25, coarseB = 25;
-const coarseSize = coarseL * coarseA * coarseB;
-function coarseBin(l: number, a: number, b: number) {
-  const bl = Math.max(0, Math.min(coarseL - 1, Math.floor(l / 10)));
-  const ba = Math.max(0, Math.min(coarseA - 1, Math.floor((a + 120) / 10)));
-  const bb = Math.max(0, Math.min(coarseB - 1, Math.floor((b + 120) / 10)));
-  return (bl * coarseA + ba) * coarseB + bb;
+function hasNearFineBin(set: ReadonlySet<number>, l: number, a: number, b: number) {
+  const bl = Math.max(0, Math.min(63, Math.round(l / fineStep)));
+  const ba = Math.max(0, Math.min(63, Math.round((a + 160) / fineStep)));
+  const bb = Math.max(0, Math.min(63, Math.round((b + 160) / fineStep)));
+  const center = (bl << 12) | (ba << 6) | bb;
+  if (set.has(center)) return true;
+  if (bl > 0 && set.has(((bl - 1) << 12) | (ba << 6) | bb)) return true;
+  if (bl < 63 && set.has(((bl + 1) << 12) | (ba << 6) | bb)) return true;
+  if (ba > 0 && set.has((bl << 12) | ((ba - 1) << 6) | bb)) return true;
+  if (ba < 63 && set.has((bl << 12) | ((ba + 1) << 6) | bb)) return true;
+  if (bb > 0 && set.has((bl << 12) | (ba << 6) | (bb - 1))) return true;
+  if (bb < 63 && set.has((bl << 12) | (ba << 6) | (bb + 1))) return true;
+  return false;
 }
 
-function markBinNeighbors(table: Uint8Array, bl: number, ba: number, bb: number, nL: number, nA: number, nB: number) {
+function addCoarseNeighbors(set: Set<number>, key: number) {
+  const bl = (key >> 12) & 63, ba = (key >> 6) & 63, bb = key & 63;
   for (let dl = -1; dl <= 1; dl++) {
     const nl = bl + dl;
-    if (nl < 0 || nl >= nL) continue;
+    if (nl < 0 || nl > 63) continue;
     for (let da = -1; da <= 1; da++) {
       const na = ba + da;
-      if (na < 0 || na >= nA) continue;
+      if (na < 0 || na > 63) continue;
       for (let db = -1; db <= 1; db++) {
         const nb = bb + db;
-        if (nb < 0 || nb >= nB) continue;
-        table[(nl * nA + na) * nB + nb] = 1;
+        if (nb < 0 || nb > 63) continue;
+        set.add((nl << 12) | (na << 6) | nb);
       }
     }
   }
 }
 
 /**
- * Foreground pixels belonging to exterior artwork (anchored outside `boardZone`) and their
- * full continuation into `opening`, preserving internal color changes (stripes, gold tips,
- * textures) while stopping at the board surface inside the opening.
+ * Grow from `seeds` within `allowed` across 4-connected neighbors whose adjacent pixel Lab
+ * step is smooth (`<= maxStep`), without a total drift cap so continuous gradients stay whole.
+ */
+function growSmooth(
+  allowed: Mask,
+  seeds: Mask,
+  planes: readonly [Float32Array, Float32Array, Float32Array],
+  { width, height }: Dimensions,
+  maxStep: number,
+): Mask {
+  const [l0, l1, l2] = planes;
+  const reached = new Uint8Array(allowed.length);
+  const queue = new Int32Array(allowed.length);
+  let head = 0, tail = 0;
+  for (let i = 0; i < seeds.length; i++) {
+    if (seeds[i] && allowed[i]) {
+      reached[i] = 1;
+      queue[tail++] = i;
+    }
+  }
+  const stepSq = maxStep * maxStep;
+  const tryVisit = (from: number, to: number) => {
+    if (!allowed[to] || reached[to]) return;
+    const dl = l0[to]! - l0[from]!, da = l1[to]! - l1[from]!, db = l2[to]! - l2[from]!;
+    if (dl * dl + da * da + db * db > stepSq) return;
+    reached[to] = 1;
+    queue[tail++] = to;
+  };
+  while (head < tail) {
+    const i = queue[head++]!;
+    const x = i % width;
+    if (x > 0) tryVisit(i, i - 1);
+    if (x < width - 1) tryVisit(i, i + 1);
+    if (i >= width) tryVisit(i, i - width);
+    if (i < width * (height - 1)) tryVisit(i, i + width);
+  }
+  return reached;
+}
+
+/**
+ * Foreground pixels belonging to exterior artwork (either anchored beyond `boardZone` or
+ * distinct non-board/non-background art crossing the `opening` edge) and their full
+ * continuation into `opening`, preserving gradients, stripes, and contrasting tips while
+ * stopping at the board surface inside the opening.
  */
 function outsideExtensions(
   fgSolid: Mask,
@@ -815,6 +864,15 @@ function outsideExtensions(
   behindCheck?: (i: number) => boolean,
 ): Mask {
   const { width, height } = size;
+  let hasOutsideOpening = false;
+  for (let i = 0; i < fgSolid.length; i++) {
+    if (fgSolid[i] && !opening[i]) {
+      hasOutsideOpening = true;
+      break;
+    }
+  }
+  if (!hasOutsideOpening) return new Uint8Array(fgSolid.length);
+
   const boardZone = zone ?? boardMarginZone(opening, size);
   const farOutside = new Uint8Array(fgSolid.length);
   let farCount = 0;
@@ -824,27 +882,32 @@ function outsideExtensions(
       farCount++;
     }
   }
-  if (!farCount) return farOutside;
 
   const [l0, l1, l2] = planes;
-  const { labels } = parts(fgSolid, size);
-
-  // Per-component exterior color palettes (fine bins) and global exterior coarse histogram.
-  const extPalettes = new Map<number, Uint8Array>();
-  const extCoarse = new Int32Array(coarseSize);
-  for (let i = 0; i < farOutside.length; i++) {
-    if (!farOutside[i]) continue;
-    const label = labels[i]!;
-    let pal = extPalettes.get(label);
-    if (!pal) {
-      pal = new Uint8Array(fineSize);
-      extPalettes.set(label, pal);
+  const smoothExt = farCount > 0 ? growSmooth(fgSolid, farOutside, planes, size, 10) : undefined;
+  const extPalettes = new Map<number, Set<number>>();
+  const extCoarse = new Map<number, number>();
+  let labels: Int32Array | undefined;
+  if (farCount > 0) {
+    const comp = parts(fgSolid, size);
+    labels = comp.labels;
+    const reachesOpening = new Uint8Array(comp.sizes.length);
+    for (let i = 0; i < opening.length; i++) {
+      if (opening[i] && labels[i]) reachesOpening[labels[i]!] = 1;
     }
-    const bl = Math.max(0, Math.min(fineL - 1, Math.floor(l0[i]! / 4)));
-    const ba = Math.max(0, Math.min(fineA - 1, Math.floor((l1[i]! + 120) / 4)));
-    const bb = Math.max(0, Math.min(fineB - 1, Math.floor((l2[i]! + 120) / 4)));
-    markBinNeighbors(pal, bl, ba, bb, fineL, fineA, fineB);
-    extCoarse[coarseBin(l0[i]!, l1[i]!, l2[i]!)]!++;
+    for (let i = 0; i < farOutside.length; i++) {
+      if (!farOutside[i]) continue;
+      const cKey = packBin(l0[i]!, l1[i]!, l2[i]!, coarseStep);
+      extCoarse.set(cKey, (extCoarse.get(cKey) ?? 0) + 1);
+      const label = labels[i]!;
+      if (!reachesOpening[label]) continue;
+      let pal = extPalettes.get(label);
+      if (!pal) {
+        pal = new Set<number>();
+        extPalettes.set(label, pal);
+      }
+      pal.add(packBin(l0[i]!, l1[i]!, l2[i]!, fineStep));
+    }
   }
 
   // Opening central core (away from overlap margins) to identify any dominant board surface.
@@ -864,9 +927,7 @@ function outsideExtensions(
     const cx0 = ox0 + insetX, cx1 = ox1 - insetX;
     const cy0 = oy0 + insetY, cy1 = oy1 - insetY;
 
-    // First pass over core: count all foreground coarse bins to detect colors that dominate
-    // the opening core (>= 30%) while barely appearing in exterior art (< 10%, e.g. dark outlines).
-    const allCoreCoarse = new Int32Array(coarseSize);
+    const allCoreCoarse = new Map<number, number>();
     let coreTotal = 0, fgCoreTotal = 0;
     for (let y = cy0; y <= cy1; y++) {
       const row = y * width;
@@ -876,81 +937,79 @@ function outsideExtensions(
         coreTotal++;
         if (!fgSolid[i]) continue;
         fgCoreTotal++;
-        allCoreCoarse[coarseBin(l0[i]!, l1[i]!, l2[i]!)]!++;
+        const cKey = packBin(l0[i]!, l1[i]!, l2[i]!, coarseStep);
+        allCoreCoarse.set(cKey, (allCoreCoarse.get(cKey) ?? 0) + 1);
       }
     }
-    const coreOverridesExt = new Uint8Array(coarseSize);
-    if (fgCoreTotal > 0) {
-      for (let b = 0; b < coarseSize; b++) {
-        if (allCoreCoarse[b]! >= .3 * fgCoreTotal && extCoarse[b]! < .1 * farCount) {
-          coreOverridesExt[b] = 1;
+    const coreOverridesExt = new Set<number>();
+    if (fgCoreTotal > 0 && farCount > 0) {
+      for (const [cKey, count] of allCoreCoarse) {
+        if (count >= .3 * fgCoreTotal && (extCoarse.get(cKey) ?? 0) < .1 * farCount) {
+          coreOverridesExt.add(cKey);
         }
       }
     }
 
-    const isExteriorColor = (i: number) => {
+    const isExteriorKnown = (i: number) => {
+      if (smoothExt?.[i]) return true;
+      if (!labels) return false;
       const pal = extPalettes.get(labels[i]!);
-      if (!pal || !pal[fineBin(l0[i]!, l1[i]!, l2[i]!)]) return false;
-      return !coreOverridesExt[coarseBin(l0[i]!, l1[i]!, l2[i]!)];
+      if (!pal || !hasNearFineBin(pal, l0[i]!, l1[i]!, l2[i]!)) return false;
+      return !coreOverridesExt.has(packBin(l0[i]!, l1[i]!, l2[i]!, coarseStep));
     };
 
-    const nonExtCoarse = new Int32Array(coarseSize);
+    const nonExtCoarse = new Map<number, number>();
     let nonExtCore = 0;
     for (let y = cy0; y <= cy1; y++) {
       const row = y * width;
       for (let x = cx0; x <= cx1; x++) {
         const i = row + x;
-        if (!opening[i] || !fgSolid[i] || isExteriorColor(i)) continue;
+        if (!opening[i] || !fgSolid[i] || isExteriorKnown(i)) continue;
         nonExtCore++;
-        nonExtCoarse[coarseBin(l0[i]!, l1[i]!, l2[i]!)]!++;
+        const cKey = packBin(l0[i]!, l1[i]!, l2[i]!, coarseStep);
+        nonExtCoarse.set(cKey, (nonExtCoarse.get(cKey) ?? 0) + 1);
       }
     }
 
     if (coreTotal > 0 && nonExtCore >= .25 * coreTotal) {
-      const dominantBin = new Uint8Array(coarseSize);
+      const dominantBins = new Set<number>();
       const minDom = Math.max(50, .1 * nonExtCore);
-      for (let bl = 0; bl < coarseL; bl++) {
-        for (let ba = 0; ba < coarseA; ba++) {
-          for (let bb = 0; bb < coarseB; bb++) {
-            const center = (bl * coarseA + ba) * coarseB + bb;
-            if (!nonExtCoarse[center]) continue;
-            let nb = 0;
-            for (let dl = -1; dl <= 1; dl++) {
-              const nl = bl + dl;
-              if (nl < 0 || nl >= coarseL) continue;
-              for (let da = -1; da <= 1; da++) {
-                const na = ba + da;
-                if (na < 0 || na >= coarseA) continue;
-                for (let db = -1; db <= 1; db++) {
-                  const nbIdx = bb + db;
-                  if (nbIdx < 0 || nbIdx >= coarseB) continue;
-                  nb += nonExtCoarse[(nl * coarseA + na) * coarseB + nbIdx]!;
-                }
-              }
+      for (const [key] of nonExtCoarse) {
+        const bl = (key >> 12) & 63, ba = (key >> 6) & 63, bb = key & 63;
+        let nb = 0;
+        for (let dl = -1; dl <= 1; dl++) {
+          const nl = bl + dl;
+          if (nl < 0 || nl > 63) continue;
+          for (let da = -1; da <= 1; da++) {
+            const na = ba + da;
+            if (na < 0 || na > 63) continue;
+            for (let db = -1; db <= 1; db++) {
+              const nbIdx = bb + db;
+              if (nbIdx < 0 || nbIdx > 63) continue;
+              nb += nonExtCoarse.get((nl << 12) | (na << 6) | nbIdx) ?? 0;
             }
-            if (nb >= minDom) markBinNeighbors(dominantBin, bl, ba, bb, coarseL, coarseA, coarseB);
           }
         }
+        if (nb >= minDom) addCoarseNeighbors(dominantBins, key);
       }
 
       const boardAllowed = new Uint8Array(fgSolid.length);
       const boardSeed = new Uint8Array(fgSolid.length);
       let hasBoardSeed = false;
       for (let i = 0; i < fgSolid.length; i++) {
-        if (!fgSolid[i] || !boardZone[i] || isExteriorColor(i)) continue;
+        if (!fgSolid[i] || !boardZone[i] || isExteriorKnown(i)) continue;
         boardAllowed[i] = 1;
-        if (dominantBin[coarseBin(l0[i]!, l1[i]!, l2[i]!)]) {
+        if (dominantBins.has(packBin(l0[i]!, l1[i]!, l2[i]!, coarseStep))) {
           boardSeed[i] = 1;
           hasBoardSeed = true;
         }
       }
       if (hasBoardSeed) {
-        const grown = growColorContinuous(boardAllowed, boardSeed, planes, size, colorStep, colorDrift);
-        boardSurface.set(grown);
+        boardSurface.set(growColorContinuous(boardAllowed, boardSeed, planes, size, colorStep, colorDrift));
       }
       if (behindCheck) {
         for (let i = 0; i < fgSolid.length; i++) {
-          if (fgSolid[i] && boardZone[i] && !opening[i] && !isExteriorColor(i) && behindCheck(i)) {
+          if (fgSolid[i] && boardZone[i] && !opening[i] && !isExteriorKnown(i) && behindCheck(i)) {
             boardSurface[i] = 1;
           }
         }
@@ -958,15 +1017,17 @@ function outsideExtensions(
     }
   }
 
-  // Flood-fill from `farOutside` across `fgSolid && !boardSurface`, stepping freely over
-  // internal object color changes (stripes, gold tips, textures) until hitting the board.
+  // Flood-fill from all exterior anchors (distant art outside `boardZone`, plus distinct
+  // non-board/non-background art immediately outside `opening`) through `fgSolid && !boardSurface`.
   const reached = new Uint8Array(fgSolid.length);
   const queue = new Int32Array(fgSolid.length);
   let head = 0, tail = 0;
-  for (let i = 0; i < farOutside.length; i++) {
-    if (!farOutside[i]) continue;
-    reached[i] = 1;
-    queue[tail++] = i;
+  for (let i = 0; i < fgSolid.length; i++) {
+    if (!fgSolid[i] || opening[i]) continue;
+    if (farOutside[i] || (!boardSurface[i] && !behindCheck?.(i))) {
+      reached[i] = 1;
+      queue[tail++] = i;
+    }
   }
   const visit = (to: number) => {
     if (!fgSolid[to] || boardSurface[to] || reached[to]) return;
@@ -1094,10 +1155,19 @@ export function hasForegroundBoard(split: Split, concept?: Rgba): boolean {
   const fg = split.foreground.pixels;
   const fgSolid = fg.map(value => value >= 128 ? 1 : 0);
   const planes = concept && concept.length === width * height * 4 ? lab(concept, size, 0) : undefined;
-  const opening = split.frame && frameOpening(scale(split.frame.coverage, size, 1), size);
+  const background = planes && scale(split.background, size, 4);
+  const frameCov = split.frame && scale(split.frame.coverage, size, 1);
+  const frameFill = planes && split.frame && scale(split.frame.fill, size, 4);
+  const matchesBehind = planes && concept && background
+    ? (i: number) => {
+        const behind = frameCov && frameCov[i]! >= 128 && frameFill ? frameFill : background;
+        return gap(concept, behind, i) <= visible;
+      }
+    : undefined;
+  const opening = frameCov && frameOpening(frameCov, size);
   if (opening) {
     const protectedMask = planes
-      ? outsideExtensions(fgSolid, opening, planes, size)
+      ? outsideExtensions(fgSolid, opening, planes, size, undefined, matchesBehind)
       : geometricOutsideObjects(fgSolid, opening, size);
     return openingHasBoard(fgSolid, opening, protectedMask, size);
   }
@@ -1111,7 +1181,7 @@ export function hasForegroundBoard(split: Split, concept?: Rgba): boolean {
     for (let x = fx0; x < fx1; x++) farZone[row + x] = 1;
   }
   const protectedMask = planes
-    ? outsideExtensions(fgSolid, farZone, planes, size, farZone)
+    ? outsideExtensions(fgSolid, farZone, planes, size, farZone, matchesBehind)
     : geometricOutsideObjects(fgSolid, farZone, size, farZone);
   const x0 = Math.round(width * .28), x1 = Math.round(width * .72);
   const bandH = Math.max(1, Math.round(height * .42));
