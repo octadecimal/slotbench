@@ -49,10 +49,10 @@ export async function writeGuidePage(out: string) {
     const stages = (await readdir(join(out, dir.name))).filter(name => /^stage-\d+$/.test(name));
     const raw = await Promise.all(stages.map(async stage => ({ stage, value: await optional(join(out, dir.name, stage, 'evidence.json'), evidence) })));
     const offline = await optional(join(out, dir.name, 'parked.json'), parked);
-    const recovered = result.missing && !result.recovered
+    const recovered = result.missing
       ? await optional(join(out, dir.name, 'dependency-recovery.json'), DependencyRecovery) : undefined;
-    return { ...result, raw, offline, ...(recovered && {
-      recovered, job: undefined, priorBlockMessages: result.messages, messages: [],
+    return { ...result, raw, offline, ...(recovered && (!result.recovered || recovered.through > result.recovered.through) && {
+      recovered, job: undefined, priorBlockMessages: [...result.priorBlockMessages, ...result.messages], messages: [],
     }) };
   }))).filter(row => row !== undefined);
   const concepts = rows.filter(row => !row.method);

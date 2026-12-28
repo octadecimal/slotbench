@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdtempDisposableSync, writeFileSync } from 'node:fs';
-import { cp, mkdir, readFile, readdir, unlink } from 'node:fs/promises';
+import { cp, mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -14,6 +14,7 @@ import * as assembly from '../../../libs/scenaria/concept-layers/assembly.ts';
 import * as provider from '../../../libs/scenaria/provider/layers.ts';
 import * as directions from '../worker/directions.ts';
 import { checkedPicture, compareParked, loadParked } from '../tools/scenaria-guide-parked.ts';
+import { writeGuidePage } from '../tools/scenaria-guide-report.ts';
 import info from './fixtures/comfy-object-info.json' with { type: 'json' };
 import { paintSplit, splitScene as scene } from './split-model.ts';
 import { trialHost, type Paint, type Painting } from './trial-host.ts';
@@ -73,6 +74,32 @@ function installed(withControlNet = true) {
 
   return nodes;
 }
+
+void test('the guide report shows a resumed job after its second dependency block', async t => {
+  const out = mkdtempDisposableSync(join(tmpdir(), 'scenaria-guide-report-'));
+  t.after(() => out.remove());
+  const id = 'amber-v3-1';
+  const folder = join(out.path, id);
+  await mkdir(folder);
+  await writeFile(join(folder, 'result.json'), JSON.stringify({
+    id, game: 'amber', version: 'v3', seed: 1, missing: true,
+    job: { id: 'job-1', requestId: id, state: 'blocked', progress: 0, pauseRequested: false, attempt: 1, warning: null, result: null },
+    recovered: { through: 10, reason: 'missing_dependency' },
+    priorBlockMessages: ['First dependency block'], messages: ['Second dependency block'],
+  }));
+  const checkpoint = join(folder, 'dependency-recovery.json');
+  const report = join(out.path, 'index.html');
+  await writeFile(checkpoint, JSON.stringify({ through: 10, reason: 'missing_dependency' }));
+  await writeGuidePage(out.path);
+  assert.match(await readFile(report, 'utf8'), /seed 1 · blocked/);
+
+  await writeFile(checkpoint, JSON.stringify({ through: 20, reason: 'missing_dependency' }));
+  await writeGuidePage(out.path);
+  const html = await readFile(report, 'utf8');
+  assert.match(html, /seed 1 · Resumed, result pending/);
+  assert.doesNotMatch(html, /seed 1 · blocked/);
+  assert.match(html, /<details>[^]*First dependency block[^]*Second dependency block[^]*<\/details>/);
+});
 
 void test('local API submits the fixed guide matrix once across restart, then runs the selected splits and one retry', async t => {
   const out = mkdtempDisposableSync(join(tmpdir(), 'scenaria-guide-'));
