@@ -126,6 +126,11 @@ export function pickStepTry(
   const parsed = PickTryInput.parse(input);
   const { firstJob, firstPayload } = resolveStep(tx, project, jobId);
 
+  if (parsed.replaces === null && parsed.replacesRequestId !== undefined && parsed.replacesRequestId !== null) {
+    throw new InvalidTransition('Initial pick cannot specify replacesRequestId');
+  }
+  const replacesRequestId = parsed.replaces === null ? undefined : parsed.replacesRequestId ?? undefined;
+
   const historical = tx.get(
     `SELECT payload FROM event_journal WHERE project = ?
       AND payload ->> '$.type' = 'result'
@@ -138,7 +143,8 @@ export function pickStepTry(
     const histEvent = ProjectEvent.shape.event.parse(JSON.parse(String(historical.payload)));
     if (histEvent.type !== 'result' || histEvent.result.kind !== 'tries' || !histEvent.result.pick
       || !isDeepStrictEqual(histEvent.result.pick.choice, parsed.choice)
-      || !isDeepStrictEqual(histEvent.result.pick.replaces, parsed.replaces)) {
+      || !isDeepStrictEqual(histEvent.result.pick.replaces, parsed.replaces)
+      || histEvent.result.pick.replacesRequestId !== replacesRequestId) {
       throw new InvalidTransition('Pick request ID reused with different payload');
     }
     return readJob(tx, project, firstJob.id);
@@ -164,6 +170,7 @@ export function pickStepTry(
       requestId: parsed.requestId,
       choice: parsed.choice,
       replaces: parsed.replaces,
+      ...(replacesRequestId !== undefined && { replacesRequestId }),
       pickedAt: new Date().toISOString(),
     },
   });

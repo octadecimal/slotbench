@@ -9,7 +9,7 @@ import { hash } from '@node-rs/argon2';
 import sharp from 'sharp';
 import { z } from 'zod';
 import {
-  GamePlan, JobView, StepJob, TriesResult, WholeGameDisabled,
+  GamePlan, JobView, ProjectEvent, StepJob, TriesResult, WholeGameDisabled,
   type ImageOperations, type OperationInput,
 } from '../../../libs/scenaria/contracts/index.ts';
 import { readJob, submitJob } from '../../../libs/scenaria/jobs/index.ts';
@@ -20,7 +20,7 @@ import { ProviderError } from '../../../libs/scenaria/provider/index.ts';
 import { controlJob, getJob } from '../../../libs/scenaria/queue/index.ts';
 import { listSteps, pickStepTry, requestMoreTries } from '../../../libs/scenaria/tries/steps.ts';
 import 'tsx/esm';
-import { backupPoint, restorePoint, validateInventory, type PrivateStore } from '../hosted/recovery.ts';
+import { backupPoint, RecoveryError, restorePoint, validateInventory, type PrivateStore } from '../hosted/recovery.ts';
 import { creativeWorker } from '../worker/creative.ts';
 import { runTurn } from '../worker/runner.ts';
 
@@ -321,7 +321,7 @@ void test('pick, keep, three more, second-job pick landing on first, idempotence
     method: 'POST',
     url: `/projects/${projectId}/tries/${secondJob.id}/pick`,
     headers,
-    payload: { requestId: pick2Req, choice: try4Choice, replaces: try1Choice },
+    payload: { requestId: pick2Req, choice: try4Choice, replaces: try1Choice, replacesRequestId: pick1Req },
   });
   assert.equal(pick2Res.statusCode, 200);
   const pick2Job = JobView.parse(pick2Res.json());
@@ -357,7 +357,7 @@ void test('pick, keep, three more, second-job pick landing on first, idempotence
     method: 'POST',
     url: `/projects/${projectId}/tries/${firstJob.id}/pick`,
     headers,
-    payload: { requestId: keepReq, choice: { kind: 'keep' }, replaces: try4Choice },
+    payload: { requestId: keepReq, choice: { kind: 'keep' }, replaces: try4Choice, replacesRequestId: pick2Req },
   });
   assert.equal(keepRes.statusCode, 200);
   const keepJob = JobView.parse(keepRes.json());
@@ -534,12 +534,13 @@ void test('whole step status checks: queued, waiting, running, paused, interrupt
   const readyTry = firstResult.tries[0]!;
   assert.equal(readyTry.status, 'ready');
 
+  const cancelPickReq = randomUUID();
   const pickCancelled = await api.inject({
     method: 'POST',
     url: `/projects/${projectId}/tries/${first.id}/pick`,
     headers,
     payload: {
-      requestId: randomUUID(),
+      requestId: cancelPickReq,
       choice: { kind: 'try', jobId: first.id, variantId: readyTry.variantId },
       replaces: null,
     },
@@ -591,6 +592,7 @@ void test('whole step status checks: queued, waiting, running, paused, interrupt
       requestId: randomUUID(),
       choice: { kind: 'try', jobId: second.id, variantId: secondReady.variantId },
       replaces: { kind: 'try', jobId: first.id, variantId: readyTry.variantId },
+      replacesRequestId: cancelPickReq,
     },
   });
   assert.equal(pickDismissed.statusCode, 200);
@@ -607,15 +609,23 @@ void test('blocked/failed jobs allow keep and more; non-step jobs and direct lib
   assert.equal(db.read(tx => getJob(tx, projectId, first.id)?.state), 'completed');
 
   // Also check blocked and failed states explicitly allow keep & more.
+  let priorKeepReq: string | null = null;
   for (const state of ['blocked', 'failed'] as const) {
     db.write(tx => tx.run('UPDATE worker_jobs SET job = json_set(job, \'$.state\', ?) WHERE id = ?', state, first.id));
+    const reqId = randomUUID();
     const keepRes = await api.inject({
       method: 'POST',
       url: `/projects/${projectId}/tries/${first.id}/pick`,
       headers,
-      payload: { requestId: randomUUID(), choice: { kind: 'keep' }, replaces: state === 'blocked' ? null : { kind: 'keep' } },
-    });
+      payload: {
+        requestId: reqId,
+        choice: { kind: 'keep' },
+        replaces: priorKeepReq === null ? null : { kind: 'keep' },
+        replacesRequestId: priorKeepReq,
+      },
+    }) as { statusCode: number };
     assert.equal(keepRes.statusCode, 200, `expected 200 for state ${state}`);
+    priorKeepReq = reqId;
   }
 
   const moreAfterFail = await api.inject({
@@ -649,4 +659,191 @@ void test('blocked/failed jobs allow keep and more; non-step jobs and direct lib
   assert.throws(() => db.write(tx => requestMoreTries(tx, projectId, first.id, {
     requestId: randomUUID(),
   }, { wholeGame: false })), WholeGameDisabled);
+});
+
+void test('A -> B -> A stale tab conflict, Keep -> Try -> Keep, replay of first A, and recovery with/without replacesRequestId', async t => {
+  const { dir, artRoot, db, api, projectId, headers } = await setupEnv(t, true);
+  const worker = creativeWorker(db, artRoot, { wholeGame: true });
+  const provider = fakeProvider(async (_input, i) => solidPng(64, 64, [i * 20, 80, 120, 255]));
+
+  const step1 = db.write(tx => submitJob(tx, projectId, 'req-aba-1', conceptStepInput(), null, undefined, { wholeGame: true }));
+  for (let i = 0; i < 3; i++) assert.equal(await runTurn(db, provider, worker.handler), true);
+  const step1Tries = TriesResult.parse(db.read(tx => readJob(tx, projectId, step1.id)).result).tries;
+  const t0 = step1Tries[0]!;
+  const t1 = step1Tries[1]!;
+  assert.equal(t0.status, 'ready');
+  assert.equal(t1.status, 'ready');
+  const choiceA = { kind: 'try' as const, jobId: step1.id, variantId: t0.variantId };
+  const choiceB = { kind: 'try' as const, jobId: step1.id, variantId: t1.variantId };
+
+  // A -> B -> A
+  const reqA1 = randomUUID();
+  const resA1 = await api.inject({
+    method: 'POST', url: `/projects/${projectId}/tries/${step1.id}/pick`, headers,
+    payload: { requestId: reqA1, choice: choiceA, replaces: null },
+  });
+  assert.equal(resA1.statusCode, 200);
+
+  const reqB = randomUUID();
+  const resB = await api.inject({
+    method: 'POST', url: `/projects/${projectId}/tries/${step1.id}/pick`, headers,
+    payload: { requestId: reqB, choice: choiceB, replaces: choiceA, replacesRequestId: reqA1 },
+  });
+  assert.equal(resB.statusCode, 200);
+
+  // Replacement without replacesRequestId is refused (409).
+  const missingIdRes = await api.inject({
+    method: 'POST', url: `/projects/${projectId}/tries/${step1.id}/pick`, headers,
+    payload: { requestId: randomUUID(), choice: choiceA, replaces: choiceB },
+  });
+  assert.equal(missingIdRes.statusCode, 409);
+
+  const reqA2 = randomUUID();
+  const resA2 = await api.inject({
+    method: 'POST', url: `/projects/${projectId}/tries/${step1.id}/pick`, headers,
+    payload: { requestId: reqA2, choice: choiceA, replaces: choiceB, replacesRequestId: reqB },
+  });
+  assert.equal(resA2.statusCode, 200);
+
+  // Stale tab still thinks reqA1 is current -> refused (409) even though current choice is also A.
+  const staleTabRes = await api.inject({
+    method: 'POST', url: `/projects/${projectId}/tries/${step1.id}/pick`, headers,
+    payload: { requestId: randomUUID(), choice: choiceB, replaces: choiceA, replacesRequestId: reqA1 },
+  });
+  assert.equal(staleTabRes.statusCode, 409);
+
+  // Replay of first A (reqA1) after second A (reqA2) returns current state and writes nothing.
+  const replayA1 = await api.inject({
+    method: 'POST', url: `/projects/${projectId}/tries/${step1.id}/pick`, headers,
+    payload: { requestId: reqA1, choice: choiceA, replaces: null },
+  });
+  assert.equal(replayA1.statusCode, 200);
+  const replayPick = TriesResult.parse(JobView.parse(replayA1.json()).result).pick;
+  assert.equal(replayPick?.requestId, reqA2);
+
+  // Keep -> Try -> Keep with stale Keep -> Keep and Keep -> Try conflicts on another step.
+  const step2 = db.write(tx => submitJob(tx, projectId, 'req-aba-2', conceptStepInput({
+    ...samplePlan,
+    title: 'Keep ABA',
+  }), null, undefined, { wholeGame: true }));
+  for (let i = 0; i < 3; i++) assert.equal(await runTurn(db, provider, worker.handler), true);
+  const step2Try = TriesResult.parse(db.read(tx => readJob(tx, projectId, step2.id)).result).tries[0]!;
+  assert.equal(step2Try.status, 'ready');
+  const step2Choice = { kind: 'try' as const, jobId: step2.id, variantId: step2Try.variantId };
+
+  const reqK1 = randomUUID();
+  assert.equal((await api.inject({
+    method: 'POST', url: `/projects/${projectId}/tries/${step2.id}/pick`, headers,
+    payload: { requestId: reqK1, choice: { kind: 'keep' }, replaces: null },
+  })).statusCode, 200);
+
+  const reqT = randomUUID();
+  assert.equal((await api.inject({
+    method: 'POST', url: `/projects/${projectId}/tries/${step2.id}/pick`, headers,
+    payload: { requestId: reqT, choice: step2Choice, replaces: { kind: 'keep' }, replacesRequestId: reqK1 },
+  })).statusCode, 200);
+
+  const reqK2 = randomUUID();
+  assert.equal((await api.inject({
+    method: 'POST', url: `/projects/${projectId}/tries/${step2.id}/pick`, headers,
+    payload: { requestId: reqK2, choice: { kind: 'keep' }, replaces: step2Choice, replacesRequestId: reqT },
+  })).statusCode, 200);
+
+  // Concurrent/stale Keep -> Keep and Keep -> Try both get 409.
+  assert.equal((await api.inject({
+    method: 'POST', url: `/projects/${projectId}/tries/${step2.id}/pick`, headers,
+    payload: { requestId: randomUUID(), choice: { kind: 'keep' }, replaces: { kind: 'keep' }, replacesRequestId: reqK1 },
+  })).statusCode, 409);
+  assert.equal((await api.inject({
+    method: 'POST', url: `/projects/${projectId}/tries/${step2.id}/pick`, headers,
+    payload: { requestId: randomUUID(), choice: step2Choice, replaces: { kind: 'keep' }, replacesRequestId: reqK1 },
+  })).statusCode, 409);
+
+  // Backup and recovery pass with replacesRequestId present.
+  const store = memoryStore();
+  const pointId = await backupPoint(dir, store);
+  const restored = mkdtempSync(join(tmpdir(), 'scenaria-aba-restored-'));
+  await restorePoint(pointId, restored, store);
+  const restoredDb = openDatabase(join(restored, 'scenaria.sqlite'));
+  t.after(() => {
+    restoredDb.close();
+    rmSync(restored, { recursive: true, force: true });
+  });
+  assert.equal(TriesResult.parse(restoredDb.read(tx => readJob(tx, projectId, step1.id)).result).pick?.requestId, reqA2);
+  validateInventory(db);
+
+  // Recovery rejects a journal entry with a mismatched replacesRequestId.
+  const tamperedEvent = db.read(tx => tx.get(
+    `SELECT sequence, payload FROM event_journal WHERE project = ?
+      AND payload ->> '$.type' = 'result' AND payload ->> '$.result.pick.requestId' = ?`,
+    projectId, reqA2,
+  ));
+  assert.ok(tamperedEvent);
+  const parsedEvent = ProjectEvent.shape.event.parse(JSON.parse(String(tamperedEvent.payload)));
+  if (parsedEvent.type !== 'result' || parsedEvent.result.kind !== 'tries' || !parsedEvent.result.pick) {
+    throw new Error('Expected tries pick event');
+  }
+  parsedEvent.result.pick.replacesRequestId = reqA1;
+  db.write(tx => tx.run(
+    'UPDATE event_journal SET payload = ? WHERE project = ? AND sequence = ?',
+    JSON.stringify(parsedEvent), projectId, Number(tamperedEvent.sequence),
+  ));
+  assert.throws(() => validateInventory(db), RecoveryError);
+
+  // Recovery accepts a legacy Slice 7 record without replacesRequestId.
+  delete parsedEvent.result.pick.replacesRequestId;
+  db.write(tx => {
+    tx.run(
+      'UPDATE event_journal SET payload = ? WHERE project = ? AND sequence = ?',
+      JSON.stringify(parsedEvent), projectId, Number(tamperedEvent.sequence),
+    );
+    const jobRes = TriesResult.parse(JSON.parse(String(tx.get('SELECT result FROM job_results WHERE project = ? AND job = ?', projectId, step1.id)?.result)));
+    if (jobRes.pick) delete jobRes.pick.replacesRequestId;
+    tx.run('UPDATE job_results SET result = ? WHERE project = ? AND job = ?', JSON.stringify(jobRes), projectId, step1.id);
+  });
+  validateInventory(db);
+});
+
+void test('two concept jobs in one project: pick and three more on older concept stay allowed without changing newer step', async t => {
+  const { artRoot, db, api, projectId, headers } = await setupEnv(t, true);
+  const worker = creativeWorker(db, artRoot, { wholeGame: true });
+  const provider = fakeProvider(async (_input, i) => solidPng(64, 64, [i * 25, 70, 130, 255]));
+
+  const older = db.write(tx => submitJob(tx, projectId, 'req-old-concept', conceptStepInput(), null, undefined, { wholeGame: true }));
+  for (let i = 0; i < 3; i++) assert.equal(await runTurn(db, provider, worker.handler), true);
+
+  const newer = db.write(tx => submitJob(tx, projectId, 'req-new-concept', conceptStepInput({
+    ...samplePlan,
+    title: 'Newer Concept',
+  }), null, undefined, { wholeGame: true }));
+  for (let i = 0; i < 3; i++) assert.equal(await runTurn(db, provider, worker.handler), true);
+
+  // Pick on newer concept first.
+  const newerTries = TriesResult.parse(db.read(tx => readJob(tx, projectId, newer.id)).result).tries;
+  const newerTry = newerTries[0]!;
+  assert.equal(newerTry.status, 'ready');
+  const newerPickReq = randomUUID();
+  assert.equal((await api.inject({
+    method: 'POST', url: `/projects/${projectId}/tries/${newer.id}/pick`, headers,
+    payload: { requestId: newerPickReq, choice: { kind: 'try', jobId: newer.id, variantId: newerTry.variantId }, replaces: null },
+  })).statusCode, 200);
+
+  // Pick and three more on older concept both work, and newer step's pick is unchanged.
+  const olderTries = TriesResult.parse(db.read(tx => readJob(tx, projectId, older.id)).result).tries;
+  const olderTry = olderTries[0]!;
+  assert.equal(olderTry.status, 'ready');
+  const olderPickRes = await api.inject({
+    method: 'POST', url: `/projects/${projectId}/tries/${older.id}/pick`, headers,
+    payload: { requestId: randomUUID(), choice: { kind: 'try', jobId: older.id, variantId: olderTry.variantId }, replaces: null },
+  });
+  assert.equal(olderPickRes.statusCode, 200);
+
+  const olderMoreRes = await api.inject({
+    method: 'POST', url: `/projects/${projectId}/tries/${older.id}/more`, headers,
+    payload: { requestId: randomUUID() },
+  });
+  assert.equal(olderMoreRes.statusCode, 201);
+
+  const newerAfter = TriesResult.parse(db.read(tx => readJob(tx, projectId, newer.id)).result).pick;
+  assert.equal(newerAfter?.requestId, newerPickReq);
 });

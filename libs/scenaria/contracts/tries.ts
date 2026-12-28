@@ -105,6 +105,7 @@ export const TryPick = z.strictObject({
   requestId: Id.max(128),
   choice: PickChoice,
   replaces: PickChoice.nullable(),
+  replacesRequestId: Id.max(128).optional(),
   pickedAt: z.iso.datetime(),
 });
 export type TryPick = z.infer<typeof TryPick>;
@@ -113,6 +114,7 @@ export const PickTryInput = z.strictObject({
   requestId: Id.max(128),
   choice: PickChoice,
   replaces: PickChoice.nullable(),
+  replacesRequestId: Id.max(128).nullable().optional(),
 });
 export type PickTryInput = z.infer<typeof PickTryInput>;
 

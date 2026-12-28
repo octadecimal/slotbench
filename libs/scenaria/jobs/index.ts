@@ -196,17 +196,19 @@ export function publishResult(tx: Transaction, project: string, jobId: string, i
           const histEvent = ProjectEvent.shape.event.parse(JSON.parse(String(historical.payload)));
           if (histEvent.type !== 'result' || histEvent.result.kind !== 'tries' || !histEvent.result.pick
             || !isDeepStrictEqual(histEvent.result.pick.choice, result.pick.choice)
-            || !isDeepStrictEqual(histEvent.result.pick.replaces, result.pick.replaces)) {
+            || !isDeepStrictEqual(histEvent.result.pick.replaces, result.pick.replaces)
+            || histEvent.result.pick.replacesRequestId !== result.pick.replacesRequestId) {
             throw new InvalidTransition();
           }
           return;
         }
         const priorPick = priorResult?.kind === 'tries' ? priorResult.pick : undefined;
         if (priorPick) {
-          if (!isDeepStrictEqual(result.pick.replaces, priorPick.choice)) {
+          if (!isDeepStrictEqual(result.pick.replaces, priorPick.choice)
+            || result.pick.replacesRequestId !== priorPick.requestId) {
             throw new InvalidTransition();
           }
-        } else if (result.pick.replaces !== null) {
+        } else if (result.pick.replaces !== null || result.pick.replacesRequestId !== undefined) {
           throw new InvalidTransition();
         }
       } else if (priorResult?.kind === 'tries' && priorResult.pick) {
