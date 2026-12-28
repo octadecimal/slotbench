@@ -580,7 +580,7 @@ export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: 
       && target.hierarchy.elements.every(next => {
         const a = currentP.placements[next.id]!;
         const b = newP.placements[next.id]!;
-        return a.rotation === b.rotation && (a.opacity === b.opacity || 'tint' in next);
+        return a.rotation === b.rotation && (a.opacity === b.opacity || 'tint' in next || isSun(next));
       });
     if (!canGranular) {
       const variants = missingVariants(portraitVariantIds(newP));

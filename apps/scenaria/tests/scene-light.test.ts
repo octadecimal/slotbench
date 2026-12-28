@@ -16,6 +16,29 @@ import { benchmarkLightPosition, placement, syntheticLightImages, syntheticScene
 
 const fixture = (path: string) => new URL(import.meta.resolve('@slotbench/scene/fixtures/' + path));
 
+void test('live sun poses refuse angles outside the saved sun ranges', () => {
+  const scene = withDaylight(syntheticScene());
+  const prepared = prepareSceneDrawing(scene);
+  for (const draw of [prepared, (offset: number, options: Parameters<typeof drawScene>[2]) => drawScene(scene, offset, options)]) {
+    for (const direction of [-1, 360, NaN, Infinity]) {
+      assert.throws(() => draw(0, { sun: { direction, rise: 45 } }), { name: 'RangeError', message: /direction/ });
+    }
+    for (const rise of [-45, 0, 14, 90, NaN, Infinity]) {
+      assert.throws(() => draw(0, { sun: { direction: 0, rise } }), { name: 'RangeError', message: /rise/ });
+    }
+    for (const rise of [15, 80]) assert.doesNotThrow(() => draw(0, { sun: { direction: 0, rise } }));
+  }
+});
+
+void test('the daylight benchmark uses a full-size frame with its foot below the horizon', () => {
+  const scene = withDaylight(syntheticScene(true));
+  const frame = scene.hierarchy.elements.find(e => e.kind === 'frame')!;
+  const variant = scene.variants.find(v => v.id === frame.variantId)!;
+  assert.deepEqual(variant.crop.output, { width: 1602, height: 874 });
+  const { sprites } = drawScene(scene);
+  assert.ok(sprites.some(s => s.kind === 'lightEffect' && s.elementId === frame.id));
+});
+
 void test('worker draws each synthetic light reference from stored artwork only', async () => {
   const doc = BuiltScene.parse(JSON.parse(await readFile(fixture('scene-light.json'), 'utf8')));
   assert.deepEqual(doc, syntheticScene());
@@ -162,7 +185,39 @@ void test('scene light strength and look overrides honor layout and artwork lock
 });
 
 
-void test('Split again and split corrections refuse an existing scene light by name', async t => {
+void test('sun strength and look changes honor its own layout lock and its group lock, including undo', () => {
+  const scene = withDaylight(syntheticScene());
+  const sun = scene.hierarchy.elements.find(isSun)!;
+  const parent = scene.hierarchy.elements.find(e => e.id === 'pieces');
+  assert.ok(parent?.kind === 'group');
+  scene.hierarchy.roots = scene.hierarchy.roots.filter(id => id !== sun.id);
+  parent.children.push(sun.id);
+  const look = { ...scene.looks!.find(l => l.id === 'sun-only')!, sun: { strength: 0.1 } };
+  const edit = (target: string, edit: Edit) => applyEdit(scene, {
+    target, edit, commandId: 'change', expectedRevision: scene.revisionId,
+  }, { actor: 'artist', revisionId: 'change' });
+  for (const locked of [sun, parent]) {
+    locked.lock = 'layout';
+    assert.throws(() => edit(sun.id, { type: 'AdjustEffect', opacity: 0.1 }), LockError);
+    assert.throws(() => edit('plate', { type: 'SetLook', look }), LockError);
+    delete locked.lock;
+  }
+  for (const changed of [
+    edit('plate', { type: 'SetLook', look }),
+    edit(sun.id, { type: 'AdjustEffect', opacity: 0.1 }),
+  ]) {
+    for (const locked of [sun, parent]) {
+      const node = changed.scene.hierarchy.elements.find(e => e.id === locked.id)!;
+      node.lock = 'layout';
+      assert.throws(() => applyEdit(changed.scene, {
+        ...changed.inverse, commandId: 'undo', expectedRevision: 'change',
+      }, { actor: 'artist', revisionId: 'undo' }), /lock/i);
+      delete node.lock;
+    }
+  }
+});
+
+void test('Split again and split corrections refuse scene lights and lit frames', async t => {
   const f = await splitSetup(t);
   await f.until(() => f.job().state === 'completed');
   const scene = builtScene(f);
@@ -182,6 +237,27 @@ void test('Split again and split corrections refuse an existing scene light by n
     scene.sceneId, scene.revisionId, JSON.stringify(BuiltScene.parse(scene))));
   assert.throws(() => f.db.write(tx => splitAgain(tx, f.project, { requestId: 'light-again', method: 'combined' }, true)), /light \(lamp\)/);
   assert.throws(() => f.db.read(tx => markedLayers(tx, scope, { revisionId: scene.revisionId, layer: 'frame' })), /light \(lamp\)/);
+  scene.hierarchy.roots.push('sun');
+  scene.hierarchy.elements.push({ id: 'sun', name: 'Daylight', kind: 'light', sun: { direction: 45, rise: 45 } });
+  scene.layouts.landscape.placements.sun = placement(0, 0);
+  const refuse = (revision: string, message: RegExp) => {
+    scene.revisionId = revision;
+    f.db.write(tx => tx.run('INSERT INTO scene_revisions(scene, id, document) VALUES (?, ?, ?)',
+      scene.sceneId, revision, JSON.stringify(BuiltScene.parse(scene))));
+    assert.throws(() => f.db.write(tx => splitAgain(tx, f.project, { requestId: revision, method: 'combined' }, true)), message);
+    assert.throws(() => f.db.read(tx => markedLayers(tx, scope, { revisionId: revision, layer: 'frame' })), message);
+  };
+  refuse('both-lights', /light \(lamp, sun\)/);
+  scene.hierarchy.roots = scene.hierarchy.roots.filter(id => id !== 'lamp');
+  scene.hierarchy.elements = scene.hierarchy.elements.filter(e => !isLamp(e));
+  delete scene.layouts.landscape.placements.lamp;
+  refuse('only-sun', /light \(sun\)/);
+  scene.hierarchy.roots = scene.hierarchy.roots.filter(id => id !== 'sun');
+  scene.hierarchy.elements = scene.hierarchy.elements.filter(e => !isSun(e));
+  delete scene.layouts.landscape.placements.sun;
+  const frame = scene.hierarchy.elements.find(e => e.kind === 'frame')!;
+  frame.lit = { amount: 1, feet: {} };
+  refuse('lit-frame', /parts made for the layers/);
 });
 
 void test('soft shadows leave painted artwork unchanged and honor the pool, shadow and halo order', () => {
@@ -299,6 +375,9 @@ void test('frame variants without their own contact keep their painted shadows i
   scene.layouts.portrait!.pictures = { gate: 'gate-next' };
   scene.looks!.push({ id: 'new-frame', name: 'New frame', pictures: { gate: 'gate-next' } });
   assert.ok(!drawScene(scene).sprites.some(s => s.elementId === 'painted'));
+  scene.layouts.landscape.placements.gate!.visible = false;
+  assert.ok(!drawScene(scene).sprites.some(s => s.elementId === 'painted' || s.elementId === 'gate'));
+  assert.ok(drawScene(scene, 0, { lighting: false }).sprites.some(s => s.elementId === 'painted'));
   for (const options of [{ layout: 'portrait' }, { look: 'new-frame' }] as const) {
     const { sprites } = drawScene(scene, 0, options);
     assert.ok(sprites.some(s => s.elementId === 'painted'));

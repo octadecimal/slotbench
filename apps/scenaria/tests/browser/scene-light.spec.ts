@@ -106,11 +106,15 @@ test('the synthetic measurement page reports times at phone width', async ({ pag
     await page.getByRole('button', { name: 'Show light' }).click();
     await expect(page.getByRole('button', { name: 'Show light' })).toHaveAttribute('aria-pressed', 'false');
     await page.getByRole('link', { name: 'Sun and frame' }).click();
+    await expect(page.locator('#preparation')).toHaveText(/^[\d.]+ ms$/);
+    const sunPrepared = await mipmaps();
+    expect(sunPrepared).toBeGreaterThan(0);
     for (const id of ['preparation', 'lit', 'unlit', 'delta']) {
       const output = page.locator('#' + id);
       await expect(output).toHaveText(/^-?[\d.]+ ms$/, { timeout: 40_000 });
       console.log(`scene sun ${id} ${await output.textContent()}`);
     }
+    expect(await mipmaps()).toBe(sunPrepared);
     await expect(page.getByRole('alert')).toBeEmpty();
   } finally {
     await server.close();

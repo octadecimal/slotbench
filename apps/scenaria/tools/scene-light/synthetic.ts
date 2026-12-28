@@ -114,7 +114,7 @@ export function withDaylight(input: BuiltScene, amount = 1, lampOn = false): Bui
   const scene = structuredClone(input);
   const landscape = scene.layouts.landscape;
   const large = landscape.size.width > 300;
-  const size = large ? { width: 600, height: 450 } : { width: 88, height: 64 };
+  const size = large ? { width: 1602, height: 874 } : { width: 88, height: 64 };
   const foot = { x: size.width / 2, y: size.height };
   scene.hierarchy.elements.push(
     { kind: 'light', id: 'sun', name: 'Daylight', sun: { direction: 45, rise: 45 } },
@@ -126,7 +126,7 @@ export function withDaylight(input: BuiltScene, amount = 1, lampOn = false): Bui
     id: 'gate-1', assetId: 'gate', sourceId: 'gate-1', pivot: { x: 0, y: 0 },
     crop: { source: size, region: { x: 0, y: 0, ...size }, output: size },
   });
-  landscape.placements.gate = placement(large ? 800 : 100, large ? 470 : 34);
+  landscape.placements.gate = placement(large ? 350 : 100, large ? 140 : 34);
   for (const layout of [landscape, scene.layouts.portrait]) {
     if (!layout) continue;
     layout.placements.sun = placement(0, 0);

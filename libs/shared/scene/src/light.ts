@@ -103,6 +103,13 @@ export function sceneSun(
   placement: Placement,
   angles: Sun["sun"] = sun.sun,
 ) {
+  const { direction, rise } = angles;
+  if (!Number.isFinite(direction) || direction < 0 || direction >= 360) {
+    throw new RangeError("Sun direction must be at least 0 and less than 360");
+  }
+  if (!Number.isFinite(rise) || rise < 15 || rise > 80) {
+    throw new RangeError("Sun rise must be between 15 and 80");
+  }
   const strength = parent.opacity * (look?.sun?.strength ?? placement.opacity);
   if (!node.visible || !strength) return undefined;
   const { top, depth } = layout.ground ?? {
@@ -114,9 +121,9 @@ export function sceneSun(
     top,
     depth,
     strength,
-    directionX: Math.cos(angles.direction * radians),
-    directionZ: Math.sin(angles.direction * radians),
-    length: Math.min(2.6, 1 / Math.tan(angles.rise * radians)),
+    directionX: Math.cos(direction * radians),
+    directionZ: Math.sin(direction * radians),
+    length: Math.min(2.6, 1 / Math.tan(rise * radians)),
   };
 }
 

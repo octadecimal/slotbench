@@ -738,7 +738,9 @@ function drawValidatedScene(
       }
       continue;
     }
-    if (!visible) continue;
+    const frameLight =
+      hasLight && element.kind === "frame" ? element.lit : undefined;
+    if (!visible && !frameLight) continue;
     const owner = "variantId" in element ? element : prop!;
     const resolved = resolveElementPicture(
       owner.id,
@@ -747,6 +749,9 @@ function drawValidatedScene(
       portraitPictures,
       look,
     );
+    const foot = own(frameLight?.feet, resolved.variantId);
+    if (foot) litFrames.add(id);
+    if (!visible) continue;
     const variant = artwork.get(resolved.variantId)!;
     const pivot =
       owner.pivots && Object.hasOwn(owner.pivots, variant.id)
@@ -795,18 +800,13 @@ function drawValidatedScene(
         amount: prop.lit.amount,
       });
     }
-    if (hasLight && element.kind === "frame" && element.lit) {
-      const foot = own(element.lit.feet, variant.id);
-      if (foot) {
-        litFrames.add(id);
-        if (opacity > 0)
-          litPieces.push({
-            sprite,
-            foot: transformPoint(sprite.transform, foot),
-            elementId: id,
-            amount: element.lit.amount,
-          });
-      }
+    if (frameLight && foot && opacity > 0) {
+      litPieces.push({
+        sprite,
+        foot: transformPoint(sprite.transform, foot),
+        elementId: id,
+        amount: frameLight.amount,
+      });
     }
     if (hasLight && element.kind === "shadow") {
       shadowOwners.set(

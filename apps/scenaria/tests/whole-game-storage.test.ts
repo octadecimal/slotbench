@@ -913,8 +913,13 @@ void test('scene light survives move, restore, prop removal and undo, backup and
   const moved = run('move-light', initial.revisionId, 'lamp', move).scene;
   const dimmed = run('dim-sun', moved.revisionId, 'sun', { type: 'AdjustEffect', opacity: 0.25 }).scene;
   assert.equal(dimmed.layouts.landscape.placements.sun!.opacity, 0.25);
+  const portrait = run('dim-upright-sun', dimmed.revisionId, 'sun', { type: 'AdjustEffect', opacity: 0.25, layout: 'portrait' }).scene;
+  const comparison = db.read(tx => compareRevision(tx, scope, dimmed.revisionId, { wholeGame: true }));
+  assert.deepEqual(comparison.changes?.map(({ target, edit }) => ({ target, edit })), [
+    { target: 'sun', edit: { type: 'AdjustEffect', opacity: 1, layout: 'portrait' } },
+  ]);
   const original = db.write(tx => restore(tx, scope, {
-    commandId: 'restore-light', expectedRevision: dimmed.revisionId, revisionId: initial.revisionId,
+    commandId: 'restore-light', expectedRevision: portrait.revisionId, revisionId: initial.revisionId,
   }, { wholeGame: true })).scene;
   assert.deepEqual(original, { ...initial, revisionId: original.revisionId });
 
