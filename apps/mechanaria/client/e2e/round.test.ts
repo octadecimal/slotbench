@@ -1,25 +1,17 @@
-import { expect, test as base, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import type { openGame } from "../src/open-game.ts";
 import { compare } from "./pictures.ts";
-import { createServer } from "./server.ts";
+import { type createServer, test } from "./server.ts";
 import { holdTime } from "./time.ts";
 
 declare global {
   interface Window {
-    game: { readonly model: { read(field: string): unknown } };
+    game: Awaited<ReturnType<typeof openGame>>;
     /** Every text that was drawn, in order. */
     written: string[];
   }
 }
 
-const test = base.extend<{ server: ReturnType<typeof createServer> }>({
-  // Playwright wants the first one to be taken apart.
-  // eslint-disable-next-line no-empty-pattern
-  server: async ({}, use) => {
-    const server = createServer();
-    await use(server);
-    await server.end();
-  },
-});
 // A small picture is drawn quickly.
 test.use({ viewport: { width: 800, height: 450 } });
 

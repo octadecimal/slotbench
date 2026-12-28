@@ -14,15 +14,32 @@ export const symbols = defineModule(descriptor, (context, descriptor) => {
   const field = context.settings["grid"] as string;
   const cells = context.system(stage).element(context.references["cells"]);
   const show = cells ? symbolsOn(cells) : () => {};
-  const draw = () =>
-    show(context.model.read(field), context.model.read("lifecycle") === "idle");
+  // The first spin moves the symbols at rest away, so they stay until a grid is known.
+  let isResting = false;
+  const draw = () => {
+    const grid = context.model.read(field);
+    isResting =
+      Array.isArray(grid) &&
+      grid.length === 0 &&
+      (isResting || context.model.read("lifecycle") === "idle");
+    show(grid, isResting);
+  };
   draw();
   context.model.subscribe([field, "lifecycle"], draw);
-  return createRunning(descriptor, () => ({ triggers: {}, snap: draw }));
+  return createRunning(descriptor, () => ({
+    triggers: {},
+    // A round that is taken up again does not begin with the symbols at rest.
+    snap() {
+      isResting = false;
+      draw();
+    },
+  }));
 });
 
 /** Attaches to each reel what shows its symbols, and returns how to show a grid. */
-function symbolsOn(area: StageElement): (grid: Json, isIdle: boolean) => void {
+function symbolsOn(
+  area: StageElement,
+): (grid: Json, isResting: boolean) => void {
   const { opening, rows, cells, symbols, rest } = area.grid;
   const strips = cells.map((own, column) => {
     const part = area.reel(column);
@@ -64,12 +81,9 @@ function symbolsOn(area: StageElement): (grid: Json, isIdle: boolean) => void {
     };
   });
 
-  return (grid, isIdle) => {
+  return (grid, isResting) => {
     const { reels, problem } = readGrid(grid, strips.length, rows);
-    const shown =
-      !problem && reels.length === 0 && isIdle && rest.length === strips.length
-        ? rest
-        : reels;
+    const shown = isResting ? rest : reels;
     for (const [column, show] of strips.entries()) show(shown[column] ?? []);
     if (problem) throw new Error(`The symbols cannot be shown. ${problem}`);
   };

@@ -199,7 +199,7 @@ it("mixes pictured and unpictured symbols in one grid, attaches top down, and us
     ["cherry", "lemon", "cherry"],
     ["lemon", "cherry", "lemon"],
   ];
-  const { model, words, shapes, pictures, attached } = show(
+  const { model, running, words, shapes, pictures, attached } = show(
     [],
     { cells: area },
     {
@@ -244,6 +244,20 @@ it("mixes pictured and unpictured symbols in one grid, attaches top down, and us
   expect(order).toEqual(
     Array.from({ length: 6 }, () => ["drawing", "symbol", "text"]).flat(),
   );
+
+  // The first round keeps the rest grid until its own grid is known.
+  const resting = pictures(0);
+  for (const lifecycle of ["waiting", "presenting"]) {
+    model.write("lifecycle", lifecycle);
+    expect(pictures(0)).toEqual(resting);
+    expect(words(0)).toEqual({ [-2]: "lemon", 1: "lemon" });
+  }
+
+  // A round that is taken up again is idle for a moment, and is then drawn afresh.
+  running.snap();
+  expect(pictures(0).every(({ symbol }) => symbol === undefined)).toBe(true);
+  model.write("lifecycle", "idle");
+  expect(pictures(0)).toEqual(resting);
 
   // When a round's grid arrives, replaces the rest grid cell by cell.
   model.write("shown.grid", [
