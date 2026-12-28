@@ -18,7 +18,11 @@ import { pathToFileURL } from 'node:url';
 import { preview } from 'vite';
 import { openApiDatabase } from '../api/database.ts';
 import { createApi } from '../api/http.ts';
-import { refuseRetiredSettings, wholeGameSetting } from '../api/settings.ts';
+import { ideaSettings, refuseRetiredSettings, wholeGameSetting } from '../api/settings.ts';
+import { openRouterPlanSource } from '../../../libs/scenaria/planning/openrouter.ts';
+import { subscriptionPlanSource } from '../../../libs/scenaria/planning/subscription.ts';
+import type { PlanSources } from '../../../libs/scenaria/planning/service.ts';
+import { planningKeyPath } from './plan-key.ts';
 import { freePort } from '../tests/scenaria-test-port.ts';
 import { creativeWorker } from '../worker/creative.ts';
 import { runWorker } from '../worker/runner.ts';
@@ -30,6 +34,7 @@ export interface LocalScenariaOptions {
   comfyOrigin?: string;
   port?: number;
   wholeGame?: boolean;
+  planSources?: PlanSources;
   splitConcepts?: boolean;
   guidedConcepts?: boolean;
   sessionKey?: Buffer;
@@ -71,6 +76,14 @@ export async function startLocalScenaria(options: LocalScenariaOptions = {}) {
   const boundPort = options.port || Number(process.env.PORT || 0) || await freePort();
   const origin = `http://127.0.0.1:${boundPort}`;
   const wholeGame = options.wholeGame ?? wholeGameSetting();
+  const planning = wholeGame ? ideaSettings() : undefined;
+  const subscription = planning && !options.planSources ? subscriptionPlanSource({
+    ...planning, model: planning.subscriptionModel, journal: dbPath + '.plan-conversations',
+  }) : undefined;
+  const planSources = options.planSources ?? (planning && subscription && {
+    subscription,
+    openrouter: openRouterPlanSource(planningKeyPath(dbPath), planning.openRouterModel, planning.estimatedCostUsd),
+  });
   const splitConcepts = options.splitConcepts ?? (process.env.SCENARIA_SPLIT_CONCEPTS !== undefined
     ? process.env.SCENARIA_SPLIT_CONCEPTS === '1'
     : true);
@@ -103,6 +116,9 @@ export async function startLocalScenaria(options: LocalScenariaOptions = {}) {
   }
 
   try {
+    await subscription?.recover().catch(() => {
+      console.error('Idea planning could not clean a previous conversation. Subscription planning will retry cleanup before sending an idea.');
+    });
     const worker = creativeWorker(db, artworkRoot, {
       localMaterialRouting: true,
       splitConcepts,
@@ -120,6 +136,8 @@ export async function startLocalScenaria(options: LocalScenariaOptions = {}) {
       splitConcepts,
       wholeGame,
       guidedConcepts,
+      ...(planSources && { planSources }),
+      localStop: stop.signal,
     });
     await app.listen(0, '127.0.0.1');
     const apiUrl = await app.getUrl();
@@ -133,7 +151,7 @@ export async function startLocalScenaria(options: LocalScenariaOptions = {}) {
         strictPort: true,
         cors: false,
         proxy: {
-          '^/(projects|session|concepts)(/|$)': {
+          '^/(projects|session|concepts|plan-idea)(/|$)': {
             target: apiUrl,
           },
         },
