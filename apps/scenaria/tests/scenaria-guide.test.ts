@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdtempDisposableSync } from 'node:fs';
 import { cp, mkdir, readFile, readdir } from 'node:fs/promises';
+import fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -75,6 +76,15 @@ function installed(withControlNet = true) {
 void test('local API submits the fixed guide matrix once across restart, then runs the selected splits and one retry', async t => {
   const out = mkdtempDisposableSync(join(tmpdir(), 'scenaria-guide-'));
   t.after(() => out.remove());
+  let lock = process.platform === 'win32';
+  const rename = fs.rename;
+  t.mock.method(fs, 'rename', async (oldPath: Parameters<typeof rename>[0], newPath: Parameters<typeof rename>[1]) => {
+    if (lock && String(oldPath).startsWith(join(out.path, 'artwork', 'stage-'))) {
+      lock = false;
+      throw Object.assign(new Error('Synthetic Windows sharing violation'), { code: 'EPERM' });
+    }
+    await rename(oldPath, newPath);
+  });
   const games = [
     { id: 'amber', text: 'A flat amber test clearing. A small teal robot on the left, a red cube on the right.' },
     { id: 'pearl', text: 'A flat pearl test courtyard. A small orange cone on the left, a blue cylinder on the right.' },
@@ -115,6 +125,7 @@ void test('local API submits the fixed guide matrix once across restart, then ru
   await assert.rejects(runGuide(raw, out.path, host.origin), /concept dependency is missing.*amber-v3-1/);
   assert.match(await readFile(join(out.path, 'index.html'), 'utf8'), /controlnet-union/);
   assert.equal(host.state.graphs.length, 1);
+  assert.equal(lock, false);
   inventory.controlnet = [controlNet];
   loseReply = true;
   await assert.rejects(runGuide(raw, out.path, host.origin), /recovery for amber-v3-1 at attempt 1/);
