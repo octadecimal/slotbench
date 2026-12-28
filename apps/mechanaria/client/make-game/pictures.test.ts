@@ -3,7 +3,6 @@ import { crc32 } from "node:zlib";
 import {
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -14,19 +13,14 @@ import { afterEach, describe, expect, it } from "vitest";
 import { checkPicturesFolder } from "./check-pictures.ts";
 import { checkPicturesList } from "./pictures.ts";
 
-const readmePath = new URL("./README.md", import.meta.url);
+import { pictureListFixture } from "./pictures.test-support.ts";
 const checkCommand = resolve(
   dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")),
   "check-pictures.ts",
 );
 
-function readReadmeExample(): Record<string, unknown> {
-  const markdown = readFileSync(readmePath, "utf8");
-  const match = markdown.match(/```json\r?\n([\s\S]*?)\r?\n```/);
-  if (!match?.[1]) {
-    throw new Error("Could not find JSON example in make-game/README.md");
-  }
-  return JSON.parse(match[1]) as Record<string, unknown>;
+function pictureListExample(): Record<string, unknown> {
+  return structuredClone(pictureListFixture);
 }
 
 function setAt(
@@ -238,7 +232,7 @@ function collectPictureTargets(
 
 function buildValidFolder(
   root: string,
-  list: Record<string, unknown> = readReadmeExample(),
+  list: Record<string, unknown> = pictureListExample(),
 ): void {
   writeFileSync(join(root, "pictures.json"), JSON.stringify(list, null, 2));
   for (const target of collectPictureTargets(list)) {
@@ -269,12 +263,12 @@ afterEach(() => {
 });
 
 describe("checkPicturesList", () => {
-  it("accepts the complete example from README.md", () => {
-    expect(checkPicturesList(readReadmeExample()).ok).toBe(true);
+  it("accepts the complete picture-list fixture", () => {
+    expect(checkPicturesList(pictureListExample()).ok).toBe(true);
   });
 
   it("allows cells to reach under the frame with fractional pixels", () => {
-    const doc = readReadmeExample();
+    const doc = pictureListExample();
     setAt(doc, "landscape/reels/cells", {
       x: 200.5,
       y: 110.25,
@@ -291,7 +285,7 @@ describe("checkPicturesList", () => {
   });
 
   it("allows portrait frame, shadow, piece, and logo to reach past edges with negative x or y", () => {
-    const doc = readReadmeExample();
+    const doc = pictureListExample();
     setAt(doc, "portrait/reels/frame/x", -120);
     setAt(doc, "portrait/reels/frame/width", 912);
     setAt(doc, "portrait/reels/shadow/x", -120);
@@ -302,7 +296,7 @@ describe("checkPicturesList", () => {
   });
 
   it("allows a piece in one layout only and empty pieces when winPose is absent", () => {
-    const doc = readReadmeExample();
+    const doc = pictureListExample();
     deleteAt(doc, "landscape/winPose");
     deleteAt(doc, "portrait/winPose");
     setAt(doc, "landscape/pieces", [
@@ -321,7 +315,7 @@ describe("checkPicturesList", () => {
   });
 
   it("allows the same picture in both layouts with different places", () => {
-    const doc = readReadmeExample();
+    const doc = pictureListExample();
     setAt(doc, "portrait/reels/frame/picture", "landscape/frame.png");
     expect(checkPicturesList(doc).ok).toBe(true);
   });
@@ -334,7 +328,7 @@ describe("checkPicturesList", () => {
       ["height just inside (560x409)", 560, 409, true],
       ["height just outside (560x410)", 560, 410, false],
     ])("%s", (_, width, height, expected) => {
-      const doc = readReadmeExample();
+      const doc = pictureListExample();
       setAt(doc, "landscape/reels/cells", {
         x: 300,
         y: 120,
@@ -352,7 +346,7 @@ describe("checkPicturesList", () => {
   });
 
   it("does not report a false order error when a piece id is duplicated", () => {
-    const doc = readReadmeExample();
+    const doc = pictureListExample();
     const pieces = (doc["landscape"] as Record<string, unknown>)[
       "pieces"
     ] as Record<string, unknown>[];
@@ -637,7 +631,7 @@ describe("checkPicturesList", () => {
       "landscape/background",
     ],
   ])("refuses %s", (_, mutate, expectedAt) => {
-    const doc = readReadmeExample();
+    const doc = pictureListExample();
     mutate(doc);
     const result = checkPicturesList(doc);
     expect(result.ok).toBe(false);
@@ -664,7 +658,7 @@ describe("checkPicturesList", () => {
         ["y", -2000],
         ["y", 672],
       ] as const) {
-        const doc = readReadmeExample();
+        const doc = pictureListExample();
         setAt(doc, `${boxPath}/${field}`, value);
         const result = checkPicturesList(doc);
         expect(result.ok).toBe(false);
@@ -677,7 +671,7 @@ describe("checkPicturesList", () => {
   });
 
   it("reports two mistakes at once", () => {
-    const doc = readReadmeExample();
+    const doc = pictureListExample();
     setAt(doc, "landscape/size", { width: 1152, height: 1152 });
     setAt(doc, "symbols/low-2/picture", "symbols/low-1.png");
     const result = checkPicturesList(doc);
@@ -692,14 +686,14 @@ describe("checkPicturesList", () => {
 });
 
 describe("checkPicturesFolder", () => {
-  it("passes on a folder with valid PNGs matching the README example", async () => {
+  it("passes on a folder with valid PNGs matching the picture-list fixture", async () => {
     const dir = makeTempDir();
     buildValidFolder(dir);
     expect((await checkPicturesFolder(dir)).ok).toBe(true);
   });
 
   it("reports every missing picture kind when deleted one by one", async () => {
-    const targets = collectPictureTargets(readReadmeExample());
+    const targets = collectPictureTargets(pictureListExample());
     for (const target of targets) {
       const dir = makeTempDir();
       buildValidFolder(dir);
@@ -716,7 +710,7 @@ describe("checkPicturesFolder", () => {
 
   it("requires transparency for every kind except background, secondBackground, and board", async () => {
     const dir = makeTempDir();
-    const doc = readReadmeExample();
+    const doc = pictureListExample();
     buildValidFolder(dir, doc);
     const targets = collectPictureTargets(doc);
     const needsAlpha = targets.filter(
@@ -743,7 +737,7 @@ describe("checkPicturesFolder", () => {
 
   it("allows double-size pictures, 1px rounding in both directions, palette with tRNS, and shared picture in both layouts", async () => {
     const dir = makeTempDir();
-    const doc = readReadmeExample();
+    const doc = pictureListExample();
     setAt(doc, "portrait/logo/picture", "landscape/logo.png");
     setAt(doc, "portrait/logo/width", 350);
     setAt(doc, "portrait/logo/height", 90);
@@ -789,7 +783,7 @@ describe("checkPicturesFolder", () => {
 
   it("refuses wrong case on disk for file or folder", async () => {
     const dir = makeTempDir();
-    const doc = readReadmeExample();
+    const doc = pictureListExample();
     buildValidFolder(dir, doc);
     setAt(doc, "symbols/low-1/picture", "symbols/LOW-1.png");
     writeFileSync(join(dir, "pictures.json"), JSON.stringify(doc, null, 2));
@@ -853,7 +847,7 @@ describe("checkPicturesFolder", () => {
     rmSync(join(dirCase, "pictures.json"));
     writeFileSync(
       join(dirCase, "Pictures.JSON"),
-      JSON.stringify(readReadmeExample()),
+      JSON.stringify(pictureListExample()),
     );
     const caseRes = await checkPicturesFolder(dirCase);
     expect(caseRes.ok).toBe(false);
@@ -866,7 +860,7 @@ describe("checkPicturesFolder", () => {
     const outside = makeTempDir();
     writeFileSync(
       join(outside, "pictures.json"),
-      JSON.stringify(readReadmeExample()),
+      JSON.stringify(pictureListExample()),
     );
     let linkedFile = false;
     try {
@@ -894,7 +888,7 @@ describe("checkPicturesFolder", () => {
     }
 
     const dir3 = makeTempDir();
-    const validJson = JSON.stringify(readReadmeExample());
+    const validJson = JSON.stringify(pictureListExample());
     const badUtf8 = Buffer.from(
       validJson.replace("Sample Six", "Sample\u0000Six"),
     );
@@ -913,7 +907,7 @@ describe("checkPicturesFolder", () => {
     const dir5 = makeTempDir();
     const bom = Buffer.concat([
       Buffer.from([0xef, 0xbb, 0xbf]),
-      Buffer.from(JSON.stringify(readReadmeExample())),
+      Buffer.from(JSON.stringify(pictureListExample())),
     ]);
     writeFileSync(join(dir5, "pictures.json"), bom);
     const bomRes = await checkPicturesFolder(dir5);
@@ -927,7 +921,7 @@ describe("checkPicturesFolder", () => {
 
   it("handles filesystem errors on paths without throwing and still checks others", async () => {
     const dir = makeTempDir();
-    const doc = readReadmeExample();
+    const doc = pictureListExample();
     buildValidFolder(dir, doc);
     setAt(doc, "symbols/low-1/picture", "symbols/a\0b.png");
     setAt(doc, "symbols/low-2/picture", `symbols/${"x".repeat(400)}.png`);

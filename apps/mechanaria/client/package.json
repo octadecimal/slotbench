@@ -32,6 +32,7 @@
     "mechanaria-game-folder": "workspace:*",
     "mechanaria-tools": "workspace:*",
     "prettier": "3.10.3",
+    "sharp": "0.35.6",
     "typescript": "6.0.3",
     "vite": "8.4.2",
     "vitest": "5.1.2"
