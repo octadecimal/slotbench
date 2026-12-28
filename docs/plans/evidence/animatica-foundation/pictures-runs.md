@@ -16,7 +16,7 @@ The first redraw, burst and parts runs, at `925e8c50`, were bad because of our o
 | Parts by points |       6 |                      3,328 | 9 PNG masks, 2,142 to 11,262 each                                     |
 | Paint in        |      31 |                     11,745 | PNG 879,127                                                           |
 | Burst           |      18 |                     11,127 | PNG 2,118,019. WebP 583,748, half 218,078. AVIF 513,652, half 150,959 |
-| Coin            |      45 |                     12,129 | PNG 67,415. WebP 13,716, half 6,036. AVIF 10,170, half 5,015          |
+| Coin            |      45 |                     11,567 | PNG 67,415. WebP 13,716, half 6,036. AVIF 10,170, half 5,015          |
 
 Seconds are for the whole command, with any model loading. Memory is the highest sample of the whole graphics card, not of one job alone.
 
@@ -72,7 +72,7 @@ The run with points got these, in pixels of the trial's `parts/fox.png`. Left an
 - The orb stays in the redraws and floats.
 - The burst jumps to a flat cloud. Its flash and some sparks touch the frame's edge, where they are cut off.
 - Words find only the under-robe as the torso. They leave 47% of the fox unclaimed, and points leave 41%.
-- With points, the `left-leg` mask has a stray 2-pixel speck on the other side of the picture.
+- With points, the `left-leg` mask has a stray 2-pixel speck at (219, 435) and (220, 435), on the glove of the left arm.
 
 ## Full results
 
