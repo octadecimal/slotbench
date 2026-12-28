@@ -29,6 +29,9 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   const drawing = cells?.attachDrawing();
 
   let marking: Mark | undefined;
+  let kept: Position[] = [];
+  let held = false;
+  let leaveHeld: (() => void) | undefined;
 
   const draw = (positions: readonly Position[], opacity: number) => {
     // Asked each time, because the reel area may have moved since.
@@ -41,6 +44,25 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         throw new Error(`There is no cell in row ${row} of reel ${reel}.`);
       }),
     );
+  };
+
+  const addKept = (positions: readonly Position[]) => {
+    for (const [reel, row] of positions) {
+      if (!kept.some(([r, c]) => r === reel && c === row)) {
+        kept.push([reel, row]);
+      }
+    }
+  };
+
+  const showHeld = () => {
+    leaveHeld?.();
+    leaveHeld = undefined;
+    if (!held || !kept.length) {
+      drawing?.draw([]);
+      return;
+    }
+    draw(kept, 1);
+    leaveHeld = cells?.onLayout(() => draw(kept, 1));
   };
 
   const mark = (positions: readonly Position[]) =>
@@ -71,22 +93,64 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       sound?.play();
     });
 
-  return createRunning(descriptor, () => ({
-    triggers: {
-      async mark({ positions }) {
-        marking?.end();
-        if (time > 0) await mark(positions as readonly Position[]);
+  return {
+    ...createRunning(descriptor, () => ({
+      triggers: {
+        async mark({ positions }) {
+          marking?.end();
+          held = false;
+          leaveHeld?.();
+          leaveHeld = undefined;
+          const list = positions as readonly Position[];
+          addKept(list);
+          if (time > 0) await mark(list);
+        },
+        hold() {
+          marking?.end();
+          held = true;
+          showHeld();
+        },
+        clear() {
+          marking?.end();
+          sound?.stop();
+          kept = [];
+          held = false;
+          showHeld();
+        },
       },
-      clear() {
-        marking?.end();
+      snap() {
+        marking?.stop();
         sound?.stop();
+        showHeld();
+      },
+    })),
+    replay: {
+      remember() {
+        const previousKept = [...kept];
+        const previousHeld = held;
+        return () => {
+          marking?.stop();
+          kept = [...previousKept];
+          held = previousHeld;
+          showHeld();
+        };
+      },
+      apply(trigger, data) {
+        if (trigger === "mark") {
+          held = false;
+          addKept(data["positions"] as readonly Position[]);
+          showHeld();
+        } else if (trigger === "hold") {
+          held = true;
+          showHeld();
+        } else if (trigger === "clear") {
+          kept = [];
+          held = false;
+          showHeld();
+        }
       },
     },
-    snap() {
-      marking?.stop();
-      sound?.stop();
-    },
-  }));
+  };
 });
 
 /** A line just inside a cell. */

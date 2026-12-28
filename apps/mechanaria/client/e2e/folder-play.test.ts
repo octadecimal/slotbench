@@ -1,4 +1,4 @@
-import { once } from "node:events";
+﻿import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer as createSocket } from "node:net";
 import { tmpdir } from "node:os";
@@ -32,7 +32,7 @@ const copy = (source?: string) => copyGame(temp, source);
 test.beforeEach(async () => {
   serverPort = await freePort();
   server = createServer(serverPort);
-  temp = await mkdtemp(join(tmpdir(), "mechanaria ü "));
+  temp = await mkdtemp(join(tmpdir(), "mechanaria Ã¼ "));
 });
 
 test.afterEach(async () => {
@@ -377,7 +377,7 @@ for (const start of [
   { width: 390, height: 844 },
   { width: 360, height: 640 },
 ]) {
-  test(`Sample Six announces only its feature at ${start.width} × ${start.height}`, async ({
+  test(`Sample Six announces only its feature at ${start.width} Ã— ${start.height}`, async ({
     page,
   }, info) => {
     // Seven rounds with a picture at each step take longer where the browser draws in software.
@@ -625,7 +625,7 @@ for (const viewport of [
   { width: 390, height: 664 },
   { width: 360, height: 640 },
 ]) {
-  test(`Sample Six plays with its buttons at ${viewport.width} × ${viewport.height}`, async ({
+  test(`Sample Six plays with its buttons at ${viewport.width} Ã— ${viewport.height}`, async ({
     page,
   }, info) => {
     const folder = await copy("sample-six");
@@ -771,3 +771,351 @@ for (const viewport of [
     }
   });
 }
+
+test("Sample Six places special-win clear of every forbidden area at all five sizes", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const folder = await copy("sample-six");
+  const scene = BuiltScene.parse(
+    JSON.parse(await readFile(join(folder, "scene", "scene.json"), "utf8")),
+  );
+  const dev = await client(folder);
+  const sizes = [
+    { width: 640, height: 360 },
+    { width: 1280, height: 720 },
+    { width: 390, height: 664 },
+    { width: 390, height: 844 },
+    { width: 360, height: 640 },
+  ];
+  try {
+    const address = dev.resolvedUrls?.local[0];
+    if (!address) throw new Error("The client did not start.");
+    await listenToSpeakers(page);
+    await page.clock.install();
+    await server.start({ game: folder, rounds: "feature" });
+    await page.setViewportSize(sizes[0]!);
+    const ready = session(page);
+    await page.goto(address);
+    await ready;
+    const up = page.getByRole("button", { name: "Raise the bet" });
+    await expect(up).toBeEnabled();
+    await holdTime(page);
+    const response = page.waitForResponse(
+      (answer) => new URL(answer.url()).pathname === "/api/spin",
+    );
+    await page.keyboard.press("Space");
+    await response;
+    await expect(up).toBeDisabled();
+    for (let i = 0; i < 70; i++) {
+      if ((await soundsInOrder(page)).includes("620 ms")) break;
+      await page.clock.runFor(100);
+    }
+    await page.clock.runFor(650);
+
+    for (const viewport of sizes) {
+      await page.setViewportSize(viewport);
+      const mode = viewport.width > viewport.height ? "landscape" : "portrait";
+      const layout = scene.layouts[mode]!;
+      const fit = fitScene(viewport, layout.size, layout.safeArea);
+      const boxOf = (id: string) => {
+        const p = layout.placements[id]!;
+        const el = scene.hierarchy.elements.find((e) => e.id === id);
+        const v =
+          el && "variantId" in el && el.variantId
+            ? scene.variants.find((x) => x.id === el.variantId)
+            : undefined;
+        const w = (v?.crop.output.width ?? 0) * p.scaleX * fit.scale;
+        const h = (v?.crop.output.height ?? 0) * p.scaleY * fit.scale;
+        const px = (v?.pivot.x ?? 0) * p.scaleX * fit.scale;
+        const py = (v?.pivot.y ?? 0) * p.scaleY * fit.scale;
+        return {
+          x: fit.x + (layout.safeArea.x + p.position.x) * fit.scale - px,
+          y: fit.y + (layout.safeArea.y + p.position.y) * fit.scale - py,
+          width: w,
+          height: h,
+        };
+      };
+      const sign = boxOf("special-win");
+      const reelArea = layout.placements["reel-area"]!;
+      const opening =
+        mode === "landscape"
+          ? {
+              x: fit.x + scene.grid.opening.x * fit.scale,
+              y: fit.y + scene.grid.opening.y * fit.scale,
+              width: scene.grid.opening.width * fit.scale,
+              height: scene.grid.opening.height * fit.scale,
+            }
+          : {
+              x:
+                fit.x +
+                (layout.safeArea.x +
+                  reelArea.position.x +
+                  (scene.grid.opening.x -
+                    scene.layouts.landscape.safeArea.x) *
+                    reelArea.scaleX) *
+                  fit.scale,
+              y:
+                fit.y +
+                (layout.safeArea.y +
+                  reelArea.position.y +
+                  (scene.grid.opening.y -
+                    scene.layouts.landscape.safeArea.y) *
+                    reelArea.scaleY) *
+                  fit.scale,
+              width: scene.grid.opening.width * reelArea.scaleX * fit.scale,
+              height: scene.grid.opening.height * reelArea.scaleY * fit.scale,
+            };
+      const forbidden = [
+        opening,
+        boxOf("game-logo"),
+        boxOf("piece-plant"),
+        boxOf("piece-gardener"),
+        boxOf("win-pose"),
+        boxOf("bet-minus"),
+        boxOf("bet-plus"),
+        boxOf("spin-button"),
+        ...(
+          ["balance", "bet", "win"] as const
+        ).map((name) => {
+          const p = layout.placements[`${name}-readout`]!;
+          const v = scene.variants.find(
+            ({ id }) => id === `${name}-plate-${mode}`,
+          )!;
+          const w = v.crop.output.width * p.scaleX * fit.scale;
+          const h = v.crop.output.height * p.scaleY * fit.scale;
+          return {
+            x: fit.x + (layout.safeArea.x + p.position.x) * fit.scale - w / 2,
+            y: fit.y + (layout.safeArea.y + p.position.y) * fit.scale - h / 2,
+            width: w,
+            height: h,
+          };
+        }),
+      ];
+      for (const area of forbidden) {
+        const overlapX = Math.max(
+          0,
+          Math.min(sign.x + sign.width, area.x + area.width) -
+            Math.max(sign.x, area.x),
+        );
+        const overlapY = Math.max(
+          0,
+          Math.min(sign.y + sign.height, area.y + area.height) -
+            Math.max(sign.y, area.y),
+        );
+        expect(
+          overlapX * overlapY,
+          `${viewport.width}x${viewport.height}`,
+        ).toBe(0);
+      }
+      // Also confirm the sign plate is visibly drawn on screen at its box.
+      const shot = await page
+        .locator("canvas")
+        .screenshot({ clip: { x: Math.round(sign.x), y: Math.round(sign.y), width: Math.round(sign.width), height: Math.round(sign.height) } });
+      const { data, info } = await sharp(shot)
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      let platePixels = 0;
+      for (let i = 0; i < data.length; i += info.channels) {
+        if (data[i] === 42 && data[i + 1] === 25 && data[i + 2] === 62)
+          platePixels++;
+      }
+      expect(platePixels).toBeGreaterThan(200);
+    }
+  } finally {
+    await dev.close();
+  }
+});
+
+test("Sample Six and Pocket Lines keep all winning gold boxes through count, turn, and jump until round-completed", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const folder = await copy("sample-six");
+  const checked = verifyArchive(
+    await readFile(join(folder, "math", "sample-six.tar")),
+  );
+  if (!checked.ok || checked.archive.kind !== "run-package")
+    throw new Error("Sample Six has no usable archive");
+  const pick = (wantLines: (n: number) => boolean, wantFeature: number) =>
+    checked.archive.kind === "run-package"
+      ? checked.archive.rounds.find((rd) => {
+          const ev = rd.events.find(
+            (e) => e.payload.kind === "win-rules-evaluated",
+          );
+          if (!ev || ev.payload.kind !== "win-rules-evaluated") return false;
+          const acc = ev.payload.candidates.filter(
+            (c) => c.disposition === "accepted",
+          );
+          const lines = acc.filter((c) => c.ruleId !== "feature").length;
+          const feat = acc.filter((c) => c.ruleId === "feature").length;
+          return wantLines(lines) && feat === wantFeature;
+        })
+      : undefined;
+  const cases = [
+    ["one-line", pick((n) => n === 1, 0)],
+    ["several-lines", pick((n) => n >= 2, 0)],
+    ["feature-only", pick((n) => n === 0, 1)],
+    ["feature-and-line", pick((n) => n >= 1, 1)],
+  ] as const;
+  for (const [name, round] of cases) {
+    if (!round) throw new Error(`Missing recorded round for ${name}`);
+    await writeFile(
+      join(folder, "math", "rounds", `${name}.json`),
+      JSON.stringify(round),
+    );
+  }
+  const scene = BuiltScene.parse(
+    JSON.parse(await readFile(join(folder, "scene", "scene.json"), "utf8")),
+  );
+  const dev = await client(folder);
+  try {
+    const address = dev.resolvedUrls?.local[0];
+    if (!address) throw new Error("The client did not start.");
+    await listenToSpeakers(page);
+    await page.setViewportSize({ width: 640, height: 360 });
+    await page.clock.install();
+    await server.start({
+      game: folder,
+      rounds: cases.map(([name]) => name).join(","),
+    });
+    await page.route(/\/src\/open-game\.ts(?:\?|$)/, async (route) => {
+      const response = await route.fetch();
+      const source = await response.text();
+      const listener = "input.running.listen(";
+      await route.fulfill({
+        response,
+        body: source.replace(
+          listener,
+          "window.jumpInRound = (step) => engine.jumpTo(step); " + listener,
+        ),
+      });
+    });
+    const ready = session(page);
+    await page.goto(address);
+    await ready;
+    const up = page.getByRole("button", { name: "Raise the bet" });
+    await expect(up).toBeEnabled();
+    await holdTime(page);
+
+    const hasGold = async (
+      viewport: { width: number; height: number },
+      cells: readonly (readonly [number, number])[],
+    ) => {
+      const mode = viewport.width > viewport.height ? "landscape" : "portrait";
+      const layout = scene.layouts[mode]!;
+      const fit = fitScene(viewport, layout.size, layout.safeArea);
+      const reelArea = layout.placements["reel-area"]!;
+      const open =
+        mode === "landscape"
+          ? {
+              x: fit.x + scene.grid.opening.x * fit.scale,
+              y: fit.y + scene.grid.opening.y * fit.scale,
+              width: scene.grid.opening.width * fit.scale,
+              height: scene.grid.opening.height * fit.scale,
+            }
+          : {
+              x:
+                fit.x +
+                (layout.safeArea.x +
+                  reelArea.position.x +
+                  (scene.grid.opening.x -
+                    scene.layouts.landscape.safeArea.x) *
+                    reelArea.scaleX) *
+                  fit.scale,
+              y:
+                fit.y +
+                (layout.safeArea.y +
+                  reelArea.position.y +
+                  (scene.grid.opening.y -
+                    scene.layouts.landscape.safeArea.y) *
+                    reelArea.scaleY) *
+                  fit.scale,
+              width: scene.grid.opening.width * reelArea.scaleX * fit.scale,
+              height: scene.grid.opening.height * reelArea.scaleY * fit.scale,
+            };
+      const shot = await page.locator("canvas").screenshot();
+      const { data, info } = await sharp(shot)
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      const cellW = open.width / 5;
+      const cellH = open.height / 3;
+      return cells.every(([reel, row]) => {
+        const x0 = Math.round(open.x + reel * cellW);
+        const y0 = Math.round(open.y + row * cellH);
+        for (let dy = 0; dy < Math.round(cellH); dy++) {
+          for (let dx = 0; dx < Math.round(cellW * 0.2); dx++) {
+            const idx = ((y0 + dy) * info.width + (x0 + dx)) * info.channels;
+            if (
+              data[idx]! > 200 &&
+              data[idx + 1]! > 160 &&
+              data[idx + 2]! < 140
+            ) {
+              return true;
+            }
+          }
+        }
+        return false;
+      });
+    };
+
+    for (const [name, round] of cases) {
+      if (!round) continue;
+      const ev = round.events.find(
+        (e) => e.payload.kind === "win-rules-evaluated",
+      );
+      if (!ev || ev.payload.kind !== "win-rules-evaluated") continue;
+      const cells = ev.payload.candidates
+        .filter((c) => c.disposition === "accepted")
+        .flatMap((c) => c.positions);
+      const countTicksBefore = (await soundsInOrder(page)).filter(
+        (s) => s === "count-up-tick",
+      ).length;
+      await page.setViewportSize({ width: 640, height: 360 });
+      const response = page.waitForResponse(
+        (answer) => new URL(answer.url()).pathname === "/api/spin",
+      );
+      await page.keyboard.press("Space");
+      await response;
+      await expect(up).toBeDisabled();
+      for (let i = 0; i < 80; i++) {
+        const ticks = (await soundsInOrder(page)).filter(
+          (s) => s === "count-up-tick",
+        ).length;
+        if (ticks > countTicksBefore) break;
+        await page.clock.runFor(100);
+      }
+      expect(
+        await hasGold({ width: 640, height: 360 }, cells),
+        `${name} landscape count`,
+      ).toBe(true);
+      await page.setViewportSize({ width: 390, height: 844 });
+      expect(
+        await hasGold({ width: 390, height: 844 }, cells),
+        `${name} portrait turn`,
+      ).toBe(true);
+      const awardStep =
+        round.events.findIndex((e) => e.payload.kind === "award-applied") + 1;
+      const soundsBeforeJump = (await soundsInOrder(page)).length;
+      await page.evaluate((step) => {
+        const jump = Reflect.get(window, "jumpInRound") as (
+          step: number,
+        ) => void;
+        jump(step);
+      }, awardStep);
+      expect((await soundsInOrder(page)).length).toBe(soundsBeforeJump);
+      expect(
+        await hasGold({ width: 390, height: 844 }, cells),
+        `${name} jump`,
+      ).toBe(true);
+      await page.keyboard.press("Space");
+      await expect(up).toBeEnabled();
+      expect(
+        await hasGold({ width: 390, height: 844 }, cells),
+        `${name} ended`,
+      ).toBe(false);
+    }
+  } finally {
+    await dev.close();
+  }
+});

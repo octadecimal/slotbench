@@ -873,7 +873,7 @@
           "opacity": 1
         },
         "special-win": {
-          "position": { "x": 560, "y": 255 },
+          "position": { "x": 560, "y": 471.7067368421053 },
           "scaleX": 1.096421052631579,
           "scaleY": 1.096421052631579,
           "rotation": 0,
@@ -1391,9 +1391,9 @@
           "opacity": 1
         },
         "special-win": {
-          "position": { "x": 224, "y": 333.5 },
-          "scaleX": 0.8223157894736841,
-          "scaleY": 0.8223157894736841,
+          "position": { "x": 224, "y": 39.61923163975127 },
+          "scaleX": 0.7336894748102087,
+          "scaleY": 0.7336894748102087,
           "rotation": 0,
           "visible": false,
           "opacity": 1

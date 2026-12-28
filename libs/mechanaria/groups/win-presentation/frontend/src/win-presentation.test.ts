@@ -266,7 +266,13 @@ describe("a round", () => {
     present(rounds.win);
     await pass();
     // The third win is recorded with a lower award, and does not count.
-    expect(seen.marked).toEqual(["", "0,0 1,0 2,0 3,0", "0,1 1,1 2,1", ""]);
+    expect(seen.marked).toEqual([
+      "",
+      "0,0 1,0 2,0 3,0",
+      "0,1 1,1 2,1",
+      "0,0 1,0 2,0 3,0 0,1 1,1 2,1",
+      "",
+    ]);
     expect(seen.amount[0]).toBe("");
     const amounts = seen.amount.slice(1).map((text) => Number(text.slice(1)));
     expect(amounts).toEqual([...amounts].sort((a, b) => a - b));
@@ -308,7 +314,11 @@ describe("a round", () => {
       ]),
     );
     await pass();
-    expect(seen.marked).toEqual(["", "0,0 1,0 2,0 3,0", ""]);
+    expect(seen.marked).toEqual([
+      "",
+      "0,0 1,0 2,0 3,0",
+      "",
+    ]);
     expect(seen.amount.at(-1)).toBe("$4.00");
     expect(read("shown.win")).toBe("400");
   });
@@ -410,9 +420,23 @@ describe("the end of a round comes at once", () => {
         await pass(50);
         engine.jumpTo(step);
         const total = Number(read("shown.win")) / 100;
+        const events = recorded.events.slice(0, step);
+        const awarded = events.some(
+          (e) => e.payload.kind === "win-rules-evaluated",
+        );
+        const secondSpin =
+          events.filter((e) => e.payload.kind === "spin-started").length > 1;
+        const completed = events.some(
+          (e) => e.payload.kind === "round-completed",
+        );
+        const expectedMarked =
+          name !== "loss" && awarded && !secondSpin && !completed
+            ? "0,0 1,0 2,0 3,0 0,1 1,1 2,1"
+            : "";
         const there = {
           ...nothing,
           amount: total === 0 ? "" : `$${total.toFixed(2)}`,
+          marked: expectedMarked,
         };
         expect(screen()).toEqual(there);
         await pass(200);

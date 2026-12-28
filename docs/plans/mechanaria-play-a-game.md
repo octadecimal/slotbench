@@ -163,7 +163,7 @@ A folder holds everything about one game, in the form that Pocket Lines has: `ga
 - **Status:** authorized on Dec 28, 2026
 - **Merge:** on green
 - **Depends on:** Slice 4, shared-scene-format/8
-- **Touches:** `apps/mechanaria/client/**`, `libs/mechanaria/modules/win-highlight/**`, `libs/mechanaria/groups/win-presentation/**`, `libs/mechanaria/games/sample-six/**`, `docs/plans/mechanaria-play-a-game.md`
+- **Touches:** `apps/mechanaria/client/**`, `libs/mechanaria/modules/win-highlight/**`, `libs/mechanaria/groups/win-presentation/**`, `libs/mechanaria/games/sample-six/**`, `libs/mechanaria/engine/core/schemas/samples/valid/frontend/modules/win-highlight.json`, `libs/mechanaria/engine/core/schemas/samples/valid/frontend/groups/win-presentation.json`, `docs/plans/mechanaria-play-a-game.md`
 
 **Outcome** During a win a player sees every winning symbol, and which ones they are, until the win has been counted. **Changes for members** In the demo, the gold boxes stay until the end of the round.
 

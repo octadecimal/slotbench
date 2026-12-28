@@ -47,7 +47,13 @@ import {
   type LayoutName,
 } from "./reel-pictures.ts";
 import { filesIn, replaceTarget } from "./target.ts";
-import { placeControls, readoutHeight, readouts } from "./controls.ts";
+import {
+  placeControls,
+  placeSpecialWin,
+  readoutHeight,
+  readouts,
+  type Obstacle,
+} from "./controls.ts";
 import { featurePlate, featureSeconds, featureSound } from "./feature.ts";
 
 const games = join(import.meta.dirname, "../../../../libs/mechanaria/games");
@@ -453,14 +459,19 @@ async function writeGame(
     const root = elements.find((element) => element.id === id);
     if (root?.kind === "group") root.children = [...root.children, hit];
   }
-  async function visibleBox(box: PictureBox, half?: "left" | "right") {
-    const { data, width, height } = await read(box.picture);
+  function visibleBounds(
+    { data, width, height }: Awaited<ReturnType<typeof raster>>,
+    box: Box,
+    half?: "left" | "right",
+  ) {
     const rows: { left: number; right: number }[] = [];
     const scaleX = box.width / width;
     const scaleY = box.height / height;
     const middle = Math.floor(width / 2);
     let top = height;
     let bottom = 0;
+    let minLeft = width;
+    let maxRight = 0;
     for (let y = 0; y < height; y++) {
       let left = width;
       let right = 0;
@@ -477,6 +488,8 @@ async function writeGame(
       if (left < right) {
         top = Math.min(top, y);
         bottom = Math.max(bottom, y + 1);
+        minLeft = Math.min(minLeft, left);
+        maxRight = Math.max(maxRight, right);
       }
     }
     if (top >= bottom) return undefined;
@@ -485,6 +498,12 @@ async function writeGame(
       y: box.y + top * scaleY,
       width: box.width,
       height: (bottom - top) * scaleY,
+      tight: {
+        x: box.x + minLeft * scaleX,
+        y: box.y + top * scaleY,
+        width: (maxRight - minLeft) * scaleX,
+        height: (bottom - top) * scaleY,
+      },
       across(from: number, to: number) {
         let left = width;
         let right = 0;
@@ -502,6 +521,9 @@ async function writeGame(
           : undefined;
       },
     };
+  }
+  async function visibleBox(box: PictureBox, half?: "left" | "right") {
+    return visibleBounds(await read(box.picture), box, half);
   }
   const look: Look = { id: "second", name: "Second" };
   async function bind(
@@ -653,6 +675,7 @@ async function writeGame(
     reelArea.children = [overlay, ...reelArea.children];
   back.push("reel-area");
   const readoutSizes = new Map<LayoutName, [number, number, number]>();
+  const signObstacles = new Map<LayoutName, Obstacle[]>();
   for (const [name, t] of [
     ["landscape", land],
     ["portrait", port],
@@ -697,30 +720,31 @@ async function writeGame(
             )
           ).flat()
         : [];
+    const obstacles: Obstacle[] = (
+      await Promise.all(
+        [
+          ...list[name].pieces,
+          ...(list[name].logo
+            ? [{ ...list[name].logo, id: "logo", shadow: undefined }]
+            : []),
+          ...(list[name].winPose
+            ? [{ ...list[name].winPose, id: list[name].winPose.insteadOf }]
+            : []),
+        ].flatMap(({ id, shadow, ...piece }) =>
+          [...bothPictures(piece), ...(shadow ? [shadow] : [])].map(
+            async (picture) => {
+              const box = await visibleBox(picture);
+              return box ? [{ ...box, id }] : [];
+            },
+          ),
+        ),
+      )
+    ).flat();
     const controls = placeControls(
       name,
       area,
       measured[name].bounds,
-      (
-        await Promise.all(
-          [
-            ...list[name].pieces,
-            ...(list[name].logo
-              ? [{ ...list[name].logo, id: "logo", shadow: undefined }]
-              : []),
-            ...(list[name].winPose
-              ? [{ ...list[name].winPose, id: list[name].winPose.insteadOf }]
-              : []),
-          ].flatMap(({ id, shadow, ...piece }) =>
-            [...bothPictures(piece), ...(shadow ? [shadow] : [])].map(
-              async (picture) => {
-                const box = await visibleBox(picture);
-                return box ? [{ ...box, id }] : [];
-              },
-            ),
-          ),
-        )
-      ).flat(),
+      obstacles,
       original,
       warn,
       list[name].size,
@@ -729,6 +753,7 @@ async function writeGame(
     );
     Object.assign(placements, controls.placements);
     readoutSizes.set(name, controls.widths);
+    signObstacles.set(name, [...obstacles, ...controls.boxes]);
   }
   for (const [index, id] of readouts.entries()) {
     const widths = [
@@ -823,9 +848,19 @@ async function writeGame(
   const feature = "special-win";
   const featureImage = `images/${feature}.png`;
   const featureAudio = `sounds/${feature}.wav`;
-  await sharp(Buffer.from(featurePlate.svg))
-    .png(png)
-    .toFile(join(folder, "assets", featureImage));
+  const featurePath = join(folder, "assets", featureImage);
+  await sharp(Buffer.from(featurePlate.svg)).png(png).toFile(featurePath);
+  const featureVisible = visibleBounds(await raster(featurePath), {
+    x: 0,
+    y: 0,
+    width: featurePlate.width,
+    height: featurePlate.height,
+  })?.tight ?? {
+    x: 0,
+    y: 0,
+    width: featurePlate.width,
+    height: featurePlate.height,
+  };
   await writeFile(join(folder, "assets", featureAudio), featureSound());
   images[feature] = { levels: [{ file: featureImage }] };
   variants.push(
@@ -837,21 +872,16 @@ async function writeGame(
       featurePlate.height / 2,
     ),
   );
-  const overReels = (name: LayoutName) => {
-    const { x, y, width, height } = measured[name].bounds;
-    const safe = sceneLayouts[name].safeArea;
-    const scale = Math.min(
-      (0.84 * width) / featurePlate.width,
-      (0.5 * height) / featurePlate.height,
-    );
-    return placement(
-      x + width / 2 - safe.x,
-      y + height / 2 - safe.y,
-      scale,
-      scale,
-      false,
-    );
-  };
+  const placeSign = (name: LayoutName) =>
+    placeSpecialWin(
+      name,
+      sceneLayouts[name].safeArea,
+      measured[name].bounds,
+      signObstacles.get(name) ?? [],
+      { ...featurePlate, visible: featureVisible },
+      warn,
+      list[name].size,
+    ).placement;
   add(
     { kind: "artwork", id: "special-win-art", name: "artwork" },
     placement(),
@@ -866,8 +896,8 @@ async function writeGame(
       variantId: feature,
       children: ["special-win-art"],
     },
-    overReels("landscape"),
-    overReels("portrait"),
+    placeSign("landscape"),
+    placeSign("portrait"),
   );
   const scene = BuiltScene.parse({
     projectId: "made-game",

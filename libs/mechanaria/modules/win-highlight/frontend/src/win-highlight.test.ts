@@ -231,3 +231,60 @@ it("takes its time with nothing to draw on and no sound", async () => {
   await settle();
   expect(heard).toEqual([["marked", {}]]);
 });
+
+describe("hold and replay", () => {
+  it("holds all unique marked cells at full strength until clear, moves on turn, and makes no sound", async () => {
+    const { mark, marked, running, clock, heard, shapes, started, turn } =
+      open();
+    void mark([0, 0], [1, 0]);
+    clock.advance(112);
+    await settle();
+    void mark([1, 0], [2, 0]);
+    clock.advance(112);
+    await settle();
+    expect(marked()).toEqual([]);
+
+    await running.call("hold");
+    expect(marked()).toEqual([
+      [0, 0],
+      [1, 0],
+      [2, 0],
+    ]);
+    expect(shapes().map(({ opacity }) => opacity)).toEqual([1, 1, 1]);
+    expect(started()).toEqual(["chime", "chime"]);
+    expect(heard.at(-1)).toEqual(["held", {}]);
+
+    turn(true);
+    expect(marked()).toEqual([
+      [2, 0],
+      [3, 0],
+      [4, 0],
+    ]);
+
+    await running.call("clear");
+    expect(marked()).toEqual([]);
+  });
+
+  it("replays mark, hold, and clear without events or sounds, and restores on remember", () => {
+    const { marked, running, heard, started } = open();
+    const restore = running.replay!.remember();
+    running.replay!.apply("mark", { positions: [[0, 0], [1, 1]] });
+    expect(marked()).toEqual([]);
+    running.replay!.apply("hold", {});
+    expect(marked()).toEqual([
+      [0, 0],
+      [1, 1],
+    ]);
+    expect(heard).toEqual([]);
+    expect(started()).toEqual([]);
+
+    restore();
+    expect(marked()).toEqual([]);
+
+    running.replay!.apply("mark", { positions: [[2, 2]] });
+    running.replay!.apply("hold", {});
+    expect(marked()).toEqual([[2, 2]]);
+    running.replay!.apply("clear", {});
+    expect(marked()).toEqual([]);
+  });
+});
