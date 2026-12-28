@@ -125,11 +125,16 @@ function breaksOut(before: LayersInput, was: Mask, is: Mask, size: Dimensions) {
 }
 
 /** What the marks did to the reel area's shape that would let symbols show in the wrong place, for the artist. */
-export function reelAreaFault(before: LayersInput, after: LayersInput): string | undefined {
+export function reelAreaFault(before: LayersInput, after: LayersInput, columns = 1): string | undefined {
   const size = { width: after.concept.width, height: after.concept.height };
   const was = scale(before.reelMask, size, 1), is = scale(after.reelMask, size, 1);
   const count = (reel: Mask) => Math.max(...levels.map(level => parts(least(reel, level), size).sizes.length - 1));
-  if (count(is) > Math.max(1, count(was))) {
+  const area = was.reduce((sum, value) => sum + (value >= 128 ? 1 : 0), 0);
+  const stripCount = columns > 1
+    ? parts(least(is, 128), size).sizes.slice(1).filter(n => n > area / (3 * columns)).length
+    : 0;
+  const clearStrips = columns > 1 && count(is) === columns && stripCount === columns;
+  if (count(is) > Math.max(1, count(was)) && !clearStrips) {
     return 'The marks leave the reel area in separate parts. Join them with Keep, or mark only along its edge.';
   }
   if (addedHole(is, holesOf(was, size), size)) {

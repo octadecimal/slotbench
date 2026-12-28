@@ -306,7 +306,7 @@ export function useSplits({ scene, controller, document, snapshot, entries, read
   const inspector = <>
     {repair ? <>
       <h3>{name(repair)}</h3>
-      <p>Applying it changes every layer together, because they are cut from one picture.</p>
+      <p>Applying it changes every layer together, because they are cut from one picture.{repair.layer === 'reels' && ' Look at all four sides of both.'}</p>
       {foreign && <p>This corrects another split. Bring that split back first, then apply this.</p>}
     </> : <fieldset className="split-list" disabled={applying}>
       <legend>Finished splits</legend>

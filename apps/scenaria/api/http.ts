@@ -121,9 +121,15 @@ export async function createApi({
   const generationUser = privateDev ? Username.safeParse(privateDevGenerationUser).data : undefined;
   const canGenerate = (name: string | undefined) => generationUser !== undefined && generationUser === name;
   const canSplit = (name: string) => splits && (!privateDev || canGenerate(name));
+  const url = new URL(origin);
+  if (url.origin !== origin || (url.protocol !== 'https:' && !origin.startsWith('http://127.0.0.1:'))) {
+    throw new Error('Expected an HTTPS origin or a loopback test origin');
+  }
+  const local = !privateDev && url.hostname === '127.0.0.1';
   function capabilities(name?: string) {
     if (!privateDev) return { ...(localMaterialRouting && { localMaterialRouting: true as const }),
-      ...(splits && { splitMethods: true as const }), ...(sceneLighting && { sceneLighting: true as const }) };
+      ...(splits && { splitMethods: true as const }), ...(splits && local && { tighterEdge: true as const }),
+      ...(sceneLighting && { sceneLighting: true as const }) };
     // Guests only see a pause notice when generation is paused for the whole site.
     const enabled = name === undefined ? generationUser !== undefined : canGenerate(name);
     if (!enabled) return { generationDisabled: true as const };
@@ -137,10 +143,6 @@ export async function createApi({
       throw new ServiceUnavailableException('Generation is disabled.');
     }
     return current;
-  }
-  const url = new URL(origin);
-  if (url.origin !== origin || (url.protocol !== 'https:' && !origin.startsWith('http://127.0.0.1:'))) {
-    throw new Error('Expected an HTTPS origin or a loopback test origin');
   }
   const trial = localControl ? 'material' : localComparison ? 'appearance' : undefined;
   if ([localDesign, localComparison, localControl].filter(Boolean).length > 1) throw new Error('Use only one local design mode');
@@ -280,7 +282,7 @@ export async function createApi({
       localConceptDefault),
     conceptController(db, privateDev ? generationUser !== undefined : buildEnabled, requireCreativeAccount, checkModels, splits, canSplit, artworkRoot, guidedConcepts,
       localConceptWorkflow, localConceptDefault),
-    splitController(db, artworkRoot, requireCreativeAccount, checkModels, splits),
+    splitController(db, artworkRoot, requireCreativeAccount, checkModels, splits, local),
     refinementController(db, requireCreativeAccount, localDesign, trial, localMaterialRouting),
     ...(wholeGame ? [
       triesController(db, requireCreativeAccount, wholeGame),

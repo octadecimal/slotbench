@@ -977,6 +977,10 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
           return { kind: 'mask', id: edgeKey(scene, edge), marks: [], edge: { layer: edge, at: { x: .5, y: .5 } } };
         }, 1);
       })}>Refine</Button>}
+      {!account.generationDisabled && account.tighterEdge && edge === 'reels' && <Button disabled={!controller.editable || pending}
+        onClick={() => {
+          void send('/splits/repairs', { revisionId: scene.revisionId, layer: 'reels', tighter: true }, `${edgeKey(scene, 'reels')} tighter`);
+        }}>Try a tighter edge</Button>}
       {!account.generationDisabled && loadMethods && isFillLayer(edge) && <Button disabled={!controller.editable || pending} {...edgeControl('fill', () => {
         choose('keep');
         void show(selected, () => Promise.resolve({ kind: 'mask', id: edgeKey(scene, edge, true), marks: [], edge: { layer: edge, at: { x: .5, y: .5 }, fill: true } }), 1);

@@ -125,6 +125,7 @@ export async function startLocalScenaria(options: LocalScenariaOptions = {}) {
     const worker = creativeWorker(db, artworkRoot, {
       localMaterialRouting: true,
       splitConcepts,
+      localTighterEdge: true,
       wholeGame,
     });
     const provider = worker.provider(comfyOrigin);

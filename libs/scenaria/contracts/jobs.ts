@@ -50,12 +50,14 @@ export const Refinement = z.strictObject({
  * Corrects one layer in the split that this revision shows: its edge, or with `fill` a hidden area, where Keep
  * marks what to paint. The marks are on the concept.
  */
-const repair = { revisionId: Id, ...repairKind, marks };
+const repair = { revisionId: Id, ...repairKind, marks: marks.exactOptional(), tighter: z.literal(true).exactOptional() };
 export const RepairSplit = z.strictObject({ kind: z.literal('repairSplit'), ...repair });
 export type RepairSplit = z.infer<typeof RepairSplit>;
 const fewPoints = (list: z.infer<typeof marks>) => list.reduce((n, m) => n + m.points.length, 0) <= 16384;
 export const SubmitRepair = z.strictObject({ requestId, ...repair })
-  .refine(({ marks, layer, fill }) => fewPoints(marks) && (fill ? isFillLayer(layer) : isEdgeLayer(layer)));
+  .refine(({ marks: list, layer, fill, tighter }) => tighter
+    ? layer === 'reels' && !fill && !list
+    : !!list && fewPoints(list) && (fill ? isFillLayer(layer) : isEdgeLayer(layer)));
 export type SubmitRepair = z.infer<typeof SubmitRepair>;
 export const SubmitComparison = z.strictObject({
   actionId: requestId, ...target, intent: z.enum(['appearance', 'material']), prompt: text,

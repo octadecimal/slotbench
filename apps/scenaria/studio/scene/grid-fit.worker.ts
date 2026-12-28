@@ -2,7 +2,7 @@ import { Grid, type Dimensions, type Region } from '../../../../libs/scenaria/co
 import { checkGridFit } from '../../../../libs/scenaria/scene/fit-grid.ts';
 
 export type GridCheck = { gridKey: string; size: Dimensions; pixels: Uint8Array };
-export type GridFit = { kind: 'fits' | 'unavailable' } | { kind: 'misfit'; opening: Region | null };
+export type GridFit = { kind: 'fits' | 'unavailable' } | { kind: 'misfit'; opening: Region | null; strips?: boolean };
 
 function check({ gridKey, size, pixels }: GridCheck): GridFit {
   const grid = Grid.parse(JSON.parse(gridKey));
@@ -15,7 +15,7 @@ function check({ gridKey, size, pixels }: GridCheck): GridFit {
     if (value !== pixels[p + 1] || value !== pixels[p + 2] || pixels[p + 3] !== 255) return { kind: 'unavailable' };
     mask[i] = value;
   }
-  return checkGridFit(grid, size, mask);
+  return checkGridFit(grid, size, mask, { centerStrips: true });
 }
 
 globalThis.addEventListener('message', ({ data }: MessageEvent<GridCheck>) => {

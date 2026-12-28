@@ -3,3 +3,8 @@ export * from './guide.ts';
 export * from './windows.ts';
 export * from './measure.ts';
 export * from './shadow.ts';
+export * from './painted-opening.ts';
+export * from './opening-acceptance.ts';
+export * from './opening-components.ts';
+export * from './opening-measures.ts';
+export * from './edge-warning.ts';

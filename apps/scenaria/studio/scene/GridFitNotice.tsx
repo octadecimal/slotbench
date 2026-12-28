@@ -36,6 +36,7 @@ export function GridFitNotice({ gridKey, size: { width, height }, pixels, visibl
   if (result?.kind !== 'misfit') return null;
   return <div className="scene-grid-fit">
     <p role="status">{requested && !result.opening ? 'No grid placement was found that fits this reel opening.'
+      : result.strips ? 'The columns aren’t centered in the reel strips.'
       : 'The symbol grid doesn’t fit the frame’s opening.'}</p>
     <Button disabled={!editable} onClick={event => {
       if (!result.opening) { request(true); return; }
