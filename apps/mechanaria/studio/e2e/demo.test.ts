@@ -155,7 +155,7 @@ async function spinTime(page: Page) {
   return ms;
 }
 
-test("a setting saved with edit shows in the demo client after a reload", async ({
+test("a setting saved with edit shows in the demo client once the demo starts again", async ({
   browser,
   page,
 }) => {

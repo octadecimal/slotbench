@@ -69,7 +69,7 @@ The studio shows the game running, lets you change its settings and which elemen
 | Change the game in this project | `corepack pnpm exec nx run mechanaria-studio:edit --output-style=stream` | The game's own document, at <http://127.0.0.1:5284>  |
 
 - **`dev` never changes the game.** Save writes the copy, in `apps/mechanaria/studio/.copy`, which Git ignores. The next start of `dev` replaces it, so what you saved there is gone. Only `dev` may be shared with another machine.
-- **`edit` writes the game.** A saved change is in `libs/mechanaria/games/pocket-lines/game.json`, and `git diff` shows it. The demo above shows it after a reload of its page. Never share `edit`.
+- **`edit` writes the game.** A saved change is in `libs/mechanaria/games/pocket-lines/game.json`, and `git diff` shows it. The demo above shows it once both of its commands have been started again. Never share `edit`.
 - **Saving is up to you.** Change a value and the preview follows at once. Undo and redo are beside Save in the top bar. Nothing is written until you press Save, or Ctrl+S.
 - **Stop** it with Ctrl+C.
 
