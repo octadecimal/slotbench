@@ -1,16 +1,20 @@
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   appendFileSync,
+  closeSync,
   createReadStream,
   existsSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, join, relative } from "node:path";
+import { createServer as createNetServer } from "node:net";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 import { z } from "zod";
@@ -139,6 +143,8 @@ export function buildLlamaServerArgs(args: {
     String(s.gpuLayers),
     "--reasoning",
     s.thinking ? "on" : "off",
+    "--verbosity",
+    "4",
   ];
   if (s.parallel !== undefined) {
     cmdArgs.push("--parallel", String(s.parallel));
@@ -243,6 +249,11 @@ const HashCacheEntrySchema = z.object({
 });
 const HashCacheSchema = z.record(z.string(), HashCacheEntrySchema);
 
+export function normalizeCachePath(p: string): string {
+  const fwd = resolve(p).replace(/\\/g, "/");
+  return process.platform === "win32" ? fwd.toLowerCase() : fwd;
+}
+
 export async function getOrComputeModelHash(args: {
   modelPath: string;
   cachePath: string;
@@ -251,10 +262,14 @@ export async function getOrComputeModelHash(args: {
   retryOnMismatch?: boolean;
 }): Promise<string> {
   const st = statSync(args.modelPath);
+  const normKey = normalizeCachePath(args.modelPath);
   const cache = existsSync(args.cachePath)
     ? HashCacheSchema.parse(JSON.parse(readFileSync(args.cachePath, "utf8")))
     : {};
-  const existing = cache[args.modelPath];
+  const existing =
+    cache[normKey] ??
+    cache[args.modelPath] ??
+    Object.values(cache).find((e) => normalizeCachePath(e.path) === normKey);
   if (
     existing &&
     existing.size === st.size &&
@@ -293,8 +308,8 @@ export async function getOrComputeModelHash(args: {
       );
     }
   }
-  cache[args.modelPath] = {
-    path: args.modelPath,
+  cache[normKey] = {
+    path: normKey,
     size: st.size,
     mtimeMs: st.mtimeMs,
     sha256,
@@ -753,6 +768,53 @@ export function createFakeProvider(
   };
 }
 
+export const DEFAULT_STOP_FILE = "C:\\code\\animatica-briefs\\card-stop.txt";
+
+export class CardStopError extends Error {
+  constructor(stopFile: string) {
+    super(`stopped: the card is asked for (${stopFile})`);
+    this.name = "CardStopError";
+  }
+}
+
+export function isStopRequested(stopFile?: string): boolean {
+  return Boolean(stopFile && existsSync(stopFile));
+}
+
+export function createStopAbortSignal(
+  stopFile: string | undefined,
+  timeoutMs: number,
+  pollMs = 2000,
+): { signal: AbortSignal; cleanup: () => void; wasStopped: () => boolean } {
+  const controller = new AbortController();
+  let stopped = false;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  if (stopFile) {
+    if (existsSync(stopFile)) {
+      stopped = true;
+      controller.abort(new CardStopError(stopFile));
+    } else {
+      timer = setInterval(() => {
+        if (existsSync(stopFile)) {
+          stopped = true;
+          controller.abort(new CardStopError(stopFile));
+        }
+      }, pollMs);
+    }
+  }
+  const signal = AbortSignal.any([
+    AbortSignal.timeout(timeoutMs),
+    controller.signal,
+  ]);
+  return {
+    signal,
+    cleanup: () => {
+      if (timer) clearInterval(timer);
+    },
+    wasStopped: () => stopped,
+  };
+}
+
 export async function createLlamaProvider(args: {
   modelId: string;
   modelPath: string;
@@ -763,6 +825,8 @@ export async function createLlamaProvider(args: {
   requireCachedHash?: boolean;
   baseUrl?: string;
   modelSettings?: ModelSettings;
+  stopFile?: string;
+  stopPollMs?: number;
 }): Promise<ModelProvider> {
   const baseUrl = args.baseUrl ?? "http://127.0.0.1:8080";
   const modelSettings = args.modelSettings ?? DEFAULT_MODEL_SETTINGS;
@@ -838,23 +902,41 @@ export async function createLlamaProvider(args: {
       }
       contentParts.push({ type: "text", text: prompt });
 
-      const res = await fetch(`${baseUrl}/v1/chat/completions`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: AbortSignal.timeout(timeoutMs),
-        body: JSON.stringify({
-          model: args.modelId,
-          seed,
-          temperature: modelSettings.temperature,
-          max_tokens: modelSettings.maxTokens,
-          chat_template_kwargs: { enable_thinking: modelSettings.thinking },
-          messages: [{ role: "user", content: contentParts }],
-          response_format: {
-            type: "json_schema",
-            json_schema: { name: "answer", strict: true, schema: jsonSchema },
-          },
-        }),
-      });
+      if (isStopRequested(args.stopFile)) {
+        throw new CardStopError(args.stopFile ?? DEFAULT_STOP_FILE);
+      }
+      const stopWatch = createStopAbortSignal(
+        args.stopFile,
+        timeoutMs,
+        args.stopPollMs,
+      );
+      let res: Response;
+      try {
+        res = await fetch(`${baseUrl}/v1/chat/completions`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: stopWatch.signal,
+          body: JSON.stringify({
+            model: args.modelId,
+            seed,
+            temperature: modelSettings.temperature,
+            max_tokens: modelSettings.maxTokens,
+            chat_template_kwargs: { enable_thinking: modelSettings.thinking },
+            messages: [{ role: "user", content: contentParts }],
+            response_format: {
+              type: "json_schema",
+              json_schema: { name: "answer", strict: true, schema: jsonSchema },
+            },
+          }),
+        });
+      } catch (err) {
+        if (stopWatch.wasStopped()) {
+          throw new CardStopError(args.stopFile ?? DEFAULT_STOP_FILE);
+        }
+        throw err;
+      } finally {
+        stopWatch.cleanup();
+      }
       if (!res.ok) {
         throw new Error(`llama-server HTTP ${res.status}: ${await res.text()}`);
       }
@@ -889,6 +971,7 @@ export type RunOptions = {
   now?: () => number;
   ways?: readonly GenerationWay[];
   only?: readonly ("generate" | "change" | "joints" | "pair-diff")[];
+  stopFile?: string;
 };
 
 export type RunSummary = {
@@ -1220,6 +1303,9 @@ export async function runTrial(options: RunOptions): Promise<RunSummary> {
     let ranInBatch = 0;
 
     for (const task of batch.tasks) {
+      if (isStopRequested(options.stopFile)) {
+        throw new CardStopError(options.stopFile ?? DEFAULT_STOP_FILE);
+      }
       if (options.maxTasks !== undefined && completedNow >= options.maxTasks) {
         stoppedByBudget = true;
         break;
@@ -1264,6 +1350,9 @@ export async function runTrial(options: RunOptions): Promise<RunSummary> {
           parsedClip = verification.parsedClip;
         }
       } catch (err) {
+        if (err instanceof CardStopError) {
+          throw err;
+        }
         const msg =
           err instanceof Error ? err.message : "Provider request failed";
         if (options.provider.checkHealth) {
@@ -1802,4 +1891,147 @@ export async function assertWarmupAssetsDistinctFromTestSet(args: {
       }
     }
   }
+}
+
+export type PreflightPiece = {
+  name: string;
+  modelFiles: readonly string[];
+  stateDir: string;
+  port?: number;
+  requireCachedHashes?: boolean;
+};
+
+export type PreflightResult = {
+  ok: boolean;
+  errors: string[];
+  checkedPieces: number;
+};
+
+async function isPortFree(port: number): Promise<boolean> {
+  return new Promise((resolvePort) => {
+    const srv = createNetServer();
+    srv.once("error", () => resolvePort(false));
+    srv.listen(port, "127.0.0.1", () => {
+      srv.close(() => resolvePort(true));
+    });
+  });
+}
+
+export async function runPreflightCheck(args: {
+  pieces: readonly PreflightPiece[];
+  llamaBin?: string;
+  nvidiaSmiBin?: string;
+  hashCachePath?: string;
+}): Promise<PreflightResult> {
+  const errors: string[] = [];
+
+  if (args.llamaBin) {
+    try {
+      const fd = openSync(args.llamaBin, "r");
+      closeSync(fd);
+    } catch (err) {
+      errors.push(
+        `llama-server binary unreadable (${args.llamaBin}): ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  if (args.nvidiaSmiBin) {
+    try {
+      if (/\.(mjs|js)$/i.test(args.nvidiaSmiBin)) {
+        execFileSync(process.execPath, [args.nvidiaSmiBin, "--version"], {
+          encoding: "utf8",
+          timeout: 5000,
+        });
+      } else {
+        execFileSync(args.nvidiaSmiBin, ["--version"], {
+          encoding: "utf8",
+          timeout: 5000,
+        });
+      }
+    } catch (err) {
+      errors.push(
+        `nvidia-smi check failed (${args.nvidiaSmiBin}): ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  let cache: Record<string, z.infer<typeof HashCacheEntrySchema>> = {};
+  const needsAnyCache = args.pieces.some((p) => p.requireCachedHashes);
+  if (needsAnyCache) {
+    if (!args.hashCachePath || !existsSync(args.hashCachePath)) {
+      errors.push(
+        `Hash cache file missing: ${args.hashCachePath ?? "(not provided)"}`,
+      );
+    } else {
+      try {
+        cache = HashCacheSchema.parse(
+          JSON.parse(readFileSync(args.hashCachePath, "utf8")),
+        );
+      } catch (err) {
+        errors.push(
+          `Hash cache unreadable/invalid (${args.hashCachePath}): ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+  }
+
+  const checkedPorts = new Map<number, boolean>();
+  for (const piece of args.pieces) {
+    for (const file of piece.modelFiles) {
+      try {
+        const fd = openSync(file, "r");
+        closeSync(fd);
+        if (piece.requireCachedHashes && args.hashCachePath) {
+          const st = statSync(file);
+          const normKey = normalizeCachePath(file);
+          const entry =
+            cache[normKey] ??
+            cache[file] ??
+            Object.values(cache).find(
+              (e) => normalizeCachePath(e.path) === normKey,
+            );
+          if (!entry) {
+            errors.push(`[${piece.name}] Missing hash in cache for ${file}`);
+          } else if (entry.size !== st.size || entry.mtimeMs !== st.mtimeMs) {
+            errors.push(
+              `[${piece.name}] Stale hash cache entry for ${file} (size/mtime mismatch)`,
+            );
+          }
+        }
+      } catch (err) {
+        errors.push(
+          `[${piece.name}] Cannot open file ${file}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+
+    if (piece.port !== undefined) {
+      let free = checkedPorts.get(piece.port);
+      if (free === undefined) {
+        free = await isPortFree(piece.port);
+        checkedPorts.set(piece.port, free);
+      }
+      if (!free) {
+        errors.push(`[${piece.name}] Port 127.0.0.1:${piece.port} is in use`);
+      }
+    }
+
+    try {
+      mkdirSync(piece.stateDir, { recursive: true });
+      const probe = join(piece.stateDir, ".preflight-write-test");
+      writeFileSync(probe, "ok", "utf8");
+      rmSync(probe, { force: true });
+    } catch (err) {
+      errors.push(
+        `[${piece.name}] Output folder not writable (${piece.stateDir}): ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  return {
+    ok: errors.length === 0,
+    errors,
+    checkedPieces: args.pieces.length,
+  };
 }

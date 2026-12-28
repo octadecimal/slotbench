@@ -5,13 +5,17 @@ import { parseArgs } from "node:util";
 import { z } from "zod";
 import {
   buildLlamaServerArgs,
+  CardStopError,
   createFakeProvider,
   createLlamaProvider,
+  DEFAULT_STOP_FILE,
   getModelSettingsForModel,
   getOrComputeModelHash,
   handoffAndLoadModel,
+  isStopRequested,
   probeThinkingOff,
   runColdBenchmark,
+  runPreflightCheck,
   runTrial,
   verifyLlamaServerState,
 } from "./runner.js";
@@ -27,6 +31,7 @@ const { values } = parseArgs({
     "expected-sha256": { type: "string" },
     "hash-cache": { type: "string" },
     "hash-models": { type: "boolean", default: false },
+    "preflight-warmup": { type: "boolean", default: false },
     "base-url": { type: "string", default: "http://127.0.0.1:8080" },
     "comfy-url": { type: "string", default: "http://127.0.0.1:8188" },
     "comfy-checkpoint": { type: "string" },
@@ -57,6 +62,8 @@ const { values } = parseArgs({
     "max-tasks": { type: "string" },
     only: { type: "string" },
     ways: { type: "string" },
+    "stop-file": { type: "string", default: DEFAULT_STOP_FILE },
+    "stop-poll-ms": { type: "string", default: "2000" },
   },
 });
 
@@ -108,6 +115,9 @@ const modelSettings: ModelSettings = {
   ...(serverArgs ? { serverArgs } : {}),
 };
 
+const stopFile = values["stop-file"];
+const stopPollMs = Number(values["stop-poll-ms"]);
+
 async function waitForLlamaReady(
   baseUrl: string,
   proc: ChildProcess,
@@ -115,6 +125,9 @@ async function waitForLlamaReady(
 ) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
+    if (isStopRequested(stopFile)) {
+      throw new CardStopError(stopFile);
+    }
     if (proc.exitCode !== null) {
       throw new Error(
         `llama-server exited prematurely with code ${proc.exitCode}`,
@@ -139,6 +152,9 @@ let serverLog = "";
 async function startServer(): Promise<void> {
   if (!serverArgs) {
     throw new Error("Cannot start llama-server without llama provider args");
+  }
+  if (isStopRequested(stopFile)) {
+    throw new CardStopError(stopFile);
   }
   mkdirSync(values["state-dir"], { recursive: true });
   serverLog = "";
@@ -225,7 +241,78 @@ try {
     ...values["extra-model-paths"].split(",").filter(Boolean),
   ];
 
-  if (values["hash-models"]) {
+  if (values["preflight-warmup"]) {
+    const port = Number(new URL(values["base-url"]).port || "8080");
+    const runsDir = values["state-dir"];
+    const cachePath =
+      values["hash-cache"] ?? join(runsDir, "model-hashes.json");
+    const q2 = [
+      "C:\\code\\animatica-models\\unsloth\\Qwen3.5-2B-GGUF\\Qwen3.5-2B-Q4_K_M.gguf",
+      "C:\\code\\animatica-models\\unsloth\\Qwen3.5-2B-GGUF\\mmproj-F16.gguf",
+    ];
+    const q8 = [
+      "C:\\code\\animatica-models\\Qwen\\Qwen3-VL-8B-Instruct-GGUF\\Qwen3VL-8B-Instruct-Q4_K_M.gguf",
+      "C:\\code\\animatica-models\\Qwen\\Qwen3-VL-8B-Instruct-GGUF\\mmproj-Qwen3VL-8B-Instruct-F16.gguf",
+    ];
+    const q35 = [
+      "C:\\code\\animatica-models\\unsloth\\Qwen4-35B-A3B-GGUF\\UD-IQ4_XS\\Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
+      "C:\\code\\animatica-models\\unsloth\\Qwen4-35B-A3B-GGUF\\mmproj-F16.gguf",
+      "C:\\code\\animatica-models\\unsloth\\Qwen4-35B-A3B-GGUF\\UD-IQ4_XS\\Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf",
+    ];
+    const preflight = await runPreflightCheck({
+      llamaBin: values["llama-bin"],
+      nvidiaSmiBin: values["nvidia-smi-bin"],
+      hashCachePath: cachePath,
+      pieces: [
+        {
+          name: "piece-1-Qwen3.5-2B-warmup",
+          modelFiles: q2,
+          stateDir: join(runsDir, "Qwen3.5-2B"),
+          port,
+          requireCachedHashes: false,
+        },
+        {
+          name: "piece-2-Qwen3.5-2B-cold",
+          modelFiles: q2,
+          stateDir: join(runsDir, "Qwen3.5-2B-cold"),
+          port,
+          requireCachedHashes: true,
+        },
+        {
+          name: "piece-3-Qwen3-VL-8B-Instruct-warmup",
+          modelFiles: q8,
+          stateDir: join(runsDir, "Qwen3-VL-8B-Instruct"),
+          port,
+          requireCachedHashes: false,
+        },
+        {
+          name: "piece-4-Qwen3-VL-8B-Instruct-cold",
+          modelFiles: q8,
+          stateDir: join(runsDir, "Qwen3-VL-8B-Instruct-cold"),
+          port,
+          requireCachedHashes: true,
+        },
+        {
+          name: "piece-5-Qwen4-35B-A3B-warmup",
+          modelFiles: q35,
+          stateDir: join(runsDir, "Qwen4-35B-A3B"),
+          port,
+          requireCachedHashes: false,
+        },
+        {
+          name: "piece-6-Qwen4-35B-A3B-cold",
+          modelFiles: q35,
+          stateDir: join(runsDir, "Qwen4-35B-A3B-cold"),
+          port,
+          requireCachedHashes: true,
+        },
+      ],
+    });
+    console.log(JSON.stringify(preflight, null, 2));
+    if (!preflight.ok) {
+      process.exitCode = 1;
+    }
+  } else if (values["hash-models"]) {
     const cachePath =
       values["hash-cache"] ?? join(values["state-dir"], "model-hashes.json");
     const approvedFiles = [
@@ -326,6 +413,29 @@ try {
       }),
     );
   } else {
+    if (values.provider === "llama") {
+      const port = Number(new URL(values["base-url"]).port || "8080");
+      const preflight = await runPreflightCheck({
+        ...(values["start-server"] ? { llamaBin: values["llama-bin"] } : {}),
+        ...(values["hash-cache"]
+          ? { hashCachePath: values["hash-cache"] }
+          : {}),
+        pieces: [
+          {
+            name: values.model,
+            modelFiles: [values["model-path"], ...extraModelPaths],
+            stateDir: values["state-dir"],
+            ...(values["start-server"] ? { port } : {}),
+            requireCachedHashes: Boolean(values["hash-cache"]),
+          },
+        ],
+      });
+      if (!preflight.ok) {
+        throw new Error(
+          `Preflight check failed:\n${preflight.errors.join("\n")}`,
+        );
+      }
+    }
     const provider =
       values.provider === "llama"
         ? await createLlamaProvider({
@@ -341,6 +451,8 @@ try {
             ...(values["cold-handoff"] ? { requireCachedHash: true } : {}),
             baseUrl: values["base-url"],
             modelSettings,
+            stopFile,
+            stopPollMs,
           })
         : createFakeProvider(values.model, modelSettings);
 
@@ -380,6 +492,7 @@ try {
         : {}),
       ...(onlyList ? { only: onlyList } : {}),
       ...(waysList ? { ways: waysList } : {}),
+      stopFile,
     });
 
     console.log(
@@ -391,6 +504,13 @@ try {
         validCount: summary.records.filter((r) => r.valid).length,
       }),
     );
+  }
+} catch (err) {
+  if (err instanceof CardStopError) {
+    console.error("stopped: the card is asked for");
+    process.exitCode = 5;
+  } else {
+    throw err;
   }
 } finally {
   await stopServer();

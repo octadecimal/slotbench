@@ -29,9 +29,11 @@ import {
   getOrComputeModelHash,
   handoffAndLoadModel,
   loadCompletedRecords,
+  normalizeCachePath,
   normalizeTextForHash,
   probeThinkingOff,
   runColdBenchmark,
+  runPreflightCheck,
   runTrial,
   sha256File,
   verifyLlamaServerState,
@@ -1397,6 +1399,8 @@ describe("Runner: images, real SHA-256, clocks, failures, and freeze hash", () =
         `http://127.0.0.1:${port}`,
         "--state-dir",
         dir,
+        "--stop-file",
+        join(dir, "no-stop.txt"),
         "--no-start-server",
       ];
       // First run stops after 10 tasks
@@ -1445,7 +1449,7 @@ describe("Runner: images, real SHA-256, clocks, failures, and freeze hash", () =
         retryDelay: 50,
       });
     }
-  }, 30_000);
+  }, 60_000);
 
   it("rehearses dist/cli.js --cold-benchmark and full fixed run (242 tasks) with stand-ins, and checks max request tokens", async () => {
     const execFileAsync = promisify(execFile);
@@ -1602,7 +1606,7 @@ process.on("SIGTERM", () => { srv.close(); process.exit(0); });
       "utf8",
     );
 
-    const coldSrvPort = lPort + 100;
+    const coldSrvPort = lPort > 60_000 ? lPort - 100 : lPort + 100;
     try {
       // 1) Rehearse --cold-benchmark --warmup-only with run-warmup.ps1 args
       const coldState = join(dir, "cold");
@@ -1628,6 +1632,8 @@ process.on("SIGTERM", () => { srv.close(); process.exit(0); });
         fakeNvidia,
         "--cold-benchmark",
         "--warmup-only",
+        "--stop-file",
+        join(dir, "no-stop.txt"),
         "--state-dir",
         coldState,
       ]);
@@ -1674,6 +1680,8 @@ process.on("SIGTERM", () => { srv.close(); process.exit(0); });
         `http://127.0.0.1:${lPort}`,
         "--state-dir",
         fixedState,
+        "--stop-file",
+        join(dir, "no-stop.txt"),
         "--budget-minutes",
         "10",
       ]);
@@ -1708,4 +1716,195 @@ process.on("SIGTERM", () => { srv.close(); process.exit(0); });
       });
     }
   }, 60_000);
+
+  it("normalizes C:/ vs C:\\ cache keys and reports all preflight errors at once", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "motion-norm-"));
+    try {
+      const mFile = join(dir, "model.gguf");
+      writeFileSync(mFile, "weights-norm");
+      const fwdPath = mFile.replace(/\\/g, "/");
+      const backPath = mFile.replace(/\//g, "\\");
+      const cachePath = join(dir, "hashes.json");
+
+      const h1 = await getOrComputeModelHash({
+        modelPath: fwdPath,
+        cachePath,
+      });
+      const h2 = await getOrComputeModelHash({
+        modelPath: backPath,
+        cachePath,
+        requireCached: true,
+      });
+      expect(h2).toBe(h1);
+      expect(normalizeCachePath(fwdPath)).toBe(normalizeCachePath(backPath));
+
+      // Also verify preflight collects all errors at once without stopping on the first
+      const pre = await runPreflightCheck({
+        llamaBin: join(dir, "missing-llama-server.exe"),
+        hashCachePath: cachePath,
+        pieces: [
+          {
+            name: "p1",
+            modelFiles: [join(dir, "missing-a.gguf"), backPath],
+            stateDir: join(dir, "out1"),
+            requireCachedHashes: true,
+          },
+          {
+            name: "p2",
+            modelFiles: [join(dir, "missing-b.gguf")],
+            stateDir: join(dir, "out2"),
+            requireCachedHashes: true,
+          },
+        ],
+      });
+      expect(pre.ok).toBe(false);
+      expect(pre.errors.length).toBeGreaterThanOrEqual(3);
+    } finally {
+      rmSync(dir, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 50,
+      });
+    }
+  });
+
+  it("stops with exit code 5 on card-stop.txt during server load and during an in-flight answer", async () => {
+    const execFileAsync = promisify(execFile);
+    const here = dirname(fileURLToPath(import.meta.url));
+    const distWarmup = join(here, "..", "dist", "warmup.js");
+    const distCli = join(here, "..", "dist", "cli.js");
+    const dir = mkdtempSync(join(tmpdir(), "motion-stop-"));
+    const mFile = join(dir, "m.gguf");
+    writeFileSync(mFile, "weights");
+
+    // 1) During server load in dist/warmup.js
+    const slowLlama = join(dir, "slow-llama.mjs");
+    writeFileSync(
+      slowLlama,
+      `setTimeout(() => {}, 30000); process.on("SIGTERM", () => process.exit(0));\n`,
+      "utf8",
+    );
+    const stopLoadFile = join(dir, "card-stop-load.txt");
+    setTimeout(() => writeFileSync(stopLoadFile, "stop\n", "utf8"), 300);
+    let loadExit: number | undefined;
+    let loadStderr = "";
+    try {
+      await execFileAsync(process.execPath, [
+        distWarmup,
+        "--model",
+        "Qwen3.5-2B",
+        "--model-path",
+        mFile,
+        "--llama-bin",
+        slowLlama,
+        "--base-url",
+        "http://127.0.0.1:59123",
+        "--state-dir",
+        join(dir, "w-load"),
+        "--stop-file",
+        stopLoadFile,
+        "--stop-poll-ms",
+        "100",
+      ]);
+    } catch (err) {
+      const e = z
+        .object({ code: z.number().optional(), stderr: z.string().optional() })
+        .parse(err);
+      loadExit = e.code;
+      loadStderr = e.stderr ?? "";
+    }
+    expect(loadExit).toBe(5);
+    expect(loadStderr).toContain("stopped: the card is asked for");
+
+    // 2) During an in-flight answer in dist/cli.js
+    let reqNum = 0;
+    const stopAnsFile = join(dir, "card-stop-ans.txt");
+    const srv = createServer((req, res) => {
+      if (req.url === "/v1/chat/completions") {
+        reqNum++;
+        if (reqNum === 1) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              choices: [
+                {
+                  finish_reason: "stop",
+                  message: {
+                    content: JSON.stringify({
+                      length: 1000,
+                      strength: 1,
+                      hold: 0,
+                      easing: "even",
+                      whole: [
+                        { at: 0, pose: [0, 0, 0, 1, 1] },
+                        { at: 1, pose: [0, 0, 0, 1, 1] },
+                      ],
+                      bones: [],
+                    }),
+                  },
+                },
+              ],
+            }),
+          );
+        } else {
+          // Trigger stop-file while task 2 is in-flight
+          writeFileSync(stopAnsFile, "stop\n", "utf8");
+          setTimeout(() => {
+            if (!res.writableEnded) {
+              res.writeHead(200);
+              res.end("{}");
+            }
+          }, 15_000);
+        }
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const addr = srv.address();
+    const port = typeof addr === "object" && addr ? addr.port : 0;
+    const cliState = join(dir, "cli-stop");
+    let ansExit: number | undefined;
+    let ansStderr = "";
+    try {
+      await execFileAsync(process.execPath, [
+        distCli,
+        "--provider",
+        "llama",
+        "--model",
+        "Qwen3.5-2B",
+        "--model-path",
+        mFile,
+        "--base-url",
+        `http://127.0.0.1:${port}`,
+        "--state-dir",
+        cliState,
+        "--stop-file",
+        stopAnsFile,
+        "--stop-poll-ms",
+        "100",
+      ]);
+    } catch (err) {
+      const e = z
+        .object({ code: z.number().optional(), stderr: z.string().optional() })
+        .parse(err);
+      ansExit = e.code;
+      ansStderr = e.stderr ?? "";
+    } finally {
+      srv.close();
+    }
+    expect(ansExit).toBe(5);
+    expect(ansStderr).toContain("stopped: the card is asked for");
+    // Task 1 was saved, cancelled task 2 was NOT saved.
+    expect(loadCompletedRecords(cliState)).toHaveLength(1);
+
+    rmSync(dir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 50,
+    });
+  }, 30_000);
 });

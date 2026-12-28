@@ -23,7 +23,11 @@ import {
 import { measureClipDifference, type FrameBuffer } from "./rasterizer.js";
 import {
   buildLlamaServerArgs,
+  CardStopError,
+  createStopAbortSignal,
+  DEFAULT_STOP_FILE,
   getModelSettingsForModel,
+  isStopRequested,
   verifyLlamaServerState,
 } from "./runner.js";
 import {
@@ -52,6 +56,8 @@ const { values } = parseArgs({
     "budget-minutes": { type: "string", default: "10" },
     "max-tasks": { type: "string" },
     "no-start-server": { type: "boolean", default: false },
+    "stop-file": { type: "string", default: DEFAULT_STOP_FILE },
+    "stop-poll-ms": { type: "string", default: "2000" },
   },
 });
 
@@ -61,6 +67,8 @@ const mmprojPath = values["mmproj-path"];
 const baseUrl = values["base-url"];
 const stateDir = values["state-dir"] ?? "";
 const budgetMinutes = Number(values["budget-minutes"]);
+const stopFile = values["stop-file"];
+const stopPollMs = Number(values["stop-poll-ms"]);
 if (!modelId || !modelPath || !stateDir) {
   throw new Error("--model, --model-path, and --state-dir are required");
 }
@@ -80,6 +88,9 @@ let serverLog = "";
 async function waitForReady(proc: ChildProcess, timeoutMs = 120_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
+    if (isStopRequested(stopFile)) {
+      throw new CardStopError(stopFile);
+    }
     if (proc.exitCode !== null) {
       throw new Error(`llama-server exited with code ${proc.exitCode}`);
     }
@@ -157,32 +168,46 @@ async function callChat(args: {
   }
   contentParts.push({ type: "text", text: args.prompt });
 
+  if (isStopRequested(stopFile)) {
+    throw new CardStopError(stopFile);
+  }
+  const stopWatch = createStopAbortSignal(stopFile, 60_000, stopPollMs);
   const t0 = Date.now();
-  const res = await fetch(`${baseUrl}/v1/chat/completions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    signal: AbortSignal.timeout(60_000),
-    body: JSON.stringify({
-      model: modelId,
-      seed: args.seed,
-      temperature: args.temperature,
-      max_tokens: args.maxTokens ?? modelSettings.maxTokens,
-      chat_template_kwargs: { enable_thinking: modelSettings.thinking },
-      messages: [{ role: "user", content: contentParts }],
-      ...(args.jsonSchema
-        ? {
-            response_format: {
-              type: "json_schema",
-              json_schema: {
-                name: "answer",
-                strict: true,
-                schema: args.jsonSchema,
+  let res: Response;
+  try {
+    res = await fetch(`${baseUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: stopWatch.signal,
+      body: JSON.stringify({
+        model: modelId,
+        seed: args.seed,
+        temperature: args.temperature,
+        max_tokens: args.maxTokens ?? modelSettings.maxTokens,
+        chat_template_kwargs: { enable_thinking: modelSettings.thinking },
+        messages: [{ role: "user", content: contentParts }],
+        ...(args.jsonSchema
+          ? {
+              response_format: {
+                type: "json_schema",
+                json_schema: {
+                  name: "answer",
+                  strict: true,
+                  schema: args.jsonSchema,
+                },
               },
-            },
-          }
-        : {}),
-    }),
-  });
+            }
+          : {}),
+      }),
+    });
+  } catch (err) {
+    if (stopWatch.wasStopped()) {
+      throw new CardStopError(stopFile);
+    }
+    throw err;
+  } finally {
+    stopWatch.cleanup();
+  }
   const elapsedMs = Date.now() - t0;
   if (!res.ok) {
     throw new Error(`HTTP ${res.status}: ${await res.text()}`);
@@ -258,10 +283,18 @@ const turnStartMs = Date.now();
 const deadlineMs = turnStartMs + budgetMinutes * 60_000;
 
 try {
+  if (isStopRequested(stopFile)) {
+    throw new CardStopError(stopFile);
+  }
   if (!values["no-start-server"]) {
-    const proc = spawn(values["llama-bin"], serverArgs, {
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    const llamaBin = values["llama-bin"];
+    const proc = /\.(mjs|js)$/i.test(llamaBin)
+      ? spawn(process.execPath, [llamaBin, ...serverArgs], {
+          stdio: ["ignore", "pipe", "pipe"],
+        })
+      : spawn(llamaBin, serverArgs, {
+          stdio: ["ignore", "pipe", "pipe"],
+        });
     serverProc = proc;
     proc.stdout?.on("data", (c: Buffer) => {
       serverLog += c.toString("utf8");
@@ -493,6 +526,9 @@ try {
             clips.push(val.clip);
           }
         } catch (err) {
+          if (err instanceof CardStopError) {
+            throw err;
+          }
           saveRecord({
             taskId,
             prompt,
@@ -740,6 +776,13 @@ try {
     "utf8",
   );
   console.log(JSON.stringify(report, null, 2));
+} catch (err) {
+  if (err instanceof CardStopError) {
+    console.error("stopped: the card is asked for");
+    process.exitCode = 5;
+  } else {
+    throw err;
+  }
 } finally {
   await stopServer();
 }
