@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { crc32 } from "node:zlib";
 import {
   mkdirSync,
@@ -29,11 +29,46 @@ function readReadmeExample(): Record<string, unknown> {
   return JSON.parse(match[1]) as Record<string, unknown>;
 }
 
+function setAt(
+  root: Record<string, unknown>,
+  path: string,
+  value: unknown,
+): Record<string, unknown> {
+  const parts = path.split("/");
+  let current: unknown = root;
+  for (let i = 0; i < parts.length - 1; i++) {
+    const key = parts[i]!;
+    current = Array.isArray(current)
+      ? current[Number(key)]
+      : (current as Record<string, unknown>)[key];
+  }
+  const last = parts[parts.length - 1]!;
+  if (Array.isArray(current)) current[Number(last)] = value;
+  else (current as Record<string, unknown>)[last] = value;
+  return root;
+}
+
+function deleteAt(
+  root: Record<string, unknown>,
+  path: string,
+): Record<string, unknown> {
+  const parts = path.split("/");
+  let current: unknown = root;
+  for (let i = 0; i < parts.length - 1; i++) {
+    const key = parts[i]!;
+    current = Array.isArray(current)
+      ? current[Number(key)]
+      : (current as Record<string, unknown>)[key];
+  }
+  const last = parts[parts.length - 1]!;
+  delete (current as Record<string, unknown>)[last];
+  return root;
+}
+
 function pngChunk(type: string, data: Buffer): Buffer {
   const length = Buffer.alloc(4);
   length.writeUInt32BE(data.length, 0);
-  const typeBuffer = Buffer.from(type, "ascii");
-  const body = Buffer.concat([typeBuffer, data]);
+  const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
   const crc = Buffer.alloc(4);
   crc.writeUInt32BE(crc32(body) >>> 0, 0);
   return Buffer.concat([length, body, crc]);
@@ -42,23 +77,33 @@ function pngChunk(type: string, data: Buffer): Buffer {
 function makePng(
   width: number,
   height: number,
-  colorType: 0 | 2 | 3 | 4 | 6,
-  options: { withTrns?: boolean } = {},
+  colorType: number,
+  options: {
+    withTrns?: boolean;
+    trnsAfterIdat?: boolean;
+    extraChunksBeforeIdat?: number;
+  } = {},
 ): Buffer {
   const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(width, 0);
   ihdr.writeUInt32BE(height, 4);
-  ihdr[8] = 8; // bit depth
+  ihdr[8] = 8;
   ihdr[9] = colorType;
   const chunks = [pngChunk("IHDR", ihdr)];
   if (colorType === 3) {
     chunks.push(pngChunk("PLTE", Buffer.from([0, 0, 0])));
-    if (options.withTrns) {
+    if (options.withTrns && !options.trnsAfterIdat) {
       chunks.push(pngChunk("tRNS", Buffer.from([0])));
     }
   }
+  for (let i = 0; i < (options.extraChunksBeforeIdat ?? 0); i++) {
+    chunks.push(pngChunk("tEXt", Buffer.from("a")));
+  }
   chunks.push(pngChunk("IDAT", Buffer.alloc(0)));
+  if (colorType === 3 && options.withTrns && options.trnsAfterIdat) {
+    chunks.push(pngChunk("tRNS", Buffer.from([0])));
+  }
   chunks.push(pngChunk("IEND", Buffer.alloc(0)));
   return Buffer.concat([signature, ...chunks]);
 }
@@ -69,17 +114,19 @@ function writeAsset(root: string, relPath: string, content: Buffer): void {
   writeFileSync(target, content);
 }
 
-function buildValidFolder(
-  root: string,
-  list: Record<string, unknown> = readReadmeExample(),
-): void {
-  writeFileSync(join(root, "pictures.json"), JSON.stringify(list, null, 2));
-
+function collectPictureTargets(
+  list: Record<string, unknown>,
+): { at: string; path: string; width?: number; height?: number }[] {
+  const targets: {
+    at: string;
+    path: string;
+    width?: number;
+    height?: number;
+  }[] = [];
   const symbols = list["symbols"] as Record<string, { picture: string }>;
-  for (const sym of Object.values(symbols)) {
-    writeAsset(root, sym.picture, makePng(64, 48, 6));
+  for (const [id, sym] of Object.entries(symbols)) {
+    targets.push({ at: `symbols/${id}/picture`, path: sym.picture });
   }
-
   for (const key of ["landscape", "portrait"] as const) {
     const layout = list[key] as {
       size: { width: number; height: number };
@@ -105,72 +152,105 @@ function buildValidFolder(
         shadow?: { picture: string; width: number; height: number };
       };
     };
-
-    writeAsset(
-      root,
-      layout.background,
-      makePng(layout.size.width, layout.size.height, 2),
-    );
+    targets.push({
+      at: `${key}/background`,
+      path: layout.background,
+      width: layout.size.width,
+      height: layout.size.height,
+    });
     if (layout.secondBackground) {
-      writeAsset(
-        root,
-        layout.secondBackground,
-        makePng(layout.size.width, layout.size.height, 2),
-      );
+      targets.push({
+        at: `${key}/secondBackground`,
+        path: layout.secondBackground,
+        width: layout.size.width,
+        height: layout.size.height,
+      });
     }
-    writeAsset(
-      root,
-      layout.reels.opening,
-      makePng(layout.size.width, layout.size.height, 6),
-    );
-    writeAsset(
-      root,
-      layout.reels.board.picture,
-      makePng(layout.reels.board.width, layout.reels.board.height, 2),
-    );
-    writeAsset(
-      root,
-      layout.reels.frame.picture,
-      makePng(layout.reels.frame.width, layout.reels.frame.height, 6),
-    );
+    targets.push({
+      at: `${key}/reels/opening`,
+      path: layout.reels.opening,
+      width: layout.size.width,
+      height: layout.size.height,
+    });
+    targets.push({
+      at: `${key}/reels/board/picture`,
+      path: layout.reels.board.picture,
+      width: layout.reels.board.width,
+      height: layout.reels.board.height,
+    });
+    targets.push({
+      at: `${key}/reels/frame/picture`,
+      path: layout.reels.frame.picture,
+      width: layout.reels.frame.width,
+      height: layout.reels.frame.height,
+    });
     if (layout.reels.shadow) {
-      writeAsset(
-        root,
-        layout.reels.shadow.picture,
-        makePng(layout.reels.shadow.width, layout.reels.shadow.height, 6),
-      );
+      targets.push({
+        at: `${key}/reels/shadow/picture`,
+        path: layout.reels.shadow.picture,
+        width: layout.reels.shadow.width,
+        height: layout.reels.shadow.height,
+      });
     }
-    for (const piece of layout.pieces) {
-      writeAsset(root, piece.picture, makePng(piece.width, piece.height, 6));
+    for (const [i, piece] of layout.pieces.entries()) {
+      targets.push({
+        at: `${key}/pieces/${i}/picture`,
+        path: piece.picture,
+        width: piece.width,
+        height: piece.height,
+      });
       if (piece.shadow) {
-        writeAsset(
-          root,
-          piece.shadow.picture,
-          makePng(piece.shadow.width, piece.shadow.height, 6),
-        );
+        targets.push({
+          at: `${key}/pieces/${i}/shadow/picture`,
+          path: piece.shadow.picture,
+          width: piece.shadow.width,
+          height: piece.shadow.height,
+        });
       }
     }
     if (layout.logo) {
-      writeAsset(
-        root,
-        layout.logo.picture,
-        makePng(layout.logo.width, layout.logo.height, 6),
-      );
+      targets.push({
+        at: `${key}/logo/picture`,
+        path: layout.logo.picture,
+        width: layout.logo.width,
+        height: layout.logo.height,
+      });
     }
     if (layout.winPose) {
-      writeAsset(
-        root,
-        layout.winPose.picture,
-        makePng(layout.winPose.width, layout.winPose.height, 6),
-      );
+      targets.push({
+        at: `${key}/winPose/picture`,
+        path: layout.winPose.picture,
+        width: layout.winPose.width,
+        height: layout.winPose.height,
+      });
       if (layout.winPose.shadow) {
-        writeAsset(
-          root,
-          layout.winPose.shadow.picture,
-          makePng(layout.winPose.shadow.width, layout.winPose.shadow.height, 6),
-        );
+        targets.push({
+          at: `${key}/winPose/shadow/picture`,
+          path: layout.winPose.shadow.picture,
+          width: layout.winPose.shadow.width,
+          height: layout.winPose.shadow.height,
+        });
       }
     }
+  }
+  return targets;
+}
+
+function buildValidFolder(
+  root: string,
+  list: Record<string, unknown> = readReadmeExample(),
+): void {
+  writeFileSync(join(root, "pictures.json"), JSON.stringify(list, null, 2));
+  for (const target of collectPictureTargets(list)) {
+    const noAlpha =
+      target.at.endsWith("/background") ||
+      target.at.endsWith("/secondBackground") ||
+      target.at.endsWith("/board/picture");
+    writeAsset(
+      root,
+      target.path,
+      makePng(target.width ?? 64, target.height ?? 48, noAlpha ? 2 : 6),
+    );
   }
 }
 
@@ -190,272 +270,293 @@ afterEach(() => {
 
 describe("checkPicturesList", () => {
   it("accepts the complete example from README.md", () => {
-    const result = checkPicturesList(readReadmeExample());
-    expect(result.ok).toBe(true);
+    expect(checkPicturesList(readReadmeExample()).ok).toBe(true);
   });
 
   it("allows cells to reach under the frame with fractional pixels", () => {
     const doc = readReadmeExample();
-    const landscape = doc["landscape"] as Record<string, unknown>;
-    const reels = landscape["reels"] as Record<string, unknown>;
-    reels["cells"] = { x: 200.5, y: 110.25, width: 700.5, height: 420.75 };
-    expect(checkPicturesList(doc).ok).toBe(true);
-  });
-
-  it("allows a placed box to reach past the edge of the picture", () => {
-    const doc = readReadmeExample();
-    const landscape = doc["landscape"] as Record<string, unknown>;
-    const pieces = landscape["pieces"] as Record<string, unknown>[];
-    pieces[0]!["x"] = -40;
+    setAt(doc, "landscape/reels/cells", {
+      x: 200.5,
+      y: 110.25,
+      width: 700.5,
+      height: 420.75,
+    });
+    setAt(doc, "portrait/reels/cells", {
+      x: 10.5,
+      y: 300.25,
+      width: 650,
+      height: 390.34,
+    });
     expect(checkPicturesList(doc).ok).toBe(true);
   });
 
   it("allows portrait frame, shadow, piece, and logo to reach past edges with negative x or y", () => {
     const doc = readReadmeExample();
-    const portrait = doc["portrait"] as Record<string, unknown>;
-    const reels = portrait["reels"] as Record<string, unknown>;
-    const frame = reels["frame"] as Record<string, unknown>;
-    const shadow = reels["shadow"] as Record<string, unknown>;
-    frame["x"] = -120;
-    frame["width"] = 912;
-    shadow["x"] = -120;
-    shadow["width"] = 912;
-    const pieces = portrait["pieces"] as Record<string, unknown>[];
-    pieces[0]!["x"] = -30;
-    const logo = portrait["logo"] as Record<string, unknown>;
-    logo["y"] = -15;
+    setAt(doc, "portrait/reels/frame/x", -120);
+    setAt(doc, "portrait/reels/frame/width", 912);
+    setAt(doc, "portrait/reels/shadow/x", -120);
+    setAt(doc, "portrait/reels/shadow/width", 912);
+    setAt(doc, "portrait/pieces/0/x", -30);
+    setAt(doc, "portrait/logo/y", -15);
     expect(checkPicturesList(doc).ok).toBe(true);
   });
 
   it("allows a piece in one layout only and empty pieces when winPose is absent", () => {
     const doc = readReadmeExample();
-    for (const key of ["landscape", "portrait"] as const) {
-      const layout = doc[key] as Record<string, unknown>;
-      delete layout["winPose"];
-      layout["pieces"] =
-        key === "landscape"
-          ? [
-              {
-                id: "tree",
-                picture: "landscape/tree.png",
-                x: 900,
-                y: 60,
-                width: 240,
-                height: 600,
-                stands: "behind",
-              },
-            ]
-          : [];
-    }
+    deleteAt(doc, "landscape/winPose");
+    deleteAt(doc, "portrait/winPose");
+    setAt(doc, "landscape/pieces", [
+      {
+        id: "tree",
+        picture: "landscape/tree.png",
+        x: 900,
+        y: 60,
+        width: 240,
+        height: 600,
+        stands: "behind",
+      },
+    ]);
+    setAt(doc, "portrait/pieces", []);
     expect(checkPicturesList(doc).ok).toBe(true);
   });
 
   it("allows the same picture in both layouts with different places", () => {
     const doc = readReadmeExample();
-    const portrait = doc["portrait"] as Record<string, unknown>;
-    const reels = portrait["reels"] as Record<string, unknown>;
-    const frame = reels["frame"] as Record<string, unknown>;
-    frame["picture"] = "landscape/frame.png";
+    setAt(doc, "portrait/reels/frame/picture", "landscape/frame.png");
     expect(checkPicturesList(doc).ok).toBe(true);
   });
 
-  it.each([
-    [
-      "unknown top-level field",
-      (doc: Record<string, unknown>) => {
-        doc["extra"] = true;
+  describe("cells proportions across layouts", () => {
+    it.each([
+      ["exact same proportions", 560, 400, true],
+      ["width just inside (+4 px, 573x400)", 573, 400, true],
+      ["width just outside (574x400)", 574, 400, false],
+      ["height just inside (560x409)", 560, 409, true],
+      ["height just outside (560x410)", 560, 410, false],
+    ])("%s", (_, width, height, expected) => {
+      const doc = readReadmeExample();
+      setAt(doc, "landscape/reels/cells", {
+        x: 300,
+        y: 120,
+        width: 560,
+        height: 400,
+      });
+      setAt(doc, "portrait/reels/cells", { x: 40, y: 320, width, height });
+      const result = checkPicturesList(doc);
+      expect(result.ok).toBe(expected);
+      if (!result.ok) {
+        expect(result.problems).toHaveLength(1);
+        expect(result.problems[0]?.at).toBe("portrait/reels/cells");
+      }
+    });
+  });
+
+  it("does not report a false order error when a piece id is duplicated", () => {
+    const doc = readReadmeExample();
+    const pieces = (doc["landscape"] as Record<string, unknown>)[
+      "pieces"
+    ] as Record<string, unknown>[];
+    pieces.push({ ...pieces[0], id: "tree" });
+    setAt(doc, "portrait/pieces", [
+      {
+        id: "tree",
+        picture: "portrait/tree.png",
+        x: 400,
+        y: 100,
+        width: 120,
+        height: 300,
+        stands: "behind",
       },
-      "",
-    ],
+      pieces[1],
+    ]);
+    const result = checkPicturesList(doc);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.problems).toHaveLength(1);
+      expect(result.problems[0]?.at).toBe("landscape/pieces/2/id");
+    }
+  });
+
+  it.each<[string, (doc: Record<string, unknown>) => void, string]>([
+    ["unknown top-level field", (d) => setAt(d, "extra", true), ""],
     [
       "unknown nested field",
-      (doc: Record<string, unknown>) => {
-        (
-          (doc["landscape"] as Record<string, unknown>)["reels"] as Record<
-            string,
-            unknown
-          >
-        )["extra"] = 1;
-      },
+      (d) => setAt(d, "landscape/reels/extra", 1),
       "landscape/reels",
     ],
-    [
-      "wrong version",
-      (doc: Record<string, unknown>) => {
-        doc["version"] = 2;
-      },
-      "version",
-    ],
-    [
-      "empty title",
-      (doc: Record<string, unknown>) => {
-        doc["title"] = "";
-      },
-      "title",
-    ],
-    [
-      "missing symbol id",
-      (doc: Record<string, unknown>) => {
-        delete (doc["symbols"] as Record<string, unknown>)["top"];
-      },
-      "symbols/top",
-    ],
+    ["wrong version", (d) => setAt(d, "version", 2), "version"],
+    ["empty title", (d) => setAt(d, "title", ""), "title"],
+    ["whitespace-only title", (d) => setAt(d, "title", "   \t"), "title"],
+    ["missing symbol id", (d) => deleteAt(d, "symbols/top"), "symbols/top"],
     [
       "extra symbol id",
-      (doc: Record<string, unknown>) => {
-        (doc["symbols"] as Record<string, unknown>)["wild"] = {
-          picture: "symbols/wild.png",
-        };
-      },
+      (d) => setAt(d, "symbols/wild", { picture: "symbols/wild.png" }),
       "symbols",
     ],
     [
       "symbol scale below 0.5",
-      (doc: Record<string, unknown>) => {
-        (
-          (doc["symbols"] as Record<string, unknown>)["low-1"] as Record<
-            string,
-            unknown
-          >
-        )["scale"] = 0.4;
-      },
+      (d) => setAt(d, "symbols/low-1/scale", 0.4),
       "symbols/low-1/scale",
     ],
     [
       "symbol scale above 1.5",
-      (doc: Record<string, unknown>) => {
-        (
-          (doc["symbols"] as Record<string, unknown>)["low-1"] as Record<
-            string,
-            unknown
-          >
-        )["scale"] = 1.6;
-      },
+      (d) => setAt(d, "symbols/low-1/scale", 1.6),
       "symbols/low-1/scale",
     ],
     [
       "two symbols sharing a picture",
-      (doc: Record<string, unknown>) => {
-        (
-          (doc["symbols"] as Record<string, unknown>)["low-2"] as Record<
-            string,
-            unknown
-          >
-        )["picture"] = "symbols/low-1.png";
-      },
+      (d) => setAt(d, "symbols/low-2/picture", "symbols/low-1.png"),
       "symbols/low-2/picture",
     ],
-    [
-      "missing portrait layout",
-      (doc: Record<string, unknown>) => {
-        delete doc["portrait"];
-      },
-      "portrait",
-    ],
+    ["missing portrait layout", (d) => deleteAt(d, "portrait"), "portrait"],
     [
       "landscape not wider than tall",
-      (doc: Record<string, unknown>) => {
-        (doc["landscape"] as Record<string, unknown>)["size"] = {
-          width: 1152,
-          height: 1152,
-        };
-      },
+      (d) => setAt(d, "landscape/size", { width: 1152, height: 1152 }),
       "landscape/size",
     ],
     [
       "portrait not taller than wide",
-      (doc: Record<string, unknown>) => {
-        (doc["portrait"] as Record<string, unknown>)["size"] = {
-          width: 1152,
-          height: 1152,
-        };
-      },
+      (d) => setAt(d, "portrait/size", { width: 1152, height: 1152 }),
       "portrait/size",
     ],
     [
       "fractional size width",
-      (doc: Record<string, unknown>) => {
-        (
-          (doc["landscape"] as Record<string, unknown>)["size"] as Record<
-            string,
-            unknown
-          >
-        )["width"] = 1152.5;
-      },
+      (d) => setAt(d, "landscape/size/width", 1152.5),
       "landscape/size/width",
     ],
     [
+      "fractional size height",
+      (d) => setAt(d, "landscape/size/height", 672.5),
+      "landscape/size/height",
+    ],
+    [
+      "size width of 0",
+      (d) => setAt(d, "landscape/size/width", 0),
+      "landscape/size/width",
+    ],
+    [
+      "size height of 0",
+      (d) => setAt(d, "landscape/size/height", 0),
+      "landscape/size/height",
+    ],
+    [
       "piece id not matching scene Id",
-      (doc: Record<string, unknown>) => {
-        const pieces = (doc["landscape"] as Record<string, unknown>)[
-          "pieces"
-        ] as Record<string, unknown>[];
-        pieces[0]!["id"] = "-tree";
-      },
+      (d) => setAt(d, "landscape/pieces/0/id", "-tree"),
       "landscape/pieces/0/id",
     ],
     [
+      "wrong piece stands",
+      (d) => setAt(d, "landscape/pieces/0/stands", "side"),
+      "landscape/pieces/0/stands",
+    ],
+    [
+      "winPose.insteadOf not matching scene Id",
+      (d) => setAt(d, "landscape/winPose/insteadOf", "-figure"),
+      "landscape/winPose/insteadOf",
+    ],
+    [
+      "safeArea with negative x",
+      (d) => setAt(d, "landscape/safeArea/x", -1),
+      "landscape/safeArea",
+    ],
+    [
+      "safeArea with negative y",
+      (d) => setAt(d, "landscape/safeArea/y", -1),
+      "landscape/safeArea",
+    ],
+    [
+      "safeArea width of 0",
+      (d) => setAt(d, "landscape/safeArea/width", 0),
+      "landscape/safeArea/width",
+    ],
+    [
+      "safeArea height of 0",
+      (d) => setAt(d, "landscape/safeArea/height", 0),
+      "landscape/safeArea/height",
+    ],
+    [
       "safeArea outside size",
-      (doc: Record<string, unknown>) => {
-        (doc["landscape"] as Record<string, unknown>)["safeArea"] = {
+      (d) =>
+        setAt(d, "landscape/safeArea", {
           x: 40,
           y: 0,
           width: 1200,
           height: 672,
-        };
-      },
+        }),
       "landscape/safeArea",
     ],
     [
-      "cells outside size",
-      (doc: Record<string, unknown>) => {
-        (
-          (doc["landscape"] as Record<string, unknown>)["reels"] as Record<
-            string,
-            unknown
-          >
-        )["cells"] = { x: 800, y: 120, width: 560, height: 400 };
-      },
+      "cells with negative x",
+      (d) => setAt(d, "landscape/reels/cells/x", -1),
       "landscape/reels/cells",
     ],
     [
-      "piece completely outside size",
-      (doc: Record<string, unknown>) => {
-        const pieces = (doc["landscape"] as Record<string, unknown>)[
-          "pieces"
-        ] as Record<string, unknown>[];
-        pieces[0]!["x"] = -240;
-      },
-      "landscape/pieces/0",
+      "cells with negative y",
+      (d) => setAt(d, "landscape/reels/cells/y", -1),
+      "landscape/reels/cells",
     ],
     [
-      "secondBackground in only one layout",
-      (doc: Record<string, unknown>) => {
-        delete (doc["portrait"] as Record<string, unknown>)["secondBackground"];
-      },
+      "cells width of 0",
+      (d) => setAt(d, "landscape/reels/cells/width", 0),
+      "landscape/reels/cells/width",
+    ],
+    [
+      "cells height of 0",
+      (d) => setAt(d, "landscape/reels/cells/height", 0),
+      "landscape/reels/cells/height",
+    ],
+    [
+      "cells outside size",
+      (d) =>
+        setAt(d, "landscape/reels/cells", {
+          x: 800,
+          y: 120,
+          width: 560,
+          height: 400,
+        }),
+      "landscape/reels/cells",
+    ],
+    [
+      "secondBackground in landscape only",
+      (d) => deleteAt(d, "portrait/secondBackground"),
       "portrait/secondBackground",
     ],
     [
-      "winPose in only one layout",
-      (doc: Record<string, unknown>) => {
-        delete (doc["portrait"] as Record<string, unknown>)["winPose"];
-      },
+      "secondBackground in portrait only",
+      (d) => deleteAt(d, "landscape/secondBackground"),
+      "landscape/secondBackground",
+    ],
+    [
+      "winPose in landscape only",
+      (d) => deleteAt(d, "portrait/winPose"),
       "portrait/winPose",
     ],
     [
+      "winPose in portrait only",
+      (d) => deleteAt(d, "landscape/winPose"),
+      "landscape/winPose",
+    ],
+    [
       "winPose.insteadOf naming missing piece",
-      (doc: Record<string, unknown>) => {
-        const landscape = doc["landscape"] as Record<string, unknown>;
-        const pieces = landscape["pieces"] as Record<string, unknown>[];
-        landscape["pieces"] = pieces.filter((p) => p["id"] !== "figure");
-      },
+      (d) =>
+        setAt(
+          d,
+          "landscape/pieces",
+          (
+            (d["landscape"] as Record<string, unknown>)["pieces"] as Record<
+              string,
+              unknown
+            >[]
+          ).filter((p) => p["id"] !== "figure"),
+        ),
       "landscape/winPose/insteadOf",
     ],
     [
       "winPose.insteadOf differing across layouts",
-      (doc: Record<string, unknown>) => {
-        const portrait = doc["portrait"] as Record<string, unknown>;
-        const pieces = portrait["pieces"] as Record<string, unknown>[];
+      (d) => {
+        const pieces = (d["portrait"] as Record<string, unknown>)[
+          "pieces"
+        ] as Record<string, unknown>[];
         pieces.push({
           id: "hero",
           picture: "portrait/hero.png",
@@ -465,114 +566,77 @@ describe("checkPicturesList", () => {
           height: 100,
           stands: "in front",
         });
-        (portrait["winPose"] as Record<string, unknown>)["insteadOf"] = "hero";
+        setAt(d, "portrait/winPose/insteadOf", "hero");
       },
       "portrait/winPose/insteadOf",
     ],
     [
-      "duplicate piece id in one layout",
-      (doc: Record<string, unknown>) => {
-        const pieces = (doc["landscape"] as Record<string, unknown>)[
-          "pieces"
-        ] as Record<string, unknown>[];
-        pieces.push({ ...pieces[0], id: "tree" });
-      },
-      "landscape/pieces/2/id",
-    ],
-    [
       "shared piece with different stands",
-      (doc: Record<string, unknown>) => {
-        const pieces = (doc["portrait"] as Record<string, unknown>)[
-          "pieces"
-        ] as Record<string, unknown>[];
-        pieces[0]!["stands"] = "behind";
-      },
+      (d) => setAt(d, "portrait/pieces/0/stands", "behind"),
       "portrait/pieces/0/stands",
     ],
     [
       "shared pieces in different order",
-      (doc: Record<string, unknown>) => {
-        const pieces = (doc["portrait"] as Record<string, unknown>)[
-          "pieces"
-        ] as Record<string, unknown>[];
-        pieces.unshift({
-          id: "figure",
-          picture: "portrait/figure.png",
-          x: 20,
-          y: 720,
-          width: 180,
-          height: 340,
-          stands: "in front",
-        });
-        pieces[1] = {
-          id: "tree",
-          picture: "portrait/tree.png",
-          x: 400,
-          y: 100,
-          width: 120,
-          height: 300,
-          stands: "behind",
-        };
+      (d) => {
+        setAt(d, "portrait/pieces", [
+          {
+            id: "figure",
+            picture: "portrait/figure.png",
+            x: 20,
+            y: 720,
+            width: 180,
+            height: 340,
+            stands: "in front",
+          },
+          {
+            id: "tree",
+            picture: "portrait/tree.png",
+            x: 400,
+            y: 100,
+            width: 120,
+            height: 300,
+            stands: "behind",
+          },
+        ]);
       },
       "portrait/pieces/1/id",
     ],
     [
       "absolute path",
-      (doc: Record<string, unknown>) => {
-        (doc["landscape"] as Record<string, unknown>)["background"] =
-          "/landscape/plate.png";
-      },
+      (d) => setAt(d, "landscape/background", "/landscape/plate.png"),
       "landscape/background",
     ],
     [
       "Windows drive path",
-      (doc: Record<string, unknown>) => {
-        (doc["landscape"] as Record<string, unknown>)["background"] =
-          "C:/landscape/plate.png";
-      },
+      (d) => setAt(d, "landscape/background", "C:/landscape/plate.png"),
       "landscape/background",
     ],
     [
       "backslash in path",
-      (doc: Record<string, unknown>) => {
-        (doc["landscape"] as Record<string, unknown>)["background"] =
-          "landscape\\plate.png";
-      },
+      (d) => setAt(d, "landscape/background", "landscape\\plate.png"),
       "landscape/background",
     ],
     [
       ".. segment in path",
-      (doc: Record<string, unknown>) => {
-        (doc["landscape"] as Record<string, unknown>)["background"] =
-          "../plate.png";
-      },
+      (d) => setAt(d, "landscape/background", "../plate.png"),
       "landscape/background",
     ],
     [
       ". segment in path",
-      (doc: Record<string, unknown>) => {
-        (doc["landscape"] as Record<string, unknown>)["background"] =
-          "./landscape/plate.png";
-      },
+      (d) => setAt(d, "landscape/background", "./landscape/plate.png"),
       "landscape/background",
     ],
     [
       "empty segment in path",
-      (doc: Record<string, unknown>) => {
-        (doc["landscape"] as Record<string, unknown>)["background"] =
-          "landscape//plate.png";
-      },
+      (d) => setAt(d, "landscape/background", "landscape//plate.png"),
       "landscape/background",
     ],
     [
       "non-png extension",
-      (doc: Record<string, unknown>) => {
-        (doc["landscape"] as Record<string, unknown>)["background"] =
-          "landscape/plate.jpg";
-      },
+      (d) => setAt(d, "landscape/background", "landscape/plate.jpg"),
       "landscape/background",
     ],
-  ])("refuses %s at %s", (_, mutate, expectedAt) => {
+  ])("refuses %s", (_, mutate, expectedAt) => {
     const doc = readReadmeExample();
     mutate(doc);
     const result = checkPicturesList(doc);
@@ -583,18 +647,39 @@ describe("checkPicturesList", () => {
     }
   });
 
+  describe("completely outside at all four edges for every placed box", () => {
+    it.each([
+      "landscape/reels/board",
+      "landscape/reels/frame",
+      "landscape/reels/shadow",
+      "landscape/pieces/0",
+      "landscape/pieces/0/shadow",
+      "landscape/logo",
+      "landscape/winPose",
+      "landscape/winPose/shadow",
+    ])("refuses %s outside left, right, top, and bottom", (boxPath) => {
+      for (const [field, value] of [
+        ["x", -2000],
+        ["x", 1152],
+        ["y", -2000],
+        ["y", 672],
+      ] as const) {
+        const doc = readReadmeExample();
+        setAt(doc, `${boxPath}/${field}`, value);
+        const result = checkPicturesList(doc);
+        expect(result.ok).toBe(false);
+        if (!result.ok) {
+          expect(result.problems).toHaveLength(1);
+          expect(result.problems[0]?.at).toBe(boxPath);
+        }
+      }
+    });
+  });
+
   it("reports two mistakes at once", () => {
     const doc = readReadmeExample();
-    (doc["landscape"] as Record<string, unknown>)["size"] = {
-      width: 1152,
-      height: 1152,
-    };
-    (
-      (doc["symbols"] as Record<string, unknown>)["low-2"] as Record<
-        string,
-        unknown
-      >
-    )["picture"] = "symbols/low-1.png";
+    setAt(doc, "landscape/size", { width: 1152, height: 1152 });
+    setAt(doc, "symbols/low-2/picture", "symbols/low-1.png");
     const result = checkPicturesList(doc);
     expect(result.ok).toBe(false);
     if (!result.ok) {
@@ -610,52 +695,110 @@ describe("checkPicturesFolder", () => {
   it("passes on a folder with valid PNGs matching the README example", async () => {
     const dir = makeTempDir();
     buildValidFolder(dir);
-    const result = await checkPicturesFolder(dir);
-    expect(result.ok).toBe(true);
+    expect((await checkPicturesFolder(dir)).ok).toBe(true);
   });
 
-  it("allows double-size pictures, 1px rounding, palette with tRNS, and shared picture in both layouts", async () => {
+  it("reports every missing picture kind when deleted one by one", async () => {
+    const targets = collectPictureTargets(readReadmeExample());
+    for (const target of targets) {
+      const dir = makeTempDir();
+      buildValidFolder(dir);
+      rmSync(join(dir, ...target.path.split("/")));
+      const result = await checkPicturesFolder(dir);
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.problems).toHaveLength(1);
+        expect(result.problems[0]?.at).toBe(target.at);
+        expect(result.problems[0]?.message).toContain(target.path);
+      }
+    }
+  });
+
+  it("requires transparency for every kind except background, secondBackground, and board", async () => {
     const dir = makeTempDir();
     const doc = readReadmeExample();
-    const portrait = doc["portrait"] as Record<string, unknown>;
-    const portraitLogo = portrait["logo"] as Record<string, unknown>;
-    portraitLogo["picture"] = "landscape/logo.png";
-    portraitLogo["width"] = 350;
-    portraitLogo["height"] = 90;
     buildValidFolder(dir, doc);
-    // Double size with 1 pixel of rounding (700x181 for 350x90)
+    const targets = collectPictureTargets(doc);
+    const needsAlpha = targets.filter(
+      (t) =>
+        !t.at.endsWith("/background") &&
+        !t.at.endsWith("/secondBackground") &&
+        !t.at.endsWith("/board/picture"),
+    );
+    for (const target of needsAlpha) {
+      writeAsset(
+        dir,
+        target.path,
+        makePng(target.width ?? 64, target.height ?? 48, 2),
+      );
+    }
+    const result = await checkPicturesFolder(dir);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.problems.map((p) => p.at)).toEqual(
+        needsAlpha.map((t) => t.at),
+      );
+    }
+  });
+
+  it("allows double-size pictures, 1px rounding in both directions, palette with tRNS, and shared picture in both layouts", async () => {
+    const dir = makeTempDir();
+    const doc = readReadmeExample();
+    setAt(doc, "portrait/logo/picture", "landscape/logo.png");
+    setAt(doc, "portrait/logo/width", 350);
+    setAt(doc, "portrait/logo/height", 90);
+    buildValidFolder(dir, doc);
     writeAsset(
       dir,
       "landscape/logo.png",
       makePng(700, 181, 3, { withTrns: true }),
     );
-    const result = await checkPicturesFolder(dir);
-    expect(result.ok).toBe(true);
+    writeAsset(dir, "landscape/tree.png", makePng(481, 1200, 6));
+    expect((await checkPicturesFolder(dir)).ok).toBe(true);
   });
 
-  it("refuses 2 pixels of rounding", async () => {
+  it("refuses 2 pixels of rounding in either direction", async () => {
     const dir = makeTempDir();
     buildValidFolder(dir);
     writeAsset(dir, "landscape/logo.png", makePng(700, 182, 6));
+    writeAsset(dir, "landscape/tree.png", makePng(482, 1200, 6));
     const result = await checkPicturesFolder(dir);
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.problems).toHaveLength(1);
-      expect(result.problems[0]?.at).toBe("landscape/logo/picture");
-      expect(result.problems[0]?.message).toContain("landscape/logo.png");
+      expect(result.problems.map((p) => p.at)).toEqual([
+        "landscape/pieces/0/picture",
+        "landscape/logo/picture",
+      ]);
     }
   });
 
-  it("refuses a missing file", async () => {
+  it("checks proportions of opening and secondBackground", async () => {
     const dir = makeTempDir();
     buildValidFolder(dir);
-    rmSync(join(dir, "symbols/top.png"));
+    writeAsset(dir, "landscape/opening.png", makePng(400, 400, 6));
+    writeAsset(dir, "landscape/plate-night.png", makePng(400, 400, 2));
     const result = await checkPicturesFolder(dir);
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.problems).toHaveLength(1);
-      expect(result.problems[0]?.at).toBe("symbols/top/picture");
-      expect(result.problems[0]?.message).toContain("symbols/top.png");
+      expect(result.problems.map((p) => p.at)).toEqual([
+        "landscape/secondBackground",
+        "landscape/reels/opening",
+      ]);
+    }
+  });
+
+  it("refuses wrong case on disk for file or folder", async () => {
+    const dir = makeTempDir();
+    const doc = readReadmeExample();
+    buildValidFolder(dir, doc);
+    setAt(doc, "symbols/low-1/picture", "symbols/LOW-1.png");
+    writeFileSync(join(dir, "pictures.json"), JSON.stringify(doc, null, 2));
+    const result = await checkPicturesFolder(dir);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(
+        result.problems.some((p) => p.at === "symbols/low-1/picture"),
+      ).toBe(true);
     }
   });
 
@@ -696,7 +839,79 @@ describe("checkPicturesFolder", () => {
     }
   });
 
-  it("refuses text named .png and cut-off PNG headers", async () => {
+  it("handles bad pictures.json inputs without throwing", async () => {
+    const dir1 = makeTempDir();
+    mkdirSync(join(dir1, "pictures.json"));
+    expect((await checkPicturesFolder(dir1)).ok).toBe(false);
+
+    const dir2 = makeTempDir();
+    const outside = makeTempDir();
+    writeFileSync(join(outside, "pictures.json"), "{}");
+    let linkedFile = false;
+    try {
+      symlinkSync(
+        join(outside, "pictures.json"),
+        join(dir2, "pictures.json"),
+        "file",
+      );
+      linkedFile = true;
+    } catch (error) {
+      if (!(
+        error instanceof Error &&
+        "code" in error &&
+        error.code === "EPERM"
+      )) {
+        throw error;
+      }
+    }
+    if (linkedFile) {
+      const linkRes = await checkPicturesFolder(dir2);
+      expect(linkRes.ok).toBe(false);
+    }
+
+    const dir3 = makeTempDir();
+    writeFileSync(join(dir3, "pictures.json"), Buffer.from([0xff, 0xfe, 0x00]));
+    expect((await checkPicturesFolder(dir3)).ok).toBe(false);
+
+    const dir4 = makeTempDir();
+    writeFileSync(join(dir4, "pictures.json"), "{bad json");
+    expect((await checkPicturesFolder(dir4)).ok).toBe(false);
+
+    const dir5 = makeTempDir();
+    const bom = Buffer.concat([
+      Buffer.from([0xef, 0xbb, 0xbf]),
+      Buffer.from(JSON.stringify(readReadmeExample())),
+    ]);
+    writeFileSync(join(dir5, "pictures.json"), bom);
+    const bomRes = await checkPicturesFolder(dir5);
+    expect(bomRes.ok).toBe(false);
+    if (!bomRes.ok) {
+      expect(bomRes.problems[0]?.message.toLowerCase()).toContain(
+        "byte order mark",
+      );
+    }
+  });
+
+  it("handles filesystem errors on paths without throwing and still checks others", async () => {
+    const dir = makeTempDir();
+    const doc = readReadmeExample();
+    buildValidFolder(dir, doc);
+    setAt(doc, "symbols/low-1/picture", "symbols/a\0b.png");
+    setAt(doc, "symbols/low-2/picture", `symbols/${"x".repeat(400)}.png`);
+    writeFileSync(join(dir, "pictures.json"), JSON.stringify(doc, null, 2));
+    rmSync(join(dir, "symbols/top.png"));
+    const result = await checkPicturesFolder(dir);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.problems.map((p) => p.at)).toEqual([
+        "symbols/low-1/picture",
+        "symbols/low-2/picture",
+        "symbols/top/picture",
+      ]);
+    }
+  });
+
+  it("refuses broken PNGs: text, cut-off, wrong first block, bad CRC, 0 size, unknown color type, tRNS after IDAT, >1000 chunks", async () => {
     const dir = makeTempDir();
     buildValidFolder(dir);
     writeAsset(dir, "landscape/plate.png", Buffer.from("not a png"));
@@ -705,50 +920,46 @@ describe("checkPicturesFolder", () => {
       "portrait/plate.png",
       makePng(672, 1152, 2).subarray(0, 16),
     );
-    const result = await checkPicturesFolder(dir);
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.problems.map((p) => p.at)).toEqual([
-        "landscape/background",
-        "portrait/background",
-      ]);
-    }
-  });
+    const wrongBlock = Buffer.concat([
+      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+      pngChunk("tEXt", Buffer.from("hello")),
+    ]);
+    writeAsset(dir, "landscape/plate-night.png", wrongBlock);
 
-  it("refuses wrong proportions", async () => {
-    const dir = makeTempDir();
-    buildValidFolder(dir);
-    writeAsset(dir, "landscape/plate.png", makePng(400, 400, 2));
-    const result = await checkPicturesFolder(dir);
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.problems).toHaveLength(1);
-      expect(result.problems[0]?.at).toBe("landscape/background");
-      expect(result.problems[0]?.message).toContain("1152");
-      expect(result.problems[0]?.message).toContain("400");
-    }
-  });
+    const badCrc = makePng(672, 1152, 2);
+    badCrc.writeUInt8((badCrc[30] ?? 0) ^ 0xff, 30);
+    writeAsset(dir, "portrait/plate-night.png", badCrc);
 
-  it("refuses pictures without transparency when required, including palette without tRNS", async () => {
-    const dir = makeTempDir();
-    buildValidFolder(dir);
-    writeAsset(dir, "landscape/frame.png", makePng(1152, 672, 2));
+    writeAsset(dir, "symbols/low-1.png", makePng(0, 48, 6));
+    writeAsset(dir, "symbols/low-2.png", makePng(64, 48, 5));
     writeAsset(
       dir,
-      "portrait/frame.png",
-      makePng(672, 1152, 3, { withTrns: false }),
+      "symbols/low-3.png",
+      makePng(64, 48, 3, { withTrns: true, trnsAfterIdat: true }),
     );
+    writeAsset(
+      dir,
+      "symbols/high-1.png",
+      makePng(64, 48, 3, { extraChunksBeforeIdat: 1001 }),
+    );
+
     const result = await checkPicturesFolder(dir);
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.problems.map((p) => p.at)).toEqual([
-        "landscape/reels/frame/picture",
-        "portrait/reels/frame/picture",
+        "symbols/low-1/picture",
+        "symbols/low-2/picture",
+        "symbols/low-3/picture",
+        "symbols/high-1/picture",
+        "landscape/background",
+        "landscape/secondBackground",
+        "portrait/background",
+        "portrait/secondBackground",
       ]);
     }
   });
 
-  it("runs the CLI from another working directory with a space in the folder name", () => {
+  it("runs the CLI from another working directory with a space in the folder name and exits 1 on errors", () => {
     const parent = makeTempDir();
     const gameDir = join(parent, "sample six");
     mkdirSync(gameDir);
@@ -757,14 +968,21 @@ describe("checkPicturesFolder", () => {
     const output = execFileSync(
       process.execPath,
       [checkCommand, "sample six"],
-      {
-        cwd: parent,
-        encoding: "utf8",
-      },
+      { cwd: parent, encoding: "utf8" },
     );
     expect(output).toContain("Sample Six");
     expect(output).toContain("1152x672");
     expect(output).toContain("672x1152");
     expect(output).toContain("figure");
+
+    rmSync(join(gameDir, "symbols/top.png"));
+    rmSync(join(gameDir, "landscape/logo.png"));
+    const failed = spawnSync(process.execPath, [checkCommand, "sample six"], {
+      cwd: parent,
+      encoding: "utf8",
+    });
+    expect(failed.status).toBe(1);
+    expect(failed.stderr).toContain("symbols/top/picture");
+    expect(failed.stderr).toContain("landscape/logo/picture");
   });
 });

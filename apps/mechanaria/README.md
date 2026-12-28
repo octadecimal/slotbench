@@ -51,4 +51,4 @@ The studio shows the game running, lets you change its settings and which elemen
 
 The [studio's instructions](studio/AGENTS.md) have its ports and settings.
 
-Check a finished game's pictures list with `node apps/mechanaria/client/make-game/check-pictures.ts <folder>`. See [the list's form](client/make-game/README.md) for the fields and rules.
+Check a finished game's pictures list with `corepack pnpm exec nx run shared-scene:build` followed by `node apps/mechanaria/client/make-game/check-pictures.ts <folder>`. See [the list's form](client/make-game/README.md) for the fields and rules.

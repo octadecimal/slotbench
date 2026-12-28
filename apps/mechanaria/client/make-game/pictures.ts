@@ -86,7 +86,7 @@ const layoutSchema = z.strictObject({
 
 export const picturesSchema = z.strictObject({
   version: z.literal(1),
-  title: z.string().min(1),
+  title: z.string().regex(/\S/, "Title must contain a non-space character."),
   symbols: z.strictObject({
     "low-1": symbolSchema,
     "low-2": symbolSchema,
@@ -236,14 +236,20 @@ function picturesRules(doc: PicturesList): Problem[] {
     );
   }
 
-  const landscapePieces = new Map(
-    doc.landscape.pieces.map((piece, index) => [
-      piece.id,
-      { stands: piece.stands, index },
-    ]),
-  );
+  const landscapePieces = new Map<
+    string,
+    { readonly stands: string; readonly index: number }
+  >();
+  for (const [index, piece] of doc.landscape.pieces.entries()) {
+    if (!landscapePieces.has(piece.id)) {
+      landscapePieces.set(piece.id, { stands: piece.stands, index });
+    }
+  }
+  const seenPortrait = new Set<string>();
   let lastLandscapeIndex = -1;
   for (const [index, piece] of doc.portrait.pieces.entries()) {
+    if (seenPortrait.has(piece.id)) continue;
+    seenPortrait.add(piece.id);
     const match = landscapePieces.get(piece.id);
     if (!match) continue;
     if (match.stands !== piece.stands) {
@@ -260,6 +266,19 @@ function picturesRules(doc: PicturesList): Problem[] {
     } else {
       lastLandscapeIndex = match.index;
     }
+  }
+
+  const lCells = doc.landscape.reels.cells;
+  const pCells = doc.portrait.reels.cells;
+  const sMinW = (pCells.width - 4) / lCells.width;
+  const sMaxW = (pCells.width + 4) / lCells.width;
+  const sMinH = (pCells.height * (59 / 60)) / lCells.height;
+  const sMaxH = (pCells.height * (61 / 60)) / lCells.height;
+  if (Math.max(sMinW, sMinH) > Math.min(sMaxW, sMaxH)) {
+    fail(
+      "portrait/reels/cells",
+      `Portrait cells (${pCells.width}x${pCells.height}) must match landscape cells (${lCells.width}x${lCells.height}) proportions (width within 4 px, height within 5% of a row).`,
+    );
   }
 
   return problems;

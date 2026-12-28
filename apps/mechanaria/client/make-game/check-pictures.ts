@@ -1,5 +1,6 @@
-import { open, readFile, realpath, stat } from "node:fs/promises";
+import { open, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { crc32 } from "node:zlib";
 import type { Checked, Problem } from "mechanaria-engine-core/contract";
 import {
   checkPicturesList,
@@ -35,12 +36,32 @@ function isInside(folder: string, path: string): boolean {
   );
 }
 
-function hasCode(error: unknown, ...codes: readonly string[]): boolean {
-  return (
-    error instanceof Error &&
-    "code" in error &&
-    codes.some((code) => code === error.code)
-  );
+function fsErrorMessage(error: unknown): string | undefined {
+  if (
+    !(error instanceof Error) ||
+    !("code" in error) ||
+    typeof error.code !== "string"
+  ) {
+    return undefined;
+  }
+  switch (error.code) {
+    case "ENOENT":
+    case "ENOTDIR":
+      return "missing file";
+    case "EISDIR":
+      return "a folder instead of a file";
+    case "ELOOP":
+      return "a link loop";
+    case "ENAMETOOLONG":
+      return "path is too long";
+    case "ERR_INVALID_ARG_VALUE":
+      return "invalid path";
+    case "EACCES":
+    case "EPERM":
+      return "permission denied";
+    default:
+      return "errno" in error ? error.message : undefined;
+  }
 }
 
 async function readExact(
@@ -94,6 +115,14 @@ async function readPngInfo(
         reason: `PNG dimensions must be positive, found ${width}x${height}.`,
       };
     }
+    const expectedCrc = crc32(header.subarray(12, 29)) >>> 0;
+    const actualCrc = header.readUInt32BE(29);
+    if (actualCrc !== expectedCrc) {
+      return { ok: false, reason: "IHDR chunk has a wrong checksum." };
+    }
+    if (![0, 2, 3, 4, 6].includes(colorType)) {
+      return { ok: false, reason: `Unknown PNG color type ${colorType}.` };
+    }
     if (colorType === 4 || colorType === 6) {
       return {
         ok: true,
@@ -109,7 +138,15 @@ async function readPngInfo(
 
     // Palette PNG: scan chunk headers before IDAT for a tRNS chunk.
     let position = 33;
+    let blocks = 0;
     while (true) {
+      if (blocks >= 1000) {
+        return {
+          ok: false,
+          reason: "Too many PNG chunks (over 1,000) before IDAT.",
+        };
+      }
+      blocks++;
       const chunkHeader = await readExact(handle, 8, position);
       if (!chunkHeader) {
         return {
@@ -216,6 +253,30 @@ function fail(at: string, message: string): Checked<never> {
   return { ok: false, problems: [{ rule: "schema", at, message }] };
 }
 
+async function exactCaseMismatch(
+  folderReal: string,
+  relPath: string,
+  dirCache: Map<string, readonly string[]>,
+): Promise<string | undefined> {
+  let current = folderReal;
+  for (const segment of relPath.split("/")) {
+    let entries = dirCache.get(current);
+    if (!entries) {
+      entries = await readdir(current);
+      dirCache.set(current, entries);
+    }
+    if (!entries.includes(segment)) {
+      const lower = segment.toLowerCase();
+      const match = entries.find((e) => e.toLowerCase() === lower);
+      return match
+        ? `expected exact case "${match}" on disk, found "${segment}"`
+        : "missing file";
+    }
+    current = join(current, segment);
+  }
+  return undefined;
+}
+
 /** Checks `pictures.json` and all referenced PNG files inside `folder`. */
 export async function checkPicturesFolder(
   folder: string,
@@ -228,29 +289,42 @@ export async function checkPicturesFolder(
       return fail("", `${folder} is not a folder.`);
     }
   } catch (error) {
-    if (hasCode(error, "ENOENT", "ENOTDIR")) {
-      return fail("", `Folder ${folder} does not exist.`);
-    }
+    const msg = fsErrorMessage(error);
+    if (msg) return fail("", `Folder ${folder}: ${msg}.`);
     throw error;
   }
 
   const listPath = join(folderReal, "pictures.json");
-  let listReal: string;
+  let bytes: Buffer;
   try {
-    listReal = await realpath(listPath);
-  } catch (error) {
-    if (hasCode(error, "ENOENT", "ENOTDIR")) {
-      return fail("pictures.json", "pictures.json is missing.");
+    const listReal = await realpath(listPath);
+    if (!isInside(folderReal, listReal)) {
+      return fail("pictures.json", "pictures.json links outside the folder.");
     }
+    bytes = await readFile(listReal);
+  } catch (error) {
+    const msg = fsErrorMessage(error);
+    if (msg) return fail("pictures.json", `pictures.json: ${msg}.`);
     throw error;
   }
-  if (!isInside(folderReal, listReal)) {
-    return fail("pictures.json", "pictures.json links outside the folder.");
+
+  if (
+    (bytes.length >= 3 &&
+      bytes[0] === 0xef &&
+      bytes[1] === 0xbb &&
+      bytes[2] === 0xbf) ||
+    (bytes.length >= 2 &&
+      ((bytes[0] === 0xfe && bytes[1] === 0xff) ||
+        (bytes[0] === 0xff && bytes[1] === 0xfe)))
+  ) {
+    return fail(
+      "pictures.json",
+      "pictures.json must not start with a byte order mark (BOM).",
+    );
   }
 
   let rawText: string;
   try {
-    const bytes = await readFile(listReal);
     rawText = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
       bytes,
     );
@@ -282,69 +356,75 @@ export async function checkPicturesFolder(
   const addProblem = (at: string, message: string) => {
     problems.push({ rule: "schema", at, message });
   };
+  const dirCache = new Map<string, readonly string[]>();
 
   for (const req of collectRequirements(list)) {
-    const candidate = join(folderReal, ...req.path.split("/"));
-    let real: string;
     try {
-      real = await realpath(candidate);
-    } catch (error) {
-      if (hasCode(error, "ENOENT", "ENOTDIR")) {
+      const candidate = join(folderReal, ...req.path.split("/"));
+      const real = await realpath(candidate);
+      if (!isInside(folderReal, real)) {
         addProblem(
           req.at,
-          `${req.path}: expected an existing PNG file, found missing file.`,
+          `${req.path}: expected a file inside the folder, found a link leading outside the folder.`,
+        );
+        continue;
+      }
+
+      const mismatch = await exactCaseMismatch(folderReal, req.path, dirCache);
+      if (mismatch) {
+        addProblem(req.at, `${req.path}: ${mismatch}.`);
+        continue;
+      }
+
+      const fileStat = await stat(real);
+      if (!fileStat.isFile()) {
+        addProblem(
+          req.at,
+          `${req.path}: expected a file, found a folder or non-file.`,
+        );
+        continue;
+      }
+
+      const png = await readPngInfo(real);
+      if (!png.ok) {
+        addProblem(
+          req.at,
+          `${req.path}: expected a valid PNG, found: ${png.reason}`,
+        );
+        continue;
+      }
+
+      if (req.needsTransparency && !png.info.canBeTransparent) {
+        addProblem(
+          req.at,
+          `${req.path}: expected a PNG that can hold transparency (color type 4 or 6, or palette 3 with tRNS), found color type ${png.info.colorType}.`,
+        );
+      }
+
+      if (
+        req.box &&
+        !proportionsMatch(
+          png.info.width,
+          png.info.height,
+          req.box.width,
+          req.box.height,
+        )
+      ) {
+        addProblem(
+          req.at,
+          `${req.path}: expected proportions of ${req.box.width}x${req.box.height} (within 1 px), found ${png.info.width}x${png.info.height}.`,
+        );
+      }
+    } catch (error) {
+      const msg = fsErrorMessage(error);
+      if (msg) {
+        addProblem(
+          req.at,
+          `${req.path}: expected an existing PNG file, found ${msg}.`,
         );
         continue;
       }
       throw error;
-    }
-
-    if (!isInside(folderReal, real)) {
-      addProblem(
-        req.at,
-        `${req.path}: expected a file inside the folder, found a link leading outside the folder.`,
-      );
-      continue;
-    }
-
-    const fileStat = await stat(real);
-    if (!fileStat.isFile()) {
-      addProblem(
-        req.at,
-        `${req.path}: expected a file, found a folder or non-file.`,
-      );
-      continue;
-    }
-
-    const png = await readPngInfo(real);
-    if (!png.ok) {
-      addProblem(
-        req.at,
-        `${req.path}: expected a valid PNG, found: ${png.reason}`,
-      );
-      continue;
-    }
-
-    if (req.needsTransparency && !png.info.canBeTransparent) {
-      addProblem(
-        req.at,
-        `${req.path}: expected a PNG that can hold transparency (color type 4 or 6, or palette 3 with tRNS), found color type ${png.info.colorType}.`,
-      );
-    }
-
-    if (
-      req.box &&
-      !proportionsMatch(
-        png.info.width,
-        png.info.height,
-        req.box.width,
-        req.box.height,
-      )
-    ) {
-      addProblem(
-        req.at,
-        `${req.path}: expected proportions of ${req.box.width}x${req.box.height} (within 1 px), found ${png.info.width}x${png.info.height}.`,
-      );
     }
   }
 
