@@ -1,5 +1,6 @@
 import type { ComponentType } from "react";
 import { SceneRail } from "./views/scene/rail.tsx";
+import { DemoDownloadMeter } from "./views/top/download-meter.tsx";
 
 export type ViewRegion =
   "top" | "toolbar" | "rail" | "scene" | "details" | "time" | "moments";
@@ -9,5 +10,6 @@ export type ViewRegistry = Readonly<
 >;
 
 export const views: ViewRegistry = {
+  top: [DemoDownloadMeter],
   rail: [SceneRail],
 };

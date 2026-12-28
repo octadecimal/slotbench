@@ -4,7 +4,11 @@
   "tags": ["product:animatica"],
   "namedInputs": {
     "studio": [
-      "library",
+      "{projectRoot}/**/*",
+      "!{projectRoot}/trials/**/*",
+      "!{projectRoot}/dist/**/*",
+      "!{projectRoot}/playwright-report/**/*",
+      "!{projectRoot}/test-results/**/*",
       "{workspaceRoot}/tsconfig.base.json",
       "{workspaceRoot}/libs/shared/motion/**/*",
       {
@@ -14,7 +18,7 @@
   },
   "targets": {
     "format": {
-      "command": "prettier --check --end-of-line auto .",
+      "command": "prettier --check --end-of-line auto . \"!trials/**\"",
       "cache": true,
       "inputs": ["studio"],
       "outputs": [],

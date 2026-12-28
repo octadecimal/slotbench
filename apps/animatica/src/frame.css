@@ -1,3 +1,10 @@
+[data-theme="animatica"] {
+  --font-sans:
+    "Inter Variable", Inter, "Segoe UI Variable Text", "Segoe UI", system-ui,
+    sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+}
+
 html,
 body,
 #root {
@@ -38,12 +45,17 @@ body {
   min-width: 0;
 }
 
+.studio-frame button {
+  touch-action: manipulation;
+}
+
 .brand {
   display: flex;
   align-items: center;
   gap: 8px;
   font-weight: 700;
   letter-spacing: -0.1px;
+  flex: none;
 }
 
 .brand img {
@@ -56,14 +68,30 @@ body {
   color: var(--color-muted);
 }
 
-.game-name,
+.crumb,
+.top-bar .saved {
+  flex: none;
+}
+
+.game-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 550;
+  white-space: nowrap;
+}
+
 .scene-chip b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-weight: 550;
   white-space: nowrap;
 }
 
 .spacer {
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 .scene-chip {
@@ -78,6 +106,8 @@ body {
   font-size: 12px;
   color: var(--color-secondary);
   white-space: nowrap;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .scene-chip b {
@@ -110,6 +140,7 @@ body {
   font-size: 12px;
   white-space: nowrap;
   cursor: pointer;
+  flex: none;
 }
 
 .download-meter:hover {
@@ -178,6 +209,13 @@ body {
 .rail-body {
   flex: 1;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.rail-body > :last-child:not(.rail-heading) {
+  flex: 1;
+  min-height: 0;
   overflow: auto;
 }
 
@@ -242,6 +280,10 @@ body {
   padding: 8px 14px 10px;
 }
 
+.time-strip:empty {
+  display: none;
+}
+
 .moments-bar {
   grid-area: moments;
   display: flex;
@@ -251,6 +293,8 @@ body {
   background: var(--color-chrome);
   border-top: 1px solid var(--color-line);
   min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
 .details {

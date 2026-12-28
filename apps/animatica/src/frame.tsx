@@ -5,13 +5,10 @@ import mark from "./brand/mark-small.svg";
 import { views } from "./views.ts";
 import type { ViewRegion, ViewRegistry } from "./views.ts";
 
-// Demo data for the header before Slice 5 wires real scene and download sizes.
+// Demo data for the header before Slice 5 wires real scene data.
 const DEMO_HEADER = {
   name: "Honey Hollow",
   revision: 18,
-  totalMb: "3.11",
-  budgetMb: "4.00",
-  animationKb: 91,
 } as const;
 
 const iconPath = {
@@ -29,7 +26,7 @@ function Icon({ name }: { readonly name: keyof typeof iconPath }) {
 }
 
 function TopBar({ registry }: { readonly registry: ViewRegistry }) {
-  const { name, revision, totalMb, budgetMb, animationKb } = DEMO_HEADER;
+  const { name, revision } = DEMO_HEADER;
   return (
     <header className="top-bar">
       <div className="brand">
@@ -39,37 +36,31 @@ function TopBar({ registry }: { readonly registry: ViewRegistry }) {
       <span className="crumb" aria-hidden="true">
         /
       </span>
-      <h1 className="game-name">{name}</h1>
+      <h1 className="game-name" title={name}>
+        {name}
+      </h1>
       <Chip className="saved">Saved</Chip>
       <span className="spacer" />
-      <span className="scene-chip">
+      <span
+        className="scene-chip"
+        title="The artwork comes from this Scenaria scene"
+      >
         <span className="scene-dot" aria-hidden="true" />
-        Scene <b>{name}</b>
+        <span>Scene</span>
+        <b title={name}>{name}</b>
         <span className="revision">rev {revision.toString()}</span>
       </span>
       <span className="spacer" />
-      <button
-        className="download-meter"
-        type="button"
-        aria-label={`Game download, ${totalMb} of ${budgetMb} megabytes. Show what it is made of`}
-      >
-        <span className="meter-detail">Download</span>
-        <span className="download-bar" aria-hidden="true">
-          <span />
-          <span />
-          <span />
-        </span>
-        <strong>{totalMb}</strong>
-        <span className="meter-muted">of {budgetMb} MB</span>
-        <span className="meter-muted meter-detail">
-          · animation {animationKb.toString()} KB
-        </span>
-      </button>
       <View region="top" registry={registry} />
-      <IconButton label="Undo" type="button" disabled>
+      <IconButton label="Undo" type="button" title="Undo (Ctrl+Z)" disabled>
         <Icon name="undo" />
       </IconButton>
-      <IconButton label="Redo" type="button" disabled>
+      <IconButton
+        label="Redo"
+        type="button"
+        title="Redo (Ctrl+Shift+Z)"
+        disabled
+      >
         <Icon name="redo" />
       </IconButton>
     </header>
@@ -137,11 +128,7 @@ export function Frame({
       <main className="stage" aria-label="Scene">
         <View region="scene" registry={registry} />
       </main>
-      <section
-        className="time-strip"
-        aria-label="Time"
-        hidden={!registry.time?.length}
-      >
+      <section className="time-strip" aria-label="Time">
         <View region="time" registry={registry} />
       </section>
       <section className="moments-bar" aria-label="Game moments">

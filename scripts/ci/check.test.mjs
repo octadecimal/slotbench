@@ -269,6 +269,18 @@ test('the shared-project job runs motion browser tests when it selects motion', 
   assert.match(testMotion, /nx run shared-motion:e2e/);
 });
 
+test('the Animatica job runs browser tests for both project and fallback tag routes', () => {
+  const job = jobBlock('animatica');
+  const [install, testApp] = job.split(/^      - name: /m).filter((step) =>
+    /^(Install Chromium for the Animatica browser tests|Test Animatica in a browser)\n/.test(step));
+  for (const step of [install, testApp]) {
+    assert.match(step, /contains\(format\(',\{0\},', fromJSON\(needs\.hygiene\.outputs\.route\)\.projects\.animatica\), ',animatica,'\) \|\|/);
+    assert.match(step, /fromJSON\(needs\.hygiene\.outputs\.route\)\.projects\.animatica == 'tag:product:animatica'/);
+  }
+  assert.match(install, /working-directory: apps\/animatica\n[\s\S]+install-playwright\.sh" --only-shell chromium/);
+  assert.match(testApp, /nx run animatica:e2e/);
+});
+
 test('ci.yml runs the parts of the workspace job that the route names, each with its projects and tasks', () => {
   const job = jobBlock('workspace');
   assert.match(job, /^    strategy: &workspace-strategy\n      fail-fast: false\n      matrix:\n        part: \$\{\{ fromJSON\(needs\.hygiene\.outputs\.route\)\.parts \}\}\n    steps: &workspace-steps$/m);

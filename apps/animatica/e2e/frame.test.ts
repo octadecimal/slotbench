@@ -115,3 +115,171 @@ test("the phone frame stacks and the keyboard opens and closes Elements", async 
   await expect(elements).toHaveAttribute("aria-expanded", "false");
   await expect(rail).toBeHidden();
 });
+
+test("breakpoints, fonts, titles, touch-action, rail scroll, time strip, header overflow, and moments scroll", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+
+  // Fonts and hover titles + touch-action.
+  const fonts = await page.evaluate(() => {
+    const styles = getComputedStyle(document.documentElement);
+    return {
+      mono: styles.getPropertyValue("--font-mono"),
+      sans: styles.getPropertyValue("--font-sans"),
+    };
+  });
+  expect(fonts.mono).toContain("Cascadia Mono");
+  expect(fonts.sans).toContain("Segoe UI Variable Text");
+
+  await expect(page.locator(".scene-chip")).toHaveAttribute(
+    "title",
+    "The artwork comes from this Scenaria scene",
+  );
+  await expect(page.getByRole("button", { name: "Undo" })).toHaveAttribute(
+    "title",
+    "Undo (Ctrl+Z)",
+  );
+  await expect(page.getByRole("button", { name: "Redo" })).toHaveAttribute(
+    "title",
+    "Redo (Ctrl+Shift+Z)",
+  );
+  await expect(page.getByRole("button", { name: "Undo" })).toHaveCSS(
+    "touch-action",
+    "manipulation",
+  );
+
+  // Breakpoints: 760 (phone), 761 (narrow desktop), 1240 (narrow desktop), 1241 (wide desktop).
+  for (const [width, height, sceneChipVisible, railWidth] of [
+    [760, 844, false, null],
+    [761, 768, false, "200px"],
+    [1240, 768, false, "200px"],
+    [1241, 900, true, "244px"],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    if (sceneChipVisible) {
+      await expect(page.locator(".scene-chip")).toBeVisible();
+    } else {
+      await expect(page.locator(".scene-chip")).toBeHidden();
+    }
+    if (railWidth) {
+      await expect(
+        page.getByRole("navigation", { name: "Scene elements" }),
+      ).toHaveCSS("width", railWidth);
+    } else {
+      await expect(page.locator("#scene-elements")).toBeHidden();
+    }
+  }
+
+  // Header controls stay inside the viewport for both "Honey Hollow" and a 60-char name.
+  const longName = "A".repeat(60);
+  for (const name of ["Honey Hollow", longName]) {
+    await page.evaluate((nextName) => {
+      const h1 = document.querySelector(".game-name");
+      const sceneName = document.querySelector(".scene-chip b");
+      if (h1) {
+        h1.textContent = nextName;
+        h1.setAttribute("title", nextName);
+      }
+      if (sceneName) {
+        sceneName.textContent = nextName;
+        sceneName.setAttribute("title", nextName);
+      }
+    }, name);
+
+    for (const [width, height] of [
+      [390, 844],
+      [761, 768],
+      [1024, 768],
+      [1240, 768],
+      [1241, 900],
+      [1440, 900],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      const bounds = await page.evaluate(() => {
+        const vw = window.innerWidth;
+        const ids = [
+          ".download-meter",
+          '[aria-label="Undo"]',
+          '[aria-label="Redo"]',
+        ];
+        return ids.map((sel) => {
+          const el = document.querySelector(sel);
+          if (!el) return { sel, ok: false, right: -1, vw };
+          const r = el.getBoundingClientRect();
+          return { sel, ok: r.left >= 0 && r.right <= vw, right: r.right, vw };
+        });
+      });
+      for (const b of bounds) {
+        expect(
+          b.ok,
+          `${name.length.toString()}ch @ ${width.toString()}px: ${b.sel} right=${b.right.toString()} vw=${b.vw.toString()}`,
+        ).toBe(true);
+      }
+    }
+  }
+
+  // Rail scroll: heading stays fixed while list scrolls.
+  await page.setViewportSize({ width: 1024, height: 768 });
+  const headingBefore = await page
+    .locator(".rail-heading")
+    .evaluate((el) => el.getBoundingClientRect().top);
+  const headingAfter = await page.evaluate(() => {
+    const body = document.querySelector(".rail-body");
+    const ul = document.createElement("ul");
+    for (let i = 0; i < 40; i++) {
+      const li = document.createElement("li");
+      li.style.height = "32px";
+      li.textContent = `Row ${i.toString()}`;
+      ul.appendChild(li);
+    }
+    body?.appendChild(ul);
+    ul.scrollTop = 300;
+    return document.querySelector(".rail-heading")?.getBoundingClientRect().top;
+  });
+  expect(headingAfter).toBe(headingBefore);
+
+  // .time-strip:empty hides when empty, shows when populated, hides when cleared.
+  const strip = page.locator(".time-strip");
+  await expect(strip).toBeHidden();
+  await page.evaluate(() => {
+    const el = document.querySelector(".time-strip");
+    if (el) el.innerHTML = "<div style='height:40px'>Time</div>";
+  });
+  await expect(strip).toBeVisible();
+  await page.evaluate(() => {
+    const el = document.querySelector(".time-strip");
+    if (el) el.innerHTML = "";
+  });
+  await expect(strip).toBeHidden();
+
+  // Moments bar scrolls sideways at 1024px with 551px controls without overlapping Details.
+  const momentsMetrics = await page.evaluate(() => {
+    const moments = document.querySelector(".moments-bar");
+    const details = document.querySelector(".details");
+    if (!moments || !details) return null;
+    const controls = document.createElement("div");
+    controls.style.width = "551px";
+    controls.style.height = "32px";
+    controls.style.flex = "none";
+    moments.appendChild(controls);
+    const mr = moments.getBoundingClientRect();
+    const dr = details.getBoundingClientRect();
+    return {
+      height: mr.height,
+      scrollWidth: moments.scrollWidth,
+      clientWidth: moments.clientWidth,
+      momentsRight: mr.right,
+      detailsLeft: dr.left,
+    };
+  });
+  expect(momentsMetrics).not.toBeNull();
+  expect(momentsMetrics?.height).toBe(52);
+  expect(momentsMetrics?.scrollWidth).toBeGreaterThan(
+    momentsMetrics?.clientWidth ?? 0,
+  );
+  expect(momentsMetrics?.momentsRight).toBeLessThanOrEqual(
+    momentsMetrics?.detailsLeft ?? 0,
+  );
+});
