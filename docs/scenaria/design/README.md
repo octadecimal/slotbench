@@ -324,6 +324,11 @@ merges.
 | **One pass** | Splits the whole picture at once with Qwen-Image-Layered. The frame often stays in the background. | Model |
 | **Step by step** | Takes off the objects, then the frame, with Kontext edits. | Staged |
 
+- In the local app, a concept of `flux-concept/v5` starts with **Step by step**
+  in place of Combined, and One pass warns that it may leave a side piece
+  behind. In the [trial on three games](../../plans/scenaria-whole-game.md#slice-2c-compare-the-guide-with-todays-way-and-make-it-the-default),
+  Step by step and Combined worked on all three at the first try, and One pass
+  on none. Other concepts and the hosted app still start with Combined.
 - All three find the reel area with a Kontext edit. If there is none, the build
   stops at once and says so.
 - In Combined and One pass, a piece of the Foreground that shows the same as what

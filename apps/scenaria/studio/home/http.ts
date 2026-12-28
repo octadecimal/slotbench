@@ -25,7 +25,9 @@ export type Draft = z.infer<typeof Draft>;
 export const Approval = z.strictObject({
   frozen: FrozenApproval, job: JobView.nullable(), canEdit: z.boolean(),
 });
-export const Concepts = z.strictObject({ directions: z.array(Draft), current: Approval.nullable() });
+export const Concepts = z.strictObject({
+  directions: z.array(Draft), current: Approval.nullable(), localV5: z.array(Id).exactOptional(),
+});
 export type Concepts = z.infer<typeof Concepts>;
 
 export function conceptRequest(prompt: string, requestId: string) {

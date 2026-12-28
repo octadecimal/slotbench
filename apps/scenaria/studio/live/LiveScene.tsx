@@ -37,6 +37,8 @@ export type LiveSceneProps = Pick<Access, 'project' | 'signal' | 'expire'> & {
   offline: boolean; refresh: () => Promise<void>;
   /** Asks which ways to split a picture can run now. Undefined when splitting isn't enabled. */
   loadMethods?: Splits['load'] | undefined;
+  /** The local app made this scene's concept with version 5 of the concept workflow. */
+  localV5?: boolean | undefined;
   onNewProject?: ((conceptId: string, canNavigate?: () => boolean) => Promise<void>) | undefined;
 };
 type Props = LiveSceneProps;
@@ -74,7 +76,7 @@ function cancelStroke(current: Mode | undefined): Mode | undefined {
 }
 
 export function LiveScene({ controller, document, project, snapshot, status, tours, accountControls, info, client, conceptId,
-  signal, account, expire, offline, refresh, loadMethods, onNewProject }: Props) {
+  signal, account, expire, offline, refresh, loadMethods, localV5, onNewProject }: Props) {
   useSyncExternalStore(controller.subscribe, controller.snapshot);
   const [selected, setSelected] = useState('');
   const [mode, review] = useState<Mode>();
@@ -218,7 +220,7 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
     commit: (mark: Mark) => paint(list => [...list, mark]),
   };
   const splits = useSplits({ scene, controller, document, snapshot, entries, ready: ready && !account.generationDisabled, signal, expire, refresh,
-    load: loadMethods, open: mode?.kind === 'splits', tell: fail,
+    load: loadMethods, localV5, open: mode?.kind === 'splits', tell: fail,
     // The scene as it is now, because applying a split can take the selected layer out of it.
     close: () => {
       select(controller.scene.hierarchy.elements.some(e => e.id === selected) ? selected : '');

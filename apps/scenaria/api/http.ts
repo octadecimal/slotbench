@@ -95,6 +95,8 @@ interface ApiOptions {
   /** Opt-in: pins new concept jobs to flux-concept/v2 with the grid guide. Defaults to off everywhere. */
   guidedConcepts?: boolean;
   localConceptWorkflow?: (requestId: string) => import('../../../libs/scenaria/contracts/index.ts').Workflow | undefined;
+  /** The workflow of every new concept job in a local app. It wins over `guidedConcepts`. */
+  localConceptDefault?: import('../../../libs/scenaria/contracts/index.ts').Workflow;
   privateDevRoot?: string;
   privateDevGenerationUser?: string | undefined;
   buildEnabled?: boolean;
@@ -108,7 +110,7 @@ export async function createApi({
   db, origin, key, artworkRoot, buildEnabled = false, privateDevRoot, privateDevGenerationUser,
   localDesign, localComparison = false, localControl = false, localMaterialRouting = false,
   checkModels, splitConcepts, wholeGame = false, sceneLighting = false, guidedConcepts = false, planSources, localStop,
-  localConceptWorkflow,
+  localConceptWorkflow, localConceptDefault,
 }: ApiOptions) {
   const privateDev = privateDevRoot !== undefined;
   if (sceneLighting && !wholeGame) throw new Error('Scene lighting requires an isolated wholeGame preview');
@@ -148,7 +150,7 @@ export async function createApi({
   if (localMaterialRouting && (privateDev || url.hostname !== '127.0.0.1')) {
     throw new Error('Material routing requires a local API');
   }
-  if (localConceptWorkflow && (privateDev || url.hostname !== '127.0.0.1')) {
+  if ((localConceptWorkflow || localConceptDefault) && (privateDev || url.hostname !== '127.0.0.1')) {
     throw new Error('Concept workflow overrides require a local API');
   }
   if (checkModels && (privateDev || url.hostname !== '127.0.0.1')) throw new Error('Splitting a concept requires a local API');
@@ -274,9 +276,10 @@ export async function createApi({
 
   @Module({ controllers: [
     SessionController, ProjectsController, revisionController(db, requireAccount, wholeGame, artworkRoot, sceneLighting),
-    jobController(db, artworkRoot, requireCreativeAccount, localDesign, trial, localMaterialRouting, wholeGame, guidedConcepts),
+    jobController(db, artworkRoot, requireCreativeAccount, localDesign, trial, localMaterialRouting, wholeGame, guidedConcepts,
+      localConceptDefault),
     conceptController(db, privateDev ? generationUser !== undefined : buildEnabled, requireCreativeAccount, checkModels, splits, canSplit, artworkRoot, guidedConcepts,
-      localConceptWorkflow),
+      localConceptWorkflow, localConceptDefault),
     splitController(db, artworkRoot, requireCreativeAccount, checkModels, splits),
     refinementController(db, requireCreativeAccount, localDesign, trial, localMaterialRouting),
     ...(wholeGame ? [

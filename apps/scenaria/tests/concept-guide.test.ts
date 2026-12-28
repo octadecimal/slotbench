@@ -485,13 +485,13 @@ void test('interrupted v1 and v2 jobs keep their pinned versions on retry, missi
   assert.match(badSummary.message.text, /1152 by 672/);
 });
 
-void test('server entry points wire SCENARIA_GUIDED_CONCEPTS and SCENARIA_DEV_GUIDED_CONCEPTS off by default', () => {
+void test('server entry points wire SCENARIA_GUIDED_CONCEPTS and SCENARIA_DEV_GUIDED_CONCEPTS off by default on servers', () => {
   const localSrc = readFileSync('api/server.ts', 'utf8');
   assert.match(localSrc, /SCENARIA_GUIDED_CONCEPTS:\s*guidedConcepts/);
   assert.match(localSrc, /guidedConcepts:\s*guidedConcepts\s*===\s*'1'/);
   const localToolSrc = readFileSync('tools/local.ts', 'utf8');
-  assert.match(localToolSrc, /process\.env\.SCENARIA_GUIDED_CONCEPTS\s*===\s*'1'/);
-  assert.match(localToolSrc, /guidedConcepts,/);
+  // The local launcher has it on unless it says 0. local-v5.test.ts checks what it then makes.
+  assert.match(localToolSrc, /process\.env\.SCENARIA_GUIDED_CONCEPTS\s*!==\s*'0'/);
   const hostedSrc = readFileSync('hosted/dev/server.ts', 'utf8');
   assert.match(hostedSrc, /SCENARIA_DEV_GUIDED_CONCEPTS:\s*guidedConcepts/);
   assert.match(hostedSrc, /guidedConcepts:\s*guidedConcepts\s*===\s*'1'/);
