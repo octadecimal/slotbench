@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { cpSync, existsSync, mkdtempDisposableSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -476,4 +476,131 @@ void test('server entry points wire SCENARIA_GUIDED_CONCEPTS and SCENARIA_DEV_GU
   const hostedSrc = readFileSync('hosted/dev/server.ts', 'utf8');
   assert.match(hostedSrc, /SCENARIA_DEV_GUIDED_CONCEPTS:\s*guidedConcepts/);
   assert.match(hostedSrc, /guidedConcepts:\s*guidedConcepts\s*===\s*'1'/);
+});
+
+const v3 = { id: 'flux-concept', version: 'v3' } as const;
+const v4 = { id: 'flux-concept', version: 'v4' } as const;
+const expectedV3Words =
+  'Straight-on landscape slot game illustration. The frame stands in the center with one side piece to its left and one to its right. '
+  + 'Keep all three pieces fully within the picture, each freestanding with a visible gap around it and completely separate. '
+  + 'Nothing overlaps them or obscures their feet or edges. '
+  + 'The two side pieces are small, shorter than the board, each shown whole from top to base, standing on the ground beside the board with open ground between it and the board, never in front of the board and never at the picture edge. '
+  + 'The center is a wide flat dark reel window holding exactly five tall reel strips side by side, separated only by thin vertical dividers, with no horizontal dividers. '
+  + 'Every reel is plain, dark and empty from top to bottom. Leave clear open scenery above the board. '
+  + 'No logo, text, letters or numbers anywhere.';
+const expectedV4Words =
+  'Straight-on landscape slot game illustration. The picture has three parts side by side. '
+  + 'In the left part, alone on open ground: one side piece, small, shorter than the board, shown whole from top to base. '
+  + 'In the middle part: the frame, around a wide flat dark reel window. '
+  + 'In the right part, alone on open ground: the other side piece, small, shorter than the board, shown whole from top to base. '
+  + 'Open ground lies between each side piece and the board, and nothing overlaps the three pieces or hides their feet or edges. '
+  + 'The reel window holds exactly five tall reel strips side by side, separated only by thin vertical dividers, with no horizontal dividers. '
+  + 'Every reel is plain, dark and empty from top to bottom. Leave clear open scenery above the board. '
+  + 'No logo, text, letters or numbers anywhere.';
+
+void test('flux-concept/v3 and v4 keep exact plan wording, upload 5-strip guide, stay candidate-only, and survive retry and backup/recovery', async t => {
+  assert.deepEqual(selectConceptWorkflow(), v1);
+  assert.deepEqual(guidedConceptWorkflow, v2);
+  assert.deepEqual(selectConceptWorkflow(v3), v3);
+  assert.deepEqual(selectConceptWorkflow(v4), v4);
+  assert.equal(conceptInstructions(v3), expectedV3Words);
+  assert.equal(conceptInstructions(v4), expectedV4Words);
+
+  const png = await blankPng(fullSize.width, fullSize.height);
+  const { origin } = await serve(t, png, model);
+  const provider = createComfyProvider(origin, { localRedesign: false, localConceptLayers: false });
+  assert.equal(await provider.probe(v3), 'ready');
+  assert.equal(await provider.probe(v4), 'ready');
+
+  const expectedCells = await conceptGuidePng(fullSize, 'cells');
+  const expectedStrips = await conceptGuidePng(fullSize, 'strips');
+  assert.ok(!expectedCells.equals(expectedStrips), '5-strip guide must differ from 5x3 cells guide');
+
+  for (const [wf, words] of [[v3, expectedV3Words], [v4, expectedV4Words]] as const) {
+    const ep = await serve(t, png, model);
+    const epProvider = createComfyProvider(ep.origin, { localRedesign: false, localConceptLayers: false });
+    const { result, provenance } = await epProvider.runWithProvenance({
+      requestId: randomUUID(),
+      workflow: wf,
+      seed: 302,
+      operation: { kind: 'concept', dimensions: fullSize, prompt: payload.prompt, instructions: words, references: [] },
+    }, new AbortController().signal);
+    assert.deepEqual(result.workflow, wf);
+    assert.equal(provenance.settings.guidance, 4);
+    assert.equal(ep.uploads.length, 1);
+    const uploaded = Buffer.from(await ep.uploads[0]!.arrayBuffer());
+    assert.ok(uploaded.equals(expectedStrips), `${wf.version} must upload 5-strip guide`);
+  }
+
+  const f = await conceptFixture(true);
+  t.after(() => f.close());
+  const started = StartedConcept.parse((await f.request('/concepts', { requestId: 'v3-pin', payload })).json());
+  assert.deepEqual(f.worker.read(tx => conceptWorkflow(tx, started.job.id)), v1);
+  await runTurn(f.worker, createComfyProvider((await serve(t, png, model)).origin), conceptHandler(f.worker, f.artworkRoot));
+
+  const jobV3 = JobView.parse((await f.request('/projects/' + started.project.projectId + '/jobs', { requestId: 'v3-job', payload })).json());
+  const jobV4 = JobView.parse((await f.request('/projects/' + started.project.projectId + '/jobs', { requestId: 'v4-job', payload })).json());
+  f.worker.write(tx => {
+    tx.run('UPDATE concept_requests SET workflow = ? WHERE job = ?', JSON.stringify(v3), jobV3.id);
+    tx.run('UPDATE concept_requests SET workflow = ? WHERE job = ?', JSON.stringify(v4), jobV4.id);
+  });
+
+  const s1 = await serve(t, png, model);
+  s1.fake.dropView = true;
+  await runTurn(f.worker, createComfyProvider(s1.origin), conceptHandler(f.worker, f.artworkRoot));
+  const afterInt = JobSnapshot.parse((await f.request('/projects/' + started.project.projectId + '/jobs')).json()).jobs.find(j => j.id === jobV3.id)!;
+  assert.equal(afterInt.state, 'interrupted');
+  assert.equal((await f.request('/projects/' + started.project.projectId + '/jobs/' + jobV3.id + '/control', {
+    kind: 'retry', attempt: afterInt.attempt, acknowledged: true,
+  })).statusCode, 200);
+
+  const s2 = await serve(t, png, model);
+  await runTurn(f.worker, createComfyProvider(s2.origin), conceptHandler(f.worker, f.artworkRoot));
+  const s3 = await serve(t, png, model);
+  await runTurn(f.worker, createComfyProvider(s3.origin), conceptHandler(f.worker, f.artworkRoot));
+  assert.equal(s2.uploads.length, 1);
+  assert.equal(s3.uploads.length, 1);
+
+  const snap = JobSnapshot.parse((await f.request('/projects/' + started.project.projectId + '/jobs')).json());
+  const doneV3 = snap.jobs.find(j => j.id === jobV3.id)!;
+  const doneV4 = snap.jobs.find(j => j.id === jobV4.id)!;
+  assert.equal(doneV3.state, 'completed');
+  assert.equal(doneV4.state, 'completed');
+  const art3Id = doneV3.result?.kind === 'concept' ? doneV3.result.conceptId : '';
+  const art4Id = doneV4.result?.kind === 'concept' ? doneV4.result.conceptId : '';
+
+  const rootDir = mkdtempDisposableSync(join(tmpdir(), 'scenaria-bk-v34-'));
+  t.after(() => rootDir.remove());
+  for (const suffix of ['', '-wal', '-shm']) {
+    const src = join(f.dir, 'db.sqlite' + suffix);
+    if (existsSync(src)) cpSync(src, join(rootDir.path, 'scenaria.sqlite' + suffix));
+  }
+  cpSync(f.artworkRoot, join(rootDir.path, 'art'), { recursive: true });
+  const objects = new Map<string, Buffer>();
+  const store: PrivateStore = {
+    put(key, path) { objects.set(key, readFileSync(path)); return Promise.resolve(); },
+    get(key, path) {
+      const data = objects.get(key);
+      if (!data) return Promise.reject(new Error('Missing object: ' + key));
+      writeFileSync(path, data);
+      return Promise.resolve();
+    },
+  };
+  const point = await backupPoint(rootDir.path, store);
+  const restoredDir = mkdtempDisposableSync(join(tmpdir(), 'scenaria-restore-v34-'));
+  t.after(() => restoredDir.remove());
+  await restorePoint(point, restoredDir.path, store);
+  const restoredDb = openDatabase(join(restoredDir.path, 'scenaria.sqlite'));
+  try {
+    assert.deepEqual(restoredDb.read(tx => conceptWorkflow(tx, jobV3.id)), v3);
+    assert.deepEqual(restoredDb.read(tx => conceptWorkflow(tx, jobV4.id)), v4);
+    const art3 = restoredDb.read(tx => getArtwork(tx, started.project.projectId, art3Id));
+    const art4 = restoredDb.read(tx => getArtwork(tx, started.project.projectId, art4Id));
+    assert.equal(art3.settings.instructions, expectedV3Words);
+    assert.equal(art4.settings.instructions, expectedV4Words);
+    assert.deepEqual(art3.settings.guide, { ...conceptGuideSpec, rows: 1 });
+    assert.deepEqual(art4.settings.guide, { ...conceptGuideSpec, rows: 1 });
+  } finally {
+    restoredDb.close();
+  }
 });

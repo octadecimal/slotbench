@@ -19,8 +19,10 @@ import {
 } from '../contracts/index.ts';
 import { prepareLayer, readLayerSource, type LayerResolver } from './layers.ts';
 import {
+  conceptGuideKind,
   conceptGuideSpec,
   conceptGuideSvg,
+  isGuidedConcept,
   lookup,
   lookupConceptLayerStage,
   lookupLayer,
@@ -35,15 +37,16 @@ export { ReelAreaRefused } from './layers.ts';
 export { chooseKeyColor, findReelArea, keyColors, reelAreaLimits,
   type KeyColor, type ReelArea, type ReelAreaRefusal } from './reel-area.ts';
 export {
-  conceptGuideSpec, conceptGuideSvg, conceptInstructions, ConceptProvenance, guidedConceptWorkflow, ProviderError,
-  selectConceptWorkflow, selectLayerWorkflow, selectRepairWorkflow, type ConceptGuideSpec,
+  conceptGuideKind, conceptGuideSpec, conceptGuideSpecFor, conceptGuideSvg, conceptInstructions, ConceptProvenance,
+  guidedConceptWorkflow, isGuidedConcept, ProviderError, selectConceptWorkflow, selectLayerWorkflow, selectRepairWorkflow,
+  type ConceptGuideSpec,
 } from './workflows.ts';
 
-export async function conceptGuidePng(dimensions?: Dimensions) {
+export async function conceptGuidePng(dimensions?: Dimensions, kind: 'cells' | 'strips' = 'cells') {
   if (dimensions && (dimensions.width !== conceptGuideSpec.width || dimensions.height !== conceptGuideSpec.height)) {
     throw new ProviderError('failed', `Concept guide requires ${conceptGuideSpec.width}x${conceptGuideSpec.height} dimensions`);
   }
-  return sharp(Buffer.from(conceptGuideSvg())).png().toBuffer();
+  return sharp(Buffer.from(conceptGuideSvg(kind))).png().toBuffer();
 }
 
 const SCENARIA_PREFIX = 'scenaria_';
@@ -138,8 +141,8 @@ export function createComfyProvider(endpoint: string, {
     const { requestId, provider, model, workflow, dimensions } = provenance;
     const entry = lookup(workflow);
     if (!entry) throw new ProviderError('unavailable', 'Recorded workflow unavailable. Choose latest explicitly to upgrade.');
-    const upload = workflow.id === 'flux-concept' && workflow.version === 'v2'
-      ? { bytes: await conceptGuidePng(dimensions) }
+    const upload = isGuidedConcept(workflow)
+      ? { bytes: await conceptGuidePng(dimensions, conceptGuideKind(workflow)) }
       : undefined;
     const { first: { rgba, png } } = await execute(
       workflowRequirements(entry),

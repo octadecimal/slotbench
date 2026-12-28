@@ -5,7 +5,7 @@ import { proposal } from '../../../libs/scenaria/concepts/proposal.ts';
 import { ConceptDraft, ConceptRequest, Id } from '../../../libs/scenaria/contracts/index.ts';
 import { appendChat } from '../../../libs/scenaria/jobs/index.ts';
 import type { openDatabase, Transaction } from '../../../libs/scenaria/persistence/src/index.ts';
-import { conceptGuideSpec, conceptInstructions } from '../../../libs/scenaria/provider/workflows.ts';
+import { conceptGuideSpec, conceptGuideSpecFor, conceptInstructions, isGuidedConcept } from '../../../libs/scenaria/provider/workflows.ts';
 import type { Advance } from '../../../libs/scenaria/queue/index.ts';
 import type { Handler } from './runner.ts';
 
@@ -18,7 +18,7 @@ export function conceptHandler(db: ReturnType<typeof openDatabase>, artworkRoot:
     input(job) {
       const operation = ConceptRequest.parse(job.payload);
       const workflow = db.read(tx => conceptWorkflow(tx, job.id));
-      if (workflow.version === 'v2'
+      if (isGuidedConcept(workflow)
         && (operation.dimensions.width !== conceptGuideSpec.width || operation.dimensions.height !== conceptGuideSpec.height)) {
         return { local: () => Promise.resolve({ kind: 'blocked', reason: 'invalid_artwork',
           message: `Guided concepts require ${conceptGuideSpec.width} by ${conceptGuideSpec.height} dimensions.` }) };
@@ -39,7 +39,7 @@ export function conceptHandler(db: ReturnType<typeof openDatabase>, artworkRoot:
         variant: { id: conceptId, assetId: conceptId, sourceId: conceptId, pivot: { x: 0, y: 0 },
           crop: { source, output: source, region: { x: 0, y: 0, ...source } } },
         prompt, provider, model, workflow, references, derivatives: [],
-        settings: { requestId, seed, instructions, ...(workflow.version === 'v2' && { guide: conceptGuideSpec }), settings },
+        settings: { requestId, seed, instructions, ...(isGuidedConcept(workflow) && { guide: conceptGuideSpecFor(workflow) }), settings },
       }, [{ id: conceptId, bytes: png }]);
       const step: Advance = { kind: 'advance', progress: 1, checkpoint: { conceptId } };
       staged.set(step, tx => {
