@@ -23,6 +23,7 @@ import { claimNext, settle } from '../../../libs/scenaria/queue/index.ts';
 import { initialize } from '../../../libs/scenaria/revisions/index.ts';
 import { approval, syntheticImages } from '../../../libs/scenaria/testing/index.ts';
 import { seedArtwork } from './revision-fixture.ts';
+import { bars as paintedBars, box as paintedBox, carved as paintedCarve, size as paintedSize } from './painted-opening-fixture.ts';
 import { layeredSlot, layeredSlotImages, layeredSlotPictures, slotImages, slotMaskId, slotPictures, slotScene, slotSize,
   type LayerPictures, type SlotPictures } from './slot-fixture.ts';
 
@@ -145,6 +146,35 @@ const projects: Record<string, (name: string) => Promise<void>> = {
   'Lantern bay · three layers': async name => addLayers(name, await layeredSlotPictures('ornate')),
   'Lantern bay · grid needs fitting': async name => addLayers(name, await layeredSlotPictures('ornate'), slotSize,
     { x: 400, y: 240, width: 325, height: 200 }),
+  'Lantern bay · passing grid off center': async name => {
+    const size = { width: 310, height: 164 };
+    const { width, height } = size;
+    const mask = Uint8Array.from({ length: width * height }, (_, i) => {
+      const x = i % width, y = Math.floor(i / width);
+      return y >= 20 && y < 140 && [53, 103, 153, 203, 253].some(center => x >= center - 23 && x < center + 23) ? 255 : 0;
+    });
+    await addLayers(name, { background: new Uint8Array(mask.length * 4).fill(255), foreground: new Uint8Array(mask.length * 4), mask },
+      size, { x: 27, y: 20, width: 250, height: 120 });
+  },
+  'Lantern bay · passing notched grid': async name => {
+    const mask = Uint8Array.from({ length: paintedSize.width * paintedSize.height }, (_, i) => {
+      const x = i % paintedSize.width, y = Math.floor(i / paintedSize.width);
+      return paintedBox(x, y) && !(x < 75 && y < 47) ? 255 : 0;
+    });
+    await addLayers(name, { background: new Uint8Array(mask.length * 4).fill(255), foreground: new Uint8Array(mask.length * 4), mask },
+      paintedSize, { x: 30, y: 28, width: 244, height: 168 });
+  },
+  'Lantern bay · carved strips need fitting': async name => {
+    const mask = Uint8Array.from({ length: paintedSize.width * paintedSize.height }, (_, i) => {
+      const x = i % paintedSize.width, y = Math.floor(i / paintedSize.width);
+      return paintedBars(x, y) && paintedCarve(x, y) ? 255 : 0;
+    });
+    const pictures = { background: new Uint8Array(mask.length * 4).fill(255), foreground: new Uint8Array(mask.length * 4), mask };
+    const { document, plan } = layeredSlot(pictures, { x: 30, y: 28, width: 244, height: 168 }, paintedSize);
+    document.grid.symbols.fill('sun');
+    plan.grid.symbols = [...document.grid.symbols];
+    await addScene(name, document, plan, layeredSlotImages(pictures));
+  },
   'Lantern bay · empty mask': async name => {
     const pictures = await layeredSlotPictures('ornate');
     pictures.mask.fill(0);

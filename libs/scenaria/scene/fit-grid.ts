@@ -30,6 +30,34 @@ export function fitGrid(mask: Uint8Array, { width }: Dimensions, placement: Grid
 
 export type GridFitResult = { kind: 'fits' } | { kind: 'misfit'; opening: Region | null };
 
+/** Use the strip centers halfway down the fitted opening. */
+function centerOnStrips(mask: Uint8Array, size: Dimensions, opening: Region, columns: number): Region | undefined {
+  if (columns < 2) return;
+  const row = (opening.y + Math.floor(opening.height / 2)) * size.width;
+  const centers: number[] = [];
+  let start = -1;
+  for (let x = 0; x <= size.width; x++) {
+    const open = x < size.width && mask[row + x]! >= 128;
+    if (open && start < 0) start = x;
+    if (!open && start >= 0) {
+      centers.push((start + x) / 2);
+      start = -1;
+    }
+  }
+  if (centers.length !== columns) return;
+  const mean = centers.reduce((sum, x) => sum + x, 0) / columns;
+  const middle = (columns - 1) / 2;
+  const scale = centers.reduce((sum, _, i) => sum + (i - middle) ** 2, 0);
+  const pitch = centers.reduce((sum, x, i) => sum + (i - middle) * (x - mean), 0) / scale;
+  if (centers.some((center, i) => Math.abs(center - mean - (i - middle) * pitch) > 2)) return;
+  const x = Math.round(mean - columns * pitch / 2);
+  const right = Math.round(mean + columns * pitch / 2);
+  const width = right - x;
+  if (x < 0 || right > size.width || width < columns) return;
+  if (centers.some((center, i) => Math.abs(center - x - (i + .5) * width / columns) > 2)) return;
+  return { ...opening, x, width };
+}
+
 const symbolBounds = new Map(provisionalSymbols.map(id => {
   const { rgba, width, height } = symbolImage(id);
   let left: number = width, right = 0, top: number = height, bottom = 0;
@@ -53,7 +81,7 @@ export function restingSymbolBoxes(grid: Grid): Region[] {
 }
 
 /** Fit the symbol boxes within the visible mask without moving any grid edge by half a cell. */
-function fitSymbolBoxes(mask: Uint8Array, size: Dimensions, grid: Grid) {
+function fitSymbolBoxes(mask: Uint8Array, size: Dimensions, grid: Grid, verticalOnly = false) {
   const { width, height } = size;
   const original = grid.opening;
   const boxes = restingSymbolBoxes({ ...grid, opening: { x: 0, y: 0, width: grid.columns, height: grid.rows } });
@@ -75,7 +103,8 @@ function fitSymbolBoxes(mask: Uint8Array, size: Dimensions, grid: Grid) {
     });
   };
   const distances = (cell: number) => Array.from({ length: 5 }, (_, i) => Math.floor(cell * i / 10));
-  const horizontal = distances(original.width / grid.columns), vertical = distances(original.height / grid.rows);
+  const horizontal = verticalOnly ? [0] : distances(original.width / grid.columns);
+  const vertical = distances(original.height / grid.rows);
   let best: Region | null = null;
   for (const l of horizontal) for (const r of horizontal) for (const t of vertical) for (const b of vertical) {
     const candidate = { x: original.x + l, y: original.y + t, width: original.width - l - r, height: original.height - t - b };
@@ -85,6 +114,7 @@ function fitSymbolBoxes(mask: Uint8Array, size: Dimensions, grid: Grid) {
   // Recover pixels between search steps once the boxes fit.
   const directions = [[-1, 0, 1, 0], [0, -1, 0, 1], [0, 0, 1, 0], [0, 0, 0, 1]] as const;
   for (const [left, top, across, down] of directions) {
+    if (verticalOnly && across) continue;
     while (true) {
       const candidate: Region = { x: best.x + left, y: best.y + top, width: best.width + across, height: best.height + down };
       if (candidate.x < original.x || candidate.y < original.y || candidate.x + candidate.width > original.x + original.width
@@ -95,17 +125,54 @@ function fitSymbolBoxes(mask: Uint8Array, size: Dimensions, grid: Grid) {
   return best;
 }
 
+function passesGridChecks(grid: Grid, size: Dimensions, mask: Uint8Array) {
+  const rest = checkReels({ grid, size, mask });
+  const mid = checkReels({ grid, size, mask, offset: 0.5 });
+  return rest.fits && rest.passes && mid.passes;
+}
+
+function hasWholeRestingSymbols(grid: Grid, size: Dimensions, mask: Uint8Array) {
+  return measureRestingSymbols(size, mask, restingSymbolBoxes(grid)).length === 0;
+}
+
+function checkedCenter(grid: Grid, size: Dimensions, mask: Uint8Array, opening: Region): Region | undefined {
+  const centered = centerOnStrips(mask, size, opening, grid.columns);
+  if (!centered) return;
+  const placement = { ...grid, opening: centered };
+  if (hasWholeRestingSymbols(placement, size, mask) && passesGridChecks(placement, size, mask)) return centered;
+}
+
+function fitCenteredHeight(grid: Grid, size: Dimensions, mask: Uint8Array): Region | undefined {
+  const centered = centerOnStrips(mask, size, grid.opening, grid.columns);
+  if (!centered) return;
+  const fitted = fitSymbolBoxes(mask, size, { ...grid, opening: centered }, true);
+  if (fitted) return checkedCenter(grid, size, mask, fitted);
+}
+
+/** Offer a placement only when clear strips support a different horizontal alignment. */
+export function centeredGridOpening(grid: Grid, size: Dimensions, mask: Uint8Array): Region | undefined {
+  const centered = checkedCenter(grid, size, mask, grid.opening) ?? fitCenteredHeight(grid, size, mask);
+  if (centered && (centered.x !== grid.opening.x || centered.width !== grid.opening.width)) return centered;
+}
+
 /** Keep the opening-time check for saved scenes. First splits and new placements also require whole symbols. */
 export function checkGridFit(grid: Grid, size: Dimensions, mask: Uint8Array, wholeAtRest = false): GridFitResult {
-  function accepted(placement: Grid) {
-    const rest = checkReels({ grid: placement, size, mask });
-    const mid = checkReels({ grid: placement, size, mask, offset: 0.5 });
-    return rest.fits && rest.passes && mid.passes;
+  const currentFits = passesGridChecks(grid, size, mask) && (!wholeAtRest || hasWholeRestingSymbols(grid, size, mask));
+  if (currentFits && !wholeAtRest) return { kind: 'fits' };
+  const proposed = currentFits ? grid : fitGrid(mask, size, grid);
+  const immediate = wholeAtRest ? checkedCenter(proposed, size, mask, proposed.opening) : undefined;
+  if (immediate) {
+    return currentFits && immediate.x === grid.opening.x && immediate.width === grid.opening.width
+      ? { kind: 'fits' } : { kind: 'misfit', opening: immediate };
   }
-  const whole = (placement: Grid) => !measureRestingSymbols(size, mask, restingSymbolBoxes(placement)).length;
-  if (accepted(grid) && (!wholeAtRest || whole(grid))) return { kind: 'fits' };
-  const proposed = fitGrid(mask, size, grid);
-  const opening = whole(proposed) ? proposed.opening : fitSymbolBoxes(mask, size, proposed);
-  const usable = opening && opening.width >= grid.columns && opening.height >= grid.rows && accepted({ ...grid, opening });
+  const opening = hasWholeRestingSymbols(proposed, size, mask) ? proposed.opening : fitSymbolBoxes(mask, size, proposed);
+  if (wholeAtRest) {
+    const repaired = opening && opening !== proposed.opening ? checkedCenter(proposed, size, mask, opening) : undefined;
+    const centered = repaired ?? fitCenteredHeight(proposed, size, mask);
+    if (centered) return { kind: 'misfit', opening: centered };
+  }
+  if (currentFits) return { kind: 'fits' };
+  const usable = opening && opening.width >= grid.columns && opening.height >= grid.rows
+    && passesGridChecks({ ...grid, opening }, size, mask);
   return { kind: 'misfit', opening: usable ? opening : null };
 }

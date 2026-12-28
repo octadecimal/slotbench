@@ -358,6 +358,58 @@ test('the fitted grid follows undo, redo, reopening and history restore', async 
   });
 });
 
+test('an already passing grid only centers on explicit Fit grid', async ({ page }) => {
+  await withEditor(page, /passing grid off center/, async (_picture, writes) => {
+    const fit = button(page, 'Fit grid');
+    await expect(fit).toBeVisible();
+    await expect(page.getByText('The symbol grid doesn’t fit the frame’s opening.')).toHaveCount(0);
+    expect(writes).toEqual([]);
+    await fit.click();
+    await expect(fit).toBeHidden();
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    expect(writes.length).toBeGreaterThan(0);
+    await page.reload();
+    await expect(page.locator('.scene-board canvas')).toBeVisible();
+    await expect(fit).toBeHidden();
+  });
+});
+
+test('a passing notched grid does not offer unrelated stricter fitting', async ({ page }) => {
+  await withEditor(page, /passing notched grid/, async (_picture, writes) => {
+    const response = page.locator('html');
+    await expect(response).toHaveAttribute('data-grid-check', '{"kind":"fits"}');
+    await expect(button(page, 'Fit grid')).toHaveCount(0);
+    expect(writes).toEqual([]);
+  }, async () => {
+    await page.addInitScript(() => {
+      const BrowserWorker = window.Worker;
+      window.Worker = class extends BrowserWorker {
+        constructor(url: string | URL, options?: WorkerOptions) {
+          super(url, options);
+          if (!String(url).includes('grid-fit.worker')) return;
+          this.addEventListener('message', ({ data }: MessageEvent<unknown>) => {
+            document.documentElement.dataset.gridCheck = JSON.stringify(data);
+          }, { once: true });
+        }
+      };
+    });
+  });
+});
+
+test('Fit grid repairs height and centers carved strips in one action', async ({ page }) => {
+  await withEditor(page, /carved strips need fitting/, async (_picture, writes) => {
+    const fit = button(page, 'Fit grid');
+    await expect(fit).toBeVisible();
+    expect(writes).toEqual([]);
+    await fit.click();
+    await expect(fit).toBeHidden();
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    await page.reload();
+    await expect(page.locator('.scene-board canvas')).toBeVisible();
+    await expect(fit).toHaveCount(0);
+  });
+});
+
 test('Fit grid explains a worker connection failure until the page reloads', async ({ page }) => {
   const worker = '**/grid-fit.worker-*.js';
   await withEditor(page, /grid needs fitting/, async () => {

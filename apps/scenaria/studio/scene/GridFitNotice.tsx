@@ -33,14 +33,15 @@ export function GridFitNotice({ gridKey, size: { width, height }, pixels, visibl
   if (result?.kind === 'worker-error') return <div className="scene-grid-fit">
     <p role="status">Couldn’t check whether the grid fits. Reload the page to try again.</p>
   </div>;
-  if (result?.kind !== 'misfit') return null;
+  const opening = result?.kind === 'misfit' ? result.opening : result?.kind === 'fits' ? result.centeredOpening : undefined;
+  if (result?.kind !== 'misfit' && !opening) return null;
   return <div className="scene-grid-fit">
-    <p role="status">{requested && !result.opening ? 'No grid placement was found that fits this reel opening.'
-      : 'The symbol grid doesn’t fit the frame’s opening.'}</p>
+    {result?.kind === 'misfit' && <p role="status">{requested && !opening ? 'No grid placement was found that fits this reel opening.'
+      : 'The symbol grid doesn’t fit the frame’s opening.'}</p>}
     <Button disabled={!editable} onClick={event => {
-      if (!result.opening) { request(true); return; }
+      if (!opening) { request(true); return; }
       const canvas = event.currentTarget.closest<HTMLElement>('section.workbench-scene');
-      if (apply(result.opening)) canvas?.focus();
+      if (apply(opening)) canvas?.focus();
     }}>Fit grid</Button>
   </div>;
 }
