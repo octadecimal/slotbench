@@ -173,7 +173,7 @@ Unknown fields are refused everywhere. Places (`x`, `y`, `width`, `height`) are 
 - `background`, `secondBackground` (optional, shown in the special moment): layout background PNGs matching `size` proportions; `secondBackground` must appear in both layouts or neither. Neither needs transparency.
 - `reels.opening`: PNG matching `size` proportions, opaque where reels show and transparent elsewhere; follows the painted curves and is never a rectangle.
 - `reels.cells`: `{ x, y, width, height }` of all 5 columns and 3 rows together, fitted to the strips between painted dividers so each column's center matches its strip's center (it may be wider than the opening and reach under the frame; fractional pixels are allowed). Must lie inside `size`, not necessarily inside the opening. Both layouts' `cells` must share one scale from landscape to portrait within 4 px in width and 5% of a portrait row in height.
-- `reels.board`, `reels.frame`, `reels.shadow` (optional): `{ picture, x, y, width, height }`. `board` is the empty reels behind the symbols (need not have transparency); `frame` has its opening cut out and carries the painted dividers; `frame` and `shadow` must support transparency.
+- `reels.board`, `reels.frame`, `reels.shadow` (optional): `{ picture, x, y, width, height }`. `board` is the empty reels behind the symbols (need not have transparency); `frame` has its opening cut out and carries the painted dividers; `reels.shadow` is the soft shadow the frame throws on the reels; `frame` and `shadow` must support transparency.
 - `pieces`: array (may be empty) ordered back to front. Each piece has `{ id, picture, x, y, width, height, stands, shadow? }` where `id` uses letters, digits, `_`, and `-` (not starting with `_` or `-`) and is unique within a layout, and `stands` is `"behind"` or `"in front"` of the frame's group. A piece in one layout only is hidden in the other; shared pieces must keep the same `stands` and relative order across layouts.
 - `logo` (optional): `{ picture, x, y, width, height }`.
 - `winPose` (optional): `{ insteadOf, picture, x, y, width, height, shadow? }`, replaces its piece on a win, present in both layouts or neither, with `insteadOf` naming the same piece `id` in both layouts.
@@ -181,7 +181,7 @@ Unknown fields are refused everywhere. Places (`x`, `y`, `width`, `height`) are 
 
 ## Files, paths, and places
 
-The list's own mistakes are checked first; files are checked once the list is right.
+The list's own mistakes are checked first (`pictures.json` must be UTF-8 without a byte order mark); files are checked once the list is right.
 
 - **Paths:** relative to the list's folder with `/`, ending in `.png`. Refused: leading `/`, drives (`:`), `\`, `.`, `..`, and empty segments.
 - **Places:** all placed boxes except `safeArea` and `reels.cells` may reach past the picture edge, but must overlap `[0, size.width] × [0, size.height]`.

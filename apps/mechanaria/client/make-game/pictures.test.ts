@@ -842,11 +842,32 @@ describe("checkPicturesFolder", () => {
   it("handles bad pictures.json inputs without throwing", async () => {
     const dir1 = makeTempDir();
     mkdirSync(join(dir1, "pictures.json"));
-    expect((await checkPicturesFolder(dir1)).ok).toBe(false);
+    const folderRes = await checkPicturesFolder(dir1);
+    expect(folderRes.ok).toBe(false);
+    if (!folderRes.ok) {
+      expect(folderRes.problems[0]?.message).toContain("regular file");
+    }
+
+    const dirCase = makeTempDir();
+    buildValidFolder(dirCase);
+    rmSync(join(dirCase, "pictures.json"));
+    writeFileSync(
+      join(dirCase, "Pictures.JSON"),
+      JSON.stringify(readReadmeExample()),
+    );
+    const caseRes = await checkPicturesFolder(dirCase);
+    expect(caseRes.ok).toBe(false);
+    if (!caseRes.ok) {
+      expect(caseRes.problems[0]?.at).toBe("pictures.json");
+      expect(caseRes.problems[0]?.message).toContain("exact case");
+    }
 
     const dir2 = makeTempDir();
     const outside = makeTempDir();
-    writeFileSync(join(outside, "pictures.json"), "{}");
+    writeFileSync(
+      join(outside, "pictures.json"),
+      JSON.stringify(readReadmeExample()),
+    );
     let linkedFile = false;
     try {
       symlinkSync(
@@ -867,11 +888,23 @@ describe("checkPicturesFolder", () => {
     if (linkedFile) {
       const linkRes = await checkPicturesFolder(dir2);
       expect(linkRes.ok).toBe(false);
+      if (!linkRes.ok) {
+        expect(linkRes.problems[0]?.message).toContain("outside");
+      }
     }
 
     const dir3 = makeTempDir();
-    writeFileSync(join(dir3, "pictures.json"), Buffer.from([0xff, 0xfe, 0x00]));
-    expect((await checkPicturesFolder(dir3)).ok).toBe(false);
+    const validJson = JSON.stringify(readReadmeExample());
+    const badUtf8 = Buffer.from(
+      validJson.replace("Sample Six", "Sample\u0000Six"),
+    );
+    badUtf8[badUtf8.indexOf(0)] = 0xff;
+    writeFileSync(join(dir3, "pictures.json"), badUtf8);
+    const utf8Res = await checkPicturesFolder(dir3);
+    expect(utf8Res.ok).toBe(false);
+    if (!utf8Res.ok) {
+      expect(utf8Res.problems[0]?.message).toContain("UTF-8");
+    }
 
     const dir4 = makeTempDir();
     writeFileSync(join(dir4, "pictures.json"), "{bad json");
@@ -922,7 +955,7 @@ describe("checkPicturesFolder", () => {
     );
     const wrongBlock = Buffer.concat([
       Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-      pngChunk("tEXt", Buffer.from("hello")),
+      pngChunk("tEXt", Buffer.alloc(13)),
     ]);
     writeAsset(dir, "landscape/plate-night.png", wrongBlock);
 
@@ -931,7 +964,7 @@ describe("checkPicturesFolder", () => {
     writeAsset(dir, "portrait/plate-night.png", badCrc);
 
     writeAsset(dir, "symbols/low-1.png", makePng(0, 48, 6));
-    writeAsset(dir, "symbols/low-2.png", makePng(64, 48, 5));
+    writeAsset(dir, "landscape/empty-reels.png", makePng(576, 416, 5));
     writeAsset(
       dir,
       "symbols/low-3.png",
@@ -948,14 +981,20 @@ describe("checkPicturesFolder", () => {
     if (!result.ok) {
       expect(result.problems.map((p) => p.at)).toEqual([
         "symbols/low-1/picture",
-        "symbols/low-2/picture",
         "symbols/low-3/picture",
         "symbols/high-1/picture",
         "landscape/background",
         "landscape/secondBackground",
+        "landscape/reels/board/picture",
         "portrait/background",
         "portrait/secondBackground",
       ]);
+      const byAt = new Map(result.problems.map((p) => [p.at, p.message]));
+      expect(byAt.get("landscape/secondBackground")).toContain("IHDR");
+      expect(byAt.get("landscape/reels/board/picture")).toContain(
+        "Unknown PNG color type",
+      );
+      expect(byAt.get("symbols/high-1/picture")).toContain("1,000");
     }
   });
 

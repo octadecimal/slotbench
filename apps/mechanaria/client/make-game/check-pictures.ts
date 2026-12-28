@@ -294,12 +294,25 @@ export async function checkPicturesFolder(
     throw error;
   }
 
+  const dirCache = new Map<string, readonly string[]>();
   const listPath = join(folderReal, "pictures.json");
   let bytes: Buffer;
   try {
     const listReal = await realpath(listPath);
     if (!isInside(folderReal, listReal)) {
       return fail("pictures.json", "pictures.json links outside the folder.");
+    }
+    const mismatch = await exactCaseMismatch(
+      folderReal,
+      "pictures.json",
+      dirCache,
+    );
+    if (mismatch) {
+      return fail("pictures.json", `pictures.json: ${mismatch}.`);
+    }
+    const listStat = await stat(listReal);
+    if (!listStat.isFile()) {
+      return fail("pictures.json", "pictures.json is not a regular file.");
     }
     bytes = await readFile(listReal);
   } catch (error) {
@@ -356,7 +369,6 @@ export async function checkPicturesFolder(
   const addProblem = (at: string, message: string) => {
     problems.push({ rule: "schema", at, message });
   };
-  const dirCache = new Map<string, readonly string[]>();
 
   for (const req of collectRequirements(list)) {
     try {
