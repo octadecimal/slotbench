@@ -10,12 +10,14 @@ import { hash } from '@node-rs/argon2';
 import 'tsx/esm';
 import { artworkStore } from '../../../libs/scenaria/artwork/index.ts';
 import { BuiltScene } from '../../../libs/scenaria/contracts/index.ts';
+import { submitJob } from '../../../libs/scenaria/jobs/index.ts';
 import { appMigrations } from '../../../libs/scenaria/migrations/index.ts';
 import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { createProject, insertAccount, projectMigrations } from '../../../libs/scenaria/projects/index.ts';
-import { editScene, initialize, openScene, restore, RevisionConflict, WholeGameDisabled } from '../../../libs/scenaria/revisions/index.ts';
+import { editScene, initialize, openScene, restore, RevisionConflict, RevisionMissing, WholeGameDisabled } from '../../../libs/scenaria/revisions/index.ts';
 import { independent, restoreScene, sameJson } from '../../../libs/scenaria/revisions/changes.ts';
 import { applyEdit, EditCommand, LockError, SceneConflict, type Edit } from '../../../libs/scenaria/scene/index.ts';
+import { ownEffects, snapshotNodes } from '../../../libs/scenaria/scene/pieces.ts';
 import { backupPoint, restorePoint, validateInventory, type PrivateStore } from '../hosted/recovery.ts';
 import { seedArtwork } from './revision-fixture.ts';
 import { SessionToken } from './response.ts';
@@ -345,9 +347,25 @@ void test('gated piece commands conflict across tabs and their receipts pass bac
       ...(id === 'host' && { portraitPicture: 'host-1', looks: [{ lookId: 'bonus', picture: 'host-1', tint: '#888888' }] }),
     })) };
     assert.throws(() => save(empty, 'host', add, 'off', { wholeGame: false }), WholeGameDisabled);
+    const neverSelected = hostVariants.find(v => v.id === 'host-shadow-port-bonus-1')!;
+    const companion = await post({ target: 'host', commandId: 'reject-companion', expectedRevision: empty.revisionId,
+      edit: { ...add, variants: [...add.variants ?? [], neverSelected] } });
+    assert.equal(companion.statusCode, 404, companion.body);
     const added = await post({ target: 'host', edit: add, commandId: 'add', expectedRevision: empty.revisionId });
     assert.equal(added.statusCode, 201, added.body);
     const present = BuiltScene.parse(added.json<{ scene: unknown }>().scene);
+    assert.throws(() => db.write(tx => {
+      const pending = replacement.variants![0]!;
+      const job = submitJob(tx, projectId, 'pending-test', {
+        kind: 'refine', revisionId: present.revisionId, elementId: 'host', variantId: 'host-1',
+        change: { kind: 'prompt', prompt: 'test' },
+      });
+      tx.run(`INSERT INTO refinements(job, project, request, spec, candidate, original)
+        VALUES (?, ?, 'pending-test', '{}', ?, NULL)`, job.id, projectId, pending.id);
+      return editScene(tx, scope, { target: 'host', edit: replacement, commandId: 'reject-pending',
+        expectedRevision: present.revisionId }, { actor: 'artist' }, options);
+    }), RevisionMissing);
+    assert.deepEqual(db.read(tx => openScene(tx, scope)).scene, present);
     const moved = save(present, 'host', { type: 'MoveElement', position: { x: 50, y: 55 } }, 'move').scene;
     for (const id of ids.slice(2)) {
       assert.throws(() => save(present, id, { type: 'AdjustEffect', opacity: 0.5 }, 'stale-' + id), RevisionConflict);
@@ -522,4 +540,96 @@ void test('review: picture sets refuse unrelated artwork records', () => {
   const edit = hostPictures(before);
   edit.variants!.push({ ...before.variants.find(v => v.assetId === 'logo')!, id: 'unrelated-logo' });
   assert.throws(() => run(before, 'host', edit, 'changed'), /another piece|unrelated artwork/);
+});
+
+void test('re-review: unrelated sibling locks do not block undo for a detached effect or removed prop', () => {
+  const before = hostScene(true);
+  const edits: Edit[] = [
+    { type: 'SetProp', nodes: null },
+    { type: 'SetPieceEffects', pieces: [{ caster: 'host', nodes: [] }] },
+  ];
+  for (const edit of edits) {
+    const changed = run(before, 'host', edit, 'edited');
+    for (const id of ['frame', 'reels']) {
+      const lock: Edit = { type: 'SetLock', lock: 'all' };
+      const unrelated = run(changed.scene, id, lock, 'locked');
+      assertScene(undo(unrelated.scene, changed).scene, run(before, id, lock, 'expected').scene);
+    }
+  }
+});
+
+void test('re-review: portrait placement of a group respects locks on detached effects’ casters', () => {
+  const before = run(hostScene(true), 'host', { type: 'SetLock', lock: 'layout' }, 'locked').scene;
+  const layout = structuredClone(before.layouts.portrait!);
+  layout.placements['reels-group']!.position.x += 15;
+  assert.throws(() => run(before, 'bg', { type: 'SetPortraitLayout', layout }, 'move-group'), LockError);
+});
+
+void test('re-review: effect look pictures refuse a tint', () => {
+  const before = hostScene(false);
+  const shadow = before.hierarchy.elements.find(e => e.id === 'host-shadow')!;
+  const command = EditCommand.safeParse({
+    commandId: 'tint-look', expectedRevision: before.revisionId, target: 'host',
+    edit: { type: 'SetPieceEffects', pieces: [{ caster: 'host', nodes: [{
+      element: shadow, parent: 'host', index: 1,
+      landscape: before.layouts.landscape.placements[shadow.id]!,
+      portrait: before.layouts.portrait!.placements[shadow.id]!,
+      looks: [{ lookId: 'bonus', tint: '#115577' }],
+    }] }] },
+  });
+  assert.equal(command.success, false);
+});
+
+void test('re-review: prop and effect commands refuse artwork from unrelated assets', () => {
+  const before = hostScene(true);
+  const foreign = { ...before.variants.find(v => v.assetId === 'spin')!, id: 'extra-spin' };
+  const removed = run(before, 'logo', { type: 'SetProp', nodes: null }, 'removed');
+  const add = removed.inverse.edit;
+  assert.equal(add.type, 'SetProp');
+  assert.throws(() => run(removed.scene, 'logo', { ...add, variants: [...add.variants ?? [], foreign] }, 'rejected'),
+    /artwork of another piece/);
+  const nodes = snapshotNodes(before, ownEffects(before, 'host').map(e => e.id));
+  assert.throws(() => run(before, 'host', { type: 'SetPieceEffects', pieces: [{ caster: 'host', nodes }], variants: [foreign] },
+    'rejected'), /artwork of another piece/);
+});
+
+void test('fixed-seed effect add, removal and restyle sequences preserve sibling changes and refuse affected locks', () => {
+  let seed = 864217;
+  const pick = (n: number) => {
+    seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+    return (seed >>> 16) % n;
+  };
+  for (let i = 0; i < 48; i++) {
+    const before = hostScene(Boolean(i % 2));
+    const mode = Math.floor(i / 2) % 4;
+    const hostNodes = snapshotNodes(before, ownEffects(before, 'host').map(e => e.id));
+    const shadow = hostNodes.find(n => n.element.id === 'host-shadow')!;
+    const logoNodes = [{
+      ...shadow, element: { id: 'logo-shadow', name: 'Logo shadow', kind: 'shadow' as const, tint: '#114477',
+        assetId: 'host-shadow', variantId: 'host-shadow-land-1' },
+      parent: 'logo', index: 1,
+    }];
+    shadow.landscape = { ...shadow.landscape, opacity: (10 + pick(80)) / 100 };
+    shadow.portrait = { ...shadow.portrait!, scaleY: 0.7 };
+    const pieces = [
+      ...(mode === 0 ? [] : [{ caster: 'host', nodes: mode === 1
+        ? hostNodes.filter(n => n !== shadow).map(n => ({
+          ...n, index: n.parent === shadow.parent && n.index > shadow.index ? n.index - 1 : n.index,
+        })) : hostNodes }]),
+      ...(mode === 0 || mode === 3 ? [{ caster: 'logo', nodes: logoNodes }] : []),
+    ];
+    const caster = pieces[0]!.caster;
+    const edit = run(before, caster, { type: 'SetPieceEffects', pieces }, 'generated');
+    const overlap = pick(2) === 0;
+    const target = overlap ? caster : (pick(2) === 0 ? 'frame' : 'reels');
+    const lock: Edit = { type: 'SetLock', lock: pick(2) === 0 ? 'layout' : 'artwork' };
+    const changed = run(edit.scene, target, lock, 'other').scene;
+    const saved = structuredClone(changed);
+    if (overlap) {
+      assert.throws(() => undo(changed, edit), SceneConflict);
+      assert.deepEqual(changed, saved);
+    } else {
+      assertScene(undo(changed, edit).scene, run(before, target, lock, 'expected').scene);
+    }
+  }
 });

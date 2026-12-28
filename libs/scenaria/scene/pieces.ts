@@ -44,7 +44,7 @@ export type SetProp = z.infer<typeof SetProp>;
 
 export const SetPieceEffects = z.strictObject({
   type: z.literal('SetPieceEffects'),
-  pieces: z.array(z.strictObject({ caster: Id, nodes: z.array(PropNode) })).min(1),
+  pieces: z.array(z.strictObject({ caster: Id, nodes: z.array(PropNode.extend({ looks: z.array(PictureLook).optional() })) })).min(1),
   variants: z.array(VariantRef).optional(),
   dropVariants: z.array(Id).optional(),
 });

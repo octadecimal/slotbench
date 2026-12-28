@@ -371,12 +371,13 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
     for (let node: Element | undefined = elements.get(id); node; node = parents.get(node.id)) {
       if (node.lock && (node.lock === 'all' || node.lock === kind)) blockedSet.add(node);
     }
-    const effect = elements.get(id);
-    if (effect && 'castBy' in effect && effect.castBy) {
+    const checkCaster = (effect: Element | undefined) => {
+      if (!effect || !('castBy' in effect) || !effect.castBy) return;
       for (let caster = elements.get(effect.castBy); caster; caster = parents.get(caster.id)) {
         if (caster.lock && (caster.lock === 'all' || caster.lock === kind)) blockedSet.add(caster);
       }
-    }
+    };
+    checkCaster(elements.get(id));
     if (!descendantFilter) return;
     const queue = [elements.get(id)];
     for (const node of queue) {
@@ -386,6 +387,7 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
         if (!child) continue;
         if (descendantFilter(child)) {
           if (child.lock && (child.lock === 'all' || child.lock === kind)) blockedSet.add(child);
+          checkCaster(child);
           queue.push(child);
         }
       }
@@ -722,6 +724,7 @@ function projection(scene: BuiltScene, { target, edit }: Operation): Expected {
     if ('children' in e) for (const child of e.children) parents.set(child, e.id);
   }
   const affected = new Set<string>();
+  const ancestors = new Set<string>();
   const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
   const byId = (a: { id: string }, b: { id: string }) => compare(a.id, b.id);
   const reels = scene.hierarchy.elements.find(e => e.kind === 'reels')!;
@@ -855,7 +858,7 @@ function projection(scene: BuiltScene, { target, edit }: Operation): Expected {
           affected.add(element.id);
           if (parent === undefined) include('root draw order', scene.hierarchy.roots);
           else {
-            affected.add(parent);
+            ancestors.add(parent);
             const group = elements.get(parent);
             include('draw order of ' + parent, group && 'children' in group ? group.children : null);
           }
@@ -880,7 +883,7 @@ function projection(scene: BuiltScene, { target, edit }: Operation): Expected {
         if ('variantId' in element) assets.add(element.assetId);
         if (parent === undefined) include('root draw order', scene.hierarchy.roots);
         else if (!entries.some(n => n.element.id === parent)) {
-          affected.add(parent);
+          ancestors.add(parent);
           const group = elements.get(parent);
           include('draw order of ' + parent, group && 'children' in group ? group.children : null);
         }
@@ -896,6 +899,7 @@ function projection(scene: BuiltScene, { target, edit }: Operation): Expected {
     const e = elements.get(id);
     if (e && 'children' in e) for (const child of e.children) affected.add(child);
   }
+  for (const id of ancestors) affected.add(id);
   for (const id of affected) {
     const parent = parents.get(id);
     if (parent) affected.add(parent);
