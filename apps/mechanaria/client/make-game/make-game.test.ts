@@ -816,7 +816,7 @@ it("fits the landscape controls in a 350-pixel opening between pieces and shadow
   }
 });
 
-it("moves the upright row up when a higher cheering pose would touch it", async () => {
+it("uses the 39 pixels below the upright opening and above a taller cheering pose", async () => {
   const pocket = BuiltScene.parse(
     JSON.parse(
       await readFile(join(sample, "../pocket-lines/scene/scene.json"), "utf8"),
@@ -832,15 +832,112 @@ it("moves the upright row up when a higher cheering pose would touch it", async 
     opening,
     [
       { ...figure, y: 555 },
-      { ...figure, y: 500, shadow: { x: 0, y: 498, width: 105, height: 80 } },
+      { ...figure, y: 496, shadow: { x: 0, y: 496, width: 105, height: 80 } },
     ],
     pocket,
     (message) => warnings.push(message),
   );
   const at = controls["balance-readout"]!.position.y;
-  expect(at - 20).toBeGreaterThanOrEqual(451);
-  expect(at + 20).toBeLessThanOrEqual(492);
+  expect(at - 19).toBeGreaterThanOrEqual(451);
+  expect(at + 19).toBeLessThanOrEqual(490);
   expect(warnings).toEqual([]);
+});
+
+it("measures a raised arm only if it reaches the controls", async () => {
+  const root = await mkdtemp(join(tmpdir(), "make-game-arms-"));
+  try {
+    const list = await pictures(root);
+    const draw = async (
+      file: string,
+      width: number,
+      height: number,
+      art: string,
+    ) => {
+      await sharp(
+        Buffer.from(
+          `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${art}</svg>`,
+        ),
+      )
+        .png()
+        .toFile(join(root, file));
+    };
+    await draw(
+      "figure.png",
+      240,
+      90,
+      '<rect x="55" y="10" width="115" height="80" fill="white"/>',
+    );
+    await draw(
+      "cheering.png",
+      240,
+      90,
+      '<path d="M55 0H240V20H170V90H55Z" fill="white"/>',
+    );
+    await draw(
+      "right.png",
+      180,
+      80,
+      '<rect width="180" height="80" fill="white"/>',
+    );
+    const figure = {
+      id: "figure",
+      picture: "figure.png",
+      x: 0,
+      y: 360,
+      width: 240,
+      height: 90,
+      stands: "in front",
+    } as const;
+    list.landscape.pieces = [
+      figure,
+      {
+        id: "right",
+        picture: "right.png",
+        x: 620,
+        y: 370,
+        width: 180,
+        height: 80,
+        stands: "in front",
+      },
+    ];
+    list.landscape.winPose = {
+      insteadOf: "figure",
+      picture: "cheering.png",
+      x: 0,
+      y: 360,
+      width: 240,
+      height: 90,
+    };
+    list.portrait.pieces = [{ ...figure, y: 490 }];
+    list.portrait.winPose = { ...list.landscape.winPose, y: 490 };
+    await writeFile(join(root, "pictures.json"), JSON.stringify(list));
+    const warnings: string[] = [];
+    await makeGame(root, join(root, "game"), (message: string) =>
+      warnings.push(message),
+    );
+    expect(warnings).toEqual([]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("retries a busy rename when installing the new folder", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rename-busy-"));
+  const target = join(root, "game");
+  const actual = await vi.importActual<typeof FsPromises>("node:fs/promises");
+  try {
+    vi.mocked(rename).mockRejectedValueOnce(
+      Object.assign(new Error("busy"), { code: "EPERM" }),
+    );
+    await replaceTarget(target, sample, async (next) => {
+      await mkdir(next);
+      await writeFile(join(next, "game.json"), "new game");
+    });
+    expect(await readFile(join(target, "game.json"), "utf8")).toBe("new game");
+  } finally {
+    vi.mocked(rename).mockImplementation(actual.rename);
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 it("refuses wide readouts and separates the upright controls from each other and piece shadows", async () => {
@@ -858,7 +955,7 @@ it("refuses wide readouts and separates the upright controls from each other and
       [],
       pocket,
     ),
-  ).toThrow("landscape/controls/readouts: needs 38.00 more CSS px");
+  ).toThrow("landscape/controls/readouts: needs 34.00 more CSS px");
   expect(() =>
     placeControls(
       "portrait",
@@ -887,7 +984,7 @@ it.each([
     spin: 44,
     arrow: 44,
     gap: 2,
-    widths: [102, 47, 47],
+    widths: [98, 47, 47],
   },
   {
     name: "portrait",
@@ -960,7 +1057,7 @@ it.each([
         expect(go.position.x).toBeCloseTo(
           (safe.width + (width === 25 ? 31 : 0)) / 2,
         );
-      else expect(go.position.x).toBeCloseTo(467 + (width === 25 ? 15.5 : 0));
+      else expect(go.position.x).toBeCloseTo(465 + (width === 25 ? 15.5 : 0));
     }
   },
 );

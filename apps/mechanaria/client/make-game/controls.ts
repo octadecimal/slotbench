@@ -3,17 +3,24 @@ import type { Box, Size } from "./pictures.ts";
 import type { LayoutName } from "./reel-pictures.ts";
 
 export const readouts = ["balance", "bet", "win"] as const;
-export const readoutHeight = 40;
+export const readoutHeight = { landscape: 40, portrait: 38 } as const;
 export const readoutWidths = {
-  landscape: [102, 47, 47],
+  landscape: [98, 47, 47],
   portrait: [116, 60, 60],
 } as const;
+
+type Band = Pick<Box, "x" | "width">;
+interface Obstacle extends Box {
+  id: string;
+  shadow?: Box | undefined;
+  across?: (top: number, bottom: number) => Band | undefined;
+}
 
 export function placeControls(
   name: LayoutName,
   safe: Box,
   opening: Box,
-  pieces: readonly (Box & { id: string; shadow?: Box | undefined })[],
+  pieces: readonly Obstacle[],
   original: BuiltScene,
   warn: (message: string) => void = console.warn,
   size: Size = safe,
@@ -50,7 +57,7 @@ export function placeControls(
     (sum, [, width]) => sum + width,
     gap * (entries.length - 1),
   );
-  const rowHeight = (portrait ? readoutHeight : 44) / fit;
+  const rowHeight = (portrait ? readoutHeight.portrait : 44) / fit;
   const yBottom = safe.y + safe.height;
   const first = opening.y + opening.height;
   const last = yBottom - rowHeight - (portrait ? clearance + spin : 0);
@@ -73,7 +80,7 @@ export function placeControls(
   if (rowWidth > safe.width) fail("readouts", rowWidth - safe.width);
   if (last < first) fail("spin-button", first - last);
 
-  const blocked = pieces
+  const blocked: Obstacle[] = pieces
     .flatMap(({ id, shadow, ...piece }) =>
       shadow
         ? [
@@ -82,19 +89,25 @@ export function placeControls(
           ]
         : [{ ...piece, id }],
     )
-    .filter(({ width, height }) => width > 0 && height > 0)
-    .sort((a, b) => a.x - b.x);
+    .filter(({ width, height }) => width > 0 && height > 0);
   const center = safe.x + safe.width / 2;
   const right = safe.x + safe.width;
-  const overlaps = (piece: Box, top: number, height: number) =>
-    piece.y - clearance < top + height &&
-    piece.y + piece.height + clearance > top;
+  const bands = (y: number, height: number) => {
+    const top = y - clearance;
+    const bottom = y + height + clearance;
+    return blocked
+      .flatMap((piece) => {
+        if (piece.y >= bottom || piece.y + piece.height <= top) return [];
+        const span = piece.across ? piece.across(top, bottom) : piece;
+        return span ? [{ ...span, id: piece.id }] : [];
+      })
+      .sort((a, b) => a.x - b.x);
+  };
   function freeCenter(top: number, height: number, needed: number) {
     let left = safe.x;
     let best: number | undefined;
     let bestWidth = 0;
-    for (const piece of blocked) {
-      if (!overlaps(piece, top, height)) continue;
+    for (const piece of bands(top, height)) {
       if (piece.x - clearance >= right) break;
       const end = piece.x - clearance;
       if (end - left >= needed && end - left > bestWidth) {
@@ -127,10 +140,9 @@ export function placeControls(
     span: number,
   ) => {
     for (const id of new Set(
-      blocked
+      bands(top, height)
         .filter(
           (piece) =>
-            overlaps(piece, top, height) &&
             middle - span / 2 < piece.x + piece.width + clearance &&
             middle + span / 2 > piece.x - clearance,
         )

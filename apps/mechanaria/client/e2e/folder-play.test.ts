@@ -259,7 +259,7 @@ for (const viewport of [
           return 0.2126 * linear(0) + 0.7152 * linear(1) + 0.0722 * linear(2);
         };
         for (const [part, plateWidth] of [
-          ["balance", viewport.width === 640 ? 102 : 116],
+          ["balance", viewport.width === 640 ? 98 : 116],
           ["bet", viewport.width === 640 ? 47 : 60],
           ["win", viewport.width === 640 ? 47 : 60],
         ] as const) {

@@ -10,6 +10,7 @@ import {
   rmdir,
 } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 
 async function entry(path: string) {
@@ -49,6 +50,24 @@ const inventory = z.strictObject({
       ),
   ),
 });
+
+async function installFolder(staged: string, target: string) {
+  for (const wait of [100, 250, 500, 1000]) {
+    try {
+      await rename(staged, target);
+      return;
+    } catch (error) {
+      if (!(
+        error instanceof Error &&
+        "code" in error &&
+        ["EPERM", "EACCES", "EBUSY"].some((code) => code === error.code)
+      ))
+        throw error;
+      await delay(wait);
+    }
+  }
+  await rename(staged, target);
+}
 
 export async function replaceTarget(
   requested: string,
@@ -170,7 +189,7 @@ export async function replaceTarget(
         backup = true;
       }
       try {
-        await rename(next, target);
+        await installFolder(next, target);
       } catch (error) {
         if (backup) {
           try {

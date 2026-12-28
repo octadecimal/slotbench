@@ -345,7 +345,7 @@ async function writeGame(
       const size = {
         // Text gets two pixels of room at each side after the module's margin.
         width: 2 * (width + (part === "value" ? 8 : 0)),
-        height: part === "plate" ? 2 * readoutHeight : 40,
+        height: part === "plate" ? 2 * readoutHeight[layout] : 40,
       };
       if (part !== "plate") return slot(key, element, size);
       const file = `images/${key}.png`;
@@ -436,25 +436,47 @@ async function writeGame(
   }
   async function visibleBox(box: PictureBox) {
     const { data, width, height } = await read(box.picture);
-    let left = width,
-      top = height,
-      right = 0,
-      bottom = 0;
+    const rows: { left: number; right: number }[] = [];
+    const scaleX = box.width / width;
+    const scaleY = box.height / height;
+    let top = height;
+    let bottom = 0;
     for (let y = 0; y < height; y++) {
+      let left = width;
+      let right = 0;
       for (let x = 0; x < width; x++) {
         if (!data[4 * (y * width + x) + 3]) continue;
         left = Math.min(left, x);
-        top = Math.min(top, y);
         right = Math.max(right, x + 1);
+      }
+      rows.push({ left, right });
+      if (left < right) {
+        top = Math.min(top, y);
         bottom = Math.max(bottom, y + 1);
       }
     }
-    if (left >= right) return undefined;
+    if (top >= bottom) return undefined;
     return {
-      x: box.x + (left * box.width) / width,
-      y: box.y + (top * box.height) / height,
-      width: ((right - left) * box.width) / width,
-      height: ((bottom - top) * box.height) / height,
+      x: box.x,
+      y: box.y + top * scaleY,
+      width: box.width,
+      height: (bottom - top) * scaleY,
+      across(from: number, to: number) {
+        let left = width;
+        let right = 0;
+        for (
+          let y = Math.max(top, Math.floor((from - box.y) / scaleY));
+          y < Math.min(bottom, Math.ceil((to - box.y) / scaleY));
+          y++
+        ) {
+          const row = rows[y]!;
+          left = Math.min(left, row.left);
+          right = Math.max(right, row.right);
+        }
+        return left < right
+          ? { x: box.x + left * scaleX, width: (right - left) * scaleX }
+          : undefined;
+      },
     };
   }
   async function bind(
