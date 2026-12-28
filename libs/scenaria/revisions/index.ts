@@ -10,7 +10,7 @@ import { appendEvent, latestSequence, type Snapshot, type Transaction } from '..
 import { ownedProject, type Project } from '../projects/index.ts';
 import { getJob } from '../queue/index.ts';
 import {
-  applyEdit, Edit, EditCommand, Expected, initializeFromPieces as applyInitializeFromPieces, InitializeFromPieces,
+  applyEdit, Edit, EditCommand, editVariantIds, Expected, initializeFromPieces as applyInitializeFromPieces, InitializeFromPieces,
   initializeScene, InitializeScene, isWholeGameEdit, lastShown, LockError, SceneConflict,
   inverseFor, type FinishedSplits,
 } from '../scene/index.ts';
@@ -420,6 +420,23 @@ function validateMaskWrite(tx: Snapshot, projectId: string,
   throw new RevisionMissing();
 }
 
+function validatePieceArtwork(tx: Snapshot, project: Project, edit: Edit) {
+  if ((edit.type !== 'SetPiecePictures' && edit.type !== 'SetProp' && edit.type !== 'SetPieceEffects') || !edit.variants?.length) return;
+  const refs = new Set(editVariantIds(edit));
+  for (const variant of edit.variants) {
+    const referenced = refs.has(variant.id);
+    if (referenced && !tx.get('SELECT 1 FROM refinements WHERE project=? AND candidate=?', project.projectId, variant.id)) {
+      continue;
+    }
+    // Only the refinement's Apply path may introduce an unpublished candidate.
+    // Unselected companion records may return when brought back from history.
+    if (!tx.get(
+      `SELECT 1 FROM scene_revisions sr, json_each(sr.document, '$.variants') v
+       WHERE sr.scene=? AND v.value ->> '$.id'=? LIMIT 1`, project.sceneId, variant.id,
+    )) throw new RevisionMissing();
+  }
+}
+
 export function editScene(tx: Transaction, scope: Scope, input: EditCommand,
   authority: Authority = { actor: 'artist' }, options?: { wholeGame?: boolean; verifiedMaskId?: string }) {
   const project = owned(tx, scope);
@@ -449,6 +466,7 @@ export function editScene(tx: Transaction, scope: Scope, input: EditCommand,
   }
   const { scene, inverse } = checked(saved, () => applyEdit(saved, { ...command, expectedRevision: saved.revisionId },
     { actor, revisionId: randomUUID(), confirmation }), command.expectedRevision);
+  validatePieceArtwork(tx, project, edit);
   validateMaskWrite(tx, project.projectId, saved.grid.maskId, scene.grid.maskId, options?.verifiedMaskId);
   return commit(tx, project, scope, request, { scene, ...(actor === 'artist' && { inverse }), ...(rebased && { rebased }) },
     { ...attribution, commandId, changes: [{ target, edit }] });
@@ -506,7 +524,12 @@ function hasWholeGameParts(scene: BuiltScene) {
     || scene.looks?.length
     || scene.symbols !== undefined
     || scene.grid.symbolScale !== undefined
-    || scene.hierarchy.elements.some(e => e.kind === 'overlay'),
+    || scene.hierarchy.elements.some(e => {
+      if (e.kind === 'overlay' || ((e.kind === 'shadow' || e.kind === 'glow') && 'variantId' in e)) return true;
+      if (e.kind !== 'prop') return false;
+      const plain = scene.hierarchy.elements.filter(child => e.children.includes(child.id) && !('variantId' in child));
+      return !plain.some(child => child.kind === 'shadow') || !plain.some(child => child.kind === 'glow');
+    }),
   );
 }
 
@@ -517,7 +540,7 @@ export function compareRevision(tx: Snapshot, scope: Scope, revisionId: string, 
   if (!options?.wholeGame && (hasWholeGameParts(current) || hasWholeGameParts(target))) {
     return { current, target, changes: null };
   }
-  const changes = restorable(current, target, isDeepStrictEqual);
+  const changes = restorable(current, target, isDeepStrictEqual, options?.wholeGame === true);
   // Both documents are valid for viewing, even when they can't be restored.
   return {
     current,
@@ -540,7 +563,7 @@ export function restore(tx: Transaction, scope: Scope, input: z.infer<typeof Res
     throw new WholeGameDisabled('wholeGame is disabled');
   }
   const { scene, changes } = checked(current, () => {
-    const result = restoreScene(current, target, isDeepStrictEqual, commandId, randomUUID);
+    const result = restoreScene(current, target, isDeepStrictEqual, commandId, randomUUID, options?.wholeGame === true);
     if (!options?.wholeGame && result.changes.some(c => isWholeGameEdit(c.edit))) {
       throw new WholeGameDisabled('wholeGame is disabled');
     }
