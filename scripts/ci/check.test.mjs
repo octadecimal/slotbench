@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { browserShards, checkBrowser, checkJobs, checkPartJobs, partJobs, readRoute, checkScenariaBrowser, scenariaBrowserShards, skipExceptions } from './check.mjs';
+import { browserShards, checkBrowser, checkJobs, checkPartJobs, mechanariaParts, partJobs, readRoute, checkScenariaBrowser, scenariaBrowserShards, skipExceptions } from './check.mjs';
 import { browserParts } from './scenaria-browser-parts.mjs';
 import { emotiona, jobNames, jobPurposes, otherProjectsJob, productJobs, scenariaCompanionJobs, workspaceParts, workspaceTasks } from './route-table.mjs';
 
@@ -410,15 +410,29 @@ test('ci.yml runs, names and verifies exactly the browser shards that the guard 
 });
 
 test('ci.yml gives the check job the route, to confirm every part by its name', () => {
-  const step = jobBlock('check').split('      - name: Require every part of the workspace and browser jobs\n')[1].split('      - name: ')[0];
-  for (const job of ['workspace', 'workspace_trusted', 'browser', 'scenaria_browser']) assert.match(step, new RegExp(`outputs\\.route\\)\\.jobs\\.${job}\\b`));
+  const step = jobBlock('check').split('      - name: Require every part of the jobs that run in parts\n')[1].split('      - name: ')[0];
+  for (const job of ['workspace', 'workspace_trusted', 'browser', 'mechanaria', 'scenaria_browser']) assert.match(step, new RegExp(`outputs\\.route\\)\\.jobs\\.${job}\\b`));
   assert.match(step, /^          ROUTE: \$\{\{ needs\.hygiene\.outputs\.route \}\}$/m);
   assert.match(step, /jobs\?filter=all&per_page=100" \\\n            \| node scripts\/ci\/check\.mjs part-jobs$/m);
   const names = (jobs, options) => partJobs(routeOf(jobs, options));
   assert.deepEqual(names(['workspace'], { checksRust: false }), ['workspace (web)']);
   assert.deepEqual(names(['workspace_trusted']), ['workspace_trusted (rust-apps)', 'workspace_trusted (rust-libs)', 'workspace_trusted (web)']);
   assert.deepEqual(names(studio, { checksRust: false }), ['workspace (web)', ...Array.from({ length: browserShards }, (_, index) => `browser (${index + 1}/${browserShards})`)]);
+  assert.deepEqual(names(['mechanaria']), ['mechanaria (checks)', 'mechanaria (client)']);
   assert.deepEqual(names(['site']), []);
+});
+
+test('ci.yml runs each browser test of Mechanaria in one of its two parts', () => {
+  const job = jobBlock('mechanaria');
+  assert.ok(job.startsWith('    name: mechanaria (${{ matrix.part }})\n'));
+  assert.match(job, new RegExp(`^        part: \\[${mechanariaParts.join(', ')}\\]$`, 'm'));
+  const steps = job.split('\n      - ').filter((step) => /e2e/.test(step));
+  assert.equal(steps.length, 2);
+  const [others, client] = steps;
+  assert.match(others, /^        if: matrix\.part == 'checks'$/m);
+  assert.match(others, / nx run-many --projects="\$PROJECTS" --exclude=mechanaria-client --targets=e2e --parallel=1$/m);
+  assert.match(client, /^        if: matrix\.part == 'client' && contains\(fromJSON\(needs\.hygiene\.outputs\.route\)\.projects\.mechanaria, 'mechanaria-client'\)$/m);
+  assert.match(client, / nx run mechanaria-client:e2e$/m);
 });
 
 test('Scenaria requires a successful latest job for every browser shard', () => {

@@ -290,11 +290,18 @@ jobs:
         run: corepack pnpm exec nx run site:e2e
 
   # The Mechanaria engine: the affected libraries and apps, and the layout of all of them.
+  # The browser tests of the client draw every picture with the processor, so they have a
+  # runner of their own. The other part has the checks and the browser tests of the Studio.
   mechanaria:
+    name: mechanaria (${{ matrix.part }})
     needs: hygiene
     if: fromJSON(needs.hygiene.outputs.route).jobs.mechanaria
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [checks, client]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -308,20 +315,26 @@ jobs:
       - name: Install dependencies
         run: corepack pnpm install --frozen-lockfile
       - name: Check the layout of every library
+        if: matrix.part == 'checks'
         run: corepack pnpm exec nx run mechanaria-tools:layout
       - name: Check and build the affected projects
+        if: matrix.part == 'checks'
         env:
           PROJECTS: ${{ fromJSON(needs.hygiene.outputs.route).projects.mechanaria }}
         run: corepack pnpm check --projects="$PROJECTS"
-      - name: Install Chromium for the client's browser tests
+      - name: Install Chromium for the browser tests
         working-directory: apps/mechanaria/client
         timeout-minutes: 4
         run: bash "$GITHUB_WORKSPACE/scripts/ci/install-playwright.sh" --only-shell chromium
       # One app at a time: some of these tests check timing, and two apps' browsers would share the processor.
-      - name: Test the apps in a browser
+      - name: Test every app but the client in a browser
+        if: matrix.part == 'checks'
         env:
           PROJECTS: ${{ fromJSON(needs.hygiene.outputs.route).projects.mechanaria }}
-        run: corepack pnpm exec nx run-many --projects="$PROJECTS" --targets=e2e --parallel=1
+        run: corepack pnpm exec nx run-many --projects="$PROJECTS" --exclude=mechanaria-client --targets=e2e --parallel=1
+      - name: Test the client in a browser
+        if: matrix.part == 'client' && contains(fromJSON(needs.hygiene.outputs.route).projects.mechanaria, 'mechanaria-client')
+        run: corepack pnpm exec nx run mechanaria-client:e2e
 
   # Scenaria: its checks, its browser tests, and the release of the build that they tested.
   scenaria:
@@ -780,11 +793,12 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: node scripts/ci/check.mjs jobs
-      - name: Require every part of the workspace and browser jobs
+      - name: Require every part of the jobs that run in parts
         if: >-
           fromJSON(needs.hygiene.outputs.route).jobs.workspace ||
           fromJSON(needs.hygiene.outputs.route).jobs.workspace_trusted ||
           fromJSON(needs.hygiene.outputs.route).jobs.browser ||
+          fromJSON(needs.hygiene.outputs.route).jobs.mechanaria ||
           fromJSON(needs.hygiene.outputs.route).jobs.scenaria_browser
         shell: bash
         env:
