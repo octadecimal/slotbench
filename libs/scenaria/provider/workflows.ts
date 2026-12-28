@@ -469,6 +469,10 @@ export function prepareConcept(raw: unknown, prefix: string) {
   if (!entry) {
     throw new ProviderError('unavailable', 'Recorded workflow unavailable. Choose latest explicitly to upgrade.');
   }
+  if (workflow.id === latest.id && workflow.version === 'v2'
+    && (operation.dimensions.width !== conceptGuideSpec.width || operation.dimensions.height !== conceptGuideSpec.height)) {
+    throw new ProviderError('failed', `Guided concept workflow requires ${conceptGuideSpec.width}x${conceptGuideSpec.height} dimensions`);
+  }
   const record = ConceptProvenance.safeParse({
     requestId, workflow, provider: 'comfyui', model: entry.model, settings: entry.settings,
     seed: seed ?? randomInt(2 ** 32), prompt: operation.prompt, instructions: operation.instructions,

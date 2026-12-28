@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import type { z } from 'zod';
+import { z } from 'zod';
 import {
   artworkStore, DamagedFile, findArtwork, getArtwork, hasFile, type Artwork,
 } from '../artwork/index.ts';
@@ -11,7 +11,7 @@ import {
 import { appendChat, MissingReference, publishResult, readJob, requestMessage, submitJob } from '../jobs/index.ts';
 import { appendEvent, type Migration, type openDatabase, type Snapshot, type Transaction } from '../persistence/src/index.ts';
 import { createProject, ownedProject, Project, RequestConflict } from '../projects/index.ts';
-import { guidedConceptWorkflow, selectConceptWorkflow } from '../provider/workflows.ts';
+import { conceptGuideSpec, guidedConceptWorkflow, selectConceptWorkflow } from '../provider/workflows.ts';
 import { shownSplit } from '../scene/index.ts';
 import { isSplitPlan, startProgress } from '../splits/index.ts';
 import { currentClaim, enqueueCompleted, getJob, InvalidTransition, jobByRequest, projectJobs, type Job } from '../queue/index.ts';
@@ -40,6 +40,12 @@ export const conceptMigrations: readonly Migration[] = [{
 
 export function submitConcept(tx: Transaction, project: string, input: z.infer<typeof SubmitJob>, initial = false, guided = false) {
   const { requestId, payload } = input;
+  if (guided && (payload.dimensions.width !== conceptGuideSpec.width || payload.dimensions.height !== conceptGuideSpec.height)) {
+    throw new z.ZodError([{
+      code: 'custom', path: ['payload', 'dimensions'],
+      message: `Guided concepts require ${conceptGuideSpec.width}x${conceptGuideSpec.height} dimensions`,
+    }]);
+  }
   if (tx.get('SELECT 1 FROM concept_approvals WHERE project = ? AND request = ?', project, requestId)) {
     throw new InvalidTransition();
   }

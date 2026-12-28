@@ -22,6 +22,8 @@ export type SplitState = {
   before?: Rgba | undefined;
   /** Accumulated unblurred masks of named objects removed in Combined when a separate board is in Foreground. */
   taken?: Uint8Array | undefined;
+  /** Whether the split stage returned a reel board in Foreground (computed with the concept's colors). */
+  hasBoard?: boolean | undefined;
   split: Split;
   /** Where the symbols may show. */
   reel?: Uint8Array | undefined;
@@ -45,8 +47,9 @@ export function planStages(method: SplitMethod, words: StageWords): StageRequest
 }
 
 /** What is left to do after the first of the planned stages gave `state`. Nothing means that the layers can be assembled. */
-export function stagesLeft([finished, ...later]: readonly StageRequest[], { split }: SplitState) {
-  const filled = finished?.stage === 'split' && !hasForegroundBoard(split) ? filledSides(split.foreground) : [];
+export function stagesLeft([finished, ...later]: readonly StageRequest[], { split, hasBoard }: SplitState) {
+  const board = hasBoard ?? hasForegroundBoard(split);
+  const filled = finished?.stage === 'split' && !board ? filledSides(split.foreground) : [];
   return later.filter(({ stage, side }) => stage === 'frame' ? !split.frame : !side || !filled.includes(side));
 }
 
@@ -91,14 +94,15 @@ export async function applyStage(state: SplitState, { stage, side }: Pick<StageR
   switch (stage) {
     case 'split': {
       const { width, height } = first;
-      const { split: assigned } = assignLayers(pictures.map(({ pixels }) => pixels), { width, height },
-        await fitConcept(concept, size, { width, height }));
-      return splitState(assigned, concept, size, older);
+      const fitted = await fitConcept(concept, size, { width, height });
+      const { split: assigned } = assignLayers(pictures.map(({ pixels }) => pixels), { width, height }, fitted);
+      const next = splitState(assigned, concept, size, older);
+      return { ...next, hasBoard: hasForegroundBoard(next.split, fitted) };
     }
     case 'objects': {
       if (!state.gone) {
         if (!side) throw new RangeError('Expected the side of the object');
-        const trackBoard = state.taken !== undefined || hasForegroundBoard(split);
+        const trackBoard = state.taken !== undefined || state.hasBoard || hasForegroundBoard(split, concept);
         const { split: left, taken: mask } = removeLeftoverWithMask(size, split, concept, first.pixels, side, trackBoard);
         if (left === split) return state;
         const taken = mask

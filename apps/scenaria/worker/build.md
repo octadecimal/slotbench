@@ -65,12 +65,13 @@ again.
 - **Scenery in the opening.** Once the reel area is known, `clearOpening` moves
   solid pieces of the Foreground that lie wholly inside it to the background, where
   they can't cut the symbols. When a split returns a reel board in Foreground
-  (covering at least 65% of the untaken opening and at least half of each side of
-  it), `clearOpening` moves the board's pixels inside the opening and any thin
-  outer board sliver behind the reels while keeping non-board art outside the
-  opening and unblurred removed-object overlaps (excluding soft board illumination)
-  in Foreground. In One pass, where no removal ran, overlapping side-piece pixels
-  inside the opening move with the board while non-board art outside stays in
+  (whole, shifted, disconnected into columns or cells, or asymmetric, spanning
+  most of the available opening after protecting outside artwork and removed
+  objects), `clearOpening` moves only the board's pixels inside the opening and
+  any attached board sliver behind the reels while keeping non-board art outside
+  the opening, overlapping objects continuing from outside the opening (in both
+  One pass and Combined), and unblurred removed-object overlaps (including
+  low-contrast overlaps, while clearing adjacent soft board illumination) in
   Foreground. Splits without such a board behave identically to before: what
   reaches over the edge stays, however little, and so does what fills a side
   where a named object stands or what a removal took off. A named object that

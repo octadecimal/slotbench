@@ -18,6 +18,11 @@ export function conceptHandler(db: ReturnType<typeof openDatabase>, artworkRoot:
     input(job) {
       const operation = ConceptRequest.parse(job.payload);
       const workflow = db.read(tx => conceptWorkflow(tx, job.id));
+      if (workflow.version === 'v2'
+        && (operation.dimensions.width !== conceptGuideSpec.width || operation.dimensions.height !== conceptGuideSpec.height)) {
+        return { local: () => Promise.resolve({ kind: 'blocked', reason: 'invalid_artwork',
+          message: `Guided concepts require ${conceptGuideSpec.width} by ${conceptGuideSpec.height} dimensions.` }) };
+      }
       return { workflow, operation: { ...operation, instructions: conceptInstructions(workflow) } };
     },
     async prepare(job, { dimensions: source, png, provenance }) {

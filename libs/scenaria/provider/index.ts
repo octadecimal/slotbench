@@ -21,11 +21,10 @@ export {
 } from './workflows.ts';
 
 export async function conceptGuidePng(guide: ConceptGuideSpec = conceptGuideSpec, dimensions?: Dimensions) {
-  const image = sharp(Buffer.from(conceptGuideSvg(guide)));
   if (dimensions && (dimensions.width !== guide.width || dimensions.height !== guide.height)) {
-    image.resize({ ...dimensions, fit: 'fill' });
+    throw new ProviderError('failed', `Concept guide requires ${guide.width}x${guide.height} dimensions`);
   }
-  return image.png().toBuffer();
+  return sharp(Buffer.from(conceptGuideSvg(guide))).png().toBuffer();
 }
 
 const jsonLimit = 512 * 1024;

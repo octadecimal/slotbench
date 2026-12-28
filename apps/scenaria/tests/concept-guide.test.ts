@@ -105,6 +105,22 @@ void test('flux-concept/v2 runs without redesign permission, uploads exact 1152x
   assert.deepEqual(missingNames(v2, deps.missingFiles), [controlNet]);
   assert.match(missingSentence(missingNames(v2, deps.missingFiles)), /flux1-dev-controlnet-union-pro-2\.0\.safetensors/);
 
+  // Fixed v2 dimensions (1152x672) are enforced before any guide upload or dispatch.
+  await assert.rejects(
+    conceptGuidePng(undefined, { width: 512, height: 512 }),
+    error => error instanceof Error && /1152x672/.test(error.message),
+  );
+  await assert.rejects(
+    provider.runWithProvenance({
+      requestId: 'guided-bad-size',
+      workflow: v2,
+      seed: 102,
+      operation: { kind: 'concept', dimensions: { width: 512, height: 512 }, prompt: payload.prompt, instructions: expectedV2Words, references: [] },
+    }, new AbortController().signal),
+    error => error instanceof Error && /1152x672/.test(error.message),
+  );
+  assert.equal(uploads.length, 0, 'mismatched v2 dimensions must not upload a guide');
+
   fake.files.set('controlnet', [controlNet]);
   const { result, provenance } = await provider.runWithProvenance({
     requestId: 'guided-run',
@@ -194,6 +210,17 @@ void test('local and hosted APIs default to v1, opt into v2 independently, prese
 
   const startedV2 = StartedConcept.parse((await reqGuided('/concepts', { requestId: 'local-optin-v2', payload })).json());
   assert.deepEqual(localDb.read(tx => conceptWorkflow(tx, startedV2.job.id)), v2);
+  // Guided API rejects non-1152x672 concept dimensions with 400 (no project or job created).
+  const badSizeRes = await reqGuided('/concepts', {
+    requestId: 'local-optin-bad-size',
+    payload: { ...payload, dimensions: { width: 512, height: 512 } },
+  });
+  assert.equal(badSizeRes.statusCode, 400);
+  const badVarRes = await reqGuided('/projects/' + startedV2.project.projectId + '/jobs', {
+    requestId: 'local-optin-var-bad-size',
+    payload: { ...payload, dimensions: { width: 512, height: 512 } },
+  });
+  assert.equal(badVarRes.statusCode, 400);
   const varV2 = JobView.parse((await reqGuided('/projects/' + startedV2.project.projectId + '/jobs', {
     requestId: 'local-optin-var-v2', payload,
   })).json());
@@ -395,6 +422,21 @@ void test('interrupted v1 and v2 jobs keep their pinned versions on retry, missi
   const unkSnap = JobSnapshot.parse((await f.request('/projects/' + startedV1.project.projectId + '/jobs')).json());
   assert.equal(unkSnap.jobs.find(j => j.id === unkJob.id)?.state, 'blocked');
   assert.equal(unkSnap.chat.entries.find(e => e.jobId === unkJob.id && e.message.kind === 'summary'), undefined);
+
+  // Worker blocks a queued v2 job with non-1152x672 dimensions before dispatch (0 uploads) and posts reason in chat.
+  const badSizeJob = JobView.parse((await f.request('/projects/' + startedV1.project.projectId + '/jobs', {
+    requestId: 'worker-v2-bad-size',
+    payload: { ...payload, dimensions: { width: 512, height: 512 } },
+  })).json());
+  f.worker.write(tx => tx.run('UPDATE concept_requests SET workflow = ? WHERE job = ?', JSON.stringify(v2), badSizeJob.id));
+  const uploadsBefore = s4.uploads.length;
+  await runTurn(f.worker, createComfyProvider(s4.origin), conceptHandler(f.worker, f.artworkRoot));
+  assert.equal(s4.uploads.length, uploadsBefore, 'worker must not upload a guide for non-1152x672 v2 job');
+  const badSnap = JobSnapshot.parse((await f.request('/projects/' + startedV1.project.projectId + '/jobs')).json());
+  assert.equal(badSnap.jobs.find(j => j.id === badSizeJob.id)?.state, 'blocked');
+  const badSummary = badSnap.chat.entries.find(e => e.jobId === badSizeJob.id && e.message.kind === 'summary');
+  assert.ok(badSummary && badSummary.message.kind === 'summary');
+  assert.match(badSummary.message.text, /1152 by 672/);
 });
 
 void test('server entry points wire SCENARIA_GUIDED_CONCEPTS and SCENARIA_DEV_GUIDED_CONCEPTS off by default', () => {
@@ -501,7 +543,7 @@ void test('disconnected, shifted, 5-column, 15-cell, and asymmetric boards (incl
       { ...full, pixels: tc.withFrame ? frameLayer : emptyLayer },
       { ...full, pixels: fgLayer },
     ]);
-    assert.equal(hasForegroundBoard(state.split), true, tc.name + ': board must be detected');
+    assert.equal(hasForegroundBoard(state.split, concept), true, tc.name + ': board must be detected');
     planned = stagesLeft(planned, state);
     assert.deepEqual(planned.filter(s => s.stage === 'objects').map(s => s.side), ['left', 'right'], tc.name + ': must keep both side removals');
     if (!tc.fullLoop) continue;
@@ -545,7 +587,7 @@ void test('disconnected, shifted, 5-column, 15-cell, and asymmetric boards (incl
   asymState = await applyStage(asymState, asymPlan[0]!, asymConcept, full, [
     { ...full, pixels: asymConcept }, { ...full, pixels: bg }, { ...full, pixels: frameLayer }, { ...full, pixels: asymFg },
   ]);
-  assert.equal(hasForegroundBoard(asymState.split), true, 'asymmetric overlap: board must be detected');
+  assert.equal(hasForegroundBoard(asymState.split, asymConcept), true, 'asymmetric overlap: board must be detected');
   asymPlan = stagesLeft(asymPlan, asymState);
   assert.deepEqual(asymPlan.filter(s => s.stage === 'objects').map(s => s.side), ['left', 'right']);
   asymState = await applyStage(asymState, asymPlan[0]!, asymConcept, full, [{ ...full, pixels: asymNoLeft }]);
@@ -719,7 +761,7 @@ void test('One pass clears board and 6px board ring while keeping side and top n
   fillRect(fgLayer, size.width, topCrest, [200, 60, 190]);
 
   const { split } = assignLayers([c1, bg, frameLayer, fgLayer], size, c1);
-  assert.equal(hasForegroundBoard(split), true);
+  assert.equal(hasForegroundBoard(split, c1), true);
   const afterReels = await applyStage({ bare: bg, split }, { stage: 'reels' }, c1, size, [reelPic]);
   const { layers } = assembleLayers(afterReels, c1, size);
   assert.equal(layers.foreground[(80 * size.width + 120) * 4 + 3], 0, 'board center behind reels');
@@ -745,8 +787,161 @@ void test('One pass clears board and 6px board ring while keeping side and top n
   const normalState = await applyStage(startState(c1, size), normalPlan[0]!, c1, size, [
     { ...size, pixels: c1 }, { ...size, pixels: bg }, { ...size, pixels: frameLayer }, { ...size, pixels: normalFg },
   ]);
-  assert.equal(hasForegroundBoard(normalState.split), false);
+  assert.equal(hasForegroundBoard(normalState.split, c1), false);
   const remaining = stagesLeft(normalPlan, normalState);
   assert.deepEqual(remaining.filter(s => s.stage === 'objects'), [], 'non-board split with filled sides still skips removals');
   assert.equal(normalState.taken, undefined, 'non-board split records no taken mask');
+});
+
+void test('non-guided splits keep side objects and hanging ornaments, One pass/ineffective/low-contrast overlaps and nearby ornaments stay whole, and 15-cell/asymmetric boards clear', async () => {
+  const size = { width: 240, height: 160 };
+  const opening: readonly [number, number, number, number] = [48, 28, 192, 132];
+  const frameBox: readonly [number, number, number, number] = [36, 16, 204, 144];
+  const reel = new Uint8Array(size.width * size.height);
+  for (let y = opening[1]; y < opening[3]; y++) for (let x = opening[0]; x < opening[2]; x++) reel[y * size.width + x] = 255;
+  const reelPic = { ...size, pixels: reel.reduce((rgba, v, i) => { rgba.fill(v, i * 4, i * 4 + 4); return rgba; }, new Uint8Array(reel.length * 4)) };
+  const countSolid = (mask: Uint8Array, [x0, y0, x1, y1]: readonly [number, number, number, number]) => {
+    let n = 0;
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (mask[y * size.width + x]! >= 128) n++;
+    return n;
+  };
+  const bg = new Uint8Array(size.width * size.height * 4);
+  fillRect(bg, size.width, [0, 0, 240, 160], [60, 60, 60]);
+  const frameCov = new Uint8Array(size.width * size.height);
+  for (let y = frameBox[1]; y < frameBox[3]; y++) for (let x = frameBox[0]; x < frameBox[2]; x++) frameCov[y * size.width + x] = 255;
+  for (let y = opening[1]; y < opening[3]; y++) for (let x = opening[0]; x < opening[2]; x++) frameCov[y * size.width + x] = 0;
+  const frameFill = bg.slice();
+  fillRect(frameFill, size.width, frameBox, [150, 150, 150]);
+  const frame = { coverage: { ...size, pixels: frameCov }, fill: { ...size, pixels: frameFill } };
+  const prompt = 'A lantern garden with a wood frame, a lantern on the left and a statue on the right.';
+  const words = { ...removalWords(readDirection(prompt)), concept: prompt };
+
+  // 1a. Non-guided split: two side objects (20,520 px) reaching into the opening with NO board.
+  {
+    const left: readonly [number, number, number, number] = [10, 32, 118, 127];
+    const right: readonly [number, number, number, number] = [122, 32, 230, 127];
+    const concept = bg.slice();
+    fillRect(concept, size.width, frameBox, [150, 150, 150]);
+    fillRect(concept, size.width, opening, [60, 60, 60]);
+    fillRect(concept, size.width, left, [220, 120, 40]);
+    fillRect(concept, size.width, right, [40, 180, 220]);
+    const fg = new Uint8Array(size.width * size.height);
+    for (const b of [left, right]) for (let y = b[1]; y < b[3]; y++) for (let x = b[0]; x < b[2]; x++) fg[y * size.width + x] = 255;
+    const split = { foreground: { ...size, pixels: fg }, background: { ...size, pixels: bg }, frame };
+    assert.equal(hasForegroundBoard(split), false, 'two side objects without board must not classify as board (1-arg)');
+    assert.equal(hasForegroundBoard(split, concept), false, 'two side objects without board must not classify as board (2-arg)');
+    const planned = planStages('combined', words);
+    const leftStages = stagesLeft(planned, { bare: bg, split, hasBoard: false });
+    assert.deepEqual(leftStages.filter(s => s.stage === 'objects'), [], 'two side objects without board schedule zero removals');
+    const cleared = clearOpening(split, concept, size, reel);
+    assert.equal(cleared, split, 'non-board split returns same reference');
+    assert.equal(countSolid(cleared.foreground.pixels, [0, 0, 240, 160]), 20520);
+  }
+
+  // 1b. Non-guided split: hanging ornament (9,888 px inside opening) with NO board.
+  {
+    const orn: readonly [number, number, number, number] = [68, 4, 171, 124];
+    const concept = bg.slice();
+    fillRect(concept, size.width, frameBox, [150, 150, 150]);
+    fillRect(concept, size.width, opening, [60, 60, 60]);
+    fillRect(concept, size.width, orn, [210, 170, 60]);
+    const fg = new Uint8Array(size.width * size.height);
+    for (let y = orn[1]; y < orn[3]; y++) for (let x = orn[0]; x < orn[2]; x++) fg[y * size.width + x] = 255;
+    const split = { foreground: { ...size, pixels: fg }, background: { ...size, pixels: bg }, frame };
+    assert.equal(hasForegroundBoard(split), false, 'hanging ornament without board must not classify as board (1-arg)');
+    assert.equal(hasForegroundBoard(split, concept), false, 'hanging ornament without board must not classify as board (2-arg)');
+    const cleared = clearOpening(split, concept, size, reel);
+    assert.equal(cleared, split);
+    assert.equal(countSolid(cleared.foreground.pixels, opening), 9888);
+  }
+
+  // 2a, 2b, 2d. One pass AND Combined with ineffective removals: board + 1,488px overlapping side objects + separate 150px ornament right outside opening.
+  {
+    const left: readonly [number, number, number, number] = [8, 70, 60, 145];
+    const right: readonly [number, number, number, number] = [180, 70, 232, 145];
+    const nearOrn: readonly [number, number, number, number] = [105, 22, 135, 27]; // 30x5 = 150 px, 1px above opening
+    const concept = bg.slice();
+    fillRect(concept, size.width, frameBox, [150, 150, 150]);
+    fillRect(concept, size.width, opening, [30, 30, 30]);
+    fillRect(concept, size.width, left, [220, 120, 40]);
+    fillRect(concept, size.width, right, [40, 180, 220]);
+    fillRect(concept, size.width, nearOrn, [200, 60, 190]);
+    const fg = new Uint8Array(size.width * size.height);
+    for (const b of [opening, left, right, nearOrn]) for (let y = b[1]; y < b[3]; y++) for (let x = b[0]; x < b[2]; x++) fg[y * size.width + x] = 255;
+    const split = { foreground: { ...size, pixels: fg }, background: { ...size, pixels: bg }, frame };
+    assert.equal(hasForegroundBoard(split, concept), true);
+
+    // One pass: no removals run at all.
+    const onePass = await applyStage({ bare: bg, split, hasBoard: true }, { stage: 'reels' }, concept, size, [reelPic]);
+    const overlapOnePass = countSolid(onePass.split.foreground.pixels, [48, 70, 60, 132])
+      + countSolid(onePass.split.foreground.pixels, [180, 70, 192, 132]);
+    assert.equal(overlapOnePass, 1488, 'One pass keeps all 1,488 overlapping side-object pixels');
+    assert.equal(countSolid(onePass.split.foreground.pixels, nearOrn), 150, 'separate 150px ornament immediately outside opening preserved');
+    assert.equal(onePass.split.foreground.pixels[80 * size.width + 120], 0, 'board center cleared behind reels');
+
+    // Combined with ineffective removals (edits return concept unchanged).
+    let st = await applyStage({ bare: bg, split, hasBoard: true }, { stage: 'objects', side: 'left' }, concept, size, [{ ...size, pixels: concept }]);
+    st = await applyStage(st, { stage: 'objects', side: 'right' }, concept, size, [{ ...size, pixels: concept }]);
+    st = await applyStage(st, { stage: 'reels' }, concept, size, [reelPic]);
+    const overlapIneff = countSolid(st.split.foreground.pixels, [48, 70, 60, 132])
+      + countSolid(st.split.foreground.pixels, [180, 70, 192, 132]);
+    assert.equal(overlapIneff, 1488, 'Combined with ineffective removals keeps all 1,488 overlapping side-object pixels');
+    assert.equal(countSolid(st.split.foreground.pixels, nearOrn), 150);
+  }
+
+  // 2c. Combined with successful removal of low-contrast overlapping object ([45,55,65] on dark board [25,35,45], Lab < 25).
+  {
+    const left: readonly [number, number, number, number] = [8, 70, 60, 145];
+    const concept = bg.slice();
+    fillRect(concept, size.width, frameBox, [150, 150, 150]);
+    fillRect(concept, size.width, opening, [25, 35, 45]);
+    fillRect(concept, size.width, left, [45, 55, 65]);
+    const edited = bg.slice();
+    fillRect(edited, size.width, frameBox, [150, 150, 150]);
+    fillRect(edited, size.width, opening, [25, 35, 45]);
+    const fg = new Uint8Array(size.width * size.height);
+    for (let y = opening[1]; y < opening[3]; y++) for (let x = opening[0]; x < opening[2]; x++) fg[y * size.width + x] = 255;
+    const split = { foreground: { ...size, pixels: fg }, background: { ...size, pixels: bg }, frame };
+    let st = await applyStage({ bare: bg, split, hasBoard: true }, { stage: 'objects', side: 'left' }, concept, size, [{ ...size, pixels: edited }]);
+    st = await applyStage(st, { stage: 'reels' }, concept, size, [reelPic]);
+    assert.equal(countSolid(st.split.foreground.pixels, [48, 70, 60, 132]), 744, 'low-contrast object keeps all 744 overlapping pixels');
+    assert.equal(st.split.foreground.pixels[80 * size.width + 120], 0, 'board center cleared behind reels');
+  }
+
+  // 3a. Fifteen 23x28 disconnected cells in 144x104 opening (9,660 px = 64.5%).
+  {
+    const concept = bg.slice();
+    fillRect(concept, size.width, frameBox, [150, 150, 150]);
+    fillRect(concept, size.width, opening, [30, 30, 30]);
+    const fg = new Uint8Array(size.width * size.height);
+    for (let r = 0; r < 3; r++) for (let c = 0; c < 5; c++) {
+      const x0 = 48 + Math.round(c * (144 - 23) / 4), y0 = 28 + Math.round(r * (104 - 28) / 2);
+      for (let y = y0; y < y0 + 28; y++) for (let x = x0; x < x0 + 23; x++) fg[y * size.width + x] = 255;
+    }
+    assert.equal(countSolid(fg, opening), 9660);
+    const split = { foreground: { ...size, pixels: fg }, background: { ...size, pixels: bg }, frame };
+    assert.equal(hasForegroundBoard(split), true, '15x(23x28) cells detected as board');
+    const leftStages = stagesLeft(planStages('combined', words), { bare: bg, split });
+    assert.deepEqual(leftStages.filter(s => s.stage === 'objects').map(s => s.side), ['left', 'right']);
+    const cleared = clearOpening(split, concept, size, reel);
+    assert.equal(countSolid(cleared.foreground.pixels, opening), 0, 'all 9,660 board pixels cleared');
+  }
+
+  // 3b. Asymmetric two-piece board (10,920 px = 72.9%, skewed < 50% on left half).
+  {
+    const concept = bg.slice();
+    fillRect(concept, size.width, frameBox, [150, 150, 150]);
+    fillRect(concept, size.width, opening, [30, 30, 30]);
+    const fg = new Uint8Array(size.width * size.height);
+    for (const b of [[48, 28, 83, 132], [122, 28, 192, 132]] as const) {
+      for (let y = b[1]; y < b[3]; y++) for (let x = b[0]; x < b[2]; x++) fg[y * size.width + x] = 255;
+    }
+    assert.equal(countSolid(fg, opening), 10920);
+    const split = { foreground: { ...size, pixels: fg }, background: { ...size, pixels: bg }, frame };
+    assert.equal(hasForegroundBoard(split), true, 'asymmetric two-piece board detected');
+    const leftStages = stagesLeft(planStages('combined', words), { bare: bg, split });
+    assert.deepEqual(leftStages.filter(s => s.stage === 'objects').map(s => s.side), ['left', 'right']);
+    const cleared = clearOpening(split, concept, size, reel);
+    assert.equal(countSolid(cleared.foreground.pixels, opening), 0, 'all 10,920 board pixels cleared');
+  }
 });
