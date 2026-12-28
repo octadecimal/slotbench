@@ -29,7 +29,7 @@ type Database = ReturnType<typeof openDatabase>;
 const FillStep = z.strictObject({ workflow: Workflow, operation: InpaintOperation });
 
 /** A result that changes less of the marked area than this isn't worth comparing. */
-const unchanged = .05;
+export const unchanged = .05;
 
 const isActive = (tx: Snapshot, job: Job) => !!job.claim && !!currentClaim(tx, { ...job, claim: job.claim });
 

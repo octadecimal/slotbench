@@ -9,6 +9,7 @@ import { layerProvider, type JobLayerResolver } from './layer-provider.ts';
 import { splitHandler, splitResolver } from './split-build.ts';
 import { fillResolver, repairHandler } from './split-repair.ts';
 import { refinementHandler, refinementResolver } from './refinements.ts';
+import { stepResolver, triesHandler } from './tries.ts';
 import type { Handler } from './runner.ts';
 
 type Database = ReturnType<typeof openDatabase>;
@@ -27,10 +28,12 @@ export function creativeWorker(db: Database, root: string, {
   const split = splitHandler(db, root, currentSplit, splits);
   const repair = repairHandler(db, root, splits);
   const refine = refinementHandler(db, root, localRedesign, trial, localMaterialRouting);
+  const tries = triesHandler(db, root, wholeGame);
   const resolveBuild = buildResolver(db, root, currentApproval);
   const resolveSplit = splitResolver(db, root, currentSplit);
   const resolveFill = fillResolver(db, root);
   const resolveRefinement = refinementResolver(db, root);
+  const resolveStep = stepResolver(db, root, wholeGame);
 
   function handlerFor(job: Job) {
     if (job.comparisonId) return refine;
@@ -42,6 +45,7 @@ export function creativeWorker(db: Database, root: string, {
       case 'repairSplit': return repair;
       case 'refine':
       case 'retryElement': return refine;
+      case 'step': return tries;
     }
   }
 
@@ -49,6 +53,7 @@ export function creativeWorker(db: Database, root: string, {
     input: job => handlerFor(job).input(job),
     prepare: (job, result) => handlerFor(job).prepare(job, result),
     refused: job => handlerFor(job).refused?.(job),
+    maxStepRetries: job => handlerFor(job).maxStepRetries?.(job) ?? 2,
     canPublish: (tx, job, step) => handlerFor(job).canPublish(tx, job, step),
     publish: (tx, job, step) => handlerFor(job).publish(tx, job, step),
     stopped: (tx, job, now, reason, message) => handlerFor(job).stopped?.(tx, job, now, reason, message),
@@ -57,7 +62,10 @@ export function creativeWorker(db: Database, root: string, {
   const resolve: JobLayerResolver = (job, operation, signal) => {
     const payload = JobPayload.parse(job.payload);
     const resolver = payload.kind === 'splitAgain' || (payload.kind === 'build' && payload.method) ? resolveSplit
-      : payload.kind === 'build' ? resolveBuild : payload.kind === 'repairSplit' ? resolveFill : resolveRefinement;
+      : payload.kind === 'build' ? resolveBuild
+      : payload.kind === 'repairSplit' ? resolveFill
+      : payload.kind === 'step' ? resolveStep
+      : resolveRefinement;
     return resolver(job, operation, signal);
   };
 

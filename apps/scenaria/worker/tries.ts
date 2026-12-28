@@ -1,0 +1,292 @@
+import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual as equal } from 'node:util';
+import sharp from 'sharp';
+import { z } from 'zod';
+import { Artwork, artworkStore, DamagedFile, findArtwork, UnknownFile } from '../../../libs/scenaria/artwork/index.ts';
+import { StepJob, type Dimensions, type OperationResult, type Region } from '../../../libs/scenaria/contracts/index.ts';
+import { publishResult } from '../../../libs/scenaria/jobs/index.ts';
+import type { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
+import { ProviderError } from '../../../libs/scenaria/provider/index.ts';
+import { InvalidLayerArtwork } from '../../../libs/scenaria/provider/layers.ts';
+import { isDesignProcessing } from '../../../libs/scenaria/provider/design.ts';
+import { lookupConceptLayerStage, lookupLayer } from '../../../libs/scenaria/provider/workflows.ts';
+import { currentClaim, type Job } from '../../../libs/scenaria/queue/index.ts';
+import { firstStepJobId, measureTry, parseTriesCheckpoint, trySeed } from '../../../libs/scenaria/tries/index.ts';
+import { readImage } from './build-art.ts';
+import { advance, publishStep, type BuildStep } from './build-step.ts';
+import type { JobLayerResolver } from './layer-provider.ts';
+import type { Handler } from './runner.ts';
+
+type Database = ReturnType<typeof openDatabase>;
+
+async function stripMetadata(result: OperationResult): Promise<Buffer> {
+  if (result.png) {
+    return sharp(result.png, { ignoreIcc: true }).png().toBuffer();
+  }
+  return sharp(result.rgba, {
+    raw: { width: result.dimensions.width, height: result.dimensions.height, channels: 4 },
+  }).png().toBuffer();
+}
+
+function holds(room: Region, crop: Region) {
+  return crop.x >= room.x && crop.y >= room.y && crop.x + crop.width <= room.x + room.width
+    && crop.y + crop.height <= room.y + room.height;
+}
+
+async function extractMaskAlpha(
+  store: ReturnType<typeof artworkStore>,
+  project: string,
+  maskId: string,
+  source: Dimensions,
+  region: Region,
+  output: Dimensions,
+) {
+  const { bytes, width, height } = await store.read(project, maskId);
+  let image = sharp(bytes);
+  if (width === source.width && height === source.height && (width !== output.width || height !== output.height)) {
+    image = image.extract({ left: region.x, top: region.y, width: region.width, height: region.height });
+  } else if (width === output.width && height === output.height) {
+    image = image.resize(region.width, region.height, { fit: 'fill' });
+  } else if (width === region.width && height === region.height) {
+    // Already region-sized.
+  } else {
+    throw new DamagedFile('Wrong mask size');
+  }
+  const { hasAlpha } = await image.metadata();
+  return new Uint8Array(await image.extractChannel(hasAlpha ? 'alpha' : 0).raw().toBuffer());
+}
+
+export function stepResolver(db: Database, root: string, wholeGame: boolean): JobLayerResolver {
+  const store = artworkStore(db, root);
+  return async (job, operation, signal) => {
+    if (!wholeGame) throw new ProviderError('failed', 'Whole-game steps are disabled');
+    const payload = StepJob.parse(job.payload);
+    if (!equal(operation, payload.operation) || !('sourceId' in operation)) {
+      throw new ProviderError('failed', 'Mismatched step operation');
+    }
+    try {
+      let sourceFileId = operation.sourceId;
+      let prior;
+      if (operation.kind === 'refine') {
+        const maskOwner = db.read(tx => {
+          const row = tx.get(
+            `SELECT record FROM artwork_variants WHERE project = ? AND record ->> '$.variant.maskId' = ? LIMIT 1`,
+            job.projectId, operation.maskId,
+          );
+          return row ? Artwork.parse(JSON.parse(String(row.record))) : findArtwork(tx, job.projectId, operation.sourceId);
+        });
+        const crop = maskOwner?.variant.crop ?? {
+          source: operation.dimensions,
+          region: { x: 0, y: 0, ...operation.dimensions },
+          output: operation.dimensions,
+        };
+        const alpha = await extractMaskAlpha(store, job.projectId, operation.maskId, crop.source, crop.region, crop.output);
+        prior = { maskId: operation.maskId, sourceId: operation.sourceId, region: crop.region, alpha };
+      } else if (operation.kind === 'regenerate') {
+        const art = db.read(tx => findArtwork(tx, job.projectId, operation.sourceId));
+        if (art && art.variant.sourceId !== art.variant.id && equal(art.variant.crop.source, operation.dimensions)) {
+          sourceFileId = art.variant.sourceId;
+        }
+        const maskId = art?.variant.maskId;
+        const layerEntry = lookupLayer(payload.workflow);
+        if (maskId) {
+          const crop = art.variant.crop;
+          const matchesRegion = operation.drawing
+            ? holds(operation.region, crop.region)
+            : equal(operation.region, crop.region);
+          if (layerEntry && isDesignProcessing(layerEntry.processing) && !matchesRegion) {
+            throw new ProviderError('failed', 'Design mask region does not match requested region');
+          }
+          const alpha = await extractMaskAlpha(store, job.projectId, maskId, crop.source, crop.region, crop.output);
+          prior = { maskId, sourceId: operation.sourceId, region: crop.region, alpha };
+        } else if (layerEntry && isDesignProcessing(layerEntry.processing)) {
+          throw new InvalidLayerArtwork();
+        }
+      }
+      const image = await readImage(store, job.projectId, sourceFileId);
+      signal.throwIfAborted();
+      return { source: image.rgba, ...(prior && { prior }) };
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error instanceof DamagedFile || error instanceof UnknownFile) {
+        throw new InvalidLayerArtwork();
+      }
+      throw error;
+    }
+  };
+}
+
+export function triesHandler(db: Database, artworkRoot: string, wholeGame = false): Handler {
+  const store = artworkStore(db, artworkRoot);
+
+  function isAuthorized(tx: Parameters<typeof currentClaim>[0], job: Job) {
+    if (!wholeGame || !job.claim) return false;
+    return currentClaim(tx, { ...job, claim: job.claim })?.state === 'running';
+  }
+
+  function authorized(job: Job) {
+    return db.read(tx => isAuthorized(tx, job));
+  }
+
+  function recordFailure(job: Job, reason: string): BuildStep | undefined {
+    const payload = StepJob.parse(job.payload);
+    const checkpoint = parseTriesCheckpoint(job.checkpoint);
+    const tryIndex = checkpoint.tries.length + 1;
+    if (tryIndex > payload.count) return undefined;
+    const seed = trySeed(job.id, tryIndex);
+    const nextTries = [...checkpoint.tries, { index: tryIndex, status: 'failed' as const, seed, reason }];
+    const progress = nextTries.length / payload.count;
+    const firstJobId = firstStepJobId(job, payload);
+    return advance(z.json().parse({ tries: nextTries }), progress, (tx, { projectId, id }) => {
+      publishResult(tx, projectId, id, {
+        kind: 'tries',
+        step: payload.step,
+        firstJobId,
+        tries: nextTries,
+      });
+    });
+  }
+
+  return {
+    input(job) {
+      if (!wholeGame) {
+        return {
+          local: () => Promise.resolve({
+            kind: 'blocked',
+            reason: 'unknown_workflow',
+            message: 'Whole-game steps are disabled on this worker.',
+          }),
+        };
+      }
+      const payload = StepJob.parse(job.payload);
+      const checkpoint = parseTriesCheckpoint(job.checkpoint);
+      const tryIndex = checkpoint.tries.length + 1;
+      if (tryIndex > payload.count) {
+        return { local: () => Promise.resolve({ kind: 'blocked' }) };
+      }
+      return {
+        workflow: payload.workflow,
+        seed: trySeed(job.id, tryIndex),
+        operation: payload.operation,
+      };
+    },
+
+    async prepare(job, result) {
+      if (!authorized(job)) return { kind: 'blocked' };
+      const payload = StepJob.parse(job.payload);
+      const checkpoint = parseTriesCheckpoint(job.checkpoint);
+      const tryIndex = checkpoint.tries.length + 1;
+      if (tryIndex > payload.count) return { kind: 'blocked' };
+      if (!equal(result.workflow, payload.workflow)) return { kind: 'reject' };
+      const { operation } = payload;
+      if (operation.kind === 'extract' || operation.kind === 'regenerate') {
+        const expected = result.layer?.variant?.crop.output ?? { width: operation.region.width, height: operation.region.height };
+        if (!equal(result.dimensions, expected)) return { kind: 'reject' };
+      } else if (operation.kind === 'refine') {
+        const expected = result.layer?.variant?.crop.output;
+        if (!expected || !equal(result.dimensions, expected)) return { kind: 'reject' };
+      } else if (operation.kind === 'splitImage') {
+        const stage = lookupConceptLayerStage(payload.workflow);
+        const expected = stage?.size ?? operation.dimensions;
+        if (!equal(result.dimensions, expected)
+          || (result.layer?.additionalPictures?.length ?? 0) !== (stage ? stage.pictures - 1 : 3)) {
+          return { kind: 'reject' };
+        }
+      } else if (!equal(result.dimensions, operation.dimensions)) {
+        return { kind: 'reject' };
+      }
+
+      const seed = trySeed(job.id, tryIndex);
+      const strippedPng = await stripMetadata(result);
+      const sourceFileId = 'sourceId' in operation
+        ? (() => {
+          if (operation.kind !== 'regenerate') return operation.sourceId;
+          const art = db.read(tx => findArtwork(tx, job.projectId, operation.sourceId));
+          return art && art.variant.sourceId !== art.variant.id && equal(art.variant.crop.source, operation.dimensions)
+            ? art.variant.sourceId : operation.sourceId;
+        })()
+        : undefined;
+      const rawSource = sourceFileId ? await readImage(store, job.projectId, sourceFileId) : undefined;
+      const cropMeta = result.layer?.variant?.crop;
+      const sourceRgba = rawSource && cropMeta
+        ? new Uint8Array(await sharp(rawSource.rgba, { raw: { ...rawSource.dimensions, channels: 4 } })
+          .extract({ left: cropMeta.region.x, top: cropMeta.region.y, width: cropMeta.region.width, height: cropMeta.region.height })
+          .resize(cropMeta.output.width, cropMeta.output.height, { fit: 'fill' })
+          .raw().toBuffer())
+        : rawSource?.rgba;
+      const regions = cropMeta
+        ? [{ x: 0, y: 0, ...cropMeta.output }]
+        : 'region' in payload.operation ? [payload.operation.region]
+        : 'regions' in payload.operation ? payload.operation.regions : undefined;
+      const measures = measureTry({
+        dimensions: result.dimensions,
+        rgba: result.rgba,
+        ...(sourceRgba && { sourceRgba }),
+        ...(regions && { regions }),
+        ...(payload.areas && { areas: payload.areas }),
+      });
+
+      const variantId = randomUUID();
+      const { dimensions, provider, model, workflow, requestId } = result;
+      const crop = result.layer?.variant?.crop
+        ?? { source: dimensions, output: dimensions, region: { x: 0, y: 0, ...dimensions } };
+      const variantSourceId = sourceFileId && result.layer?.variant ? sourceFileId : variantId;
+      const extraLayers = operation.kind === 'splitImage' && result.layer?.additionalPictures?.length
+        ? await Promise.all(result.layer.additionalPictures.map(async pic => ({
+          id: randomUUID(),
+          bytes: await sharp(pic.png, { ignoreIcc: true }).png().toBuffer(),
+        })))
+        : [];
+      const register = await store.stagePublication(job.projectId, {
+        variant: {
+          id: variantId,
+          assetId: variantId,
+          sourceId: variantSourceId,
+          pivot: { x: dimensions.width / 2, y: dimensions.height / 2 },
+          crop,
+        },
+        prompt: 'prompt' in payload.operation ? payload.operation.prompt : payload.step,
+        provider,
+        model,
+        workflow,
+        references: 'references' in payload.operation ? payload.operation.references : [],
+        derivatives: extraLayers.map(l => l.id),
+        settings: { step: payload.step, tryIndex, seed, requestId },
+      }, [{ id: variantId, bytes: strippedPng }, ...extraLayers]);
+
+      const nextTries = [
+        ...checkpoint.tries,
+        { index: tryIndex, status: 'ready' as const, variantId, seed, measures },
+      ];
+      const progress = nextTries.length / payload.count;
+      const firstJobId = firstStepJobId(job, payload);
+      return advance(z.json().parse({ tries: nextTries }), progress, (tx, { projectId, id }) => {
+        register(tx);
+        publishResult(tx, projectId, id, {
+          kind: 'tries',
+          step: payload.step,
+          firstJobId,
+          tries: nextTries,
+        });
+      });
+    },
+
+    maxStepRetries: () => 0,
+
+    refused: () => ({ kind: 'reject' }),
+
+    exhausted(job) {
+      return recordFailure(job, 'The image model did not return a usable picture.');
+    },
+
+    canPublish(tx, job) {
+      return isAuthorized(tx, job);
+    },
+
+    publish: publishStep,
+
+    stopped() {
+      return 'blocked';
+    },
+  };
+}
