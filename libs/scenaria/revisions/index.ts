@@ -74,7 +74,7 @@ function validateArtwork(tx: Snapshot, project: Project, scene: BuiltScene) {
   const { maskId } = scene.grid;
   const { width, height } = scene.layouts.landscape.size;
   if (maskId) {
-    if (!tx.get('SELECT 1 FROM artwork_files WHERE project=? AND id=? AND width=? AND height=?',
+    if (!tx.get("SELECT 1 FROM artwork_files WHERE project=? AND id=? AND width=? AND height=? AND format='png'",
       project.projectId, maskId, width, height)) throw new RevisionMissing();
     const isDerivative = tx.get(`SELECT 1 FROM artwork_variants v, json_each(v.record, '$.derivatives') d
       WHERE v.project=? AND d.value=? LIMIT 1`, project.projectId, maskId);
@@ -213,8 +213,8 @@ function validateReplay(tx: Snapshot, entry: Point, request: unknown, inverse: u
     const prior = undo.parse(JSON.parse(String(inverse)));
     // Apply stores the full candidate in the request, but guards undo by ID.
     if (prior.target !== target || !isDeepStrictEqual(prior.edit, previousValue(before, saved.command))
-      || !isDeepStrictEqual(prior.expected, undoGuard(edit))
-      || (expected && !isDeepStrictEqual(undoGuard(prior.edit), undoGuard(expected)))) throw new RevisionMissing();
+      || !isDeepStrictEqual(prior.expected, undoGuard(edit, before))
+      || (expected && !isDeepStrictEqual(undoGuard(prior.edit, before), undoGuard(expected, before)))) throw new RevisionMissing();
   }
 }
 

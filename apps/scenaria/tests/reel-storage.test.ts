@@ -101,13 +101,20 @@ void test('history restores grid and layer edits in both directions and honors l
   // The list of variants has no order of its own.
   const listed = (scene: typeof before) => ({ ...scene, revisionId: '', variants: scene.variants.toSorted((a, b) => a.id.localeCompare(b.id)) });
   assert.deepEqual(listed(swapped.scene), listed(other));
-  for (const change of ['mask only before', 'symbols', 'maskless'] as const) {
+  for (const change of ['mask only before', 'symbols'] as const) {
     const from = structuredClone(before);
     const to = structuredClone(after);
     if (change === 'mask only before') delete to.grid.maskId;
     if (change === 'symbols') to.grid.symbols[0] = 'other-symbol';
-    if (change === 'maskless') { delete from.grid.maskId; delete to.grid.maskId; }
     assert.throws(() => apply(from, to), SceneConflict, change);
+  }
+  {
+    const from = structuredClone(before);
+    const to = structuredClone(after);
+    delete from.grid.maskId;
+    delete to.grid.maskId;
+    const maskless = apply(from, to);
+    assert.deepEqual(maskless.changes.map(c => c.edit.type), ['SetReelWindows', 'SetVisibility']);
   }
   for (const id of ['reels', 'machine']) {
     const locked = structuredClone(before);

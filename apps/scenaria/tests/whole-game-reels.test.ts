@@ -637,15 +637,16 @@ void test('review regressions: dangling grid ids, bulk integrity, locks, split/m
   apply('bg', { type: 'SetLook', look: noLookSyms });
   assert.throws(() => apply('reels', { type: 'SetSymbols', symbols: null }), RevisionConflict);
 
-  // 2. Bulk SetSymbols refuses stale shadow or look picture when replacing symbol variantId
+  // 2. Bulk SetSymbols refuses omitted shadow or stale look picture when replacing symbol variantId
   const symWithShadow = initial.symbols!.find(s => s.shadow !== undefined)!;
   const symBaseVar = initial.variants.find(v => v.id === symWithShadow.variantId)!;
   const symBulkNewVar = await publishVariant(store, projectId, symBaseVar, 'bulk-new-sym');
-  const bulkStaleShadow = head.symbols!.map(s => (s.id === symWithShadow.id ? { ...s, variantId: symBulkNewVar.id } : s));
+  const bulkOmittedShadow = head.symbols!.map(s => (s.id === symWithShadow.id
+    ? { id: s.id, name: s.name, assetId: s.assetId, variantId: symBulkNewVar.id } : s));
   assert.throws(
     () => applyEdit(head, {
-      commandId: 'bulk-stale-sh', expectedRevision: head.revisionId, target: 'reels',
-      edit: { type: 'SetSymbols', symbols: bulkStaleShadow, variants: [symBulkNewVar] },
+      commandId: 'bulk-omit-sh', expectedRevision: head.revisionId, target: 'reels',
+      edit: { type: 'SetSymbols', symbols: bulkOmittedShadow, variants: [symBulkNewVar] },
     }, { actor: 'artist', revisionId: 'r-bulk-sh' }),
     err => err instanceof SceneConflict && err.message.includes('shadow'),
   );
@@ -655,11 +656,11 @@ void test('review regressions: dangling grid ids, bulk integrity, locks, split/m
     symbols: [{ id: symWithShadow.id, variantId: symBaseVar.id }],
   };
   apply('bg', { type: 'SetLook', look: lookWithPic });
-  const bulkClearedShadow = head.symbols!.map(s => (s.id === symWithShadow.id ? { id: s.id, name: s.name, assetId: s.assetId, variantId: symBulkNewVar.id } : s));
+  const bulkKeptShadow = head.symbols!.map(s => (s.id === symWithShadow.id ? { ...s, variantId: symBulkNewVar.id } : s));
   assert.throws(
     () => applyEdit(head, {
       commandId: 'bulk-stale-look', expectedRevision: head.revisionId, target: 'reels',
-      edit: { type: 'SetSymbols', symbols: bulkClearedShadow, variants: [symBulkNewVar] },
+      edit: { type: 'SetSymbols', symbols: bulkKeptShadow, variants: [symBulkNewVar] },
     }, { actor: 'artist', revisionId: 'r-bulk-look' }),
     err => err instanceof SceneConflict && err.message.includes(lookWithPic.id),
   );
@@ -877,4 +878,129 @@ void test('review regressions: dangling grid ids, bulk integrity, locks, split/m
     }),
   });
   assert.equal(badColorMaskRes.status, 400);
+});
+
+void test('second recheck regressions: undo overlap guards, split look/overlay mask lock, shadow-only look, restore edges, and reopen', async t => {
+  const { db, scope, store, projectId, initial } = await seedSceneDb(t, wholeGameFixture());
+  const opts = { wholeGame: true };
+  let head = initial;
+  let seq = 0;
+  const apply = (target: string, edit: Edit, expectedRevision = head.revisionId, expected?: Edit, actor: 'artist' | 'director' = 'artist') => {
+    const res = db.write(tx => editScene(tx, scope, {
+      commandId: `rec2-${++seq}`, expectedRevision, target, edit, ...(expected && { expected }),
+    }, actor === 'artist' ? { actor } : { actor, promptId: 'p-rec2' }, opts));
+    head = res.scene;
+    return res;
+  };
+
+  // 1. Undo of SetReelWindows detects intervening portrait move or reorder of overlay
+  const origOv = snapshotOverlay(head)!;
+  const ovSet = apply('reels', { type: 'SetReelWindows', overlay: { ...origOv, looks: [] } });
+  apply('overlay', { type: 'MoveElement', position: { x: 110, y: 150 }, layout: 'portrait' });
+  assert.throws(
+    () => apply(ovSet.inverse!.target, ovSet.inverse!.edit, head.revisionId, ovSet.inverse!.expected),
+    RevisionConflict,
+  );
+  // Also immediate undo with overlay.looks: [] succeeds when no intervening edit occurred
+  const ovSetClean = apply('reels', { type: 'SetReelWindows', overlay: { ...origOv, looks: [] } });
+  apply(ovSetClean.inverse!.target, ovSetClean.inverse!.edit, head.revisionId, ovSetClean.inverse!.expected);
+
+  // Also immediate undo with SetSymbolPicture.looks: {} succeeds
+  const sym = head.symbols!.find(s => s.shadow !== undefined)!;
+  const symBase = head.variants.find(v => v.id === sym.variantId)!;
+  const symAlt = await publishVariant(store, projectId, symBase, 'rec2-sym-alt');
+  const noLookSyms = { ...structuredClone(head.looks![0]!) };
+  delete noLookSyms.symbols;
+  apply('bg', { type: 'SetLook', look: noLookSyms });
+  const picEmptyLooks = apply('reels', {
+    type: 'SetSymbolPicture', symbolId: sym.id, variantId: symAlt.id, shadow: { ...sym.shadow! }, looks: {}, variants: [symAlt],
+  });
+  apply(picEmptyLooks.inverse!.target, picEmptyLooks.inverse!.edit, head.revisionId, picEmptyLooks.inverse!.expected);
+
+  // 2. Overlay layout lock blocks SetReelWindows pivot change; director cannot set lock:'all' with new variant
+  const ovVar = head.variants.find(v => v.id === origOv.variantId)!;
+  const ovVar2 = await publishVariant(store, projectId, ovVar, 'rec2-ov-2', origOv.assetId);
+  apply('overlay', { type: 'SetLock', lock: 'layout' });
+  assert.throws(() => apply('reels', {
+    type: 'SetReelWindows',
+    overlay: { ...origOv, pivots: { [origOv.variantId]: { x: 5, y: 6 } } },
+  }), LockError);
+  assert.throws(() => apply('reels', {
+    type: 'SetReelWindows',
+    overlay: { ...origOv, variantId: ovVar2.id, lock: 'all' },
+    variants: [ovVar2],
+  }, head.revisionId, undefined, 'director'), LockError);
+  apply('overlay', { type: 'SetLock', lock: null });
+
+  // 3. Split mask protection holds even when overlay or look is added to layerScene()
+  const splitBgId = layerScene().hierarchy.elements.find(e => e.kind === 'background')!.id;
+  const splitWithLook = applyEdit(layerScene(), {
+    commandId: 'sp-look', expectedRevision: layerScene().revisionId, target: splitBgId,
+    edit: { type: 'SetLook', look: { id: 'l1', name: 'L1' } },
+  }, { actor: 'artist', revisionId: 'r-sp-look' }).scene;
+  assert.throws(() => applyEdit(splitWithLook, {
+    commandId: 'sp-clear-mask', expectedRevision: splitWithLook.revisionId, target: 'reels',
+    edit: { type: 'SetReelWindows', maskId: null },
+  }, { actor: 'artist', revisionId: 'r-sp-clear' }), SceneConflict);
+
+  // 4. Shadow-only look override -> add picture -> immediate undo succeeds
+  const shOnlyLook = {
+    ...noLookSyms,
+    symbols: [{ id: sym.id, shadowVariantId: sym.shadow!.variantId }],
+  };
+  apply('bg', { type: 'SetLook', look: shOnlyLook });
+  const addedPicToShOnly = apply('reels', {
+    type: 'SetSymbolPicture',
+    symbolId: sym.id,
+    variantId: symAlt.id,
+    shadow: { ...sym.shadow! },
+    looks: { [shOnlyLook.id]: { variantId: symBase.id, shadowVariantId: sym.shadow!.variantId } },
+    variants: [symAlt],
+  });
+  const undoneShOnly = apply(
+    addedPicToShOnly.inverse!.target,
+    addedPicToShOnly.inverse!.edit,
+    head.revisionId,
+    addedPicToShOnly.inverse!.expected,
+  );
+  const restoredEntry = undoneShOnly.scene.looks![0]!.symbols!.find(s => s.id === sym.id)!;
+  assert.equal(restoredEntry.variantId, undefined);
+  assert.equal(restoredEntry.shadowVariantId, sym.shadow!.variantId);
+
+  // 5. SetSymbolPicture keeping shadow + clearing look is restorable; bulk SetSymbols omitting shadow is refused
+  const withClearedLook = apply('reels', {
+    type: 'SetSymbolPicture', symbolId: sym.id, variantId: symAlt.id, shadow: { ...sym.shadow! }, looks: { [shOnlyLook.id]: null },
+  });
+  assert.ok(restorable(withClearedLook.scene, addedPicToShOnly.scene, sameJson));
+  assert.throws(() => applyEdit(head, {
+    commandId: 'bulk-omit-sh', expectedRevision: head.revisionId, target: 'reels',
+    edit: {
+      type: 'SetSymbols',
+      symbols: head.symbols!.map(s => (s.id === sym.id ? { id: s.id, name: s.name, assetId: s.assetId, variantId: symBase.id } : s)),
+    },
+  }, { actor: 'artist', revisionId: 'r-bulk-omit' }), SceneConflict);
+
+  // 6. Overlay with bonus tint -> remove overlay -> remove look -> restore succeeds; inactive variants + name/opacity/rotation
+  const ovWithTint = { ...origOv, variantId: ovVar2.id, name: 'Overlay Renamed', looks: [{ lookId: shOnlyLook.id, tint: '#224466' }] };
+  const revWithTint = apply('reels', { type: 'SetReelWindows', overlay: ovWithTint, variants: [ovVar2] });
+  apply('reels', { type: 'SetReelWindows', overlay: null });
+  apply('bg', { type: 'RemoveLook', lookId: shOnlyLook.id });
+  const restoredTintOv = db.write(tx => restore(tx, scope, {
+    commandId: 'restore-ov-tint', expectedRevision: head.revisionId, revisionId: revWithTint.scene.revisionId,
+  }, opts));
+  head = restoredTintOv.scene;
+  assert.equal(snapshotOverlay(head)?.name, 'Overlay Renamed');
+  assert.equal(head.looks![0]!.tints?.overlay, '#224466');
+
+  // 7. Split scene with 15 moons and maskless split opening are restorable
+  const splitMoons = structuredClone(layerScene());
+  splitMoons.grid.symbols = Array.from({ length: 15 }, () => 'moon');
+  assert.ok(restorable(layerScene(), splitMoons, sameJson));
+  const masklessSplitFrom = structuredClone(layerScene());
+  delete masklessSplitFrom.grid.maskId;
+  const masklessSplitTo = structuredClone(masklessSplitFrom);
+  masklessSplitTo.grid.opening = { ...masklessSplitTo.grid.opening, x: masklessSplitTo.grid.opening.x + 2 };
+  assert.ok(restorable(masklessSplitFrom, masklessSplitTo, sameJson));
+
+  assert.doesNotThrow(() => validateInventory(db));
 });

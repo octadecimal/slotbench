@@ -373,7 +373,7 @@ void test('Row 4: schema field coverage — every field of BuiltScene is driven 
       t.symbols![0]!.assetId = newAsset;
       for (const v of t.variants) if (v.assetId === oldAsset) v.assetId = newAsset;
     } },
-    'symbols[].variantId': { kind: 'refused', mutate: t => {
+    'symbols[].variantId': { kind: 'restored', mutate: t => {
       const sym = t.symbols![0]!;
       const base = t.variants.find(v => v.id === sym.variantId)!;
       t.variants.push({ ...structuredClone(base), id: 'other-var' });
