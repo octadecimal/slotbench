@@ -32,7 +32,8 @@
       "title": "Button click",
       "kind": "effect",
       "placeholder": true
-    }
+    },
+    "special-win": { "title": "Special win", "kind": "effect" }
   },
   "text": {
     "en": {
@@ -45,7 +46,8 @@
       "serverAway": "The server does not answer. Trying again.",
       "roundOpen": "Your round is not finished yet. One moment.",
       "balanceTooLow": "Your balance is too low for this bet.",
-      "roundVoided": "The round did not count. You have your bet back."
+      "roundVoided": "The round did not count. You have your bet back.",
+      "specialWin": "Special win"
     }
   },
   "frontend": {
@@ -88,13 +90,51 @@
           "lessBet.root": { "scene": "pocket-table", "element": "bet-minus" },
           "lessBet.press": { "sound": "button-click" },
           "moreBet.root": { "scene": "pocket-table", "element": "bet-plus" },
-          "moreBet.press": { "sound": "button-click" },
-          "balance.root": {
-            "scene": "pocket-table",
-            "element": "balance-readout"
-          },
-          "bet.root": { "scene": "pocket-table", "element": "bet-readout" },
-          "win.root": { "scene": "pocket-table", "element": "win-readout" }
+          "moreBet.press": { "sound": "button-click" }
+        }
+      },
+      "balance": {
+        "library": "mechanaria-label-frontend",
+        "version": "0.1.0",
+        "settings": {
+          "word": "balance",
+          "size": 34,
+          "color": "#ffffff",
+          "format": "money",
+          "shows": "shown.balance"
+        },
+        "references": {
+          "root": { "scene": "pocket-table", "element": "balance-readout" }
+        }
+      },
+      "bet": {
+        "library": "mechanaria-label-frontend",
+        "version": "0.1.0",
+        "settings": {
+          "word": "bet",
+          "size": 34,
+          "color": "#ffffff",
+          "format": "money",
+          "shows": "chosen.bet"
+        },
+        "references": {
+          "root": { "scene": "pocket-table", "element": "bet-readout" }
+        }
+      },
+      "win": {
+        "library": "mechanaria-label-frontend",
+        "version": "0.1.0",
+        "settings": { "word": "win", "size": 34, "color": "#ffffff" },
+        "references": {
+          "root": { "scene": "pocket-table", "element": "win-readout" }
+        }
+      },
+      "feature": {
+        "library": "mechanaria-label-frontend",
+        "version": "0.1.0",
+        "settings": { "word": "specialWin", "size": 48, "color": "#fff0bc" },
+        "references": {
+          "word": { "scene": "pocket-table", "element": "special-win" }
         }
       }
     },
@@ -150,10 +190,10 @@
           }
         ]
       },
-      "poseAtStart": {
+      "restorePose": {
         "title": "Restore the figure",
-        "on": { "round": "round-started" },
-        "phase": "before",
+        "on": { "round": "round-completed" },
+        "phase": "after",
         "do": [
           {
             "block": "call",
@@ -179,15 +219,117 @@
             }
           }
         ]
+      },
+      "announceFeature": {
+        "title": "Announce a special win",
+        "on": { "round": "win-rules-evaluated" },
+        "phase": "before",
+        "do": [
+          {
+            "block": "for-each",
+            "item": "win",
+            "in": { "from": "event.payload.candidates" },
+            "do": [
+              {
+                "block": "if",
+                "condition": {
+                  "left": { "from": "win.ruleId" },
+                  "is": "equal",
+                  "right": { "value": "feature" }
+                },
+                "then": [
+                  {
+                    "block": "if",
+                    "condition": {
+                      "left": { "from": "win.disposition" },
+                      "is": "equal",
+                      "right": { "value": "accepted" }
+                    },
+                    "then": [
+                      {
+                        "block": "call",
+                        "target": "stage",
+                        "trigger": "show",
+                        "with": {
+                          "element": {
+                            "value": {
+                              "scene": "pocket-table",
+                              "element": "special-win"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "block": "set",
+                        "field": "specialWin.pending",
+                        "to": { "value": true }
+                      },
+                      {
+                        "block": "call",
+                        "target": "audio",
+                        "trigger": "play",
+                        "wait": false,
+                        "with": { "sound": { "value": "special-win" } }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "holdFeature": {
+        "title": "Keep the announcement during the award",
+        "on": { "round": "award-applied" },
+        "do": [
+          {
+            "block": "if",
+            "condition": {
+              "left": { "from": "specialWin.pending" },
+              "is": "equal",
+              "right": { "value": true }
+            },
+            "then": [
+              {
+                "block": "set",
+                "field": "specialWin.pending",
+                "to": { "value": false }
+              },
+              { "block": "wait-for-time", "ms": 2500 }
+            ]
+          }
+        ]
+      },
+      "dismissFeature": {
+        "title": "Take the announcement away",
+        "on": { "round": "round-completed" },
+        "phase": "after",
+        "do": [
+          {
+            "block": "call",
+            "target": "stage",
+            "trigger": "hide",
+            "with": {
+              "element": {
+                "value": { "scene": "pocket-table", "element": "special-win" }
+              }
+            }
+          }
+        ]
       }
-    }
+    },
+    "fields": { "specialWin.pending": { "type": "boolean", "start": false } }
   },
   "backend": {
     "children": {
       "operator": {
         "library": "mechanaria-play-money-operator-backend",
         "version": "0.1.0",
-        "settings": { "startBalance": "100000" }
+        "settings": {
+          "startBalance": "100000",
+          "betLevels": "100 200 500 1000"
+        }
       }
     }
   }

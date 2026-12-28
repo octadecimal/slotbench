@@ -10,6 +10,7 @@ import {
   rmdir,
 } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 
 async function entry(path: string) {
@@ -50,6 +51,24 @@ const inventory = z.strictObject({
   ),
 });
 
+async function installFolder(staged: string, target: string) {
+  for (const wait of [100, 250, 500, 1000]) {
+    try {
+      await rename(staged, target);
+      return;
+    } catch (error) {
+      if (!(
+        error instanceof Error &&
+        "code" in error &&
+        ["EPERM", "EACCES", "EBUSY"].some((code) => code === error.code)
+      ))
+        throw error;
+      await delay(wait);
+    }
+  }
+  await rename(staged, target);
+}
+
 export async function replaceTarget(
   requested: string,
   sample: string,
@@ -78,12 +97,12 @@ export async function replaceTarget(
           JSON.parse(await readFile(join(target, "made.json"), "utf8")),
         ).files
       : [];
-    if (
-      inSample &&
-      files.some((file) => !roots.includes(file.split("/")[0]!))
-    ) {
+    const unwanted = inSample
+      ? files.find((file) => !roots.includes(file.split("/")[0]!))
+      : undefined;
+    if (unwanted) {
       throw new Error(
-        "Sample Six made.json names a file outside its generated output.",
+        `Sample Six made.json names a file outside its generated output: ${unwanted}`,
       );
     }
     const actual = inSample
@@ -170,7 +189,7 @@ export async function replaceTarget(
         backup = true;
       }
       try {
-        await rename(next, target);
+        await installFolder(next, target);
       } catch (error) {
         if (backup) {
           try {
