@@ -4,6 +4,7 @@ import {
   lstat,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   realpath,
   rename,
@@ -14,18 +15,13 @@ import {
 import { basename, dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { build } from "vite";
-import { z } from "zod";
+import { inventoryFile, inventorySchema } from "./game-files.mjs";
 import { filesIn } from "./make-game/target.ts";
 import {
   clientConfig,
   fromCaller,
   requireDefaultGame,
 } from "./vite.config.mjs";
-
-const inventoryFile = ".mechanaria-build.json";
-const inventorySchema = z.strictObject({
-  files: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)),
-});
 
 async function entry(path) {
   try {
@@ -99,11 +95,20 @@ async function buildGame() {
   const parent = dirname(target);
   await mkdir(parent, { recursive: true });
   const lock = join(parent, `.${basename(target)}.mechanaria-build-lock`);
-  await mkdir(lock);
+  try {
+    await mkdir(lock);
+  } catch (error) {
+    if (!(error instanceof Error && error.code === "EEXIST")) throw error;
+    const leftovers = (await readdir(lock)).map((name) => join(lock, name));
+    throw new Error(
+      `Destination lock exists at ${lock}. Wait for the other build or confirm it stopped before inspecting or removing the lock. ${leftovers.length ? `Leftover folders: ${leftovers.join(", ")}. Check for a previous build there before removing them.` : ""}`,
+      { cause: error },
+    );
+  }
   let scratch;
   let keepBackup = false;
   try {
-    scratch = await mkdtemp(join(parent, ".mechanaria-build-"));
+    scratch = await mkdtemp(join(lock, "build-"));
     const next = join(scratch, "next");
     const backup = join(scratch, "previous");
     await build({
@@ -145,8 +150,10 @@ async function buildGame() {
     }
     keepBackup = false;
   } finally {
-    if (scratch && !keepBackup) await rm(scratch, { recursive: true });
-    await rmdir(lock);
+    if (!keepBackup) {
+      if (scratch) await rm(scratch, { recursive: true });
+      await rmdir(lock);
+    }
   }
 }
 

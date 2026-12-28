@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   cp,
   mkdir,
@@ -10,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { assetManifestSchema } from "mechanaria-engine-core/systems/frontend/assets";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { readGameFolder } from "./index.ts";
 
@@ -157,4 +159,88 @@ it("names facts from other math", async () => {
 it("accepts a game without recorded rounds", async () => {
   await rm(join(folder, "math/rounds"), { recursive: true });
   expect((await readGameFolder(folder)).rounds.size).toBe(0);
+});
+
+it("prefixes each fingerprint part with its byte length and includes the math identity", async () => {
+  const bytes = await Promise.all(
+    ["game.json", "scene/scene.json", "math/identity.json"].map((name) =>
+      readFile(join(folder, name)),
+    ),
+  );
+  const framed = bytes.flatMap((part) => [
+    Buffer.from(part.length.toString(16).padStart(16, "0"), "hex"),
+    part,
+  ]);
+  expect((await readGameFolder(folder)).fingerprint).toBe(
+    createHash("sha256").update(Buffer.concat(framed)).digest("hex"),
+  );
+});
+
+it.each([
+  [
+    "scene/scene.json",
+    '"sceneId": "pocket-table"',
+    '"sceneId": "another-table"',
+    /scene\/scene\.json:.*another-table/,
+  ],
+  [
+    "math/identity.json",
+    /"mathHash": "[a-f0-9]{64}"/,
+    `"mathHash": "${"0".repeat(64)}"`,
+    /math\/identity\.json:.*game\.json/,
+  ],
+  [
+    "math/rounds/win.json",
+    /"snapshotId": "[a-f0-9]{64}"/,
+    `"snapshotId": "${"0".repeat(64)}"`,
+    /math\/rounds\/win\.json:.*other math/,
+  ],
+] as const)(
+  "refuses a mismatched identity in %s",
+  async (file, before, after, message) => {
+    const path = join(folder, file);
+    const original = await readFile(path, "utf8");
+    const changed = original.replace(before, after);
+    expect(changed).not.toBe(original);
+    await writeFile(path, changed);
+    await expect(readGameFolder(folder)).rejects.toThrow(message);
+  },
+);
+
+it("names an invalid recorded round filename", async () => {
+  await cp(
+    join(folder, "math/rounds/win.json"),
+    join(folder, "math/rounds/bad name.json"),
+  );
+  await expect(readGameFolder(folder)).rejects.toThrow(
+    /math\/rounds\/bad name\.json:.*portable/,
+  );
+});
+
+it.each([
+  ["images", "table-1", /assets\/manifest\.json:.*picture "table-1"/],
+  ["sounds", "reel-spin", /assets\/manifest\.json:.*sound "reel-spin"/],
+] as const)(
+  "names a missing manifest entry in %s",
+  async (kind, id, message) => {
+    const path = join(folder, "assets/manifest.json");
+    const manifest = assetManifestSchema.parse(
+      JSON.parse(await readFile(path, "utf8")),
+    );
+    expect(Object.hasOwn(manifest[kind], id)).toBe(true);
+    delete manifest[kind][id];
+    await writeFile(path, JSON.stringify(manifest));
+    await expect(readGameFolder(folder)).rejects.toThrow(message);
+  },
+);
+
+it("refuses a junction even when it points within the game", async () => {
+  const images = join(folder, "assets/images");
+  const linked = join(folder, "real-images");
+  await cp(images, linked, { recursive: true });
+  await rm(images, { recursive: true });
+  await symlink(linked, images, "junction");
+  await expect(readGameFolder(folder)).rejects.toThrow(
+    /assets\/images\/table\.png:.*link/,
+  );
 });

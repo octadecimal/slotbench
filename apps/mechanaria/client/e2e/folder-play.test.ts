@@ -44,6 +44,7 @@ async function client(folder: string) {
   try {
     const dev = await vite({
       configFile,
+      cacheDir: join(temp, "vite"),
       server: { port: 0, watch: null, hmr: false },
     });
     await dev.listen(0);
@@ -158,6 +159,20 @@ test("rejects an old server before making a session", async ({ page }) => {
   expect(started).toBe(0);
 });
 
+test("dev checks the frontend before serving the game", async () => {
+  const folder = await copy();
+  const path = join(folder, "game.json");
+  const game = JSON.parse(await readFile(path, "utf8")) as {
+    frontend: { orchestrations: Record<string, unknown> };
+  };
+  expect(Object.hasOwn(game.frontend.orchestrations, "drawn")).toBe(true);
+  delete game.frontend.orchestrations["drawn"];
+  await writeFile(path, JSON.stringify(game));
+  await expect(client(folder)).rejects.toThrow(
+    /game\.json frontend\/orchestrations:.*drawn/,
+  );
+});
+
 test("declines a press after a restart with different game files and the same journal", async ({
   page,
 }) => {
@@ -180,5 +195,9 @@ test("declines a press after a restart with different game files and the same jo
   await server.start({ game: folder });
   await page.keyboard.press("Space");
   await expect(page.getByRole("alert")).toContainText("different games");
+  await expect(
+    page.getByRole("button", { name: "Spin", exact: true }),
+  ).toHaveCount(0);
+  await page.keyboard.press("Space");
   expect(server.entries()).toEqual(before);
 });

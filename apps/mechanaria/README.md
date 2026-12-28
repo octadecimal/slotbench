@@ -57,7 +57,7 @@ MECHANARIA_GAME="$HOME/games/My game" corepack pnpm exec nx run mechanaria-clien
 
 Use the same game folder in both commands. The journal can be reused for games with the same math. Restart both commands after editing the game files.
 
-For a standalone page build, set `MECHANARIA_GAME` and `MECHANARIA_OUT`, then run `corepack pnpm exec nx run mechanaria-client:build-game`. The output belongs in a new or previously generated directory outside Git. With `MECHANARIA_OUT` still set, run `corepack pnpm --dir apps/mechanaria/client exec vite preview` to serve the build. Keep the matching game server running.
+For a standalone page build, set `MECHANARIA_GAME` and `MECHANARIA_OUT`, then run `corepack pnpm exec nx run mechanaria-client:build-game`. The output belongs in a new or previously generated directory outside Git. Set `MECHANARIA_OUT` to the absolute output path when running `corepack pnpm --dir apps/mechanaria/client exec vite preview`. Keep the matching game server running.
 
 # Changing Pocket Lines in the studio
 

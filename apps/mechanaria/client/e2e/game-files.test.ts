@@ -13,12 +13,23 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { expect, test, type APIRequestContext } from "@playwright/test";
-import { preview } from "vite";
+import { createServer, preview } from "vite";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const pocket = fileURLToPath(
   new URL("../../../../libs/mechanaria/games/pocket-lines/", import.meta.url),
 );
+
+function statusOf(address: string, path: string) {
+  return new Promise<number | undefined>((resolve, reject) => {
+    const ask = rawRequest(address, { path }, (answer) => {
+      answer.resume();
+      resolve(answer.statusCode);
+    });
+    ask.on("error", reject);
+    ask.end();
+  });
+}
 
 async function servesOnlyGame(request: APIRequestContext, address: string) {
   const get = (path: string) => request.get(new URL(path, address).href);
@@ -50,14 +61,7 @@ async function servesOnlyGame(request: APIRequestContext, address: string) {
     "/game/math/README.md",
     "/game/math/pocket-lines.tar",
   ]) {
-    const status = await new Promise<number | undefined>((resolve, reject) => {
-      const ask = rawRequest(address, { path }, (answer) => {
-        answer.resume();
-        resolve(answer.statusCode);
-      });
-      ask.on("error", reject);
-      ask.end();
-    });
+    const status = await statusOf(address, path);
     expect(status, path).toBe(404);
   }
 }
@@ -87,6 +91,9 @@ test("an outside build can be rebuilt and preview serves only the checked files"
     await buildGame(output);
     await writeFile(join(directory, "other.txt"), "outside");
     await symlink(directory, join(output, "game/link"), "junction");
+    await symlink(directory, join(output, "toplink"), "junction");
+    await writeFile(join(output, "game/extra.txt"), "unlisted");
+    await writeFile(join(output, "top.txt"), "unlisted");
     const server = await preview({
       root,
       configFile: join(root, "vite.config.mjs"),
@@ -100,8 +107,22 @@ test("an outside build can be rebuilt and preview serves only the checked files"
       expect(
         (await request.get(new URL("/game/link/other.txt", url).href)).status(),
       ).toBe(404);
+      for (const path of [
+        "/%67ame/link/other.txt",
+        "/%67ame/extra.txt",
+        "//game/link/other.txt",
+        "/./game/link/other.txt",
+        "/x/../game/link/other.txt",
+        "/GAME/link/other.txt",
+        "/top.txt",
+        "/toplink/other.txt",
+      ])
+        expect(await statusOf(url, path), path).toBe(404);
+      expect(await statusOf(url, "/game/%zz")).toBe(400);
       const workbench = await request.get(new URL("/workbench.html", url).href);
-      expect(await workbench.text()).toContain('id="recorded-rounds"');
+      const html = await workbench.text();
+      expect(html).toContain('id="recorded-rounds"');
+      expect(html).toMatch(/id="recorded-rounds">\s*\{"win":/);
     } finally {
       await server.close();
     }
@@ -134,6 +155,100 @@ test("an outside build refuses Git paths, junctions into Git and unrelated files
       "unowned file: keep.txt",
     );
     expect(await readFile(note, "utf8")).toBe("keep");
+
+    const locked = join(
+      directory,
+      ".locked.mechanaria-build-lock",
+      "build-interrupted",
+    );
+    await mkdir(locked, { recursive: true });
+    await expect(buildGame(join(directory, "locked"))).rejects.toThrow(
+      /Destination lock exists.*build-interrupted/s,
+    );
+
+    const previous = join(directory, "previous");
+    await buildGame(previous);
+    const html = join(previous, "index.html");
+    await writeFile(html, "keep this edit");
+    await expect(buildGame(previous)).rejects.toThrow(
+      "changed file: index.html",
+    );
+    expect(await readFile(html, "utf8")).toBe("keep this edit");
+  } finally {
+    await rm(directory, { recursive: true });
+  }
+});
+
+test("preview refuses a listed file that has moved", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "mechanaria moved "));
+  try {
+    const output = join(directory, "site");
+    await buildGame(output);
+    await rm(join(output, "game/assets/images"), { recursive: true });
+    await symlink(
+      join(pocket, "assets/images"),
+      join(output, "game/assets/images"),
+      "junction",
+    );
+    await expect(
+      preview({
+        root,
+        configFile: join(root, "vite.config.mjs"),
+        build: { outDir: output },
+        preview: { port: 0 },
+      }),
+    ).rejects.toThrow("has moved since the build");
+  } finally {
+    await rm(directory, { recursive: true });
+  }
+});
+
+test("dev denies direct access to the selected folder and math archives", async ({
+  baseURL,
+}) => {
+  if (!baseURL) throw new Error("The test needs the client address.");
+  const cacheDir = await mkdtemp(join(tmpdir(), "mechanaria dev cache "));
+  const before = process.env.MECHANARIA_GAME;
+  process.env.MECHANARIA_GAME = pocket;
+  const dev = await createServer({
+    root,
+    configFile: join(root, "vite.config.mjs"),
+    cacheDir,
+    mode: "test",
+    server: { port: 0, watch: null, hmr: false },
+  }).finally(() => {
+    if (before === undefined) delete process.env.MECHANARIA_GAME;
+    else process.env.MECHANARIA_GAME = before;
+  });
+  await dev.listen(0);
+  try {
+    const address = dev.resolvedUrls?.local[0];
+    if (!address) throw new Error("The client did not start.");
+    const source = (name: string) =>
+      "/@fs/" + join(pocket, name).replaceAll("\\", "/");
+    expect(await statusOf(baseURL, source("math/pocket-lines.tar"))).toBe(403);
+    expect(await statusOf(address, source("scene/README.md"))).toBe(403);
+  } finally {
+    await dev.close();
+    await rm(cacheDir, { recursive: true });
+  }
+});
+
+test("vite build rejects MECHANARIA_GAME", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "mechanaria default "));
+  try {
+    await expect(
+      promisify(execFile)(
+        process.execPath,
+        [
+          join(root, "node_modules/vite/bin/vite.js"),
+          "build",
+          "--outDir",
+          directory,
+        ],
+        { cwd: root, env: { ...process.env, MECHANARIA_GAME: pocket } },
+      ),
+    ).rejects.toThrow("The cached build is for Pocket Lines");
   } finally {
     await rm(directory, { recursive: true });
   }

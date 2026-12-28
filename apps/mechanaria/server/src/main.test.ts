@@ -100,6 +100,10 @@ it.each([
   [["--data", "x", "--port", "many"], "The port is a number"],
   [["--data", "x", "--pause-after", "lunch"], "--pause-after is one of"],
   [
+    ["--data", "x", "--host", "0.0.0.0", "--rounds", "win"],
+    "Only a local server",
+  ],
+  [
     ["--data", "x", "--rounds", "unknown"],
     'Unknown recorded round "unknown". Choose from loss, win.',
   ],

@@ -35,6 +35,7 @@ export interface NetworkOptions {
   readonly report: (failure: unknown) => void;
   readonly game?: {
     readonly fingerprint: string;
+    readonly mathIdentity: string;
     readonly base: string;
     readonly failed: (failure: Error) => void;
   };
@@ -109,7 +110,7 @@ export function createNetwork({
   post,
   get,
 }: NetworkOptions): PageNetwork {
-  const memory = createMemory(storage, report);
+  const memory = createMemory(storage, report, game?.mathIdentity);
   const over = new AbortController();
   const address = (path: string) =>
     game ? new URL(`.${path}`, game.base).href : path;

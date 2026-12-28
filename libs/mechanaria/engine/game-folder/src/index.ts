@@ -128,6 +128,11 @@ export async function readGameFolder(folder: string) {
       ),
     );
   if (manifest) {
+    for (const id of Object.keys(game?.sounds ?? {})) {
+      if (!Object.hasOwn(manifest.sounds, id)) {
+        problem(manifestFile, `No file for sound "${id}" from ${gameFile}.`);
+      }
+    }
     const names = new Set(
       [
         ...Object.values(manifest.images),

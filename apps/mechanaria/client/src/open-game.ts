@@ -63,6 +63,7 @@ export async function openGame(
     report,
     game: {
       fingerprint,
+      mathIdentity: game.math.identity,
       base: page.baseURI,
       failed(error) {
         input.stop();
