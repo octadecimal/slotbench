@@ -514,7 +514,7 @@ The slice covers:
 - **The way it is drawn is chosen first,** by a small trial in the shared library. The demo works out a rounded surface from a picture's outline. The trial shows it at three amounts on a piece and on dark symbols, and says what it costs for each frame, also on reels that spin. If it needs a new way to draw, both of Scenaria's drawings get it, within the [limit](#drawing).
 - It is a new part of the format, so [the rule for a rollback](#compatibility-and-rollback) holds for it with its own release.
 
-**Verify** An amount of 0 and no amount give the same picture, byte for byte. A piece and a symbol at three amounts, with the light on each side, in both drawings. A symbol keeps its shading while the reel spins, and it does not flicker. Undo, restore, backup and recovery keep the amount. The measuring page can show a shaded piece, so that Slice 10 can hold it to the limits of Slice 9.
+**Verify** An amount of 0 and no amount give the same picture, byte for byte. A piece and a symbol at three amounts, with the light on each side, in both drawings. A symbol keeps its shading while the reel spins, and it does not flicker. Undo, restore, backup and recovery keep the amount. The measuring page can show a shaded piece, so that it can be checked against the limits of Slice 9 on the owner's phone before a game shows shading.
 
 ### Slice 10: Mechanaria shows the light
 
