@@ -11,6 +11,7 @@
   "dependencies": {
     "mechanaria-engine-backend": "workspace:*",
     "mechanaria-engine-core": "workspace:*",
+    "mechanaria-game-folder": "workspace:*",
     "mechanaria-play-money-operator-backend": "workspace:*",
     "mechanaria-pocket-lines": "workspace:*",
     "mechanaria-round-picker-backend": "workspace:*",
@@ -23,6 +24,7 @@
     "@emotiona/consumer": "workspace:*",
     "@types/node": "24.19.5",
     "eslint": "10.17.0",
+    "mechanaria-sample-six": "workspace:*",
     "mechanaria-tools": "workspace:*",
     "prettier": "3.10.3",
     "typescript": "6.0.3",

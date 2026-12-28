@@ -1,0 +1,834 @@
+{
+  "projectId": "pocket-lines",
+  "sceneId": "pocket-table",
+  "state": "built",
+  "schemaVersion": 1,
+  "revisionId": "1",
+  "hierarchy": {
+    "roots": ["win-outlines", "hud", "reel-frame", "reel-area", "table"],
+    "elements": [
+      {
+        "id": "win-outlines",
+        "name": "win outlines",
+        "kind": "prop",
+        "assetId": "outline-slot",
+        "variantId": "outline-slot-1",
+        "children": [
+          "win-outlines-art",
+          "win-outlines-glow",
+          "win-outlines-shadow"
+        ]
+      },
+      { "id": "win-outlines-art", "name": "artwork", "kind": "artwork" },
+      {
+        "id": "win-outlines-glow",
+        "name": "glow",
+        "kind": "glow",
+        "tint": "#ffffff"
+      },
+      {
+        "id": "win-outlines-shadow",
+        "name": "shadow",
+        "kind": "shadow",
+        "tint": "#000000"
+      },
+      {
+        "id": "hud",
+        "name": "hud",
+        "kind": "group",
+        "children": [
+          "spin-button",
+          "bet-minus",
+          "bet-plus",
+          "balance-readout",
+          "bet-readout",
+          "win-readout"
+        ]
+      },
+      {
+        "id": "spin-button",
+        "name": "spin button",
+        "kind": "group",
+        "children": ["spin-face"]
+      },
+      {
+        "id": "spin-face",
+        "name": "face",
+        "kind": "prop",
+        "assetId": "spin",
+        "variantId": "spin-1",
+        "children": ["spin-face-art", "spin-face-glow", "spin-face-shadow"]
+      },
+      { "id": "spin-face-art", "name": "artwork", "kind": "artwork" },
+      {
+        "id": "spin-face-glow",
+        "name": "glow",
+        "kind": "glow",
+        "tint": "#ffb35c"
+      },
+      {
+        "id": "spin-face-shadow",
+        "name": "shadow",
+        "kind": "shadow",
+        "tint": "#04090c"
+      },
+      {
+        "id": "bet-minus",
+        "name": "bet minus",
+        "kind": "group",
+        "children": ["bet-minus-face"]
+      },
+      {
+        "id": "bet-minus-face",
+        "name": "face",
+        "kind": "prop",
+        "assetId": "arrow",
+        "variantId": "arrow-1",
+        "children": [
+          "bet-minus-face-art",
+          "bet-minus-face-glow",
+          "bet-minus-face-shadow"
+        ]
+      },
+      { "id": "bet-minus-face-art", "name": "artwork", "kind": "artwork" },
+      {
+        "id": "bet-minus-face-glow",
+        "name": "glow",
+        "kind": "glow",
+        "tint": "#ffffff"
+      },
+      {
+        "id": "bet-minus-face-shadow",
+        "name": "shadow",
+        "kind": "shadow",
+        "tint": "#04090c"
+      },
+      {
+        "id": "bet-plus",
+        "name": "bet plus",
+        "kind": "group",
+        "children": ["bet-plus-face"]
+      },
+      {
+        "id": "bet-plus-face",
+        "name": "face",
+        "kind": "prop",
+        "assetId": "arrow",
+        "variantId": "arrow-1",
+        "children": [
+          "bet-plus-face-art",
+          "bet-plus-face-glow",
+          "bet-plus-face-shadow"
+        ]
+      },
+      { "id": "bet-plus-face-art", "name": "artwork", "kind": "artwork" },
+      {
+        "id": "bet-plus-face-glow",
+        "name": "glow",
+        "kind": "glow",
+        "tint": "#ffffff"
+      },
+      {
+        "id": "bet-plus-face-shadow",
+        "name": "shadow",
+        "kind": "shadow",
+        "tint": "#04090c"
+      },
+      {
+        "id": "balance-readout",
+        "name": "balance readout",
+        "kind": "group",
+        "children": ["balance-label", "balance-value"]
+      },
+      {
+        "id": "balance-label",
+        "name": "label",
+        "kind": "prop",
+        "assetId": "label-slot",
+        "variantId": "label-slot-1",
+        "children": [
+          "balance-label-art",
+          "balance-label-glow",
+          "balance-label-shadow"
+        ]
+      },
+      { "id": "balance-label-art", "name": "artwork", "kind": "artwork" },
+      {
+        "id": "balance-label-glow",
+        "name": "glow",
+        "kind": "glow",
+        "tint": "#ffffff"
+      },
+      {
+        "id": "balance-label-shadow",
+        "name": "shadow",
+        "kind": "shadow",
+        "tint": "#000000"
+      },
+      {
+        "id": "balance-value",
+        "name": "value",
+        "kind": "prop",
+        "assetId": "plate",
+        "variantId": "plate-1",
+        "children": [
+          "balance-value-art",
+          "balance-value-glow",
+          "balance-value-shadow"
+        ]
+      },
+      { "id": "balance-value-art", "name": "artwork", "kind": "artwork" },
+      {
+        "id": "balance-value-glow",
+        "name": "glow",
+        "kind": "glow",
+        "tint": "#ffffff"
+      },
+      {
+        "id": "balance-value-shadow",
+        "name": "shadow",
+        "kind": "shadow",
+        "tint": "#000000"
+      },
+      {
+        "id": "bet-readout",
+        "name": "bet readout",
+        "kind": "group",
+        "children": ["bet-label", "bet-value"]
+      },
+      {
+        "id": "bet-label",
+        "name": "label",
+        "kind": "prop",
+        "assetId": "label-slot",
+        "variantId": "label-slot-1",
+        "children": ["bet-label-art", "bet-label-glow", "bet-label-shadow"]
+      },
+      { "id": "bet-label-art", "name": "artwork", "kind": "artwork" },
+      {
+        "id": "bet-label-glow",
+        "name": "glow",
+        "kind": "glow",
+        "tint": "#ffffff"
+      },
+      {
+        "id": "bet-label-shadow",
+        "name": "shadow",
+        "kind": "shadow",
+        "tint": "#000000"
+      },
+      {
+        "id": "bet-value",
+        "name": "value",
+        "kind": "prop",
+        "assetId": "plate",
+        "variantId": "plate-1",
+        "children": ["bet-value-art", "bet-value-glow", "bet-value-shadow"]
+      },
+      { "id": "bet-value-art", "name": "artwork", "kind": "artwork" },
+      {
+        "id": "bet-value-glow",
+        "name": "glow",
+        "kind": "glow",
+        "tint": "#ffffff"
+      },
+      {
+        "id": "bet-value-shadow",
+        "name": "shadow",
+        "kind": "shadow",
+        "tint": "#000000"
+      },
+      {
+        "id": "win-readout",
+        "name": "win readout",
+        "kind": "group",
+        "children": ["win-label", "win-value"]
+      },
+      {
+        "id": "win-label",
+        "name": "label",
+        "kind": "prop",
+        "assetId": "label-slot",
+        "variantId": "label-slot-1",
+        "children": ["win-label-art", "win-label-glow", "win-label-shadow"]
+      },
+      { "id": "win-label-art", "name": "artwork", "kind": "artwork" },
+      {
+        "id": "win-label-glow",
+        "name": "glow",
+        "kind": "glow",
+        "tint": "#ffffff"
+      },
+      {
+        "id": "win-label-shadow",
+        "name": "shadow",
+        "kind": "shadow",
+        "tint": "#000000"
+      },
+      {
+        "id": "win-value",
+        "name": "value",
+        "kind": "prop",
+        "assetId": "plate",
+        "variantId": "plate-1",
+        "children": ["win-value-art", "win-value-glow", "win-value-shadow"]
+      },
+      { "id": "win-value-art", "name": "artwork", "kind": "artwork" },
+      {
+        "id": "win-value-glow",
+        "name": "glow",
+        "kind": "glow",
+        "tint": "#ffffff"
+      },
+      {
+        "id": "win-value-shadow",
+        "name": "shadow",
+        "kind": "shadow",
+        "tint": "#000000"
+      },
+      {
+        "id": "reel-frame",
+        "name": "reel frame",
+        "kind": "frame",
+        "assetId": "reel-frame",
+        "variantId": "reel-frame-1"
+      },
+      {
+        "id": "reel-area",
+        "name": "reel area",
+        "kind": "group",
+        "children": ["reel-cells"]
+      },
+      { "id": "reel-cells", "name": "cells", "kind": "reels" },
+      {
+        "id": "table",
+        "name": "table",
+        "kind": "background",
+        "assetId": "table",
+        "variantId": "table-1"
+      }
+    ]
+  },
+  "layouts": {
+    "landscape": {
+      "size": { "width": 1600, "height": 900 },
+      "safeArea": { "width": 1440, "height": 810, "x": 80, "y": 45 },
+      "placements": {
+        "win-outlines": {
+          "position": { "x": 720, "y": 325 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "win-outlines-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "win-outlines-glow": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": false,
+          "opacity": 1
+        },
+        "win-outlines-shadow": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": false,
+          "opacity": 1
+        },
+        "hud": {
+          "position": { "x": 0, "y": 713 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "spin-button": {
+          "position": { "x": 1250, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "spin-face": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "spin-face-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "spin-face-glow": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 0.6
+        },
+        "spin-face-shadow": {
+          "position": { "x": 0, "y": 8 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 0.5
+        },
+        "bet-minus": {
+          "position": { "x": 379, "y": 12 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "bet-minus-face": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 3.141592653589793,
+          "visible": true,
+          "opacity": 1
+        },
+        "bet-minus-face-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "bet-minus-face-glow": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": false,
+          "opacity": 1
+        },
+        "bet-minus-face-shadow": {
+          "position": { "x": 0, "y": -5 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 0.5
+        },
+        "bet-plus": {
+          "position": { "x": 711, "y": 12 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "bet-plus-face": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "bet-plus-face-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "bet-plus-face-glow": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": false,
+          "opacity": 1
+        },
+        "bet-plus-face-shadow": {
+          "position": { "x": 0, "y": 5 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 0.5
+        },
+        "balance-readout": {
+          "position": { "x": 180, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "balance-label": {
+          "position": { "x": 0, "y": -46 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "balance-label-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "balance-label-glow": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": false,
+          "opacity": 1
+        },
+        "balance-label-shadow": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": false,
+          "opacity": 1
+        },
+        "balance-value": {
+          "position": { "x": 0, "y": 12 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "balance-value-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "balance-value-glow": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": false,
+          "opacity": 1
+        },
+        "balance-value-shadow": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": false,
+          "opacity": 1
+        },
+        "bet-readout": {
+          "position": { "x": 545, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "bet-label": {
+          "position": { "x": 0, "y": -46 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "bet-label-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "bet-label-glow": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": false,
+          "opacity": 1
+        },
+        "bet-label-shadow": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": false,
+          "opacity": 1
+        },
+        "bet-value": {
+          "position": { "x": 0, "y": 12 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "bet-value-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "bet-value-glow": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": false,
+          "opacity": 1
+        },
+        "bet-value-shadow": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": false,
+          "opacity": 1
+        },
+        "win-readout": {
+          "position": { "x": 930, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "win-label": {
+          "position": { "x": 0, "y": -46 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "win-label-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "win-label-glow": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": false,
+          "opacity": 1
+        },
+        "win-label-shadow": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": false,
+          "opacity": 1
+        },
+        "win-value": {
+          "position": { "x": 0, "y": 12 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "win-value-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "win-value-glow": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": false,
+          "opacity": 1
+        },
+        "win-value-shadow": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": false,
+          "opacity": 1
+        },
+        "reel-frame": {
+          "position": { "x": 720, "y": 325 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "reel-area": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "reel-cells": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "table": {
+          "position": { "x": -80, "y": -45 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        }
+      }
+    }
+  },
+  "grid": {
+    "opening": { "width": 800, "height": 480, "x": 400, "y": 130 },
+    "columns": 5,
+    "rows": 3,
+    "symbols": [
+      "sun",
+      "star",
+      "moon",
+      "sun",
+      "star",
+      "star",
+      "moon",
+      "sun",
+      "star",
+      "moon",
+      "moon",
+      "sun",
+      "star",
+      "moon",
+      "sun"
+    ]
+  },
+  "variants": [
+    {
+      "id": "table-1",
+      "assetId": "table",
+      "sourceId": "table-source",
+      "crop": {
+        "source": { "width": 1600, "height": 900 },
+        "region": { "width": 1600, "height": 900, "x": 0, "y": 0 },
+        "output": { "width": 1600, "height": 900 }
+      },
+      "pivot": { "x": 0, "y": 0 }
+    },
+    {
+      "id": "reel-frame-1",
+      "assetId": "reel-frame",
+      "sourceId": "reel-frame-source",
+      "crop": {
+        "source": { "width": 880, "height": 560 },
+        "region": { "width": 880, "height": 560, "x": 0, "y": 0 },
+        "output": { "width": 880, "height": 560 }
+      },
+      "pivot": { "x": 440, "y": 280 }
+    },
+    {
+      "id": "spin-1",
+      "assetId": "spin",
+      "sourceId": "spin-source",
+      "crop": {
+        "source": { "width": 160, "height": 160 },
+        "region": { "width": 160, "height": 160, "x": 0, "y": 0 },
+        "output": { "width": 160, "height": 160 }
+      },
+      "pivot": { "x": 80, "y": 80 },
+      "effects": { "shadow": "spin-mask", "glow": "spin-mask" }
+    },
+    {
+      "id": "arrow-1",
+      "assetId": "arrow",
+      "sourceId": "arrow-source",
+      "crop": {
+        "source": { "width": 72, "height": 72 },
+        "region": { "width": 72, "height": 72, "x": 0, "y": 0 },
+        "output": { "width": 72, "height": 72 }
+      },
+      "pivot": { "x": 36, "y": 36 },
+      "effects": { "shadow": "arrow-mask", "glow": "arrow-mask" }
+    },
+    {
+      "id": "plate-1",
+      "assetId": "plate",
+      "sourceId": "plate-source",
+      "crop": {
+        "source": { "width": 240, "height": 64 },
+        "region": { "width": 240, "height": 64, "x": 0, "y": 0 },
+        "output": { "width": 240, "height": 64 }
+      },
+      "pivot": { "x": 120, "y": 32 },
+      "effects": { "shadow": "plate-mask", "glow": "plate-mask" }
+    },
+    {
+      "id": "label-slot-1",
+      "assetId": "label-slot",
+      "sourceId": "label-slot-source",
+      "crop": {
+        "source": { "width": 240, "height": 28 },
+        "region": { "width": 240, "height": 28, "x": 0, "y": 0 },
+        "output": { "width": 1, "height": 1 }
+      },
+      "pivot": { "x": 0.5, "y": 0.5 },
+      "effects": { "shadow": "clear-mask", "glow": "clear-mask" }
+    },
+    {
+      "id": "outline-slot-1",
+      "assetId": "outline-slot",
+      "sourceId": "outline-slot-source",
+      "crop": {
+        "source": { "width": 800, "height": 480 },
+        "region": { "width": 800, "height": 480, "x": 0, "y": 0 },
+        "output": { "width": 1, "height": 1 }
+      },
+      "pivot": { "x": 0.5, "y": 0.5 },
+      "effects": { "shadow": "clear-mask", "glow": "clear-mask" }
+    }
+  ]
+}

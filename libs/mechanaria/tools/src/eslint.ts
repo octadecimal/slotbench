@@ -103,6 +103,14 @@ const appServer = banImport(
   "/\\.\\.\\/(.*\\/)?server(\\/|$)/",
   "The page does not import the app's server.",
 );
+const makeGame = banImport(
+  "/\\.\\.\\/(.*\\/)?make-game(\\/|$)/",
+  "The page does not import the game maker.",
+);
+const gameFolder = banImport(
+  packageNamed("mechanaria-game-folder"),
+  "Only the app's Node code may read a game folder.",
+);
 
 /** The lint settings of the library in this folder. Pass `import.meta.dirname`. */
 export function libraryLint(folder: string) {
@@ -168,7 +176,10 @@ export function libraryLint(folder: string) {
       },
     },
     ...bans("", []),
-    ...(library.type === "studio" ? bans("src/", [appServer]) : []),
+    ...(library.type === "studio" ? bans("src/", [appServer, gameFolder]) : []),
+    ...(library.name === "mechanaria-client"
+      ? bans("src/", [makeGame, gameFolder])
+      : []),
     ...(library.type === "editing" ? [browserLimit] : []),
     {
       files: typescript,

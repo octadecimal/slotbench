@@ -7,13 +7,14 @@
 // With it, a pick fails once they are played.
 import { parseArgs } from "node:util";
 import { createStandInRandom } from "mechanaria-engine-core/systems/backend/random/stand-in";
+import { openServerGame, rehearse } from "./game-folder.ts";
 import { pausableSteps } from "./pause.ts";
-import { archive, game, picking, rounds } from "./server.test-support.ts";
 import { startServer } from "./start.ts";
 
 const { values } = parseArgs({
   options: {
     data: { type: "string", default: "" },
+    game: { type: "string" },
     port: { type: "string", default: "" },
     rounds: { type: "string" },
     seed: { type: "string" },
@@ -21,24 +22,29 @@ const { values } = parseArgs({
     "pause-after": { type: "string" },
   },
 });
-const { operator } = game.backend.children;
-const names = values.rounds
-  ?.split(",")
-  .map(
-    (name) => (name === "win" ? "win" : "loss") satisfies keyof typeof rounds,
-  );
+const opened = await openServerGame(values.game);
+const { game, math, fingerprint } = opened;
+const operator = game.backend.children["operator"];
+if (!operator || !("library" in operator))
+  throw new Error("The game needs an operator.");
 const pauseAfter = pausableSteps.find((one) => one === values["pause-after"]);
 
 await startServer({
   game: {
     ...game,
     backend: {
+      ...game.backend,
       children: {
-        operator: { ...operator, settings: { startBalance: values.balance } },
+        ...game.backend.children,
+        operator: {
+          ...operator,
+          settings: { ...operator.settings, startBalance: values.balance },
+        },
       },
     },
   },
-  math: names ? picking(...names) : archive,
+  fingerprint,
+  math: values.rounds === undefined ? math : rehearse(opened, values.rounds),
   data: values.data,
   port: Number(values.port),
   ...(values.seed && { random: createStandInRandom(Number(values.seed)) }),

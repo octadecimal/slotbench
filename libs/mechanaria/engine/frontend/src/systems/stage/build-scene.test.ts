@@ -1,3 +1,9 @@
+import wholeGame from "@slotbench/scene/fixtures/whole-game.json" with { type: "json" };
+import { createStandInClock } from "mechanaria-engine-core/systems/clock";
+import {
+  elementFinder,
+  runStage,
+} from "mechanaria-engine-core/systems/frontend/stage";
 import { Container, Graphics, Sprite, Texture } from "pixi.js";
 import { describe, expect, it } from "vitest";
 import { readScene } from "../../scene/index.ts";
@@ -111,6 +117,213 @@ function makeTextures(ids: readonly string[]) {
 }
 
 describe("buildScene", () => {
+  it("turns the same parts during a move and fade, with layout visibility after a snap", async () => {
+    const source = structuredClone(wholeGame);
+    source.layouts.portrait.placements.spin.visible = false;
+    const scene = readScene(source);
+    const textures = makeTextures([
+      ...new Set(
+        [scene, scene.portrait!].flatMap(({ elementSprites }) =>
+          [...elementSprites.values()].map(({ imageId }) => imageId),
+        ),
+      ),
+    ]);
+    const mask = new Texture({ label: "reel-mask" });
+    const table = buildScene(scene, textures, () => {}, mask);
+    const clock = createStandInClock();
+    const stage = runStage({
+      element: elementFinder(new Map([[scene.id, table.elements]])),
+      clock: clock.system,
+      scenes: [scene.id],
+      onStage: [scene.id],
+      arrange() {},
+    });
+    const reference = { scene: scene.id, element: "spin" };
+    const part = stage.system.element(reference);
+    const reel = table.elements.get("reels")!.reel(0);
+    const reelRest = reel.rest;
+    const seen: boolean[] = [];
+    const leave = reel.onLayout(() => seen.push(part.visibleAtRest));
+    const turn = (upright: boolean) => {
+      table.turn(upright);
+      table.layoutChanged();
+    };
+    const picture = (id: string) =>
+      table.elements
+        .get(id)
+        ?.container.children.find((child) => child instanceof Sprite);
+    const background = picture("bg");
+    const reelMask = picture("reels");
+    expect(reelMask?.texture).toBe(mask);
+    expect(background?.texture.label).toBe("bg-land-1");
+    expect(part.pose.visible).toBe(true);
+    turn(true);
+    expect(part.pose.visible).toBe(false);
+    expect(part.visibleAtRest).toBe(false);
+    expect(picture("bg")).toBe(background);
+    expect(background?.texture.label).toBe("bg-port-1");
+    expect(picture("reels")).toBe(reelMask);
+    expect(table.elements.get("reels")!.reel(0)).toBe(reel);
+    expect(reel.rest).toBe(reelRest);
+    expect(seen).toEqual([false]);
+    leave();
+
+    await stage.running.call("hide", { element: reference });
+    turn(false);
+    expect(part.pose.visible).toBe(false);
+    await stage.running.call("show", { element: reference });
+    const heard: string[] = [];
+    stage.running.listen((event) => heard.push(event));
+    const moved = stage.running.call("move", {
+      element: reference,
+      x: 20,
+      y: -10,
+      ms: 160,
+    });
+    const faded = stage.running.call("fade", {
+      element: reference,
+      to: 0.5,
+      ms: 160,
+    });
+    clock.advance(80);
+    turn(true);
+    expect(part.pose).toEqual({ x: 10, y: -5, opacity: 0.75, visible: true });
+    expect(heard).toEqual([]);
+    clock.advance(80);
+    await Promise.all([moved, faded]);
+    expect(part.pose).toEqual({ x: 20, y: -10, opacity: 0.5, visible: true });
+    expect(heard).toEqual(["moved", "faded"]);
+    stage.running.snap();
+    expect(part.pose.visible).toBe(false);
+    turn(false);
+    expect(part.pose.visible).toBe(true);
+    part.show(false);
+    stage.running.snap();
+    turn(true);
+    turn(false);
+    expect(part.pose.visible).toBe(false);
+    await stage.running.call("show", { element: reference });
+    part.show(false);
+    stage.running.snap();
+    expect(part.pose.visible).toBe(false);
+  });
+
+  it("tells every part of a turn after all have their new rest and grid, until it leaves", () => {
+    const scene = readScene(wholeGame);
+    const table = buildScene(
+      scene,
+      makeTextures(
+        [scene, scene.portrait!].flatMap(({ elementSprites }) =>
+          [...elementSprites.values()].map(({ imageId }) => imageId),
+        ),
+      ),
+      () => {},
+    );
+    const parts = [...table.elements];
+    const now = () =>
+      JSON.stringify(parts.map(([, { rest, grid }]) => [rest, grid]));
+    const before = now();
+    const heard: string[] = [];
+    for (const [, part] of parts) {
+      let leave = () => {};
+      const listener = () => {
+        heard.push(now());
+        // It joins again at once, and still hears one turn once.
+        leave();
+        leave = part.onLayout(listener);
+      };
+      leave = part.onLayout(listener);
+      const text = part.attachText({ size: 10, color: "#ffffff" });
+      text.remove();
+    }
+    const opening = () => {
+      const { x, y, width, height } = table.elements.get("logo")!.grid.opening;
+      return [x, y, width, height].map((one) => Number(one.toFixed(6)));
+    };
+    // The opening at 64, 34, seen from the logo at 139, 14 of the safe area at 20, 10.
+    expect(opening()).toEqual([-95, 10, 150, 108]);
+    expect(table.turn(true)).toBe(true);
+    expect(heard).toEqual([]);
+    table.layoutChanged();
+    expect(heard).toEqual(parts.map(() => now()));
+    expect(now()).not.toBe(before);
+    // The reels go to -27.1, 54 at 0.9 of their size, and the logo to 80, 24. So 44, 24
+    // on the reels is at 12.5, 75.6.
+    expect(opening()).toEqual([-67.5, 51.6, 135, 97.2]);
+    expect(table.turn(true)).toBe(false);
+  });
+
+  it.each(["landscape", "portrait"] as const)(
+    "draws the %s overlay and separate effects in tree order, with unexpanded rest boxes",
+    (layout) => {
+      const base = readScene(wholeGame);
+      const hostShadow =
+        layout === "landscape" ? "host-shadow-land-1" : "host-shadow-port-1";
+      const textures = makeTextures([
+        "bg-land-1",
+        "bg-port-1",
+        "frame-1",
+        "frame-shadow-1",
+        "overlay-1",
+        "logo-1",
+        "host-1",
+        "host-shadow-land-1",
+        "host-shadow-port-1",
+        "spin-1",
+        "spin-shadow-1",
+        "spin-glow-1",
+      ]);
+      const { elements } = buildScene(
+        base,
+        textures,
+        () => {},
+        undefined,
+        layout === "portrait",
+      );
+      const element = (id: string) => {
+        const found = elements.get(id);
+        if (!found) throw new Error(`No element "${id}".`);
+        return found;
+      };
+      const childrenOf = (id: string) =>
+        [...elements]
+          .filter(
+            ([, child]) => child.container.parent === element(id).container,
+          )
+          .map(([id]) => id);
+      expect(childrenOf("logo")).toEqual(["logo-art"]);
+      expect(childrenOf("host")).toEqual(["host-art", "host-shadow"]);
+      expect(element("host").rest).toEqual({
+        x: -22,
+        y: -68,
+        width: 44,
+        height: 72,
+      });
+      expect(element("spin").rest).toEqual(element("spin-art").rest);
+      const frame = element("frame").rest;
+      expect(frame.x).toBeCloseTo(-83);
+      expect(frame.y).toBeCloseTo(-62);
+      expect(frame.width).toBeCloseTo(166);
+      expect(frame.height).toBeCloseTo(124);
+      const picture = (id: string) =>
+        element(id).container.children.find((child) => child instanceof Sprite)
+          ?.texture.label;
+      expect(picture("host-shadow")).toBe(hostShadow);
+      expect(picture("frame-shadow")).toBe("frame-shadow-1");
+      expect(picture("overlay")).toBe("overlay-1");
+      const group = element("reels-group").container;
+      expect(group.children.slice(0, 4)).toEqual(
+        ["frame-shadow", "reels", "overlay", "frame"].map(
+          (id) => element(id).container,
+        ),
+      );
+      // The frame names its shadow through castBy, but the shadow moves with the group.
+      element("frame").move(50, 30);
+      expect(element("frame-shadow").container.position.x).toBeCloseTo(123);
+      expect(element("frame-shadow").container.position.y).toBeCloseTo(82);
+    },
+  );
+
   it("draws visible images and reels in the exact painter order of scene.sprites", () => {
     const scene = readScene(sampleDocument());
     const textures = makeTextures([

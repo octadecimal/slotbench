@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import wholeGame from "@slotbench/scene/fixtures/whole-game.json" with { type: "json" };
 import { readScene, restBoxes, type SceneElement } from "./index.ts";
 
 const place = (x: number, y: number, more: object = {}) => ({
@@ -9,6 +10,41 @@ const place = (x: number, y: number, more: object = {}) => ({
   visible: true,
   opacity: 1,
   ...more,
+});
+
+it("reads each layout's pictures when only the portrait layout hides one", () => {
+  const fixture = structuredClone(wholeGame);
+  fixture.layouts.portrait.placements["host-shadow"].visible = false;
+  const scene = readScene(fixture);
+  expect(scene.size).toEqual({ width: 320, height: 180 });
+  expect(scene.portrait?.size).toEqual({ width: 180, height: 320 });
+  expect(scene.elementSprites.get("host-shadow")?.imageId).toBe(
+    "host-shadow-land-1",
+  );
+  expect(
+    scene.portrait?.sprites.find(
+      ({ elementId }) => elementId === "host-shadow",
+    ),
+  ).toBeUndefined();
+  expect(scene.portrait?.elementSprites.get("host-shadow")?.imageId).toBe(
+    "host-shadow-port-1",
+  );
+  expect(scene.portrait?.reelClip?.size).toEqual({ width: 320, height: 180 });
+  expect(readScene(document())).not.toHaveProperty("portrait");
+});
+
+it("reads each layout's pictures when only the landscape layout hides one", () => {
+  const fixture = structuredClone(wholeGame);
+  fixture.layouts.landscape.placements.logo.visible = false;
+  const scene = readScene(fixture);
+  expect(
+    scene.sprites.find(({ elementId }) => elementId === "logo-art"),
+  ).toBeUndefined();
+  expect(scene.elementSprites.get("logo-art")?.imageId).toBe("logo-1");
+  expect(
+    scene.portrait?.sprites.find(({ elementId }) => elementId === "logo-art")
+      ?.imageId,
+  ).toBe("logo-1");
 });
 const sprites = (id: string) => [
   { id: `${id}-art`, name: "artwork", kind: "artwork" },
@@ -564,4 +600,41 @@ it("refuses both forms of scene light by name until Mechanaria draws them", () =
       },
     }),
   ).toThrow(/scene light "lamp", "sun"/);
+});
+
+it("refuses a scene light even when it is off in landscape and on in portrait", () => {
+  const source = structuredClone(wholeGame);
+  const lamp = {
+    id: "lamp",
+    name: "Lantern",
+    kind: "light",
+    tint: "#ffb254",
+    reach: 75,
+    height: 18,
+  };
+  expect(() =>
+    readScene({
+      ...source,
+      hierarchy: {
+        roots: ["lamp", ...source.hierarchy.roots],
+        elements: [...source.hierarchy.elements, lamp],
+      },
+      layouts: {
+        landscape: {
+          ...source.layouts.landscape,
+          placements: {
+            ...source.layouts.landscape.placements,
+            lamp: place(0, 0, { visible: false }),
+          },
+        },
+        portrait: {
+          ...source.layouts.portrait,
+          placements: {
+            ...source.layouts.portrait.placements,
+            lamp: place(30, 40),
+          },
+        },
+      },
+    }),
+  ).toThrow('Mechanaria cannot draw scene light "lamp"');
 });

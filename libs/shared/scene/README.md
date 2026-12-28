@@ -27,7 +27,7 @@ Only `zod` (matching Scenaria's and Mechanaria's pinned version).
 
 ## Regenerating `fixtures/reference.png`
 
-After an intended change to `fixtures/pocket-table.json` or its artwork (keep `fixtures/images/*.png` and `libs/mechanaria/games/pocket-lines/assets/images/*.png` identical), regenerate `fixtures/reference.png` from `apps/scenaria` with Scenaria's compositor over `@slotbench/scene`'s `drawScene`:
+After an intended change to `fixtures/pocket-table.json` or its artwork in `fixtures/images/`, regenerate `fixtures/reference.png` from `apps/scenaria` with Scenaria's compositor over `@slotbench/scene`'s `drawScene`:
 
 ```sh
 corepack pnpm exec nx run shared-scene:build

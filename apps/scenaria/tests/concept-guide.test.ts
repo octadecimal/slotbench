@@ -11,6 +11,7 @@ import 'tsx/esm';
 import { getArtwork } from '../../../libs/scenaria/artwork/index.ts';
 import { conceptWorkflow } from '../../../libs/scenaria/concepts/index.ts';
 import { JobSnapshot, JobView, StartedConcept } from '../../../libs/scenaria/contracts/index.ts';
+import { chatHistory } from '../../../libs/scenaria/jobs/index.ts';
 import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { insertAccount } from '../../../libs/scenaria/projects/index.ts';
 import {
@@ -629,6 +630,9 @@ void test('flux-concept/v3, v4 and v5 keep exact wording and the five-strip guid
     assert.equal(art4.settings.instructions, expectedV4Words);
     assert.deepEqual(art3.settings.guide, { ...conceptGuideSpec, rows: 1 });
     assert.deepEqual(art4.settings.guide, { ...conceptGuideSpec, rows: 1 });
+    const warnings = restoredDb.read(tx => chatHistory(tx, started.project.projectId)).entries
+      .filter(({ message }) => message.kind === 'summary' && message.text === 'Look at the top, bottom, left, and right edges of the reels.');
+    assert.deepEqual(warnings.map(({ jobId }) => jobId).sort(), [jobV3.id, jobV4.id].sort());
   } finally {
     restoredDb.close();
   }

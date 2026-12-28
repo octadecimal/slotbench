@@ -38,12 +38,13 @@ export interface SceneElement {
 }
 
 /** A scene as plain data, validated and drawn at rest by `@slotbench/scene`. */
-export interface Scene {
+export interface SceneLayout {
   readonly id: string;
   readonly revision: string;
   readonly size: { readonly width: number; readonly height: number };
   /** Where 0, 0 of the outermost elements is. */
   readonly origin: { readonly x: number; readonly y: number };
+  readonly safeArea: Box;
   /** In scene pixels. */
   readonly grid: {
     readonly opening: Box;
@@ -68,6 +69,10 @@ export interface Scene {
   readonly reelClip?: Clip;
 }
 
+export interface Scene extends SceneLayout {
+  readonly portrait?: SceneLayout;
+}
+
 /** Reads a scene document through `@slotbench/scene`. Throws when it cannot be drawn. */
 export function readScene(json: unknown): Scene {
   const document = mustPass("The scene", check(BuiltScene, json));
@@ -76,9 +81,21 @@ export function readScene(json: unknown): Scene {
     throw new RangeError(
       `Mechanaria cannot draw scene light ${lights.map((e) => `"${e.id}"`).join(", ")}`,
     );
+  const { landscape: wide, portrait: upright } = document.layouts;
+  const landscape = readLayout(document, "landscape", wide);
+  return upright
+    ? { ...landscape, portrait: readLayout(document, "portrait", upright) }
+    : landscape;
+}
+
+function readLayout(
+  document: BuiltScene,
+  name: "landscape" | "portrait",
+  layout: BuiltScene["layouts"]["landscape"],
+): SceneLayout {
   const { hierarchy, layouts, grid } = document;
-  const { size, safeArea, placements } = layouts.landscape;
-  const drawn = drawScene(document);
+  const { size, safeArea, placements } = layout;
+  const drawn = drawScene(document, 0, { layout: name });
 
   const elementSprites = new Map<string, Sprite>();
   for (const sprite of drawn.sprites) {
@@ -102,12 +119,17 @@ export function readScene(json: unknown): Scene {
         { ...placement, visible: true },
       ]),
     );
-    const allVisible = drawScene({
-      ...document,
-      layouts: {
-        landscape: { ...layouts.landscape, placements: visiblePlacements },
+    const allVisible = drawScene(
+      {
+        ...document,
+        layouts: {
+          ...layouts,
+          [name]: { ...layout, placements: visiblePlacements },
+        },
       },
-    });
+      0,
+      { layout: name },
+    );
     for (const sprite of allVisible.sprites) {
       if (
         sprite.kind !== "reels" &&
@@ -173,6 +195,7 @@ export function readScene(json: unknown): Scene {
     revision: document.revisionId,
     size,
     origin: { x: safeArea.x, y: safeArea.y },
+    safeArea,
     grid: { opening: grid.opening, columns: grid.columns, rows: grid.rows },
     elements: hierarchy.roots.map(read),
     nodes: drawn.nodes,

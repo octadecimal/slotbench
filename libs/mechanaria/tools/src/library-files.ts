@@ -94,7 +94,11 @@ const toolsInputs = [
 const compilerOf = (
   { type, side }: Library,
   folder: string,
-  settings: string = reactTypes.includes(type) ? "react" : side,
+  settings: string = reactTypes.includes(type)
+    ? "react"
+    : type === "folder"
+      ? "backend"
+      : side,
 ) => [
   posix.relative(folder, "tsconfig.base.json"),
   `mechanaria-tools/tsconfig/${settings}.json`,
@@ -116,11 +120,15 @@ export const browserTests = {
 /** The studio's server runs in Node, so its folder has settings of its own. */
 const serverFolder = "server";
 
+/** The client's game maker runs in Node, so its folder has settings of its own. */
+const makeGameFolder = "make-game";
+
 /** The settings every library shares. The layout check fails one that differs. */
 export function sharedSettings(library: Library) {
   const compiler = compilerOf(library, library.folder);
   const usesReact = reactTypes.includes(library.type);
   const hasServer = library.type === "studio";
+  const hasMakeGame = library.name === "mechanaria-client";
   const port = storybookPort(library.type);
   const testFiles = usesReact
     ? ["test.ts", "test.tsx", "test-support.ts", "test-support.tsx"]
@@ -147,6 +155,9 @@ export function sharedSettings(library: Library) {
             "tsc --project tsconfig.src.json",
             ...(hasServer
               ? [`tsc --project ${serverFolder}/tsconfig.json`]
+              : []),
+            ...(hasMakeGame
+              ? [`tsc --project ${makeGameFolder}/tsconfig.json`]
               : []),
           ].join(" && "),
         ),
@@ -185,6 +196,18 @@ export function sharedSettings(library: Library) {
             extends: compilerOf(
               library,
               `${library.folder}/${serverFolder}`,
+              "backend",
+            ),
+            include: ["."],
+          },
+        }
+      : {}),
+    ...(hasMakeGame
+      ? {
+          [`${makeGameFolder}/tsconfig.json`]: {
+            extends: compilerOf(
+              library,
+              `${library.folder}/${makeGameFolder}`,
               "backend",
             ),
             include: ["."],
@@ -321,8 +344,12 @@ function sources({
   side,
 }: Library): Record<string, string | object> {
   // TypeScript fails a folder that has no file.
-  const server: Record<string, string> =
-    type === "studio" ? { "server/index.ts": "export {};\n" } : {};
+  const server: Record<string, string> = {
+    ...(type === "studio" ? { "server/index.ts": "export {};\n" } : {}),
+    ...(name === "mechanaria-client"
+      ? { "make-game/index.ts": "export {};\n" }
+      : {}),
+  };
   if (type === "parts") {
     return {
       ".gitignore": "dist/\n",

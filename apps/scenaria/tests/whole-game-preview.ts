@@ -22,7 +22,8 @@ import { initialize } from '../../../libs/scenaria/revisions/index.ts';
 import { layeredSlot, layeredSlotImages, layeredSlotPictures, slotMaskId, slotSize } from './slot-fixture.ts';
 
 const fixturePath = (name: string) => fileURLToPath(import.meta.resolve('@slotbench/scene/fixtures/' + name));
-const [port = '0'] = process.argv.slice(2);
+const [port = '0'] = process.argv.slice(2).filter(arg => !arg.startsWith('--'));
+const sceneLighting = process.argv.includes('--scene-lighting');
 const dir = mkdtempSync(join(tmpdir(), 'whole-game-preview-'));
 const db = openDatabase(join(dir, 'demo.sqlite'));
 db.migrate(projectMigrations);
@@ -349,7 +350,15 @@ async function seedWholeGameProject(name: string, customize?: (scene: BuiltScene
   });
 }
 
-await seedWholeGameProject('Whole Game', undefined, 'comparisons');
+await seedWholeGameProject('Whole Game', sceneLighting ? scene => {
+  const frame = scene.variants.find(v => v.id === 'frame-1')!;
+  for (const id of ['frame-portrait', 'frame-bonus']) {
+    scene.variants.push({ ...frame, id });
+    files[id] = files[frame.id]!;
+  }
+  (scene.layouts.portrait!.pictures ??= {}).frame = 'frame-portrait';
+  (scene.looks![0]!.pictures ??= {}).frame = 'frame-bonus';
+} : undefined, 'comparisons');
 await seedWholeGameProject('Standalone refinements', undefined, 'standalone');
 await seedWholeGameProject('Whole Game · misfit opening', scene => { scene.grid.opening.x = 85; });
 await seedWholeGameProject('Portrait only', scene => {
@@ -420,6 +429,7 @@ await seedWholeGameProject('Portrait only', scene => {
 
 const app = await createApi({
   db, origin, key: randomBytes(32), artworkRoot: join(dir, 'art'),
+  wholeGame: sceneLighting, sceneLighting,
   buildEnabled: true,
   localComparison: true,
   localMaterialRouting: true,

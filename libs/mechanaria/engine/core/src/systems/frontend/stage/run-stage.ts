@@ -16,7 +16,8 @@ import {
 import type { elementFinder } from "./find.ts";
 
 export interface RestingElement extends StageElement {
-  readonly visibleAtRest: boolean;
+  show(visible: boolean, byTrigger?: boolean): void;
+  resetVisibility(): void;
 }
 
 /** What differs between the real stage and its stand-in. */
@@ -170,12 +171,12 @@ export function runStage(parts: StageParts): StageRun {
         },
         show(data) {
           const [part, element] = change("show", data);
-          part.show(true);
+          part.show(true, true);
           return element;
         },
         hide(data) {
           const [part, element] = change("show", data);
-          part.show(false);
+          part.show(false, true);
           return element;
         },
       },
@@ -187,7 +188,7 @@ export function runStage(parts: StageParts): StageRun {
         }
         for (const part of changed.move) part.move(0, 0);
         for (const part of changed.fade) part.fade(1);
-        for (const part of changed.show) part.show(part.visibleAtRest);
+        for (const part of changed.show) part.resetVisibility();
         for (const parts of Object.values(changed)) parts.clear();
       },
     })),

@@ -236,7 +236,7 @@ const cases = {
     changes: { [consumerSource]: edit }, runs: [...studio, 'mechanaria', 'other_projects'],
     checks: {
       workspace: 'emotiona-studio',
-      mechanaria: 'mechanaria-client,mechanaria-play-money-operator-backend,mechanaria-round-picker-backend,mechanaria-server',
+      mechanaria: 'mechanaria-client,mechanaria-game-folder,mechanaria-play-money-operator-backend,mechanaria-round-picker-backend,mechanaria-server',
       other_projects: 'emotiona-consumer',
     },
     parts: { web: 'emotiona-studio' }, rust: false,
@@ -258,7 +258,7 @@ const cases = {
     changes: { 'libs/shared/scene/src/drawing.ts': edit },
     runs: ['mechanaria', ...scenaria, 'other_projects'],
     checks: {
-      mechanaria: 'mechanaria-client,mechanaria-engine-frontend,mechanaria-studio,mechanaria-studio-preview',
+      mechanaria: 'mechanaria-client,mechanaria-engine-frontend,mechanaria-game-folder,mechanaria-server,mechanaria-studio,mechanaria-studio-preview',
       scenaria: 'scenaria,scenaria-libs',
       other_projects: 'animatica-motion-trial,shared-motion,shared-pictures,shared-scene',
     },
@@ -497,6 +497,9 @@ const cases = {
   },
   "a push of Scenaria's theme colors": {
     event: 'push', changes: { 'libs/scenaria/ui/scenaria.css': edit }, version: 'uncounted', runs: scenaria, ships: true,
+  },
+  'a push of the Pocket Lines scene': {
+    event: 'push', changes: { 'libs/mechanaria/games/pocket-lines/scene/scene.json': edit }, runs: mechanaria, ships: false,
   },
   "a push of Scenaria's packages": {
     event: 'push', changes: { 'pnpm-lock.yaml': updatePackage('fastify') }, version: 'uncounted',

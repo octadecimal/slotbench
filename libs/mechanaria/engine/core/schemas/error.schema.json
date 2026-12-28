@@ -9,9 +9,10 @@
         "unknown-session",
         "bet-not-allowed",
         "round-open",
+        "different-game",
         "unavailable"
       ],
-      "description": "`bad-request`: the message does not fit its schema. `unknown-session`: start a new one. `bet-not-allowed`: the bet is not one of the levels. `round-open`: another round of the session is not closed. `unavailable`: try again later."
+      "description": "`bad-request`: the message does not fit its schema. `unknown-session`: start a new one. `bet-not-allowed`: the bet is not one of the levels. `round-open`: another round of the session is not closed. `different-game`: the page is for another game. `unavailable`: try again later."
     },
     "message": {
       "type": "string",

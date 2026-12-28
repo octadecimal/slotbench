@@ -25,11 +25,11 @@ export const label = defineModule(descriptor, (context, descriptor) => {
     format === "none" ? undefined : onStage.element(references["value"]);
   const value = plate?.attachText({
     ...valueLook,
-    within: {
-      ...plate.rest,
-      x: plate.rest.x + margin,
-      width: plate.rest.width - 2 * margin,
-    },
+    within: (rest) => ({
+      ...rest,
+      x: rest.x + margin,
+      width: rest.width - 2 * margin,
+    }),
   });
 
   const written = (shown: Json, language: string): string => {

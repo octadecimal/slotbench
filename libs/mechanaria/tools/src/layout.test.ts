@@ -38,6 +38,19 @@ let workspace: TemporaryWorkspace;
 let projects: GraphProject[];
 const made: Library[] = [];
 
+it("recognizes the Node game-folder project as a shared library", () => {
+  const reader = {
+    name: "mechanaria-game-folder",
+    root: "libs/mechanaria/engine/game-folder",
+    tags: ["product:mechanaria", "type:folder", "side:shared"],
+  };
+  const root = fileURLToPath(new URL("../../../../", import.meta.url));
+  expect(layoutProblems(root, [reader])).toEqual([]);
+  expect(
+    layoutProblems(root, [{ ...reader, tags: reader.tags.slice(0, -1) }]),
+  ).toEqual([expect.stringContaining("the tag list")]);
+});
+
 beforeAll(async () => {
   workspace = new TemporaryWorkspace();
   workspace.copy(core, "libs/mechanaria/engine/core", "mechanaria-engine-core");
@@ -52,6 +65,7 @@ beforeAll(async () => {
     ["group", "reel-set", "frontend"],
     ["game", "demo"],
     ["systems", "frontend"],
+    ["app", "client"],
     ["app", "server"],
     ["theme"],
     ["editing"],
@@ -105,6 +119,7 @@ describe("the command", () => {
       "mechanaria-reel-set-frontend",
       "mechanaria-demo",
       "mechanaria-engine-frontend",
+      "mechanaria-client",
       "mechanaria-server",
       "mechanaria-theme",
       "mechanaria-studio-editing",
@@ -155,6 +170,13 @@ describe("the command", () => {
     const args = ["-p", "server/tsconfig.json"];
     expect(() =>
       workspace.run(tool(tsc), args, "apps/mechanaria/studio"),
+    ).not.toThrow();
+  });
+
+  it("makes a client app whose make-game folder passes its own type check", () => {
+    const args = ["-p", "make-game/tsconfig.json"];
+    expect(() =>
+      workspace.run(tool(tsc), args, "apps/mechanaria/client"),
     ).not.toThrow();
   });
 
@@ -509,6 +531,20 @@ describe("the layout check fails", () => {
       app,
       "project.json",
       replace(" && tsc --project server/tsconfig.json", ""),
+      "the typecheck target",
+    ],
+    [
+      "the client app without the Node settings of its make-game folder",
+      "apps/mechanaria/client",
+      "make-game/tsconfig.json",
+      () => undefined,
+      "make-game/tsconfig.json is missing",
+    ],
+    [
+      "the client app with a make-game folder that is not checked for types",
+      "apps/mechanaria/client",
+      "project.json",
+      replace(" && tsc --project make-game/tsconfig.json", ""),
       "the typecheck target",
     ],
     [

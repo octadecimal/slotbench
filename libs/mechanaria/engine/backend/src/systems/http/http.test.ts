@@ -9,6 +9,7 @@ import { servePlayers, type PlayerServer } from "./index.ts";
 const sessionId = "a".repeat(32);
 const requestId = "request-1";
 const refused = { outcome: "refused", requestId, bet: "100", balance: "50" };
+const fingerprint = "a".repeat(64);
 
 let server: PlayerServer | undefined;
 let asked: PlayerRequest[] = [];
@@ -21,10 +22,14 @@ afterEach(async () => {
 });
 
 let gone: AbortSignal | undefined;
-async function start(answer: () => Json | Promise<Json> = () => refused) {
+async function start(
+  answer: () => Json | Promise<Json> = () => refused,
+  game?: string,
+) {
   server = await servePlayers({
     host: "127.0.0.1",
     port: 0,
+    ...(game && { fingerprint: game }),
     answer: async (request, signal) => {
       asked.push(request);
       gone = signal;
@@ -34,6 +39,24 @@ async function start(answer: () => Json | Promise<Json> = () => refused) {
   });
   return server.url;
 }
+
+it("gives the fingerprint before any player request and rejects a stale page", async () => {
+  const url = await start(() => refused, fingerprint);
+  const game = await fetch(`${url}/api/game`);
+  expect(game.status).toBe(200);
+  expect(await game.json()).toEqual({ fingerprint });
+  const session = await fetch(`${url}/api/session`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-mechanaria-game": "b".repeat(64),
+    },
+    body: "{}",
+  });
+  expect(session.status).toBe(409);
+  expect(await session.json()).toMatchObject({ error: "different-game" });
+  expect(asked).toEqual([]);
+});
 const post = (url: string, body: unknown) =>
   fetch(url, {
     method: "POST",

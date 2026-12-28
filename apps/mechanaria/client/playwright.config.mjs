@@ -4,6 +4,12 @@ import { defineConfig, devices } from "@playwright/test";
 const port = process.env.MECHANARIA_CLIENT_E2E_PORT ?? "5274";
 // Where the tests of a round start the server. They read it here too.
 process.env.MECHANARIA_SERVER_E2E_PORT ??= "5275";
+// These start a real server, all on that one port, so they run one after the other.
+const withServer = [
+  "**/round.test.ts",
+  "**/round-turn.test.ts",
+  "**/folder-play.test.ts",
+];
 const url = `http://127.0.0.1:${port}`;
 
 export default defineConfig({
@@ -17,9 +23,16 @@ export default defineConfig({
   use: {
     ...devices["Desktop Chrome"],
     baseURL: url,
+    launchOptions: {
+      args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+    },
     // The size of the scene, so that one pixel of the page is one of the scene.
     viewport: { width: 1600, height: 900 },
   },
+  projects: [
+    { name: "pages", testIgnore: withServer },
+    { name: "server", testMatch: withServer, workers: 1 },
+  ],
   webServer: {
     command: "vite",
     env: {

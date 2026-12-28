@@ -28,12 +28,17 @@ export interface Pose {
  * is given to it is in its own coordinates, so what is attached moves with it.
  */
 export interface StagePart {
-  /** What it fills at rest. The size to fit things in. */
+  /** What it fills at rest, in the current layout. The size to fit things in. */
   readonly rest: Box;
+  /** Whether the current layout shows it at rest. */
+  readonly visibleAtRest: boolean;
   readonly pose: Pose;
+  /** Hears a turn after every part of the scene has its new rest. Returns how to leave. */
+  onLayout(listener: () => void): () => void;
   /** Moves it at once, to this far from rest. For a motion, call it on each frame. */
   move(x: number, y: number): void;
   fade(opacity: number): void;
+  /** Overrides the layout's visibility, through turns and snaps, until a trigger does. */
   show(visible: boolean): void;
   /** In front of its art and of what was attached before. */
   attachText(look: TextLook): TextNode;
@@ -41,7 +46,7 @@ export interface StagePart {
 }
 
 export interface StageElement extends StagePart {
-  /** The reel area of its scene, in this element's coordinates. */
+  /** The reel area in this element's coordinates, in the current layout. */
   readonly grid: ReelGrid;
   /**
    * One reel of the reel area, from 0. Only the element that is the reel area has them.
@@ -65,8 +70,8 @@ export interface TextLook {
   /** As in `#ffcc00`. */
   readonly color: string;
   readonly align?: "left" | "center" | "right";
-  /** What it must fit in. The rest box when there is none. */
-  readonly within?: Box;
+  /** What it must fit in. A function follows the rest box when it changes. */
+  readonly within?: Box | ((rest: Box) => Box);
 }
 
 /** Once it is removed, writing to it throws, and removing it again does nothing. */
@@ -120,8 +125,9 @@ const ms = {
 } as const;
 
 /**
- * A snap returns to rest only what the triggers moved, faded, showed or hid. What a
- * module placed or attached stays, and so do the scenes on stage.
+ * A snap returns to rest only what the triggers moved, faded, showed or hid. It gives
+ * visibility decided by a trigger back to the layout. What a module placed or attached
+ * stays, and so do the scenes on stage.
  */
 export const stage: SystemContract<Stage> = {
   descriptor: systemDescriptorSchema.parse({

@@ -26,28 +26,46 @@ export type CanvasCorners = readonly [
   CanvasPoint,
 ];
 
-/** Where the scene puts a part, and whom to tell when something about it changes. */
-export interface AtRest extends Pose {
-  readonly changed: () => void;
-}
-
 /** An element or a reel that is drawn by a Pixi container. */
 export class DrawnPart implements StagePart {
   readonly container: Container;
-  readonly rest: Box;
-  readonly visibleAtRest: boolean;
-  pose: Pose;
-  readonly #atRest: AtRest;
+  readonly #changed: () => void;
+  #rest: Box;
+  #atRest: Pose = { x: 0, y: 0, opacity: 1, visible: true };
+  #visibility: "trigger" | "module" | undefined;
+  pose: Pose = this.#atRest;
   readonly #attached = new Container();
+  readonly #listeners = new Set<() => void>();
 
-  constructor(container: Container, rest: Box, atRest: AtRest) {
+  constructor(container: Container, rest: Box, changed: () => void) {
     this.container = container;
-    this.rest = rest;
-    this.visibleAtRest = atRest.visible;
-    this.#atRest = atRest;
-    this.pose = { x: 0, y: 0, opacity: 1, visible: atRest.visible };
+    this.#changed = changed;
+    this.#rest = rest;
     container.addChild(this.#attached);
+  }
+
+  get rest() {
+    return this.#rest;
+  }
+  get visibleAtRest() {
+    return this.#atRest.visible;
+  }
+  setRest(rest: Box, atRest: Pose) {
+    this.#rest = rest;
+    this.#atRest = atRest;
+    if (!this.#visibility)
+      this.pose = { ...this.pose, visible: atRest.visible };
     this.#apply();
+  }
+  onLayout(listener: () => void) {
+    this.#listeners.add(listener);
+    return () => void this.#listeners.delete(listener);
+  }
+  layoutChanged() {
+    // A copy, so that a listener that leaves and joins again is not told forever.
+    for (const listener of [...this.#listeners]) {
+      if (this.#listeners.has(listener)) listener();
+    }
   }
 
   move(x: number, y: number) {
@@ -58,8 +76,15 @@ export class DrawnPart implements StagePart {
     this.pose = { ...this.pose, opacity };
     this.#apply();
   }
-  show(visible: boolean) {
+  show(visible: boolean, byTrigger = false) {
+    this.#visibility = byTrigger ? "trigger" : "module";
     this.pose = { ...this.pose, visible };
+    this.#apply();
+  }
+  resetVisibility() {
+    if (this.#visibility !== "trigger") return;
+    this.#visibility = undefined;
+    this.pose = { ...this.pose, visible: this.visibleAtRest };
     this.#apply();
   }
   #apply() {
@@ -67,21 +92,13 @@ export class DrawnPart implements StagePart {
     this.container.position.set(this.#atRest.x + x, this.#atRest.y + y);
     this.container.alpha = this.#atRest.opacity * opacity;
     this.container.visible = visible;
-    this.#atRest.changed();
+    this.#changed();
   }
 
-  attachText({
-    size,
-    color,
-    align = "center",
-    within = this.rest,
-  }: TextLook): TextNode {
-    const { x, y, width, height } = within;
+  attachText({ size, color, align = "center", within }: TextLook): TextNode {
     const side = { left: 0, center: 0.5, right: 1 }[align];
     const text = new Text({
       anchor: { x: side, y: 0.5 },
-      x: x + width * side,
-      y: y + height / 2,
       // Letters stay sharp on a large window.
       resolution: 2,
       style: {
@@ -91,15 +108,28 @@ export class DrawnPart implements StagePart {
         fill: color,
       },
     });
+    const fit = () => {
+      const { x, y, width, height } =
+        typeof within === "function"
+          ? within(this.rest)
+          : (within ?? this.rest);
+      text.position.set(x + width * side, y + height / 2);
+      text.scale.set(1);
+      text.scale.set(Math.min(1, width / text.width, height / text.height));
+      this.#changed();
+    };
+    const remove = this.#attach(text);
+    const leave = typeof within === "object" ? undefined : this.onLayout(fit);
     return {
       write: (words) => {
         if (text.destroyed) throw removed("text");
         text.text = words;
-        text.scale.set(1);
-        text.scale.set(Math.min(1, width / text.width, height / text.height));
-        this.#atRest.changed();
+        fit();
       },
-      remove: this.#attach(text),
+      remove() {
+        leave?.();
+        remove();
+      },
     };
   }
 
@@ -110,7 +140,7 @@ export class DrawnPart implements StagePart {
         if (graphics.destroyed) throw removed("drawing");
         graphics.clear();
         for (const shape of shapes) drawShape(graphics, shape);
-        this.#atRest.changed();
+        this.#changed();
       },
       remove: this.#attach(graphics),
     };
@@ -120,8 +150,9 @@ export class DrawnPart implements StagePart {
   #attach(node: Text | Graphics) {
     this.#attached.addChild(node);
     return () => {
+      if (node.destroyed) return;
       node.destroy();
-      this.#atRest.changed();
+      this.#changed();
     };
   }
 
@@ -160,7 +191,8 @@ export class DrawnPart implements StagePart {
 }
 
 export class DrawnElement extends DrawnPart implements StageElement {
-  readonly grid: ReelGrid;
+  grid: ReelGrid;
+  readonly pickable: boolean;
   readonly #id: string;
   readonly #reels: readonly DrawnPart[];
 
@@ -168,17 +200,23 @@ export class DrawnElement extends DrawnPart implements StageElement {
     id: string,
     container: Container,
     rest: Box,
-    atRest: AtRest,
+    changed: () => void,
     grid: ReelGrid,
     reels: readonly DrawnPart[],
+    pickable: boolean,
   ) {
-    super(container, rest, atRest);
+    super(container, rest, changed);
     this.#id = id;
     this.grid = grid;
     this.#reels = reels;
+    this.pickable = pickable;
   }
   reel(column: number) {
     return reelOf(this.#id, this.#reels, column);
+  }
+  override layoutChanged() {
+    super.layoutChanged();
+    for (const reel of this.#reels) reel.layoutChanged();
   }
 }
 

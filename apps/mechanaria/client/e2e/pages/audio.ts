@@ -4,6 +4,7 @@ import {
   decodeSound,
 } from "mechanaria-engine-frontend/systems/audio";
 import { startSystems } from "../../src/start-systems.ts";
+import { pocketLines } from "./pocket-lines.ts";
 
 type Systems = Awaited<ReturnType<typeof startSystems>>;
 
@@ -17,7 +18,7 @@ declare global {
   }
 }
 
-window.systems = await startSystems(document, {
+window.systems = await startSystems(document, await pocketLines(document), {
   bank: {
     "count-up-tick": { kind: "music", loops: true, volume: 1 },
     "line-win": { kind: "effect", loops: false, volume: 1 },

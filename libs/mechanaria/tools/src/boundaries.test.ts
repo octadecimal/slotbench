@@ -2,6 +2,8 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { writeLibrary } from "./new-library.ts";
+import { libraryFiles } from "./library-files.ts";
+import { libraryAt } from "./libraries.ts";
 import { TemporaryWorkspace } from "./workspace.test-support.ts";
 
 // The real lint settings, on temporary libraries in a real Nx workspace.
@@ -25,6 +27,7 @@ const parts = "libs/mechanaria/studio/parts";
 const rail = "libs/mechanaria/studio/views/rail";
 const studio = "apps/mechanaria/studio";
 const theme = "libs/mechanaria/theme";
+const folderReader = "libs/mechanaria/engine/game-folder";
 
 interface Import {
   readonly from: string;
@@ -44,6 +47,7 @@ const react =
 const browser = "Editing uses no browser API";
 const typeImport = "Name a type with `import type`";
 const appServer = "The page does not import the app's server";
+const makeGame = "The page does not import the game maker";
 const reference = "triple slash reference";
 
 const uses = (name: string) => `import { part } from "${name}"; part();`;
@@ -51,6 +55,23 @@ const uses = (name: string) => `import { part } from "${name}"; part();`;
 const themeSheet = 'import "mechanaria-theme/mechanaria.css";';
 
 const allowed: Record<string, Import> = {
+  "the folder reader checks the frontend scene": {
+    from: folderReader,
+    code: uses("mechanaria-engine-frontend/scene"),
+  },
+  "the folder reader checks a backend module's package": {
+    from: folderReader,
+    code: uses("mechanaria-wallet-backend"),
+  },
+  "the server can read a game folder": {
+    from: server,
+    code: uses("mechanaria-game-folder"),
+  },
+  "the studio's Node code can read a game folder": {
+    from: studio,
+    folder: "server",
+    code: uses("mechanaria-game-folder"),
+  },
   "a side library imports the core": {
     from: stage,
     code: uses("mechanaria-engine-core/contract"),
@@ -235,6 +256,16 @@ const allowed: Record<string, Import> = {
 };
 
 const forbidden: Record<string, Import & { readonly why: string }> = {
+  "the page cannot import the folder reader": {
+    from: client,
+    code: uses("mechanaria-game-folder"),
+    why: "Only the app's Node code",
+  },
+  "a module cannot import the folder reader": {
+    from: wallet,
+    code: uses("mechanaria-game-folder"),
+    why: limit("type:module"),
+  },
   "the core imports a side library": {
     from: core,
     code: uses("mechanaria-engine-frontend/systems/stage"),
@@ -403,6 +434,22 @@ const forbidden: Record<string, Import & { readonly why: string }> = {
     file: "server.test.ts",
     code: uses("../server/helper.ts"),
     why: appServer,
+  },
+  "the client page imports the game maker": {
+    from: client,
+    code: uses("../make-game/helper.ts"),
+    why: makeGame,
+  },
+  "the client page loads the game maker later": {
+    from: client,
+    code: 'export const later = () => import("../make-game/helper.ts");',
+    why: makeGame,
+  },
+  "a test of the client page imports the game maker": {
+    from: client,
+    file: "maker.test.ts",
+    code: uses("../make-game/helper.ts"),
+    why: makeGame,
   },
   "editing asks for the browser's types": {
     from: editing,
@@ -617,6 +664,12 @@ beforeAll(async () => {
   await make("view", "rail");
   await make("view", "inspector");
   await make("studio");
+  const reader = libraryAt(folderReader);
+  if (!reader) throw new Error("The test needs the game-folder library.");
+  for (const [path, contents] of Object.entries(libraryFiles(reader))) {
+    workspace.write(`${folderReader}/${path}`, contents);
+  }
+  workspace.link(reader.name, join(workspace.root, folderReader));
   project("libs/shared/ui", "@slotbench/ui", ["product:shared"]);
   project("libs/shared/scene", "@slotbench/scene", ["product:shared"]);
   project("libs/shared/emotiona-consumer", "@emotiona/consumer", [
