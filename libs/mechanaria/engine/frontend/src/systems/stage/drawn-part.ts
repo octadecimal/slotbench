@@ -8,10 +8,29 @@ import {
   type Shape,
   type StageElement,
   type StagePart,
+  type SymbolNode,
   type TextLook,
   type TextNode,
 } from "mechanaria-engine-core/systems/frontend/stage";
-import { Container, Graphics, Text } from "pixi.js";
+import {
+  Container,
+  Graphics,
+  Matrix,
+  Sprite,
+  Text,
+  type Texture,
+} from "pixi.js";
+
+export interface SymbolImageLook {
+  readonly texture: Texture;
+  readonly tint: string;
+  readonly matrix: Matrix;
+}
+
+export interface SymbolLook {
+  readonly symbol: SymbolImageLook;
+  readonly shadow?: SymbolImageLook;
+}
 
 interface CanvasPoint {
   readonly x: number;
@@ -30,6 +49,8 @@ export type CanvasCorners = readonly [
 export class DrawnPart implements StagePart {
   readonly container: Container;
   readonly #changed: () => void;
+  readonly #symbols: ReadonlyMap<string, SymbolLook>;
+  readonly #shadowContainer: Container | undefined;
   #rest: Box;
   #atRest: Pose = { x: 0, y: 0, opacity: 1, visible: true };
   #visibility: "trigger" | "module" | undefined;
@@ -37,9 +58,17 @@ export class DrawnPart implements StagePart {
   readonly #attached = new Container();
   readonly #listeners = new Set<() => void>();
 
-  constructor(container: Container, rest: Box, changed: () => void) {
+  constructor(
+    container: Container,
+    rest: Box,
+    changed: () => void,
+    symbols: ReadonlyMap<string, SymbolLook> = new Map(),
+    shadowContainer?: Container,
+  ) {
     this.container = container;
     this.#changed = changed;
+    this.#symbols = symbols;
+    this.#shadowContainer = shadowContainer;
     this.#rest = rest;
     container.addChild(this.#attached);
   }
@@ -92,6 +121,14 @@ export class DrawnPart implements StagePart {
     this.container.position.set(this.#atRest.x + x, this.#atRest.y + y);
     this.container.alpha = this.#atRest.opacity * opacity;
     this.container.visible = visible;
+    if (this.#shadowContainer) {
+      this.#shadowContainer.position.set(
+        this.#atRest.x + x,
+        this.#atRest.y + y,
+      );
+      this.#shadowContainer.alpha = this.#atRest.opacity * opacity;
+      this.#shadowContainer.visible = visible;
+    }
     this.#changed();
   }
 
@@ -143,6 +180,65 @@ export class DrawnPart implements StagePart {
         this.#changed();
       },
       remove: this.#attach(graphics),
+    };
+  }
+
+  attachSymbol(center: { readonly x: number; readonly y: number }): SymbolNode {
+    const symbolSprite = new Sprite({ visible: false });
+    const shadowSprite = new Sprite({ visible: false });
+    let slot: Container | undefined;
+    if (this.#shadowContainer) {
+      this.#shadowContainer.addChild(shadowSprite);
+      this.#attached.addChild(symbolSprite);
+    } else {
+      slot = new Container();
+      slot.addChild(shadowSprite, symbolSprite);
+      this.#attached.addChild(slot);
+    }
+    let isRemoved = false;
+    const place = (sprite: Sprite, look: SymbolImageLook) => {
+      sprite.texture = look.texture;
+      sprite.tint = look.tint;
+      sprite.setFromMatrix(
+        new Matrix(
+          look.matrix.a,
+          look.matrix.b,
+          look.matrix.c,
+          look.matrix.d,
+          center.x + look.matrix.tx,
+          center.y + look.matrix.ty,
+        ),
+      );
+      sprite.visible = true;
+    };
+    return {
+      show: (id) => {
+        if (isRemoved) throw removed("symbol");
+        if (id === undefined) {
+          symbolSprite.visible = false;
+          shadowSprite.visible = false;
+          this.#changed();
+          return;
+        }
+        const look = this.#symbols.get(id);
+        if (!look) {
+          throw new Error(`The scene has no picture for symbol "${id}".`);
+        }
+        place(symbolSprite, look.symbol);
+        if (look.shadow) place(shadowSprite, look.shadow);
+        else shadowSprite.visible = false;
+        this.#changed();
+      },
+      remove: () => {
+        if (isRemoved) return;
+        isRemoved = true;
+        if (slot) slot.destroy({ children: true });
+        else {
+          symbolSprite.destroy();
+          shadowSprite.destroy();
+        }
+        this.#changed();
+      },
     };
   }
 
@@ -204,8 +300,9 @@ export class DrawnElement extends DrawnPart implements StageElement {
     grid: ReelGrid,
     reels: readonly DrawnPart[],
     pickable: boolean,
+    symbols: ReadonlyMap<string, SymbolLook> = new Map(),
   ) {
-    super(container, rest, changed);
+    super(container, rest, changed, symbols);
     this.#id = id;
     this.grid = grid;
     this.#reels = reels;

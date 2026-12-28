@@ -14,48 +14,64 @@ export const symbols = defineModule(descriptor, (context, descriptor) => {
   const field = context.settings["grid"] as string;
   const cells = context.system(stage).element(context.references["cells"]);
   const show = cells ? symbolsOn(cells) : () => {};
-  const draw = () => show(context.model.read(field));
+  const draw = () =>
+    show(
+      context.model.read(field),
+      context.model.read("lifecycle") === "loading",
+    );
   draw();
-  context.model.subscribe([field], draw);
+  context.model.subscribe([field, "lifecycle"], draw);
   return createRunning(descriptor, () => ({ triggers: {}, snap: draw }));
 });
 
 /** Attaches to each reel what shows its symbols, and returns how to show a grid. */
-function symbolsOn(area: StageElement): (grid: Json) => void {
-  const { opening, rows, cells } = area.grid;
+function symbolsOn(area: StageElement): (grid: Json, loading: boolean) => void {
+  const { opening, rows, cells, symbols, rest } = area.grid;
   const strips = cells.map((own, column) => {
     const part = area.reel(column);
-    // The same symbols once more above, so that a reel can move down by up to its
-    // length and start over, and look endless.
+    // Attach from the top down so lower rows lie in front of upper ones.
     const boxes = [
-      ...own,
       ...own.map((cell) => ({ ...cell, y: cell.y - opening.height })),
+      ...own,
     ];
     const drawing = part.attachDrawing();
-    const words = boxes.map((cell) =>
-      part.attachText({
+    const cellsOnReel = boxes.map((cell) => ({
+      cell,
+      picture: part.attachSymbol({
+        x: cell.x + cell.width / 2,
+        y: cell.y + cell.height / 2,
+      }),
+      word: part.attachText({
         size: cell.height / 5,
         color: ink,
         within: inside(cell, 0.66),
       }),
-    );
+    }));
     return (ids: Reel) => {
       const idAt = (place: number) => ids[place % rows];
-      drawing.draw(
-        boxes.map((cell, place) => {
-          const id = idAt(place);
-          return id ? symbolShape(id, cell) : emptyShape(cell);
-        }),
-      );
-      for (const [place, word] of words.entries()) {
-        word.write(idAt(place) ?? "");
+      const shapes = [];
+      for (const [place, { cell, picture, word }] of cellsOnReel.entries()) {
+        const id = idAt(place);
+        if (id && symbols.has(id)) {
+          picture.show(id);
+          word.write("");
+        } else {
+          picture.show(undefined);
+          word.write(id ?? "");
+          shapes.push(id ? symbolShape(id, cell) : emptyShape(cell));
+        }
       }
+      drawing.draw(shapes);
     };
   });
 
-  return (grid) => {
+  return (grid, loading) => {
     const { reels, problem } = readGrid(grid, strips.length, rows);
-    for (const [column, show] of strips.entries()) show(reels[column] ?? []);
+    const shown =
+      reels.length === 0 && !loading && rest.length === strips.length
+        ? rest
+        : reels;
+    for (const [column, show] of strips.entries()) show(shown[column] ?? []);
     if (problem) throw new Error(`The symbols cannot be shown. ${problem}`);
   };
 }
