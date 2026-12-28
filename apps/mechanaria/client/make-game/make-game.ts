@@ -36,6 +36,7 @@ import {
   type Size,
 } from "./pictures.ts";
 import {
+  changedFrameHole,
   checkRest,
   makeMask,
   measureLayout,
@@ -198,11 +199,7 @@ async function writeGame(
     }
     return image;
   };
-  async function checkSecond(
-    box: PictureWithSecond,
-    at: string,
-    frame = false,
-  ) {
+  async function checkSecond(box: PictureWithSecond, at: string, board?: Box) {
     const second = box.secondPicture;
     if (!second) return;
     const [normal, alternate] = await Promise.all([
@@ -217,19 +214,20 @@ async function writeGame(
         `${at}: "${second}" is ${alternate.width} × ${alternate.height} px, while "${box.picture}" is ${normal.width} × ${normal.height} px. Both use the ${box.width} × ${box.height} box at (${box.x}, ${box.y}). Export the second picture at the first picture's pixel size.`,
       );
     }
-    if (!frame) return;
-    for (let pixel = 0; pixel < normal.width * normal.height; pixel++) {
-      const alpha = 4 * pixel + 3;
-      if ((normal.data[alpha] === 0) !== (alternate.data[alpha] === 0)) {
-        throw new Error(
-          `${at}: "${second}" has a different opening from "${box.picture}" at picture pixel (${pixel % normal.width}, ${Math.floor(pixel / normal.width)}). Copy the first frame's cutout into the second.`,
-        );
-      }
+    const changed = board && changedFrameHole(normal, alternate, box, board);
+    if (changed) {
+      throw new Error(
+        `${at}: "${second}" has a different opening from "${box.picture}" at picture pixel (${changed.x}, ${changed.y}). Copy the first frame's cutout into the second.`,
+      );
     }
   }
   for (const name of ["landscape", "portrait"] as const) {
     const { reels, pieces } = list[name];
-    await checkSecond(reels.frame, `${name}/reels/frame/secondPicture`, true);
+    await checkSecond(
+      reels.frame,
+      `${name}/reels/frame/secondPicture`,
+      reels.board,
+    );
     for (const [index, piece] of pieces.entries()) {
       await checkSecond(
         piece,
