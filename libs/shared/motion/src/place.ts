@@ -36,6 +36,7 @@ export type ResolvedPlace =
       | "no-bounds"
       | "position-out-of-grid"
       | "missing-layout"
+      | "missing-look"
     >;
 
 export { isGridPosition, resolvePlace } from "./place-layout.js";

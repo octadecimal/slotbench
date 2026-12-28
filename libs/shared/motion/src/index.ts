@@ -26,5 +26,6 @@ export {
   type MotionProblem,
 } from "./problems.js";
 export { Rig, RigTarget, rigPictureKey, targetKey } from "./rig.js";
+export { scenePictures } from "./scene-pictures.js";
 export { Sequence, type SequenceMoment } from "./sequence.js";
 export { markersBetween } from "./sequence-sample.js";

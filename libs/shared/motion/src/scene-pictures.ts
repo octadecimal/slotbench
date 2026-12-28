@@ -72,7 +72,7 @@ export function picturesFromDrawn(
         variants: scene.variants,
         look: look ? scene.looks?.find((l) => l.id === look) : undefined,
       },
-    ).filter((s) => s.kind === "reels" && s.stored);
+    ).filter((s) => s.kind === "reels" && s.stored && !s.extra);
     syms.forEach((sym, i) => {
       const sprite = symSprites[i];
       if (sprite) pictures.set(`symbol:${sym.id}`, sprite.imageId);

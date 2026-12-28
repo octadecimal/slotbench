@@ -10,9 +10,11 @@ import { visibleSceneForLayout } from "./scene-pictures.js";
 function layoutDrawing(
   scene: BuiltScene,
   layout: "landscape" | "portrait" = "landscape",
+  look?: string,
 ) {
   return drawScene(visibleSceneForLayout(scene, layout), 0, {
     layout,
+    look,
     lighting: false,
   });
 }
@@ -65,10 +67,14 @@ export function resolvePlace(
   place: Place,
   position?: ReelPosition,
   layout: "landscape" | "portrait" = "landscape",
+  look?: string,
 ): ResolvedPlace {
   const selected =
     layout === "portrait" ? scene.layouts.portrait : scene.layouts.landscape;
   if (!selected) return { kind: "refused", reason: "missing-layout" };
+  if (look !== undefined && !scene.looks?.some((l) => l.id === look)) {
+    return { kind: "refused", reason: "missing-look" };
+  }
   if (place.kind === "screen") {
     return {
       kind: "placed",
@@ -80,7 +86,7 @@ export function resolvePlace(
     const byId = new Map(elements.map((element) => [element.id, element]));
     if (!byId.has(place.id))
       return { kind: "refused", reason: "missing-element" };
-    const { sprites, cells } = layoutDrawing(scene, layout);
+    const { sprites, cells } = layoutDrawing(scene, layout, look);
     const pending = [place.id];
     for (const id of pending) {
       const element = byId.get(id)!;
@@ -115,7 +121,9 @@ export function resolvePlace(
     return { kind: "refused", reason: "position-out-of-grid" };
   }
   const reelsId = elements.find((e) => e.kind === "reels")?.id;
-  const resolved = layoutDrawing(scene, layout).cells[row * columns + column];
+  const resolved = layoutDrawing(scene, layout, look).cells[
+    row * columns + column
+  ];
   return resolved && reelsId
     ? {
         kind: "placed",

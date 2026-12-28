@@ -24,7 +24,7 @@ export type MomentOptions = {
   /** Boundaries in milliseconds relative to this clip. */
   earlier?: readonly Playing[];
   position?: ReelPosition;
-  variantId?: string | undefined;
+  pictures?: ReadonlyMap<string, string> | undefined;
 };
 
 export type Playing = {
@@ -74,9 +74,26 @@ export function compose(parent: Matrix, local: Matrix): Matrix {
 }
 
 export const blendMs = 120;
-function validTracks(clip: Movement): boolean {
+function validTracks(clip: Movement, boneIds?: ReadonlySet<string>): boolean {
   const tracks = new Set(clip.bones.map(({ boneId }) => boneId));
-  return tracks.size === clip.bones.length;
+  return (
+    tracks.size === clip.bones.length &&
+    (!boneIds || clip.bones.every(({ boneId }) => boneIds.has(boneId)))
+  );
+}
+
+export function subjectBoneIds(
+  motion: MotionDocument,
+  target: RigTarget,
+): Set<string> {
+  const key = targetKey(target);
+  const ids = new Set<string>();
+  for (const rig of motion.rigs) {
+    if (targetKey(rig.target) === key) {
+      for (const bone of rig.bones) ids.add(bone.id);
+    }
+  }
+  return ids;
 }
 
 type Sample = ReturnType<typeof sampleMovement>;
@@ -122,7 +139,9 @@ export function rigKey(target: RigTarget, position?: ReelPosition) {
   return JSON.stringify([
     target.kind,
     target.id,
-    position ? [position.column, position.row] : null,
+    target.kind === "symbol" && position
+      ? [position.column, position.row]
+      : null,
   ]);
 }
 
@@ -294,7 +313,7 @@ export function momentAt(
       Infinity,
       options.position,
     );
-    const rig = findRig(motion, current, options.variantId);
+    const rig = findRig(motion, current, options.pictures);
     return (
       rig &&
       drawMovement(
@@ -302,6 +321,7 @@ export function momentAt(
         time < 0 ? [current] : [...starts, current],
         time,
         options.position,
+        subjectBoneIds(motion, rig.target),
       )
     );
   }
@@ -341,7 +361,7 @@ export function momentAt(
             time,
             starts,
             place.kind === "reel" ? place : undefined,
-            options.variantId,
+            options.pictures,
           )
         : leafAt(entry.clip, time - entry.start, entry.place, options);
     if (moment)
@@ -358,18 +378,22 @@ export function momentAt(
 function findRig(
   motion: MotionDocument,
   { clip }: MovementStart,
-  variantId?: string,
+  pictures?: ReadonlyMap<string, string>,
 ) {
-  const rigs = motion.rigs.filter(
-    (rig) => targetKey(rig.target) === targetKey(clip.target),
-  );
-  const rig =
-    variantId !== undefined
-      ? rigs.find((r) => r.variant.id === variantId)
-      : rigs.length === 1
-        ? rigs[0]
-        : undefined;
-  return rig && validTracks(clip) ? rig : undefined;
+  const key = targetKey(clip.target);
+  const rigs = motion.rigs.filter((rig) => targetKey(rig.target) === key);
+  let matching: typeof rigs;
+  if (pictures) {
+    const variantId = pictures.get(key);
+    if (variantId === undefined) return undefined;
+    matching = rigs.filter((r) => r.variant.id === variantId);
+  } else {
+    matching = rigs;
+  }
+  const rig = matching.length === 1 ? matching[0] : undefined;
+  return rig && validTracks(clip, subjectBoneIds(motion, clip.target))
+    ? rig
+    : undefined;
 }
 
 function sequenceMovement(
@@ -378,10 +402,19 @@ function sequenceMovement(
   time: number,
   starts: readonly MovementStart[],
   position?: ReelPosition,
-  variantId?: string,
+  pictures?: ReadonlyMap<string, string>,
 ) {
-  const rig = findRig(motion, current, variantId);
-  return rig && drawMovement(rig, starts, time, position);
+  const rig = findRig(motion, current, pictures);
+  return (
+    rig &&
+    drawMovement(
+      rig,
+      starts,
+      time,
+      position,
+      subjectBoneIds(motion, rig.target),
+    )
+  );
 }
 
 export function drawMovement(
@@ -389,6 +422,7 @@ export function drawMovement(
   starts: readonly MovementStart[],
   time: number,
   position?: ReelPosition,
+  subjectBones?: ReadonlySet<string>,
 ): MovementMoment | undefined {
   const bones = boneOrder(rig.bones);
   if (
@@ -397,9 +431,11 @@ export function drawMovement(
   ) {
     return undefined;
   }
+  const allowedBones = subjectBones ?? new Set(bones.map(({ id }) => id));
   const key = rigKey(rig.target, position);
   const candidates = starts.filter(
-    (entry) => movementKey(entry) === key && validTracks(entry.clip),
+    (entry) =>
+      movementKey(entry) === key && validTracks(entry.clip, allowedBones),
   );
   const pose = blendedPose(candidates, time);
   if (!pose && rig.target.kind === "symbol") return;

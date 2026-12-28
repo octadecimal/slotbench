@@ -10,10 +10,14 @@ import {
 import { moments, openBigWin } from "../demo/big-win.js";
 import { previewProof, stageProof } from "../demo/examples.js";
 import {
+  momentAt,
   readMotion,
+  scenePictures,
+  targetKey,
   type Movement,
   type Pose,
   type Rig,
+  type Sequence,
 } from "@slotbench/motion";
 import { playMotion, type MotionScene } from "@slotbench/motion/pixi";
 import { BuiltScene, drawScene } from "@slotbench/scene";
@@ -754,7 +758,7 @@ export function layoutAndRigChoice() {
     const bindings: MotionScene = {
       layout: scene,
       pictures,
-      draw: { layout, look },
+      shownPictures: scenePictures(scene, layout, look),
       front: () => undefined,
       artwork: () => undefined,
       rig: (rig) => {
@@ -791,7 +795,7 @@ export function layoutAndRigChoice() {
     {
       layout: sharedScene,
       pictures,
-      draw: { layout: "portrait" },
+      shownPictures: scenePictures(sharedScene, "portrait"),
       front: () => undefined,
       artwork: () => undefined,
       rig: (rig) => {
@@ -876,17 +880,31 @@ export function wholePieceShadow() {
 
   function testCombo(layout: "landscape" | "portrait", look?: string) {
     const drawn = drawScene(scene, 0, { layout, look });
+    const restHero = drawn.sprites.find(
+      (s) => s.elementId === "hero",
+    )!.transform;
     const restShadow = drawn.sprites.find(
       (s) => s.elementId === "hero-shadow",
     )!.transform;
-    const shadowBox = new Container();
+    const stage = new Container();
+    const shadowBox = stage.addChild(new Container());
+    shadowBox.setFromMatrix(
+      new Matrix(
+        restShadow.a,
+        restShadow.b,
+        restShadow.c,
+        restShadow.d,
+        restShadow.tx,
+        restShadow.ty,
+      ),
+    );
     const rest = new Container();
-    const parent = new Container();
+    const parent = stage.addChild(new Container());
     const player = playMotion(
       {
         layout: scene,
         pictures,
-        draw: { layout, look },
+        shownPictures: scenePictures(scene, layout, look),
         front: () => undefined,
         artwork: (place) =>
           place.kind === "element" && place.id === "hero-shadow"
@@ -898,7 +916,7 @@ export function wholePieceShadow() {
           layers: [
             {
               kind: "artwork",
-              transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+              transform: restHero,
               opacity: 1,
               tint: "#ffffff",
             },
@@ -907,11 +925,11 @@ export function wholePieceShadow() {
       },
       motion,
     );
-    // At rest (before playing)
+    // Without a playing caster, nothing is written to the container
+    const origLocal = shadowBox.localTransform;
     player.draw(0);
     shadowBox.updateLocalTransform();
-    const atRestTx = shadowBox.localTransform.tx;
-    const atRestTy = shadowBox.localTransform.ty;
+    const untouched = shadowBox.localTransform === origLocal;
 
     // While playing: whole moves by (20, -10) without bending
     player.play("Hop", 0, { target: { kind: "element", id: "hero" } });
@@ -921,19 +939,310 @@ export function wholePieceShadow() {
     const movedTy = shadowBox.localTransform.ty;
     const movedA = shadowBox.localTransform.a;
     player.destroy();
+    shadowBox.updateLocalTransform();
+    const restoredAfterDestroy =
+      Math.abs(shadowBox.localTransform.tx - restShadow.tx) < 1e-6 &&
+      Math.abs(shadowBox.localTransform.ty - restShadow.ty) < 1e-6;
     return {
-      restMatches:
-        Math.abs(atRestTx - restShadow.tx) < 1e-6 &&
-        Math.abs(atRestTy - restShadow.ty) < 1e-6,
+      restMatches: untouched && restoredAfterDestroy,
       deltaX: movedTx - restShadow.tx,
       deltaY: movedTy - restShadow.ty,
       unbentA: movedA,
     };
   }
 
+  // Grouped, rotated & flipped caster vs castBy follower in another group + replaced containers before update()
+  const stage = new Container();
+  const rigGroup = stage.addChild(new Container());
+  rigGroup.position.set(100, 50);
+  rigGroup.scale.set(-1, 1);
+  rigGroup.rotation = Math.PI / 2;
+  const rigParent = rigGroup.addChild(new Container());
+  const shadowGroup = stage.addChild(new Container());
+  shadowGroup.position.set(20, 30);
+  let currentShadow = shadowGroup.addChild(new Container());
+  currentShadow.position.set(15, 25);
+  const rest = new Container();
+  const groupPlayer = playMotion(
+    {
+      layout: scene,
+      pictures,
+      shownPictures: scenePictures(scene, "landscape"),
+      front: () => undefined,
+      artwork: (place) =>
+        place.kind === "element" && place.id === "hero-shadow"
+          ? currentShadow
+          : undefined,
+      rig: () => ({
+        parent: rigParent,
+        rest,
+        layers: [
+          {
+            kind: "artwork",
+            transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+            opacity: 1,
+            tint: "#ffffff",
+          },
+        ],
+      }),
+    },
+    motion,
+  );
+  groupPlayer.play("Hop", 0, { target: { kind: "element", id: "hero" } });
+  groupPlayer.draw(0);
+  currentShadow.updateLocalTransform();
+  // rigGroup maps +x -> +y (rot 90, scaleX -1 -> (x, y) -> (100 - (-y)? wait: scale(-1,1) then rot(90) => world dx = -sin(90)*y, dy = cos(90)*y - sin(90)*(-x) => dx = -10, dy = -20)
+  // Actually let's check via world position delta from (15, 25) in shadowGroup:
+  const worldPos = currentShadow.getGlobalPosition();
+  // Replace container before update()
+  const oldShadow = currentShadow;
+  currentShadow = shadowGroup.addChild(new Container());
+  currentShadow.position.set(5, 8);
+  groupPlayer.update(motion);
+  oldShadow.updateLocalTransform();
+  const oldRestored =
+    Math.abs(oldShadow.localTransform.tx - 15) < 1e-6 &&
+    Math.abs(oldShadow.localTransform.ty - 25) < 1e-6;
+  groupPlayer.draw(0);
+  groupPlayer.destroy();
+  currentShadow.updateLocalTransform();
+  const newRestored =
+    Math.abs(currentShadow.localTransform.tx - 5) < 1e-6 &&
+    Math.abs(currentShadow.localTransform.ty - 8) < 1e-6;
+
   return {
     landscape: testCombo("landscape"),
     portrait: testCombo("portrait"),
     bonus: testCombo("landscape", "bonus"),
+    groupedMoved:
+      Math.abs(worldPos.x - (20 + 15)) > 1 ||
+      Math.abs(worldPos.y - (30 + 25)) > 1,
+    oldRestored,
+    newRestored,
+  };
+}
+
+export function emptySceneAndMissingSymbol() {
+  const emptyScene: BuiltScene = {
+    projectId: "judge",
+    sceneId: "judge",
+    state: "built",
+    schemaVersion: 1,
+    revisionId: "rev-1",
+    hierarchy: { roots: [], elements: [] },
+    layouts: {
+      landscape: {
+        size: { width: 768, height: 768 },
+        safeArea: { width: 768, height: 768, x: 0, y: 0 },
+        placements: {},
+      },
+    },
+    grid: {
+      opening: { width: 768, height: 768, x: 0, y: 0 },
+      columns: 1,
+      rows: 1,
+      symbols: [],
+    },
+    variants: [],
+  };
+  const crop = {
+    source: { width: 20, height: 20 },
+    region: { x: 0, y: 0, width: 20, height: 20 },
+    output: { width: 20, height: 20 },
+  };
+  const v1 = {
+    id: "v1",
+    assetId: "a",
+    sourceId: "s",
+    crop,
+    pivot: { x: 10, y: 10 },
+  };
+  const v2 = { ...v1, id: "v2" };
+  const pictures = new Map<string, Texture>([
+    ["v1", Texture.WHITE],
+    ["v2", Texture.WHITE],
+  ]);
+
+  function tryTarget(
+    target: Rig["target"],
+    rigs: Rig[],
+    shown?: Map<string, string>,
+  ) {
+    const move: Movement = {
+      kind: "movement",
+      id: "m",
+      name: "m",
+      target,
+      length: 1000,
+      strength: 1,
+      hold: 0,
+      easing: "even",
+      whole: [
+        { at: 0, pose: [10, 0, 0, 1, 1] },
+        { at: 1, pose: [10, 0, 0, 1, 1] },
+      ],
+      bones: [],
+    };
+    const rest = new Container();
+    const parent = new Container();
+    let bound: string | undefined;
+    const player = playMotion(
+      {
+        layout: emptyScene,
+        pictures,
+        ...(shown ? { shownPictures: shown } : {}),
+        front: () => undefined,
+        artwork: () => undefined,
+        rig: (rig) => {
+          bound = rig.variant.id;
+          return {
+            parent,
+            rest,
+            layers: [
+              {
+                kind: "artwork",
+                transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+                opacity: 1,
+                tint: "#ffffff",
+              },
+            ],
+          };
+        },
+      },
+      readMotion({ schemaVersion: 1, rigs, clips: [move] }),
+    );
+    player.play("m", 0, {
+      target,
+      ...(target.kind === "symbol" ? { position: { column: 0, row: 0 } } : {}),
+    });
+    player.draw(0);
+    const restVisible = rest.renderable;
+    player.destroy();
+    return { bound, restVisible };
+  }
+
+  const elemSingle = tryTarget({ kind: "element", id: "hero" }, [
+    makeRigFor(v1),
+  ]);
+  const symSingle = tryTarget({ kind: "symbol", id: "sym.1" }, [
+    { ...makeRigFor(v1), target: { kind: "symbol", id: "sym.1" } },
+  ]);
+  const symTwoNoMap = tryTarget({ kind: "symbol", id: "sym.1" }, [
+    { ...makeRigFor(v1), target: { kind: "symbol", id: "sym.1" } },
+    { ...makeRigFor(v2), target: { kind: "symbol", id: "sym.1" } },
+  ]);
+  const symMissingInMap = tryTarget(
+    { kind: "symbol", id: "sym.1" },
+    [{ ...makeRigFor(v1), target: { kind: "symbol", id: "sym.1" } }],
+    new Map(),
+  );
+
+  // momentAt vs player parity for element with position and sequence with two subjects
+  const elemTarget = { kind: "element", id: "hero" } as const;
+  const symTarget = { kind: "symbol", id: "sym.1" } as const;
+  const moveE: Movement = {
+    kind: "movement",
+    id: "me",
+    name: "me",
+    target: elemTarget,
+    length: 1000,
+    strength: 1,
+    hold: 0,
+    easing: "even",
+    whole: [
+      { at: 0, pose: [15, -5, 0, 1, 1] },
+      { at: 1, pose: [15, -5, 0, 1, 1] },
+    ],
+    bones: [],
+  };
+  const moveS: Movement = { ...moveE, id: "ms", name: "ms", target: symTarget };
+  const seq: Sequence = {
+    kind: "sequence",
+    id: "seq",
+    name: "seq",
+    length: 1000,
+    markers: [],
+    blocks: [
+      { id: "b1", clipId: "me", start: 0, length: 1000 },
+      {
+        id: "b2",
+        clipId: "ms",
+        start: 0,
+        length: 1000,
+        place: { kind: "reel", column: 0, row: 0 },
+      },
+    ],
+  };
+  const parityMotion = readMotion({
+    schemaVersion: 1,
+    rigs: [makeRigFor(v1), { ...makeRigFor(v1), target: symTarget }],
+    clips: [moveE, moveS, seq],
+  });
+  const shownMap = new Map([
+    [targetKey(elemTarget), "v1"],
+    [targetKey(symTarget), "v1"],
+  ]);
+  const expectedMoment = momentAt(parityMotion, seq, 500, {
+    pictures: shownMap,
+  });
+  const expectedElemX =
+    expectedMoment.kind === "sequence" &&
+    expectedMoment.blocks[0]?.moment.kind === "movement"
+      ? expectedMoment.blocks[0].moment.parts[0]?.points[0]?.[0]
+      : undefined;
+  const expectedSymX =
+    expectedMoment.kind === "sequence" &&
+    expectedMoment.blocks[1]?.moment.kind === "movement"
+      ? expectedMoment.blocks[1].moment.parts[0]?.points[0]?.[0]
+      : undefined;
+
+  const pMap = new Map<string, Container>();
+  const parityPlayer = playMotion(
+    {
+      layout: emptyScene,
+      pictures,
+      shownPictures: shownMap,
+      front: () => undefined,
+      artwork: () => undefined,
+      rig: (rig) => {
+        const parent = new Container();
+        pMap.set(targetKey(rig.target), parent);
+        return {
+          parent,
+          rest: new Container(),
+          layers: [
+            {
+              kind: "artwork",
+              transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+              opacity: 1,
+              tint: "#ffffff",
+            },
+          ],
+        };
+      },
+    },
+    parityMotion,
+  );
+  parityPlayer.play("seq", 0);
+  parityPlayer.draw(500);
+  const meshX = (c: Container | undefined) => {
+    const m = c?.children[0]?.children[0]?.children[0];
+    return m instanceof Mesh && m.geometry instanceof MeshGeometry
+      ? m.geometry.positions[0]
+      : undefined;
+  };
+  const actualElemX = meshX(pMap.get(targetKey(elemTarget)));
+  const actualSymX = meshX(pMap.get(targetKey(symTarget)));
+  parityPlayer.destroy();
+
+  return {
+    elemSingle,
+    symSingle,
+    symTwoNoMap,
+    symMissingInMap,
+    parityMatch:
+      actualElemX !== undefined &&
+      actualElemX === expectedElemX &&
+      actualSymX === expectedSymX,
   };
 }

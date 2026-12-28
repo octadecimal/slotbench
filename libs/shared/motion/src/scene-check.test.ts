@@ -8,11 +8,14 @@ import {
   readMotion,
   resolvePlace,
   rigKey,
+  rigPictureKey,
+  scenePictures,
   targetKey,
   type MotionDocument,
   type Movement,
   type Pose,
   type Rig,
+  type Sequence,
 } from "./index.js";
 
 const pocketFixture: unknown = JSON.parse(
@@ -317,20 +320,22 @@ describe("scene and animation checks (animatica-foundation/7a)", () => {
       (e) => e.id !== "frame",
     );
     delete scene.layouts.landscape.placements.frame;
-    const v = scene.variants[0]!;
+    if (scene.layouts.portrait) delete scene.layouts.portrait.placements.frame;
+    const validAfterSplit = BuiltScene.parse(scene);
+    const v = validAfterSplit.variants[0]!;
     const motion = readMotion({
       schemaVersion: 1,
       rigs: [makeRig({ kind: "element", id: "frame" }, v)],
       clips: [makeMove("sway", { kind: "element", id: "frame" })],
     });
     const checksum = await motionChecksum(motion);
-    scene.animation = {
+    validAfterSplit.animation = {
       motion: checksum,
       pictures: [],
       fitted: [{ target: { kind: "element", id: "frame" }, variant: v.id }],
     };
 
-    const issues = problems(scene, { document: motion, checksum });
+    const issues = problems(validAfterSplit, { document: motion, checksum });
     expect(issues.map((i) => [i.code, i.source, i.path])).toEqual([
       ["missing-element", "scene", ["animation", "fitted", 0, "target", "id"]],
       ["missing-element", "motion", ["rigs", 0, "target", "id"]],
@@ -364,6 +369,8 @@ describe("scene and animation checks (animatica-foundation/7a)", () => {
     ).toEqual([]);
 
     // Now combine: wrong checksum, picture-changed, picture-kept, fitted-rig-mismatch, missing-symbol, missing-element
+    scene.looks = [];
+    delete scene.layouts.portrait;
     const propEl = scene.hierarchy.elements.find((e) => e.kind === "prop")!;
     if (!("variantId" in propEl)) throw new Error("Expected prop variantId");
     const propVariant = scene.variants.find((v) => v.id === propEl.variantId)!;
@@ -407,17 +414,16 @@ describe("scene and animation checks (animatica-foundation/7a)", () => {
       document: dirtyMotion,
       checksum: cleanChecksum,
     });
-    const codes = new Set(allIssues.map((i) => i.code));
-    expect(codes).toEqual(
-      new Set([
-        "wrong-checksum",
-        "picture-changed",
-        "picture-kept",
-        "fitted-rig-mismatch",
-        "missing-symbol",
-        "missing-element",
-      ]),
-    );
+    expect(
+      allIssues.map(({ code, source, path }) => [code, source, path]),
+    ).toEqual([
+      ["wrong-checksum", "scene", ["animation", "motion"]],
+      ["missing-symbol", "motion", ["rigs", 3, "target", "id"]],
+      ["missing-element", "motion", ["rigs", 4, "target", "id"]],
+      ["picture-changed", "scene", ["animation", "fitted", 0]],
+      ["picture-kept", "scene", ["animation", "fitted", 1]],
+      ["fitted-rig-mismatch", "scene", ["animation", "fitted", 2, "variant"]],
+    ]);
   });
 
   it("allows several rigs per subject (one per picture) and reports duplicate-rig only for the same picture", () => {
@@ -464,7 +470,9 @@ describe("scene and animation checks (animatica-foundation/7a)", () => {
     expect(problems(motion)).toEqual([]);
 
     // rig2 plays without "tail" and still moves "body"
-    const m2 = momentAt(motion, move, 500, { variantId: v2.id });
+    const m2 = momentAt(motion, move, 500, {
+      pictures: new Map([[targetKey(target), v2.id]]),
+    });
     expect(m2).toBeDefined();
     expect(m2?.parts[0]?.points[1]).not.toEqual([10, 0]);
 
@@ -498,6 +506,34 @@ describe("scene and animation checks (animatica-foundation/7a)", () => {
     expect(portraitCell.kind).toBe("placed");
     if (landscapeCell.kind === "placed" && portraitCell.kind === "placed") {
       expect(portraitCell.box).not.toEqual(landscapeCell.box);
+      // Hand-calculated portrait cell (1, 1) from whole-game.json (reels inside reel-group):
+      const pReels = scene.layouts.portrait!.placements.reels!;
+      const parentGroup = scene.hierarchy.elements.find(
+        (e) => "children" in e && e.children.includes("reels"),
+      );
+      const pGroup = parentGroup
+        ? scene.layouts.portrait!.placements[parentGroup.id]!
+        : { position: { x: 0, y: 0 }, scaleX: 1, scaleY: 1 };
+      const pSafe = scene.layouts.portrait!.safeArea;
+      const lSafe = scene.layouts.landscape.safeArea;
+      const cellW = scene.grid.opening.width / scene.grid.columns;
+      const cellH = scene.grid.opening.height / scene.grid.rows;
+      const totalScaleX = pGroup.scaleX * pReels.scaleX;
+      const totalScaleY = pGroup.scaleY * pReels.scaleY;
+      const expectedX =
+        pSafe.x +
+        pGroup.position.x +
+        pReels.position.x * pGroup.scaleX +
+        (scene.grid.opening.x + cellW - lSafe.x) * totalScaleX;
+      const expectedY =
+        pSafe.y +
+        pGroup.position.y +
+        pReels.position.y * pGroup.scaleY +
+        (scene.grid.opening.y + cellH - lSafe.y) * totalScaleY;
+      expect(portraitCell.box.x).toBeCloseTo(expectedX);
+      expect(portraitCell.box.y).toBeCloseTo(expectedY);
+      expect(portraitCell.box.width).toBeCloseTo(cellW * totalScaleX);
+      expect(portraitCell.box.height).toBeCloseTo(cellH * totalScaleY);
     }
   });
 
@@ -522,17 +558,18 @@ describe("scene and animation checks (animatica-foundation/7a)", () => {
     expect(problems(motion)).toEqual([]);
   });
 
-  it("property: no two different targets share a key", () => {
+  it("property: no two different targets or variant pictures share a key", () => {
     const ids = ["a", "b", "a.b", "a-b", "a_b", "element:a", "reel:0,0", "a:b"];
     const kinds = ["element", "symbol"] as const;
+    const variants = ["v1", "v2", "a:b"];
     const positions = [
-      undefined,
       { column: 0, row: 0 },
       { column: 1, row: 0 },
       { column: 0, row: 1 },
     ];
     const targetKeys = new Map<string, string>();
-    const rigKeys = new Map<string, string>();
+    const picKeys = new Map<string, string>();
+    const symRigKeys = new Map<string, string>();
     for (const kind of kinds) {
       for (const id of ids) {
         const t = { kind, id };
@@ -542,20 +579,37 @@ describe("scene and animation checks (animatica-foundation/7a)", () => {
           throw new Error(`Collision: ${targetKeys.get(tk)} vs ${label}`);
         }
         targetKeys.set(tk, label);
-        for (const pos of positions) {
-          const rk = rigKey(t, pos);
-          const rLabel = `${label}|${pos ? `${pos.column},${pos.row}` : "none"}`;
-          if (rigKeys.has(rk)) {
+        for (const v of variants) {
+          const pk = rigPictureKey(t, v);
+          const pLabel = `${label}|${v}`;
+          if (picKeys.has(pk)) {
             throw new Error(
-              `Rig key collision: ${rigKeys.get(rk)} vs ${rLabel}`,
+              `Picture key collision: ${picKeys.get(pk)} vs ${pLabel}`,
             );
           }
-          rigKeys.set(rk, rLabel);
+          picKeys.set(pk, pLabel);
+        }
+        if (kind === "element") {
+          for (const pos of positions) {
+            expect(rigKey(t, pos)).toBe(rigKey(t));
+          }
+        } else {
+          for (const pos of [undefined, ...positions]) {
+            const rk = rigKey(t, pos);
+            const rLabel = `${label}|${pos ? `${pos.column},${pos.row}` : "none"}`;
+            if (symRigKeys.has(rk)) {
+              throw new Error(
+                `Rig key collision: ${symRigKeys.get(rk)} vs ${rLabel}`,
+              );
+            }
+            symRigKeys.set(rk, rLabel);
+          }
         }
       }
     }
     expect(targetKeys.size).toBe(kinds.length * ids.length);
-    expect(rigKeys.size).toBe(kinds.length * ids.length * positions.length);
+    expect(picKeys.size).toBe(kinds.length * ids.length * variants.length);
+    expect(symRigKeys.size).toBe(ids.length * (positions.length + 1));
   });
 
   it("includes the movement of the whole piece in MovementMoment", () => {
@@ -575,5 +629,542 @@ describe("scene and animation checks (animatica-foundation/7a)", () => {
     const expectedWhole: Matrix = moment!.whole;
     expect(expectedWhole.tx).not.toBe(0);
     expect(expectedWhole.b).not.toBe(0);
+  });
+
+  it("Point 2: sees pictures without an entry in portrait or looks, reports missing layout/look, and still checks scene when document is missing", async () => {
+    const scene = BuiltScene.parse(wholeGameFixture);
+    const bg = scene.hierarchy.elements.find((e) => e.kind === "background")!;
+    if (!("variantId" in bg)) throw new Error("Expected background variantId");
+    const bgBase = scene.variants.find((v) => v.id === bg.variantId)!;
+    const bgPort = { ...bgBase, id: "bg-port" };
+    const bgBonus = { ...bgBase, id: "bg-bonus" };
+    scene.variants.push(bgPort, bgBonus);
+    scene.layouts.portrait!.pictures = {
+      ...scene.layouts.portrait!.pictures,
+      [bg.id]: bgPort.id,
+    };
+    scene.looks = [
+      { id: "bonus-bg", name: "Bonus BG", pictures: { [bg.id]: bgBonus.id } },
+    ];
+
+    const motion = readMotion({
+      schemaVersion: 1,
+      rigs: [makeRig({ kind: "element", id: bg.id }, bgBase)],
+      clips: [],
+    });
+    const checksum = await motionChecksum(motion);
+    scene.animation = {
+      motion: checksum,
+      pictures: [],
+      fitted: [{ target: { kind: "element", id: bg.id }, variant: bgBase.id }],
+    };
+
+    const issues = problems(scene, { document: motion, checksum });
+    expect(issues.map((i) => [i.code, i.source, i.path])).toEqual([
+      ["picture-changed", "scene", ["animation", "fitted", 0]],
+      ["picture-changed", "scene", ["animation", "fitted", 0]],
+    ]);
+
+    // Unknown layout and look in fitted
+    scene.animation.fitted.push(
+      {
+        target: { kind: "element", id: bg.id },
+        variant: bgPort.id,
+        layout: "portrait",
+        look: "no-such-look",
+      },
+      {
+        target: { kind: "element", id: bg.id },
+        variant: bgBonus.id,
+        look: "bonus-bg",
+      },
+    );
+    const sceneOnly = BuiltScene.parse(wholeGameFixture);
+    sceneOnly.looks = [];
+    delete sceneOnly.layouts.portrait;
+    sceneOnly.animation = {
+      motion: "b".repeat(64),
+      pictures: [],
+      fitted: [
+        {
+          target: { kind: "element", id: bg.id },
+          variant: bg.variantId,
+          layout: "portrait",
+        },
+        {
+          target: { kind: "element", id: bg.id },
+          variant: bg.variantId,
+          look: "no-such-look",
+        },
+      ],
+    };
+    const missingDocIssues = problems(sceneOnly, undefined);
+    expect(missingDocIssues.map((i) => [i.code, i.source, i.path])).toEqual([
+      ["missing-document", "scene", ["animation", "motion"]],
+      ["missing-layout", "scene", ["animation", "fitted", 0, "layout"]],
+      ["missing-look", "scene", ["animation", "fitted", 1, "look"]],
+    ]);
+  });
+
+  it("Point 2 & 9: undecided entry wins over kept entry regardless of order", async () => {
+    const scene = BuiltScene.parse(wholeGameFixture);
+    const bg = scene.hierarchy.elements.find((e) => e.kind === "background")!;
+    if (!("variantId" in bg)) throw new Error("Expected background variantId");
+    const bgBase = scene.variants.find((v) => v.id === bg.variantId)!;
+    const bgPort = { ...bgBase, id: "bg-port" };
+    scene.variants.push(bgPort);
+    scene.looks = [];
+    scene.layouts.portrait!.pictures = {
+      ...scene.layouts.portrait!.pictures,
+      [bg.id]: bgPort.id,
+    };
+    const motion = readMotion({
+      schemaVersion: 1,
+      rigs: [makeRig({ kind: "element", id: bg.id }, bgBase)],
+      clips: [],
+    });
+    const checksum = await motionChecksum(motion);
+    scene.animation = {
+      motion: checksum,
+      pictures: [],
+      fitted: [
+        {
+          target: { kind: "element", id: bg.id },
+          variant: bgBase.id,
+          kept: bgPort.id,
+        },
+        {
+          target: { kind: "element", id: bg.id },
+          variant: bgBase.id,
+          layout: "portrait",
+        },
+      ],
+    };
+    const issues = problems(scene, { document: motion, checksum });
+    expect(
+      issues.map(({ code, source, path }) => [code, source, path]),
+    ).toEqual([["picture-changed", "scene", ["animation", "fitted", 1]]]);
+  });
+
+  it("Point 3: compares fitted entries and rigs both ways (rig without entry, entry without rig)", async () => {
+    const scene = BuiltScene.parse(wholeGameFixture);
+    const frameEl = scene.hierarchy.elements.find((e) => e.id === "frame")!;
+    if (!("variantId" in frameEl)) throw new Error("Expected frame variantId");
+    const v1 = scene.variants.find((v) => v.id === frameEl.variantId)!;
+    const v2 = { ...v1, id: "frame-v2" };
+    scene.variants.push(v2);
+
+    // Rig without an entry beside another with one
+    const motionExtraRig = readMotion({
+      schemaVersion: 1,
+      rigs: [
+        makeRig({ kind: "element", id: "frame" }, v1),
+        makeRig({ kind: "element", id: "frame" }, v2),
+      ],
+      clips: [],
+    });
+    const cs1 = await motionChecksum(motionExtraRig);
+    scene.animation = {
+      motion: cs1,
+      pictures: [],
+      fitted: [{ target: { kind: "element", id: "frame" }, variant: v1.id }],
+    };
+    expect(
+      problems(scene, { document: motionExtraRig, checksum: cs1 }).map((i) => [
+        i.code,
+        i.source,
+        i.path,
+      ]),
+    ).toEqual([
+      ["fitted-rig-mismatch", "motion", ["rigs", 1, "variant", "id"]],
+    ]);
+
+    // Entry with no rig at all
+    const motionNoRig = readMotion({ schemaVersion: 1, rigs: [], clips: [] });
+    const cs2 = await motionChecksum(motionNoRig);
+    scene.animation = {
+      motion: cs2,
+      pictures: [],
+      fitted: [{ target: { kind: "element", id: "frame" }, variant: v1.id }],
+    };
+    expect(
+      problems(scene, { document: motionNoRig, checksum: cs2 }).map((i) => [
+        i.code,
+        i.source,
+        i.path,
+      ]),
+    ).toEqual([
+      ["fitted-rig-mismatch", "scene", ["animation", "fitted", 0, "variant"]],
+    ]);
+  });
+
+  it("Point 4 & 7: momentAt ignores position for elements, supports pictures map for sequences, and rejects unknown bones", () => {
+    const scene = BuiltScene.parse(wholeGameFixture);
+    const v1 = scene.variants[0]!;
+    const v2 = { ...v1, id: "v2" };
+    const elemTarget = { kind: "element", id: "frame" } as const;
+    const symTarget = { kind: "symbol", id: scene.symbols![0]!.id } as const;
+    const rigE1 = makeRig(elemTarget, v1, [
+      { id: "body", name: "Body", joint: { x: 0, y: 0 } },
+    ]);
+    const rigE2 = makeRig(elemTarget, v2, [
+      { id: "body", name: "Body", joint: { x: 0, y: 0 } },
+    ]);
+    const rigS = makeRig(symTarget, v1, [
+      { id: "body", name: "Body", joint: { x: 0, y: 0 } },
+    ]);
+    const moveE = makeMove("e", elemTarget, ["body"]);
+    const moveS = makeMove("s", symTarget, ["body"]);
+    const badMove = makeMove("bad", elemTarget, ["unknown-bone"]);
+    const seq: Sequence = {
+      kind: "sequence",
+      id: "seq",
+      name: "seq",
+      length: 1000,
+      markers: [],
+      blocks: [
+        { id: "b1", clipId: "e", start: 0, length: 1000 },
+        {
+          id: "b2",
+          clipId: "s",
+          start: 0,
+          length: 1000,
+          place: { kind: "reel", column: 0, row: 0 },
+        },
+      ],
+    };
+    const motion = readMotion({
+      schemaVersion: 1,
+      rigs: [rigE1, rigE2, rigS],
+      clips: [moveE, moveS, badMove, seq],
+    });
+    const pictures = new Map([
+      [targetKey(elemTarget), v2.id],
+      [targetKey(symTarget), v1.id],
+    ]);
+
+    // Element movement with position given still plays
+    const mElemWithPos = momentAt(motion, moveE, 500, {
+      position: { column: 0, row: 0 },
+      pictures,
+    });
+    expect(mElemWithPos).toBeDefined();
+
+    // Sequence moving two subjects uses pictures map
+    const mSeq = momentAt(motion, seq, 500, { pictures });
+    expect(mSeq.kind).toBe("sequence");
+    if (mSeq.kind === "sequence") {
+      expect(mSeq.blocks).toHaveLength(2);
+    }
+
+    // Clip with unknown bone does not play
+    expect(momentAt(motion, badMove, 500, { pictures })).toBeUndefined();
+
+    // Two rigs for one picture -> no moment
+    const dupMotion = readMotion({
+      schemaVersion: 1,
+      rigs: [rigE1, rigE1],
+      clips: [moveE],
+    });
+    expect(
+      momentAt(dupMotion, moveE, 500, {
+        pictures: new Map([[targetKey(elemTarget), v1.id]]),
+      }),
+    ).toBeUndefined();
+  });
+
+  it("Point 6: large symbol with scale 13 does not shift other symbols in scenePictures", () => {
+    const scene = BuiltScene.parse(wholeGameFixture);
+    const syms = scene.symbols!;
+    expect(syms.length).toBeGreaterThanOrEqual(2);
+    syms[0]!.scale = 13;
+    const pics = scenePictures(scene, "landscape");
+    for (const sym of syms) {
+      expect(pics.get(`symbol:${sym.id}`)).toBe(sym.variantId);
+    }
+  });
+
+  it("Point 11: resolvePlace respects look when a look changes an element's picture size", () => {
+    const scene = BuiltScene.parse(wholeGameFixture);
+    const prop = scene.hierarchy.elements.find((e) => e.kind === "prop")!;
+    if (!("variantId" in prop)) throw new Error("Expected prop variantId");
+    const origV = scene.variants.find((v) => v.id === prop.variantId)!;
+    const bigSize = {
+      width: origV.crop.output.width * 2,
+      height: origV.crop.output.height * 2,
+    };
+    const bigV = {
+      ...origV,
+      id: "prop-big-look",
+      sourceId: "prop-big-src",
+      crop: {
+        source: bigSize,
+        region: { x: 0, y: 0, ...bigSize },
+        output: bigSize,
+      },
+    };
+    scene.variants.push(bigV);
+    scene.looks = [
+      ...(scene.looks ?? []),
+      { id: "big-look", name: "Big", pictures: { [prop.id]: bigV.id } },
+    ];
+    const normalBox = resolvePlace(
+      scene,
+      { kind: "element", id: prop.id },
+      undefined,
+      "landscape",
+    );
+    const lookBox = resolvePlace(
+      scene,
+      { kind: "element", id: prop.id },
+      undefined,
+      "landscape",
+      "big-look",
+    );
+    expect(normalBox.kind).toBe("placed");
+    expect(lookBox.kind).toBe("placed");
+    if (normalBox.kind === "placed" && lookBox.kind === "placed") {
+      expect(lookBox.box.width).toBeCloseTo(normalBox.box.width * 2);
+    }
+  });
+
+  it("each problem alone: picture-changed, picture-kept, portrait-only, look-only, missing-symbol for rig, missing-symbol for clip", async () => {
+    const base = () => {
+      const s = BuiltScene.parse(wholeGameFixture);
+      s.looks = [];
+      delete s.layouts.portrait!.pictures;
+      delete s.animation;
+      return s;
+    };
+
+    // 1) picture-changed alone
+    {
+      const scene = base();
+      const frame = scene.hierarchy.elements.find((e) => e.id === "frame")!;
+      if (!("variantId" in frame)) throw new Error("Expected frame variantId");
+      const oldV = {
+        ...scene.variants.find((v) => v.id === frame.variantId)!,
+        id: "old-frame",
+      };
+      const motion = readMotion({
+        schemaVersion: 1,
+        rigs: [makeRig({ kind: "element", id: "frame" }, oldV)],
+        clips: [],
+      });
+      const checksum = await motionChecksum(motion);
+      scene.animation = {
+        motion: checksum,
+        pictures: [],
+        fitted: [
+          { target: { kind: "element", id: "frame" }, variant: oldV.id },
+        ],
+      };
+      expect(
+        problems(scene, { document: motion, checksum }).map((i) => [
+          i.code,
+          i.source,
+          i.path,
+        ]),
+      ).toEqual([["picture-changed", "scene", ["animation", "fitted", 0]]]);
+    }
+
+    // 2) picture-kept alone
+    {
+      const scene = base();
+      const frame = scene.hierarchy.elements.find((e) => e.id === "frame")!;
+      if (!("variantId" in frame)) throw new Error("Expected frame variantId");
+      const oldV = {
+        ...scene.variants.find((v) => v.id === frame.variantId)!,
+        id: "old-frame",
+      };
+      const motion = readMotion({
+        schemaVersion: 1,
+        rigs: [makeRig({ kind: "element", id: "frame" }, oldV)],
+        clips: [],
+      });
+      const checksum = await motionChecksum(motion);
+      scene.animation = {
+        motion: checksum,
+        pictures: [],
+        fitted: [
+          {
+            target: { kind: "element", id: "frame" },
+            variant: oldV.id,
+            kept: frame.variantId,
+          },
+        ],
+      };
+      expect(
+        problems(scene, { document: motion, checksum }).map((i) => [
+          i.code,
+          i.source,
+          i.path,
+        ]),
+      ).toEqual([["picture-kept", "scene", ["animation", "fitted", 0]]]);
+    }
+
+    // 3) changed picture in portrait only
+    {
+      const scene = base();
+      const frame = scene.hierarchy.elements.find((e) => e.id === "frame")!;
+      if (!("variantId" in frame)) throw new Error("Expected frame variantId");
+      const landV = scene.variants.find((v) => v.id === frame.variantId)!;
+      const portV = { ...landV, id: "frame-port-new" };
+      scene.variants.push(portV);
+      scene.layouts.portrait!.pictures = { frame: portV.id };
+      const motion = readMotion({
+        schemaVersion: 1,
+        rigs: [makeRig({ kind: "element", id: "frame" }, landV)],
+        clips: [],
+      });
+      const checksum = await motionChecksum(motion);
+      scene.animation = {
+        motion: checksum,
+        pictures: [],
+        fitted: [
+          { target: { kind: "element", id: "frame" }, variant: landV.id },
+        ],
+      };
+      expect(
+        problems(scene, { document: motion, checksum }).map((i) => [
+          i.code,
+          i.source,
+          i.path,
+        ]),
+      ).toEqual([["picture-changed", "scene", ["animation", "fitted", 0]]]);
+    }
+
+    // 4) changed picture in a look only
+    {
+      const scene = base();
+      const frame = scene.hierarchy.elements.find((e) => e.id === "frame")!;
+      if (!("variantId" in frame)) throw new Error("Expected frame variantId");
+      const landV = scene.variants.find((v) => v.id === frame.variantId)!;
+      const lookV = { ...landV, id: "frame-look-new" };
+      scene.variants.push(lookV);
+      scene.looks = [
+        { id: "bonus", name: "Bonus", pictures: { frame: lookV.id } },
+      ];
+      const motion = readMotion({
+        schemaVersion: 1,
+        rigs: [makeRig({ kind: "element", id: "frame" }, landV)],
+        clips: [],
+      });
+      const checksum = await motionChecksum(motion);
+      scene.animation = {
+        motion: checksum,
+        pictures: [],
+        fitted: [
+          { target: { kind: "element", id: "frame" }, variant: landV.id },
+        ],
+      };
+      expect(
+        problems(scene, { document: motion, checksum }).map((i) => [
+          i.code,
+          i.source,
+          i.path,
+        ]),
+      ).toEqual([["picture-changed", "scene", ["animation", "fitted", 0]]]);
+    }
+
+    // 5) missing-symbol for a rig alone
+    {
+      const scene = base();
+      const v = scene.variants[0]!;
+      const motion = readMotion({
+        schemaVersion: 1,
+        rigs: [makeRig({ kind: "symbol", id: "gone.sym" }, v)],
+        clips: [],
+      });
+      const checksum = await motionChecksum(motion);
+      expect(
+        problems(scene, { document: motion, checksum }).map((i) => [
+          i.code,
+          i.source,
+          i.path,
+        ]),
+      ).toEqual([["missing-symbol", "motion", ["rigs", 0, "target", "id"]]]);
+    }
+
+    // 6) missing-symbol for a clip alone (beside a valid rig? no, clip only -> missing-symbol + missing-rig, or check code)
+    {
+      const scene = base();
+      const motion = readMotion({
+        schemaVersion: 1,
+        rigs: [],
+        clips: [makeMove("spin", { kind: "symbol", id: "gone.sym" })],
+      });
+      const checksum = await motionChecksum(motion);
+      expect(
+        problems(scene, { document: motion, checksum }).map((i) => [
+          i.code,
+          i.source,
+          i.path,
+        ]),
+      ).toEqual([
+        ["missing-symbol", "motion", ["clips", 0, "target", "id"]],
+        ["missing-rig", "motion", ["clips", 0, "target"]],
+      ]);
+    }
+  });
+
+  it("checks a character with one picture in both layouts, with two, and with a second picture that has no rig in problems()", async () => {
+    const scene = BuiltScene.parse(wholeGameFixture);
+    scene.looks = [];
+    delete scene.layouts.portrait!.pictures;
+    const prop = scene.hierarchy.elements.find((e) => e.kind === "prop")!;
+    if (!("variantId" in prop)) throw new Error("Expected prop variantId");
+    const v1 = scene.variants.find((v) => v.id === prop.variantId)!;
+    const v2 = { ...v1, id: "prop-port" };
+    scene.variants.push(v2);
+
+    // One picture in both layouts -> []
+    const m1 = readMotion({
+      schemaVersion: 1,
+      rigs: [makeRig({ kind: "element", id: prop.id }, v1)],
+      clips: [],
+    });
+    const cs1 = await motionChecksum(m1);
+    scene.animation = {
+      motion: cs1,
+      pictures: [],
+      fitted: [{ target: { kind: "element", id: prop.id }, variant: v1.id }],
+    };
+    expect(problems(scene, { document: m1, checksum: cs1 })).toEqual([]);
+
+    // Two pictures with two rigs and two fitted entries -> []
+    scene.layouts.portrait!.pictures = { [prop.id]: v2.id };
+    const m2 = readMotion({
+      schemaVersion: 1,
+      rigs: [
+        makeRig({ kind: "element", id: prop.id }, v1),
+        makeRig({ kind: "element", id: prop.id }, v2),
+      ],
+      clips: [],
+    });
+    const cs2 = await motionChecksum(m2);
+    scene.animation = {
+      motion: cs2,
+      pictures: [],
+      fitted: [
+        { target: { kind: "element", id: prop.id }, variant: v1.id },
+        {
+          target: { kind: "element", id: prop.id },
+          layout: "portrait",
+          variant: v2.id,
+        },
+      ],
+    };
+    expect(problems(scene, { document: m2, checksum: cs2 })).toEqual([]);
+
+    // Second picture with no rig -> reports picture-changed (no fitted entry for v2)
+    scene.animation = {
+      motion: cs1,
+      pictures: [],
+      fitted: [{ target: { kind: "element", id: prop.id }, variant: v1.id }],
+    };
+    expect(
+      problems(scene, { document: m1, checksum: cs1 }).map((i) => i.code),
+    ).toEqual(["picture-changed"]);
   });
 });

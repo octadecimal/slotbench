@@ -13,6 +13,8 @@ import { scenePictures } from "./scene-pictures.js";
 const messages = {
   "missing-document": "The scene's animation file is missing.",
   "wrong-checksum": "The animation file does not match the scene.",
+  "missing-layout": "The scene has no upright layout.",
+  "missing-look": "The look is missing from the scene.",
   "picture-changed":
     "The picture changed and its animation has not been checked yet.",
   "picture-kept": "The previous animation is kept for this changed picture.",
@@ -80,9 +82,7 @@ export function problems(
   if (scene?.animation) {
     if (!checked) {
       add("missing-document", "scene", "animation", "motion");
-      return issues;
-    }
-    if (checked.checksum !== scene.animation.motion) {
+    } else if (checked.checksum !== scene.animation.motion) {
       add("wrong-checksum", "scene", "animation", "motion");
     }
   }
@@ -121,27 +121,18 @@ export function problems(
       add("position-out-of-grid", "motion", ...path);
   };
 
-  const fittedByTarget = new Map<string, Set<string>>();
+  type FittedItem = {
+    index: number;
+    entry: NonNullable<BuiltScene["animation"]>["fitted"][number];
+  };
+  const fittedByTarget = new Map<string, FittedItem[]>();
+  const validTargets = new Set<string>();
   if (scene?.animation) {
-    const pictureCache = new Map<string, Map<string, string>>();
-    const getPictures = (layout: "landscape" | "portrait", look?: string) => {
-      const key = `${layout}\0${look ?? ""}`;
-      let map = pictureCache.get(key);
-      if (!map) {
-        map = scenePictures(scene, layout, look);
-        pictureCache.set(key, map);
-      }
-      return map;
-    };
-    const checkedPictures = new Set<string>();
     for (const [index, entry] of scene.animation.fitted.entries()) {
       const tKey = targetKey(entry.target);
-      let variants = fittedByTarget.get(tKey);
-      if (!variants) {
-        variants = new Set();
-        fittedByTarget.set(tKey, variants);
-      }
-      variants.add(entry.variant);
+      const list = fittedByTarget.get(tKey);
+      if (list) list.push({ index, entry });
+      else fittedByTarget.set(tKey, [{ index, entry }]);
 
       if (entry.target.kind === "element") {
         if (!elements?.has(entry.target.id)) {
@@ -168,108 +159,170 @@ export function problems(
         );
         continue;
       }
+      validTargets.add(tKey);
 
-      const shown = getPictures(entry.layout ?? "landscape", entry.look).get(
-        tKey,
-      );
-      if (shown !== undefined && shown !== entry.variant) {
-        const picCheckKey = JSON.stringify([
-          entry.target.kind,
-          entry.target.id,
-          shown,
-        ]);
-        if (!checkedPictures.has(picCheckKey)) {
-          checkedPictures.add(picCheckKey);
+      if (entry.layout === "portrait" && !scene.layouts.portrait) {
+        add("missing-layout", "scene", "animation", "fitted", index, "layout");
+      }
+      if (
+        entry.look !== undefined &&
+        !scene.looks?.some((l) => l.id === entry.look)
+      ) {
+        add("missing-look", "scene", "animation", "fitted", index, "look");
+      }
+    }
+  }
+
+  const rigsByPicture = new Map<string, Rig>();
+  const rigsByTarget = new Map<string, Rig[]>();
+  if (motion) {
+    for (const [index, rig] of motion.rigs.entries()) {
+      const tKey = targetKey(rig.target);
+      if (rig.target.kind === "element") {
+        checkElement(rig.target.id, "motion", "rigs", index, "target", "id");
+        if (elements?.has(rig.target.id)) validTargets.add(tKey);
+      } else {
+        checkSymbol(rig.target.id, "motion", "rigs", index, "target", "id");
+        if (sceneSymbols?.has(rig.target.id)) validTargets.add(tKey);
+      }
+      const picKey = rigPictureKey(rig.target, rig.variant.id);
+      if (rigsByPicture.has(picKey)) {
+        add("duplicate-rig", "motion", "rigs", index, "target");
+      } else {
+        rigsByPicture.set(picKey, rig);
+      }
+      const list = rigsByTarget.get(tKey);
+      if (list) list.push(rig);
+      else rigsByTarget.set(tKey, [rig]);
+
+      const ids = new Set(rig.bones.map(({ id }) => id));
+      const placed = new Set(boneOrder(rig.bones).map(({ id }) => id));
+      const seen = new Set<string>();
+      for (const [i, bone] of rig.bones.entries()) {
+        if (seen.has(bone.id))
+          add("duplicate-bone", "motion", "rigs", index, "bones", i, "id");
+        seen.add(bone.id);
+        if (bone.parentId !== undefined && !ids.has(bone.parentId)) {
           add(
-            entry.kept === shown ? "picture-kept" : "picture-changed",
+            "missing-parent",
+            "motion",
+            "rigs",
+            index,
+            "bones",
+            i,
+            "parentId",
+          );
+        }
+      }
+      // A chain reaching a missing parent is already reported at the broken link.
+      const parents = new Map(
+        rig.bones.map(({ id, parentId }) => [id, parentId]),
+      );
+      for (const [i, { id }] of rig.bones.entries()) {
+        const chain = new Set<string>();
+        let next: string | undefined = id;
+        while (next !== undefined && !placed.has(next) && !chain.has(next)) {
+          chain.add(next);
+          next = parents.get(next);
+        }
+        if (next !== undefined && chain.has(next)) {
+          add("bone-cycle", "motion", "rigs", index, "bones", i, "parentId");
+        }
+        for (const member of chain) placed.add(member);
+      }
+
+      const partIds = new Set<string>();
+      for (const [i, part] of rig.parts.entries()) {
+        const path = ["rigs", index, "parts", i] as const;
+        if (partIds.has(part.id))
+          add("duplicate-part", "motion", ...path, "id");
+        partIds.add(part.id);
+        for (const [j, vertexIndex] of part.mesh.indices.entries()) {
+          if (vertexIndex >= part.mesh.vertices.length)
+            add("mesh-index", "motion", ...path, "mesh", "indices", j);
+        }
+        for (const [j, [, , weights]] of part.mesh.vertices.entries()) {
+          const weightPath = [...path, "mesh", "vertices", j, 2] as const;
+          if (!normalized(weights)) add("weight-sum", "motion", ...weightPath);
+          const seenWeights = new Set<string>();
+          for (const [k, [id]] of weights.entries()) {
+            if (!ids.has(id))
+              add("missing-weight-bone", "motion", ...weightPath, k, 0);
+            if (seenWeights.has(id))
+              add("duplicate-weight-bone", "motion", ...weightPath, k, 0);
+            seenWeights.add(id);
+          }
+        }
+      }
+    }
+  }
+
+  if (scene?.animation && validTargets.size > 0) {
+    const layouts: ("landscape" | "portrait")[] = scene.layouts.portrait
+      ? ["landscape", "portrait"]
+      : ["landscape"];
+    const looks: (string | undefined)[] = [
+      undefined,
+      ...(scene.looks?.map((l) => l.id) ?? []),
+    ];
+    const shownByTarget = new Map<string, Set<string>>();
+    for (const layout of layouts) {
+      for (const look of looks) {
+        const pics = scenePictures(scene, layout, look);
+        for (const tKey of validTargets) {
+          const shown = pics.get(tKey);
+          if (shown === undefined) continue;
+          let set = shownByTarget.get(tKey);
+          if (!set) {
+            set = new Set();
+            shownByTarget.set(tKey, set);
+          }
+          set.add(shown);
+        }
+      }
+    }
+    for (const [tKey, shownVariants] of shownByTarget) {
+      const entriesForTarget = fittedByTarget.get(tKey) ?? [];
+      if (entriesForTarget.length === 0) continue;
+      for (const shown of shownVariants) {
+        if (entriesForTarget.some(({ entry }) => entry.variant === shown)) {
+          continue;
+        }
+        const undecided = entriesForTarget.find(
+          ({ entry }) => entry.kept === undefined,
+        );
+        const kept = entriesForTarget.find(({ entry }) => entry.kept === shown);
+        if (undecided) {
+          add(
+            "picture-changed",
             "scene",
             "animation",
             "fitted",
-            index,
+            undecided.index,
+          );
+        } else if (kept) {
+          add("picture-kept", "scene", "animation", "fitted", kept.index);
+        } else {
+          add(
+            "picture-changed",
+            "scene",
+            "animation",
+            "fitted",
+            entriesForTarget[0]!.index,
           );
         }
       }
     }
   }
 
-  if (!motion) return issues;
-
-  const rigsByPicture = new Map<string, Rig>();
-  const rigsByTarget = new Map<string, Rig[]>();
-  for (const [index, rig] of motion.rigs.entries()) {
-    if (rig.target.kind === "element")
-      checkElement(rig.target.id, "motion", "rigs", index, "target", "id");
-    else checkSymbol(rig.target.id, "motion", "rigs", index, "target", "id");
-    const picKey = rigPictureKey(rig.target, rig.variant.id);
-    if (rigsByPicture.has(picKey)) {
-      add("duplicate-rig", "motion", "rigs", index, "target");
-    } else {
-      rigsByPicture.set(picKey, rig);
-    }
-    const tKey = targetKey(rig.target);
-    const list = rigsByTarget.get(tKey);
-    if (list) list.push(rig);
-    else rigsByTarget.set(tKey, [rig]);
-
-    const ids = new Set(rig.bones.map(({ id }) => id));
-    const placed = new Set(boneOrder(rig.bones).map(({ id }) => id));
-    const seen = new Set<string>();
-    for (const [i, bone] of rig.bones.entries()) {
-      if (seen.has(bone.id))
-        add("duplicate-bone", "motion", "rigs", index, "bones", i, "id");
-      seen.add(bone.id);
-      if (bone.parentId !== undefined && !ids.has(bone.parentId)) {
-        add("missing-parent", "motion", "rigs", index, "bones", i, "parentId");
-      }
-    }
-    // A chain reaching a missing parent is already reported at the broken link.
-    const parents = new Map(
-      rig.bones.map(({ id, parentId }) => [id, parentId]),
-    );
-    for (const [i, { id }] of rig.bones.entries()) {
-      const chain = new Set<string>();
-      let next: string | undefined = id;
-      while (next !== undefined && !placed.has(next) && !chain.has(next)) {
-        chain.add(next);
-        next = parents.get(next);
-      }
-      if (next !== undefined && chain.has(next)) {
-        add("bone-cycle", "motion", "rigs", index, "bones", i, "parentId");
-      }
-      for (const member of chain) placed.add(member);
-    }
-
-    const partIds = new Set<string>();
-    for (const [i, part] of rig.parts.entries()) {
-      const path = ["rigs", index, "parts", i] as const;
-      if (partIds.has(part.id)) add("duplicate-part", "motion", ...path, "id");
-      partIds.add(part.id);
-      for (const [j, vertexIndex] of part.mesh.indices.entries()) {
-        if (vertexIndex >= part.mesh.vertices.length)
-          add("mesh-index", "motion", ...path, "mesh", "indices", j);
-      }
-      for (const [j, [, , weights]] of part.mesh.vertices.entries()) {
-        const weightPath = [...path, "mesh", "vertices", j, 2] as const;
-        if (!normalized(weights)) add("weight-sum", "motion", ...weightPath);
-        const seenWeights = new Set<string>();
-        for (const [k, [id]] of weights.entries()) {
-          if (!ids.has(id))
-            add("missing-weight-bone", "motion", ...weightPath, k, 0);
-          if (seenWeights.has(id))
-            add("duplicate-weight-bone", "motion", ...weightPath, k, 0);
-          seenWeights.add(id);
-        }
-      }
-    }
-  }
-
-  if (scene?.animation) {
+  if (scene?.animation && motion) {
+    const unmatchedFittedTargets = new Set<string>();
     for (const [index, entry] of scene.animation.fitted.entries()) {
-      const subjectRigs = rigsByTarget.get(targetKey(entry.target)) ?? [];
-      if (
-        subjectRigs.length > 0 &&
-        !subjectRigs.some((r) => r.variant.id === entry.variant)
-      ) {
+      const tKey = targetKey(entry.target);
+      if (!validTargets.has(tKey)) continue;
+      const subjectRigs = rigsByTarget.get(tKey) ?? [];
+      if (!subjectRigs.some((r) => r.variant.id === entry.variant)) {
+        unmatchedFittedTargets.add(tKey);
         add(
           "fitted-rig-mismatch",
           "scene",
@@ -281,11 +334,19 @@ export function problems(
       }
     }
     for (const [index, rig] of motion.rigs.entries()) {
-      if (!fittedByTarget.has(targetKey(rig.target))) {
+      const tKey = targetKey(rig.target);
+      if (!validTargets.has(tKey)) continue;
+      const entries = fittedByTarget.get(tKey) ?? [];
+      const hasMatch = entries.some(
+        ({ entry }) => entry.variant === rig.variant.id,
+      );
+      if (!hasMatch && !unmatchedFittedTargets.has(tKey)) {
         add("fitted-rig-mismatch", "motion", "rigs", index, "variant", "id");
       }
     }
   }
+
+  if (!motion) return issues;
 
   const clipIds = new Set<string>();
   const clips = new Map(motion.clips.map((clip) => [clip.id, clip]));

@@ -189,4 +189,23 @@ test("moves an own-picture shadow with the whole piece without bending and match
     expect(combo.deltaY).toBeCloseTo(-10);
     expect(combo.unbentA).toBeCloseTo(1);
   }
+  expect(result.groupedMoved).toBe(true);
+  expect(result.oldRestored).toBe(true);
+  expect(result.newRestored).toBe(true);
+});
+
+test("plays an empty dummy scene, rests an unknown symbol, and matches momentAt in sequences", async ({
+  page,
+}) => {
+  const result = await page.evaluate(() =>
+    window.motionProbe.emptySceneAndMissingSymbol(),
+  );
+  expect(result.elemSingle).toEqual({ bound: "v1", restVisible: false });
+  expect(result.symSingle).toEqual({ bound: "v1", restVisible: false });
+  expect(result.symTwoNoMap).toEqual({ bound: undefined, restVisible: true });
+  expect(result.symMissingInMap).toEqual({
+    bound: undefined,
+    restVisible: true,
+  });
+  expect(result.parityMatch).toBe(true);
 });

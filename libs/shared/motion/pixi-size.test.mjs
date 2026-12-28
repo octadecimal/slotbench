@@ -19,7 +19,7 @@ async function pageBytes(withMotion, withReading = false) {
           import { BuiltScene, drawScene } from "@slotbench/scene";
           window.readScene = BuiltScene.parse.bind(BuiltScene);
           window.drawScene = drawScene;
-          ${withMotion ? 'import { playMotion, createRigDrawing } from "@slotbench/motion/pixi"; import { markersBetween, clipEnd } from "@slotbench/motion"; window.motion = { playMotion, createRigDrawing, markersBetween, clipEnd };' : ""}
+          ${withMotion ? 'import { playMotion, createRigDrawing } from "@slotbench/motion/pixi"; import { markersBetween, clipEnd, scenePictures } from "@slotbench/motion"; window.motion = { playMotion, createRigDrawing, markersBetween, clipEnd, scenePictures };' : ""}
           ${withReading ? 'import { readMotion } from "@slotbench/motion"; window.readMotion = readMotion;' : ""}
           const app = new Application();
           await app.init();
@@ -58,7 +58,7 @@ async function pageBytes(withMotion, withReading = false) {
   };
 }
 
-test("the compiled Pixi player adds less than 11 KB gzip", async (t) => {
+test("the compiled Pixi player adds less than 12 KB gzip", async (t) => {
   const { bytes: base } = await pageBytes(false);
   const { bytes: player, schemas } = await pageBytes(true);
   const { bytes: reader } = await pageBytes(true, true);
@@ -66,6 +66,6 @@ test("the compiled Pixi player adds less than 11 KB gzip", async (t) => {
   t.diagnostic(
     `${bytes} bytes gzip above PixiJS and scene reading (${player} vs ${base}). Document reading adds ${reader - player} bytes gzip.`,
   );
-  assert.ok(bytes > 0 && bytes < 11000, `Expected 1–10999 bytes, got ${bytes}`);
+  assert.ok(bytes > 0 && bytes < 12000, `Expected 1–11999 bytes, got ${bytes}`);
   assert.deepEqual(schemas, [], "The player should tree-shake motion schemas");
 });

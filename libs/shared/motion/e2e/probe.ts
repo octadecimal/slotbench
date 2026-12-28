@@ -22,6 +22,7 @@ import {
   groupedSheet,
   layoutAndRigChoice,
   wholePieceShadow,
+  emptySceneAndMissingSymbol,
   particleCalls,
   productExamples,
   symbolCells,
@@ -308,6 +309,7 @@ const motionProbe = {
   groupedSheet,
   layoutAndRigChoice,
   wholePieceShadow,
+  emptySceneAndMissingSymbol,
   translucentGlow,
 };
 declare global {
