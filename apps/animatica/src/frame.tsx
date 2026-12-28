@@ -3,7 +3,16 @@ import { Chip } from "@slotbench/ui/chip";
 import { useState } from "react";
 import mark from "./brand/mark-small.svg";
 import { views } from "./views.ts";
-import type { ViewRegion } from "./views.ts";
+import type { ViewRegion, ViewRegistry } from "./views.ts";
+
+// Demo data for the header before Slice 5 wires real scene and download sizes.
+const DEMO_HEADER = {
+  name: "Honey Hollow",
+  revision: 18,
+  totalMb: "3.11",
+  budgetMb: "4.00",
+  animationKb: 91,
+} as const;
 
 const iconPath = {
   undo: "M6 3L2.5 6.5 6 10M3 6.5h6a4 4 0 0 1 0 8H7",
@@ -19,9 +28,8 @@ function Icon({ name }: { readonly name: keyof typeof iconPath }) {
   );
 }
 
-function TopBar() {
-  // The frame uses the approved demo's header. Scene and size data are wired in later.
-  const name = "Honey Hollow";
+function TopBar({ registry }: { readonly registry: ViewRegistry }) {
+  const { name, revision, totalMb, budgetMb, animationKb } = DEMO_HEADER;
   return (
     <header className="top-bar">
       <div className="brand">
@@ -37,20 +45,27 @@ function TopBar() {
       <span className="scene-chip">
         <span className="scene-dot" aria-hidden="true" />
         Scene <b>{name}</b>
-        <span className="revision">rev 18</span>
+        <span className="revision">rev {revision.toString()}</span>
       </span>
       <span className="spacer" />
-      <span className="download-meter">
+      <button
+        className="download-meter"
+        type="button"
+        aria-label={`Game download, ${totalMb} of ${budgetMb} megabytes. Show what it is made of`}
+      >
         <span className="meter-detail">Download</span>
         <span className="download-bar" aria-hidden="true">
           <span />
           <span />
           <span />
         </span>
-        <strong>3.11</strong>
-        <span className="meter-muted">of 4.00 MB</span>
-        <span className="meter-muted meter-detail">· animation 91 KB</span>
-      </span>
+        <strong>{totalMb}</strong>
+        <span className="meter-muted">of {budgetMb} MB</span>
+        <span className="meter-muted meter-detail">
+          · animation {animationKb.toString()} KB
+        </span>
+      </button>
+      <View region="top" registry={registry} />
       <IconButton label="Undo" type="button" disabled>
         <Icon name="undo" />
       </IconButton>
@@ -61,26 +76,49 @@ function TopBar() {
   );
 }
 
-function View({ region }: { readonly region: ViewRegion }) {
-  const Component = views[region];
-  return Component ? <Component /> : null;
+function View({
+  region,
+  registry,
+}: {
+  readonly region: ViewRegion;
+  readonly registry: ViewRegistry;
+}) {
+  const entries = registry[region];
+  if (!entries?.length) return null;
+  return (
+    <>
+      {entries.map((Component, index) => (
+        <Component key={index} />
+      ))}
+    </>
+  );
 }
 
-export function Frame() {
+export function Frame({
+  registry = views,
+}: {
+  readonly registry?: ViewRegistry;
+} = {}) {
   const [railOpen, setRailOpen] = useState(false);
 
   return (
     <div className="studio-frame">
-      <TopBar />
+      <TopBar registry={registry} />
       <nav
         id="scene-elements"
         className="scene-rail"
         aria-label="Scene elements"
         data-open={railOpen}
       >
-        <View region="rail" />
+        <div className="rail-body">
+          <View region="rail" registry={registry} />
+        </div>
+        <div className="rail-foot">
+          <span className="rail-dot" aria-hidden="true" />
+          <span>Front to back, as in Scenaria. The artwork belongs to it.</span>
+        </div>
       </nav>
-      <div className="scene-toolbar" role="group" aria-label="Scene view">
+      <div className="scene-toolbar" role="toolbar" aria-label="Scene view">
         <Button
           className="elements-toggle"
           type="button"
@@ -94,18 +132,23 @@ export function Frame() {
           <Icon name="list" />
           Elements
         </Button>
+        <View region="toolbar" registry={registry} />
       </div>
       <main className="stage" aria-label="Scene">
-        <View region="scene" />
+        <View region="scene" registry={registry} />
       </main>
-      <section className="time-strip" aria-label="Time" hidden={!views.time}>
-        <View region="time" />
+      <section
+        className="time-strip"
+        aria-label="Time"
+        hidden={!registry.time?.length}
+      >
+        <View region="time" registry={registry} />
       </section>
       <section className="moments-bar" aria-label="Game moments">
-        <View region="moments" />
+        <View region="moments" registry={registry} />
       </section>
       <aside className="details" aria-label="Details">
-        <View region="details" />
+        <View region="details" registry={registry} />
       </aside>
     </div>
   );

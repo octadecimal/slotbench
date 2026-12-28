@@ -1,8 +1,13 @@
 import type { ComponentType } from "react";
 import { SceneRail } from "./views/scene/rail.tsx";
 
-export type ViewRegion = "rail" | "scene" | "details" | "time" | "moments";
+export type ViewRegion =
+  "top" | "toolbar" | "rail" | "scene" | "details" | "time" | "moments";
 
-export const views: Readonly<Partial<Record<ViewRegion, ComponentType>>> = {
-  rail: SceneRail,
+export type ViewRegistry = Readonly<
+  Partial<Record<ViewRegion, readonly ComponentType[]>>
+>;
+
+export const views: ViewRegistry = {
+  rail: [SceneRail],
 };

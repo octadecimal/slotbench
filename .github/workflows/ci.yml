@@ -636,10 +636,12 @@ jobs:
           PROJECTS: ${{ fromJSON(needs.hygiene.outputs.route).projects.animatica }}
         run: corepack pnpm check --projects="$PROJECTS"
       - name: Install Chromium for the Animatica browser tests
+        if: contains(format(',{0},', fromJSON(needs.hygiene.outputs.route).projects.animatica), ',animatica,')
         working-directory: apps/animatica
         timeout-minutes: 4
         run: bash "$GITHUB_WORKSPACE/scripts/ci/install-playwright.sh" --only-shell chromium
       - name: Test Animatica in a browser
+        if: contains(format(',{0},', fromJSON(needs.hygiene.outputs.route).projects.animatica), ',animatica,')
         run: corepack pnpm exec nx run animatica:e2e
 
   # Every affected project whose product has no job of its own, and shared libraries.

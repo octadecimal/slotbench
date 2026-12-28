@@ -28,10 +28,15 @@ for (const { width, height, rail, details } of [
       "width",
       `${details.toString()}px`,
     );
-    await expect(page.getByRole("group", { name: "Scene view" })).toHaveCSS(
+    await expect(page.getByRole("toolbar", { name: "Scene view" })).toHaveCSS(
       "height",
       "40px",
     );
+    await expect(
+      page.getByText(
+        "Front to back, as in Scenaria. The artwork belongs to it.",
+      ),
+    ).toBeVisible();
     const stage = page.getByRole("main");
     await expect(stage).toHaveCSS(
       "width",
@@ -45,6 +50,11 @@ for (const { width, height, rail, details } of [
     );
     await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled();
     await expect(page.getByRole("button", { name: "Redo" })).toBeDisabled();
+    const download = page.getByRole("button", {
+      name: "Game download, 3.11 of 4.00 megabytes. Show what it is made of",
+    });
+    await page.keyboard.press("Tab");
+    await expect(download).toBeFocused();
     if (width === 1440) {
       await expect(page.getByText("rev 18")).toBeVisible();
     } else {
@@ -59,7 +69,7 @@ test("the phone frame stacks and the keyboard opens and closes Elements", async 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
   await expect(page.getByRole("banner")).toHaveCSS("height", "52px");
-  const toolbar = page.getByRole("group", { name: "Scene view" });
+  const toolbar = page.getByRole("toolbar", { name: "Scene view" });
   const stage = page.getByRole("main");
   const moments = page.getByRole("region", { name: "Game moments" });
   await expect(toolbar).toHaveCSS("height", "48px");
@@ -71,9 +81,23 @@ test("the phone frame stacks and the keyboard opens and closes Elements", async 
     390,
   );
 
+  await expect(page.getByRole("button", { name: "Undo" })).toHaveCSS(
+    "width",
+    "32px",
+  );
+  await expect(page.getByRole("button", { name: "Redo" })).toHaveCSS(
+    "width",
+    "32px",
+  );
+
+  const download = page.getByRole("button", {
+    name: "Game download, 3.11 of 4.00 megabytes. Show what it is made of",
+  });
   const elements = page.getByRole("button", { name: "Elements" });
   const rail = page.locator("#scene-elements");
   await expect(rail).toBeHidden();
+  await page.keyboard.press("Tab");
+  await expect(download).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(elements).toBeFocused();
   await page.keyboard.press("Enter");

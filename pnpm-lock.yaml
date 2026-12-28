@@ -203,6 +203,9 @@ importers:
 
   apps/animatica:
     dependencies:
+      '@fontsource-variable/inter':
+        specifier: 5.3.2
+        version: 5.3.2
       '@slotbench/ui':
         specifier: workspace:*
         version: link:../../libs/shared/ui

@@ -23,7 +23,7 @@ Run these from the repository root.
 
 | Command                                                         | Purpose                                  | Port |
 | --------------------------------------------------------------- | ---------------------------------------- | ---- |
-| `corepack pnpm exec nx run animatica:dev --output-style=static` | Open the demo frame                      | 5295 |
+| `corepack pnpm exec nx run animatica:dev --output-style=static` | Open the demo frame                      | 5293 |
 | `corepack pnpm exec nx run animatica:build`                     | Build the browser app                    |      |
 | `corepack pnpm exec nx run animatica:e2e`                       | Build the app and run the Chromium tests | 5296 |
 

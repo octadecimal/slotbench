@@ -1,3 +1,4 @@
+import "@fontsource-variable/inter/index.css";
 import { createRoot } from "react-dom/client";
 import "@slotbench/ui/base.css";
 import "@slotbench/ui/styles.css";
