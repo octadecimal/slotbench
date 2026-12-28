@@ -400,6 +400,9 @@ importers:
       mechanaria-engine-core:
         specifier: workspace:*
         version: link:../../../libs/mechanaria/engine/core
+      mechanaria-game-folder:
+        specifier: workspace:*
+        version: link:../../../libs/mechanaria/engine/game-folder
       mechanaria-play-money-operator-backend:
         specifier: workspace:*
         version: link:../../../libs/mechanaria/groups/play-money-operator/backend

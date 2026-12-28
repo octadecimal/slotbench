@@ -3,20 +3,16 @@
 //   node apps/mechanaria/server/src/main.ts --data .preview/mechanaria
 //
 // README.md in this app has every option.
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import game from "mechanaria-pocket-lines/game.json" with { type: "json" };
+import { openServerGame } from "./game-folder.ts";
 import { pausableSteps } from "./pause.ts";
 import { startServer } from "./start.ts";
-
-const packageUrl = import.meta
-  .resolve("mechanaria-pocket-lines/math/pocket-lines.tar");
 
 try {
   const { values } = parseArgs({
     options: {
       data: { type: "string" },
+      game: { type: "string" },
       host: { type: "string" },
       port: { type: "string" },
       "pause-after": { type: "string" },
@@ -40,9 +36,10 @@ try {
     throw new Error(`--pause-after is one of ${pausableSteps.join(", ")}.`);
   }
 
+  const { game, math } = await openServerGame(values.game);
   const server = await startServer({
     game,
-    math: readFileSync(fileURLToPath(packageUrl)),
+    math,
     data,
     port,
     ...(values.host !== undefined && { host: values.host }),

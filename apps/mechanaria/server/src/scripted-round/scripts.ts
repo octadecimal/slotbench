@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Json } from "mechanaria-engine-core/contract";
-import loss from "mechanaria-pocket-lines/math/rounds/loss.json" with { type: "json" };
-import win from "mechanaria-pocket-lines/math/rounds/win.json" with { type: "json" };
+import { openServerGame, recordedRound } from "../game-folder.ts";
 
 /** One round whose every turn is known, so that each run records the same. */
 export interface Script {
@@ -12,6 +11,9 @@ export interface Script {
 }
 
 /** The four ways in which a round can go. The bet is 250. */
+const { rounds } = await openServerGame();
+const win = recordedRound(rounds, "win");
+const loss = recordedRound(rounds, "loss");
 export const scripts = {
   win: { start: "1000", pick: win },
   "win of zero": { start: "1000", pick: loss },
