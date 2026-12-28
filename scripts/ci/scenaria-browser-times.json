@@ -77,6 +77,15 @@
     "routing.spec.ts": {
       "seconds": 4.7
     },
+    "scene-light-edit.spec.ts": {
+      "seconds": 6.8
+    },
+    "scene-light.spec.ts": {
+      "seconds": 9.7,
+      "slowerTests": {
+        "the synthetic measurement page reports times at phone width": 72
+      }
+    },
     "scene.spec.ts": {
       "seconds": 3.2
     },
