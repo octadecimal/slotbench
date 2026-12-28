@@ -272,8 +272,8 @@ Backup and recovery of the whole server refuse receipts of edits, job results, c
 - **The game plan's `windows` gets a third value, `columns`,** one strip for each reel, and it is the start. Slice 8a adds it, and it has to be in before Slice 15's gate too. Slice 9 draws it already, as windows with a space between the reels and none between the rows.
 - **A fourth optional field, `idea`,** holds the user's own words (Slice 8a). It has to be in before Slice 15's gate, and the same rule for rollbacks holds for it.
 - **A server setting, `wholeGame`, is off by default.** While it is off, the server refuses the new edits, jobs and restores, and the worker refuses the new steps. Only the local app may turn it on until Slice 30.
-- **A light in a scene (Slice 6a) has the same rule.** Its scenes and its edits need the release that has the format plan's Slice 9 and Slice 6a. The gate of Slice 15 names both, because the setting that Slice 15 turns on for lasting projects also brings the light.
-- **Slice 15 stores the first new record.** Its gate is that plan's list: the hosted app, the hosted worker and each local Scenaria run a release with Slices 4 to 8, 8a and 13 here, all four added fields of the game plan, and Slices 1 to 4 there. After that a rollback must not go past that release, which its pull request names.
+- **A light in a scene (Slice 6a) has the same rule.** Its scenes and its edits need the release that has the format plan's Slice 9 and Slice 6a. The setting that Slice 15 turns on for lasting projects also brings the light. So if Slice 6a is merged first, the gate of Slice 15 includes both. If Slice 15 is first, Slice 6a keeps the light out of lasting projects until every reader on that list runs such a release.
+- **Slice 15 stores the first new record.** Its gate is that plan's list: the hosted app, the hosted worker and each local Scenaria run a release with Slices 4 to 8, 8a and 13 here, all four added fields of the game plan, Slice 6a here if it is merged, and Slices 1 to 4 there, with its Slice 9 if Slice 6a is merged. After that a rollback must not go past that release, which its pull request names.
 
 ### Edits
 
@@ -599,7 +599,7 @@ The models and their licenses are then read again, because both change fast. The
 
 ### Slice 6: Edit pieces, shadows and sets
 
-- **Status:** authorized on Dec 27, 2026
+- **Status:** merged in #829
 - **Merge:** on green
 - **Depends on:** Slice 5, shared-scene-format/1
 - **Risk:** data, shared protocol
@@ -624,14 +624,14 @@ The models and their licenses are then read again, because both change fast. The
 **Outcome** In the local app, the user puts a light into a scene, drags it, and sees every shadow follow (Decision 29). Here "the light" is that one. The light that a piece itself has in the concept, elsewhere in this plan, is a glow in the format. **Changes for members** None on the live site, where `wholeGame` is off.
 
 - **Edits:** add, change and remove the light, set where the ground ends and how flat it looks in a layout, and choose the light for one or several pieces. A look's strength and color for the light go through today's `SetLook`. They follow [the rule for undo](#edits). Removing a prop takes the light that it carries along, with its entries in looks. The undo of that is refused by name if the scene has another light by then.
-- **Locks:** a lock on the layout protects the light's place. A lock on the artwork protects its reach, height and color, and a piece's choice of shadow. The background's lock on the layout protects the ground.
+- **Locks:** a lock on the layout protects the light's place and its strength, also the strength in a look. `SetLook` checks the locks of the light and of its parents when an entry for the light changes, and its undo compares them too. A lock on the artwork protects its reach, height and color, and a piece's choice of shadow. The background's lock on the layout protects the ground.
 - **Add light** stands with the scene's pieces. With a prop selected, the light belongs to that prop and moves with it. With anything else or nothing selected, it stands by itself, as a small lamp mark that only the editor shows and that can be dragged. It is not offered when the scene has a light, or for a prop that takes the light, and says why.
 - **A new light** has the color `#ffb254` and a strength of 0.6. Its reach is a third of the layout's width and its height a thirtieth, as in the demo. The pieces stay on **From the picture** until the user changes them.
 - **For a piece:** **Shadow** with **From the picture** and **From the light**, and **Use the light on every piece**, which is one undo and leaves out the piece that carries it. **For the light:** Strength, Reach, Height and Color. **For the scene:** Ground, as a line that can be dragged, and its flatness. The page shows the landscape layout in its normal look, as today. Upright and looks get their controls with their own screens.
 - **Everything moves while dragging,** also with a finger. It uses the shared calculation for each step, and does not check the whole scene again. One drag is one saved edit.
 - It uses the parts and the style of today's side panel. It has no mockup of its own. The owner saw the effect in the demo and judges the controls in the preview. Slice 24 later moves the choice into its Shadow panel.
-- **The preview** is a local app with a database of its own. It opens a made-up scene, and one with real pictures that stay outside the repository. A light in a lasting project waits for the same list as Slice 15, with a release that has both this slice and the format's Slice 9.
-- **Before it merges,** the measuring page of the format's Slice 9 keeps its limits on the owner's phone. If it does not, the pull request says what was measured, and the slice waits.
+- **The preview** is a local app with a database of its own. It opens a made-up scene, and one with real pictures that stay outside the repository. A light in a lasting project waits for the same list as Slice 15, with a release that has both this slice and the format's Slice 9. If Slice 15 has turned `wholeGame` on by then, a setting of its own keeps the light off in lasting projects until that is so.
+- **It merges on green only after the check on the phone:** the measuring page of the format's Slice 9 keeps its limits on the owner's phone. If it does not, the pull request says what was measured, and the slice waits.
 - **It does not hold up anything.** If it and the splits, the default of Slice 2c or a first screen need the same person, machine or file, this slice waits.
 
 **Verify** Each edit is applied, undone, redone, rebased and restored, with the generated series of edits. A lantern that is dragged takes its light along, and one undo brings both back. A piece goes from the picture to the light and back, and its own shadow is unchanged. A locked piece, a locked light and a light on a locked prop. One tab moves the lantern and another changes its light. A second light, a light on a `lit` piece and values out of range are refused by name. A lantern is removed, another light is added, and the undo is refused. With `wholeGame` off, each edit and a restore of such a version is refused, and the page offers no light. Upright and a look keep their own place and strength. Backup and recovery pass. Drags with a mouse and with a finger, at a computer's and a phone's width. The report has the measured times and a short clip.
