@@ -5,6 +5,7 @@ import {
   mkdirSync,
   readFileSync,
   renameSync,
+  rmdirSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -18,7 +19,12 @@ import {
   type ImageHostJob,
   type ImageHostOptions,
 } from "@slotbench/image-host";
-import { buildFindPartsJob } from "@slotbench/pictures";
+import {
+  buildFindPartsJob,
+  parseFindPartsResult,
+  type FindPartsInput,
+  type PartQuery,
+} from "@slotbench/pictures";
 import sharp from "sharp";
 import { z } from "zod";
 import {
@@ -34,6 +40,8 @@ export const DEFAULT_EVIDENCE_ROOT = "C:\\code\\animatica-trial\\evidence";
 export const DEFAULT_COMFY_URL = "http://127.0.0.1:8188";
 export const DEFAULT_PIECE_MINUTES = 15;
 export const DEFAULT_QUEUE_TIMEOUT_MS = 5000;
+export const DEFAULT_GPU_TURN_DIR =
+  "C:\\Users\\dheye\\scenaria-evidence\\workspace-22\\gpu-turn";
 
 export type CopiedPictureRecord = {
   characterId: string;
@@ -57,6 +65,7 @@ export type RunnerManifestEntry = {
 
 export type RunnerManifest = {
   consecutiveFailures?: number | undefined;
+  lastFailureResetAt?: string | undefined;
   entries: Record<string, RunnerManifestEntry>;
 };
 
@@ -72,6 +81,7 @@ export type RunnerResult = {
   stoppedByBusyQueue: boolean;
   stoppedByTimeBudget: boolean;
   stoppedByActiveLock?: { pid: number; lockPath: string } | undefined;
+  stoppedByGpuTurnBusy?: { path: string; owner: string } | undefined;
   stoppedByUnclearPending?: string | undefined;
   stoppedByChecksumMismatch?:
     | {
@@ -139,6 +149,7 @@ export function copyFirstThreeFinishedPictures(
 
 const ManifestSchema = z.object({
   consecutiveFailures: z.number().int().nonnegative().default(0),
+  lastFailureResetAt: z.string().optional(),
   entries: z.record(
     z.string(),
     z.object({
@@ -210,11 +221,7 @@ async function writeVerifiedPngAtomic(
     expectedHeight,
   );
   if (!diskValid) {
-    try {
-      unlinkSync(tmpPath);
-    } catch {
-      // ignore cleanup error
-    }
+    if (existsSync(tmpPath)) unlinkSync(tmpPath);
     throw new ImageHostError("failed", "Written temp picture failed decode");
   }
   renameSync(tmpPath, destPath);
@@ -294,16 +301,12 @@ function acquireOutputLock(
 }
 
 function releaseOutputLock(lockPath: string): void {
-  try {
-    if (!existsSync(lockPath)) return;
-    const parsed = LockSchema.safeParse(
-      JSON.parse(readFileSync(lockPath, "utf8")),
-    );
-    if (parsed.success && parsed.data.pid === process.pid) {
-      unlinkSync(lockPath);
-    }
-  } catch {
-    // ignore lock cleanup errors
+  if (!existsSync(lockPath)) return;
+  const parsed = LockSchema.safeParse(
+    JSON.parse(readFileSync(lockPath, "utf8")),
+  );
+  if (parsed.success && parsed.data.pid === process.pid) {
+    unlinkSync(lockPath);
   }
 }
 
@@ -582,14 +585,245 @@ export function buildBiRefNetOutlineGraph(params: {
   };
 }
 
+async function getImageDimensions(
+  bytes: Buffer,
+): Promise<{ width: number; height: number }> {
+  const meta = await sharp(bytes).metadata();
+  return { width: meta.width ?? 1024, height: meta.height ?? 1024 };
+}
+
+function buildPartQueriesForJob(
+  job: StageBJobSpec,
+  joints?: Readonly<Record<string, readonly [number, number]>>,
+): PartQuery[] {
+  const [leftId, rightId, leftPrompt, rightPrompt] =
+    job.character.kind === "bird"
+      ? (["left-wing", "right-wing", "left wing", "right wing"] as const)
+      : job.character.kind === "four-legs"
+        ? ([
+            "left-front-leg",
+            "right-front-leg",
+            "left front leg",
+            "right front leg",
+          ] as const)
+        : (["left-arm", "right-arm", "left arm", "right arm"] as const);
+
+  const specs: Array<{ name: string; prompt: string; jointKeys: string[] }> = [
+    { name: "head", prompt: "head", jointKeys: ["neck", "Head", "head"] },
+    { name: "body", prompt: "body", jointKeys: ["feet", "Body", "body"] },
+    {
+      name: leftId,
+      prompt: leftPrompt,
+      jointKeys: ["left-shoulder", "Left arm", leftId],
+    },
+    {
+      name: rightId,
+      prompt: rightPrompt,
+      jointKeys: ["right-shoulder", "Right arm", rightId],
+    },
+  ];
+  if (job.character.hasTail) {
+    specs.push({
+      name: "tail",
+      prompt: "tail",
+      jointKeys: ["tail-root", "Tail", "tail"],
+    });
+  }
+
+  return specs.map((s) => {
+    if (!joints) {
+      return { name: s.name, prompt: s.prompt };
+    }
+    let pt: readonly [number, number] | undefined;
+    for (const k of s.jointKeys) {
+      if (joints[k]) {
+        pt = joints[k];
+        break;
+      }
+    }
+    return {
+      name: s.name,
+      prompt: s.prompt,
+      ...(pt ? { positivePoints: [{ x: pt[0], y: pt[1] }] } : {}),
+    };
+  });
+}
+
 async function defineHostJobForSpec(
   job: StageAJobSpec | StageBJobSpec,
   outputDir: string,
   jobPrefix: string,
-): Promise<ImageHostJob> {
+): Promise<{
+  hostJob: ImageHostJob;
+  expectedWidth: number;
+  expectedHeight: number;
+  findPartsInput?: Pick<FindPartsInput, "picture" | "parts">;
+}> {
   const maxFileBytes = 16 * 1024 * 1024;
   if (job.stage === "A") {
-    return defineImageHostJob({
+    return {
+      expectedWidth: job.width,
+      expectedHeight: job.height,
+      hostJob: defineImageHostJob({
+        prefix: jobPrefix,
+        requirements: {
+          nodes: [
+            "CheckpointLoaderSimple",
+            "CLIPTextEncode",
+            "FluxGuidance",
+            "EmptySD3LatentImage",
+            "KSampler",
+            "VAEDecode",
+            "SaveImage",
+          ],
+          modelFiles: [
+            { folder: "checkpoints", file: "flux1-dev-fp8.safetensors" },
+          ],
+        },
+        output: {
+          node: "8",
+          pictures: 1,
+          format: "png",
+          size: { width: job.width, height: job.height },
+          maxFileBytes,
+        },
+        graph: (runPrefix) => buildStageAComfyGraph(job, runPrefix),
+      }),
+    };
+  }
+
+  const inputBytes = readFileSync(join(outputDir, job.inputRelPath));
+  const inputDims = await getImageDimensions(inputBytes);
+
+  if (job.kind === "outline" || job.kind === "nohead-outline") {
+    return {
+      expectedWidth: inputDims.width,
+      expectedHeight: inputDims.height,
+      hostJob: defineImageHostJob({
+        prefix: jobPrefix,
+        requirements: {
+          nodes: [
+            "LoadImage",
+            ...backgroundRemovalSegmentRequirements.nodes,
+            "MaskToImage",
+            "SaveImage",
+          ],
+          ...(backgroundRemovalSegmentRequirements.menuChecks
+            ? {
+                menuChecks: [
+                  ...backgroundRemovalSegmentRequirements.menuChecks,
+                ],
+              }
+            : {}),
+          ...(backgroundRemovalSegmentRequirements.modelFiles
+            ? {
+                modelFiles: [
+                  ...backgroundRemovalSegmentRequirements.modelFiles,
+                ],
+              }
+            : {}),
+        },
+        output: {
+          node: "8",
+          pictures: 1,
+          format: "png",
+          size: { width: inputDims.width, height: inputDims.height },
+          maxFileBytes,
+        },
+        uploads: [{ suffix: "-in", bytes: inputBytes, format: "png" }],
+        graph: (runPrefix) =>
+          buildBiRefNetOutlineGraph({
+            runPrefix,
+            inputFilename: `${runPrefix}-in.png`,
+          }),
+      }),
+    };
+  }
+
+  if (job.kind === "find-head" || job.kind === "find-tail") {
+    return {
+      expectedWidth: inputDims.width,
+      expectedHeight: inputDims.height,
+      hostJob: defineImageHostJob({
+        prefix: jobPrefix,
+        requirements: {
+          nodes: [
+            "CheckpointLoaderSimple",
+            "LoadImage",
+            "CLIPTextEncode",
+            "SAM3_Detect",
+            "MaskToImage",
+            "SaveImage",
+          ],
+          modelFiles: [
+            {
+              folder: "checkpoints",
+              file: "sam3.1_multiplex_fp16.safetensors",
+            },
+          ],
+        },
+        output: {
+          node: "8",
+          pictures: 1,
+          format: "png",
+          size: { width: inputDims.width, height: inputDims.height },
+          maxFileBytes,
+        },
+        uploads: [{ suffix: "-in", bytes: inputBytes, format: "png" }],
+        graph: (runPrefix) =>
+          buildSamDetectGraph({
+            prompt: job.prompt,
+            runPrefix,
+            inputFilename: `${runPrefix}-in.png`,
+          }),
+      }),
+    };
+  }
+
+  if (job.kind === "find-parts-names" || job.kind === "find-parts-points") {
+    let jointsMap: Record<string, [number, number]> | undefined;
+    if (job.kind === "find-parts-points") {
+      const jointsPath = join(
+        outputDir,
+        job.requiredInputs[1] ?? job.inputRelPath,
+      );
+      const jointsRaw: unknown = JSON.parse(readFileSync(jointsPath, "utf8"));
+      jointsMap = z
+        .object({
+          joints: z.record(z.string(), z.tuple([z.number(), z.number()])),
+        })
+        .parse(jointsRaw).joints;
+    }
+    const queries = buildPartQueriesForJob(job, jointsMap);
+    const rawBuf = await sharp(inputBytes).ensureAlpha().raw().toBuffer();
+    const findPartsInput: Pick<FindPartsInput, "picture" | "parts"> = {
+      picture: {
+        width: inputDims.width,
+        height: inputDims.height,
+        data: new Uint8Array(
+          rawBuf.buffer,
+          rawBuf.byteOffset,
+          rawBuf.byteLength,
+        ),
+      },
+      parts: queries,
+    };
+    const hostJob = await buildFindPartsJob({
+      ...findPartsInput,
+      prefix: jobPrefix,
+    });
+    return {
+      expectedWidth: inputDims.width,
+      expectedHeight: inputDims.height,
+      hostJob,
+      findPartsInput,
+    };
+  }
+
+  return {
+    expectedWidth: 1024,
+    expectedHeight: 1024,
+    hostJob: defineImageHostJob({
       prefix: jobPrefix,
       requirements: {
         nodes: [
@@ -600,73 +834,16 @@ async function defineHostJobForSpec(
           "KSampler",
           "VAEDecode",
           "SaveImage",
+          "LoadImage",
+          "UNETLoader",
+          "VAEEncode",
+          "ReferenceLatent",
         ],
         modelFiles: [
           { folder: "checkpoints", file: "flux1-dev-fp8.safetensors" },
-        ],
-      },
-      output: {
-        node: "8",
-        pictures: 1,
-        format: "png",
-        size: { width: job.width, height: job.height },
-        maxFileBytes,
-      },
-      graph: (runPrefix) => buildStageAComfyGraph(job, runPrefix),
-    });
-  }
-
-  const inputBytes = readFileSync(join(outputDir, job.inputRelPath));
-
-  if (job.kind === "outline" || job.kind === "nohead-outline") {
-    return defineImageHostJob({
-      prefix: jobPrefix,
-      requirements: {
-        nodes: [
-          "LoadImage",
-          ...backgroundRemovalSegmentRequirements.nodes,
-          "MaskToImage",
-          "SaveImage",
-        ],
-        ...(backgroundRemovalSegmentRequirements.menuChecks
-          ? { menuChecks: [...backgroundRemovalSegmentRequirements.menuChecks] }
-          : {}),
-        ...(backgroundRemovalSegmentRequirements.modelFiles
-          ? { modelFiles: [...backgroundRemovalSegmentRequirements.modelFiles] }
-          : {}),
-      },
-      output: {
-        node: "8",
-        pictures: 1,
-        format: "png",
-        size: { width: 1024, height: 1024 },
-        maxFileBytes,
-      },
-      uploads: [{ suffix: "-in", bytes: inputBytes, format: "png" }],
-      graph: (runPrefix) =>
-        buildBiRefNetOutlineGraph({
-          runPrefix,
-          inputFilename: `${runPrefix}-in.png`,
-        }),
-    });
-  }
-
-  if (job.kind === "find-head" || job.kind === "find-tail") {
-    return defineImageHostJob({
-      prefix: jobPrefix,
-      requirements: {
-        nodes: [
-          "CheckpointLoaderSimple",
-          "LoadImage",
-          "CLIPTextEncode",
-          "SAM3_Detect",
-          "MaskToImage",
-          "SaveImage",
-        ],
-        modelFiles: [
           {
-            folder: "checkpoints",
-            file: "sam3.1_multiplex_fp16.safetensors",
+            folder: "diffusion_models",
+            file: "flux1-dev-kontext_fp8_scaled.safetensors",
           },
         ],
       },
@@ -679,89 +856,16 @@ async function defineHostJobForSpec(
       },
       uploads: [{ suffix: "-in", bytes: inputBytes, format: "png" }],
       graph: (runPrefix) =>
-        buildSamDetectGraph({
+        buildKontextEditGraph({
           prompt: job.prompt,
+          seed: job.seed,
+          width: 1024,
+          height: 1024,
           runPrefix,
           inputFilename: `${runPrefix}-in.png`,
         }),
-    });
-  }
-
-  if (job.kind === "find-parts") {
-    const jointsPath = join(
-      outputDir,
-      job.requiredInputs[1] ?? job.inputRelPath,
-    );
-    const jointsRaw: unknown = JSON.parse(readFileSync(jointsPath, "utf8"));
-    const jointsParsed = z
-      .object({
-        joints: z.record(z.string(), z.tuple([z.number(), z.number()])),
-      })
-      .parse(jointsRaw);
-    const partNames = ["head", "body", "left-arm", "right-arm"];
-    if (job.character.hasTail) partNames.push("tail");
-    const points = Object.values(jointsParsed.joints).map(([x, y]) => ({
-      x,
-      y,
-    }));
-    const rawBuf = await sharp(inputBytes).ensureAlpha().raw().toBuffer();
-    const meta = await sharp(inputBytes).metadata();
-    return buildFindPartsJob({
-      picture: {
-        width: meta.width ?? 1024,
-        height: meta.height ?? 1024,
-        data: new Uint8Array(
-          rawBuf.buffer,
-          rawBuf.byteOffset,
-          rawBuf.byteLength,
-        ),
-      },
-      parts: partNames.map((name) => ({ name, points })),
-    });
-  }
-
-  return defineImageHostJob({
-    prefix: jobPrefix,
-    requirements: {
-      nodes: [
-        "CheckpointLoaderSimple",
-        "CLIPTextEncode",
-        "FluxGuidance",
-        "EmptySD3LatentImage",
-        "KSampler",
-        "VAEDecode",
-        "SaveImage",
-        "LoadImage",
-        "UNETLoader",
-        "VAEEncode",
-        "ReferenceLatent",
-      ],
-      modelFiles: [
-        { folder: "checkpoints", file: "flux1-dev-fp8.safetensors" },
-        {
-          folder: "diffusion_models",
-          file: "flux1-dev-kontext_fp8_scaled.safetensors",
-        },
-      ],
-    },
-    output: {
-      node: "8",
-      pictures: 1,
-      format: "png",
-      size: { width: 1024, height: 1024 },
-      maxFileBytes,
-    },
-    uploads: [{ suffix: "-in", bytes: inputBytes, format: "png" }],
-    graph: (runPrefix) =>
-      buildKontextEditGraph({
-        prompt: job.prompt,
-        seed: job.seed,
-        width: 1024,
-        height: 1024,
-        runPrefix,
-        inputFilename: `${runPrefix}-in.png`,
-      }),
-  });
+    }),
+  };
 }
 
 const HistoryEntrySchema = z.object({
@@ -823,11 +927,7 @@ async function reconcilePendingJob(params: {
       return { status: "recovered-disk" };
     }
     // Half or wrong-size file on disk: throw it away and ask the host for the result
-    try {
-      unlinkSync(params.destPath);
-    } catch {
-      // ignore cleanup error
-    }
+    if (existsSync(params.destPath)) unlinkSync(params.destPath);
   }
 
   try {
@@ -890,6 +990,8 @@ export type RunJobsOptions = {
   manifestPath?: string;
   maxMinutes?: number;
   queueTimeoutMs?: number;
+  gpuTurnDir?: string;
+  resetConsecutiveFailures?: boolean;
   nowMs?: () => number;
   fetchFn?: typeof fetch;
   hostOptions?: ImageHostOptions;
@@ -942,6 +1044,9 @@ export async function runComfyJobs(
     };
   }
 
+  let gpuTurnAcquired = false;
+  const gpuTurnDir = options.gpuTurnDir;
+
   try {
     const manifest = loadManifest(manifestPath);
     const completed: string[] = [];
@@ -951,6 +1056,11 @@ export async function runComfyJobs(
     const failed: Array<{ jobId: string; reason: string }> = [];
     const notPossible: Array<{ jobId: string; reason: string }> = [];
     const pieceStartMs = nowMs();
+    if (options.resetConsecutiveFailures) {
+      manifest.consecutiveFailures = 0;
+      manifest.lastFailureResetAt = new Date(pieceStartMs).toISOString();
+      saveManifest(manifestPath, manifest);
+    }
     let consecutiveFailures = manifest.consecutiveFailures ?? 0;
 
     const makeStopResult = (
@@ -1010,6 +1120,7 @@ export async function runComfyJobs(
           });
         }
         if (
+          job.outputRelPath.endsWith(".png") &&
           !(await verifyDecodedPngSize(destPath, expectedWidth, expectedHeight))
         ) {
           return makeStopResult(idx, {
@@ -1146,12 +1257,40 @@ export async function runComfyJobs(
         continue;
       }
 
+      if (gpuTurnDir && !gpuTurnAcquired) {
+        try {
+          mkdirSync(gpuTurnDir, { recursive: false });
+          writeFileSync(
+            join(gpuTurnDir, "owner.txt"),
+            `animatica-foundation-11 pid=${process.pid} maxMinutes=${Math.min(DEFAULT_PIECE_MINUTES, options.maxMinutes ?? DEFAULT_PIECE_MINUTES)} startedAt=${new Date(nowMs()).toISOString()}\n`,
+          );
+          gpuTurnAcquired = true;
+        } catch (err) {
+          if (
+            typeof err === "object" &&
+            err !== null &&
+            "code" in err &&
+            err.code === "EEXIST"
+          ) {
+            const ownerFile = join(gpuTurnDir, "owner.txt");
+            const owner = existsSync(ownerFile)
+              ? readFileSync(ownerFile, "utf8").trim()
+              : "unknown owner";
+            return makeStopResult(idx, {
+              stoppedByGpuTurnBusy: { path: gpuTurnDir, owner },
+            });
+          }
+          throw err;
+        }
+      }
+
       const attemptPrefix = `ap-${randomUUID().replaceAll("-", "").slice(0, 12)}-`;
-      const hostJob = await defineHostJobForSpec(
-        job,
-        options.outputDir,
-        attemptPrefix,
-      );
+      const {
+        hostJob,
+        expectedWidth: specWidth,
+        expectedHeight: specHeight,
+        findPartsInput,
+      } = await defineHostJobForSpec(job, options.outputDir, attemptPrefix);
 
       const dep = await host.checkDependencies(
         hostJob.requirements,
@@ -1236,20 +1375,45 @@ export async function runComfyJobs(
         const durationSeconds = Number(
           ((nowMs() - jobStartMs) / 1000).toFixed(2),
         );
-        const pic = res.pictures[0];
-        if (!pic) {
-          throw new ImageHostError(
-            "failed",
-            `Job ${job.jobId} returned no pictures`,
+        if (findPartsInput) {
+          const parsedParts = parseFindPartsResult(res, findPartsInput);
+          mkdirSync(dirname(destPath), { recursive: true });
+          writeFileSync(
+            destPath,
+            JSON.stringify(
+              {
+                parts: parsedParts.parts.map((p) => ({
+                  name: p.name,
+                  state: p.state,
+                  rawArea: p.rawArea,
+                  claimedArea: p.claimedArea,
+                  exclusiveArea: p.exclusiveArea,
+                  reasons: p.reasons,
+                })),
+                overlaps: parsedParts.overlaps,
+                duplicatePairs: parsedParts.duplicatePairs,
+                unclaimedArea: parsedParts.unclaimed.area,
+              },
+              null,
+              2,
+            ),
+          );
+        } else {
+          const pic = res.pictures[0];
+          if (!pic) {
+            throw new ImageHostError(
+              "failed",
+              `Job ${job.jobId} returned no pictures`,
+            );
+          }
+
+          await writeVerifiedPngAtomic(
+            destPath,
+            pic.bytes,
+            specWidth,
+            specHeight,
           );
         }
-
-        await writeVerifiedPngAtomic(
-          destPath,
-          pic.bytes,
-          expectedWidth,
-          expectedHeight,
-        );
 
         consecutiveFailures = 0;
         manifest.consecutiveFailures = 0;
@@ -1305,6 +1469,11 @@ export async function runComfyJobs(
 
     return makeStopResult(jobs.length, {});
   } finally {
+    if (gpuTurnAcquired && gpuTurnDir) {
+      const ownerFile = join(gpuTurnDir, "owner.txt");
+      if (existsSync(ownerFile)) unlinkSync(ownerFile);
+      if (existsSync(gpuTurnDir)) rmdirSync(gpuTurnDir);
+    }
     releaseOutputLock(lock.lockPath);
   }
 }

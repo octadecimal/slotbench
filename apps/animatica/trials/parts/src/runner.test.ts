@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -11,9 +12,13 @@ import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
+import { buildRig } from "@slotbench/motion/build";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
+  buildChangedPicturesJobs,
+  buildCuttingPicturesJobs,
+  buildPartsExtractionJobs,
   buildStageAJobs,
   buildStageBJobs,
   TWELVE_CHARACTERS,
@@ -21,8 +26,13 @@ import {
 import {
   buildSlice10JointsPrompt,
   buildSlice10JointsSchema,
+  placeJointsByModel,
   SLICE10_JOINTS_SETTINGS,
 } from "./joints.js";
+import { checkHandMarks, sealHandMarks } from "./marks.js";
+import { evaluateWholePicture, rasterizePolygon } from "./measurements.js";
+import { evaluateRefitPair } from "./refit.js";
+import { FIXED_RIGBUILD_OPTIONS, tryBuildRigFromDir } from "./rigbuild.js";
 import {
   buildBiRefNetOutlineGraph,
   buildKontextEditGraph,
@@ -122,15 +132,24 @@ async function createMockComfyServer(options?: {
     if (url.startsWith("/object_info/")) {
       dependencyProbes++;
       const nodeName = decodeURIComponent(url.slice("/object_info/".length));
+      const requiredByNode: Record<string, Record<string, unknown>> = {
+        CheckpointLoaderSimple: {
+          ckpt_name: [
+            ["flux1-dev-fp8.safetensors", "sam3.1_multiplex_fp16.safetensors"],
+          ],
+        },
+        UNETLoader: {
+          unet_name: [["flux1-dev-kontext_fp8_scaled.safetensors"]],
+        },
+        BiRefNetRMBG: { model: [["BiRefNet-general"]] },
+        LoadImage: { image: [["input.png"]] },
+      };
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
           [nodeName]: {
             input: {
-              required:
-                nodeName === "CheckpointLoaderSimple"
-                  ? { ckpt_name: [["flux1-dev-fp8.safetensors"]] }
-                  : {},
+              required: requiredByNode[nodeName] ?? {},
             },
           },
         }),
@@ -141,9 +160,48 @@ async function createMockComfyServer(options?: {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify(
-          options?.missingCheckpoint ? [] : ["flux1-dev-fp8.safetensors"],
+          options?.missingCheckpoint
+            ? []
+            : [
+                "flux1-dev-fp8.safetensors",
+                "sam3.1_multiplex_fp16.safetensors",
+              ],
         ),
       );
+      return;
+    }
+    if (url.startsWith("/models/rmbg")) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify([
+          "BiRefNet/BiRefNet-general.safetensors",
+          "BiRefNet/birefnet.py",
+          "BiRefNet/BiRefNet_config.py",
+          "BiRefNet/config.json",
+        ]),
+      );
+      return;
+    }
+    if (url.startsWith("/models/diffusion_models")) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(["flux1-dev-kontext_fp8_scaled.safetensors"]));
+      return;
+    }
+    if (url === "/upload/image" && req.method === "POST") {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        const raw = Buffer.concat(chunks).toString("utf8");
+        const m = /filename="([^"]+)"/.exec(raw);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            name: m?.[1] ?? "input.png",
+            subfolder: "",
+            type: "input",
+          }),
+        );
+      });
       return;
     }
     if (url === "/prompt" && req.method === "POST") {
@@ -777,6 +835,408 @@ describe("trial graph fixtures, Slice 10 settings, fixed set, and Part 1 runner"
       expect(run2.stoppedByConsecutiveFailures).toBe(true);
       expect(run2.remainingJobIds).toEqual([jobs[3]!.jobId]);
       expect(mock.getSubmitted()).toBe(3);
+    } finally {
+      mock.close();
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("enforces gpuTurnDir lock (and resetConsecutiveFailures) without removing another owner's lock", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "parts-gputurn-"));
+    const gpuTurnDir = join(outDir, "gpu-turn");
+    const mock = await createMockComfyServer({
+      failOnSubmissions: new Set([1, 2, 3]),
+    });
+    try {
+      // Pre-existing gpu-turn folder blocks start and is NOT removed
+      mkdirSync(gpuTurnDir);
+      writeFileSync(join(gpuTurnDir, "owner.txt"), "other-product pid=42");
+      const jobs = buildStageAJobs().slice(0, 4);
+      const blocked = await runComfyJobs(jobs, {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath: join(outDir, "card-stop.txt"),
+        gpuTurnDir,
+      });
+      expect(blocked.stoppedByGpuTurnBusy?.owner).toBe("other-product pid=42");
+      expect(existsSync(gpuTurnDir)).toBe(true);
+      expect(mock.getSubmitted()).toBe(0);
+
+      // Remove foreign gpu-turn, run 3 failures -> stops, then resetConsecutiveFailures allows continuing
+      rmSync(gpuTurnDir, { recursive: true, force: true });
+      const failRun = await runComfyJobs(jobs, {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath: join(outDir, "card-stop.txt"),
+        gpuTurnDir,
+      });
+      expect(failRun.stoppedByConsecutiveFailures).toBe(true);
+      expect(existsSync(gpuTurnDir)).toBe(false);
+
+      // Next start without reset is blocked immediately
+      const stillBlocked = await runComfyJobs(jobs, {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath: join(outDir, "card-stop.txt"),
+        gpuTurnDir,
+      });
+      expect(stillBlocked.stoppedByConsecutiveFailures).toBe(true);
+
+      // With resetConsecutiveFailures: true, it resets count and records lastFailureResetAt
+      const resetRun = await runComfyJobs(jobs, {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath: join(outDir, "card-stop.txt"),
+        gpuTurnDir,
+        resetConsecutiveFailures: true,
+      });
+      const m = loadManifest(join(outDir, "manifest.json"));
+      expect(m.lastFailureResetAt).toBeDefined();
+      expect(resetRun.skippedFailed).toHaveLength(3);
+    } finally {
+      mock.close();
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("verifies 0b.3 changed-picture prompts, separated Stage B steps, 768px outlines, and Slice 10 joint request", async () => {
+    const changed = buildChangedPicturesJobs().filter(
+      (j) => j.kind === "changed-color" || j.kind === "changed-pose",
+    );
+    expect(changed).toHaveLength(24);
+    for (const j of changed) {
+      expect(j.prompt).toContain(
+        "Everything else stays exactly as it is, the same character, size, style, light and plain background.",
+      );
+    }
+
+    const cutting = buildCuttingPicturesJobs();
+    expect(cutting.some((j) => j.kind === "find-head")).toBe(false);
+    expect(cutting.some((j) => j.kind === "cutting-pose")).toBe(true);
+
+    const partsJobs = buildPartsExtractionJobs();
+    expect(partsJobs.some((j) => j.kind === "find-parts-names")).toBe(true);
+    expect(partsJobs.some((j) => j.kind === "find-parts-points")).toBe(true);
+
+    // Slice 10 joint request: image_url FIRST, text SECOND, seed present, rejects duplicate names
+    const dir = mkdtempSync(join(tmpdir(), "parts-s10-"));
+    try {
+      const imgPath = join(dir, "pose.png");
+      await sharp({
+        create: {
+          width: 256,
+          height: 256,
+          channels: 4,
+          background: { r: 80, g: 80, b: 80, alpha: 255 },
+        },
+      })
+        .png()
+        .toFile(imgPath);
+
+      let capturedBody: unknown;
+      const res = await placeJointsByModel({
+        imagePath: imgPath,
+        characterName: "Synthetic",
+        characterKind: "upright",
+        bones: [
+          { name: "Head", description: "neck", parentId: "Body" },
+          { name: "Body", description: "feet" },
+        ],
+        outputWidth: 1024,
+        outputHeight: 1024,
+        seed: 3001,
+        fetchImpl: (_url, init) => {
+          capturedBody = JSON.parse(
+            typeof init?.body === "string" ? init.body : "{}",
+          );
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                choices: [
+                  {
+                    message: {
+                      content: JSON.stringify({
+                        joints: [
+                          { name: "Head", x: 500, y: 250 },
+                          { name: "Body", x: 500, y: 900 },
+                        ],
+                      }),
+                    },
+                  },
+                ],
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            ),
+          );
+        },
+      });
+      expect(res.ok).toBe(true);
+      const parsedBody = z
+        .object({
+          seed: z.number(),
+          messages: z.array(
+            z.object({
+              content: z.array(z.object({ type: z.string() })),
+            }),
+          ),
+        })
+        .parse(capturedBody);
+      expect(parsedBody.seed).toBe(3001);
+      expect(parsedBody.messages[0]?.content.map((c) => c.type)).toEqual([
+        "image_url",
+        "text",
+      ]);
+
+      // Rejects duplicate joint names
+      await expect(
+        placeJointsByModel({
+          imagePath: imgPath,
+          characterName: "Synthetic",
+          characterKind: "upright",
+          bones: [{ name: "Head", description: "neck" }],
+          outputWidth: 1024,
+          outputHeight: 1024,
+          fetchImpl: () =>
+            Promise.resolve(
+              new Response(
+                JSON.stringify({
+                  choices: [
+                    {
+                      message: {
+                        content: JSON.stringify({
+                          joints: [
+                            { name: "Head", x: 500, y: 250 },
+                            { name: "Head", x: 500, y: 250 },
+                          ],
+                        }),
+                      },
+                    },
+                  ],
+                }),
+                {
+                  status: 200,
+                  headers: { "Content-Type": "application/json" },
+                },
+              ),
+            ),
+        }),
+      ).rejects.toThrow(/Duplicate joint name/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("runs one made-up character end-to-end through Stage B (pictures, marks, joints, parts, evaluate, refit)", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "parts-e2e-b-"));
+    const mock = await createMockComfyServer();
+    try {
+      const ch = TWELVE_CHARACTERS.find((c) => c.id === "05-short-viking")!;
+      const N = 128;
+
+      // 1. Seed finished.png on disk
+      const finishedRel = `stage-a/${ch.id}/finished.png`;
+      const finishedAbs = join(outDir, finishedRel);
+      mkdirSync(dirname(finishedAbs), { recursive: true });
+      const inHead = (x: number, y: number) => Math.hypot(x - 64, y - 28) <= 16;
+      const inBody = (x: number, y: number) =>
+        x >= 44 && x <= 84 && y >= 44 && y <= 112;
+      const inLeft = (x: number, y: number) =>
+        x >= 12 && x < 44 && y >= 48 && y <= 62;
+      const inRight = (x: number, y: number) =>
+        x > 84 && x <= 116 && y >= 48 && y <= 62;
+      const inFig = (x: number, y: number) =>
+        inHead(x, y) || inBody(x, y) || inLeft(x, y) || inRight(x, y);
+
+      const makeMaskPng = async (
+        rel: string,
+        pred: (x: number, y: number) => boolean,
+        rgb = false,
+      ) => {
+        const chCount = rgb ? 4 : 1;
+        const buf = Buffer.alloc(N * N * chCount);
+        for (let y = 0; y < N; y++) {
+          for (let x = 0; x < N; x++) {
+            if (pred(x, y)) {
+              const i = (y * N + x) * chCount;
+              buf[i] = 220;
+              if (rgb) {
+                buf[i + 1] = 160;
+                buf[i + 2] = 110;
+                buf[i + 3] = 255;
+              }
+            }
+          }
+        }
+        const abs = join(outDir, rel);
+        mkdirSync(dirname(abs), { recursive: true });
+        await sharp(buf, { raw: { width: N, height: N, channels: chCount } })
+          .png()
+          .toFile(abs);
+        return new Uint8Array(buf);
+      };
+
+      // 2. Run finished-outline via stand-in host (using 1024x1024 to match mock /view)
+      writeFileSync(finishedAbs, mock.validPng);
+      const cutJobs = buildCuttingPicturesJobs().filter(
+        (j) => j.jobId === `stage-b-${ch.id}-finished-outline`,
+      );
+      const outlineRes = await runComfyJobs(cutJobs, {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath: join(outDir, "card-stop.txt"),
+      });
+      expect(outlineRes.completed).toHaveLength(1);
+      // Restore 128x128 finished.png for fast in-memory refit check below
+      const finishedRgba = await makeMaskPng(finishedRel, inFig, true);
+
+      // 3. Create synthetic cutting pose inputs, seal marks, and check them
+      const cutDir = `stage-b/${ch.id}/cut-1`;
+      await Promise.all([
+        makeMaskPng(`${cutDir}/pose-1.png`, inFig, true),
+        makeMaskPng(
+          `${cutDir}/nohead-1.png`,
+          (x, y) => inBody(x, y) || inLeft(x, y) || inRight(x, y),
+          true,
+        ),
+        makeMaskPng(`${cutDir}/outline.png`, inFig),
+        makeMaskPng(`${cutDir}/find-head.png`, inHead),
+        makeMaskPng(
+          `${cutDir}/nohead-1-outline.png`,
+          (x, y) => inBody(x, y) || inLeft(x, y) || inRight(x, y),
+        ),
+      ]);
+
+      const poseHash = createHash("sha256")
+        .update(readFileSync(join(outDir, `${cutDir}/pose-1.png`)))
+        .digest("hex");
+
+      const poly = (x0: number, y0: number, x1: number, y1: number) => {
+        const pts: Array<[number, number]> = [];
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * Math.PI * 2;
+          pts.push([
+            Math.round((x0 + x1) / 2 + Math.cos(a) * ((x1 - x0) / 2)),
+            Math.round((y0 + y1) / 2 + Math.sin(a) * ((y1 - y0) / 2)),
+          ]);
+        }
+        return pts;
+      };
+
+      const marks = sealHandMarks({
+        characterId: ch.id,
+        mode: "full",
+        imageRelPath: `${cutDir}/pose-1.png`,
+        imageSha256: poseHash,
+        width: N,
+        height: N,
+        orderIndex: 0,
+        markedAt: "2026-12-28T23:00:00Z",
+        correctedOnce: true,
+        parts: {
+          head: poly(48, 12, 80, 44),
+          body: poly(44, 44, 84, 112),
+          "left-arm": poly(12, 48, 43, 62),
+          "right-arm": poly(85, 48, 116, 62),
+        },
+        joints: {
+          neck: [64, 42],
+          "left-shoulder": [44, 55],
+          "right-shoulder": [84, 55],
+        },
+      });
+      expect((await checkHandMarks(marks, { baseDir: outDir })).valid).toBe(
+        true,
+      );
+
+      // 4. Build parts with rigbuild + evaluateWholePicture + evaluateRefitPair
+      const built = await tryBuildRigFromDir(join(outDir, cutDir), {
+        ...FIXED_RIGBUILD_OPTIONS,
+        size: N,
+      });
+      expect(built.ok).toBe(true);
+      if (built.ok) {
+        const markedMasks: Record<string, Uint8Array> = {};
+        for (const [id, pts] of Object.entries(marks.parts ?? {})) {
+          markedMasks[id] = rasterizePolygon(pts, N);
+        }
+        const evalRes = evaluateWholePicture({
+          rigBuild: built,
+          kind: ch.kind,
+          markedMasks,
+          markedJoints: marks.joints,
+          actualJoints: marks.joints,
+          correctionCount: 0,
+          size: N,
+          imageSha256: poseHash,
+          visualVerdict: {
+            imageSha256: poseHash,
+            reviewer: "coordinator",
+            sentence: "Synthetic character parts pass visual check.",
+            passed: true,
+          },
+          seamBandPx: 4,
+        });
+        expect(evalRes.rows.find((r) => r.id === "parts-look")?.passed).toBe(
+          true,
+        );
+
+        const prevRig = buildRig({
+          target: { kind: "element", id: ch.id },
+          variant: {
+            id: "v1",
+            assetId: "a1",
+            sourceId: "s1",
+            crop: {
+              source: { width: N, height: N },
+              region: { x: 0, y: 0, width: N, height: N },
+              output: { width: N, height: N },
+            },
+            pivot: { x: N / 2, y: N / 2 },
+          },
+          picture: { width: N, height: N, data: finishedRgba },
+          bones: [
+            {
+              id: "body",
+              name: "Body",
+              joint: { x: 64, y: 110 },
+              tip: { x: 64, y: 44 },
+            },
+            {
+              id: "head",
+              name: "Head",
+              joint: { x: 64, y: 42 },
+              tip: { x: 64, y: 14 },
+              parentId: "body",
+            },
+          ],
+        }).rig;
+
+        const refitRes = evaluateRefitPair({
+          pairId: `${ch.id}-redraw-1`,
+          previousRig: prevRig,
+          oldOutline: { width: N, height: N, data: finishedRgba },
+          newOutline: { width: N, height: N, data: finishedRgba },
+          newPicture: { width: N, height: N, data: finishedRgba },
+          newVariant: {
+            id: "v2",
+            assetId: "a1",
+            sourceId: "s2",
+            crop: {
+              source: { width: N, height: N },
+              region: { x: 0, y: 0, width: N, height: N },
+              output: { width: N, height: N },
+            },
+            pivot: { x: N / 2, y: N / 2 },
+          },
+          placedJoints: { neck: [64, 42] },
+          markedChangedJoints: { neck: [64, 42] },
+          changedCharacterHeight: 100,
+          bandScale: N / 1024,
+          stepDeg: 20,
+        });
+        expect(refitRes.refitNumber).toBe(0);
+        expect(refitRes.bad).toBe(false);
+      }
     } finally {
       mock.close();
       rmSync(outDir, { recursive: true, force: true });

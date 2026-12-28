@@ -39,7 +39,7 @@ describe("rigbuild TypeScript port (in-code fixtures)", () => {
     expect(FIXED_RIGBUILD_OPTIONS.bodyCap).toBe(0);
   });
 
-  it("builds parts for a synthetic upright character and omits empty body-back (< 50 px)", async () => {
+  it("builds parts, retainedParts, and intentionalOverlap masks, omitting empty body-back (< 50 px)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "rigbuild-ok-"));
     try {
       const N = 128;
@@ -80,33 +80,39 @@ describe("rigbuild TypeScript port (in-code fixtures)", () => {
       expect(res.ok).toBe(true);
       if (res.ok) {
         expect(res.outputs.stats.backEmpty).toBe(true);
-        expect(res.outputs.rig.parts.map((p) => p.id)).toEqual([
+        expect(Object.keys(res.outputs.retainedParts)).toEqual([
           "head",
           "body",
           "left-arm",
           "right-arm",
         ]);
+        expect(
+          res.outputs.intentionalOverlap.armCapMasks["left-arm"],
+        ).toBeDefined();
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  it("returns structured missing-arms result instead of throwing when < 2 arms found", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "rigbuild-noarms-"));
+  it("guards empty head mask, empty headonly edit, detached arms, and 1-arm partial results", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rigbuild-edge-"));
     try {
       const N = 128;
-      const inHead = (x: number, y: number) => Math.hypot(x - 64, y - 28) <= 16;
       const inBody = (x: number, y: number) =>
         x >= 44 && x <= 84 && y >= 44 && y <= 112;
-      const inFig = (x: number, y: number) => inHead(x, y) || inBody(x, y);
+      // Only 1 arm (left) + detached right arm (1px gap) + empty head mask + empty headonly
+      const inLeft = (x: number, y: number) =>
+        x >= 12 && x < 44 && y >= 48 && y <= 62;
+      const inFig = (x: number, y: number) => inBody(x, y) || inLeft(x, y);
 
       await Promise.all([
         saveSyntheticMask(dir, "pose-1.png", N, inFig, true),
-        saveSyntheticMask(dir, "nohead-1.png", N, inBody, true),
+        saveSyntheticMask(dir, "nohead-1.png", N, inFig, true),
         saveSyntheticMask(dir, "outline.png", N, inFig),
-        saveSyntheticMask(dir, "find-head.png", N, inHead),
-        saveSyntheticMask(dir, "nohead-1-outline.png", N, inBody),
+        saveSyntheticMask(dir, "find-head.png", N, () => false),
+        saveSyntheticMask(dir, "headonly-1.png", N, () => false, true),
+        saveSyntheticMask(dir, "nohead-1-outline.png", N, inFig),
       ]);
 
       const res = await tryBuildRigFromDir(dir, {
@@ -116,7 +122,9 @@ describe("rigbuild TypeScript port (in-code fixtures)", () => {
       expect(res.ok).toBe(false);
       if (!res.ok) {
         expect(res.reason).toBe("missing-arms");
-        expect(res.foundArms).toBe(0);
+        expect(res.foundArms).toBe(1);
+        expect(res.parts["left-arm"]).toBeDefined();
+        expect(Number.isFinite(res.neck[0])).toBe(true);
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });

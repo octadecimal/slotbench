@@ -89,7 +89,7 @@ export type RigBuildStats = {
   figure: number;
   inscribed: number;
   r: number;
-  shift: { e: number; dx: number; dy: number };
+  shift: { e: number; dx: number; dy: number; sampledPixels: number };
   limbs: Array<{
     id: "left-arm" | "right-arm";
     joint: [number, number];
@@ -113,12 +113,19 @@ export type RigBuildStats = {
   backEmpty: boolean;
 };
 
+export type IntentionalOverlapMasks = {
+  neckUnderMask: Uint8Array;
+  armCapMasks: Readonly<Record<string, Uint8Array>>;
+};
+
 export type RigBuildOutputs = {
   original: Buffer;
   parts: Record<string, Buffer>;
+  retainedParts: Record<string, Buffer>;
   headSwaps: Record<string, Buffer>;
   rig: RigJson;
   stats: RigBuildStats;
+  intentionalOverlap: IntentionalOverlapMasks;
 };
 
 /**
@@ -247,17 +254,57 @@ export type RigBuildResult =
   | { ok: true; outputs: RigBuildOutputs }
   | {
       ok: false;
-      reason: "missing-arms";
+      reason: "missing-arms" | "detached-arm";
       foundArms: number;
       neck: [number, number];
       feet: [number, number];
-      inPlaceShift: { e: number; dx: number; dy: number };
+      inPlaceShift: {
+        e: number;
+        dx: number;
+        dy: number;
+        sampledPixels: number;
+      };
       figure: number;
       top: number;
       bottom: number;
       parts: Record<string, Buffer>;
       backEmpty: boolean;
     };
+
+function computeInPlaceShift(
+  O: Uint8Array,
+  B: Uint8Array,
+  core: Uint8Array,
+  dT: Float32Array,
+  N: number,
+): { e: number; dx: number; dy: number; sampledPixels: number } {
+  let best = { e: Number.POSITIVE_INFINITY, dx: 0, dy: 0, sampledPixels: 0 };
+  for (let dy = -6; dy <= 6; dy += 2) {
+    for (let dx = -6; dx <= 6; dx += 2) {
+      let e = 0;
+      let c = 0;
+      for (let y = 8; y < N - 8; y += 3) {
+        for (let x = 8; x < N - 8; x += 3) {
+          const i = y * N + x;
+          if (!core[i] || (dT[i] ?? 0) < 12) continue;
+          const ny = y + dy;
+          const nx = x + dx;
+          if (ny < 0 || ny >= N || nx < 0 || nx >= N) continue;
+          const j = ny * N + nx;
+          e +=
+            Math.abs((O[i * 3] ?? 0) - (B[j * 3] ?? 0)) +
+            Math.abs((O[i * 3 + 1] ?? 0) - (B[j * 3 + 1] ?? 0)) +
+            Math.abs((O[i * 3 + 2] ?? 0) - (B[j * 3 + 2] ?? 0));
+          c++;
+        }
+      }
+      if (c === 0) continue;
+      e /= c * 3;
+      if (e < best.e) best = { e, dx, dy, sampledPixels: c };
+    }
+  }
+  return best;
+}
 
 /**
  * Port of `f11-rigbuild-2eaad4f0.mjs` (the trial's E105 + E112 + E125 + E129 method)
@@ -356,7 +403,7 @@ export async function tryBuildRigFromDir(
       coreCount++;
     }
   }
-  const coreX = coreSumX / coreCount;
+  const coreX = coreCount > 0 ? coreSumX / coreCount : N / 2;
 
   const rest = Uint8Array.from(torso, (v, i) => (v && !core[i] ? 1 : 0));
   const { out: found } = connectedComponents(rest, N);
@@ -372,7 +419,28 @@ export async function tryBuildRigFromDir(
     .slice(0, 2)
     .sort((a, b) => a.cx - b.cx);
 
-  if (arms.length !== 2) {
+  const shift = computeInPlaceShift(O, B, core, dT, N);
+
+  const limbTouches = arms.map((c) => {
+    const touch: Array<[number, number]> = [];
+    for (const p of c.pixels) {
+      const x = p % N;
+      const y = (p / N) | 0;
+      if (
+        (x > 0 && core[p - 1]) ||
+        (x < N - 1 && core[p + 1]) ||
+        (y > 0 && core[p - N]) ||
+        (y < N - 1 && core[p + N])
+      ) {
+        touch.push([x, y]);
+      }
+    }
+    return touch;
+  });
+
+  const hasDetachedArm = limbTouches.some((t) => t.length === 0);
+
+  if (arms.length !== 2 || hasDetachedArm) {
     let hx = 0;
     let hc = 0;
     let hTop = N;
@@ -391,32 +459,28 @@ export async function tryBuildRigFromDir(
         ? [Math.round(hx / hc), Math.round(hBottom - 0.12 * (hBottom - hTop))]
         : [Math.round(coreX), top];
     const feetFallback: [number, number] = [Math.round(coreX), bottom - 4];
-    const partialShift = (() => {
-      let best = { e: 1e9, dx: 0, dy: 0 };
-      for (let dy = -6; dy <= 6; dy += 2) {
-        for (let dx = -6; dx <= 6; dx += 2) {
-          let e = 0;
-          let c = 0;
-          for (let y = 8; y < N - 8; y += 3) {
-            for (let x = 8; x < N - 8; x += 3) {
-              const i = y * N + x;
-              if (!core[i] || (dT[i] ?? 0) < 12) continue;
-              const j = (y + dy) * N + x + dx;
-              e +=
-                Math.abs((O[i * 3] ?? 0) - (B[j * 3] ?? 0)) +
-                Math.abs((O[i * 3 + 1] ?? 0) - (B[j * 3 + 1] ?? 0)) +
-                Math.abs((O[i * 3 + 2] ?? 0) - (B[j * 3 + 2] ?? 0));
-              c++;
-            }
-          }
-          e /= c * 3;
-          if (e < best.e) best = { e, dx, dy };
-        }
-      }
-      return best;
-    })();
     const headBuf = Buffer.alloc(n * 4);
     const bodyBuf = Buffer.alloc(n * 4);
+    const partialArmMasks = new Uint8Array(n);
+    const partialParts: Record<string, Buffer> = {};
+
+    for (let idx = 0; idx < arms.length; idx++) {
+      const arm = arms[idx];
+      if (!arm) continue;
+      const armId = arm.cx < coreX ? "left-arm" : "right-arm";
+      const armBuf = Buffer.alloc(n * 4);
+      for (const p of arm.pixels) {
+        partialArmMasks[p] = 1;
+        const a = A[p] ?? 0;
+        if (a <= 0) continue;
+        armBuf[p * 4] = O[p * 3] ?? 0;
+        armBuf[p * 4 + 1] = O[p * 3 + 1] ?? 0;
+        armBuf[p * 4 + 2] = O[p * 3 + 2] ?? 0;
+        armBuf[p * 4 + 3] = Math.round(a * 255);
+      }
+      partialParts[armId] = armBuf;
+    }
+
     for (let i = 0; i < n; i++) {
       const a = A[i] ?? 0;
       if (a <= 0) continue;
@@ -425,24 +489,27 @@ export async function tryBuildRigFromDir(
         headBuf[i * 4 + 1] = O[i * 3 + 1] ?? 0;
         headBuf[i * 4 + 2] = O[i * 3 + 2] ?? 0;
         headBuf[i * 4 + 3] = Math.round(a * 255);
-      } else if (torso[i]) {
+      } else if (torso[i] && !partialArmMasks[i]) {
         bodyBuf[i * 4] = O[i * 3] ?? 0;
         bodyBuf[i * 4 + 1] = O[i * 3 + 1] ?? 0;
         bodyBuf[i * 4 + 2] = O[i * 3 + 2] ?? 0;
         bodyBuf[i * 4 + 3] = Math.round(a * 255);
       }
     }
+    partialParts["head"] = headBuf;
+    partialParts["body"] = bodyBuf;
+
     return {
       ok: false,
-      reason: "missing-arms",
+      reason: arms.length !== 2 ? "missing-arms" : "detached-arm",
       foundArms: arms.length,
       neck: neckFallback,
       feet: feetFallback,
-      inPlaceShift: partialShift,
+      inPlaceShift: shift,
       figure,
       top,
       bottom,
-      parts: { head: headBuf, body: bodyBuf },
+      parts: partialParts,
       backEmpty: true,
     };
   }
@@ -450,19 +517,7 @@ export async function tryBuildRigFromDir(
   const limbs: LimbBuild[] = arms.map((c, k) => {
     const mask = new Uint8Array(n);
     for (const p of c.pixels) mask[p] = 1;
-    const touch: Array<[number, number]> = [];
-    for (const p of c.pixels) {
-      const x = p % N;
-      const y = (p / N) | 0;
-      if (
-        (x > 0 && core[p - 1]) ||
-        (x < N - 1 && core[p + 1]) ||
-        (y > 0 && core[p - N]) ||
-        (y < N - 1 && core[p + N])
-      ) {
-        touch.push([x, y]);
-      }
-    }
+    const touch = limbTouches[k] ?? [];
     const jx = touch.reduce((a, t) => a + t[0], 0) / touch.length;
     const jy = touch.reduce((a, t) => a + t[1], 0) / touch.length;
     let half = 0;
@@ -491,31 +546,6 @@ export async function tryBuildRigFromDir(
       area: c.area,
     };
   });
-
-  const shift = (() => {
-    let best = { e: 1e9, dx: 0, dy: 0 };
-    for (let dy = -6; dy <= 6; dy += 2) {
-      for (let dx = -6; dx <= 6; dx += 2) {
-        let e = 0;
-        let c = 0;
-        for (let y = 8; y < N - 8; y += 3) {
-          for (let x = 8; x < N - 8; x += 3) {
-            const i = y * N + x;
-            if (!core[i] || (dT[i] ?? 0) < 12) continue;
-            const j = (y + dy) * N + x + dx;
-            e +=
-              Math.abs((O[i * 3] ?? 0) - (B[j * 3] ?? 0)) +
-              Math.abs((O[i * 3 + 1] ?? 0) - (B[j * 3 + 1] ?? 0)) +
-              Math.abs((O[i * 3 + 2] ?? 0) - (B[j * 3 + 2] ?? 0));
-            c++;
-          }
-        }
-        e /= c * 3;
-        if (e < best.e) best = { e, dx, dy };
-      }
-    }
-    return best;
-  })();
 
   const clean = (b: Buffer): Buffer => {
     if (!SOFT) return b;
@@ -614,7 +644,9 @@ export async function tryBuildRigFromDir(
     }
   }
 
+  const armCapMasks: Record<string, Uint8Array> = {};
   for (const l of limbs) {
+    const capMask = new Uint8Array(n);
     parts[l.id] = makePart((i) => {
       if (l.mask[i]) return A[i] ?? 0;
       if (torso[i] && !limbs.some((o) => o !== l && o.mask[i])) {
@@ -622,15 +654,21 @@ export async function tryBuildRigFromDir(
         if (d >= 1) return 0;
         const y = (i / N) | 0;
         if (SOFT) {
-          return y >= l.y0 && y <= l.y1 ? (A[i] ?? 0) : 0;
+          if (y >= l.y0 && y <= l.y1) {
+            capMask[i] = 1;
+            return A[i] ?? 0;
+          }
+          return 0;
         }
         if (y < l.y0 - 3 || y > l.y1 + 3) return 0;
+        capMask[i] = 1;
         return FADE
           ? (A[i] ?? 0) * Math.max(0.16, Math.min(1, (1 - d) / 0.45))
           : (A[i] ?? 0);
       }
       return 0;
     });
+    armCapMasks[l.id] = capMask;
   }
 
   parts["body-back"] = makePart(
@@ -757,53 +795,56 @@ export async function tryBuildRigFromDir(
       L2 = Math.min(L2, l);
       R2 = Math.max(R2, r2);
     }
-    const sc = (hR - hL) / (R2 - L2);
+    const sc =
+      hc > 0 && hR > hL && R2 > L2 && B2 > T2 ? (hR - hL) / (R2 - L2) : 0;
     const W2 = Math.round(N * sc);
-    const ox = Math.round(hL - L2 * sc);
-    const oy = Math.round(hTop - T2 * sc);
-    const scaledBuf = await sharp(headOnlyPath)
-      .resize(N, N, { fit: "fill" })
-      .removeAlpha()
-      .resize(W2, W2)
-      .raw()
-      .toBuffer();
-    const scaled = new Uint8Array(
-      scaledBuf.buffer,
-      scaledBuf.byteOffset,
-      scaledBuf.byteLength,
-    );
-    under = new Uint8Array(n * 3);
-    underMask = new Uint8Array(n);
-    for (let y = 0; y < N; y++) {
-      for (let x = 0; x < N; x++) {
-        const sx = x - ox;
-        const sy = y - oy;
-        if (sx < 0 || sy < 0 || sx >= W2 || sy >= W2) continue;
-        const j = (sy * W2 + sx) * 3;
-        const i = y * N + x;
-        const rVal = scaled[j] ?? 0;
-        const gVal = scaled[j + 1] ?? 0;
-        const bVal = scaled[j + 2] ?? 0;
-        under[i * 3] = rVal;
-        under[i * 3 + 1] = gVal;
-        under[i * 3 + 2] = bVal;
-        if (
-          Math.abs(rVal - bg0) + Math.abs(gVal - bg1) + Math.abs(bVal - bg2) >
-            70 &&
-          !H[i] &&
-          y > hTop + 0.5 * (hBottom - hTop) &&
-          front(i) > 0.99
-        ) {
-          underMask[i] = 1;
+    if (sc > 0 && W2 > 0) {
+      const ox = Math.round(hL - L2 * sc);
+      const oy = Math.round(hTop - T2 * sc);
+      const scaledBuf = await sharp(headOnlyPath)
+        .resize(N, N, { fit: "fill" })
+        .removeAlpha()
+        .resize(W2, W2)
+        .raw()
+        .toBuffer();
+      const scaled = new Uint8Array(
+        scaledBuf.buffer,
+        scaledBuf.byteOffset,
+        scaledBuf.byteLength,
+      );
+      under = new Uint8Array(n * 3);
+      underMask = new Uint8Array(n);
+      for (let y = 0; y < N; y++) {
+        for (let x = 0; x < N; x++) {
+          const sx = x - ox;
+          const sy = y - oy;
+          if (sx < 0 || sy < 0 || sx >= W2 || sy >= W2) continue;
+          const j = (sy * W2 + sx) * 3;
+          const i = y * N + x;
+          const rVal = scaled[j] ?? 0;
+          const gVal = scaled[j + 1] ?? 0;
+          const bVal = scaled[j + 2] ?? 0;
+          under[i * 3] = rVal;
+          under[i * 3 + 1] = gVal;
+          under[i * 3 + 2] = bVal;
+          if (
+            Math.abs(rVal - bg0) + Math.abs(gVal - bg1) + Math.abs(bVal - bg2) >
+              70 &&
+            !H[i] &&
+            y > hTop + 0.5 * (hBottom - hTop) &&
+            front(i) > 0.99
+          ) {
+            underMask[i] = 1;
+          }
         }
       }
+      Object.assign(neckInfo, {
+        scale: Number(sc.toFixed(3)),
+        ox,
+        oy,
+        pixels: underMask.reduce((a, v) => a + v, 0),
+      });
     }
-    Object.assign(neckInfo, {
-      scale: Number(sc.toFixed(3)),
-      ox,
-      oy,
-      pixels: underMask.reduce((a, v) => a + v, 0),
-    });
   }
 
   parts["head"] = makePart(
@@ -889,10 +930,10 @@ export async function tryBuildRigFromDir(
     );
   }
 
-  const neck: [number, number] = [
-    Math.round(hx / hc),
-    Math.round(hBottom - 0.12 * (hBottom - hTop)),
-  ];
+  const neck: [number, number] =
+    hc > 0
+      ? [Math.round(hx / hc), Math.round(hBottom - 0.12 * (hBottom - hTop))]
+      : [Math.round(coreX), top];
   const feet: [number, number] = [Math.round(coreX), bottom - 4];
 
   // E129: a character with nothing behind its head (no collar) has an empty body-back;
@@ -996,9 +1037,26 @@ export async function tryBuildRigFromDir(
     backEmpty,
   };
 
+  const retainedParts: Record<string, Buffer> = {};
+  for (const id of order) {
+    const buf = parts[id];
+    if (buf) retainedParts[id] = buf;
+  }
+
   return {
     ok: true,
-    outputs: { original, parts, headSwaps, rig, stats },
+    outputs: {
+      original,
+      parts,
+      retainedParts,
+      headSwaps,
+      rig,
+      stats,
+      intentionalOverlap: {
+        neckUnderMask: underMask ?? new Uint8Array(n),
+        armCapMasks,
+      },
+    },
   };
 }
 

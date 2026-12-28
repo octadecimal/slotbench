@@ -1,8 +1,15 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import sharp from "sharp";
 import { z } from "zod";
+import type { CharacterKind } from "./fixed-set.js";
+import {
+  REQUIRED_PARTS_BY_KIND,
+  SEAM_BAND_PX,
+  rasterizePolygon,
+} from "./measurements.js";
+import { chamferDistance } from "./rigbuild.js";
 
 const PointTupleSchema = z.tuple([
   z.number().finite().nonnegative(),
@@ -50,13 +57,35 @@ export type HandMarksCheckResult = {
   errors: string[];
 };
 
+function polygonArea(pts: readonly (readonly [number, number])[]): number {
+  let sum = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    if (!a || !b) continue;
+    sum += a[0] * b[1] - b[0] * a[1];
+  }
+  return Math.abs(sum) / 2;
+}
+
 /**
- * Validate a hand-marks file: schema, checksum, pixel bounds, and required parts/joints.
+ * Validate a hand-marks file:
+ * - Schema, marksSha256, valid ISO timestamp (`markedAt`)
+ * - Bounds, non-degenerate polygon outlines (distinct points & non-zero area)
+ * - Required parts by `kind` (upright / bird / four-legs), plus `tail` and `prop` when required
+ * - Optional `baseDir` check: verifies image exists, SHA-256 matches, and dimensions match
+ * - Seam overlap check: rejects marked part overlaps > 12 px in depth
  */
-export function checkHandMarks(
+export async function checkHandMarks(
   raw: unknown,
-  options: { requireTail?: boolean; isBird?: boolean } = {},
-): HandMarksCheckResult {
+  options: {
+    kind?: CharacterKind;
+    requireTail?: boolean;
+    requireProp?: boolean;
+    baseDir?: string;
+    maxSeamOverlapPx?: number;
+  } = {},
+): Promise<HandMarksCheckResult> {
   const parsed = HandMarksFileSchema.safeParse(raw);
   if (!parsed.success) {
     return {
@@ -69,12 +98,42 @@ export function checkHandMarks(
   const data = parsed.data;
   const errors: string[] = [];
 
+  if (Number.isNaN(Date.parse(data.markedAt))) {
+    errors.push(`invalid markedAt timestamp: "${data.markedAt}"`);
+  }
+
   const { marksSha256, ...payload } = data;
   const expectedHash = computeMarksSha256(payload);
   if (marksSha256 !== expectedHash) {
     errors.push(
       `marksSha256 mismatch: got ${marksSha256}, expected ${expectedHash}`,
     );
+  }
+
+  if (options.baseDir) {
+    const imgPath = join(options.baseDir, data.imageRelPath);
+    if (!existsSync(imgPath)) {
+      errors.push(`referenced image does not exist: ${data.imageRelPath}`);
+    } else {
+      const actualHash = createHash("sha256")
+        .update(readFileSync(imgPath))
+        .digest("hex");
+      if (actualHash !== data.imageSha256) {
+        errors.push(
+          `imageSha256 mismatch for ${data.imageRelPath}: got ${actualHash}, expected ${data.imageSha256}`,
+        );
+      }
+      try {
+        const meta = await sharp(imgPath).metadata();
+        if (meta.width !== data.width || meta.height !== data.height) {
+          errors.push(
+            `image dimensions ${meta.width}x${meta.height} do not match marks ${data.width}x${data.height}`,
+          );
+        }
+      } catch {
+        errors.push(`unreadable image file: ${data.imageRelPath}`);
+      }
+    }
   }
 
   for (const [jId, [x, y]] of Object.entries(data.joints)) {
@@ -98,18 +157,60 @@ export function checkHandMarks(
     if (!data.parts) {
       errors.push(`mode "full" requires parts outlines`);
     } else {
-      const limbLeft = options.isBird ? "left-wing" : "left-arm";
-      const limbRight = options.isBird ? "right-wing" : "right-arm";
-      for (const reqPart of ["head", "body", limbLeft, limbRight]) {
+      const kind = options.kind ?? "upright";
+      for (const reqPart of REQUIRED_PARTS_BY_KIND[kind]) {
         if (!data.parts[reqPart]) {
           errors.push(`missing required part "${reqPart}"`);
         }
       }
+      if (options.requireTail && !data.parts["tail"]) {
+        errors.push(`missing required part "tail"`);
+      }
+      if (options.requireProp && !data.parts["prop"]) {
+        errors.push(`missing required part "prop"`);
+      }
+
+      const partMasks: Record<string, Uint8Array> = {};
       for (const [pId, pts] of Object.entries(data.parts)) {
         for (const [idx, [x, y]] of pts.entries()) {
           if (x < 0 || x >= data.width || y < 0 || y >= data.height) {
             errors.push(
               `part "${pId}" point ${idx} [${x}, ${y}] out of bounds ${data.width}x${data.height}`,
+            );
+          }
+        }
+        const distinct = new Set(pts.map(([x, y]) => `${x},${y}`));
+        if (distinct.size < 3 || polygonArea(pts) <= 0) {
+          errors.push(
+            `part "${pId}" outline is degenerate (must have >= 3 distinct points and non-zero area)`,
+          );
+        } else if (data.width === data.height) {
+          partMasks[pId] = rasterizePolygon(pts, data.width);
+        }
+      }
+
+      const maxOverlap = options.maxSeamOverlapPx ?? SEAM_BAND_PX;
+      const maskEntries = Object.entries(partMasks);
+      if (maskEntries.length > 1 && data.width === data.height) {
+        const size = data.width;
+        const n = size * size;
+        for (const [pId, own] of maskEntries) {
+          const others = new Uint8Array(n);
+          for (const [oId, om] of maskEntries) {
+            if (oId === pId) continue;
+            for (let i = 0; i < n; i++) if (om[i]) others[i] = 1;
+          }
+          const ownInv = Uint8Array.from(own, (v) => (v ? 0 : 1));
+          const distOut = chamferDistance(ownInv, size);
+          let maxDepth = 0;
+          for (let i = 0; i < n; i++) {
+            if (own[i] && others[i] && (distOut[i] ?? 0) > maxDepth) {
+              maxDepth = distOut[i] ?? 0;
+            }
+          }
+          if (maxDepth > maxOverlap) {
+            errors.push(
+              `part "${pId}" overlaps neighboring marked outlines by ${maxDepth.toFixed(1)} px (> ${maxOverlap} px)`,
             );
           }
         }
@@ -176,6 +277,8 @@ const PART_COLORS: Readonly<Record<string, string>> = {
   "right-arm": "#ffd166",
   "left-wing": "#80ed99",
   "right-wing": "#ffd166",
+  "left-front-leg": "#80ed99",
+  "right-front-leg": "#ffd166",
   tail: "#c77dff",
   prop: "#f77f00",
 };

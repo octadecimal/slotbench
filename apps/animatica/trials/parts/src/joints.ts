@@ -1,8 +1,9 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import sharp from "sharp";
 import { z } from "zod";
 import type { JointMap, Point2D } from "./measurements.js";
 import { FIXED_RIGBUILD_OPTIONS, tryBuildRigFromDir } from "./rigbuild.js";
+import { DEFAULT_CARD_STOP_PATH } from "./runner.js";
 
 export type JointPlacementMethod = "shapes" | "model";
 
@@ -127,11 +128,13 @@ const ModelJointsArraySchema = z.object({
 
 /**
  * Parse and scale 0..1000 normalized model coordinates into pixel coordinates.
+ * Rejects duplicate joint names and missing expected joints.
  */
 export function parseAndScaleModelJoints(
   rawText: string,
   width: number,
   height: number,
+  expectedJointNames?: readonly string[],
 ): JointMap {
   const trimmed = rawText.trim();
   const fence = /```(?:json)?\s*([\s\S]*?)\s*```/i.exec(trimmed);
@@ -139,12 +142,26 @@ export function parseAndScaleModelJoints(
   const parsed: unknown = JSON.parse(jsonText);
   const validated = ModelJointsArraySchema.parse(parsed);
   const scaled: Record<string, Point2D> = {};
+
   for (const item of validated.joints) {
+    if (Object.hasOwn(scaled, item.name)) {
+      throw new Error(`Duplicate joint name in model response: "${item.name}"`);
+    }
     scaled[item.name] = [
       Math.round((item.x / 1000) * width),
       Math.round((item.y / 1000) * height),
     ];
   }
+
+  if (expectedJointNames) {
+    const missing = expectedJointNames.filter((n) => !Object.hasOwn(scaled, n));
+    if (missing.length > 0) {
+      throw new Error(
+        `Missing expected joints in model response: ${missing.join(", ")}`,
+      );
+    }
+  }
+
   return scaled;
 }
 
@@ -161,8 +178,9 @@ const ChatCompletionSchema = z.object({
 });
 
 /**
- * Way 2: Place joints using Slice 10's local vision model (`Qwen4-35B-A3B` via llama.cpp),
- * resizing the input image to 768x768 and using `SLICE10_JOINTS_SETTINGS`.
+ * Way 2: Place joints using Slice 10's local vision model (`Qwen4-35B-A3B` via llama.cpp).
+ * Preserves exact Slice 10 request ordering (image_url first, text second), fixed seed,
+ * stop-file check, request deadline, duplicate rejection, and complete joint set validation.
  */
 export async function placeJointsByModel(params: {
   imagePath: string;
@@ -171,19 +189,33 @@ export async function placeJointsByModel(params: {
   bones: readonly Slice10BoneSpec[];
   outputWidth: number;
   outputHeight: number;
+  seed?: number;
+  timeoutMs?: number;
+  cardStopPath?: string;
   serverUrl?: string;
   model?: string;
   fetchImpl?: typeof fetch;
 }): Promise<JointPlacementResult> {
+  const cardStopPath = params.cardStopPath ?? DEFAULT_CARD_STOP_PATH;
+  if (existsSync(cardStopPath)) {
+    return {
+      ok: false,
+      reason: "stopped by card-stop.txt",
+      method: "model",
+      joints: {},
+    };
+  }
+
   const serverUrl = params.serverUrl ?? "http://127.0.0.1:8080";
   const fetchFn = params.fetchImpl ?? fetch;
+  const timeoutMs = params.timeoutMs ?? 60_000;
+  const seed = params.seed ?? 3000;
+
   const resized768 = await sharp(readFileSync(params.imagePath))
     .resize(
       SLICE10_JOINTS_SETTINGS.imageSize,
       SLICE10_JOINTS_SETTINGS.imageSize,
-      {
-        fit: "fill",
-      },
+      { fit: "fill" },
     )
     .png()
     .toBuffer();
@@ -193,13 +225,16 @@ export async function placeJointsByModel(params: {
     kind: params.characterKind,
     markedJoints: params.bones,
   });
-  const schema = buildSlice10JointsSchema(params.bones.map((b) => b.name));
+  const expectedNames = params.bones.map((b) => b.name);
+  const schema = buildSlice10JointsSchema(expectedNames);
 
   const response = await fetchFn(`${serverUrl}/v1/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(timeoutMs),
     body: JSON.stringify({
       model: params.model ?? "Qwen4-35B-A3B",
+      seed,
       temperature: SLICE10_JOINTS_SETTINGS.temperature,
       max_tokens: SLICE10_JOINTS_SETTINGS.maxTokens,
       chat_template_kwargs: {
@@ -217,11 +252,11 @@ export async function placeJointsByModel(params: {
         {
           role: "user",
           content: [
-            { type: "text", text: prompt },
             {
               type: "image_url",
               image_url: { url: `data:image/png;base64,${imageBase64}` },
             },
+            { type: "text", text: prompt },
           ],
         },
       ],
@@ -241,6 +276,7 @@ export async function placeJointsByModel(params: {
     rawResponse,
     params.outputWidth,
     params.outputHeight,
+    expectedNames,
   );
   return { ok: true, method: "model", joints, rawResponse };
 }

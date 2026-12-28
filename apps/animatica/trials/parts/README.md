@@ -51,10 +51,38 @@ Reproducible TypeScript implementation for `animatica-foundation/11` ("Prove par
 
    If stopped via `C:\code\animatica-briefs\card-stop.txt` or the 15-minute piece limit, re-run the same command to resume from `C:\code\animatica-parts-trial\manifest.json`.
 
-5. **Run Stage B (24 cutting poses from `finished.png` + 24 changed pictures from `finished.png`)** — only after Stage A is approved:
-   ```powershell
-   node apps/animatica/trials/parts/dist/cli.js run-stage-b C:\code\animatica-parts-trial
-   ```
+5. **Run Stage B (after Stage A is approved):**
+
+   - **Cutting pictures** (24 cutting poses + outlines, `find-head`, `nohead`, `headonly`, optional `find-tail`):
+     ```powershell
+     node apps/animatica/trials/parts/dist/cli.js cutting-pictures C:\code\animatica-parts-trial
+     ```
+   - **Changed pictures** (24 changed pictures + outlines):
+     ```powershell
+     node apps/animatica/trials/parts/dist/cli.js changed-pictures C:\code\animatica-parts-trial
+     ```
+   - **Check hand-marks** (validate `marks.json` SHA-256, polygon geometry, and `<= 12 px` seam overlap, and render overlays):
+     ```powershell
+     node apps/animatica/trials/parts/dist/cli.js check-marks C:\code\animatica-parts-trial
+     ```
+   - **Place joints** (shapes-only and Slice 10 `Qwen4-35B-A3B` via `llama.cpp`):
+     ```powershell
+     node apps/animatica/trials/parts/dist/cli.js joints C:\code\animatica-parts-trial
+     ```
+   - **Extract parts** (Slice 9 `find-parts-names` + `find-parts-points`):
+     ```powershell
+     node apps/animatica/trials/parts/dist/cli.js parts C:\code\animatica-parts-trial
+     ```
+   - **Evaluate** (score all measurements, `gaps`, `in-place`, and refits):
+     ```powershell
+     node apps/animatica/trials/parts/dist/cli.js evaluate C:\code\animatica-parts-trial
+     ```
+   - **Evaluate frozen frog & raccoon** (`C:\code\animatica-character-parts-2`):
+     ```powershell
+     node apps/animatica/trials/parts/dist/evaluate-frozen.js
+     ```
+
+   All GPU runner commands (`run-stage-a`, `cutting-pictures`, `changed-pictures`, `parts`) support `--reset-failures` (to clear a 3-failure-in-a-row lock after coordinator inspection) and `--gpu-turn-dir <path>` (defaults to `C:\Users\dheye\scenaria-evidence\workspace-22\gpu-turn`).
 
 ## What is left
 

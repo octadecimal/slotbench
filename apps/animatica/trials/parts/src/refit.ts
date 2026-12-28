@@ -4,7 +4,12 @@ import {
   type RigBuild,
   type RigPictureInput,
 } from "@slotbench/motion/build";
-import type { GapCheckResult } from "./gaps.js";
+import type { VariantRef } from "@slotbench/scene";
+import {
+  checkSoftJointGaps,
+  type GapCheckResult,
+  type RgbaPicture,
+} from "./gaps.js";
 import {
   measureJointErrors,
   VISIBLE_ALPHA_THRESHOLD,
@@ -18,6 +23,14 @@ export type OutlineRect = {
   y: number;
   width: number;
   height: number;
+};
+
+export type OutlineSource = {
+  width: number;
+  height: number;
+  data: Uint8Array;
+  /** "rgba" checks alpha > 24; "grayscale" checks intensity > 24 (supports 1-ch or 4-ch). */
+  format?: "rgba" | "grayscale";
 };
 
 export type RefitNumberResult = {
@@ -39,6 +52,7 @@ export type RefitBadnessInput = {
   jointErrors: readonly JointErrorMeasurement[];
   leftRightSwapped: boolean;
   gapCheck: GapCheckResult;
+  measurable?: boolean;
 };
 
 export type RefitPairEvaluation = {
@@ -47,6 +61,7 @@ export type RefitPairEvaluation = {
   unalignedRefitNumber: number;
   bad: boolean;
   badReasons: string[];
+  measurable: boolean;
 };
 
 export type DerivedRefitLimit =
@@ -68,22 +83,50 @@ export type DerivedRefitLimit =
     }
   | {
       status: "all-good";
-      limit: null;
+      limit: number;
+      highestGoodObserved: number;
+      note: string;
       goodCases: RefitPairEvaluation[];
       badCases: [];
+    }
+  | {
+      status: "incomplete-cohort";
+      limit: null;
+      missingPairIds: string[];
+      presentCount: number;
+      expectedCount: number;
     };
 
 export const REFIT_JOINT_BAD_THRESHOLD = 0.05;
 
 /**
- * Extract visible mask (`alpha > 24`) and tight bounding rectangle from an RGBA buffer.
+ * Extract visible mask (`alpha > 24` or grayscale `intensity > 24`) and tight
+ * bounding rectangle, validating buffer length against `width * height`.
  */
-export function extractVisibleMaskAndRect(
-  rgba: Uint8Array,
-  width: number,
-  height: number,
-): { mask: Uint8Array; rect: OutlineRect; visibleCount: number } {
-  const mask = new Uint8Array(width * height);
+export function extractVisibleMaskAndRect(source: OutlineSource): {
+  mask: Uint8Array;
+  rect: OutlineRect;
+  visibleCount: number;
+} {
+  const { width, height, data } = source;
+  const format = source.format ?? "rgba";
+  const n = width * height;
+  if (width <= 0 || height <= 0) {
+    throw new RangeError(`Invalid outline dimensions ${width}x${height}`);
+  }
+  if (format === "rgba" && data.length !== n * 4) {
+    throw new RangeError(
+      `Expected RGBA buffer of length ${n * 4}, got ${data.length}`,
+    );
+  }
+  if (format === "grayscale" && data.length !== n && data.length !== n * 4) {
+    throw new RangeError(
+      `Expected grayscale buffer of length ${n} or ${n * 4}, got ${data.length}`,
+    );
+  }
+
+  const stride = data.length === n ? 1 : 4;
+  const mask = new Uint8Array(n);
   let minX = width;
   let minY = height;
   let maxX = -1;
@@ -93,7 +136,9 @@ export function extractVisibleMaskAndRect(
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const i = y * width + x;
-      if ((rgba[i * 4 + 3] ?? 0) > VISIBLE_ALPHA_THRESHOLD) {
+      const val =
+        format === "rgba" ? (data[i * 4 + 3] ?? 0) : (data[i * stride] ?? 0);
+      if (val > VISIBLE_ALPHA_THRESHOLD) {
         mask[i] = 1;
         visibleCount++;
         if (x < minX) minX = x;
@@ -118,19 +163,16 @@ export function extractVisibleMaskAndRect(
 }
 
 /**
- * Plan's refit number:
- * "of the pixels visible in the old or the new picture, the share that is visible in only one".
- * Computes both the outline-rectangle-aligned number (used for the refit limit)
- * and the unaligned number beside it.
+ * Plan's refit number supporting mixed source dimensions (e.g. 768x768 vs 1024x1024)
+ * and RGBA or grayscale outline masks. Compares on a common grid matching `oldSource`
+ * while retaining each picture's native `oldRect` and `newRect`.
  */
 export function computeRefitNumber(
-  oldRgba: Uint8Array,
-  newRgba: Uint8Array,
-  width: number,
-  height: number,
+  oldSource: OutlineSource,
+  newSource: OutlineSource,
 ): RefitNumberResult {
-  const oldVis = extractVisibleMaskAndRect(oldRgba, width, height);
-  const newVis = extractVisibleMaskAndRect(newRgba, width, height);
+  const oldVis = extractVisibleMaskAndRect(oldSource);
+  const newVis = extractVisibleMaskAndRect(newSource);
 
   if (oldVis.visibleCount === 0 || newVis.visibleCount === 0) {
     return {
@@ -150,39 +192,49 @@ export function computeRefitNumber(
     };
   }
 
+  const gw = oldSource.width;
+  const gh = oldSource.height;
+  const nw = newSource.width;
+  const nh = newSource.height;
+
+  // Resample newMask onto common grid (gw x gh) preserving proportional coordinates
   let unionUnaligned = 0;
   let onlyOneUnaligned = 0;
-  for (let i = 0; i < oldVis.mask.length; i++) {
-    const a = oldVis.mask[i] ?? 0;
-    const b = newVis.mask[i] ?? 0;
-    if (a || b) {
-      unionUnaligned++;
-      if (a !== b) onlyOneUnaligned++;
+  for (let y = 0; y < gh; y++) {
+    const sy = Math.min(nh - 1, Math.floor(((y + 0.5) / gh) * nh));
+    for (let x = 0; x < gw; x++) {
+      const sx = Math.min(nw - 1, Math.floor(((x + 0.5) / gw) * nw));
+      const a = oldVis.mask[y * gw + x] ?? 0;
+      const b = newVis.mask[sy * nw + sx] ?? 0;
+      if (a || b) {
+        unionUnaligned++;
+        if (a !== b) onlyOneUnaligned++;
+      }
     }
   }
 
-  // Align newMask into oldRect's bounding box by nearest-neighbor scaling
-  const alignedNewMask = new Uint8Array(width * height);
+  // Align newRect over oldRect on the common grid
+  const alignedNewMask = new Uint8Array(gw * gh);
   const ow = oldVis.rect.width;
   const oh = oldVis.rect.height;
-  const nw = newVis.rect.width;
-  const nh = newVis.rect.height;
+  const nrw = newVis.rect.width;
+  const nrh = newVis.rect.height;
 
   for (let dy = 0; dy < oh; dy++) {
     const ny = Math.min(
-      height - 1,
-      newVis.rect.y + Math.floor(((dy + 0.5) / oh) * nh),
+      nh - 1,
+      newVis.rect.y + Math.floor(((dy + 0.5) / oh) * nrh),
     );
     const oy = oldVis.rect.y + dy;
-    if (oy < 0 || oy >= height) continue;
+    if (oy < 0 || oy >= gh) continue;
     for (let dx = 0; dx < ow; dx++) {
       const nx = Math.min(
-        width - 1,
-        newVis.rect.x + Math.floor(((dx + 0.5) / ow) * nw),
+        nw - 1,
+        newVis.rect.x + Math.floor(((dx + 0.5) / ow) * nrw),
       );
       const ox = oldVis.rect.x + dx;
-      if (ox < 0 || ox >= width) continue;
-      alignedNewMask[oy * width + ox] = newVis.mask[ny * width + nx] ?? 0;
+      if (ox < 0 || ox >= gw) continue;
+      alignedNewMask[oy * gw + ox] = newVis.mask[ny * nw + nx] ?? 0;
     }
   }
 
@@ -234,7 +286,8 @@ export function moveJointsByOutlineRect(
 
 /**
  * Determine whether a refit is bad:
- * - any joint further than 5% of character height from its mark (exact 5% is NOT bad)
+ * - unmeasurable, empty jointErrors, or non-finite/NaN joint error
+ * - any joint missing or further than 5% of character height from its mark (exact 5% is NOT bad)
  * - left and right swapped
  * - a gap/hole > 4 px in the soft-joint turn test
  */
@@ -243,9 +296,17 @@ export function evaluateRefitBadness(input: RefitBadnessInput): {
   reasons: string[];
 } {
   const reasons: string[] = [];
+  if (input.measurable === false) {
+    reasons.push("refit unmeasurable");
+  }
+  if (input.jointErrors.length === 0) {
+    reasons.push("no joint errors evaluated");
+  }
   for (const je of input.jointErrors) {
     if (je.missing) {
       reasons.push(`missing joint ${je.jointId}`);
+    } else if (!Number.isFinite(je.errorShare)) {
+      reasons.push(`non-finite joint error for ${je.jointId}`);
     } else if (je.errorShare > REFIT_JOINT_BAD_THRESHOLD) {
       reasons.push(
         `joint ${je.jointId} error ${(je.errorShare * 100).toFixed(2)}% > 5%`,
@@ -258,27 +319,58 @@ export function evaluateRefitBadness(input: RefitBadnessInput): {
   if (!input.gapCheck.passed) {
     reasons.push(
       input.gapCheck.reason ??
-        `new enclosed hole ${input.gapCheck.maxNewHolePixels} px > 4 px`,
+        `new enclosed hole ${input.gapCheck.maxNewGapPixels} px > 4 px`,
     );
   }
   return { bad: reasons.length > 0, reasons };
 }
 
 /**
- * Derive the refit limit from all evaluated pairs (e.g. 36 pairs):
- * the limit sits strictly below the lowest refit number of any bad refit.
- * If no good refit lies below the lowest bad refit, returns `"no-good-refit-left"`.
+ * Derive the refit limit from the complete cohort of evaluated pairs (36 pairs).
+ * Chooses a threshold strictly between the highest good score below `lowestBadRefit`
+ * and `lowestBadRefit` itself (`(highestGood + lowestBad) / 2`), preserving `0` good cases.
  */
 export function deriveRefitLimit(
   pairs: readonly RefitPairEvaluation[],
+  options?: { expectedPairIds?: readonly string[] },
 ): DerivedRefitLimit {
-  const badCases = pairs.filter((p) => p.bad);
-  const goodCases = pairs.filter((p) => !p.bad);
+  if (options?.expectedPairIds) {
+    const seen = new Set(pairs.map((p) => p.pairId));
+    const missingPairIds = options.expectedPairIds.filter(
+      (id) => !seen.has(id),
+    );
+    if (missingPairIds.length > 0) {
+      return {
+        status: "incomplete-cohort",
+        limit: null,
+        missingPairIds,
+        presentCount: pairs.length,
+        expectedCount: options.expectedPairIds.length,
+      };
+    }
+  } else if (pairs.length === 0) {
+    return {
+      status: "incomplete-cohort",
+      limit: null,
+      missingPairIds: [],
+      presentCount: 0,
+      expectedCount: 1,
+    };
+  }
+
+  const badCases = pairs.filter((p) => p.bad || !p.measurable);
+  const goodCases = pairs.filter((p) => !p.bad && p.measurable);
 
   if (badCases.length === 0) {
+    const highestGoodObserved = goodCases.reduce(
+      (m, p) => Math.max(m, p.refitNumber),
+      0,
+    );
     return {
       status: "all-good",
-      limit: null,
+      limit: highestGoodObserved,
+      highestGoodObserved,
+      note: "all pairs passed; no bad case was found to test the limit against",
       goodCases,
       badCases: [],
     };
@@ -304,13 +396,14 @@ export function deriveRefitLimit(
     (m, p) => Math.max(m, p.refitNumber),
     0,
   );
+  const limit = (highestGoodBelowLimit + lowestBadRefit) / 2;
   const goodAboveLimit = goodCases.filter(
     (p) => p.refitNumber >= lowestBadRefit,
   );
 
   return {
     status: "limit-found",
-    limit: highestGoodBelowLimit,
+    limit,
     lowestBadRefit,
     highestGoodBelowLimit,
     goodBelowLimit: goodBelow,
@@ -364,4 +457,126 @@ export function refitCharacterRig(
   },
 ): RigBuild {
   return refitRig(previous, input);
+}
+
+/**
+ * Complete refit pair evaluation (Finding 17):
+ * computes the refit number, builds the actual refitted rig via `refitRig`,
+ * sweeps it through `checkSoftJointGaps` with the changed picture's texture,
+ * checks left/right swap and joint errors, and evaluates refit badness.
+ */
+export function evaluateRefitPair(params: {
+  pairId: string;
+  previousRig: Rig;
+  oldOutline: OutlineSource;
+  newOutline: OutlineSource;
+  newPicture: RgbaPicture;
+  newVariant: VariantRef;
+  placedJoints: JointMap;
+  markedChangedJoints: JointMap;
+  changedCharacterHeight: number;
+  bandScale?: number;
+  stepDeg?: number;
+}): RefitPairEvaluation & {
+  refitNumberResult: RefitNumberResult;
+  gapCheck: GapCheckResult;
+  jointErrors: JointErrorMeasurement[];
+  leftRightSwapped: boolean;
+} {
+  const refitNumberResult = computeRefitNumber(
+    params.oldOutline,
+    params.newOutline,
+  );
+
+  const jointPlacements = params.previousRig.bones.map((bone) => {
+    const key =
+      bone.id === "head"
+        ? "neck"
+        : bone.id === "left-arm"
+          ? "left-shoulder"
+          : bone.id === "right-arm"
+            ? "right-shoulder"
+            : bone.id === "tail"
+              ? "tail-root"
+              : bone.id === "body"
+                ? "feet"
+                : bone.id;
+    const pt =
+      params.placedJoints[bone.name] ??
+      params.placedJoints[key] ??
+      params.placedJoints[bone.id];
+    const joint = pt
+      ? { x: pt[0], y: pt[1] }
+      : { x: bone.joint.x, y: bone.joint.y };
+    return {
+      name: bone.name,
+      joint,
+      ...(bone.tip ? { tip: bone.tip } : {}),
+    };
+  });
+
+  const built = refitRig(params.previousRig, {
+    variant: params.newVariant,
+    picture: params.newPicture,
+    joints: jointPlacements,
+  });
+
+  const partPictures: Record<string, RgbaPicture> = {};
+  for (const part of built.rig.parts) {
+    partPictures[part.id] = params.newPicture;
+  }
+
+  const gapCheck = checkSoftJointGaps({
+    rig: built.rig,
+    partPictures,
+    restPicture: params.newPicture,
+    size: params.newPicture.width,
+    ...(params.bandScale !== undefined ? { bandScale: params.bandScale } : {}),
+    ...(params.stepDeg !== undefined ? { stepDeg: params.stepDeg } : {}),
+  });
+
+  const jointErrors = measureJointErrors(
+    params.markedChangedJoints,
+    params.placedJoints,
+    params.changedCharacterHeight,
+    REFIT_JOINT_BAD_THRESHOLD,
+  );
+
+  const placedLeft =
+    params.placedJoints["left-shoulder"] ?? params.placedJoints["Left arm"];
+  const placedRight =
+    params.placedJoints["right-shoulder"] ?? params.placedJoints["Right arm"];
+  const markedLeft =
+    params.markedChangedJoints["left-shoulder"] ??
+    params.markedChangedJoints["Left arm"];
+  const markedRight =
+    params.markedChangedJoints["right-shoulder"] ??
+    params.markedChangedJoints["Right arm"];
+  const leftRightSwapped = Boolean(
+    placedLeft &&
+    placedRight &&
+    markedLeft &&
+    markedRight &&
+    (placedLeft[0] - placedRight[0]) * (markedLeft[0] - markedRight[0]) < 0,
+  );
+
+  const badness = evaluateRefitBadness({
+    jointErrors,
+    leftRightSwapped,
+    gapCheck,
+    measurable: refitNumberResult.measurable,
+  });
+
+  return {
+    pairId: params.pairId,
+    refitNumber: refitNumberResult.alignedShare,
+    unalignedRefitNumber: refitNumberResult.unalignedShare,
+    bad: badness.bad,
+    badReasons: badness.reasons,
+    measurable: refitNumberResult.measurable,
+    refitNumberResult,
+    gapCheck,
+    jointErrors,
+    leftRightSwapped,
+  };
 }

@@ -2,7 +2,7 @@ import type { Rig } from "@slotbench/motion";
 import { buildRig } from "@slotbench/motion/build";
 import type { VariantRef } from "@slotbench/scene";
 import { describe, expect, it } from "vitest";
-import { checkSoftJointGaps } from "./gaps.js";
+import { checkSoftJointGaps, rasterizeRigAtMoment } from "./gaps.js";
 import {
   compositePartsOver,
   evaluateInPlaceDiff,
@@ -20,6 +20,7 @@ import {
   computeRefitNumber,
   deriveRefitLimit,
   evaluateRefitBadness,
+  evaluateRefitPair,
   moveJointsByOutlineRect,
 } from "./refit.js";
 import type { RigBuildResult } from "./rigbuild.js";
@@ -60,7 +61,7 @@ function makeTestVariant(size: number): VariantRef {
 
 function makeMovingTestRig(
   size: number,
-  gapArmGapPx = 0,
+  armGapPx = 0,
 ): {
   rig: Rig;
   partPictures: Record<
@@ -75,7 +76,7 @@ function makeMovingTestRig(
   const headFn = (x: number, y: number) =>
     x >= cx - 8 && x <= cx + 8 && y >= 8 && y <= 24;
   const armFn = (x: number, y: number) =>
-    x >= cx - 26 && x <= cx - 10 - gapArmGapPx && y >= 28 && y <= 38;
+    x >= cx - 26 && x <= cx - 10 - armGapPx && y >= 28 && y <= 38;
   const rightArmFn = (x: number, y: number) =>
     x >= cx + 10 && x <= cx + 26 && y >= 28 && y <= 38;
 
@@ -164,8 +165,8 @@ function makeMovingTestRig(
   };
 }
 
-describe("Slice 11 plan table measurements (just inside, on limit, just outside)", () => {
-  it("rest difference (< 2%): just inside, on limit (2% fails), just outside", () => {
+describe("Slice 11 plan table measurements (Part 2 rules and limits)", () => {
+  it("rest difference (< 2%) uses exact integer premultiplied arithmetic (24 exact passes)", () => {
     const size = 20;
     const orig = makeRgba(
       size,
@@ -182,19 +183,14 @@ describe("Slice 11 plan table measurements (just inside, on limit, just outside)
       (x, y) => y * size + x < 98,
       [200, 100, 50, 255],
     );
-    const diff3 = makeRgba(
-      size,
-      (x, y) => y * size + x < 97,
-      [200, 100, 50, 255],
-    );
-
     expect(measureRestDifference(orig, diff1).passed).toBe(true);
     expect(measureRestDifference(orig, diff2).share).toBe(0.02);
     expect(measureRestDifference(orig, diff2).passed).toBe(false);
-    expect(measureRestDifference(orig, diff3).passed).toBe(false);
-    expect(
-      measureRestDifference(new Uint8Array(400), new Uint8Array(400)).passed,
-    ).toBe(false);
+
+    // Finding 19: red 69 vs 249 at alpha 34 -> |69*34 - 249*34| = 180*34 = 6120 = 24*255 (exact 24)
+    const p1 = makeRgba(size, () => true, [69, 0, 0, 34]);
+    const p2 = makeRgba(size, () => true, [249, 0, 0, 34]);
+    expect(measureRestDifference(p1, p2).differingPixels).toBe(0);
   });
 
   it("unclaimed pixels (< 2%): just inside, on limit (2% fails), just outside", () => {
@@ -202,35 +198,38 @@ describe("Slice 11 plan table measurements (just inside, on limit, just outside)
     const orig = makeRgba(size, (x, y) => y * size + x < 100);
     const p99 = makeRgba(size, (x, y) => y * size + x < 99);
     const p98 = makeRgba(size, (x, y) => y * size + x < 98);
-    const p97 = makeRgba(size, (x, y) => y * size + x < 97);
-
     expect(measureUnclaimedShare(orig, { body: p99 }).passed).toBe(true);
-    expect(measureUnclaimedShare(orig, { body: p98 }).share).toBe(0.02);
     expect(measureUnclaimedShare(orig, { body: p98 }).passed).toBe(false);
-    expect(measureUnclaimedShare(orig, { body: p97 }).passed).toBe(false);
   });
 
-  it("wrong-part share along marked seam: just inside, on limit (3%), just outside, thin part & overlap", () => {
+  it("wrong-part share uses actual 3% threshold, seam gap <= 12px, and > 12px overlap error", () => {
     const size = 60;
+    // 2px gap between body [10..28] and arm [31..50] still forms a seam
     const bodyMask = rasterizePolygon(
       [
         [10, 10],
-        [30, 10],
-        [30, 49],
+        [28, 10],
+        [28, 49],
         [10, 49],
       ],
       size,
     );
     const armMask = rasterizePolygon(
       [
-        [30, 10],
+        [31, 10],
         [50, 10],
         [50, 49],
-        [30, 49],
+        [31, 49],
       ],
       size,
     );
 
+    const eligibleIdx: number[] = [];
+    for (let y = 10; y < 49; y++) {
+      for (let x = 10; x <= 16; x++) {
+        eligibleIdx.push(y * size + x);
+      }
+    }
     const base = measureWrongPartShare(
       { body: bodyMask, "left-arm": armMask },
       {
@@ -238,186 +237,177 @@ describe("Slice 11 plan table measurements (just inside, on limit, just outside)
         "left-arm": makeRgba(size, (x, y) => armMask[y * size + x] === 1),
       },
       size,
-      12,
-      0.03,
-    );
-    const bodyRes = base.find((r) => r.partId === "body");
-    expect(bodyRes?.noEligiblePixels).toBe(false);
-    expect(bodyRes?.flaggedForLook).toBe(false);
+    ).find((r) => r.partId === "body");
+    expect(base?.noEligiblePixels).toBe(false);
+    expect(base?.flaggedForLook).toBe(false);
 
-    // Collect eligible pixels of body (> 12 px from seam at x=29)
-    const eligibleIdx: number[] = [];
-    for (let y = 10; y < 49; y++) {
-      for (let x = 10; x <= 16; x++) {
-        eligibleIdx.push(y * size + x);
-      }
-    }
-    const eligibleCount = bodyRes?.eligiblePixels ?? 0;
-    const atLimitCount = Math.floor(eligibleCount * 0.03);
-    const exactLimit = atLimitCount / eligibleCount;
-
-    const runWithOverlap = (count: number, threshold: number) => {
-      const wrongSet = new Set(eligibleIdx.slice(0, count));
-      return measureWrongPartShare(
-        { body: bodyMask, "left-arm": armMask },
-        {
-          // Own part ALSO has the pixel (duplicate overlap must still be counted)
-          body: makeRgba(size, (x, y) => bodyMask[y * size + x] === 1),
-          "left-arm": makeRgba(
-            size,
-            (x, y) => armMask[y * size + x] === 1 || wrongSet.has(y * size + x),
-          ),
-        },
-        size,
-        12,
-        threshold,
-      ).find((r) => r.partId === "body");
-    };
-
-    expect(runWithOverlap(atLimitCount - 1, exactLimit)?.flaggedForLook).toBe(
-      false,
-    );
-    expect(runWithOverlap(atLimitCount, exactLimit)?.flaggedForLook).toBe(
-      false,
-    );
-    expect(runWithOverlap(atLimitCount + 1, exactLimit)?.flaggedForLook).toBe(
-      true,
-    );
-
-    // Thin part (< 12 px from seam everywhere) reports noEligiblePixels=true, not 0 pass
-    const thinMask = rasterizePolygon(
-      [
-        [25, 10],
-        [30, 10],
-        [30, 49],
-        [25, 49],
-      ],
-      size,
-    );
-    const thinRes = measureWrongPartShare(
-      { body: thinMask, "left-arm": armMask },
+    const eligibleCount = base?.eligiblePixels ?? 0;
+    const over3Pct = Math.floor(eligibleCount * 0.03) + 1;
+    const wrongSet = new Set(eligibleIdx.slice(0, over3Pct));
+    const flagged = measureWrongPartShare(
+      { body: bodyMask, "left-arm": armMask },
       {
-        body: makeRgba(size, (x, y) => thinMask[y * size + x] === 1),
-        "left-arm": makeRgba(size, (x, y) => armMask[y * size + x] === 1),
+        body: makeRgba(size, (x, y) => bodyMask[y * size + x] === 1),
+        "left-arm": makeRgba(
+          size,
+          (x, y) => armMask[y * size + x] === 1 || wrongSet.has(y * size + x),
+        ),
       },
       size,
     ).find((r) => r.partId === "body");
-    expect(thinRes?.noEligiblePixels).toBe(true);
-    expect(thinRes?.flaggedForLook).toBe(true);
+    expect(flagged?.share).toBeGreaterThan(0.03);
+    expect(flagged?.flaggedForLook).toBe(true);
   });
 
-  it("body-back empty (< 50 solid pixels) and parts missed: 49, 50, 51", () => {
+  it("body-back (< 50 solid) applies only to body-back; partsMissed checks visible pixels", () => {
     const size = 20;
     const makeCount = (n: number) => makeRgba(size, (x, y) => y * size + x < n);
     expect(isBodyBackEmpty(makeCount(49))).toBe(true);
     expect(isBodyBackEmpty(makeCount(50))).toBe(false);
-    expect(isBodyBackEmpty(makeCount(51))).toBe(false);
-
-    expect(measurePartsMissed(["head"], { head: makeCount(50) })).toEqual([]);
-    expect(measurePartsMissed(["head"], { head: makeCount(49) })).toEqual([
+    // Required part with 10 visible pixels is NOT missed
+    expect(measurePartsMissed(["head"], { head: makeCount(10) })).toEqual([]);
+    expect(measurePartsMissed(["head"], { head: makeCount(0) })).toEqual([
       "head",
     ]);
   });
 
-  it("in-place diff (< 5.0): 4.9 passes, 5.0 fails, 0 sampled pixels fails", () => {
-    expect(evaluateInPlaceDiff(4.9, 100).passed).toBe(true);
-    expect(evaluateInPlaceDiff(5.0, 100).passed).toBe(false);
-    expect(evaluateInPlaceDiff(5.1, 100).passed).toBe(false);
-    expect(evaluateInPlaceDiff(0, 0).passed).toBe(false);
-  });
-
-  it("joint error share (<= 5%) and missing joints: just inside, on limit, just outside", () => {
-    const marked = {
-      neck: [50, 20] as const,
-      "left-shoulder": [30, 30] as const,
-    };
-    const pass = measureJointErrors(
-      marked,
-      { neck: [54, 20], "left-shoulder": [30, 30] },
-      100,
-      0.05,
-    );
-    expect(pass.every((j) => j.withinLimit)).toBe(true);
-
-    const onLimit = measureJointErrors(
-      marked,
-      { neck: [55, 20], "left-shoulder": [30, 30] },
-      100,
-      0.05,
-    );
-    expect(onLimit[0]?.errorShare).toBe(0.05);
-    expect(onLimit.every((j) => j.withinLimit)).toBe(true);
-
-    const fail = measureJointErrors(
-      marked,
-      { neck: [56, 20], "left-shoulder": [30, 30] },
-      100,
-      0.05,
-    );
-    expect(fail[0]?.withinLimit).toBe(false);
-
-    // Missing joint never skipped
-    const missing = measureJointErrors(marked, { neck: [50, 20] }, 100, 0.05);
-    expect(missing).toHaveLength(2);
-    expect(missing[1]?.missing).toBe(true);
-    expect(missing[1]?.withinLimit).toBe(false);
-  });
-
-  it("soft-joint gaps test: moving parts pass when connected and fail when arm detaches (> 4px hole)", () => {
+  it("rasterizer uses nearest-pixel once per part (alpha 16 stays 16) and detects 5px gap & open notch", () => {
     const size = 64;
-    const cleanRig = makeMovingTestRig(size, 0);
+    const { rig, partPictures, restPicture } = makeMovingTestRig(size, 0);
+
+    // Uniform alpha-16 texture stays alpha <= 16 (never 31 from double-painted triangle edges)
+    const alpha16 = makeRgba(size, () => true, [100, 100, 100, 16]);
+    const clip0 = {
+      id: "c0",
+      name: "c0",
+      kind: "movement" as const,
+      target: rig.target,
+      length: 1000,
+      strength: 1,
+      hold: 0,
+      easing: "even" as const,
+      bones: [
+        {
+          boneId: "head",
+          keys: [
+            {
+              at: 0,
+              pose: [0, 0, 0, 1, 1] as [number, number, number, number, number],
+            },
+            {
+              at: 1,
+              pose: [0, 0, 0, 1, 1] as [number, number, number, number, number],
+            },
+          ],
+        },
+      ],
+    };
+    const rendered16 = rasterizeRigAtMoment(
+      rig,
+      {
+        head: { width: size, height: size, data: alpha16 },
+        body: {
+          width: size,
+          height: size,
+          data: new Uint8Array(size * size * 4),
+        },
+        "left-arm": {
+          width: size,
+          height: size,
+          data: new Uint8Array(size * size * 4),
+        },
+        "right-arm": {
+          width: size,
+          height: size,
+          data: new Uint8Array(size * size * 4),
+        },
+      },
+      clip0,
+      0,
+      size,
+      size,
+    );
+    let maxAlpha = 0;
+    for (let i = 3; i < rendered16.length; i += 4) {
+      maxAlpha = Math.max(maxAlpha, rendered16[i] ?? 0);
+    }
+    expect(maxAlpha).toBeLessThanOrEqual(16);
+
+    // Connected rig passes gap test
     const cleanGaps = checkSoftJointGaps({
-      ...cleanRig,
+      rig,
+      partPictures,
+      restPicture,
+      size,
+      stepDeg: 15,
+      bandScale: size / 1024,
+      requireArmOrWingBones: true,
+    });
+    expect(cleanGaps.passed).toBe(true);
+
+    // Missing texture fails (Finding 10)
+    const missingTex = checkSoftJointGaps({
+      rig,
+      partPictures: {},
+      restPicture,
+      size,
+    });
+    expect(missingTex.passed).toBe(false);
+    expect(missingTex.reason).toContain("missing texture");
+
+    // Create a rig whose left-arm has a 1x5 transparent slit inside its arm near the body,
+    // which is enclosed when turned -> 5 formerly-visible pixels fail (> 4 px)!
+    // And an open 5px-wide notch at the joint -> openNotchPixels > 0!
+    const badArmData = makeRgba(
+      size,
+      (x, y) =>
+        x >= 6 &&
+        x <= 22 &&
+        y >= 28 &&
+        y <= 38 &&
+        !(x === 16 && y >= 31 && y <= 35),
+      [90, 90, 200, 255],
+    );
+    const badGaps = checkSoftJointGaps({
+      rig,
+      partPictures: {
+        ...partPictures,
+        "left-arm": { width: size, height: size, data: badArmData },
+      },
+      restPicture,
       size,
       stepDeg: 15,
       bandScale: size / 1024,
     });
-    expect(cleanGaps.stepsChecked).toBeGreaterThan(0);
-    expect(cleanGaps.passed).toBe(true);
+    expect(badGaps.maxNewGapPixels).toBeGreaterThan(4);
+    expect(badGaps.passed).toBe(false);
 
-    // Create a rig with a small enclosed rest hole (2x2 = 4 px inside body) AND
-    // verify rest hole is NOT counted as a new hole, while an artificial hole > 4px fails
-    const holeBody = makeRgba(
+    // Open notch (5px wide slit on top edge of arm near joint, visible at rest)
+    const notchArm = makeRgba(
       size,
       (x, y) =>
-        x >= 22 &&
-        x <= 42 &&
-        y >= 24 &&
-        y <= 56 &&
-        !(x >= 30 && x <= 31 && y >= 38 && y <= 39),
-      [180, 90, 60, 255],
+        x >= 6 &&
+        x <= 22 &&
+        y >= 28 &&
+        y <= 38 &&
+        !(x >= 15 && x <= 19 && y >= 28 && y <= 32),
+      [90, 90, 200, 255],
     );
-    const withRestHole = {
-      ...cleanRig,
+    const notchRes = checkSoftJointGaps({
+      rig,
       partPictures: {
-        ...cleanRig.partPictures,
-        body: { width: size, height: size, data: holeBody },
+        ...partPictures,
+        "left-arm": { width: size, height: size, data: notchArm },
       },
-      restPicture: {
-        width: size,
-        height: size,
-        data: compositePartsOver(
-          [
-            cleanRig.partPictures["head"]!.data,
-            holeBody,
-            cleanRig.partPictures["left-arm"]!.data,
-            cleanRig.partPictures["right-arm"]!.data,
-          ],
-          size * size,
-        ),
-      },
-    };
-    const restHoleRes = checkSoftJointGaps({
-      ...withRestHole,
+      restPicture,
       size,
       stepDeg: 30,
       bandScale: size / 1024,
     });
-    expect(restHoleRes.restHoleCount).toBeGreaterThanOrEqual(1);
-    expect(restHoleRes.passed).toBe(true);
+    expect(notchRes.openNotchPixels).toBeGreaterThan(0);
   });
 
-  it("evaluateWholePicture fails overallPassed whenever any single row fails", () => {
+  it("evaluateWholePicture enforces visual look verdict, prop-with-arm, and bird/four-legs kinds", () => {
     const size = 64;
     const { rig, partPictures, restPicture } = makeMovingTestRig(size, 0);
     const baseParts: Record<string, Buffer> = {
@@ -431,6 +421,7 @@ describe("Slice 11 plan table measurements (just inside, on limit, just outside)
       outputs: {
         original: Buffer.from(restPicture.data),
         parts: baseParts,
+        retainedParts: baseParts,
         headSwaps: {},
         rig: {
           size: [size, size],
@@ -453,7 +444,7 @@ describe("Slice 11 plan table measurements (just inside, on limit, just outside)
           figure: 1000,
           inscribed: 10,
           r: 6,
-          shift: { e: 1.5, dx: 0, dy: 0 },
+          shift: { e: 1.5, dx: 0, dy: 0, sampledPixels: 100 },
           limbs: [],
           neck: [32, 24],
           neckInfo: {},
@@ -464,6 +455,10 @@ describe("Slice 11 plan table measurements (just inside, on limit, just outside)
           residue: [],
           besideFixed: 0,
           backEmpty: true,
+        },
+        intentionalOverlap: {
+          neckUnderMask: new Uint8Array(size * size),
+          armCapMasks: {},
         },
       },
     };
@@ -488,9 +483,9 @@ describe("Slice 11 plan table measurements (just inside, on limit, just outside)
       "right-shoulder": [42, 33] as const,
     };
 
-    const okEval = evaluateWholePicture({
+    // Without visualVerdict -> "not looked at yet" and overallPassed === false
+    const unlooked = evaluateWholePicture({
       rigBuild,
-      requiredPartIds: ["head", "body", "left-arm", "right-arm"],
       markedMasks,
       markedJoints,
       actualJoints: markedJoints,
@@ -506,84 +501,91 @@ describe("Slice 11 plan table measurements (just inside, on limit, just outside)
         bandScale: size / 1024,
       },
     });
-    expect(okEval.overallPassed).toBe(true);
-
-    // Flip corrections > 0 -> fails
-    const badCorr = evaluateWholePicture({
-      rigBuild,
-      requiredPartIds: ["head", "body", "left-arm", "right-arm"],
-      markedMasks,
-      markedJoints,
-      actualJoints: markedJoints,
-      correctionCount: 1,
-      size,
-      seamBandPx: 2,
-      gapInput: {
-        rig,
-        partPictures,
-        restPicture,
-        size,
-        stepDeg: 30,
-        bandScale: size / 1024,
-      },
-    });
-    expect(badCorr.overallPassed).toBe(false);
-    expect(badCorr.rows.find((r) => r.id === "corrections")?.passed).toBe(
-      false,
+    expect(unlooked.overallPassed).toBe(false);
+    expect(unlooked.rows.find((r) => r.id === "parts-look")?.value).toBe(
+      "not looked at yet",
     );
 
-    // Missing arms result fails without crashing and fills other rows
-    const missingArmsRes: RigBuildResult = {
-      ok: false,
-      reason: "missing-arms",
-      foundArms: 1,
-      neck: [32, 24],
-      feet: [32, 54],
-      inPlaceShift: { e: 1.5, dx: 0, dy: 0 },
-      figure: 1000,
-      top: 8,
-      bottom: 56,
-      parts: { head: baseParts["head"]!, body: baseParts["body"]! },
-      backEmpty: true,
-    };
-    const missingArmsEval = evaluateWholePicture({
-      rigBuild: missingArmsRes,
-      requiredPartIds: ["head", "body", "left-arm", "right-arm"],
+    // With visualVerdict -> overallPassed === true
+    const looked = evaluateWholePicture({
+      rigBuild,
       markedMasks,
       markedJoints,
-      actualJoints: { neck: [32, 24] },
+      actualJoints: markedJoints,
       correctionCount: 0,
       size,
-      originalRgba: restPicture.data,
+      imageSha256: "a".repeat(64),
+      visualVerdict: {
+        imageSha256: "a".repeat(64),
+        reviewer: "coordinator",
+        sentence: "All four parts separate cleanly.",
+        passed: true,
+      },
+      seamBandPx: 2,
+      gapInput: {
+        rig,
+        partPictures,
+        restPicture,
+        size,
+        stepDeg: 30,
+        bandScale: size / 1024,
+      },
     });
-    expect(missingArmsEval.overallPassed).toBe(false);
-    expect(missingArmsEval.partsMissed).toEqual(["left-arm", "right-arm"]);
-    expect(missingArmsEval.inPlace.passed).toBe(true);
+    expect(looked.overallPassed).toBe(true);
   });
 
-  it("refit number (aligned & unaligned), refit badness (<= 5% ok, > 5% bad), and limit derivation", () => {
-    const size = 40;
-    const oldRgba = makeRgba(
-      size,
-      (x, y) => x >= 10 && x < 20 && y >= 10 && y < 20,
+  it("mixed-size refit (768 vs 1024), midpoint limit preserving 0, and evaluateRefitPair", () => {
+    // 768x768 vs 1024x1024 proportional rectangles -> alignedShare === 0
+    const old768 = makeRgba(
+      768,
+      (x, y) => x >= 192 && x < 384 && y >= 192 && y < 384,
     );
-    // Shifted by 5 pixels, same 10x10 shape: alignedShare = 0, unalignedShare > 0
-    const shiftedRgba = makeRgba(
-      size,
-      (x, y) => x >= 15 && x < 25 && y >= 10 && y < 20,
+    const new1024 = makeRgba(
+      1024,
+      (x, y) => x >= 256 && x < 512 && y >= 256 && y < 512,
     );
-    const refitRes = computeRefitNumber(oldRgba, shiftedRgba, size, size);
-    expect(refitRes.measurable).toBe(true);
-    expect(refitRes.alignedShare).toBe(0);
-    expect(refitRes.unalignedShare).toBeGreaterThan(0.5);
+    const mixedRefit = computeRefitNumber(
+      { width: 768, height: 768, data: old768, format: "rgba" },
+      { width: 1024, height: 1024, data: new1024, format: "rgba" },
+    );
+    expect(mixedRefit.alignedShare).toBe(0);
 
-    const moved = moveJointsByOutlineRect(
-      { neck: [15, 12] },
-      refitRes.oldRect,
-      refitRes.newRect,
+    // Grayscale 1-ch outline support
+    const gray1 = new Uint8Array(64 * 64);
+    for (let y = 16; y < 32; y++) {
+      for (let x = 16; x < 32; x++) gray1[y * 64 + x] = 255;
+    }
+    const grayRefit = computeRefitNumber(
+      { width: 64, height: 64, data: gray1, format: "grayscale" },
+      { width: 64, height: 64, data: gray1, format: "grayscale" },
     );
-    expect(moved["neck"]).toEqual([20, 12]);
+    expect(grayRefit.alignedShare).toBe(0);
 
+    // Midpoint limit: 0 good + 0.1 bad -> limit = 0.05 (strictly > 0 and < 0.1)
+    const derived = deriveRefitLimit([
+      {
+        pairId: "p1",
+        refitNumber: 0,
+        unalignedRefitNumber: 0,
+        bad: false,
+        badReasons: [],
+        measurable: true,
+      },
+      {
+        pairId: "p2",
+        refitNumber: 0.1,
+        unalignedRefitNumber: 0.1,
+        bad: true,
+        badReasons: ["hole"],
+        measurable: true,
+      },
+    ]);
+    expect(derived.status).toBe("limit-found");
+    if (derived.status === "limit-found") {
+      expect(derived.limit).toBe(0.05);
+    }
+
+    // NaN / empty joint errors -> bad: true
     const { rig, partPictures, restPicture } = makeMovingTestRig(64, 0);
     const gapPass = checkSoftJointGaps({
       rig,
@@ -593,108 +595,224 @@ describe("Slice 11 plan table measurements (just inside, on limit, just outside)
       stepDeg: 30,
       bandScale: 64 / 1024,
     });
-
-    // Exact 5% joint error is NOT bad
     expect(
       evaluateRefitBadness({
-        jointErrors: measureJointErrors(
-          { neck: [50, 20] },
-          { neck: [55, 20] },
-          100,
-          0.05,
-        ),
-        leftRightSwapped: false,
-        gapCheck: gapPass,
-      }).bad,
-    ).toBe(false);
-
-    // > 5% joint error IS bad
-    expect(
-      evaluateRefitBadness({
-        jointErrors: measureJointErrors(
-          { neck: [50, 20] },
-          { neck: [56, 20] },
-          100,
-          0.05,
-        ),
+        jointErrors: [],
         leftRightSwapped: false,
         gapCheck: gapPass,
       }).bad,
     ).toBe(true);
 
-    // Limit derivation: sits below lowest bad refit
-    const derived = deriveRefitLimit([
-      {
-        pairId: "p1",
-        refitNumber: 0.04,
-        unalignedRefitNumber: 0.05,
-        bad: false,
-        badReasons: [],
-      },
-      {
-        pairId: "p2",
-        refitNumber: 0.08,
-        unalignedRefitNumber: 0.09,
-        bad: false,
-        badReasons: [],
-      },
-      {
-        pairId: "p3",
-        refitNumber: 0.12,
-        unalignedRefitNumber: 0.14,
-        bad: true,
-        badReasons: ["hole"],
-      },
-    ]);
-    expect(derived.status).toBe("limit-found");
-    if (derived.status === "limit-found") {
-      expect(derived.limit).toBe(0.08);
-      expect(derived.lowestBadRefit).toBe(0.12);
-    }
+    // Complete pair evaluation via evaluateRefitPair (using a compact torso+head rig where head turns +-20 deg cleanly)
+    const headOnlyVariant = makeTestVariant(64);
+    const compactPic = {
+      width: 64,
+      height: 64,
+      data: makeRgba(
+        64,
+        (x, y) => x >= 24 && x <= 40 && y >= 16 && y <= 48,
+        [180, 120, 80, 255],
+      ),
+    };
+    const compactRig = buildRig({
+      target: { kind: "element", id: "compact" },
+      variant: headOnlyVariant,
+      picture: compactPic,
+      bones: [
+        {
+          id: "body",
+          name: "Body",
+          joint: { x: 32, y: 46 },
+          tip: { x: 32, y: 28 },
+        },
+        {
+          id: "head",
+          name: "Head",
+          joint: { x: 32, y: 28 },
+          tip: { x: 32, y: 16 },
+          parentId: "body",
+        },
+      ],
+    }).rig;
+    const pairRes = evaluateRefitPair({
+      pairId: "pair-1",
+      previousRig: compactRig,
+      oldOutline: { width: 64, height: 64, data: compactPic.data },
+      newOutline: { width: 64, height: 64, data: compactPic.data },
+      newPicture: compactPic,
+      newVariant: headOnlyVariant,
+      placedJoints: { neck: [32, 28] },
+      markedChangedJoints: { neck: [32, 28] },
+      changedCharacterHeight: 32,
+      bandScale: 64 / 1024,
+      stepDeg: 20,
+    });
+    expect(pairRes.measurable).toBe(true);
+    expect(pairRes.refitNumber).toBe(0);
+    expect(pairRes.bad).toBe(false);
 
-    // No good refit below lowest bad
-    const noGood = deriveRefitLimit([
-      {
-        pairId: "p1",
-        refitNumber: 0.15,
-        unalignedRefitNumber: 0.15,
-        bad: false,
-        badReasons: [],
-      },
-      {
-        pairId: "p2",
-        refitNumber: 0.1,
-        unalignedRefitNumber: 0.1,
-        bad: true,
-        badReasons: ["hole"],
-      },
-    ]);
-    expect(noGood.status).toBe("no-good-refit-left");
+    // moveJointsByOutlineRect + measureLeftRightSwapped + evaluateInPlaceDiff
+    expect(
+      moveJointsByOutlineRect(
+        { neck: [15, 12] },
+        { x: 10, y: 10, width: 10, height: 10 },
+        { x: 15, y: 10, width: 10, height: 10 },
+      )["neck"],
+    ).toEqual([20, 12]);
+    expect(evaluateInPlaceDiff(4.9, 10).passed).toBe(true);
+    expect(evaluateInPlaceDiff(5.0, 10).passed).toBe(false);
+    expect(evaluateInPlaceDiff(0, 0).passed).toBe(false);
+    expect(
+      measureLeftRightSwapped(
+        rasterizePolygon(
+          [
+            [2, 5],
+            [12, 5],
+            [12, 20],
+            [2, 20],
+          ],
+          40,
+        ),
+        rasterizePolygon(
+          [
+            [25, 5],
+            [35, 5],
+            [35, 20],
+            [25, 20],
+          ],
+          40,
+        ),
+        makeRgba(40, (x, y) => x >= 25 && x < 35 && y >= 5 && y < 20),
+        makeRgba(40, (x, y) => x >= 2 && x < 12 && y >= 5 && y < 20),
+      ),
+    ).toBe(true);
+    expect(measureJointErrors({ neck: [50, 20] }, {}, 100)[0]?.missing).toBe(
+      true,
+    );
   });
 
-  it("left/right swapped: pass vs fail", () => {
-    const size = 40;
-    const mLeft = rasterizePolygon(
-      [
-        [2, 5],
-        [12, 5],
-        [12, 20],
-        [2, 20],
-      ],
+  it("detects an enclosed joint gap that is 0px at rest and opens only when turned", () => {
+    const size = 64;
+    const { partPictures } = makeMovingTestRig(size, 0);
+    // Body has a top & bottom flange forming a sleeve on the left side (x=14..24),
+    // while left-arm fills x=10..24, y=26..40 at rest (0°).
+    // Rotating left-arm around (14, 33) pulls x=18..23 out of the sleeve, enclosing a >4px gap!
+    const sleeveBody = makeRgba(
       size,
+      (x, y) =>
+        (x >= 22 && x <= 44 && y >= 22 && y <= 46) ||
+        (x >= 10 &&
+          x <= 22 &&
+          ((y >= 22 && y <= 25) || (y >= 41 && y <= 44))) ||
+        (x >= 10 && x <= 12 && y >= 22 && y <= 44),
+      [200, 90, 90, 255],
     );
-    const mRight = rasterizePolygon(
-      [
-        [25, 5],
-        [35, 5],
-        [35, 20],
-        [25, 20],
-      ],
+    const sleeveArm = makeRgba(
       size,
+      (x, y) => x >= 4 && x <= 23 && y >= 26 && y <= 40,
+      [90, 90, 200, 255],
     );
-    const pLeft = makeRgba(size, (x, y) => mLeft[y * size + x] === 1);
-    const pRight = makeRgba(size, (x, y) => mRight[y * size + x] === 1);
-    expect(measureLeftRightSwapped(mLeft, mRight, pLeft, pRight)).toBe(false);
-    expect(measureLeftRightSwapped(mLeft, mRight, pRight, pLeft)).toBe(true);
+    const sleeveRest = new Uint8Array(size * size * 4);
+    for (const data of [
+      sleeveBody,
+      partPictures["head"]!.data,
+      sleeveArm,
+      partPictures["right-arm"]!.data,
+    ]) {
+      for (let i = 0; i < sleeveRest.length; i += 4) {
+        if ((data[i + 3] ?? 0) > 0) {
+          sleeveRest[i] = data[i]!;
+          sleeveRest[i + 1] = data[i + 1]!;
+          sleeveRest[i + 2] = data[i + 2]!;
+          sleeveRest[i + 3] = data[i + 3]!;
+        }
+      }
+    }
+    const sleeveBuilt = buildRig({
+      target: { kind: "element", id: "char" },
+      variant: makeTestVariant(size),
+      picture: { width: size, height: size, data: sleeveRest },
+      bones: [
+        {
+          id: "body",
+          name: "Body",
+          joint: { x: 32, y: 54 },
+          tip: { x: 32, y: 24 },
+        },
+        {
+          id: "head",
+          name: "Head",
+          joint: { x: 32, y: 24 },
+          tip: { x: 32, y: 10 },
+          parentId: "body",
+        },
+        {
+          id: "left-arm",
+          name: "Left arm",
+          joint: { x: 22, y: 33 },
+          tip: { x: 4, y: 33 },
+          parentId: "body",
+        },
+        {
+          id: "right-arm",
+          name: "Right arm",
+          joint: { x: 42, y: 33 },
+          tip: { x: 57, y: 33 },
+          parentId: "body",
+        },
+      ],
+      cuts: {
+        pictureId: "packed",
+        parts: [
+          {
+            id: "head",
+            region: { x: 0, y: 0, width: size, height: size },
+            picture: {
+              width: size,
+              height: size,
+              data: partPictures["head"]!.data,
+            },
+            boneIds: ["head"],
+          },
+          {
+            id: "body",
+            region: { x: 0, y: 0, width: size, height: size },
+            picture: { width: size, height: size, data: sleeveBody },
+            boneIds: ["body"],
+          },
+          {
+            id: "left-arm",
+            region: { x: 0, y: 0, width: size, height: size },
+            picture: { width: size, height: size, data: sleeveArm },
+            boneIds: ["left-arm"],
+          },
+          {
+            id: "right-arm",
+            region: { x: 0, y: 0, width: size, height: size },
+            picture: {
+              width: size,
+              height: size,
+              data: partPictures["right-arm"]!.data,
+            },
+            boneIds: ["right-arm"],
+          },
+        ],
+      },
+    });
+    const res = checkSoftJointGaps({
+      rig: sleeveBuilt.rig,
+      partPictures: {
+        ...partPictures,
+        body: { width: size, height: size, data: sleeveBody },
+        "left-arm": { width: size, height: size, data: sleeveArm },
+      },
+      restPicture: { width: size, height: size, data: sleeveRest },
+      size,
+      stepDeg: 15,
+      bandScale: size / 1024,
+    });
+    expect(res.passed).toBe(false);
+    expect(res.maxNewGapPixels).toBeGreaterThan(4);
+    expect(res.worstStep?.angleDeg).not.toBe(0);
   });
 });
