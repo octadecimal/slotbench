@@ -99,6 +99,7 @@ export function checkJobs(needs, context) {
 // check.test.mjs fails when they differ.
 export const browserShards = 6;
 export const scenariaBrowserShards = 8;
+export const mechanariaParts = ['checks', 'client'];
 
 function shardNames(job, count) {
   return Array.from({ length: count }, (_, index) => `${job} (${index + 1}/${count})`);
@@ -110,6 +111,7 @@ export function partJobs({ jobs, parts }) {
   return [
     ...parts.map(({ name }) => `${workspace} (${name})`),
     ...(jobs.browser ? shardNames('browser', browserShards) : []),
+    ...(jobs.mechanaria ? mechanariaParts.map((part) => `mechanaria (${part})`) : []),
     ...(jobs.scenaria_browser ? shardNames('scenaria_browser', scenariaBrowserShards) : []),
   ];
 }

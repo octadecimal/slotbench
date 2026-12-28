@@ -6,6 +6,7 @@ export { type EffectMoment, type Particle } from "./effect-moment.js";
 export { Frames, type FramesMoment } from "./frames.js";
 export {
   momentAt,
+  rigKey,
   type Moment,
   type MomentOptions,
   type MovementMoment,
@@ -19,7 +20,12 @@ export {
   type PlaceBox,
   type ResolvedPlace,
 } from "./place.js";
-export { problems, type MotionProblem } from "./problems.js";
-export { Rig, RigTarget } from "./rig.js";
+export {
+  problems,
+  type CheckedMotion,
+  type MotionProblem,
+} from "./problems.js";
+export { Rig, RigTarget, rigPictureKey, targetKey } from "./rig.js";
+export { scenePictures } from "./scene-pictures.js";
 export { Sequence, type SequenceMoment } from "./sequence.js";
 export { markersBetween } from "./sequence-sample.js";

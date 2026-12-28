@@ -19,7 +19,7 @@ import {
 } from "./made-edge.test-support.ts";
 import { createServer } from "./server.ts";
 import { listenToSpeakers, soundsInOrder } from "./speakers.ts";
-import { holdTime } from "./time.ts";
+import { drawLess, holdTime } from "./time.ts";
 
 const configFile = fileURLToPath(
   new URL("../vite.config.mjs", import.meta.url),
@@ -519,6 +519,8 @@ for (const start of [
       expect(await soundCount("620 ms")).toBe(0);
       expect(await figure(await picture())).toEqual(restingFigure);
 
+      // The times are measured. The other five rounds need only some of their pictures.
+      await drawLess(page);
       await startRound();
       await advanceUntil("620 ms", 1);
       await page.clock.runFor(650);

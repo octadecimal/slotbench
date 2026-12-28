@@ -155,3 +155,126 @@ test("keeps order and scene pixels in a transformed group without half-sheet ble
   expect(result.orange).toBeGreaterThan(50);
   expect(result.yellow).toBe(0);
 });
+
+test("picks the rig for the shown picture across layouts and rests when none matches", async ({
+  page,
+}) => {
+  const result = await page.evaluate(() =>
+    window.motionProbe.layoutAndRigChoice(),
+  );
+  expect(result.sharedBound).toBe("hero-land");
+  expect(result.inLand).toEqual({
+    boundVariant: "hero-land",
+    restVisible: false,
+  });
+  expect(result.inPort).toEqual({
+    boundVariant: "hero-port",
+    restVisible: false,
+  });
+  expect(result.missingPort).toEqual({
+    boundVariant: undefined,
+    restVisible: true,
+  });
+});
+
+test("moves an own-picture shadow with the whole piece without bending and matches rest", async ({
+  page,
+}) => {
+  const result = await page.evaluate(() =>
+    window.motionProbe.wholePieceShadow(),
+  );
+  for (const combo of [result.landscape, result.portrait, result.bonus]) {
+    expect(combo.restMatches).toBe(true);
+    expect(combo.deltaX).toBeCloseTo(20);
+    expect(combo.deltaY).toBeCloseTo(-10);
+    expect(combo.unbentA).toBeCloseTo(1);
+  }
+  expect(result.movedDuringGroup.x).toBeCloseTo(15);
+  expect(result.movedDuringGroup.y).toBeCloseTo(25 + 80);
+  expect(result.afterBoneOnly).toEqual(result.beforeBind);
+  expect(result.afterBind).toEqual(result.beforeBind);
+  expect(result.afterRestDraw).toEqual(result.beforeBind);
+  expect(result.afterEnd).toEqual(result.beforeBind);
+  expect(result.oldRestored).toEqual(result.beforeBind);
+  expect(result.newRestored).toEqual({
+    x: 5,
+    y: 8,
+    sx: -1,
+    sy: 1,
+    rot: 0,
+    kx: 0,
+    ky: 0,
+  });
+  expect(result.glowMovedX).toBeCloseTo(50);
+  expect(result.opMovedTx).toBeCloseTo(result.opExpectedTx);
+  expect(result.opMovedTy).toBeCloseTo(result.opExpectedTy);
+  expect(result.afterZeroScale).toEqual(result.opOrigSnapshot);
+  expect(result.afterRecoverTx).toBeCloseTo(result.opExpectedTx);
+  expect(result.afterOpDestroy).toEqual(result.opOrigSnapshot);
+});
+
+test("places effects in portrait and look views", async ({ page }) => {
+  const result = await page.evaluate(() =>
+    window.motionProbe.effectPlacesInView(),
+  );
+  expect(result.elemPort).not.toEqual(result.elemLand);
+  expect(result.cellPort).not.toEqual(result.cellLand);
+  expect(result.elemLook?.sx).toBeCloseTo((result.elemLand?.sx ?? 0) * 2);
+});
+
+test("plays an empty dummy scene, rests an unknown symbol, and matches momentAt in sequences", async ({
+  page,
+}) => {
+  const result = await page.evaluate(() =>
+    window.motionProbe.emptySceneAndMissingSymbol(),
+  );
+  expect(result.elemSingle).toEqual({ bound: "v1", restVisible: false });
+  expect(result.symSingle).toEqual({ bound: "v1", restVisible: false });
+  expect(result.symTwoNoMap).toEqual({ bound: undefined, restVisible: true });
+  expect(result.symMissingInMap).toEqual({
+    bound: undefined,
+    restVisible: true,
+  });
+  expect(result.elemDuplicateForSamePicture).toEqual({
+    bound: undefined,
+    restVisible: true,
+  });
+  expect(result.parityMatch).toBe(true);
+});
+
+test("guards rotated near-zero scale groups on both sides and keeps small real scale moving", async ({
+  page,
+}) => {
+  const result = await page.evaluate(() =>
+    window.motionProbe.rotatedZeroScaleGroups(),
+  );
+  expect(result.casterZero.x).toBeCloseTo(15);
+  expect(result.casterZero.y).toBeCloseTo(25);
+  expect(result.casterRecovered.x).toBeCloseTo(15 + 40 * Math.cos(1));
+  expect(result.casterRecovered.y).toBeCloseTo(25 + 40 * Math.sin(1));
+  expect(
+    Math.hypot(result.casterSmallScale.x - 15, result.casterSmallScale.y - 25),
+  ).toBeGreaterThan(0.01);
+
+  expect(result.followerZero.x).toBeCloseTo(15);
+  expect(result.followerZero.y).toBeCloseTo(25);
+  expect(result.followerRecovered.x).toBeCloseTo(15 + 40 * Math.cos(-1));
+  expect(result.followerRecovered.y).toBeCloseTo(25 + 40 * Math.sin(-1));
+  expect(
+    Math.hypot(
+      result.followerSmallScale.x - 15,
+      result.followerSmallScale.y - 25,
+    ),
+  ).toBeGreaterThan(10);
+});
+
+test("update recomputes subjectBones when another rig of the subject gains and loses a bone", async ({
+  page,
+}) => {
+  const result = await page.evaluate(() =>
+    window.motionProbe.updateSubjectBones(),
+  );
+  expect(result.firstX).toBeCloseTo(0);
+  expect(result.afterGainX).toBeCloseTo(40);
+  expect(result.afterLossX).toBeCloseTo(0);
+});
