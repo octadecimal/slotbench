@@ -107,10 +107,13 @@ async function bounded<T>(
   }
 }
 
-/** Stops the job. A stage of a split also names the model, because the artist can choose another method. */
+/** Stops the job. A stage of a split or a missing concept dependency also names the model. */
 async function missing(provider: Provider, { operation }: OperationInput, workflow: Workflow,
   reason: 'unknown_workflow' | 'missing_dependency'): Promise<Decision> {
-  if (!isConceptLayerOperation(operation) && operation.kind !== 'reelArea' && !isFillWorkflow(workflow)) return { kind: 'blocked', reason };
+  if ((operation.kind === 'concept' && reason !== 'missing_dependency')
+    || (!isConceptLayerOperation(operation) && operation.kind !== 'reelArea' && operation.kind !== 'concept' && !isFillWorkflow(workflow))) {
+    return { kind: 'blocked', reason };
+  }
   const found = await provider.dependencies?.(workflow).catch(() => undefined);
   return { kind: 'blocked', reason, message: missingSentence(missingNames(workflow, found?.missingFiles ?? [])) };
 }

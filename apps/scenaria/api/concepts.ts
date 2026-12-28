@@ -15,7 +15,7 @@ export function conceptController(
   db: ReturnType<typeof openDatabase>, buildEnabled: boolean,
   requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string; username: string }, checkModels?: CheckModels,
   splits = !!checkModels, canSplit: (username: string) => boolean = () => splits,
-  artworkRoot?: string,
+  artworkRoot?: string, guidedConcepts = false,
 ) {
   const store = artworkRoot ? artworkStore(db, artworkRoot) : undefined;
   const inflight = new Map<string, {
@@ -40,7 +40,7 @@ export function conceptController(
     create(@Req() req: FastifyRequest) {
       db.read(tx => requireAccount(tx, req));
       const input = parse(SubmitJob, req.body);
-      return command(() => db.write(tx => startConcept(tx, requireAccount(tx, req).id, input)));
+      return command(() => db.write(tx => startConcept(tx, requireAccount(tx, req).id, input, guidedConcepts)));
     }
 
     @Get('projects/:project/concepts')
