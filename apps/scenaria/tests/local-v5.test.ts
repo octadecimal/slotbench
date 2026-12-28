@@ -7,7 +7,7 @@ import { hash } from '@node-rs/argon2';
 import sharp from 'sharp';
 import 'tsx/esm';
 import { conceptWorkflow } from '../../../libs/scenaria/concepts/index.ts';
-import { ConceptApproval, ConceptState, JobView, StartedConcept, type ImageOperations, type Workflow } from '../../../libs/scenaria/contracts/index.ts';
+import { ConceptApproval, ConceptState, JobSnapshot, JobView, StartedConcept, type ImageOperations, type Workflow } from '../../../libs/scenaria/contracts/index.ts';
 import { insertAccount } from '../../../libs/scenaria/projects/index.ts';
 import { ProviderError } from '../../../libs/scenaria/provider/workflows.ts';
 import { SplitMethod } from '../../../libs/scenaria/splits/saved.ts';
@@ -67,6 +67,60 @@ void test('a new concept and a repeat in the local app both have version 5', asy
   assert.deepEqual(await marked(f, first.project.projectId), ['v5', 'v5']);
 });
 
+void test('guided concepts and variations keep their original picture and approval after a reel edge warning', async t => {
+  const f = await localApp(t, workflow('v5'), false);
+  const { project, job } = await start(f, 'guided');
+  const path = `/projects/${project.projectId}`;
+  const outputs: Uint8Array[] = [];
+  const watched: ImageOperations = { ...provider, async run(input, signal) {
+    const result = await provider.run(input, signal);
+    outputs.push(result.png!);
+    return result;
+  } };
+  const process = () => runTurn(f.worker, watched, conceptHandler(f.worker, f.artworkRoot, true));
+  await process();
+  const varied = bodyOf(await f.request(path + '/jobs', { requestId: 'variation', payload }), JobView);
+  await process();
+  assert.equal(await process(), false);
+  assert.equal(outputs.length, 2);
+  const snapshot = bodyOf(await f.request(path + '/jobs'), JobSnapshot);
+  const { directions } = await state(f, project.projectId);
+  for (const [index, jobId] of [job.id, varied.id].entries()) {
+    const { plan } = directions.find(direction => direction.jobId === jobId)!;
+    assert.deepEqual(snapshot.jobs.find(saved => saved.id === jobId)?.result, { kind: 'concept', conceptId: plan.conceptId });
+    const picture = await f.request(path + '/files/' + plan.conceptId);
+    assert.equal(picture.statusCode, 200);
+    assert.deepEqual(picture.rawPayload, outputs[index]);
+    assert.deepEqual(snapshot.chat.entries.filter(entry => entry.jobId === jobId && entry.message.kind === 'summary').map(entry => entry.message),
+      [{ kind: 'summary', text: 'Look at the top, bottom, left, and right edges of the reels.' }]);
+  }
+  const { plan } = directions.find(direction => direction.jobId === varied.id)!;
+  const approved = bodyOf(await f.request(path + '/concepts/confirm', {
+    requestId: 'confirm-warning', conceptId: plan.conceptId, planRevision: plan.planRevision, source: plan.source, method: 'combined',
+  }), ConceptApproval);
+  assert.equal(approved.frozen.approval.conceptId, plan.conceptId);
+});
+
+void test('a cancelled guided concept publishes neither its picture nor a reel edge warning', async t => {
+  const f = await localApp(t);
+  const { project, job } = await start(f, 'cancel');
+  const path = `/projects/${project.projectId}`;
+  const handler = conceptHandler(f.worker, f.artworkRoot, true);
+  await runTurn(f.worker, provider, {
+    ...handler, async prepare(current, result) {
+      const step = await handler.prepare(current, result);
+      const cancelled = bodyOf(await f.request(`${path}/jobs/${job.id}/control`, { kind: 'cancel' }), JobView);
+      assert.equal(cancelled.state, 'cancelled');
+      return step;
+    },
+  });
+  assert.deepEqual((await state(f, project.projectId)).directions, []);
+  assert.equal(f.worker.read(tx => tx.get('SELECT 1 FROM artwork_files')), undefined);
+  const snapshot = bodyOf(await f.request(path + '/jobs'), JobSnapshot);
+  assert.equal(snapshot.jobs[0]?.result, null);
+  assert.equal(snapshot.chat.entries.some(({ message }) => message.kind === 'summary' && message.text.startsWith('Look at the ')), false);
+});
+
 void test('each concept is marked by its own version, also after a copy', async t => {
   // The app now makes version 1, so every other version here is a stored one.
   const f = await localApp(t, workflow('v1'));
@@ -105,6 +159,9 @@ void test('a job that waits keeps its version after the default changes, and a n
   await run(f);
   assert.deepEqual([stored(f, job.id), stored(f, added.id)], ['v1', 'v5']);
   assert.deepEqual(await marked(f, project.projectId), ['v5']);
+  const snapshot = bodyOf(await f.request(`/projects/${project.projectId}/jobs`), JobSnapshot);
+  assert.deepEqual(snapshot.chat.entries.filter(({ message }) => message.kind === 'summary' && message.text.startsWith('Look at the '))
+    .map(entry => entry.jobId), [added.id]);
 });
 
 const lost: ImageOperations = {

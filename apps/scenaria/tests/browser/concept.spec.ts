@@ -2,9 +2,39 @@ import { expect, test, type Page } from '@playwright/test';
 import { ApprovedBreakdown } from '../../../../libs/scenaria/contracts/index.ts';
 import { approval } from '../../../../libs/scenaria/testing/index.ts';
 import { homePreview } from '../home-preview.ts';
+import { journeyPreview } from '../journey-preview.ts';
+import { chat } from './split-marks.ts';
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const field = (page: Page, name: string) => page.getByRole('spinbutton', { name, exact: true });
+
+for (const width of [1440, 390]) {
+  test(`guided concepts and variations show a reel edge note in Chat at ${width}px`, async ({ page }) => {
+    const stack = await journeyPreview(0, undefined, { conceptVersion: 'v5', split: { opening: [.271, .247, .729, .8] } });
+    const warning = chat(page).getByText('Look at the bottom edge of the reels.', { exact: true });
+    try {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(stack.origin);
+      await page.getByLabel('Username').fill('artist');
+      await page.getByLabel('Password').fill('test');
+      await button(page, 'Sign in').click();
+      await page.getByLabel('Scene prompt').fill('A harbor at dusk');
+      await button(page, 'Generate concept').click();
+      await expect(warning).toBeVisible();
+      await warning.scrollIntoViewIfNeeded();
+      await expect(warning).toBeInViewport();
+      await expect(button(page, 'Build Scene').first()).toBeEnabled();
+      await button(page, 'Explore variations').click();
+      await expect(warning).toHaveCount(2);
+      await page.reload();
+      await expect(warning).toHaveCount(2);
+      await expect(button(page, 'Build Scene').first()).toBeEnabled();
+    } finally {
+      await page.close();
+      await stack.close();
+    }
+  });
+}
 
 test('Escape returns focus to the invoking Build Scene button without submitting', async ({ page }) => {
   await page.goto('/concept-review');
