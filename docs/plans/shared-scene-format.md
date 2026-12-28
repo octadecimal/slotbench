@@ -4,7 +4,7 @@
 **Area:** Shared
 **Affects:** Animatica, Mechanaria, Scenaria
 
-Proposed on Dec 27, 2026, after a trial on three made-up games and a trial of one game in Mechanaria's engine. Slices 1 to 4 merged on Dec 27, 2026 and are live on www.scenaria.app. Nothing stores a scene in the new form yet. Slices 5 to 8 are proposed. No slice authorizes a server setting, a database migration, a change to a stored scene, or paid inference.
+Proposed on Dec 27, 2026, after a trial on three made-up games and a trial of one game in Mechanaria's engine. Slices 1 to 4 merged on Dec 27, 2026 and are live on www.scenaria.app. Nothing stores a scene in the new form yet. Slices 5 to 8 and 10 are proposed. Slice 9, a light in the scene, was released the same day (Decision 10). No slice authorizes a server setting, a database migration, a change to a stored scene, or paid inference.
 
 [Planning index](../plans.md) · [Decisions](#decisions) · [Decided for the owner](#decided-for-the-owner-can-be-changed) · [Design](#design) · [Compatibility and rollback](#compatibility-and-rollback) · [What the engine trial lacked](#what-the-engine-trial-lacked-and-who-owns-it) · [What can start together](#what-can-start-together) · [Slices](#slices) · [Later](#later) · [Set aside](#considered-and-set-aside) · [Risks](#risks)
 
@@ -33,13 +33,14 @@ The owner made these. Slices cite them by number.
 7. Each game gets one small shared file, created first, with its id, title and math, that every product opens (Dec 27, 2026). It has its own later plan. Nothing here defines it.
 8. Scenaria's shared interface Slices 2 to 6 may go ahead. The Animatica slices that touch the format stay held (Dec 27, 2026).
 9. *"Everything is approved to be merged on green. If a question pops up, have you or it come up with the best answer, do not wait for me."* (Dec 26 to 27, 2026).
+10. A light in the scene casts the shadows of the pieces around it. After trying a small demo with a lantern that can be dragged: *"Well damn then. Let's make that a feature in Scenaria then!"* Before that: *"I just want to caution against us forgetting about the ultimate task at hand here."* (Dec 27, 2026). So it is small, and nothing waits for it.
 
 ## Decided for the owner, can be changed
 
 Under Decision 9 these were chosen without asking. Each can still be changed. After the first scene with new parts is stored, changing one costs more.
 
 - **Every new part is optional,** and nothing writes one until every reader has it.
-- **A shadow in the format is a finished picture.** Its angle, blur and strength are Scenaria's own record. An unproven method (Decision 4) then cannot change the format.
+- **A shadow in the format is a finished picture.** Its angle, blur and strength are Scenaria's own record. An unproven method (Decision 4) then cannot change the format. The one exception is a piece that takes its shadow from [the scene's light](#a-light-in-the-scene) (Decision 10), because such a shadow has to move.
 - **The bonus is a second look of the same scene,** not a second scene.
 - **A tint is one flat color.** Anything richer is another picture.
 - **In the upright layout, the right shape wins over the right mood.** When a bonus look has no upright picture of its own, the normal upright one shows, with a warning ([Which picture shows](#which-picture-shows)).
@@ -155,6 +156,37 @@ This is the scene's side. The motion document, and why it is a file of its own, 
 - **`fitted` has one entry for each picture that an animation was made for.** Without `look` it is for the normal look, and without `layout` for landscape. When another look or layout shows the same picture as an existing entry, it needs no entry of its own.
 - `kept` names a newer picture that the owner looked at and declined.
 
+### A light in the scene
+
+A lantern, a fire or the moon can light the pieces around it (Decision 10, Slice 9). Each piece takes its shadow from its picture, as today, or from this light, and never from both.
+
+```ts
+// All optional, and each one comes after the fields that its object has today:
+type Light  = { kind: "light"; id; name; lock?; tint: Color; reach: number; height: number };
+type Prop   = { /* ... */ lit?: true };
+type Look   = { /* ... */ light?: { strength?: number; tint?: Color } };
+type Layout = { /* ... */ ground?: { top: number; depth: number } };
+```
+
+- **The light is an element without a picture.** Its placement says where the flame is in each layout. Its opacity is its strength, and hiding it turns it off. So it moves, locks and is undone like any other element. `reach` is the distance at which it has lost half its strength, and `height` is how far the flame is above the ground. Both are in the light's own units, so they grow with the element. A scene has at most one light. The form leaves room for more later.
+- **It may be a child of a prop,** at most one, as a shadow or a glow may. Then it moves with the lantern. It may also stand anywhere else in the tree, such as for a moon in the background.
+- **`lit` is the piece's choice.** With it, and with a light that is on, the piece's own shadow is not drawn. That is its child, or the one that names it with `castBy`. It stays in the scene, so switching back brings it back unchanged. Without a light that is on, a piece with `lit` shows its own shadow. The prop that carries the light cannot be `lit`. Its own glow and every other glow stay as they are.
+- **Only props can be `lit`.** A frame, the reels, a panel and the background keep what is painted.
+- **`ground` says how the floor is seen in a layout.** `top` is the height in the picture where it ends, such as the horizon. `depth` is how flat it looks, from 0.1 to 1, where 1 is seen from straight above. Without it, `depth` is 0.3 and `top` is a third of the way down the layout.
+- **A look can change the strength and the color,** such as a weak lantern by day and a strong one in the bonus. A strength of 0 is off.
+
+How it is drawn:
+
+- **A piece stands at its pivot,** which for a prop is already the point where it meets the ground. The light's own point on the ground is `height` below the flame.
+- **The shadow is the piece's outline laid on the ground,** away from the light. It gets longer and softer with distance from the light, and fainter. It never reaches past `top`, but gets shorter there. It is never thinner than a small share of the piece's height, and it does not jump when the light passes at the same depth as the piece. A small soft patch where the piece stands is always there, so a piece far from the light does not float.
+- **The side that faces the light gets the light's color, and the far side gets a little darker.** The light also has a soft halo and a pool of light on the ground.
+- **The order:** the pool, then the shadows straight after the background, so everything else in the scene stands in front of them. Each piece's lit and dark side come straight after the piece, and the halo comes last. A click never lands on any of these.
+- **All of this is ordinary pictures.** From a piece's picture, shared code makes its outline once in four steps of softness, and one picture for each lit side. They are kept in memory and never stored. Every program makes the same bytes and draws them with a place, a color and an opacity, like every other picture. Between two steps of softness both are drawn, mixed by their opacity. So moving the light needs no blur, no mask and no new drawing method.
+- **The numbers of the demo are the start:** the shadow's length is 0.45 of the piece's height plus its distance over 6 times `height`, at most 2.6 times, and the strength is 1 / (1 + (distance / `reach`)²). They are constants in the shared code and not in the format, so they can be tuned until the first light is stored.
+- **A scene with a light is drawn smoothly.** A scene without one is drawn byte for byte as before.
+
+**Known limits.** A piece is a flat picture, and the light of its concept is painted on it. So strong light from the opposite side looks wrong. Its outline is seen from the front, so a long shadow to the side is only roughly right. Shadows fall on the ground only, and not on a wall, on the board or on another piece. Nothing blocks the light.
+
 ### Drawing
 
 - `drawScene(scene, offset, { layout, look })` draws any combination. Without the last argument it gives today's result. An upright layout or a look that the scene does not have is an error that names it.
@@ -181,6 +213,7 @@ This is the scene's side. The motion document, and why it is a file of its own, 
 
 - **A rollback is free until the first scene with new parts is stored.** After that it must not go past the first release with Slices 1 to 4, which reads, draws and keeps every part. Slice 3 merged last, so that release is commit `979f37798fb9fef458d0a2215a5e005f8d426eb7` (#792). A revert of Slices 1 to 4 on `main` is a rollback too.
 - **Before anything writes a new part,** each of these runs that release or a later one: the hosted app, the hosted worker, which [runs from its own copy](../../apps/scenaria/AGENTS.md#deployment) that no deployment replaces, and each local Scenaria with its worker. The first slice that writes one, in Scenaria's whole-game plan or in Animatica's [Slice 18](animatica-studio.md#slice-18-let-scenaria-save-animations), has this list as its gate. Updating the hosted worker is a server step that needs the owner's word.
+- **A light has the same rule with a later release.** Once a scene with a light, `lit` or `ground` is stored, a rollback must not go past the release with Slice 9, which its pull request names. Everything in the list above needs that release first.
 - **Mechanaria stores nothing.** Its scenes are files in Git, so a revert takes the scene and the code back together.
 
 ## What the engine trial lacked, and who owns it
@@ -206,6 +239,7 @@ One game of the first trial was played in Mechanaria's engine by hand, with work
 
 - **Slices 1 to 4** are merged. Animatica's [Slice 7a](animatica-foundation.md#slice-7a-check-animations-against-their-scene) no longer waits for this plan, only for its own list and its hold (Decision 8).
 - **Once the owner releases them:** Slices 5, 5a, 6 and 7, one after the other, because each changes Mechanaria's stage. Slice 8 follows Slice 6 and can run beside Slice 7. Both change the Symbols module, and the later one rebases.
+- **Slice 9 is released.** It starts after Slice 6 of Scenaria's whole-game plan, because both change how edits are kept. Nothing waits for it except Slice 6a there and Slice 10 here.
 - **Scenaria's whole-game plan** can be written now. Its picture making needs only Slice 1. Its first stored scene needs Slices 3 and 4 and the list above.
 - **[Scenaria's shared interface](scenaria-shared-ui.md) Slices 2 to 6** own `apps/scenaria/studio`, `libs/scenaria/ui` and the existing files in `apps/scenaria/tests`. No slice here edits those. New tests are new files. Three things in the studio are left for Scenaria's whole-game plan. The spin preview passes no symbol list to `reelLength`. A redesign is still offered for pieces that Slice 4 protects. And `Canvas.tsx` drops the upright layout from the scene that it draws during a drag, which would switch smooth drawing off. Until that plan stores a scene with new parts, none of them can show.
 
@@ -389,6 +423,38 @@ The slice covers:
 
 **Verify** Tests run two rounds with the same start and different results, and find the same symbols going by up to the landing. They cover a list of one, two and twelve symbols, a reel that stops as soon as it is at full speed, a stop at once, a snap in the middle, a bounce, and a scene without a list. The times of every stop equal those before. The pull request has a short clip for the owner.
 
+### Slice 9: A light in the scene
+
+- **Status:** authorized on Dec 27, 2026
+- **Merge:** on green
+- **Depends on:** Slice 3, Slice 4, scenaria-whole-game/6
+- **Risk:** shared protocol, data
+- **Touches:** `libs/shared/scene/**`, `libs/shared/motion/**`, `libs/scenaria/contracts/scene.ts`, `libs/scenaria/scene/**`, `libs/scenaria/renderer/**`, `libs/scenaria/revisions/**`, `libs/scenaria/refinements/**`, `apps/scenaria/worker/build-art.ts`, `apps/scenaria/hosted/README.md`, `libs/mechanaria/engine/frontend/src/scene/**`, `apps/scenaria/tests/scene-light.test.ts`, `apps/scenaria/tests/browser/scene-light.spec.ts`, `scripts/ci/scenaria-browser-times.json`
+
+**Outcome** A scene can hold [a light](#a-light-in-the-scene), and Scenaria's two drawings show it the same way. **Changes for members** None. Nothing writes a light until [Slice 6a of Scenaria's plan](scenaria-whole-game.md#slice-6a-a-light-that-casts-the-shadows), and only the local app has that.
+
+- The format, the calculation and the pictures made from a piece, all in the shared library. The calculation is a function of places alone. It can run for every frame without checking the whole scene again.
+- The browser's drawing and the worker's, both through `drawScene`. The browser keeps the pictures it made for as long as the piece's own picture stays loaded.
+- Every edit, saved version, restore, backup and recovery of today keeps a light. **Split again** and split corrections are refused by name for a scene with one, as for a look. A tint or a picture for a light in a look is refused.
+- Mechanaria's reader refuses a scene with a light by name until Slice 10, so that no game shows it half.
+- A made-up scene of its own, `fixtures/scene-light.json`, with a carried light, four props and both layouts. The whole game and its four reference pictures do not change.
+
+**Verify** All reference pictures of today stay the same, byte for byte, and so does the stored form of every scene without a light. New reference pictures show the light left, right, in front of and behind a piece, near, far, off, in the second look and in upright. The browser and the worker agree on each within the [limit](#drawing). A light that moves in small steps past a piece, and around it, never makes a shadow jump: no pixel changes by more than a stated amount from one step to the next. A light exactly on a piece's foot, a prop inside a turned, mirrored or scaled group, a piece without a shadow of its own, one with its shadow outside and `castBy`, and a shadow that would pass the horizon. A light that goes off brings each piece's own shadow back. On the owner's phone, a drag with six `lit` pieces draws a frame in at most 16 milliseconds, of which the light takes at most 4. Making the pictures for six pieces takes at most 300 milliseconds, once. If the phone cannot do that, the pull request says what it measured and the slice stops before Slice 6a. An older release refuses such a scene, shown with the frozen schema.
+
+### Slice 10: Mechanaria shows the light
+
+- **Status:** proposed
+- **Merge:** on green
+- **Depends on:** Slice 5, Slice 7, Slice 9
+- **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/studio/preview/**`, `apps/mechanaria/client/**`
+
+**Outcome** A game shows its scene's light as Scenaria does, also while the light or a piece moves. **Changes for members** None yet. No game has a light.
+
+- The stage draws what the shared library gives it, with the pictures that it makes. A light or a piece that a module moves brings its shadows along in the same frame. A change of look changes the light too.
+- This opens the way for a lantern that swings in a bonus round. The clip for that is Animatica's.
+
+**Verify** The scene of Slice 9 matches its reference pictures within the [limit](#drawing). A piece and a light move at once, and a snap lands in the same picture as the way there. A turn of the screen and a change of look in the middle of it. The time for each frame on the owner's phone keeps the limits of Slice 9. The pull request has a short clip.
+
 ## Later
 
 None of these is authorized here.
@@ -406,7 +472,8 @@ None of these is authorized here.
 
 - **A second scene for the bonus.** It would copy every piece, reference and clip, and the two would drift apart.
 - **A scene for each orientation.** Decision 1.
-- **A shadow recipe in the format.** Every reader would need the same blur, and the method is not settled (Decision 4).
+- **A shadow recipe in the format.** Every reader would need the same blur, and the method is not settled (Decision 4). A light (Slice 9) is no recipe: a piece only says whether it takes its shadow from it, and shared code makes the soft pictures once, so no reader blurs anything.
+- **A list of lights.** Two lights cast two shadows for each piece and double the work for each frame. An element can be allowed twice later without changing a stored scene.
 - **A list of windows beside the mask.** Two answers to one question. The gray picture already holds soft edges and any shape.
 - **A `role` for host, side piece and logo.** Nothing would read it.
 - **Matching symbols by a second id.** A table between the math's ids and the scene's could go wrong in silence.
