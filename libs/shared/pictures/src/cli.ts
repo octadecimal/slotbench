@@ -299,9 +299,25 @@ async function readDecodedMask(path: string): Promise<MaskPicture> {
 
 function parseFlag(args: readonly string[], name: string): string | undefined {
   const index = args.indexOf(name);
-  if (index === -1 || index + 1 >= args.length) return undefined;
-  return args[index + 1];
+  if (index === -1) return undefined;
+  const value = args[index + 1];
+  if (
+    value === undefined ||
+    value.trim() === "" ||
+    /^--|^-[a-zA-Z]/.test(value)
+  ) {
+    throw new Error(`Flag "${name}" requires a non-empty value`);
+  }
+  return value;
 }
+
+const COMMAND_FLAGS: Readonly<Record<string, readonly string[]>> = {
+  "redraw-neutral": ["--input", "--parts"],
+  "find-parts": ["--input", "--foreground", "--parts", "--points"],
+  "paint-in": ["--input", "--mask", "--prompt"],
+  "make-frames": ["--count", "--fps", "--width", "--height", "--prompt"],
+  coin: ["--count", "--fps", "--width", "--height", "--frame-size", "--prompt"],
+};
 
 export async function runPicturesCli(
   argv: readonly string[],
@@ -315,6 +331,12 @@ export async function runPicturesCli(
     throw new Error(
       "Usage: <redraw-neutral|find-parts|paint-in|make-frames|coin> --out <dir> [--host <url>] [--input <png>] [--mask <png>] [--foreground <png>] [--points <file.json>]",
     );
+  }
+  const commandFlags = COMMAND_FLAGS[command];
+  if (commandFlags) {
+    for (const flag of commandFlags) {
+      parseFlag(argv, flag);
+    }
   }
 
   const origin = validateCheckedOrigin(hostOrigin);

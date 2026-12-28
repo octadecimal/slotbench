@@ -41,6 +41,12 @@ export const PART_SIDE_CONVENTION: PartSideConvention = "viewer";
 
 export const FIND_PARTS_MODEL = "sam3.1_multiplex_fp16.safetensors";
 
+/**
+ * Minimum ratio (`smallerArea / largerArea`) required between a left/right part
+ * and its counterpart before either can confirm or contradict the other's side.
+ */
+export const MIN_SIDE_COUNTERPART_AREA_RATIO = 0.1;
+
 export const findPartsRequirements: ImageHostRequirements = Object.freeze({
   nodes: Object.freeze([
     "LoadImage",
@@ -85,8 +91,10 @@ const PartsListSchema = z
   .min(1)
   .max(24)
   .refine(
-    (items) => new Set(items.map((item) => item.name)).size === items.length,
-    "Part names must be unique",
+    (items) =>
+      new Set(items.map((item) => item.name.toLowerCase())).size ===
+      items.length,
+    "Part names must be unique (ignoring case)",
   );
 
 export interface PartQuery {
@@ -172,22 +180,13 @@ function normalizePoints(
   });
 }
 
-interface ParsedPartSide {
-  readonly side: "left" | "right";
-  readonly counterpartExact: string;
-  readonly counterpartLower: string;
-}
-
-function replaceSidePreservingCase(
-  token: string,
-  target: "left" | "right",
-): string {
-  if (token === token.toUpperCase()) return target.toUpperCase();
-  if (token[0] === token[0]!.toUpperCase()) {
-    return target[0]!.toUpperCase() + target.slice(1);
-  }
-  return target;
-}
+type ParsedPartSide =
+  | { readonly kind: "ambiguous" }
+  | {
+      readonly kind: "sided";
+      readonly side: "left" | "right";
+      readonly counterpartLower: string;
+    };
 
 function parsePartSide(name: string): ParsedPartSide | undefined {
   const pattern = /(^|[^a-z0-9])(left|right)(?=$|[^a-z0-9])/gi;
@@ -201,25 +200,23 @@ function parsePartSide(name: string): ParsedPartSide | undefined {
       });
     }
   }
-  if (matches.length !== 1) return undefined;
+  if (matches.length === 0) return undefined;
+  if (matches.length > 1) return { kind: "ambiguous" };
   const only = matches[0]!;
   const side = only.word.toLowerCase() === "left" ? "left" : "right";
   const opposite: "left" | "right" = side === "left" ? "right" : "left";
   const wordStart = only.index + only.prefix.length;
   const wordEnd = wordStart + only.word.length;
-  const counterpartExact =
+  const counterpartLower = (
     name.slice(0, wordStart) +
-    replaceSidePreservingCase(only.word, opposite) +
-    name.slice(wordEnd);
+    opposite +
+    name.slice(wordEnd)
+  ).toLowerCase();
   return {
+    kind: "sided",
     side,
-    counterpartExact,
-    counterpartLower: counterpartExact.toLowerCase(),
+    counterpartLower,
   };
-}
-
-function pairKey(a: number, b: number): string {
-  return a < b ? `${String(a)}:${String(b)}` : `${String(b)}:${String(a)}`;
 }
 
 export async function buildFindPartsJob(
@@ -420,7 +417,16 @@ export function assemblePartMasks(
       "Foreground alpha length does not match picture dimensions",
     );
   }
+  const seenLowerNames = new Set<string>();
   const normalizedPoints = rawParts.map((part) => {
+    const lowerName = part.name.toLowerCase();
+    if (seenLowerNames.has(lowerName)) {
+      throw new ImageHostError(
+        "failed",
+        `Part names must be unique (ignoring case): "${part.name}"`,
+      );
+    }
+    seenLowerNames.add(lowerName);
     if (part.rgba.byteLength !== pixelCount * 4) {
       throw new ImageHostError(
         "failed",
@@ -509,7 +515,6 @@ export function assemblePartMasks(
   const overlaps: PartOverlap[] = [];
   const duplicatePairs: PartOverlap[] = [];
   const inDuplicate = new Set<number>();
-  const duplicatePairSet = new Set<string>();
 
   for (let a = 0; a < rawParts.length; a++) {
     for (let b = a + 1; b < rawParts.length; b++) {
@@ -537,21 +542,44 @@ export function assemblePartMasks(
         duplicatePairs.push(overlap);
         inDuplicate.add(a);
         inDuplicate.add(b);
-        duplicatePairSet.add(pairKey(a, b));
       }
     }
   }
 
-  const indexByExactName = new Map<string, number>();
   const indexByLowerName = new Map<string, number>();
   rawParts.forEach((part, idx) => {
-    indexByExactName.set(part.name, idx);
-    const lower = part.name.toLowerCase();
-    if (!indexByLowerName.has(lower)) {
-      indexByLowerName.set(lower, idx);
-    }
+    indexByLowerName.set(part.name.toLowerCase(), idx);
   });
 
+  // Pass 1: compute duplicate, mostly-shared, and points-missed for every part
+  const baseReasons: PartUnclearReason[][] = rawParts.map((_, idx) => {
+    const claimedArea = claimedAreas[idx]!;
+    if (claimedArea === 0) return [];
+    const exclusiveArea = exclusiveAreas[idx]!;
+    const claimed = claimedMasks[idx]!;
+    const reasons: PartUnclearReason[] = [];
+    if (inDuplicate.has(idx)) {
+      reasons.push("duplicate");
+    }
+    if (exclusiveArea * 2 < claimedArea) {
+      reasons.push("mostly-shared");
+    }
+    const { positivePoints, negativePoints } = normalizedPoints[idx]!;
+    if (positivePoints !== undefined) {
+      const hitPositive = positivePoints.some(
+        (pt) => claimed[pt.y * size.width + pt.x] === 255,
+      );
+      const hitNegative = (negativePoints ?? []).some(
+        (pt) => claimed[pt.y * size.width + pt.x] === 255,
+      );
+      if (!hitPositive || hitNegative) {
+        reasons.push("points-missed");
+      }
+    }
+    return reasons;
+  });
+
+  // Pass 2: check sides for parts without points using only reliable, non-scrap counterparts
   const parts: PartMaskReport[] = rawParts.map((part, idx) => {
     const claimedArea = claimedAreas[idx]!;
     const exclusiveArea = exclusiveAreas[idx]!;
@@ -569,47 +597,42 @@ export function assemblePartMasks(
       };
     }
 
-    const reasons: PartUnclearReason[] = [];
-    if (inDuplicate.has(idx)) {
-      reasons.push("duplicate");
-    }
-    if (exclusiveArea * 2 < claimedArea) {
-      reasons.push("mostly-shared");
-    }
-
-    const { positivePoints, negativePoints } = normalizedPoints[idx]!;
-    if (positivePoints !== undefined) {
-      const hitPositive = positivePoints.some(
-        (pt) => claimed[pt.y * size.width + pt.x] === 255,
-      );
-      const hitNegative = (negativePoints ?? []).some(
-        (pt) => claimed[pt.y * size.width + pt.x] === 255,
-      );
-      if (!hitPositive || hitNegative) {
-        reasons.push("points-missed");
-      }
-    } else {
+    const reasons: PartUnclearReason[] = [...baseReasons[idx]!];
+    const { positivePoints } = normalizedPoints[idx]!;
+    if (positivePoints === undefined) {
       const parsedSide = parsePartSide(part.name);
       if (parsedSide !== undefined) {
-        const counterpartIdx =
-          indexByExactName.get(parsedSide.counterpartExact) ??
-          indexByLowerName.get(parsedSide.counterpartLower);
-        const hasUsableCounterpart =
-          counterpartIdx !== undefined &&
-          counterpartIdx !== idx &&
-          claimedAreas[counterpartIdx]! > 0 &&
-          !duplicatePairSet.has(pairKey(idx, counterpartIdx));
-        if (!hasUsableCounterpart) {
+        if (parsedSide.kind === "ambiguous") {
           reasons.push("side-unconfirmed");
         } else {
-          const leftMeanX =
-            parsedSide.side === "left" ? meanXs[idx]! : meanXs[counterpartIdx]!;
-          const rightMeanX =
-            parsedSide.side === "right"
-              ? meanXs[idx]!
-              : meanXs[counterpartIdx]!;
-          if (!(leftMeanX < rightMeanX)) {
-            reasons.push("side-contradicted");
+          const counterpartIdx = indexByLowerName.get(
+            parsedSide.counterpartLower,
+          );
+          const counterpartArea =
+            counterpartIdx !== undefined ? claimedAreas[counterpartIdx]! : 0;
+          const counterpartReliable =
+            counterpartIdx !== undefined &&
+            counterpartIdx !== idx &&
+            counterpartArea > 0 &&
+            baseReasons[counterpartIdx]!.length === 0;
+          const minArea = Math.min(claimedArea, counterpartArea);
+          const maxArea = Math.max(claimedArea, counterpartArea);
+          const nonScrap =
+            maxArea > 0 && minArea / maxArea >= MIN_SIDE_COUNTERPART_AREA_RATIO;
+          if (!counterpartReliable || !nonScrap) {
+            reasons.push("side-unconfirmed");
+          } else {
+            const leftMeanX =
+              parsedSide.side === "left"
+                ? meanXs[idx]!
+                : meanXs[counterpartIdx]!;
+            const rightMeanX =
+              parsedSide.side === "right"
+                ? meanXs[idx]!
+                : meanXs[counterpartIdx]!;
+            if (!(leftMeanX < rightMeanX)) {
+              reasons.push("side-contradicted");
+            }
           }
         }
       }

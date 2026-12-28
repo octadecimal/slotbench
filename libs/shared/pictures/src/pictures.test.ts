@@ -4023,4 +4023,346 @@ describe("host integration and Desktop CLI against loopback double", () => {
       await dbl.close();
     }
   });
+
+  it("assemblePartMasks: tail mask as left-arm with missed point does not confirm right-arm", async () => {
+    const fixturesDir = join(import.meta.dirname, "fixtures");
+    const loadMask = async (name: string) => {
+      const { data, info } = await sharp(join(fixturesDir, name))
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      const out = new Uint8Array(info.width * info.height);
+      for (let i = 0; i < out.length; i++) out[i] = data[i * info.channels]!;
+      return { width: info.width, height: info.height, data: out };
+    };
+    const toRgba = (mask: Uint8Array) => {
+      const rgba = new Uint8Array(mask.length * 4);
+      for (let i = 0; i < mask.length; i++) {
+        rgba[i * 4] = mask[i]!;
+        rgba[i * 4 + 3] = 255;
+      }
+      return rgba;
+    };
+    const foxFg = await loadMask("fox-fg-alpha.webp");
+    const tailMask = await loadMask("fox-sam-tail.webp");
+    // Place a right-arm mask strictly to the right of tail so center order alone would look valid
+    const rightMask = new Uint8Array(foxFg.width * foxFg.height);
+    for (let y = 250; y < 380; y++) {
+      for (let x = 500; x < 620; x++) {
+        if (foxFg.data[y * foxFg.width + x]! > 15) {
+          rightMask[y * foxFg.width + x] = 255;
+        }
+      }
+    }
+    // Positive point at (0, 0) misses the tail mask
+    const assembled = assemblePartMasks(
+      [
+        {
+          name: "left-arm",
+          rgba: toRgba(tailMask.data),
+          positivePoints: [{ x: 0, y: 0 }],
+        },
+        { name: "right-arm", rgba: toRgba(rightMask) },
+      ],
+      { width: foxFg.width, height: foxFg.height },
+      foxFg.data,
+    );
+    expect(
+      assembled.parts.map((p) => ({
+        name: p.name,
+        state: p.state,
+        reasons: p.reasons,
+      })),
+    ).toEqual([
+      { name: "left-arm", state: "unclear", reasons: ["points-missed"] },
+      { name: "right-arm", state: "unclear", reasons: ["side-unconfirmed"] },
+    ]);
+  });
+
+  it("assemblePartMasks: counterpart duplicating a third part confirms nothing", () => {
+    const size = { width: 10, height: 4 };
+    const fg = new Uint8Array(size.width * size.height).fill(255);
+    const makeRect = (x0: number, x1: number) => {
+      const rgba = new Uint8Array(size.width * size.height * 4);
+      for (let y = 0; y < size.height; y++) {
+        for (let x = x0; x < x1; x++) {
+          const off = (y * size.width + x) * 4;
+          rgba[off] = 255;
+          rgba[off + 3] = 255;
+        }
+      }
+      return rgba;
+    };
+    const leftRegion = makeRect(0, 3);
+    const rightRegion = makeRect(7, 10);
+    const assembled = assemblePartMasks(
+      [
+        { name: "left-arm", rgba: leftRegion },
+        { name: "right-arm", rgba: rightRegion },
+        { name: "sleeve", rgba: rightRegion },
+      ],
+      size,
+      fg,
+    );
+    const byName = new Map(assembled.parts.map((p) => [p.name, p]));
+    expect(byName.get("left-arm")?.state).toBe("unclear");
+    expect(byName.get("left-arm")?.reasons).toEqual(["side-unconfirmed"]);
+    expect(byName.get("right-arm")?.state).toBe("unclear");
+    expect(byName.get("right-arm")?.reasons).toContain("duplicate");
+  });
+
+  it("buildFindPartsJob and assemblePartMasks reject case-insensitive duplicate names like Right-arm beside right-arm", async () => {
+    const { rgba } = await makePng(16, 16, [0, 0, 0, 255]);
+    await expect(
+      buildFindPartsJob({
+        picture: { width: 16, height: 16, data: rgba },
+        parts: [{ name: "Right-arm" }, { name: "right-arm" }],
+      }),
+    ).rejects.toMatchObject({ kind: "failed" });
+
+    expect(() =>
+      assemblePartMasks(
+        [
+          { name: "Right-arm", rgba },
+          { name: "right-arm", rgba },
+        ],
+        { width: 16, height: 16 },
+      ),
+    ).toThrow(/unique/i);
+  });
+
+  it("assemblePartMasks marks a name with more than one side word (left-arm-left) side-unconfirmed without points", () => {
+    const size = { width: 10, height: 4 };
+    const fg = new Uint8Array(size.width * size.height).fill(255);
+    const makeRect = (x0: number, x1: number) => {
+      const rgba = new Uint8Array(size.width * size.height * 4);
+      for (let y = 0; y < size.height; y++) {
+        for (let x = x0; x < x1; x++) {
+          const off = (y * size.width + x) * 4;
+          rgba[off] = 255;
+          rgba[off + 3] = 255;
+        }
+      }
+      return rgba;
+    };
+    const assembled = assemblePartMasks(
+      [
+        { name: "left-arm-left", rgba: makeRect(0, 3) },
+        { name: "right-arm-right", rgba: makeRect(7, 10) },
+      ],
+      size,
+      fg,
+    );
+    expect(
+      assembled.parts.map((p) => ({
+        name: p.name,
+        state: p.state,
+        reasons: p.reasons,
+      })),
+    ).toEqual([
+      {
+        name: "left-arm-left",
+        state: "unclear",
+        reasons: ["side-unconfirmed"],
+      },
+      {
+        name: "right-arm-right",
+        state: "unclear",
+        reasons: ["side-unconfirmed"],
+      },
+    ]);
+  });
+
+  it("assemblePartMasks: a one-pixel scrap confirms neither side (side-unconfirmed)", () => {
+    const size = { width: 10, height: 4 };
+    const fg = new Uint8Array(size.width * size.height).fill(255);
+    const scrap = new Uint8Array(size.width * size.height * 4);
+    scrap[0] = 255;
+    scrap[3] = 255; // 1 pixel at (0, 0)
+    const bigRight = new Uint8Array(size.width * size.height * 4);
+    for (let y = 0; y < 4; y++) {
+      for (let x = 5; x < 10; x++) {
+        const off = (y * size.width + x) * 4;
+        bigRight[off] = 255;
+        bigRight[off + 3] = 255; // 20 pixels (ratio 1/20 = 0.05 < 0.1)
+      }
+    }
+    const assembled = assemblePartMasks(
+      [
+        { name: "left-arm", rgba: scrap },
+        { name: "right-arm", rgba: bigRight },
+      ],
+      size,
+      fg,
+    );
+    expect(
+      assembled.parts.map((p) => ({
+        name: p.name,
+        state: p.state,
+        reasons: p.reasons,
+      })),
+    ).toEqual([
+      { name: "left-arm", state: "unclear", reasons: ["side-unconfirmed"] },
+      { name: "right-arm", state: "unclear", reasons: ["side-unconfirmed"] },
+    ]);
+  });
+
+  it("CLI rejects --points as the last argument, empty flag values, or another flag as value before submitting anything", async () => {
+    const w = 16;
+    const h = 16;
+    const scratch = mkdtempSync(join(tmpdir(), "pictures-cli-flags-"));
+    cleanupDirs.push(scratch);
+    const inputPng = join(scratch, "in.png");
+    const fgPng = join(scratch, "fg.png");
+    await sharp((await makePng(w, h, [120, 80, 40, 255])).png).toFile(inputPng);
+    await sharp((await makePng(w, h, [255, 255, 255, 255])).png).toFile(fgPng);
+
+    const dbl = await startComfyDouble({ outputSize: { width: w, height: h } });
+    try {
+      const badArgvs: readonly (readonly string[])[] = [
+        [
+          "find-parts",
+          "--input",
+          inputPng,
+          "--foreground",
+          fgPng,
+          "--out",
+          join(scratch, "out-last"),
+          "--host",
+          dbl.origin,
+          "--points",
+        ],
+        [
+          "find-parts",
+          "--input",
+          inputPng,
+          "--foreground",
+          fgPng,
+          "--points",
+          "",
+          "--out",
+          join(scratch, "out-empty"),
+          "--host",
+          dbl.origin,
+        ],
+        [
+          "find-parts",
+          "--input",
+          inputPng,
+          "--foreground",
+          fgPng,
+          "--points",
+          "--out",
+          join(scratch, "out-flagval"),
+          "--host",
+          dbl.origin,
+        ],
+        ["coin", "--out", "--host", dbl.origin],
+      ];
+      for (const argv of badArgvs) {
+        await expect(
+          runPicturesCli(argv, AbortSignal.timeout(10_000)),
+        ).rejects.toThrow(/flag|value/i);
+      }
+      expect(dbl.getUploadCount()).toBe(0);
+      expect(dbl.getPromptCount()).toBe(0);
+    } finally {
+      await dbl.close();
+    }
+  });
+
+  it("find-parts CLI carries a fractional missed point (rounding vs flooring) all the way into returned result and report.json", async () => {
+    const w = 16;
+    const h = 16;
+    const makeSideMaskPng = async (x0: number, x1: number) => {
+      const rgba = new Uint8Array(w * h * 4);
+      for (let y = 0; y < h; y++) {
+        for (let x = x0; x < x1; x++) {
+          const off = (y * w + x) * 4;
+          rgba[off] = 255;
+          rgba[off + 1] = 255;
+          rgba[off + 2] = 255;
+          rgba[off + 3] = 255;
+        }
+      }
+      return new Uint8Array(
+        await sharp(rgba, { raw: { width: w, height: h, channels: 4 } })
+          .png()
+          .toBuffer(),
+      );
+    };
+    // leftMask covers x = 0..3 only; x = 3.6 rounds to 4 (MISS) whereas flooring to 3 would HIT
+    const leftMask = await makeSideMaskPng(0, 4);
+    const rightMask = await makeSideMaskPng(10, 16);
+
+    const scratch = mkdtempSync(join(tmpdir(), "pictures-cli-frac-"));
+    cleanupDirs.push(scratch);
+    const inputPng = join(scratch, "in.png");
+    const fgPng = join(scratch, "fg.png");
+    await sharp((await makePng(w, h, [120, 80, 40, 255])).png).toFile(inputPng);
+    await sharp((await makePng(w, h, [255, 255, 255, 255])).png).toFile(fgPng);
+
+    const pointsFile = join(scratch, "points-frac.json");
+    writeFileSync(
+      pointsFile,
+      JSON.stringify({
+        "left-arm": { positive: [{ x: 3.6, y: 8 }] },
+      }),
+    );
+
+    const dbl = await startComfyDouble({
+      outputSize: { width: w, height: h },
+      partsByPrompt: new Map([["arm on the right of the image", rightMask]]),
+      partsByPositiveCoords: new Map([
+        ['[{"x":4,"y":8}]', leftMask],
+        ['[{"x":3,"y":8}]', leftMask],
+      ]),
+    });
+    try {
+      const outDir = join(scratch, "out-frac");
+      const report = await runPicturesCli(
+        [
+          "find-parts",
+          "--input",
+          inputPng,
+          "--foreground",
+          fgPng,
+          "--parts",
+          "left-arm,right-arm",
+          "--points",
+          pointsFile,
+          "--out",
+          outDir,
+          "--host",
+          dbl.origin,
+        ],
+        AbortSignal.timeout(10_000),
+      );
+      const expectedParts = [
+        { name: "left-arm", state: "unclear", reasons: ["points-missed"] },
+        { name: "right-arm", state: "unclear", reasons: ["side-unconfirmed"] },
+      ];
+      expect(
+        report.parts?.map((p) => ({
+          name: p.name,
+          state: p.state,
+          reasons: p.reasons,
+        })),
+      ).toEqual(expectedParts);
+
+      const written = z
+        .object({
+          parts: z.array(
+            z.object({
+              name: z.string(),
+              state: z.string(),
+              reasons: z.array(z.string()),
+            }),
+          ),
+        })
+        .parse(JSON.parse(readFileSync(join(outDir, "report.json"), "utf8")));
+      expect(written.parts).toEqual(expectedParts);
+    } finally {
+      await dbl.close();
+    }
+  });
 });

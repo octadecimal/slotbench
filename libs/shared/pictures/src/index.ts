@@ -23,6 +23,7 @@ export {
   FIND_PARTS_MODEL,
   findParts,
   findPartsRequirements,
+  MIN_SIDE_COUNTERPART_AREA_RATIO,
   PART_SIDE_CONVENTION,
   parseFindPartsResult,
   type FindPartsAssembly,
