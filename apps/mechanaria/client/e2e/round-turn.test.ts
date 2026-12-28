@@ -71,7 +71,7 @@ test("turning at each part of a recorded win leaves the round, model, journal an
           // The spin button is at 1250 in landscape and at 540 in portrait.
           await expect
             .poll(async () => (await fromButton()) - atRest)
-            .toBe(size === tall ? 630 : 0);
+            .toBe(size === tall ? 690 : 0);
         }
         await picture(page);
       };

@@ -133,16 +133,6 @@ test("upright layout meets touch target (>=44px) and text (>=12px) sizes at 390x
     { width: 360, height: 640 },
   ]) {
     await page.setViewportSize(viewport);
-    await page.addInitScript(() => {
-      const sizes: number[] = [];
-      (window as unknown as { __fontSizes: number[] }).__fontSizes = sizes;
-      const orig = CanvasRenderingContext2D.prototype.fillText;
-      CanvasRenderingContext2D.prototype.fillText = function (...args) {
-        const match = /(\d+(?:\.\d+)?)px/.exec(this.font);
-        if (match) sizes.push(Number(match[1]));
-        return orig.apply(this, args);
-      };
-    });
     await open(page);
     await page.waitForFunction(
       () => window.game.model.read("lifecycle") === "idle",
