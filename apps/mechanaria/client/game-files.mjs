@@ -88,12 +88,16 @@ export async function gameFiles({ folder, preview }) {
       );
     },
     transformIndexHtml(_html, { path }) {
-      if (
-        !opened ||
-        !path.endsWith("/workbench.html") ||
-        path.startsWith("/e2e/")
-      )
-        return;
+      if (!opened || path.startsWith("/e2e/")) return;
+      if (!path.endsWith("/workbench.html")) {
+        return [
+          {
+            tag: "meta",
+            attrs: { name: "mechanaria-game", content: opened.fingerprint },
+            injectTo: "head",
+          },
+        ];
+      }
       return [
         {
           tag: "script",

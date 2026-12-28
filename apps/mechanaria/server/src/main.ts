@@ -36,10 +36,11 @@ try {
     throw new Error(`--pause-after is one of ${pausableSteps.join(", ")}.`);
   }
 
-  const { game, math } = await openServerGame(values.game);
+  const { game, math, fingerprint } = await openServerGame(values.game);
   const server = await startServer({
     game,
     math,
+    fingerprint,
     data,
     port,
     ...(values.host !== undefined && { host: values.host }),

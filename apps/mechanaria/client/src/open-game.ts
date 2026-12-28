@@ -2,6 +2,7 @@ import { mustPass } from "mechanaria-engine-core/contract";
 import { engineFields } from "mechanaria-engine-core/engine";
 import { buildGraph } from "mechanaria-engine-core/graph";
 import { createEngine } from "mechanaria-engine-core/walk";
+import { checkGameFingerprint } from "mechanaria-engine-core/wire";
 import { createNetwork } from "mechanaria-engine-frontend/systems/network";
 import { checkFrontend } from "./check-frontend.ts";
 import type { PageGame } from "./game-files.ts";
@@ -31,9 +32,18 @@ export async function openGame(
   const line = page.querySelector<HTMLElement>('[role="status"]');
   if (!line) throw new Error("The page has no status line.");
   let files;
+  let fingerprint;
   try {
     files = await loading;
     mustRun(files);
+    ({ fingerprint } = mustPass(
+      "The game's fingerprint",
+      checkGameFingerprint({
+        fingerprint: page.querySelector<HTMLMetaElement>(
+          'meta[name="mechanaria-game"]',
+        )?.content,
+      }),
+    ));
   } catch (error) {
     showFailure(page, error);
     throw error;
@@ -51,6 +61,15 @@ export async function openGame(
     clock: clock.system,
     storage: () => sessionStorage,
     report,
+    game: {
+      fingerprint,
+      base: page.baseURI,
+      failed(error) {
+        input.stop();
+        line.textContent = "";
+        showFailure(page, error);
+      },
+    },
   });
   const graph = mustPass(
     "The frontend of the game",
