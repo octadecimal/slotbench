@@ -37,6 +37,7 @@ type CasesResponse = {
 };
 
 type Draft = {
+  none: boolean;
   keptSlots: string[];
   baseRevision: number;
 };
@@ -57,6 +58,7 @@ type Tab2Pair = {
 };
 
 const DraftSchema = z.object({
+  none: z.boolean().default(false),
   keptSlots: z.array(z.string()),
   baseRevision: z.number().int().min(0),
 });
@@ -69,6 +71,9 @@ const SavedAnswerSchema = z.object({
   updatedAt: z.string(),
 });
 
+const DRAFT_PREFIX = "judge-draft:";
+const drafts = new Map<string, Draft>();
+
 let casesData: CasesResponse | null = null;
 let currentRoundIndex = 0;
 let currentIndex = 0;
@@ -79,37 +84,55 @@ let rafId: number | null = null;
 let activePlayers: ActivePlayer[] = [];
 let tab2Loaded = false;
 let saving = false;
-let pendingRetryKind: "next" | "none" | "finish" | null = null;
-let unsavedNoneItemId: string | null = null;
+let pendingRetryKind: "save" | "finish" | null = null;
 let renderCaseSeq = 0;
+let storageWarned = false;
 
-function draftKey(itemId: string): string {
-  return `judge-draft:${itemId}`;
-}
-
-function loadDraft(itemId: string): Draft | null {
-  try {
-    const raw = localStorage.getItem(draftKey(itemId));
-    if (!raw) return null;
-    return DraftSchema.parse(JSON.parse(raw));
-  } catch {
-    return null;
+function showStorageWarningOnce() {
+  if (storageWarned) return;
+  storageWarned = true;
+  const elWarn = document.getElementById("storage-warning");
+  if (elWarn) {
+    elWarn.textContent =
+      "Drafts can't be kept in this browser. Don't reload before an answer is saved.";
+    elWarn.style.display = "block";
   }
 }
 
-function saveDraft(itemId: string, draft: Draft) {
+function loadDraftsFromStorageOnce() {
   try {
-    localStorage.setItem(draftKey(itemId), JSON.stringify(draft));
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k || !k.startsWith(DRAFT_PREFIX)) continue;
+      const itemId = k.slice(DRAFT_PREFIX.length);
+      const raw = localStorage.getItem(k);
+      if (!raw) continue;
+      try {
+        drafts.set(itemId, DraftSchema.parse(JSON.parse(raw)));
+      } catch {
+        // ignore malformed draft
+      }
+    }
   } catch {
-    // ignore storage quota errors
+    showStorageWarningOnce();
+  }
+}
+
+function setDraft(itemId: string, draft: Draft) {
+  drafts.set(itemId, draft);
+  try {
+    localStorage.setItem(`${DRAFT_PREFIX}${itemId}`, JSON.stringify(draft));
+  } catch {
+    showStorageWarningOnce();
   }
 }
 
 function clearDraft(itemId: string) {
+  drafts.delete(itemId);
   try {
-    localStorage.removeItem(draftKey(itemId));
+    localStorage.removeItem(`${DRAFT_PREFIX}${itemId}`);
   } catch {
-    // ignore
+    showStorageWarningOnce();
   }
 }
 
@@ -118,7 +141,7 @@ function isJudged(ans: SavedAnswer | undefined): boolean {
 }
 
 function isItemDone(itemId: string): boolean {
-  if (loadDraft(itemId) !== null) return false;
+  if (drafts.has(itemId)) return false;
   return isJudged(casesData?.answers[itemId]);
 }
 
@@ -260,14 +283,11 @@ function effectiveChoice(itemId: string): {
   none: boolean;
   isDraft: boolean;
 } {
-  if (unsavedNoneItemId === itemId) {
-    return { keptSlots: [], none: true, isDraft: false };
-  }
-  const draft = loadDraft(itemId);
+  const draft = drafts.get(itemId);
   if (draft) {
     return {
       keptSlots: [...draft.keptSlots],
-      none: false,
+      none: draft.none,
       isDraft: true,
     };
   }
@@ -306,8 +326,10 @@ function renderCurrentCaseControls() {
   }
   const nextBtn = document.getElementById("btn-next");
   if (nextBtn) {
-    nextBtn.style.display =
-      !choice.none && choice.keptSlots.length > 0 ? "block" : "none";
+    const showNext =
+      (!choice.none && choice.keptSlots.length > 0) ||
+      (choice.none && choice.isDraft);
+    nextBtn.style.display = showNext ? "block" : "none";
   }
   const noneBtn = document.getElementById("btn-none");
   if (noneBtn) {
@@ -366,7 +388,6 @@ async function renderCase(index: number) {
   showPanel("judge");
   showSaveError(null);
   pendingRetryKind = null;
-  unsavedNoneItemId = null;
   currentIndex = Math.max(0, Math.min(index, items.length - 1));
   const item = items[currentIndex]!;
   destroyActivePlayers();
@@ -396,31 +417,30 @@ async function renderCase(index: number) {
       const btn = el("button", "keep-btn", `Keep ${v.slotId}`);
       btn.type = "button";
       btn.dataset.slot = v.slotId;
+      btn.disabled = saving;
       btn.addEventListener("click", () => {
         if (saving) return;
-        unsavedNoneItemId = null;
         const prev = effectiveChoice(item.itemId);
         const currentKept = !prev.none ? [...prev.keptSlots] : [];
         const nextKept = currentKept.includes(v.slotId)
           ? currentKept.filter((s) => s !== v.slotId)
           : [...currentKept, v.slotId];
+        const baseRevision =
+          drafts.get(item.itemId)?.baseRevision ??
+          casesData?.answers[item.itemId]?.revision ??
+          0;
         if (nextKept.length === 0) {
-          const hasSaved = isJudged(casesData?.answers[item.itemId]);
-          if (hasSaved) {
-            const baseRevision =
-              loadDraft(item.itemId)?.baseRevision ??
-              casesData?.answers[item.itemId]?.revision ??
-              0;
-            saveDraft(item.itemId, { keptSlots: [], baseRevision });
+          if (isJudged(casesData?.answers[item.itemId])) {
+            setDraft(item.itemId, { none: false, keptSlots: [], baseRevision });
           } else {
             clearDraft(item.itemId);
           }
         } else {
-          const baseRevision =
-            loadDraft(item.itemId)?.baseRevision ??
-            casesData?.answers[item.itemId]?.revision ??
-            0;
-          saveDraft(item.itemId, { keptSlots: nextKept, baseRevision });
+          setDraft(item.itemId, {
+            none: false,
+            keptSlots: nextKept,
+            baseRevision,
+          });
         }
         renderCurrentCaseControls();
       });
@@ -477,9 +497,9 @@ async function renderCase(index: number) {
 }
 
 async function tryFinishRound() {
-  if (!casesData) return;
+  if (!casesData || saving) return;
   const items = currentRoundItems();
-  const firstDraft = items.findIndex((it) => loadDraft(it.itemId) !== null);
+  const firstDraft = items.findIndex((it) => drafts.has(it.itemId));
   if (firstDraft >= 0) {
     await renderCase(firstDraft);
     return;
@@ -491,6 +511,7 @@ async function tryFinishRound() {
       signal: AbortSignal.timeout(10_000),
     });
     if (!freshRes.ok) {
+      setLocked(false);
       pendingRetryKind = "finish";
       showSaveError("Could not check. Try again", true);
       return;
@@ -502,6 +523,7 @@ async function tryFinishRound() {
       })
       .parse(await freshRes.json());
     casesData.answers = fresh.answers;
+    setLocked(false);
     const firstMissing = items.findIndex((it) => !isItemDone(it.itemId));
     if (firstMissing >= 0) {
       await renderCase(firstMissing);
@@ -511,35 +533,26 @@ async function tryFinishRound() {
     showSaveError(null);
     renderDoneScreen();
   } catch {
+    setLocked(false);
     pendingRetryKind = "finish";
     showSaveError("Could not check. Try again", true);
-  } finally {
-    setLocked(false);
   }
 }
 
-async function saveCurrentAndAdvance(mode: "next" | "none") {
+async function saveCurrentDraft() {
   if (!casesData || saving) return;
   const items = currentRoundItems();
   const item = items[currentIndex];
   if (!item) return;
 
-  const draft = loadDraft(item.itemId);
-  const keptSlots =
-    mode === "none"
-      ? []
-      : (draft?.keptSlots ?? effectiveChoice(item.itemId).keptSlots);
-  const none = mode === "none";
+  const draft = drafts.get(item.itemId);
+  const choice = draft ?? effectiveChoice(item.itemId);
+  const none = choice.none;
+  const keptSlots = none ? [] : choice.keptSlots;
   if (!none && keptSlots.length === 0) return;
 
   const expectedRevision =
     draft?.baseRevision ?? casesData.answers[item.itemId]?.revision ?? 0;
-
-  if (none) {
-    clearDraft(item.itemId);
-    unsavedNoneItemId = item.itemId;
-    renderCurrentCaseControls();
-  }
 
   setLocked(true);
   try {
@@ -567,7 +580,7 @@ async function saveCurrentAndAdvance(mode: "next" | "none") {
         delete casesData.answers[item.itemId];
       }
       clearDraft(item.itemId);
-      unsavedNoneItemId = null;
+      setLocked(false);
       pendingRetryKind = null;
       showSaveError(
         "Saved from another window — showing the latest answer.",
@@ -577,14 +590,14 @@ async function saveCurrentAndAdvance(mode: "next" | "none") {
       return;
     }
     if (!res.ok) {
-      pendingRetryKind = mode;
+      setLocked(false);
+      pendingRetryKind = "save";
       showSaveError("Could not save. Try again", true);
       return;
     }
     const saved = SavedAnswerSchema.parse(await res.json());
     casesData.answers[item.itemId] = saved;
     clearDraft(item.itemId);
-    unsavedNoneItemId = null;
     pendingRetryKind = null;
     showSaveError(null);
     setLocked(false);
@@ -603,10 +616,9 @@ async function saveCurrentAndAdvance(mode: "next" | "none") {
       }
     }
   } catch {
-    pendingRetryKind = mode;
+    setLocked(false);
+    pendingRetryKind = "save";
     showSaveError("Could not save. Try again", true);
-  } finally {
-    if (saving) setLocked(false);
   }
 }
 
@@ -649,6 +661,7 @@ async function loadTab2() {
 
     const dotsLayer = el("div", "joint-dots");
     let selectedJointIdx = 0;
+    let cardSaving = false;
     const select = el("select", "joint-select");
     subj.markedJoints.forEach((j, idx) => {
       const opt = el("option", undefined, `${j.name} (${j.x}, ${j.y})`);
@@ -675,6 +688,7 @@ async function loadTab2() {
     renderDots();
 
     wrap.addEventListener("click", (ev) => {
+      if (cardSaving) return;
       const rect = wrap.getBoundingClientRect();
       const x = Math.round(((ev.clientX - rect.left) / rect.width) * 768);
       const y = Math.round(((ev.clientY - rect.top) / rect.height) * 768);
@@ -685,6 +699,8 @@ async function loadTab2() {
       const opt = select.options[selectedJointIdx];
       if (opt) opt.textContent = `${j.name} (${j.x}, ${j.y})`;
       renderDots();
+      cardSaving = true;
+      select.disabled = true;
       statusMsg.textContent = "Saving…";
       void (async () => {
         try {
@@ -703,6 +719,9 @@ async function loadTab2() {
           }
         } catch {
           statusMsg.textContent = "Could not reach server to save";
+        } finally {
+          cardSaving = false;
+          select.disabled = false;
         }
       })();
     });
@@ -743,11 +762,16 @@ async function loadTab2() {
     const saveBtn = el("button", "nav-btn", "Save list");
     saveBtn.type = "button";
     const statusMsg = el("div", "progress");
+    textarea.addEventListener("input", () => {
+      statusMsg.textContent = "";
+    });
     saveBtn.addEventListener("click", () => {
+      if (saveBtn.disabled) return;
       const listedChanges = textarea.value
         .split(/\r?\n/)
         .map((s) => s.trim())
         .filter(Boolean);
+      saveBtn.disabled = true;
       statusMsg.textContent = "Saving…";
       void (async () => {
         try {
@@ -763,6 +787,8 @@ async function loadTab2() {
           }
         } catch {
           statusMsg.textContent = "Could not reach server to save";
+        } finally {
+          saveBtn.disabled = false;
         }
       })();
     });
@@ -775,6 +801,7 @@ async function loadTab2() {
 }
 
 async function init() {
+  loadDraftsFromStorageOnce();
   const res = await fetch("/api/cases");
   casesData = z
     .object({
@@ -815,11 +842,20 @@ async function init() {
   });
 
   document.getElementById("btn-none")?.addEventListener("click", () => {
-    void saveCurrentAndAdvance("none");
+    if (!casesData || saving) return;
+    const item = currentRoundItems()[currentIndex];
+    if (!item) return;
+    const baseRevision =
+      drafts.get(item.itemId)?.baseRevision ??
+      casesData.answers[item.itemId]?.revision ??
+      0;
+    setDraft(item.itemId, { none: true, keptSlots: [], baseRevision });
+    renderCurrentCaseControls();
+    void saveCurrentDraft();
   });
 
   document.getElementById("btn-next")?.addEventListener("click", () => {
-    void saveCurrentAndAdvance("next");
+    void saveCurrentDraft();
   });
 
   document.getElementById("btn-retry-save")?.addEventListener("click", () => {
@@ -828,14 +864,7 @@ async function init() {
       void tryFinishRound();
       return;
     }
-    const item = currentRoundItems()[currentIndex];
-    if (!item) return;
-    const draft = loadDraft(item.itemId);
-    if (draft && draft.keptSlots.length > 0) {
-      void saveCurrentAndAdvance("next");
-    } else {
-      void saveCurrentAndAdvance("none");
-    }
+    void saveCurrentDraft();
   });
 
   document.getElementById("btn-round-1")?.addEventListener("click", () => {
@@ -914,7 +943,7 @@ async function init() {
     estEl.textContent = `About ${estMins} minutes (${items.length} items).`;
   }
 
-  const hasAnyDraft = items.some((it) => loadDraft(it.itemId) !== null);
+  const hasAnyDraft = items.some((it) => drafts.has(it.itemId));
   if (answeredInRound === 0 && !hasAnyDraft) {
     showPanel("start");
   } else if (answeredInRound >= items.length) {

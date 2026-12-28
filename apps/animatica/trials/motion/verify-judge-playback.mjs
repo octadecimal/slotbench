@@ -163,9 +163,175 @@ try {
       throw new Error("Clips stood still after fast tapping None!");
     }
 
+    // f10-review-6 test 1: Storage blocked -> Keep A works, Next saves it, #storage-warning shows
+    {
+      rmSync(join(rehearsalState, "judge-answers.json"), { force: true });
+      rmSync(join(rehearsalState, "judge-answers.json.bak"), { force: true });
+      const ctxS = await browser.newContext({
+        viewport: { width: 1280, height: 900 },
+      });
+      const pS = await ctxS.newPage();
+      await pS.addInitScript(() => {
+        Object.defineProperty(Storage.prototype, "setItem", {
+          value: () => {
+            throw new Error("QuotaExceededError");
+          },
+        });
+      });
+      await pS.goto(url, { waitUntil: "networkidle" });
+      await pS.click("#btn-start");
+      await pS.click('button[data-slot="A"]');
+      if (!(await pS.isVisible("#storage-warning"))) {
+        throw new Error(
+          "Expected #storage-warning when localStorage is blocked",
+        );
+      }
+      await pS.click("#btn-next");
+      await pS.waitForFunction(
+        () =>
+          !document
+            .getElementById("progress-line")
+            ?.textContent?.startsWith("1 of 28"),
+      );
+      await ctxS.close();
+    }
+
+    // f10-review-6 test 2: Finished item saved as A -> tap None (held back), reload -> shows None & "Not saved yet"
+    {
+      await ctx1.close();
+      await ctx2.close();
+      rmSync(join(rehearsalState, "judge-answers.json"), { force: true });
+      rmSync(join(rehearsalState, "judge-answers.json.bak"), { force: true });
+      const ctxN = await browser.newContext({
+        viewport: { width: 1280, height: 900 },
+      });
+      const pN = await ctxN.newPage();
+      let holdSave = false;
+      await pN.route("**/api/judge", async (route) => {
+        if (holdSave) {
+          await route.abort();
+          return;
+        }
+        await route.continue();
+      });
+      await pN.goto(url, { waitUntil: "networkidle" });
+      await pN.click("#btn-start");
+      await pN.click('button[data-slot="A"]');
+      await pN.click("#btn-next");
+      await pN.waitForFunction(() =>
+        document
+          .getElementById("progress-line")
+          ?.textContent?.startsWith("2 of 28"),
+      );
+      await pN.click("#btn-prev");
+      await pN.waitForFunction(() =>
+        document
+          .getElementById("progress-line")
+          ?.textContent?.startsWith("1 of 28"),
+      );
+      holdSave = true;
+      await pN.click("#btn-none");
+      await pN.waitForSelector("#save-error", { state: "visible" });
+      await pN.reload({ waitUntil: "networkidle" });
+      if (!(await pN.isVisible("#draft-badge"))) {
+        throw new Error("Expected Not saved yet after reload with None draft");
+      }
+      if ((await pN.getAttribute("#btn-none", "aria-pressed")) !== "true") {
+        throw new Error("Expected None selected after reload with None draft");
+      }
+      await ctxN.close();
+    }
+
+    // f10-review-6 test 3: Hold back picture of item 2, tap None, hold back save, release picture -> controls stay locked until save answers
+    {
+      rmSync(join(rehearsalState, "judge-answers.json"), { force: true });
+      rmSync(join(rehearsalState, "judge-answers.json.bak"), { force: true });
+      const ctxL = await browser.newContext({
+        viewport: { width: 1280, height: 900 },
+      });
+      const pL = await ctxL.newPage();
+      let releasePic = null;
+      let releaseSave = null;
+      let holdPic = false;
+      await pL.route("**/assets/**", async (route) => {
+        if (holdPic) {
+          await new Promise((r) => {
+            releasePic = r;
+          });
+        }
+        await route.continue();
+      });
+      await pL.route("**/api/judge", async (route) => {
+        if (releaseSave === null) {
+          await new Promise((r) => {
+            releaseSave = r;
+          });
+        }
+        await route.continue();
+      });
+      await pL.goto(url, { waitUntil: "networkidle" });
+      await pL.click("#btn-start");
+      await pL.click("#btn-none");
+      releaseSave?.();
+      releaseSave = null;
+      await pL.waitForFunction(() =>
+        document
+          .getElementById("progress-line")
+          ?.textContent?.startsWith("2 of 28"),
+      );
+      holdPic = true;
+      await pL.click("#btn-none");
+      await pL.waitForSelector("#saving-status", { state: "visible" });
+      releasePic?.();
+      await pL.waitForTimeout(250);
+      if (!(await pL.isDisabled("#btn-none"))) {
+        throw new Error(
+          "Controls unlocked early when late renderCase finished!",
+        );
+      }
+      releaseSave?.();
+      await pL.waitForFunction(() =>
+        document
+          .getElementById("progress-line")
+          ?.textContent?.startsWith("3 of 28"),
+      );
+      await ctxL.close();
+    }
+
+    // f10-review-6 test 4: Two pages of ONE browser context on one item: A in first, B in second -> Next in first saves A, Next in second shows 409
+    {
+      rmSync(join(rehearsalState, "judge-answers.json"), { force: true });
+      rmSync(join(rehearsalState, "judge-answers.json.bak"), { force: true });
+      const sharedCtx = await browser.newContext({
+        viewport: { width: 1280, height: 900 },
+      });
+      const t1 = await sharedCtx.newPage();
+      const t2 = await sharedCtx.newPage();
+      await t1.goto(url, { waitUntil: "networkidle" });
+      await t2.goto(url, { waitUntil: "networkidle" });
+      await t1.click("#btn-start");
+      await t2.click("#btn-start");
+      await t1.click('button[data-slot="A"]');
+      await t2.click('button[data-slot="B"]');
+      await t1.click("#btn-next");
+      await t1.waitForFunction(() =>
+        document
+          .getElementById("progress-line")
+          ?.textContent?.startsWith("2 of 28"),
+      );
+      if (readAnswersFile()["r1-item-01"]?.keptSlots.join(",") !== "A") {
+        throw new Error("Expected tab 1 to save A only");
+      }
+      await t2.click("#btn-next");
+      await t2.waitForSelector("#save-error", { state: "visible" });
+      const t2Msg = await t2.textContent("#save-error-text");
+      if (!t2Msg?.includes("Saved from another window")) {
+        throw new Error(`Expected 409 on tab 2, got: ${t2Msg}`);
+      }
+      await sharedCtx.close();
+    }
+
     // Reset rehearsal answers for remaining checks
-    await ctx1.close();
-    await ctx2.close();
     rmSync(join(rehearsalState, "judge-answers.json"), { force: true });
     rmSync(join(rehearsalState, "judge-answers.json.bak"), { force: true });
   }

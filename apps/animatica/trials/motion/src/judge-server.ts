@@ -1062,6 +1062,7 @@ const INDEX_HTML = `<!doctype html>
 
       <p class="judge-hint">Which would you keep after a small adjustment? Tap all that fit.</p>
 
+      <div id="storage-warning" class="notice" style="display:none;"></div>
       <div id="saving-status" class="notice" style="display:none;background:#e8f1ff;border-color:#9ec5fe;color:#0b49ad;">Saving…</div>
       <div id="draft-badge" class="notice" style="display:none;">Not saved yet</div>
       <div id="save-error" class="notice" style="display:none;background:#fef3f2;border-color:#fecdca;color:#b42318;">
