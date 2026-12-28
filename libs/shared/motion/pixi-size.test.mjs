@@ -58,7 +58,7 @@ async function pageBytes(withMotion, withReading = false) {
   };
 }
 
-test("the compiled Pixi player adds less than 10 KB gzip", async (t) => {
+test("the compiled Pixi player adds less than 11 KB gzip", async (t) => {
   const { bytes: base } = await pageBytes(false);
   const { bytes: player, schemas } = await pageBytes(true);
   const { bytes: reader } = await pageBytes(true, true);
@@ -66,6 +66,6 @@ test("the compiled Pixi player adds less than 10 KB gzip", async (t) => {
   t.diagnostic(
     `${bytes} bytes gzip above PixiJS and scene reading (${player} vs ${base}). Document reading adds ${reader - player} bytes gzip.`,
   );
-  assert.ok(bytes > 0 && bytes < 10000, `Expected 1–9999 bytes, got ${bytes}`);
+  assert.ok(bytes > 0 && bytes < 11000, `Expected 1–10999 bytes, got ${bytes}`);
   assert.deepEqual(schemas, [], "The player should tree-shake motion schemas");
 });

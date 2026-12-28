@@ -155,3 +155,38 @@ test("keeps order and scene pixels in a transformed group without half-sheet ble
   expect(result.orange).toBeGreaterThan(50);
   expect(result.yellow).toBe(0);
 });
+
+test("picks the rig for the shown picture across layouts and rests when none matches", async ({
+  page,
+}) => {
+  const result = await page.evaluate(() =>
+    window.motionProbe.layoutAndRigChoice(),
+  );
+  expect(result.sharedBound).toBe("hero-land");
+  expect(result.inLand).toEqual({
+    boundVariant: "hero-land",
+    restVisible: false,
+  });
+  expect(result.inPort).toEqual({
+    boundVariant: "hero-port",
+    restVisible: false,
+  });
+  expect(result.missingPort).toEqual({
+    boundVariant: undefined,
+    restVisible: true,
+  });
+});
+
+test("moves an own-picture shadow with the whole piece without bending and matches rest", async ({
+  page,
+}) => {
+  const result = await page.evaluate(() =>
+    window.motionProbe.wholePieceShadow(),
+  );
+  for (const combo of [result.landscape, result.portrait, result.bonus]) {
+    expect(combo.restMatches).toBe(true);
+    expect(combo.deltaX).toBeCloseTo(20);
+    expect(combo.deltaY).toBeCloseTo(-10);
+    expect(combo.unbentA).toBeCloseTo(1);
+  }
+});

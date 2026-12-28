@@ -1,30 +1,19 @@
 import {
   drawScene,
-  provisionalSymbols,
   transformPoint,
   type BuiltScene,
   type Matrix,
 } from "@slotbench/scene";
 import type { Place, PlaceBox, ReelPosition, ResolvedPlace } from "./place.js";
+import { visibleSceneForLayout } from "./scene-pictures.js";
 
-function layoutDrawing(scene: BuiltScene) {
-  const landscape = scene.layouts.landscape;
-  const placements = Object.fromEntries(
-    Object.entries(landscape.placements).map(([id, placement]) => [
-      id,
-      { ...placement, visible: true },
-    ]),
-  );
-  return drawScene({
-    ...scene,
-    layouts: { landscape: { ...landscape, placements } },
-    grid:
-      scene.symbols === undefined
-        ? {
-            ...scene.grid,
-            symbols: scene.grid.symbols.map(() => provisionalSymbols[0]!),
-          }
-        : scene.grid,
+function layoutDrawing(
+  scene: BuiltScene,
+  layout: "landscape" | "portrait" = "landscape",
+) {
+  return drawScene(visibleSceneForLayout(scene, layout), 0, {
+    layout,
+    lighting: false,
   });
 }
 
@@ -70,16 +59,20 @@ function bounds(
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
-/** Resolve a place in landscape pixels, with the scene element it appears in front of. */
+/** Resolve a place in the selected layout's pixels, with the scene element it appears in front of. */
 export function resolvePlace(
   scene: BuiltScene,
   place: Place,
   position?: ReelPosition,
+  layout: "landscape" | "portrait" = "landscape",
 ): ResolvedPlace {
+  const selected =
+    layout === "portrait" ? scene.layouts.portrait : scene.layouts.landscape;
+  if (!selected) return { kind: "refused", reason: "missing-layout" };
   if (place.kind === "screen") {
     return {
       kind: "placed",
-      box: { x: 0, y: 0, ...scene.layouts.landscape.size },
+      box: { x: 0, y: 0, ...selected.size },
     };
   }
   const { elements } = scene.hierarchy;
@@ -87,7 +80,7 @@ export function resolvePlace(
     const byId = new Map(elements.map((element) => [element.id, element]));
     if (!byId.has(place.id))
       return { kind: "refused", reason: "missing-element" };
-    const { sprites, cells } = layoutDrawing(scene);
+    const { sprites, cells } = layoutDrawing(scene, layout);
     const pending = [place.id];
     for (const id of pending) {
       const element = byId.get(id)!;
@@ -122,7 +115,7 @@ export function resolvePlace(
     return { kind: "refused", reason: "position-out-of-grid" };
   }
   const reelsId = elements.find((e) => e.kind === "reels")?.id;
-  const resolved = layoutDrawing(scene).cells[row * columns + column];
+  const resolved = layoutDrawing(scene, layout).cells[row * columns + column];
   return resolved && reelsId
     ? {
         kind: "placed",

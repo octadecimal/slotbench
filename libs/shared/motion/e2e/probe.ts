@@ -20,6 +20,8 @@ import {
 import {
   outlineCheck,
   groupedSheet,
+  layoutAndRigChoice,
+  wholePieceShadow,
   particleCalls,
   productExamples,
   symbolCells,
@@ -304,6 +306,8 @@ const motionProbe = {
   releasePlayer,
   outlineCheck,
   groupedSheet,
+  layoutAndRigChoice,
+  wholePieceShadow,
   translucentGlow,
 };
 declare global {

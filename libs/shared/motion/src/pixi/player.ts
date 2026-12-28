@@ -1,11 +1,16 @@
-import type { BuiltScene } from "@slotbench/scene";
-import type { Container, Texture } from "pixi.js";
+import {
+  drawScene,
+  type BuiltScene,
+  type Matrix as SceneMatrix,
+} from "@slotbench/scene";
+import { Container, Matrix, type Texture } from "pixi.js";
 import { clipEnd } from "../clip-end.js";
 import type { Clip } from "../clip.js";
 import type { MotionDocument } from "../document.js";
 import {
   blendMs,
   clipIndex,
+  compose,
   drawMovement,
   leafAt,
   movementStarts,
@@ -19,6 +24,7 @@ import { resolvePlace } from "../place-layout.js";
 import type { PlacedAt, ReelPosition } from "../place.js";
 import { targetKey } from "../rig-sample.js";
 import type { Rig, RigTarget } from "../rig.js";
+import { picturesFromDrawn, visibleSceneForLayout } from "../scene-pictures.js";
 import { outlineDrawing } from "./outline.js";
 import { frameDrawing, particleDrawing } from "./pictures.js";
 import { createRigDrawing, type RigLayer } from "./rig-drawing.js";
@@ -27,6 +33,10 @@ import { createRigDrawing, type RigLayer } from "./rig-drawing.js";
 export type MotionScene = {
   layout: BuiltScene;
   pictures: ReadonlyMap<string, Texture>;
+  draw?: {
+    layout?: "landscape" | "portrait" | undefined;
+    look?: string | undefined;
+  };
   /** In a transformed group, give this slot the inverse of the group's rest
    * world transform so that its local coordinates are scene pixels. */
   front(elementId?: string): Container | undefined;
@@ -79,6 +89,106 @@ type RigView = {
 };
 type Effect = NonNullable<ReturnType<typeof leafAt>>;
 
+type Follower = {
+  target: string;
+  elementId: string;
+  restLocal: SceneMatrix;
+  toLocal: SceneMatrix;
+  fromCaster: SceneMatrix;
+};
+
+function inv(m: SceneMatrix): SceneMatrix | undefined {
+  const det = m.a * m.d - m.b * m.c;
+  return det && Number.isFinite(det)
+    ? {
+        a: m.d / det,
+        b: -m.b / det,
+        c: -m.c / det,
+        d: m.a / det,
+        tx: (m.c * m.ty - m.d * m.tx) / det,
+        ty: (m.b * m.tx - m.a * m.ty) / det,
+      }
+    : undefined;
+}
+
+function setupSceneState(
+  layout: BuiltScene,
+  layoutName: "landscape" | "portrait",
+  look?: string,
+) {
+  const selected = layout.layouts[layoutName];
+  if (
+    !selected ||
+    (look !== undefined && !layout.looks?.some((l) => l.id === look))
+  ) {
+    return { picturesByTarget: new Map<string, string>(), followers: [] };
+  }
+  const drawn = drawScene(visibleSceneForLayout(layout, layoutName), 0, {
+    layout: layoutName,
+    look,
+    lighting: false,
+  });
+  const picturesByTarget = picturesFromDrawn(layout, drawn, look);
+  const elements = layout.hierarchy.elements;
+  const ownEffects = elements.filter(
+    (e) => (e.kind === "shadow" || e.kind === "glow") && "variantId" in e,
+  );
+  if (!ownEffects.length) return { picturesByTarget, followers: [] };
+  const byId = new Map(elements.map((e) => [e.id, e]));
+  const parentOf = new Map<string, (typeof elements)[number]>();
+  for (const e of elements) {
+    if ("children" in e) {
+      for (const childId of e.children) parentOf.set(childId, e);
+    }
+  }
+  const spritesById = new Map(
+    drawn.sprites
+      .filter((s) => s.kind !== "reels" && s.kind !== "symbolShadow")
+      .map((s) => [s.elementId, s]),
+  );
+  const rootWorld: SceneMatrix = {
+    a: 1,
+    b: 0,
+    c: 0,
+    d: 1,
+    tx: selected.safeArea.x,
+    ty: selected.safeArea.y,
+  };
+  const followers: Follower[] = [];
+  for (const el of ownEffects) {
+    const parent = parentOf.get(el.id);
+    const casterId =
+      "castBy" in el && el.castBy !== undefined
+        ? el.castBy
+        : parent?.kind === "prop"
+          ? parent.id
+          : undefined;
+    const caster = casterId ? byId.get(casterId) : undefined;
+    const casterSpriteId =
+      caster?.kind === "prop"
+        ? caster.children.find((id) => byId.get(id)?.kind === "artwork")
+        : casterId;
+    const casterSprite = casterSpriteId
+      ? spritesById.get(casterSpriteId)
+      : undefined;
+    const shadowSprite = spritesById.get(el.id);
+    if (!casterId || !casterSprite || !shadowSprite) continue;
+    const parentInv = inv(
+      parent ? (drawn.nodes.get(parent.id)?.world ?? rootWorld) : rootWorld,
+    );
+    const casterInv = inv(casterSprite.transform);
+    if (!parentInv || !casterInv) continue;
+    followers.push({
+      target: targetKey({ kind: "element", id: casterId }),
+      elementId: el.id,
+      restLocal: compose(parentInv, shadowSprite.transform),
+      toLocal: compose(parentInv, casterSprite.transform),
+      fromCaster: compose(casterInv, shadowSprite.transform),
+    });
+  }
+  return { picturesByTarget, followers };
+}
+
 function checkTime(time: number) {
   if (!Number.isFinite(time)) throw new RangeError("Invalid motion time");
 }
@@ -96,6 +206,28 @@ export function playMotion(
   let lastTime: number | undefined;
   let destroyed = false;
   let clips = clipIndex(motion);
+  let { picturesByTarget, followers } = setupSceneState(
+    scene.layout,
+    scene.draw?.layout ?? "landscape",
+    scene.draw?.look,
+  );
+
+  function rigForTarget(target: RigTarget) {
+    const key = targetKey(target);
+    const variantId = picturesByTarget.get(key);
+    if (variantId !== undefined) {
+      return motion.rigs.find(
+        (rig) => targetKey(rig.target) === key && rig.variant.id === variantId,
+      );
+    }
+    if (
+      target.kind === "symbol" &&
+      !scene.layout.symbols?.some((s) => s.id === target.id)
+    ) {
+      return motion.rigs.find((rig) => targetKey(rig.target) === key);
+    }
+    return undefined;
+  }
 
   function bind(rig: Rig, position?: ReelPosition) {
     const target = targetKey(rig.target);
@@ -128,6 +260,8 @@ export function playMotion(
   function bindElements() {
     for (const rig of motion.rigs) {
       if (rig.target.kind !== "element") continue;
+      if (picturesByTarget.get(targetKey(rig.target)) !== rig.variant.id)
+        continue;
       const view = bind(rig);
       if (view) showRig(view, drawMovement(rig, [], 0));
     }
@@ -152,6 +286,12 @@ export function playMotion(
       showRig(view, undefined);
       view.drawing.destroy();
     }
+    for (const follower of followers) {
+      const { a, b, c, d, tx, ty } = follower.restLocal;
+      scene
+        .artwork({ kind: "element", id: follower.elementId })
+        ?.setFromMatrix(new Matrix(a, b, c, d, tx, ty));
+    }
     rigs.clear();
     boxes.clear();
   }
@@ -169,19 +309,33 @@ export function playMotion(
     );
     for (const { clip, start, end, position } of starts) {
       if (clip.target.kind === "symbol" && start <= time && time < end) {
-        const rig = motion.rigs.find(
-          (rig) => targetKey(rig.target) === targetKey(clip.target),
-        );
+        const rig = rigForTarget(clip.target);
         if (rig) bind(rig, position);
       }
     }
     const animated = new Map<string, Container>();
+    const momentsByTarget = new Map<string, MovementMoment>();
     for (const view of rigs.values()) {
       const { rig, position, place, drawing } = view;
       const moment = drawMovement(rig, starts, time, position);
       showRig(view, moment);
+      if (moment && rig.target.kind === "element") {
+        momentsByTarget.set(targetKey(rig.target), moment);
+      }
       if (moment && place && drawing.artwork)
         animated.set(place, drawing.artwork);
+    }
+    for (const follower of followers) {
+      const container = scene.artwork({
+        kind: "element",
+        id: follower.elementId,
+      });
+      if (!container) continue;
+      const moment = momentsByTarget.get(follower.target);
+      const { a, b, c, d, tx, ty } = moment
+        ? compose(compose(follower.toLocal, moment.whole), follower.fromCaster)
+        : follower.restLocal;
+      container.setFromMatrix(new Matrix(a, b, c, d, tx, ty));
     }
     for (const visual of shown) {
       if (visual.kind === "outline") visual.view.hide();
@@ -233,7 +387,12 @@ export function playMotion(
       const place = placeKey(moment.place);
       let resolved = boxes.get(place);
       if (!resolved) {
-        resolved = resolvePlace(scene.layout, moment.place);
+        resolved = resolvePlace(
+          scene.layout,
+          moment.place,
+          undefined,
+          scene.draw?.layout,
+        );
         boxes.set(place, resolved);
       }
       if (resolved.kind !== "placed") continue;
@@ -344,6 +503,11 @@ export function playMotion(
       clear();
       motion = next;
       clips = clipIndex(next);
+      ({ picturesByTarget, followers } = setupSceneState(
+        scene.layout,
+        scene.draw?.layout ?? "landscape",
+        scene.draw?.look,
+      ));
       bindElements();
       for (const [id, play] of plays) {
         const clip = clips.get(play.clip.id);

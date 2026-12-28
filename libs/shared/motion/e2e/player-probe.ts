@@ -9,7 +9,14 @@ import {
 } from "pixi.js";
 import { moments, openBigWin } from "../demo/big-win.js";
 import { previewProof, stageProof } from "../demo/examples.js";
-import type { Movement, Pose } from "@slotbench/motion";
+import {
+  readMotion,
+  type Movement,
+  type Pose,
+  type Rig,
+} from "@slotbench/motion";
+import { playMotion, type MotionScene } from "@slotbench/motion/pixi";
+import { BuiltScene, drawScene } from "@slotbench/scene";
 
 export async function winFrames(density: number, scale: number) {
   const win = await openBigWin(density, scale);
@@ -507,4 +514,426 @@ export async function groupedSheet() {
   player.destroy();
   win.destroy();
   return { ordered, x, y, orange, yellow };
+}
+
+function makeRigFixtureScene() {
+  const size = { width: 200, height: 200 };
+  const crop = {
+    source: size,
+    region: { x: 0, y: 0, ...size },
+    output: size,
+  };
+  return BuiltScene.parse({
+    projectId: "p",
+    sceneId: "s",
+    state: "built",
+    schemaVersion: 1,
+    revisionId: "r1",
+    hierarchy: {
+      roots: ["bg", "hero", "hero-shadow", "reels"],
+      elements: [
+        {
+          id: "bg",
+          name: "BG",
+          kind: "background",
+          assetId: "bg-a",
+          variantId: "bg-v",
+        },
+        {
+          id: "hero",
+          name: "Hero",
+          kind: "frame",
+          assetId: "hero-a",
+          variantId: "hero-land",
+        },
+        {
+          id: "hero-shadow",
+          name: "Hero Shadow",
+          kind: "shadow",
+          tint: "#000000",
+          assetId: "sh-a",
+          variantId: "sh-v",
+          castBy: "hero",
+        },
+        { id: "reels", name: "Reels", kind: "reels" },
+      ],
+    },
+    layouts: {
+      landscape: {
+        size,
+        safeArea: { x: 0, y: 0, ...size },
+        placements: {
+          bg: {
+            position: { x: 0, y: 0 },
+            scaleX: 1,
+            scaleY: 1,
+            rotation: 0,
+            visible: true,
+            opacity: 1,
+          },
+          hero: {
+            position: { x: 50, y: 60 },
+            scaleX: 1,
+            scaleY: 1,
+            rotation: 0,
+            visible: true,
+            opacity: 1,
+          },
+          "hero-shadow": {
+            position: { x: 55, y: 70 },
+            scaleX: 1,
+            scaleY: 1,
+            rotation: 0,
+            visible: true,
+            opacity: 0.5,
+          },
+          reels: {
+            position: { x: 0, y: 0 },
+            scaleX: 1,
+            scaleY: 1,
+            rotation: 0,
+            visible: true,
+            opacity: 1,
+          },
+        },
+      },
+      portrait: {
+        size: { width: 120, height: 240 },
+        safeArea: { x: 0, y: 0, width: 120, height: 240 },
+        pictures: { hero: "hero-port" },
+        placements: {
+          bg: {
+            position: { x: 0, y: 0 },
+            scaleX: 1,
+            scaleY: 1,
+            rotation: 0,
+            visible: true,
+            opacity: 1,
+          },
+          hero: {
+            position: { x: 30, y: 100 },
+            scaleX: 1,
+            scaleY: 1,
+            rotation: 0,
+            visible: true,
+            opacity: 1,
+          },
+          "hero-shadow": {
+            position: { x: 35, y: 110 },
+            scaleX: 1,
+            scaleY: 1,
+            rotation: 0,
+            visible: true,
+            opacity: 0.5,
+          },
+          reels: {
+            position: { x: 0, y: 0 },
+            scaleX: 1,
+            scaleY: 1,
+            rotation: 0,
+            visible: true,
+            opacity: 1,
+          },
+        },
+      },
+    },
+    grid: {
+      opening: { x: 0, y: 0, width: 10, height: 10 },
+      columns: 1,
+      rows: 1,
+      symbols: ["sun"],
+    },
+    variants: [
+      {
+        id: "bg-v",
+        assetId: "bg-a",
+        sourceId: "bg-s",
+        crop,
+        pivot: { x: 0, y: 0 },
+      },
+      {
+        id: "hero-land",
+        assetId: "hero-a",
+        sourceId: "hero-s1",
+        crop,
+        pivot: { x: 10, y: 10 },
+      },
+      {
+        id: "hero-port",
+        assetId: "hero-a",
+        sourceId: "hero-s2",
+        crop,
+        pivot: { x: 10, y: 10 },
+      },
+      {
+        id: "hero-bonus",
+        assetId: "hero-a",
+        sourceId: "hero-s3",
+        crop,
+        pivot: { x: 10, y: 10 },
+      },
+      {
+        id: "sh-v",
+        assetId: "sh-a",
+        sourceId: "sh-s",
+        crop,
+        pivot: { x: 10, y: 10 },
+      },
+    ],
+    looks: [
+      {
+        id: "bonus",
+        name: "Bonus",
+        pictures: { hero: "hero-bonus" },
+      },
+    ],
+  });
+}
+
+function makeRigFor(variant: BuiltScene["variants"][number]): Rig {
+  return {
+    target: { kind: "element", id: "hero" },
+    variant,
+    bones: [{ id: "root", name: "Root", joint: { x: 10, y: 10 } }],
+    parts: [
+      {
+        id: "body",
+        pictureId: variant.id,
+        region: {
+          x: 0,
+          y: 0,
+          width: variant.crop.output.width,
+          height: variant.crop.output.height,
+        },
+        mesh: {
+          vertices: [
+            [0, 0, [["root", 1]]],
+            [20, 0, [["root", 1]]],
+            [0, 20, [["root", 1]]],
+          ],
+          indices: [0, 1, 2],
+        },
+      },
+    ],
+  };
+}
+
+export function layoutAndRigChoice() {
+  const scene = makeRigFixtureScene();
+  const vLand = scene.variants.find((v) => v.id === "hero-land")!;
+  const vPort = scene.variants.find((v) => v.id === "hero-port")!;
+  const move: Movement = {
+    kind: "movement",
+    id: "hop",
+    name: "Hop",
+    target: { kind: "element", id: "hero" },
+    length: 1000,
+    strength: 1,
+    hold: 0,
+    easing: "even",
+    whole: [
+      { at: 0, pose: [20, -10, 0, 1, 1] },
+      { at: 1, pose: [20, -10, 0, 1, 1] },
+    ],
+    bones: [],
+  };
+  const pictures = new Map<string, Texture>([
+    ["hero-land", Texture.WHITE],
+    ["hero-port", Texture.WHITE],
+  ]);
+
+  function runWith(
+    rigs: Rig[],
+    layout: "landscape" | "portrait",
+    look?: string,
+  ) {
+    const motion = readMotion({ schemaVersion: 1, rigs, clips: [move] });
+    const rest = new Container();
+    const parent = new Container();
+    let boundVariant: string | undefined;
+    const bindings: MotionScene = {
+      layout: scene,
+      pictures,
+      draw: { layout, look },
+      front: () => undefined,
+      artwork: () => undefined,
+      rig: (rig) => {
+        boundVariant = rig.variant.id;
+        return {
+          parent,
+          rest,
+          layers: [
+            {
+              kind: "artwork",
+              transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+              opacity: 1,
+              tint: "#ffffff",
+            },
+          ],
+        };
+      },
+    };
+    const player = playMotion(bindings, motion);
+    player.play("Hop", 0, { target: { kind: "element", id: "hero" } });
+    player.draw(0);
+    const restVisible = rest.renderable;
+    player.destroy();
+    return { boundVariant, restVisible };
+  }
+
+  // 1) One picture in both layouts (portrait shares hero-land when portrait.pictures omitted)
+  const sharedScene = makeRigFixtureScene();
+  delete sharedScene.layouts.portrait!.pictures;
+  const sharedRest = new Container();
+  const sharedParent = new Container();
+  let sharedBound: string | undefined;
+  const sharedPlayer = playMotion(
+    {
+      layout: sharedScene,
+      pictures,
+      draw: { layout: "portrait" },
+      front: () => undefined,
+      artwork: () => undefined,
+      rig: (rig) => {
+        sharedBound = rig.variant.id;
+        return {
+          parent: sharedParent,
+          rest: sharedRest,
+          layers: [
+            {
+              kind: "artwork",
+              transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+              opacity: 1,
+              tint: "#ffffff",
+            },
+          ],
+        };
+      },
+    },
+    readMotion({
+      schemaVersion: 1,
+      rigs: [makeRigFor(vLand)],
+      clips: [move],
+    }),
+  );
+  sharedPlayer.draw(0);
+  sharedPlayer.destroy();
+
+  // 2) Two rigs: landscape vs portrait
+  const twoRigs = [makeRigFor(vLand), makeRigFor(vPort)];
+  const inLand = runWith(twoRigs, "landscape");
+  const inPort = runWith(twoRigs, "portrait");
+
+  // 3) Second picture with no rig -> rests
+  const missingPort = runWith([makeRigFor(vLand)], "portrait");
+
+  return {
+    sharedBound,
+    inLand,
+    inPort,
+    missingPort,
+  };
+}
+
+export function wholePieceShadow() {
+  const scene = makeRigFixtureScene();
+  const vLand = scene.variants.find((v) => v.id === "hero-land")!;
+  const vPort = scene.variants.find((v) => v.id === "hero-port")!;
+  const vBonus = scene.variants.find((v) => v.id === "hero-bonus")!;
+  const move: Movement = {
+    kind: "movement",
+    id: "hop",
+    name: "Hop",
+    target: { kind: "element", id: "hero" },
+    length: 1000,
+    strength: 1,
+    hold: 0,
+    easing: "even",
+    whole: [
+      { at: 0, pose: [20, -10, 0, 1, 1] },
+      { at: 1, pose: [20, -10, 0, 1, 1] },
+    ],
+    bones: [
+      {
+        boneId: "root",
+        keys: [
+          { at: 0, pose: [0, 0, 0.5, 1, 1] },
+          { at: 1, pose: [0, 0, 0.5, 1, 1] },
+        ],
+      },
+    ],
+  };
+  const motion = readMotion({
+    schemaVersion: 1,
+    rigs: [makeRigFor(vLand), makeRigFor(vPort), makeRigFor(vBonus)],
+    clips: [move],
+  });
+  const pictures = new Map<string, Texture>([
+    ["hero-land", Texture.WHITE],
+    ["hero-port", Texture.WHITE],
+    ["hero-bonus", Texture.WHITE],
+  ]);
+
+  function testCombo(layout: "landscape" | "portrait", look?: string) {
+    const drawn = drawScene(scene, 0, { layout, look });
+    const restShadow = drawn.sprites.find(
+      (s) => s.elementId === "hero-shadow",
+    )!.transform;
+    const shadowBox = new Container();
+    const rest = new Container();
+    const parent = new Container();
+    const player = playMotion(
+      {
+        layout: scene,
+        pictures,
+        draw: { layout, look },
+        front: () => undefined,
+        artwork: (place) =>
+          place.kind === "element" && place.id === "hero-shadow"
+            ? shadowBox
+            : undefined,
+        rig: () => ({
+          parent,
+          rest,
+          layers: [
+            {
+              kind: "artwork",
+              transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+              opacity: 1,
+              tint: "#ffffff",
+            },
+          ],
+        }),
+      },
+      motion,
+    );
+    // At rest (before playing)
+    player.draw(0);
+    shadowBox.updateLocalTransform();
+    const atRestTx = shadowBox.localTransform.tx;
+    const atRestTy = shadowBox.localTransform.ty;
+
+    // While playing: whole moves by (20, -10) without bending
+    player.play("Hop", 0, { target: { kind: "element", id: "hero" } });
+    player.draw(0);
+    shadowBox.updateLocalTransform();
+    const movedTx = shadowBox.localTransform.tx;
+    const movedTy = shadowBox.localTransform.ty;
+    const movedA = shadowBox.localTransform.a;
+    player.destroy();
+    return {
+      restMatches:
+        Math.abs(atRestTx - restShadow.tx) < 1e-6 &&
+        Math.abs(atRestTy - restShadow.ty) < 1e-6,
+      deltaX: movedTx - restShadow.tx,
+      deltaY: movedTy - restShadow.ty,
+      unbentA: movedA,
+    };
+  }
+
+  return {
+    landscape: testCombo("landscape"),
+    portrait: testCombo("portrait"),
+    bonus: testCombo("landscape", "bonus"),
+  };
 }

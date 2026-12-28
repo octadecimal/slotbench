@@ -31,7 +31,12 @@ export type MissingPosition = Refused<"missing-position">;
 export type ResolvedPlace =
   | { kind: "placed"; box: PlaceBox; elementId?: string }
   | MissingPosition
-  | Refused<"missing-element" | "no-bounds" | "position-out-of-grid">;
+  | Refused<
+      | "missing-element"
+      | "no-bounds"
+      | "position-out-of-grid"
+      | "missing-layout"
+    >;
 
 export { isGridPosition, resolvePlace } from "./place-layout.js";
 export { defaultSeed, placedAt, placeKey } from "./place-sample.js";
