@@ -267,10 +267,24 @@ async function seedWholeGameProject(name: string, customize?: (scene: BuiltScene
         },
       }, now);
 
-      const logoCandidateIssueJob = submitJob(tx, projectId, 'req-cand-issue-logo', {
-        kind: 'refine', revisionId: 'wg-0', elementId: 'logo', variantId: 'logo-old',
-        change: { kind: 'prompt', prompt: 'Brighten the logo' },
-      });
+      const logoVariant = scene.variants.find(v => v.id === 'logo-1')!;
+      const logoRequest = {
+        kind: 'refine' as const, revisionId: scene.revisionId, elementId: 'logo', variantId: logoVariant.id,
+        change: { kind: 'prompt' as const, prompt: 'Brighten the logo' },
+      };
+      const logoCandidateIssueJob = submitJob(tx, projectId, 'req-cand-issue-logo', logoRequest);
+      const logoSpec = {
+        elementId: 'logo', revisionId: scene.revisionId, role: 'prop',
+        parent: logoVariant, grid: scene.grid,
+        workflow: { id: 'flux-control', version: 'v1' },
+        operation: {
+          kind: 'regenerate', sourceId: logoVariant.sourceId, dimensions: logoVariant.crop.source,
+          region: logoVariant.crop.region, prompt: 'Brighten the logo',
+        },
+      };
+      tx.run('INSERT INTO refinements(project, job, request, spec, candidate) VALUES (?, ?, ?, ?, ?)',
+        projectId, logoCandidateIssueJob.id, JSON.stringify({ requestId: 'req-cand-issue-logo', payload: logoRequest }),
+        JSON.stringify(logoSpec), 'logo-old');
       settle(tx, claimNext(tx, now)!, { kind: 'advance', progress: 1, checkpoint: null }, {
         canPublish: () => true,
         publish(tx) {

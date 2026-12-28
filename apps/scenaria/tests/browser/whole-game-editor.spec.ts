@@ -165,6 +165,12 @@ test('whole-game editor protects redesigns including saved history, retains port
         await expect(button(page, action)).toHaveCount(0);
       }
     }
+
+    // Allowed candidate comparison on plain prop Logo actually opens.
+    await layers.getByRole('button', { name: 'Logo', exact: true }).click();
+    await button(page, 'Compare Logo · Check the logo edge.').click();
+    await expect(button(page, 'Apply candidate')).toBeVisible();
+    await expect(button(page, 'Done reviewing')).toBeVisible();
   });
 });
 
@@ -212,8 +218,8 @@ test('spin preview runs the full eleven-cell cycle for whole-game symbols', asyn
     const restFrame = await picture();
     expect(meanChannelDiff(restFrame, composite(size, drawScene(scene, 0).sprites, rawImages))).toBeLessThan(1.5);
 
-    // Pause the clock so no real time advances between samples.
-    await page.clock.pauseAt(await page.evaluate(() => Date.now()));
+    // Pause the clock ahead of Date.now() so fast-forwarding never hits the past.
+    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 500);
     await button(page, 'Spin').click();
     // First rAF initializes `last` with offset = 0; record its exact timestamp.
     await page.clock.runFor(16);
@@ -300,10 +306,10 @@ test('delayed and failed scene responses suppress comparison restart controls be
     await expect(button(page, 'Resume')).toHaveCount(0);
     await expect(button(page, 'Retry anyway')).toHaveCount(0);
 
-    // When /scene fails, comparison restart controls remain suppressed.
+    // When /scene fails, wait for Scene unavailable. and verify restart controls remain suppressed.
     failNext = true;
     await page.reload();
-    await expect(page.getByRole('heading', { name: 'Opening scene' })).toBeVisible();
+    await expect(page.getByText('Scene unavailable.')).toBeVisible();
     for (const action of ['Resume', 'Retry anyway', 'Cancel job', 'Dismiss']) {
       await expect(button(page, action)).toHaveCount(0);
     }
