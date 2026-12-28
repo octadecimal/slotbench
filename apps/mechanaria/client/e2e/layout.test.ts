@@ -35,6 +35,26 @@ test("the stage decodes the scene images and shared reel mask once across both l
   await expect(page.locator("html")).toHaveAttribute("data-decodes", "24");
 });
 
+test("a running stage reports an unknown look and finishes the trigger", async ({
+  page,
+}) => {
+  await page.goto(fixturePage);
+  await expect(page).toHaveTitle("Ready");
+  const wanted = 'The scene "whole-game" has no look "missing".';
+  const errors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+  const result = await page.evaluate(() =>
+    window.fixtureStage.running.call("setLook", {
+      scene: "whole-game",
+      look: "missing",
+    }),
+  );
+  expect(result.problem).toBe(wanted);
+  expect(errors.some((text) => text.includes(wanted))).toBe(true);
+});
+
 test("a canvas that turns tall during startup opens portrait and turns back on resize", async ({
   page,
 }) => {
