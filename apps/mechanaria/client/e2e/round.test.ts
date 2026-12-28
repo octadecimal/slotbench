@@ -1,4 +1,6 @@
 import { expect, test as base, type Page } from "@playwright/test";
+import { BuiltScene } from "@slotbench/scene";
+import pocketTable from "mechanaria-pocket-lines/scene/scene.json" with { type: "json" };
 import { compare } from "./pictures.ts";
 import { createServer } from "./server.ts";
 import { holdTime } from "./time.ts";
@@ -119,6 +121,49 @@ async function agree(
   expect(await hasWritten(balance ?? "")).toBe(true);
   if (win !== "0") expect(await hasWritten(win)).toBe(true);
 }
+
+test("Pocket Lines plays at its upright button positions, even when the backdrop is cropped", async ({
+  page,
+  server,
+}) => {
+  await server.start({ rounds: "loss,win" });
+  const scene = BuiltScene.parse(pocketTable);
+  const portrait = structuredClone(scene.layouts.landscape);
+  portrait.size.height = 1800;
+  portrait.safeArea.height = 1200;
+  portrait.placements["table"]!.scaleY = 2;
+  portrait.placements["spin-button"]!.position.x = 230;
+  portrait.placements["bet-plus"]!.position.x = 1070;
+  scene.layouts.portrait = portrait;
+  // Replace only the scene document delivered to the real game.
+  await page.route("**/pocket-lines/scene/scene.json*", (route) =>
+    route.fulfill({
+      contentType: "text/javascript",
+      body: `export default ${JSON.stringify(scene)};`,
+    }),
+  );
+  const player = playOn(page);
+  let rounds = 0;
+  for (const height of [450, 401]) {
+    await page.setViewportSize({ width: 400, height });
+    if (rounds === 0) await player.open();
+    else await player.reload();
+    await player.is("idle");
+
+    // At one quarter scale, the inset and the HUD put the buttons at
+    // (77.5, 189.5) and (287.5, 192.5). The cropped canvas loses only the bottom.
+    const bet = await player.read("chosen.bet");
+    await page.mouse.click(332.5, 189.5);
+    await page.mouse.click(197.75, 192.5);
+    expect(await player.read("chosen.bet")).toEqual(bet);
+    await page.mouse.click(287.5, 192.5);
+    await expect.poll(() => player.read("chosen.bet")).not.toEqual(bet);
+    expect(server.opened()).toBe(rounds);
+    await page.mouse.click(77.5, 189.5);
+    rounds++;
+    await agree(player, server, rounds);
+  }
+});
 
 test("a loss, a win and a void round each end with the journal's money", async ({
   page,

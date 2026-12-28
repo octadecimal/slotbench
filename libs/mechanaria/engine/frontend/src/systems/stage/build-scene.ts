@@ -7,7 +7,11 @@ import {
   Sprite,
   type Texture,
 } from "pixi.js";
-import { restBoxes, type Scene, type SceneElement } from "../../scene/index.ts";
+import {
+  restBoxes,
+  type SceneLayout,
+  type SceneElement,
+} from "../../scene/index.ts";
 import { identity, relative } from "../../scene/matrix.ts";
 import { DrawnElement, DrawnPart } from "./drawn-part.ts";
 
@@ -19,7 +23,7 @@ export interface BuiltScene {
 
 /** Makes a display object for each element, in the hierarchy's depth order and the rest pose from `drawScene`. */
 export function buildScene(
-  scene: Scene,
+  scene: SceneLayout,
   textures: ReadonlyMap<string, Texture>,
   changed: () => void,
   reelMask?: Texture,
@@ -131,6 +135,7 @@ export function buildScene(
         },
         grid,
         reels,
+        kind !== "overlay",
       ),
     );
     return container;

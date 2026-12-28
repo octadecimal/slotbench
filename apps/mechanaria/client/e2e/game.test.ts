@@ -29,7 +29,9 @@ test("the scene without its game looks as Scenaria draws it", async ({
   const gamePixel = await colorsAt(page, [[20, 20]]);
 
   await page.route(
-    (url) => url.pathname.startsWith("/images/"),
+    (url) =>
+      url.pathname.startsWith("/images/") ||
+      url.pathname.includes("/pocket-lines/assets/"),
     (route) => route.abort(),
   );
   await page.goto("/e2e/pages/scene.html");
@@ -72,6 +74,34 @@ test("the scene fits a narrow window whole", async ({ page }) => {
       [23, 64, 60],
       [11, 20, 22],
     ]);
+});
+
+test("a one-layout scene draws the same picture between the bars of a tall window", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 400, height: 225 });
+  await page.goto("/e2e/pages/scene.html");
+  await expect(page.getByRole("progressbar")).toHaveCount(0);
+  const before = await page.locator("canvas").screenshot();
+  await page.setViewportSize({ width: 400, height: 801 });
+  await expect
+    .poll(() =>
+      page
+        .locator("canvas")
+        .evaluate((canvas) => canvas.getAttribute("height")),
+    )
+    .toBe("801");
+  const middle = await page.screenshot({
+    clip: { x: 0, y: 288, width: 400, height: 225 },
+  });
+  expect(
+    await compare(page, middle, before, { x: 0, y: 0, width: 0, height: 0 }),
+  ).toEqual({
+    sizes: [400, 225, 400, 225],
+    compared: 90_000,
+    different: 0,
+    largest: 0,
+  });
 });
 
 test("the game page says which file is missing", async ({ page }) => {
