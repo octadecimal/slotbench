@@ -1,12 +1,12 @@
 import { open, readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import type { Checked, Problem } from "mechanaria-engine-core/contract";
 import {
   checkPicturesList,
   symbolIds,
-  type CheckedPictures,
-  type PictureProblem,
-  type PicturesLayout,
+  type PictureBox,
   type PicturesList,
+  type Size,
 } from "./pictures.ts";
 
 interface PngInfo {
@@ -19,7 +19,7 @@ interface PngInfo {
 interface PictureRequirement {
   readonly at: string;
   readonly path: string;
-  readonly box?: { readonly width: number; readonly height: number };
+  readonly box?: Size;
   readonly needsTransparency: boolean;
 }
 
@@ -73,9 +73,7 @@ async function readPngInfo(
   try {
     // 8-byte signature + 8-byte IHDR header + 13-byte IHDR data + 4-byte CRC
     const header = await readExact(handle, 33, 0);
-    if (!header) {
-      return { ok: false, reason: "PNG header is cut off." };
-    }
+    if (!header) return { ok: false, reason: "PNG header is cut off." };
     if (!header.subarray(0, 8).equals(pngSignature)) {
       return { ok: false, reason: "Not a PNG file (invalid signature)." };
     }
@@ -96,7 +94,6 @@ async function readPngInfo(
         reason: `PNG dimensions must be positive, found ${width}x${height}.`,
       };
     }
-
     if (colorType === 4 || colorType === 6) {
       return {
         ok: true,
@@ -142,101 +139,62 @@ async function readPngInfo(
 }
 
 function collectRequirements(list: PicturesList): PictureRequirement[] {
-  const requirements: PictureRequirement[] = [];
-  for (const id of symbolIds) {
+  const requirements: PictureRequirement[] = symbolIds.map((id) => ({
+    at: `symbols/${id}/picture`,
+    path: list.symbols[id].picture,
+    needsTransparency: true,
+  }));
+  const addBox = (
+    at: string,
+    item: PictureBox,
+    needsTransparency = true,
+  ): void => {
     requirements.push({
-      at: `symbols.${id}.picture`,
-      path: list.symbols[id].picture,
-      needsTransparency: true,
+      at: `${at}/picture`,
+      path: item.picture,
+      box: item,
+      needsTransparency,
     });
-  }
-  const addLayout = (
-    name: "landscape" | "portrait",
-    layout: PicturesLayout,
-  ) => {
+  };
+  for (const name of ["landscape", "portrait"] as const) {
+    const layout = list[name];
     requirements.push({
-      at: `${name}.background`,
+      at: `${name}/background`,
       path: layout.background,
       box: layout.size,
       needsTransparency: false,
     });
     if (layout.secondBackground) {
       requirements.push({
-        at: `${name}.secondBackground`,
+        at: `${name}/secondBackground`,
         path: layout.secondBackground,
         box: layout.size,
         needsTransparency: false,
       });
     }
     requirements.push({
-      at: `${name}.reels.opening`,
+      at: `${name}/reels/opening`,
       path: layout.reels.opening,
       box: layout.size,
       needsTransparency: true,
     });
-    requirements.push({
-      at: `${name}.reels.board.picture`,
-      path: layout.reels.board.picture,
-      box: layout.reels.board,
-      needsTransparency: false,
-    });
-    requirements.push({
-      at: `${name}.reels.frame.picture`,
-      path: layout.reels.frame.picture,
-      box: layout.reels.frame,
-      needsTransparency: true,
-    });
+    addBox(`${name}/reels/board`, layout.reels.board, false);
+    addBox(`${name}/reels/frame`, layout.reels.frame);
     if (layout.reels.shadow) {
-      requirements.push({
-        at: `${name}.reels.shadow.picture`,
-        path: layout.reels.shadow.picture,
-        box: layout.reels.shadow,
-        needsTransparency: true,
-      });
+      addBox(`${name}/reels/shadow`, layout.reels.shadow);
     }
     for (const [index, piece] of layout.pieces.entries()) {
-      requirements.push({
-        at: `${name}.pieces.${index}.picture`,
-        path: piece.picture,
-        box: piece,
-        needsTransparency: true,
-      });
-      if (piece.shadow) {
-        requirements.push({
-          at: `${name}.pieces.${index}.shadow.picture`,
-          path: piece.shadow.picture,
-          box: piece.shadow,
-          needsTransparency: true,
-        });
-      }
+      addBox(`${name}/pieces/${index}`, piece);
+      if (piece.shadow) addBox(`${name}/pieces/${index}/shadow`, piece.shadow);
     }
-    if (layout.logo) {
-      requirements.push({
-        at: `${name}.logo.picture`,
-        path: layout.logo.picture,
-        box: layout.logo,
-        needsTransparency: true,
-      });
-    }
+    if (layout.logo) addBox(`${name}/logo`, layout.logo);
     if (layout.winPose) {
-      requirements.push({
-        at: `${name}.winPose.picture`,
-        path: layout.winPose.picture,
-        box: layout.winPose,
-        needsTransparency: true,
-      });
+      addBox(`${name}/winPose`, layout.winPose);
       if (layout.winPose.shadow) {
-        requirements.push({
-          at: `${name}.winPose.shadow.picture`,
-          path: layout.winPose.shadow.picture,
-          box: layout.winPose.shadow,
-          needsTransparency: true,
-        });
+        addBox(`${name}/winPose/shadow`, layout.winPose.shadow);
       }
     }
-  };
-  addLayout("landscape", list.landscape);
-  addLayout("portrait", list.portrait);
+  }
   return requirements;
 }
 
@@ -254,26 +212,24 @@ function proportionsMatch(
   );
 }
 
+function fail(at: string, message: string): Checked<never> {
+  return { ok: false, problems: [{ rule: "schema", at, message }] };
+}
+
 /** Checks `pictures.json` and all referenced PNG files inside `folder`. */
 export async function checkPicturesFolder(
   folder: string,
-): Promise<CheckedPictures<PicturesList>> {
+): Promise<Checked<PicturesList>> {
   let folderReal: string;
   try {
     folderReal = await realpath(folder);
     const folderStat = await stat(folderReal);
     if (!folderStat.isDirectory()) {
-      return {
-        ok: false,
-        problems: [{ at: "", message: `${folder} is not a folder.` }],
-      };
+      return fail("", `${folder} is not a folder.`);
     }
   } catch (error) {
     if (hasCode(error, "ENOENT", "ENOTDIR")) {
-      return {
-        ok: false,
-        problems: [{ at: "", message: `Folder ${folder} does not exist.` }],
-      };
+      return fail("", `Folder ${folder} does not exist.`);
     }
     throw error;
   }
@@ -284,25 +240,12 @@ export async function checkPicturesFolder(
     listReal = await realpath(listPath);
   } catch (error) {
     if (hasCode(error, "ENOENT", "ENOTDIR")) {
-      return {
-        ok: false,
-        problems: [
-          { at: "pictures.json", message: "pictures.json is missing." },
-        ],
-      };
+      return fail("pictures.json", "pictures.json is missing.");
     }
     throw error;
   }
   if (!isInside(folderReal, listReal)) {
-    return {
-      ok: false,
-      problems: [
-        {
-          at: "pictures.json",
-          message: "pictures.json links outside the folder.",
-        },
-      ],
-    };
+    return fail("pictures.json", "pictures.json links outside the folder.");
   }
 
   let rawText: string;
@@ -313,12 +256,7 @@ export async function checkPicturesFolder(
     );
   } catch (error) {
     if (error instanceof TypeError) {
-      return {
-        ok: false,
-        problems: [
-          { at: "pictures.json", message: "pictures.json is not valid UTF-8." },
-        ],
-      };
+      return fail("pictures.json", "pictures.json is not valid UTF-8.");
     }
     throw error;
   }
@@ -328,15 +266,10 @@ export async function checkPicturesFolder(
     parsedJson = JSON.parse(rawText);
   } catch (error) {
     if (error instanceof SyntaxError) {
-      return {
-        ok: false,
-        problems: [
-          {
-            at: "pictures.json",
-            message: `pictures.json is not valid JSON: ${error.message}`,
-          },
-        ],
-      };
+      return fail(
+        "pictures.json",
+        `pictures.json is not valid JSON: ${error.message}`,
+      );
     }
     throw error;
   }
@@ -345,7 +278,10 @@ export async function checkPicturesFolder(
   if (!listResult.ok) return listResult;
 
   const list = listResult.value;
-  const problems: PictureProblem[] = [];
+  const problems: Problem[] = [];
+  const addProblem = (at: string, message: string) => {
+    problems.push({ rule: "schema", at, message });
+  };
 
   for (const req of collectRequirements(list)) {
     const candidate = join(folderReal, ...req.path.split("/"));
@@ -354,46 +290,46 @@ export async function checkPicturesFolder(
       real = await realpath(candidate);
     } catch (error) {
       if (hasCode(error, "ENOENT", "ENOTDIR")) {
-        problems.push({
-          at: req.at,
-          message: `${req.path}: expected an existing PNG file, found missing file.`,
-        });
+        addProblem(
+          req.at,
+          `${req.path}: expected an existing PNG file, found missing file.`,
+        );
         continue;
       }
       throw error;
     }
 
     if (!isInside(folderReal, real)) {
-      problems.push({
-        at: req.at,
-        message: `${req.path}: expected a file inside the folder, found a link leading outside the folder.`,
-      });
+      addProblem(
+        req.at,
+        `${req.path}: expected a file inside the folder, found a link leading outside the folder.`,
+      );
       continue;
     }
 
     const fileStat = await stat(real);
     if (!fileStat.isFile()) {
-      problems.push({
-        at: req.at,
-        message: `${req.path}: expected a file, found a folder or non-file.`,
-      });
+      addProblem(
+        req.at,
+        `${req.path}: expected a file, found a folder or non-file.`,
+      );
       continue;
     }
 
     const png = await readPngInfo(real);
     if (!png.ok) {
-      problems.push({
-        at: req.at,
-        message: `${req.path}: expected a valid PNG, found: ${png.reason}`,
-      });
+      addProblem(
+        req.at,
+        `${req.path}: expected a valid PNG, found: ${png.reason}`,
+      );
       continue;
     }
 
     if (req.needsTransparency && !png.info.canBeTransparent) {
-      problems.push({
-        at: req.at,
-        message: `${req.path}: expected a PNG that can hold transparency (color type 4 or 6, or palette 3 with tRNS), found color type ${png.info.colorType}.`,
-      });
+      addProblem(
+        req.at,
+        `${req.path}: expected a PNG that can hold transparency (color type 4 or 6, or palette 3 with tRNS), found color type ${png.info.colorType}.`,
+      );
     }
 
     if (
@@ -405,10 +341,10 @@ export async function checkPicturesFolder(
         req.box.height,
       )
     ) {
-      problems.push({
-        at: req.at,
-        message: `${req.path}: expected proportions of ${req.box.width}x${req.box.height} (within 1 px), found ${png.info.width}x${png.info.height}.`,
-      });
+      addProblem(
+        req.at,
+        `${req.path}: expected proportions of ${req.box.width}x${req.box.height} (within 1 px), found ${png.info.width}x${png.info.height}.`,
+      );
     }
   }
 
@@ -420,7 +356,7 @@ export async function checkPicturesFolder(
 function summarize(list: PicturesList): string {
   const describeLayout = (
     name: "landscape" | "portrait",
-    layout: PicturesLayout,
+    layout: PicturesList["landscape"],
   ) => {
     const pieces =
       layout.pieces.length === 0

@@ -277,7 +277,7 @@ describe("checkPicturesList", () => {
           >
         )["extra"] = 1;
       },
-      "landscape.reels",
+      "landscape/reels",
     ],
     [
       "wrong version",
@@ -298,7 +298,7 @@ describe("checkPicturesList", () => {
       (doc: Record<string, unknown>) => {
         delete (doc["symbols"] as Record<string, unknown>)["top"];
       },
-      "symbols.top",
+      "symbols/top",
     ],
     [
       "extra symbol id",
@@ -319,7 +319,7 @@ describe("checkPicturesList", () => {
           >
         )["scale"] = 0.4;
       },
-      "symbols.low-1.scale",
+      "symbols/low-1/scale",
     ],
     [
       "symbol scale above 1.5",
@@ -331,7 +331,7 @@ describe("checkPicturesList", () => {
           >
         )["scale"] = 1.6;
       },
-      "symbols.low-1.scale",
+      "symbols/low-1/scale",
     ],
     [
       "two symbols sharing a picture",
@@ -343,7 +343,7 @@ describe("checkPicturesList", () => {
           >
         )["picture"] = "symbols/low-1.png";
       },
-      "symbols.low-2.picture",
+      "symbols/low-2/picture",
     ],
     [
       "missing portrait layout",
@@ -360,7 +360,7 @@ describe("checkPicturesList", () => {
           height: 1152,
         };
       },
-      "landscape.size",
+      "landscape/size",
     ],
     [
       "portrait not taller than wide",
@@ -370,7 +370,29 @@ describe("checkPicturesList", () => {
           height: 1152,
         };
       },
-      "portrait.size",
+      "portrait/size",
+    ],
+    [
+      "fractional size width",
+      (doc: Record<string, unknown>) => {
+        (
+          (doc["landscape"] as Record<string, unknown>)["size"] as Record<
+            string,
+            unknown
+          >
+        )["width"] = 1152.5;
+      },
+      "landscape/size/width",
+    ],
+    [
+      "piece id not matching scene Id",
+      (doc: Record<string, unknown>) => {
+        const pieces = (doc["landscape"] as Record<string, unknown>)[
+          "pieces"
+        ] as Record<string, unknown>[];
+        pieces[0]!["id"] = "-tree";
+      },
+      "landscape/pieces/0/id",
     ],
     [
       "safeArea outside size",
@@ -382,7 +404,7 @@ describe("checkPicturesList", () => {
           height: 672,
         };
       },
-      "landscape.safeArea",
+      "landscape/safeArea",
     ],
     [
       "cells outside size",
@@ -394,7 +416,7 @@ describe("checkPicturesList", () => {
           >
         )["cells"] = { x: 800, y: 120, width: 560, height: 400 };
       },
-      "landscape.reels.cells",
+      "landscape/reels/cells",
     ],
     [
       "piece completely outside size",
@@ -404,21 +426,21 @@ describe("checkPicturesList", () => {
         ] as Record<string, unknown>[];
         pieces[0]!["x"] = -240;
       },
-      "landscape.pieces.0",
+      "landscape/pieces/0",
     ],
     [
       "secondBackground in only one layout",
       (doc: Record<string, unknown>) => {
         delete (doc["portrait"] as Record<string, unknown>)["secondBackground"];
       },
-      "portrait.secondBackground",
+      "portrait/secondBackground",
     ],
     [
       "winPose in only one layout",
       (doc: Record<string, unknown>) => {
         delete (doc["portrait"] as Record<string, unknown>)["winPose"];
       },
-      "portrait.winPose",
+      "portrait/winPose",
     ],
     [
       "winPose.insteadOf naming missing piece",
@@ -427,7 +449,7 @@ describe("checkPicturesList", () => {
         const pieces = landscape["pieces"] as Record<string, unknown>[];
         landscape["pieces"] = pieces.filter((p) => p["id"] !== "figure");
       },
-      "landscape.winPose.insteadOf",
+      "landscape/winPose/insteadOf",
     ],
     [
       "winPose.insteadOf differing across layouts",
@@ -445,7 +467,7 @@ describe("checkPicturesList", () => {
         });
         (portrait["winPose"] as Record<string, unknown>)["insteadOf"] = "hero";
       },
-      "portrait.winPose.insteadOf",
+      "portrait/winPose/insteadOf",
     ],
     [
       "duplicate piece id in one layout",
@@ -455,7 +477,7 @@ describe("checkPicturesList", () => {
         ] as Record<string, unknown>[];
         pieces.push({ ...pieces[0], id: "tree" });
       },
-      "landscape.pieces.2.id",
+      "landscape/pieces/2/id",
     ],
     [
       "shared piece with different stands",
@@ -465,7 +487,7 @@ describe("checkPicturesList", () => {
         ] as Record<string, unknown>[];
         pieces[0]!["stands"] = "behind";
       },
-      "portrait.pieces.0.stands",
+      "portrait/pieces/0/stands",
     ],
     [
       "shared pieces in different order",
@@ -492,7 +514,7 @@ describe("checkPicturesList", () => {
           stands: "behind",
         };
       },
-      "portrait.pieces.1.id",
+      "portrait/pieces/1/id",
     ],
     [
       "absolute path",
@@ -500,7 +522,7 @@ describe("checkPicturesList", () => {
         (doc["landscape"] as Record<string, unknown>)["background"] =
           "/landscape/plate.png";
       },
-      "landscape.background",
+      "landscape/background",
     ],
     [
       "Windows drive path",
@@ -508,7 +530,7 @@ describe("checkPicturesList", () => {
         (doc["landscape"] as Record<string, unknown>)["background"] =
           "C:/landscape/plate.png";
       },
-      "landscape.background",
+      "landscape/background",
     ],
     [
       "backslash in path",
@@ -516,7 +538,7 @@ describe("checkPicturesList", () => {
         (doc["landscape"] as Record<string, unknown>)["background"] =
           "landscape\\plate.png";
       },
-      "landscape.background",
+      "landscape/background",
     ],
     [
       ".. segment in path",
@@ -524,7 +546,7 @@ describe("checkPicturesList", () => {
         (doc["landscape"] as Record<string, unknown>)["background"] =
           "../plate.png";
       },
-      "landscape.background",
+      "landscape/background",
     ],
     [
       ". segment in path",
@@ -532,7 +554,7 @@ describe("checkPicturesList", () => {
         (doc["landscape"] as Record<string, unknown>)["background"] =
           "./landscape/plate.png";
       },
-      "landscape.background",
+      "landscape/background",
     ],
     [
       "empty segment in path",
@@ -540,7 +562,7 @@ describe("checkPicturesList", () => {
         (doc["landscape"] as Record<string, unknown>)["background"] =
           "landscape//plate.png";
       },
-      "landscape.background",
+      "landscape/background",
     ],
     [
       "non-png extension",
@@ -548,7 +570,7 @@ describe("checkPicturesList", () => {
         (doc["landscape"] as Record<string, unknown>)["background"] =
           "landscape/plate.jpg";
       },
-      "landscape.background",
+      "landscape/background",
     ],
   ])("refuses %s at %s", (_, mutate, expectedAt) => {
     const doc = readReadmeExample();
@@ -577,8 +599,8 @@ describe("checkPicturesList", () => {
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.problems.map((p) => p.at)).toEqual([
-        "symbols.low-2.picture",
-        "landscape.size",
+        "symbols/low-2/picture",
+        "landscape/size",
       ]);
     }
   });
@@ -619,7 +641,7 @@ describe("checkPicturesFolder", () => {
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.problems).toHaveLength(1);
-      expect(result.problems[0]?.at).toBe("landscape.logo.picture");
+      expect(result.problems[0]?.at).toBe("landscape/logo/picture");
       expect(result.problems[0]?.message).toContain("landscape/logo.png");
     }
   });
@@ -632,7 +654,7 @@ describe("checkPicturesFolder", () => {
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.problems).toHaveLength(1);
-      expect(result.problems[0]?.at).toBe("symbols.top.picture");
+      expect(result.problems[0]?.at).toBe("symbols/top/picture");
       expect(result.problems[0]?.message).toContain("symbols/top.png");
     }
   });
@@ -646,7 +668,7 @@ describe("checkPicturesFolder", () => {
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.problems).toHaveLength(1);
-      expect(result.problems[0]?.at).toBe("symbols.top.picture");
+      expect(result.problems[0]?.at).toBe("symbols/top/picture");
     }
   });
 
@@ -687,8 +709,8 @@ describe("checkPicturesFolder", () => {
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.problems.map((p) => p.at)).toEqual([
-        "landscape.background",
-        "portrait.background",
+        "landscape/background",
+        "portrait/background",
       ]);
     }
   });
@@ -701,7 +723,7 @@ describe("checkPicturesFolder", () => {
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.problems).toHaveLength(1);
-      expect(result.problems[0]?.at).toBe("landscape.background");
+      expect(result.problems[0]?.at).toBe("landscape/background");
       expect(result.problems[0]?.message).toContain("1152");
       expect(result.problems[0]?.message).toContain("400");
     }
@@ -720,8 +742,8 @@ describe("checkPicturesFolder", () => {
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.problems.map((p) => p.at)).toEqual([
-        "landscape.reels.frame.picture",
-        "portrait.reels.frame.picture",
+        "landscape/reels/frame/picture",
+        "portrait/reels/frame/picture",
       ]);
     }
   });

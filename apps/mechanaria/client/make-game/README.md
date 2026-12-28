@@ -162,29 +162,28 @@ node apps/mechanaria/client/make-game/check-pictures.ts <folder>
 
 ## Fields
 
-Unknown fields are refused everywhere. Every place (`x`, `y`, `width`, `height`) is in pixels of that layout's own picture from its top-left corner; whole numbers and decimals are both allowed.
+Unknown fields are refused everywhere. Places (`x`, `y`, `width`, `height`) are in pixels of that layout's picture from its top-left corner; whole numbers and decimals are both allowed unless noted.
 
-- `version`: must be `1`.
+- `version`: `1`.
 - `title`: non-empty string shown and spoken by the page.
-- `symbols`: object with the exact six keys `low-1`, `low-2`, `low-3`, `high-1`, `high-2`, `top`. Each has `{ "picture": "<path>", "scale"?: number }`. `scale` defaults to `1` and must be from `0.5` to `1.5`. Two symbols may not share a picture. Symbol pictures are trimmed and have no proportions to check.
-- `landscape` and `portrait`: both required. `landscape.size` must be wider than tall (`width > height`); `portrait.size` must be taller than wide (`height > width`).
-- `safeArea` (optional): what must always stay visible; defaults to the whole layout `size`. Must lie inside `size`.
-- `background`: path to the layout's background PNG. Need not have transparency.
-- `secondBackground` (optional): alternate background PNG for `feature`; must appear in both layouts or in neither. Need not have transparency.
-- `reels.opening`: PNG of the layout's proportions, opaque where reels show and transparent elsewhere. Must support transparency.
-- `reels.cells`: `{ x, y, width, height }` of all 5 columns and 3 rows together. It is fitted to the strips between the painted dividers so each column's center is the center of its strip, so it may be wider than the opening and reach under the frame; fractions of a pixel are allowed. It must lie inside the layout's `size` (not necessarily inside the opening).
+- `symbols`: exact keys `low-1`, `low-2`, `low-3`, `high-1`, `high-2`, `top`, each `{ picture, scale? }` with `scale` in `[0.5, 1.5]` (defaults to `1`). Two symbols may not share a picture. Symbol pictures are trimmed and have no proportions to check.
+- `landscape`, `portrait`: both required. `size` is whole pixels (`width > height` in landscape, `height > width` in portrait).
+- `safeArea` (optional): what must always stay visible; defaults to `size` and must lie inside `size`.
+- `background`, `secondBackground` (optional): layout background PNGs matching `size` proportions; `secondBackground` must appear in both layouts or neither. Neither needs transparency.
+- `reels.opening`: PNG matching `size` proportions, opaque where reels show and transparent elsewhere.
+- `reels.cells`: `{ x, y, width, height }` of all 5 columns and 3 rows together, fitted to the strips between painted dividers so each column's center matches its strip's center (it may be wider than the opening and reach under the frame; fractional pixels are allowed). Must lie inside `size`, not necessarily inside the opening.
 - `reels.board`, `reels.frame`, `reels.shadow` (optional): `{ picture, x, y, width, height }`. `board` need not have transparency; `frame` and `shadow` must support transparency.
-- `pieces`: array (may be empty) listed from back to front. Each piece has `{ id, picture, x, y, width, height, stands, shadow? }`, where `stands` is `"behind"` or `"in front"` of the frame's group. Piece `id`s are unique within a layout. A piece present in both layouts must have the same `stands`, and shared pieces must appear in the same back-to-front order.
-- `logo` (optional): `{ picture, x, y, width, height }`. Must support transparency.
-- `winPose` (optional): `{ insteadOf, picture, x, y, width, height, shadow? }`. Must appear in both layouts or in neither. `insteadOf` must name a piece in the same layout and the same `id` in both layouts.
-- `shadow` (optional on `reels`, each piece, and `winPose`): `{ picture, x, y, width, height }`. Must support transparency.
+- `pieces`: array (may be empty) ordered back to front. Each piece has `{ id, picture, x, y, width, height, stands, shadow? }` where `id` uses letters, digits, `_`, and `-` (not starting with `_` or `-`) and is unique within a layout, and `stands` is `"behind"` or `"in front"` of the frame's group. Shared pieces must keep the same `stands` and relative order across layouts.
+- `logo` (optional): `{ picture, x, y, width, height }`.
+- `winPose` (optional): `{ insteadOf, picture, x, y, width, height, shadow? }`, present in both layouts or neither, with `insteadOf` naming the same piece `id` in both layouts.
+- `shadow` (optional on `reels`, each piece, and `winPose`): `{ picture, x, y, width, height }`.
 
-## Rules
+## Files, paths, and places
 
-- **Paths:** relative to the list's folder using `/`. Absolute paths, drives, `\`, `.`, `..`, empty path segments, and non-`.png` extensions are refused.
-- **Places:** `safeArea` and `reels.cells` must lie inside `size`. All other placed boxes may reach past the edge of the picture, but may not lie completely outside `[0, size.width] × [0, size.height]`.
-- **Files and PNGs:** every referenced file must exist as a regular file inside the folder after resolving links (symlinks/junctions leading outside the folder are refused). Every PNG header must be valid (signature and `IHDR`). Pictures that need transparency must have an alpha color type (`4` or `6`) or a palette (`3`) with a `tRNS` chunk before `IDAT`.
-- **Proportions:** `background`, `secondBackground`, and `opening` must match `size` proportions; every other placed picture (except symbols) must match its box proportions within 1 pixel of the picture. Larger pictures (such as double size) are allowed, and the same picture used in both layouts is checked against each layout's box separately.
+- **Paths:** relative to the list's folder with `/`, ending in `.png`. Refused: leading `/`, drives (`:`), `\`, `.`, `..`, and empty segments.
+- **Places:** all placed boxes except `safeArea` and `reels.cells` may reach past the picture edge, but must overlap `[0, size.width] × [0, size.height]`.
+- **Files and PNGs:** every path must resolve to a regular file inside the folder (symlinks/junctions leading outside are refused) with a valid PNG `IHDR`. All pictures except `background`, `secondBackground`, and `reels.board` must support transparency (color type `4` or `6`, or palette `3` with `tRNS` before `IDAT`).
+- **Proportions:** every placed picture (except symbols) must match its box (or `size`) proportions within 1 pixel of the picture. Larger pictures and reusing a picture across layouts are allowed.
 
 ## What the maker checks later
 
