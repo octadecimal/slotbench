@@ -6,6 +6,11 @@ import {
   UnbuiltScene, VariantRef, type Element, type SceneDocument,
 } from '../contracts/index.ts';
 import { bareSwap, leaving, showSplit, shownSplit, SwapSplit } from './swap.ts';
+import { SceneConflict } from './conflict.ts';
+import {
+  castEffects, pictureEntry, propMembers, propSnapshot, readPicture, SetPiecePictures, SetProp, writePictures, writeProp,
+} from './pieces.ts';
+export { SceneConflict } from './conflict.ts';
 
 // Supplied by the caller after authentication. The repository assigns a
 // fresh revision and commits the result only against the same current head.
@@ -13,6 +18,7 @@ const context = z.strictObject({
   actor: z.enum(['artist', 'director']),
   revisionId: Id,
   confirmation: z.string().optional(),
+  wholeGame: z.boolean().optional(),
 });
 export type CommandContext = z.infer<typeof context>;
 
@@ -126,6 +132,8 @@ export const Edit = z.discriminatedUnion('type', [
     variants: z.array(VariantRef).optional(),
   }).refine(e => e.maskId !== undefined || e.opening !== undefined || e.overlay !== undefined,
     'SetReelWindows must change maskId, opening, or overlay'),
+  SetPiecePictures,
+  SetProp,
   // Aimed at the reels, whose mask it changes with every layer.
   SwapSplit,
 ]);
@@ -145,6 +153,8 @@ export function isWholeGameEdit(edit: Edit): boolean {
     case 'SetSymbols':
     case 'SetSymbolPicture':
     case 'SetReelWindows':
+    case 'SetPiecePictures':
+    case 'SetProp':
       return true;
     default:
       return false;
@@ -187,14 +197,12 @@ export function canChangePicture(scene: BuiltScene, elementId: string): boolean 
   })) {
     return false;
   }
-  if (scene.hierarchy.elements.some(e =>
-    (e.kind === 'shadow' || e.kind === 'glow') && 'variantId' in e && e.castBy === elementId)) {
+  if (castEffects(scene, elementId).length) {
     return false;
   }
   return true;
 }
 
-export class SceneConflict extends Error {}
 export class LockError extends Error {
   readonly confirmation: string | undefined;
 
@@ -273,7 +281,7 @@ export function initializeFromPieces(current: SceneDocument, input: InitializeFr
 export function applyEdit(current: BuiltScene, input: EditCommand, authority: CommandContext) {
   const scene = BuiltScene.parse(current);
   const command = EditCommand.parse(input);
-  const { actor, revisionId, confirmation } = context.parse(authority);
+  const { actor, revisionId, confirmation, wholeGame } = context.parse(authority);
   const { commandId, target, edit } = command;
   if (command.expectedRevision !== scene.revisionId || scene.revisionId === revisionId) {
     throw new SceneConflict('Expected a current base and a fresh revision');
@@ -284,7 +292,7 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
     if ('children' in node) for (const id of node.children) parents.set(id, node);
   }
   const element = elements.get(target);
-  if (!element) throw new SceneConflict('Missing target');
+  if (!element && edit.type !== 'SetProp') throw new SceneConflict('Missing target');
   const parent = parents.get(target);
   const siblings = parent && 'children' in parent ? parent.children : scene.hierarchy.roots;
   if (edit.type === 'SetLock' && actor !== 'artist') throw new LockError();
@@ -309,7 +317,17 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
   // Validate on the private copy before offering to override any locks.
   const inverse = inverseFor(scene, command);
   const previous = inverse.edit;
-  write(scene, element, siblings, command);
+  if (edit.type === 'SetPiecePictures') {
+    if (shownSplit(scene, {})) throw new SceneConflict('Use SwapSplit to change pictures of a split scene');
+    addVariants(scene, edit.variants);
+    writePictures(scene, target, edit, command.expected?.type === 'SceneParts');
+  } else if (edit.type === 'SetProp') {
+    addVariants(scene, edit.variants);
+    writeProp(scene, target, edit, command.expected?.type === 'SceneParts');
+    if (!edit.nodes) pruneUnusedVariants(scene);
+  } else {
+    write(scene, element!, siblings, command);
+  }
   scene.revisionId = revisionId;
   const result = BuiltScene.safeParse(scene);
   if (!result.success) throw new SceneConflict('Invalid scene after ' + edit.type, { cause: result.error });
@@ -325,7 +343,7 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
       if (before !== i || furthest > i) affected.add(elements.get(id)!);
       furthest = Math.max(furthest, before);
     }
-  } else {
+  } else if (element) {
     affected.add(element);
   }
   // Iterating a Set visits newly added children too. Expand just the edited
@@ -339,12 +357,19 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
   for (let ancestor = parent; ancestor; ancestor = parents.get(ancestor.id)) affected.add(ancestor);
   const blockedSet = new Set(
     beforePortrait || beforeLook || beforeWindows || beforeSymbols || edit.type === 'SetPortraitLayout' || edit.type === 'SetLook'
+      || edit.type === 'SetPiecePictures' || edit.type === 'SetProp'
       ? []
       : [...affected].filter(e => e.lock && (protects(e.lock, edit) || swapped?.left.includes(e))),
   );
   const addBlocked = (id: string, kind: 'layout' | 'artwork', descendantFilter?: (child: Element) => boolean) => {
     for (let node: Element | undefined = elements.get(id); node; node = parents.get(node.id)) {
       if (node.lock && (node.lock === 'all' || node.lock === kind)) blockedSet.add(node);
+    }
+    const effect = elements.get(id);
+    if (effect && 'castBy' in effect && effect.castBy) {
+      for (let caster = elements.get(effect.castBy); caster; caster = parents.get(caster.id)) {
+        if (caster.lock && (caster.lock === 'all' || caster.lock === kind)) blockedSet.add(caster);
+      }
     }
     if (!descendantFilter) return;
     const queue = [elements.get(id)];
@@ -364,7 +389,26 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
   const pictureDependentChild = (child: Element) =>
     child.kind === 'artwork' || ((child.kind === 'shadow' || child.kind === 'glow') && !('variantId' in child));
   const tintDependentChild = (child: Element) => child.kind === 'artwork';
-  if (edit.type === 'SetPortraitLayout' || edit.type === 'RemovePortraitLayout') {
+  if (edit.type === 'SetPiecePictures') {
+    for (const { id } of edit.pictures) {
+      addBlocked(id, 'artwork', allDescendants);
+    }
+  } else if (edit.type === 'SetProp') {
+    if (edit.nodes) {
+      for (const node of edit.nodes) {
+        if (node.element.lock && actor !== 'artist') throw new LockError();
+        if (node.parent) {
+          addBlocked(node.parent, 'layout');
+          addBlocked(node.parent, 'artwork');
+        }
+      }
+    } else {
+      for (const id of propMembers(current, target)) {
+        addBlocked(id, 'layout');
+        addBlocked(id, 'artwork');
+      }
+    }
+  } else if (edit.type === 'SetPortraitLayout' || edit.type === 'RemovePortraitLayout') {
     const afterPortrait = result.data.layouts.portrait;
     const safeAreaChanged = JSON.stringify(beforePortrait?.safeArea) !== JSON.stringify(afterPortrait?.safeArea);
     for (const id of elements.keys()) {
@@ -458,6 +502,14 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
       addBlocked(target, 'layout');
     }
   }
+  if (edit.type !== 'SetLock' && (wholeGame || isWholeGameEdit(edit))) {
+    for (const node of affected) {
+      if (!('castBy' in node) || !node.castBy) continue;
+      for (let caster = elements.get(node.castBy); caster; caster = parents.get(caster.id)) {
+        if (caster.lock && protects(caster.lock, edit)) blockedSet.add(caster);
+      }
+    }
+  }
   const blocked = [...blockedSet];
   if (blocked.length) {
     // A confirmation is an explicit acknowledgement, not an authentication token.
@@ -476,6 +528,7 @@ function protects(lock: z.infer<typeof Lock>, edit: Edit) {
     case 'SetLook':
     case 'RemoveLook':
     case 'SetSymbolPicture':
+    case 'SetPiecePictures':
     case 'SwapSplit': return lock !== 'layout';
     case 'SetSymbols': return (edit.symbols !== undefined && lock !== 'layout')
       || ((edit.grid !== undefined || edit.symbolScale !== undefined) && lock !== 'artwork');
@@ -522,6 +575,13 @@ export function editVariantIds(edit: Edit): string[] {
         l ? [l.variantId, l.shadowVariantId].filter((id): id is string => typeof id === 'string') : []),
     ];
     case 'SetReelWindows': return edit.overlay ? overlayVariantIds(edit.overlay) : [];
+    case 'SetPiecePictures': return edit.pictures.flatMap(p =>
+      [p.variantId, p.portraitPicture, ...(p.looks?.flatMap(l => [l.picture, l.portraitPicture]) ?? [])]
+        .filter((id): id is string => typeof id === 'string'));
+    case 'SetProp': return (edit.nodes ?? []).flatMap(n =>
+      [('variantId' in n.element ? n.element.variantId : undefined), n.portraitPicture,
+        ...(n.looks?.flatMap(l => [l.picture, l.portraitPicture]) ?? [])]
+        .filter((id): id is string => typeof id === 'string'));
     default: return [];
   }
 }
@@ -709,6 +769,58 @@ function projection(scene: BuiltScene, { target, edit }: Operation): Expected {
       }
       break;
     }
+    case 'SetPiecePictures': {
+      for (const { id } of edit.pictures) {
+        affected.add(id);
+        const node = elements.get(id);
+        if (node && 'castBy' in node && node.castBy) affected.add(node.castBy);
+        const parent = elements.get(parents.get(id) ?? '');
+        if (parent?.kind === 'prop') affected.add(parent.id);
+      }
+      for (const id of affected) {
+        const node = elements.get(id);
+        if (node && 'children' in node) for (const child of node.children) affected.add(child);
+        for (const effect of castEffects(scene, id)) affected.add(effect.id);
+        const element = node && { ...node };
+        if (element) delete element.lock;
+        include('piece ' + id, node && {
+          element,
+          landscape: scene.layouts.landscape.placements[id],
+          portrait: scene.layouts.portrait?.placements[id],
+          portraitPicture: pictureEntry(scene.layouts.portrait, 'pictures', id),
+          looks: (scene.looks ?? []).flatMap(l => {
+            const values = [pictureEntry(l, 'pictures', id), pictureEntry(l, 'portraitPictures', id), pictureEntry(l, 'tints', id)];
+            return values.some(v => v !== undefined) ? [{ id: l.id, values }] : [];
+          }).sort(byId),
+        });
+        if (node && 'variantId' in node) variants('piece ' + id, new Set([node.assetId]));
+      }
+      break;
+    }
+    case 'SetProp': {
+      const current = propSnapshot(scene, target);
+      const entries = edit.nodes ?? current;
+      const known = new Map(current.map(n => [n.element.id, n]));
+      const assets = new Set<string>();
+      include('prop portrait layout', Boolean(scene.layouts.portrait));
+      for (const { element, parent } of entries) {
+        affected.add(element.id);
+        const node = known.get(element.id);
+        const existing = elements.get(element.id);
+        const observed = existing && { ...existing };
+        if (observed) delete observed.lock;
+        include('piece ' + element.id, node ? { ...node, element: observed } : observed);
+        if ('variantId' in element) assets.add(element.assetId);
+        if (parent === undefined) include('root draw order', scene.hierarchy.roots);
+        else if (!entries.some(n => n.element.id === parent)) {
+          affected.add(parent);
+          const group = elements.get(parent);
+          include('draw order of ' + parent, group && 'children' in group ? group.children : null);
+        }
+      }
+      variants('prop ' + target, assets);
+      break;
+    }
     default:
       throw new SceneConflict('Unexpected whole-game edit');
   }
@@ -757,6 +869,24 @@ export function inverseFor(before: BuiltScene, command: Operation) {
 // Read only the fields the command would have saved for undo. In particular,
 // partial resizes and effect adjustments leave the other fields untouched.
 function previousValue(scene: BuiltScene, { target, edit }: Pick<EditCommand, 'target' | 'edit'>): Edit | undefined {
+  if (edit.type === 'SetPiecePictures') {
+    const prior = edit.pictures.map(p => readPicture(scene, p));
+    const variants = referencedVariants(scene, edit.dropVariants ?? []);
+    const dropVariants = edit.variants?.filter(v => !scene.variants.some(old => old.id === v.id)).map(v => v.id);
+    return { type: 'SetPiecePictures', pictures: prior,
+      ...(variants.length && { variants }), ...(dropVariants?.length ? { dropVariants } : {}) };
+  }
+  if (edit.type === 'SetProp') {
+    if (edit.nodes) {
+      const dropVariants = edit.variants?.filter(v => !scene.variants.some(old => old.id === v.id)).map(v => v.id);
+      return { type: 'SetProp', nodes: null, ...(dropVariants?.length ? { dropVariants } : {}) };
+    }
+    const nodes = propSnapshot(scene, target);
+    if (!nodes.length) return undefined;
+    const assets = new Set(nodes.flatMap(({ element }) => 'variantId' in element ? [element.assetId] : []));
+    const variants = scene.variants.filter(v => assets.has(v.assetId));
+    return { type: 'SetProp', nodes, ...(variants.length && { variants }) };
+  }
   const { elements, roots } = scene.hierarchy;
   const element = elements.find(e => e.id === target);
   if (!element) return;
