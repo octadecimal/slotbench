@@ -31,6 +31,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   let marking: Mark | undefined;
   let kept: Position[] = [];
   let held = false;
+  let replayed = false;
   let leaveHeld: (() => void) | undefined;
 
   const draw = (positions: readonly Position[], opacity: number) => {
@@ -68,6 +69,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   const mark = (positions: readonly Position[]) =>
     new Promise<void>((resolve) => {
       draw(positions, 0);
+      addKept(positions);
       const start = timer.now();
       let opacity = 0;
       const leave = cells?.onLayout(() => draw(positions, opacity));
@@ -98,21 +100,28 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       triggers: {
         async mark({ positions }) {
           marking?.end();
+          replayed = false;
           held = false;
           leaveHeld?.();
           leaveHeld = undefined;
           const list = positions as readonly Position[];
-          addKept(list);
           if (time > 0) await mark(list);
+          else {
+            draw(list, 0);
+            drawing?.draw([]);
+            addKept(list);
+          }
         },
         hold() {
           marking?.end();
+          replayed = false;
           held = true;
           showHeld();
         },
         clear() {
           marking?.end();
           sound?.stop();
+          replayed = false;
           kept = [];
           held = false;
           showHeld();
@@ -121,6 +130,13 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       snap() {
         marking?.stop();
         sound?.stop();
+        if (replayed) {
+          replayed = false;
+          showHeld();
+          return;
+        }
+        kept = [];
+        held = false;
         showHeld();
       },
     })),
@@ -130,12 +146,14 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         const previousHeld = held;
         return () => {
           marking?.stop();
+          replayed = true;
           kept = [...previousKept];
           held = previousHeld;
           showHeld();
         };
       },
       apply(trigger, data) {
+        replayed = true;
         if (trigger === "mark") {
           held = false;
           addKept(data["positions"] as readonly Position[]);

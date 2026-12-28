@@ -176,12 +176,17 @@ describe("a mark", () => {
   });
 
   it("fails on a cell that is not there, and leaves nothing behind", async () => {
-    const { mark, marked, clock, started } = open();
+    const { mark, marked, running, clock, started } = open();
     await expect(mark([0, 0], [5, 0])).rejects.toThrow("row 0 of reel 5");
     await expect(mark([0, 3])).rejects.toThrow("row 3 of reel 0");
     expect(marked()).toEqual([]);
     expect(clock.waiting()).toBe(0);
     expect(started()).toEqual([]);
+    await running.call("hold");
+    expect(marked()).toEqual([]);
+    void mark([1, 1]);
+    clock.advance(48);
+    expect(marked()).toEqual([[1, 1]]);
   });
 });
 
@@ -262,6 +267,20 @@ describe("hold and replay", () => {
     ]);
 
     await running.call("clear");
+    expect(marked()).toEqual([]);
+  });
+
+  it("snap clears held marks and its turn listener", async () => {
+    const { mark, marked, running, clock, turn } = open();
+    void mark([0, 0]);
+    clock.advance(112);
+    await settle();
+    await running.call("hold");
+    expect(marked()).toEqual([[0, 0]]);
+
+    running.snap();
+    expect(marked()).toEqual([]);
+    turn(true);
     expect(marked()).toEqual([]);
   });
 

@@ -316,14 +316,17 @@ export function placeSpecialWin(
   plate: { width: number; height: number; visible: Box },
   warn: (message: string) => void = console.warn,
   size: Size = safe,
+  controls: readonly Box[] = [],
+  logo: readonly Box[] = [],
 ): {
   placement: Placement;
-  side: "above" | "below";
+  side: "above" | "below" | "over";
   scale: number;
   cssHeight: number;
 } {
   const { fit, clearance } = viewFit(name, safe, size);
   const blocked = expandObstacles(obstacles);
+  const hasSlanted = blocked.some((o) => o.across !== undefined);
   const maxScale = Math.min(
     (0.84 * opening.width) / plate.width,
     (0.5 * opening.height) / plate.height,
@@ -340,7 +343,9 @@ export function placeSpecialWin(
     const topOffset = (vis.y - plate.height / 2) * scale;
     const maxTop = yMax - visH;
     const candidates = new Set<number>([yMin, maxTop]);
-    for (let y = yMin; y < maxTop; y += 1 / fit) candidates.add(y);
+    if (hasSlanted) {
+      for (let y = yMin; y < maxTop; y += 1 / fit) candidates.add(y);
+    }
     for (const o of blocked) {
       const below = o.y + o.height + clearance;
       if (below >= yMin && below <= maxTop) candidates.add(below);
@@ -412,36 +417,53 @@ export function placeSpecialWin(
     return best;
   };
 
-  const logoAbove = blocked
-    .filter((o) => o.id === "logo" && o.y + o.height <= opening.y + 1e-6)
+  const logoAbove = logo
+    .filter((o) => o.y + o.height <= opening.y + 1e-6)
     .reduce((max, o) => Math.max(max, o.y + o.height + clearance), safe.y);
   const above = bestIn(logoAbove, opening.y - clearance);
-  const below = bestIn(
-    opening.y + opening.height + clearance,
-    safe.y + safe.height,
-  );
+  const belowMax = controls.length
+    ? Math.min(...controls.map((c) => c.y)) - clearance
+    : safe.y + safe.height;
+  const below = bestIn(opening.y + opening.height + clearance, belowMax);
+
+  if (!above && !below) {
+    warn(`${name}/special-win: covers symbols because no place is free.`);
+    const cssHeight = vis.height * maxScale * fit;
+    return {
+      side: "over",
+      scale: maxScale,
+      cssHeight,
+      placement: {
+        position: {
+          x: reelsCenter - safe.x,
+          y: opening.y + opening.height / 2 - safe.y,
+        },
+        scaleX: maxScale,
+        scaleY: maxScale,
+        visible: false,
+        opacity: 1,
+        rotation: 0,
+      },
+    };
+  }
+
   const side: "above" | "below" =
     above && (!below || above.scale + 1e-6 >= below.scale) ? "above" : "below";
-  const winner = (side === "above" ? above : below) ?? {
-    scale: 0,
-    cx: reelsCenter,
-    cy: side === "above" ? safe.y : safe.y + safe.height,
-  };
+  const winner = (side === "above" ? above : below)!;
   const cssHeight = vis.height * winner.scale * fit;
   if (cssHeight < 28) {
     warn(
       `${name}/special-win: only ${cssHeight.toFixed(1)} CSS px tall (minimum 28 CSS px).`,
     );
   }
-  const scale = Math.max(winner.scale, 1e-4);
   return {
     side,
     scale: winner.scale,
     cssHeight,
     placement: {
       position: { x: winner.cx - safe.x, y: winner.cy - safe.y },
-      scaleX: scale,
-      scaleY: scale,
+      scaleX: winner.scale,
+      scaleY: winner.scale,
       visible: false,
       opacity: 1,
       rotation: 0,

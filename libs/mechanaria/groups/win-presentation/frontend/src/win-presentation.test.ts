@@ -223,6 +223,7 @@ function open() {
     screen,
     pass,
     read,
+    turn: stage.turn.bind(stage),
     started: audio.started,
     present: (recorded: RecordedRound) =>
       engine.present({
@@ -447,4 +448,16 @@ describe("the end of a round comes at once", () => {
       }
     },
   );
+});
+
+it("stop in the marks, in the count, and in the cheer leaves nothing, even on a turn", async () => {
+  for (const ms of [20, 140, 220]) {
+    const { present, pass, engine, screen, turn } = open();
+    present(rounds.win);
+    await pass(ms);
+    engine.stop();
+    expect(screen().marked).toBe("");
+    turn(true);
+    expect(screen().marked).toBe("");
+  }
 });

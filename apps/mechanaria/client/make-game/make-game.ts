@@ -675,7 +675,10 @@ async function writeGame(
     reelArea.children = [overlay, ...reelArea.children];
   back.push("reel-area");
   const readoutSizes = new Map<LayoutName, [number, number, number]>();
-  const signObstacles = new Map<LayoutName, Obstacle[]>();
+  const signInputs = new Map<
+    LayoutName,
+    { obstacles: Obstacle[]; controls: Box[]; logo: Box[] }
+  >();
   for (const [name, t] of [
     ["landscape", land],
     ["portrait", port],
@@ -720,21 +723,37 @@ async function writeGame(
             )
           ).flat()
         : [];
+    const logoBoxes: Box[] = [];
     const obstacles: Obstacle[] = (
       await Promise.all(
         [
-          ...list[name].pieces,
+          ...list[name].pieces.map((p) => ({ ...p, isLogo: false })),
           ...(list[name].logo
-            ? [{ ...list[name].logo, id: "logo", shadow: undefined }]
+            ? [
+                {
+                  ...list[name].logo,
+                  id: "logo",
+                  shadow: undefined,
+                  isLogo: true,
+                },
+              ]
             : []),
           ...(list[name].winPose
-            ? [{ ...list[name].winPose, id: list[name].winPose.insteadOf }]
+            ? [
+                {
+                  ...list[name].winPose,
+                  id: list[name].winPose.insteadOf,
+                  isLogo: false,
+                },
+              ]
             : []),
-        ].flatMap(({ id, shadow, ...piece }) =>
+        ].flatMap(({ id, shadow, isLogo, ...piece }) =>
           [...bothPictures(piece), ...(shadow ? [shadow] : [])].map(
             async (picture) => {
               const box = await visibleBox(picture);
-              return box ? [{ ...box, id }] : [];
+              if (!box) return [];
+              if (isLogo) logoBoxes.push(box);
+              return [{ ...box, id }];
             },
           ),
         ),
@@ -753,7 +772,11 @@ async function writeGame(
     );
     Object.assign(placements, controls.placements);
     readoutSizes.set(name, controls.widths);
-    signObstacles.set(name, [...obstacles, ...controls.boxes]);
+    signInputs.set(name, {
+      obstacles: [...obstacles, ...controls.boxes],
+      controls: controls.boxes,
+      logo: logoBoxes,
+    });
   }
   for (const [index, id] of readouts.entries()) {
     const widths = [
@@ -872,16 +895,20 @@ async function writeGame(
       featurePlate.height / 2,
     ),
   );
-  const placeSign = (name: LayoutName) =>
-    placeSpecialWin(
+  const placeSign = (name: LayoutName) => {
+    const inputs = signInputs.get(name)!;
+    return placeSpecialWin(
       name,
       sceneLayouts[name].safeArea,
       measured[name].bounds,
-      signObstacles.get(name) ?? [],
+      inputs.obstacles,
       { ...featurePlate, visible: featureVisible },
       warn,
       list[name].size,
+      inputs.controls,
+      inputs.logo,
     ).placement;
+  };
   add(
     { kind: "artwork", id: "special-win-art", name: "artwork" },
     placement(),

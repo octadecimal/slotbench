@@ -2496,12 +2496,16 @@ describe("special-win sign placement", () => {
       // 6. Neither place has >= 28 CSS px -> warns once with layout and height, and still picks better place.
       {
         const list = structuredClone(base);
+        await writeFile(
+          join(root, "logo-65.png"),
+          await solid(800, 65, "#448866"),
+        );
         list.landscape.logo = {
-          picture: "logo-full.png",
+          picture: "logo-65.png",
           x: 0,
-          y: 15,
+          y: 0,
           width: 800,
-          height: 80,
+          height: 65,
         };
         list.landscape.pieces.push({
           id: "low-blocker",
@@ -2567,6 +2571,130 @@ describe("special-win sign placement", () => {
         expect(
           sw.position.y + document.layouts.landscape.safeArea.y,
         ).toBeLessThan(100);
+      }
+      // 9. Below ends above readouts: even if space exists beside controls, sign stays above readouts.
+      {
+        const list = structuredClone(base);
+        await writeFile(
+          join(root, "mid-below.png"),
+          await solid(200, 50, "#448866"),
+        );
+        list.landscape.pieces.push({
+          id: "mid-below",
+          picture: "mid-below.png",
+          stands: "behind",
+          x: 300,
+          y: 340,
+          width: 200,
+          height: 50,
+        });
+        await writeFile(
+          join(root, "logo-full-45.png"),
+          await solid(800, 45, "#448866"),
+        );
+        list.landscape.logo = {
+          picture: "logo-full-45.png",
+          x: 0,
+          y: 0,
+          width: 800,
+          height: 45,
+        };
+        const target = join(root, "below-ends-above-readouts");
+        await writeFile(join(root, "pictures.json"), JSON.stringify(list));
+        await makeGame(root, target);
+        const { document } = await readMadeScene(target);
+        const sw = document.layouts.landscape.placements["special-win"]!;
+        expect(
+          sw.position.y + document.layouts.landscape.safeArea.y,
+        ).toBeLessThan(100);
+      }
+
+      // 10. A piece named "logo" (not list.logo) does not trigger the logo rule.
+      {
+        const list = structuredClone(base);
+        list.landscape.pieces.push({
+          id: "logo",
+          picture: "logo-wide.png",
+          stands: "behind",
+          x: 300,
+          y: 20,
+          width: 200,
+          height: 60,
+        });
+        const target = join(root, "piece-named-logo");
+        await writeFile(join(root, "pictures.json"), JSON.stringify(list));
+        await makeGame(root, target);
+        const { document } = await readMadeScene(target);
+        const sw = document.layouts.landscape.placements["special-win"]!;
+        expect(
+          sw.position.y + document.layouts.landscape.safeArea.y,
+        ).toBeLessThan(100);
+      }
+
+      // 11. No place at all -> falls back to middle of opening at overReels size and warns once.
+      {
+        const list = structuredClone(base);
+        list.landscape.logo = {
+          picture: "logo-full.png",
+          x: 0,
+          y: 15,
+          width: 800,
+          height: 80,
+        };
+        list.landscape.pieces.push({
+          id: "low-blocker",
+          picture: "low-full.png",
+          stands: "behind",
+          x: 0,
+          y: 342,
+          width: 800,
+          height: 120,
+        });
+        const warn = vi.fn();
+        const target = join(root, "no-place-at-all");
+        await writeFile(join(root, "pictures.json"), JSON.stringify(list));
+        await makeGame(root, target, warn);
+        const { document } = await readMadeScene(target);
+        const sw = document.layouts.landscape.placements["special-win"]!;
+        expect(
+          sw.position.y + document.layouts.landscape.safeArea.y,
+        ).toBeCloseTo(220, 0);
+        expect(sw.scaleY).toBeCloseTo(1.096, 2);
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringMatching(/landscape.*covers symbols/),
+        );
+      }
+
+      // 12. Exact 28 CSS px gap above opening -> no <28 CSS px warning.
+      {
+        const list = structuredClone(base);
+        await writeFile(
+          join(root, "logo-50.png"),
+          await solid(800, 50, "#448866"),
+        );
+        list.landscape.logo = {
+          picture: "logo-50.png",
+          x: 0,
+          y: 0,
+          width: 800,
+          height: 50,
+        };
+        list.landscape.pieces.push({
+          id: "low-blocker",
+          picture: "low-full.png",
+          stands: "behind",
+          x: 0,
+          y: 342,
+          width: 800,
+          height: 120,
+        });
+        const warn = vi.fn();
+        const target = join(root, "exact-28");
+        await writeFile(join(root, "pictures.json"), JSON.stringify(list));
+        await makeGame(root, target, warn);
+        expect(warn).not.toHaveBeenCalledWith(
+          expect.stringMatching(/landscape\/special-win/),
+        );
       }
     } finally {
       await rm(root, { recursive: true, force: true });
