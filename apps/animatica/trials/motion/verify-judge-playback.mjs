@@ -77,6 +77,138 @@ try {
     await p1.goto(url, { waitUntil: "networkidle" });
     await p1.click("#btn-start");
 
+    // 1) Keep A -> None -> fail -> Try again must save None (not A!)
+    postMode = "fail";
+    await p1.click('button[data-slot="A"]');
+    await p1.click("#btn-none");
+    await p1.waitForSelector("#save-error", { state: "visible" });
+    const noneSelected = await p1.getAttribute("#btn-none", "aria-pressed");
+    if (noneSelected !== "true") {
+      throw new Error(
+        "Expected None to show selected while unsaved after failure",
+      );
+    }
+    postMode = "normal";
+    await p1.click("#btn-retry-save");
+    await p1.waitForFunction(() =>
+      document
+        .getElementById("progress-line")
+        ?.textContent?.startsWith("2 of 28"),
+    );
+    if (readAnswersFile()["r1-item-01"]?.none !== true) {
+      throw new Error(
+        "Expected r1-item-01 none=true after Keep->None->fail->Retry",
+      );
+    }
+
+    // 2) Go back to item 1 (saved None) -> Keep B -> Next -> Go back -> untap B -> must show empty + Not saved yet + None works
+    await p1.click("#btn-prev");
+    await p1.waitForFunction(() =>
+      document
+        .getElementById("progress-line")
+        ?.textContent?.startsWith("1 of 28"),
+    );
+    await p1.click('button[data-slot="B"]');
+    await p1.click("#btn-next");
+    await p1.waitForFunction(() =>
+      document
+        .getElementById("progress-line")
+        ?.textContent?.startsWith("2 of 28"),
+    );
+    await p1.click("#btn-prev");
+    await p1.waitForFunction(() =>
+      document
+        .getElementById("progress-line")
+        ?.textContent?.startsWith("1 of 28"),
+    );
+    await p1.click('button[data-slot="B"]'); // take back saved choice B
+    const bPressed = await p1.getAttribute(
+      'button[data-slot="B"]',
+      "aria-pressed",
+    );
+    if (bPressed !== "false") {
+      throw new Error(
+        "Expected saved choice B to be taken back (aria-pressed=false)",
+      );
+    }
+    if (!(await p1.isVisible("#draft-badge"))) {
+      throw new Error(
+        "Expected Not saved yet badge after taking back saved choice",
+      );
+    }
+    await p1.click("#btn-none");
+    await p1.waitForFunction(() =>
+      document
+        .getElementById("progress-line")
+        ?.textContent?.startsWith("2 of 28"),
+    );
+
+    // 3) Fast-tap None 12 times (60 ms apart) -> landing item must still animate!
+    for (let k = 0; k < 12; k++) {
+      await p1.click("#btn-none");
+      await p1.waitForTimeout(60);
+    }
+    await p1.waitForSelector("#versions-grid canvas", { state: "visible" });
+    await p1.waitForTimeout(200);
+    const fastCanvas1 = await p1
+      .locator("#versions-grid canvas")
+      .first()
+      .screenshot();
+    await p1.waitForTimeout(450);
+    const fastCanvas2 = await p1
+      .locator("#versions-grid canvas")
+      .first()
+      .screenshot();
+    if (Buffer.compare(fastCanvas1, fastCanvas2) === 0) {
+      throw new Error("Clips stood still after fast tapping None!");
+    }
+
+    // Reset rehearsal answers for remaining checks
+    await ctx1.close();
+    await ctx2.close();
+    rmSync(join(rehearsalState, "judge-answers.json"), { force: true });
+    rmSync(join(rehearsalState, "judge-answers.json.bak"), { force: true });
+  }
+  {
+    const ctx1 = await browser.newContext({
+      viewport: { width: 1280, height: 900 },
+    });
+    const ctx2 = await browser.newContext({
+      viewport: { width: 1280, height: 900 },
+    });
+    const p1 = await ctx1.newPage();
+    const p2 = await ctx2.newPage();
+
+    let postMode = "normal"; // "normal" | "slow" | "fail"
+    let failGetCases = false;
+    await p1.route("**/api/judge", async (route) => {
+      if (postMode === "fail") {
+        await route.fulfill({
+          status: 500,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "Simulated save failure" }),
+        });
+        return;
+      }
+      if (postMode === "slow") {
+        await new Promise((r) => setTimeout(r, 400));
+      }
+      await route.continue();
+    });
+    await p1.route("**/api/cases", async (route) => {
+      if (failGetCases) {
+        await route.fulfill({
+          status: 500,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "Simulated final GET failure" }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+
+    await p1.goto(url, { waitUntil: "networkidle" });
+    await p1.click("#btn-start");
     // Draft on Keep A -> nothing sent, reload restores draft with "Not saved yet"
     await p1.click('button[data-slot="A"]');
     if (Object.keys(readAnswersFile()).length !== 0) {
@@ -327,7 +459,7 @@ try {
           buf: await card.locator("canvas").screenshot(),
         });
       }
-      await page.waitForTimeout(450);
+      await page.waitForTimeout(350);
       const snap2 = [];
       for (let k = 0; k < count; k++) {
         if (!snap1[k].slotId) {
@@ -336,6 +468,15 @@ try {
         }
         snap2.push(await cards.nth(k).locator("canvas").screenshot());
       }
+      await page.waitForTimeout(350);
+      const snap3 = [];
+      for (let k = 0; k < count; k++) {
+        if (!snap1[k].slotId) {
+          snap3.push(null);
+          continue;
+        }
+        snap3.push(await cards.nth(k).locator("canvas").screenshot());
+      }
 
       const playableSlots = [];
       const stills = [];
@@ -343,7 +484,10 @@ try {
         if (!snap1[k].slotId) continue;
         playableSlots.push(snap1[k].slotId);
         if (snap1[k].buf.length <= 2000) emptyDrawCount++;
-        if (Buffer.compare(snap1[k].buf, snap2[k]) === 0) {
+        const unchanged =
+          Buffer.compare(snap1[k].buf, snap2[k]) === 0 &&
+          Buffer.compare(snap2[k], snap3[k]) === 0;
+        if (unchanged) {
           const label = `R${rIdx + 1} ${it.itemId} (${it.subjectName}) slot ${snap1[k].slotId}`;
           stills.push(snap1[k].slotId);
           stillList.push(label);

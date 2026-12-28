@@ -80,6 +80,8 @@ let activePlayers: ActivePlayer[] = [];
 let tab2Loaded = false;
 let saving = false;
 let pendingRetryKind: "next" | "none" | "finish" | null = null;
+let unsavedNoneItemId: string | null = null;
+let renderCaseSeq = 0;
 
 function draftKey(itemId: string): string {
   return `judge-draft:${itemId}`;
@@ -176,6 +178,7 @@ function setLocked(locked: boolean) {
 }
 
 function destroyActivePlayers() {
+  renderCaseSeq++;
   if (rafId !== null) {
     cancelAnimationFrame(rafId);
     rafId = null;
@@ -257,6 +260,9 @@ function effectiveChoice(itemId: string): {
   none: boolean;
   isDraft: boolean;
 } {
+  if (unsavedNoneItemId === itemId) {
+    return { keptSlots: [], none: true, isDraft: false };
+  }
   const draft = loadDraft(itemId);
   if (draft) {
     return {
@@ -360,9 +366,11 @@ async function renderCase(index: number) {
   showPanel("judge");
   showSaveError(null);
   pendingRetryKind = null;
+  unsavedNoneItemId = null;
   currentIndex = Math.max(0, Math.min(index, items.length - 1));
   const item = items[currentIndex]!;
   destroyActivePlayers();
+  const mySeq = ++renderCaseSeq;
 
   const titleEl = document.getElementById("case-subject");
   const reqEl = document.getElementById("case-request");
@@ -390,13 +398,23 @@ async function renderCase(index: number) {
       btn.dataset.slot = v.slotId;
       btn.addEventListener("click", () => {
         if (saving) return;
+        unsavedNoneItemId = null;
         const prev = effectiveChoice(item.itemId);
         const currentKept = !prev.none ? [...prev.keptSlots] : [];
         const nextKept = currentKept.includes(v.slotId)
           ? currentKept.filter((s) => s !== v.slotId)
           : [...currentKept, v.slotId];
         if (nextKept.length === 0) {
-          clearDraft(item.itemId);
+          const hasSaved = isJudged(casesData?.answers[item.itemId]);
+          if (hasSaved) {
+            const baseRevision =
+              loadDraft(item.itemId)?.baseRevision ??
+              casesData?.answers[item.itemId]?.revision ??
+              0;
+            saveDraft(item.itemId, { keptSlots: [], baseRevision });
+          } else {
+            clearDraft(item.itemId);
+          }
         } else {
           const baseRevision =
             loadDraft(item.itemId)?.baseRevision ??
@@ -439,6 +457,21 @@ async function renderCase(index: number) {
         ),
       ),
   );
+  if (mySeq !== renderCaseSeq) {
+    for (const p of players) {
+      try {
+        p.player.destroy();
+      } catch {
+        // ignore
+      }
+      try {
+        p.app.destroy(true, { children: true });
+      } catch {
+        // ignore
+      }
+    }
+    return;
+  }
   activePlayers = players;
   startAnimationLoop();
 }
@@ -502,6 +535,12 @@ async function saveCurrentAndAdvance(mode: "next" | "none") {
   const expectedRevision =
     draft?.baseRevision ?? casesData.answers[item.itemId]?.revision ?? 0;
 
+  if (none) {
+    clearDraft(item.itemId);
+    unsavedNoneItemId = item.itemId;
+    renderCurrentCaseControls();
+  }
+
   setLocked(true);
   try {
     const res = await fetch("/api/judge", {
@@ -528,6 +567,7 @@ async function saveCurrentAndAdvance(mode: "next" | "none") {
         delete casesData.answers[item.itemId];
       }
       clearDraft(item.itemId);
+      unsavedNoneItemId = null;
       pendingRetryKind = null;
       showSaveError(
         "Saved from another window — showing the latest answer.",
@@ -544,6 +584,7 @@ async function saveCurrentAndAdvance(mode: "next" | "none") {
     const saved = SavedAnswerSchema.parse(await res.json());
     casesData.answers[item.itemId] = saved;
     clearDraft(item.itemId);
+    unsavedNoneItemId = null;
     pendingRetryKind = null;
     showSaveError(null);
     setLocked(false);
