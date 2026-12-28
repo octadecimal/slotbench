@@ -31,7 +31,7 @@ The owner made these. Slices cite them by number.
 5. What makes a finished game is a list of 11 points (Dec 27, 2026). These concern the format: separate pieces; two layouts in one scene with nothing cropped; one picture for every symbol that the math names; each standing piece and each symbol with its own shadow; a reel mask with one or several windows, and an overlay where the frame calls for it; a bonus look; clips that are made once; and a round that plays in both layouts.
 6. The order of planning: this format first, then Scenaria's plan for a whole game from one concept, then the shared game file, then Animatica resumes (Dec 27, 2026).
 7. Each game gets one small shared file, created first, with its id, title and math, that every product opens (Dec 27, 2026). It has its own later plan. Nothing here defines it.
-8. Scenaria's shared interface Slices 2 to 6 may go ahead. The Animatica slices that touch the format stay held (Dec 27, 2026).
+8. Scenaria's shared interface Slices 2 to 6 may go ahead. The Animatica slices that touch the format stayed held (Dec 27, 2026) until the owner resumed Animatica on Dec 28, 2026.
 9. *"Everything is approved to be merged on green. If a question pops up, have you or it come up with the best answer, do not wait for me."* (Dec 26 to 27, 2026).
 10. A light in the scene casts the shadows of the pieces around it. After trying a small demo with a lantern that can be dragged: *"Well damn then. Let's make that a feature in Scenaria then!"* Before that: *"I just want to caution against us forgetting about the ultimate task at hand here."* (Dec 27, 2026). So it is small, and nothing waits for it.
 11. The light gives soft, moving shadows, and the pictures stay as they are painted. On a demo that also shaded every piece like a solid body: *"Looks cool, but ends up looking like some 3d demo and we lose that premium slot game feel. I'm really looking for just the dynamic, soft shadows, and a cool tech demo doesn't hurt. That said, it does have its place for some elements or scenes, for example the graveyard symbols look pretty cool. It'd be nice to adjust these"* (Dec 27, 2026). So such shading is a separate small slice, off at the start and set for each piece or symbol.
@@ -265,7 +265,7 @@ One game of the first trial was played in Mechanaria's engine by hand, with work
 
 ## What can start together
 
-- **Slices 1 to 4** are merged. Animatica's [Slice 7a](animatica-foundation.md#slice-7a-check-animations-against-their-scene) no longer waits for this plan, only for its own list and its hold (Decision 8).
+- **Slices 1 to 4** are merged. Animatica's [Slice 7a](animatica-foundation.md#slice-7a-check-animations-against-their-scene) no longer waits for this plan, and the owner ended its hold on Dec 28, 2026.
 - **Once the owner releases them:** Slices 5, 5a, 6 and 7, one after the other, because each changes Mechanaria's stage. Slice 8 follows Slice 6 and can run beside Slice 7. Both change the Symbols module, and the later one rebases.
 - **Slice 9 is released.** It starts after Slice 6 of Scenaria's whole-game plan, because both change how edits are kept. Slice 9b follows it, then Slice 6a there. Only those and Slices 9a and 10 here wait for it. Slice 10 does not wait for Slice 9a.
 - **Scenaria's whole-game plan** can be written now. Its picture making needs only Slice 1. Its first stored scene needs Slices 3 and 4 and the list above.

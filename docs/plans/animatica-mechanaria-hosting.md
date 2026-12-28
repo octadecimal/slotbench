@@ -106,7 +106,7 @@ The owner approved this design by merging the plan. Except for what [the login p
 The [sign-in page work](#decisions) builds a page for each product and nothing behind it. It has confirmed the three things that this plan needs:
 
 1. One component for each product that can be imported. It takes `signIn(username, password)`, which answers `signed-in`, `wrong`, `too-many` or `no-answer`.
-2. Animatica's page is in `apps/animatica/hosted`, outside the held editor. Mechanaria's fits [its table of libraries](../../libs/mechanaria/tools/src/libraries.ts), in the studio app or as one of its views.
+2. Animatica's page is in `apps/animatica/hosted`, outside the local editor. Mechanaria's fits [its table of libraries](../../libs/mechanaria/tools/src/libraries.ts), in the studio app or as one of its views.
 3. Both stay out of `libs/shared/ui`, where a change counts as a new Emotiona version.
 
 ### The studio online
@@ -136,7 +136,7 @@ The [sign-in page work](#decisions) builds a page for each product and nothing b
 | `libs/shared/hosted-app/server` | What goes on the server: the installer, the receiver, the account command and the units |
 | `apps/mechanaria/server` | One more start file, which joins the shared server and the game's server |
 | `apps/mechanaria/studio` | One more page, built on its own, with the sign-in and the start page |
-| `apps/animatica/hosted` | Animatica's sign-in page, start file and plain page. It stays apart from the held editor's files |
+| `apps/animatica/hosted` | Animatica's sign-in page, start file and plain page. It stays apart from the local editor's files |
 
 Mechanaria needs no new kind of library. Its server app may not import its studio or client, so the packing target names their builds in `dependsOn`. An `implicitDependencies` entry would make a circle, because the client already names the server there. Packing uses the Vite that the workspace has, so no new package comes in.
 
@@ -191,7 +191,7 @@ This is for the apps behind the login. The present jobs are in [the login pages 
 
 Slice 2 goes first and alone. When the hold ends, Slices 1 and 3 can start at once. Slices 4 and 5 can go in either order. Slices 3, 4 and 5 each follow an [approved mockup](mockups/animatica-mechanaria-hosting/NOTES.md).
 
-**Overlaps, none of them a dependency.** The held Animatica draft and [Scenaria's shared interface](scenaria-shared-ui.md) Slice 1 also edit `route-table.mjs`. [Mechanaria studio](mechanaria-studio.md) Slice 16 changes other parts of the studio. When Mechanaria starts to use `libs/shared/motion`, from [Animatica foundation](animatica-foundation.md) Slice 12, the graph test asks for it in the list.
+**Overlaps, none of them a dependency.** [Animatica studio](animatica-studio.md) Slice 3 and [Scenaria's shared interface](scenaria-shared-ui.md) Slice 1 also edit `route-table.mjs`. [Mechanaria studio](mechanaria-studio.md) Slice 16 changes other parts of the studio. When Mechanaria starts to use `libs/shared/motion`, from [Animatica foundation](animatica-foundation.md) Slice 12, the graph test asks for it in the list.
 
 ### Slice 1: Accounts and sessions
 
@@ -288,7 +288,7 @@ Mockup: [5.html](mockups/animatica-mechanaria-hosting/5.html), with its [notes](
 
 **Outcome** Animatica's sign-in works, with the plain page behind it, and a merge can ship it.
 
-The slice covers the start file, the public page, the two CI jobs, Animatica's row of paths, and its instructions: what is online, and that the editor stays on hold.
+The slice covers the start file, the public page, the two CI jobs, Animatica's row of paths, and its instructions: what is online, and that the hosted page stays apart from the local editor.
 
 **Verify** As for Slice 4, without studio and game. Captures match the mockups at both widths. A change to Animatica's app deploys nothing else. The owner tries it on a computer and a phone.
 
