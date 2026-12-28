@@ -294,7 +294,9 @@ test('a tour waits for a drag, and a reload loses nothing', async ({ page }) => 
     expect(pose(stack).position.x).toBe(x);
     // The move it becomes is saved first, like any other edit.
     const saves = await hold(page, '**/scene/commands');
+    expect(saves.count()).toBe(0);
     await page.mouse.up();
+    await expect.poll(saves.count).toBe(1);
     await waits(page, saving);
     saves.all();
     await covered(page);
