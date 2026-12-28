@@ -2172,4 +2172,318 @@ process.on("SIGTERM", () => { srv.close(); process.exit(0); });
     expect(badAtBone.repairCount).toBe(1);
     expect(badAtBone.rawOutOfRange).toContain(`bone:${boneId}.at=1.5`);
   });
+
+  it("rehearses run-fixed.ps1 with stand-in server and card-turn: full small run, stop-and-resume, and refused other temperature", async () => {
+    if (process.platform !== "win32") return;
+
+    const dir = mkdtempSync(join(tmpdir(), "motion-run-fixed-"));
+    const execFileAsync = promisify(execFile);
+    const motionRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
+    const runFixedScript = join(motionRoot, "run-fixed.ps1");
+
+    const mFile = join(dir, "model.gguf");
+    const mmprojFile = join(dir, "mmproj.gguf");
+    writeFileSync(mFile, "fake-gguf-weights");
+    writeFileSync(mmprojFile, "fake-mmproj-weights");
+    const cachePath = join(dir, "model-hashes.json");
+    await getOrComputeModelHash({ modelPath: mFile, cachePath });
+    await getOrComputeModelHash({ modelPath: mmprojFile, cachePath });
+
+    // Stand-in card-turn.mjs that records its arguments and runs the child command
+    const cardTurnLog = join(dir, "card-turn-calls.jsonl");
+    const fakeCardTurn = join(dir, "fake-card-turn.mjs");
+    writeFileSync(
+      fakeCardTurn,
+      `
+import { spawnSync } from "node:child_process";
+import { appendFileSync } from "node:fs";
+const args = process.argv.slice(2);
+const sep = args.indexOf("--");
+appendFileSync(${JSON.stringify(cardTurnLog)}, JSON.stringify(args) + "\\n");
+const cmdArgs = args.slice(sep + 1);
+const res = spawnSync(cmdArgs[0], cmdArgs.slice(1), { stdio: "inherit" });
+process.exit(res.status ?? 1);
+`,
+    );
+
+    // Stand-in llama-server.mjs that answers joints & thinking check, and can drop stopFile after N joints calls
+    const requestLog = join(dir, "server-requests.jsonl");
+    const stopAfterFile = join(dir, "stop-after.json");
+    const fakeLlama = join(dir, "fake-llama-server.mjs");
+    writeFileSync(
+      fakeLlama,
+      `
+import { createServer } from "node:http";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+const args = process.argv.slice(2);
+const port = Number(args[args.indexOf("--port") + 1] || "18091");
+let jointsCalls = 0;
+const srv = createServer((req, res) => {
+  if (req.url === "/health") {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ status: "ok" }));
+    return;
+  }
+  if (req.url === "/props") {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ default_generation_settings: { n_ctx: 8192 }, total_slots: 1 }));
+    return;
+  }
+  if (req.url === "/v1/chat/completions" && req.method === "POST") {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      const parsed = JSON.parse(body);
+      const userMsg = parsed.messages?.[0]?.content;
+      const promptText = typeof userMsg === "string"
+        ? userMsg
+        : userMsg.filter((p) => p.type === "text").map((p) => p.text).join("\\n");
+      if (promptText.includes("Reply with the single word: ready.")) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: "ready" } }] }));
+        return;
+      }
+      jointsCalls++;
+      appendFileSync(${JSON.stringify(requestLog)}, JSON.stringify({ jointsCalls }) + "\\n");
+      if (existsSync(${JSON.stringify(stopAfterFile)})) {
+        const cfg = JSON.parse(readFileSync(${JSON.stringify(stopAfterFile)}, "utf8"));
+        if (jointsCalls >= cfg.after) {
+          writeFileSync(cfg.stopFile, "stop");
+        }
+      }
+      const subj = [...promptText.matchAll(/^- ([^:]+):/gm)].map((m) => ({ name: m[1], x: 500, y: 500 }));
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({
+        choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ joints: subj }) } }],
+        timings: { predicted_per_second: 100 },
+      }));
+    });
+    return;
+  }
+  res.writeHead(404);
+  res.end();
+});
+srv.listen(port, "127.0.0.1", () => {
+  console.log("offloaded 29/29 layers to GPU");
+});
+`,
+    );
+
+    try {
+      // 1) Full small run (8 joints tasks across 2 turns via -MaxTasks 4)
+      const fullState = join(dir, "fixed-full");
+      const stopNone = join(dir, "no-stop.txt");
+      await execFileAsync("powershell", [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        runFixedScript,
+        "-Model",
+        "Qwen3.5-2B",
+        "-Temperature",
+        "0.2",
+        "-MaxTurns",
+        "5",
+        "-PauseSeconds",
+        "0",
+        "-StopFile",
+        stopNone,
+        "-CardTurn",
+        fakeCardTurn,
+        "-StateDir",
+        fullState,
+        "-HashCache",
+        cachePath,
+        "-LlamaBin",
+        fakeLlama,
+        "-BaseUrl",
+        "http://127.0.0.1:18091",
+        "-MaxTasks",
+        "4",
+        "-Only",
+        "joints",
+        "-ModelPath",
+        mFile,
+        "-MmprojPath",
+        mmprojFile,
+      ]);
+
+      const cardCalls = readFileSync(cardTurnLog, "utf8")
+        .trim()
+        .split(/\r?\n/)
+        .map((l) => z.array(z.string()).parse(JSON.parse(l)));
+      expect(cardCalls).toHaveLength(2);
+      expect(cardCalls[0]?.slice(0, 4)).toEqual([
+        "Animatica foundation 10, fixed Qwen3.5-2B",
+        "15",
+        "30",
+        "--",
+      ]);
+      expect(cardCalls[0]).toContain("--provider");
+      expect(cardCalls[0]).toContain("llama");
+      expect(cardCalls[0]).toContain("--start-server");
+      expect(cardCalls[0]).toContain("--budget-minutes");
+      expect(cardCalls[0]).toContain("12");
+
+      const fullRecords = loadCompletedRecords(fullState);
+      expect(fullRecords).toHaveLength(8);
+      expect(fullRecords.every((r) => r.valid)).toBe(true);
+      expect(
+        readFileSync(requestLog, "utf8").trim().split(/\r?\n/),
+      ).toHaveLength(8);
+
+      // 2) Refused other temperature in the same folder
+      let tempErr = "";
+      try {
+        await execFileAsync("powershell", [
+          "-NoProfile",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          runFixedScript,
+          "-Model",
+          "Qwen3.5-2B",
+          "-Temperature",
+          "0.7",
+          "-MaxTurns",
+          "1",
+          "-PauseSeconds",
+          "0",
+          "-StopFile",
+          stopNone,
+          "-CardTurn",
+          fakeCardTurn,
+          "-StateDir",
+          fullState,
+          "-HashCache",
+          cachePath,
+          "-LlamaBin",
+          fakeLlama,
+          "-BaseUrl",
+          "http://127.0.0.1:18092",
+          "-Only",
+          "joints",
+          "-ModelPath",
+          mFile,
+          "-MmprojPath",
+          mmprojFile,
+        ]);
+      } catch (err: unknown) {
+        const parsedErr = z
+          .object({
+            stdout: z.string().optional(),
+            stderr: z.string().optional(),
+            message: z.string().optional(),
+          })
+          .safeParse(err);
+        if (parsedErr.success) {
+          tempErr = `${parsedErr.data.stdout ?? ""}\n${parsedErr.data.stderr ?? ""}\n${parsedErr.data.message ?? ""}`;
+        }
+      }
+      expect(tempErr).toMatch(/Freeze hash mismatch/i);
+
+      // 3) Stop in the middle (exit 5) and resume to completion without repeating finished tasks
+      const resumeState = join(dir, "fixed-resume");
+      const stopMid = join(dir, "stop-mid.txt");
+      writeFileSync(
+        stopAfterFile,
+        JSON.stringify({ after: 3, stopFile: stopMid }),
+      );
+      let stopCode: number | undefined;
+      try {
+        await execFileAsync("powershell", [
+          "-NoProfile",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          runFixedScript,
+          "-Model",
+          "Qwen3.5-2B",
+          "-Temperature",
+          "0.2",
+          "-MaxTurns",
+          "5",
+          "-PauseSeconds",
+          "0",
+          "-StopFile",
+          stopMid,
+          "-CardTurn",
+          fakeCardTurn,
+          "-StateDir",
+          resumeState,
+          "-HashCache",
+          cachePath,
+          "-LlamaBin",
+          fakeLlama,
+          "-BaseUrl",
+          "http://127.0.0.1:18093",
+          "-Only",
+          "joints",
+          "-ModelPath",
+          mFile,
+          "-MmprojPath",
+          mmprojFile,
+        ]);
+      } catch (err: unknown) {
+        const parsedErr = z
+          .object({ code: z.number().optional() })
+          .safeParse(err);
+        if (parsedErr.success) {
+          stopCode = parsedErr.data.code;
+        }
+      }
+      expect(stopCode).toBe(5);
+      const partialRecords = loadCompletedRecords(resumeState);
+      expect(partialRecords.length).toBeGreaterThanOrEqual(2);
+      expect(partialRecords.length).toBeLessThan(8);
+
+      // Remove stop files and resume
+      rmSync(stopAfterFile, { force: true });
+      rmSync(stopMid, { force: true });
+      await execFileAsync("powershell", [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        runFixedScript,
+        "-Model",
+        "Qwen3.5-2B",
+        "-Temperature",
+        "0.2",
+        "-MaxTurns",
+        "5",
+        "-PauseSeconds",
+        "0",
+        "-StopFile",
+        stopMid,
+        "-CardTurn",
+        fakeCardTurn,
+        "-StateDir",
+        resumeState,
+        "-HashCache",
+        cachePath,
+        "-LlamaBin",
+        fakeLlama,
+        "-BaseUrl",
+        "http://127.0.0.1:18093",
+        "-Only",
+        "joints",
+        "-ModelPath",
+        mFile,
+        "-MmprojPath",
+        mmprojFile,
+      ]);
+      const resumedRecords = loadCompletedRecords(resumeState);
+      expect(resumedRecords).toHaveLength(8);
+      expect(new Set(resumedRecords.map((r) => r.taskId)).size).toBe(8);
+    } finally {
+      rmSync(dir, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 50,
+      });
+    }
+  }, 120_000);
 });
