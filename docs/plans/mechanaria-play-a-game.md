@@ -169,11 +169,11 @@ A folder holds everything about one game, in the form that Pocket Lines has: `ga
 
 The first play showed two faults: the sign for a special win covers the middle row, and the gold boxes are gone before the amount is counted.
 
-- **The sign covers no symbol.** The command looks for its place above the opening and below it, and takes the one in which the sign becomes larger. It keeps clear of the logo, the pieces with all their poses, and the buttons and readouts. Only the frame and the background may lie behind it. If neither place is large enough to read it, the command warns with the layout.
+- **The sign covers no symbol.** The command looks for its place above the opening and below it, and takes the one in which the sign becomes larger. It keeps clear of the logo, the pieces with all their poses, and the buttons and readouts. Only the frame and the background may lie behind it. If neither place is large enough to read it, the command warns with the layout; if no place is free, it goes over the middle of the reels and the command warns.
 - **The gold boxes stay.** The wins are marked one after another as before. Then all winning cells stay marked together through the count and the cheer, until the round is completed. A round takes as long as before.
 - A turn of the screen and a jump in that time show the boxes again; a reload shows the settled round without boxes. A stop, the next spin and a round without a win show none.
 
-**Verify** In the browser at 640 × 360, 1280 × 720, 390 × 664, 390 × 844 and 360 × 640, no pixel of the sign lies over the opening, the logo, a piece, a pose, a button or a readout, and its words are readable. A round with one line, with several lines, with a special win and with both keeps the boxes until its end, also after a turn and a reload in the count. All event times equal those before. Pictures of Sample Six and Pocket Lines before and after.
+**Verify** In the browser at 640 × 360, 1280 × 720, 390 × 664, 390 × 844 and 360 × 640, no pixel of the sign lies over the opening, the logo, a piece, a pose, a button or a readout, and its words are readable. A round with one line, with several lines, with a special win and with both keeps the boxes until its end, also after a turn and a jump in the count; a reload shows the settled round without boxes. All event times equal those before. Pictures of Sample Six and Pocket Lines before and after.
 
 ## Later
 

@@ -2396,8 +2396,8 @@ describe("special-win sign placement", () => {
       // 3. Both fit with equal room -> tie goes above.
       {
         const list = structuredClone(base);
-        // Opening is y=100..340, clearance is 7.2. With logo y=0..50, above has 57.2..92.8 (35.6).
-        // Put tie-blocker at y=390 so below also has 347.2..382.8 (35.6).
+        // Opening is y=100..340, clearance is 7.5 (6 / 0.8). With logo y=0..50, above has 57.5..92.5 (35).
+        // Put tie-blocker at y=390 so below also has 347.5..382.5 (35).
         list.landscape.logo = {
           picture: "logo-50.png",
           x: 0,
@@ -2689,8 +2689,35 @@ describe("special-win sign placement", () => {
         );
       }
 
-      // 12. Exact 28 CSS px gap above opening -> no <28 CSS px warning.
+      // 12. Exact 28 CSS px gap above opening with 95px strips -> no <28 CSS px warning.
       {
+        const svg = (width: number, height: number, content: string) =>
+          sharp(
+            Buffer.from(
+              `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${content}</svg>`,
+            ),
+          )
+            .png()
+            .toBuffer();
+        const strips95 = [0, 1, 2, 3, 4]
+          .map((i) => `M${32 + i * 100} 20h95v240h-95Z`)
+          .join("");
+        await writeFile(
+          join(root, "frame.png"),
+          await svg(
+            560,
+            280,
+            `<path fill="navy" fill-rule="evenodd" d="M0 0H560V280H0Z ${strips95}"/>`,
+          ),
+        );
+        await writeFile(
+          join(root, "landscape-opening.png"),
+          await svg(
+            800,
+            450,
+            `<path fill="white" d="${strips95}" transform="translate(120,80)"/>`,
+          ),
+        );
         const list = structuredClone(base);
         list.landscape.logo = {
           picture: "logo-50.png",

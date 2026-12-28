@@ -451,7 +451,7 @@ export function placeSpecialWin(
     above && (!below || above.scale + 1e-6 >= below.scale) ? "above" : "below";
   const winner = (side === "above" ? above : below)!;
   const cssHeight = vis.height * winner.scale * fit;
-  if (cssHeight < 28) {
+  if (cssHeight < 28 - 1e-6) {
     warn(
       `${name}/special-win: only ${cssHeight.toFixed(1)} CSS px tall (minimum 28 CSS px).`,
     );

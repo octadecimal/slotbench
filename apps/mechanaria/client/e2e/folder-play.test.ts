@@ -1224,6 +1224,13 @@ test("Sample Six and Pocket Lines keep all winning gold boxes through count, tur
         await markedCells(scene, { width: 390, height: 844 }),
         `${name} portrait turn`,
       ).toEqual(cells);
+      if (name === "feature-only") {
+        await page.clock.runFor(1500);
+        expect(
+          await markedCells(scene, { width: 390, height: 844 }),
+          `${name} cheer`,
+        ).toEqual(cells);
+      }
       const awardStep =
         round.events.findIndex((e) => e.payload.kind === "award-applied") + 1;
       const soundsBeforeJump = (await soundsInOrder(page)).length;
