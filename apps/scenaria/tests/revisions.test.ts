@@ -289,7 +289,7 @@ void test('restore cannot overwrite a changed head, bypass a lock or partly rest
   assert.throws(() => revert(locked.scene.revisionId), LockError);
   assert.deepEqual(read(), { scene: locked.scene, cursor: 4 });
   const unlocked = save('unlock', locked.scene.revisionId, { type: 'SetLock', lock: null }, 'right');
-  db.write(tx => tx.run("UPDATE scene_revisions SET document=json_set(document,'$.grid.columns',3,'$.grid.rows',5) WHERE id=?", base));
+  db.write(tx => tx.run("UPDATE scene_revisions SET document=json_set(document,'$.layouts.landscape.size.width',1280) WHERE id=?", base));
   assert.throws(() => revert(unlocked.scene.revisionId), RevisionConflict);
   assert.deepEqual(read(), { scene: unlocked.scene, cursor: 5 });
 });

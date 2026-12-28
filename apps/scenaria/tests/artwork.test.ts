@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import fs, { mkdtemp, rename, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import timers from 'node:timers/promises';
 import { crc32 } from 'node:zlib';
 import sharp from 'sharp';
 import { artworkMigrations, artworkStore, getArtwork } from '../../../libs/scenaria/artwork/index.ts';
@@ -317,6 +318,49 @@ void test('a partial staged write is quarantined and a retry can use the same ID
   await store.publish('demo', record, all);
   assert.deepEqual((await store.read('demo', 'painting')).bytes, all[0]!.bytes);
 });
+
+for (const { platform, code, failures, waits } of [
+  { platform: 'win32', code: 'EPERM', failures: 2, waits: [20, 40] },
+  { platform: 'win32', code: 'EBUSY', failures: 6, waits: [20, 40, 80, 160, 320] },
+  { platform: 'linux', code: 'EPERM', failures: 1, waits: [] },
+  { platform: 'win32', code: 'EACCES', failures: 1, waits: [] },
+]) {
+  void test(`artwork publication on ${platform} after ${code} (${failures} failures)`, async t => {
+    const { store, db, root } = await fixture(t);
+    const bytes = await png(4, 3);
+    const actualPlatform = process.platform;
+    t.after(() => { Object.defineProperty(process, 'platform', { value: actualPlatform }); });
+    const delay = t.mock.method(timers, 'setTimeout', (ms?: number) => Promise.resolve(ms));
+    const denied = Object.assign(new Error('Artwork rename failed'), { code });
+    const destinations: string[] = [];
+    t.mock.method(fs, 'rename', async (from: string, to: string) => {
+      if (!basename(to).startsWith('quarantine-')) {
+        Object.defineProperty(process, 'platform', { value: platform });
+        destinations.push(to);
+        if (destinations.length <= failures) throw denied;
+      } else {
+        Object.defineProperty(process, 'platform', { value: actualPlatform });
+      }
+      await rename(from, to);
+    });
+    const commit = t.mock.fn();
+    const publication = store.publish('demo', original('a'), [{ id: 'a', bytes }], commit);
+    if (failures === 2) {
+      await publication;
+      assert.deepEqual(await fs.readdir(root), [basename(destinations[0]!)]);
+      assert.deepEqual((await store.read('demo', 'a')).bytes, bytes);
+      assert.equal(commit.mock.callCount(), 1);
+    } else {
+      await assert.rejects(publication, error => error === denied);
+      assert.deepEqual(await fs.readdir(root), [`quarantine-${basename(destinations[0]!)}`]);
+      await assert.rejects(store.read('demo', 'a'), /Unknown artwork/);
+      assert.throws(() => db.read(tx => getArtwork(tx, 'demo', 'a')), /Unknown artwork/);
+      assert.equal(commit.mock.callCount(), 0);
+    }
+    assert.equal(destinations.length, waits.length + 1);
+    assert.deepEqual(delay.mock.calls.map(call => call.arguments[0]), waits);
+  });
+}
 
 void test('publication precedes the shared commit and rollback quarantines the whole batch', async t => {
   const { store, db, root } = await fixture(t);

@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ConfirmPlan } from '../../../../libs/scenaria/contracts/index.ts';
+import { ConfirmPlan, type BuiltScene } from '../../../../libs/scenaria/contracts/index.ts';
+import { canChangePicture } from '../../../../libs/scenaria/scene/index.ts';
 import { MethodStatuses, SplitMethod, splitStageText } from '../../../../libs/scenaria/splits/saved.ts';
 import { Button } from '../../../../libs/scenaria/ui/index.tsx';
 import { conceptTitle, ConceptReview, type Direction } from '../concept/ConceptReview.tsx';
@@ -174,7 +175,7 @@ function ProjectReview({ session, signal, expire, status, tours, account, state,
       <Button tone="primary" disabled={busy} onClick={() => { void reopenPlan(lastMethod); }}>Try another way to split</Button>}
     {failure === 'edit plan' && error}
   </> : null;
-  const projectInfo = (action: ReactNode, includeComparisons = true) => <ProjectInfo name={project.name} concepts={concepts} action={action}
+  const projectInfo = (action: ReactNode, includeComparisons = true, scene?: BuiltScene) => <ProjectInfo name={project.name} concepts={concepts} action={action}
     notice={<>
       {offline && <p role="status">Reconnecting…</p>}
       {(failure === 'project' || !editPlan) && error}
@@ -190,6 +191,7 @@ function ProjectReview({ session, signal, expire, status, tours, account, state,
     {snapshot.jobs.filter((job, index) => (includeComparisons || !job.comparisonId)
       && (job.state !== 'completed' || index === snapshot.jobs.length - 1))
       .map(job => <JobStatus key={job.id} job={job} busy={busy || offline || !!session.generationDisabled}
+        allowRestart={!job.refinementElementId || (!!scene && canChangePicture(scene, job.refinementElementId))}
         conceptProgress={liveProgress?.find(update => update.jobId === job.id && update.attempt === job.attempt)}
         // The first build says its stage in its own heading.
         stage={job.result?.kind === 'splitStage' && job.id !== current?.job?.id ? splitStageText[job.result.stage] : undefined}

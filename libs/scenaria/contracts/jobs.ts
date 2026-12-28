@@ -119,6 +119,7 @@ export const JobResult = z.discriminatedUnion('kind', [
 export type JobResult = z.infer<typeof JobResult>;
 export const JobView = z.strictObject({
   id: Id, requestId: Id, comparisonId: requestId.optional(), state: JobState, progress: z.number().min(0).max(1),
+  refinementElementId: Id.optional(),
   pauseRequested: z.boolean(), attempt, warning: z.string().nullable(), result: JobResult.nullable(),
 });
 export type JobView = z.infer<typeof JobView>;

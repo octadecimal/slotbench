@@ -10,12 +10,12 @@ import { appendEvent, latestSequence, type Snapshot, type Transaction } from '..
 import { ownedProject, type Project } from '../projects/index.ts';
 import { getJob } from '../queue/index.ts';
 import {
-  applyEdit, Edit, EditCommand, initializeFromPieces as applyInitializeFromPieces, InitializeFromPieces,
+  applyEdit, Edit, EditCommand, Expected, initializeFromPieces as applyInitializeFromPieces, InitializeFromPieces,
   initializeScene, InitializeScene, isWholeGameEdit, lastShown, LockError, SceneConflict,
-  undoGuard, type FinishedSplits,
+  inverseFor, type FinishedSplits,
 } from '../scene/index.ts';
 import { shownLayers, type SavedSplit } from '../splits/saved.ts';
-import { historyEntries, independent, previousValue, restorable, restoreScene } from './changes.ts';
+import { historyEntries, independent, restorable, restoreScene } from './changes.ts';
 import { SnapshotName } from './snapshot.ts';
 
 export const SnapshotCommand = z.strictObject({
@@ -25,7 +25,7 @@ export const RestoreCommand = z.strictObject({ commandId: Id, expectedRevision: 
 
 const point = z.strictObject({
   commandId: Id, revisionId: Id, at: z.int(), actor: z.enum(['artist', 'director']),
-  changes: z.array(z.strictObject({ target: Id, edit: Edit, expected: Edit.optional() })),
+  changes: z.array(z.strictObject({ target: Id, edit: Edit, expected: Expected.optional() })),
   kind: z.enum(['manual', 'prompt', 'named', 'restore']),
   promptId: Id.optional(), name: z.string().optional(), restoredFrom: Id.optional(),
 });
@@ -38,9 +38,11 @@ export class RevisionMissing extends Error {}
 export { WholeGameDisabled };
 export class RevisionConflict extends Error {
   readonly saved: BuiltScene;
-  constructor(saved: BuiltScene) {
-    super('Scene conflict');
+  readonly reason: string | undefined;
+  constructor(saved: BuiltScene, reason?: string) {
+    super(reason ?? 'Scene conflict');
     this.saved = saved;
+    this.reason = reason;
   }
 }
 
@@ -71,8 +73,16 @@ function validateArtwork(tx: Snapshot, project: Project, scene: BuiltScene) {
   if (missing) throw new RevisionMissing();
   const { maskId } = scene.grid;
   const { width, height } = scene.layouts.landscape.size;
-  if (maskId && !tx.get('SELECT 1 FROM artwork_files WHERE project=? AND id=? AND width=? AND height=?',
-    project.projectId, maskId, width, height)) throw new RevisionMissing();
+  if (maskId) {
+    if (!tx.get("SELECT 1 FROM artwork_files WHERE project=? AND id=? AND width=? AND height=? AND format='png'",
+      project.projectId, maskId, width, height)) throw new RevisionMissing();
+    const isDerivative = tx.get(`SELECT 1 FROM artwork_variants v, json_each(v.record, '$.derivatives') d
+      WHERE v.project=? AND d.value=? LIMIT 1`, project.projectId, maskId);
+    const isReelMaskAsset = tx.get(`SELECT 1 FROM artwork_variants
+      WHERE project=? AND id=? AND json_extract(record, '$.variant.assetId')='reel-mask' LIMIT 1`,
+    project.projectId, maskId);
+    if (!isDerivative && !isReelMaskAsset) throw new RevisionMissing();
+  }
   return scene;
 }
 
@@ -131,7 +141,7 @@ const editRequest = z.discriminatedUnion('kind', [
     confirmation: z.string().optional() }),
   z.strictObject({ kind: z.literal('prompt'), actor: z.literal('director'), command: EditCommand, promptId: Id }),
 ]);
-const undo = z.strictObject({ target: Id, edit: Edit, expected: Edit });
+const undo = z.strictObject({ target: Id, edit: Edit, expected: Expected });
 
 function parentRevision(tx: Snapshot, scene: string, revision: string) {
   const row = tx.get(`SELECT id,seq FROM scene_revisions WHERE scene=? AND seq <
@@ -180,7 +190,7 @@ function validateReplay(tx: Snapshot, entry: Point, request: unknown, inverse: u
     return;
   }
   const saved = editRequest.parse(request);
-  const { commandId, expectedRevision, target, edit, expected } = saved.command;
+  const { commandId, expectedRevision, target, edit } = saved.command;
   const parent = parentRevision(tx, scene, entry.revisionId);
   if (!parent) throw new RevisionMissing();
   // A confirmation is bound to the reviewed head. Only unconfirmed edits
@@ -201,10 +211,17 @@ function validateReplay(tx: Snapshot, entry: Point, request: unknown, inverse: u
   if (rebased && !canRebase(tx, before, saved.command, window)) throw new RevisionMissing();
   if (saved.kind === 'manual') {
     const prior = undo.parse(JSON.parse(String(inverse)));
-    // Apply stores the full candidate in the request, but guards undo by ID.
-    if (prior.target !== target || !isDeepStrictEqual(prior.edit, previousValue(before, saved.command))
-      || !isDeepStrictEqual(prior.expected, undoGuard(edit))
-      || (expected && !isDeepStrictEqual(undoGuard(prior.edit), undoGuard(expected)))) throw new RevisionMissing();
+    const next = tx.get('SELECT document FROM scene_revisions WHERE id=?', entry.revisionId);
+    if (!next) throw new RevisionMissing();
+    const after = BuiltScene.parse(JSON.parse(String(next.document)));
+    // Recovery reconstructs the receipt without running today's write or lock policy.
+    try {
+      const computed = inverseFor(before, saved.command).finish(after);
+      if (!isDeepStrictEqual(prior, computed)) throw new RevisionMissing();
+    } catch (error) {
+      if (error instanceof SceneConflict) throw new RevisionMissing();
+      throw error;
+    }
   }
 }
 
@@ -275,7 +292,7 @@ function commit(tx: Transaction, project: Project, scope: Scope, request: unknow
 // Worker only. The caller reads the current approval and verifies the job
 // claim in this same transaction. Neither actor nor approval comes from HTTP.
 export function initialize(tx: Transaction, scope: Scope, approval: ApprovedBreakdown,
-  input: InitializeScene, promptId: string) {
+  input: InitializeScene, promptId: string, options?: { verifiedMaskId?: string }) {
   const project = owned(tx, scope);
   const { projectId, sceneId } = project;
   const initialization = z.object({ approval: ApprovedBreakdown, command: InitializeScene, promptId: Id });
@@ -290,6 +307,7 @@ export function initialize(tx: Transaction, scope: Scope, approval: ApprovedBrea
   const { conceptId, source } = request.approval;
   if (!tx.get('SELECT 1 FROM artwork_files WHERE project=? AND id=? AND width=? AND height=?',
     projectId, conceptId, source.width, source.height)) throw new RevisionMissing();
+  validateMaskWrite(tx, projectId, undefined, command.document.grid.maskId, options?.verifiedMaskId);
   const { scene, commandId, actor } = initializeScene({ state: 'unbuilt', projectId, sceneId },
     request.approval, command, { actor: 'director', revisionId: randomUUID() });
   return commit(tx, project, scope, request, { scene }, { actor, commandId, kind: 'prompt', promptId, changes: [] });
@@ -344,7 +362,7 @@ export function validatePiecesProvenance(tx: Snapshot, projectId: string, comman
 }
 
 export function initializeFromPieces(tx: Transaction, scope: Scope, input: InitializeFromPieces,
-  promptId: string, options?: { wholeGame?: boolean }) {
+  promptId: string, options?: { wholeGame?: boolean; verifiedMaskId?: string }) {
   const project = owned(tx, scope);
   const { projectId, sceneId } = project;
   const request = piecesInitialization.parse(JSON.parse(JSON.stringify({
@@ -355,6 +373,7 @@ export function initializeFromPieces(tx: Transaction, scope: Scope, input: Initi
   if (prior) return prior.result;
   if (!options?.wholeGame) throw new WholeGameDisabled('wholeGame is disabled');
   if (hasScene(tx, project)) throw new RevisionConflict(load(tx, project));
+  validateMaskWrite(tx, projectId, undefined, command.document.grid.maskId, options?.verifiedMaskId);
   validatePiecesProvenance(tx, projectId, command);
   const { scene, commandId, actor } = applyInitializeFromPieces({ state: 'unbuilt', projectId, sceneId },
     command, { actor: 'director', revisionId: randomUUID() });
@@ -382,16 +401,27 @@ function checked<T>(saved: BuiltScene, apply: () => T, reviewedRevision = saved.
     return apply();
   } catch (error) {
     // Confirmation must describe a head the artist has actually reviewed.
-    if (error instanceof SceneConflict
-      || (error instanceof LockError && error.confirmation && reviewedRevision !== saved.revisionId)) {
+    if (error instanceof SceneConflict) {
+      throw new RevisionConflict(saved, error.message);
+    }
+    if (error instanceof LockError && error.confirmation && reviewedRevision !== saved.revisionId) {
       throw new RevisionConflict(saved);
     }
     throw error;
   }
 }
 
+function validateMaskWrite(tx: Snapshot, projectId: string,
+  previousMaskId: string | undefined, nextMaskId: string | undefined, verifiedMaskId?: string) {
+  if (!nextMaskId || nextMaskId === previousMaskId) return;
+  if (nextMaskId === verifiedMaskId) return;
+  if (savedSplits(tx, projectId).some(s => s.input.reelMask === nextMaskId)) return;
+  if (savedRepairs(tx, projectId).some(r => r.repaired.input.reelMask === nextMaskId)) return;
+  throw new RevisionMissing();
+}
+
 export function editScene(tx: Transaction, scope: Scope, input: EditCommand,
-  authority: Authority = { actor: 'artist' }, options?: { wholeGame?: boolean }) {
+  authority: Authority = { actor: 'artist' }, options?: { wholeGame?: boolean; verifiedMaskId?: string }) {
   const project = owned(tx, scope);
   const command = EditCommand.parse(JSON.parse(JSON.stringify(EditCommand.parse(input))));
   const { commandId, target, edit } = command;
@@ -409,7 +439,7 @@ export function editScene(tx: Transaction, scope: Scope, input: EditCommand,
     if (parent?.id !== command.expectedRevision) prior.result.rebased = true;
     return prior.result;
   }
-  if (!options?.wholeGame && isWholeGameEdit(command.edit)) {
+  if (!options?.wholeGame && (isWholeGameEdit(command.edit) || command.expected?.type === 'SceneParts')) {
     throw new WholeGameDisabled('wholeGame is disabled');
   }
   const saved = load(tx, project);
@@ -419,6 +449,7 @@ export function editScene(tx: Transaction, scope: Scope, input: EditCommand,
   }
   const { scene, inverse } = checked(saved, () => applyEdit(saved, { ...command, expectedRevision: saved.revisionId },
     { actor, revisionId: randomUUID(), confirmation }), command.expectedRevision);
+  validateMaskWrite(tx, project.projectId, saved.grid.maskId, scene.grid.maskId, options?.verifiedMaskId);
   return commit(tx, project, scope, request, { scene, ...(actor === 'artist' && { inverse }), ...(rebased && { rebased }) },
     { ...attribution, commandId, changes: [{ target, edit }] });
 }
@@ -469,12 +500,21 @@ export function openRevision(tx: Snapshot, scope: Scope, revisionId: string) {
   return load(tx, owned(tx, scope), Id.parse(revisionId));
 }
 
+function hasWholeGameParts(scene: BuiltScene) {
+  return Boolean(
+    scene.layouts.portrait
+    || scene.looks?.length
+    || scene.symbols !== undefined
+    || scene.grid.symbolScale !== undefined
+    || scene.hierarchy.elements.some(e => e.kind === 'overlay'),
+  );
+}
+
 export function compareRevision(tx: Snapshot, scope: Scope, revisionId: string, options?: { wholeGame?: boolean }) {
   const project = owned(tx, scope);
   const current = load(tx, project);
   const target = load(tx, project, Id.parse(revisionId));
-  if (!options?.wholeGame && (current.layouts.portrait || target.layouts.portrait
-    || current.looks?.length || target.looks?.length)) {
+  if (!options?.wholeGame && (hasWholeGameParts(current) || hasWholeGameParts(target))) {
     return { current, target, changes: null };
   }
   const changes = restorable(current, target, isDeepStrictEqual);
@@ -487,7 +527,7 @@ export function compareRevision(tx: Snapshot, scope: Scope, revisionId: string, 
 }
 
 export function restore(tx: Transaction, scope: Scope, input: z.infer<typeof RestoreCommand>,
-  options?: { wholeGame?: boolean }) {
+  options?: { wholeGame?: boolean; verifiedMaskId?: string }) {
   const project = owned(tx, scope);
   const request = RestoreCommand.parse(input);
   const { commandId, expectedRevision, revisionId } = request;
@@ -496,8 +536,7 @@ export function restore(tx: Transaction, scope: Scope, input: z.infer<typeof Res
   const current = load(tx, project);
   if (current.revisionId !== expectedRevision) throw new RevisionConflict(current);
   const target = load(tx, project, revisionId);
-  if (!options?.wholeGame && (current.layouts.portrait || target.layouts.portrait
-    || current.looks?.length || target.looks?.length)) {
+  if (!options?.wholeGame && (hasWholeGameParts(current) || hasWholeGameParts(target))) {
     throw new WholeGameDisabled('wholeGame is disabled');
   }
   const { scene, changes } = checked(current, () => {
@@ -507,6 +546,7 @@ export function restore(tx: Transaction, scope: Scope, input: z.infer<typeof Res
     }
     return result;
   });
+  validateMaskWrite(tx, project.projectId, current.grid.maskId, scene.grid.maskId, options?.verifiedMaskId);
   return commit(tx, project, scope, request, { scene },
     { actor: 'artist', commandId, kind: 'restore', restoredFrom: revisionId, changes });
 }
