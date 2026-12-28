@@ -69,6 +69,8 @@ test('WebGL matches the worker’s lamp and sun references', async ({ page }) =>
 });
 
 test('the synthetic measurement page reports times at phone width', async ({ page }) => {
+  // Each mode needs its own warmup and sample batch on software-rendered CI.
+  test.setTimeout(150_000);
   const root = 'tools/scene-light';
   const dist = '../../dist/scene-light-e2e';
   await build({ root, logLevel: 'error', build: { outDir: dist } });
