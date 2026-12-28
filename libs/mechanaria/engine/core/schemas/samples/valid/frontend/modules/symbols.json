@@ -32,7 +32,8 @@
   "drawnByCode": [
     {
       "what": "The symbols",
-      "until": "Scenaria has symbol art."
+      "until": "the scene has a picture for it.",
+      "forEachSymbol": true
     }
   ]
 }

@@ -7,11 +7,11 @@ import { statusWords } from "./status-line.ts";
 const errorsOf = (change: Partial<Game>) =>
   checkFrontend({ ...game, ...change }).errors.map(({ at }) => at);
 
-it("passes the finished game, with only the three known warnings", () => {
+it("passes the finished game, with only the two known warnings", () => {
   const { errors, warnings } = checkFrontend(game);
   expect(errors).toEqual([]);
-  // The symbols, the words and the outlines, which Scenaria cannot draw yet.
-  expect(warnings.map(({ rule }) => rule)).toEqual([54, 54, 54]);
+  // The words and the outlines, which Scenaria cannot draw yet.
+  expect(warnings.map(({ rule }) => rule)).toEqual([54, 54]);
 });
 
 it("refuses the game with other math, another scene or an event without an answer", () => {

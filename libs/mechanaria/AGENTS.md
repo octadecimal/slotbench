@@ -83,5 +83,5 @@ A system has a folder in `engine/core/src/systems` with its contract and its sta
 - A module waits with the clock system, never with a timer of the platform, so that tests control time.
 - A module names elements and sounds by its references, never a file or another module's element. A reference that is not set is skipped.
 - A module holds a sound as `audio.sound(reference)`, and ends what it started with `stop()` when it is snapped.
-- A look that code draws is listed in `drawnByCode`, and a placeholder sound comes from [placeholder-sounds.ts](tools/src/placeholder-sounds.ts).
+- A look that code draws is listed in `drawnByCode` (with `forEachSymbol: true` when it depends on each symbol of the math having a picture in the scene), and a placeholder sound comes from [placeholder-sounds.ts](tools/src/placeholder-sounds.ts).
 - Money is a string of digits in whole minor units. `formatMoney` in the core writes it for the player. A setting that holds money has the type `money`.

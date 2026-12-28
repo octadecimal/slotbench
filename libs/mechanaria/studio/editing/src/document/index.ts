@@ -10,6 +10,7 @@ import type {
 import type { Face, Game, World } from "mechanaria-engine-core/document";
 import type { ResolvedGroup } from "mechanaria-engine-core/graph";
 import type { MathFacts } from "mechanaria-engine-core/math";
+import type { CheckedScene } from "mechanaria-engine-core/game-check";
 import type { Address, Command } from "../commands/index.ts";
 import type { Readable } from "../readable/index.ts";
 
@@ -65,6 +66,7 @@ export interface Reading {
   readonly graph: ResolvedGroup;
   readonly world: World;
   readonly math: MathFacts;
+  readonly scenes: Readonly<Record<string, CheckedScene>>;
   /** From the core's `gameCheck`. */
   readonly errors: readonly Problem[];
   readonly warnings: readonly Problem[];

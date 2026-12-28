@@ -75,6 +75,7 @@ export function read({ game, world, math, scenes }: ReadParts): Reading {
     graph: top,
     world,
     math,
+    scenes,
     errors,
     warnings,
   };

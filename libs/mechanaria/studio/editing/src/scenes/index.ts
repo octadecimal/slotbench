@@ -1,4 +1,6 @@
-export interface StudioScene {
+import type { CheckedScene } from "mechanaria-engine-core/game-check";
+
+export interface StudioScene extends CheckedScene {
   readonly id: string;
   readonly revision: string;
   readonly grid: { readonly columns: number; readonly rows: number };
