@@ -1,14 +1,16 @@
 import type { Game } from "mechanaria-engine-core/document";
 import { expect, it } from "vitest";
 import { checkFrontend } from "./check-frontend.ts";
-import { game } from "./game.test-support.ts";
+import { facts, game, scene } from "./game.test-support.ts";
 import { statusWords } from "./status-line.ts";
 
 const errorsOf = (change: Partial<Game>) =>
-  checkFrontend({ ...game, ...change }).errors.map(({ at }) => at);
+  checkFrontend({ game: { ...game, ...change }, facts, scene }).errors.map(
+    ({ at }) => at,
+  );
 
 it("passes the finished game, with only the two known warnings", () => {
-  const { errors, warnings } = checkFrontend(game);
+  const { errors, warnings } = checkFrontend({ game, facts, scene });
   expect(errors).toEqual([]);
   // The words and the outlines, which Scenaria cannot draw yet.
   expect(warnings.map(({ rule }) => rule)).toEqual([54, 54]);

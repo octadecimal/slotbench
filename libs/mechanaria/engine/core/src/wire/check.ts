@@ -1,5 +1,6 @@
 import { check, type Checked, type Problem } from "../contract/index.ts";
 import {
+  gameFingerprintSchema,
   roundAnswerSchema,
   sessionSchema,
   sessionStartSchema,
@@ -30,6 +31,9 @@ export const checkSpinRequest = (json: unknown) =>
   check(spinRequestSchema, json);
 
 export const checkWireError = (json: unknown) => check(wireErrorSchema, json);
+
+export const checkGameFingerprint = (json: unknown) =>
+  check(gameFingerprintSchema, json);
 
 export const checkRecordedRound = (json: unknown) =>
   check(recordedRoundSchema, json, roundProblems);

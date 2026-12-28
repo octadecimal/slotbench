@@ -8,7 +8,9 @@ import { clock } from "mechanaria-engine-core/systems/clock";
 import { stage } from "mechanaria-engine-core/systems/frontend/stage";
 import loss from "mechanaria-pocket-lines/math/rounds/loss.json" with { type: "json" };
 import win from "mechanaria-pocket-lines/math/rounds/win.json" with { type: "json" };
-import { scenes, startSystems } from "../../src/start-systems.ts";
+import { scenesOf } from "../../src/game-parts.ts";
+import { startSystems } from "../../src/start-systems.ts";
+import { pocketLines } from "./pocket-lines.ts";
 import { showWorkbench } from "../../src/workbench/show-workbench.ts";
 
 const about = "Only for this test.";
@@ -192,10 +194,11 @@ const wordy = defineModule(
     createRunning(descriptor, () => ({ triggers: { [long]: () => {} } })),
 );
 
+const files = await pocketLines(document);
 showWorkbench({
   page: document,
-  systems: Object.values(await startSystems(document)),
+  systems: Object.values(await startSystems(document, files)),
   registry: [readout, deaf, inner, both, lost, wordy],
-  scenes,
+  scenes: scenesOf(files),
   rounds: { win, loss },
 });

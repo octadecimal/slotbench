@@ -6,9 +6,14 @@ import {
 } from "node:http";
 import type { AddressInfo, Socket } from "node:net";
 import { setTimeout as wait } from "node:timers/promises";
-import type { Checked, Json } from "mechanaria-engine-core/contract";
+import {
+  mustPass,
+  type Checked,
+  type Json,
+} from "mechanaria-engine-core/contract";
 import type { PlayerRequest } from "mechanaria-engine-core/systems/backend/http";
 import {
+  checkGameFingerprint,
   checkRoundAnswer,
   checkSession,
   checkSessionStart,
@@ -26,6 +31,7 @@ export interface PlayerServerParts {
   readonly host: string;
   /** 0 takes any free one. */
   readonly port: number;
+  readonly fingerprint?: string;
   /**
    * Answers with a message of the wire contract. A rejection means `unavailable`. The
    * signal says that the client went away before it had the answer.
@@ -71,6 +77,7 @@ const statusOf: Record<WireError["error"], number> = {
   "bad-request": 400,
   "unknown-session": 404,
   "round-open": 409,
+  "different-game": 409,
   "bet-not-allowed": 422,
   unavailable: 503,
 };
@@ -119,14 +126,33 @@ function mustFit<Value>(checked: Checked<Value>): Value {
 export async function servePlayers({
   host,
   port,
+  fingerprint,
   answer,
   report,
 }: PlayerServerParts): Promise<PlayerServer> {
+  const game =
+    fingerprint === undefined
+      ? undefined
+      : mustPass("The game fingerprint", checkGameFingerprint({ fingerprint }));
   const handle = async (request: IncomingMessage, gone: AbortSignal) => {
-    const path = paths[(request.url ?? "").split("?", 1)[0] ?? ""];
+    const address = (request.url ?? "").split("?", 1)[0] ?? "";
+    if (address === "/api/game" && game) {
+      if (request.method !== "GET")
+        throw badRequest(405, "Send this with GET.", { allow: "GET" });
+      return { status: 200, body: game };
+    }
+    const path = Object.hasOwn(paths, address) ? paths[address] : undefined;
     if (!path) throw badRequest(404, "There is nothing at this path.");
     if (request.method !== "POST") {
       throw badRequest(405, "Send this with POST.", { allow: "POST" });
+    }
+    const pageGame = request.headers["x-mechanaria-game"];
+    if (game && pageGame !== undefined && pageGame !== game.fingerprint) {
+      throw new Refusal(
+        409,
+        "different-game",
+        "The page and server have different games.",
+      );
     }
     const [type] = (request.headers["content-type"] ?? "").split(";", 1);
     if (type?.trim().toLowerCase() !== "application/json") {

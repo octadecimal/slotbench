@@ -249,6 +249,39 @@ describe("the session", () => {
     ]);
   });
 
+  it("reads what the tab kept for the game's math", async () => {
+    const read: string[] = [];
+    const network = createNetwork({
+      clock: createStandInClock().system,
+      storage: () => ({
+        getItem: (key) => {
+          read.push(key);
+          return null;
+        },
+        setItem: () => {},
+      }),
+      report: () => {},
+      game: {
+        base: "http://localhost/",
+        fingerprint: "a".repeat(64),
+        mathIdentity: "some-math",
+        failed: () => {},
+      },
+      get: () =>
+        Promise.resolve(Response.json({ fingerprint: "a".repeat(64) })),
+      post: () => new Promise(() => {}),
+    });
+    network.start({
+      start: () => {},
+      wait: () => {},
+      present: () => {},
+      resumeAt: () => {},
+    });
+    await settle();
+    expect(read).toEqual(["mechanaria:some-math"]);
+    network.stop();
+  });
+
   it("goes on when the browser keeps nothing", async () => {
     const failures: unknown[] = [];
     const network = createNetwork({

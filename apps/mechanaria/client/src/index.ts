@@ -1,4 +1,4 @@
-import pocketLines from "mechanaria-pocket-lines/game.json" with { type: "json" };
+import { loadPageGame } from "./game-files.ts";
 import { openGame } from "./open-game.ts";
 
-export const game = await openGame(document, pocketLines);
+export const game = await openGame(document, loadPageGame(document));

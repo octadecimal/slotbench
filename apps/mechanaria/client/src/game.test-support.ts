@@ -2,22 +2,28 @@ import { mustPass } from "mechanaria-engine-core/contract";
 import { checkGame } from "mechanaria-engine-core/document";
 import { engineFields } from "mechanaria-engine-core/engine";
 import { buildGraph } from "mechanaria-engine-core/graph";
+import { checkMathFacts } from "mechanaria-engine-core/math";
 import { createStandInClock } from "mechanaria-engine-core/systems/clock";
 import { createStandInAssets } from "mechanaria-engine-core/systems/frontend/assets";
 import { createStandInAudio } from "mechanaria-engine-core/systems/frontend/audio";
 import { createStandInInput } from "mechanaria-engine-core/systems/frontend/input";
 import { createStandInStage } from "mechanaria-engine-core/systems/frontend/stage";
 import { createEngine } from "mechanaria-engine-core/walk";
-import { restBoxes } from "mechanaria-engine-frontend/scene";
+import { readScene, restBoxes } from "mechanaria-engine-frontend/scene";
 import {
   createNetwork,
   type Post,
 } from "mechanaria-engine-frontend/systems/network";
 import document from "mechanaria-pocket-lines/game.json" with { type: "json" };
+import sceneDocument from "mechanaria-pocket-lines/scene/scene.json" with { type: "json" };
+import factsDocument from "mechanaria-pocket-lines/math/facts.json" with { type: "json" };
+import { scenesOf } from "./game-parts.ts";
 import { registry } from "./registry.ts";
-import { scenes } from "./start-systems.ts";
 
 export const game = mustPass("The game", checkGame(document));
+export const scene = readScene(sceneDocument);
+export const facts = mustPass("The math facts", checkMathFacts(factsDocument));
+const scenes = scenesOf({ scene });
 
 /** One that has had no round. */
 export const session = {

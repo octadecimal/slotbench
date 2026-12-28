@@ -8,6 +8,7 @@ process.env.MECHANARIA_SERVER_E2E_PORT ??= "5275";
 const withServer = [
   "**/round.test.ts",
   "**/round-turn.test.ts",
+  "**/folder-play.test.ts",
   "**/round-symbols.test.ts",
 ];
 const url = `http://127.0.0.1:${port}`;

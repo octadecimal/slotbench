@@ -11,6 +11,7 @@
   "dependencies": {
     "mechanaria-engine-backend": "workspace:*",
     "mechanaria-engine-core": "workspace:*",
+    "mechanaria-game-folder": "workspace:*",
     "mechanaria-play-money-operator-backend": "workspace:*",
     "mechanaria-pocket-lines": "workspace:*",
     "mechanaria-round-picker-backend": "workspace:*",

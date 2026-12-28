@@ -9,42 +9,42 @@ import { holdTime } from "./time.ts";
 import { expectWholeGamePicture } from "./whole-game-picture.ts";
 
 for (const layout of ["landscape", "portrait"] as const) {
-test(`reels that have moved by different numbers of cells agree with the ${layout} picture`, async ({
-  page,
-}) => {
-  await page.setViewportSize(wholeGame.layouts[layout].size);
-  // Each reel starts some cells further on, and then moves down by as many.
-  const { columns, rows, opening, symbols } = wholeGame.grid;
-  const steps = [1, 2, 3];
-  const turned = structuredClone(wholeGame);
-  turned.grid.symbols = symbols.map((_, place) => {
-    const column = place % columns;
-    const row = Math.floor(place / columns) + steps[column]!;
-    return symbols[(row % rows) * columns + column]!;
+  test(`reels that have moved by different numbers of cells agree with the ${layout} picture`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(wholeGame.layouts[layout].size);
+    // Each reel starts some cells further on, and then moves down by as many.
+    const { columns, rows, opening, symbols } = wholeGame.grid;
+    const steps = [1, 2, 3];
+    const turned = structuredClone(wholeGame);
+    turned.grid.symbols = symbols.map((_, place) => {
+      const column = place % columns;
+      const row = Math.floor(place / columns) + steps[column]!;
+      return symbols[(row % rows) * columns + column]!;
+    });
+    await page.route("**/fixtures/whole-game.json*", (route) =>
+      route.fulfill({
+        contentType: "text/javascript",
+        body: `export default ${JSON.stringify(turned)};`,
+      }),
+    );
+    await page.goto("/e2e/pages/whole-game-spin.html");
+    await expect(page).toHaveTitle("Ready");
+    await page.evaluate(
+      ({ steps, cell }) => {
+        const { stage } = window.spinProof;
+        const area = stage.system.element({
+          scene: "whole-game",
+          element: "reels",
+        });
+        for (const [column, step] of steps.entries())
+          area.reel(column).move(0, step * cell);
+        stage.draw();
+      },
+      { steps, cell: opening.height / rows },
+    );
+    await expectWholeGamePicture(page, layout);
   });
-  await page.route("**/fixtures/whole-game.json*", (route) =>
-    route.fulfill({
-      contentType: "text/javascript",
-      body: `export default ${JSON.stringify(turned)};`,
-    }),
-  );
-  await page.goto("/e2e/pages/whole-game-spin.html");
-  await expect(page).toHaveTitle("Ready");
-  await page.evaluate(
-    ({ steps, cell }) => {
-      const { stage } = window.spinProof;
-      const area = stage.system.element({
-        scene: "whole-game",
-        element: "reels",
-      });
-      for (const [column, step] of steps.entries())
-        area.reel(column).move(0, step * cell);
-      stage.draw();
-    },
-    { steps, cell: opening.height / rows },
-  );
-  await expectWholeGamePicture(page, layout);
-});
 }
 
 test("spinning the whole game with nine windows keeps symbols and shadows inside the mask at ten moments and survives a turn", async ({

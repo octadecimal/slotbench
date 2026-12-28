@@ -41,6 +41,7 @@ export interface ServerOptions {
   readonly game: unknown;
   /** The math package's archive. A test can give rounds of its own instead. */
   readonly math: Uint8Array | MathPackage;
+  readonly fingerprint?: string;
   /** The folder of the journal. It belongs to one server, which makes it if need be. */
   readonly data: string;
   /** This machine alone, unless another is named. */
@@ -194,6 +195,9 @@ export async function startServer(
     const listening = await servePlayers({
       host,
       port,
+      ...(options.fingerprint !== undefined && {
+        fingerprint: options.fingerprint,
+      }),
       async answer(asked, gone) {
         if (broken || stopping) return unavailable;
         // A spin goes on by itself, because its money may have moved.
