@@ -62,7 +62,7 @@
       "options": {
         "cwd": "apps/animatica/trials/motion"
       },
-      "dependsOn": ["^build"]
+      "dependsOn": ["build", "^build"]
     },
     "build": {
       "command": "tsc -p tsconfig.build.json",

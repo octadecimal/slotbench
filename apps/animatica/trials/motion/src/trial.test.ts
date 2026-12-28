@@ -1,9 +1,11 @@
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -1117,4 +1119,593 @@ describe("Runner: images, real SHA-256, clocks, failures, and freeze hash", () =
       });
     }
   });
+
+  it("rehearses dist/warmup.js end-to-end with resume and deliberate failures (non-JSON, unknown part, length cutoff)", async () => {
+    const execFileAsync = promisify(execFile);
+    const here = dirname(fileURLToPath(import.meta.url));
+    const distWarmup = join(here, "..", "dist", "warmup.js");
+    const dir = mkdtempSync(join(tmpdir(), "rehearse-warmup-"));
+    const mFile = join(dir, "m.gguf");
+    writeFileSync(mFile, "weights");
+    let motionCallCount = 0;
+
+    const srv = createServer((req, res) => {
+      if (req.url === "/props") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            default_generation_settings: { params: { reasoning_budget: 0 } },
+          }),
+        );
+        return;
+      }
+      if (req.url === "/v1/chat/completions") {
+        let body = "";
+        req.on("data", (c: Buffer) => {
+          body += c.toString("utf8");
+        });
+        req.on("end", () => {
+          const BodySchema = z.object({
+            seed: z.number().optional(),
+            messages: z.array(
+              z.object({
+                content: z.union([
+                  z.string(),
+                  z.array(
+                    z.object({
+                      type: z.string(),
+                      text: z.string().optional(),
+                    }),
+                  ),
+                ]),
+              }),
+            ),
+          });
+          const parsed = BodySchema.parse(JSON.parse(body));
+          const msgContent = parsed.messages[0]?.content;
+          const promptText =
+            typeof msgContent === "string"
+              ? msgContent
+              : (msgContent?.find((p) => p.type === "text")?.text ?? "");
+
+          if (promptText.includes("Reply with the single word: ready.")) {
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(
+              JSON.stringify({
+                choices: [
+                  {
+                    finish_reason: "stop",
+                    message: { content: "ready" },
+                  },
+                ],
+                timings: { predicted_per_second: 120 },
+              }),
+            );
+            return;
+          }
+
+          if (
+            promptText.includes("You are editing one existing animation clip")
+          ) {
+            const match = /Current clip JSON:\n([^\n]+)/.exec(promptText);
+            const clipObj = z
+              .record(z.string(), z.unknown())
+              .parse(JSON.parse(match?.[1] ?? "{}"));
+            clipObj["bones"] = [
+              {
+                boneId: "tail",
+                keys: [
+                  { at: 0, pose: [0, 0, 0, 1, 1] },
+                  { at: 0.5, pose: [0, 0, -0.35, 1, 1] },
+                  { at: 1, pose: [0, 0, 0, 1, 1] },
+                ],
+              },
+            ];
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(
+              JSON.stringify({
+                choices: [
+                  {
+                    finish_reason: "stop",
+                    message: { content: JSON.stringify(clipObj) },
+                  },
+                ],
+                timings: { predicted_per_second: 120 },
+              }),
+            );
+            return;
+          }
+
+          if (promptText.includes("Locate the anatomical joint pivots")) {
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(
+              JSON.stringify({
+                choices: [
+                  {
+                    finish_reason: "stop",
+                    message: {
+                      content: JSON.stringify({
+                        joints: [
+                          { name: "Body", x: 256, y: 270 },
+                          { name: "Head", x: 256, y: 178 },
+                          { name: "Arm", x: 318, y: 205 },
+                          { name: "Tail", x: 315, y: 365 },
+                        ],
+                      }),
+                    },
+                  },
+                ],
+                timings: { predicted_per_second: 120 },
+              }),
+            );
+            return;
+          }
+
+          if (promptText.includes("Compare the two attached images")) {
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(
+              JSON.stringify({
+                choices: [
+                  {
+                    finish_reason: "stop",
+                    message: {
+                      content: JSON.stringify({
+                        changes: ["upper tunic recolored", "image scaled up"],
+                      }),
+                    },
+                  },
+                ],
+                timings: { predicted_per_second: 120 },
+              }),
+            );
+            return;
+          }
+
+          motionCallCount++;
+
+          // Inject 3 deliberate failures in the first 3 motion calls:
+          // 1) non-JSON, 2) unknown part, 3) finish_reason=length
+          if (motionCallCount === 1) {
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(
+              JSON.stringify({
+                choices: [
+                  {
+                    finish_reason: "stop",
+                    message: { content: "not valid json" },
+                  },
+                ],
+              }),
+            );
+            return;
+          }
+          if (motionCallCount === 2) {
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(
+              JSON.stringify({
+                choices: [
+                  {
+                    finish_reason: "stop",
+                    message: {
+                      content: JSON.stringify({
+                        length: 1000,
+                        strength: 1,
+                        hold: 0,
+                        easing: "even",
+                        whole: [
+                          { at: 0, pose: [0, 0, 0, 1, 1] },
+                          { at: 1, pose: [0, 0, 0, 1, 1] },
+                        ],
+                        bones: [
+                          {
+                            boneId: "unknown_wing",
+                            keys: [
+                              { at: 0, pose: [0, 0, 0, 1, 1] },
+                              { at: 1, pose: [0, 0, 0, 1, 1] },
+                            ],
+                          },
+                        ],
+                      }),
+                    },
+                  },
+                ],
+              }),
+            );
+            return;
+          }
+          if (motionCallCount === 3) {
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(
+              JSON.stringify({
+                choices: [
+                  {
+                    finish_reason: "length",
+                    message: { content: '{"length":1000' },
+                  },
+                ],
+              }),
+            );
+            return;
+          }
+
+          const seed = parsed.seed ?? 8000;
+          const v = seed % 4;
+          const isMoves = promptText.includes("choosing from a library");
+          const reply = isMoves
+            ? {
+                move: ["idle_breathe", "hop", "squash_stretch", "bounce_win"][
+                  v
+                ],
+                boneIds: ["tail"],
+                lengthMs: 900 + v * 350,
+                holdMs: v * 100,
+                strength: 0.7 + v * 0.25,
+                easing: (["soft", "bouncy", "snappy", "even"] as const)[v],
+                loop: promptText.includes("looping"),
+              }
+            : {
+                length: 900 + v * 300,
+                strength: 0.8 + v * 0.2,
+                hold: v * 80,
+                easing: (["soft", "bouncy", "snappy", "even"] as const)[v],
+                whole: [
+                  { at: 0, pose: [0, 0, 0, 1, 1] },
+                  { at: 0.5, pose: [0, -10 - v * 14, 0, 1, 1] },
+                  { at: 1, pose: [0, 0, 0, 1, 1] },
+                ],
+                bones: [
+                  {
+                    boneId: "tail",
+                    keys: [
+                      { at: 0, pose: [0, 0, 0, 1, 1] },
+                      { at: 0.5, pose: [0, 0, 0.2 + v * 0.25, 1, 1] },
+                      { at: 1, pose: [0, 0, 0, 1, 1] },
+                    ],
+                  },
+                ],
+              };
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              choices: [
+                {
+                  finish_reason: "stop",
+                  message: { content: JSON.stringify(reply) },
+                },
+              ],
+              timings: { predicted_per_second: 120 },
+            }),
+          );
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const addr = srv.address();
+    const port = typeof addr === "object" && addr ? addr.port : 0;
+    try {
+      const commonArgs = [
+        distWarmup,
+        "--model",
+        "Qwen3.5-2B",
+        "--model-path",
+        mFile,
+        "--base-url",
+        `http://127.0.0.1:${port}`,
+        "--state-dir",
+        dir,
+        "--no-start-server",
+      ];
+      // First run stops after 10 tasks
+      await execFileAsync(process.execPath, [
+        ...commonArgs,
+        "--max-tasks",
+        "10",
+      ]);
+      // Second run resumes and finishes remaining 41 tasks (51 total, no repeats)
+      await execFileAsync(process.execPath, commonArgs);
+
+      expect(motionCallCount).toBe(48);
+      const report = z
+        .object({
+          thinkingCheck: z.object({ passed: z.boolean() }),
+          totalRecords: z.number(),
+          failures: z.array(
+            z.object({
+              taskId: z.string(),
+              finishReason: z.string(),
+              error: z.string().nullable(),
+            }),
+          ),
+          changeValid: z.boolean(),
+          jointsValid: z.boolean(),
+          pairValid: z.boolean(),
+        })
+        .parse(
+          JSON.parse(readFileSync(join(dir, "warmup-report.json"), "utf8")),
+        );
+      expect(report.thinkingCheck.passed).toBe(true);
+      expect(report.totalRecords).toBe(51);
+      expect(report.failures).toHaveLength(3);
+      expect(report.failures.some((f) => f.finishReason === "length")).toBe(
+        true,
+      );
+      expect(report.changeValid).toBe(true);
+      expect(report.jointsValid).toBe(true);
+      expect(report.pairValid).toBe(true);
+    } finally {
+      srv.close();
+      rmSync(dir, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 50,
+      });
+    }
+  }, 30_000);
+
+  it("rehearses dist/cli.js --cold-benchmark and full fixed run (242 tasks) with stand-ins, and checks max request tokens", async () => {
+    const execFileAsync = promisify(execFile);
+    const here = dirname(fileURLToPath(import.meta.url));
+    const distCli = join(here, "..", "dist", "cli.js");
+    const dir = mkdtempSync(join(tmpdir(), "rehearse-cli-"));
+    const mFile = join(dir, "m.gguf");
+    const mmprojFile = join(dir, "mm.gguf");
+    const cachePath = join(dir, "hashes.json");
+    writeFileSync(mFile, "weights");
+    writeFileSync(mmprojFile, "mmproj");
+    await getOrComputeModelHash({ modelPath: mFile, cachePath });
+    await getOrComputeModelHash({ modelPath: mmprojFile, cachePath });
+
+    let comfyJobs = 0;
+    const comfy = createServer((req, res) => {
+      if (req.url === "/queue") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ queue_running: [], queue_pending: [] }));
+        return;
+      }
+      if (req.url === "/prompt") {
+        comfyJobs++;
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ prompt_id: `j-${comfyJobs}` }));
+        return;
+      }
+      if (req.url?.startsWith("/history/")) {
+        const pid = req.url.split("/").pop() ?? "j-1";
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ [pid]: { status: { completed: true } } }));
+        return;
+      }
+      if (req.url === "/free") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end("{}");
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const fakeProvider = createFakeProvider("Qwen3.5-2B");
+    const llama = createServer((req, res) => {
+      if (req.url === "/health") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end('{"status":"ok"}');
+        return;
+      }
+      if (req.url === "/props") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            default_generation_settings: { params: { reasoning_budget: 0 } },
+          }),
+        );
+        return;
+      }
+      if (req.url === "/v1/chat/completions") {
+        let body = "";
+        req.on("data", (c: Buffer) => {
+          body += c.toString("utf8");
+        });
+        req.on("end", () => {
+          const BodySchema = z.object({
+            seed: z.number().optional(),
+            messages: z.array(
+              z.object({
+                content: z.union([
+                  z.string(),
+                  z.array(
+                    z.object({
+                      type: z.string(),
+                      text: z.string().optional(),
+                    }),
+                  ),
+                ]),
+              }),
+            ),
+          });
+          const parsed = BodySchema.parse(JSON.parse(body));
+          const msgContent = parsed.messages[0]?.content;
+          const promptText =
+            typeof msgContent === "string"
+              ? msgContent
+              : (msgContent?.find((p) => p.type === "text")?.text ?? "");
+
+          void fakeProvider
+            .complete({
+              prompt: promptText,
+              seed: parsed.seed ?? 0,
+              jsonSchema: { type: "object" },
+            })
+            .then((ans) => {
+              res.writeHead(200, { "Content-Type": "application/json" });
+              res.end(
+                JSON.stringify({
+                  choices: [
+                    {
+                      finish_reason: ans.finishReason ?? "stop",
+                      message: { content: ans.content },
+                    },
+                  ],
+                }),
+              );
+            });
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((r) => comfy.listen(0, "127.0.0.1", r));
+    await new Promise<void>((r) => llama.listen(0, "127.0.0.1", r));
+    const cAddr = comfy.address();
+    const lAddr = llama.address();
+    const cPort = typeof cAddr === "object" && cAddr ? cAddr.port : 0;
+    const lPort = typeof lAddr === "object" && lAddr ? lAddr.port : 0;
+
+    const fakeNvidia = join(dir, "fake-nvidia.mjs");
+    writeFileSync(fakeNvidia, 'console.log("1100");\n', "utf8");
+    const fakeLlamaBin = join(dir, "fake-llama.mjs");
+    writeFileSync(
+      fakeLlamaBin,
+      `import { createServer } from "node:http";
+const portArgIdx = process.argv.indexOf("--port");
+const port = portArgIdx >= 0 ? Number(process.argv[portArgIdx + 1]) : 8080;
+console.error("load_tensors: offloaded 30/30 layers to GPU");
+const srv = createServer((req, res) => {
+  if (req.url === "/health") { res.writeHead(200); res.end('{"status":"ok"}'); return; }
+  if (req.url === "/props") { res.writeHead(200, {"Content-Type":"application/json"}); res.end('{"default_generation_settings":{"params":{"reasoning_budget":0}}}'); return; }
+  if (req.url === "/v1/chat/completions") {
+    let body = "";
+    req.on("data", c => body += c);
+    req.on("end", () => {
+      const p = JSON.parse(body);
+      const txt = typeof p.messages[0].content === "string" ? p.messages[0].content : p.messages[0].content.find(x => x.type === "text").text;
+      if (txt.includes("ready.")) {
+        res.writeHead(200, {"Content-Type":"application/json"});
+        res.end(JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: "ready" } }] }));
+        return;
+      }
+      res.writeHead(200, {"Content-Type":"application/json"});
+      res.end(JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ length: 1000, strength: 1, hold: 0, easing: "even", whole: [{ at: 0, pose: [0,0,0,1,1] }, { at: 1, pose: [0,0,0,1,1] }], bones: [] }) } }] }));
+    });
+    return;
+  }
+  res.writeHead(404); res.end();
+});
+srv.listen(port, "127.0.0.1");
+process.on("SIGTERM", () => { srv.close(); process.exit(0); });
+`,
+      "utf8",
+    );
+
+    const coldSrvPort = lPort + 100;
+    try {
+      // 1) Rehearse --cold-benchmark --warmup-only with run-warmup.ps1 args
+      const coldState = join(dir, "cold");
+      await execFileAsync(process.execPath, [
+        distCli,
+        "--provider",
+        "llama",
+        "--model",
+        "Qwen3.5-2B",
+        "--model-path",
+        mFile,
+        "--mmproj-path",
+        mmprojFile,
+        "--hash-cache",
+        cachePath,
+        "--comfy-url",
+        `http://127.0.0.1:${cPort}`,
+        "--base-url",
+        `http://127.0.0.1:${coldSrvPort}`,
+        "--llama-bin",
+        fakeLlamaBin,
+        "--nvidia-smi-bin",
+        fakeNvidia,
+        "--cold-benchmark",
+        "--warmup-only",
+        "--state-dir",
+        coldState,
+      ]);
+      const coldBench = z
+        .object({
+          checkpoint: z.string(),
+          vramWaitMs: z.number(),
+          llamaColdMs: z.number(),
+          comfyColdMs: z.number(),
+          modelSettings: z.object({
+            parallel: z.number().optional(),
+            imageMinTokens: z.number().optional(),
+            serverArgs: z.array(z.string()).optional(),
+          }),
+        })
+        .parse(
+          JSON.parse(
+            readFileSync(join(coldState, "cold-benchmark.json"), "utf8"),
+          ),
+        );
+      expect(coldBench.checkpoint).toBe("flux1-dev-fp8.safetensors");
+      expect(coldBench.modelSettings.parallel).toBe(1);
+      expect(coldBench.modelSettings.imageMinTokens).toBe(1024);
+      expect(coldBench.modelSettings.serverArgs).toContain("--parallel");
+      expect(coldBench.modelSettings.serverArgs).toContain(
+        "--image-min-tokens",
+      );
+
+      // 2) Rehearse full fixed run (242 tasks) via dist/cli.js
+      const fixedState = join(dir, "fixed");
+      const { stdout } = await execFileAsync(process.execPath, [
+        distCli,
+        "--provider",
+        "llama",
+        "--model",
+        "Qwen3.5-2B",
+        "--model-path",
+        mFile,
+        "--mmproj-path",
+        mmprojFile,
+        "--hash-cache",
+        cachePath,
+        "--base-url",
+        `http://127.0.0.1:${lPort}`,
+        "--state-dir",
+        fixedState,
+        "--budget-minutes",
+        "10",
+      ]);
+      const summary = z
+        .object({
+          totalCompleted: z.number(),
+          validCount: z.number(),
+          stoppedByBudget: z.boolean(),
+        })
+        .parse(JSON.parse(stdout));
+      expect(summary.totalCompleted).toBe(242);
+      expect(summary.validCount).toBe(242);
+      expect(summary.stoppedByBudget).toBe(false);
+
+      // 3) Point 5: verify largest request (text + max 2116 tokens/image) fits in ctxSize 8192
+      const recs = loadCompletedRecords(fixedState);
+      let maxTokensEst = 0;
+      for (const r of recs) {
+        const textTokens = Math.ceil(r.prompt.length / 3);
+        const imgTokens = (r.imageHashes?.length ?? 0) * 2116;
+        maxTokensEst = Math.max(maxTokensEst, textTokens + imgTokens);
+      }
+      expect(maxTokensEst + 1200).toBeLessThanOrEqual(8192);
+    } finally {
+      comfy.close();
+      llama.close();
+      rmSync(dir, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 50,
+      });
+    }
+  }, 60_000);
 });

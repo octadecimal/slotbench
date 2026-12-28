@@ -50,6 +50,8 @@ const { values } = parseArgs({
     },
     "state-dir": { type: "string", required: true },
     "budget-minutes": { type: "string", default: "10" },
+    "max-tasks": { type: "string" },
+    "no-start-server": { type: "boolean", default: false },
   },
 });
 
@@ -242,26 +244,33 @@ const existingRecords: WarmupRecord[] = existsSync(resultsLogPath)
   : [];
 const existingById = new Map(existingRecords.map((r) => [r.taskId, r]));
 
+let completedNow = 0;
+const maxTasks =
+  values["max-tasks"] !== undefined ? Number(values["max-tasks"]) : Infinity;
+
 function saveRecord(rec: WarmupRecord) {
   appendFileSync(resultsLogPath, JSON.stringify(rec) + "\n", "utf8");
   existingById.set(rec.taskId, rec);
+  completedNow++;
 }
 
 const turnStartMs = Date.now();
 const deadlineMs = turnStartMs + budgetMinutes * 60_000;
 
 try {
-  const proc = spawn(values["llama-bin"], serverArgs, {
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  serverProc = proc;
-  proc.stdout?.on("data", (c: Buffer) => {
-    serverLog += c.toString("utf8");
-  });
-  proc.stderr?.on("data", (c: Buffer) => {
-    serverLog += c.toString("utf8");
-  });
-  await waitForReady(proc);
+  if (!values["no-start-server"]) {
+    const proc = spawn(values["llama-bin"], serverArgs, {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    serverProc = proc;
+    proc.stdout?.on("data", (c: Buffer) => {
+      serverLog += c.toString("utf8");
+    });
+    proc.stderr?.on("data", (c: Buffer) => {
+      serverLog += c.toString("utf8");
+    });
+    await waitForReady(proc);
+  }
   const loadMs = Date.now() - turnStartMs;
   writeFileSync(join(stateDir, "llama-server.log"), serverLog, "utf8");
   const verification = await verifyLlamaServerState({
@@ -308,7 +317,7 @@ try {
   };
   const rigBuild = buildRig({
     variant: {
-      id: "warmup-mascot:base",
+      id: "warmup-mascot-base",
       assetId: "warmup-mascot",
       sourceId: "warmup-mascot",
       crop: {
@@ -394,12 +403,12 @@ try {
     ],
     rig,
   };
-  const textures = new Map<string, FrameBuffer>([
-    [
-      "warmup-mascot:base",
+  const textures = new Map<string, FrameBuffer>(
+    rig.parts.map((p) => [
+      p.id,
       { width: mascotPx.width, height: mascotPx.height, data: mascotPx.data },
-    ],
-  ]);
+    ]),
+  );
   const boneIds = rig.bones.map((b) => b.id);
 
   // Point 2: three distinct requests (loop, single move, part-specific)
@@ -440,7 +449,7 @@ try {
       const prev = existingById.get(taskId);
       let rawResponse = prev?.rawResponse ?? "";
       if (!prev) {
-        if (Date.now() >= deadlineMs) {
+        if (Date.now() >= deadlineMs || completedNow >= maxTasks) {
           stoppedByBudget = true;
           break;
         }
@@ -701,13 +710,25 @@ try {
     pairValid = existingById.get(pairTaskId)?.valid ?? false;
   }
 
+  const failures = Array.from(existingById.values())
+    .filter((r) => !r.valid)
+    .map((r) => ({
+      taskId: r.taskId,
+      finishReason: r.finishReason,
+      error: r.error,
+    }));
+
   const report = {
     modelId,
     loaded: true,
     loadMs,
     vramMb,
+    modelSettings,
     thinkingCheck,
     stoppedByBudget,
+    completedNow,
+    totalRecords: existingById.size,
+    failures,
     batches,
     changeValid,
     jointsValid,

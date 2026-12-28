@@ -98,6 +98,8 @@ export type ModelSettings = {
   ctxSize: number;
   thinking: boolean;
   gpuLayers: number | "all";
+  parallel?: number | undefined;
+  imageMinTokens?: number | undefined;
   cpuMoe?: boolean | undefined;
   nCpuMoe?: number | undefined;
   extraArgs?: readonly string[] | undefined;

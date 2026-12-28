@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -38,10 +38,16 @@ const { values } = parseArgs({
       type: "string",
       default: "C:/code/animatica-models/llama-b13368/llama-server.exe",
     },
+    "nvidia-smi-bin": {
+      type: "string",
+      default: "nvidia-smi",
+    },
     temperature: { type: "string" },
     "max-tokens": { type: "string" },
     "ctx-size": { type: "string" },
     "gpu-layers": { type: "string" },
+    parallel: { type: "string" },
+    "image-min-tokens": { type: "string" },
     "cpu-moe": { type: "boolean" },
     "n-cpu-moe": { type: "string" },
     thinking: { type: "boolean" },
@@ -67,6 +73,12 @@ if (values["ctx-size"] !== undefined) {
 if (values["gpu-layers"] !== undefined) {
   overrides.gpuLayers =
     values["gpu-layers"] === "all" ? "all" : Number(values["gpu-layers"]);
+}
+if (values.parallel !== undefined) {
+  overrides.parallel = Number(values.parallel);
+}
+if (values["image-min-tokens"] !== undefined) {
+  overrides.imageMinTokens = Number(values["image-min-tokens"]);
 }
 if (values["cpu-moe"] !== undefined) {
   overrides.cpuMoe = values["cpu-moe"];
@@ -130,9 +142,15 @@ async function startServer(): Promise<void> {
   }
   mkdirSync(values["state-dir"], { recursive: true });
   serverLog = "";
-  const proc = spawn(values["llama-bin"], serverArgs, {
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  const llamaBin = values["llama-bin"];
+  const isNodeScript = /\.(mjs|js)$/i.test(llamaBin);
+  const proc = isNodeScript
+    ? spawn(process.execPath, [llamaBin, ...serverArgs], {
+        stdio: ["ignore", "pipe", "pipe"],
+      })
+    : spawn(llamaBin, serverArgs, {
+        stdio: ["ignore", "pipe", "pipe"],
+      });
   serverProc = proc;
   proc.stdout?.on("data", (chunk: Buffer) => {
     serverLog += chunk.toString("utf8");
@@ -277,6 +295,25 @@ try {
       stateDir: values["state-dir"],
       startLlamaServer: startServer,
       stopLlamaServer: stopServer,
+      queryGpuMemoryUsedMb: () => {
+        try {
+          const bin = values["nvidia-smi-bin"];
+          const args = [
+            "--query-gpu=memory.used",
+            "--format=csv,noheader,nounits",
+          ];
+          const out = /\.(mjs|js)$/i.test(bin)
+            ? execFileSync(process.execPath, [bin, ...args], {
+                encoding: "utf8",
+                timeout: 5000,
+              })
+            : execFileSync(bin, args, { encoding: "utf8", timeout: 5000 });
+          const n = Number(out.trim().split(/\r?\n/)[0]?.trim());
+          return Promise.resolve(Number.isFinite(n) ? n : null);
+        } catch {
+          return Promise.resolve(null);
+        }
+      },
       ...(values["warmup-only"] ? { warmupOnly: true } : {}),
     });
     console.log(

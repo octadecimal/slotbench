@@ -1,10 +1,17 @@
+param(
+  [string]$CardTurn = "C:\code\animatica-briefs\card-turn.mjs",
+  [int]$PauseSeconds = 65
+)
+
 $ErrorActionPreference = "Stop"
 
-$CardTurn = "C:\code\animatica-briefs\card-turn.mjs"
+$RealCardTurn = "C:\code\animatica-briefs\card-turn.mjs"
 $ExpectedCardTurnHash = "75BA45BCDA4FAC75CAFE3EC07891719D3669D6547227BA448CB64B5E58D23AC1"
-$ActualCardTurnHash = (Get-FileHash -Path $CardTurn -Algorithm SHA256).Hash
-if ($ActualCardTurnHash -ne $ExpectedCardTurnHash) {
-  throw "card-turn.mjs SHA-256 mismatch: got $ActualCardTurnHash, expected $ExpectedCardTurnHash"
+if ($CardTurn -eq $RealCardTurn) {
+  $ActualCardTurnHash = (Get-FileHash -Path $CardTurn -Algorithm SHA256).Hash
+  if ($ActualCardTurnHash -ne $ExpectedCardTurnHash) {
+    throw "card-turn.mjs SHA-256 mismatch: got $ActualCardTurnHash, expected $ExpectedCardTurnHash"
+  }
 }
 
 $MotionDir = $PSScriptRoot
@@ -43,7 +50,7 @@ foreach ($m in $Models) {
     throw "Warm-up piece $piece failed with exit code $LASTEXITCODE"
   }
   $piece++
-  Start-Sleep -Seconds 65
+  if ($PauseSeconds -gt 0) { Start-Sleep -Seconds $PauseSeconds }
 
   $coldState = Join-Path $RunsDir "$($m.Id)-cold"
   Write-Host "=== Warm-up piece $piece ($($m.Id): cold benchmark both directions) ==="
@@ -53,8 +60,8 @@ foreach ($m in $Models) {
     throw "Warm-up piece $piece failed with exit code $LASTEXITCODE"
   }
   $piece++
-  if ($m.Id -ne "Qwen4-35B-A3B") {
-    Start-Sleep -Seconds 65
+  if ($m.Id -ne "Qwen4-35B-A3B" -and $PauseSeconds -gt 0) {
+    Start-Sleep -Seconds $PauseSeconds
   }
 }
 

@@ -61,6 +61,8 @@ export const DEFAULT_MODEL_SETTINGS: ModelSettings = {
   ctxSize: 8192,
   thinking: false,
   gpuLayers: "all",
+  parallel: 1,
+  imageMinTokens: 1024,
   extraArgs: [],
 };
 
@@ -71,6 +73,8 @@ export const MODEL_SETTINGS_PRESETS: Readonly<Record<string, ModelSettings>> = {
     ctxSize: 8192,
     thinking: false,
     gpuLayers: "all",
+    parallel: 1,
+    imageMinTokens: 1024,
     extraArgs: [],
   },
   "Qwen3-VL-8B-Instruct": {
@@ -79,6 +83,8 @@ export const MODEL_SETTINGS_PRESETS: Readonly<Record<string, ModelSettings>> = {
     ctxSize: 8192,
     thinking: false,
     gpuLayers: "all",
+    parallel: 1,
+    imageMinTokens: 1024,
     extraArgs: [],
   },
   "Qwen4-35B-A3B": {
@@ -87,6 +93,8 @@ export const MODEL_SETTINGS_PRESETS: Readonly<Record<string, ModelSettings>> = {
     ctxSize: 8192,
     thinking: false,
     gpuLayers: "all",
+    parallel: 1,
+    imageMinTokens: 1024,
     cpuMoe: true,
     extraArgs: [
       "--load-mode",
@@ -132,6 +140,12 @@ export function buildLlamaServerArgs(args: {
     "--reasoning",
     s.thinking ? "on" : "off",
   ];
+  if (s.parallel !== undefined) {
+    cmdArgs.push("--parallel", String(s.parallel));
+  }
+  if (s.imageMinTokens !== undefined) {
+    cmdArgs.push("--image-min-tokens", String(s.imageMinTokens));
+  }
   if (s.cpuMoe) {
     cmdArgs.push("--cpu-moe");
   }
@@ -891,6 +905,8 @@ const ModelSettingsSchema = z.object({
   ctxSize: z.number(),
   thinking: z.boolean(),
   gpuLayers: z.union([z.number(), z.literal("all")]),
+  parallel: z.number().optional(),
+  imageMinTokens: z.number().optional(),
   cpuMoe: z.boolean().optional(),
   nCpuMoe: z.number().optional(),
   extraArgs: z.array(z.string()).optional(),
