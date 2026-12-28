@@ -98,6 +98,20 @@ test("the graveyard symbols switch between paint and shape", async ({ page }) =>
   expect(Math.max(...paint.map((value, i) => Math.abs(value - (relief[i] ?? 0))))).toBeGreaterThan(20);
 });
 
+test("letting go after carrying the lamp does not switch the symbols", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(post);
+  const scene = page.locator('[data-light="symbols"]');
+  await scene.scrollIntoViewIfNeeded();
+  await expect(scene).toHaveAttribute("data-look", "relief");
+  await scene.hover({ position: { x: 100, y: 60 } });
+  await page.mouse.down();
+  await scene.hover({ position: { x: 300, y: 120 } });
+  await page.mouse.up();
+  await look(scene);
+  await expect(scene).toHaveAttribute("data-look", "relief");
+});
+
 test.describe("on a touch screen", () => {
   test.use({ hasTouch: true });
 

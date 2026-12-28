@@ -121,6 +121,7 @@ async function carry(stage, { name, scene, route, pace, rest, back, day = false,
   let held = false;
   let dragging = false;
   let touch = false;
+  let pressed = [0, 0];
   let swing = 0;
   let turning = 0;
   let sharpness = 1;
@@ -156,7 +157,7 @@ async function carry(stage, { name, scene, route, pace, rest, back, day = false,
   const control = run(stage, name, {
     alive: true,
     auto(time) {
-      if (day && !chosen && !still.matches) shine(time < 1.5);
+      if (intro && !chosen) shine(time < 1.5);
       // In daylight the lamp stays where it is.
       if (!sun) goal = along(route, Math.max(0, time - intro) / pace);
       if (!scene.view && Math.floor((time - intro) / 9) > spins) spin();
@@ -218,6 +219,7 @@ async function carry(stage, { name, scene, route, pace, rest, back, day = false,
     if (onButton(event)) return;
     dragging = true;
     touch = event.pointerType !== 'mouse';
+    pressed = [event.clientX, event.clientY];
     aim(event);
   }, { signal });
   stage.addEventListener('pointermove', (event) => { if (!onButton(event) && (event.pointerType === 'mouse' || dragging)) aim(event); }, { signal });
@@ -240,7 +242,9 @@ async function carry(stage, { name, scene, route, pace, rest, back, day = false,
   const [reelsLeft, reelsTop, reelsWidth, reelsHeight] = scene.reels.box;
   if (!scene.view || fades) {
     stage.addEventListener('click', (event) => {
-      if (onButton(event)) return;
+      const [x = 0, y = 0] = pressed;
+      // Letting go after carrying the lamp is not a click.
+      if (onButton(event) || Math.hypot(event.clientX - x, event.clientY - y) > 10) return;
       const box = stage.getBoundingClientRect();
       const across = left + (event.clientX - box.left) / box.width * width - reelsLeft;
       const down = top + (event.clientY - box.top) / box.height * height - reelsTop;
