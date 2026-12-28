@@ -137,8 +137,23 @@ export const conceptGuideSpec: ConceptGuideSpec = Object.freeze({
   columns: 5, rows: 3,
 });
 
-export function conceptGuideSvg() {
-  const { width, height, frame, opening, columns, rows } = conceptGuideSpec;
+export function isGuidedConcept(workflow: Workflow) {
+  return workflow.id === latest.id && ['v2', 'v3', 'v4', 'v5'].includes(workflow.version);
+}
+
+export function conceptGuideKind(workflow: Workflow): 'cells' | 'strips' {
+  return ['v3', 'v4', 'v5'].includes(workflow.version) ? 'strips' : 'cells';
+}
+
+export function conceptGuideSpecFor(workflow: Workflow): ConceptGuideSpec {
+  return conceptGuideKind(workflow) === 'strips'
+    ? Object.freeze({ ...conceptGuideSpec, rows: 1 })
+    : conceptGuideSpec;
+}
+
+export function conceptGuideSvg(kind: 'cells' | 'strips' = 'cells') {
+  const { width, height, frame, opening, columns } = conceptGuideSpec;
+  const rows = kind === 'strips' ? 1 : conceptGuideSpec.rows;
   const rect = (r: { x: number; y: number; width: number; height: number }, fill: string) =>
     `<rect x="${r.x}" y="${r.y}" width="${r.width}" height="${r.height}" fill="${fill}"/>`;
   const cells = Array.from({ length: columns * rows }, (_, i) => {
@@ -162,10 +177,37 @@ const conceptInstructionsByVersion = {
     + 'The center is a wide flat dark board with exactly 5 columns and 3 rows of straight, evenly spaced cells: five across and three down. '
     + 'Every cell is plain, dark and empty. Leave clear open scenery above the board. '
     + 'No logo, text, letters or numbers anywhere.',
+  v3: 'Straight-on landscape slot game illustration. The frame stands in the center with one side piece to its left and one to its right. '
+    + 'Keep all three pieces fully within the picture, each freestanding with a visible gap around it and completely separate. '
+    + 'Nothing overlaps them or obscures their feet or edges. '
+    + 'The two side pieces are small, shorter than the board, each shown whole from top to base, standing on the ground beside the board with open ground between it and the board, never in front of the board and never at the picture edge. '
+    + 'The center is a wide flat dark reel window holding exactly five tall reel strips side by side, separated only by thin vertical dividers, with no horizontal dividers. '
+    + 'Every reel is plain, dark and empty from top to bottom. Leave clear open scenery above the board. '
+    + 'No logo, text, letters or numbers anywhere.',
+  v4: 'Straight-on landscape slot game illustration. The picture has three parts side by side. '
+    + 'In the left part, alone on open ground: one side piece, small, shorter than the board, shown whole from top to base. '
+    + 'In the middle part: the frame, around a wide flat dark reel window. '
+    + 'In the right part, alone on open ground: the other side piece, small, shorter than the board, shown whole from top to base. '
+    + 'Open ground lies between each side piece and the board, and nothing overlaps the three pieces or hides their feet or edges. '
+    + 'The reel window holds exactly five tall reel strips side by side, separated only by thin vertical dividers, with no horizontal dividers. '
+    + 'Every reel is plain, dark and empty from top to bottom. Leave clear open scenery above the board. '
+    + 'No logo, text, letters or numbers anywhere.',
 } as const;
 
 export function conceptInstructions(workflow: Workflow) {
-  return workflow.version === 'v2' ? conceptInstructionsByVersion.v2 : conceptInstructionsByVersion.v1;
+  if (workflow.version === 'v5') {
+    return conceptInstructionsByVersion.v3.replace(
+      'The frame stands in the center with one side piece to its left and one to its right.',
+      'An ornate surround, richly carved from one solid material of the scene and with decorated corners, stands in the center with one side piece to its left and one to its right.',
+    );
+  }
+  return workflow.version === 'v4'
+    ? conceptInstructionsByVersion.v4
+    : workflow.version === 'v3'
+      ? conceptInstructionsByVersion.v3
+      : workflow.version === 'v2'
+        ? conceptInstructionsByVersion.v2
+        : conceptInstructionsByVersion.v1;
 }
 
 type Entry = {
@@ -456,7 +498,7 @@ function referenceGraph(record: FluxInputs, prefix: string, masked: boolean) {
 
 export function lookup(workflow: Workflow) {
   if (workflow.id === latest.id) {
-    return workflow.version === 'v1' ? concept : workflow.version === 'v2' ? conceptV2 : undefined;
+    return workflow.version === 'v1' ? concept : isGuidedConcept(workflow) ? conceptV2 : undefined;
   }
   return lookupLayer(workflow);
 }
@@ -483,7 +525,7 @@ export function prepareConcept(raw: unknown, prefix: string) {
   if (!entry) {
     throw new ProviderError('unavailable', 'Recorded workflow unavailable. Choose latest explicitly to upgrade.');
   }
-  if (workflow.id === latest.id && workflow.version === 'v2'
+  if (isGuidedConcept(workflow)
     && (operation.dimensions.width !== conceptGuideSpec.width || operation.dimensions.height !== conceptGuideSpec.height)) {
     throw new ProviderError('failed', `Guided concept workflow requires ${conceptGuideSpec.width}x${conceptGuideSpec.height} dimensions`);
   }

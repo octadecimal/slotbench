@@ -121,6 +121,52 @@ database read-only, leaves the database and artwork folder unchanged, writes
 workspace-formatted JSON files, and prints each picture's lineage models,
 workflows, and license status.
 
+## Concept guide comparison
+
+Run the Slice 2c tool from `apps/scenaria` after `corepack pnpm run build:libs`.
+Use a private JSON manifest with four `games`, each with an `id`, `text`,
+three `seeds` and a `pond` boolean. Set `pond` on one game. Specify the two
+`splitSeeds` in first-attempt and retry order. Use an empty output directory
+outside the checkout. Keep the manifest and output together for restart.
+
+```sh
+node --import tsx tools/scenaria-guide.ts --manifest MANIFEST --out OUTPUT --comfy http://127.0.0.1:PORT --check-only
+node --import tsx tools/scenaria-guide.ts --manifest MANIFEST --out OUTPUT --comfy http://127.0.0.1:PORT
+```
+
+The second command stops after the concept matrix and writes `OUTPUT/index.html`.
+For splits, add `--selection SELECTION`. The selection names `version` (`v3`
+first), maps each nonpond game ID in `games` to `{selected, rejected}`, and
+records each passed-over seed and its reason in order as `{seed, reason}`.
+Use `null` for `selected` when all three seeds fail the planner's visual check.
+For a manual retry, add the reason in `manual` under `GAME-METHOD` and repeat
+the same command. Use `{reason, stage}` when the visual failure is attributable
+to a particular split stage. Each split gets at most one retry.
+
+Add `--extend-v5` to the concepts command to extend a completed 36-picture
+comparison to 48 using the same manifest and output directory. This submits
+the 12 v5 concepts. Repeat the flag when resuming that round. Supply any
+later v5 split selection in a separate invocation.
+
+Create an empty file named `STOP` in the output directory to hand over safely.
+Scenaria finishes and saves the current picture before stopping. Remove `STOP`
+and restart with the same arguments to continue from the saved job state.
+After restoring a missing dependency, restart with the same arguments. The
+comparison page shows the earlier block separately from the current result.
+An uncertain in-flight dispatch stops the run and prints
+its request and attempt. Once the previous app is stopped and the previous
+dispatch is accounted for, append `--retry-interrupted REQUEST:ATTEMPT` to
+explicitly allow that one attempt to run again. Completed split stages stay saved.
+
+For the offline comparison, first make sure local Git has the exact parked
+commit `e89c25659caee6a130c2890e376a1bda9c8ef8ad`. A shallow checkout may
+need `git fetch origin scenaria-whole-game-2a-cutting-parked`. Verify the
+commit is available with `git cat-file -t e89c25659caee6a130c2890e376a1bda9c8ef8ad`.
+Then run `node --import tsx tools/scenaria-guide-parked.ts OUTPUT`. It verifies
+the saved PNG checksums. It reports a stopping point if a required output is missing
+or a later model input differs. The capture records images returned by the image
+host client. An execution or transport failure can leave no image to capture.
+
 ## Shared boundaries
 
 - [Contracts](../../libs/scenaria/contracts/index.ts) exports Zod values and inferred types

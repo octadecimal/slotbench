@@ -9,7 +9,7 @@ import { EventEnvelope, type ImageOperations, type OperationResult, type Workflo
 import { eventsAfter, openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import {
   beginDispatch, claimNext, controlJob, enqueue, getJob, projectJobs, releaseReservation, reserveNext,
-  retryWarning, settle, type Control,
+  InvalidTransition, retryMissingDependency, retryWarning, settle, type Control, type Outcome,
 } from '../../../libs/scenaria/queue/index.ts';
 import { appMigrations } from '../../../libs/scenaria/migrations/index.ts';
 import { approval } from '../../../libs/scenaria/testing/index.ts';
@@ -417,6 +417,45 @@ for (const reason of ['unknown_workflow', 'missing_dependency'] as const) {
     assert.deepEqual(events().map(e => e.type === 'job' && e.state), ['queued', 'blocked']);
   });
 }
+
+void test('restoring a missing dependency requeues the same job and leaves other jobs alone', t => {
+  const { db, read } = fixture(t);
+  const payload = { seed: 42, version: 'v3' };
+  const cases: (Outcome | 'queued' | 'running' | 'paused' | 'cancelled')[] = [
+    { kind: 'blocked', reason: 'missing_dependency' }, { kind: 'blocked', reason: 'unknown_workflow' },
+    { kind: 'blocked', reason: 'rejected_output' }, { kind: 'blocked', reason: 'detached_output' },
+    { kind: 'blocked', reason: 'invalid_artwork' }, { kind: 'blocked' },
+    { kind: 'offline' }, { kind: 'interrupted' }, { kind: 'advance', progress: 1, checkpoint: {} },
+    { kind: 'reject' }, 'queued', 'running', 'paused', 'cancelled',
+  ];
+  for (const [i, outcome] of cases.entries()) {
+    const project = 'test-' + i;
+    const { id } = db.write(tx => {
+      const job = enqueue(tx, project, 'trial', payload, { stage: 1 });
+      if (outcome === 'paused' || outcome === 'cancelled') {
+        controlJob(tx, project, job.id, { kind: outcome === 'paused' ? 'pause' : 'cancel' });
+      } else if (outcome !== 'queued') {
+        const claim = claimNext(tx, Date.now())!;
+        assert.equal(claim.id, job.id);
+        if (outcome !== 'running') settle(tx, claim, outcome, { ...handler, maxStepRetries: () => 0, publish() {} }, Date.now());
+      }
+      return job;
+    });
+    const before = read(id, project);
+    const retry = () => db.write(tx => retryMissingDependency(tx, project, id));
+    if (before.blockedReason === 'missing_dependency') {
+      const { blockedReason, ...same } = before;
+      assert.equal(blockedReason, 'missing_dependency');
+      assert.deepEqual(retry(), { ...same, state: 'queued', readyAt: 0 });
+    } else {
+      assert.throws(retry, InvalidTransition);
+      assert.deepEqual(read(id, project), before);
+    }
+    if (['queued', 'waiting', 'running', 'paused'].includes(read(id, project).state)) {
+      db.write(tx => controlJob(tx, project, id, { kind: 'cancel' }));
+    }
+  }
+});
 
 for (const kind of ['pause', 'cancel'] as const) {
   void test(`${kind} immediately revokes the reservation and fences a late probe reply`, async t => {

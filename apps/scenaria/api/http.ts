@@ -92,6 +92,7 @@ interface ApiOptions {
   localStop?: AbortSignal;
   /** Opt-in: pins new concept jobs to flux-concept/v2 with the grid guide. Defaults to off everywhere. */
   guidedConcepts?: boolean;
+  localConceptWorkflow?: (requestId: string) => import('../../../libs/scenaria/contracts/index.ts').Workflow | undefined;
   privateDevRoot?: string;
   privateDevGenerationUser?: string | undefined;
   buildEnabled?: boolean;
@@ -104,7 +105,7 @@ interface ApiOptions {
 export async function createApi({
   db, origin, key, artworkRoot, buildEnabled = false, privateDevRoot, privateDevGenerationUser,
   localDesign, localComparison = false, localControl = false, localMaterialRouting = false,
-  checkModels, splitConcepts, wholeGame = false, guidedConcepts = false, planSources, localStop,
+  checkModels, splitConcepts, wholeGame = false, guidedConcepts = false, planSources, localStop, localConceptWorkflow,
 }: ApiOptions) {
   const privateDev = privateDevRoot !== undefined;
   if (wholeGame && privateDev) {
@@ -141,6 +142,9 @@ export async function createApi({
   }
   if (localMaterialRouting && (privateDev || url.hostname !== '127.0.0.1')) {
     throw new Error('Material routing requires a local API');
+  }
+  if (localConceptWorkflow && (privateDev || url.hostname !== '127.0.0.1')) {
+    throw new Error('Concept workflow overrides require a local API');
   }
   if (checkModels && (privateDev || url.hostname !== '127.0.0.1')) throw new Error('Splitting a concept requires a local API');
   if (wholeGame && (privateDev || url.hostname !== '127.0.0.1')) {
@@ -266,7 +270,8 @@ export async function createApi({
   @Module({ controllers: [
     SessionController, ProjectsController, revisionController(db, requireAccount, wholeGame, artworkRoot),
     jobController(db, artworkRoot, requireCreativeAccount, localDesign, trial, localMaterialRouting, wholeGame, guidedConcepts),
-    conceptController(db, privateDev ? generationUser !== undefined : buildEnabled, requireCreativeAccount, checkModels, splits, canSplit, artworkRoot, guidedConcepts),
+    conceptController(db, privateDev ? generationUser !== undefined : buildEnabled, requireCreativeAccount, checkModels, splits, canSplit, artworkRoot, guidedConcepts,
+      localConceptWorkflow),
     splitController(db, artworkRoot, requireCreativeAccount, checkModels, splits),
     refinementController(db, requireCreativeAccount, localDesign, trial, localMaterialRouting),
     ...(wholeGame ? [
