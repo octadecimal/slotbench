@@ -76,7 +76,7 @@ The run with points got these, in pixels of the trial's `parts/fox.png`. Left an
 
 ## Full results
 
-On Desktop, not in the repository. Each checksum is from the command under [Check the files](../../mockups/animatica-studio/NOTES.md#check-the-files), with the filter `*`.
+On Desktop and on the laptop (Strix) at the same path, not in the repository. Each checksum is from the command under [Check the files](../../mockups/animatica-studio/NOTES.md#check-the-files), with the filter `*`.
 
 | Folder                                                | What                                              | Files | Checksum, Dec 27, 2026                                             |
 | ----------------------------------------------------- | ------------------------------------------------- | ----: | ------------------------------------------------------------------ |
