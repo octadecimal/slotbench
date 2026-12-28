@@ -1,0 +1,25 @@
+{
+  "name": "@slotbench/animatica-parts-trial",
+  "version": "0.1.0",
+  "private": true,
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "type": "module",
+  "dependencies": {
+    "@slotbench/image-host": "workspace:*",
+    "@slotbench/motion": "workspace:*",
+    "@slotbench/pictures": "workspace:*",
+    "@slotbench/scene": "workspace:*",
+    "sharp": "0.35.6",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@slotbench/lint": "workspace:*",
+    "@types/node": "24.19.5",
+    "eslint": "10.17.0",
+    "prettier": "3.10.3",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.75.0",
+    "vitest": "5.1.2"
+  }
+}

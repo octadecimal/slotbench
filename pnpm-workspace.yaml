@@ -3,6 +3,7 @@ packages:
   - apps/site
   - apps/scenaria
   - apps/animatica/trials/motion
+  - apps/animatica/trials/parts
   - libs/scenaria
   - apps/*/*
   - libs/*/*

@@ -250,7 +250,7 @@ const cases = {
     runs: [...scenaria, 'other_projects'],
     checks: {
       scenaria: 'scenaria,scenaria-libs',
-      other_projects: 'shared-image-host,shared-pictures',
+      other_projects: 'animatica-parts-trial,shared-image-host,shared-pictures',
     },
     rust: false,
   },
@@ -260,13 +260,13 @@ const cases = {
     checks: {
       mechanaria: 'mechanaria-client,mechanaria-engine-frontend,mechanaria-game-folder,mechanaria-server,mechanaria-studio,mechanaria-studio-preview',
       scenaria: 'scenaria,scenaria-libs',
-      other_projects: 'animatica-motion-trial,shared-motion,shared-pictures,shared-scene',
+      other_projects: 'animatica-motion-trial,animatica-parts-trial,shared-motion,shared-pictures,shared-scene',
     },
     rust: false,
   },
   'the shared lint rule': {
     changes: { 'libs/shared/lint/src/product-boundaries.ts': edit }, runs: ['site', 'mechanaria', ...scenaria, ...studio, 'other_projects'],
-    checks: { site: 'site', scenaria: 'scenaria,scenaria-libs', workspace: 'emotiona-studio', other_projects: 'animatica-motion-trial,emotiona-consumer,hosted-app,login-pages,shared-image-host,shared-lint,shared-motion,shared-pictures,shared-scene,shared-ui' }, rust: false,
+    checks: { site: 'site', scenaria: 'scenaria,scenaria-libs', workspace: 'emotiona-studio', other_projects: 'animatica-motion-trial,animatica-parts-trial,emotiona-consumer,hosted-app,login-pages,shared-image-host,shared-lint,shared-motion,shared-pictures,shared-scene,shared-ui' }, rust: false,
   },
   'a crate': {
     changes: { 'libs/emotiona/core/src/lib.rs': edit },
@@ -323,7 +323,7 @@ const cases = {
   },
   'a workspace link in a shared library': {
     changes: lockfileChange((text) => addLink(text, 'libs/shared/scene', '../ui')),
-    runs: ['mechanaria', ...scenaria, 'other_projects'], checks: { other_projects: 'animatica-motion-trial,shared-motion,shared-pictures,shared-scene' },
+    runs: ['mechanaria', ...scenaria, 'other_projects'], checks: { other_projects: 'animatica-motion-trial,animatica-parts-trial,shared-motion,shared-pictures,shared-scene' },
   },
   'a removed importer with workspace links and an already resolved dependency': {
     changes: lockfileChange((text) => text.replace(/^  apps\/mechanaria\/studio:\n(?: +[^\n]*\n)+/m, '')), runs: mechanaria,
@@ -467,7 +467,7 @@ const cases = {
   'a push of a Scenaria library': { event: 'push', changes: { 'libs/scenaria/scene/index.ts': edit }, version: 'uncounted', runs: scenaria, ships: true },
   'a push of the shared image-host library': {
     event: 'push', changes: { 'libs/shared/image-host/src/client.ts': edit }, version: 'uncounted',
-    runs: [...scenaria, 'other_projects'], checks: { scenaria: 'scenaria,scenaria-libs', other_projects: 'shared-image-host,shared-pictures' }, ships: true,
+    runs: [...scenaria, 'other_projects'], checks: { scenaria: 'scenaria,scenaria-libs', other_projects: 'animatica-parts-trial,shared-image-host,shared-pictures' }, ships: true,
   },
   "a push of the shared image-host library's documents": {
     event: 'push', changes: { 'libs/shared/image-host/README.md': edit }, version: 'uncounted', runs: [], ships: false,
@@ -482,7 +482,7 @@ const cases = {
   },
   'a push of the shared motion library': {
     event: 'push', changes: { 'libs/shared/motion/src/moment.ts': edit }, version: 'uncounted',
-    runs: ['other_projects'], checks: { other_projects: 'animatica-motion-trial,shared-motion,shared-pictures' }, ships: false,
+    runs: ['other_projects'], checks: { other_projects: 'animatica-motion-trial,animatica-parts-trial,shared-motion,shared-pictures' }, ships: false,
   },
   "a push of the shared scene library's documents": {
     event: 'push', changes: { 'libs/shared/scene/README.md': edit }, version: 'uncounted', runs: [], ships: false,
