@@ -23,7 +23,10 @@ function open({
 } = {}) {
   const clock = createStandInClock();
   const stage = createStandInStage(clock.system, {
-    table: { elements: { value: { x: 0, y: 0, width: 200, height: 50 } } },
+    table: {
+      elements: { value: { x: 0, y: 0, width: 200, height: 50 } },
+      portrait: { elements: { value: { x: 0, y: 0, width: 80, height: 30 } } },
+    },
   });
   const audio = createStandInAudio(clock.system, {
     tick: { kind: "effect", loops: true, volume: 1 },
@@ -51,6 +54,8 @@ function open({
     running,
     heard,
     playing: audio.playing,
+    started: audio.started,
+    turn: stage.turn.bind(stage),
     text: () => {
       const [first] = stage.attached(stage.system.element(value));
       return first && "text" in first ? first.text : undefined;
@@ -101,6 +106,24 @@ describe("at rest", () => {
 });
 
 describe("a count", () => {
+  it("refits the running amount in portrait and keeps playing the same tick", async () => {
+    const { count, clock, text, turn, drawn, started, heard } = open();
+    count("1000");
+    clock.advance(48);
+    expect(text()).toBe("$4.80");
+    turn(true);
+    expect(drawn()).toMatchObject([
+      {
+        text: "$4.80",
+        look: { within: { x: -28, y: -15, width: 56, height: 30 } },
+      },
+    ]);
+    clock.advance(100);
+    await settle();
+    expect(started()).toEqual(["tick"]);
+    expect(heard).toEqual([["counted", { amount: "1000" }]]);
+    expect(text()).toBe("$10.00");
+  });
   it("goes up in whole minor units and ends on its amount", async () => {
     const { clock, count, text, running, heard, playing } = open();
     count("9007199254740993000001");

@@ -1,7 +1,6 @@
 import { expect, test as base, type Page } from "@playwright/test";
-import { BuiltScene } from "@slotbench/scene";
-import pocketTable from "mechanaria-pocket-lines/scene/scene.json" with { type: "json" };
 import { compare } from "./pictures.ts";
+import { givePocketLinesPortrait } from "./portrait.test-support.ts";
 import { createServer } from "./server.ts";
 import { holdTime } from "./time.ts";
 
@@ -22,8 +21,6 @@ const test = base.extend<{ server: ReturnType<typeof createServer> }>({
     await server.end();
   },
 });
-// One after the other, because they share the port of the server.
-test.describe.configure({ mode: "default" });
 // A small picture is drawn quickly.
 test.use({ viewport: { width: 800, height: 450 } });
 
@@ -127,21 +124,7 @@ test("Pocket Lines plays at its upright button positions, even when the backdrop
   server,
 }) => {
   await server.start({ rounds: "loss,win" });
-  const scene = BuiltScene.parse(pocketTable);
-  const portrait = structuredClone(scene.layouts.landscape);
-  portrait.size.height = 1800;
-  portrait.safeArea.height = 1200;
-  portrait.placements["table"]!.scaleY = 2;
-  portrait.placements["spin-button"]!.position.x = 230;
-  portrait.placements["bet-plus"]!.position.x = 1070;
-  scene.layouts.portrait = portrait;
-  // Replace only the scene document delivered to the real game.
-  await page.route("**/pocket-lines/scene/scene.json*", (route) =>
-    route.fulfill({
-      contentType: "text/javascript",
-      body: `export default ${JSON.stringify(scene)};`,
-    }),
-  );
+  await givePocketLinesPortrait(page);
   const player = playOn(page);
   let rounds = 0;
   for (const height of [450, 401]) {
