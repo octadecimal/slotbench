@@ -106,6 +106,14 @@ export type Control =
 
 export class InvalidTransition extends Error {}
 
+export function retryMissingDependency(tx: Transaction, project: string, id: string) {
+  const job = getJob(tx, project, id);
+  if (job?.state !== 'blocked' || job.blockedReason !== 'missing_dependency') throw new InvalidTransition();
+  const next = { ...job, state: 'queued' as const, readyAt: 0 };
+  delete next.blockedReason;
+  return save(tx, next);
+}
+
 export function controlJob(tx: Transaction, project: string, id: string, command: Control) {
   const job = getJob(tx, project, id);
   if (!job) throw new Error('Unknown job');

@@ -1,7 +1,7 @@
 import type { ImageOperations } from '../../../libs/scenaria/contracts/index.ts';
 import { DamagedFile, UnknownFile } from '../../../libs/scenaria/artwork/index.ts';
 import type { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
-import { createComfyProvider, ProviderError } from '../../../libs/scenaria/provider/index.ts';
+import { createComfyProvider, ProviderError, type CaptureOperation } from '../../../libs/scenaria/provider/index.ts';
 import type { LayerResolver } from '../../../libs/scenaria/provider/layers.ts';
 import { runningClaim, type Job } from '../../../libs/scenaria/queue/index.ts';
 
@@ -11,7 +11,7 @@ export type JobLayerResolver = (job: Job, ...args: Parameters<LayerResolver>) =>
 // the requested inputs against this job and project before reading pixels.
 export function layerProvider(db: ReturnType<typeof openDatabase>, endpoint: string,
   resolve: JobLayerResolver, localRedesign: boolean | 'control' = false,
-  localConceptLayers = false): ImageOperations {
+  localConceptLayers = false, capture?: CaptureOperation): ImageOperations {
   const { available, probe, dependencies } = createComfyProvider(endpoint, { localRedesign, localConceptLayers });
   return {
     available, probe, dependencies,
@@ -24,7 +24,7 @@ export function layerProvider(db: ReturnType<typeof openDatabase>, endpoint: str
         return job;
       };
       const provider = createComfyProvider(endpoint, {
-        localRedesign, localConceptLayers,
+        localRedesign, localConceptLayers, ...(capture && { capture }),
         async resolve(operation, abort) {
           let result;
           try {
