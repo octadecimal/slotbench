@@ -3,7 +3,8 @@ import test from 'node:test';
 import { isDeepStrictEqual } from 'node:util';
 import { findArtwork } from '../../../libs/scenaria/artwork/index.ts';
 import { checkReels } from '../../../libs/scenaria/scene/index.ts';
-import { fitGrid } from '../../../libs/scenaria/scene/fit-grid.ts';
+import { measureRestingSymbols } from '../../../libs/scenaria/reel-art/opening-measures.ts';
+import { restingSymbolBoxes } from '../../../libs/scenaria/scene/fit-grid.ts';
 import { readPicture } from '../../../libs/scenaria/splits/index.ts';
 import { renderBuild } from '../worker/build.ts';
 import { near, splitScene } from './split-model.ts';
@@ -120,8 +121,11 @@ void test('First split build fits a misfit grid opening to the reel mask without
   assert.equal(approvedRest.fits, false);
   assert.equal(approvedRest.hidden.length, 6);
 
-  const expected = fitGrid(mask.pixels, fullSize, f.plan.grid);
-  assert.deepEqual(scene.grid.opening, expected.opening);
+  const { x, y, width, height } = scene.grid.opening;
+  assert.ok(x > 355 && x + width < 806);
+  assert.equal(y, 67);
+  assert.equal(height, 418);
+  assert.deepEqual(measureRestingSymbols(fullSize, mask.pixels, restingSymbolBoxes(scene.grid)), []);
   assert.deepEqual(f.plan.grid.opening, { x: 241, y: 134, width: 670, height: 404 });
 
   const rest = checkReels({ grid: scene.grid, size: fullSize, mask: mask.pixels });

@@ -45,6 +45,25 @@ export function colorsOf(picture: Picture, size: Dimensions) {
   return Uint8Array.from({ length: size.width * size.height * 4 }, (_, i) => i % 4 === 3 ? 255 : from[(i >> 2) * channels + i % 4]!);
 }
 
+/** Give the Frame the concept colors along the rail when the opening retreats. */
+export function extendReelFrame(frame: NonNullable<LayersInput['frame']>, size: Dimensions, before: Uint8Array,
+  reel: Uint8Array, bare: Uint8Array, changed?: Uint8Array) {
+  const own = scale(frame.coverage, size, 1);
+  const rail = own.map(value => value > 128 ? 1 : 0), beside = grow(rail, size, 9);
+  const enclosed = fillHoles(rail, size), closed = before.every((value, i) => !value || enclosed[i]);
+  const give = reel.map((value, i) => value < before[i]! && (!closed || enclosed[i]) ? 1 : 0);
+  const given = connectedTo(give, beside, size);
+  const edge = changed && grow(reel.map(value => value ? 1 : 0), size, stripWidth);
+  const near = changed && grow(changed, size, stripWidth);
+  const coverage = own.map((value, i) =>
+    reel[i]! < 255 && (given[i] || (near?.[i] && edge?.[i] && beside[i] && (!closed || enclosed[i]))) ? 255 : value);
+  const colors = colorsOf(frame.fill, size);
+  coverage.forEach((value, i) => {
+    if (value > own[i]! || given[i]) colors.set(bare.subarray(i * 4, i * 4 + 3), i * 4);
+  });
+  return { coverage: { ...size, pixels: coverage }, fill: { ...size, pixels: colors } };
+}
+
 /**
  * What `splitLayers` is given once the marks have changed a layer's edge. The marks say what the concept
  * shows there, so what the Frame keeps is no longer the Foreground's. Nothing when the marks change no edge.
@@ -104,15 +123,7 @@ function corrected(input: LayersInput, layer: EdgeLayer, size: Dimensions, { kee
   const bare = withoutForeground({ concept: input.concept, foreground: input.foreground, background, frame });
   let repaired: LayersInput = { ...input, reelMask };
   if (frame && own) {
-    // The rail beside a moved edge belongs to the Frame, as where the split first met the reel area. So does
-    // everything that a smaller opening gives up along the rail, or it would stay behind when the Frame moves.
-    const edge = grow(reel.map(value => value ? 1 : 0), size, stripWidth), near = grow(changed, size, stripWidth);
-    const rail = own.map(value => value > 128 ? 1 : 0), beside = grow(rail, size, 9);
-    // An edge close to the outside of the rail must not take scenery from past it.
-    const enclosed = fillHoles(rail, size), closed = before.every((value, i) => !value || enclosed[i]);
-    const given = connectedTo(reel.map((value, i) => value < before[i]! ? 1 : 0), beside, size);
-    repaired = { ...repaired, frame: extended(frame, own,
-      own.map((value, i) => reel[i]! < 255 && (given[i] || (near[i] && edge[i] && beside[i] && (!closed || enclosed[i]))) ? 255 : value), bare) };
+    repaired = { ...repaired, frame: extendReelFrame(frame, size, before, reel, bare, changed) };
   }
   if (input.panel) return { ...repaired, panel: picture(reel.map(value => value ? 255 : 0)) };
   if (!input.panelFill) return repaired;

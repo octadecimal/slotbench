@@ -8,7 +8,9 @@ import type { BuiltScene } from '../../../../libs/scenaria/contracts/index.ts';
 // Shared by the browser tests that draw reels, alone or in the real editor.
 declare const SceneRenderer: typeof import('../../../../libs/scenaria/renderer/index.ts');
 declare global { interface Window { reels: {
-  draw: (doc: BuiltScene, offset: number, isolate?: string) => string; hit: (x: number, y: number) => string[] } } }
+  draw: (doc: BuiltScene, offset: number, isolate?: string, testTiles?: 'solid' | 'empty') => string;
+  hit: (x: number, y: number) => string[];
+} } }
 
 let bundle: Promise<string> | undefined;
 async function bundleRenderer() {
@@ -35,8 +37,12 @@ export async function mount(page: Page, images: ReadonlyMap<string, Uint8Array>)
     const renderer = await SceneRenderer.createSceneRenderer(canvas);
     let result: ReturnType<typeof renderer.render>;
     window.reels = {
-      draw(doc, offset, isolate) {
-        result = renderer.render(SceneRenderer.sceneView(doc, isolate, offset), pictures);
+      draw(doc, offset, isolate, testTiles) {
+        const view = SceneRenderer.sceneView(doc, isolate, offset);
+        if (testTiles === 'empty') view.sprites = view.sprites.filter(sprite => sprite.kind !== 'reels');
+        if (testTiles === 'solid') view.sprites = view.sprites.map(sprite =>
+          sprite.kind === 'reels' ? { ...sprite, imageId: 'solid-test-tile', stored: true } : sprite);
+        result = renderer.render(view, pictures);
         const copy = Object.assign(document.createElement('canvas'), { width: canvas.width, height: canvas.height });
         copy.getContext('2d')!.drawImage(canvas, 0, 0);
         return copy.toDataURL();

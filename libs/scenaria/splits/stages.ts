@@ -7,7 +7,11 @@ import {
   type removalWords, type Split,
 } from '../concept-layers/assembly.ts';
 import { splitLayers, type Picture } from '../concept-layers/index.ts';
+import { acceptPaintedOpening } from '../reel-art/opening-acceptance.ts';
+import { removeDetachedOpening } from '../reel-art/opening-components.ts';
+import { paintedOpening } from '../reel-art/painted-opening.ts';
 import type { StageRequest } from './index.ts';
+import { extendReelFrame } from './repair.ts';
 import type { SplitMethod } from './saved.ts';
 
 type Rgba = Uint8Array;
@@ -117,8 +121,12 @@ export async function applyStage(state: SplitState, { stage, side }: Pick<StageR
 }
 
 /** What `splitLayers` is given once every stage is done, and the layers it returns. */
-export function assembleLayers({ bare, split, reel }: SplitState, concept: Rgba, size: Dimensions) {
+export function assembleLayers({ bare, split, reel }: SplitState, concept: Rgba, size: Dimensions, columns = 5) {
   if (!reel) throw new RangeError('Expected a reel area');
-  const input = assemblyInput(concept, size, split, bare, reel);
-  return { input, layers: splitLayers(input) };
+  const proposal = paintedOpening(bare, reel, size, columns);
+  const cleaned = removeDetachedOpening(proposal, size, columns);
+  const { mask, uncertain } = acceptPaintedOpening(cleaned, reel, size, columns);
+  const input = assemblyInput(concept, size, split, bare, mask);
+  if (input.frame && mask !== reel) input.frame = extendReelFrame(input.frame, size, reel, mask, bare);
+  return { input, layers: splitLayers(input), uncertain };
 }

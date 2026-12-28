@@ -96,7 +96,10 @@ export async function checkSaved(f: SplitSetup) {
   }
   assert.equal(scene.variants.length, Object.keys(split.layers).length);
   assert.equal(scene.grid.maskId, split.input.reelMask);
-  assert.deepEqual({ ...scene.grid, maskId: undefined }, { ...f.plan.grid, maskId: undefined });
+  assert.deepEqual(
+    { ...scene.grid, maskId: undefined, opening: undefined },
+    { ...f.plan.grid, maskId: undefined, opening: undefined },
+  );
   assert.equal(new Set(splitFiles(split)).size, splitFiles(split).length);
   return split;
 }

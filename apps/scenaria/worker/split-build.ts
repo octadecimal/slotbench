@@ -132,14 +132,16 @@ async function stageRecord(store: Store, job: Job, plan: ApprovedBreakdown, prog
 /** Saves the split and each layer. */
 async function saveLayers(store: Store, job: Job, plan: ApprovedBreakdown, progress: SplitProgress) {
   const { concept, state, files } = await before(store, job.projectId, plan, progress);
-  const { input, layers } = assembleLayers(state, concept.pixels, plan.source);
+  const { input, layers, uncertain } = assembleLayers(state, concept.pixels, plan.source, plan.grid.columns);
   const split: SavedSplit = saveSplit(progress.method, plan.conceptId, input, layers, files);
-  return { split, mask: input.reelMask.pixels, ...await layerRecords(store, job.projectId, split, layers, files, name => layerElement(plan, name)) };
+  return { split, uncertain, mask: input.reelMask.pixels, ...await layerRecords(store, job.projectId, split, layers, files, name => layerElement(plan, name)) };
 }
 
 const unchanged = 'The scene hasn’t changed.';
 const unseparated = (plan: ApprovedBreakdown) => ({ elementId: layerElement(plan, 'background'), region: plan.grid.opening,
   text: 'The frame couldn’t be separated, so it stays in the background. The reels still play inside it.' });
+const uncertainEdge = (plan: ApprovedBreakdown) => ({ elementId: plan.elements.find(e => e.kind === 'reels')!.id, region: plan.grid.opening,
+  text: 'Symbols may cover the frame’s inner edge. You can correct the reel area by hand.' });
 const again = 'Try another way to split the picture, or edit the plan. Finished steps are saved.';
 
 /** Splits the concept with the chosen method, for a first scene or again for a finished one. `allowed` is the worker's split grant. */
@@ -152,15 +154,16 @@ export function splitHandler(db: Database, root: string, guard: Guard, allowed: 
     if (!db.read(tx => authorized(tx, job, guard))) return { kind: 'blocked' };
     const saved = await savedPictures(() => saveLayers(store, job, plan, progress));
     if (!saved) return damaged;
-    const { split, mask, variants, publish } = saved;
+    const { split, mask, uncertain, variants, publish } = saved;
     if (Task.parse(job.payload).kind === 'splitAgain') return advance(progress, 1, (tx, { projectId, id }) => {
       for (const insert of publish) insert(tx);
       publishResult(tx, projectId, id, { kind: 'split', split });
       if (!split.layers.frame) reportIssue(tx, projectId, id, unseparated(plan));
+      if (uncertain) reportIssue(tx, projectId, id, uncertainEdge(plan));
       appendChat(tx, projectId, id, { kind: 'summary',
         text: `The split with ${splitMethodText[split.method].name} is ready. ${unchanged} Compare the splits to use this one.` });
     });
-    const fit = checkGridFit(plan.grid, plan.source, mask);
+    const fit = checkGridFit(plan.grid, plan.source, mask, true);
     const fittedOpening = fit.kind === 'misfit' && fit.opening ? fit.opening : undefined;
     const reelsId = plan.elements.find(e => e.kind === 'reels')?.id;
     return advance(progress, 0.9, (tx, { projectId, id }) => {
@@ -178,6 +181,7 @@ export function splitHandler(db: Database, root: string, guard: Guard, allowed: 
           }, { actor: 'director', promptId: id })
         : { scene: initial };
       publishResult(tx, projectId, id, { kind: 'build', revisionId: scene.revisionId, previews: variants.map(v => v.id), split });
+      if (uncertain) reportIssue(tx, projectId, id, uncertainEdge(plan));
     });
   }
 

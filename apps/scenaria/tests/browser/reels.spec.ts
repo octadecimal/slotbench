@@ -1,8 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { BuiltScene } from '../../../../libs/scenaria/contracts/index.ts';
+import { measureOpeningSpin, measureRestingSymbols, visibleOpening } from '../../../../libs/scenaria/reel-art/opening-measures.ts';
+import { checkGridFit, restingSymbolBoxes } from '../../../../libs/scenaria/scene/fit-grid.ts';
 import { clipCoverage, composite, drawScene, gridSprites } from '../../../../libs/scenaria/scene/index.ts';
+import { assembleLayers } from '../../../../libs/scenaria/splits/stages.ts';
 import { approval, scene, syntheticImages } from '../../../../libs/scenaria/testing/index.ts';
-import { badMasks, slotImages, slotPictures, slotScene, slotSize, type SlotEdge } from '../slot-fixture.ts';
+import { carved, fixture, size as paintedSize } from '../painted-opening-fixture.ts';
+import { badMasks, layeredSlot, layeredSlotImages, slotImages, slotPictures, slotScene, slotSize, type SlotEdge } from '../slot-fixture.ts';
 import { button, expectTurning, glimpse, largestDifference, mount, rgba, withEditor } from './reels-page.ts';
 
 declare const SceneRenderer: typeof import('../../../../libs/scenaria/renderer/index.ts');
@@ -15,6 +19,44 @@ async function expectSameDrawing(page: Page, doc: BuiltScene, offset: number, im
   const worker = composite(doc.layouts.landscape.size, drawScene(doc, offset).sprites, images);
   expect(largestDifference(await rgba(Buffer.from(url.split(',')[1]!, 'base64')), worker), 'at ' + offset).toBeLessThanOrEqual(rounding);
 }
+
+test('browser and worker keep solid spinning tiles inside a newly split painted edge', async ({ page }) => {
+  const { concept, state } = fixture(carved, 'carved lip', true, false);
+  const { input, layers, uncertain } = assembleLayers(state, concept, paintedSize);
+  expect(uncertain).toBe(false);
+  const mask = input.reelMask.pixels;
+  const pictures = { background: layers.background, foreground: layers.foreground, frame: layers.frame!, mask };
+  const { document: doc } = layeredSlot(pictures, { x: 30, y: 28, width: 244, height: 168 }, paintedSize);
+  const fit = checkGridFit(doc.grid, paintedSize, mask, true);
+  if (fit.kind === 'misfit') {
+    expect(fit.opening).toBeTruthy();
+    doc.grid.opening = fit.opening!;
+  }
+  const opening = { mask, frame: layers.frame };
+  expect(measureRestingSymbols(paintedSize, visibleOpening(opening), restingSymbolBoxes(doc.grid))).toEqual([]);
+  const images = layeredSlotImages(pictures);
+  images.set('solid-test-tile', Uint8Array.from({ length: 32 * 32 * 4 }, (_, i) => i % 4 === 1 ? 0 : 255));
+  await mount(page, images);
+  const browser = async (offset: number, testTiles: 'solid' | 'empty') => {
+    const url = await page.evaluate(([doc, offset, mode]) => window.reels.draw(doc, offset, undefined, mode), [doc, offset, testTiles] as const);
+    return rgba(Buffer.from(url.split(',')[1]!, 'base64'));
+  };
+  const worker = (offset: number, tiles: boolean) => {
+    const sprites = drawScene(doc, offset).sprites;
+    return composite(paintedSize, tiles ? sprites.map(sprite => sprite.kind === 'reels'
+      ? { ...sprite, imageId: 'solid-test-tile', stored: true } : sprite) : sprites.filter(sprite => sprite.kind !== 'reels'), images);
+  };
+  const browserBefore = await browser(0, 'empty'), workerBefore = worker(0, false);
+  for (const offset of [0, .1, .2, .3, .4, .5, .6, .7, .8, .9, 1.25]) {
+    const workerSpin = worker(offset, true);
+    expect(measureOpeningSpin(paintedSize, doc.grid.opening, opening, workerBefore, workerSpin).passes).toBe(true);
+    if ([0, .5, 1.25].includes(offset)) {
+      const browserSpin = await browser(offset, 'solid');
+      expect(measureOpeningSpin(paintedSize, doc.grid.opening, opening, browserBefore, browserSpin).passes).toBe(true);
+      expect(largestDifference(browserSpin, workerSpin)).toBeLessThanOrEqual(rounding);
+    }
+  }
+});
 
 for (const kind of ['curved', 'ornate'] as SlotEdge[]) {
   test(`the renderer and the worker agree on a ${kind} mask at rest and through a spin`, async ({ page }) => {
