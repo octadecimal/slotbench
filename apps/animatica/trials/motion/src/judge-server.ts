@@ -1,5 +1,12 @@
-import { randomInt } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { randomBytes, randomInt } from "node:crypto";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer, type Server } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -8,7 +15,7 @@ import sharp from "sharp";
 import { z } from "zod";
 import type { Movement, Rig } from "@slotbench/motion";
 import { buildRig, type PixelPicture } from "@slotbench/motion/build";
-import { CHANGE_REQUESTS, FIXED_CASES, PICTURE_PAIRS } from "./fixed-set.js";
+import { FIXED_CASES, PICTURE_PAIRS } from "./fixed-set.js";
 import { extractRequestFromPrompt } from "./prompts.js";
 import { buildFixedReport } from "./report.js";
 import { validateAndRepairClip } from "./scoring.js";
@@ -18,6 +25,18 @@ import type { GenerationWay } from "./types.js";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, "..", "..", "..", "..", "..");
 const WARMUP_ASSETS_DIR = join(HERE, "..", "warmup-assets");
+
+export type RawGroup = {
+  subjectName: string;
+  request: string;
+  rig: Rig;
+  imageUrls: Record<string, string>;
+  sourceKind: "model" | "hand-written";
+  modelId?: string;
+  way?: GenerationWay;
+  caseId?: string;
+  clips: { clip: Movement | null; versionIndex: number; taskId?: string }[];
+};
 
 export type PublicJudgeItem = {
   itemId: string;
@@ -48,6 +67,7 @@ export type SavedAnswer = {
   itemId: string;
   keptSlots: string[];
   none: boolean;
+  revision: number;
   updatedAt: string;
 };
 
@@ -133,52 +153,244 @@ async function buildMascotRig(): Promise<{
   };
 }
 
-function makeHandWrittenMascotVersions(rig: Rig): Movement[] {
-  const base = (
-    id: string,
-    length: number,
-    amp: number,
-    easing: Movement["easing"],
-  ): Movement => ({
+const TRIAL_RIGS_DIR = join(
+  REPO_ROOT,
+  "docs",
+  "plans",
+  "evidence",
+  "animatica-foundation",
+  "motion-trial",
+  "trial-rigs",
+);
+
+const TrialRigClipSchema = z.object({
+  duration: z.number().positive(),
+  frames: z.array(
+    z.object({
+      at: z.number().min(0).max(1),
+      root: z.tuple([
+        z.number(),
+        z.number(),
+        z.number(),
+        z.number(),
+        z.number(),
+      ]),
+      angles: z.record(z.string(), z.number()),
+    }),
+  ),
+});
+
+const TrialRigFileSchema = z.object({
+  bones: z.array(
+    z.tuple([z.string(), z.string().nullable(), z.number(), z.number()]),
+  ),
+  clips: z.record(z.string(), TrialRigClipSchema),
+});
+
+const TRIAL_BONE_MAP: Record<string, string> = {
+  crown: "canopy",
+  case: "housing",
+};
+
+export function mapTrialBoneId(boneId: string): string {
+  return TRIAL_BONE_MAP[boneId] ?? boneId;
+}
+
+export function convertTrialRigClip(options: {
+  sourceClip: z.infer<typeof TrialRigClipSchema>;
+  target: Rig["target"];
+  id: string;
+  strength?: number;
+  lengthScale?: number;
+  loop?: boolean;
+}): Movement {
+  const length = Math.max(
+    1,
+    Math.round(options.sourceClip.duration * 1000 * (options.lengthScale ?? 1)),
+  );
+  const strength = Number((options.strength ?? 1).toFixed(4));
+  const degToRad = (deg: number) => (deg * Math.PI) / 180;
+
+  const whole = options.sourceClip.frames.map((f) => ({
+    at: f.at,
+    pose: [f.root[0], f.root[1], degToRad(f.root[2]), f.root[3], f.root[4]] as [
+      number,
+      number,
+      number,
+      number,
+      number,
+    ],
+  }));
+
+  const animatedSrcBones = new Set<string>();
+  for (const f of options.sourceClip.frames) {
+    for (const b of Object.keys(f.angles)) {
+      animatedSrcBones.add(b);
+    }
+  }
+
+  const bones = [...animatedSrcBones].map((srcBone) => ({
+    boneId: mapTrialBoneId(srcBone),
+    keys: options.sourceClip.frames.map((f) => ({
+      at: f.at,
+      pose: [0, 0, degToRad(f.angles[srcBone] ?? 0), 1, 1] as [
+        number,
+        number,
+        number,
+        number,
+        number,
+      ],
+    })),
+  }));
+
+  return {
     kind: "movement",
-    id,
-    name: id,
-    target: rig.target,
+    id: options.id,
+    name: options.id,
+    target: { kind: options.target.kind, id: options.target.id },
     length,
-    strength: 1,
+    strength,
     hold: 0,
-    easing,
-    loop: { start: 0, end: length },
-    whole: [
-      { at: 0, pose: [0, 0, 0, 1, 1] },
-      { at: 0.5, pose: [0, -14 * amp, 0, 1, 1] },
-      { at: 1, pose: [0, 0, 0, 1, 1] },
-    ],
-    bones: [
-      {
-        boneId: "arm",
-        keys: [
-          { at: 0, pose: [0, 0, 0, 1, 1] },
-          { at: 0.5, pose: [0, 0, -0.35 * amp, 1, 1] },
-          { at: 1, pose: [0, 0, 0, 1, 1] },
-        ],
-      },
-      {
-        boneId: "tail",
-        keys: [
-          { at: 0, pose: [0, 0, 0, 1, 1] },
-          { at: 0.5, pose: [0, 0, 0.28 * amp, 1, 1] },
-          { at: 1, pose: [0, 0, 0, 1, 1] },
-        ],
-      },
-    ],
-  });
-  return [
-    base("hw-mascot-1", 1000, 0.8, "soft"),
-    base("hw-mascot-2", 1200, 1.1, "bouncy"),
-    base("hw-mascot-3", 900, 1.3, "snappy"),
-    base("hw-mascot-4", 1400, 0.6, "even"),
-  ];
+    easing: "even",
+    ...(options.loop ? { loop: { start: 0, end: length } } : {}),
+    whole,
+    bones,
+  };
+}
+
+function anonymizeClip(clip: Movement): Movement {
+  const opaqueId = `c-${randomBytes(6).toString("hex")}`;
+  return {
+    kind: "movement",
+    id: opaqueId,
+    name: opaqueId,
+    target: { kind: clip.target.kind, id: clip.target.id },
+    length: clip.length,
+    strength: clip.strength,
+    hold: clip.hold,
+    easing: clip.easing,
+    ...(clip.loop
+      ? { loop: { start: clip.loop.start, end: clip.loop.end } }
+      : {}),
+    ...(clip.whole ? { whole: clip.whole } : {}),
+    bones: clip.bones,
+  };
+}
+
+function makeTrialRigControls(round: "a" | "b"): RawGroup[] {
+  const specs: readonly {
+    subjectId: string;
+    file: string;
+    clipName: string;
+    caseId: string;
+    loop: boolean;
+  }[] =
+    round === "a"
+      ? [
+          {
+            subjectId: "gen-scarab",
+            file: "gen-scarab.json",
+            clipName: "win",
+            caseId: "case-02",
+            loop: false,
+          },
+          {
+            subjectId: "gen-scarab",
+            file: "gen-scarab.json",
+            clipName: "land",
+            caseId: "case-03",
+            loop: false,
+          },
+          {
+            subjectId: "gen-lantern",
+            file: "gen-lantern.json",
+            clipName: "idle",
+            caseId: "case-16",
+            loop: true,
+          },
+          {
+            subjectId: "gen-palm",
+            file: "gen-palm.json",
+            clipName: "idle",
+            caseId: "case-22",
+            loop: true,
+          },
+        ]
+      : [
+          {
+            subjectId: "gen-palm",
+            file: "gen-palm.json",
+            clipName: "win",
+            caseId: "case-24",
+            loop: false,
+          },
+          {
+            subjectId: "gen-lantern",
+            file: "gen-lantern.json",
+            clipName: "win",
+            caseId: "case-18",
+            loop: false,
+          },
+          {
+            subjectId: "gen-scarab",
+            file: "gen-scarab.json",
+            clipName: "idle",
+            caseId: "case-01",
+            loop: true,
+          },
+          {
+            subjectId: "gen-lantern",
+            file: "gen-lantern.json",
+            clipName: "land",
+            caseId: "case-17",
+            loop: false,
+          },
+        ];
+
+  const groups: RawGroup[] = [];
+  for (const spec of specs) {
+    const subj = getSubject(spec.subjectId);
+    const rigData = TrialRigFileSchema.parse(
+      JSON.parse(readFileSync(join(TRIAL_RIGS_DIR, spec.file), "utf8")),
+    );
+    const sourceClip = rigData.clips[spec.clipName];
+    if (!sourceClip) {
+      throw new Error(
+        `Missing clip "${spec.clipName}" in trial rig ${spec.file}`,
+      );
+    }
+    const fc = FIXED_CASES.find((c) => c.id === spec.caseId);
+    if (!fc) {
+      throw new Error(`Missing fixed case "${spec.caseId}"`);
+    }
+    const variants: readonly { strength: number; lengthScale: number }[] = [
+      { strength: 1, lengthScale: 1 },
+      { strength: 0.7, lengthScale: 1 },
+      { strength: 1.3, lengthScale: 1 },
+      { strength: 1, lengthScale: 1.3 },
+    ];
+    const clips = variants.map((v, idx) => ({
+      clip: convertTrialRigClip({
+        sourceClip,
+        target: subj.rig.target,
+        id: `ctrl-${idx}`,
+        strength: v.strength,
+        lengthScale: v.lengthScale,
+        loop: spec.loop,
+      }),
+      versionIndex: idx,
+    }));
+    groups.push({
+      subjectName: subj.name,
+      request: fc.request,
+      rig: subj.rig,
+      imageUrls: subjectImageUrls(subj.id),
+      sourceKind: "hand-written",
+      caseId: spec.caseId,
+      clips,
+    });
+  }
+  return groups;
 }
 
 function subjectImageUrls(subjectId: string): Record<string, string> {
@@ -310,8 +522,24 @@ export async function prepareJudgeData(options: {
       if (groups.length > 0) break;
     }
 
-    // Mix in hand-written mascot clips
-    const hwClips = makeHandWrittenMascotVersions(mascot.rig);
+    // Mix in hand-written mascot control clips (for warmup preview mode)
+    const hwClips: Movement[] = [1000, 1200, 900, 1400].map((length, i) => ({
+      kind: "movement",
+      id: `ctrl-wu-${i}`,
+      name: `ctrl-wu-${i}`,
+      target: mascot.rig.target,
+      length,
+      strength: 1,
+      hold: 0,
+      easing: "soft",
+      loop: { start: 0, end: length },
+      whole: [
+        { at: 0, pose: [0, 0, 0, 1, 1] },
+        { at: 0.5, pose: [0, -10 - i * 3, 0, 1, 1] },
+        { at: 1, pose: [0, 0, 0, 1, 1] },
+      ],
+      bones: [],
+    }));
     groups.push({
       subjectName: mascot.subjectName,
       request: "looping idle breathing and gentle tail sway",
@@ -327,46 +555,6 @@ export async function prepareJudgeData(options: {
       fixedDir: fixedRoot,
       ...(options.warmupDir ? { warmupDir: options.warmupDir } : {}),
     });
-
-    const makeHwGroups = (suffix: string): RawGroup[] => {
-      const hw: RawGroup[] = [];
-      for (const trialSubjId of [
-        "emerald-crown",
-        "clockwork-owl",
-        "coral-knight",
-        "treasure-chest",
-      ] as const) {
-        const subj = getSubject(trialSubjId);
-        const matchingChgs = CHANGE_REQUESTS.filter(
-          (c) => c.subjectId === trialSubjId && c.kind === "movement",
-        );
-        const baseClip =
-          suffix === "b" && matchingChgs.length > 1
-            ? matchingChgs[1]?.baseDocument.clips.find(
-                (c): c is Movement => c.kind === "movement",
-              )
-            : matchingChgs[0]?.baseDocument.clips.find(
-                (c): c is Movement => c.kind === "movement",
-              );
-        if (!baseClip) continue;
-        const hwVersions: Movement[] = [0.8, 1.0, 1.25, 1.4].map((s, idx) => ({
-          ...baseClip,
-          id: `hw-${trialSubjId}-${suffix}-${idx}`,
-          strength: Number((baseClip.strength * s).toFixed(2)),
-        }));
-        hw.push({
-          subjectName: subj.name,
-          request:
-            FIXED_CASES.find((c) => c.subjectId === trialSubjId)?.request ??
-            "Subtle idle motion",
-          rig: subj.rig,
-          imageUrls: subjectImageUrls(subj.id),
-          sourceKind: "hand-written",
-          clips: hwVersions.map((clip, i) => ({ clip, versionIndex: i })),
-        });
-      }
-      return hw;
-    };
 
     const buildPairGroups = (
       pair: { modelId: string; way: GenerationWay },
@@ -462,7 +650,7 @@ export async function prepareJudgeData(options: {
       if (rg.length > 0) {
         rawRounds.push({
           optional: false,
-          groups: [...rg, ...makeHwGroups("a")],
+          groups: [...rg, ...makeTrialRigControls("a")],
         });
       }
     }
@@ -480,7 +668,7 @@ export async function prepareJudgeData(options: {
       if (optRg.length > 0) {
         rawRounds.push({
           optional: true,
-          groups: [...optRg, ...makeHwGroups("b")],
+          groups: [...optRg, ...makeTrialRigControls("b")],
         });
       }
     }
@@ -500,7 +688,10 @@ export async function prepareJudgeData(options: {
         {};
       shuffledClips.forEach((entry, sIdx) => {
         const slotId = SLOTS[sIdx]!;
-        versions.push({ slotId, clip: entry.clip });
+        versions.push({
+          slotId,
+          clip: entry.clip ? anonymizeClip(entry.clip) : null,
+        });
         slotMap[slotId] = {
           versionIndex: entry.versionIndex,
           ...(entry.taskId ? { taskId: entry.taskId } : {}),
@@ -803,6 +994,10 @@ const INDEX_HTML = `<!doctype html>
   <div class="wrap">
     <div class="tabs">
       <button id="tab-judge" class="tab-btn active" type="button">Judge Motions</button>
+      <span id="round-switcher" style="display:none;gap:8px;align-items:center;">
+        <button id="btn-round-1" class="tab-btn" type="button">Round 1</button>
+        <button id="btn-round-2" class="tab-btn" type="button">Round 2 (optional)</button>
+      </span>
       <button id="tab-optional" class="tab-btn" type="button" style="display:none">Correct Joints &amp; Changes (Optional)</button>
     </div>
 
@@ -831,6 +1026,11 @@ const INDEX_HTML = `<!doctype html>
 
       <p class="judge-hint">Which would you keep after a small adjustment? Tap all that fit.</p>
 
+      <div id="save-error" class="notice" style="display:none;background:#fef3f2;border-color:#fecdca;color:#b42318;">
+        <span id="save-error-text"></span>
+        <button id="btn-retry-save" class="nav-btn" type="button" style="margin-left:8px;">Try again</button>
+      </div>
+
       <div id="versions-grid" class="versions-grid"></div>
 
       <div class="bottom-actions">
@@ -840,7 +1040,7 @@ const INDEX_HTML = `<!doctype html>
     </div>
 
     <div id="panel-done" class="done-card" style="display:none">
-      <h1>Done, thank you</h1>
+      <h1>Done, thank you. All answers are saved.</h1>
       <button id="btn-another-round" class="next-full-btn" type="button" style="display:none">Another round?</button>
       <ul id="done-list" class="done-list"></ul>
     </div>
@@ -867,13 +1067,35 @@ export async function startJudgeServer(options: {
     stateDir: options.stateDir,
   });
 
+  const itemById = new Map<string, PublicJudgeItem>();
+  for (const r of rounds) {
+    for (const it of r.items) {
+      itemById.set(it.itemId, it);
+    }
+  }
+
   const answersPath = join(options.stateDir, "judge-answers.json");
+  const SavedAnswerSchema = z.object({
+    itemId: z.string(),
+    keptSlots: z.array(z.string()),
+    none: z.boolean(),
+    revision: z.number().int().min(1).default(1),
+    updatedAt: z.string(),
+  });
   const loadAnswers = (): Record<string, SavedAnswer> =>
     existsSync(answersPath)
       ? z
-          .record(z.string(), z.custom<SavedAnswer>())
+          .record(z.string(), SavedAnswerSchema)
           .parse(JSON.parse(readFileSync(answersPath, "utf8")))
       : {};
+  const saveAnswersAtomic = (answers: Record<string, SavedAnswer>) => {
+    const tmpPath = `${answersPath}.tmp.${process.pid}.${Date.now()}`;
+    writeFileSync(tmpPath, JSON.stringify(answers, null, 2), "utf8");
+    if (existsSync(answersPath)) {
+      copyFileSync(answersPath, `${answersPath}.bak`);
+    }
+    renameSync(tmpPath, answersPath);
+  };
 
   const tab2Path = join(options.stateDir, "judge-tab2.json");
   const loadTab2 = (): Tab2Overrides =>
@@ -940,31 +1162,101 @@ export async function startJudgeServer(options: {
     }
 
     if (req.method === "POST" && urlPath === "/api/judge") {
-      let body = "";
-      req.on("data", (c) => (body += c));
+      const MAX_BODY_BYTES = 16_384;
+      let size = 0;
+      let tooLarge = false;
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => {
+        size += c.length;
+        if (size > MAX_BODY_BYTES) {
+          tooLarge = true;
+          return;
+        }
+        chunks.push(c);
+      });
       req.on("end", () => {
+        if (tooLarge) {
+          res.writeHead(413, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "Body too large" }));
+          return;
+        }
         try {
+          const rawBody = Buffer.concat(chunks).toString("utf8");
           const parsed = z
-            .object({
-              itemId: z.string(),
+            .strictObject({
+              itemId: z.string().min(1),
               keptSlots: z.array(z.string()),
               none: z.boolean(),
+              expectedRevision: z.number().int().min(0),
             })
-            .parse(JSON.parse(body));
+            .parse(JSON.parse(rawBody));
+
+          const targetItem = itemById.get(parsed.itemId);
+          if (!targetItem) {
+            res.writeHead(404, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "Unknown itemId" }));
+            return;
+          }
+          if (parsed.none && parsed.keptSlots.length > 0) {
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(
+              JSON.stringify({
+                error: "Cannot select both none and keptSlots",
+              }),
+            );
+            return;
+          }
+          const playableSlots = new Set(
+            targetItem.versions
+              .filter((v) => v.clip !== null)
+              .map((v) => v.slotId),
+          );
+          const uniqueSlots = new Set(parsed.keptSlots);
+          if (uniqueSlots.size !== parsed.keptSlots.length) {
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "Duplicate keptSlots" }));
+            return;
+          }
+          for (const s of parsed.keptSlots) {
+            if (!playableSlots.has(s)) {
+              res.writeHead(400, { "Content-Type": "application/json" });
+              res.end(JSON.stringify({ error: `Slot ${s} is not playable` }));
+              return;
+            }
+          }
+
           const answers = loadAnswers();
+          const existing = answers[parsed.itemId];
+          const currentRevision = existing?.revision ?? 0;
+          if (parsed.expectedRevision !== currentRevision) {
+            res.writeHead(409, { "Content-Type": "application/json" });
+            res.end(
+              JSON.stringify({
+                error: "stale_revision",
+                current: existing ?? null,
+              }),
+            );
+            return;
+          }
+
           const saved: SavedAnswer = {
             itemId: parsed.itemId,
             keptSlots: parsed.none ? [] : parsed.keptSlots,
             none: parsed.none,
+            revision: currentRevision + 1,
             updatedAt: new Date().toISOString(),
           };
           answers[parsed.itemId] = saved;
-          writeFileSync(answersPath, JSON.stringify(answers, null, 2), "utf8");
+          saveAnswersAtomic(answers);
           res.writeHead(200, { "Content-Type": "application/json" });
           res.end(JSON.stringify(saved));
         } catch (err) {
-          res.writeHead(400);
-          res.end(err instanceof Error ? err.message : "Bad request");
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              error: err instanceof Error ? err.message : "Bad request",
+            }),
+          );
         }
       });
       return;

@@ -36,6 +36,72 @@ export function makeDummyLayout(): BuiltScene {
   };
 }
 
+async function loadHtmlImage(url: string): Promise<HTMLImageElement> {
+  return await new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error(`Failed to load image: ${url}`));
+    img.src = url;
+  });
+}
+
+async function ensureRigPictures(
+  rig: Rig,
+  pictures: Map<string, Texture>,
+  imageUrls: Record<string, string>,
+  loadedTextures?: Texture[],
+): Promise<Texture | undefined> {
+  const mainTex =
+    pictures.get(rig.variant.sourceId) ?? pictures.get(rig.variant.id);
+  if (mainTex) {
+    pictures.set(rig.variant.id, mainTex);
+    pictures.set(rig.variant.sourceId, mainTex);
+  }
+
+  const byPictureId = new Map<string, typeof rig.parts>();
+  for (const part of rig.parts) {
+    const list = byPictureId.get(part.pictureId) ?? [];
+    list.push(part);
+    byPictureId.set(part.pictureId, list);
+  }
+
+  for (const [pictureId, parts] of byPictureId) {
+    if (pictures.has(pictureId)) continue;
+    const packedPart = parts.find((p) => p.packed !== undefined);
+    if (packedPart?.packed) {
+      const canvas = document.createElement("canvas");
+      canvas.width = packedPart.packed.size.width;
+      canvas.height = packedPart.packed.size.height;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        for (const p of parts) {
+          const partUrl = imageUrls[p.id] ?? imageUrls[rig.variant.sourceId];
+          if (!partUrl || !p.packed) continue;
+          const img = await loadHtmlImage(partUrl);
+          ctx.drawImage(
+            img,
+            p.packed.region.x,
+            p.packed.region.y,
+            p.packed.region.width,
+            p.packed.region.height,
+          );
+        }
+        const atlasTex = Texture.from(canvas);
+        pictures.set(pictureId, atlasTex);
+        loadedTextures?.push(atlasTex);
+        continue;
+      }
+    }
+    const fallbackTex =
+      (parts[0] ? pictures.get(parts[0].id) : undefined) ?? mainTex;
+    if (fallbackTex) {
+      pictures.set(pictureId, fallbackTex);
+    }
+  }
+  return mainTex;
+}
+
 export async function mountVersionPlayer(
   canvasHost: HTMLElement,
   rig: Rig,
@@ -69,11 +135,13 @@ export async function mountVersionPlayer(
   app.stage.addChild(rootStage);
 
   const restContainer = new Container();
-  const mainTex =
-    pictures.get(rig.variant.sourceId) ?? pictures.get(rig.variant.id);
+  const mainTex = await ensureRigPictures(
+    rig,
+    pictures,
+    imageUrls,
+    loadedTextures,
+  );
   if (mainTex) {
-    pictures.set(rig.variant.id, mainTex);
-    pictures.set(rig.variant.sourceId, mainTex);
     const spr = new Sprite(mainTex);
     restContainer.addChild(spr);
   }
@@ -174,12 +242,8 @@ export async function mountSharedWebGLPlayers(
     app.stage.addChild(root);
 
     const restContainer = new Container();
-    const mainTex =
-      pictures.get(item.rig.variant.sourceId) ??
-      pictures.get(item.rig.variant.id);
+    const mainTex = await ensureRigPictures(item.rig, pictures, imageUrls);
     if (mainTex) {
-      pictures.set(item.rig.variant.id, mainTex);
-      pictures.set(item.rig.variant.sourceId, mainTex);
       restContainer.addChild(new Sprite(mainTex));
     }
     const rigParent = new Container();

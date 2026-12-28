@@ -18,6 +18,7 @@ type SavedAnswer = {
   itemId: string;
   keptSlots: string[];
   none: boolean;
+  revision: number;
   updatedAt: string;
 };
 
@@ -59,6 +60,36 @@ let pausedElapsedMs = 0;
 let rafId: number | null = null;
 let activePlayers: ActivePlayer[] = [];
 let tab2Loaded = false;
+let saveQueue: Promise<void> = Promise.resolve();
+const pendingChoices = new Map<
+  string,
+  { keptSlots: string[]; none: boolean }
+>();
+let lastFailedSave: {
+  itemId: string;
+  keptSlots: string[];
+  none: boolean;
+} | null = null;
+
+function isJudged(ans: SavedAnswer | undefined): boolean {
+  return Boolean(ans && (ans.none || ans.keptSlots.length > 0));
+}
+
+function showSaveError(msg: string | null, retryable = true) {
+  const box = document.getElementById("save-error");
+  const textEl = document.getElementById("save-error-text");
+  const retryBtn = document.getElementById("btn-retry-save");
+  if (!box || !textEl) return;
+  if (!msg) {
+    box.style.display = "none";
+    return;
+  }
+  textEl.textContent = msg;
+  if (retryBtn) {
+    retryBtn.style.display = retryable ? "inline-block" : "none";
+  }
+  box.style.display = "block";
+}
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -110,28 +141,101 @@ function startAnimationLoop() {
   }
 }
 
-async function saveJudgment(
+async function performSaveJudgment(
   itemId: string,
   keptSlots: string[],
   none: boolean,
-) {
-  const res = await fetch("/api/judge", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ itemId, keptSlots, none }),
-  });
-  if (res.ok && casesData) {
+): Promise<boolean> {
+  if (!casesData) return false;
+  const expectedRevision = casesData.answers[itemId]?.revision ?? 0;
+  try {
+    const res = await fetch("/api/judge", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ itemId, keptSlots, none, expectedRevision }),
+    });
+    if (res.status === 409) {
+      const conflict = z
+        .object({
+          error: z.string(),
+          current: z
+            .object({
+              itemId: z.string(),
+              keptSlots: z.array(z.string()),
+              none: z.boolean(),
+              revision: z.number(),
+              updatedAt: z.string(),
+            })
+            .nullable(),
+        })
+        .parse(await res.json());
+      if (conflict.current) {
+        casesData.answers[itemId] = conflict.current;
+      } else {
+        delete casesData.answers[itemId];
+      }
+      pendingChoices.delete(itemId);
+      lastFailedSave = null;
+      showSaveError(
+        "Saved from another window — showing the latest answer.",
+        false,
+      );
+      renderCurrentCaseControls();
+      return false;
+    }
+    if (!res.ok) {
+      lastFailedSave = { itemId, keptSlots, none };
+      showSaveError("Could not save your answer. Nothing was lost.", true);
+      return false;
+    }
     const saved = z
       .object({
         itemId: z.string(),
         keptSlots: z.array(z.string()),
         none: z.boolean(),
+        revision: z.number(),
         updatedAt: z.string(),
       })
       .parse(await res.json());
     casesData.answers[itemId] = saved;
+    const latestPending = pendingChoices.get(itemId);
+    if (
+      latestPending &&
+      latestPending.none === saved.none &&
+      JSON.stringify(latestPending.keptSlots) ===
+        JSON.stringify(saved.keptSlots)
+    ) {
+      pendingChoices.delete(itemId);
+    }
+    lastFailedSave = null;
+    showSaveError(null);
     renderCurrentCaseControls();
+    return true;
+  } catch {
+    lastFailedSave = { itemId, keptSlots, none };
+    showSaveError(
+      "Could not reach the server to save. Nothing was lost.",
+      true,
+    );
+    return false;
   }
+}
+
+function enqueueSaveJudgment(
+  itemId: string,
+  keptSlots: string[],
+  none: boolean,
+): Promise<boolean> {
+  pendingChoices.set(itemId, { keptSlots: [...keptSlots], none });
+  renderCurrentCaseControls();
+  const next = saveQueue.then(() =>
+    performSaveJudgment(itemId, keptSlots, none),
+  );
+  saveQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
 }
 
 function currentRoundItems(): JudgeCase[] {
@@ -151,14 +255,27 @@ function showPanel(which: "start" | "judge" | "done" | "optional") {
 
 function updateOptionalTabVisibility() {
   if (!casesData) return;
+  const round1Items = casesData.rounds[0]?.items ?? [];
+  const round1Done =
+    round1Items.length > 0 &&
+    round1Items.every((it) => isJudged(casesData?.answers[it.itemId]));
   const items = currentRoundItems();
   const allJudged =
     items.length > 0 &&
-    items.every((it) => Boolean(casesData?.answers[it.itemId]));
+    items.every((it) => isJudged(casesData?.answers[it.itemId]));
   const tabBtn = document.getElementById("tab-optional");
   if (tabBtn) {
     tabBtn.style.display = allJudged ? "inline-block" : "none";
   }
+  const switcher = document.getElementById("round-switcher");
+  if (switcher) {
+    switcher.style.display =
+      round1Done && casesData.rounds.length > 1 ? "inline-flex" : "none";
+  }
+  const r1Btn = document.getElementById("btn-round-1");
+  const r2Btn = document.getElementById("btn-round-2");
+  if (r1Btn) r1Btn.classList.toggle("active", currentRoundIndex === 0);
+  if (r2Btn) r2Btn.classList.toggle("active", currentRoundIndex === 1);
 }
 
 function renderDoneScreen() {
@@ -203,14 +320,27 @@ function renderDoneScreen() {
   });
 }
 
+function effectiveChoice(itemId: string): {
+  keptSlots: string[];
+  none: boolean;
+} {
+  const pending = pendingChoices.get(itemId);
+  if (pending) return pending;
+  const ans = casesData?.answers[itemId];
+  return {
+    keptSlots: ans ? [...ans.keptSlots] : [],
+    none: Boolean(ans?.none),
+  };
+}
+
 function renderCurrentCaseControls() {
   if (!casesData) return;
   const items = currentRoundItems();
   const item = items[currentIndex];
   if (!item) return;
-  const ans = casesData.answers[item.itemId];
+  const choice = effectiveChoice(item.itemId);
   const answeredCount = items.filter((it) =>
-    Boolean(casesData?.answers[it.itemId]),
+    isJudged(casesData?.answers[it.itemId]),
   ).length;
   const progressEl = document.getElementById("progress-line");
   if (progressEl) {
@@ -221,9 +351,7 @@ function renderCurrentCaseControls() {
       `button[data-slot="${v.slotId}"]`,
     );
     if (btn) {
-      const active = Boolean(
-        ans && !ans.none && ans.keptSlots.includes(v.slotId),
-      );
+      const active = !choice.none && choice.keptSlots.includes(v.slotId);
       btn.classList.toggle("selected", active);
       btn.setAttribute("aria-pressed", String(active));
     }
@@ -231,13 +359,12 @@ function renderCurrentCaseControls() {
   const nextBtn = document.getElementById("btn-next");
   if (nextBtn) {
     nextBtn.style.display =
-      ans && !ans.none && ans.keptSlots.length > 0 ? "block" : "none";
+      !choice.none && choice.keptSlots.length > 0 ? "block" : "none";
   }
   const noneBtn = document.getElementById("btn-none");
   if (noneBtn) {
-    const active = Boolean(ans?.none);
-    noneBtn.classList.toggle("selected", active);
-    noneBtn.setAttribute("aria-pressed", String(active));
+    noneBtn.classList.toggle("selected", choice.none);
+    noneBtn.setAttribute("aria-pressed", String(choice.none));
   }
   updateOptionalTabVisibility();
 }
@@ -275,12 +402,12 @@ async function renderCase(index: number) {
       btn.type = "button";
       btn.dataset.slot = v.slotId;
       btn.addEventListener("click", () => {
-        const prev = casesData?.answers[item.itemId];
-        const currentKept = prev && !prev.none ? [...prev.keptSlots] : [];
+        const prev = effectiveChoice(item.itemId);
+        const currentKept = !prev.none ? [...prev.keptSlots] : [];
         const nextKept = currentKept.includes(v.slotId)
           ? currentKept.filter((s) => s !== v.slotId)
           : [...currentKept, v.slotId];
-        void saveJudgment(item.itemId, nextKept, false);
+        void enqueueSaveJudgment(item.itemId, nextKept, false);
       });
       card.appendChild(stageHost);
       card.appendChild(btn);
@@ -465,12 +592,9 @@ async function init() {
     .parse(await res.json());
 
   const firstPendingRound = casesData.rounds.findIndex((r) =>
-    r.items.some((it) => !casesData?.answers[it.itemId]),
+    r.items.some((it) => !isJudged(casesData?.answers[it.itemId])),
   );
-  currentRoundIndex =
-    firstPendingRound >= 0
-      ? firstPendingRound
-      : Math.max(0, casesData.rounds.length - 1);
+  currentRoundIndex = firstPendingRound >= 0 ? firstPendingRound : 0;
 
   document.getElementById("btn-play-pause")?.addEventListener("click", () => {
     const btn = document.getElementById("btn-play-pause");
@@ -510,9 +634,35 @@ async function init() {
   document.getElementById("btn-none")?.addEventListener("click", () => {
     const item = currentRoundItems()[currentIndex];
     if (!item) return;
-    void saveJudgment(item.itemId, [], true).then(() => {
-      advanceOrDone();
+    void enqueueSaveJudgment(item.itemId, [], true).then((ok) => {
+      if (ok) {
+        advanceOrDone();
+      }
     });
+  });
+
+  document.getElementById("btn-retry-save")?.addEventListener("click", () => {
+    if (!lastFailedSave) return;
+    const { itemId, keptSlots, none } = lastFailedSave;
+    void enqueueSaveJudgment(itemId, keptSlots, none);
+  });
+
+  document.getElementById("btn-round-1")?.addEventListener("click", () => {
+    if (!casesData) return;
+    currentRoundIndex = 0;
+    const firstUnjudged = currentRoundItems().findIndex(
+      (it) => !isJudged(casesData?.answers[it.itemId]),
+    );
+    void renderCase(firstUnjudged >= 0 ? firstUnjudged : 0);
+  });
+
+  document.getElementById("btn-round-2")?.addEventListener("click", () => {
+    if (!casesData || casesData.rounds.length < 2) return;
+    currentRoundIndex = 1;
+    const firstUnjudged = currentRoundItems().findIndex(
+      (it) => !isJudged(casesData?.answers[it.itemId]),
+    );
+    void renderCase(firstUnjudged >= 0 ? firstUnjudged : 0);
   });
 
   document.getElementById("btn-prev")?.addEventListener("click", () => {
@@ -545,7 +695,7 @@ async function init() {
     const items = currentRoundItems();
     const allDone =
       items.length > 0 &&
-      items.every((it) => Boolean(casesData?.answers[it.itemId]));
+      items.every((it) => isJudged(casesData?.answers[it.itemId]));
     if (allDone) {
       renderDoneScreen();
     } else {
@@ -564,7 +714,7 @@ async function init() {
   updateOptionalTabVisibility();
   const items = currentRoundItems();
   const answeredInRound = items.filter((it) =>
-    Boolean(casesData?.answers[it.itemId]),
+    isJudged(casesData?.answers[it.itemId]),
   ).length;
   const estMins = Math.max(1, Math.round((items.length * 15) / 60));
   const estEl = document.getElementById("start-estimate");
@@ -578,7 +728,7 @@ async function init() {
     renderDoneScreen();
   } else {
     const firstUnjudged = items.findIndex(
-      (it) => !casesData?.answers[it.itemId],
+      (it) => !isJudged(casesData?.answers[it.itemId]),
     );
     await renderCase(firstUnjudged >= 0 ? firstUnjudged : 0);
   }

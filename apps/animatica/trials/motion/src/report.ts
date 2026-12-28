@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { z } from "zod";
@@ -32,6 +32,8 @@ export type ModelWayReport = {
   differCasesPass: number;
   differCasesTotal: number;
   keptCasesCount: number | null;
+  ownerJudgedCount: number | null;
+  ownerScoreLabel: string | null;
   changePassAsRun: number;
   changePassCorrected: number;
   changeTotal: number;
@@ -114,6 +116,15 @@ export const PairJudgmentsFileSchema = z.object({
   ),
 });
 
+export type OwnerControlScore = {
+  roundIndex: number;
+  itemId: string;
+  caseId?: string;
+  keptSlots: string[];
+  none: boolean;
+  judged: boolean;
+};
+
 export type FixedReport = {
   rawAnswersBaselineCommit: string;
   scoringUpdatedAfterRun: boolean;
@@ -123,6 +134,7 @@ export type FixedReport = {
   passingPairs: { modelId: string; way: GenerationWay }[];
   selectedPairs: { modelId: string; way: GenerationWay }[];
   usedFallbackBest: boolean;
+  ownerControls: OwnerControlScore[];
 };
 
 const CaseRecordLooseSchema = z
@@ -174,6 +186,7 @@ export function buildFixedReport(options: {
   fixedDir: string;
   warmupDir?: string;
   judgeAnswersPath?: string;
+  judgeKeyPath?: string;
   pairJudgmentFiles?: Readonly<Record<string, string>>;
   models?: readonly string[];
 }): FixedReport {
@@ -552,6 +565,8 @@ export function buildFixedReport(options: {
         differCasesPass,
         differCasesTotal: FIXED_CASES.length,
         keptCasesCount: null,
+        ownerJudgedCount: null,
+        ownerScoreLabel: null,
         changePassAsRun,
         changePassCorrected,
         changeTotal: CHANGE_REQUESTS.length,
@@ -600,6 +615,81 @@ export function buildFixedReport(options: {
     usedFallbackBest = true;
   }
 
+  const ownerControls: OwnerControlScore[] = [];
+  if (options.judgeAnswersPath && existsSync(options.judgeAnswersPath)) {
+    const keyPath =
+      options.judgeKeyPath ??
+      join(dirname(options.judgeAnswersPath), "judge-key.json");
+    if (existsSync(keyPath)) {
+      const answers = z
+        .record(
+          z.string(),
+          z.object({
+            itemId: z.string(),
+            keptSlots: z.array(z.string()),
+            none: z.boolean(),
+          }),
+        )
+        .parse(JSON.parse(readFileSync(options.judgeAnswersPath, "utf8")));
+      const keyEntries = z
+        .array(
+          z.object({
+            roundIndex: z.number(),
+            itemId: z.string(),
+            sourceKind: z.enum(["model", "hand-written"]),
+            modelId: z.string().optional(),
+            way: z.enum(["direct", "moves"]).optional(),
+            caseId: z.string().optional(),
+          }),
+        )
+        .parse(JSON.parse(readFileSync(keyPath, "utf8")));
+
+      const isJudged = (
+        a: { keptSlots: string[]; none: boolean } | undefined,
+      ) => Boolean(a && (a.none || a.keptSlots.length > 0));
+
+      for (const mw of modelWays) {
+        const entries = keyEntries.filter(
+          (k) =>
+            k.sourceKind === "model" &&
+            k.modelId === mw.modelId &&
+            k.way === mw.way,
+        );
+        if (entries.length === 0) continue;
+        let judged = 0;
+        let kept = 0;
+        for (const e of entries) {
+          const a = answers[e.itemId];
+          if (!isJudged(a)) continue;
+          judged++;
+          if (a && !a.none && a.keptSlots.length > 0) {
+            kept++;
+          }
+        }
+        mw.ownerJudgedCount = judged;
+        mw.keptCasesCount = kept;
+        mw.ownerScoreLabel =
+          judged < FIXED_CASES.length
+            ? `not complete: ${judged} of ${FIXED_CASES.length} judged`
+            : `${kept}/${FIXED_CASES.length} (${kept >= 18 ? "PASS" : "FAIL"})`;
+      }
+
+      for (const k of keyEntries.filter(
+        (x) => x.sourceKind === "hand-written",
+      )) {
+        const a = answers[k.itemId];
+        ownerControls.push({
+          roundIndex: k.roundIndex,
+          itemId: k.itemId,
+          ...(k.caseId ? { caseId: k.caseId } : {}),
+          keptSlots: a ? a.keptSlots : [],
+          none: Boolean(a?.none),
+          judged: isJudged(a),
+        });
+      }
+    }
+  }
+
   return {
     rawAnswersBaselineCommit: "82e2a12f39ad928415c97d4abd23eacfa72fb6dc",
     scoringUpdatedAfterRun: true,
@@ -610,6 +700,7 @@ export function buildFixedReport(options: {
     passingPairs,
     selectedPairs,
     usedFallbackBest,
+    ownerControls,
   };
 }
 
@@ -619,8 +710,8 @@ export function formatFixedReportMarkdown(report: FixedReport): string {
     "",
     `> Raw answers baseline: \`${report.rawAnswersBaselineCommit}\`. ${report.scoringChangesNote}`,
     "",
-    "| Model | Way | Valid | Repaired (tried / helped) | Still | Loop Mismatch | Differ | Change (as run / corr) | Warm med (max, over) | Cold med (max, over) | Auto Pass |",
-    "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+    "| Model | Way | Valid | Repaired (tried / helped) | Still | Loop Mismatch | Differ | Change (as run / corr) | Warm med (max, over) | Cold med (max, over) | Auto Pass | Owner (>=18/24) |",
+    "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |",
   ];
   for (const mw of report.modelWays) {
     const pct = `${(mw.validRate * 100).toFixed(1)}% (${mw.validCount}/${mw.totalGenerate})`;
@@ -633,8 +724,25 @@ export function formatFixedReportMarkdown(report: FixedReport): string {
         ? `${(mw.coldMedianMs / 1000).toFixed(1)}s (${(mw.coldMaxMs! / 1000).toFixed(1)}s, ${mw.coldOverCount}/${mw.coldBatchCount})`
         : "n/a";
     lines.push(
-      `| ${mw.modelId} | ${mw.way} | ${pct} | ${mw.repairCount} / ${mw.repairedHelpedCount} | ${mw.stillCount} | ${mw.loopMismatchCount} | ${mw.differCasesPass}/${mw.differCasesTotal} | ${mw.changePassAsRun}/${mw.changeTotal} -> ${mw.changePassCorrected}/${mw.changeTotal} | ${warm} | ${cold} | ${mw.passesAutomatic ? "YES" : "NO"} |`,
+      `| ${mw.modelId} | ${mw.way} | ${pct} | ${mw.repairCount} / ${mw.repairedHelpedCount} | ${mw.stillCount} | ${mw.loopMismatchCount} | ${mw.differCasesPass}/${mw.differCasesTotal} | ${mw.changePassAsRun}/${mw.changeTotal} -> ${mw.changePassCorrected}/${mw.changeTotal} | ${warm} | ${cold} | ${mw.passesAutomatic ? "YES" : "NO"} | ${mw.ownerScoreLabel ?? "pending"} |`,
     );
+  }
+  if (report.ownerControls.length > 0) {
+    lines.push(
+      "",
+      "## Owner Judging Controls (Not Counted in 24-Case Score)",
+      "",
+    );
+    for (const c of report.ownerControls) {
+      const label = !c.judged
+        ? "not judged"
+        : c.none
+          ? "none"
+          : `kept ${c.keptSlots.join(", ")}`;
+      lines.push(
+        `- Round ${c.roundIndex + 1} \`${c.itemId}\` (${c.caseId ?? "control"}): ${label}`,
+      );
+    }
   }
   lines.push("", "## Standalone Tasks (Joints & Picture Pairs)", "");
   lines.push(

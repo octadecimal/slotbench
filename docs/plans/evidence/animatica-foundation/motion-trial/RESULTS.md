@@ -82,5 +82,5 @@ All three models beat the Slice 3a shapes-only baseline (`0.1815` mean normalize
 
 ## 7. What Was Not Measured
 
-- **Owner judgment ("worth keeping after a small adjustment", `>= 18/24`):** Pending owner review on the live judging page (Round 1: 28 items, ~7 minutes; Round 2 optional: 28 items, ~7 minutes).
+- **Owner judgment ("worth keeping after a small adjustment", `>= 18/24`):** Pending owner review on the live judging page (Round 1: 28 items, ~7 minutes; Round 2 optional: 28 items, ~7 minutes). The 4 hand-written controls per round come from the first trial's `trial-rigs` (`gen-scarab.json`, `gen-lantern.json`, `gen-palm.json`) with `crown` mapped to `canopy` and `case` mapped to `housing` (our rigs' joints sit up to ~20 px from the trial's, so conversion is verified on clip turns/scales/offsets at 20 moments); because each control's 4 variants only vary strength (`0.7x`, `1.3x`) and duration (`1.3x`), they resemble each other more than a model's 4 versions and never count in the 24-case score.
 - **2B / 8B / 35B `exact` failures:** All failed answers are counted as invalid and preserved in `C:\code\animatica-motion-trial\runs-fixed`; no failed answers were re-asked of the model beyond the single automatic JSON/clamp repair, and none were dropped.

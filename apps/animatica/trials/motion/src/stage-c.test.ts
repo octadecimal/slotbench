@@ -6,11 +6,17 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { problems, readMotion } from "@slotbench/motion";
 import { CHANGE_REQUESTS, FIXED_CASES, PICTURE_PAIRS } from "./fixed-set.js";
-import { startJudgeServer } from "./judge-server.js";
+import {
+  convertTrialRigClip,
+  mapTrialBoneId,
+  startJudgeServer,
+} from "./judge-server.js";
 import {
   buildDirectGenerationPrompt,
   extractRequestFromPrompt,
@@ -220,10 +226,13 @@ describe("Stage C report and judging page", () => {
       const casesRes = await fetch(`${url}/api/cases`);
       expect(casesRes.ok).toBe(true);
       const casesText = await casesRes.text();
-      // Must never leak model, way, or sourceKind
+      // Must never leak model, way, sourceKind, hw, hand, seed, or taskId
       expect(casesText).not.toContain("Qwen3-VL-8B-Instruct");
       expect(casesText).not.toContain("hand-written");
       expect(casesText).not.toContain("warmup:Qwen3");
+      expect(casesText).not.toMatch(/\bhw-/i);
+      expect(casesText).not.toContain("taskId");
+      expect(casesText).not.toContain("seed");
 
       // Key file exists on disk but is not served
       const keyOnDisk = z
@@ -240,11 +249,33 @@ describe("Stage C report and judging page", () => {
           rounds: z.array(
             z.object({
               roundIndex: z.number(),
-              items: z.array(z.object({ itemId: z.string() })),
+              items: z.array(
+                z.object({
+                  itemId: z.string(),
+                  versions: z.array(
+                    z.object({
+                      slotId: z.string(),
+                      clip: z.record(z.string(), z.unknown()).nullable(),
+                    }),
+                  ),
+                }),
+              ),
             }),
           ),
         })
         .parse(JSON.parse(casesText));
+
+      // Verify every clip has the same core field order and opaque id/name
+      for (const r of parsed.rounds) {
+        for (const it of r.items) {
+          for (const v of it.versions) {
+            if (!v.clip) continue;
+            expect(String(v.clip.id)).toMatch(/^c-[0-9a-f]+$/);
+            expect(v.clip.name).toBe(v.clip.id);
+          }
+        }
+      }
+
       const firstId = parsed.rounds[0]!.items[0]!.itemId;
 
       const saveRes = await fetch(`${url}/api/judge`, {
@@ -254,19 +285,83 @@ describe("Stage C report and judging page", () => {
           itemId: firstId,
           keptSlots: ["B"],
           none: false,
+          expectedRevision: 0,
         }),
       });
       expect(saveRes.ok).toBe(true);
+      const saved1 = z
+        .object({ revision: z.number(), keptSlots: z.array(z.string()) })
+        .parse(await saveRes.json());
+      expect(saved1.revision).toBe(1);
+
+      // Stale revision must be refused with 409
+      const staleRes = await fetch(`${url}/api/judge`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          itemId: firstId,
+          keptSlots: ["A"],
+          none: false,
+          expectedRevision: 0,
+        }),
+      });
+      expect(staleRes.status).toBe(409);
+
+      // Clearing last choice succeeds with revision 2 and creates .bak
+      const clearRes = await fetch(`${url}/api/judge`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          itemId: firstId,
+          keptSlots: [],
+          none: false,
+          expectedRevision: 1,
+        }),
+      });
+      expect(clearRes.ok).toBe(true);
+      expect(
+        readFileSync(join(stateDir, "judge-answers.json.bak"), "utf8"),
+      ).toContain('"B"');
+
+      // Invalid payloads rejected
+      const badSlotRes = await fetch(`${url}/api/judge`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          itemId: firstId,
+          keptSlots: ["Z"],
+          none: false,
+          expectedRevision: 2,
+        }),
+      });
+      expect(badSlotRes.status).toBe(400);
+
+      const unknownItemRes = await fetch(`${url}/api/judge`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          itemId: "no-such-item",
+          keptSlots: ["A"],
+          none: false,
+          expectedRevision: 0,
+        }),
+      });
+      expect(unknownItemRes.status).toBe(404);
 
       const reloadRes = z
         .object({
           answers: z.record(
             z.string(),
-            z.object({ keptSlots: z.array(z.string()), none: z.boolean() }),
+            z.object({
+              keptSlots: z.array(z.string()),
+              none: z.boolean(),
+              revision: z.number(),
+            }),
           ),
         })
         .parse(await (await fetch(`${url}/api/cases`)).json());
-      expect(reloadRes.answers[firstId]?.keptSlots).toEqual(["B"]);
+      expect(reloadRes.answers[firstId]?.keptSlots).toEqual([]);
+      expect(reloadRes.answers[firstId]?.revision).toBe(2);
 
       const tab2Res = z
         .object({
@@ -367,6 +462,209 @@ describe("Stage C report and judging page", () => {
       expect(m.pairDiff.listedRecall).toBe(1);
       expect(m.pairDiff.passes).toBe(true);
       expect(rep.rawAnswersBaselineCommit).toContain("82e2a12f");
+    } finally {
+      rmSync(dir, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 50,
+      });
+    }
+  });
+
+  it("converts trial-rigs controls to our clip format within 0.5 px, 0.5 deg, and 0.005 scale at 20 moments", () => {
+    const trialRigsDir = join(
+      dirname(fileURLToPath(import.meta.url)),
+      "..",
+      "..",
+      "..",
+      "..",
+      "..",
+      "docs",
+      "plans",
+      "evidence",
+      "animatica-foundation",
+      "motion-trial",
+      "trial-rigs",
+    );
+    const smoothstep = (t: number) => t * t * (3 - 2 * t);
+    const cases: [string, string, string][] = [
+      ["gen-scarab", "gen-scarab.json", "win"],
+      ["gen-scarab", "gen-scarab.json", "land"],
+      ["gen-scarab", "gen-scarab.json", "idle"],
+      ["gen-lantern", "gen-lantern.json", "idle"],
+      ["gen-lantern", "gen-lantern.json", "win"],
+      ["gen-lantern", "gen-lantern.json", "land"],
+      ["gen-palm", "gen-palm.json", "idle"],
+      ["gen-palm", "gen-palm.json", "win"],
+    ];
+
+    for (const [subjId, file, clipName] of cases) {
+      const subj = getSubject(subjId);
+      const raw = z
+        .object({
+          clips: z.record(
+            z.string(),
+            z.object({
+              duration: z.number(),
+              frames: z.array(
+                z.object({
+                  at: z.number(),
+                  root: z.tuple([
+                    z.number(),
+                    z.number(),
+                    z.number(),
+                    z.number(),
+                    z.number(),
+                  ]),
+                  angles: z.record(z.string(), z.number()),
+                }),
+              ),
+            }),
+          ),
+        })
+        .parse(JSON.parse(readFileSync(join(trialRigsDir, file), "utf8")));
+      const src = raw.clips[clipName]!;
+      const converted = convertTrialRigClip({
+        sourceClip: src,
+        target: subj.rig.target,
+        id: `test-${subjId}-${clipName}`,
+      });
+      const doc = readMotion({
+        schemaVersion: 1,
+        rigs: [subj.rig],
+        clips: [converted],
+      });
+      expect(problems(doc)).toEqual([]);
+
+      const animatedBones = new Set<string>();
+      for (const f of src.frames) {
+        for (const b of Object.keys(f.angles)) animatedBones.add(b);
+      }
+
+      const evalTrack = (
+        keys: readonly {
+          at: number;
+          pose: readonly [number, number, number, number, number];
+        }[],
+        at: number,
+      ): [number, number, number, number, number] => {
+        let idx = keys.findIndex((k) => k.at >= at);
+        if (idx <= 0) idx = 1;
+        const k0 = keys[idx - 1]!;
+        const k1 = keys[idx]!;
+        const span = k1.at - k0.at;
+        const u = span > 0 ? smoothstep((at - k0.at) / span) : 0;
+        const lerp = (a: number, b: number) => a + (b - a) * u;
+        return [
+          lerp(k0.pose[0], k1.pose[0]),
+          lerp(k0.pose[1], k1.pose[1]),
+          lerp(k0.pose[2], k1.pose[2]),
+          lerp(k0.pose[3], k1.pose[3]),
+          lerp(k0.pose[4], k1.pose[4]),
+        ];
+      };
+
+      for (let m = 0; m < 20; m++) {
+        const at = m / 19;
+        const gotWhole = evalTrack(converted.whole ?? [], at);
+
+        let idx = src.frames.findIndex((f) => f.at >= at);
+        if (idx <= 0) idx = 1;
+        const f0 = src.frames[idx - 1]!;
+        const f1 = src.frames[idx]!;
+        const span = f1.at - f0.at;
+        const u = span > 0 ? smoothstep((at - f0.at) / span) : 0;
+        const lerp = (a: number, b: number) => a + (b - a) * u;
+
+        const expDx = lerp(f0.root[0], f1.root[0]);
+        const expDy = lerp(f0.root[1], f1.root[1]);
+        const expRootDeg = lerp(f0.root[2], f1.root[2]);
+        const expSx = lerp(f0.root[3], f1.root[3]);
+        const expSy = lerp(f0.root[4], f1.root[4]);
+
+        expect(Math.abs(gotWhole[0] - expDx)).toBeLessThan(0.5);
+        expect(Math.abs(gotWhole[1] - expDy)).toBeLessThan(0.5);
+        expect(
+          Math.abs((gotWhole[2] * 180) / Math.PI - expRootDeg),
+        ).toBeLessThan(0.5);
+        expect(Math.abs(gotWhole[3] - expSx)).toBeLessThan(0.005);
+        expect(Math.abs(gotWhole[4] - expSy)).toBeLessThan(0.005);
+
+        for (const srcBone of animatedBones) {
+          const mapped = mapTrialBoneId(srcBone);
+          const expDeg = lerp(f0.angles[srcBone] ?? 0, f1.angles[srcBone] ?? 0);
+          const boneTrack = converted.bones.find((b) => b.boneId === mapped);
+          expect(boneTrack).toBeDefined();
+          const gotPose = evalTrack(boneTrack!.keys, at);
+          expect(Math.abs((gotPose[2] * 180) / Math.PI - expDeg)).toBeLessThan(
+            0.5,
+          );
+        }
+      }
+    }
+  });
+
+  it("scores owner answers out of 24 real cases, lists controls apart, and marks incomplete sets", () => {
+    const dir = mkdtempSync(join(tmpdir(), "motion-owner-score-"));
+    try {
+      const fixedDir = join(dir, "fixed");
+      const genDir = join(fixedDir, "Qwen4-35B-A3B", "generate");
+      const exactDir = join(fixedDir, "Qwen4-35B-A3B", "exact");
+      mkdirSync(genDir, { recursive: true });
+      mkdirSync(exactDir, { recursive: true });
+      writeFileSync(join(genDir, "results.jsonl"), "");
+      writeFileSync(join(exactDir, "results.jsonl"), "");
+
+      const keyEntries = [
+        ...FIXED_CASES.map((fc, i) => ({
+          roundIndex: 0,
+          itemId: `r1-item-${i + 1}`,
+          sourceKind: "model" as const,
+          modelId: "Qwen4-35B-A3B",
+          way: "moves" as const,
+          caseId: fc.id,
+        })),
+        {
+          roundIndex: 0,
+          itemId: "r1-item-ctrl-1",
+          sourceKind: "hand-written" as const,
+          caseId: "case-02",
+        },
+      ];
+      const keyPath = join(dir, "judge-key.json");
+      const answersPath = join(dir, "judge-answers.json");
+      writeFileSync(keyPath, JSON.stringify(keyEntries));
+
+      const partialAnswers: Record<string, unknown> = {};
+      for (let i = 0; i < 10; i++) {
+        partialAnswers[`r1-item-${i + 1}`] = {
+          itemId: `r1-item-${i + 1}`,
+          keptSlots: ["A"],
+          none: false,
+        };
+      }
+      partialAnswers["r1-item-ctrl-1"] = {
+        itemId: "r1-item-ctrl-1",
+        keptSlots: ["B"],
+        none: false,
+      };
+      writeFileSync(answersPath, JSON.stringify(partialAnswers));
+
+      const repPartial = buildFixedReport({
+        fixedDir,
+        models: ["Qwen4-35B-A3B"],
+        judgeAnswersPath: answersPath,
+        judgeKeyPath: keyPath,
+      });
+      const mwPartial = repPartial.modelWays.find(
+        (m) => m.modelId === "Qwen4-35B-A3B" && m.way === "moves",
+      )!;
+      expect(mwPartial.ownerJudgedCount).toBe(10);
+      expect(mwPartial.keptCasesCount).toBe(10);
+      expect(mwPartial.ownerScoreLabel).toBe("not complete: 10 of 24 judged");
+      expect(repPartial.ownerControls).toHaveLength(1);
+      expect(repPartial.ownerControls[0]?.keptSlots).toEqual(["B"]);
     } finally {
       rmSync(dir, {
         recursive: true,
