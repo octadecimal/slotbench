@@ -2305,6 +2305,10 @@ describe("special-win sign placement", () => {
           .toBuffer();
       const base = await pictures(root);
       await writeFile(
+        join(root, "logo-50.png"),
+        await solid(800, 50, "#448866"),
+      );
+      await writeFile(
         join(root, "logo-bar.png"),
         await solid(500, 65, "#448866"),
       );
@@ -2383,18 +2387,30 @@ describe("special-win sign placement", () => {
         expect(
           sw.position.y + document.layouts.landscape.safeArea.y,
         ).toBeLessThan(100);
+        // Portrait has plenty of vertical room above, so it is capped at maxScale (< 1.0).
+        expect(
+          document.layouts.portrait!.placements["special-win"]!.scaleY,
+        ).toBeLessThan(1.0);
       }
 
       // 3. Both fit with equal room -> tie goes above.
       {
         const list = structuredClone(base);
-        // Opening is y=100..340. Above has 100px (0..100). Put a piece at y=440 below so below also has 100px (340..440).
+        // Opening is y=100..340, clearance is 7.2. With logo y=0..50, above has 57.2..92.8 (35.6).
+        // Put tie-blocker at y=390 so below also has 347.2..382.8 (35.6).
+        list.landscape.logo = {
+          picture: "logo-50.png",
+          x: 0,
+          y: 0,
+          width: 800,
+          height: 50,
+        };
         list.landscape.pieces.push({
           id: "tie-blocker",
           picture: "low-full.png",
           stands: "behind",
           x: 0,
-          y: 440,
+          y: 390,
           width: 800,
           height: 120,
         });
@@ -2520,6 +2536,10 @@ describe("special-win sign placement", () => {
         const target = join(root, "neither-fits");
         await writeFile(join(root, "pictures.json"), JSON.stringify(list));
         await makeGame(root, target, warn);
+        const landscapeWarnings = warn.mock.calls.filter(([msg]) =>
+          /landscape\/special-win/.test(String(msg)),
+        );
+        expect(landscapeWarnings).toHaveLength(1);
         expect(warn).toHaveBeenCalledWith(
           expect.stringMatching(/landscape.*CSS px/),
         );
@@ -2660,6 +2680,10 @@ describe("special-win sign placement", () => {
           sw.position.y + document.layouts.landscape.safeArea.y,
         ).toBeCloseTo(220, 0);
         expect(sw.scaleY).toBeCloseTo(1.096, 2);
+        const landscapeWarnings = warn.mock.calls.filter(([msg]) =>
+          /landscape\/special-win/.test(String(msg)),
+        );
+        expect(landscapeWarnings).toHaveLength(1);
         expect(warn).toHaveBeenCalledWith(
           expect.stringMatching(/landscape.*covers symbols/),
         );
@@ -2668,10 +2692,6 @@ describe("special-win sign placement", () => {
       // 12. Exact 28 CSS px gap above opening -> no <28 CSS px warning.
       {
         const list = structuredClone(base);
-        await writeFile(
-          join(root, "logo-50.png"),
-          await solid(800, 50, "#448866"),
-        );
         list.landscape.logo = {
           picture: "logo-50.png",
           x: 0,

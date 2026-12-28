@@ -163,7 +163,7 @@ A folder holds everything about one game, in the form that Pocket Lines has: `ga
 - **Status:** authorized on Dec 28, 2026
 - **Merge:** on green
 - **Depends on:** Slice 4, shared-scene-format/8
-- **Touches:** `apps/mechanaria/client/**`, `libs/mechanaria/modules/win-highlight/**`, `libs/mechanaria/groups/win-presentation/**`, `libs/mechanaria/games/sample-six/**`, `libs/mechanaria/engine/core/schemas/samples/valid/frontend/modules/win-highlight.json`, `libs/mechanaria/engine/core/schemas/samples/valid/frontend/groups/win-presentation.json`, `docs/plans/mechanaria-play-a-game.md`
+- **Touches:** `apps/mechanaria/client/**`, `libs/mechanaria/modules/win-highlight/**`, `libs/mechanaria/groups/win-presentation/**`, `libs/mechanaria/games/sample-six/**`, `libs/mechanaria/engine/core/schemas/samples/valid/frontend/modules/win-highlight.json`, `libs/mechanaria/engine/core/schemas/samples/valid/frontend/groups/win-presentation.json`, `libs/mechanaria/engine/core/src/game-check/game-check.test.ts`, `libs/mechanaria/engine/core/src/walk/pocket-lines.test.ts`, `docs/plans/mechanaria-play-a-game.md`
 
 **Outcome** During a win a player sees every winning symbol, and which ones they are, until the win has been counted. **Changes for members** In the demo, the gold boxes stay until the end of the round.
 
@@ -171,7 +171,7 @@ The first play showed two faults: the sign for a special win covers the middle r
 
 - **The sign covers no symbol.** The command looks for its place above the opening and below it, and takes the one in which the sign becomes larger. It keeps clear of the logo, the pieces with all their poses, and the buttons and readouts. Only the frame and the background may lie behind it. If neither place is large enough to read it, the command warns with the layout.
 - **The gold boxes stay.** The wins are marked one after another as before. Then all winning cells stay marked together through the count and the cheer, until the round is completed. A round takes as long as before.
-- A turn of the screen, a reload and a jump in that time show the boxes again. A stop, the next spin and a round without a win show none.
+- A turn of the screen and a jump in that time show the boxes again; a reload shows the settled round without boxes. A stop, the next spin and a round without a win show none.
 
 **Verify** In the browser at 640 × 360, 1280 × 720, 390 × 664, 390 × 844 and 360 × 640, no pixel of the sign lies over the opening, the logo, a piece, a pose, a button or a readout, and its words are readable. A round with one line, with several lines, with a special win and with both keeps the boxes until its end, also after a turn and a reload in the count. All event times equal those before. Pictures of Sample Six and Pocket Lines before and after.
 

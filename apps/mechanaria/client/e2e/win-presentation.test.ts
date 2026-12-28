@@ -83,17 +83,16 @@ test("the sample win is marked, counted and heard, and a snap ends it", async ({
   await expect.poll(() => loudness(page)).toBeGreaterThan(0.02);
 
   await snap.click();
-  // The workbench sets no field that the engine does, so the model still has no win,
-  // while held marks remain until cleared or round-completed.
+  // Snapping in the workbench stops the held marks as well as the count.
   await expect.poll(() => loudness(page)).toBeLessThan(0.001);
   await expect(next).toBeEnabled();
-  await expect.poll(() => goldCells(page)).toBe("0,0 0,1 1,0 1,1 2,0 2,1 3,0");
+  await expect.poll(() => goldCells(page)).toBe("");
+  expect(await changed(page, rest)).toBe(0);
   await next.click();
   await snap.click();
   await next.click();
   await expect(latest).toContainText("the round has ended");
   await expect.poll(() => goldCells(page)).toBe("");
-  expect(await changed(page, rest)).toBe(0);
 });
 
 test("the sample loss shows nothing and makes no sound", async ({ page }) => {
