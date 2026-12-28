@@ -1,6 +1,6 @@
 # Evidence for the Animatica plans
 
-A feasibility trial on Dec 26, 2026. The [foundation plan](../../animatica-foundation.md) and the [editor plan](../../animatica-studio.md) rely on it. It is background and not a specification: the screens to build are in the [approved mockup](../../mockups/animatica-studio/NOTES.md), and never in the trial's demo page.
+A feasibility trial on Dec 26, 2026, and a second one on Dec 28, 2026 for [characters in parts](#characters-in-parts). The [foundation plan](../../animatica-foundation.md) and the [editor plan](../../animatica-studio.md) rely on it. It is background and not a specification: the screens to build are in the [approved mockup](../../mockups/animatica-studio/NOTES.md), and never in the trial's demo page.
 
 | File | Shows |
 | --- | --- |
@@ -24,10 +24,25 @@ A feasibility trial on Dec 26, 2026. The [foundation plan](../../animatica-found
 | [pictures-paint-fox.webp](pictures-paint-fox.webp) | Paint in behind a cut: before, mask and after |
 | [pictures-burst.webp](pictures-burst.webp) | The 16 frames of a burst |
 | [pictures-coin.webp](pictures-coin.webp) | The 12 frames of a turning coin |
+| [character-frog-parts.webp](character-frog-parts.webp) | From the second trial: a frog and its parts |
+| [character-frog-moving.webp](character-frog-moving.webp) | The frog at rest, blinking, looking around, gathering, cheering and settling, still with hard joints |
+| [character-soft-joint.webp](character-soft-joint.webp) | The frog and a raccoon turned at the arms and the head. For each, a hard joint above and a soft one below |
+| [character-parrot-fails.webp](character-parrot-fails.webp) | The parrot, where the same steps failed |
 
 The pictures are smaller WebP copies. The record is unchanged, so its links to `evidence/` and `site/` do not work here. They point into the trial's own folder.
 
 If a file that a plan cites cannot be opened, stop and report it. See [Referenced material](../../../../AGENTS.md#referenced-material).
+
+## Characters in parts
+
+A second trial, on Dec 28, 2026, for Slices 11, 11b and 11c. It is in `C:\code\animatica-character-parts\` on the laptop (Strix) and on Desktop, and not in the repository because of its size. Its `README.md` says what each folder holds, and `findings-E105-E108.md` is the record.
+
+| What | Files | Checksum on both machines, Dec 28, 2026 |
+| --- | ---: | --- |
+| `C:\code\animatica-character-parts\findings-E105-E108.md` | 1 | `fd3c6a4c07d4889b9b26867c7386dcb46e6598342d11e650fd0e5fb53cdc7b44` |
+| `C:\code\animatica-character-parts`, without `node_modules` | 167 | `590fa2f4dc43b956cb7217be5adbbf2a8747758d367c7afb48050c5db42f7341` |
+
+[Check the files](../../mockups/animatica-studio/NOTES.md#check-the-files) has the command for a folder's checksum. The folder is a read-only snapshot. To run the tool in `play-parts`, copy it elsewhere first.
 
 ## The whole trial
 
