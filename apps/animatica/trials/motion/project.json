@@ -65,7 +65,7 @@
       "dependsOn": ["build", "^build"]
     },
     "build": {
-      "command": "tsc -p tsconfig.build.json",
+      "command": "tsc -p tsconfig.build.json && node bundle-judge-client.mjs",
       "cache": true,
       "inputs": ["trialCheck", "^default"],
       "outputs": ["{projectRoot}/dist"],

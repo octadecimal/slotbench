@@ -190,6 +190,11 @@ export function buildJointsPrompt(subject: SubjectDef): string {
   ].join("\n\n");
 }
 
+export function extractRequestFromPrompt(prompt: string): string | null {
+  const m = /(?:^|\r?\n)Request:\s*"([^"]+)"(?:\r?\n|$)/.exec(prompt);
+  return m?.[1] ?? null;
+}
+
 export function buildPairDiffPrompt(subjectName: string): string {
   return [
     `Compare the two attached 768x768 images of "${subjectName}" in order: Image 1 is BEFORE, Image 2 is AFTER.`,

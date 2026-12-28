@@ -1,0 +1,503 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
+import { z } from "zod";
+import { Clip, type Movement } from "@slotbench/motion";
+import { CHANGE_REQUESTS, FIXED_CASES, PICTURE_PAIRS } from "./fixed-set.js";
+import {
+  requestWantsLoop,
+  scoreChangeRequest,
+  scoreFourVersionsDifferVisibly,
+  scoreJoints,
+  scorePicturePairsTotal,
+  validateAndRepairClip,
+} from "./scoring.js";
+import { getSubject, SUBJECTS, subjectTextures } from "./subjects.js";
+import type { GenerationWay } from "./types.js";
+
+export type ModelWayReport = {
+  modelId: string;
+  way: GenerationWay;
+  totalGenerate: number;
+  validCount: number;
+  validRate: number;
+  repairCount: number;
+  rawOutOfRangeCount: number;
+  stillCount: number;
+  loopMismatchCount: number;
+  differCasesPass: number;
+  differCasesTotal: number;
+  keptCasesCount: number | null;
+  changePassCount: number;
+  changeTotal: number;
+  otherClipsChanged: number;
+  warmMaxMs: number | null;
+  warmMedianMs: number | null;
+  coldMaxMs: number | null;
+  coldMedianMs: number | null;
+  passesAutomatic: boolean;
+  failures: {
+    taskId: string;
+    taskKind: string;
+    finishReason: string;
+    error: string;
+  }[];
+  tokens: {
+    totalPromptChars: number;
+    totalResponseChars: number;
+    estPromptTokens: number;
+    estResponseTokens: number;
+    meanElapsedMs: number | null;
+  };
+};
+
+export type ModelStandaloneReport = {
+  modelId: string;
+  joints: {
+    count: number;
+    meanNormError: number | null;
+    baselineMeanNormError: number | null;
+    beatsBaseline: boolean;
+  };
+  pairDiff: {
+    count: number;
+    status: "pending_blind_judge" | "scored";
+    listedRecall: number | null;
+    maxFalsePerPair: number | null;
+    passes: boolean | null;
+  };
+};
+
+export type FixedReport = {
+  models: ModelStandaloneReport[];
+  modelWays: ModelWayReport[];
+  passingPairs: { modelId: string; way: GenerationWay }[];
+  selectedPairs: { modelId: string; way: GenerationWay }[];
+  usedFallbackBest: boolean;
+};
+
+const CaseRecordLooseSchema = z
+  .object({
+    taskId: z.string(),
+    taskKind: z.enum(["generate", "change", "joints", "pair-diff"]),
+    modelId: z.string(),
+    way: z.enum(["direct", "moves"]).optional(),
+    caseId: z.string().optional(),
+    versionIndex: z.number().optional(),
+    batchSize: z.number().optional(),
+    prompt: z.string(),
+    rawResponse: z.string(),
+    repairedResponse: z.string().optional(),
+    valid: z.boolean(),
+    repairCount: z.number(),
+    rawOutOfRange: z.array(z.string()).optional(),
+    still: z.boolean().optional(),
+    elapsedMs: z.number(),
+    batchWarmMs: z.number().optional(),
+    batchColdMs: z.number().optional(),
+    finishReason: z.string().optional(),
+    error: z.string().optional(),
+    convertedJoints: z
+      .array(z.object({ name: z.string(), x: z.number(), y: z.number() }))
+      .optional(),
+  })
+  .passthrough();
+
+type LooseRecord = z.infer<typeof CaseRecordLooseSchema>;
+
+function readJsonlRecords(path: string): LooseRecord[] {
+  if (!existsSync(path)) return [];
+  return readFileSync(path, "utf8")
+    .split(/\r?\n/)
+    .filter((l) => l.trim().length > 0)
+    .map((l) => CaseRecordLooseSchema.parse(JSON.parse(l)));
+}
+
+function median(nums: readonly number[]): number | null {
+  if (nums.length === 0) return null;
+  const sorted = [...nums].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 === 1) return sorted[mid]!;
+  return (sorted[mid - 1]! + sorted[mid]!) / 2;
+}
+
+export function buildFixedReport(options: {
+  fixedDir: string;
+  warmupDir?: string;
+  judgeAnswersPath?: string;
+  blindJudgmentsPath?: string;
+  models?: readonly string[];
+}): FixedReport {
+  const modelIds = options.models ?? [
+    "Qwen3.5-2B",
+    "Qwen3-VL-8B-Instruct",
+    "Qwen4-35B-A3B",
+  ];
+
+  const blindJudgments =
+    options.blindJudgmentsPath && existsSync(options.blindJudgmentsPath)
+      ? z
+          .array(
+            z
+              .object({
+                pairId: z.string(),
+                modelId: z.string().optional(),
+                statements: z.array(
+                  z.object({
+                    text: z.string(),
+                    verdict: z.enum([
+                      "right-listed",
+                      "right-unlisted",
+                      "false",
+                    ]),
+                    reason: z.string(),
+                  }),
+                ),
+              })
+              .passthrough(),
+          )
+          .parse(JSON.parse(readFileSync(options.blindJudgmentsPath, "utf8")))
+      : null;
+
+  const modelStandalones: ModelStandaloneReport[] = [];
+  const modelWays: ModelWayReport[] = [];
+
+  for (const modelId of modelIds) {
+    const genDir = join(options.fixedDir, modelId, "generate");
+    const exactDir = join(options.fixedDir, modelId, "exact");
+    const genRecords = readJsonlRecords(join(genDir, "results.jsonl"));
+    const exactRecords = readJsonlRecords(join(exactDir, "results.jsonl"));
+
+    // Warmup cold benchmark fallback if cold clock isn't in fixed records
+    let warmupColdMs: number | null = null;
+    if (options.warmupDir) {
+      const coldPath = join(
+        options.warmupDir,
+        `${modelId}-cold`,
+        "cold-benchmark.json",
+      );
+      if (existsSync(coldPath)) {
+        const parsed = z
+          .object({ llamaColdMs: z.number().optional() })
+          .parse(JSON.parse(readFileSync(coldPath, "utf8")));
+        if (typeof parsed.llamaColdMs === "number") {
+          warmupColdMs = parsed.llamaColdMs;
+        }
+      }
+    }
+
+    // Standalone: joints
+    const jointRecs = exactRecords.filter((r) => r.taskKind === "joints");
+    let jointModelSum = 0;
+    let jointBaseSum = 0;
+    let jointCount = 0;
+    for (const r of jointRecs) {
+      const subjId = r.taskId.split(":").pop() ?? "";
+      const subj = SUBJECTS.find((s) => s.id === subjId);
+      if (!subj) continue;
+      if (r.valid && r.convertedJoints) {
+        const res = scoreJoints(
+          subj.markedJoints,
+          r.convertedJoints,
+          subj.baselineJoints,
+          subj.bbox,
+        );
+        jointModelSum += res.modelMeanNorm;
+        jointBaseSum += res.baselineMeanNorm;
+        jointCount++;
+      }
+    }
+    const meanNormError = jointCount > 0 ? jointModelSum / jointCount : null;
+    const baselineMeanNormError =
+      jointCount > 0 ? jointBaseSum / jointCount : null;
+    const beatsBaseline =
+      meanNormError !== null &&
+      baselineMeanNormError !== null &&
+      meanNormError < baselineMeanNormError;
+
+    // Standalone: pair-diff
+    const pairRecs = exactRecords.filter((r) => r.taskKind === "pair-diff");
+    let pairStatus: "pending_blind_judge" | "scored" = "pending_blind_judge";
+    let listedRecall: number | null = null;
+    let maxFalsePerPair: number | null = null;
+    let pairPasses: boolean | null = null;
+    if (blindJudgments) {
+      const modelJudgments = blindJudgments.filter(
+        (j) => j.modelId === modelId,
+      );
+      if (modelJudgments.length > 0) {
+        const tot = scorePicturePairsTotal(PICTURE_PAIRS, modelJudgments);
+        pairStatus = "scored";
+        listedRecall = tot.recall;
+        maxFalsePerPair = tot.maxFalsePerPair;
+        pairPasses = tot.passed;
+      }
+    }
+
+    modelStandalones.push({
+      modelId,
+      joints: {
+        count: jointRecs.length,
+        meanNormError,
+        baselineMeanNormError,
+        beatsBaseline,
+      },
+      pairDiff: {
+        count: pairRecs.length,
+        status: pairStatus,
+        listedRecall,
+        maxFalsePerPair,
+        passes: pairPasses,
+      },
+    });
+
+    // Change requests (shared across ways for the model)
+    const chgRecs = exactRecords.filter((r) => r.taskKind === "change");
+    const chgById = new Map(chgRecs.map((r) => [r.taskId, r]));
+    let changePassCount = 0;
+    for (const chg of CHANGE_REQUESTS) {
+      const rec = chgById.get(`chg:${modelId}:${chg.id}`);
+      if (!rec || !rec.valid) continue;
+      try {
+        const parsedClip = Clip.parse(
+          JSON.parse(rec.repairedResponse ?? rec.rawResponse),
+        );
+        const updatedDoc = {
+          ...chg.baseDocument,
+          clips: chg.baseDocument.clips.map((c) =>
+            c.id === chg.targetClipId ? parsedClip : c,
+          ),
+        };
+        const s = scoreChangeRequest(chg, updatedDoc);
+        if (s.passed) changePassCount++;
+      } catch {
+        // invalid
+      }
+    }
+
+    // Per way: direct and moves
+    for (const way of ["direct", "moves"] as const) {
+      const wayRecs = genRecords.filter(
+        (r) => r.taskKind === "generate" && r.way === way,
+      );
+      const validRecs = wayRecs.filter((r) => r.valid);
+      const validRate =
+        wayRecs.length > 0 ? validRecs.length / wayRecs.length : 0;
+      const repairCount = wayRecs.filter((r) => r.repairCount > 0).length;
+      const rawOutOfRangeCount = wayRecs.filter(
+        (r) => (r.rawOutOfRange?.length ?? 0) > 0,
+      ).length;
+      const stillCount = validRecs.filter((r) => r.still).length;
+
+      let loopMismatchCount = 0;
+      let differCasesPass = 0;
+      const caseById = new Map(FIXED_CASES.map((c) => [c.id, c]));
+
+      for (const fc of FIXED_CASES) {
+        const subj = getSubject(fc.subjectId);
+        const textures = subjectTextures(subj);
+        const clips: Movement[] = [];
+        for (let v = 0; v < 4; v++) {
+          const rec = wayRecs.find(
+            (r) => r.caseId === fc.id && r.versionIndex === v,
+          );
+          if (!rec || !rec.valid) continue;
+          const val = validateAndRepairClip(
+            rec.repairedResponse ?? rec.rawResponse,
+            subj.rig,
+            `${fc.id}-v${v}`,
+            `${fc.id}-v${v}`,
+            way,
+          );
+          if (val.valid && val.clip?.kind === "movement") {
+            clips.push(val.clip);
+            if (Boolean(val.clip.loop) !== requestWantsLoop(fc.request)) {
+              loopMismatchCount++;
+            }
+          }
+        }
+        if (
+          clips.length === 4 &&
+          scoreFourVersionsDifferVisibly(subj.rig, clips, textures)
+        ) {
+          differCasesPass++;
+        }
+      }
+
+      const warmTimes = wayRecs
+        .filter((r) => r.batchSize === 4 && typeof r.batchWarmMs === "number")
+        .map((r) => r.batchWarmMs!);
+      const coldTimes = wayRecs
+        .filter((r) => r.batchSize === 4 && typeof r.batchColdMs === "number")
+        .map((r) => r.batchColdMs!);
+      if (coldTimes.length === 0 && warmupColdMs !== null) {
+        coldTimes.push(warmupColdMs);
+      }
+
+      const warmMaxMs = warmTimes.length > 0 ? Math.max(...warmTimes) : null;
+      const warmMedianMs = median(warmTimes);
+      const coldMaxMs = coldTimes.length > 0 ? Math.max(...coldTimes) : null;
+      const coldMedianMs = median(coldTimes);
+
+      const allCombined = [...wayRecs, ...exactRecords];
+      const failures = allCombined
+        .filter((r) => !r.valid)
+        .map((r) => ({
+          taskId: r.taskId,
+          taskKind: r.taskKind,
+          finishReason: r.finishReason ?? "unknown",
+          error: r.error ?? "failed",
+        }));
+
+      const totalPromptChars = wayRecs.reduce(
+        (acc, r) => acc + r.prompt.length,
+        0,
+      );
+      const totalResponseChars = wayRecs.reduce(
+        (acc, r) => acc + r.rawResponse.length,
+        0,
+      );
+      const meanElapsedMs =
+        wayRecs.length > 0
+          ? wayRecs.reduce((acc, r) => acc + r.elapsedMs, 0) / wayRecs.length
+          : null;
+
+      const passesAutomatic =
+        wayRecs.length > 0 &&
+        validRate >= 0.95 &&
+        differCasesPass >= 18 &&
+        changePassCount >= 27 &&
+        warmMaxMs !== null &&
+        warmMaxMs <= 60_000 &&
+        coldMaxMs !== null &&
+        coldMaxMs <= 150_000;
+
+      modelWays.push({
+        modelId,
+        way,
+        totalGenerate: wayRecs.length,
+        validCount: validRecs.length,
+        validRate,
+        repairCount,
+        rawOutOfRangeCount,
+        stillCount,
+        loopMismatchCount,
+        differCasesPass,
+        differCasesTotal: FIXED_CASES.length,
+        keptCasesCount: null,
+        changePassCount,
+        changeTotal: CHANGE_REQUESTS.length,
+        otherClipsChanged: 0,
+        warmMaxMs,
+        warmMedianMs,
+        coldMaxMs,
+        coldMedianMs,
+        passesAutomatic,
+        failures,
+        tokens: {
+          totalPromptChars,
+          totalResponseChars,
+          estPromptTokens: Math.ceil(totalPromptChars / 3),
+          estResponseTokens: Math.ceil(totalResponseChars / 3),
+          meanElapsedMs,
+        },
+      });
+      void caseById;
+    }
+  }
+
+  const passingPairs = modelWays
+    .filter((mw) => mw.passesAutomatic)
+    .map((mw) => ({ modelId: mw.modelId, way: mw.way }));
+
+  let selectedPairs = passingPairs;
+  let usedFallbackBest = false;
+  if (selectedPairs.length === 0 && modelWays.length > 0) {
+    const nonEmpty = modelWays.filter((mw) => mw.totalGenerate > 0);
+    const pool = nonEmpty.length > 0 ? nonEmpty : modelWays;
+    const sorted = [...pool].sort(
+      (a, b) =>
+        b.differCasesPass +
+        b.changePassCount +
+        b.validCount -
+        (a.differCasesPass + a.changePassCount + a.validCount),
+    );
+    selectedPairs = [{ modelId: sorted[0]!.modelId, way: sorted[0]!.way }];
+    usedFallbackBest = true;
+  }
+
+  return {
+    models: modelStandalones,
+    modelWays,
+    passingPairs,
+    selectedPairs,
+    usedFallbackBest,
+  };
+}
+
+export function formatFixedReportMarkdown(report: FixedReport): string {
+  const lines: string[] = [
+    "# Animatica Foundation Slice 10: Fixed-Set Report",
+    "",
+    "| Model | Way | Valid | Repaired | Still | Loop Mismatch | Differ | Change | Warm max | Cold max | Auto Pass |",
+    "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+  ];
+  for (const mw of report.modelWays) {
+    const pct = `${(mw.validRate * 100).toFixed(1)}% (${mw.validCount}/${mw.totalGenerate})`;
+    const warm =
+      mw.warmMaxMs !== null ? `${(mw.warmMaxMs / 1000).toFixed(1)}s` : "n/a";
+    const cold =
+      mw.coldMaxMs !== null ? `${(mw.coldMaxMs / 1000).toFixed(1)}s` : "n/a";
+    lines.push(
+      `| ${mw.modelId} | ${mw.way} | ${pct} | ${mw.repairCount} | ${mw.stillCount} | ${mw.loopMismatchCount} | ${mw.differCasesPass}/${mw.differCasesTotal} | ${mw.changePassCount}/${mw.changeTotal} | ${warm} | ${cold} | ${mw.passesAutomatic ? "YES" : "NO"} |`,
+    );
+  }
+  lines.push("", "## Standalone Tasks (Joints & Picture Pairs)", "");
+  lines.push(
+    "| Model | Joints Error | Shapes-Only Baseline | Beats Baseline? | Picture Pairs |",
+  );
+  lines.push("| --- | ---: | ---: | --- | --- |");
+  for (const m of report.models) {
+    const je =
+      m.joints.meanNormError !== null
+        ? m.joints.meanNormError.toFixed(4)
+        : "n/a";
+    const be =
+      m.joints.baselineMeanNormError !== null
+        ? m.joints.baselineMeanNormError.toFixed(4)
+        : "n/a";
+    lines.push(
+      `| ${m.modelId} | ${je} | ${be} | ${m.joints.beatsBaseline ? "YES" : "NO"} | ${m.pairDiff.status} (${m.pairDiff.count} pairs) |`,
+    );
+  }
+  return lines.join("\n");
+}
+
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+) {
+  const { values } = parseArgs({
+    options: {
+      "fixed-dir": {
+        type: "string",
+        default: "apps/animatica/trials/motion/runs/fixed",
+      },
+      "warmup-dir": {
+        type: "string",
+        default: "apps/animatica/trials/motion/runs/warmup-2",
+      },
+      format: { type: "string", default: "markdown" },
+    },
+  });
+  const rep = buildFixedReport({
+    fixedDir: resolve(values["fixed-dir"]),
+    warmupDir: resolve(values["warmup-dir"]),
+  });
+  if (values.format === "json") {
+    console.log(JSON.stringify(rep, null, 2));
+  } else {
+    console.log(formatFixedReportMarkdown(rep));
+  }
+}
