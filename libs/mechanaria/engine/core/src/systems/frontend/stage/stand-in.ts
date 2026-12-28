@@ -136,7 +136,7 @@ class RecordedPart implements StagePart {
     return () => void this.#listeners.delete(listener);
   }
   layoutChanged() {
-    // A listener may leave or join while it is told. One that joins hears the next turn.
+    // A copy, so that a listener that leaves and joins again is not told forever.
     for (const listener of [...this.#listeners]) {
       if (this.#listeners.has(listener)) listener();
     }
