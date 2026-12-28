@@ -29,7 +29,7 @@ const DIRECT_WORKED_EXAMPLE =
   'Worked example (Stone Bell, bones: bell, clapper, request "ringing back and forth"):\n{"length":1200,"hold":0,"strength":1,"easing":"soft","loop":{"start":0,"end":1200},"whole":[{"at":0,"pose":[0,0,0,1,1]},{"at":0.5,"pose":[0,-6,0.08,1,1]},{"at":1,"pose":[0,0,0,1,1]}],"bones":[{"boneId":"clapper","keys":[{"at":0,"pose":[0,0,0,1,1]},{"at":0.25,"pose":[0,0,0.32,1,1]},{"at":0.75,"pose":[0,0,-0.32,1,1]},{"at":1,"pose":[0,0,0,1,1]}]}]}';
 
 const MOVES_WORKED_EXAMPLE =
-  'Worked example (Stone Bell, bones: bell, clapper, request "ringing back and forth"):\n{"move":"sway","secondaryMove":"nod","boneIds":["bell"],"secondaryBoneIds":["clapper"],"direction":"left","lengthMs":1200,"holdMs":0,"strength":1.1,"easing":"soft","loop":true}';
+  'Worked example (Stone Bell, bones: bell, clapper, request "ringing back and forth"):\n{"move":"idle_sway","secondaryMove":"nod","boneIds":["bell"],"secondaryBoneIds":["clapper"],"direction":"left","lengthMs":1200,"holdMs":0,"strength":1.1,"easing":"soft","loop":true}';
 
 function boneSummary(subject: SubjectDef): string {
   return subject.markedJoints
