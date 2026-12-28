@@ -30,21 +30,40 @@ function buildPyramid(picture: PixelPicture): MipLevel[] {
     for (let y = 0; y < h; y++) {
       const y0 = y * 2;
       const y1 = Math.min(prev.height - 1, y0 + 1);
+      const y2 = Math.min(prev.height - 1, y0 + 2);
+      const oddH = prev.height > 1 && prev.height % 2 === 1;
+      const wy0 = prev.height === 1 ? 1 : oddH ? (h - y) / prev.height : 0.5;
+      const wy1 = prev.height === 1 ? 0 : oddH ? h / prev.height : 0.5;
+      const wy2 = oddH ? (y + 1) / prev.height : 0;
       for (let x = 0; x < w; x++) {
         const x0 = x * 2;
         const x1 = Math.min(prev.width - 1, x0 + 1);
-        const i00 = (y0 * prev.width + x0) * 4;
-        const i10 = (y0 * prev.width + x1) * 4;
-        const i01 = (y1 * prev.width + x0) * 4;
-        const i11 = (y1 * prev.width + x1) * 4;
+        const x2 = Math.min(prev.width - 1, x0 + 2);
+        const oddW = prev.width > 1 && prev.width % 2 === 1;
+        const wx0 = prev.width === 1 ? 1 : oddW ? (w - x) / prev.width : 0.5;
+        const wx1 = prev.width === 1 ? 0 : oddW ? w / prev.width : 0.5;
+        const wx2 = oddW ? (x + 1) / prev.width : 0;
         const dst = (y * w + x) * 4;
-        for (let c = 0; c < 4; c++) {
-          next[dst + c] =
-            (prev.data[i00 + c]! +
-              prev.data[i10 + c]! +
-              prev.data[i01 + c]! +
-              prev.data[i11 + c]!) *
-            0.25;
+        const ys = [
+          [y0, wy0],
+          [y1, wy1],
+          [y2, wy2],
+        ] as const;
+        const xs = [
+          [x0, wx0],
+          [x1, wx1],
+          [x2, wx2],
+        ] as const;
+        for (const [ry, wy] of ys) {
+          if (wy === 0) continue;
+          for (const [rx, wx] of xs) {
+            if (wx === 0) continue;
+            const src = (ry * prev.width + rx) * 4;
+            const weight = wx * wy;
+            for (let c = 0; c < 4; c++) {
+              next[dst + c] = next[dst + c]! + prev.data[src + c]! * weight;
+            }
+          }
         }
       }
     }
@@ -138,7 +157,7 @@ export function renderRigRest(
   rig: Rig,
   pictures: ReadonlyMap<string, PixelPicture>,
 ): PixelPicture {
-  const moment = drawMovement(rig, [], 0);
+  const moment = drawMovement(rig, [], 0, undefined, undefined, true);
   if (!moment) throw new Error("Unable to compute rest moment for rig");
   const { width, height } = rig.variant.crop.output;
   const pyramids = new Map<string, MipLevel[]>();
@@ -182,9 +201,16 @@ export function renderRigRest(
       const [tx0, ty0] = texCoords[i0]!;
       const [tx1, ty1] = texCoords[i1]!;
       const [tx2, ty2] = texCoords[i2]!;
-      const texArea = edge(tx0, ty0, tx1, ty1, tx2, ty2);
-      const scale = texArea === 0 ? 1 : Math.sqrt(Math.abs(texArea / area));
-      const lod = Math.max(0, Math.log2(scale));
+      const dtxDx =
+        ((tx1 - tx0) * (c[1] - a[1]) - (tx2 - tx0) * (b[1] - a[1])) / area;
+      const dtxDy =
+        ((tx2 - tx0) * (b[0] - a[0]) - (tx1 - tx0) * (c[0] - a[0])) / area;
+      const dtyDx =
+        ((ty1 - ty0) * (c[1] - a[1]) - (ty2 - ty0) * (b[1] - a[1])) / area;
+      const dtyDy =
+        ((ty2 - ty0) * (b[0] - a[0]) - (ty1 - ty0) * (c[0] - a[0])) / area;
+      const rho = Math.max(Math.hypot(dtxDx, dtyDx), Math.hypot(dtxDy, dtyDy));
+      const lod = rho > 0 ? Math.max(0, Math.log2(rho)) : 0;
 
       const left = Math.max(0, Math.floor(Math.min(a[0], b[0], c[0])));
       const right = Math.min(width, Math.ceil(Math.max(a[0], b[0], c[0])));

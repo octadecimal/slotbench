@@ -174,14 +174,17 @@ export function weightSampler(
 
 /**
  * Weight a soft-joint part along its bone from the parent bone (0) to its own
- * bone (1), over a band proportional to the part's width at the joint.
+ * bone (1), over a band proportional to the contiguous cross-section width at
+ * or nearest the joint.
  */
 export function softJointSampler(
   shape: Silhouette,
   bone: Bone,
   parentId: string,
+  tipPoint: Point | undefined = bone.tip,
 ): (point: Point) => Weights {
-  const { joint, tip = joint } = bone;
+  const { joint } = bone;
+  const tip = tipPoint ?? joint;
   const dx = tip.x - joint.x;
   const dy = tip.y - joint.y;
   const length = Math.hypot(dx, dy);
@@ -190,28 +193,57 @@ export function softJointSampler(
   const uy = dy / length;
   const vx = -uy;
   const vy = ux;
+
+  // Connected component containing the pixel nearest the joint.
+  const seed = shape.closest(joint);
+  const { width: bw, height: bh } = shape.bounds;
+  const occupied = new Uint8Array(bw * bh);
+  for (const p of shape.pixels) occupied[p] = 1;
+  const visited = new Uint8Array(bw * bh);
+  const component: number[] = [seed];
+  visited[seed] = 1;
+  for (let k = 0; k < component.length; k++) {
+    const p = component[k]!;
+    const px = p % bw;
+    const py = Math.floor(p / bw);
+    for (let dy8 = -1; dy8 <= 1; dy8++) {
+      for (let dx8 = -1; dx8 <= 1; dx8++) {
+        if (!dx8 && !dy8) continue;
+        const nx = px + dx8;
+        const ny = py + dy8;
+        if (nx < 0 || nx >= bw || ny < 0 || ny >= bh) continue;
+        const ni = ny * bw + nx;
+        if (occupied[ni] && !visited[ni]) {
+          visited[ni] = 1;
+          component.push(ni);
+        }
+      }
+    }
+  }
+
+  const sp = shape.point(seed);
+  const seedS = (sp.x - joint.x) * ux + (sp.y - joint.y) * uy;
+  const seedW = (sp.x - joint.x) * vx + (sp.y - joint.y) * vy;
   const band = Math.max(2, length * 0.05);
-  let minW = Infinity;
-  let maxW = -Infinity;
-  let anyMinW = Infinity;
-  let anyMaxW = -Infinity;
-  for (const pixel of shape.pixels) {
+  const ws: number[] = [];
+  for (const pixel of component) {
     const p = shape.point(pixel);
     const px = p.x - joint.x;
     const py = p.y - joint.y;
     const s = px * ux + py * uy;
-    const w = px * vx + py * vy;
-    if (w < anyMinW) anyMinW = w;
-    if (w > anyMaxW) anyMaxW = w;
-    if (Math.abs(s) <= band) {
-      if (w < minW) minW = w;
-      if (w > maxW) maxW = w;
+    if (Math.abs(s - seedS) <= band) {
+      ws.push(px * vx + py * vy);
     }
   }
-  const width = Math.max(
-    1,
-    Number.isFinite(minW) ? maxW - minW : anyMaxW - anyMinW,
-  );
+  ws.sort((a, b) => a - b);
+  // Find contiguous interval in `w` containing `seedW` (splitting across concavities).
+  let idx = ws.findIndex((w) => w >= seedW);
+  if (idx < 0) idx = ws.length - 1;
+  let lo = idx;
+  while (lo > 0 && ws[lo]! - ws[lo - 1]! <= 1.5) lo--;
+  let hi = idx;
+  while (hi + 1 < ws.length && ws[hi + 1]! - ws[hi]! <= 1.5) hi++;
+  const width = Math.max(1, ws.length > 0 ? ws[hi]! - ws[lo]! + 1 : 1);
   const from = -0.4 * width;
   const to = 0.6 * width;
   const span = to - from;

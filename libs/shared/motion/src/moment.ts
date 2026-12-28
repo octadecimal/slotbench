@@ -438,6 +438,7 @@ export function drawMovement(
   time: number,
   position?: ReelPosition,
   subjectBones?: ReadonlySet<string>,
+  includeInactiveSymbol = false,
 ): MovementMoment | undefined {
   const bones = boneOrder(rig.bones);
   if (
@@ -453,24 +454,27 @@ export function drawMovement(
       movementKey(entry) === key && validTracks(entry.clip, allowedBones),
   );
   const pose = blendedPose(candidates, time);
-  if (!pose && rig.target.kind === "symbol") return;
-  const place: Matrix = rig.stance
-    ? {
+  if (!pose && !includeInactiveSymbol && rig.target.kind === "symbol") return;
+  const whole = transform(pose?.whole ?? rest, rig.variant.pivot);
+  const root = rig.stance
+    ? compose(whole, {
         a: rig.stance.scale,
         b: 0,
         c: 0,
         d: rig.stance.scale,
         tx: rig.stance.offset.x,
         ty: rig.stance.offset.y,
-      }
-    : { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
-  const whole = transform(pose?.whole ?? rest, rig.variant.pivot);
+      })
+    : whole;
   const stanceTurns = rig.stance?.turns;
   const matrices = new Map<string, Matrix>();
   for (const bone of bones) {
     const parent =
-      bone.parentId === undefined ? undefined : matrices.get(bone.parentId)!;
-    const stanceTurn = stanceTurns?.[bone.id] ?? 0;
+      bone.parentId === undefined ? root : matrices.get(bone.parentId)!;
+    const stanceTurn =
+      stanceTurns && Object.hasOwn(stanceTurns, bone.id)
+        ? stanceTurns[bone.id]!
+        : 0;
     const clipTransform = transform(
       pose?.bones.get(bone.id) ?? rest,
       bone.joint,
@@ -482,12 +486,7 @@ export function drawMovement(
             transform([0, 0, stanceTurn, 1, 1], bone.joint),
           )
         : clipTransform;
-    matrices.set(bone.id, parent ? compose(parent, local) : local);
-  }
-  const worldPlace = compose(whole, place);
-  const worldMatrices = new Map<string, Matrix>();
-  for (const [id, boneMatrix] of matrices) {
-    worldMatrices.set(id, compose(worldPlace, boneMatrix));
+    matrices.set(bone.id, compose(parent, local));
   }
 
   const parts: MovementMoment["parts"] = [];
@@ -505,7 +504,7 @@ export function drawMovement(
       let dx = 0;
       let dy = 0;
       for (const [boneId, weight] of weights) {
-        const matrix = worldMatrices.get(boneId);
+        const matrix = matrices.get(boneId);
         if (!matrix) return undefined;
         dx += ((matrix.a - 1) * x + matrix.c * y + matrix.tx) * weight;
         dy += (matrix.b * x + (matrix.d - 1) * y + matrix.ty) * weight;

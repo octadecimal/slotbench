@@ -124,10 +124,33 @@ test("the demo opens and its slider redraws both rigs", async ({ page }) => {
 test("player rest drawing of a stance rig agrees with renderRigRest within the two-drawings limit", async ({
   page,
 }) => {
-  const { meanAll, clearMaxInterior, clearMeanAll } = await page.evaluate(() =>
+  const { frog60, raccoon60, frogLarge } = await page.evaluate(() =>
     window.motionProbe.restDrawingAgreement(),
   );
-  expect(meanAll).toBeLessThanOrEqual(1);
-  expect(clearMaxInterior).toBeLessThanOrEqual(8);
-  expect(clearMeanAll).toBeLessThanOrEqual(1);
+  for (const [label, res] of [
+    ["frog60", frog60],
+    ["raccoon60", raccoon60],
+    ["frogLarge", frogLarge],
+  ] as const) {
+    expect(res.qualifiedPixels, label).toBeGreaterThan(
+      res.visiblePixels * 0.65,
+    );
+    expect(
+      res.maxInterior,
+      `${label} ${JSON.stringify(res.maxAt)}`,
+    ).toBeLessThanOrEqual(24);
+    expect(res.meanAll, label).toBeLessThanOrEqual(1);
+  }
+});
+
+test("stance packed atlases isolate contrasting neighbors at low scales", async ({
+  page,
+}) => {
+  const results = await page.evaluate(() =>
+    window.motionProbe.packedNeighborLeakage(),
+  );
+  for (const r of results) {
+    expect(r.maxBluePixi, `scale ${r.scale}`).toBe(0);
+    expect(r.maxBlueRest, `scale ${r.scale}`).toBe(0);
+  }
 });

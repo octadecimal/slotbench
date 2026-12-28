@@ -41,8 +41,8 @@ const part = z.strictObject({
   region: Region,
   packed: packed.optional(),
   effects: z.strictObject({ shadow: Id, glow: Id }).optional(),
-  /** When true, weights blend smoothly from parent bone to own bone across the joint. */
-  softJoint: z.literal(true).optional(),
+  /** Bone ID whose soft-joint weight band this part uses (blending from its parent bone). */
+  softJoint: Id.optional(),
   mesh: z.strictObject({
     /** `[x, y, weights]` in element output pixels, or cutting-picture pixels when `stance` is set. */
     vertices: z.array(vertex).min(3),

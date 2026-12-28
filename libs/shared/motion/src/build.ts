@@ -207,30 +207,32 @@ export function placeJoints(input: RigPictureInput): Bone[] {
   return jointsFor(createParts(input, input.stance?.size ?? output));
 }
 
-function pack(cuts: NonNullable<RigPictureInput["cuts"]>) {
+function pack(cuts: NonNullable<RigPictureInput["cuts"]>, margin = 1) {
+  const step = margin * 2;
   let width = 0;
   let height = 0;
   const area = cuts.parts.reduce(
-    (sum, { region: { width, height } }) => sum + (width + 2) * (height + 2),
+    (sum, { region: { width, height } }) =>
+      sum + (width + step) * (height + step),
     0,
   );
   const rowWidth = Math.max(
     Math.ceil(Math.sqrt(area)),
-    ...cuts.parts.map(({ region }) => region.width + 2),
+    ...cuts.parts.map(({ region }) => region.width + step),
   );
   let x = 0,
     y = 0,
     rowHeight = 0;
   const regions = cuts.parts.map(
     ({ region: { width: w, height: h } }): Region => {
-      if (x + w + 2 > rowWidth) {
+      if (x + w + step > rowWidth) {
         x = 0;
         y += rowHeight;
         rowHeight = 0;
       }
-      const region = { x: x + 1, y: y + 1, width: w, height: h };
-      rowHeight = Math.max(rowHeight, h + 2);
-      x += w + 2;
+      const region = { x: x + margin, y: y + margin, width: w, height: h };
+      rowHeight = Math.max(rowHeight, h + step);
+      x += w + step;
       width = Math.max(width, x);
       height = y + rowHeight;
       return region;
@@ -267,6 +269,11 @@ function pack(cuts: NonNullable<RigPictureInput["cuts"]>) {
 export function buildRig(input: RigBuildInput): RigBuild {
   const variant = VariantRef.parse(input.variant);
   const target = RigTarget.parse(input.target);
+  if (input.stance) {
+    if (!input.cuts) throw new Error("Stance requires cut parts");
+    if (input.cuts.pictureId === variant.id)
+      throw new Error("Stance packed picture ID must differ from variant ID");
+  }
   const parts = createParts(input, input.stance?.size ?? variant.crop.output);
   if (new Set(parts.map(({ id }) => id)).size !== parts.length)
     throw new Error("Duplicate cut part ID");
@@ -313,23 +320,75 @@ export function buildRig(input: RigBuildInput): RigBuild {
     return tip ? { ...bone, tip } : bone;
   });
   const fittedById = new Map(fitted.map((bone) => [bone.id, bone]));
-  const packed = input.cuts && pack(input.cuts);
+  const softTips = new Map<string, Point>();
+  for (const [index, part] of parts.entries()) {
+    if (!part.softJoint) continue;
+    const bone = fittedById.get(eligibility[index]![0]!.id)!;
+    if (bone.tip) {
+      softTips.set(bone.id, bone.tip);
+      continue;
+    }
+    const children = fitted.filter(({ parentId }) => parentId === bone.id);
+    if (children.length !== 1) {
+      throw new Error(
+        "Soft joint bone needs a tip or a single child bone: " + bone.id,
+      );
+    }
+    softTips.set(bone.id, children[0]!.joint);
+  }
+  const margin = input.stance
+    ? input.stance.scale < 1
+      ? Math.max(2, Math.ceil(4 / input.stance.scale))
+      : 2
+    : 1;
+  const packed = input.cuts && pack(input.cuts, margin);
+  const rigidMeshes = parts.map(({ region, silhouette, coverage }, index) => {
+    const eligible = eligibility[index]!.map(({ id }) => fittedById.get(id)!);
+    return {
+      shape: coverage,
+      region,
+      joints: eligible.flatMap(({ joint, tip }) =>
+        tip ? [joint, tip] : [joint],
+      ),
+      weightAt: weightSampler(silhouette, fitted, eligible),
+    };
+  });
+  const hasSoft = parts.some((p) => p.softJoint);
+  const hasRigid = parts.some((p) => !p.softJoint);
   const meshes = parts.map(
     ({ region, silhouette, coverage, softJoint }, index) => {
       const eligible = eligibility[index]!.map(({ id }) => fittedById.get(id)!);
+      if (!softJoint) return rigidMeshes[index]!;
+      const bone = eligible[0]!;
+      const tip = softTips.get(bone.id)!;
       return {
         shape: coverage,
         region,
-        joints: eligible.flatMap(({ joint, tip }) =>
-          tip ? [joint, tip] : [joint],
-        ),
-        weightAt: softJoint
-          ? softJointSampler(silhouette, eligible[0]!, eligible[0]!.parentId!)
-          : weightSampler(silhouette, fitted, eligible),
+        joints: [bone.joint, tip],
+        weightAt: softJointSampler(silhouette, bone, bone.parentId!, tip),
       };
     },
   );
-  const shapes = meshShapes(meshes, 220);
+  let shapes: ReturnType<typeof meshShapes>;
+  if (hasSoft && hasRigid) {
+    const baseline = meshShapes(rigidMeshes, 220);
+    let rigidPoints = 0;
+    const softIndices: number[] = [];
+    for (let i = 0; i < parts.length; i++) {
+      if (parts[i]!.softJoint) softIndices.push(i);
+      else rigidPoints += baseline[i]!.points.length;
+    }
+    const softShapes = meshShapes(
+      softIndices.map((i) => meshes[i]!),
+      220 - rigidPoints,
+    );
+    shapes = baseline.slice();
+    softIndices.forEach((partIdx, sIdx) => {
+      shapes[partIdx] = softShapes[sIdx]!;
+    });
+  } else {
+    shapes = meshShapes(meshes, 220);
+  }
   const rigParts = parts.map(({ id, region, softJoint }, index): Part => {
     const { points, indices } = shapes[index]!;
     const weights = meshes[index]!.weightAt;
@@ -345,7 +404,7 @@ export function buildRig(input: RigBuildInput): RigBuild {
         packed: { size: packed.size, region: packed.regions[index]! },
       }),
       ...(input.cuts?.effects && { effects: input.cuts.effects }),
-      ...(softJoint && { softJoint: true as const }),
+      ...(softJoint && { softJoint: eligibility[index]![0]!.id }),
       mesh: {
         indices,
         vertices: placed.map((point) => [point.x, point.y, weights(point)]),
@@ -406,24 +465,28 @@ export function refitRig(
     parts: input.cuts.parts.map((part) => {
       const old = previous.parts.find(({ id }) => id === part.id);
       if (!old) return part;
-      const softJoint = part.softJoint ?? old.softJoint;
+      const softJoint = part.softJoint ?? old.softJoint !== undefined;
       if (part.boneIds) {
         return softJoint ? { ...part, softJoint } : part;
+      }
+      if (old.softJoint !== undefined) {
+        return {
+          ...part,
+          boneIds: [old.softJoint],
+          softJoint,
+        };
       }
       const used = new Set(
         old.mesh.vertices.flatMap(([, , weights]) => weights.map(([id]) => id)),
       );
-      const boneIds = softJoint
-        ? (() => {
-            const child = bones.find(
-              ({ id, parentId }) =>
-                used.has(id) && parentId !== undefined && used.has(parentId),
-            );
-            return child
-              ? [child.id]
-              : bones.filter(({ id }) => used.has(id)).map(({ id }) => id);
-          })()
-        : bones.filter(({ id }) => used.has(id)).map(({ id }) => id);
+      const boneIds = bones
+        .filter(({ id }) => used.has(id))
+        .map(({ id }) => id);
+      if (softJoint && boneIds.length !== 1) {
+        throw new Error(
+          "Soft joint requires a single bone with a parent: " + part.id,
+        );
+      }
       return {
         ...part,
         boneIds,
