@@ -137,6 +137,12 @@ it("makes a deterministic game and refuses an unowned file before replacing it",
   const root = await mkdtemp(join(tmpdir(), "make-game-"));
   try {
     const list = await pictures(root);
+    list.landscape.safeArea = {
+      x: 10.25,
+      y: 9.25,
+      width: 780.5,
+      height: 430.5,
+    };
     await writeFile(join(root, "pictures.json"), JSON.stringify(list));
     const target = join(root, "game");
     await makeGame(root, target);
@@ -151,6 +157,12 @@ it("makes a deterministic game and refuses an unowned file before replacing it",
       );
     const initialFiles = await snapshot();
     const scene = BuiltScene.parse(JSON.parse(first));
+    expect(scene.layouts.landscape.safeArea).toEqual({
+      x: 11,
+      y: 10,
+      width: 779,
+      height: 429,
+    });
     expect(sceneWarnings(scene)).toEqual([]);
     expect(scene.grid.opening).toEqual({
       x: 150,
@@ -536,7 +548,7 @@ it.each([
   ["outside the list", /landscape\/logo\/picture.*\.\./s],
   ["symbol missing", /symbols\/low-1\/picture.*missing\.png/s],
   ["safe area", /landscape\/reels\/opening.*20px.*limit 0px/],
-  ["centers", /landscape\/reels\/cells.*5px.*limit 2px/],
+  ["centers", /landscape\/reels\/cells.*2\.5px.*limit 2px/],
   ["front piece", /landscape\/pieces\/in-way.*limit 0/],
   ["controls", /landscape\/controls\/spin-button.*more CSS px/],
   ["frame mismatch", /landscape\/reels\/frame.*beyond 2px/],
@@ -563,7 +575,7 @@ it.each([
       list.symbols["low-1"].picture = "missing.png";
     if (fault === "safe area")
       land.safeArea = { x: 0, y: 120, width: 800, height: 330 };
-    if (fault === "centers") land.reels.cells.x += 5;
+    if (fault === "centers") land.reels.cells.x += 2.5;
     if (fault === "front piece")
       land.pieces.push({
         id: "in-way",
@@ -991,6 +1003,70 @@ it("retries a busy rename when installing the new folder", async () => {
   }
 });
 
+it("restores Sample Six when any of its eight output renames fail", async () => {
+  const actual = await vi.importActual<typeof FsPromises>("node:fs/promises");
+  const root = await mkdtemp(join(tmpdir(), "sample-rename-"));
+  const target = join(root, "sample-six");
+  const files = [
+    "assets/test.png",
+    "scene/scene.json",
+    "game.json",
+    "made.json",
+  ];
+  const inventory = JSON.stringify({ files });
+  const put = async (folder: string, contents: string) => {
+    await mkdir(join(folder, "assets"), { recursive: true });
+    await mkdir(join(folder, "scene"), { recursive: true });
+    for (const file of files)
+      await writeFile(
+        join(folder, file),
+        file === "made.json" ? inventory : contents,
+      );
+  };
+  try {
+    await put(target, "old");
+    await mkdir(join(target, "math"));
+    await writeFile(join(target, "math", "facts.json"), "kept");
+    const snapshot = async () =>
+      Promise.all(
+        (await filesIn(target)).map(async (file) => [
+          file,
+          await readFile(join(target, file), "utf8"),
+        ]),
+      );
+    const before = await snapshot();
+    for (let failed = 1; failed <= 8; failed++) {
+      let calls = 0;
+      vi.mocked(rename).mockImplementation(async (from, to) => {
+        if (++calls === failed) throw new Error(`rename ${failed} failed`);
+        await actual.rename(from, to);
+      });
+      await expect(
+        replaceTarget(target, target, (staged) => put(staged, "new")),
+      ).rejects.toThrow(`rename ${failed} failed`);
+      expect(await snapshot()).toEqual(before);
+      expect(await readdir(root)).toEqual(["sample-six"]);
+    }
+  } finally {
+    vi.mocked(rename).mockImplementation(actual.rename);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("names the unexpected output in the Sample Six inventory", async () => {
+  const target = await mkdtemp(join(tmpdir(), "sample-inventory-"));
+  try {
+    await writeFile(join(target, "made.json"), '{"files":["math/facts.json"]}');
+    const stage = vi.fn();
+    await expect(replaceTarget(target, target, stage)).rejects.toThrow(
+      /made\.json.*math\/facts\.json/,
+    );
+    expect(stage).not.toHaveBeenCalled();
+  } finally {
+    await rm(target, { recursive: true, force: true });
+  }
+});
+
 it("refuses wide readouts and separates the upright controls from each other and piece shadows", async () => {
   const pocket = BuiltScene.parse(
     JSON.parse(
@@ -1243,7 +1319,7 @@ it("protects Sample Six library files and rejects invented ownership in every ta
       '{"files":["game.json","made.json","math/keep"]}',
     );
     await expect(replaceTarget(target, target, stage)).rejects.toThrow(
-      "Sample Six made.json names a file outside its generated output.",
+      "Sample Six made.json names a file outside its generated output: math/keep",
     );
     await rm(join(root, ".git"), { recursive: true });
     await mkdir(scratch);

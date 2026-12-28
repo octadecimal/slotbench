@@ -97,12 +97,12 @@ export async function replaceTarget(
           JSON.parse(await readFile(join(target, "made.json"), "utf8")),
         ).files
       : [];
-    if (
-      inSample &&
-      files.some((file) => !roots.includes(file.split("/")[0]!))
-    ) {
+    const unwanted = inSample
+      ? files.find((file) => !roots.includes(file.split("/")[0]!))
+      : undefined;
+    if (unwanted) {
       throw new Error(
-        "Sample Six made.json names a file outside its generated output.",
+        `Sample Six made.json names a file outside its generated output: ${unwanted}`,
       );
     }
     const actual = inSample
