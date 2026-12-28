@@ -50,7 +50,8 @@ function player(box, name, tick, update) {
   const button = required(caption.querySelector("button"));
   let visible = false;
   let playing = false;
-  let wanted = !motion.matches;
+  let reduced = motion.matches;
+  let wanted = !reduced;
   let explicitlyPaused = false;
   let interactiveUntil = 0;
   let frame = 0;
@@ -74,9 +75,10 @@ function player(box, name, tick, update) {
 
   /** @param {number} now */
   function loop(now) {
-    tick(Math.min(0.05, Math.max(0, (now - last) / 1000)));
-    last = now;
     frame = requestAnimationFrame(loop);
+    const delta = Math.min(0.05, Math.max(0, (now - last) / 1000));
+    last = now;
+    tick(delta);
     if (!wanted && now >= interactiveUntil) sync();
   }
 
@@ -88,10 +90,19 @@ function player(box, name, tick, update) {
     { threshold: 0.3 },
   ).observe(view);
   document.addEventListener("visibilitychange", sync);
-  motion.addEventListener("change", () => {
-    wanted = !motion.matches && !explicitlyPaused;
-    interactiveUntil = 0;
+  function syncMotion() {
+    if (reduced !== motion.matches) {
+      reduced = motion.matches;
+      wanted = !reduced && !explicitlyPaused;
+      interactiveUntil = 0;
+    }
     sync();
+  }
+  motion.addEventListener("change", syncMotion);
+  addEventListener("pageshow", (event) => {
+    if (!event.persisted) return;
+    last = performance.now();
+    syncMotion();
   });
   button.addEventListener("click", () => {
     wanted = !playing;
@@ -103,9 +114,16 @@ function player(box, name, tick, update) {
   button.hidden = false;
   sync();
   return {
-    /** @param {number} milliseconds */
-    interact(milliseconds) {
+    get autoplay() {
+      return wanted;
+    },
+    interact(milliseconds = Infinity) {
       interactiveUntil = performance.now() + milliseconds;
+      sync();
+    },
+    endInteraction() {
+      if (!interactiveUntil) return;
+      interactiveUntil = 0;
       sync();
     },
   };
@@ -129,7 +147,7 @@ function fitCanvas(canvas, draw, separator = 0) {
     canvas.width = size.w * scale;
     canvas.height = size.h * scale;
     context.setTransform(scale, 0, 0, scale, 0, 0);
-    if (!document.hidden) draw();
+    draw();
   }).observe(canvas);
   return size;
 }
@@ -222,11 +240,13 @@ function hills(box) {
     c.stroke();
     c.fillStyle = color;
     c.beginPath();
-    c.roundRect(-9, -25, 18, 19, 5);
+    if (typeof c.roundRect === "function") c.roundRect(-9, -25, 18, 19, 5);
+    else c.rect(-9, -25, 18, 19);
     c.fill();
     c.fillStyle = "#fff4e6";
     c.beginPath();
-    c.roundRect(-6.5, -17, 13, 6.5, 1.5);
+    if (typeof c.roundRect === "function") c.roundRect(-6.5, -17, 13, 6.5, 1.5);
+    else c.rect(-6.5, -17, 13, 6.5);
     c.fill();
     ["#e8505b", "#e6a817", "#3f7fd0"].forEach((f, i) => {
       c.fillStyle = f;
@@ -403,7 +423,7 @@ function hills(box) {
   function moveGoal(x) {
     goal = clamp(x, 0.06, 0.94);
     visitorTime = 5;
-    if (motion.matches) {
+    if (motion.matches && !playback.autoplay) {
       mountain = goal;
       for (let i = 0; i < 9; i++) breed();
       generationTime = 1;
@@ -421,11 +441,48 @@ function hills(box) {
       );
   }
 
-  canvas.addEventListener("pointermove", (event) => {
-    if (!motion.matches) point(event);
+  /** @type {{ id: number, x: number, y: number, sideways: boolean } | undefined} */
+  let touch;
+  canvas.addEventListener("pointerdown", (event) => {
+    if (event.pointerType === "mouse") {
+      if (event.button === 0) point(event);
+    } else if (!touch) {
+      touch = {
+        id: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        sideways: false,
+      };
+    }
   });
-  canvas.addEventListener("pointerdown", point);
+  canvas.addEventListener("pointermove", (event) => {
+    if (event.pointerType === "mouse") {
+      if (playback.autoplay) point(event);
+      return;
+    }
+    if (touch?.id !== event.pointerId) return;
+    const dx = Math.abs(event.clientX - touch.x);
+    const dy = Math.abs(event.clientY - touch.y);
+    if (!touch.sideways && dy > 8 && dy > dx) {
+      touch = undefined;
+      return;
+    }
+    if (touch.sideways || dx > 8) {
+      touch.sideways = true;
+      point(event);
+    }
+  });
+  canvas.addEventListener("pointerup", (event) => {
+    if (touch?.id !== event.pointerId) return;
+    if (touch.sideways || Math.abs(event.clientY - touch.y) <= 8) point(event);
+    touch = undefined;
+  });
+  canvas.addEventListener("pointercancel", (event) => {
+    if (touch?.id === event.pointerId) touch = undefined;
+  });
   canvas.addEventListener("keydown", (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+      return;
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
     moveGoal(goal + (event.key === "ArrowLeft" ? -0.12 : 0.12));
@@ -580,13 +637,9 @@ function pets(box) {
   /** @param {boolean} active */
   function updateAnimations(active) {
     playing = active;
-    if (motion.matches) {
+    if (!active || motion.matches) {
       finishPick?.();
       clearTransitions();
-    }
-    for (const animation of transitions) {
-      if (active && animation.playState === "paused") animation.play();
-      if (!active && animation.playState === "running") animation.pause();
     }
   }
 
@@ -651,7 +704,10 @@ function pets(box) {
     elapsed = 0;
     clearTransitions();
 
+    let settled = false;
     function finish() {
+      if (settled) return;
+      settled = true;
       const keepFocus = litter.contains(document.activeElement);
       const origin = selected.getBoundingClientRect();
       finishPick = undefined;
@@ -737,7 +793,7 @@ function pets(box) {
         visitorPicking ||
         hovering ||
         finishPick ||
-        litter.contains(document.activeElement)
+        litter.querySelector(":focus-visible")
       )
         return;
       elapsed += delta;
@@ -957,6 +1013,7 @@ function race(box) {
       step();
     }
     flush();
+    if (finished()) playback.endInteraction();
   });
   if (motion.matches) finishInPlace();
 
@@ -968,9 +1025,9 @@ function race(box) {
   });
   function restart() {
     begin();
-    if (motion.matches) finishInPlace();
+    if (motion.matches && !playback.autoplay) finishInPlace();
     else {
-      playback.interact(60_000);
+      playback.interact();
       flush();
     }
   }
@@ -997,11 +1054,13 @@ function timer(box) {
     };
   });
   let spent = 0;
+  let started = false;
   /** @type {number | undefined} */
   let since;
   let interval = 0;
   let seen = false;
-  let wanted = !motion.matches;
+  let reduced = motion.matches;
+  let wanted = !reduced;
   let explicitlyPaused = false;
 
   function passed() {
@@ -1020,12 +1079,14 @@ function timer(box) {
   }
 
   function draw() {
+    if (document.hidden || button.hidden) return;
     const elapsed = passed();
+    const still = reduced && !started;
     for (const { row, total, bar, time } of rows) {
       const done = elapsed >= total;
       row.classList.toggle("done", done);
-      bar.style.transform = `scaleX(${Math.min(1, elapsed / total)})`;
-      time.textContent = done ? "Done" : format(elapsed);
+      bar.style.transform = `scaleX(${still ? total / 200 : Math.min(1, elapsed / total)})`;
+      time.textContent = done ? "Done" : format(still ? total : elapsed);
     }
     if (elapsed >= 200) {
       stop();
@@ -1036,27 +1097,36 @@ function timer(box) {
   }
 
   function sync() {
-    if (spent >= 200) return;
-    if (seen && wanted && since === undefined) {
+    if (button.hidden) return;
+    if (seen && wanted && since === undefined && spent < 200) {
+      started = true;
       since = Date.now();
       interval = window.setInterval(draw, 100);
-      draw();
     } else if (!wanted && since !== undefined) {
       stop();
-      draw();
     }
-    labelPlayback(button, "timer", since !== undefined);
+    draw();
+    if (!document.hidden) labelPlayback(button, "timer", since !== undefined);
   }
 
   button.addEventListener("click", () => {
-    wanted = !wanted;
+    wanted = since === undefined;
     explicitlyPaused = !wanted;
     if (wanted && !seen) view.scrollIntoView({ block: "center" });
     sync();
   });
-  motion.addEventListener("change", () => {
-    wanted = !motion.matches && !explicitlyPaused;
+  function syncMotion() {
+    if (reduced !== motion.matches) {
+      reduced = motion.matches;
+      wanted = !reduced && !explicitlyPaused;
+    }
     sync();
+  }
+  motion.addEventListener("change", syncMotion);
+  addEventListener("pageshow", (event) => {
+    if (!event.persisted) return;
+    firstView();
+    syncMotion();
   });
   let inView = false;
   function firstView() {
@@ -1067,14 +1137,13 @@ function timer(box) {
   }
   document.addEventListener("visibilitychange", () => {
     firstView();
-    if (!document.hidden && since !== undefined) draw();
+    sync();
   });
   const observer = new IntersectionObserver((entries) => {
     inView = entries.at(-1)?.isIntersecting ?? false;
     firstView();
   });
   observer.observe(view);
-  if (!motion.matches) draw();
   button.hidden = false;
   sync();
 }

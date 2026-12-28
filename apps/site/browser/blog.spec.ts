@@ -372,7 +372,10 @@ test.describe("breeding figures", () => {
     await canvas.click({ position: { x: 140, y: 100 } });
     expect(await lamp()).toBeLessThan(0.3);
     const previous = await lamp();
+    await canvas.press("Shift+ArrowRight");
+    expect(await lamp()).toBe(previous);
     await canvas.press("ArrowRight");
+    await expect(canvas).toHaveCSS("outline-offset", "-4px");
     expect(await lamp()).toBeCloseTo(previous + 0.12, 2);
   });
 
@@ -480,4 +483,144 @@ test("the breeding figures reserve their height before their script loads", asyn
   } finally {
     load.resolve();
   }
+});
+
+test.describe("breeding playback regressions", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.clock.install();
+    await page.addInitScript(() => {
+      let seed = 1943;
+      Math.random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32);
+    });
+  });
+
+  test("draws still hills when opened in a hidden tab", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.addInitScript(() => Object.defineProperty(document, "hidden", { configurable: true, value: true }));
+    await page.goto(breed);
+    const canvas = page.locator("#hills canvas");
+    await expect.poll(() => canvas.evaluate((node: HTMLCanvasElement) => node.getContext("2d")?.getImageData(1, 1, 1, 1).data[3])).toBe(255);
+  });
+
+  test("older canvas implementations draw the hills without rounded rectangles", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.addInitScript(() => Reflect.deleteProperty(CanvasRenderingContext2D.prototype, "roundRect"));
+    await page.goto(breed);
+    await expect(page.locator("#race .pause")).toBeVisible();
+  });
+
+  test("hover cannot restart paused hills", async ({ page }) => {
+    await page.goto(breed);
+    const hills = page.locator("#hills");
+    const canvas = hills.locator("canvas");
+    await canvas.scrollIntoViewIfNeeded();
+    await hills.getByRole("button", { name: "Pause the hills" }).press("Enter");
+    const initial = await hills.locator("[data-gen]").textContent();
+    await point(page, canvas, 0.3, 0.5);
+    await page.clock.runFor(1200);
+    await expect(hills.locator("[data-gen]")).toHaveText(initial ?? "");
+  });
+
+  test("a canceled touch scroll leaves the hills alone, and a tap moves them", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto(breed);
+    const hills = page.locator("#hills");
+    await hills.locator("canvas").evaluate((canvas) => {
+      const rect = canvas.getBoundingClientRect();
+      const touch = { pointerType: "touch", pointerId: 1, clientX: rect.left + 120 };
+      canvas.dispatchEvent(new PointerEvent("pointerdown", { ...touch, clientY: 100 }));
+      canvas.dispatchEvent(new PointerEvent("pointermove", { ...touch, clientY: 160 }));
+      canvas.dispatchEvent(new PointerEvent("pointercancel", touch));
+    });
+    await expect(hills.locator("[data-gen]")).toHaveText("Generation 0");
+    const canvas = hills.locator("canvas");
+    await canvas.dispatchEvent("pointerdown", { pointerType: "touch", pointerId: 2, clientY: 100 });
+    await canvas.dispatchEvent("pointerup", { pointerType: "touch", pointerId: 2, clientY: 100 });
+    await expect(hills.locator("[data-gen]")).not.toHaveText("Generation 0");
+  });
+
+  test("mouse reset restarts pet breeding without moving the mouse into the litter", async ({ page }) => {
+    await page.goto(breed);
+    const pets = page.locator("#pets");
+    await pets.locator(".view").scrollIntoViewIfNeeded();
+    await pets.getByRole("button", { name: /^Machine 3:/ }).click();
+    await expect(pets.getByRole("button", { name: "Your favorite, kept" })).toBeVisible();
+    await pets.getByRole("button", { name: "Start over" }).click();
+    await page.mouse.move(1, 1);
+    await page.clock.runFor(2400);
+    await expect(pets.locator("[data-gen]")).toHaveText("Generation 1");
+  });
+
+  test("pausing during a pet pick completes the generation and leaves it usable", async ({ page }) => {
+    await page.goto(breed);
+    const pets = page.locator("#pets");
+    await pets.locator(".view").scrollIntoViewIfNeeded();
+    await expect(pets.getByRole("button", { name: "Pause the pets" })).toBeVisible();
+    await pets.evaluate((figure) => {
+      figure.querySelector<HTMLButtonElement>(".litter button")?.click();
+      figure.querySelector<HTMLButtonElement>(".pause")?.click();
+    });
+    await expect(pets.locator("[data-gen]")).toHaveText("Generation 1");
+    await pets.getByRole("button", { name: "Your favorite, kept" }).press("Enter");
+    await expect(pets.locator("[data-gen]")).toHaveText("Generation 2");
+  });
+
+  test("pressing Play before first seeing the timer starts it", async ({ page }) => {
+    await page.goto(breed);
+    const wait = page.locator("#wait");
+    await wait.getByRole("button", { name: "Play the timer" }).evaluate((button: HTMLButtonElement) => button.click());
+    await wait.locator(".view").scrollIntoViewIfNeeded();
+    await expect(wait.getByRole("button", { name: "Pause the timer" })).toBeVisible();
+  });
+
+  test("reduced motion restores the picture before the timer has been seen", async ({ page }) => {
+    await page.goto(breed);
+    const wait = page.locator("#wait");
+    await expect(wait.locator(".row span")).toHaveText(["0:00", "0:00"]);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(wait.locator(".row span")).toHaveText(["3:20", "0:11"]);
+    await wait.getByRole("button", { name: "Play the timer" }).evaluate((button: HTMLButtonElement) => button.click());
+    await expect(wait.getByRole("button", { name: "Pause the timer" })).toBeVisible();
+
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    const before = await wait.locator(".row span").allTextContents();
+    await page.clock.fastForward(12_000);
+    await expect(wait.locator(".row span")).toHaveText(before);
+    await page.evaluate(() => {
+      Reflect.deleteProperty(document, "hidden");
+      dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    });
+    await expect(wait.locator(".now span")).toHaveText("Done");
+  });
+
+  test("reduced motion allows an animated race after explicitly pressing Play", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto(breed);
+    const race = page.locator("#race");
+    await race.locator(".view").scrollIntoViewIfNeeded();
+    await race.getByRole("button", { name: "Play the race" }).press("Enter");
+    await race.getByRole("button", { name: "Another $100" }).press("Enter");
+    await expect(race.locator("[data-cash]")).toHaveText(["$100", "$100"]);
+    await page.clock.runFor(1500);
+    await expect(race.locator(".before [data-cash]")).not.toHaveText("$100");
+  });
+
+  test("another $100 while paused runs exactly one race", async ({ page }) => {
+    await page.goto(breed);
+    const race = page.locator("#race");
+    await race.locator(".view").scrollIntoViewIfNeeded();
+    await race.getByRole("button", { name: "Pause the race" }).press("Enter");
+    await race.getByRole("button", { name: "Another $100" }).press("Enter");
+    await point(page, race.locator(".view"), 0.5, 0.3);
+    await page.clock.runFor(4200);
+    const results = race.locator("[data-note]");
+    await expect(results).toHaveText([/gone after/, /(?:gone|left) after/]);
+    const completed = await results.allTextContents();
+    await page.clock.runFor(3200);
+    await expect(race.getByRole("button", { name: "Play the race" })).toBeVisible();
+    await expect(results).toHaveText(completed);
+  });
 });
