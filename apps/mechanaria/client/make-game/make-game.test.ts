@@ -176,6 +176,81 @@ it("refuses a second frame with different open pixels and names their place", as
   }
 });
 
+it.each([
+  ["closes a faint pixel in the hole", 300, 100, 1, 255, false],
+  ["opens a faint pixel beside the hole", 330, 100, 255, 1, false],
+  ["adds an ornament outside the board", 0, 0, 0, 255, true],
+] as const)(
+  "checks a second frame that %s",
+  async (_name, x, y, first, second, allowed) => {
+    const root = await mkdtemp(join(tmpdir(), "second-frame-"));
+    try {
+      await samplePictures(root);
+      const {
+        data,
+        info: { width, height },
+      } = await sharp(join(root, "frame.png"))
+        .ensureAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      const edge = allowed ? 6 : 1;
+      const writeAlpha = async (file: string, value: number) => {
+        for (let row = y; row < y + edge; row++) {
+          for (let col = x; col < x + edge; col++)
+            data[(row * width + col) * 4 + 3] = value;
+        }
+        await sharp(data, { raw: { width, height, channels: 4 } })
+          .png()
+          .toFile(join(root, file));
+      };
+      await writeAlpha("frame.png", first);
+      await writeAlpha("frame-evening.png", second);
+      const made = makeGame(root, join(root, "game"));
+      if (allowed) await made;
+      else
+        await expect(made).rejects.toThrow(
+          /landscape\/reels\/frame\/secondPicture.*frame-evening\.png.*opening/s,
+        );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+it("refuses a second front piece picture that covers the opening", async () => {
+  const root = await mkdtemp(join(tmpdir(), "second-piece-"));
+  try {
+    const list = await pictures(root);
+    const { x, y, width, height } = list.landscape.reels.frame;
+    for (const [name, color] of [
+      ["blank.png", "#ffffff00"],
+      ["solid.png", "#ffffffff"],
+    ] as const) {
+      await sharp({ create: { width, height, channels: 4, background: color } })
+        .png()
+        .toFile(join(root, name));
+    }
+    list.landscape.pieces = [
+      {
+        id: "cover",
+        picture: "blank.png",
+        secondPicture: "solid.png",
+        x,
+        y,
+        width,
+        height,
+        stands: "in front",
+      },
+    ];
+    await writeFile(join(root, "pictures.json"), JSON.stringify(list));
+    await expect(makeGame(root, join(root, "game"))).rejects.toThrow(
+      /landscape\/pieces\/cover\/secondPicture.*solid\.png.*covers the opening/s,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 it("makes a deterministic game and refuses an unowned file before replacing it", async () => {
   const root = await mkdtemp(join(tmpdir(), "make-game-"));
   try {

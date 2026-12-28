@@ -48,6 +48,7 @@ test("every trigger of every system has a button, and a mistake is logged", asyn
     "bringOn",
     "takeOff",
     "reorder",
+    "setLook",
     "move",
     "fade",
     "show",
