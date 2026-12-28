@@ -19,7 +19,7 @@ import {
 } from "./made-edge.test-support.ts";
 import { createServer } from "./server.ts";
 import { listenToSpeakers, soundsInOrder } from "./speakers.ts";
-import { holdTime } from "./time.ts";
+import { drawLess, holdTime } from "./time.ts";
 
 const configFile = fileURLToPath(
   new URL("../vite.config.mjs", import.meta.url),
@@ -312,6 +312,7 @@ for (const start of [
       await listenToSpeakers(page);
       await page.setViewportSize(start);
       await page.clock.install();
+      await drawLess(page);
       await server.start({
         game: folder,
         rounds: "loss,line-win,feature,line-win,feature,feature,feature",
