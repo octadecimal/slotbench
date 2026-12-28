@@ -669,7 +669,7 @@ None of these is authorized.
 
 ## Considered and set aside
 
-- **Turning the parts' picture coordinates into the rest pose instead of a stance.** Then the player would need no new step. But an arm that is raised in a cheer would be bent by more than 160 degrees from its stored shape, against about 100 from the picture made for cutting, and a soft joint folds at such angles.
+- **Turning the parts' picture coordinates into the rest pose instead of a stance.** Then the player would need no new step. But in the trial's cheer an arm turns 100 degrees from its rest, and at most 62 from the picture made for cutting. The further a soft joint turns, the more it narrows.
 - **A blink as a drawn lid.** It had the wrong color on one character and covered the ears of the other.
 - **A tool that imports and binds Spine's exports.** Decision 1. Spine would shape the workflow.
 - **A full editor for bones and keyframes, or words only.** Decision 3. The first is slow to learn, and the second gives no precise control.
