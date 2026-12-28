@@ -302,7 +302,7 @@ void test('pick, keep, three more, second-job pick landing on first, idempotence
     method: 'POST',
     url: `/projects/${projectId}/tries/${firstJob.id}/pick`,
     headers,
-    payload: { requestId: randomUUID(), choice: { kind: 'keep' }, replaces: try1Choice },
+    payload: { requestId: randomUUID(), choice: { kind: 'keep' }, replaces: try1Choice, replacesRequestId: pick1Req },
   });
   assert.equal(pickWhileQueued.statusCode, 409);
 
@@ -568,6 +568,7 @@ void test('whole step status checks: queued, waiting, running, paused, interrupt
       requestId: randomUUID(),
       choice: { kind: 'keep' },
       replaces: { kind: 'try', jobId: first.id, variantId: readyTry.variantId },
+      replacesRequestId: cancelPickReq,
     },
   });
   assert.equal(pickWhileSecondInt.statusCode, 409);
@@ -788,7 +789,8 @@ void test('A -> B -> A stale tab conflict, Keep -> Try -> Keep, replay of first 
     'UPDATE event_journal SET payload = ? WHERE project = ? AND sequence = ?',
     JSON.stringify(parsedEvent), projectId, Number(tamperedEvent.sequence),
   ));
-  assert.throws(() => validateInventory(db), RecoveryError);
+  assert.throws(() => validateInventory(db), (error: unknown) =>
+    error instanceof RecoveryError && error.message === 'Pick replacement request ID does not match prior pick');
 
   // Recovery accepts a legacy Slice 7 record without replacesRequestId.
   delete parsedEvent.result.pick.replacesRequestId;
