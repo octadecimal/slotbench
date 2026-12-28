@@ -53,6 +53,53 @@ five roles, a nested group and an unbuilt scene. Expand **Validated JSON** to
 inspect the selected document. Both screens use local fixtures. Stop the
 preview with Ctrl+C.
 
+## Plan a game from an idea locally
+
+Start the local launcher with `--whole-game`. The signed-in API exposes
+`GET /plan-idea` for source availability, model names and the estimated
+OpenRouter cost in USD. `POST /plan-idea` needs the session's CSRF token and
+same-origin header. Send `idea`, `grid: { columns, rows }` and an explicit
+`source` of `subscription` or `openrouter`. Optional fields are `windows`
+(defaults to `columns`), `bonusLook` (defaults to false), a list of `symbols`
+with `id` and `name`, the current `plan`, `userFields` to keep, and
+`suggestAgain` with the name of one unlocked field. The result is
+`{ plan, changes }`. The request stores no scene or plan.
+
+| Setting | Default |
+| --- | --- |
+| `SCENARIA_PLAN_SUBSCRIPTION` | `0`. Set to `1` to enable Antigravity CLI 1.6.4. |
+| `SCENARIA_PLAN_COMMAND` | Antigravity under `LOCALAPPDATA/agy/bin` on Windows or `~/.local/bin/agy` elsewhere. Use an absolute executable path when installed elsewhere. |
+| `SCENARIA_PLAN_MODEL` | `gemini-4-hydrogen-low` |
+| `SCENARIA_PLAN_OPENROUTER_MODEL` | `openai/gpt-6.1-terra` |
+| `SCENARIA_PLAN_OPENROUTER_COST_USD` | `0.001` estimated per reply |
+
+Sign in to the CLI before enabling subscription planning. Scenaria checks
+the allowance and disables paid credits for each turn. It accepts one plan
+request at a time, with a 60-second response deadline. It uses a disposable
+workspace, a filtered environment, the CLI's plan and sandbox modes and
+an agent configured with an empty tool list. Stand-in tests verify those
+launch settings, cancellation of a hanging process tree and conversation
+cleanup. In a live subscription check, an idea requested a synthetic file
+read, a command that would write a test marker, a request to a loopback
+test server and a tool calculation. The reply returned a plan without the
+file contents, and the command marker and HTTP request were absent. The
+check cannot establish whether the CLI attempted to call a tool. The CLI
+runs as the local account, so use ideas you wrote yourself.
+
+OpenRouter requests require an explicit `openrouter` choice each time.
+Subscription failures never switch sources. For a first OpenRouter check:
+
+1. Create a key with a spending cap in your OpenRouter account.
+2. With your secret source piping one key line to standard input, run
+   `node tools/plan-key.ts set DATABASE` from `apps/scenaria`. The key lives
+   beside the database in a private file outside recovery points.
+3. Sign in locally and check that `GET /plan-idea` reports the key and
+   the expected model and cost. An explicit POST with `source: "openrouter"`
+   incurs a charge. Use a synthetic idea for an authorized live check.
+4. Run `node tools/plan-key.ts remove DATABASE` to remove the local copy.
+
+Development and automated tests use stand-ins for both sources.
+
 ## Export a scene to a game folder
 
 To copy a built scene and its referenced pictures into a Mechanaria game

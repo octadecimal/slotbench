@@ -11,6 +11,8 @@ export const GamePlanSymbol = z.strictObject({
 });
 export type GamePlanSymbol = z.infer<typeof GamePlanSymbol>;
 
+export const GameIdea = z.string().max(2000).refine(value => value.trim().length > 0, 'Enter an idea');
+
 export const GamePlan = z.strictObject({
   placeAndMood: nonEmptyText,
   artStyle: nonEmptyText.optional(),
@@ -23,10 +25,11 @@ export const GamePlan = z.strictObject({
     columns: z.int().min(1).max(12),
     rows: z.int().min(1).max(12),
   }),
-  windows: z.enum(['single', 'cells']),
+  windows: z.enum(['single', 'cells', 'columns']),
   bonusLook: z.boolean(),
   symbols: z.array(GamePlanSymbol).min(1).max(64),
   conceptSymbols: z.array(SymbolId).min(1).max(6).optional(),
+  idea: GameIdea.optional(),
 }).refine(
   ({ symbols }) => new Set(symbols.map(s => s.id)).size === symbols.length,
   'Symbol ids must be unique',

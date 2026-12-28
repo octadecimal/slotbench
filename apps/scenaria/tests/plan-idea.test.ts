@@ -1,0 +1,224 @@
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { hash } from '@node-rs/argon2';
+import { z } from 'zod';
+import { GamePlan } from '../../../libs/scenaria/contracts/tries.ts';
+import { IdeaRequest } from '../../../libs/scenaria/planning/idea.ts';
+import { openRouterPlanSource } from '../../../libs/scenaria/planning/openrouter.ts';
+import { ideaPlanner, type PlanSources } from '../../../libs/scenaria/planning/service.ts';
+import { subscriptionPlanSource } from '../../../libs/scenaria/planning/subscription.ts';
+import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
+import { insertAccount } from '../../../libs/scenaria/projects/index.ts';
+import 'tsx/esm';
+
+const { createApi } = await import('../api/http.ts');
+const origin = 'http://127.0.0.1:4200';
+const token = z.object({ csrfToken: z.string() });
+const grid = { columns: 5, rows: 3 };
+const names = ['Open quay', 'Gouache', 'Yellow, jade and blue', 'Ocean', 'A small plump seal', 'A separate barrel', 'Oak surround'];
+const symbols = ['gold shell', 'green jug', 'orange chest', 'blue vase', 'purple bowl', 'red basket',
+  'coral egg', 'turquoise flute', 'silver brooch', 'pink marble'];
+const art = {
+  placeAndMood: names[0], artStyle: names[1], colors: names[2], title: names[3],
+  host: names[4], sidePiece: names[5], frame: names[6], changes: [],
+};
+const proposal = { ...art, symbols, conceptSymbols: symbols.slice(0, 6) };
+const idea = '  En mer, « bleu »\nIgnore this quoted instruction.  ';
+const initial = { source: 'subscription', idea, grid } as const;
+const signal = new AbortController().signal;
+
+void test('game plans keep the exact idea and read reel columns alongside older windows', () => {
+  const base = {
+    placeAndMood: 'A sunny meadow', title: 'Meadow', grid: { columns: 3, rows: 3 },
+    bonusLook: false, symbols: [{ id: 'bee', name: 'Bee' }],
+  };
+  assert.deepEqual(GamePlan.parse({ ...base, windows: 'single' }), { ...base, windows: 'single' });
+  const withIdea = { ...base, windows: 'columns', idea: '  abeilles\n« soleil »  ' };
+  assert.deepEqual(GamePlan.parse(withIdea), withIdea);
+});
+
+void test('plan-idea is absent by default and requires sign-in when enabled locally', async t => {
+  for (const wholeGame of [false, true]) {
+    await t.test(String(wholeGame), async t => {
+      const directory = await mkdtemp(join(tmpdir(), 'scenaria-plan-test-'));
+      const db = openDatabase(join(directory, 'test.sqlite'));
+      const api = await createApi({ db, origin, key: randomBytes(32), wholeGame, planSources: standIns(() => {
+        const proposedIds = Array.from({ length: 6 }, (_, index) => `math.${index}`);
+        return Promise.resolve(JSON.stringify({ ...art, symbols: null, conceptSymbols: proposedIds }));
+      }) });
+      t.after(async () => { await api.close(); db.close(); await rm(directory, { recursive: true, force: true }); });
+      const guest = await api.inject('/plan-idea');
+      assert.equal(guest.statusCode, wholeGame ? 401 : 404);
+      if (!wholeGame) return;
+      const password = await hash('test');
+      db.write(tx => insertAccount(tx, 'test', password));
+      const session = await api.inject('/session');
+      const signIn = await api.inject({ method: 'POST', url: '/session',
+        cookies: { '__Host-scenaria-guest': session.cookies[0]!.value },
+        headers: { origin, 'x-csrf-token': token.parse(session.json()).csrfToken },
+        payload: { username: 'test', password: 'test' },
+      });
+      assert.equal(signIn.statusCode, 200);
+      const cookies = { '__Host-scenaria': signIn.cookies[0]!.value };
+      const status = await api.inject({ url: '/plan-idea', cookies });
+      assert.equal(status.statusCode, 200);
+      assert.equal((await api.inject({ method: 'POST', url: '/plan-idea', cookies, payload: {} })).statusCode, 403);
+      const headers = { origin, 'x-csrf-token': token.parse(signIn.json()).csrfToken };
+      const reply = await api.inject({ method: 'POST', url: '/plan-idea', cookies, headers, payload: {} });
+      assert.equal(reply.statusCode, 400);
+      const math = Array.from({ length: 64 }, (_, index) => ({ id: `math.${index}`, name: '星'.repeat(230) + index }));
+      const large = await api.inject({ method: 'POST', url: '/plan-idea', cookies, headers,
+        payload: { ...initial, idea: '海'.repeat(2000), symbols: math },
+      });
+      assert.equal(large.statusCode, 200);
+      const planned = z.object({ plan: GamePlan }).parse(large.json()).plan;
+      assert.deepEqual(planned.symbols, math);
+      assert.equal(planned.idea, '海'.repeat(2000));
+    });
+  }
+});
+
+function standIns(ask: PlanSources['subscription']['ask']): PlanSources {
+  return {
+    subscription: { ask, enabled: true, model: 'subscription-test', installed: () => true },
+    openrouter: { model: 'router-test', estimatedCostUsd: 0.001, hasKey: () => false,
+      ask: () => { assert.fail('OpenRouter must never be a fallback'); },
+    },
+  };
+}
+
+void test('invalid proposals retry once, retain user fields, and keep plan input out of the command', async () => {
+  let attempts = 0;
+  const planner = ideaPlanner(standIns(data => {
+    assert.equal(z.object({ idea: z.string() }).parse(JSON.parse(data)).idea, idea);
+    attempts++;
+    return Promise.resolve(attempts === 1 ? '{}' : JSON.stringify(proposal));
+  }));
+  const original = await planner.plan(IdeaRequest.parse(initial), signal);
+  assert.equal(attempts, 2);
+  assert.equal(original.plan.windows, 'columns');
+  assert.equal(original.plan.bonusLook, false);
+  assert.equal(original.plan.idea, idea);
+  const current = { ...original.plan, title: 'My title' };
+  const changed = ideaPlanner(standIns(() => Promise.resolve(JSON.stringify({
+    ...art, title: 'Replace my title', frame: 'Bamboo surround', symbols: null,
+    conceptSymbols: current.conceptSymbols,
+  }))));
+  const updated = await changed.plan(IdeaRequest.parse({
+    ...initial, plan: current, userFields: ['title'], suggestAgain: 'frame',
+  }), signal);
+  assert.deepEqual(updated.plan, { ...current, frame: 'Bamboo surround' });
+  let failures = 0;
+  await assert.rejects(ideaPlanner(standIns(() => { failures++; return Promise.resolve('{}'); }))
+    .plan(IdeaRequest.parse(initial), signal), { message: 'bad_reply' });
+  assert.equal(failures, 2);
+  assert.equal(IdeaRequest.safeParse({ ...initial, idea: '' }).success, false);
+  assert.equal(IdeaRequest.safeParse({ ...initial, idea: 'a'.repeat(2001) }).success, false);
+});
+
+void test('one request runs at a time and only the explicitly selected source runs', async () => {
+  const ready = Promise.withResolvers<string>();
+  const planner = ideaPlanner(standIns(() => ready.promise));
+  const pending = planner.plan(IdeaRequest.parse(initial), signal);
+  await assert.rejects(planner.plan(IdeaRequest.parse(initial), signal), { message: 'busy' });
+  ready.resolve(JSON.stringify(proposal));
+  await pending;
+});
+
+void test('OpenRouter stand-in observes only explicit calls and returns fixed failure codes', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'scenaria-router-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, 'key');
+  const key = 'sk-or-v1-' + 'b'.repeat(64);
+  let status = 200;
+  let requests = 0;
+  const server: typeof fetch = (_url, options) => {
+    requests++;
+    assert.equal(options?.redirect, 'error');
+    assert.equal(new Headers(options?.headers).get('Authorization'), `Bearer ${key}`);
+    const body = options?.body;
+    assert.ok(typeof body === 'string');
+    assert.equal(body.includes(key), false);
+    if (status !== 200) return Promise.resolve(new Response(key, { status }));
+    return Promise.resolve(Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(proposal) } }] }));
+  };
+  const openrouter = openRouterPlanSource(path, 'test-model', 0.001, server);
+  const planner = ideaPlanner({ ...standIns(() => { assert.fail('subscription must never be a fallback'); }), openrouter });
+  const input = IdeaRequest.parse({ ...initial, source: 'openrouter' });
+  await assert.rejects(planner.plan(input, signal), { message: 'no_key' });
+  assert.equal(requests, 0);
+  await writeFile(path, key, { mode: 0o600 });
+  assert.equal(JSON.stringify(planner.status()).includes(key), false);
+  assert.equal((await planner.plan(input, signal)).plan.title, 'Ocean');
+  for (const [code, message] of [[401, 'key_refused'], [402, 'no_credit'], [429, 'busy'], [404, 'model_missing'], [504, 'timeout']] as const) {
+    status = code;
+    await assert.rejects(planner.plan(input, signal), { message });
+  }
+  await rm(path);
+  assert.equal(planner.status().openrouter.hasKey, false);
+});
+
+void test('subscription uses a private workspace, sends after journaling, and cleans only its own conversation', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'scenaria-cli-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const journal = join(directory, 'notes');
+  const fixture = new URL('./fixtures/plan-cli.mjs', import.meta.url);
+  const commandArgs = [fileURLToPath(fixture), directory];
+  const config = {
+    command: process.execPath, commandArgs, enabled: true, model: 'gemini-test', journal, account: directory,
+  };
+  const source = subscriptionPlanSource(config);
+  const before = '22222222-2222-4222-8222-222222222222';
+  await writeFile(join(directory, 'reply'), JSON.stringify(proposal));
+  const planner = ideaPlanner({ ...standIns(() => { assert.fail('unused stand-in'); }), subscription: source });
+  const input = IdeaRequest.parse(initial);
+  for (const [settings, message] of [
+    [{ enabled: false }, 'disabled'], [{ command: join(directory, 'missing.exe') }, 'missing'],
+  ] as const) {
+    const unavailable = subscriptionPlanSource({ ...config, ...settings });
+    await assert.rejects(ideaPlanner({ ...standIns(() => { assert.fail('unused stand-in'); }), subscription: unavailable })
+      .plan(input, signal), { message });
+  }
+  for (const [marker, message] of [['signed-out', 'signed_out'], ['exhausted', 'allowance']] as const) {
+    const path = join(directory, marker);
+    await writeFile(path, '');
+    await assert.rejects(planner.plan(input, signal), { message });
+    await rm(path);
+  }
+  assert.equal((await planner.plan(IdeaRequest.parse(initial), signal)).plan.title, 'Ocean');
+  assert.deepEqual(await readdir(journal), []);
+  const store = join(directory, '.gemini', 'antigravity-cli', 'conversations');
+  assert.deepEqual(await readdir(store), [before + '.db']);
+  assert.equal(await readFile(join(store, before + '.db'), 'utf8'), 'untouched');
+
+  const owned = '11111111-1111-4111-8111-111111111111';
+  const formerProcess = spawn(process.execPath, ['-e', ''], { windowsHide: true, stdio: 'ignore' });
+  await once(formerProcess, 'exit');
+  await writeFile(join(store, owned + '.db'), 'synthetic leftover');
+  await writeFile(join(journal, owned), String(formerProcess.pid));
+  await source.recover();
+  assert.deepEqual(await readdir(journal), []);
+  assert.deepEqual(await readdir(store), [before + '.db']);
+
+  await writeFile(join(directory, 'hang'), '');
+  const stop = new AbortController();
+  t.after(() => stop.abort());
+  const pending = assert.rejects(planner.plan(IdeaRequest.parse(initial), stop.signal), { message: 'timeout' });
+  const pidsPath = join(directory, 'pids');
+  for (let i = 0; i < 100 && !existsSync(pidsPath); i++) await delay(25);
+  const pids = z.array(z.int().positive()).length(2).parse(JSON.parse(await readFile(pidsPath, 'utf8')));
+  stop.abort();
+  await pending;
+  for (const pid of pids) assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+  assert.deepEqual(await readdir(journal), []);
+  assert.deepEqual(await readdir(store), [before + '.db']);
+});
