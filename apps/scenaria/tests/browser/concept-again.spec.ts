@@ -72,7 +72,9 @@ test('creates a new project from a finished scene and works on mobile', async ({
     expect(overflow).toBeLessThanOrEqual(0);
 
     const newBtn = button(page, 'New project from this concept');
-    if (!await newBtn.isVisible()) await page.getByRole('button', { name: /Chat/i }).click();
+    const showChat = page.getByRole('button', { name: 'Show Chat', exact: true });
+    await expect(newBtn.or(showChat)).toBeVisible();
+    if (!await newBtn.isVisible()) await showChat.click();
     await expect(newBtn).toBeVisible();
     await newBtn.click();
     await page.waitForURL(url => url.href !== sceneUrl);

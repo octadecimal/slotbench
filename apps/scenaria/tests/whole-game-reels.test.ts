@@ -316,6 +316,145 @@ void test('SetSymbols: removed id still in grid/look refused, dotted id, 12 symb
   assert.doesNotThrow(() => validateInventory(db));
 });
 
+void test('third batch regressions: unverified mask, crossed sibling lock, replacement lock, bulk first shadow, reverse looks, contradictory shadow, opening min size, inactive overlay variants, and lock-preserving restore', async t => {
+  const { db, dir, scope, store, projectId, initial } = await seedSceneDb(t, wholeGameFixture());
+  const opts = { wholeGame: true };
+  let head = initial;
+  let seq = 0;
+  const apply = (target: string, edit: Edit, expectedRevision = head.revisionId, expected?: Edit, actor: 'artist' | 'director' = 'artist') => {
+    const res = db.write(tx => editScene(tx, scope, {
+      commandId: `b3-${++seq}`, expectedRevision, target, edit, ...(expected && { expected }),
+    }, actor === 'artist' ? { actor } : { actor, promptId: 'p-b3' }, opts));
+    head = res.scene;
+    return res;
+  };
+
+  // 1. Direct editScene without verifiedMaskId rejects unverified red PNG derivative
+  const badRedMask = 'b3-red-mask';
+  const redRaw = new Uint8Array(head.layouts.landscape.size.width * head.layouts.landscape.size.height * 4);
+  for (let i = 0; i < redRaw.length; i += 4) { redRaw[i] = 255; redRaw[i + 3] = 255; }
+  await store.publish(projectId, {
+    variant: { ...structuredClone(initial.variants[0]!), id: 'b3-red-carrier', assetId: 'b3-red-carrier' },
+    prompt: 'red', provider: 'fixture', model: 'test', workflow: { id: 'test', version: '1' },
+    settings: {}, references: [], derivatives: [badRedMask],
+  }, [
+    { id: 'b3-red-carrier', bytes: await pngBytes(initial.variants[0]!.crop.output.width, initial.variants[0]!.crop.output.height) },
+    { id: badRedMask, bytes: await sharp(redRaw, { raw: { ...head.layouts.landscape.size, channels: 4 } }).png().toBuffer() },
+  ]);
+  assert.throws(() => apply('reels', { type: 'SetReelWindows', maskId: badRedMask }), Error);
+
+  // 2. Director replacing unlocked overlay with different ID carrying lock:'all' is refused; crossed locked sibling is refused
+  const origOv = snapshotOverlay(head)!;
+  const ovVar = head.variants.find(v => v.id === origOv.variantId)!;
+  const ovAlt = await publishVariant(store, projectId, ovVar, 'b3-ov-alt', origOv.assetId);
+  assert.throws(() => apply('reels', {
+    type: 'SetReelWindows',
+    overlay: { ...origOv, id: 'overlay-new', variantId: ovAlt.id, lock: 'all' },
+    variants: [ovAlt],
+  }, head.revisionId, undefined, 'director'), LockError);
+
+  apply('frame', { type: 'SetLock', lock: 'layout' });
+  const reelsGroup = head.hierarchy.elements.find(e => e.id === 'reels-group')!;
+  assert.ok('children' in reelsGroup);
+  const frameIdx = reelsGroup.children.indexOf('frame');
+  const reelsIdx = reelsGroup.children.indexOf('reels');
+  if (frameIdx > origOv.index! && frameIdx < reelsIdx) {
+    assert.throws(() => apply('reels', {
+      type: 'SetReelWindows',
+      overlay: { ...origOv, index: reelsIdx - 1 },
+    }), LockError);
+  }
+  apply('frame', { type: 'SetLock', lock: null });
+
+  // 3. Bulk SetSymbols adding a first shadow to a shadowless symbol -> immediate undo succeeds
+  const shSym = head.symbols!.find(s => s.shadow !== undefined)!;
+  const shSymBase = head.variants.find(v => v.id === shSym.variantId)!;
+  const shSymNew = await publishVariant(store, projectId, shSymBase, 'b3-sh-new');
+  const noLookSyms = { ...structuredClone(head.looks![0]!) };
+  delete noLookSyms.symbols;
+  apply('bg', { type: 'SetLook', look: noLookSyms });
+  apply('reels', { type: 'SetSymbolPicture', symbolId: shSym.id, variantId: shSymBase.id, shadow: null });
+  const shAsset = shSym.shadow!.assetId;
+  const shVar = await publishVariant(store, projectId, head.variants.find(v => v.id === shSym.shadow!.variantId) ?? shSymBase, 'b3-sh-readd', shAsset);
+  const bulkAddSh = apply('reels', {
+    type: 'SetSymbols',
+    symbols: head.symbols!.map(s => (s.id === shSym.id ? { ...s, variantId: shSymNew.id, shadow: { assetId: shAsset, variantId: shVar.id } } : s)),
+    variants: [shSymNew, shVar],
+  });
+  const undoneBulkAddSh = apply(bulkAddSh.inverse!.target, bulkAddSh.inverse!.edit, head.revisionId, bulkAddSh.inverse!.expected);
+  assert.equal(undoneBulkAddSh.scene.symbols!.find(s => s.id === shSym.id)!.shadow, undefined);
+
+  // 4. Reverse scene order of overlay.looks -> immediate undo succeeds; empty look entry & portrait without portrait layout rejected
+  apply('bg', { type: 'SetLook', look: { id: 'look-2', name: 'Look 2' } });
+  const revLooksOv = apply('reels', {
+    type: 'SetReelWindows',
+    overlay: {
+      ...origOv,
+      looks: [
+        { lookId: 'look-2', tint: '#111111' },
+        { lookId: noLookSyms.id, tint: '#222222' },
+      ],
+    },
+  });
+  apply(revLooksOv.inverse!.target, revLooksOv.inverse!.edit, head.revisionId, revLooksOv.inverse!.expected);
+
+  assert.throws(() => applyEdit(head, {
+    commandId: 'empty-ov-look', expectedRevision: head.revisionId, target: 'reels',
+    edit: { type: 'SetReelWindows', overlay: { ...origOv, looks: [{ lookId: noLookSyms.id }] } },
+  }, { actor: 'artist', revisionId: 'r-empty-ov-look' }), Error);
+
+  const noPortHead = apply('bg', { type: 'RemovePortraitLayout' }).scene;
+  assert.throws(() => applyEdit(noPortHead, {
+    commandId: 'no-port-ov', expectedRevision: noPortHead.revisionId, target: 'reels',
+    edit: { type: 'SetReelWindows', overlay: { ...origOv, portraitPlacement: origOv.placement } },
+  }, { actor: 'artist', revisionId: 'r-no-port-ov' }), SceneConflict);
+  apply('bg', { type: 'SetPortraitLayout', layout: initial.layouts.portrait!, variants: initial.variants.filter(v => Object.values(initial.layouts.portrait!.pictures ?? {}).includes(v.id)) });
+
+  // 5. Contradictory SetSymbolPicture (shadow: null with bonus shadowVariantId) and SetSymbols grid > opening rejected
+  apply('reels', {
+    type: 'SetSymbolPicture', symbolId: shSym.id, variantId: shSymBase.id, shadow: { assetId: shAsset, variantId: shVar.id }, variants: [shVar],
+  });
+  assert.throws(() => applyEdit(head, {
+    commandId: 'contra-sh', expectedRevision: head.revisionId, target: 'reels',
+    edit: {
+      type: 'SetSymbolPicture', symbolId: shSym.id, variantId: shSymNew.id, shadow: null,
+      looks: { [noLookSyms.id]: { variantId: shSymBase.id, shadowVariantId: shVar.id } },
+      variants: [shSymNew],
+    },
+  }, { actor: 'artist', revisionId: 'r-contra-sh' }), SceneConflict);
+
+  const tinyOpening = apply('reels', { type: 'SetGridOpening', opening: { x: 80, y: 36, width: 3, height: 3 } });
+  assert.throws(() => applyEdit(tinyOpening.scene, {
+    commandId: 'grid-gt-open', expectedRevision: tinyOpening.scene.revisionId, target: 'reels',
+    edit: { type: 'SetSymbols', grid: { columns: 6, rows: 5, symbols: Array.from({ length: 30 }, () => shSym.id) } },
+  }, { actor: 'artist', revisionId: 'r-grid-gt-open' }), SceneConflict);
+  apply('reels', { type: 'SetGridOpening', opening: initial.grid.opening });
+
+  // 6. Overlay A -> B -> A, remove overlay, undo preserves B & compareRevision to B succeeds
+  const revOvB = apply('reels', { type: 'SetReelWindows', overlay: { ...origOv, variantId: ovAlt.id }, variants: [ovAlt] });
+  apply('reels', { type: 'SetReelWindows', overlay: { ...origOv, variantId: ovVar.id } });
+  const rmOvAB = apply('reels', { type: 'SetReelWindows', overlay: null });
+  const undoneRmAB = apply(rmOvAB.inverse!.target, rmOvAB.inverse!.edit, head.revisionId, rmOvAB.inverse!.expected);
+  assert.ok(undoneRmAB.scene.variants.some(v => v.id === ovAlt.id));
+  const cmpB = db.read(tx => compareRevision(tx, scope, revOvB.scene.revisionId, opts));
+  assert.ok(cmpB.changes && cmpB.changes.length > 0);
+
+  // 7. Overlay restore preserves current unlocked state when target had historical lock:'all' on renamed overlay
+  apply('reels', { type: 'SetReelWindows', overlay: { ...origOv, name: 'Locked Ov' } });
+  const lockedTargetRev = apply('overlay', { type: 'SetLock', lock: 'all' });
+  apply('overlay', { type: 'SetLock', lock: null });
+  apply('reels', { type: 'SetReelWindows', overlay: { ...origOv, name: 'Current Unlocked Ov' } });
+  const restoredOvName = db.write(tx => restore(tx, scope, {
+    commandId: 'b3-restore-lock-keep', expectedRevision: head.revisionId, revisionId: lockedTargetRev.scene.revisionId,
+  }, opts));
+  head = restoredOvName.scene;
+  assert.equal(snapshotOverlay(head)?.name, 'Locked Ov');
+  assert.equal(snapshotOverlay(head)?.lock, undefined);
+
+  assert.doesNotThrow(() => validateInventory(db));
+  void dir;
+});
+
 void test('SetSymbolPicture: shadow and bonus picture both replaced, one cleared, one forgotten, undo, redo, restore, locks, and rebase', async t => {
   const { db, scope, store, projectId, sceneId, initial } = await seedSceneDb(t, wholeGameFixture());
   const opts = { wholeGame: true };
@@ -490,15 +629,155 @@ void test('SetSymbolPicture: shadow and bonus picture both replaced, one cleared
   assert.doesNotThrow(() => validateInventory(db));
 });
 
+void test('third batch regressions: unverified mask, crossed sibling lock, replacement lock, bulk first shadow, reverse looks, contradictory shadow, opening min size, inactive overlay variants, and lock-preserving restore', async t => {
+  const { db, dir, scope, store, projectId, initial } = await seedSceneDb(t, wholeGameFixture());
+  const opts = { wholeGame: true };
+  let head = initial;
+  let seq = 0;
+  const apply = (target: string, edit: Edit, expectedRevision = head.revisionId, expected?: Edit, actor: 'artist' | 'director' = 'artist') => {
+    const res = db.write(tx => editScene(tx, scope, {
+      commandId: `b3-${++seq}`, expectedRevision, target, edit, ...(expected && { expected }),
+    }, actor === 'artist' ? { actor } : { actor, promptId: 'p-b3' }, opts));
+    head = res.scene;
+    return res;
+  };
+
+  // 1. Direct editScene without verifiedMaskId rejects unverified red PNG derivative
+  const badRedMask = 'b3-red-mask';
+  const redRaw = new Uint8Array(head.layouts.landscape.size.width * head.layouts.landscape.size.height * 4);
+  for (let i = 0; i < redRaw.length; i += 4) { redRaw[i] = 255; redRaw[i + 3] = 255; }
+  await store.publish(projectId, {
+    variant: { ...structuredClone(initial.variants[0]!), id: 'b3-red-carrier', assetId: 'b3-red-carrier' },
+    prompt: 'red', provider: 'fixture', model: 'test', workflow: { id: 'test', version: '1' },
+    settings: {}, references: [], derivatives: [badRedMask],
+  }, [
+    { id: 'b3-red-carrier', bytes: await pngBytes(initial.variants[0]!.crop.output.width, initial.variants[0]!.crop.output.height) },
+    { id: badRedMask, bytes: await sharp(redRaw, { raw: { ...head.layouts.landscape.size, channels: 4 } }).png().toBuffer() },
+  ]);
+  assert.throws(() => apply('reels', { type: 'SetReelWindows', maskId: badRedMask }), Error);
+
+  // 2. Director replacing unlocked overlay with different ID carrying lock:'all' is refused; crossed locked sibling is refused
+  const origOv = snapshotOverlay(head)!;
+  const ovVar = head.variants.find(v => v.id === origOv.variantId)!;
+  const ovAlt = await publishVariant(store, projectId, ovVar, 'b3-ov-alt', origOv.assetId);
+  assert.throws(() => apply('reels', {
+    type: 'SetReelWindows',
+    overlay: { ...origOv, id: 'overlay-new', variantId: ovAlt.id, lock: 'all' },
+    variants: [ovAlt],
+  }, head.revisionId, undefined, 'director'), LockError);
+
+  apply('frame', { type: 'SetLock', lock: 'layout' });
+  const reelsGroup = head.hierarchy.elements.find(e => e.id === 'reels-group')!;
+  assert.ok('children' in reelsGroup);
+  const frameIdx = reelsGroup.children.indexOf('frame');
+  const reelsIdx = reelsGroup.children.indexOf('reels');
+  if (frameIdx > origOv.index! && frameIdx < reelsIdx) {
+    assert.throws(() => apply('reels', {
+      type: 'SetReelWindows',
+      overlay: { ...origOv, index: reelsIdx - 1 },
+    }), LockError);
+  }
+  apply('frame', { type: 'SetLock', lock: null });
+
+  // 3. Bulk SetSymbols adding a first shadow to a shadowless symbol -> immediate undo succeeds
+  const shSym = head.symbols!.find(s => s.shadow !== undefined)!;
+  const shSymBase = head.variants.find(v => v.id === shSym.variantId)!;
+  const shSymNew = await publishVariant(store, projectId, shSymBase, 'b3-sh-new');
+  const noLookSyms = { ...structuredClone(head.looks![0]!) };
+  delete noLookSyms.symbols;
+  apply('bg', { type: 'SetLook', look: noLookSyms });
+  apply('reels', { type: 'SetSymbolPicture', symbolId: shSym.id, variantId: shSymBase.id, shadow: null });
+  const shAsset = shSym.shadow!.assetId;
+  const shVar = await publishVariant(store, projectId, head.variants.find(v => v.id === shSym.shadow!.variantId) ?? shSymBase, 'b3-sh-readd', shAsset);
+  const bulkAddSh = apply('reels', {
+    type: 'SetSymbols',
+    symbols: head.symbols!.map(s => (s.id === shSym.id ? { ...s, variantId: shSymNew.id, shadow: { assetId: shAsset, variantId: shVar.id } } : s)),
+    variants: [shSymNew, shVar],
+  });
+  const undoneBulkAddSh = apply(bulkAddSh.inverse!.target, bulkAddSh.inverse!.edit, head.revisionId, bulkAddSh.inverse!.expected);
+  assert.equal(undoneBulkAddSh.scene.symbols!.find(s => s.id === shSym.id)!.shadow, undefined);
+
+  // 4. Reverse scene order of overlay.looks -> immediate undo succeeds; empty look entry & portrait without portrait layout rejected
+  apply('bg', { type: 'SetLook', look: { id: 'look-2', name: 'Look 2' } });
+  const revLooksOv = apply('reels', {
+    type: 'SetReelWindows',
+    overlay: {
+      ...origOv,
+      looks: [
+        { lookId: 'look-2', tint: '#111111' },
+        { lookId: noLookSyms.id, tint: '#222222' },
+      ],
+    },
+  });
+  apply(revLooksOv.inverse!.target, revLooksOv.inverse!.edit, head.revisionId, revLooksOv.inverse!.expected);
+
+  assert.throws(() => applyEdit(head, {
+    commandId: 'empty-ov-look', expectedRevision: head.revisionId, target: 'reels',
+    edit: { type: 'SetReelWindows', overlay: { ...origOv, looks: [{ lookId: noLookSyms.id }] } },
+  }, { actor: 'artist', revisionId: 'r-empty-ov-look' }), Error);
+
+  const noPortHead = apply('bg', { type: 'RemovePortraitLayout' }).scene;
+  assert.throws(() => applyEdit(noPortHead, {
+    commandId: 'no-port-ov', expectedRevision: noPortHead.revisionId, target: 'reels',
+    edit: { type: 'SetReelWindows', overlay: { ...origOv, portraitPlacement: origOv.placement } },
+  }, { actor: 'artist', revisionId: 'r-no-port-ov' }), SceneConflict);
+  apply('bg', { type: 'SetPortraitLayout', layout: initial.layouts.portrait!, variants: initial.variants.filter(v => Object.values(initial.layouts.portrait!.pictures ?? {}).includes(v.id)) });
+
+  // 5. Contradictory SetSymbolPicture (shadow: null with bonus shadowVariantId) and SetSymbols grid > opening rejected
+  apply('reels', {
+    type: 'SetSymbolPicture', symbolId: shSym.id, variantId: shSymBase.id, shadow: { assetId: shAsset, variantId: shVar.id }, variants: [shVar],
+  });
+  assert.throws(() => applyEdit(head, {
+    commandId: 'contra-sh', expectedRevision: head.revisionId, target: 'reels',
+    edit: {
+      type: 'SetSymbolPicture', symbolId: shSym.id, variantId: shSymNew.id, shadow: null,
+      looks: { [noLookSyms.id]: { variantId: shSymBase.id, shadowVariantId: shVar.id } },
+      variants: [shSymNew],
+    },
+  }, { actor: 'artist', revisionId: 'r-contra-sh' }), SceneConflict);
+
+  const tinyOpening = apply('reels', { type: 'SetGridOpening', opening: { x: 80, y: 36, width: 3, height: 3 } });
+  assert.throws(() => applyEdit(tinyOpening.scene, {
+    commandId: 'grid-gt-open', expectedRevision: tinyOpening.scene.revisionId, target: 'reels',
+    edit: { type: 'SetSymbols', grid: { columns: 6, rows: 5, symbols: Array.from({ length: 30 }, () => shSym.id) } },
+  }, { actor: 'artist', revisionId: 'r-grid-gt-open' }), SceneConflict);
+  apply('reels', { type: 'SetGridOpening', opening: initial.grid.opening });
+
+  // 6. Overlay A -> B -> A, remove overlay, undo preserves B & compareRevision to B succeeds
+  const revOvB = apply('reels', { type: 'SetReelWindows', overlay: { ...origOv, variantId: ovAlt.id }, variants: [ovAlt] });
+  apply('reels', { type: 'SetReelWindows', overlay: { ...origOv, variantId: ovVar.id } });
+  const rmOvAB = apply('reels', { type: 'SetReelWindows', overlay: null });
+  const undoneRmAB = apply(rmOvAB.inverse!.target, rmOvAB.inverse!.edit, head.revisionId, rmOvAB.inverse!.expected);
+  assert.ok(undoneRmAB.scene.variants.some(v => v.id === ovAlt.id));
+  const cmpB = db.read(tx => compareRevision(tx, scope, revOvB.scene.revisionId, opts));
+  assert.ok(cmpB.changes && cmpB.changes.length > 0);
+
+  // 7. Overlay restore preserves current unlocked state when target had historical lock:'all' on renamed overlay
+  apply('reels', { type: 'SetReelWindows', overlay: { ...origOv, name: 'Locked Ov' } });
+  const lockedTargetRev = apply('overlay', { type: 'SetLock', lock: 'all' });
+  apply('overlay', { type: 'SetLock', lock: null });
+  apply('reels', { type: 'SetReelWindows', overlay: { ...origOv, name: 'Current Unlocked Ov' } });
+  const restoredOvName = db.write(tx => restore(tx, scope, {
+    commandId: 'b3-restore-lock-keep', expectedRevision: head.revisionId, revisionId: lockedTargetRev.scene.revisionId,
+  }, opts));
+  head = restoredOvName.scene;
+  assert.equal(snapshotOverlay(head)?.name, 'Locked Ov');
+  assert.equal(snapshotOverlay(head)?.lock, undefined);
+
+  assert.doesNotThrow(() => validateInventory(db));
+  void dir;
+});
+
 void test('SetReelWindows: windows with and without an overlay, undo, redo, restore, locks, and HTTP pending check', async t => {
   const { db, dir, scope, store, projectId, initial } = await seedSceneDb(t, wholeGameFixture());
   const opts = { wholeGame: true };
   let head = initial;
   let seq = 0;
   const apply = (target: string, edit: Edit, expectedRevision = head.revisionId, expected?: Edit) => {
+    const verifiedMaskId = edit.type === 'SetReelWindows' && edit.maskId ? edit.maskId : undefined;
     const res = db.write(tx => editScene(tx, scope, {
       commandId: `win-${++seq}`, expectedRevision, target, edit, ...(expected && { expected }),
-    }, { actor: 'artist' }, opts));
+    }, { actor: 'artist' }, { ...opts, ...(verifiedMaskId && { verifiedMaskId }) }));
     head = res.scene;
     return res;
   };
@@ -624,9 +903,10 @@ void test('review regressions: dangling grid ids, bulk integrity, locks, split/m
   let head = initial;
   let seq = 0;
   const apply = (target: string, edit: Edit, expectedRevision = head.revisionId, expected?: Edit, actor: 'artist' | 'director' = 'artist') => {
+    const verifiedMaskId = edit.type === 'SetReelWindows' && edit.maskId ? edit.maskId : undefined;
     const res = db.write(tx => editScene(tx, scope, {
       commandId: `reg-${++seq}`, expectedRevision, target, edit, ...(expected && { expected }),
-    }, actor === 'artist' ? { actor } : { actor, promptId: 'p-reg' }, opts));
+    }, actor === 'artist' ? { actor } : { actor, promptId: 'p-reg' }, { ...opts, ...(verifiedMaskId && { verifiedMaskId }) }));
     head = res.scene;
     return res;
   };
@@ -777,7 +1057,7 @@ void test('review regressions: dangling grid ids, bulk integrity, locks, split/m
   apply('reels', { type: 'SetReelWindows', maskId: mask4 });
   const restoredCombined = db.write(tx => restore(tx, scope, {
     commandId: 'reg-restore-combined', expectedRevision: head.revisionId, revisionId: beforeCombined.revisionId,
-  }, opts));
+  }, { ...opts, ...(beforeCombined.grid.maskId && { verifiedMaskId: beforeCombined.grid.maskId }) }));
   head = restoredCombined.scene;
   assert.equal(head.symbols!.length, beforeCombined.symbols!.length);
   assert.equal(head.grid.maskId, beforeCombined.grid.maskId);
@@ -1003,4 +1283,143 @@ void test('second recheck regressions: undo overlap guards, split look/overlay m
   assert.ok(restorable(masklessSplitFrom, masklessSplitTo, sameJson));
 
   assert.doesNotThrow(() => validateInventory(db));
+});
+
+void test('third batch regressions: unverified mask, crossed sibling lock, replacement lock, bulk first shadow, reverse looks, contradictory shadow, opening min size, inactive overlay variants, and lock-preserving restore', async t => {
+  const { db, dir, scope, store, projectId, initial } = await seedSceneDb(t, wholeGameFixture());
+  const opts = { wholeGame: true };
+  let head = initial;
+  let seq = 0;
+  const apply = (target: string, edit: Edit, expectedRevision = head.revisionId, expected?: Edit, actor: 'artist' | 'director' = 'artist') => {
+    const res = db.write(tx => editScene(tx, scope, {
+      commandId: `b3-${++seq}`, expectedRevision, target, edit, ...(expected && { expected }),
+    }, actor === 'artist' ? { actor } : { actor, promptId: 'p-b3' }, opts));
+    head = res.scene;
+    return res;
+  };
+
+  // 1. Direct editScene without verifiedMaskId rejects unverified red PNG derivative
+  const badRedMask = 'b3-red-mask';
+  const redRaw = new Uint8Array(head.layouts.landscape.size.width * head.layouts.landscape.size.height * 4);
+  for (let i = 0; i < redRaw.length; i += 4) { redRaw[i] = 255; redRaw[i + 3] = 255; }
+  await store.publish(projectId, {
+    variant: { ...structuredClone(initial.variants[0]!), id: 'b3-red-carrier', assetId: 'b3-red-carrier' },
+    prompt: 'red', provider: 'fixture', model: 'test', workflow: { id: 'test', version: '1' },
+    settings: {}, references: [], derivatives: [badRedMask],
+  }, [
+    { id: 'b3-red-carrier', bytes: await pngBytes(initial.variants[0]!.crop.output.width, initial.variants[0]!.crop.output.height) },
+    { id: badRedMask, bytes: await sharp(redRaw, { raw: { ...head.layouts.landscape.size, channels: 4 } }).png().toBuffer() },
+  ]);
+  assert.throws(() => apply('reels', { type: 'SetReelWindows', maskId: badRedMask }), Error);
+
+  // 2. Director replacing unlocked overlay with different ID carrying lock:'all' is refused; crossed locked sibling is refused
+  const origOv = snapshotOverlay(head)!;
+  const ovVar = head.variants.find(v => v.id === origOv.variantId)!;
+  const ovAlt = await publishVariant(store, projectId, ovVar, 'b3-ov-alt', origOv.assetId);
+  assert.throws(() => apply('reels', {
+    type: 'SetReelWindows',
+    overlay: { ...origOv, id: 'overlay-new', variantId: ovAlt.id, lock: 'all' },
+    variants: [ovAlt],
+  }, head.revisionId, undefined, 'director'), LockError);
+
+  apply('frame', { type: 'SetLock', lock: 'layout' });
+  const reelsGroup = head.hierarchy.elements.find(e => e.id === 'reels-group')!;
+  assert.ok('children' in reelsGroup);
+  const frameIdx = reelsGroup.children.indexOf('frame');
+  const reelsIdx = reelsGroup.children.indexOf('reels');
+  if (frameIdx > origOv.index! && frameIdx < reelsIdx) {
+    assert.throws(() => apply('reels', {
+      type: 'SetReelWindows',
+      overlay: { ...origOv, index: reelsIdx - 1 },
+    }), LockError);
+  }
+  apply('frame', { type: 'SetLock', lock: null });
+
+  // 3. Bulk SetSymbols adding a first shadow to a shadowless symbol -> immediate undo succeeds
+  const shSym = head.symbols!.find(s => s.shadow !== undefined)!;
+  const shSymBase = head.variants.find(v => v.id === shSym.variantId)!;
+  const shSymNew = await publishVariant(store, projectId, shSymBase, 'b3-sh-new');
+  const noLookSyms = { ...structuredClone(head.looks![0]!) };
+  delete noLookSyms.symbols;
+  apply('bg', { type: 'SetLook', look: noLookSyms });
+  apply('reels', { type: 'SetSymbolPicture', symbolId: shSym.id, variantId: shSymBase.id, shadow: null });
+  const shAsset = shSym.shadow!.assetId;
+  const shVar = await publishVariant(store, projectId, head.variants.find(v => v.id === shSym.shadow!.variantId) ?? shSymBase, 'b3-sh-readd', shAsset);
+  const bulkAddSh = apply('reels', {
+    type: 'SetSymbols',
+    symbols: head.symbols!.map(s => (s.id === shSym.id ? { ...s, variantId: shSymNew.id, shadow: { assetId: shAsset, variantId: shVar.id } } : s)),
+    variants: [shSymNew, shVar],
+  });
+  const undoneBulkAddSh = apply(bulkAddSh.inverse!.target, bulkAddSh.inverse!.edit, head.revisionId, bulkAddSh.inverse!.expected);
+  assert.equal(undoneBulkAddSh.scene.symbols!.find(s => s.id === shSym.id)!.shadow, undefined);
+
+  // 4. Reverse scene order of overlay.looks -> immediate undo succeeds; empty look entry & portrait without portrait layout rejected
+  apply('bg', { type: 'SetLook', look: { id: 'look-2', name: 'Look 2' } });
+  const revLooksOv = apply('reels', {
+    type: 'SetReelWindows',
+    overlay: {
+      ...origOv,
+      looks: [
+        { lookId: 'look-2', tint: '#111111' },
+        { lookId: noLookSyms.id, tint: '#222222' },
+      ],
+    },
+  });
+  apply(revLooksOv.inverse!.target, revLooksOv.inverse!.edit, head.revisionId, revLooksOv.inverse!.expected);
+
+  assert.throws(() => applyEdit(head, {
+    commandId: 'empty-ov-look', expectedRevision: head.revisionId, target: 'reels',
+    edit: { type: 'SetReelWindows', overlay: { ...origOv, looks: [{ lookId: noLookSyms.id }] } },
+  }, { actor: 'artist', revisionId: 'r-empty-ov-look' }), Error);
+
+  const noPortHead = apply('bg', { type: 'RemovePortraitLayout' }).scene;
+  assert.throws(() => applyEdit(noPortHead, {
+    commandId: 'no-port-ov', expectedRevision: noPortHead.revisionId, target: 'reels',
+    edit: { type: 'SetReelWindows', overlay: { ...origOv, portraitPlacement: origOv.placement } },
+  }, { actor: 'artist', revisionId: 'r-no-port-ov' }), SceneConflict);
+  apply('bg', { type: 'SetPortraitLayout', layout: initial.layouts.portrait!, variants: initial.variants.filter(v => Object.values(initial.layouts.portrait!.pictures ?? {}).includes(v.id)) });
+
+  // 5. Contradictory SetSymbolPicture (shadow: null with bonus shadowVariantId) and SetSymbols grid > opening rejected
+  apply('reels', {
+    type: 'SetSymbolPicture', symbolId: shSym.id, variantId: shSymBase.id, shadow: { assetId: shAsset, variantId: shVar.id }, variants: [shVar],
+  });
+  assert.throws(() => applyEdit(head, {
+    commandId: 'contra-sh', expectedRevision: head.revisionId, target: 'reels',
+    edit: {
+      type: 'SetSymbolPicture', symbolId: shSym.id, variantId: shSymNew.id, shadow: null,
+      looks: { [noLookSyms.id]: { variantId: shSymBase.id, shadowVariantId: shVar.id } },
+      variants: [shSymNew],
+    },
+  }, { actor: 'artist', revisionId: 'r-contra-sh' }), SceneConflict);
+
+  const tinyOpening = apply('reels', { type: 'SetGridOpening', opening: { x: 80, y: 36, width: 3, height: 3 } });
+  assert.throws(() => applyEdit(tinyOpening.scene, {
+    commandId: 'grid-gt-open', expectedRevision: tinyOpening.scene.revisionId, target: 'reels',
+    edit: { type: 'SetSymbols', grid: { columns: 6, rows: 5, symbols: Array.from({ length: 30 }, () => shSym.id) } },
+  }, { actor: 'artist', revisionId: 'r-grid-gt-open' }), SceneConflict);
+  apply('reels', { type: 'SetGridOpening', opening: initial.grid.opening });
+
+  // 6. Overlay A -> B -> A, remove overlay, undo preserves B & compareRevision to B succeeds
+  const revOvB = apply('reels', { type: 'SetReelWindows', overlay: { ...origOv, variantId: ovAlt.id }, variants: [ovAlt] });
+  apply('reels', { type: 'SetReelWindows', overlay: { ...origOv, variantId: ovVar.id } });
+  const rmOvAB = apply('reels', { type: 'SetReelWindows', overlay: null });
+  const undoneRmAB = apply(rmOvAB.inverse!.target, rmOvAB.inverse!.edit, head.revisionId, rmOvAB.inverse!.expected);
+  assert.ok(undoneRmAB.scene.variants.some(v => v.id === ovAlt.id));
+  const cmpB = db.read(tx => compareRevision(tx, scope, revOvB.scene.revisionId, opts));
+  assert.ok(cmpB.changes && cmpB.changes.length > 0);
+
+  // 7. Overlay restore preserves current unlocked state when target had historical lock:'all' on renamed overlay
+  apply('reels', { type: 'SetReelWindows', overlay: { ...origOv, name: 'Locked Ov' } });
+  const lockedTargetRev = apply('overlay', { type: 'SetLock', lock: 'all' });
+  apply('overlay', { type: 'SetLock', lock: null });
+  apply('reels', { type: 'SetReelWindows', overlay: { ...origOv, name: 'Current Unlocked Ov' } });
+  const restoredOvName = db.write(tx => restore(tx, scope, {
+    commandId: 'b3-restore-lock-keep', expectedRevision: head.revisionId, revisionId: lockedTargetRev.scene.revisionId,
+  }, opts));
+  head = restoredOvName.scene;
+  assert.equal(snapshotOverlay(head)?.name, 'Locked Ov');
+  assert.equal(snapshotOverlay(head)?.lock, undefined);
+
+  assert.doesNotThrow(() => validateInventory(db));
+  void dir;
 });

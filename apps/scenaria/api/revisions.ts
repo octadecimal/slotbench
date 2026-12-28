@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { artworkStore, hasFile } from '../../../libs/scenaria/artwork/index.ts';
 import type { openDatabase, Snapshot } from '../../../libs/scenaria/persistence/src/index.ts';
 import {
-  compareRevision, editScene, history, openScene, restore, RestoreCommand,
+  compareRevision, editScene, history, openRevision, openScene, restore, RestoreCommand,
   RevisionConflict, RevisionMissing, snapshot, SnapshotCommand, WholeGameDisabled,
 } from '../../../libs/scenaria/revisions/index.ts';
 import {
@@ -69,9 +69,9 @@ export function revisionController(db: ReturnType<typeof openDatabase>,
       // scope rechecks the session in the protected transaction.
       db.read(tx => requireAccount(tx, req));
       const { command, confirmation } = respond(() => manual.parse(req.body));
-      if (wholeGame && artworkRoot && command.edit.type === 'SetReelWindows' && command.edit.maskId) {
-        await verifySolidGrayMask(db, artworkRoot, project, command.edit.maskId);
-      }
+      const verifiedMaskId = wholeGame && artworkRoot && command.edit.type === 'SetReelWindows' && command.edit.maskId
+        ? (await verifySolidGrayMask(db, artworkRoot, project, command.edit.maskId), command.edit.maskId)
+        : undefined;
       return respond(() => {
         return db.write(tx => {
           const owner = scope(tx, req, project);
@@ -97,7 +97,8 @@ export function revisionController(db: ReturnType<typeof openDatabase>,
               project, ids,
             )) throw new RevisionMissing();
           }
-          return editScene(tx, owner, command, { actor: 'artist', confirmation }, { wholeGame });
+          return editScene(tx, owner, command, { actor: 'artist', confirmation },
+            { wholeGame, ...(verifiedMaskId !== undefined && { verifiedMaskId }) });
         });
       });
     }
@@ -120,10 +121,19 @@ export function revisionController(db: ReturnType<typeof openDatabase>,
     }
 
     @Post('restore')
-    restore(@Req() req: FastifyRequest, @Param('projectId') project: string) {
+    async restore(@Req() req: FastifyRequest, @Param('projectId') project: string) {
       db.read(tx => requireAccount(tx, req));
       const input = respond(() => RestoreCommand.parse(req.body));
-      return respond(() => db.write(tx => restore(tx, scope(tx, req, project), input, { wholeGame })));
+      let verifiedMaskId: string | undefined;
+      if (wholeGame && artworkRoot) {
+        const targetMask = respond(() => db.read(tx => openRevision(tx, scope(tx, req, project), input.revisionId).grid.maskId));
+        if (targetMask) {
+          await verifySolidGrayMask(db, artworkRoot, project, targetMask);
+          verifiedMaskId = targetMask;
+        }
+      }
+      return respond(() => db.write(tx => restore(tx, scope(tx, req, project), input,
+        { wholeGame, ...(verifiedMaskId !== undefined && { verifiedMaskId }) })));
     }
   }
   return RevisionController;

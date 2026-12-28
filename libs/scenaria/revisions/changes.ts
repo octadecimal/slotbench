@@ -82,9 +82,20 @@ export function previousValue(scene: BuiltScene, { target, edit }: Change): Edit
       if (element.kind !== 'reels') return;
       const prior: typeof edit = { type };
       const oldIds: string[] = [];
+      const priorClearedShadows: string[] = [];
       if (edit.symbols !== undefined) {
         prior.symbols = scene.symbols ? structuredClone(scene.symbols) : null;
-        if (scene.symbols) oldIds.push(...symbolListVariantIds(scene.symbols));
+        if (scene.symbols) {
+          const symAssets = new Set(scene.symbols.flatMap(s => [s.assetId, ...(s.shadow ? [s.shadow.assetId] : [])]));
+          oldIds.push(...symbolListVariantIds(scene.symbols),
+            ...scene.variants.filter(v => symAssets.has(v.assetId)).map(v => v.id));
+          if (edit.symbols !== null) {
+            for (const oldSym of scene.symbols) {
+              const newSym = edit.symbols.find(s => s.id === oldSym.id);
+              if (newSym && !oldSym.shadow && newSym.shadow) priorClearedShadows.push(oldSym.id);
+            }
+          }
+        }
       }
       if (edit.grid !== undefined) {
         prior.grid = { columns: scene.grid.columns, rows: scene.grid.rows, symbols: [...scene.grid.symbols] };
@@ -92,6 +103,7 @@ export function previousValue(scene: BuiltScene, { target, edit }: Change): Edit
       if (edit.symbolScale !== undefined) {
         prior.symbolScale = scene.grid.symbolScale ?? null;
       }
+      if (priorClearedShadows.length) prior.clearShadows = priorClearedShadows;
       const variants = referencedVariants(scene, oldIds);
       if (variants.length) prior.variants = variants;
       return prior;
@@ -101,7 +113,13 @@ export function previousValue(scene: BuiltScene, { target, edit }: Change): Edit
       const sym = scene.symbols?.find(s => s.id === edit.symbolId);
       if (!sym) return;
       const oldLooks: Record<string, SymbolLookPicture | null> = {};
-      const oldIds = [sym.variantId, ...(sym.shadow ? [sym.shadow.variantId] : [])];
+      const oldIds = [
+        sym.variantId,
+        ...(sym.shadow ? [
+          sym.shadow.variantId,
+          ...(edit.shadow === null ? scene.variants.filter(v => v.assetId === sym.shadow!.assetId).map(v => v.id) : []),
+        ] : []),
+      ];
       for (const look of scene.looks ?? []) {
         if (!edit.looks || !Object.hasOwn(edit.looks, look.id)) continue;
         const entry = look.symbols?.find(s => s.id === edit.symbolId);
@@ -143,7 +161,10 @@ export function previousValue(scene: BuiltScene, { target, edit }: Change): Edit
       if (edit.overlay !== undefined) {
         const oldOverlay = snapshotOverlay(scene);
         prior.overlay = oldOverlay;
-        if (oldOverlay) oldIds.push(...overlayVariantIds(oldOverlay));
+        if (oldOverlay) {
+          oldIds.push(...overlayVariantIds(oldOverlay),
+            ...scene.variants.filter(v => v.assetId === oldOverlay.assetId).map(v => v.id));
+        }
       }
       const variants = referencedVariants(scene, oldIds);
       if (variants.length) prior.variants = variants;
@@ -412,6 +433,11 @@ export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: 
     const knownLookIds = new Set((unblocked.looks ?? []).map(l => l.id));
     const stagedOverlay = newOverlay ? structuredClone(newOverlay) : null;
     if (stagedOverlay) {
+      if (oldOverlay && oldOverlay.id === stagedOverlay.id && oldOverlay.lock !== undefined) {
+        stagedOverlay.lock = oldOverlay.lock;
+      } else {
+        delete stagedOverlay.lock;
+      }
       if (stagedOverlay.looks) {
         stagedOverlay.looks = stagedOverlay.looks.filter(l => knownLookIds.has(l.lookId));
         if (!stagedOverlay.looks.length) delete stagedOverlay.looks;
@@ -419,6 +445,11 @@ export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: 
       if (!unblocked.layouts.portrait) {
         delete stagedOverlay.portraitPlacement;
         delete stagedOverlay.portraitPicture;
+        if (stagedOverlay.looks) {
+          for (const l of stagedOverlay.looks) delete l.portraitPicture;
+          stagedOverlay.looks = stagedOverlay.looks.filter(l => l.picture !== undefined || l.tint !== undefined);
+          if (!stagedOverlay.looks.length) delete stagedOverlay.looks;
+        }
       }
     }
     const ovAssetVarIds = stagedOverlay

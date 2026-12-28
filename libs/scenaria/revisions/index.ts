@@ -402,8 +402,19 @@ function checked<T>(saved: BuiltScene, apply: () => T, reviewedRevision = saved.
   }
 }
 
+function validateMaskWrite(tx: Snapshot, projectId: string, sceneId: string,
+  previousMaskId: string | undefined, nextMaskId: string | undefined, verifiedMaskId?: string) {
+  if (!nextMaskId || nextMaskId === previousMaskId) return;
+  if (nextMaskId === verifiedMaskId) return;
+  if (savedSplits(tx, projectId).some(s => s.input.reelMask === nextMaskId)) return;
+  if (savedRepairs(tx, projectId).some(r => r.repaired.input.reelMask === nextMaskId)) return;
+  if (tx.get("SELECT 1 FROM scene_revisions WHERE scene=? AND document ->> '$.grid.maskId'=? LIMIT 1",
+    sceneId, nextMaskId)) return;
+  throw new RevisionMissing();
+}
+
 export function editScene(tx: Transaction, scope: Scope, input: EditCommand,
-  authority: Authority = { actor: 'artist' }, options?: { wholeGame?: boolean }) {
+  authority: Authority = { actor: 'artist' }, options?: { wholeGame?: boolean; verifiedMaskId?: string }) {
   const project = owned(tx, scope);
   const command = EditCommand.parse(JSON.parse(JSON.stringify(EditCommand.parse(input))));
   const { commandId, target, edit } = command;
@@ -431,6 +442,7 @@ export function editScene(tx: Transaction, scope: Scope, input: EditCommand,
   }
   const { scene, inverse } = checked(saved, () => applyEdit(saved, { ...command, expectedRevision: saved.revisionId },
     { actor, revisionId: randomUUID(), confirmation }), command.expectedRevision);
+  validateMaskWrite(tx, project.projectId, project.sceneId, saved.grid.maskId, scene.grid.maskId, options?.verifiedMaskId);
   return commit(tx, project, scope, request, { scene, ...(actor === 'artist' && { inverse }), ...(rebased && { rebased }) },
     { ...attribution, commandId, changes: [{ target, edit }] });
 }
@@ -508,7 +520,7 @@ export function compareRevision(tx: Snapshot, scope: Scope, revisionId: string, 
 }
 
 export function restore(tx: Transaction, scope: Scope, input: z.infer<typeof RestoreCommand>,
-  options?: { wholeGame?: boolean }) {
+  options?: { wholeGame?: boolean; verifiedMaskId?: string }) {
   const project = owned(tx, scope);
   const request = RestoreCommand.parse(input);
   const { commandId, expectedRevision, revisionId } = request;
@@ -527,6 +539,7 @@ export function restore(tx: Transaction, scope: Scope, input: z.infer<typeof Res
     }
     return result;
   });
+  validateMaskWrite(tx, project.projectId, project.sceneId, current.grid.maskId, scene.grid.maskId, options?.verifiedMaskId);
   return commit(tx, project, scope, request, { scene },
     { actor: 'artist', commandId, kind: 'restore', restoredFrom: revisionId, changes });
 }
