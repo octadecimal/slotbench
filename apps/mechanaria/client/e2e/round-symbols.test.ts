@@ -6,7 +6,20 @@ import { holdTime } from "./time.ts";
 
 declare global {
   interface Window {
-    game: { readonly model: { read(field: string): unknown } };
+    game: {
+      readonly model: { read(field: string): unknown };
+      readonly corners: (ref: {
+        scene: string;
+        element: string;
+      }) =>
+        | readonly [
+            { x: number; y: number },
+            { x: number; y: number },
+            { x: number; y: number },
+            { x: number; y: number },
+          ]
+        | undefined;
+    };
   }
 }
 
@@ -123,14 +136,15 @@ test("rest grid has no winning line, shows after session loads, and never flashe
   ).toEqual(winGrid);
 });
 
-test("upright layout meets touch target (>=44px) and text (>=12px) sizes at 390x844 and 360x640", async ({
+test("upright layout meets touch target (>=44px) and text (>=12px) sizes at 360x640, 390x844 and 768x1024", async ({
   page,
   server,
 }) => {
   await server.start({ rounds: "loss,win" });
   for (const viewport of [
-    { width: 390, height: 844 },
     { width: 360, height: 640 },
+    { width: 390, height: 844 },
+    { width: 768, height: 1024 },
   ]) {
     await page.setViewportSize(viewport);
     await open(page);
@@ -138,18 +152,64 @@ test("upright layout meets touch target (>=44px) and text (>=12px) sizes at 390x
       () => window.game.model.read("lifecycle") === "idle",
     );
 
-    const scale = Math.min(viewport.width / 1080, viewport.height / 1920);
-    const placements = pocketTable.layouts.portrait.placements;
-    const spin = placements["spin-button"];
-    const minus = placements["bet-minus"];
-    const plus = placements["bet-plus"];
-    // Spin face is 124x124 circle inside 160x160, scaled by spin.scaleX * scale.
-    expect(124 * spin.scaleX * scale).toBeGreaterThanOrEqual(44);
-    expect(72 * minus.scaleX * scale).toBeGreaterThanOrEqual(44);
-    expect(72 * plus.scaleX * scale).toBeGreaterThanOrEqual(44);
-    // Label slot height is 28 * readout.scaleY * scale.
-    const betLabel = placements["bet-readout"];
-    expect(28 * betLabel.scaleY * scale).toBeGreaterThanOrEqual(12);
+    // Measure real transformed corners in CSS pixels on the canvas.
+    const measured = await page.evaluate(() => {
+      const boxOf = (element: string) => {
+        const c = window.game.corners({ scene: "pocket-table", element });
+        if (!c) throw new Error(`Missing corners for ${element}`);
+        const xs = c.map((p) => p.x);
+        const ys = c.map((p) => p.y);
+        return {
+          left: Math.min(...xs),
+          right: Math.max(...xs),
+          top: Math.min(...ys),
+          bottom: Math.max(...ys),
+          width: Math.max(...xs) - Math.min(...xs),
+          height: Math.max(...ys) - Math.min(...ys),
+        };
+      };
+      return {
+        spin: boxOf("spin-face"),
+        minus: boxOf("bet-minus-face"),
+        plus: boxOf("bet-plus-face"),
+        winLabel: boxOf("win-label"),
+        winValue: boxOf("win-value"),
+        balanceLabel: boxOf("balance-label"),
+        balanceValue: boxOf("balance-value"),
+        betLabel: boxOf("bet-label"),
+        betValue: boxOf("bet-value"),
+      };
+    });
+
+    // Touch targets >= 44 x 44 CSS px, and spin is the largest.
+    for (const target of [measured.spin, measured.minus, measured.plus]) {
+      expect(target.width).toBeGreaterThanOrEqual(44);
+      expect(target.height).toBeGreaterThanOrEqual(44);
+    }
+    expect(measured.spin.width).toBeGreaterThan(measured.minus.width);
+    expect(measured.spin.width).toBeGreaterThan(measured.plus.width);
+
+    // Font size after all scales: wordLook is 24 in 28-high label-slot; valueLook is 34 in 64-high plate.
+    for (const label of [
+      measured.winLabel,
+      measured.balanceLabel,
+      measured.betLabel,
+    ]) {
+      expect(label.height * (24 / 28)).toBeGreaterThanOrEqual(12);
+    }
+    for (const value of [
+      measured.winValue,
+      measured.balanceValue,
+      measured.betValue,
+    ]) {
+      expect(value.height * (34 / 64)).toBeGreaterThanOrEqual(12);
+    }
+
+    // Bet row symmetry and non-overlapping boxes.
+    expect(measured.minus.right).toBeLessThan(measured.betValue.left);
+    expect(measured.betValue.right).toBeLessThan(measured.plus.left);
+    expect(measured.balanceValue.bottom).toBeLessThan(measured.betLabel.top);
+    expect(measured.betValue.bottom).toBeLessThan(measured.spin.top);
   }
 });
 
@@ -171,17 +231,17 @@ test("Pocket Lines plays a loss and a win in both layouts and responds to all th
   const at = (x: number, y: number) => ({ x: x * scale, y: sy + y * scale });
 
   // Press all three buttons upright: bet-plus, bet-minus, spin-button.
-  await page.locator("canvas").click({ position: at(944.4, 1275.6) });
+  await page.locator("canvas").click({ position: at(875, 1371) });
   expect(await page.evaluate(() => window.game.model.read("chosen.bet"))).toBe(
     "200",
   );
-  await page.locator("canvas").click({ position: at(471, 1275.6) });
+  await page.locator("canvas").click({ position: at(205, 1371) });
   expect(await page.evaluate(() => window.game.model.read("chosen.bet"))).toBe(
     "100",
   );
 
   // Upright loss.
-  await page.locator("canvas").click({ position: at(540, 1600) });
+  await page.locator("canvas").click({ position: at(540, 1630) });
   await page.waitForFunction(
     () => window.game.model.read("lifecycle") === "presenting",
   );
@@ -194,7 +254,7 @@ test("Pocket Lines plays a loss and a win in both layouts and responds to all th
   );
 
   // Upright win.
-  await page.locator("canvas").click({ position: at(540, 1600) });
+  await page.locator("canvas").click({ position: at(540, 1630) });
   await page.waitForFunction(
     () => window.game.model.read("lifecycle") === "presenting",
   );

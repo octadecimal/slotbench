@@ -155,3 +155,57 @@ test("spinning the whole game with nine windows keeps symbols and shadows inside
     }
   }
 });
+
+test("a large picture of scale 3 does not cover the drawn stand-in of the cell below it", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 180 });
+  const scaled = structuredClone(wholeGame);
+  scaled.symbols = [
+    {
+      ...scaled.symbols[0]!,
+      scale: 3,
+    },
+  ];
+  // Row 0 has the scale-3 pictured symbol; row 1 has an unpictured built-in symbol ("sun").
+  scaled.grid.symbols = [
+    scaled.symbols[0]!.id,
+    scaled.symbols[0]!.id,
+    scaled.symbols[0]!.id,
+    "sun",
+    "sun",
+    "sun",
+    "sun",
+    "sun",
+    "sun",
+  ];
+  await page.route("**/fixtures/whole-game.json*", (r) =>
+    r.fulfill({
+      contentType: "text/javascript",
+      body: `export default ${JSON.stringify(scaled)};`,
+    }),
+  );
+  await page.goto("/e2e/pages/whole-game-spin.html");
+  await expect(page).toHaveTitle("Ready");
+  // Wait for symbols to draw; the center of row 1 col 1 (x=139, y=88) must show
+  // the yellow "sun" stand-in, not the scale-3 picture from row 0.
+  const pixel = await page.evaluate(async () => {
+    await new Promise<void>((r) => requestAnimationFrame(() => r()));
+    const canvas = document.querySelector("canvas")!;
+    const gl = canvas.getContext("webgl2")!;
+    const p = new Uint8Array(4);
+    gl.readPixels(
+      139,
+      canvas.height - 1 - 88,
+      1,
+      1,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      p,
+    );
+    return [...p];
+  });
+  expect(pixel[3]).toBe(255);
+  // Stand-in "sun" shape is bright yellow/warm or holds the text/shape color, distinct from background.
+  expect(Math.max(pixel[0]!, pixel[1]!, pixel[2]!)).toBeGreaterThan(80);
+});

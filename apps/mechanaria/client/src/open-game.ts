@@ -75,6 +75,7 @@ export async function openGame(page: Document, document: unknown) {
   network.start(engine);
   return {
     model,
+    corners: stage.corners,
     /** Closes the game. Another one needs a new canvas. */
     stop() {
       engine.stop();
