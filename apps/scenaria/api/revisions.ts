@@ -5,6 +5,7 @@ import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { artworkStore, hasFile } from '../../../libs/scenaria/artwork/index.ts';
 import type { openDatabase, Snapshot } from '../../../libs/scenaria/persistence/src/index.ts';
+import { ownedProject } from '../../../libs/scenaria/projects/index.ts';
 import {
   compareRevision, editScene, history, openRevision, openScene, restore, RestoreCommand,
   RevisionConflict, RevisionMissing, snapshot, SnapshotCommand, WholeGameDisabled,
@@ -72,6 +73,7 @@ export function revisionController(db: ReturnType<typeof openDatabase>,
       return respond(() => {
         return db.write(tx => {
           const owner = scope(tx, req, project);
+          if (!ownedProject(tx, owner.ownerId, project)) throw new RevisionMissing();
           // Only Apply may introduce pending artwork into the scene. Later
           // manual switches reference a variant already registered by ID.
           const { edit } = command;

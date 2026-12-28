@@ -904,14 +904,14 @@ void test('regression: reelArea refusal records failed try, step checkpoints/pla
   db.write(tx => {
     publishResult(tx, projectId, firstConcept.id, {
       kind: 'tries', step: 'concept', firstJobId: firstConcept.id, tries: [],
-      pick: { requestId: 'pick-empty-2', choice: choiceB, replaces: choice, pickedAt: new Date().toISOString() },
+      pick: { requestId: 'pick-empty-2', choice: choiceB, replaces: choice, replacesRequestId: 'pick-empty-1', pickedAt: new Date().toISOString() },
     });
     appendChat(tx, projectId, firstConcept.id, {
       kind: 'action', action: { kind: 'pickTry', requestId: 'pick-empty-2', firstJobId: firstConcept.id, choice: choiceB },
     });
     publishResult(tx, projectId, firstConcept.id, {
       kind: 'tries', step: 'concept', firstJobId: firstConcept.id, tries: [],
-      pick: { requestId: 'pick-empty-3', choice: choiceA2, replaces: choiceB, pickedAt: new Date().toISOString() },
+      pick: { requestId: 'pick-empty-3', choice: choiceA2, replaces: choiceB, replacesRequestId: 'pick-empty-2', pickedAt: new Date().toISOString() },
     });
     appendChat(tx, projectId, firstConcept.id, {
       kind: 'action', action: { kind: 'pickTry', requestId: 'pick-empty-3', firstJobId: firstConcept.id, choice: choiceA2 },
@@ -922,7 +922,7 @@ void test('regression: reelArea refusal records failed try, step checkpoints/pla
   db.write(tx => {
     publishResult(tx, projectId, firstConcept.id, {
       kind: 'tries', step: 'concept', firstJobId: firstConcept.id, tries: [],
-      pick: { requestId: 'pick-empty-2', choice: choiceB, replaces: choice, pickedAt: new Date(Date.now() + 1000).toISOString() },
+      pick: { requestId: 'pick-empty-2', choice: choiceB, replaces: choice, replacesRequestId: 'pick-empty-1', pickedAt: new Date(Date.now() + 1000).toISOString() },
     });
     appendChat(tx, projectId, firstConcept.id, {
       kind: 'action', action: { kind: 'pickTry', requestId: 'pick-empty-2', firstJobId: firstConcept.id, choice: choiceB },
