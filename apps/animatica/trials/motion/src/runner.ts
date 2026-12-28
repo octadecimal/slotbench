@@ -561,7 +561,7 @@ export function createFakeProvider(
     modelFileHash,
     modelSettings,
     complete({ prompt, seed }) {
-      if (prompt.includes("Locate the anatomical joint pivots")) {
+      if (prompt.includes("Locate the joint pivots")) {
         const subj = SUBJECTS.find((s) =>
           prompt.includes(`Subject: ${s.name}`),
         );

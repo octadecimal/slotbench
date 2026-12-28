@@ -1,6 +1,17 @@
 import type { Clip, MotionDocument, Movement, Rig } from "@slotbench/motion";
 import type { Point } from "@slotbench/scene";
 
+export const MOVEMENT_RANGES = {
+  lengthMin: 300,
+  lengthMax: 10000,
+  holdMin: 0,
+  holdMax: 3000,
+  strengthMin: 0.1,
+  strengthMax: 2,
+  atMin: 0,
+  atMax: 1,
+} as const;
+
 export type SubjectKind = "symbol" | "character" | "prop" | "background";
 export type SubjectSource = "trial" | "comfyui" | "drawn-in-code";
 

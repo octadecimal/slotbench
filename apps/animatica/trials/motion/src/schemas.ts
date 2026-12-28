@@ -1,4 +1,5 @@
 import { MOVE_NAMES } from "./moves.js";
+import { MOVEMENT_RANGES } from "./types.js";
 
 const poseJsonSchema = {
   type: "array",
@@ -12,7 +13,11 @@ const keyframeJsonSchema = {
   additionalProperties: false,
   required: ["at", "pose"],
   properties: {
-    at: { type: "number", minimum: 0, maximum: 1 },
+    at: {
+      type: "number",
+      minimum: MOVEMENT_RANGES.atMin,
+      maximum: MOVEMENT_RANGES.atMax,
+    },
     pose: poseJsonSchema,
   },
 };
@@ -23,17 +28,29 @@ export function directMovementJsonSchema(boneIds: readonly string[]) {
     additionalProperties: false,
     required: ["length", "strength", "hold", "easing", "bones"],
     properties: {
-      length: { type: "number", minimum: 200, maximum: 15000 },
-      strength: { type: "number", minimum: 0, maximum: 2 },
-      hold: { type: "number", minimum: 0, maximum: 5000 },
+      length: {
+        type: "integer",
+        minimum: MOVEMENT_RANGES.lengthMin,
+        maximum: MOVEMENT_RANGES.lengthMax,
+      },
+      strength: {
+        type: "number",
+        minimum: MOVEMENT_RANGES.strengthMin,
+        maximum: MOVEMENT_RANGES.strengthMax,
+      },
+      hold: {
+        type: "integer",
+        minimum: MOVEMENT_RANGES.holdMin,
+        maximum: MOVEMENT_RANGES.holdMax,
+      },
       easing: { type: "string", enum: ["even", "soft", "snappy", "bouncy"] },
       loop: {
         type: "object",
         additionalProperties: false,
         required: ["start", "end"],
         properties: {
-          start: { type: "number", minimum: 0 },
-          end: { type: "number", minimum: 100 },
+          start: { type: "integer", minimum: 0 },
+          end: { type: "integer", minimum: 1 },
         },
       },
       whole: {
@@ -90,9 +107,21 @@ export function moveSelectionJsonSchema(boneIds: readonly string[]) {
         items: { type: "string", enum: [...boneIds] },
       },
       direction: { type: "string", enum: ["left", "right"] },
-      lengthMs: { type: "integer", minimum: 300, maximum: 10000 },
-      holdMs: { type: "integer", minimum: 0, maximum: 3000 },
-      strength: { type: "number", minimum: 0.1, maximum: 2 },
+      lengthMs: {
+        type: "integer",
+        minimum: MOVEMENT_RANGES.lengthMin,
+        maximum: MOVEMENT_RANGES.lengthMax,
+      },
+      holdMs: {
+        type: "integer",
+        minimum: MOVEMENT_RANGES.holdMin,
+        maximum: MOVEMENT_RANGES.holdMax,
+      },
+      strength: {
+        type: "number",
+        minimum: MOVEMENT_RANGES.strengthMin,
+        maximum: MOVEMENT_RANGES.strengthMax,
+      },
       easing: { type: "string", enum: ["even", "soft", "snappy", "bouncy"] },
       loop: { type: "boolean" },
     },

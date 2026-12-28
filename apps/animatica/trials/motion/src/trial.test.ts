@@ -43,6 +43,13 @@ import {
   verifyLlamaServerState,
 } from "./runner.js";
 import {
+  buildChangePrompt,
+  buildDirectGenerationPrompt,
+  buildJointsPrompt,
+  buildMoveSelectionPrompt,
+  buildPairDiffPrompt,
+} from "./prompts.js";
+import {
   scaleJointsFrom1000ToPixels,
   scoreChangeRequest,
   scoreFourVersionsDifferVisibly,
@@ -1228,7 +1235,7 @@ describe("Runner: images, real SHA-256, clocks, failures, and freeze hash", () =
             return;
           }
 
-          if (promptText.includes("Locate the anatomical joint pivots")) {
+          if (promptText.includes("Locate the joint pivots")) {
             res.writeHead(200, { "Content-Type": "application/json" });
             res.end(
               JSON.stringify({
@@ -2021,5 +2028,148 @@ process.on("SIGTERM", () => { srv.close(); process.exit(0); });
     );
     expect(scaled[0]?.x).toBe(384);
     expect(scaled[0]?.y).toBe(192);
+  });
+
+  it("prompt examples share fewer than two content words with fixed set and no instruction mentions gold or 0xffd43b/16766011", () => {
+    const subj = SUBJECTS.find((s) => !/gold/i.test(s.name))!;
+    const directPrompt = buildDirectGenerationPrompt(subj, "test request", 0);
+    const movesPrompt = buildMoveSelectionPrompt(subj, "test request", 0);
+    const jointsPrompt = buildJointsPrompt(subj);
+    const pairPrompt = buildPairDiffPrompt("Subject");
+    const effectClip = {
+      kind: "effect" as const,
+      id: "test-sheen",
+      name: "test-sheen",
+      place: { kind: "screen" as const },
+      length: 1000,
+      recipe: {
+        kind: "sheen" as const,
+        angle: 0.5,
+        width: 40,
+        period: 1200,
+        color: 3368703,
+        opacity: 0.6,
+      },
+    };
+    const changePrompt = buildChangePrompt(effectClip, "test change");
+
+    for (const instruction of [
+      directPrompt,
+      movesPrompt,
+      jointsPrompt,
+      pairPrompt,
+      changePrompt,
+    ]) {
+      expect(instruction).not.toMatch(/0xffd43b|16766011|gold/i);
+    }
+
+    const exampleTexts: string[] = [];
+    for (const p of [directPrompt, movesPrompt]) {
+      const m =
+        /Worked example \([^,]+, bones: [^,]+(?:, [^,]+)*, request "([^"]+)"\)/.exec(
+          p,
+        );
+      expect(m?.[1]).toBeTruthy();
+      if (m?.[1]) exampleTexts.push(m[1]);
+    }
+    const pairEg = /\(e\.g\.\s*"([^"]+)",\s*"([^"]+)"\)/.exec(pairPrompt);
+    expect(pairEg?.[1]).toBeTruthy();
+    expect(pairEg?.[2]).toBeTruthy();
+    if (pairEg?.[1]) exampleTexts.push(pairEg[1]);
+    if (pairEg?.[2]) exampleTexts.push(pairEg[2]);
+
+    const STOP_WORDS = new Set([
+      "the",
+      "a",
+      "an",
+      "and",
+      "or",
+      "with",
+      "from",
+      "to",
+      "of",
+      "in",
+      "on",
+      "at",
+      "for",
+      "by",
+      "as",
+      "is",
+      "are",
+      "be",
+      "into",
+    ]);
+    const contentWords = (s: string) =>
+      new Set(
+        s
+          .toLowerCase()
+          .split(/[^a-z0-9]+/)
+          .filter((w) => w.length > 0 && !STOP_WORDS.has(w)),
+      );
+
+    const fixedTexts: string[] = [
+      ...FIXED_CASES.map((c) => c.request),
+      ...CHANGE_REQUESTS.map((c) => c.request),
+      ...PICTURE_PAIRS.flatMap((p) => p.listedChanges),
+    ];
+
+    for (const eg of exampleTexts) {
+      const egWords = contentWords(eg);
+      for (const ft of fixedTexts) {
+        const ftWords = contentWords(ft);
+        const shared = [...egWords].filter((w) => ftWords.has(w));
+        expect(shared.length).toBeLessThan(2);
+      }
+    }
+  });
+
+  it("records out-of-range keyframe at for both whole and bones in rawOutOfRange", () => {
+    const subj = SUBJECTS[0]!;
+    const boneId = subj.markedJoints[0]!.id;
+    const badAtWhole = validateAndRepairClip(
+      JSON.stringify({
+        length: 1000,
+        strength: 1,
+        hold: 0,
+        easing: "even",
+        whole: [
+          { at: -0.2, pose: [0, 0, 0, 1, 1] },
+          { at: 1, pose: [10, 0, 0, 1, 1] },
+        ],
+        bones: [],
+      }),
+      subj.rig,
+      "bad-at-whole",
+      "bad-at-whole",
+      "direct",
+    );
+    expect(badAtWhole.valid).toBe(true);
+    expect(badAtWhole.repairCount).toBe(1);
+    expect(badAtWhole.rawOutOfRange).toContain("whole.at=-0.2");
+
+    const badAtBone = validateAndRepairClip(
+      JSON.stringify({
+        length: 1000,
+        strength: 1,
+        hold: 0,
+        easing: "even",
+        bones: [
+          {
+            boneId,
+            keys: [
+              { at: 0, pose: [0, 0, 0, 1, 1] },
+              { at: 1.5, pose: [0, 0, 0.2, 1, 1] },
+            ],
+          },
+        ],
+      }),
+      subj.rig,
+      "bad-at-bone",
+      "bad-at-bone",
+      "direct",
+    );
+    expect(badAtBone.valid).toBe(true);
+    expect(badAtBone.repairCount).toBe(1);
+    expect(badAtBone.rawOutOfRange).toContain(`bone:${boneId}.at=1.5`);
   });
 });

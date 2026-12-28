@@ -9,14 +9,15 @@ import {
 } from "@slotbench/motion";
 import { compileMoveSelection, MoveSelectionSchema } from "./moves.js";
 import { clipsDifferVisibly, type FrameBuffer } from "./rasterizer.js";
-import type {
-  BoundingBox,
-  ChangeCheck,
-  ChangeRequest,
-  GenerationWay,
-  MarkedJoint,
-  PairJudgment,
-  PicturePair,
+import {
+  MOVEMENT_RANGES,
+  type BoundingBox,
+  type ChangeCheck,
+  type ChangeRequest,
+  type GenerationWay,
+  type MarkedJoint,
+  type PairJudgment,
+  type PicturePair,
 } from "./types.js";
 
 export type ClipValidationResult = {
@@ -50,7 +51,10 @@ function repairKeys(
 ): { at: number; pose: Pose }[] {
   const clamped = keys
     .map((k) => ({
-      at: Math.max(0, Math.min(1, k.at)),
+      at: Math.max(
+        MOVEMENT_RANGES.atMin,
+        Math.min(MOVEMENT_RANGES.atMax, k.at),
+      ),
       pose: k.pose,
     }))
     .sort((a, b) => a.at - b.at);
@@ -110,21 +114,51 @@ export function validateAndRepairClip(
     const rawOutOfRange: string[] = [];
     if (
       typeof parsed["length"] === "number" &&
-      (parsed["length"] < 300 || parsed["length"] > 10000)
+      (parsed["length"] < MOVEMENT_RANGES.lengthMin ||
+        parsed["length"] > MOVEMENT_RANGES.lengthMax)
     ) {
       rawOutOfRange.push(`length=${parsed["length"]}`);
     }
     if (
       typeof parsed["hold"] === "number" &&
-      (parsed["hold"] < 0 || parsed["hold"] > 3000)
+      (parsed["hold"] < MOVEMENT_RANGES.holdMin ||
+        parsed["hold"] > MOVEMENT_RANGES.holdMax)
     ) {
       rawOutOfRange.push(`hold=${parsed["hold"]}`);
     }
     if (
       typeof parsed["strength"] === "number" &&
-      (parsed["strength"] < 0.1 || parsed["strength"] > 2)
+      (parsed["strength"] < MOVEMENT_RANGES.strengthMin ||
+        parsed["strength"] > MOVEMENT_RANGES.strengthMax)
     ) {
       rawOutOfRange.push(`strength=${parsed["strength"]}`);
+    }
+    if (Array.isArray(parsed["whole"])) {
+      for (const k of parsed["whole"]) {
+        if (
+          isRecord(k) &&
+          typeof k["at"] === "number" &&
+          (k["at"] < MOVEMENT_RANGES.atMin || k["at"] > MOVEMENT_RANGES.atMax)
+        ) {
+          rawOutOfRange.push(`whole.at=${k["at"]}`);
+        }
+      }
+    }
+    if (Array.isArray(parsed["bones"])) {
+      for (const b of parsed["bones"]) {
+        if (!isRecord(b) || !Array.isArray(b["keys"])) continue;
+        const boneId =
+          typeof b["boneId"] === "string" ? b["boneId"] : "unknown";
+        for (const k of b["keys"]) {
+          if (
+            isRecord(k) &&
+            typeof k["at"] === "number" &&
+            (k["at"] < MOVEMENT_RANGES.atMin || k["at"] > MOVEMENT_RANGES.atMax)
+          ) {
+            rawOutOfRange.push(`bone:${boneId}.at=${k["at"]}`);
+          }
+        }
+      }
     }
 
     const baseObj: Record<string, unknown> = {
@@ -170,18 +204,21 @@ export function validateAndRepairClip(
     const repairedObj: Record<string, unknown> = { ...baseObj };
     if (typeof repairedObj["strength"] === "number") {
       repairedObj["strength"] = Math.max(
-        0.1,
-        Math.min(2, repairedObj["strength"]),
+        MOVEMENT_RANGES.strengthMin,
+        Math.min(MOVEMENT_RANGES.strengthMax, repairedObj["strength"]),
       );
     }
     if (typeof repairedObj["length"] === "number") {
       repairedObj["length"] = Math.max(
-        300,
-        Math.min(10000, repairedObj["length"]),
+        MOVEMENT_RANGES.lengthMin,
+        Math.min(MOVEMENT_RANGES.lengthMax, repairedObj["length"]),
       );
     }
     if (typeof repairedObj["hold"] === "number") {
-      repairedObj["hold"] = Math.max(0, Math.min(3000, repairedObj["hold"]));
+      repairedObj["hold"] = Math.max(
+        MOVEMENT_RANGES.holdMin,
+        Math.min(MOVEMENT_RANGES.holdMax, repairedObj["hold"]),
+      );
     }
     if (Array.isArray(repairedObj["whole"])) {
       const rawWhole = repairedObj["whole"].filter(

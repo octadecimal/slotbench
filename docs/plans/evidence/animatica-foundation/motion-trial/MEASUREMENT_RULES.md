@@ -4,7 +4,7 @@ All thresholds are fixed by `docs/plans/animatica-foundation.md#slice-10-prove-m
 
 1. **Valid clip rate (>= 95%, after at most one automatic repair)**
    - A raw model reply is parsed as JSON.
-   - At most **one** automatic repair is permitted: either extracting JSON from surrounding prose/markdown fences, OR clamping out-of-range numeric fields (`at` in `[0,1]`, `strength` in `[0,2]`, `length > 0`, `hold >= 0`) and deduplicating/sorting keyframe times.
+   - At most **one** automatic repair is permitted: either extracting JSON from surrounding prose/markdown fences, OR clamping out-of-range numeric fields (`at` in `[0,1]`, `strength` in `[0.1,2]`, `length` in `[300,10000]`, `hold` in `[0,3000]`) and deduplicating/sorting keyframe times.
    - HTTP errors, request timeouts, length-truncated replies (`finish_reason === "length"`), and unknown bone IDs are recorded as failed answers and never retried.
    - The resulting clip must pass `readMotion` and `problems(doc)` from `@slotbench/motion` with zero problems.
    - **Still clips:** Each valid movement clip is also drawn at 8 equally spaced moments (`384 -> 96` premultiplied RGBA) and compared to the rest pose. If `maxFloor = max(|A_k - rest| / subjectRestMass) < 0.020`, the clip is marked `still` and counted separately beside the valid count (it remains a valid clip and does not alter any plan threshold).
