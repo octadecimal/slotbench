@@ -2,7 +2,6 @@ import {
   BadRequestException, ConflictException, Controller, ForbiddenException, Get, NotFoundException, Param, Post, Req,
 } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
-import sharp from 'sharp';
 import { z } from 'zod';
 import { artworkStore, hasFile } from '../../../libs/scenaria/artwork/index.ts';
 import type { openDatabase, Snapshot } from '../../../libs/scenaria/persistence/src/index.ts';
@@ -10,6 +9,7 @@ import {
   compareRevision, editScene, history, openRevision, openScene, restore, RestoreCommand,
   RevisionConflict, RevisionMissing, snapshot, SnapshotCommand, WholeGameDisabled,
 } from '../../../libs/scenaria/revisions/index.ts';
+import { verifiedReelMask } from '../../../libs/scenaria/revisions/mask.ts';
 import {
   EditCommand, editVariantIds, LockError,
 } from '../../../libs/scenaria/scene/index.ts';
@@ -41,13 +41,10 @@ function respond<T>(operation: () => T) {
 async function verifySolidGrayMask(db: ReturnType<typeof openDatabase>, artworkRoot: string, projectId: string, maskId: string) {
   const exists = db.read(tx => hasFile(tx, projectId, maskId));
   if (!exists) return;
-  const { bytes } = await artworkStore(db, artworkRoot).read(projectId, maskId);
-  const { data } = await sharp(bytes).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-  for (let i = 0; i < data.length; i += 4) {
-    if (data[i] !== data[i + 1] || data[i] !== data[i + 2] || data[i + 3] !== 255) {
-      throw new BadRequestException('Reel mask must be a solid gray picture');
-    }
+  if (!await verifiedReelMask(artworkStore(db, artworkRoot), projectId, maskId)) {
+    throw new BadRequestException('Reel mask must be a solid gray picture');
   }
+  return maskId;
 }
 
 export function revisionController(db: ReturnType<typeof openDatabase>,
@@ -70,7 +67,7 @@ export function revisionController(db: ReturnType<typeof openDatabase>,
       db.read(tx => requireAccount(tx, req));
       const { command, confirmation } = respond(() => manual.parse(req.body));
       const verifiedMaskId = wholeGame && artworkRoot && command.edit.type === 'SetReelWindows' && command.edit.maskId
-        ? (await verifySolidGrayMask(db, artworkRoot, project, command.edit.maskId), command.edit.maskId)
+        ? await verifySolidGrayMask(db, artworkRoot, project, command.edit.maskId)
         : undefined;
       return respond(() => {
         return db.write(tx => {
@@ -134,8 +131,7 @@ export function revisionController(db: ReturnType<typeof openDatabase>,
       if (wholeGame && artworkRoot) {
         const targetMask = respond(() => db.read(tx => openRevision(tx, scope(tx, req, project), input.revisionId).grid.maskId));
         if (targetMask) {
-          await verifySolidGrayMask(db, artworkRoot, project, targetMask);
-          verifiedMaskId = targetMask;
+          verifiedMaskId = await verifySolidGrayMask(db, artworkRoot, project, targetMask);
         }
       }
       return respond(() => db.write(tx => restore(tx, scope(tx, req, project), input,

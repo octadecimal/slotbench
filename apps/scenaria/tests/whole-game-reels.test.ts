@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -9,18 +10,22 @@ import sharp from 'sharp';
 import { hash } from '@node-rs/argon2';
 import { artworkStore } from '../../../libs/scenaria/artwork/index.ts';
 import { BuiltScene, type SceneSymbol, type VariantRef } from '../../../libs/scenaria/contracts/index.ts';
-import { submitJob } from '../../../libs/scenaria/jobs/index.ts';
+import { publishResult, submitJob } from '../../../libs/scenaria/jobs/index.ts';
 import { appMigrations } from '../../../libs/scenaria/migrations/index.ts';
 import { appendEvent, openDatabase, type Snapshot, type Transaction } from '../../../libs/scenaria/persistence/src/index.ts';
 import { createProject, insertAccount, projectMigrations } from '../../../libs/scenaria/projects/index.ts';
 import {
-  compareRevision, editScene, initializeFromPieces, restore, RevisionConflict, RevisionMissing, WholeGameDisabled,
+  compareRevision, editScene, initialize, initializeFromPieces, restore, RevisionConflict, RevisionMissing, WholeGameDisabled,
 } from '../../../libs/scenaria/revisions/index.ts';
-import { restorable, sameJson } from '../../../libs/scenaria/revisions/changes.ts';
-import { applyEdit, Edit, LockError, SceneConflict, snapshotOverlay } from '../../../libs/scenaria/scene/index.ts';
+import { verifiedReelMask } from '../../../libs/scenaria/revisions/mask.ts';
+import { restorable, restoreScene, sameJson } from '../../../libs/scenaria/revisions/changes.ts';
+import { applyEdit, type Expected, Edit, LockError, SceneConflict, snapshotOverlay } from '../../../libs/scenaria/scene/index.ts';
 import { approval, layerScene, scene as legacyScene } from '../../../libs/scenaria/testing/index.ts';
 import 'tsx/esm';
-import { validateInventory } from '../hosted/recovery.ts';
+import { seedArtwork } from './revision-fixture.ts';
+import { trySeed } from '../../../libs/scenaria/tries/index.ts';
+import { backupPoint, validateInventory } from '../hosted/recovery.ts';
+import { revisions, Rejected } from '../studio/scene/revisions.ts';
 import { SessionToken } from './response.ts';
 
 const { createApi } = await import('../api/http.ts');
@@ -211,7 +216,7 @@ void test('SetSymbols: removed id still in grid/look refused, dotted id, 12 symb
   const opts = { wholeGame: true };
   let head = initial;
   let seq = 0;
-  const apply = (target: string, edit: Edit, expectedRevision = head.revisionId, expected?: Edit) => {
+  const apply = (target: string, edit: Edit, expectedRevision = head.revisionId, expected?: Expected) => {
     const res = db.write(tx => editScene(tx, scope, {
       commandId: `sym-${++seq}`, expectedRevision, target, edit, ...(expected && { expected }),
     }, { actor: 'artist' }, opts));
@@ -321,7 +326,7 @@ void test('third batch regressions: unverified mask, crossed sibling lock, repla
   const opts = { wholeGame: true };
   let head = initial;
   let seq = 0;
-  const apply = (target: string, edit: Edit, expectedRevision = head.revisionId, expected?: Edit, actor: 'artist' | 'director' = 'artist') => {
+  const apply = (target: string, edit: Edit, expectedRevision = head.revisionId, expected?: Expected, actor: 'artist' | 'director' = 'artist') => {
     const res = db.write(tx => editScene(tx, scope, {
       commandId: `b3-${++seq}`, expectedRevision, target, edit, ...(expected && { expected }),
     }, actor === 'artist' ? { actor } : { actor, promptId: 'p-b3' }, opts));
@@ -503,7 +508,7 @@ void test('SetSymbolPicture: shadow and bonus picture both replaced, one cleared
   const seededHead = head;
 
   let seq = 0;
-  const apply = (target: string, edit: Edit, expectedRevision = head.revisionId, expected?: Edit) => {
+  const apply = (target: string, edit: Edit, expectedRevision = head.revisionId, expected?: Expected) => {
     const res = db.write(tx => editScene(tx, scope, {
       commandId: `sp-${++seq}`, expectedRevision, target, edit, ...(expected && { expected }),
     }, { actor: 'artist' }, opts));
@@ -650,7 +655,7 @@ void test('SetReelWindows: windows with and without an overlay, undo, redo, rest
   const opts = { wholeGame: true };
   let head = initial;
   let seq = 0;
-  const apply = (target: string, edit: Edit, expectedRevision = head.revisionId, expected?: Edit) => {
+  const apply = (target: string, edit: Edit, expectedRevision = head.revisionId, expected?: Expected) => {
     const verifiedMaskId = edit.type === 'SetReelWindows' && edit.maskId ? edit.maskId : undefined;
     const res = db.write(tx => editScene(tx, scope, {
       commandId: `win-${++seq}`, expectedRevision, target, edit, ...(expected && { expected }),
@@ -779,7 +784,7 @@ void test('review regressions: dangling grid ids, bulk integrity, locks, split/m
   const opts = { wholeGame: true };
   let head = initial;
   let seq = 0;
-  const apply = (target: string, edit: Edit, expectedRevision = head.revisionId, expected?: Edit, actor: 'artist' | 'director' = 'artist') => {
+  const apply = (target: string, edit: Edit, expectedRevision = head.revisionId, expected?: Expected, actor: 'artist' | 'director' = 'artist') => {
     const verifiedMaskId = edit.type === 'SetReelWindows' && edit.maskId ? edit.maskId : undefined;
     const res = db.write(tx => editScene(tx, scope, {
       commandId: `reg-${++seq}`, expectedRevision, target, edit, ...(expected && { expected }),
@@ -1042,7 +1047,7 @@ void test('second recheck regressions: undo overlap guards, split look/overlay m
   const opts = { wholeGame: true };
   let head = initial;
   let seq = 0;
-  const apply = (target: string, edit: Edit, expectedRevision = head.revisionId, expected?: Edit, actor: 'artist' | 'director' = 'artist') => {
+  const apply = (target: string, edit: Edit, expectedRevision = head.revisionId, expected?: Expected, actor: 'artist' | 'director' = 'artist') => {
     const res = db.write(tx => editScene(tx, scope, {
       commandId: `rec2-${++seq}`, expectedRevision, target, edit, ...(expected && { expected }),
     }, actor === 'artist' ? { actor } : { actor, promptId: 'p-rec2' }, opts));
@@ -1162,13 +1167,13 @@ void test('second recheck regressions: undo overlap guards, split look/overlay m
   assert.doesNotThrow(() => validateInventory(db));
 });
 
-void test('fourth batch: planner undo/redo rules, RemovePortraitLayout guard, mask init provenance, API companion variants, restore ordering, and duplicate overlay looks', async t => {
+void test('portrait dependencies, lock changes, API companion variants, restore ordering and duplicate overlay looks', async t => {
   const { db, dir, scope, store, projectId, initial } = await seedSceneDb(t, wholeGameFixture());
   const opts = { wholeGame: true };
   let head = initial;
   let seq = 0;
   const apply = (
-    target: string, edit: Edit, expectedRevision = head.revisionId, expected?: Edit,
+    target: string, edit: Edit, expectedRevision = head.revisionId, expected?: Expected,
     actor: 'artist' | 'director' = 'artist', confirmation?: string,
   ) => {
     const res = db.write(tx => editScene(tx, scope, {
@@ -1179,7 +1184,6 @@ void test('fourth batch: planner undo/redo rules, RemovePortraitLayout guard, ma
   };
 
   // 1. RemovePortraitLayout refuses while a look still has portraitPictures (including as undo of SetPortraitLayout)
-  const bgVar = head.variants.find(v => v.assetId === 'bg')!;
   const ovNow = snapshotOverlay(head)!;
   const ovVar = head.variants.find(v => v.id === ovNow.variantId)!;
   const ovPort = await publishVariant(store, projectId, ovVar, 'b4-ov-port', ovNow.assetId);
@@ -1272,27 +1276,14 @@ void test('fourth batch: planner undo/redo rules, RemovePortraitLayout guard, ma
   assert.throws(() => apply(movedNoPort.inverse!.target, movedNoPort.inverse!.edit, head.revisionId, movedNoPort.inverse!.expected), RevisionConflict);
 
   // 7. Shared undo/redo rules: unrelated portrait move doesn't block landscape undo;
-  //    later lock prompts confirmation instead of flat refusal; SetLock undo compares lock; repeated commandId returns saved result
+  //    later lock refuses until removed; SetLock undo compares lock; repeated commandId returns saved result
   const logoMove = apply('logo', { type: 'MoveElement', position: { x: 123, y: 45 }, layout: 'landscape' });
   apply('logo', { type: 'MoveElement', position: { x: 77, y: 88 }, layout: 'portrait' });
   apply('logo', { type: 'SetLock', lock: 'layout' });
-  const beforeLockedUndo = head.revisionId;
-  let caughtLock: LockError | undefined;
-  const lockedUndoCmd = {
-    commandId: 'b4-locked-undo', expectedRevision: head.revisionId,
-    target: logoMove.inverse!.target, edit: logoMove.inverse!.edit, expected: logoMove.inverse!.expected,
-  };
-  try {
-    db.write(tx => editScene(tx, scope, lockedUndoCmd, { actor: 'artist' }, opts));
-  } catch (e) {
-    if (e instanceof LockError) caughtLock = e;
-    else throw e;
-  }
-  assert.ok(caughtLock?.confirmation);
-  assert.equal(head.revisionId, beforeLockedUndo);
-  const undoneLogoWithConf = db.write(tx => editScene(tx, scope, lockedUndoCmd,
-    { actor: 'artist', confirmation: caughtLock.confirmation }, opts));
-  head = undoneLogoWithConf.scene;
+  const beforeLockedUndo = dbState(db, head.sceneId);
+  assert.throws(() => apply('logo', logoMove.inverse!.edit, head.revisionId, logoMove.inverse!.expected),
+    /lock.*logo/i);
+  assertUnchanged(db, head.sceneId, beforeLockedUndo, 'later layout lock');
   const unlockLogo = apply('logo', { type: 'SetLock', lock: null });
   const reLocked = apply(unlockLogo.inverse!.target, unlockLogo.inverse!.edit, head.revisionId, unlockLogo.inverse!.expected);
   assert.equal(reLocked.scene.hierarchy.elements.find(e => e.id === 'logo')?.lock, 'layout');
@@ -1306,7 +1297,8 @@ void test('fourth batch: planner undo/redo rules, RemovePortraitLayout guard, ma
     },
   }, { actor: 'artist' }, opts));
   assert.ok(repeatRes.scene.revisionId);
-  void undoneLogoWithConf;
+  apply('logo', logoMove.inverse!.edit, head.revisionId, logoMove.inverse!.expected);
+  assert.deepEqual(head.layouts.portrait!.placements.logo!.position, { x: 77, y: 88 });
 
   // 8. API accepts valid undo commands carrying companion inactive variants (Overlay A->B->A->remove->undo)
   const ovB = await publishVariant(store, projectId, ovVar, 'b4-ov-b', ovNow.assetId);
@@ -1341,35 +1333,351 @@ void test('fourth batch: planner undo/redo rules, RemovePortraitLayout guard, ma
   });
   assert.equal(undoHttpRes.status, 201);
 
-  // 9. Initialization with unverified red PNG mask is rejected by initializeFromPieces
-  const badRedMask2 = 'b4-init-red-mask';
-  const redRaw2 = new Uint8Array(head.layouts.landscape.size.width * head.layouts.landscape.size.height * 4);
-  for (let i = 0; i < redRaw2.length; i += 4) { redRaw2[i] = 255; redRaw2[i + 3] = 255; }
-  await store.publish(projectId, {
-    variant: { ...structuredClone(bgVar), id: 'b4-init-red-carrier', assetId: 'b4-init-red-carrier' },
-    prompt: 'red', provider: 'fixture', model: 'test', workflow: { id: 'test', version: '1' },
-    settings: {}, references: [], derivatives: [badRedMask2],
-  }, [
-    { id: 'b4-init-red-carrier', bytes: await pngBytes(bgVar.crop.output.width, bgVar.crop.output.height) },
-    { id: badRedMask2, bytes: await sharp(redRaw2, { raw: { ...head.layouts.landscape.size, channels: 4 } }).png().toBuffer() },
-  ]);
-  const owner2 = db.write(tx => insertAccount(tx, 'artist-red', 'unused'));
-  const proj2 = db.write(tx => createProject(tx, owner2, { requestId: 'red-init', name: 'Red Init' }).project);
-  assert.throws(() => db.write(tx => initializeFromPieces(tx, { ownerId: owner2, projectId: proj2.projectId }, {
-    type: 'InitializeFromPieces',
-    commandId: 'b4-init-red',
-    conceptJobId: 'missing-job',
-    plan: {
-      placeAndMood: 'test',
-      title: 'Test',
-      grid: { columns: 3, rows: 3 },
-      windows: 'single',
-      bonusLook: false,
-      symbols: [{ id: 's1', name: 'S1' }],
-    },
-    pieces: [{ elementId: 'bg', variantId: bgVar.id, stepJobId: 'j1' }],
-    document: { ...structuredClone(head), projectId: proj2.projectId, sceneId: proj2.sceneId, grid: { ...head.grid, maskId: badRedMask2 } },
-  }, 'p-init', opts)), RevisionMissing);
-
   assert.doesNotThrow(() => validateInventory(db));
+});
+
+void test('generated undo and redo sequences preserve unrelated edits and refuse changes to parts or locks', () => {
+  const base = wholeGameFixture();
+  const overlay = snapshotOverlay(base)!;
+  const sym = base.symbols![0]!;
+  const look = base.looks![0]!;
+  const portrait = structuredClone(base.layouts.portrait!);
+  portrait.placements.logo!.visible = false;
+  type Action = { target: string; edit: Edit };
+  const cases: [Action, Action, string[]][] = [
+    [{ target: 'logo', edit: { type: 'MoveElement', layout: 'portrait', position: { x: 4, y: 8 } } },
+      { target: 'logo', edit: { type: 'ResizeElement', layout: 'portrait', scaleX: 2 } }, ['logo', 'logo-art']],
+    [{ target: 'logo', edit: { type: 'SetVisibility', layout: 'landscape', visible: false } },
+      { target: 'logo', edit: { type: 'MoveElement', position: { x: 8, y: 6 } } }, ['logo', 'logo-art']],
+    [{ target: 'host-shadow', edit: { type: 'AdjustEffect', layout: 'portrait', opacity: 0.12 } },
+      { target: 'host-shadow', edit: { type: 'SetVisibility', layout: 'portrait', visible: false } }, ['host', 'host-shadow']],
+    [{ target: 'bg', edit: { type: 'SetPortraitLayout', layout: portrait } },
+      { target: 'logo', edit: { type: 'ResizeElement', layout: 'portrait', scaleY: 2 } }, ['logo-art', 'logo']],
+    [{ target: 'bg', edit: { type: 'SetLook', look: { ...look, name: 'Changed' } } },
+      { target: 'bg', edit: { type: 'SetLook', look: { ...look, name: 'Again' } } }, ['frame', 'reels-group']],
+    [{ target: 'reels', edit: { type: 'SetSymbolPicture', symbolId: sym.id, variantId: sym.variantId,
+      shadow: sym.shadow!, looks: { bonus: null } } },
+      { target: 'reels', edit: { type: 'SetSymbols', symbols: base.symbols!.map(s => s.id === sym.id ? { ...s, scale: 2 } : s) } },
+      ['reels', 'reels-group']],
+    [{ target: 'reels', edit: { type: 'SetSymbols', symbolScale: 1.25 } },
+      { target: 'reels', edit: { type: 'SetSymbols', grid: { columns: 1, rows: 1, symbols: [sym.id] } } },
+      ['reels', 'reels-group']],
+    [{ target: 'reels', edit: { type: 'SetReelWindows', overlay: { ...overlay, placement: { ...overlay.placement, opacity: 0.23 } } } },
+      { target: 'overlay', edit: { type: 'MoveElement', layout: 'portrait', position: { x: 7, y: 1 } } },
+      ['overlay', 'reels-group']],
+  ];
+  let seq = 0;
+  const run = (scene: BuiltScene, change: Action) => applyEdit(scene, {
+    ...change, commandId: 'c' + ++seq, expectedRevision: scene.revisionId,
+  }, { actor: 'artist', revisionId: 'r' + seq });
+  const comparable = (scene: BuiltScene) => ({ ...scene, revisionId: '',
+    variants: scene.variants.toSorted((a, b) => a.id.localeCompare(b.id)),
+    hierarchy: { ...scene.hierarchy, elements: scene.hierarchy.elements.toSorted((a, b) => a.id.localeCompare(b.id)) },
+    looks: scene.looks?.map(l => ({ ...l, symbols: l.symbols?.toSorted((a, b) => a.id.localeCompare(b.id)) })),
+  });
+  // Generate cross-product samples independently of the production overlap
+  // logic. Keep the seed fixed so any failed sequence is reproducible.
+  let seed = 804;
+  const next = (bound: number) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return Math.floor(seed / 0x100000000 * bound);
+  };
+  const pick = <T>(choices: readonly T[]) => choices[next(choices.length)]!;
+  const position = () => ({ x: 1 + next(300), y: 1 + next(170) });
+  for (let i = 0; i < 32; i++) {
+    const [target, child] = pick([['host', 'host-art'], ['logo', 'logo-art']] as const);
+    const layout = pick(['portrait', 'landscape'] as const);
+    const edits: Edit[] = [
+      { type: 'MoveElement', layout, position: position() },
+      { type: 'ResizeElement', layout, scaleX: 2 + next(9) },
+      { type: 'SetVisibility', layout, visible: !base.layouts[layout]!.placements[target]!.visible },
+    ];
+    const change = edits.splice(next(edits.length), 1)[0]!;
+    cases.push([{ target, edit: change }, { target, edit: pick(edits) }, [target, child]]);
+    const locked = run(base, { target: child, edit: { type: 'SetLock', lock: 'artwork' } });
+    const changed = run(locked.scene, { target, edit: change });
+    const unlocked = run(changed.scene, { target: child, edit: { type: 'SetLock', lock: null } });
+    assert.throws(() => run(unlocked.scene, changed.inverse), SceneConflict);
+    const symbol = pick(base.symbols!);
+    const grid = { columns: 1 + next(6), rows: 1 + next(5) };
+    const cells = Array.from({ length: grid.columns * grid.rows }, () => pick(base.symbols!).id);
+    const window = snapshotOverlay(base)!;
+    const changes: Action[] = [
+      { target: 'reels', edit: { type: 'SetSymbols', grid: { ...grid, symbols: cells } } },
+      { target: 'reels', edit: { type: 'SetReelWindows', overlay: { ...window,
+        placement: { ...window.placement, position: position() } } } },
+      { target: 'bg', edit: { type: 'SetLook', look: { ...look, name: 'Bonus ' + next(100) } } },
+      { target: 'reels', edit: { type: 'SetSymbolPicture', symbolId: symbol.id, variantId: symbol.variantId,
+        shadow: null, ...(symbol.id === sym.id && { looks: { bonus: null } }) } },
+    ];
+    const first = run(base, pick(changes));
+    const other = pick(changes);
+    const later = run(first.scene, other);
+    const beforeUndo = structuredClone(later.scene);
+    let undone;
+    try {
+      undone = run(later.scene, first.inverse);
+    } catch (error) {
+      if (!(error instanceof SceneConflict)) throw error;
+      assert.deepEqual(later.scene, beforeUndo);
+      continue;
+    }
+    const original = comparable(later.scene);
+    const unchanged = comparable(first.scene);
+    const expected = sameJson(original, unchanged) ? base : run(base, other).scene;
+    assert.deepEqual(comparable(undone.scene), comparable(expected));
+    assert.deepEqual(comparable(run(undone.scene, undone.inverse).scene), original);
+  }
+  for (const [change, overlap, locks] of cases) {
+    const first = run(base, change);
+    const unrelated: Action = { target: 'spin', edit: { type: 'MoveElement', position: position() } };
+    const later = run(first.scene, unrelated);
+    const undone = run(later.scene, first.inverse);
+    assert.deepEqual(comparable(undone.scene), comparable(run(base, unrelated).scene));
+    assert.deepEqual(comparable(run(undone.scene, undone.inverse).scene), comparable(later.scene));
+    const conflicting: Action[] = [overlap];
+    for (const target of locks) {
+      for (const lock of ['layout', 'artwork', 'all'] as const) {
+        const added = { target, edit: { type: 'SetLock', lock } } satisfies Action;
+        conflicting.push(added);
+        assert.throws(() => run(run(undone.scene, added).scene, undone.inverse), SceneConflict);
+      }
+    }
+    for (const other of conflicting) {
+      const current = run(first.scene, other).scene;
+      const copy = structuredClone(current);
+      assert.throws(() => run(current, first.inverse), SceneConflict, JSON.stringify([change, other]));
+      assert.deepEqual(current, copy);
+    }
+  }
+});
+
+void test('current overlay and parent locks cannot be bypassed by an expected value or a confirmation after a change', async t => {
+  const { db, scope, initial, sceneId } = await seedSceneDb(t, wholeGameFixture());
+  const opts = { wholeGame: true };
+  const overlay = snapshotOverlay(initial)!;
+  const applied = db.write(tx => editScene(tx, scope, {
+    target: 'reels', commandId: 'opacity', expectedRevision: initial.revisionId,
+    edit: { type: 'SetReelWindows', overlay: { ...overlay, placement: { ...overlay.placement, opacity: 0.11 } } },
+  }, { actor: 'artist' }, opts));
+  const locked = db.write(tx => editScene(tx, scope, {
+    target: overlay.id, commandId: 'lock', expectedRevision: applied.scene.revisionId, edit: { type: 'SetLock', lock: 'layout' },
+  }, { actor: 'artist' }, opts));
+  const before = dbState(db, sceneId);
+  assert.throws(() => db.write(tx => editScene(tx, scope, {
+    commandId: 'guard-off', expectedRevision: locked.scene.revisionId, target: 'logo',
+    edit: { type: 'SetVisibility', visible: false }, expected: applied.inverse!.expected,
+  })), WholeGameDisabled);
+  const undo = { ...applied.inverse!, commandId: 'undo', expectedRevision: locked.scene.revisionId };
+  assert.throws(() => db.write(tx => editScene(tx, scope, undo, { actor: 'artist', confirmation: 'any' }, opts)), /lock.*overlay/i);
+  assert.throws(() => db.write(tx => editScene(tx, scope, {
+    ...undo, target: 'reels', edit: { type: 'SetReelWindows', overlay: null },
+    expected: { type: 'SetReelWindows', overlay: snapshotOverlay(locked.scene) },
+  }, { actor: 'director', promptId: 'forged' }, opts)), /lock|overlay/i);
+  assertUnchanged(db, sceneId, before, 'locked overlay');
+  const withLock = { ...overlay, lock: 'layout' as const };
+  const added = applyEdit(wholeGameFixture(), { commandId: 'add', expectedRevision: initial.revisionId, target: 'reels',
+    edit: { type: 'SetReelWindows', overlay: withLock } }, { actor: 'artist', revisionId: 'added' });
+  const parent = applyEdit(added.scene, { commandId: 'parent', expectedRevision: 'added', target: 'reels-group',
+    edit: { type: 'SetLock', lock: 'all' } }, { actor: 'artist', revisionId: 'parent' });
+  assert.throws(() => applyEdit(parent.scene, { ...added.inverse, commandId: 'undo', expectedRevision: 'parent' },
+    { actor: 'artist', revisionId: 'undo' }), /lock.*reels-group/i);
+  const command = { ...added.inverse, commandId: 'confirm', expectedRevision: 'added' };
+  assert.throws(() => applyEdit(added.scene, command, { actor: 'artist', revisionId: 'confirm' }), error => {
+    assert.ok(error instanceof LockError && error.confirmation);
+    const confirmed = applyEdit(added.scene, command, { actor: 'artist', revisionId: 'confirm', confirmation: error.confirmation });
+    assert.equal(snapshotOverlay(confirmed.scene)?.lock, undefined);
+    return true;
+  });
+  validateInventory(db);
+});
+
+void test('inactive variants added after an overlay addition survive an attempted undo', async t => {
+  const { db, scope, initial, sceneId, store, projectId } = await seedSceneDb(t, wholeGameFixture());
+  const overlay = snapshotOverlay(initial)!;
+  const original = initial.variants.find(v => v.id === overlay.variantId)!;
+  const other = await publishVariant(store, projectId, original, 'overlay-other');
+  const apply = (scene: BuiltScene, commandId: string, edit: Edit) => db.write(tx => editScene(tx, scope, {
+    commandId, expectedRevision: scene.revisionId, target: 'reels', edit,
+  }, { actor: 'artist' }, { wholeGame: true }));
+  const removed = apply(initial, 'remove', { type: 'SetReelWindows', overlay: null });
+  const added = apply(removed.scene, 'add', removed.inverse!.edit);
+  const second = apply(added.scene, 'second', { type: 'SetReelWindows', overlay: { ...overlay, variantId: other.id }, variants: [other] });
+  const back = apply(second.scene, 'back', { type: 'SetReelWindows', overlay });
+  const before = dbState(db, sceneId);
+  assert.throws(() => db.write(tx => editScene(tx, scope, {
+    ...added.inverse!, commandId: 'undo', expectedRevision: back.scene.revisionId,
+  }, { actor: 'artist' }, { wholeGame: true })), /overlay/i);
+  assertUnchanged(db, sceneId, before, 'inactive overlay artwork');
+  validateInventory(db);
+});
+
+void test('nested look undos and reordered overlay overrides survive redo, receipt checks and backup', async t => {
+  const { db, scope, initial, dir } = await seedSceneDb(t, wholeGameFixture());
+  let head = initial;
+  let id = 0;
+  const apply = (change: Pick<Parameters<typeof editScene>[2], 'target' | 'edit' | 'expected'>) => {
+    const result = db.write(tx => editScene(tx, scope, {
+      ...change, commandId: 'look-' + ++id, expectedRevision: head.revisionId,
+    }, { actor: 'artist' }, { wholeGame: true }));
+    head = result.scene;
+    return result.inverse!;
+  };
+  const bonus = initial.looks![0]!;
+  const rename = apply({ target: 'bg', edit: { type: 'SetLook', look: { ...bonus, name: 'Renamed' } } });
+  const sym = initial.symbols![0]!;
+  const clear = apply({ target: 'reels', edit: { type: 'SetSymbolPicture', symbolId: sym.id, variantId: sym.variantId,
+    shadow: sym.shadow!, looks: { bonus: null } } });
+  const redoClear = apply(clear);
+  const redoRename = apply(rename);
+  assert.deepEqual(head.looks, initial.looks);
+  apply(redoRename);
+  apply(redoClear);
+  apply({ target: 'bg', edit: { type: 'SetLook', look: { id: 'night', name: 'Night' } } });
+  const tint = apply({ target: 'reels', edit: { type: 'SetReelWindows', overlay: { ...snapshotOverlay(head)!,
+    looks: [{ lookId: 'night', tint: '#aaaaaa' }, { lookId: 'bonus', tint: '#eeeeee' }] } } });
+  const first = head.looks![0]!;
+  apply({ target: 'bg', edit: { type: 'RemoveLook', lookId: first.id } });
+  apply({ target: 'bg', edit: { type: 'SetLook', look: first } });
+  const redo = apply(tint);
+  assert.deepEqual(snapshotOverlay(head), snapshotOverlay(initial));
+  apply(redo);
+  validateInventory(db);
+  const objects = new Map<string, Buffer>();
+  await backupPoint(dir, {
+    async put(key, source) { objects.set(key, await readFile(source)); },
+    async get(key, destination) { await writeFile(destination, objects.get(key)!); },
+  });
+  db.write(tx => tx.run("UPDATE scene_receipts SET inverse=json_set(inverse,'$.expected',json('{\"type\":\"RemoveLook\",\"lookId\":\"bonus\"}')) WHERE command='look-1'"));
+  assert.throws(() => validateInventory(db), RevisionMissing);
+});
+
+void test('restoring a larger grid stays inside both canvas edges and rejects out-of-range grids', () => {
+  for (const [small, big] of [
+    [{ x: 0, y: 0, width: 150, height: 3 }, { x: 314, y: 0, width: 6, height: 5 }],
+    [{ x: 0, y: 0, width: 3, height: 108 }, { x: 220, y: 100, width: 100, height: 80 }],
+  ] as const) {
+    const current = wholeGameFixture();
+    current.grid.opening = small;
+    const target = structuredClone(current);
+    target.grid = { ...target.grid, columns: 6, rows: 5, symbols: Array.from({ length: 30 }, () => 'sym.dot'), opening: big };
+    let i = 0;
+    assert.ok(restorable(current, target, sameJson));
+    assert.deepEqual(restoreScene(current, target, sameJson, 'restore', () => 'r' + ++i).scene.grid, target.grid);
+    target.grid.opening = { x: 0, y: 0, width: 5, height: 4 };
+    assert.equal(restorable(current, target, sameJson), null);
+    assert.throws(() => restoreScene(current, target, sameJson, 'restore', () => 'r' + ++i), SceneConflict);
+  }
+});
+
+void test('legacy and piece builds refuse a red reel-mask asset with otherwise valid artwork and provenance', async t => {
+  for (const pieces of [false, true]) {
+    const { db, dir, scope: { ownerId }, store } = await seedSceneDb(t, wholeGameFixture());
+    const { projectId, sceneId } = db.write(tx => createProject(tx, ownerId, { requestId: 'mask', name: 'Mask' }).project);
+    const scope = { ownerId, projectId };
+    const { plan, command } = await seedArtwork(db, dir, projectId, sceneId);
+    const size = plan.source;
+    const workflow = { id: 'flux-concept', version: 'v2' };
+    const game = { placeAndMood: 'Garden', title: 'Garden', grid: { columns: 3, rows: 3 }, windows: 'single' as const,
+      bonusLook: false, symbols: [{ id: 'sun', name: 'Sun' }] };
+    const job = db.write(tx => submitJob(tx, projectId, 'concept', {
+      kind: 'step', step: 'concept', workflow, count: 3, plan: game,
+      operation: { kind: 'concept', dimensions: size, prompt: 'Garden', references: [] },
+    }, null, undefined, { wholeGame: true }));
+    const seed = trySeed(job.id, 1);
+    const element = command.document.hierarchy.elements.find(e => e.kind === 'background')!;
+    assert.ok('variantId' in element);
+    const variant = { ...command.document.variants.find(v => v.id === element.variantId)!, id: 'concept-output' };
+    await store.publish(projectId, { variant, prompt: 'Garden', provider: 'fixture', model: 'test', workflow,
+      settings: { step: 'concept', tryIndex: 1, seed }, references: [], derivatives: [] },
+    [{ id: variant.id, bytes: await pngBytes(variant.crop.output.width, variant.crop.output.height) }]);
+    db.write(tx => publishResult(tx, projectId, job.id, { kind: 'tries', firstJobId: job.id, step: 'concept',
+      tries: [{ status: 'ready', index: 1, seed, variantId: variant.id, measures: {} }] }));
+    element.variantId = variant.id;
+    command.document.variants.push(variant);
+    for (const [maskId, background] of [['red', '#ff0000'], ['gray', '#888888']] as const) {
+      const bytes = await sharp({ create: { ...size, channels: 4, background } }).png().toBuffer();
+      await store.publish(projectId, { variant: { id: maskId, sourceId: maskId, assetId: 'reel-mask',
+        pivot: { x: 0, y: 0 }, crop: { output: size, source: size, region: { x: 0, y: 0, ...size } } },
+      prompt: 'mask', provider: 'fixture', model: 'test', workflow, settings: {}, references: [], derivatives: [] },
+      [{ id: maskId, bytes }]);
+      command.document.grid.maskId = maskId;
+      const verifiedMaskId = await verifiedReelMask(store, projectId, maskId);
+      assert.equal(verifiedMaskId, maskId === 'gray' ? maskId : undefined);
+      const options = verifiedMaskId ? { verifiedMaskId } : {};
+      const start = (): ReturnType<typeof initialize> => db.write(tx => pieces
+        ? initializeFromPieces(tx, scope, { type: 'InitializeFromPieces', commandId: 'init', conceptJobId: job.id,
+          plan: game, pieces: [{ elementId: element.id, variantId: variant.id, stepJobId: job.id }], document: command.document },
+        job.id, { wholeGame: true, ...options })
+        : initialize(tx, scope, plan, command, job.id, options));
+      if (maskId === 'red') {
+        const before = dbState(db, sceneId);
+        assert.throws(start, RevisionMissing);
+        assertUnchanged(db, sceneId, before, 'unverified mask');
+      } else {
+        const saved = start();
+        assert.equal(saved.scene.grid.maskId, maskId);
+        assert.deepEqual(start(), saved);
+      }
+    }
+  }
+});
+
+void test('legacy lock undo is artist-only and unaffected by a newer parent lock', async t => {
+  const { db, scope, initial } = await seedSceneDb(t, wholeGameFixture());
+  const child = db.write(tx => editScene(tx, scope, { commandId: 'child', expectedRevision: initial.revisionId,
+    target: 'logo-art', edit: { type: 'SetLock', lock: 'all' } }));
+  assert.deepEqual(child.inverse, { target: 'logo-art', edit: { type: 'SetLock', lock: null }, expected: { type: 'SetLock', lock: 'all' } });
+  const parent = db.write(tx => editScene(tx, scope, { commandId: 'parent', expectedRevision: child.scene.revisionId,
+    target: 'logo', edit: { type: 'SetLock', lock: 'layout' } }));
+  const undo = { ...child.inverse, commandId: 'undo', expectedRevision: parent.scene.revisionId };
+  assert.throws(() => db.write(tx => editScene(tx, scope, undo, { actor: 'director', promptId: 'director' })), LockError);
+  const undone = db.write(tx => editScene(tx, scope, undo));
+  assert.equal(undone.scene.hierarchy.elements.find(e => e.id === 'logo-art')?.lock, undefined);
+  assert.equal(undone.scene.hierarchy.elements.find(e => e.id === 'logo')?.lock, 'layout');
+  validateInventory(db);
+});
+
+void test('the studio keeps a named refusal and its saved revision', async () => {
+  const saved = wholeGameFixture();
+  const reason = 'A later change affected lock on overlay';
+  const session = revisions(() => Promise.resolve(Response.json({ code: 'conflict', reason, saved }, { status: 409 })));
+  await assert.rejects(session.save({ path: '/commands', body: { command: {
+    commandId: 'undo', expectedRevision: saved.revisionId, target: 'reels', edit: { type: 'SetReelWindows', overlay: null },
+  } } }), (error: unknown) => {
+    assert.ok(error instanceof Rejected);
+    assert.equal(error.message, reason);
+    assert.deepEqual(error.saved, saved);
+    return true;
+  });
+});
+
+void test('undo cannot recreate an overlay into a newer layout or cross a newly locked sibling', () => {
+  const base = wholeGameFixture();
+  const overlay = snapshotOverlay(base)!;
+  const noPortrait = structuredClone(base);
+  delete noPortrait.layouts.portrait;
+  for (const look of noPortrait.looks ?? []) delete look.portraitPictures;
+  const removed = applyEdit(noPortrait, {
+    target: 'reels', edit: { type: 'SetReelWindows', overlay: null }, commandId: 'remove', expectedRevision: base.revisionId,
+  }, { actor: 'artist', revisionId: 'removed' });
+  const layout = structuredClone(base.layouts.portrait!);
+  delete layout.placements[overlay.id];
+  if (layout.pictures) delete layout.pictures[overlay.id];
+  const added = applyEdit(removed.scene, {
+    target: 'bg', edit: { type: 'SetPortraitLayout', layout }, commandId: 'layout', expectedRevision: 'removed',
+  }, { actor: 'artist', revisionId: 'added' });
+  assert.throws(() => applyEdit(added.scene, {
+    ...removed.inverse, commandId: 'undo', expectedRevision: 'added',
+  }, { actor: 'artist', revisionId: 'undo' }), /portrait/i);
+  const moved = applyEdit(base, {
+    target: 'reels', edit: { type: 'SetReelWindows', overlay: { ...overlay, index: 0 } },
+    commandId: 'cross', expectedRevision: base.revisionId,
+  }, { actor: 'artist', revisionId: 'cross' });
+  const locked = applyEdit(moved.scene, {
+    target: 'frame', edit: { type: 'SetLock', lock: 'artwork' }, commandId: 'lock-frame', expectedRevision: 'cross',
+  }, { actor: 'artist', revisionId: 'locked' });
+  assert.throws(() => applyEdit(locked.scene, {
+    ...moved.inverse, commandId: 'undo-cross', expectedRevision: 'locked',
+  }, { actor: 'artist', revisionId: 'undo-cross' }), /lock.*frame/i);
 });

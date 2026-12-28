@@ -14,6 +14,7 @@ import { appMigrations } from '../../../libs/scenaria/migrations/index.ts';
 import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { createProject, insertAccount, projectMigrations } from '../../../libs/scenaria/projects/index.ts';
 import { frozen, requestRefinement } from '../../../libs/scenaria/refinements/index.ts';
+import { verifiedReelMask } from '../../../libs/scenaria/revisions/mask.ts';
 import { editScene, initialize, openScene, restore, RevisionConflict, RevisionMissing } from '../../../libs/scenaria/revisions/index.ts';
 import { restoreScene, sameJson } from '../../../libs/scenaria/revisions/changes.ts';
 import { composite, drawScene, EditCommand, LockError, ReelMaskError, SceneConflict, type Edit } from '../../../libs/scenaria/scene/index.ts';
@@ -51,11 +52,12 @@ async function fixture(t: TestContext, maskSize = size, picture?: Buffer) {
   [{ id, bytes: await sharp(syntheticImages().get('left-1'), { raw: { width: 40, height: 80, channels: 4 } }).png().toBuffer() },
     { id: 'reel-mask', bytes }]);
   const scope = { ownerId, projectId };
+  const verifiedMaskId = await verifiedReelMask(store, projectId, 'reel-mask');
   const start = (maskId?: string) => {
     if (maskId !== undefined) command.document.grid.maskId = maskId;
-    return db.write(tx => initialize(tx, scope, plan, command, 'prompt')).scene;
+    return db.write(tx => initialize(tx, scope, plan, command, 'prompt', verifiedMaskId ? { verifiedMaskId } : {})).scene;
   };
-  return { db, dir, scope, store, start, alternate };
+  return { db, dir, scope, store, start, alternate, document: command.document };
 }
 
 const fittedOpening = { x: 66, y: 30, width: 188, height: 126 };
@@ -221,7 +223,8 @@ void test('a scene cannot use the reel mask of another project', async t => {
 
 void test('the worker refuses a reel mask that is not a solid gray picture', async t => {
   for (const [name, picture] of Object.entries(await badMasks(size))) {
-    const { store, start } = await fixture(t, size, picture);
-    await assert.rejects(renderBuild(store, start('reel-mask')), ReelMaskError, name);
+    const { store, start, document } = await fixture(t, size, picture);
+    assert.throws(() => start('reel-mask'), RevisionMissing, name);
+    await assert.rejects(renderBuild(store, document), ReelMaskError, name);
   }
 });

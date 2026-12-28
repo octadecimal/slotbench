@@ -266,6 +266,11 @@ void test('optional layout edits: apply, undo, redo, rebase across layouts, layo
     edit: { type: 'MoveElement', position: { x: 555, y: 666 }, layout: 'portrait' },
   }, { actor: 'artist' }, opts)), RevisionConflict);
 
+  assert.throws(() => db.write(tx => editScene(tx, scope, {
+    commandId: 'p-resize-conflict', expectedRevision: scene.revisionId, target: propId,
+    edit: { type: 'ResizeElement', scaleX: 1.1, layout: 'portrait' },
+  }, { actor: 'artist' }, opts)), RevisionConflict);
+
   // Resize, SetVisibility, AdjustEffect (opacity) on portrait + undo + redo
   const r1 = db.write(tx => editScene(tx, scope, {
     commandId: 'p-resize', expectedRevision: m2.scene.revisionId, target: propId,
@@ -321,6 +326,11 @@ void test('portrait layout add/change/remove with pictures: apply, undo, redo, r
     commandId: 'no-portrait', expectedRevision: scene.revisionId, target: propId,
     edit: { type: 'MoveElement', position: { x: 1, y: 2 }, layout: 'portrait' },
   }, { actor: 'artist' }, opts)), RevisionConflict);
+
+  assert.throws(() => db.write(tx => editScene(tx, scope, {
+    commandId: 'orphan-look', expectedRevision: scene.revisionId, target: bgId,
+    edit: { type: 'SetLook', look: wg.looks![0]! },
+  }, { actor: 'artist' }, opts)), /bonus.*portrait/i);
 
   // Publish a new variant for portrait picture
   const propElement = scene.hierarchy.elements.find(e => e.id === propId)!;

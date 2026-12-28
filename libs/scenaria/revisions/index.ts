@@ -10,12 +10,12 @@ import { appendEvent, latestSequence, type Snapshot, type Transaction } from '..
 import { ownedProject, type Project } from '../projects/index.ts';
 import { getJob } from '../queue/index.ts';
 import {
-  applyEdit, Edit, EditCommand, initializeFromPieces as applyInitializeFromPieces, InitializeFromPieces,
+  applyEdit, Edit, EditCommand, Expected, initializeFromPieces as applyInitializeFromPieces, InitializeFromPieces,
   initializeScene, InitializeScene, isWholeGameEdit, lastShown, LockError, SceneConflict,
-  undoGuard, type FinishedSplits,
+  inverseFor, type FinishedSplits,
 } from '../scene/index.ts';
 import { shownLayers, type SavedSplit } from '../splits/saved.ts';
-import { historyEntries, independent, previousValue, restorable, restoreScene } from './changes.ts';
+import { historyEntries, independent, restorable, restoreScene } from './changes.ts';
 import { SnapshotName } from './snapshot.ts';
 
 export const SnapshotCommand = z.strictObject({
@@ -25,7 +25,7 @@ export const RestoreCommand = z.strictObject({ commandId: Id, expectedRevision: 
 
 const point = z.strictObject({
   commandId: Id, revisionId: Id, at: z.int(), actor: z.enum(['artist', 'director']),
-  changes: z.array(z.strictObject({ target: Id, edit: Edit, expected: Edit.optional() })),
+  changes: z.array(z.strictObject({ target: Id, edit: Edit, expected: Expected.optional() })),
   kind: z.enum(['manual', 'prompt', 'named', 'restore']),
   promptId: Id.optional(), name: z.string().optional(), restoredFrom: Id.optional(),
 });
@@ -141,7 +141,7 @@ const editRequest = z.discriminatedUnion('kind', [
     confirmation: z.string().optional() }),
   z.strictObject({ kind: z.literal('prompt'), actor: z.literal('director'), command: EditCommand, promptId: Id }),
 ]);
-const undo = z.strictObject({ target: Id, edit: Edit, expected: Edit });
+const undo = z.strictObject({ target: Id, edit: Edit, expected: Expected });
 
 function parentRevision(tx: Snapshot, scene: string, revision: string) {
   const row = tx.get(`SELECT id,seq FROM scene_revisions WHERE scene=? AND seq <
@@ -190,7 +190,7 @@ function validateReplay(tx: Snapshot, entry: Point, request: unknown, inverse: u
     return;
   }
   const saved = editRequest.parse(request);
-  const { commandId, expectedRevision, target, edit, expected } = saved.command;
+  const { commandId, expectedRevision, target, edit } = saved.command;
   const parent = parentRevision(tx, scene, entry.revisionId);
   if (!parent) throw new RevisionMissing();
   // A confirmation is bound to the reviewed head. Only unconfirmed edits
@@ -211,10 +211,17 @@ function validateReplay(tx: Snapshot, entry: Point, request: unknown, inverse: u
   if (rebased && !canRebase(tx, before, saved.command, window)) throw new RevisionMissing();
   if (saved.kind === 'manual') {
     const prior = undo.parse(JSON.parse(String(inverse)));
-    // Apply stores the full candidate in the request, but guards undo by ID.
-    if (prior.target !== target || !isDeepStrictEqual(prior.edit, previousValue(before, saved.command))
-      || !isDeepStrictEqual(prior.expected, undoGuard(edit, before))
-      || (expected && !isDeepStrictEqual(undoGuard(prior.edit, before), undoGuard(expected, before)))) throw new RevisionMissing();
+    const next = tx.get('SELECT document FROM scene_revisions WHERE id=?', entry.revisionId);
+    if (!next) throw new RevisionMissing();
+    const after = BuiltScene.parse(JSON.parse(String(next.document)));
+    // Recovery reconstructs the receipt without running today's write or lock policy.
+    try {
+      const computed = inverseFor(before, saved.command).finish(after);
+      if (!isDeepStrictEqual(prior, computed)) throw new RevisionMissing();
+    } catch (error) {
+      if (error instanceof SceneConflict) throw new RevisionMissing();
+      throw error;
+    }
   }
 }
 
@@ -285,7 +292,7 @@ function commit(tx: Transaction, project: Project, scope: Scope, request: unknow
 // Worker only. The caller reads the current approval and verifies the job
 // claim in this same transaction. Neither actor nor approval comes from HTTP.
 export function initialize(tx: Transaction, scope: Scope, approval: ApprovedBreakdown,
-  input: InitializeScene, promptId: string) {
+  input: InitializeScene, promptId: string, options?: { verifiedMaskId?: string }) {
   const project = owned(tx, scope);
   const { projectId, sceneId } = project;
   const initialization = z.object({ approval: ApprovedBreakdown, command: InitializeScene, promptId: Id });
@@ -300,6 +307,7 @@ export function initialize(tx: Transaction, scope: Scope, approval: ApprovedBrea
   const { conceptId, source } = request.approval;
   if (!tx.get('SELECT 1 FROM artwork_files WHERE project=? AND id=? AND width=? AND height=?',
     projectId, conceptId, source.width, source.height)) throw new RevisionMissing();
+  validateMaskWrite(tx, projectId, undefined, command.document.grid.maskId, options?.verifiedMaskId);
   const { scene, commandId, actor } = initializeScene({ state: 'unbuilt', projectId, sceneId },
     request.approval, command, { actor: 'director', revisionId: randomUUID() });
   return commit(tx, project, scope, request, { scene }, { actor, commandId, kind: 'prompt', promptId, changes: [] });
@@ -365,7 +373,7 @@ export function initializeFromPieces(tx: Transaction, scope: Scope, input: Initi
   if (prior) return prior.result;
   if (!options?.wholeGame) throw new WholeGameDisabled('wholeGame is disabled');
   if (hasScene(tx, project)) throw new RevisionConflict(load(tx, project));
-  validateMaskWrite(tx, projectId, sceneId, undefined, command.document.grid.maskId, options?.verifiedMaskId);
+  validateMaskWrite(tx, projectId, undefined, command.document.grid.maskId, options?.verifiedMaskId);
   validatePiecesProvenance(tx, projectId, command);
   const { scene, commandId, actor } = applyInitializeFromPieces({ state: 'unbuilt', projectId, sceneId },
     command, { actor: 'director', revisionId: randomUUID() });
@@ -403,7 +411,7 @@ function checked<T>(saved: BuiltScene, apply: () => T, reviewedRevision = saved.
   }
 }
 
-function validateMaskWrite(tx: Snapshot, projectId: string, _sceneId: string,
+function validateMaskWrite(tx: Snapshot, projectId: string,
   previousMaskId: string | undefined, nextMaskId: string | undefined, verifiedMaskId?: string) {
   if (!nextMaskId || nextMaskId === previousMaskId) return;
   if (nextMaskId === verifiedMaskId) return;
@@ -431,7 +439,7 @@ export function editScene(tx: Transaction, scope: Scope, input: EditCommand,
     if (parent?.id !== command.expectedRevision) prior.result.rebased = true;
     return prior.result;
   }
-  if (!options?.wholeGame && isWholeGameEdit(command.edit)) {
+  if (!options?.wholeGame && (isWholeGameEdit(command.edit) || command.expected?.type === 'SceneParts')) {
     throw new WholeGameDisabled('wholeGame is disabled');
   }
   const saved = load(tx, project);
@@ -441,7 +449,7 @@ export function editScene(tx: Transaction, scope: Scope, input: EditCommand,
   }
   const { scene, inverse } = checked(saved, () => applyEdit(saved, { ...command, expectedRevision: saved.revisionId },
     { actor, revisionId: randomUUID(), confirmation }), command.expectedRevision);
-  validateMaskWrite(tx, project.projectId, project.sceneId, saved.grid.maskId, scene.grid.maskId, options?.verifiedMaskId);
+  validateMaskWrite(tx, project.projectId, saved.grid.maskId, scene.grid.maskId, options?.verifiedMaskId);
   return commit(tx, project, scope, request, { scene, ...(actor === 'artist' && { inverse }), ...(rebased && { rebased }) },
     { ...attribution, commandId, changes: [{ target, edit }] });
 }
@@ -538,7 +546,7 @@ export function restore(tx: Transaction, scope: Scope, input: z.infer<typeof Res
     }
     return result;
   });
-  validateMaskWrite(tx, project.projectId, project.sceneId, current.grid.maskId, scene.grid.maskId, options?.verifiedMaskId);
+  validateMaskWrite(tx, project.projectId, current.grid.maskId, scene.grid.maskId, options?.verifiedMaskId);
   return commit(tx, project, scope, request, { scene },
     { actor: 'artist', commandId, kind: 'restore', restoredFrom: revisionId, changes });
 }

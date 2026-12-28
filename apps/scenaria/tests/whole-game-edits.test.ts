@@ -16,7 +16,7 @@ import { createProject, insertAccount, projectMigrations } from '../../../libs/s
 import { comparisonReadiness, requestComparison } from '../../../libs/scenaria/refinements/comparisons.ts';
 import { requestRefinement } from '../../../libs/scenaria/refinements/index.ts';
 import { compareRevision, editScene, finishedSplits, openScene, restore, RevisionConflict, snapshot } from '../../../libs/scenaria/revisions/index.ts';
-import { showSplit, shownSplit, type Edit } from '../../../libs/scenaria/scene/index.ts';
+import { showSplit, shownSplit, type Edit, type Expected } from '../../../libs/scenaria/scene/index.ts';
 import { repairSplit, RepairRefused } from '../../../libs/scenaria/splits/repair-request.ts';
 import { splitSetup } from './split-setup.ts';
 
@@ -147,7 +147,7 @@ void test('Row 1: landscape edits, undo, redo, rebase, and snapshot keep every n
   const { db, scope, project, initial } = await seedWholeGameDb(t);
   let head = initial;
   let seq = 0;
-  const apply = (target: string, edit: Edit, expectedRevision = head.revisionId, expected?: Edit) => {
+  const apply = (target: string, edit: Edit, expectedRevision = head.revisionId, expected?: Expected) => {
     const res = db.write(tx => editScene(tx, scope, {
       commandId: 'cmd-' + ++seq, expectedRevision, target, edit, ...(expected && { expected }),
     }));

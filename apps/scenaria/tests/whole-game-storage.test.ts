@@ -16,10 +16,10 @@ import { appMigrations } from '../../../libs/scenaria/migrations/index.ts';
 import { appendEvent, openDatabase, type Transaction } from '../../../libs/scenaria/persistence/src/index.ts';
 type Db = ReturnType<typeof openDatabase>;
 import { createProject, insertAccount, projectMigrations } from '../../../libs/scenaria/projects/index.ts';
-import { compareRevision, editScene, openScene, restore, RevisionConflict } from '../../../libs/scenaria/revisions/index.ts';
+import { compareRevision, editScene, openScene, restore, RevisionConflict, validateHistory } from '../../../libs/scenaria/revisions/index.ts';
 import { restorable, restoreScene, sameJson } from '../../../libs/scenaria/revisions/changes.ts';
 import { SceneConflict, type Edit } from '../../../libs/scenaria/scene/index.ts';
-import { layerScene } from '../../../libs/scenaria/testing/index.ts';
+import { approval as legacyApproval, layerScene } from '../../../libs/scenaria/testing/index.ts';
 import { backupPoint, restorePoint, validateInventory, type PrivateStore } from '../hosted/recovery.ts';
 
 function wholeGameFixture(): BuiltScene {
@@ -287,7 +287,10 @@ void test('Row 4: schema field coverage — every field of BuiltScene is driven 
     'layouts.landscape.placements.*.visible': { kind: 'restored', mutate: t => { t.layouts.landscape.placements.overlay!.visible = false; } },
     'layouts.landscape.placements.*.opacity': { kind: 'restored', mutate: t => { t.layouts.landscape.placements['frame-shadow']!.opacity = 0.4; } },
 
-    'layouts.portrait': { kind: 'restored', mutate: t => { delete t.layouts.portrait; } },
+    'layouts.portrait': { kind: 'restored', mutate: t => {
+      delete t.layouts.portrait;
+      for (const look of t.looks ?? []) delete look.portraitPictures;
+    } },
     'layouts.portrait.size': { kind: 'covered-by-parent' },
     'layouts.portrait.size.width': { kind: 'restored', mutate: t => { t.layouts.portrait!.size.width += 10; } },
     'layouts.portrait.size.height': { kind: 'restored', mutate: t => { t.layouts.portrait!.size.height += 10; } },
@@ -616,6 +619,22 @@ void test('Existing scenes without new parts are stored byte-for-byte in the dat
   });
 
   const before = FrozenBuiltScene.parse({ ...layerScene(), projectId, sceneId });
+  function initialReceipt(tx: Transaction, document: BuiltScene, owner: string) {
+    const { projectId, sceneId, revisionId } = document;
+    const approval = { ...legacyApproval, projectId, sceneId };
+    const command = { type: 'InitializeScene', commandId: 'start', approvalId: approval.approvalId,
+      planRevision: approval.planRevision, document };
+    tx.run('INSERT INTO scene_receipts(scene, command, revision, account, request, point) VALUES (?, ?, ?, ?, ?, ?)',
+      sceneId, 'start', revisionId, owner, JSON.stringify({ approval, command, promptId: 'init' }),
+      JSON.stringify({ commandId: 'start', revisionId, actor: 'director', at: 1, kind: 'prompt', promptId: 'init', changes: [] }));
+  }
+  function checkLegacyHistory(db: Db, projectId: string) {
+    db.read(tx => {
+      const projects = new Map(tx.all('SELECT id FROM scene_revisions').map(row => [String(row.id), projectId]));
+      validateHistory(tx, projects);
+      assert.equal(tx.get("SELECT 1 FROM scene_receipts WHERE inverse ->> '$.expected.type' = 'SceneParts'"), undefined);
+    });
+  }
   const store = artworkStore(db, join(dir, 'art'));
   const seen = new Set<string>();
   const altBg = { ...before.variants.find(v => v.id === 'scenery-1')!, id: 'scenery-2' };
@@ -650,6 +669,7 @@ void test('Existing scenes without new parts are stored byte-for-byte in the dat
 
   db.write((tx: Transaction) => {
     tx.run('INSERT INTO scene_revisions(scene, id, document) VALUES (?, ?, ?)', sceneId, before.revisionId, JSON.stringify(before));
+    initialReceipt(tx, before, ownerId);
   });
   const scope = { ownerId, projectId };
   let headRev = before.revisionId;
@@ -814,6 +834,7 @@ void test('Existing scenes without new parts are stored byte-for-byte in the dat
   }
   masklessDb.write((tx: Transaction) => {
     tx.run('INSERT INTO scene_revisions(scene, id, document) VALUES (?, ?, ?)', mlProj.sceneId, mlBase.revisionId, JSON.stringify(mlBase));
+    initialReceipt(tx, mlBase, mlOwner);
   });
   const mlScope = { ownerId: mlOwner, projectId: mlProj.projectId };
   let mlHead = mlBase.revisionId;
@@ -834,4 +855,19 @@ void test('Existing scenes without new parts are stored byte-for-byte in the dat
   };
   runMlEdit('SelectVariant', 'prop', { type: 'SelectVariant', variantId: 'prop-2' });
   runMlEdit('AdjustEffect', 'prop-sh', { type: 'AdjustEffect', opacity: 0.6, tint: '#203040' });
+  checkLegacyHistory(db, projectId);
+  checkLegacyHistory(masklessDb, mlProj.projectId);
+});
+
+void test('restore refuses orphan portrait pictures and removes them before dropping the layout', () => {
+  const scene = wholeGameFixture();
+  const target = structuredClone(scene);
+  delete target.layouts.portrait;
+  assert.equal(restorable(scene, target, sameJson), null);
+  assert.throws(() => restoreScene(scene, target, sameJson, 'restore', randomUUID), SceneConflict);
+  for (const look of target.looks ?? []) delete look.portraitPictures;
+  const restored = restoreScene(scene, target, sameJson, 'restore', randomUUID);
+  assert.deepEqual(restored.scene, { ...target, revisionId: restored.scene.revisionId });
+  assert.ok(restored.changes.findIndex(c => c.edit.type === 'RemoveLook')
+    < restored.changes.findIndex(c => c.edit.type === 'RemovePortraitLayout'));
 });
