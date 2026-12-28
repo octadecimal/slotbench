@@ -1,4 +1,4 @@
-import { execFile, spawn } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { accessSync, constants, existsSync, statSync } from 'node:fs';
@@ -33,6 +33,13 @@ const event = z.discriminatedUnion('event', [
 
 type Phase = 'version' | 'allowance' | 'answer' | 'cleanup';
 type End = 'exited' | 'killed' | 'never_started' | 'unknown';
+
+export function subscriptionProcessEnd(child: Pick<ChildProcess, 'pid' | 'exitCode' | 'signalCode'>, killed: boolean): End {
+  if (!child.pid) return 'never_started';
+  // A POSIX process group can still accept SIGKILL after its leader exited.
+  if (child.exitCode !== null && (!windows || !killed || child.exitCode !== 1)) return 'exited';
+  return child.signalCode || killed ? 'killed' : 'unknown';
+}
 
 export interface SubscriptionTrace {
   phase: Phase;
@@ -152,8 +159,7 @@ export function subscriptionPlanSource(options: {
         } finally {
           child.stdout.destroy();
           await Promise.race([closed, delay(2000, undefined, { ref: false })]);
-          const ended = !child.pid ? 'never_started' : killed || child.signalCode ? 'killed'
-            : child.exitCode !== null ? 'exited' : 'unknown';
+          const ended = subscriptionProcessEnd(child, killed);
           record(phase, since, ended, ended === 'exited' ? child.exitCode : null,
             deadline.aborted ? 'Command timed out' : 'Command exceeded its output limit');
         }
@@ -306,9 +312,7 @@ export function subscriptionPlanSource(options: {
         child.stdin.destroy();
         await Promise.race([closed, delay(2000, undefined, { ref: false })]);
       } finally {
-        // A POSIX group can still accept SIGKILL after its leader exited on its own.
-        const ended = !child.pid ? 'never_started' : child.exitCode !== null && (!windows || !killed || child.exitCode !== 1)
-          ? 'exited' : child.signalCode || killed && wasRunning ? 'killed' : 'unknown';
+        const ended = subscriptionProcessEnd(child, killed && wasRunning);
         record('answer', since, ended, child.exitCode, failure, inputSha256);
       }
       if (id) {

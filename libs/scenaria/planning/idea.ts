@@ -88,6 +88,7 @@ export function readProposal(input: IdeaRequest, text: string): IdeaReply | stri
   }
   const { symbols: names, conceptSymbols, changes, ...art } = proposed.data;
   const canReplace = (field: z.infer<typeof fields>) => !input.userFields.includes(field)
+    && !(field === 'symbols' && input.userFields.includes('conceptSymbols'))
     && (!input.suggestAgain || input.suggestAgain === field
       || input.suggestAgain === 'symbols' && field === 'conceptSymbols');
   const current = input.plan;

@@ -1,5 +1,7 @@
 import { ideaData, readProposal, type IdeaReply, type IdeaRequest } from './idea.ts';
 
+export const defaultSubscriptionModel = 'gemini-4-neon-low';
+
 export type PlanningIssue = 'disabled' | 'missing' | 'signed_out' | 'allowance' | 'timeout' | 'busy'
   | 'no_key' | 'key_refused' | 'no_credit' | 'model_missing' | 'bad_reply' | 'failed' | 'cleanup';
 
@@ -30,7 +32,7 @@ export function ideaPlanner(sources?: PlanSources, stop?: AbortSignal) {
         subscription: {
           enabled: sources?.subscription.enabled ?? false,
           installed: sources?.subscription.installed() ?? false,
-          model: sources?.subscription.model ?? 'gemini-4-hydrogen-low',
+          model: sources?.subscription.model ?? defaultSubscriptionModel,
         },
         openrouter: {
           hasKey: sources?.openrouter.hasKey() ?? false,

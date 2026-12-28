@@ -1,5 +1,6 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { defaultSubscriptionModel } from '../../../libs/scenaria/planning/service.ts';
 
 const retired = ['ORIGIN', 'SESSION_KEY', 'DEV_GENERATION_USER', 'DATABASE', 'ARTWORK_ROOT', 'COMFY_ORIGIN']
   .map(suffix => 'SCENERRA_' + suffix);
@@ -40,7 +41,7 @@ export function ideaSettings() {
     command: process.env.SCENARIA_PLAN_COMMAND ?? (process.platform === 'win32'
       ? join(process.env.LOCALAPPDATA ?? homedir(), 'agy', 'bin', 'agy.exe')
       : join(homedir(), '.local', 'bin', 'agy')),
-    subscriptionModel: process.env.SCENARIA_PLAN_MODEL ?? 'gemini-4-hydrogen-low',
+    subscriptionModel: process.env.SCENARIA_PLAN_MODEL ?? defaultSubscriptionModel,
     openRouterModel: process.env.SCENARIA_PLAN_OPENROUTER_MODEL ?? 'openai/gpt-6.1-terra',
     estimatedCostUsd,
   };

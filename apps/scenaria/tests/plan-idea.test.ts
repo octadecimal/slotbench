@@ -15,7 +15,7 @@ import { GamePlan } from '../../../libs/scenaria/contracts/tries.ts';
 import { ideaData, IdeaRequest, readProposal, rules } from '../../../libs/scenaria/planning/idea.ts';
 import { openRouterPlanSource } from '../../../libs/scenaria/planning/openrouter.ts';
 import { ideaPlanner, type PlanSources } from '../../../libs/scenaria/planning/service.ts';
-import { subscriptionPlanSource, type SubscriptionTrace } from '../../../libs/scenaria/planning/subscription.ts';
+import { subscriptionPlanSource, subscriptionProcessEnd, type SubscriptionTrace } from '../../../libs/scenaria/planning/subscription.ts';
 import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { insertAccount } from '../../../libs/scenaria/projects/index.ts';
 import 'tsx/esm';
@@ -196,6 +196,31 @@ void test('suggesting symbols again replaces generated IDs and their dependent s
   assert.equal(result.plan.symbols[0]?.id, 'symbol-1-gold-shell');
   assert.deepEqual(result.plan.conceptSymbols, result.plan.symbols.slice(0, 6).map(symbol => symbol.id));
   assert.deepEqual(result.changes, changes);
+});
+
+void test('locking concept symbols preserves the symbol list and filters proposed changes to it', () => {
+  const initialPlan = readProposal(IdeaRequest.parse(initial), JSON.stringify(proposal));
+  assert.ok(!Array.isArray(initialPlan));
+  const plan = initialPlan.plan;
+  const input = IdeaRequest.parse({ ...initial, plan, userFields: ['conceptSymbols'] });
+  const result = readProposal(input, JSON.stringify({
+    ...proposal, symbols: null, conceptSymbols: plan.conceptSymbols,
+    changes: [{ field: 'symbols', original: idea, reason: 'Use a different symbol list.' }],
+  }));
+  assert.ok(!Array.isArray(result));
+  assert.deepEqual(result.plan.symbols, plan.symbols);
+  assert.deepEqual(result.plan.conceptSymbols, plan.conceptSymbols);
+  assert.deepEqual(result.changes, []);
+});
+
+void test('subscription planning advertises Neon by default', () => {
+  assert.equal(ideaPlanner().status().subscription.model, 'gemini-4-neon-low');
+  assert.equal(ideaPlanner().status().openrouter.model, 'openai/gpt-6.1-terra');
+});
+
+void test('subscription diagnostics keep the natural exit when descendants still need stopping', () => {
+  assert.equal(subscriptionProcessEnd({ pid: 42, exitCode: 0, signalCode: null }, true), 'exited');
+  assert.equal(subscriptionProcessEnd({ pid: 42, exitCode: null, signalCode: 'SIGKILL' }, true), 'killed');
 });
 
 void test('OpenRouter stand-in observes only explicit calls and returns fixed failure codes', async t => {
