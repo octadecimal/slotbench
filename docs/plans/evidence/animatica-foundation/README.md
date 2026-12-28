@@ -35,12 +35,12 @@ If a file that a plan cites cannot be opened, stop and report it. See [Reference
 
 ## Characters in parts
 
-A second trial, on Dec 28, 2026, for Slices 11, 11b and 11c. It is in `C:\code\animatica-character-parts\` on the laptop (Strix) and on Desktop, and not in the repository because of its size. Its `README.md` says what each folder holds, and `findings-E105-E108.md` is the record.
+A second trial, on Dec 28, 2026, for Slices 11, 11b and 11c. It is in `C:\code\animatica-character-parts\` on the laptop (Strix) and on Desktop, and not in the repository because of its size. Its `README.md` says what each folder holds, and `findings.md` is the record.
 
 | What | Files | Checksum on both machines, Dec 28, 2026 |
 | --- | ---: | --- |
-| `C:\code\animatica-character-parts\findings-E105-E108.md` | 1 | `fd3c6a4c07d4889b9b26867c7386dcb46e6598342d11e650fd0e5fb53cdc7b44` |
-| `C:\code\animatica-character-parts`, without `node_modules` | 167 | `590fa2f4dc43b956cb7217be5adbbf2a8747758d367c7afb48050c5db42f7341` |
+| `C:\code\animatica-character-parts\findings.md` | 1 | `7d416a8d2d9937d0184ece1f50525426b9a018a790d3d4725eb1e5e040a1e7f6` |
+| `C:\code\animatica-character-parts`, without `node_modules` | 273 | `07d8001e6811b4fe84b038d5433fa4bfc78de7c59e082394393069485bf0260a` |
 
 [Check the files](../../mockups/animatica-studio/NOTES.md#check-the-files) has the command for a folder's checksum. The folder is a read-only snapshot. To run the tool in `play-parts`, copy it elsewhere first.
 
