@@ -52,6 +52,7 @@ const root = { scene: "table", element: "reel-area" };
 const scenes = {
   table: {
     grid: { columns: 5, rows: 3 },
+    symbols: new Set(),
     elements: [
       {
         id: "reel-area",

@@ -1,4 +1,6 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { mustPass } from "mechanaria-engine-core/contract";
 import { checkGame } from "mechanaria-engine-core/document";
 import { expect, it } from "vitest";
@@ -33,4 +35,58 @@ it("equals the core's sample of it", () => {
     ...(sample as object),
     $schema: "",
   });
+});
+
+it("keeps landscape placements and existing art identical to origin/main", () => {
+  const pkgRoot = join(import.meta.dirname, "..");
+  try {
+    execFileSync("git", ["rev-parse", "--verify", "origin/main"], {
+      cwd: pkgRoot,
+      stdio: "ignore",
+    });
+  } catch {
+    return;
+  }
+  const mainScene = JSON.parse(
+    execFileSync(
+      "git",
+      [
+        "show",
+        "origin/main:libs/mechanaria/games/pocket-lines/scene/scene.json",
+      ],
+      { cwd: pkgRoot, encoding: "utf8" },
+    ),
+  ) as { layouts: { landscape: unknown } };
+  const curScene = JSON.parse(
+    readFileSync(join(pkgRoot, "scene/scene.json"), "utf8"),
+  ) as { layouts: { landscape: unknown } };
+  expect(curScene.layouts.landscape).toEqual(mainScene.layouts.landscape);
+
+  const mainArtFiles = execFileSync(
+    "git",
+    [
+      "ls-tree",
+      "-r",
+      "--name-only",
+      "origin/main",
+      "--",
+      "libs/mechanaria/games/pocket-lines/scene/art",
+    ],
+    { cwd: pkgRoot, encoding: "utf8" },
+  )
+    .trim()
+    .split("\n")
+    .filter(
+      (f) =>
+        f &&
+        !f.endsWith("table-upright.svg") &&
+        !f.endsWith("table-upright.png"),
+    );
+  for (const file of mainArtFiles) {
+    const mainBytes = execFileSync("git", ["show", `origin/main:${file}`], {
+      cwd: pkgRoot,
+    });
+    const rel = file.replace("libs/mechanaria/games/pocket-lines/", "");
+    expect(readFileSync(join(pkgRoot, rel))).toEqual(mainBytes);
+  }
 });

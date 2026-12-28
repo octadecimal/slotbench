@@ -360,11 +360,6 @@ describe("symbol pictures in rule 54", () => {
     expect(allMissing.map(({ message }) => message).join()).toContain(
       '"lemon"',
     );
-
-    const noSymbols = symbolWarnings({
-      "pocket-table": { elements: pocket.elements, grid: pocket.grid },
-    });
-    expect(noSymbols).toHaveLength(2);
   });
 
   it("checks the module's own scene even when another scene has the pictures", () => {
@@ -374,5 +369,50 @@ describe("symbol pictures in rule 54", () => {
     });
     expect(warnings).toHaveLength(2);
     expect(warnings[0]?.message).toContain('"pocket-table"');
+  });
+
+  it("warns for each scene missing a symbol when two scenes are used", () => {
+    const reelSet = demo.frontend.children["reelSet"];
+    if (!reelSet || !("references" in reelSet))
+      throw new Error("reelSet missing");
+    const otherGame: Game = {
+      ...demo,
+      scenes: { ...demo.scenes, other: { revision: "1", plays: [] } },
+      frontend: {
+        ...demo.frontend,
+        children: {
+          ...demo.frontend.children,
+          otherReelSet: {
+            ...reelSet,
+            references: Object.fromEntries(
+              Object.entries(reelSet.references).map(([k, v]) => [
+                k,
+                "scene" in v && v.scene === "pocket-table"
+                  ? { ...v, scene: "other" }
+                  : v,
+              ]),
+            ),
+          },
+        },
+      },
+    };
+    const warnings = gameCheck({
+      game: otherGame,
+      side: "frontend",
+      world,
+      math,
+      scenes: {
+        "pocket-table": { ...pocket, symbols: ["cherry", "lemon"] },
+        other: { ...pocket, symbols: ["cherry"] },
+      },
+    }).warnings.filter(
+      ({ rule, at }) => rule === 54 && at === "frontend/children/otherReelSet",
+    );
+    expect(warnings.map(({ at, message }) => [at, message])).toEqual([
+      [
+        "frontend/children/otherReelSet",
+        expect.stringContaining('Symbol "lemon" in scene "other"'),
+      ],
+    ]);
   });
 });

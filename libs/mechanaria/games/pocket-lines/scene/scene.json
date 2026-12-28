@@ -999,7 +999,7 @@
         "spin-button": {
           "position": {
             "x": 540,
-            "y": 1630
+            "y": 1650
           },
           "scaleX": 2,
           "scaleY": 2,
@@ -1054,7 +1054,7 @@
         "bet-minus": {
           "position": {
             "x": 205,
-            "y": 1371
+            "y": 1392
           },
           "scaleX": 2.35,
           "scaleY": 2.35,
@@ -1109,7 +1109,7 @@
         "bet-plus": {
           "position": {
             "x": 875,
-            "y": 1371
+            "y": 1392
           },
           "scaleX": 2.35,
           "scaleY": 2.35,
@@ -1164,7 +1164,7 @@
         "balance-readout": {
           "position": {
             "x": 540,
-            "y": 1155
+            "y": 1150
           },
           "scaleX": 1,
           "scaleY": 1,
@@ -1175,7 +1175,7 @@
         "balance-label": {
           "position": {
             "x": 0,
-            "y": -50
+            "y": -68
           },
           "scaleX": 2,
           "scaleY": 2,
@@ -1219,7 +1219,7 @@
         "balance-value": {
           "position": {
             "x": 0,
-            "y": 16
+            "y": 32
           },
           "scaleX": 1.6,
           "scaleY": 1.6,
@@ -1263,7 +1263,7 @@
         "bet-readout": {
           "position": {
             "x": 540,
-            "y": 1355
+            "y": 1360
           },
           "scaleX": 1,
           "scaleY": 1,
@@ -1274,7 +1274,7 @@
         "bet-label": {
           "position": {
             "x": 0,
-            "y": -50
+            "y": -68
           },
           "scaleX": 2,
           "scaleY": 2,
@@ -1318,7 +1318,7 @@
         "bet-value": {
           "position": {
             "x": 0,
-            "y": 16
+            "y": 32
           },
           "scaleX": 1.6,
           "scaleY": 1.6,
@@ -1373,7 +1373,7 @@
         "win-label": {
           "position": {
             "x": 0,
-            "y": -56
+            "y": -76
           },
           "scaleX": 2,
           "scaleY": 2,
@@ -1417,7 +1417,7 @@
         "win-value": {
           "position": {
             "x": 0,
-            "y": 18
+            "y": 32
           },
           "scaleX": 1.8,
           "scaleY": 1.8,

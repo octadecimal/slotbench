@@ -116,6 +116,7 @@ const named = (id: string, name = id, children: object[] = []) => ({
 const scenes = {
   [table]: {
     grid: { columns: 5, rows: 3 },
+    symbols: new Set(),
     elements: [
       named("outlines"),
       named("reel-area", "reel-area", [named("cells")]),

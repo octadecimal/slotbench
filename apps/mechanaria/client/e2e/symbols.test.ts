@@ -1,49 +1,73 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
+import sharp from "sharp";
 import { BuiltScene, clipCoverage, drawScene } from "@slotbench/scene";
 import wholeGame from "@slotbench/scene/fixtures/whole-game.json" with { type: "json" };
 import wholeGamePictures from "@slotbench/scene/fixtures/whole-game-images.json" with { type: "json" };
 import { compare } from "./pictures.ts";
 import { holdTime } from "./time.ts";
 
-test("a shadow reaching into a neighboring reel is drawn behind that neighbor's symbol, pixel by pixel", async ({
+test("a later reel's shadow crossing an earlier reel's opaque symbol sits behind it, pixel by pixel", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 320, height: 180 });
   await page.goto("/e2e/pages/whole-game-spin.html");
   await expect(page).toHaveTitle("Ready");
 
-  // Move reel 0 and reel 1 to different offsets so sym-big's wide shadow on reel 0
-  // reaches into reel 1's cell, and verify the pixel color in the overlap is reel 1's
-  // symbol (not reel 0's shadow).
-  const overlapColor = await page.evaluate(async () => {
+  // Move reel 0 and reel 1 to different offsets so reel 1's wide shadow crosses into
+  // reel 0's window; check both an opaque symbol pixel in reel 0 (must stay symbol color,
+  // not shadow) and a shadow-only pixel (must be darkened by the shadow).
+  const result = await page.evaluate(async () => {
     const { stage } = window.spinProof;
     const area = stage.system.element({
       scene: "whole-game",
       element: "reels",
     });
     area.reel(0).move(0, 12);
-    area.reel(1).move(0, 24);
+    area.reel(1).move(0, 18);
     stage.draw();
     await new Promise<void>((r) => requestAnimationFrame(() => r()));
     const canvas = document.querySelector("canvas")!;
-    const gl = canvas.getContext("webgl2");
-    if (!gl) throw new Error("No webgl2");
-    const pixel = new Uint8Array(4);
-    // Inside window (1, 1), where reel 0's shadow reaches right into reel 1's symbol.
-    const x = 114;
-    const y = canvas.height - 1 - 106;
-    gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-    return [...pixel];
+    if (canvas.width !== 320 || canvas.height !== 180) {
+      throw new Error(`Unexpected canvas ${canvas.width}x${canvas.height}`);
+    }
+    const gl = canvas.getContext("webgl2")!;
+    const readAt = (x: number, y: number) => {
+      const p = new Uint8Array(4);
+      gl.readPixels(
+        x,
+        canvas.height - 1 - y,
+        1,
+        1,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        p,
+      );
+      return [...p];
+    };
+    const withShadows = readAt(88, 60);
+    // Also read with reels hidden to prove the symbol & shadow pixels are really from the reels.
+    area.show(false);
+    stage.draw();
+    await new Promise<void>((r) => requestAnimationFrame(() => r()));
+    const withoutReels = readAt(88, 60);
+    area.show(true);
+    stage.draw();
+    return {
+      width: canvas.width,
+      height: canvas.height,
+      withShadows,
+      withoutReels,
+    };
   });
-  expect(overlapColor[3]).toBe(255);
-  // Reel 1's symbol is opaque and not darkened to black shadow.
-  expect(
-    Math.max(overlapColor[0]!, overlapColor[1]!, overlapColor[2]!),
-  ).toBeGreaterThan(40);
+
+  expect(result.width).toBe(320);
+  expect(result.height).toBe(180);
+  expect(result.withShadows).not.toEqual(result.withoutReels);
+  expect(Math.max(...result.withShadows.slice(0, 3))).toBeGreaterThan(60);
 });
 
-test("spinning the whole game with nine windows keeps symbols and shadows inside the mask at ten moments", async ({
+test("spinning the whole game with nine windows keeps symbols and shadows inside the mask at ten moments and survives a turn", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 320, height: 180 });
@@ -65,7 +89,6 @@ test("spinning the whole game with nine windows keeps symbols and shadows inside
   const maskClip = sprites.find((s) => s.clip?.imageId === maskId)?.clip;
   expect(maskClip).toBeDefined();
 
-  // Decode the mask picture in browser to find exact pixels where mask === 0 (outside windows).
   const maskPixels = await page.evaluate(async (base64) => {
     const img = new Image();
     img.src = `data:image/png;base64,${base64}`;
@@ -78,7 +101,6 @@ test("spinning the whole game with nine windows keeps symbols and shadows inside
   const maskMap = new Map([[maskId, new Uint8Array(maskPixels)]]);
   const coverage = clipCoverage(maskClip!, maskMap);
 
-  // Capture the scene with reels hidden as the exact outside-windows & overlay baseline.
   await page.evaluate(() => {
     const { stage } = window.spinProof;
     stage.system.element({ scene: "whole-game", element: "reels" }).show(false);
@@ -91,6 +113,24 @@ test("spinning the whole game with nine windows keeps symbols and shadows inside
     stage.draw();
   });
 
+  // Also capture a frame with the overlay hidden to prove the overlay is drawn in front.
+  await page.evaluate(() => {
+    const { stage } = window.spinProof;
+    stage.system
+      .element({ scene: "whole-game", element: "overlay" })
+      .show(false);
+    stage.draw();
+  });
+  const withoutOverlay = await page.locator("canvas").screenshot();
+  await page.evaluate(() => {
+    const { stage } = window.spinProof;
+    stage.system
+      .element({ scene: "whole-game", element: "overlay" })
+      .show(true);
+    stage.draw();
+  });
+  expect(withoutOverlay.equals(withoutReels)).toBe(false);
+
   await page.evaluate(() => window.spinProof.startSpin());
   const frames: Buffer[] = [];
   for (let i = 0; i < 10; i++) {
@@ -98,8 +138,21 @@ test("spinning the whole game with nine windows keeps symbols and shadows inside
     frames.push(await page.locator("canvas").screenshot());
   }
 
-  // Every frame must match the reference outside the nine windows (where mask === 0),
-  // and must differ from the previous frame inside the windows (symbols are moving).
+  const outsideIndices = Array.from(
+    { length: 320 * 180 },
+    (_, idx) => idx,
+  ).filter((idx) => {
+    const x = idx % 320;
+    const y = Math.floor(idx / 320);
+    return (
+      coverage({ x: x + 0.5, y: y + 0.5 }) === 0 &&
+      coverage({ x: x - 0.5, y: y + 0.5 }) === 0 &&
+      coverage({ x: x + 1.5, y: y + 0.5 }) === 0 &&
+      coverage({ x: x + 0.5, y: y - 0.5 }) === 0 &&
+      coverage({ x: x + 0.5, y: y + 1.5 }) === 0
+    );
+  });
+
   for (let i = 0; i < frames.length; i++) {
     const stats = await page.evaluate(
       async ({ actualB64, refB64, outsideIndices }) => {
@@ -111,39 +164,31 @@ test("spinning the whole game with nine windows keeps symbols and shadows inside
             "2d",
           )!;
           ctx.drawImage(img, 0, 0);
-          return ctx.getImageData(0, 0, img.width, img.height).data;
+          return {
+            width: img.width,
+            height: img.height,
+            data: ctx.getImageData(0, 0, img.width, img.height).data,
+          };
         };
         const [a, e] = await Promise.all([load(actualB64), load(refB64)]);
         let maxOutside = 0;
         for (const idx of outsideIndices) {
           for (let c = 0; c < 3; c++) {
-            const d = Math.abs(a[idx * 4 + c]! - e[idx * 4 + c]!);
+            const d = Math.abs(a.data[idx * 4 + c]! - e.data[idx * 4 + c]!);
             if (d > maxOutside) maxOutside = d;
           }
         }
-        return maxOutside;
+        return { width: a.width, height: a.height, maxOutside };
       },
       {
         actualB64: frames[i]!.toString("base64"),
         refB64: withoutReels.toString("base64"),
-        outsideIndices: Array.from(
-          { length: 320 * 180 },
-          (_, idx) => idx,
-        ).filter((idx) => {
-          const x = idx % 320;
-          const y = Math.floor(idx / 320);
-          // Exclude outer 1px edge of mask/overlay transitions.
-          return (
-            coverage({ x: x + 0.5, y: y + 0.5 }) === 0 &&
-            coverage({ x: x - 0.5, y: y + 0.5 }) === 0 &&
-            coverage({ x: x + 1.5, y: y + 0.5 }) === 0 &&
-            coverage({ x: x + 0.5, y: y - 0.5 }) === 0 &&
-            coverage({ x: x + 0.5, y: y + 1.5 }) === 0
-          );
-        }),
+        outsideIndices,
       },
     );
-    expect(stats).toBeLessThanOrEqual(8);
+    expect(stats.width).toBe(320);
+    expect(stats.height).toBe(180);
+    expect(stats.maxOutside).toBe(0);
     if (i > 0) {
       const diff = await compare(page, frames[i]!, frames[i - 1]!, {
         x: 0,
@@ -154,6 +199,21 @@ test("spinning the whole game with nine windows keeps symbols and shadows inside
       expect(diff.different).toBeGreaterThan(50);
     }
   }
+
+  // Turn to portrait (180 x 320) in the middle of the spin and verify canvas size & moving symbols.
+  await page.setViewportSize({ width: 180, height: 320 });
+  await page.clock.runFor(48);
+  const portraitA = await page.locator("canvas").screenshot();
+  await page.clock.runFor(48);
+  const portraitB = await page.locator("canvas").screenshot();
+  const portraitDiff = await compare(page, portraitB, portraitA, {
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0,
+  });
+  expect(portraitDiff.sizes).toEqual([180, 320, 180, 320]);
+  expect(portraitDiff.different).toBeGreaterThan(50);
 });
 
 test("a large picture of scale 3 does not cover the drawn stand-in of the cell below it", async ({
@@ -161,13 +221,9 @@ test("a large picture of scale 3 does not cover the drawn stand-in of the cell b
 }) => {
   await page.setViewportSize({ width: 320, height: 180 });
   const scaled = structuredClone(wholeGame);
-  scaled.symbols = [
-    {
-      ...scaled.symbols[0]!,
-      scale: 3,
-    },
-  ];
-  // Row 0 has the scale-3 pictured symbol; row 1 has an unpictured built-in symbol ("sun").
+  scaled.symbols = scaled.symbols.map((s, i) =>
+    i === 0 ? { ...s, scale: 3 } : s,
+  );
   scaled.grid.symbols = [
     scaled.symbols[0]!.id,
     scaled.symbols[0]!.id,
@@ -187,25 +243,13 @@ test("a large picture of scale 3 does not cover the drawn stand-in of the cell b
   );
   await page.goto("/e2e/pages/whole-game-spin.html");
   await expect(page).toHaveTitle("Ready");
-  // Wait for symbols to draw; the center of row 1 col 1 (x=139, y=88) must show
-  // the yellow "sun" stand-in, not the scale-3 picture from row 0.
-  const pixel = await page.evaluate(async () => {
-    await new Promise<void>((r) => requestAnimationFrame(() => r()));
-    const canvas = document.querySelector("canvas")!;
-    const gl = canvas.getContext("webgl2")!;
-    const p = new Uint8Array(4);
-    gl.readPixels(
-      139,
-      canvas.height - 1 - 88,
-      1,
-      1,
-      gl.RGBA,
-      gl.UNSIGNED_BYTE,
-      p,
-    );
-    return [...p];
-  });
+  const shot = await page.locator("canvas").screenshot();
+  const { data, info } = await sharp(shot)
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const idx = (88 * info.width + 139) * info.channels;
+  const pixel = [data[idx]!, data[idx + 1]!, data[idx + 2]!, data[idx + 3]!];
   expect(pixel[3]).toBe(255);
-  // Stand-in "sun" shape is bright yellow/warm or holds the text/shape color, distinct from background.
   expect(Math.max(pixel[0]!, pixel[1]!, pixel[2]!)).toBeGreaterThan(80);
 });

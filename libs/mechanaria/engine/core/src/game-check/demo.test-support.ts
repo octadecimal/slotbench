@@ -35,6 +35,7 @@ const elements = Object.values(demo.frontend.children).flatMap((child) =>
 export const scenes: Record<string, CheckedScene> = {
   "pocket-table": {
     grid: { columns: 5, rows: 3 },
+    symbols: new Set(),
     elements: [...new Set(elements)].map((id) => ({
       id,
       name: id,

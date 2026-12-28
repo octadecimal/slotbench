@@ -156,10 +156,11 @@ export const moduleDescriptorSchema = z
             .min(1)
             .describe("The Scenaria addition that ends it."),
           forEachSymbol: z
-            .literal(true)
+            .string()
+            .min(1)
             .optional()
             .describe(
-              "Warn once for each symbol of the math without a picture in the module's scene.",
+              "Element reference whose scene is checked for each symbol of the math.",
             ),
         }),
       )

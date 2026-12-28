@@ -632,13 +632,13 @@ it("leads a missing symbol picture warning to the Symbols module", () => {
         {
           what: "The symbols",
           until: "the scene has a picture for it.",
-          forEachSymbol: true,
+          forEachSymbol: "root",
         },
       ],
     },
     (_context, published) => createRunning(published, () => ({ triggers: {} })),
   );
-  const issues = issuesOf(
+  const readSymbols = (pictured: readonly string[]) =>
     readWith(
       {
         ...standInGame,
@@ -661,16 +661,22 @@ it("leads a missing symbol picture warning to the Symbols module", () => {
         scenes: {
           main: {
             ...standInScenes.main!,
-            symbols: ["cherry"],
+            symbols: pictured,
           },
         },
       },
-    ),
-  );
+    );
+  const reading = readSymbols(["cherry"]);
+  const issues = issuesOf(reading);
   const missing = issues.filter(({ text }) => text.includes('"lemon"'));
   expect(missing).toHaveLength(1);
   expect(missing[0]?.places[0]?.target).toEqual({
     kind: "module",
     path: "frontend/children/symbols/",
   });
+  expect(issues.filter(({ text }) => text.includes('"cherry"'))).toEqual([]);
+  expect(reading.reading.top.children[0]?.drawnByCode).toHaveLength(1);
+  expect(
+    readSymbols(["cherry", "lemon"]).reading.top.children[0]?.drawnByCode,
+  ).toEqual([]);
 });

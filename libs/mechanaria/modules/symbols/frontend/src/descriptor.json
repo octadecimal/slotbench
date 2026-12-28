@@ -33,7 +33,7 @@
     {
       "what": "The symbols",
       "until": "the scene has a picture for it.",
-      "forEachSymbol": true
+      "forEachSymbol": "cells"
     }
   ]
 }
