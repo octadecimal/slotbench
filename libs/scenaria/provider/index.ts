@@ -19,6 +19,8 @@ import {
 } from '../contracts/index.ts';
 import { prepareLayer, readLayerSource, type LayerResolver } from './layers.ts';
 import {
+  conceptGuideSpec,
+  conceptGuideSvg,
   lookup,
   lookupConceptLayerStage,
   lookupLayer,
@@ -32,7 +34,17 @@ import {
 export { ReelAreaRefused } from './layers.ts';
 export { chooseKeyColor, findReelArea, keyColors, reelAreaLimits,
   type KeyColor, type ReelArea, type ReelAreaRefusal } from './reel-area.ts';
-export { ConceptProvenance, ProviderError, selectConceptWorkflow, selectLayerWorkflow, selectRepairWorkflow } from './workflows.ts';
+export {
+  conceptGuideSpec, conceptGuideSvg, conceptInstructions, ConceptProvenance, guidedConceptWorkflow, ProviderError,
+  selectConceptWorkflow, selectLayerWorkflow, selectRepairWorkflow, type ConceptGuideSpec,
+} from './workflows.ts';
+
+export async function conceptGuidePng(dimensions?: Dimensions) {
+  if (dimensions && (dimensions.width !== conceptGuideSpec.width || dimensions.height !== conceptGuideSpec.height)) {
+    throw new ProviderError('failed', `Concept guide requires ${conceptGuideSpec.width}x${conceptGuideSpec.height} dimensions`);
+  }
+  return sharp(Buffer.from(conceptGuideSvg())).png().toBuffer();
+}
 
 const SCENARIA_PREFIX = 'scenaria_';
 const SCENARIA_PNG_LIMIT = 8 * 1024 * 1024;
@@ -126,13 +138,16 @@ export function createComfyProvider(endpoint: string, {
     const { requestId, provider, model, workflow, dimensions } = provenance;
     const entry = lookup(workflow);
     if (!entry) throw new ProviderError('unavailable', 'Recorded workflow unavailable. Choose latest explicitly to upgrade.');
+    const upload = workflow.id === 'flux-concept' && workflow.version === 'v2'
+      ? { bytes: await conceptGuidePng(dimensions) }
+      : undefined;
     const { first: { rgba, png } } = await execute(
       workflowRequirements(entry),
       concept.graphFor,
       concept.output,
       dimensions,
       signal,
-      undefined,
+      upload,
       report,
     );
     const result = OperationResult.parse({ requestId, provider, model, workflow, dimensions, rgba, png, provenance });

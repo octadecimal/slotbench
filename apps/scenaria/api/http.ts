@@ -86,6 +86,8 @@ interface ApiOptions {
   /** Grants concept splitting without local model checks (for the hosted private-dev API). */
   splitConcepts?: boolean;
   wholeGame?: boolean;
+  /** Opt-in: pins new concept jobs to flux-concept/v2 with the grid guide. Defaults to off everywhere. */
+  guidedConcepts?: boolean;
   privateDevRoot?: string;
   privateDevGenerationUser?: string | undefined;
   buildEnabled?: boolean;
@@ -98,7 +100,7 @@ interface ApiOptions {
 export async function createApi({
   db, origin, key, artworkRoot, buildEnabled = false, privateDevRoot, privateDevGenerationUser,
   localDesign, localComparison = false, localControl = false, localMaterialRouting = false,
-  checkModels, splitConcepts, wholeGame = false,
+  checkModels, splitConcepts, wholeGame = false, guidedConcepts = false,
 }: ApiOptions) {
   const privateDev = privateDevRoot !== undefined;
   if (wholeGame && privateDev) {
@@ -255,8 +257,8 @@ export async function createApi({
 
   @Module({ controllers: [
     SessionController, ProjectsController, revisionController(db, requireAccount, wholeGame),
-    jobController(db, artworkRoot, requireCreativeAccount, localDesign, trial, localMaterialRouting, wholeGame),
-    conceptController(db, privateDev ? generationUser !== undefined : buildEnabled, requireCreativeAccount, checkModels, splits, canSplit, artworkRoot),
+    jobController(db, artworkRoot, requireCreativeAccount, localDesign, trial, localMaterialRouting, wholeGame, guidedConcepts),
+    conceptController(db, privateDev ? generationUser !== undefined : buildEnabled, requireCreativeAccount, checkModels, splits, canSplit, artworkRoot, guidedConcepts),
     splitController(db, artworkRoot, requireCreativeAccount, checkModels, splits),
     refinementController(db, requireCreativeAccount, localDesign, trial, localMaterialRouting),
     ...(wholeGame ? [triesController(db, requireCreativeAccount, wholeGame)] : []),
