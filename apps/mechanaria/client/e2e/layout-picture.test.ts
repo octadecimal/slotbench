@@ -1,6 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
-import { BuiltScene, drawScene, transformPoint } from "@slotbench/scene";
+import {
+  BuiltScene,
+  drawScene,
+  pixelAt,
+  transformPoint,
+} from "@slotbench/scene";
 import wholeGame from "@slotbench/scene/fixtures/whole-game.json" with { type: "json" };
 
 for (const layout of ["landscape", "portrait"] as const) {
@@ -40,21 +45,38 @@ for (const layout of ["landscape", "portrait"] as const) {
       });
     // The reference repeats the symbol list above and below the grid (extra: true),
     // which Mechanaria does not draw until Slice 8.
-    const extraBoxes = sprites
-      .filter(({ extra }) => extra)
-      .map((sprite) => {
-        const corners = boxOf(sprite);
-        const xs = corners.map((c) => c.x);
-        const ys = corners.map((c) => c.y);
-        return {
-          x: Math.min(...xs),
-          y: Math.min(...ys),
-          width: Math.max(...xs) - Math.min(...xs),
-          height: Math.max(...ys) - Math.min(...ys),
-        };
-      });
+    const boxAround = (sprite: (typeof sprites)[number]) => {
+      const corners = boxOf(sprite);
+      const xs = corners.map(({ x }) => x);
+      const ys = corners.map(({ y }) => y);
+      return {
+        left: Math.min(...xs),
+        top: Math.min(...ys),
+        right: Math.max(...xs),
+        bottom: Math.max(...ys),
+      };
+    };
+    const extraBoxes = sprites.filter(({ extra }) => extra).map(boxAround);
+    const masked = sprites.filter(({ clip }) => clip);
+    const maskedBoxes = masked.map(boxAround);
+    // The mask is read at its nearest pixel. Where the center of a pixel of the picture lies on
+    // the border of two mask pixels, the graphics card may round to the other one.
+    const maskPixel = pixelAt(masked[0]!.clip!.transform);
+    const between = 1 / 256;
+    const maskBorders = {
+      columns: Array.from({ length: size.width }, (_, i) => i + 0.5).filter(
+        (x) =>
+          maskPixel({ x: x - between, y: 0 }).u !==
+          maskPixel({ x: x + between, y: 0 }).u,
+      ),
+      rows: Array.from({ length: size.height }, (_, i) => i + 0.5).filter(
+        (y) =>
+          maskPixel({ x: 0, y: y - between }).v !==
+          maskPixel({ x: 0, y: y + between }).v,
+      ),
+    };
     const result = await page.evaluate(
-      async ({ images, edges, extraBoxes }) => {
+      async ({ images, edges, extraBoxes, maskedBoxes, maskBorders }) => {
         const pixels = async (image: string) => {
           const picture = new Image();
           picture.src = `data:image/png;base64,${image}`;
@@ -80,68 +102,49 @@ for (const layout of ["landscape", "portrait"] as const) {
         let edgePixels = 0;
         let extraPixels = 0;
         let interiorMax = 0;
-        let overLimit = 0;
-        let worst = {
-          x: 0,
-          y: 0,
-          delta: 0,
-          actual: [0, 0, 0],
-          expected: [0, 0, 0],
-        };
         let total = 0;
         for (let i = 0; i < actual.width * actual.height; i++) {
           const x = (i % actual.width) + 0.5;
           const y = Math.floor(i / actual.width) + 0.5;
-          if (
-            extraBoxes.some(
-              (b) =>
-                x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height,
-            )
-          ) {
+          const inside = (boxes: typeof extraBoxes) =>
+            boxes.some(
+              ({ left, top, right, bottom }) =>
+                x >= left && x < right && y >= top && y < bottom,
+            );
+          if (inside(extraBoxes)) {
             extraPixels++;
             continue;
           }
-          const nearEdge = edges.some(({ start, end }) => {
-            const dx = end.x - start.x;
-            const dy = end.y - start.y;
-            const along = Math.max(
-              0,
-              Math.min(
-                1,
-                ((x - start.x) * dx + (y - start.y) * dy) / (dx * dx + dy * dy),
-              ),
-            );
-            return (
-              Math.hypot(x - start.x - along * dx, y - start.y - along * dy) <=
-              1 / 16 + 1e-9
-            );
-          });
+          const onMaskBorder =
+            (maskBorders.columns.includes(x) || maskBorders.rows.includes(y)) &&
+            inside(maskedBoxes);
+          const nearEdge =
+            onMaskBorder ||
+            edges.some(({ start, end }) => {
+              const dx = end.x - start.x;
+              const dy = end.y - start.y;
+              const along = Math.max(
+                0,
+                Math.min(
+                  1,
+                  ((x - start.x) * dx + (y - start.y) * dy) /
+                    (dx * dx + dy * dy),
+                ),
+              );
+              return (
+                Math.hypot(
+                  x - start.x - along * dx,
+                  y - start.y - along * dy,
+                ) <=
+                1 / 16 + 1e-9
+              );
+            });
           if (nearEdge) edgePixels++;
           compared++;
           for (let color = 0; color < 3; color++) {
             const index = i * 4 + color;
             const delta = Math.abs(actual.data[index]! - expected.data[index]!);
-            if (!nearEdge) {
-              interiorMax = Math.max(interiorMax, delta);
-              if (delta > 8) overLimit++;
-              if (delta > worst.delta) {
-                worst = {
-                  x,
-                  y,
-                  delta,
-                  actual: [
-                    actual.data[i * 4]!,
-                    actual.data[i * 4 + 1]!,
-                    actual.data[i * 4 + 2]!,
-                  ],
-                  expected: [
-                    expected.data[i * 4]!,
-                    expected.data[i * 4 + 1]!,
-                    expected.data[i * 4 + 2]!,
-                  ],
-                };
-              }
-            }
+            if (!nearEdge) interiorMax = Math.max(interiorMax, delta);
             total += delta;
           }
         }
@@ -150,8 +153,6 @@ for (const layout of ["landscape", "portrait"] as const) {
           edgePixels,
           extraPixels,
           interiorMax,
-          overLimit,
-          worst,
           mean: total / (compared * 3),
         };
       },
@@ -159,6 +160,8 @@ for (const layout of ["landscape", "portrait"] as const) {
         images: [ours.toString("base64"), reference.toString("base64")],
         edges,
         extraBoxes,
+        maskedBoxes,
+        maskBorders,
       },
     );
     expect(result.compared - result.edgePixels).toBeGreaterThan(40_000);
