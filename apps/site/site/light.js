@@ -82,7 +82,7 @@ float inside(sampler2D shape, vec4 sizes, vec2 at) {
   return (texture(shape, vec2(m.x, m.y + 1.) * .5).r * 2. - 1.) * ${RANGE}.;
 }
 // How much of the lamp gets from 'from' to p past an upright outline that stands along 'along'. 'flame' is the size of the light, so
-// an edge blurs more the further its shadow falls. Shadows also fade with distance, at the rate 'fade'.
+// an edge blurs more the further its shadow falls. Shadows also fade with distance, at the rate 'fade', and start softly.
 float behind(sampler2D shape, vec4 stands, vec4 sizes, vec3 from, vec3 p, vec2 along, float flame, float fade) {
   vec2 across = vec2(-along.y, along.x);
   float t = dot(across, stands.xy - from.xz) / dot(across, p.xz - from.xz);
@@ -91,13 +91,15 @@ float behind(sampler2D shape, vec4 stands, vec4 sizes, vec3 from, vec3 p, vec2 a
   if (q.y < 0.) return 1.;
   float edge = inside(shape, sizes, vec2(dot(q.xz - stands.xy, along) + stands.z, q.y));
   float far = length(p - q), blur = 1. + far * flame / max(distance(from, q), 60.);
-  return 1. - smoothstep(-blur, blur, edge) * stands.w * exp(-far / fade);
+  return 1. - smoothstep(-blur, blur, edge) * stands.w * exp(-far / fade) * smoothstep(0., 16., abs(dot(across, p.xz - stands.xy)));
 }
 // How much of the lamp reaches p past one piece. A piece stands square to the viewer, so its shadow starts exactly at its feet. With
 // the lamp beside it that shadow would shrink to a line, so the piece is turned a little, one way or the other, and the two blend.
 float past(sampler2D shape, vec4 stands, vec4 sizes, vec3 p) {
-  if (sizes.w > .5) return behind(shape, stands, sizes, lamp, p, vec2(1, 0), 10., 900.);
+  if (sizes.w > .5) return behind(shape, stands, sizes, lamp, p, vec2(1, 0), 30., 900.);
   vec3 from = lamp + vec3(0, lift, 0);
+  // A body is thick. With the lamp behind it, the shadow starts at its back, so no light slips in under it.
+  stands.y += 24. * smoothstep(0., 60., lamp.z - stands.y);
   vec2 away = stands.xy - lamp.xz;
   float angle = atan(away.y * (away.x < 0. ? -1. : 1.), max(abs(away.x), .001));
   float one = min(0., angle - .75), other = max(0., angle + .75);
@@ -119,9 +121,9 @@ uniform vec4 disc;
 // The dark right under a piece: a thin line where it touches the ground, and a soft spot around it.
 float touch(sampler2D shape, vec4 stands, vec4 sizes, vec3 p) {
   if (sizes.w > .5) return 1.;
-  float back = p.z - stands.y, line = smoothstep(-5., 4., inside(shape, sizes, vec2(p.x - stands.x + stands.z, 0)));
+  float back = p.z - stands.y, line = smoothstep(-9., 12., inside(shape, sizes, vec2(p.x - stands.x + stands.z, 0)));
   vec2 o = vec2(p.x - stands.x - sizes.x * .5 + stands.z, back) / vec2(sizes.x * .46, sizes.x * .4);
-  return (1. - .8 * line * exp(-back * back / (back > 0. ? 900. : 160.))) * (1. - .45 * exp(-dot(o, o) * 2.2));
+  return (1. - .78 * line * exp(-back * back / (back > 0. ? 900. : 420.))) * (1. - .45 * exp(-dot(o, o) * 2.2));
 }
 void main() {
   vec3 day = texture(art, uv).rgb;

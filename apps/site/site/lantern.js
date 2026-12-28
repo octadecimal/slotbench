@@ -15,7 +15,6 @@ const files = '/blog/lantern/';
 const strips = [[0, 5, 3, 2, 1, 4], [1, 2, 5, 0, 4, 3], [2, 0, 1, 5, 3, 4], [3, 4, 2, 4, 0, 1], [4, 1, 0, 3, 5, 2]];
 /** @param {string} scene */
 const symbols = (scene) => [0, 1, 2, 3, 4, 5].map((i) => `${files}${scene}/sym-${i}`);
-const lantern = { file: `${files}arctic/lamp`, w: 96, h: 96, flame: 0.56 };
 
 /** @type {Scene} */
 const arctic = {
