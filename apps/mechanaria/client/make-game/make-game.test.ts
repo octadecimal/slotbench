@@ -381,6 +381,36 @@ it("refuses a three-pixel mask extension that reaches past a one-pixel lip", () 
       { landscape: rest, portrait: rest },
     ),
   ).toThrow(/landscape\/reels\/mask.*7,7.*limit 0/);
+  expect(() =>
+    makeMask(
+      { width: 60, height: 50 },
+      {
+        landscape: layer,
+        portrait: { ...layer, bounds: { ...layer.bounds, x: 13 } },
+      },
+      { landscape: rest, portrait: rest },
+    ),
+  ).toThrow(/portrait\/reels\/opening: left differs by 3px \(limit 2px\)/);
+
+  const tall = { ...layer, bounds: { x: 10, y: 20, width: 40, height: 600 } };
+  const upper = {
+    ...tall,
+    opening: (x: number, y: number) => x >= 10 && x < 50 && y >= 20 && y < 620,
+    frameAlpha: () => 255,
+  };
+  const lower = {
+    ...tall,
+    bounds: { ...tall.bounds, y: 29, height: 591 },
+    opening: (x: number, y: number) => x >= 10 && x < 50 && y >= 29 && y < 620,
+    frameAlpha: (_x: number, y: number) => (y < 22 ? 0 : 255),
+  };
+  expect(() =>
+    makeMask(
+      { width: 60, height: 640 },
+      { landscape: upper, portrait: lower },
+      { landscape: rest, portrait: rest },
+    ),
+  ).toThrow(/portrait\/reels\/mask.*7,17.*limit 0/);
 });
 
 it.each([

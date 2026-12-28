@@ -279,7 +279,29 @@ export function makeMask(
       const t = transforms[name];
       return measured[name].opening(t.x + x * t.scale, t.y + y * t.scale);
     });
-  const mask = field(size, (x, y) => near(union, x, y, 3));
+  const projected = layouts.map((name) => {
+    const t = transforms[name];
+    const b = measured[name].bounds;
+    return {
+      left: (b.x - t.x) / t.scale,
+      right: (b.x + b.width - t.x) / t.scale,
+      top: (b.y - t.y) / t.scale,
+      bottom: (b.y + b.height - t.y) / t.scale,
+    };
+  });
+  const left = Math.min(...projected.map((b) => b.left)) - 4;
+  const right = Math.max(...projected.map((b) => b.right)) + 4;
+  const top = Math.min(...projected.map((b) => b.top)) - 4;
+  const bottom = Math.max(...projected.map((b) => b.bottom)) + 4;
+  const mask = field(
+    size,
+    (x, y) =>
+      x >= left &&
+      x <= right &&
+      y >= top &&
+      y <= bottom &&
+      near(union, x, y, 3),
+  );
   const covered = (x: number, y: number) => {
     const u = Math.floor(x);
     const v = Math.floor(y);
@@ -294,15 +316,14 @@ export function makeMask(
   for (const name of layouts) {
     const layer = measured[name];
     const t = transforms[name];
-    const { x, y, width, height } = layer.bounds;
     for (
-      let v = Math.floor(y - 6 * t.scale);
-      v < y + height + 6 * t.scale;
+      let v = Math.floor(t.y + top * t.scale);
+      v < t.y + bottom * t.scale;
       v++
     ) {
       for (
-        let u = Math.floor(x - 6 * t.scale);
-        u < x + width + 6 * t.scale;
+        let u = Math.floor(t.x + left * t.scale);
+        u < t.x + right * t.scale;
         u++
       ) {
         const px = u + 0.5;
