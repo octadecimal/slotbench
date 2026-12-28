@@ -162,11 +162,10 @@ export function buildLlamaServerArgs(args: {
   if (s.imageMinTokens !== undefined) {
     cmdArgs.push("--image-min-tokens", String(s.imageMinTokens));
   }
-  if (s.cpuMoe) {
-    cmdArgs.push("--cpu-moe");
-  }
   if (s.nCpuMoe !== undefined) {
     cmdArgs.push("--n-cpu-moe", String(s.nCpuMoe));
+  } else if (s.cpuMoe) {
+    cmdArgs.push("--cpu-moe");
   }
   if (args.mmprojPath) {
     cmdArgs.push("--mmproj", args.mmprojPath);

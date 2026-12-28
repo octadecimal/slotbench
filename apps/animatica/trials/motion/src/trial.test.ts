@@ -2651,6 +2651,19 @@ srv.listen(port, "127.0.0.1", () => {
       }
       expect(maxTokens).toBeLessThanOrEqual(8192);
       expect(maxId).toBe("pair:pair-03");
+
+      // nCpuMoe omits --cpu-moe and changes freezeHash
+      const default35b = getModelSettingsForModel("Qwen4-35B-A3B");
+      const moe30 = getModelSettingsForModel("Qwen4-35B-A3B", { nCpuMoe: 30 });
+      const args30 = buildLlamaServerArgs({
+        port: "8080",
+        modelPath: "m.gguf",
+        modelSettings: moe30,
+      });
+      expect(args30).toContain("--n-cpu-moe");
+      expect(args30).toContain("30");
+      expect(args30).not.toContain("--cpu-moe");
+      expect(computeFreezeHash(moe30)).not.toBe(computeFreezeHash(default35b));
     } finally {
       rmSync(dir, {
         recursive: true,

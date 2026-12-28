@@ -18,6 +18,7 @@ param(
   [int]$MaxTasks = 0,
   [string]$Only = "",
   [string]$Ways = "",
+  [string]$NCpuMoe = "",
   [string]$ModelPath = "",
   [string]$MmprojPath = "",
   [string]$ExtraModelPaths = ""
@@ -103,6 +104,9 @@ for ($turn = 1; $turn -le $MaxTurns; $turn++) {
   }
   if ($Ways) {
     $cliArgs += @("--ways", $Ways)
+  }
+  if ($NCpuMoe) {
+    $cliArgs += @("--n-cpu-moe", $NCpuMoe)
   }
 
   $turnLines = @()

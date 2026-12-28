@@ -69,6 +69,7 @@ const { values } = parseArgs({
     "state-dir": { type: "string", required: true },
     "budget-minutes": { type: "string", default: "10" },
     "max-tasks": { type: "string" },
+    "n-cpu-moe": { type: "string" },
     "only-generate": { type: "boolean", default: false },
     "no-start-server": { type: "boolean", default: false },
     "stop-file": { type: "string", default: DEFAULT_STOP_FILE },
@@ -88,7 +89,12 @@ if (!modelId || !modelPath || !stateDir) {
   throw new Error("--model, --model-path, and --state-dir are required");
 }
 
-const baseSettings = getModelSettingsForModel(modelId);
+const baseSettings = getModelSettingsForModel(
+  modelId,
+  values["n-cpu-moe"] !== undefined
+    ? { nCpuMoe: Number(values["n-cpu-moe"]) }
+    : undefined,
+);
 const serverArgs = buildLlamaServerArgs({
   port: new URL(baseUrl).port || "8080",
   modelPath,
