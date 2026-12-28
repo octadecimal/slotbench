@@ -597,4 +597,189 @@ describe("trial graph fixtures, Slice 10 settings, fixed set, and Part 1 runner"
       rmSync(outDir, { recursive: true, force: true });
     }
   }, 30_000);
+
+  it("throws away a half PNG on disk during pending reconciliation and recovers from host", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "parts-half-png-"));
+    const mock = await createMockComfyServer({ dropAckOnSubmission: 1 });
+    try {
+      const jobs = buildStageAJobs().slice(0, 1);
+      const job0 = jobs[0]!;
+      const first = await runComfyJobs(jobs, {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath: join(outDir, "card-stop.txt"),
+      });
+      expect(first.stoppedByUnclearPending).toBe(job0.jobId);
+
+      // Simulate a half/corrupt PNG left on disk
+      const dest0 = join(outDir, job0.outputRelPath);
+      mkdirSync(dirname(dest0), { recursive: true });
+      writeFileSync(dest0, Buffer.from("half-written-png"));
+
+      const resumed = await runComfyJobs(jobs, {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath: join(outDir, "card-stop.txt"),
+      });
+      expect(resumed.reconciled).toEqual([job0.jobId]);
+      const meta = await sharp(dest0).metadata();
+      expect(meta.width).toBe(1024);
+      expect(meta.height).toBe(1024);
+      expect(mock.getSubmitted()).toBe(1);
+    } finally {
+      mock.close();
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("enforces output folder lock for live PID and takes over stale dead-PID lock", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "parts-lock-"));
+    const mock = await createMockComfyServer();
+    try {
+      const jobs = buildStageAJobs().slice(0, 1);
+      const lockPath = join(outDir, "runner.lock");
+
+      // Live process (parent PID or another live PID; use process.ppid if > 1, else spawn-free check)
+      const livePid = process.ppid > 1 ? process.ppid : process.pid + 1;
+      if (livePid !== process.pid) {
+        writeFileSync(
+          lockPath,
+          JSON.stringify({ pid: livePid, startedAt: new Date().toISOString() }),
+        );
+        const lockedRes = await runComfyJobs(jobs, {
+          outputDir: outDir,
+          comfyUrl: mock.comfyUrl,
+          cardStopPath: join(outDir, "card-stop.txt"),
+        });
+        expect(lockedRes.stoppedByActiveLock?.pid).toBe(livePid);
+        expect(mock.getSubmitted()).toBe(0);
+      }
+
+      // Stale lock (dead PID) is taken over and cleaned up
+      writeFileSync(
+        lockPath,
+        JSON.stringify({ pid: 999999, startedAt: new Date().toISOString() }),
+      );
+      const okRes = await runComfyJobs(jobs, {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath: join(outDir, "card-stop.txt"),
+      });
+      expect(okRes.completed).toHaveLength(1);
+    } finally {
+      mock.close();
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("rechecks stop file after writing pending and removes pending if stopped before submission", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "parts-post-pending-"));
+    const cardStopPath = join(outDir, "card-stop.txt");
+    const mock = await createMockComfyServer();
+    let tick = 0;
+    try {
+      const jobs = buildStageAJobs().slice(0, 1);
+      const res = await runComfyJobs(jobs, {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath,
+        nowMs: () => {
+          tick++;
+          // Trigger stop file right as pending entry timestamp is generated
+          if (tick === 4) {
+            writeFileSync(cardStopPath, "stop");
+          }
+          return tick * 10;
+        },
+      });
+      expect(res.stoppedByCardStop).toBe(true);
+      expect(mock.getSubmitted()).toBe(0);
+      const manifest = loadManifest(join(outDir, "manifest.json"));
+      expect(manifest.entries[jobs[0]!.jobId]).toBeUndefined();
+    } finally {
+      mock.close();
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("requires completed first try with matching checksum for retry and keeps retryReason on failure", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "parts-retry-guard-"));
+    const mock = await createMockComfyServer({
+      failOnSubmissions: new Set([2]),
+    });
+    try {
+      const firstJobs = buildStageAJobs({ characterId: "04-rabbit-cook" });
+      const retryJobs = buildStageAJobs({
+        characterId: "04-rabbit-cook",
+        retryIndex: 1,
+        retryReason: "left ear clipped at top",
+      });
+
+      // Without completed first try in manifest -> not-possible
+      const noFirst = await runComfyJobs(retryJobs, {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath: join(outDir, "card-stop.txt"),
+      });
+      expect(noFirst.notPossible).toHaveLength(1);
+      expect(mock.getSubmitted()).toBe(0);
+
+      // Run first try to completion, then clear retry's not-possible entry and run retry (fails)
+      await runComfyJobs(firstJobs, {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath: join(outDir, "card-stop.txt"),
+      });
+      const m = loadManifest(join(outDir, "manifest.json"));
+      delete m.entries[retryJobs[0]!.jobId];
+      saveManifest(join(outDir, "manifest.json"), m);
+
+      const retryRes = await runComfyJobs(retryJobs, {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath: join(outDir, "card-stop.txt"),
+      });
+      expect(retryRes.failed).toHaveLength(1);
+      const after = loadManifest(join(outDir, "manifest.json"));
+      expect(after.entries[retryJobs[0]!.jobId]?.status).toBe("failed");
+      expect(after.entries[retryJobs[0]!.jobId]?.retryReason).toBe(
+        "left ear clipped at top",
+      );
+    } finally {
+      mock.close();
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("persists consecutiveFailures across stops and ends the piece at 3 in a row", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "parts-3fails-"));
+    const mock = await createMockComfyServer({
+      failOnSubmissions: new Set([1, 2, 3]),
+    });
+    try {
+      const jobs = buildStageAJobs().slice(0, 4);
+
+      // Run 1: first 2 jobs fail, then stops
+      const run1 = await runComfyJobs(jobs.slice(0, 2), {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath: join(outDir, "card-stop.txt"),
+      });
+      expect(run1.failed).toHaveLength(2);
+      expect(run1.stoppedByConsecutiveFailures).toBe(false);
+
+      // Run 2: 3rd job fails -> consecutiveFailures reaches 3 -> stops before 4th job
+      const run2 = await runComfyJobs(jobs, {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath: join(outDir, "card-stop.txt"),
+      });
+      expect(run2.stoppedByConsecutiveFailures).toBe(true);
+      expect(run2.remainingJobIds).toEqual([jobs[3]!.jobId]);
+      expect(mock.getSubmitted()).toBe(3);
+    } finally {
+      mock.close();
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  }, 30_000);
 });
