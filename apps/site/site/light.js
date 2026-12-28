@@ -126,7 +126,7 @@ void main() {
   // The painted sun turns into a moon.
   float m = distance(px, disc.xy) / disc.z;
   vec3 paint = linear(day), c = faded(paint, mix(max(pale, exp(-m * .35)), .35, land)) * dusk * mix(1., close, land);
-  c += lampOn(paint) * lit * power + vec3(.55, .72, 1.) * disc.w * (smoothstep(1.03, .97, m) * .6 + .13 * exp(-m * .7));
+  c += lampOn(paint) * lit * power * mix(1., close, .6) + vec3(.55, .72, 1.) * disc.w * (smoothstep(1.03, .97, m) * .6 + .13 * exp(-m * .7));
   color = vec4(mix(day * mix(1., mix(close, 1., .7), land), shown(c), night), 1);
 }`;
 
