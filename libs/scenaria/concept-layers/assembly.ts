@@ -714,18 +714,61 @@ function holeIn(alpha: Uint8Array, size: Dimensions, openBottom: boolean) {
   return central(largest(opened(inside.map((value, i) => value && !shut[i] ? 1 : 0), size, 8), size), size);
 }
 
+/** Five plain strips can be separated by paint on the same solid board. */
+function stripedPanel(plain: Mask, solid: Mask, size: Dimensions) {
+  const { width, height } = size;
+  const { labels, sizes } = parts(plain, size);
+  const bounds = sizes.map(() => ({ left: width, right: -1, top: height, bottom: -1 }));
+  labels.forEach((label, i) => {
+    if (!label) return;
+    const box = bounds[label]!, x = i % width, y = Math.floor(i / width);
+    box.left = Math.min(box.left, x);
+    box.right = Math.max(box.right, x);
+    box.top = Math.min(box.top, y);
+    box.bottom = y;
+  });
+  const strips = bounds.map(box => ({ ...box, wide: box.right - box.left + 1, tall: box.bottom - box.top + 1 }))
+    .filter(({ wide, tall }, i) => wide > 0 && tall >= 2 * wide && sizes[i]! > .6 * wide * tall)
+    .sort((a, b) => a.left - b.left);
+  let best = 0;
+  for (let i = 0; i + 5 <= strips.length; i++) {
+    const row = strips.slice(i, i + 5);
+    const first = row[0]!, last = row[4]!;
+    const narrow = Math.min(...row.map(strip => strip.wide));
+    const tolerance = narrow / 2;
+    if (row.some((strip, n) => {
+      const previous = row[n - 1];
+      const gap = previous ? strip.left - previous.right - 1 : 0;
+      return gap < 0 || gap > .75 * narrow || strip.wide - narrow > tolerance
+        || Math.abs(strip.top - first.top) > tolerance || Math.abs(strip.bottom - first.bottom) > tolerance;
+    })) continue;
+    const top = Math.max(...row.map(strip => strip.top)), bottom = Math.min(...row.map(strip => strip.bottom));
+    const board = new Uint8Array(plain.length);
+    let covered = 0;
+    for (let y = top; y <= bottom; y++) {
+      const start = y * width + first.left;
+      for (let p = start; p <= y * width + last.right; p++) {
+        board[p] = solid[p]!;
+        covered += board[p]!;
+      }
+    }
+    if (covered > .9 * (bottom - top + 1) * (last.right - first.left + 1)) best = Math.max(best, central(board, size));
+  }
+  return best;
+}
+
 /** The large plain area in the middle of a solid layer. */
-function panelIn(rgba: Rgba, size: Dimensions) {
+function panelIn(rgba: Rgba, size: Dimensions, striped = false) {
   const light = lab(rgba, size, 0)[0]!, smooth = blur(light, size, 4);
   const solid = shrink(channel(rgba, 3).map(value => value > 128 ? 1 : 0), size, 3);
   const plain = opened(solid.map((value, i) => value && Math.abs(light[i]! - smooth[i]!) < 2.2 ? 1 : 0), size, 7);
-  return central(closed(fillHoles(largest(plain, size), size), size, 5), size);
+  return striped ? stripedPanel(plain, solid, size) : central(closed(fillHoles(largest(plain, size), size), size, 5), size);
 }
 
 /**
  * The frozen layer rule. The Frame is the first of these that exists: a layer with
  * a hole in it, one with a plain panel inside, or a frame that misses only its
- * bottom rail. Every other layer is Foreground. Where a layer in front covers
+ * bottom rail, then a solid board with painted dividers. Every other layer is Foreground. Where a layer in front covers
  * another, the concept shows only the one in front.
  */
 export function assignLayers(pictures: readonly Rgba[], size: Dimensions, source: Rgba = pictures[0]!) {
@@ -733,7 +776,8 @@ export function assignLayers(pictures: readonly Rgba[], size: Dimensions, source
   // The model leaves a faint haze where a layer is clear, and stops just short of solid where it isn't.
   const alphas = front.map(rgba => channel(rgba, 3).map(value => Math.round(255 * Math.min(1, Math.max(0, (value - 20) / 215)))));
   const tests: [string, (i: number) => number][] = [['hole', i => holeIn(alphas[i]!, size, false)],
-    ['panel', i => panelIn(front[i]!, size)], ['open bottom', i => holeIn(alphas[i]!, size, true)]];
+    ['panel', i => panelIn(front[i]!, size)], ['open bottom', i => holeIn(alphas[i]!, size, true)],
+    ['panel', i => panelIn(front[i]!, size, true)]];
   let frame = -1, found: string | undefined;
   for (const [name, test] of tests) {
     const areas = front.map((_, i) => test(i)), best = areas.indexOf(Math.max(...areas));

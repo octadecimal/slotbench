@@ -9,6 +9,32 @@ import { applyStage } from '../../../libs/scenaria/splits/stages.ts';
 const pixel = (rgba: Uint8Array, width: number, x: number, y: number) =>
   [...rgba.subarray((y * width + x) * 4, (y * width + x + 1) * 4)];
 
+void test('a solid board can have painted dividing lines between five plain strips', () => {
+  const size = { width: 520, height: 310 };
+  const { width, height } = size;
+  const layer = (at: (x: number, y: number) => number) => Uint8Array.from(
+    { length: width * height * 4 }, (_, index) => {
+      const p = Math.floor(index / 4);
+      const light = at(p % width, Math.floor(p / width));
+      return index % 4 === 3 ? (light ? 255 : 0) : light;
+    });
+  const background = layer(() => 100);
+  const inside = (x: number, y: number) => x >= 110 && x < 410 && y >= 70 && y < 235;
+  const divider = (x: number) => (x - 110) % 60 >= 52;
+  const pieces = layer((x, y) => y >= 150 && y < 225 && (x < 50 || x >= 470) ? 205 : 0);
+  const divided = layer((x, y) => inside(x, y) ? (divider(x) ? 60 : 180) : 0);
+  const plain = layer((x, y) => inside(x, y) ? 180 : 0);
+  const fence = layer((x, y) => inside(x, y) && (!divider(x) || y >= 227) ? 180 : 0);
+  const trunks = layer((x, y) => inside(x, y) && !divider(x) ? 180 : 0);
+  const assign = (...layers: Uint8Array[]) => assignLayers([background, background, ...layers], size);
+
+  assert.equal(assign(plain, pieces).found, 'panel');
+  assert.equal(assign(pieces).frame, undefined);
+  assert.equal(assign(fence).frame, undefined);
+  assert.equal(assign(trunks).frame, undefined);
+  assert.equal(assign(pieces, divided).frame, 3);
+});
+
 void test('the frame removal edits only its own area and leaves an earlier object fill alone', () => {
   const size = { width: 144, height: 96 };
   const inReels = (x: number, y: number) => x >= 36 && x < 108 && y >= 25 && y < 70;
