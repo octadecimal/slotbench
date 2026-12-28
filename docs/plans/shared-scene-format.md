@@ -406,7 +406,7 @@ Picked for a build by the user on Dec 28, 2026.
 The slice covers:
 
 - A stage part can show a symbol of the scene, with its shadow, at the size that the format gives it. Copies of one symbol share one texture.
-- **Before the first round the reels show the grid at rest,** where the scene has one, until the first result takes its place. Today they show empty cells. A round that is taken up again shows its own grid.
+- **Before the first round the reels show the scene's grid at rest,** until the first result takes its place. Today they show empty cells. A round that is taken up again shows its own grid.
 - The Symbols module uses pictures when the scene lists the symbol, and its simple shape with a name otherwise. The game check no longer reports the shapes as drawn by code when every symbol of the math has a picture. It warns about each one that has none.
 - The shadows of all reels are behind the symbols of all reels, also while the reels move at different speeds. The mask cuts both. The overlay stays still in front of them.
 - **Pocket Lines' own scene,** which it has from [animatica-foundation Slice 11a](animatica-foundation.md#slice-11a-give-pocket-lines-a-scene-of-its-own), gets two symbol pictures, their shadows, and an upright layout. The shared fixture does not change. The grid at rest names the game's own symbols.
@@ -419,7 +419,7 @@ Foundation [Slice 13](animatica-foundation.md#slice-13-animated-symbols-on-the-r
 
 - **Status:** authorized on Dec 28, 2026
 - **Merge:** on green
-- **Depends on:** Slice 6, mechanaria-play-a-game/4
+- **Depends on:** Slice 6, mechanaria-play-a-game/3a
 - **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/modules/symbols/**`, `libs/mechanaria/studio/**`, `apps/mechanaria/client/**`, `libs/mechanaria/games/sample-six/**`
 
 Picked for a build by the user on Dec 28, 2026.
@@ -435,9 +435,10 @@ The slice covers:
 - A snap treats the look as it treats the list of scenes on stage, so both agree with each other.
 - The game check refuses a look that the scene does not have, and shows the list from `sceneWarnings`.
 - The pictures of every look are loaded at the start.
-- **The special moment of a [game from finished pictures](mechanaria-play-a-game.md) changes the look,** and goes back at the end of the round. Its command wires this into `game.json`, and Sample Six is made again. The announcement stays. The first real game is made again with the same list, outside the repository, and its preview starts again.
+- **The special moment of a [game from finished pictures](mechanaria-play-a-game.md) changes the look,** and goes back at the end of the round. Its command wires this into `game.json`, and Sample Six is made again. The announcement stays. If [the first real game](mechanaria-play-a-game.md#slice-4-play-one-of-the-trials-games) is already made, it is made again outside the repository, and its preview starts again.
+- **The list of pictures can name a second picture for the frame and for each piece,** beside the second background it can name today. Lists without them stay valid. A second frame must have the same size and the same hole as the first, or the command stops and names the place. A piece with a second picture keeps its place. What has no second picture stays as it is, or takes the tint when the list names no second picture at all.
 
-**Verify** Sample Six's `feature` changes to the second look and back in the browser, in both layouts, also when the page is loaded again in the middle of the round. A line win never changes the look. The same list gives the same folder, byte for byte. Tests switch at rest, during a spin, while a prop moves, twice in a row, and right before a turn of the screen. The whole game at rest matches all four reference pictures within the [limit](#drawing). A symbol with its own bonus picture is not tinted, and its neighbors are. An unknown look is an error in the check, and in a running game the trigger finishes at once with a report, so that a round never hangs. The pull request has captures of both looks in both layouts.
+**Verify** Sample Six's `feature` changes to the second look and back in the browser, in both layouts, also when the page is loaded again in the middle of the round. A line win never changes the look. Sample Six's second look has another background, frame and one piece, and the other piece stays. A second frame with another hole is refused. The same list gives the same folder, byte for byte. Tests switch at rest, during a spin, while a prop moves, twice in a row, and right before a turn of the screen. The whole game at rest matches all four reference pictures within the [limit](#drawing). A symbol with its own bonus picture is not tinted, and its neighbors are. An unknown look is an error in the check, and in a running game the trigger finishes at once with a report, so that a round never hangs. The pull request has captures of both looks in both layouts.
 
 ### Slice 8: Reels show every symbol as they spin
 
