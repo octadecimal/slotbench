@@ -250,6 +250,9 @@ const HashCacheEntrySchema = z.object({
 const HashCacheSchema = z.record(z.string(), HashCacheEntrySchema);
 
 export function normalizeCachePath(p: string): string {
+  if (/^[A-Za-z]:[\\/]/.test(p)) {
+    return p.replace(/\\/g, "/").toLowerCase();
+  }
   const fwd = resolve(p).replace(/\\/g, "/");
   return process.platform === "win32" ? fwd.toLowerCase() : fwd;
 }

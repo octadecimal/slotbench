@@ -1723,7 +1723,8 @@ process.on("SIGTERM", () => { srv.close(); process.exit(0); });
       const mFile = join(dir, "model.gguf");
       writeFileSync(mFile, "weights-norm");
       const fwdPath = mFile.replace(/\\/g, "/");
-      const backPath = mFile.replace(/\//g, "\\");
+      const readPath =
+        process.platform === "win32" ? mFile.replace(/\//g, "\\") : mFile;
       const cachePath = join(dir, "hashes.json");
 
       const h1 = await getOrComputeModelHash({
@@ -1731,12 +1732,14 @@ process.on("SIGTERM", () => { srv.close(); process.exit(0); });
         cachePath,
       });
       const h2 = await getOrComputeModelHash({
-        modelPath: backPath,
+        modelPath: readPath,
         cachePath,
         requireCached: true,
       });
       expect(h2).toBe(h1);
-      expect(normalizeCachePath(fwdPath)).toBe(normalizeCachePath(backPath));
+      expect(normalizeCachePath("C:/code/animatica-models/m.gguf")).toBe(
+        normalizeCachePath("C:\\code\\animatica-models\\m.gguf"),
+      );
 
       // Also verify preflight collects all errors at once without stopping on the first
       const pre = await runPreflightCheck({
@@ -1745,7 +1748,7 @@ process.on("SIGTERM", () => { srv.close(); process.exit(0); });
         pieces: [
           {
             name: "p1",
-            modelFiles: [join(dir, "missing-a.gguf"), backPath],
+            modelFiles: [join(dir, "missing-a.gguf"), readPath],
             stateDir: join(dir, "out1"),
             requireCachedHashes: true,
           },
