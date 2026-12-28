@@ -4,6 +4,9 @@ test('mounts validated documents and switches the synthetic hierarchy', async ({
   const errors: Error[] = [];
   page.on('pageerror', error => errors.push(error));
   await page.goto('/contracts');
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(29, 26, 25)');
+  await expect(page.locator('h1')).toHaveCSS('font-weight', '700');
+  await expect(page.locator('h2').first()).toHaveCSS('font-weight', '700');
   const fixture = page.getByRole('combobox', { name: 'Fixture' });
   await expect(fixture).toHaveValue('five');
   await expect(page.getByRole('img', { name: 'Synthetic concept' })).toBeVisible();

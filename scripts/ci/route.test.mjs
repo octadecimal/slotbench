@@ -58,6 +58,8 @@ function repository(t) {
 // Answers like Nx for a small workspace. routes-in-nx.test.mjs uses the real one.
 const tags = ['product:emotiona'];
 const workspace = {
+  'hosted-app': { root: 'libs/shared/hosted-app', tags: ['product:shared'], dependents: [] },
+  'login-pages': { root: 'apps/login-pages', tags: ['product:shared'], dependents: [] },
   'emotiona-api': { root: 'apps/emotiona/api', tags, dependents: ['emotiona-studio'], inputs: ['Cargo.toml', 'Cargo.lock', 'docs/emotiona/reel-strips/'] },
   'emotiona-consumer': { root: 'libs/shared/emotiona-consumer', tags: ['product:shared'], dependents: ['emotiona-studio'] },
   'emotiona-studio': { root: 'apps/emotiona/studio', tags, dependents: [] },
@@ -65,7 +67,9 @@ const workspace = {
   'scenaria-libs': { root: 'libs/scenaria', tags: ['product:scenaria'], dependents: ['scenaria'] },
   scenaria: { root: 'apps/scenaria', tags: ['product:scenaria'], dependents: [] },
   animatica: { root: 'apps/animatica', tags: ['product:animatica'], dependents: [] },
+  'shared-image-host': { root: 'libs/shared/image-host', tags: ['product:shared'], dependents: ['scenaria-libs', 'scenaria'] },
   'shared-scene': { root: 'libs/shared/scene', tags: ['product:shared'], dependents: ['scenaria-libs', 'scenaria', 'mechanaria-tools'] },
+  'shared-ui': { root: 'libs/shared/ui', tags: ['product:shared'], dependents: ['emotiona-studio', 'mechanaria-tools', 'scenaria-libs', 'scenaria'] },
   site: { root: 'apps/site', tags: ['product:site'], dependents: [], inputs: ['pnpm-lock.yaml'] },
 };
 const fakeNx = {
@@ -84,7 +88,7 @@ const jobsOf = ({ route }) => jobNames.filter((job) => route.jobs[job]).sort();
 const studioJobs = ['workspace', 'browser_api', 'browser', 'release_studio_preview'];
 const rustJobs = ['workspace', 'browser_api', 'browser', 'release'];
 const scenariaJobs = ['scenaria', ...scenariaCompanionJobs];
-const everything = ['site', 'mechanaria', 'animatica', ...scenariaJobs, ...rustJobs, 'deploy_checks', 'other_projects'];
+const everything = ['hosted_release', 'site', 'mechanaria', 'animatica', ...scenariaJobs, ...rustJobs, 'deploy_checks', 'other_projects'];
 // The parts of the workspace job, as `part: projects | tasks`.
 const partsOf = ({ parts }) => parts.map(({ name, projects, tasks }) => `${name}: ${projects} | ${tasks.join()}`);
 
@@ -203,6 +207,7 @@ test('each changed path starts its jobs, and a rename counts both names', async 
       'apps/scenaria/studio/main.tsx': 'scenaria\n', 'libs/scenaria/README.md': '# Libraries\n',
     }, scenariaJobs, false],
     ["Scenaria's libraries", { 'libs/scenaria/scene/index.ts': 'scene\n' }, scenariaJobs, false],
+    ["Scenaria's theme colors", { 'libs/scenaria/ui/scenaria.css': 'theme\n' }, scenariaJobs, false],
     ...runsEverything.map((path) => [path, { [path]: 'changed\n' }, everything, true]),
     ['more paths outside every project than Nx is asked about', Object.fromEntries(
       Array.from({ length: 21 }, (_, index) => [`docs/emotiona/reel-strips/${index}.json`, '{}\n']),
@@ -220,6 +225,7 @@ test('each changed path starts its jobs, and a rename counts both names', async 
     assert.equal(decision.route.documentsOnly, name === 'documents', name);
     // A pull request rehearses the package, and never ships it.
     assert.equal(decision.route.scenariaRelease, false, name);
+    assert.equal(decision.route.hostedRelease, false, name);
   }
 
   // Any doubt about the projects runs everything. After an error, the jobs select their projects by tag.
@@ -274,6 +280,31 @@ test('the workspace job runs only the parts with projects, and each of its own t
   ]);
 });
 
+test('only the login pages and their runtime ship both hosted apps', async (t) => {
+  const { cwd, git, commit } = repository(t);
+  commit(manifest);
+  for (const [path, checks, ships] of [
+    ['apps/login-pages/shared/page.ts', true, true],
+    ['libs/shared/hosted-app/src/server.ts', true, true],
+    ['libs/shared/hosted-app/server/install.sh', true, false],
+    ['libs/shared/hosted-app/release/deploy.sh', true, false],
+    ['.github/workflows/ci.yml', true, false],
+    ['scripts/ci/route.mjs', true, false],
+    ['apps/login-pages/README.md', false, false],
+    ['libs/shared/hosted-app/src/README.md', false, false],
+    ['apps/scenaria/api/http.ts', false, false],
+    ['apps/emotiona/studio/src/main.tsx', false, false],
+    ['libs/mechanaria/tools/src/index.ts', false, false],
+  ]) {
+    const base = git('rev-parse', 'HEAD');
+    const sha = commit({ [path]: 'change\n' });
+    const decision = await decideRoute(cwd, { GITHUB_EVENT_NAME: 'push', GITHUB_SHA: sha, BASE_SHA: base }, fakeNx);
+    assert.equal(decision.route.jobs.hosted_release, checks, path);
+    assert.equal(decision.route.hostedRelease, ships, path);
+    assert.equal(describeRoute(decision).includes('SLOTBENCH_APPS_DEPLOY_ENABLED'), ships, path);
+  }
+});
+
 test('only a push that changes Scenaria beyond its documents ships it', async (t) => {
   const { cwd, git, commit } = repository(t);
   const first = commit({ ...manifest, 'apps/scenaria/api/http.ts': 'one\n', 'libs/scenaria/scene/index.ts': 'one\n' });
@@ -287,8 +318,14 @@ test('only a push that changes Scenaria beyond its documents ships it', async (t
   const [ships, checks, nothing] = [[true, true, true], [true, false, false], [false, false, false]];
   assert.deepEqual(await push({ 'apps/scenaria/api/http.ts': 'two\n' }), ships);
   assert.deepEqual(await push({ 'libs/scenaria/scene/index.ts': 'two\n' }), ships);
+  assert.deepEqual(await push({ 'libs/shared/image-host/src/client.ts': 'two\n' }), ships);
+  assert.deepEqual(await push({ 'libs/shared/image-host/README.md': '# Image host\n' }), nothing);
   assert.deepEqual(await push({ 'libs/shared/scene/src/drawing.ts': 'two\n' }), ships);
   assert.deepEqual(await push({ 'libs/shared/scene/README.md': '# Scene\n' }), nothing);
+  assert.deepEqual(await push({ 'libs/shared/ui/src/base.css': 'two\n' }), ships);
+  assert.deepEqual(await push({ 'libs/shared/ui/package.json': '{}\n' }), ships);
+  assert.deepEqual(await push({ 'libs/shared/ui/.storybook/main.ts': 'two\n' }), checks);
+  assert.deepEqual(await push({ 'libs/shared/ui/README.md': '# UI\n' }), nothing);
   assert.deepEqual(await push({ 'apps/scenaria/api/http.ts': 'three\n', 'scripts/ci/a.mjs': 'a\n' }), ships, 'with a CI edit');
   assert.deepEqual(await push(() => git('mv', 'libs/scenaria/scene/index.ts', 'elsewhere.ts')), ships, 'a file that leaves Scenaria');
   for (const path of ['scripts/ci/b.mjs', '.github/workflows/ci.yml', 'package.json', 'pnpm-workspace.yaml', 'new-area/file.txt']) {
@@ -403,10 +440,11 @@ test('the run summary says what changed, which jobs run and why, and whether a v
     ].join('\n'),
     '**Emotiona checks in parallel:** `web` (`emotiona-studio`)',
     // Emotiona's job runs here, so none of the other jobs for projects is needed.
-    `**Not needed:** ${jobNames.filter((job) => job !== productJobs[emotiona] && [...Object.values(productJobs), ...scenariaCompanionJobs, otherProjectsJob].includes(job))
+    `**Not needed:** ${jobNames.filter((job) => job !== productJobs[emotiona] && [...Object.values(productJobs), ...scenariaCompanionJobs, 'hosted_release', otherProjectsJob].includes(job))
       .map((job) => `\`${job}\``).join(', ')}`,
     "**Emotiona's version and release:** Merging this gives it a new version and builds a release for dev. This run only rehearses a release.",
     '**Scenaria:** Nothing here ships it.',
+    '**Animatica and Mechanaria:** No deployment.',
     '',
   ].join('\n\n'));
   const push = describe({ event: 'push', code: ['apps/emotiona/studio/a.ts'] }, undefined, { rustReference: 'b'.repeat(40) });

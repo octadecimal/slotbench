@@ -9,6 +9,7 @@ import {
 } from '../../../libs/scenaria/queue/index.ts';
 import { runOperation } from './index.ts';
 import { InvalidLayerArtwork, ReelAreaRefused } from '../../../libs/scenaria/provider/layers.ts';
+import { isFillWorkflow } from '../../../libs/scenaria/provider/workflows.ts';
 import { missingNames, missingSentence } from '../../../libs/scenaria/splits/models.ts';
 import { appMigrations } from '../../../libs/scenaria/migrations/index.ts';
 
@@ -19,6 +20,8 @@ export interface Handler extends Publisher {
   // `later` holds the workflows of the steps after this one, when none may start without them all.
   input(job: Job): (Omit<OperationInput, 'requestId'> & { later?: Workflow[] }) | LocalStep;
   prepare(job: Job, result: OperationResult): Promise<Decision>;
+  /** Another way to go on when the picture has no reel area. Without one the job stops. */
+  refused?(job: Job): Decision | undefined;
 }
 interface Options {
   now?: () => number;
@@ -104,10 +107,13 @@ async function bounded<T>(
   }
 }
 
-/** Stops the job. A stage of a split also names the model, because the artist can choose another method. */
+/** Stops the job. A stage of a split or a missing concept dependency also names the model. */
 async function missing(provider: Provider, { operation }: OperationInput, workflow: Workflow,
   reason: 'unknown_workflow' | 'missing_dependency'): Promise<Decision> {
-  if (!isConceptLayerOperation(operation) && operation.kind !== 'reelArea') return { kind: 'blocked', reason };
+  if ((operation.kind === 'concept' && reason !== 'missing_dependency')
+    || (!isConceptLayerOperation(operation) && operation.kind !== 'reelArea' && operation.kind !== 'concept' && !isFillWorkflow(workflow))) {
+    return { kind: 'blocked', reason };
+  }
   const found = await provider.dependencies?.(workflow).catch(() => undefined);
   return { kind: 'blocked', reason, message: missingSentence(missingNames(workflow, found?.missingFiles ?? [])) };
 }
@@ -169,7 +175,7 @@ async function perform(
     if (received) return { kind: 'reject' };
     if (error instanceof InvalidLayerArtwork) return { kind: 'blocked', reason: 'invalid_artwork' };
     // Another seed hardly ever finds a reel area where this one didn't.
-    if (error instanceof ReelAreaRefused) return { kind: 'blocked', message: error.message };
+    if (error instanceof ReelAreaRefused) return handler.refused?.(job) ?? { kind: 'blocked', message: error.message };
     if (error && typeof error === 'object' && 'kind' in error) {
       if (error.kind === 'missing_dependency') return missing(provider, input, input.workflow, 'missing_dependency');
       if (error.kind === 'unavailable') return { kind: 'offline' };

@@ -43,6 +43,10 @@ const pixi = banImport(
   packageNamed("pixi.js"),
   "Only the engine frontend library may import pixi.js.",
 );
+const motionPixi = banImport(
+  packageNamed("@slotbench/motion/pixi"),
+  "Only the engine frontend library may import @slotbench/motion/pixi.",
+);
 const reader = banImport(
   packageNamed("@emotiona/consumer"),
   "The package reader must not reach players. Only a frontend test may import it.",
@@ -99,6 +103,14 @@ const appServer = banImport(
   "/\\.\\.\\/(.*\\/)?server(\\/|$)/",
   "The page does not import the app's server.",
 );
+const makeGame = banImport(
+  "/\\.\\.\\/(.*\\/)?make-game(\\/|$)/",
+  "The page does not import the game maker.",
+);
+const gameFolder = banImport(
+  packageNamed("mechanaria-game-folder"),
+  "Only the app's Node code may read a game folder.",
+);
 
 /** The lint settings of the library in this folder. Pass `import.meta.dirname`. */
 export function libraryLint(folder: string) {
@@ -113,7 +125,9 @@ export function libraryLint(folder: string) {
   const always = [
     plainString,
     importType,
-    ...(library.name === "mechanaria-engine-frontend" ? [] : [pixi]),
+    ...(library.name === "mechanaria-engine-frontend"
+      ? []
+      : [pixi, motionPixi]),
     ...(reactTypes.includes(library.type) ? [] : react),
   ];
   const outsideTests = library.side === "frontend" ? [reader] : [];
@@ -162,7 +176,10 @@ export function libraryLint(folder: string) {
       },
     },
     ...bans("", []),
-    ...(library.type === "studio" ? bans("src/", [appServer]) : []),
+    ...(library.type === "studio" ? bans("src/", [appServer, gameFolder]) : []),
+    ...(library.name === "mechanaria-client"
+      ? bans("src/", [makeGame, gameFolder])
+      : []),
     ...(library.type === "editing" ? [browserLimit] : []),
     {
       files: typescript,

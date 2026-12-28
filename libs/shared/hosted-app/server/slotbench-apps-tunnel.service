@@ -1,0 +1,21 @@
+[Unit]
+Description=Animatica and Mechanaria Cloudflare Tunnel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+LoadCredential=tunnel.json:/etc/slotbench-apps/tunnel.json
+ExecStart=/usr/local/bin/cloudflared tunnel --config /etc/slotbench-apps/tunnel.yml --no-autoupdate --metrics 127.0.0.1:3202 run
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+CapabilityBoundingSet=
+MemoryMax=128M
+MemorySwapMax=0
+
+[Install]
+WantedBy=multi-user.target

@@ -268,7 +268,7 @@ test("serves /verify publicly without authentication on the Rust release server 
   const privateRoot = origin ? `${origin}/` : "/";
   await page.goto(privateRoot);
   await expect(
-    page.getByRole("heading", { name: "Sign in to Emotiona Studio" }),
+    page.getByRole("heading", { name: "Sign in to Emotiona" }),
   ).toBeVisible();
   await expect(page.getByLabel("Username")).toBeVisible();
 

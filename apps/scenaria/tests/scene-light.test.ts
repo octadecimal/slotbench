@@ -1,0 +1,499 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+import sharp from 'sharp';
+import { BuiltScene, drawScene, isLamp, isSun, lightEffectPixels, prepareSceneDrawing, transformPoint } from '@slotbench/scene';
+import { splitAgain } from '../../../libs/scenaria/concepts/index.ts';
+import { markedLayers } from '../../../libs/scenaria/splits/repair-request.ts';
+import { builtScene, splitSetup } from './split-setup.ts';
+import { composite } from '../../../libs/scenaria/scene/index.ts';
+import { sceneView } from '../../../libs/scenaria/renderer/index.ts';
+import { applyEdit, LockError, type Edit } from '../../../libs/scenaria/scene/commands.ts';
+import { renderBuild } from '../worker/build-art.ts';
+import { lightCases, lightFixturePose } from '../tools/scene-light/cases.ts';
+import { benchmarkLightPosition, placement, syntheticLightImages, syntheticScene, withDaylight } from '../tools/scene-light/synthetic.ts';
+
+const fixture = (path: string) => new URL(import.meta.resolve('@slotbench/scene/fixtures/' + path));
+
+void test('live sun poses refuse angles outside the saved sun ranges', () => {
+  const scene = withDaylight(syntheticScene());
+  const prepared = prepareSceneDrawing(scene);
+  for (const draw of [prepared, (offset: number, options: Parameters<typeof drawScene>[2]) => drawScene(scene, offset, options)]) {
+    for (const direction of [-1, 360, NaN, Infinity]) {
+      assert.throws(() => draw(0, { sun: { direction, rise: 45 } }), { name: 'RangeError', message: /direction/ });
+    }
+    for (const rise of [-45, 0, 14, 90, NaN, Infinity]) {
+      assert.throws(() => draw(0, { sun: { direction: 0, rise } }), { name: 'RangeError', message: /rise/ });
+    }
+    for (const rise of [15, 80]) assert.doesNotThrow(() => draw(0, { sun: { direction: 0, rise } }));
+  }
+});
+
+void test('the daylight benchmark uses a full-size frame with its foot below the horizon', () => {
+  const scene = withDaylight(syntheticScene(true));
+  const frame = scene.hierarchy.elements.find(e => e.kind === 'frame')!;
+  const variant = scene.variants.find(v => v.id === frame.variantId)!;
+  assert.deepEqual(variant.crop.output, { width: 1602, height: 874 });
+  const { sprites } = drawScene(scene);
+  assert.ok(sprites.some(s => s.kind === 'lightEffect' && s.elementId === frame.id));
+});
+
+void test('worker draws each synthetic light reference from stored artwork only', async () => {
+  const doc = BuiltScene.parse(JSON.parse(await readFile(fixture('scene-light.json'), 'utf8')));
+  assert.deepEqual(doc, syntheticScene());
+  const files = await Promise.all([doc, withDaylight(doc)].map(async scene => {
+    const images = syntheticLightImages(scene);
+    return new Map(await Promise.all(scene.variants.map(async ({ id, crop: { output } }) => {
+    const rgba = images.get(id);
+    assert.ok(rgba);
+    const bytes = await sharp(rgba, { raw: { ...output, channels: 4 } }).png().toBuffer();
+    return [id, { ...output, bytes, format: 'png', sha256: createHash('sha256').update(bytes).digest('hex') }] as const;
+    })));
+  }));
+  for (const c of lightCases) {
+    const { scene, options } = lightFixturePose(doc, c);
+    const result = await renderBuild({ read(_project, id) {
+      const image = files[c.amount === undefined ? 0 : 1]!.get(id);
+      assert.ok(image, 'expected stored artwork: ' + id);
+      return Promise.resolve(image);
+    } }, scene, 0, options);
+    const expected = await sharp(await readFile(fixture('scene-light/' + c.name + '.png'))).raw().toBuffer();
+    assert.deepEqual(Buffer.from(result.rgba), expected, c.name);
+  }
+});
+
+void test('a carried light inherits motion and opacity and off restores painted shadows', () => {
+  const scene = syntheticScene();
+  const draw = drawScene(scene);
+  assert.ok(!draw.sprites.some(s => s.elementId === 'painted'));
+  assert.ok(draw.sprites.some(s => s.kind === 'lightEffect' && s.elementId === 'piece-2'));
+  const halo = draw.sprites.at(-1)!;
+  scene.layouts.landscape.placements['piece-3']!.opacity = 0.5;
+  scene.layouts.landscape.placements['piece-3']!.position.x -= 14;
+  const lit = drawScene(scene, 0, { look: 'evening' });
+  assert.equal(lit.sprites.at(-1)!.transform.tx, halo.transform.tx - 14);
+  assert.equal(lit.sprites.at(-1)!.opacity, 0.55 * 0.5 * 0.8);
+  assert.ok(sceneView(scene, 'piece-0').sprites.every(s => s.kind !== 'lightEffect'));
+  scene.looks![0]!.light = { strength: 0 };
+  const off = drawScene(scene, 0, { look: 'evening' });
+  assert.equal(off.smooth, true);
+  assert.ok(off.sprites.some(s => s.elementId === 'painted'));
+  assert.ok(off.sprites.every(s => s.kind !== 'lightEffect'));
+  // Without other new parts the light itself still requests smoothing when off.
+  delete scene.layouts.portrait;
+  delete scene.looks;
+  scene.layouts.landscape.placements.lamp!.visible = false;
+  assert.equal(drawScene(scene).smooth, true);
+});
+
+function oneCaster() {
+  const scene = syntheticScene();
+  const lamp = scene.hierarchy.elements.find(isLamp)!;
+  lamp.reach = 75;
+  lamp.height = 18;
+  const carrier = scene.hierarchy.elements.find(e => e.id === 'piece-3')!;
+  assert.equal(carrier.kind, 'prop');
+  carrier.children = ['piece-3-art'];
+  scene.hierarchy.roots.unshift(lamp.id);
+  scene.layouts.landscape.ground = { top: 72, depth: 0.3 };
+  scene.layouts.landscape.placements['piece-0'] = placement(140, 117);
+  for (const id of ['piece-1', 'piece-2', 'piece-3']) scene.layouts.landscape.placements[id]!.visible = false;
+  return scene;
+}
+
+void test('the floor point controls the pool, and shadows stay below the horizon through a transformed group', () => {
+  const scene = oneCaster();
+  const draw = prepareSceneDrawing(scene);
+  const pool = (y: number) => draw(0, undefined, new Map([['lamp', { x: 140, y }]])).sprites.filter(s => s.blend === 'screen');
+  assert.equal(pool(52).length, 1);
+  assert.equal(pool(54).length, 1);
+  assert.equal(pool(54.001).length, 2);
+  assert.ok(pool(54.001)[0]!.opacity < 0.001);
+  assert.ok(pool(63)[0]!.opacity > pool(54.001)[0]!.opacity);
+
+  scene.layouts.landscape.placements.pieces = { ...placement(10, -28), rotation: 0.12, scaleX: 0.76, scaleY: 1.02 };
+  scene.layouts.landscape.placements['piece-0']!.rotation = -0.12;
+  scene.layouts.landscape.placements['piece-0']!.scaleX = 0.85;
+  scene.layouts.landscape.placements.lamp = placement(140, 145);
+  const transformed = drawScene(scene);
+  const shadows = transformed.sprites.filter(s => s.kind === 'lightEffect' && /^:light:[0-3]:/.test(s.imageId));
+  assert.ok(shadows.length);
+  for (const s of shadows) {
+    const { a, b, c, d } = s.transform;
+    assert.ok(Math.abs(a * d - b * c) > 0);
+    for (const x of [0, s.size.width]) for (const y of [0, s.size.height]) {
+      assert.ok(transformPoint(s.transform, { x, y }).y >= 72 - 1e-8);
+    }
+  }
+  scene.layouts.landscape.placements['piece-0']!.position.y = 18;
+  assert.ok(!drawScene(scene).sprites.some(s => /^:light:[0-3]:/.test(s.imageId)));
+});
+
+void test('successive steps over the foot, at equal depth, and across each softness boundary stay smooth', () => {
+  const scene = oneCaster();
+  const draw = prepareSceneDrawing(scene);
+  const size = scene.layouts.landscape.size;
+  const images = syntheticLightImages(scene);
+  const exact = draw(0, undefined, new Map([['lamp', { x: 140, y: 99 }]]));
+  assert.ok(!exact.sprites.some(s => /^:light:[0-3]:/.test(s.imageId)));
+  const paths = [
+    (t: number) => ({ x: 140 + t, y: 99 }),
+    (t: number) => ({ x: 85, y: 99 + t * 0.3 }),
+    (t: number) => ({ x: 140 + 25 + t, y: 99 }),
+    (t: number) => ({ x: 140 + 50 + t, y: 99 }),
+    (t: number) => ({ x: 140 + 75 + t, y: 99 }),
+  ];
+  for (const [path, point] of paths.entries()) {
+    let previous: Uint8Array | undefined;
+    for (let step = -10; step <= 10; step++) {
+      const { sprites } = draw(0, undefined, new Map([['lamp', point(step * 0.025)]]));
+      const current = composite(size, sprites, images, true);
+      if (previous) {
+        let max = 0;
+        for (let i = 0; i < current.length; i++) max = Math.max(max, Math.abs(current[i]! - previous[i]!));
+        assert.ok(max <= 5, `path ${path}, step ${step}: max change ${max}/255`);
+      }
+      previous = current;
+    }
+  }
+  const shadow = draw(0, undefined, new Map([['lamp', { x: 75, y: 80 }]])).sprites.find(s => /^:light:[0-3]:/.test(s.imageId))!;
+  assert.equal(lightEffectPixels(shadow, images), lightEffectPixels(shadow, images));
+});
+
+void test('scene light strength and look overrides honor layout and artwork locks, including ancestor locks', () => {
+  const scene = syntheticScene();
+  const lamp = scene.hierarchy.elements.find(isLamp)!;
+  const carrier = scene.hierarchy.elements.find(e => e.id === 'piece-3')!;
+  const edit = (target: string, edit: Edit) => applyEdit(scene, {
+    target, edit, commandId: 'change', expectedRevision: scene.revisionId,
+  }, { actor: 'artist', revisionId: 'change' });
+  const setLook = (light: NonNullable<BuiltScene['looks']>[number]['light']) =>
+    edit('plate', { type: 'SetLook', look: { ...scene.looks![0]!, light } });
+  lamp.lock = 'layout';
+  assert.throws(() => edit('lamp', { type: 'AdjustEffect', opacity: 0.1 }), LockError);
+  assert.throws(() => setLook({ ...scene.looks![0]!.light, strength: 0.1 }), LockError);
+  delete lamp.lock;
+  carrier.lock = 'artwork';
+  assert.throws(() => setLook({ ...scene.looks![0]!.light, tint: '#111111' }), LockError);
+  delete carrier.lock;
+  const changed = setLook({ ...scene.looks![0]!.light, strength: 0.1 });
+  changed.scene.hierarchy.elements.find(e => e.id === 'piece-3')!.lock = 'layout';
+  assert.throws(() => applyEdit(changed.scene, {
+    ...changed.inverse, commandId: 'undo', expectedRevision: 'change',
+  }, { actor: 'artist', revisionId: 'undo' }), /lock/i);
+});
+
+
+void test('sun strength and look changes honor its own layout lock and its group lock, including undo', () => {
+  const scene = withDaylight(syntheticScene());
+  const sun = scene.hierarchy.elements.find(isSun)!;
+  const parent = scene.hierarchy.elements.find(e => e.id === 'pieces');
+  assert.ok(parent?.kind === 'group');
+  scene.hierarchy.roots = scene.hierarchy.roots.filter(id => id !== sun.id);
+  parent.children.push(sun.id);
+  const look = { ...scene.looks!.find(l => l.id === 'sun-only')!, sun: { strength: 0.1 } };
+  const edit = (target: string, edit: Edit) => applyEdit(scene, {
+    target, edit, commandId: 'change', expectedRevision: scene.revisionId,
+  }, { actor: 'artist', revisionId: 'change' });
+  for (const locked of [sun, parent]) {
+    locked.lock = 'layout';
+    assert.throws(() => edit(sun.id, { type: 'AdjustEffect', opacity: 0.1 }), LockError);
+    assert.throws(() => edit('plate', { type: 'SetLook', look }), LockError);
+    delete locked.lock;
+  }
+  for (const changed of [
+    edit('plate', { type: 'SetLook', look }),
+    edit(sun.id, { type: 'AdjustEffect', opacity: 0.1 }),
+  ]) {
+    for (const locked of [sun, parent]) {
+      const node = changed.scene.hierarchy.elements.find(e => e.id === locked.id)!;
+      node.lock = 'layout';
+      assert.throws(() => applyEdit(changed.scene, {
+        ...changed.inverse, commandId: 'undo', expectedRevision: 'change',
+      }, { actor: 'artist', revisionId: 'undo' }), /lock/i);
+      delete node.lock;
+    }
+  }
+});
+
+void test('Split again and split corrections refuse scene lights and lit frames', async t => {
+  const f = await splitSetup(t);
+  await f.until(() => f.job().state === 'completed');
+  const scene = builtScene(f);
+  const scope = { projectId: f.projectId, ownerId: f.ownerId };
+  const withGround = { ...scene, revisionId: 'with-ground', layouts: {
+    landscape: { ...scene.layouts.landscape, ground: { top: 0, depth: 0.3 } },
+  } };
+  f.db.write(tx => tx.run('INSERT INTO scene_revisions(scene, id, document) VALUES (?, ?, ?)',
+    scene.sceneId, withGround.revisionId, JSON.stringify(BuiltScene.parse(withGround))));
+  assert.throws(() => f.db.read(tx => markedLayers(tx, scope, { revisionId: withGround.revisionId, layer: 'frame' })),
+    /parts made for the layers/);
+  scene.revisionId = 'with-lamp';
+  scene.hierarchy.roots.unshift('lamp');
+  scene.hierarchy.elements.push({ id: 'lamp', name: 'Lantern', kind: 'light', tint: '#ffb254', reach: 75, height: 18 });
+  scene.layouts.landscape.placements.lamp = placement(50, 50);
+  f.db.write(tx => tx.run('INSERT INTO scene_revisions(scene, id, document) VALUES (?, ?, ?)',
+    scene.sceneId, scene.revisionId, JSON.stringify(BuiltScene.parse(scene))));
+  assert.throws(() => f.db.write(tx => splitAgain(tx, f.project, { requestId: 'light-again', method: 'combined' }, true)), /light \(lamp\)/);
+  assert.throws(() => f.db.read(tx => markedLayers(tx, scope, { revisionId: scene.revisionId, layer: 'frame' })), /light \(lamp\)/);
+  scene.hierarchy.roots.push('sun');
+  scene.hierarchy.elements.push({ id: 'sun', name: 'Daylight', kind: 'light', sun: { direction: 45, rise: 45 } });
+  scene.layouts.landscape.placements.sun = placement(0, 0);
+  const refuse = (revision: string, message: RegExp) => {
+    scene.revisionId = revision;
+    f.db.write(tx => tx.run('INSERT INTO scene_revisions(scene, id, document) VALUES (?, ?, ?)',
+      scene.sceneId, revision, JSON.stringify(BuiltScene.parse(scene))));
+    assert.throws(() => f.db.write(tx => splitAgain(tx, f.project, { requestId: revision, method: 'combined' }, true)), message);
+    assert.throws(() => f.db.read(tx => markedLayers(tx, scope, { revisionId: revision, layer: 'frame' })), message);
+  };
+  refuse('both-lights', /light \(lamp, sun\)/);
+  scene.hierarchy.roots = scene.hierarchy.roots.filter(id => id !== 'lamp');
+  scene.hierarchy.elements = scene.hierarchy.elements.filter(e => !isLamp(e));
+  delete scene.layouts.landscape.placements.lamp;
+  refuse('only-sun', /light \(sun\)/);
+  scene.hierarchy.roots = scene.hierarchy.roots.filter(id => id !== 'sun');
+  scene.hierarchy.elements = scene.hierarchy.elements.filter(e => !isSun(e));
+  delete scene.layouts.landscape.placements.sun;
+  const frame = scene.hierarchy.elements.find(e => e.kind === 'frame')!;
+  frame.lit = { amount: 1, feet: {} };
+  refuse('lit-frame', /parts made for the layers/);
+});
+
+void test('soft shadows leave painted artwork unchanged and honor the pool, shadow and halo order', () => {
+  const scene = syntheticScene();
+  for (const pose of lightCases.filter(c => !c.off && c.amount === undefined)) {
+    const { scene: posed, size, options } = lightFixturePose(scene, pose);
+    const active = drawScene(posed, 0, options).sprites;
+    const inactive = drawScene(posed, 0, { ...options, lighting: false }).sprites;
+    const artwork = (sprites: typeof active) => sprites.filter(s => s.kind === 'artwork');
+    assert.deepEqual(artwork(active), artwork(inactive), pose.name);
+    const images = syntheticLightImages(posed);
+    assert.deepEqual(composite(size, artwork(active), images, true), composite(size, artwork(inactive), images, true));
+    assert.equal(active[0]!.kind, 'background');
+    assert.equal(active.at(-1)!.blend, 'screen');
+    assert.equal(active.at(-1)!.elementId, 'lamp');
+    const firstPiece = active.findIndex(s => s.kind === 'artwork');
+    assert.ok(active.slice(1, firstPiece).every(s => s.kind === 'lightEffect'));
+    assert.ok(active.slice(firstPiece, -1).every(s => s.kind !== 'lightEffect'));
+    assert.ok(active.slice(2, firstPiece).every(s => s.blend === undefined), 'the pool is first');
+  }
+});
+
+void test('daylight takes the cast while the lamp keeps only its pool and halo', () => {
+  const scene = withDaylight(syntheticScene(), 1, true);
+  const effects = (look?: string) => drawScene(scene, 0, { look }).sprites.filter(s => s.kind === 'lightEffect');
+  const day = effects('sun-only');
+  assert.ok(day.length && day.every(s => s.blend === 'multiply' && s.opacity === 1));
+  assert.deepEqual(effects().filter(s => s.blend === 'multiply'), day);
+  assert.equal(effects().filter(s => s.blend === 'screen').length, 2);
+  assert.ok(effects('lamp-only').every(s => s.blend !== 'multiply'));
+  assert.ok(effects('lamp-only').some(s => s.elementId === 'gate'));
+
+  const zero = withDaylight(syntheticScene(), 0);
+  assert.ok(!drawScene(zero).sprites.some(s => s.elementId === 'painted' || s.kind === 'lightEffect'));
+  zero.layouts.landscape.placements.sun!.visible = false;
+  assert.ok(drawScene(zero).sprites.some(s => s.elementId === 'painted'));
+});
+
+void test('the format refuses a second sun, a carried sun, sun color, legacy lit, and out-of-range values', () => {
+  const original = withDaylight(syntheticScene());
+  for (const [label, change] of [
+    [/sun.*sun-extra/, (scene: BuiltScene) => {
+      scene.hierarchy.elements.push({ ...scene.hierarchy.elements.find(isSun)!, id: 'sun-extra' });
+      scene.hierarchy.roots.unshift('sun-extra');
+      scene.layouts.landscape.placements['sun-extra'] = placement(0, 0);
+      scene.layouts.portrait!.placements['sun-extra'] = placement(0, 0);
+    }],
+    [/Sun sun.*prop/, (scene: BuiltScene) => {
+      scene.hierarchy.roots = scene.hierarchy.roots.filter(id => id !== 'sun');
+      scene.hierarchy.elements.find(e => e.kind === 'prop')!.children.push('sun');
+    }],
+    [/tint/, (scene: BuiltScene) => { Object.assign(scene.hierarchy.elements.find(isSun)!, { tint: '#ffffff' }); }],
+    [/direction/, (scene: BuiltScene) => { scene.hierarchy.elements.find(isSun)!.sun.direction = 360; }],
+    [/rise/, (scene: BuiltScene) => { scene.hierarchy.elements.find(isSun)!.sun.rise = 14; }],
+    [/gate.*outside.*gate-1/, (scene: BuiltScene) => {
+      scene.hierarchy.elements.find(e => e.kind === 'frame')!.lit!.feet['gate-1']!.x = -1;
+    }],
+    [/amount/, (scene: BuiltScene) => {
+      scene.hierarchy.elements.find(e => e.kind === 'frame')!.lit!.amount = 1.1;
+    }],
+    [/lit/, (scene: BuiltScene) => { Object.assign(scene.hierarchy.elements.find(e => e.kind === 'prop')!, { lit: true }); }],
+  ] as const) {
+    const scene = structuredClone(original);
+    change(scene);
+    assert.throws(() => BuiltScene.parse(scene), label);
+  }
+  const lampOnly = syntheticScene();
+  lampOnly.looks![0]!.sun = { strength: 1 };
+  assert.throws(() => BuiltScene.parse(lampOnly), /evening.*sun/);
+});
+
+void test('sideways casts multiply a striped backing and keep the power split within the edge limit', () => {
+  const scene = withDaylight(oneCaster());
+  scene.layouts.landscape.ground!.top = 0;
+  const sprites = drawScene(scene, 0, { sun: { direction: 0, rise: 45 } }).sprites;
+  const casts = sprites.filter(s => s.elementId === 'piece-0' && /^:light:[0-3]:/.test(s.imageId));
+  assert.equal(casts.length, 2);
+  const stripe = Uint8Array.of(255, 255, 255, 255, 110, 110, 110, 255, 255, 255, 255, 255, 110, 110, 110, 255);
+  const size = { width: 4, height: 1 };
+  const part = { ...casts[0]!, size, transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 } };
+  const backing = { ...part, kind: 'background' as const, imageId: 'striped', tint: '#ffffff' };
+  delete backing.blend;
+  const cover = Uint8Array.of(255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 128, 255, 255, 255, 128);
+  // Use the projected casts' actual tints to compare coincident samples at controlled coverage.
+  const image = { ...part, kind: 'artwork' as const, imageId: 'cover' };
+  const textures = new Map([['striped', stripe], ['cover', cover]]);
+  const full = composite(size, [backing, { ...image, tint: '#7a9cc4' }], textures, true);
+  const mixed = composite(size, [backing, ...casts.map(cast => ({ ...image, tint: cast.tint }))], textures, true);
+  assert.ok(Math.abs(full[0]! - mixed[0]!) <= 1);
+  assert.ok(mixed[0]! - mixed[4]! > 60, 'the stripes keep their contrast');
+  assert.ok(full[8]! - mixed[8]! >= 0 && full[8]! - mixed[8]! <= 7);
+});
+
+void test('a quarter-size frame outline fills enclosed holes and leaves the gap between legs open', () => {
+  const scene = withDaylight(syntheticScene());
+  const { sprites } = drawScene(scene, 0, { sun: { direction: 90, rise: 45 } });
+  const cast = sprites.find(s => s.kind === 'lightEffect' && s.elementId === 'gate')!;
+  const data = lightEffectPixels(cast, syntheticLightImages(scene))!;
+  const pad = (cast.size.width - 22) / 2;
+  assert.equal(pad, 12);
+  assert.equal(cast.size.height, 16 + 2 * pad);
+  const alpha = (x: number, y: number) => data[((y + pad) * cast.size.width + x + pad) * 4 + 3];
+  assert.equal(alpha(11, 5), 255, 'filled reel opening');
+  assert.equal(alpha(11, 14), 0, 'open between the legs');
+  assert.ok(!sprites.some(s => s.elementId === 'gate' && s.imageId === ':light:spot'));
+});
+
+void test('frame variants without their own contact keep their painted shadows in upright and looks', () => {
+  const scene = withDaylight(syntheticScene());
+  const painted = scene.hierarchy.elements.find(e => e.id === 'painted')!;
+  if (painted.kind !== 'shadow' || !('castBy' in painted)) throw new Error('Expected a painted shadow');
+  painted.castBy = 'gate';
+  const base = scene.variants.find(v => v.id === 'gate-1')!;
+  scene.variants.push({ ...base, id: 'gate-next' });
+  scene.layouts.portrait!.pictures = { gate: 'gate-next' };
+  scene.looks!.push({ id: 'new-frame', name: 'New frame', pictures: { gate: 'gate-next' } });
+  assert.ok(!drawScene(scene).sprites.some(s => s.elementId === 'painted'));
+  scene.layouts.landscape.placements.gate!.visible = false;
+  assert.ok(!drawScene(scene).sprites.some(s => s.elementId === 'painted' || s.elementId === 'gate'));
+  assert.ok(drawScene(scene, 0, { lighting: false }).sprites.some(s => s.elementId === 'painted'));
+  for (const options of [{ layout: 'portrait' }, { look: 'new-frame' }] as const) {
+    const { sprites } = drawScene(scene, 0, options);
+    assert.ok(sprites.some(s => s.elementId === 'painted'));
+    assert.ok(!sprites.some(s => s.elementId === 'gate' && s.kind === 'lightEffect'));
+  }
+});
+
+void test('sun angles can turn through a full circle without revalidating the scene or pulsing', () => {
+  const scene = withDaylight(oneCaster());
+  const { size } = scene.layouts.landscape;
+  const images = syntheticLightImages(scene);
+  const draw = prepareSceneDrawing(scene);
+  const pixels = (direction: number) => composite(size, draw(0, { sun: { direction, rise: 45 } }).sprites, images, true);
+  let previous = pixels(0);
+  for (let direction = 0.25; direction <= 360; direction += 0.25) {
+    const current = pixels(direction % 360);
+    let max = 0;
+    for (let i = 0; i < current.length; i++) max = Math.max(max, Math.abs(current[i]! - previous[i]!));
+    assert.ok(max <= 14, `sun at ${direction} degrees: max change ${max}/255`);
+    previous = current;
+  }
+  assert.deepEqual(previous, pixels(0));
+});
+
+void test('sun shadow amount increases in small steps without changing opacity or shape', () => {
+  let previous = 255;
+  let transform;
+  for (let step = 0; step <= 100; step++) {
+    const scene = withDaylight(oneCaster(), step / 100);
+    const { sprites } = drawScene(scene, 0, { sun: { direction: 90, rise: 45 } });
+    const cast = sprites.find(s => s.elementId === 'piece-0' && /^:light:[0-3]:/.test(s.imageId));
+    if (step === 0) {
+      assert.equal(cast, undefined);
+      continue;
+    }
+    assert.ok(cast);
+    assert.equal(cast.opacity, 1);
+    transform ??= cast.transform;
+    assert.deepEqual(cast.transform, transform);
+    const red = Number.parseInt(cast.tint.slice(1, 3), 16);
+    assert.ok(previous - red >= 0 && previous - red <= 2);
+    previous = red;
+  }
+  assert.equal(previous, 122);
+});
+
+void test('the synthetic examples use the tuned light dimensions and contact opacity', () => {
+  for (const [benchmark, scale] of [[false, 0.25], [true, 2]] as const) {
+    const scene = syntheticScene(benchmark);
+    const lamp = scene.hierarchy.elements.find(isLamp)!;
+    assert.equal(lamp.reach, 260 * scale);
+    assert.equal(lamp.height, 230 * scale);
+    const spot = drawScene(scene).sprites.find(s => s.imageId === ':light:spot' && s.tint === '#000000');
+    assert.equal(spot?.opacity, 0.78);
+  }
+});
+
+
+void test('cast shadow opacity has the 0.92 ceiling even at full power', () => {
+  const scene = oneCaster();
+  const lamp = scene.hierarchy.elements.find(isLamp)!;
+  lamp.reach = 1e6;
+  scene.layouts.landscape.placements.lamp = placement(140, 76);
+  const casts = drawScene(scene).sprites.filter(s => /^:light:[0-3]:/.test(s.imageId));
+  assert.ok(casts.length > 0);
+  const opacity = 1 - casts.reduce((transmission, sprite) => transmission * (1 - sprite.opacity), 1);
+  assert.ok(Math.abs(opacity - 0.92) < 1e-8);
+});
+
+void test('a diagonal cast shortens along the same ray at the horizon', () => {
+  const scene = oneCaster();
+  scene.layouts.landscape.placements['piece-0']!.position = { x: 140, y: 80 };
+  scene.layouts.landscape.placements.lamp = placement(65, 126);
+  const cast = () => drawScene(scene).sprites.find(s => /^:light:[0-3]:/.test(s.imageId))!.transform;
+  scene.layouts.landscape.ground!.top = 0;
+  const full = cast();
+  scene.layouts.landscape.ground!.top = 72;
+  const short = cast();
+  assert.ok(Math.abs(short.d) < Math.abs(full.d));
+  assert.ok(Math.abs(short.c / full.c - short.d / full.d) < 1e-10, 'both axes shorten by the same factor');
+});
+
+void test('moving the artwork child keeps the contact at its drawn pivot', () => {
+  const scene = oneCaster();
+  const changed = applyEdit(scene, {
+    target: 'piece-0-art', edit: { type: 'MoveElement', position: { x: 9, y: 4 } },
+    commandId: 'move-art', expectedRevision: scene.revisionId,
+  }, { actor: 'artist', revisionId: 'moved' }).scene;
+  const { sprites } = drawScene(changed);
+  const contact = sprites.find(s => s.elementId === 'piece-0' && s.imageId === ':light:spot')!;
+  const center = transformPoint(contact.transform, { x: contact.size.width / 2, y: contact.size.height / 2 });
+  assert.deepEqual(center, { x: 149, y: 121 });
+});
+
+void test('prepared positions move both the carrier and the caster without changing the scene', () => {
+  const scene = syntheticScene();
+  const draw = prepareSceneDrawing(scene);
+  const positions = new Map([['piece-3', { x: 235, y: 120 }], ['piece-0', { x: 46, y: 118 }]]);
+  const expected = structuredClone(scene);
+  for (const [id, position] of positions) expected.layouts.landscape.placements[id]!.position = position;
+  assert.deepEqual(draw(0, undefined, positions), drawScene(expected));
+  assert.deepEqual(draw(), drawScene(scene));
+  assert.throws(() => draw(0, undefined, new Map([['piece-0', { x: Infinity, y: 0 }]])));
+});
+
+void test('measurement motion blends softness steps on multiple pieces at the tuned reach', () => {
+  const draw = prepareSceneDrawing(syntheticScene(true));
+  for (let time = 0; time <= 50_000; time += 250) {
+    const steps = new Map<string, Set<string>>();
+    for (const sprite of draw(0, undefined, new Map([['lamp', benchmarkLightPosition(time)]])).sprites) {
+      const step = /^:light:([0-3]):/.exec(sprite.imageId)?.[1];
+      if (!step) continue;
+      const seen = steps.get(sprite.elementId) ?? new Set<string>();
+      seen.add(step);
+      steps.set(sprite.elementId, seen);
+    }
+    assert.ok([...steps.values()].filter(seen => seen.size > 1).length >= 2, 'time ' + time);
+  }
+});

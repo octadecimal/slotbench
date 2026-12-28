@@ -58,7 +58,17 @@ export const otherProjectsJob = 'other_projects';
 export const scenariaCompanionJobs = ['scenaria_build', 'scenaria_browser', 'scenaria_release', 'scenaria_recovery'];
 // On main, only a change here beyond documents builds and deploys a release of Scenaria.
 // A CI edit runs its checks, but ships nothing. A push whose range is unknown ships it, to be safe.
-export const scenariaReleasePaths = ['apps/scenaria/', 'libs/scenaria/', 'libs/shared/scene/'];
+export const scenariaReleasePaths = [
+  'apps/scenaria/',
+  'libs/scenaria/',
+  'libs/shared/image-host/',
+  'libs/shared/scene/',
+  'libs/shared/ui/src/',
+  'libs/shared/ui/package.json',
+];
+
+// The two public login pages share their source and server. Installer changes only rehearse.
+export const hostedReleasePaths = ['apps/login-pages/', 'libs/shared/hosted-app/src/'];
 
 // The workspace job checks Emotiona in parts that run at the same time, each on its own
 // runner. A project is checked in the first part that takes it, so a new project needs
@@ -89,6 +99,7 @@ export const jobPurposes = {
   scenaria_build: 'The Scenaria build and browser test inventory',
   scenaria_browser: 'Scenaria browser tests, in eight parts',
   scenaria_release: 'Scenaria release checks and package',
+  hosted_release: 'Animatica and Mechanaria login pages, packaging and rollback',
   scenaria_recovery: 'Scenaria restore of a packaged installation',
   animatica: 'Animatica format, lint, types, unit tests, build and browser tests',
   workspace: 'Emotiona format, lint, types, unit tests and build',

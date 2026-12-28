@@ -1,9 +1,13 @@
 import {
   BuiltScene,
   drawScene,
+  gridSprites,
+  sceneWarnings,
   type Clip,
+  type DrawnCell,
   type Element,
   type Matrix,
+  type Look,
   type Placement,
   type SceneNode,
   type Sprite,
@@ -26,6 +30,21 @@ export interface SceneImage {
   readonly tint: string;
 }
 
+export interface SceneSymbolImage {
+  readonly id: string;
+  readonly width: number;
+  readonly height: number;
+  readonly tint: string;
+  /** From the cell's center to the image's top-left, in landscape scene pixels. */
+  readonly transform: Matrix;
+}
+
+export interface SceneSymbolLook {
+  readonly id: string;
+  readonly symbol: SceneSymbolImage;
+  readonly shadow?: SceneSymbolImage;
+}
+
 export interface SceneElement {
   readonly id: string;
   readonly name: string;
@@ -37,18 +56,23 @@ export interface SceneElement {
 }
 
 /** A scene as plain data, validated and drawn at rest by `@slotbench/scene`. */
-export interface Scene {
+export interface SceneLayout {
   readonly id: string;
   readonly revision: string;
   readonly size: { readonly width: number; readonly height: number };
   /** Where 0, 0 of the outermost elements is. */
   readonly origin: { readonly x: number; readonly y: number };
+  readonly safeArea: Box;
   /** In scene pixels. */
   readonly grid: {
     readonly opening: Box;
     readonly columns: number;
     readonly rows: number;
+    /** The scene's grid at rest: a list for each reel, from the top. Empty when the scene lists no symbols. */
+    readonly rest: readonly (readonly string[])[];
   };
+  /** Listed symbol pictures and their shadows, by symbol id. */
+  readonly symbols: ReadonlyMap<string, SceneSymbolLook>;
   /** Front first. */
   readonly elements: readonly SceneElement[];
   /** World transforms, opacity and visibility from `drawScene`. */
@@ -59,20 +83,121 @@ export interface Scene {
   readonly elementSprites: ReadonlyMap<string, Sprite>;
   /** Rest reel cell sprites from `drawScene`, in row-major order. */
   readonly reelSprites: readonly Sprite[];
+  /** Grid cells from `drawScene`, in row-major order. */
+  readonly cells: readonly DrawnCell[];
+  /** Whether the scene is drawn smoothly. */
+  readonly smooth: boolean;
   /** Reel mask clip from `drawScene` when the grid carries a `maskId`. */
   readonly reelClip?: Clip;
+}
+
+export interface Scene extends SceneLayout {
+  readonly portrait?: SceneLayout;
+  readonly looks?: ReadonlyMap<
+    string,
+    { readonly landscape: SceneLayout; readonly portrait?: SceneLayout }
+  >;
+  readonly warnings?: ReturnType<typeof sceneWarnings>;
 }
 
 /** Reads a scene document through `@slotbench/scene`. Throws when it cannot be drawn. */
 export function readScene(json: unknown): Scene {
   const document = mustPass("The scene", check(BuiltScene, json));
+  const lights = document.hierarchy.elements.filter((e) => e.kind === "light");
+  if (lights.length)
+    throw new RangeError(
+      `Mechanaria cannot draw scene light ${lights.map((e) => `"${e.id}"`).join(", ")}`,
+    );
+  const { landscape: wide, portrait: upright } = document.layouts;
+  const forLook = (look?: Look) => {
+    const symbols = readSymbols(document, look);
+    return {
+      landscape: readLayout(document, "landscape", wide, symbols, look),
+      ...(upright && {
+        portrait: readLayout(document, "portrait", upright, symbols, look),
+      }),
+    };
+  };
+  const { landscape, portrait } = forLook();
+  const warnings = sceneWarnings(document);
+  return {
+    ...landscape,
+    ...(portrait && { portrait }),
+    ...(document.looks?.length && {
+      looks: new Map(document.looks.map((look) => [look.id, forLook(look)])),
+    }),
+    ...(warnings.length && { warnings }),
+  };
+}
+
+function readSymbols(
+  document: BuiltScene,
+  look?: Look,
+): ReadonlyMap<string, SceneSymbolLook> {
+  const { hierarchy, layouts, grid, variants, symbols } = document;
+  if (!symbols || symbols.length === 0) return new Map();
+  const reelsElement = hierarchy.elements.find((e) => e.kind === "reels");
+  if (!reelsElement) return new Map();
+  const cellWidth = grid.opening.width / grid.columns;
+  const cellHeight = grid.opening.height / grid.rows;
+  const cx = grid.opening.x + cellWidth / 2;
+  const cy = grid.opening.y + cellHeight / 2;
+  const fromCenter = (sprite: Sprite): SceneSymbolImage => ({
+    id: sprite.imageId,
+    width: sprite.size.width,
+    height: sprite.size.height,
+    tint: sprite.tint,
+    transform: {
+      ...sprite.transform,
+      tx: sprite.transform.tx - cx,
+      ty: sprite.transform.ty - cy,
+    },
+  });
+  const result = new Map<string, SceneSymbolLook>();
+  for (const sym of symbols) {
+    const sprites = gridSprites(
+      {
+        ...grid,
+        symbols: Array.from({ length: grid.columns * grid.rows }, () => sym.id),
+      },
+      layouts.landscape.size,
+      reelsElement.id,
+      0,
+      { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+      1,
+      { symbols, variants, ...(look && { look }) },
+    );
+    const symbolSprite = sprites.find((s) => s.kind === "reels" && !s.extra);
+    if (!symbolSprite) continue;
+    const shadowSprite = sprites.find(
+      (s) => s.kind === "symbolShadow" && !s.extra,
+    );
+    result.set(sym.id, {
+      id: sym.id,
+      symbol: fromCenter(symbolSprite),
+      ...(shadowSprite && { shadow: fromCenter(shadowSprite) }),
+    });
+  }
+  return result;
+}
+
+function readLayout(
+  document: BuiltScene,
+  name: "landscape" | "portrait",
+  layout: BuiltScene["layouts"]["landscape"],
+  symbols: ReadonlyMap<string, SceneSymbolLook>,
+  look?: Look,
+): SceneLayout {
   const { hierarchy, layouts, grid } = document;
-  const { size, safeArea, placements } = layouts.landscape;
-  const drawn = drawScene(document);
+  const { size, safeArea, placements } = layout;
+  const options = { layout: name, ...(look && { look: look.id }) };
+  const drawn = drawScene(document, 0, options);
 
   const elementSprites = new Map<string, Sprite>();
   for (const sprite of drawn.sprites) {
-    if (sprite.kind !== "reels") elementSprites.set(sprite.elementId, sprite);
+    if (sprite.kind !== "reels" && sprite.kind !== "symbolShadow") {
+      elementSprites.set(sprite.elementId, sprite);
+    }
   }
   let reelSprites = drawn.sprites.filter(
     (sprite) => sprite.kind === "reels" && !sprite.extra,
@@ -90,14 +215,23 @@ export function readScene(json: unknown): Scene {
         { ...placement, visible: true },
       ]),
     );
-    const allVisible = drawScene({
-      ...document,
-      layouts: {
-        landscape: { ...layouts.landscape, placements: visiblePlacements },
+    const allVisible = drawScene(
+      {
+        ...document,
+        layouts: {
+          ...layouts,
+          [name]: { ...layout, placements: visiblePlacements },
+        },
       },
-    });
+      0,
+      options,
+    );
     for (const sprite of allVisible.sprites) {
-      if (sprite.kind !== "reels" && !elementSprites.has(sprite.elementId)) {
+      if (
+        sprite.kind !== "reels" &&
+        sprite.kind !== "symbolShadow" &&
+        !elementSprites.has(sprite.elementId)
+      ) {
         elementSprites.set(sprite.elementId, sprite);
       }
     }
@@ -151,18 +285,36 @@ export function readScene(json: unknown): Scene {
   };
 
   const reelClip = reelSprites[0]?.clip;
+  const rest =
+    symbols.size > 0
+      ? Array.from({ length: grid.columns }, (_, column) =>
+          Array.from(
+            { length: grid.rows },
+            (_, row) => grid.symbols[row * grid.columns + column]!,
+          ),
+        )
+      : [];
 
   return {
     id: document.sceneId,
     revision: document.revisionId,
     size,
     origin: { x: safeArea.x, y: safeArea.y },
-    grid: { opening: grid.opening, columns: grid.columns, rows: grid.rows },
+    safeArea,
+    grid: {
+      opening: grid.opening,
+      columns: grid.columns,
+      rows: grid.rows,
+      rest,
+    },
+    symbols,
     elements: hierarchy.roots.map(read),
     nodes: drawn.nodes,
     sprites: drawn.sprites,
     elementSprites,
     reelSprites,
+    cells: drawn.cells,
+    smooth: drawn.smooth,
     ...(reelClip?.imageId !== undefined && { reelClip }),
   };
 }

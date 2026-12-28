@@ -19,17 +19,23 @@ export const label = defineModule(descriptor, (context, descriptor) => {
   const onStage = context.system(stage);
   const field = settings["shows"] as string;
   const format = settings["format"];
+  const size = settings["size"] as number;
+  const color = settings["color"] as string;
+  const look = (base: typeof wordLook) => ({
+    size: size || base.size,
+    color: /^#[0-9a-f]{6}$/i.test(color) ? color : base.color,
+  });
 
-  const word = onStage.element(references["word"])?.attachText(wordLook);
+  const word = onStage.element(references["word"])?.attachText(look(wordLook));
   const plate =
     format === "none" ? undefined : onStage.element(references["value"]);
   const value = plate?.attachText({
-    ...valueLook,
-    within: {
-      ...plate.rest,
-      x: plate.rest.x + margin,
-      width: plate.rest.width - 2 * margin,
-    },
+    ...look(valueLook),
+    within: (rest) => ({
+      ...rest,
+      x: rest.x + margin,
+      width: rest.width - 2 * margin,
+    }),
   });
 
   const written = (shown: Json, language: string): string => {

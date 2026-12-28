@@ -25,11 +25,11 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
   const value = context.system(stage).element(references["value"]);
   const text = value?.attachText({
     ...look,
-    within: {
-      ...value.rest,
-      x: value.rest.x + margin,
-      width: value.rest.width - 2 * margin,
-    },
+    within: (rest) => ({
+      ...rest,
+      x: rest.x + margin,
+      width: rest.width - 2 * margin,
+    }),
   });
 
   let shown = 0n;

@@ -7,138 +7,256 @@ import {
   Sprite,
   type Texture,
 } from "pixi.js";
-import { restBoxes, type Scene, type SceneElement } from "../../scene/index.ts";
+import {
+  restBoxes,
+  type Scene,
+  type SceneLayout,
+  type SceneElement,
+  type SceneSymbolImage,
+} from "../../scene/index.ts";
 import { identity, relative } from "../../scene/matrix.ts";
-import { DrawnElement, DrawnPart } from "./drawn-part.ts";
+import { DrawnElement, DrawnPart, type SymbolLook } from "./drawn-part.ts";
 
-export interface BuiltScene {
-  readonly container: Container;
-  /** Front first. What is in a group is in front of the group, which draws nothing. */
-  readonly elements: ReadonlyMap<string, DrawnElement>;
-}
+const pixiMatrix = ({ a, b, c, d, tx, ty }: Matrix) =>
+  new PixiMatrix(a, b, c, d, tx, ty);
 
-/** Makes a display object for each element, in the hierarchy's depth order and the rest pose from `drawScene`. */
+type LayoutName = "landscape" | "portrait";
+
+/** Measures both layouts before making the parts that they share. */
 export function buildScene(
   scene: Scene,
   textures: ReadonlyMap<string, Texture>,
   changed: () => void,
   reelMask?: Texture,
-): BuiltScene {
-  const boxes = restBoxes(scene);
+  upright = false,
+) {
+  const paint = (layout: SceneLayout, id: string) => {
+    const picture = layout.elementSprites.get(id);
+    if (!picture) return undefined;
+    const texture = textures.get(picture.imageId);
+    if (!texture) throw new Error(`"${picture.imageId}" was not decoded.`);
+    const node = layout.nodes.get(id)!;
+    return {
+      texture,
+      tint: picture.tint,
+      matrix: pixiMatrix(relative(node.world, picture.transform)),
+    };
+  };
+  function measure(layout: SceneLayout) {
+    const boxes = restBoxes(layout);
+    const places = new Map(
+      [...boxes].map(([id, box]) => {
+        const node = layout.nodes.get(id);
+        if (!node) throw new Error(`"${id}" was not drawn.`);
+        return [
+          id,
+          {
+            ...box,
+            node,
+            mask:
+              layout.reelClip &&
+              pixiMatrix(relative(node.world, layout.reelClip.transform)),
+          },
+        ] as const;
+      }),
+    );
+    return {
+      layout,
+      place(id: string) {
+        const place = places.get(id);
+        if (!place) throw new Error(`"${id}" was not measured.`);
+        return place;
+      },
+    };
+  }
+
+  const landscape = measure(scene);
+  const portrait = scene.portrait && measure(scene.portrait);
+  function prepareLook(wide: SceneLayout, tall?: SceneLayout) {
+    const pictures = (layout: SceneLayout) =>
+      new Map(
+        [...layout.elementSprites.keys()].map((id) => [id, paint(layout, id)!]),
+      );
+    const image = ({ id, tint, transform }: SceneSymbolImage) => {
+      const texture = textures.get(id);
+      if (!texture) throw new Error(`"${id}" was not decoded.`);
+      return { texture, tint, matrix: pixiMatrix(transform) };
+    };
+    return {
+      landscape: pictures(wide),
+      portrait: pictures(tall ?? wide),
+      symbols: new Map<string, SymbolLook>(
+        [...wide.symbols].map(([id, { symbol, shadow }]) => [
+          id,
+          {
+            symbol: image(symbol),
+            ...(shadow && { shadow: image(shadow) }),
+          },
+        ]),
+      ),
+    };
+  }
+  const normal = prepareLook(scene, scene.portrait);
+  const looks = new Map(
+    [...(scene.looks ?? [])].map(([id, { landscape, portrait }]) => [
+      id,
+      prepareLook(landscape, portrait),
+    ]),
+  );
+  let look = normal;
+  const art = new Map<string, Sprite>();
+  const symbolLooks = () => look.symbols;
   const elements = new Map<string, DrawnElement>();
+  const updates = {
+    landscape: [] as (() => void)[],
+    portrait: [] as (() => void)[],
+  };
 
-  const build = (
+  function build(
     element: SceneElement,
-    parentWorld: Matrix,
-    parentOpacity: number,
-  ): Container => {
-    const { id, kind, children, placement } = element;
-    const box = boxes.get(id);
-    if (!box) throw new Error(`"${id}" was not measured.`);
-    const node = scene.nodes.get(id);
-    if (!node) throw new Error(`"${id}" was not drawn.`);
-    const { own, grid } = box;
-
-    const local = relative(parentWorld, node.world);
-    const scaleX = Math.hypot(local.a, local.b);
-    const rotation = Math.atan2(local.b, local.a);
-    const scaleY = (local.a * local.d - local.b * local.c) / scaleX;
-    const opacity =
-      parentOpacity > 0 ? node.opacity / parentOpacity : placement.opacity;
-
-    const container = new Container({
-      rotation,
-      scale: { x: scaleX, y: scaleY },
-    });
-    // The first child of a Pixi container is at the back.
+    uprightElement: SceneElement | undefined,
+    parent: string | undefined,
+  ): Container {
+    const { id, kind, children } = element;
+    const first = landscape.place(id);
+    const container = new Container();
     for (const child of children
-      .map((entry) => build(entry, node.world, node.opacity))
+      .map((child, i) => build(child, uprightElement?.children[i], id))
       .toReversed()) {
       container.addChild(child);
     }
 
-    const drawnSprite = scene.elementSprites.get(id);
-    if (drawnSprite) {
-      const texture = textures.get(drawnSprite.imageId);
-      if (!texture) {
-        throw new Error(`"${drawnSprite.imageId}" was not decoded.`);
-      }
-      const spriteLocal = relative(node.world, drawnSprite.transform);
-      const pixiSprite = new Sprite({ texture, tint: drawnSprite.tint });
-      pixiSprite.setFromMatrix(
-        new PixiMatrix(
-          spriteLocal.a,
-          spriteLocal.b,
-          spriteLocal.c,
-          spriteLocal.d,
-          spriteLocal.tx,
-          spriteLocal.ty,
-        ),
-      );
-      container.addChild(pixiSprite);
+    if (normal.landscape.has(id) || normal.portrait.has(id)) {
+      const sprite = new Sprite();
+      art.set(id, sprite);
+      container.addChild(sprite);
     }
 
+    const shadowLayer = new Container();
+    const reelLayer = new Container();
     const reels =
       kind === "reels"
-        ? reelBoxes(grid).map(
-            (rest) =>
-              new DrawnPart(new Container(), rest, {
-                x: 0,
-                y: 0,
-                opacity: 1,
-                visible: true,
-                changed,
-              }),
-          )
+        ? reelBoxes(first.grid).map((rest) => {
+            const shadows = new Container();
+            const cells = new Container();
+            shadowLayer.addChild(shadows);
+            reelLayer.addChild(cells);
+            return new DrawnPart(cells, rest, changed, symbolLooks, shadows);
+          })
         : [];
-    if (reels.length > 0) {
-      if (reelMask && scene.reelClip) {
-        const localMask = relative(node.world, scene.reelClip.transform);
-        const mask = new Sprite({ texture: reelMask });
-        mask.setFromMatrix(
-          new PixiMatrix(
-            localMask.a,
-            localMask.b,
-            localMask.c,
-            localMask.d,
-            localMask.tx,
-            localMask.ty,
-          ),
-        );
-        const strips = new Container({ mask });
-        strips.addChild(...reels.map(({ container }) => container));
-        container.addChild(mask, strips);
-      } else {
-        const { x, y, width, height } = grid.opening;
-        const mask = new Graphics().rect(x, y, width, height).fill("#ffffff");
-        const strips = new Container({ mask });
-        strips.addChild(mask, ...reels.map(({ container }) => container));
-        container.addChild(strips);
-      }
+    const mask =
+      reels.length === 0
+        ? undefined
+        : reelMask && first.mask
+          ? new Sprite({ texture: reelMask })
+          : new Graphics()
+              .rect(
+                first.grid.opening.x,
+                first.grid.opening.y,
+                first.grid.opening.width,
+                first.grid.opening.height,
+              )
+              .fill("#ffffff");
+    if (mask) {
+      const strips = new Container({ mask });
+      if (mask instanceof Sprite) container.addChild(mask);
+      else strips.addChild(mask);
+      strips.addChild(shadowLayer, reelLayer);
+      container.addChild(strips);
     }
-    elements.set(
+
+    const part = new DrawnElement(
       id,
-      new DrawnElement(
-        id,
-        container,
-        own,
-        {
-          x: local.tx,
-          y: local.ty,
-          opacity,
-          visible: placement.visible,
-          changed,
-        },
-        grid,
-        reels,
-      ),
+      container,
+      first.own,
+      changed,
+      first.grid,
+      reels,
+      kind !== "overlay",
+      symbolLooks,
     );
+    elements.set(id, part);
+
+    const prepare = (measured: typeof landscape, current: SceneElement) => {
+      const { own, grid, node, mask: matrix } = measured.place(id);
+      const above =
+        parent === undefined ? undefined : measured.place(parent).node;
+      const local = relative(above?.world ?? identity, node.world);
+      const scaleX = Math.hypot(local.a, local.b);
+      const scaleY = (local.a * local.d - local.b * local.c) / scaleX;
+      const rotation = Math.atan2(local.b, local.a);
+      const parentOpacity = above?.opacity ?? 1;
+      const rest = {
+        x: local.tx,
+        y: local.ty,
+        opacity:
+          parentOpacity > 0
+            ? node.opacity / parentOpacity
+            : current.placement.opacity,
+        visible: current.placement.visible,
+      };
+      return () => {
+        container.scale.set(scaleX, scaleY);
+        container.rotation = rotation;
+        if (mask instanceof Sprite && matrix) mask.setFromMatrix(matrix);
+        // The reels and their mask keep their own landscape coordinates.
+        part.grid = kind === "reels" ? first.grid : grid;
+        part.setRest(kind === "reels" ? first.own : own, rest);
+      };
+    };
+    updates.landscape.push(prepare(landscape, element));
+    if (portrait && uprightElement)
+      updates.portrait.push(prepare(portrait, uprightElement));
     return container;
-  };
+  }
 
   const container = new Container();
   container.addChild(
-    ...scene.elements.map((root) => build(root, identity, 1)).toReversed(),
+    ...scene.elements
+      .map((element, i) =>
+        build(element, scene.portrait?.elements[i], undefined),
+      )
+      .toReversed(),
   );
-  return { container, elements };
+  const applyLook = (layout: LayoutName) => {
+    for (const [id, sprite] of art) {
+      const picture = look[layout].get(id);
+      sprite.visible = picture !== undefined;
+      if (!picture) continue;
+      sprite.texture = picture.texture;
+      sprite.tint = picture.tint;
+      sprite.setFromMatrix(picture.matrix);
+    }
+  };
+  let current: LayoutName | undefined;
+  /** Gives every part its new rest, and returns whether anything changed. */
+  const turn = (tall: boolean) => {
+    const next = tall && portrait ? "portrait" : "landscape";
+    if (current === next) return false;
+    current = next;
+    for (const apply of updates[next]) apply();
+    applyLook(next);
+    return true;
+  };
+  turn(upright);
+  return {
+    container,
+    elements,
+    turn,
+    setLook(id: string | undefined) {
+      const next = id === undefined ? normal : looks.get(id);
+      if (!next || next === look) return;
+      look = next;
+      applyLook(current!);
+      for (const part of elements.values()) part.lookChanged();
+      changed();
+    },
+    /** Tells who listens. Call it after a turn, once the scene also has its new size. */
+    layoutChanged() {
+      for (const part of elements.values()) part.layoutChanged();
+    },
+    get layout() {
+      return current === "portrait" && portrait ? portrait.layout : scene;
+    },
+  };
 }

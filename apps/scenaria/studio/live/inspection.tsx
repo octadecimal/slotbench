@@ -1,5 +1,5 @@
-import { useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
-import type { BuiltScene, Point, Region, VariantRef } from '../../../../libs/scenaria/contracts/index.ts';
+import { useId, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
+import type { BuiltScene, Dimensions, Point, Region, VariantRef } from '../../../../libs/scenaria/contracts/index.ts';
 import { conceptView, sceneView } from '../../../../libs/scenaria/renderer/index.ts';
 import { transformPoint, type Matrix } from '../../../../libs/scenaria/scene/drawing.ts';
 import { capturePointer } from '../../../../libs/scenaria/ui/index.tsx';
@@ -16,9 +16,12 @@ export type Brush = {
   begin: () => void; cancel: () => void; commit: (mark: Mark) => void;
 };
 
-function Strokes({ brush, matrix, source, crop }: {
-  brush: Brush; matrix: Matrix; source: VariantRef['crop']['source']; crop: Region;
+export function Strokes({ brush, matrix, source, crop, blocked }: {
+  brush: Brush; matrix: Matrix; source: Dimensions; crop: Region;
+  /** A picture that is solid black where no mark counts. Marks don't show there. */
+  blocked?: string | undefined;
 }) {
+  const clip = useId();
   const pending = useRef<{ pointer: number; mark: Mark } | null>(null);
   // Pointers pressed here. A tour's own can't be captured, and draws all the same.
   const pressed = useRef(new Set<number>());
@@ -44,8 +47,10 @@ function Strokes({ brush, matrix, source, crop }: {
       pressed.current.add(e.pointerId);
     }
     if (!pressed.current.has(e.pointerId)) return;
-    // Split at the source boundary. Do not join a stroke across an excursion.
-    const inside = x >= 0 && y >= 0 && x < source.width && y < source.height;
+    // Split at the source boundary and at the edge of the part that is shown. Do not join a stroke across an excursion.
+    const shown = e.currentTarget.getBoundingClientRect();
+    const inside = x >= 0 && y >= 0 && x < source.width && y < source.height
+      && e.clientX >= shown.left && e.clientY >= shown.top && e.clientX < shown.right && e.clientY < shown.bottom;
     if (inside) {
       if (!pending.current) brush.begin();
       const stroke = pending.current ??= { pointer: e.pointerId,
@@ -75,8 +80,15 @@ function Strokes({ brush, matrix, source, crop }: {
     onPointerCancel={end} onLostPointerCapture={end}>
     {/* A press must not land on a line, because a stroke that it cancels takes the line away and the press with it. */}
     <g ref={group} pointerEvents="none" transform={'matrix(' + [a, b, c, d, tx, ty].join(' ') + ')'}>
+      {blocked && <>
+        <mask id={clip} maskUnits="userSpaceOnUse" x="0" y="0" width={source.width} height={source.height}>
+          <rect width={source.width} height={source.height} fill="white" />
+          <image href={blocked} width={source.width} height={source.height} />
+        </mask>
+        <image href={blocked} width={source.width} height={source.height} opacity=".55" />
+      </>}
       {[...brush.marks, ...draft ? [draft] : []].map(({ mode, points, radius }, i) =>
-        <polyline key={i} data-mark={i < brush.marks.length ? mode : undefined} fill="none" stroke={mode === 'keep' ? '#4cf7ca' : '#ff5478'}
+        <polyline key={i} mask={blocked && `url(#${clip})`} data-mark={i < brush.marks.length ? mode : undefined} fill="none" stroke={mode === 'keep' ? '#4cf7ca' : '#ff5478'}
           strokeWidth={2 * radius} strokeLinecap="round" strokeLinejoin="round" opacity=".8"
           points={[points[0]!, ...points].map(p => p.x + ',' + p.y).join(' ')} />)}
     </g>

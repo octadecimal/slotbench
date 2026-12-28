@@ -5,6 +5,7 @@
 export const types = [
   "core",
   "systems",
+  "folder",
   "module",
   "group",
   "game",
@@ -38,6 +39,7 @@ const appImports = [
   "type:module",
   "type:group",
   "type:game",
+  "type:folder",
   readsPackages,
 ];
 
@@ -53,6 +55,7 @@ export const reactTypes: readonly LibraryType[] = [
 export const mayImport: Readonly<Record<LibraryType, readonly string[]>> = {
   core: [],
   systems: ["type:core", readsPackages],
+  folder: ["type:core", "type:systems", "type:module", readsPackages],
   module: ["type:core", readsPackages],
   group: ["type:core", "type:module"],
   game: ["type:core"],
@@ -78,6 +81,7 @@ const word = "[a-z0-9]+(?:-[a-z0-9]+)*";
 const named: readonly (readonly [LibraryType, RegExp])[] = [
   ["core", /^libs\/mechanaria\/engine\/core$/],
   ["systems", /^libs\/mechanaria\/engine\/(?<side>frontend|backend)$/],
+  ["folder", /^libs\/mechanaria\/engine\/game-folder$/],
   [
     "module",
     new RegExp(
@@ -119,6 +123,7 @@ const taken = [
   "mechanaria-engine-core",
   "mechanaria-engine-frontend",
   "mechanaria-engine-backend",
+  "mechanaria-game-folder",
   "mechanaria-tools",
   "mechanaria-client",
   "mechanaria-server",
@@ -157,6 +162,9 @@ function librarySaidBy(folder: string): Library | undefined {
           name: `mechanaria-engine-${side}`,
           folder,
         };
+      case "folder":
+        // Only this Node library checks both sides of a game before either runs.
+        return { type, side: "shared", name: "mechanaria-game-folder", folder };
       case "module":
       case "group":
         return {

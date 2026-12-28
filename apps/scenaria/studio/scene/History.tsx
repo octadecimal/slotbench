@@ -1,3 +1,4 @@
+import { Field } from '@slotbench/ui/field';
 import { useEffect, useState } from 'react';
 import type { BuiltScene } from '../../../../libs/scenaria/contracts/index.ts';
 import { Button, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
@@ -18,6 +19,7 @@ function describe(scene: BuiltScene, { target, edit }: Change) {
     case 'AdjustEffect': return label + [edit.tint, edit.opacity !== undefined && 'opacity ' + edit.opacity].filter(Boolean).join(', ');
     case 'ResizeElement': return label + 'Scale ' + (edit.scaleX ?? 'unchanged') + ' × ' + (edit.scaleY ?? 'unchanged');
     case 'MoveElement': return label + 'Move to ' + edit.position.x + ', ' + edit.position.y;
+    case 'SwapSplit': return 'Every layer · Use another split of the picture';
     case 'ReorderElement': return label + 'Front to back · ' + edit.siblings.map(name).join(', ');
   }
 }
@@ -116,10 +118,10 @@ export function History({ controller, api, review, compare }: {
         onClick={() => controller.restore(review)}>Restore scene</Button>
       <Button onClick={() => { select(undefined); compare(); }}>Back to history</Button>
     </> : <>
-      <label>Snapshot name<input value={name} maxLength={160} onChange={e => controller.draftName(e.target.value)} /></label>
+      <label>Snapshot name<Field value={name} maxLength={160} onChange={e => controller.draftName(e.target.value)} /></label>
       <Button disabled={!ready || !name.trim()} onClick={() => controller.name(name)}>Save snapshot</Button>
       <p>Manual edits appear after 30 seconds idle.</p>
-      {entries.map(point => <Button key={point.commandId} disabled={!canBrowse}
+      {entries.map(point => <Button key={point.commandId} className="history-entry" wrap disabled={!canBrowse}
         {...point.kind === 'named' && tour(`snapshot-${point.commandId}`)}
         onClick={() => { setCompareError(''); select({ base: revision, id: point.revisionId }); }}>
         {title(point)}<small>{new Date(point.at).toLocaleString()}</small>

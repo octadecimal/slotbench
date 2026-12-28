@@ -21,9 +21,13 @@ import { migrateApiDatabase } from './database.ts';
 import { revisionController } from './revisions.ts';
 import { jobController } from './jobs.ts';
 import { conceptController } from './concepts.ts';
+import { splitController } from './splits.ts';
 import type { LocalDesign } from '../../../libs/scenaria/refinements/index.ts';
 import type { CheckModels } from '../../../libs/scenaria/splits/models.ts';
 import { refinementController } from './refinements.ts';
+import { triesController } from './tries.ts';
+import { planningController } from './planning.ts';
+import { ideaPlanner, type PlanSources } from '../../../libs/scenaria/planning/service.ts';
 import { hostedSignInKey, privateDevGenerationWrites, privateDevWrites, servePrivateDev } from './private-dev.ts';
 
 declare module '@fastify/secure-session' {
@@ -81,6 +85,18 @@ interface ApiOptions {
   localMaterialRouting?: boolean;
   /** The worker's check of a workflow's models. With it, the app offers the ways to split a concept. */
   checkModels?: CheckModels;
+  /** Grants concept splitting without local model checks (for the hosted private-dev API). */
+  splitConcepts?: boolean;
+  wholeGame?: boolean;
+  /** Only isolated demo launchers enable lighting writes before the reader rollout. */
+  sceneLighting?: boolean;
+  planSources?: PlanSources;
+  localStop?: AbortSignal;
+  /** Opt-in: pins new concept jobs to flux-concept/v2 with the grid guide. Defaults to off everywhere. */
+  guidedConcepts?: boolean;
+  localConceptWorkflow?: (requestId: string) => import('../../../libs/scenaria/contracts/index.ts').Workflow | undefined;
+  /** The workflow of every new concept job in a local app. It wins over `guidedConcepts`. */
+  localConceptDefault?: import('../../../libs/scenaria/contracts/index.ts').Workflow;
   privateDevRoot?: string;
   privateDevGenerationUser?: string | undefined;
   buildEnabled?: boolean;
@@ -93,16 +109,25 @@ interface ApiOptions {
 export async function createApi({
   db, origin, key, artworkRoot, buildEnabled = false, privateDevRoot, privateDevGenerationUser,
   localDesign, localComparison = false, localControl = false, localMaterialRouting = false,
-  checkModels,
+  checkModels, splitConcepts, wholeGame = false, sceneLighting = false, guidedConcepts = false, planSources, localStop,
+  localConceptWorkflow, localConceptDefault,
 }: ApiOptions) {
   const privateDev = privateDevRoot !== undefined;
+  if (sceneLighting && !wholeGame) throw new Error('Scene lighting requires an isolated wholeGame preview');
+  if (wholeGame && privateDev) {
+    throw new Error('SCENARIA_WHOLE_GAME is only supported in the local app');
+  }
+  const splits = splitConcepts ?? !!checkModels;
   const generationUser = privateDev ? Username.safeParse(privateDevGenerationUser).data : undefined;
   const canGenerate = (name: string | undefined) => generationUser !== undefined && generationUser === name;
+  const canSplit = (name: string) => splits && (!privateDev || canGenerate(name));
   function capabilities(name?: string) {
-    if (!privateDev) return { ...(localMaterialRouting && { localMaterialRouting: true as const }), ...(checkModels && { splitMethods: true as const }) };
+    if (!privateDev) return { ...(localMaterialRouting && { localMaterialRouting: true as const }),
+      ...(splits && { splitMethods: true as const }), ...(sceneLighting && { sceneLighting: true as const }) };
     // Guests only see a pause notice when generation is paused for the whole site.
     const enabled = name === undefined ? generationUser !== undefined : canGenerate(name);
-    return enabled ? {} : { generationDisabled: true as const };
+    if (!enabled) return { generationDisabled: true as const };
+    return splits && canGenerate(name) ? { splitMethods: true as const } : {};
   }
   const generationWrite = (req: FastifyRequest) => privateDevGenerationWrites.has(req.method + ' ' + req.routeOptions.url);
   // Check hosted generation access in the same snapshot as the mutation.
@@ -125,7 +150,13 @@ export async function createApi({
   if (localMaterialRouting && (privateDev || url.hostname !== '127.0.0.1')) {
     throw new Error('Material routing requires a local API');
   }
+  if ((localConceptWorkflow || localConceptDefault) && (privateDev || url.hostname !== '127.0.0.1')) {
+    throw new Error('Concept workflow overrides require a local API');
+  }
   if (checkModels && (privateDev || url.hostname !== '127.0.0.1')) throw new Error('Splitting a concept requires a local API');
+  if (wholeGame && (privateDev || url.hostname !== '127.0.0.1')) {
+    throw new Error('SCENARIA_WHOLE_GAME is only supported on a local API');
+  }
   await migrateApiDatabase(db);
   const adapter = new FastifyAdapter({ bodyLimit: 16 * 1024 });
   const server = adapter.getInstance();
@@ -139,10 +170,14 @@ export async function createApi({
   // Cover 8192 escaped UTF-16 units and 32 bounded reference IDs.
   // Keep the smaller default limit for sessions and other commands.
   server.addHook('onRoute', route => {
-    if (route.method === 'POST' && route.url === '/projects/:project/refinements') {
+    if (route.method === 'POST' && route.url === '/plan-idea') {
+      // A full plan and 64 supplied symbols may both contain escaped Unicode.
+      route.bodyLimit = 512 * 1024;
+    }
+    if (route.method === 'POST' && ['/projects/:project/refinements', '/projects/:project/splits/repairs'].includes(route.url)) {
       route.bodyLimit = 1024 * 1024;
     }
-    if (route.method === 'POST' && ['/projects/:project/jobs', '/projects/:project/comparisons', '/concepts',
+    if (route.method === 'POST' && ['/projects/:project/jobs', '/projects/:projectId/scene/commands', '/projects/:project/comparisons', '/concepts',
       '/projects/:project/concepts/draft'].includes(route.url)) {
       route.bodyLimit = 96 * 1024;
     }
@@ -240,16 +275,28 @@ export async function createApi({
   }
 
   @Module({ controllers: [
-    SessionController, ProjectsController, revisionController(db, requireAccount),
-    jobController(db, artworkRoot, requireCreativeAccount, localDesign, trial, localMaterialRouting),
-    conceptController(db, privateDev ? generationUser !== undefined : buildEnabled, requireCreativeAccount, checkModels),
+    SessionController, ProjectsController, revisionController(db, requireAccount, wholeGame, artworkRoot, sceneLighting),
+    jobController(db, artworkRoot, requireCreativeAccount, localDesign, trial, localMaterialRouting, wholeGame, guidedConcepts,
+      localConceptDefault),
+    conceptController(db, privateDev ? generationUser !== undefined : buildEnabled, requireCreativeAccount, checkModels, splits, canSplit, artworkRoot, guidedConcepts,
+      localConceptWorkflow, localConceptDefault),
+    splitController(db, artworkRoot, requireCreativeAccount, checkModels, splits),
     refinementController(db, requireCreativeAccount, localDesign, trial, localMaterialRouting),
+    ...(wholeGame ? [
+      triesController(db, requireCreativeAccount, wholeGame),
+      planningController(req => db.read(tx => { requireAccount(tx, req); }), ideaPlanner(planSources, localStop)),
+    ] : []),
   ] })
   class ApiModule {}
 
   const app = await NestFactory.create(ApiModule, adapter, { logger: false, abortOnError: false });
   app.useSecurityHeaders(privateDev ? {
-    contentSecurityPolicy: { directives: { 'img-src': ["'self'", 'data:', 'blob:'] } },
+    contentSecurityPolicy: {
+      directives: {
+        'img-src': ["'self'", 'data:', 'blob:'],
+        'script-src': ["'self'", 'https://static.cloudflareinsights.com/beacon.min.js/'],
+      },
+    },
   } : undefined);
   server.addHook('onRequest', async (_req, reply) => {
     reply.header('Cache-Control', 'no-store');

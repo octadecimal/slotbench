@@ -1,19 +1,26 @@
-import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { ConfirmPlan } from '../../../../libs/scenaria/contracts/index.ts';
-import { isSplitPlan, MethodStatuses, SplitMethod, type MethodStatus } from '../../../../libs/scenaria/splits/saved.ts';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ConfirmPlan, type BuiltScene } from '../../../../libs/scenaria/contracts/index.ts';
+import { canChangePicture } from '../../../../libs/scenaria/scene/index.ts';
+import { MethodStatuses, SplitMethod, splitStageText } from '../../../../libs/scenaria/splits/saved.ts';
 import { Button } from '../../../../libs/scenaria/ui/index.tsx';
-import { ConceptReview, type Direction } from '../concept/ConceptReview.tsx';
+import { conceptTitle, ConceptReview, type Direction } from '../concept/ConceptReview.tsx';
 import { BuildRefused, stillCurrent, validated, type Plan } from '../concept/plan.ts';
-import { ExactPainting, Painting } from './Artwork.tsx';
-import { Frame } from './Editor.tsx';
+import { artwork, ExactPainting, Painting, type Pictures } from './Artwork.tsx';
+import { ConceptWait } from './ConceptWait.tsx';
+import { Frame } from './Frame.tsx';
 import { Chat, ChatHistory, controlJob, JobStatus } from './Jobs.tsx';
-import { Approval, conceptRequest, denied, Draft, read, type Session } from './http.ts';
+import { Approval, conceptRequest, Created, denied, Draft, read, type Session } from './http.ts';
+import { JobHttpError } from '../../../../libs/scenaria/job-client/index.ts';
+import { ProjectInfo } from './ProjectInfo.tsx';
 import { useProject } from './useProject.ts';
 import { Live } from '../live/Live.tsx';
 
 type Edit = { base: number; plan: Plan; submitted?: ReadonlySet<string> };
 type Confirmation = { plan: Plan; requestId: string; acknowledged: boolean };
-type Props = { id: string; session: Session; signal: AbortSignal; expire: () => void; status: ReactNode };
+type Props = {
+  id: string; session: Session; signal: AbortSignal; expire: () => void; status: ReactNode;
+  tours?: ReactNode; account?: ReactNode | { bar: ReactNode; menu: ReactNode };
+};
 
 // Keep distinct validated saves only for the current base. A timed-out write
 // can still arrive after a successful read of the unchanged revision.
@@ -40,7 +47,7 @@ export default function Review(props: Props) {
 
 type Loaded = ReturnType<typeof useProject>;
 
-function ProjectReview({ session, signal, expire, status, state, sceneUpdates, offline, client, refresh, path, liveProgress }:
+function ProjectReview({ session, signal, expire, status, tours, account, state, sceneUpdates, offline, client, refresh, path, liveProgress }:
   Props & Loaded & { state: NonNullable<Loaded['state']> }) {
   const csrf = session.csrfToken;
   const [edits, setEdits] = useState(new Map<string, Edit>());
@@ -48,6 +55,7 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
   const [failure, setFailure] = useState<'edit plan' | 'project'>();
   const pending = useRef(false);
   const variation = useRef<{ key: string; requestId: string }>(undefined);
+  const projectCopy = useRef<{ conceptId: string; requestId: string }>(undefined);
   // Set when the artist leaves a stopped build to split the picture another way.
   const [rechoosing, rechoose] = useState<{ last: SplitMethod; conceptId: string }>();
   const [confirmations, setConfirmations] = useState(new Map<string, Confirmation>());
@@ -112,7 +120,8 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
   const prompt = snapshot.chat.entries.find(entry => entry.message.kind === 'prompt')?.message;
   const original = prompt?.kind === 'prompt' ? prompt.prompt : '';
   const chat = <Chat snapshot={snapshot} client={client} expire={expire} />;
-  const source = (concept: string) => ({ url: client.file(concept), projectPath: path, signal, expire });
+  const pictures = useMemo((): Pictures => ({ signal, expire,
+    picture: async (id, active) => (await artwork(client.file(id), path, active)).blob() }), [client, path, signal, expire]);
 
   async function explore(concept: string, text: string) {
     return run(async () => {
@@ -132,12 +141,13 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
     });
   }
 
-  const loadMethods = useCallback(async (): Promise<MethodStatus[]> => {
+  const loadMethods = useCallback(async () => {
     try {
-      return (await read('/concepts/methods', MethodStatuses, AbortSignal.any([signal, AbortSignal.timeout(8000)]))).methods;
+      return await read('/concepts/methods', MethodStatuses, AbortSignal.any([signal, AbortSignal.timeout(8000)]));
     } catch (error) {
       if (denied(error)) expire();
-      return SplitMethod.options.map(method => ({ method, status: 'unknown' }));
+      return { methods: SplitMethod.options.map(method => ({ method, status: 'unknown' as const })),
+        ...(!session.localMaterialRouting && { checked: false }) };
     }
   }, [signal, expire]);
 
@@ -165,15 +175,11 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
       <Button tone="primary" disabled={busy} onClick={() => { void reopenPlan(lastMethod); }}>Try another way to split</Button>}
     {failure === 'edit plan' && error}
   </> : null;
-  const projectInfo = (action: ReactNode, includeComparisons = true) => <div className="project-info">
-    <strong>{project.name}</strong>
-    {offline && <p role="status">Reconnecting…</p>}
-    {(failure === 'project' || !editPlan) && error}
-    {current && <p role="status">{current.job ? 'Scene approved' : 'Build unavailable · Approval saved. No job started.'}</p>}
-    {action}
-    {!current && directions.some(draft => draft.uncertain.length) &&
-      <p>{directions.every(({ plan }) => isSplitPlan(plan)) ? 'Check where the reel grid sits before building.'
-        : 'Check the proposed opening and subject positions before building.'}</p>}
+  const projectInfo = (action: ReactNode, includeComparisons = true, scene?: BuiltScene) => <ProjectInfo name={project.name} concepts={concepts} action={action}
+    notice={<>
+      {offline && <p role="status">Reconnecting…</p>}
+      {(failure === 'project' || !editPlan) && error}
+    </>}>
     {directions.map(({ plan }, index) => !current && conflict(plan) && <div key={plan.conceptId}>
       <p role="alert">Concept {index + 1} plan changed elsewhere. Your local edits are still visible.</p>
       <Button onClick={() => {
@@ -185,38 +191,55 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
     {snapshot.jobs.filter((job, index) => (includeComparisons || !job.comparisonId)
       && (job.state !== 'completed' || index === snapshot.jobs.length - 1))
       .map(job => <JobStatus key={job.id} job={job} busy={busy || offline || !!session.generationDisabled}
+        allowRestart={!job.refinementElementId || (!!scene && canChangePicture(scene, job.refinementElementId))}
         conceptProgress={liveProgress?.find(update => update.jobId === job.id && update.attempt === job.attempt)}
+        // The first build says its stage in its own heading.
+        stage={job.result?.kind === 'splitStage' && job.id !== current?.job?.id ? splitStageText[job.result.stage] : undefined}
         production={!!current?.job || snapshot.jobs.some(j => j.result?.kind === 'build')}
         control={(job, action) => { void run(() => controlJob(client, job, action)); }} />)}
-  </div>;
+  </ProjectInfo>;
+
+  async function newProjectFromConcept(conceptId: string, canNavigate?: () => boolean) {
+    if (projectCopy.current?.conceptId !== conceptId) {
+      projectCopy.current = { conceptId, requestId: crypto.randomUUID() };
+    }
+    const { requestId } = projectCopy.current;
+    try {
+      const result = await read(base + '/project', Created, signal, csrf, { requestId, conceptId });
+      if (canNavigate && !canNavigate()) {
+        throw new BuildRefused('Save or discard your scene changes, then choose New project from this concept again to open it.');
+      }
+      location.assign('/project/' + result.project.projectId);
+    } catch (error) {
+      if (denied(error)) expire();
+      else if (error instanceof JobHttpError && error.status === 400) throw new BuildRefused(error.reason ?? 'Could not create a new project. Try again.');
+      throw error;
+    }
+  }
 
   if (current?.job || snapshot.jobs.some(job => job.result?.kind === 'build') ||
     (!directions.length && !snapshot.jobs.length)) {
     return <Live account={session} {...{ project, snapshot, sceneUpdates, current, client, signal, expire,
-      status, projectInfo, editPlan, chat, refresh, offline }} />;
+      status, tours, accountControls: account, projectInfo, editPlan, chat, refresh, offline, pictures }}
+      localV5={!!current && concepts.localV5?.includes(current.frozen.approval.conceptId)}
+      loadMethods={session.splitMethods && loadMethods}
+      onNewProject={session.splitMethods ? newProjectFromConcept : undefined} />;
   }
 
   const info = projectInfo(editPlan);
   const choices = directions.map(({ plan }, index): Direction => {
-    const title = 'Concept ' + (index + 1);
+    const title = conceptTitle(index);
     const { conceptId } = plan;
     return {
       title, serverApprovalId: plan.approvalId, conflict: !current && conflict(plan),
-      image: <Painting key={conceptId} source={source(conceptId)} name={title} />,
+      image: <Painting key={conceptId} source={{ ...pictures, id: conceptId }} name={title} />,
       plan: current?.frozen.approval.conceptId === conceptId
         ? current.frozen.approval : edits.get(conceptId)?.plan ?? plan,
     };
   });
   const selected = choices.find(choice => choice.plan.conceptId === (current?.frozen.approval ?? rechoosing)?.conceptId) ?? choices[0];
-  if (!selected) return <Frame status={status}>
-    <div className="workspace-home project-wait">
-      <h1>Concept generation</h1>
-      {info}
-      <div className="chat-content">{chat}</div>
-      {['failed', 'blocked', 'cancelled'].includes(snapshot.jobs.at(-1)?.state ?? '') &&
-        <Button disabled={busy || session.generationDisabled} onClick={() => { void explore('', ''); }}>Generate again</Button>}
-    </div>
-  </Frame>;
+  if (!selected) return <ConceptWait job={snapshot.jobs.at(-1)} {...{ status, info, chat }}
+    busy={busy || !!session.generationDisabled} again={() => { void explore('', ''); }} />;
 
   async function approve(plan: Plan, method?: SplitMethod) {
     const done = await run(async () => {
@@ -260,6 +283,8 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
     project={info} prompt={original} chat={chat} status={status} busy={busy || !!session.generationDisabled} frozen={!!current}
     newBuild={!current || current.job === null} canReconfirm={current?.job === null}
     splits={session.splitMethods && { load: loadMethods, fixed: lastMethod, last: rechoosing?.last }} confirming={!!rechoosing}
+    localV5={concepts.localV5}
+    onNewProject={session.splitMethods ? newProjectFromConcept : undefined}
     onExplore={explore} onChange={plan => {
       const saved = directions.find(item => item.plan.conceptId === plan.conceptId)!;
       setEdits(previous => {
@@ -273,6 +298,6 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
         });
       });
     }}
-    exactPreview={plan => <ExactPainting key={plan.conceptId} plan={plan} source={source(plan.conceptId)} />}
+    exactPreview={plan => <ExactPainting key={plan.conceptId} plan={plan} source={{ ...pictures, id: plan.conceptId }} />}
     onApprove={approve} />;
 }

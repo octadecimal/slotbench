@@ -11,6 +11,8 @@ export {
   ReelMaskError,
   transformPoint,
   type Clip,
+  type DrawSceneOptions,
+  type DrawnCell,
   type Matrix,
   type SceneNode,
   type Sprite,

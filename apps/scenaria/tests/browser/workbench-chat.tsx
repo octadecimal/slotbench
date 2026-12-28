@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { Button } from '../../../../libs/scenaria/ui/index.tsx';
+import '../../studio/workspace.css';
+import '../../studio/home/home.css';
 import '../../studio/live/live.css';
 import { LiveScene } from '../../studio/live/LiveScene.tsx';
 import { openProject } from '../../studio/live/session.ts';
 import { SceneController } from '../../studio/scene/controller.ts';
 import { revisions } from '../../studio/scene/revisions.ts';
-import { Button } from '../../../../libs/scenaria/ui/index.tsx';
 import { ComparisonReceipt } from '../../../../libs/scenaria/contracts/index.ts';
 import { jobClient } from '../../../../libs/scenaria/job-client/index.ts';
 import { workbenchPage, workbenchStory } from '../workbench-fixture.ts';
@@ -75,7 +77,7 @@ function Demo() {
   });
   return <LiveScene {...{ account, project, client, controller, expire, snapshot, refresh }}
     document={documentSession} signal={stop.signal} offline={false} conceptId="harbor-concept"
-    info={null} status={standalone ? null : <div data-fixture-controls style={{
+    info={() => null} status={standalone ? null : <div data-fixture-controls style={{
       display: 'flex', flexWrap: 'wrap', gap: 4, maxWidth: '30vw', maxHeight: 36, overflow: 'auto',
     }}>
       <Button onClick={expire}>End demo session</Button>

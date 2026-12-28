@@ -23,12 +23,26 @@ and D68 now say which scenes they describe, as the same plan sets out.
 
 - A **three-layer scene** is split from its concept.
 - A **scene with props** has separate foreground objects, each painted from
-  words. The hosted app keeps building these, and saved ones stay valid.
+  words. The hosted app keeps building these until its split settings are
+  switched on, and saved ones stay valid.
 
 The design is adopted before the app changes. The local app also builds scenes
 with props until
 [Slice 8 of the layers plan](../../plans/concept-layers.md#slice-8-build-scenes-from-the-concept)
 merges.
+
+## Scene lighting demo
+
+Scene lighting is optional in the local lighting demo. Add a lamp or sun from
+the Layers panel, then choose which pieces take their shadows from it. A prop
+can carry the lamp. A standalone lamp moves on the canvas, and the sun turns
+with the Direction dial. Select Background to adjust the ground line and
+flatness. Each drag makes one undoable edit.
+
+After building Scenaria, run `node --import tsx tests/whole-game-preview.ts 4326 --scene-lighting`
+from `apps/scenaria` to open a temporary demo. See the
+[lighting measurement instructions](../../../apps/scenaria/hosted/README.md#whole-game-scene-format-rollout)
+for the separate phone performance check.
 
 ## First milestone
 
@@ -120,9 +134,9 @@ distinguishes five cases:
 *Approved with the plan, 26 December 2026.* All five cases need a selected
 prop. A three-layer scene has none, so it offers no prompted change, exact
 color, material change or drawn shape. They return with separate props. All
-three ways to split a concept (D15) use Kontext, so they run only in the local
-app. The hosted app keeps the plate-first build, which is the owner's
-[Decision 8](../../plans/concept-layers.md#decisions).
+three ways to split a concept (D15) use Kontext. The hosted app keeps the
+plate-first build under [Decision 8](../../plans/concept-layers.md#decisions)
+until the owner approves switching on its split settings.
 
 **D42 · Save and reopen before export.** The first batch ends when the
 artist can reopen the project in Scenerra and continue editing with the
@@ -295,19 +309,31 @@ merges.
   production, described below, isn't a choice.
 - **Qwen-Image-Layered is an app dependency** (Decision 6, 26 December 2026).
   The app never downloads it, and says when it is missing.
-- **The hosted app keeps plate-first production** (Decision 8, 26 December 2026),
-  and says why, until a license review allows Kontext there.
+- **The hosted app keeps plate-first production until switched on**
+  (Decision 8, 26 December 2026). Separate hosted API and worker settings
+  (`SCENARIA_DEV_SPLIT_CONCEPTS` and `SCENARIA_SPLIT_CONCEPTS`, both off by
+  default) enable splitting for the private development account without widening
+  redesign or comparison access. Where splitting is on, no new build paints
+  from words (only the material trial's setting still builds separate props).
 
 *Approved with the plan, 26 December 2026:*
 
 | Method | How it splits | In the comparison |
 | --- | --- | --- |
-| **Combined**, the default | Splits the whole picture at once with Qwen-Image-Layered. If the frame was left in the background, a Kontext edit takes it off. | Mix |
+| **Combined**, the default | Splits the whole picture at once with Qwen-Image-Layered. Kontext edits then take off what it left in the background: first the objects the concept's text names at the sides, then the frame. | Mix, which took off only the frame |
 | **One pass** | Splits the whole picture at once with Qwen-Image-Layered. The frame often stays in the background. | Model |
 | **Step by step** | Takes off the objects, then the frame, with Kontext edits. | Staged |
 
+- In the local app, a concept of `flux-concept/v5` starts with **Step by step**
+  in place of Combined, and One pass warns that it may leave a side piece
+  behind. In the [trial on three games](../../plans/scenaria-whole-game.md#slice-2c-compare-the-guide-with-todays-way-and-make-it-the-default),
+  Step by step and Combined worked on all three at the first try, and One pass
+  on none. Other concepts and the hosted app still start with Combined.
 - All three find the reel area with a Kontext edit. If there is none, the build
   stops at once and says so.
+- In Combined and One pass, a piece of the Foreground that shows the same as what
+  is behind it is left out, so hiding or moving the Foreground shows no second
+  copy. A Foreground can be empty.
 - A frame that can't be separated stays in the background. The scene still
   opens and plays, and Chat says so.
 - The app never switches the method by itself. A method whose models are
@@ -337,8 +363,8 @@ props looked plainer than the concept, and the owner chose to split it instead.
 D15 had asked for a matched comparison before any reversal, and D10 now holds
 it. Its baseline was Build Scene as it ran, with no manual step.
 
-Plate-first production still describes the hosted app, saved scenes with props
-and, until Slice 8 merges, the local app. These rules stay for them:
+Plate-first production still describes saved scenes with props and, until its
+split settings are switched on, the hosted app. These rules stay for them:
 
 - Give each layer only the part of the written direction that it should paint.
   In a [matched comparison](../journey-verification.md#layer-direction-comparison--24-december-2026)
@@ -400,7 +426,9 @@ attempt. The artist can continue working elsewhere in the scene.
 for a single layer. Its layers come from one split and must agree at rest. The
 artist splits the whole scene again instead, once Slice 8a merges (D15).
 **Refine** corrects the edge of the foreground, the frame or the reel mask once
-Slice 9 merges. Scenes with props keep both actions as described above.
+Slice 9 merges. **Local fill** paints a marked hidden area of the background, the
+panel or the frame once Slice 9a merges. Scenes with props keep both actions as
+described above.
 
 **D2 · The artist has priority.** The art director can evaluate, retry and
 place artwork autonomously. Show concise progress with expandable detail.
@@ -438,18 +466,14 @@ Double-click to go one level deeper. Escape moves up one level. Ctrl-click
 selects a nested element directly, so an artist can adjust a brazier's glow
 without first navigating the Hierarchy panel.
 
-**D12 · Share order by default.** Landscape and Portrait share parentage.
-Allow an orientation to override the order of siblings. Anubis can be in
-front of the reel assembly in Landscape and behind it in Portrait while
-both remain children of the scene. Preserve the override through export.
+**D12 · One shared draw order.** Landscape and Portrait share parentage and
+sibling draw order ([Whole game, Slice 4](../../plans/scenaria-whole-game.md#slice-4-edit-both-layouts-and-looks)).
+Order, locks and pivots stay shared across layouts.
 
-**D63 · Override draw order per element.** In the D12 example, only
-Anubis has a Portrait override. Keep him behind the reels in Portrait
-when the shared order changes. All other siblings follow their shared
-order. Adding or removing an unrelated sibling leaves the override intact.
-Apply the placement review in D26 to new elements. Hiding a layer in one
-layout (D27) preserves its ordering for when it becomes visible again.
-This applies when the second layout arrives (D40).
+**D63 · Shared order across layouts.** Superseded by D12: Landscape and
+Portrait use the same sibling order rather than per-orientation draw order
+overrides. Hiding a layer in one layout (D27) preserves its shared ordering
+for when it becomes visible again.
 
 **D4 · Two layouts, one scene.** Either orientation can come first. Generate
 the other on request. Share artwork unless a layout pins a different variant.
@@ -663,6 +687,10 @@ Join the VPS to the tailnet so its worker can reach ComfyUI on the Desktop
 through the image provider adapter. Limit that access to the ComfyUI
 service. The browser communicates with Scenerra on the VPS. Users can
 open, edit and save existing projects while the Desktop is offline.
+When both hosted split settings (`SCENARIA_DEV_SPLIT_CONCEPTS` and
+`SCENARIA_SPLIT_CONCEPTS`) are enabled after owner approval, the hosted worker
+runs concept splits over the same private tailnet route while keeping redesign
+and comparison routes off.
 
 **D56 · Queue requests while ComfyUI is offline.** If the VPS worker
 cannot reach Desktop ComfyUI, keep new generation requests in the
@@ -1045,8 +1073,6 @@ workspace discovery checks during migration.
    The client direction is strict TypeScript, React,
    Tailwind, shadcn/Radix, Hookstate, TanStack Router and PixiJS.
 2. Define the minimum scene document, asset identity and layout rules.
-   When adding the second layout, specify how to resolve an override if
-   its reference sibling is deleted or moved to another parent (D63).
 3. When formal planning is requested, establish repository guidance, a pinned
    Upshot launcher, plan index and CI. If work lands in Scenerra's current
    repository, its protected `master` requires PRs. Require the stable CI

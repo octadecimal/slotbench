@@ -1,0 +1,53 @@
+{
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "name": "hosted-app",
+  "tags": ["product:shared"],
+  "namedInputs": {
+    "hostedCheck": [
+      "library",
+      "{workspaceRoot}/pnpm-lock.yaml",
+      "{workspaceRoot}/.nvmrc",
+      {
+        "runtime": "node -v"
+      }
+    ]
+  },
+  "targets": {
+    "format": {
+      "command": "prettier --check .",
+      "cache": true,
+      "inputs": ["hostedCheck"],
+      "outputs": [],
+      "options": {
+        "cwd": "libs/shared/hosted-app"
+      }
+    },
+    "lint": {
+      "command": "eslint .",
+      "cache": true,
+      "inputs": ["hostedCheck", "{workspaceRoot}/libs/shared/lint/**/*"],
+      "outputs": [],
+      "options": {
+        "cwd": "libs/shared/hosted-app"
+      }
+    },
+    "typecheck": {
+      "command": "tsc --noEmit",
+      "cache": true,
+      "inputs": ["hostedCheck"],
+      "outputs": [],
+      "options": {
+        "cwd": "libs/shared/hosted-app"
+      }
+    },
+    "test": {
+      "command": "node --test server.test.ts",
+      "cache": true,
+      "inputs": ["hostedCheck"],
+      "outputs": [],
+      "options": {
+        "cwd": "libs/shared/hosted-app"
+      }
+    }
+  }
+}

@@ -4,7 +4,7 @@ import type {
   ReelGrid,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { around, boxThrough, identity, relative } from "./matrix.ts";
-import type { Scene, SceneElement } from "./read-scene.ts";
+import type { SceneLayout, SceneElement } from "./read-scene.ts";
 
 /** What an element is at rest, in its own coordinates. */
 export interface RestBox {
@@ -15,9 +15,10 @@ export interface RestBox {
 }
 
 /** Measures every element of a scene, by id, from `drawScene`'s transforms and sprites. */
-export function restBoxes(scene: Scene): ReadonlyMap<string, RestBox> {
+export function restBoxes(scene: SceneLayout): ReadonlyMap<string, RestBox> {
   const measured = new Map<string, { own: Box; toScene: Matrix }>();
-  const { columns, rows } = scene.grid;
+  const { columns, rows, rest } = scene.grid;
+  const symbols = new Set(scene.symbols.keys());
 
   let reelsToScene: Matrix | undefined;
   let reels: ReelGrid | undefined;
@@ -25,20 +26,27 @@ export function restBoxes(scene: Scene): ReadonlyMap<string, RestBox> {
     const cells: Box[][] = Array.from({ length: columns }, () => []);
     for (let row = 0; row < rows; row++) {
       for (let col = 0; col < columns; col++) {
-        const sprite = scene.reelSprites[row * columns + col];
-        if (!sprite) throw new Error(`Missing reel sprite (${col}, ${row}).`);
-        const local = relative(toScene, sprite.transform);
+        const cell = scene.cells[row * columns + col];
+        if (!cell) throw new Error(`Missing reel cell (${col}, ${row}).`);
+        const local = relative(toScene, cell.transform);
         cells[col]!.push(
           boxThrough(local, {
             x: 0,
             y: 0,
-            width: sprite.size.width,
-            height: sprite.size.height,
+            width: cell.size.width,
+            height: cell.size.height,
           }),
         );
       }
     }
-    return { opening: around(cells.flat()), columns, rows, cells };
+    return {
+      opening: around(cells.flat()),
+      columns,
+      rows,
+      cells,
+      symbols,
+      rest,
+    };
   };
 
   const measure = (element: SceneElement, parent: Matrix): Box | undefined => {

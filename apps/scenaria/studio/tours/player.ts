@@ -1,8 +1,16 @@
 import type { BuiltScene, JobView, Point } from '../../../../libs/scenaria/contracts/index.ts';
+import type { Plan } from '../concept/plan.ts';
 import type { Control } from './controls.ts';
+
+/** The page a sample shows. Only a tour that starts before a scene sees any but the last. */
+export type Page = 'home' | 'wait' | 'review' | 'build' | 'scene';
 
 /** What a step can ask of the sample: its saved data, and the state of marked controls. Never the wording on the page. */
 export type View = {
+  page: () => Page;
+  // The plan in concept review, as the person left it.
+  plan: () => Plan | undefined;
+  // Only the scene page has one.
   scene: () => BuiltScene;
   // How many edits Undo would take back.
   edits: () => number;
@@ -98,8 +106,10 @@ export function playingTime(steps: readonly Step[]) {
  * Plays the steps, and stops when a person takes over. Nothing here repairs a sample that a person changed:
  * every jump goes through `go`, which moves straight on, performs the current step, or rebuilds the sample.
  */
-export function createPlayer({ steps, hands, restage, held, reduced, onward }: {
+export function createPlayer({ steps, hands, restage, held, reduced, onward, ready }: {
   steps: readonly Step[]; hands: Hands;
+  // Whether a new sample can be used, for a tour that starts without a canvas.
+  ready?: ((see: View) => boolean) | undefined;
   // Start the tour that follows this one.
   onward?: (() => void) | undefined;
   // Replace the sample with a new one.
@@ -200,7 +210,7 @@ export function createPlayer({ steps, hands, restage, held, reduced, onward }: {
     try {
       if (how === 'rebuilding') {
         await restage();
-        await until(mine, true, hands.ready);
+        await until(mine, true, () => ready ? ready(hands) : hands.ready());
       }
       if (how !== 'straight') {
         for (const step of steps.slice(how === 'rebuilding' ? 0 : state.step, target)) {

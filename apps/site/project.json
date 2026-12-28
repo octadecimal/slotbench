@@ -44,10 +44,15 @@
       "options": { "cwd": "apps/site" }
     },
     "test": {
-      "command": "vitest run",
+      "command": "node scripts/pages.ts --check && vitest run",
       "cache": true,
       "inputs": ["siteCheck"],
       "outputs": [],
+      "options": { "cwd": "apps/site" }
+    },
+    "pages": {
+      "command": "node scripts/pages.ts",
+      "cache": false,
       "options": { "cwd": "apps/site" }
     },
     "build": {
@@ -67,6 +72,11 @@
     },
     "compare": {
       "command": "node scripts/compare-mockup.ts",
+      "cache": false,
+      "options": { "cwd": "apps/site" }
+    },
+    "record": {
+      "command": "node scripts/record-clips.ts",
       "cache": false,
       "options": { "cwd": "apps/site" }
     }

@@ -1,6 +1,5 @@
 // Everything that is wrong or unfinished in a game, and the place of each thing.
-import { isWhole } from "mechanaria-engine-core/game-check";
-import type { ResolvedGroup } from "mechanaria-engine-core/graph";
+import { drawnLooks, isWhole } from "mechanaria-engine-core/game-check";
 import type { DocumentState, ModuleNode, Reading } from "../document/index.ts";
 import type { Game, Problem } from "../core/index.ts";
 import { readOrchestrations } from "../orchestrations/index.ts";
@@ -262,7 +261,11 @@ function listIssues(game: Game, reading: Reading): readonly Issue[] {
     ];
   });
 
-  const looks = looksIn(reading.graph);
+  const looks = new Map(
+    drawnLooks(reading.graph, reading.math.symbols, reading.scenes).map(
+      (look) => [look.message, look],
+    ),
+  );
   const drawn = reading.warnings
     .filter(({ rule }) => rule === drawnByCode)
     .map((problem) => {
@@ -285,51 +288,6 @@ function listIssues(game: Game, reading: Reading): readonly Issue[] {
     .map((problem) => usual(problem, "warning"));
 
   return [...errors, ...unset, ...unused, ...drawn, ...rest];
-}
-
-interface Look {
-  readonly what: string;
-  readonly until: string;
-  /** The titles that the modules' libraries have. */
-  readonly by: Set<string>;
-  /** The paths of the modules that draw it. */
-  readonly paths: string[];
-}
-
-/**
- * The looks that code draws, each under the whole message of the core's warning for
- * it. The warning names no module of the game.
- */
-function looksIn(top: ResolvedGroup): ReadonlyMap<string, Look> {
-  const looks = new Map<string, Look>();
-  function visit({ children }: ResolvedGroup) {
-    for (const child of Object.values(children)) {
-      if (!("library" in child)) {
-        visit(child);
-        continue;
-      }
-      const { title, drawnByCode: drawn } = child.library.descriptor;
-      for (const { what, until } of drawn) {
-        const key = JSON.stringify([what, until]);
-        const look = looks.get(key) ?? {
-          what,
-          until,
-          by: new Set(),
-          paths: [],
-        };
-        look.by.add(title);
-        look.paths.push(child.place.path);
-        looks.set(key, look);
-      }
-    }
-  }
-  visit(top);
-  return new Map(
-    [...looks.values()].map((look) => [
-      `Drawn by code: ${look.what} (${[...look.by].join(", ")}). It ends when: ${look.until}`,
-      look,
-    ]),
-  );
 }
 
 /**

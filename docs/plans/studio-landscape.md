@@ -13,6 +13,7 @@ The skyline and its Studio integration merged in #88 and #101. The optional prof
 
 1. On 2026-12-15 the owner chose C2 for the app. Preserve its wide transition, irregular rotations and faint colors. The denser C3 and C4 studies are outside this design.
 2. On 2026-12-15 the owner asked to keep the original mountains and trees, the uninterrupted 03C-1b skyline and a plain particle treatment available for later swaps.
+3. On 2026-12-26 the owner approved payout curves for the sign-in page, so its graphic matches those of Scenaria, Animatica and Mechanaria. Home keeps C2.
 
 ## Parallel work
 
@@ -38,11 +39,11 @@ Rules:
 - **Status:** merged in #101
 - **Merge:** on green
 
-[Landscape](../../apps/emotiona/studio/src/showcase/landscape.tsx) now shows the static C2 skyline on Welcome, in the workspace, on standalone Overview and in the Playback preview. The original mountain scene, uninterrupted 03C-1b skyline and plain particles remain available.
+[Landscape](../../apps/emotiona/studio/src/showcase/landscape.tsx) draws the band behind the sign-in page. It shows [payout curves](../../apps/emotiona/studio/src/showcase/payout-landscape.tsx) with a sun, taken from Emotiona's mark. Home and the offline verifier use `SkylineArt` directly for C2. The C2 skyline, original mountain scene, uninterrupted 03C-1b skyline and plain particles remain available.
 
 Rules:
 
-- Change `DEFAULT_LANDSCAPE` in one place to select `c2`, `skyline`, `particles` or `mountains`. Keep the choice out of account settings and saved games.
+- Change `DEFAULT_LANDSCAPE` in one place to select `payout`, `c2`, `skyline`, `particles` or `mountains`. Keep the choice out of account settings and saved games.
 - Use the tall layout on Welcome and compact elsewhere. Let `SkylineArt` size its symbols and apply its fade once. Keep the overlay, phone crop and optional motion specific to mountains and respect reduced motion.
 - Keep the artwork decorative and independent of the selected run. It must never intercept input or change the frame boundaries.
 

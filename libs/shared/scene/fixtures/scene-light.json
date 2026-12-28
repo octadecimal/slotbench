@@ -1,0 +1,387 @@
+{
+  "projectId": "synthetic",
+  "sceneId": "light",
+  "state": "built",
+  "schemaVersion": 1,
+  "revisionId": "first",
+  "hierarchy": {
+    "roots": ["pieces", "painted", "reels", "plate"],
+    "elements": [
+      {
+        "id": "plate",
+        "name": "Courtyard",
+        "kind": "background",
+        "assetId": "plate",
+        "variantId": "plate-1"
+      },
+      { "id": "reels", "name": "Reels", "kind": "reels" },
+      {
+        "id": "pieces",
+        "name": "Pieces",
+        "kind": "group",
+        "children": ["piece-3", "piece-2", "piece-1", "piece-0"]
+      },
+      {
+        "id": "lamp",
+        "name": "Lantern flame",
+        "kind": "light",
+        "tint": "#ffb254",
+        "reach": 65,
+        "height": 57.5
+      },
+      {
+        "id": "piece-0",
+        "name": "Piece 1",
+        "kind": "prop",
+        "assetId": "piece-0",
+        "variantId": "piece-0-1",
+        "children": ["piece-0-art"],
+        "lit": { "amount": 1 }
+      },
+      { "id": "piece-0-art", "name": "Artwork", "kind": "artwork" },
+      {
+        "id": "piece-1",
+        "name": "Piece 2",
+        "kind": "prop",
+        "assetId": "piece-1",
+        "variantId": "piece-1-1",
+        "children": ["piece-1-art"],
+        "lit": { "amount": 1 }
+      },
+      { "id": "piece-1-art", "name": "Artwork", "kind": "artwork" },
+      {
+        "id": "piece-2",
+        "name": "Piece 3",
+        "kind": "prop",
+        "assetId": "piece-2",
+        "variantId": "piece-2-1",
+        "children": ["piece-2-art"],
+        "lit": { "amount": 1 }
+      },
+      { "id": "piece-2-art", "name": "Artwork", "kind": "artwork" },
+      {
+        "id": "piece-3",
+        "name": "Lantern",
+        "kind": "prop",
+        "assetId": "piece-3",
+        "variantId": "piece-3-1",
+        "children": ["piece-3-art", "lamp"]
+      },
+      { "id": "piece-3-art", "name": "Artwork", "kind": "artwork" },
+      {
+        "id": "painted",
+        "name": "Painted shadow",
+        "kind": "shadow",
+        "tint": "#20273d",
+        "assetId": "painted",
+        "variantId": "painted-1",
+        "castBy": "piece-0"
+      }
+    ]
+  },
+  "layouts": {
+    "landscape": {
+      "size": { "width": 288, "height": 168 },
+      "safeArea": { "width": 288, "height": 168, "x": 0, "y": 0 },
+      "placements": {
+        "plate": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "reels": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": false,
+          "opacity": 1
+        },
+        "pieces": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "lamp": {
+          "position": { "x": 0, "y": -54 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 0.9
+        },
+        "piece-0": {
+          "position": { "x": 37, "y": 111 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "piece-0-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "piece-1": {
+          "position": { "x": 106, "y": 133 },
+          "scaleX": 0.88,
+          "scaleY": 1.12,
+          "rotation": 0.19,
+          "visible": true,
+          "opacity": 1
+        },
+        "piece-1-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "piece-2": {
+          "position": { "x": 175, "y": 111 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "piece-2-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "piece-3": {
+          "position": { "x": 244, "y": 133 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "piece-3-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "painted": {
+          "position": { "x": 32, "y": 111 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        }
+      },
+      "ground": { "top": 62, "depth": 0.3 }
+    },
+    "portrait": {
+      "size": { "width": 168, "height": 288 },
+      "safeArea": { "width": 168, "height": 288, "x": 0, "y": 0 },
+      "placements": {
+        "plate": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 0.5833333333333334,
+          "scaleY": 1.7142857142857142,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "reels": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": false,
+          "opacity": 1
+        },
+        "pieces": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "lamp": {
+          "position": { "x": 0, "y": -54 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 0.75
+        },
+        "piece-0": {
+          "position": { "x": 42, "y": 115 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "piece-0-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "piece-1": {
+          "position": { "x": 125, "y": 115 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "piece-1-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "piece-2": {
+          "position": { "x": 42, "y": 213 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "piece-2-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "piece-3": {
+          "position": { "x": 125, "y": 213 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "piece-3-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "painted": {
+          "position": { "x": 42, "y": 115 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        }
+      },
+      "ground": { "top": 62, "depth": 0.3 }
+    }
+  },
+  "grid": {
+    "opening": { "width": 12, "height": 12, "x": 0, "y": 0 },
+    "columns": 1,
+    "rows": 1,
+    "symbols": ["sun"]
+  },
+  "variants": [
+    {
+      "id": "plate-1",
+      "assetId": "plate",
+      "sourceId": "plate-1",
+      "crop": {
+        "source": { "width": 288, "height": 168 },
+        "region": { "width": 288, "height": 168, "x": 0, "y": 0 },
+        "output": { "width": 288, "height": 168 }
+      },
+      "pivot": { "x": 0, "y": 0 }
+    },
+    {
+      "id": "piece-0-1",
+      "assetId": "piece-0",
+      "sourceId": "piece-0-1",
+      "crop": {
+        "source": { "width": 50, "height": 80 },
+        "region": { "width": 50, "height": 80, "x": 0, "y": 0 },
+        "output": { "width": 50, "height": 80 }
+      },
+      "pivot": { "x": 25, "y": 72 }
+    },
+    {
+      "id": "piece-1-1",
+      "assetId": "piece-1",
+      "sourceId": "piece-1-1",
+      "crop": {
+        "source": { "width": 50, "height": 80 },
+        "region": { "width": 50, "height": 80, "x": 0, "y": 0 },
+        "output": { "width": 50, "height": 80 }
+      },
+      "pivot": { "x": 25, "y": 72 }
+    },
+    {
+      "id": "piece-2-1",
+      "assetId": "piece-2",
+      "sourceId": "piece-2-1",
+      "crop": {
+        "source": { "width": 50, "height": 80 },
+        "region": { "width": 50, "height": 80, "x": 0, "y": 0 },
+        "output": { "width": 50, "height": 80 }
+      },
+      "pivot": { "x": 25, "y": 72 }
+    },
+    {
+      "id": "piece-3-1",
+      "assetId": "piece-3",
+      "sourceId": "piece-3-1",
+      "crop": {
+        "source": { "width": 50, "height": 80 },
+        "region": { "width": 50, "height": 80, "x": 0, "y": 0 },
+        "output": { "width": 50, "height": 80 }
+      },
+      "pivot": { "x": 25, "y": 72 }
+    },
+    {
+      "id": "painted-1",
+      "assetId": "painted",
+      "sourceId": "painted-1",
+      "crop": {
+        "source": { "width": 56, "height": 20 },
+        "region": { "width": 56, "height": 20, "x": 0, "y": 0 },
+        "output": { "width": 56, "height": 20 }
+      },
+      "pivot": { "x": 28, "y": 10 }
+    }
+  ],
+  "looks": [
+    {
+      "id": "evening",
+      "name": "Evening",
+      "light": { "strength": 0.55, "tint": "#8fa9ff" }
+    }
+  ]
+}

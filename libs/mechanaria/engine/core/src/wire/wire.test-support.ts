@@ -2,12 +2,14 @@ import type { z } from "zod";
 import type { Checked, Problem } from "../contract/index.ts";
 import { checkMathFacts, mathFactsSchema } from "../math/index.ts";
 import {
+  checkGameFingerprint,
   checkRecordedRound,
   checkRoundAnswer,
   checkSession,
   checkSessionStart,
   checkSpinRequest,
   checkWireError,
+  gameFingerprintSchema,
   recordedRoundSchema,
   roundAnswerSchema,
   sessionSchema,
@@ -34,6 +36,7 @@ const kind = (
 
 /** Each document that crosses between the apps, by the name of its schema file. */
 export const wire: Readonly<Record<string, Kind>> = {
+  "game-fingerprint": kind(gameFingerprintSchema, checkGameFingerprint),
   "session-start": kind(sessionStartSchema, checkSessionStart),
   session: kind(sessionSchema, checkSession),
   "spin-request": kind(spinRequestSchema, checkSpinRequest),

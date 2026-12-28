@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Motion player demo</title>
+    <style>
+      body {
+        background: #1e1b26;
+        color: #f5ecf7;
+        font:
+          1rem system-ui,
+          sans-serif;
+        margin: 2rem auto;
+        max-width: 38rem;
+        padding: 0 1rem;
+      }
+      #rigs {
+        display: flex;
+        gap: 1rem;
+      }
+      figure {
+        flex: 1;
+        margin: 0;
+        min-width: 0;
+      }
+      canvas {
+        display: block;
+        width: 100%;
+      }
+      input {
+        width: 100%;
+      }
+      #win {
+        max-width: 19rem;
+        margin: 1rem auto;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Motion player demo</h1>
+    <div id="rigs">
+      <figure id="bent"><figcaption>Bent picture</figcaption></figure>
+      <figure id="cut"><figcaption>Cut parts</figcaption></figure>
+    </div>
+    <p>
+      <label for="time">Time <output id="elapsed">0 ms</output></label>
+      <input id="time" type="range" min="0" max="1500" value="0" disabled />
+    </p>
+    <figure id="win"><figcaption>Big win</figcaption></figure>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

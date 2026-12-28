@@ -1,0 +1,37 @@
+[Unit]
+Description=%N login page
+Requires=%N.socket
+After=%N.socket
+
+[Service]
+DynamicUser=yes
+WorkingDirectory=/opt/slotbench-apps/%N/current
+ExecStart=/opt/slotbench-apps/node/bin/node server.ts
+Restart=on-failure
+TimeoutStopSec=10s
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ReadOnlyPaths=/run
+ProtectHome=yes
+PrivateTmp=yes
+InaccessiblePaths=/tmp /var/tmp -/dev/shm -/dev/mqueue -/run/lock -/run/shm
+PrivateIPC=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_INET
+SystemCallFilter=~bind connect sendto sendmsg sendmmsg flock io_uring_setup io_uring_enter io_uring_register
+SystemCallErrorNumber=EPERM
+RestrictNamespaces=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+CPUWeight=20
+CPUQuota=100%
+MemoryMax=256M
+MemorySwapMax=0
+
+[Install]
+WantedBy=multi-user.target

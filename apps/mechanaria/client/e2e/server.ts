@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { test as base } from "@playwright/test";
 
 const program = fileURLToPath(
   new URL("../../server/src/played.test-support.ts", import.meta.url),
@@ -56,8 +57,9 @@ export function createServer() {
     readFileSync(join(data, "journal.ndjson"), "utf8")
       .split("\n")
       .filter((line) => line !== "")
-      .map((line) => JSON.parse(line) as RoundRecord)
-      .filter(({ module }) => module === "round-store");
+      .map((line) => JSON.parse(line) as RoundRecord);
+  const rounds = () =>
+    records().filter(({ module }) => module === "round-store");
 
   /** Ends it as a crash does. It hears of nothing. */
   const kill = async () => {
@@ -101,10 +103,20 @@ export function createServer() {
     /** The next start is on a folder that knows nobody. */
     forget: () => (data = newFolder()),
     /** How many rounds were opened, closed or not. */
-    opened: () => records().filter(({ step }) => step === "opened").length,
+    opened: () => rounds().filter(({ step }) => step === "opened").length,
+    entries: () => records().map(({ module }) => module),
+    /** The journal of a replay, without the ids assigned to this request. */
+    replay: () =>
+      rounds().map(({ step, bet, as, balance, recorded }) => ({
+        step,
+        bet,
+        as,
+        balance,
+        recorded,
+      })),
     /** Every closed round, in the order in which they closed. */
     closed: (): Closed[] => {
-      const all = records();
+      const all = rounds();
       const of = (round: string, step: string) =>
         all.find((one) => one.round === round && one.step === step);
       return all
@@ -122,3 +134,14 @@ export function createServer() {
     },
   };
 }
+
+/** Playwright test with an isolated server fixture per test. */
+export const test = base.extend<{ server: ReturnType<typeof createServer> }>({
+  // Playwright wants the first one to be taken apart.
+  // eslint-disable-next-line no-empty-pattern
+  server: async ({}, use) => {
+    const server = createServer();
+    await use(server);
+    await server.end();
+  },
+});

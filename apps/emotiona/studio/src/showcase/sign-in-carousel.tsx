@@ -503,6 +503,23 @@ export interface SignInCarouselProps {
   readonly cycleMs?: number | undefined;
 }
 
+interface SlideState {
+  active: number;
+  cycle: number;
+  previous: { index: number; cycle: number } | null;
+}
+
+function startSlide(slide: SlideState, active: number): SlideState {
+  return {
+    active,
+    cycle: slide.cycle + 1,
+    previous:
+      active === slide.active
+        ? slide.previous
+        : { index: slide.active, cycle: slide.cycle },
+  };
+}
+
 export function SignInCarousel({ cycleMs }: SignInCarouselProps) {
   const safeCycleMs = normalizeCycleMs(cycleMs);
   const baseId = useId();
@@ -510,9 +527,10 @@ export function SignInCarousel({ cycleMs }: SignInCarouselProps) {
   const reducedReasonId = `${baseId}-reduced-reason`;
   const tabId = (index: number) => `${baseId}-tab-${index}`;
 
-  const [slideState, setSlideState] = useState({
+  const [slideState, setSlideState] = useState<SlideState>({
     active: 0,
     cycle: 0,
+    previous: null,
   });
   const [livePolite, setLivePolite] = useState(false);
   const [userPaused, setUserPaused] = useState(false);
@@ -525,6 +543,7 @@ export function SignInCarousel({ cycleMs }: SignInCarouselProps) {
 
   const rootRef = useRef<HTMLElement>(null);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const leavingSlide = useRef<HTMLDivElement>(null);
   const remainingMsRef = useRef(safeCycleMs);
   const startedAtRef = useRef<number | null>(null);
   const prevReducedRef = useRef(reducedMotion);
@@ -532,6 +551,25 @@ export function SignInCarousel({ cycleMs }: SignInCarouselProps) {
 
   const stopped = userPaused || reducedMotion;
   const autoPaused = stopped || hovered || focusedWithin || docHidden;
+  const previous = stopped ? null : slideState.previous;
+
+  useEffect(() => {
+    if (!previous) return;
+    const element = leavingSlide.current;
+    const fade = element
+      ?.getAnimations?.()
+      .find(
+        (animation) =>
+          "transitionProperty" in animation &&
+          animation.transitionProperty === "opacity",
+      );
+    const finish = () =>
+      setSlideState((state) =>
+        state.previous === previous ? { ...state, previous: null } : state,
+      );
+    if (fade) void fade.finished.then(finish, finish);
+    else finish();
+  }, [previous]);
 
   useEffect(() => {
     if (typeof document === "undefined") return;
@@ -563,8 +601,9 @@ export function SignInCarousel({ cycleMs }: SignInCarouselProps) {
       remainingMsRef.current = safeCycleMs;
       setLivePolite(false);
       setSlideState((current) => ({
-        active: current.active,
+        ...current,
         cycle: current.cycle + 1,
+        previous: wasReduced ? null : current.previous,
       }));
     }
   }, [docHidden, reducedMotion, userPaused, safeCycleMs]);
@@ -591,10 +630,12 @@ export function SignInCarousel({ cycleMs }: SignInCarouselProps) {
       startedAtRef.current = null;
       remainingMsRef.current = safeCycleMs;
       setLivePolite(false);
-      setSlideState((current) => ({
-        active: (current.active + 1) % SIGN_IN_CAROUSEL_SLIDES.length,
-        cycle: current.cycle + 1,
-      }));
+      setSlideState((current) =>
+        startSlide(
+          current,
+          (current.active + 1) % SIGN_IN_CAROUSEL_SLIDES.length,
+        ),
+      );
     }, delay);
 
     return () => {
@@ -616,10 +657,7 @@ export function SignInCarousel({ cycleMs }: SignInCarouselProps) {
       startedAtRef.current = null;
       remainingMsRef.current = safeCycleMs;
       setLivePolite(true);
-      setSlideState((current) => ({
-        active: target,
-        cycle: current.cycle + 1,
-      }));
+      setSlideState((current) => startSlide(current, target));
     },
     [safeCycleMs],
   );
@@ -639,6 +677,7 @@ export function SignInCarousel({ cycleMs }: SignInCarouselProps) {
         setSlideState((state) => ({
           active: state.active,
           cycle: state.cycle + 1,
+          previous: null,
         }));
       }
       return next;
@@ -699,7 +738,7 @@ export function SignInCarousel({ cycleMs }: SignInCarouselProps) {
       ref={rootRef}
       className={rootClasses}
       aria-roledescription="carousel"
-      aria-label="Emotiona Studio feature highlights"
+      aria-label="Emotiona feature highlights"
       data-paused={String(autoPaused)}
       data-stopped={String(stopped)}
       style={
@@ -726,13 +765,20 @@ export function SignInCarousel({ cycleMs }: SignInCarouselProps) {
         <div className="car-stage" aria-hidden="true">
           {SIGN_IN_CAROUSEL_SLIDES.map((slide) => {
             const active = slide.index === slideState.active;
+            const leaving = slide.index === previous?.index;
             return (
               <div
                 key={slide.index}
-                className={active ? "car-slide on" : "car-slide"}
+                ref={leaving ? leavingSlide : undefined}
+                className={
+                  "car-slide" + (active ? " on" : leaving ? " leaving" : "")
+                }
                 data-slide={slide.index}
               >
-                {renderScene(slide.index, active ? slideState.cycle : "idle")}
+                {renderScene(
+                  slide.index,
+                  active ? slideState.cycle : leaving ? previous.cycle : "idle",
+                )}
               </div>
             );
           })}

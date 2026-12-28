@@ -21,9 +21,13 @@ type Options = {
   folder?: string | undefined;
   /** Turn building off until `startApi` runs again. */
   building?: boolean;
+  /** The version of the concept workflow that new concepts get, when not version 1. */
+  conceptVersion?: string;
+  /** Offer the ways to split without checking models, as the hosted app does. */
+  unchecked?: boolean;
 };
 
-export async function journeyPreview(port = 0, comfyOrigin?: string, { split, folder, building = true }: Options = {}) {
+export async function journeyPreview(port = 0, comfyOrigin?: string, { split, folder, building = true, conceptVersion, unchecked = false }: Options = {}) {
   // Use the packaged Nest entry point so Playwright never transpiles decorators.
   const { createApi } = await import('../dist/node/apps/scenaria/api/http.js');
   const origin = 'http://127.0.0.1:' + (port || await freePort());
@@ -42,10 +46,13 @@ export async function journeyPreview(port = 0, comfyOrigin?: string, { split, fo
   let ui: Awaited<ReturnType<typeof preview>> | undefined;
   let loop: Promise<void> | undefined;
   let checkModels: Parameters<typeof createApi>[0]['checkModels'];
-  const startApi = async (buildEnabled = true) => {
+  const startApi = async (buildEnabled = true, version = conceptVersion) => {
     apiDb = await openApiDatabase(database);
-    api = await createApi({ db: apiDb, origin, key, artworkRoot, buildEnabled, localMaterialRouting,
-      ...(localMaterialRouting && { checkModels: (workflow, signal) => checkModels!(workflow, signal) }) });
+    api = await createApi({ db: apiDb, origin, key, artworkRoot, buildEnabled,
+      localMaterialRouting: localMaterialRouting && !unchecked,
+      ...(localMaterialRouting && !unchecked && { checkModels: (workflow, signal) => checkModels!(workflow, signal) }),
+      ...(unchecked && { splitConcepts: true }),
+      ...(version && { localConceptDefault: { id: 'flux-concept', version } }) });
     await api.listen(apiPort, '127.0.0.1');
     apiPort = Number(new URL(await api.getUrl()).port);
   };
@@ -78,7 +85,7 @@ export async function journeyPreview(port = 0, comfyOrigin?: string, { split, fo
     await migrateApiDatabase(workerDb);
     const digest = await hash('test');
     const owner = workerDb.write(tx => credentials(tx, 'artist')?.id ?? insertAccount(tx, 'artist', digest));
-    const worker = creativeWorker(workerDb, artworkRoot, { localMaterialRouting });
+    const worker = creativeWorker(workerDb, artworkRoot, { localMaterialRouting, splitConcepts: localMaterialRouting });
     const models = split && splitModel(workerDb, worker.resolve, split);
     const fixture = comfyOrigin || split ? undefined : journeyProvider(workerDb, worker.resolve);
     const provider = (models ?? fixture)?.provider ?? worker.provider(comfyOrigin!);

@@ -1,10 +1,10 @@
 // What both build methods need around one step: who may publish, and how.
 import { isDeepStrictEqual as equal } from 'node:util';
-import { Id, type FrozenApproval } from '../../../libs/scenaria/contracts/index.ts';
+import { Id, type FrozenApproval, type SplitAgain } from '../../../libs/scenaria/contracts/index.ts';
 import type { Snapshot, Transaction } from '../../../libs/scenaria/persistence/src/index.ts';
 import { currentClaim, type Advance, type Job } from '../../../libs/scenaria/queue/index.ts';
 
-export type Guard = (tx: Snapshot, job: Job) => FrozenApproval | undefined;
+export type Guard = (tx: Snapshot, job: Job) => FrozenApproval | SplitAgain | undefined;
 
 export function scope(tx: Snapshot, projectId: string) {
   const row = tx.get('SELECT owner_id FROM projects WHERE id = ?', projectId);

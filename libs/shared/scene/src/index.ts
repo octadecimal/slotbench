@@ -7,13 +7,19 @@ export {
   gridCells,
   gridSprites,
   pixelAt,
+  prepareSceneDrawing,
   propPivot,
   reelLength,
   ReelMaskError,
+  sceneWarnings,
   transformPoint,
   type Clip,
+  type DrawSceneOptions,
+  type DrawnCell,
+  type GridSpritesOptions,
   type Matrix,
   type SceneNode,
+  type SceneWarning,
   type Sprite,
 } from "./drawing.js";
 export {
@@ -25,18 +31,33 @@ export {
   Id,
   Point,
   Region,
+  SymbolId,
   Transform,
 } from "./geometry.js";
 export {
   BuiltScene,
+  Color,
   Element,
   Hierarchy,
+  isLamp,
+  isSun,
   Layout,
   Lock,
+  Look,
+  Pictures,
   Placement,
+  PortraitLayout,
+  SceneAnimation,
   SceneDocument,
   SceneIdentity,
+  SceneSymbol,
+  Sha256,
   UnbuiltScene,
   VariantRef,
 } from "./scene.js";
+export {
+  lightEffectPixels,
+  lightEffectSource,
+  shadowPictureSprites,
+} from "./light.js";
 export { provisionalSymbols, symbolImage, symbolSize } from "./symbols.js";

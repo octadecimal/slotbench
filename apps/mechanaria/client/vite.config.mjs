@@ -1,27 +1,81 @@
 import process from "node:process";
-import { defaultClientConditions, defineConfig } from "vite";
+import { realpath } from "node:fs/promises";
+import { resolve } from "node:path";
+import { defaultClientConditions, defineConfig, normalizePath } from "vite";
+import { gameFiles } from "./game-files.mjs";
 
-const serverPort = process.env.MECHANARIA_SERVER_PORT ?? 8180;
+export function fromCaller(path) {
+  const cwd = process.env.NX_TASK_TARGET_PROJECT
+    ? process.env.INIT_CWD
+    : undefined;
+  return resolve(cwd ?? process.cwd(), path);
+}
 
-export default defineConfig({
-  // Relative, so that the pages also work behind another address.
-  base: "./",
-  resolve: {
-    conditions: ["@slotbench/source", ...defaultClientConditions],
-  },
-  // The game's images, by the paths in its asset manifest.
-  publicDir: "../../../libs/mechanaria/games/pocket-lines/assets",
-  build: {
-    rolldownOptions: { input: ["index.html", "workbench.html"] },
-    // Pixi alone is larger than the size that Vite warns about.
-    chunkSizeWarningLimit: 1000,
-  },
-  server: {
-    host: "127.0.0.1",
-    port: Number(process.env.MECHANARIA_CLIENT_PORT ?? 5273),
-    strictPort: true,
-    allowedHosts: [".ts.net"],
-    // The game's server. The page only ever asks its own address. `vite preview` too.
-    proxy: { "/api": `http://127.0.0.1:${serverPort}` },
-  },
+export function requireDefaultGame() {
+  if (process.env.MECHANARIA_GAME !== undefined) {
+    throw new Error(
+      "The cached build is for Pocket Lines. Use build-game with MECHANARIA_GAME and MECHANARIA_OUT.",
+    );
+  }
+}
+
+export async function clientConfig({ folder, output, preview = false } = {}) {
+  const serverPort = process.env.MECHANARIA_SERVER_PORT ?? 8180;
+  const files = await gameFiles({ folder, preview });
+  // An explicitly opened source folder is served only through the checked snapshot.
+  const source =
+    folder &&
+    normalizePath(await realpath(folder)).replace(/[\\[\]{}()*?!+@]/g, "\\$&");
+  return {
+    root: import.meta.dirname,
+    // Relative, so that the pages also work behind another address.
+    base: "./",
+    resolve: {
+      conditions: ["@slotbench/source", ...defaultClientConditions],
+    },
+    publicDir: false,
+    plugins: [files],
+    build: {
+      ...(output && { outDir: output, emptyOutDir: false }),
+      rolldownOptions: {
+        input: ["index.html", "workbench.html"].map((file) =>
+          resolve(import.meta.dirname, file),
+        ),
+      },
+      // Pixi alone is larger than the size that Vite warns about.
+      chunkSizeWarningLimit: 1000,
+    },
+    server: {
+      host: "127.0.0.1",
+      port: Number(process.env.MECHANARIA_CLIENT_PORT ?? 5273),
+      strictPort: true,
+      allowedHosts: [".ts.net"],
+      fs: {
+        deny: [
+          ".env",
+          ".env.*",
+          "*.{crt,pem,key,p12,pfx,cer,der}",
+          ".npmrc",
+          ".yarnrc.yml",
+          "**/.git/**",
+          "*.tar",
+          ...(source ? [`${source}/**`] : []),
+        ],
+      },
+      // The game's server. The page only ever asks its own address. Vite preview does too.
+      proxy: { "/api": `http://127.0.0.1:${serverPort}` },
+    },
+  };
+}
+
+export default defineConfig(({ command, isPreview = false }) => {
+  if (command === "build") requireDefaultGame();
+  const game =
+    command === "serve" && !isPreview ? process.env.MECHANARIA_GAME : undefined;
+  const output = isPreview ? process.env.MECHANARIA_OUT : undefined;
+  return clientConfig({
+    folder: game === undefined ? undefined : fromCaller(game),
+    output: output === undefined ? undefined : fromCaller(output),
+    preview: isPreview,
+  });
 });

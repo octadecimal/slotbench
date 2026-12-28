@@ -10,6 +10,7 @@ export const Session = z.strictObject({
   generationDisabled: z.literal(true).optional(),
   localMaterialRouting: z.literal(true).optional(),
   splitMethods: z.literal(true).optional(),
+  sceneLighting: z.literal(true).optional(),
 });
 export type Session = z.infer<typeof Session>;
 export const Project = SceneIdentity.extend({ name: z.string() });
@@ -24,7 +25,9 @@ export type Draft = z.infer<typeof Draft>;
 export const Approval = z.strictObject({
   frozen: FrozenApproval, job: JobView.nullable(), canEdit: z.boolean(),
 });
-export const Concepts = z.strictObject({ directions: z.array(Draft), current: Approval.nullable() });
+export const Concepts = z.strictObject({
+  directions: z.array(Draft), current: Approval.nullable(), localV5: z.array(Id).exactOptional(),
+});
 export type Concepts = z.infer<typeof Concepts>;
 
 export function conceptRequest(prompt: string, requestId: string) {
@@ -35,6 +38,9 @@ export function conceptRequest(prompt: string, requestId: string) {
 
 // Any other conflict means that this page is out of date.
 const MissingModel = z.object({ missing: SplitMethod, message: z.string() });
+
+// The marks of a split layer say why they can’t be used. A request in the wrong form has no such reason.
+const Refusal = z.object({ message: z.string(), error: z.literal('Bad Request') });
 
 export async function request(path: string, signal: AbortSignal, csrf?: string, body?: unknown) {
   const response = await fetch(path, {
@@ -47,9 +53,10 @@ export async function request(path: string, signal: AbortSignal, csrf?: string, 
     }),
   });
   if (!response.ok) {
-    const missing = response.status === 409 && MissingModel.safeParse(await response.json().catch(() => undefined));
-    if (missing && missing.success) throw new BuildRefused(missing.data.message);
-    throw new JobHttpError(response.status);
+    const answer: unknown = [400, 409].includes(response.status) ? await response.json().catch(() => undefined) : undefined;
+    const missing = MissingModel.safeParse(answer);
+    if (response.status === 409 && missing.success) throw new BuildRefused(missing.data.message);
+    throw new JobHttpError(response.status, response.status === 400 ? Refusal.safeParse(answer).data?.message : undefined);
   }
   return response;
 }

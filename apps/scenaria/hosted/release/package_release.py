@@ -75,7 +75,9 @@ def package(archive, provenance, work):
         import sharp from 'sharp';
         import { openApiDatabase } from './dist/node/apps/scenaria/api/database.js';
         import { createApi } from './dist/node/apps/scenaria/api/http.js';
+        import { createComfyProvider } from './dist/node/libs/scenaria/provider/index.js';
         assert.equal(process.platform + '-' + process.arch, 'linux-x64');
+        assert.equal(typeof createComfyProvider('http://127.0.0.1:8188').probe, 'function');
         await hash('test');
         await sharp({ create: { width: 1, height: 1, channels: 3, background: 'red' } })
           .png().toBuffer();

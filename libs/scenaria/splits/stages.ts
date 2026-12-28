@@ -3,11 +3,12 @@
 import sharp from 'sharp';
 import type { Dimensions } from '../contracts/index.ts';
 import {
-  applyRemoval, assemblyInput, assignLayers, carriesPanel, frameFromEdit, withoutForeground,
+  applyRemoval, assemblyInput, assignLayers, carriesPanel, clearOpening, dropCopies, filledSides, frameFromEdit, removeLeftover, withoutForeground,
   type removalWords, type Split,
 } from '../concept-layers/assembly.ts';
 import { splitLayers, type Picture } from '../concept-layers/index.ts';
-import type { SplitMethod, SplitStage } from './saved.ts';
+import type { StageRequest } from './index.ts';
+import type { SplitMethod } from './saved.ts';
 
 type Rgba = Uint8Array;
 const picture = (size: Dimensions, pixels: Uint8Array): Picture => ({ ...size, pixels });
@@ -17,41 +18,42 @@ export type SplitState = {
   bare: Rgba;
   /** Where the removals so far changed the picture, as 0 or 1. Step by step only. */
   gone?: Uint8Array | undefined;
+  /** `bare` before Combined took a named object off it, until the reel area is found. */
+  before?: Rgba | undefined;
   split: Split;
   /** Where the symbols may show. */
   reel?: Uint8Array | undefined;
 };
 
-export type StageRequest = {
-  stage: SplitStage;
-  kind: 'splitImage' | 'removeForeground' | 'reelArea' | 'removeFrame';
-  /** The picture the model gets. */
-  source: 'concept' | 'bare';
-  prompt?: string;
-};
-
 /** Today's words for each edit, and the concept's own text for the splitting model. */
 export type StageWords = ReturnType<typeof removalWords> & { concept: string };
 
-function opening(method: SplitMethod, words: StageWords): StageRequest[] {
+/** Every stage a method can need. `stagesLeft` drops the ones a split turns out not to need. */
+export function planStages(method: SplitMethod, words: StageWords): StageRequest[] {
+  const split: StageRequest = { stage: 'split', kind: 'splitImage', source: 'concept', prompt: words.concept };
+  const removal = { stage: 'objects', kind: 'removeForeground', source: 'bare' } as const;
   const reels: StageRequest = { stage: 'reels', kind: 'reelArea', source: 'bare' };
-  if (method !== 'step-by-step') {
-    return [{ stage: 'split', kind: 'splitImage', source: 'concept', prompt: words.concept }, reels];
+  const frame: StageRequest = { stage: 'frame', kind: 'removeFrame', source: 'bare', prompt: words.frame };
+  switch (method) {
+    // The split can have taken a part of the object already, so the edit gets the picture that shows all of it.
+    case 'combined': return [split, ...words.named.map(object => ({ ...removal, source: 'concept' as const, ...object })), reels, frame];
+    case 'one-pass': return [split, reels];
+    case 'step-by-step': return [...words.objects.map(prompt => ({ ...removal, prompt })), reels, frame];
   }
-  return [...words.objects.map((prompt): StageRequest => ({ stage: 'objects', kind: 'removeForeground', source: 'bare', prompt })), reels];
 }
 
-/** The stage after `done` finished ones, or undefined when the layers can be assembled. */
-export function nextStage(method: SplitMethod, words: StageWords, done: number, separated: boolean): StageRequest | undefined {
-  const stages = opening(method, words);
-  if (done === stages.length && method !== 'one-pass' && !separated) {
-    return { stage: 'frame', kind: 'removeFrame', source: 'bare', prompt: words.frame };
-  }
-  return stages[done];
+/** What is left to do after the first of the planned stages gave `state`. Nothing means that the layers can be assembled. */
+export function stagesLeft([finished, ...later]: readonly StageRequest[], { split }: SplitState) {
+  const filled = finished?.stage === 'split' ? filledSides(split.foreground) : [];
+  return later.filter(({ stage, side }) => stage === 'frame' ? !split.frame : !side || !filled.includes(side));
 }
 
-export function stageCount(method: SplitMethod, words: StageWords) {
-  return opening(method, words).length + (method === 'one-pass' ? 0 : 1);
+/**
+ * What to do instead when no reel area was found, or nothing. The clean picture goes first,
+ * because an object over the opening would leave a gap in the reels behind it.
+ */
+export function withoutReels([refused, ...later]: readonly StageRequest[], cleaned: boolean): StageRequest[] | undefined {
+  return cleaned && refused?.stage === 'reels' && refused.source === 'bare' ? [{ ...refused, source: 'before' }, ...later] : undefined;
 }
 
 export function startState(concept: Rgba, size: Dimensions): SplitState {
@@ -65,13 +67,22 @@ export async function fitConcept(concept: Rgba, size: Dimensions, { width, heigh
     .resize({ width, height, fit: 'fill', kernel: 'lanczos3' }).ensureAlpha().raw().toBuffer());
 }
 
-export function splitState(split: Split, concept: Rgba, size: Dimensions): SplitState {
-  return { split, bare: withoutForeground({ concept: picture(size, concept), ...split }) };
+export function splitState(split: Split, concept: Rgba, size: Dimensions, keepCopies = false): SplitState {
+  const bareOf = (layers: Split) => withoutForeground({ concept: picture(size, concept), ...layers });
+  const bare = bareOf(split);
+  const foreground = keepCopies ? split.foreground : dropCopies(concept, size, split.foreground, bare);
+  if (foreground === split.foreground) return { split, bare };
+  const own = { ...split, foreground };
+  return { split: own, bare: bareOf(own) };
 }
 
-/** The state after one stage. `pictures` are the model's, in the order its workflow saves them. */
-export async function applyStage(state: SplitState, stage: SplitStage, concept: Rgba, size: Dimensions,
-  pictures: readonly Picture[]): Promise<SplitState> {
+/**
+ * The state after one stage. `pictures` are the model's, in the order its workflow
+ * saves them. `older` is for a build that began before the split's pieces were sorted:
+ * it keeps copies, and scenery that the model put in front of the reels.
+ */
+export async function applyStage(state: SplitState, { stage, side }: Pick<StageRequest, 'stage' | 'side'>, concept: Rgba, size: Dimensions,
+  pictures: readonly Picture[], older = false): Promise<SplitState> {
   const [first] = pictures;
   if (!first) throw new RangeError('Expected a picture from the ' + stage + ' stage');
   const { bare, split } = state;
@@ -80,18 +91,23 @@ export async function applyStage(state: SplitState, stage: SplitStage, concept: 
       const { width, height } = first;
       const { split: assigned } = assignLayers(pictures.map(({ pixels }) => pixels), { width, height },
         await fitConcept(concept, size, { width, height }));
-      return splitState(assigned, concept, size);
+      return splitState(assigned, concept, size, older);
     }
     case 'objects': {
-      if (!state.gone) throw new RangeError('Expected the areas removed before');
+      if (!state.gone) {
+        if (!side) throw new RangeError('Expected the side of the object');
+        const left = removeLeftover(size, split, concept, first.pixels, side);
+        return left === split ? state : { ...splitState(left, concept, size, true), before: state.before ?? bare };
+      }
       const next = applyRemoval(concept, size, { bare, foreground: state.gone }, first.pixels);
       return { bare: next.bare, gone: next.foreground,
         split: { foreground: next.coverage, background: picture(size, next.bare) } };
     }
     case 'reels': {
       const reel = first.pixels.filter((_, i) => i % 4 === 0);
-      return { ...state, reel, split: split.frame
-        ? { ...split, carriesPanel: carriesPanel(picture(size, concept), split, reel) } : split };
+      const clear = older || state.gone ? split : clearOpening(split, concept, size, reel, state.before && { before: state.before, after: bare });
+      return { ...state, ...(clear !== split && splitState(clear, concept, size, true)), before: undefined, reel, split: clear.frame
+        ? { ...clear, carriesPanel: carriesPanel(picture(size, concept), clear, reel) } : clear };
     }
     case 'frame': {
       if (!state.reel) throw new RangeError('Expected the reel area before the frame');

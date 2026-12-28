@@ -21,7 +21,7 @@ Two things in the study did not work for its first user. The owner could not fin
 
 ## Decisions
 
-The foundation plan's 23 decisions hold here. This plan calls them "foundation Decision 7" and so on.
+The foundation plan's 24 decisions hold here. This plan calls them "foundation Decision 7" and so on.
 
 1. The planner and every builder must have the approved mockups, know about them, and know that they follow them. *"Just want to make sure it's imperative that the planner and future builder have access to our mockups. And know abotu them and that they know they should follow them. We've had issues with this in the past."* (user, Dec 26, 2026)
 2. A large mockup file does not have to be in the repository, but it must be on the machine where the work happens, and be named by its path. *"I don't mind if it doesn't get committed to the plan if it's very high in filesize, but I want to make sure they are available and referenced locally when planning + building"* (user, Dec 26, 2026)
@@ -206,7 +206,7 @@ The slice covers:
 
 - **Status:** authorized on Dec 26, 2026
 - **Merge:** after testing
-- **Depends on:** Slice 2, Slice 3, animatica-foundation/5, animatica-foundation/7
+- **Depends on:** Slice 2, Slice 3, animatica-foundation/5, shared-scene-format/2
 - **Touches:** `apps/animatica/**`, `libs/animatica/document/**`
 
 Mockup: [`docs/plans/mockups/animatica-studio/4.html`](mockups/animatica-studio/4.html), revision 4. States: `#A`. Widths: 1440 × 900 and 390 × 844. It shows the scene, the list on the left with All and Still, the marks for animated and still, "What moves" in the panel, and play and pause.
@@ -573,7 +573,7 @@ Mockup: `docs/plans/mockups/animatica-studio/17.html`, revision 5, which **does 
 
 The slice covers:
 
-- Noticing the change from `fitted`. Refitting by itself only within the limit that animatica-foundation Slice 11 set, and saying that it did.
+- Noticing the change from `fitted`, which has an entry for each picture that an animation was made for. So the normal picture, the upright one and the one of a bonus look are each compared and accepted alone. Refitting by itself only within the limit that animatica-foundation Slice 11 set, and saying that it did.
 - A flag that says what to do, with the same path from the flag, the row and the picture.
 - Every clip on the previous and the new picture, in step, with those that differ most first.
 - Accepting, or keeping the previous one. Keeping is recorded in `kept`, is shown until it is decided, never changes Scenaria's picture, and asks again when the picture changes once more. Both can be undone.
@@ -610,8 +610,8 @@ After the approval, the same pull request commits the page as `18a.html`, writes
 
 - **Status:** authorized on Dec 26, 2026
 - **Merge:** after testing
-- **Depends on:** animatica-foundation/7a, concept-layers/8a
-- **Gates:** the owner agrees on a maintenance window for the new table
+- **Depends on:** animatica-foundation/7a, concept-layers/8a, shared-scene-format/4
+- **Gates:** the owner agrees on a maintenance window for the new table, and everything that reads stored scenes runs the [release that the scene format names](shared-scene-format.md#compatibility-and-rollback)
 - **Risk:** security, data, shared protocol
 - **Touches:** `apps/scenaria/api/**`, `apps/scenaria/studio/**`, `libs/scenaria/migrations/**`, `apps/scenaria/hosted/**`, `apps/scenaria/tests/**`, `libs/scenaria/scene/**`, `libs/scenaria/revisions/**`, `libs/scenaria/artwork/**`, `libs/scenaria/contracts/**`
 
@@ -625,12 +625,12 @@ The slice covers:
 - **A table for motion documents,** compressed, one row for each project and checksum. A scene, a saved command and an undo hold only the checksum. So a layout edit costs nothing extra, and 500 saves of a scene with ten characters add about 15 MB.
 - **History.** Each save is one entry of a new kind, with an undo. A layout edit in between does not block a save or its undo. A change to an animated picture does. Restoring a version now brings back its animations too. Layers that are locked can still get animations, because their artwork does not change.
 - **Pictures that belong to no element,** such as a packed sheet of cut parts, the area painted in behind a cut, or a frames sheet. They are stored as PNG or WebP with a record of where they came from. Backup and recovery check them, and check that every motion document matches its checksum.
-- **Replacing a prop's or symbol's picture,** with the picture it expects. Scenaria makes the shadow, the glow and the records, as it does for its own. A layer's picture is refused.
+- **Replacing a prop's or symbol's picture,** with the picture it expects. Scenaria makes the shadow, the glow and the records, as it does for its own. A layer's picture is refused. So is a piece whose other pictures or own shadow would no longer match, for which [the shared scene format](shared-scene-format.md#slice-4-scenaria-keeps-the-new-parts) has the rule.
 - **Closed in the hosted app.** Each new write is left off its list of allowed writes, and a test proves that it is refused there.
 
 **Not in a mockup:** the words for the new entry in Scenaria's History. Show them to the owner in the local preview. Nothing else in the editor changes.
 
-**Verify** Tests cover another account's scene, a forged origin, a lost answer that is sent again, two editors on one scene, a save over the limit, a picture of another project, an undo across layout edits, a split that swaps every layer, and a restore to before and after an animation. Backup and restore verify such a project. One scene with ten made-up characters gets 500 layout edits and 500 saves of its animations, and the motion documents add less than 20 MB to the database. The owner opens and edits an existing scene in a local preview. The upgrade is rehearsed on a copy made from test data. The pull request states which release a rollback must not pass. An older release cannot read the new history entries, so there is a second limit beside the one in animatica-foundation Slice 6.
+**Verify** Tests cover another account's scene, a forged origin, a lost answer that is sent again, two editors on one scene, a save over the limit, a picture of another project, an undo across layout edits, a split that swaps every layer, and a restore to before and after an animation. Backup and restore verify such a project. One scene with ten made-up characters gets 500 layout edits and 500 saves of its animations, and the motion documents add less than 20 MB to the database. The owner opens and edits an existing scene in a local preview. The upgrade is rehearsed on a copy made from test data. The pull request states which release a rollback must not pass. An older release cannot read the new history entries, so there is a second limit beside the one in [the shared scene format](shared-scene-format.md#compatibility-and-rollback).
 
 ### Slice 18a: Work on Scenaria's own scenes
 
@@ -680,7 +680,7 @@ Mockup: `docs/plans/mockups/animatica-studio/19.html`, revision 5, which **does 
 
 The slice covers:
 
-- The notice on the element, from the ids in `fitted` alone. It is different for "not looked at yet" and "previous one kept".
+- The notice on the element, from the ids in `fitted` alone. It names the layout or look when only that picture waits. It is different for "not looked at yet" and "previous one kept".
 - A link to the comparison in Animatica. It appears only when a local Scenaria was started with Animatica's address. The link names the scene and the element, and Animatica opens the comparison from it.
 
 **Not in the mockup:** nothing known. The rest of Scenaria's editor stays as it is.
@@ -744,5 +744,5 @@ Every handoff and every brief to a builder or a reviewer says all of this:
 - **Slice 1's approval takes time.** Only Slices 14 to 17 and 19 wait for it.
 - **The mockup was looked at mostly at 1440 wide.** At 390, only its scene, cut and artwork states were checked by eye. When another state looks wrong there, the builder reports it before building it.
 - **The mockup's character is a simple drawing.** Generated art is harder to cut and to judge. Slices 14 to 17 are tested with the trial's characters too.
-- **A Scenaria scene made of layers has no separate characters.** Cutting and redrawing work on props and symbols only. The foundation plan [asks the owner](animatica-foundation.md#for-the-owner-to-settle) how to go on.
+- **A Scenaria scene made of layers has no separate characters.** Cutting and redrawing work on props and symbols only. New scenes are planned with separate pieces ([the shared scene format](shared-scene-format.md)), and a scene of layers stays as it is.
 - **Two programs write one scene.** Every write names what it was made from, and a write that does not match is refused.

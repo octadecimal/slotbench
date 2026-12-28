@@ -17,6 +17,11 @@ older verified dev release and enable `allow_older`. The archive and provenance
 must still be available. Verify the SHA at `https://emotiona.app/api/health`
 after the run succeeds.
 
+[Animatica and Mechanaria](../../libs/shared/hosted-app/README.md) use the same
+SSH-only `tag:ci` grant with a separate OIDC identity, key and environment.
+Their deployment switch is `SLOTBENCH_APPS_DEPLOY_ENABLED`. The setup below
+applies to Emotiona.
+
 ## Owner setup
 
 Do these once, in this order. Nothing here goes into Git. The tailnet policy

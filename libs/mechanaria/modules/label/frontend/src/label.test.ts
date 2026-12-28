@@ -19,7 +19,12 @@ function open(
 ) {
   const clock = createStandInClock();
   const stage = createStandInStage(clock.system, {
-    table: { elements: { readout: box, over: box, plate: box } },
+    table: {
+      elements: { readout: box, over: box, plate: box },
+      portrait: {
+        elements: { readout: box, over: box, plate: { ...box, width: 100 } },
+      },
+    },
   });
   const reported: string[] = [];
   const game = {
@@ -68,6 +73,22 @@ function open(
     set,
     reported,
     snap: () => graph.snap(),
+    turn: stage.turn.bind(stage),
+    looks: () =>
+      ["over", "plate"].map((element) => {
+        const [text] = stage.attached(
+          stage.system.element({ scene: "table", element }),
+        );
+        return text && "look" in text
+          ? { size: text.look.size, color: text.look.color }
+          : undefined;
+      }),
+    /** Where the value has to fit, from the middle of its plate. */
+    room: () => {
+      const plate = stage.system.element({ scene: "table", element: "plate" });
+      const [value] = stage.attached(plate);
+      return value && "look" in value ? value.look.within : undefined;
+    },
     /** The word and the value, with the spaces of a language as plain ones. */
     shown: () =>
       ["over", "plate"].map((element) =>
@@ -97,6 +118,14 @@ it("equals its sample", () => {
 });
 
 describe("words and money", () => {
+  it("uses the configured size and color for both lines", () => {
+    const look = { size: 36, color: "#ffeebb" };
+    expect(open({ ...balance, ...look }).looks()).toEqual([look, look]);
+    expect(open(balance).looks()).toEqual([
+      { size: 24, color: "#a9c6c0" },
+      { size: 34, color: "#ffffff" },
+    ]);
+  });
   it.each([
     ["en", "USD", ["Balance", "$1,234.56"]],
     ["en", "EUR", ["Balance", "€1,234.56"]],
@@ -123,6 +152,13 @@ describe("words and money", () => {
     snap();
     snap();
     expect(shown()).toEqual(["Guthaben", "0,05 €"]);
+  });
+
+  it("fit the box of the current layout, with a margin at each side", () => {
+    const { room, turn } = open(balance, session("en", "USD"));
+    expect(room()).toEqual({ x: -88, y: -20, width: 176, height: 40 });
+    turn(true);
+    expect(room()).toEqual({ x: -38, y: -20, width: 76, height: 40 });
   });
 
   it("are not there before the session starts", () => {

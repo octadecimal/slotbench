@@ -79,7 +79,14 @@ test('sign-in page places the form beside the carousel and stacks them on narrow
   expect(await box(page, '.sign-in-top')).toMatchObject({ height: 52 });
   expect(panel).toMatchObject({ x: 14, y: 66, width: 362 });
   expect(feature).toMatchObject({ x: 14, width: 362 });
-  await expect(page.locator('.sign-in-backdrop')).toBeHidden();
+  // The dusk scenery runs along the bottom, with its sun in view below the carousel.
+  const backdrop = await box(page, '.sign-in-backdrop');
+  const sun = await box(page, '.sign-in-backdrop circle');
+  expect(backdrop).toMatchObject({ x: 0, width: 390, height: 160 });
+  expect(backdrop.y + backdrop.height).toBeCloseTo(await page.evaluate(() => document.documentElement.scrollHeight), 0);
+  expect(sun.x).toBeGreaterThan(0);
+  expect(sun.x + sun.width).toBeLessThan(390);
+  expect(sun.y + sun.height / 2).toBeGreaterThan(feature.y + feature.height);
   expect((await tab(page, 0).boundingBox())!.height).toBe(44);
 });
 
@@ -89,6 +96,36 @@ test('sign-in page names the product and closes with the copyright line', async 
   await expect(page.getByRole('link', { name: 'Scenaria Home' })).toBeVisible();
   await expect(page.getByRole('contentinfo')).toHaveText('© 2026 Dylan Heyes');
   await expect(page.getByText('Open your projects or start a new scene.')).toBeVisible();
+});
+
+test('carousel rows keep their text on one line and apart in the shipped typeface', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open(page);
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  expect(await page.evaluate(() => [...document.fonts].some(font =>
+    font.family.includes('Inter') && font.status === 'loaded'))).toBe(true);
+  for (const width of [390, 768, 961, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const [index, slide] of slides.entries()) {
+      await tab(page, index).click();
+      const faults = await page.locator('.car-slide.on :is(.scn-field, .scn-layers li, .scn-button, .scn-pill)')
+        .evaluateAll(rows => rows.filter(row => row.checkVisibility()).flatMap(row => {
+          const box = row.getBoundingClientRect();
+          const parts = [...row.childNodes].flatMap(node => {
+            if (!node.textContent?.trim()) return [];
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            return [range.getBoundingClientRect()];
+          }).sort((a, b) => a.left - b.left);
+          const fits = parts.every((part, at) => part.height < 20 && part.left >= box.left && part.right <= box.right
+            && part.left - (parts[at - 1]?.right ?? -Infinity) >= 3);
+          return fits ? [] : [row.textContent];
+        }));
+      expect(faults, `${slide.tab} at ${width}px`).toEqual([]);
+      // Two layers and three measurements. Phones hide this column.
+      if (slide.tab === 'Arrange' && width > 640) await expect(page.locator('.car-slide.on .scn-field')).toHaveCount(5);
+    }
+  }
 });
 
 test('sign-in page never scrolls sideways and stays reachable on small screens', async ({ page }) => {
@@ -168,6 +205,38 @@ test('carousel advances every 5.2 seconds, wraps and replays each scene without 
   expect(await first.evaluate(scene => scene.isConnected)).toBe(false);
   await page.clock.runFor(cycle);
   await expectSlide(page, 1);
+});
+
+test('carousel keeps the outgoing scene playing through the fade and replays it on return', async ({ page }) => {
+  await open(page);
+  const layers = page.locator('.car-slide[data-slide="2"]');
+  const arrange = page.locator('.car-slide[data-slide="3"]');
+  const idle = await arrange.locator(':scope > *').elementHandle();
+  await tab(page, 2).click();
+  await expect(layers).toHaveCSS('opacity', '1');
+  const sway = await layers.locator('.scn-sway').elementHandle();
+  const animations = () => sway.evaluate(node => node.getAnimations().map(animation => animation.playState));
+  expect(await animations()).toEqual(['running']);
+
+  await tab(page, 3).click();
+  expect(await sway.evaluate(node => node.isConnected)).toBe(true);
+  expect(await animations()).toEqual(['running']);
+  expect(await idle.evaluate(node => node.isConnected)).toBe(false);
+  // Once the fade ends, a still copy waits for the slide's next turn.
+  await expect.poll(() => sway.evaluate(node => node.isConnected)).toBe(false);
+  const waiting = await layers.locator('.scn-sway').elementHandle();
+  expect(await waiting.evaluate(node => node.getAnimations().length)).toBe(0);
+
+  await tab(page, 2).click();
+  expect(await waiting.evaluate(node => node.isConnected)).toBe(false);
+  expect(await layers.locator('.scn-sway').evaluate(node => node.getAnimations().length)).toBe(1);
+  await expectSlide(page, 2);
+  await expect(layers).toHaveCSS('opacity', '1');
+
+  await tab(page, 3).click();
+  await tab(page, 4).click();
+  expect(await layers.evaluate(node => getComputedStyle(node).opacity)).toBe('0');
+  await expectSlide(page, 4);
 });
 
 test('carousel pause stops playback until the visitor plays it again', async ({ page }) => {

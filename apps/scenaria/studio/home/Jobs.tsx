@@ -1,8 +1,9 @@
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import type { ChatMessage, JobControl, JobSnapshot, JobView } from '../../../../libs/scenaria/contracts/index.ts';
-import { Button } from '../../../../libs/scenaria/ui/index.tsx';
+import { Button, ErrorState } from '../../../../libs/scenaria/ui/index.tsx';
 import { denied } from './http.ts';
 import type { jobClient } from '../../../../libs/scenaria/job-client/index.ts';
+import { repairLayerText, splitMethodText } from '../../../../libs/scenaria/splits/saved.ts';
 import { groupComparisonPrompts } from '../../../../libs/scenaria/job-client/index.ts';
 
 type Client = ReturnType<typeof jobClient>;
@@ -10,10 +11,12 @@ type Client = ReturnType<typeof jobClient>;
 export function messageText(message: ChatMessage) {
   switch (message.kind) {
     case 'prompt': return message.prompt;
-    case 'action': return ({
+    case 'action': return message.action.kind === 'splitAgain' ? `Split again with ${splitMethodText[message.action.method].name}`
+      : message.action.kind === 'repairSplit' ? `${message.action.fill ? 'Local fill' : 'New edge'} requested for the ${repairLayerText[message.action.layer]}` : ({
       cancel: 'Cancellation requested', pause: 'Pause requested', resume: 'Resume requested',
       retry: 'Retry requested', dismiss: 'Interruption dismissed', build: 'Build approved',
       refine: 'Refinement requested', retryElement: 'Element retry requested', select: 'Candidate selected',
+      step: 'Step requested', pickTry: 'Try picked',
     })[message.action.kind];
     default: return message.text;
   }
@@ -101,8 +104,8 @@ export function EarlierMessages({ reader, fallback }: {
       if (control && document.activeElement === control) fallback?.()?.focus({ preventScroll: true });
     };
   }, [fallback]);
-  return reader.history.before ? <button type="button" className="ember-button" ref={button} aria-disabled={reader.loadingEarlier}
-    aria-busy={reader.loadingEarlier} onClick={() => { void reader.earlier(); }}>Earlier messages</button> : null;
+  return reader.history.before ? <Button ref={button} aria-disabled={reader.loadingEarlier}
+    aria-busy={reader.loadingEarlier} onClick={() => { void reader.earlier(); }}>Earlier messages</Button> : null;
 }
 
 export function HistoryControls({ reader, hideEarlier = false, earlierFallback }: {
@@ -111,9 +114,7 @@ export function HistoryControls({ reader, hideEarlier = false, earlierFallback }
   return <>
     {!hideEarlier && reader.history.before && <EarlierMessages reader={reader} fallback={earlierFallback} />}
     {reader.earlierFailed && <p role="alert">Could not load earlier messages. Try Earlier messages again.</p>}
-    {reader.failed && <p role="alert">Could not load new messages.
-      <Button onClick={reader.retry}>Retry Chat</Button>
-    </p>}
+    {reader.failed && <ErrorState title="Could not load new messages." onRetry={reader.retry} retryLabel="Retry Chat" />}
   </>;
 }
 
@@ -137,9 +138,12 @@ export function Chat({ snapshot, client, expire, renderIssue }: {
 
 export const GenerationReady = createContext(true);
 
-export function JobStatus({ job, busy, control, production, conceptProgress }: {
+export function JobStatus({ job, busy, control, production, conceptProgress, stage, allowRestart = true }: {
   production?: boolean;
+  /** What a running job is doing, where no other place says it. */
+  stage?: string | undefined;
   conceptProgress?: { steps?: { step: number; total: number } | undefined } | undefined;
+  allowRestart?: boolean;
   job: JobView; busy: boolean; control: (job: JobView, command: JobControl) => void;
 }) {
   const canGenerate = useContext(GenerationReady);
@@ -151,21 +155,22 @@ export function JobStatus({ job, busy, control, production, conceptProgress }: {
     : state === 'queued' ? 'Pending' : state[0]!.toUpperCase() + state.slice(1);
   return <div className="job">
     <strong><span role="status">{label}</span>{steps && ` · Step ${steps.step} of ${steps.total}`}</strong>
+    {active && stage && <p>{stage}</p>}
     {active && <><progress aria-label={concept ? 'Concept generation progress' : 'Job progress'}
       value={concept ? steps?.step : job.progress} max={steps?.total ?? 1} />
       <div className="cr-row">
         <Button disabled={busy} onClick={() => control(job, { kind: 'cancel' })}>Cancel job</Button>
         {production && state !== 'paused' && <Button disabled={busy || job.pauseRequested}
           onClick={() => control(job, { kind: 'pause' })}>{job.pauseRequested ? 'Pausing…' : 'Pause'}</Button>}
-        {state === 'paused' && <Button disabled={busy} onClick={() => control(job, { kind: 'resume' })}>Resume</Button>}
+        {allowRestart && state === 'paused' && <Button disabled={busy} onClick={() => control(job, { kind: 'resume' })}>Resume</Button>}
       </div></>}
     {state === 'interrupted' && <>
       <p role="alert">{warning}</p>
       <div className="cr-row">
-        <Button disabled={!canGenerate || !warning || busy} onClick={() => control(job, { kind: 'retry', attempt, acknowledged: true })}>
+        {allowRestart && <Button wrap disabled={!canGenerate || !warning || busy} onClick={() => control(job, { kind: 'retry', attempt, acknowledged: true })}>
           Retry anyway
-        </Button>
-        <Button disabled={busy} onClick={() => control(job, { kind: 'dismiss', attempt })}>Dismiss</Button>
+        </Button>}
+        <Button wrap disabled={busy} onClick={() => control(job, { kind: 'dismiss', attempt })}>Dismiss</Button>
       </div>
     </>}
   </div>;

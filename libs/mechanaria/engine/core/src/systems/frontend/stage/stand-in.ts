@@ -7,6 +7,7 @@ import type {
   Shape,
   StageElement,
   StagePart,
+  SymbolNode,
   TextLook,
   TextNode,
 } from "./contract.ts";
@@ -19,22 +20,32 @@ export type StandInElement = Box & { readonly visible?: boolean };
 
 export interface StandInScene {
   readonly elements: Readonly<Record<string, StandInElement>>;
+  readonly looks?: readonly string[];
+  /** Upright places for the same elements. The opening moves and scales with its element. */
+  readonly portrait?: Pick<StandInScene, "elements">;
   readonly reels?: {
     /** The element that is the reel area. */
     readonly element: string;
     readonly opening: Box;
     readonly columns: number;
     readonly rows: number;
+    readonly symbols?: readonly string[];
+    readonly rest?: readonly (readonly string[])[];
   };
 }
 
-/** A text node or a drawing node, as it is now. */
+/** A text node, a drawing node, or a symbol node, as it is now. */
 export type Attached =
   | { readonly look: TextLook; readonly text: string }
-  | { readonly shapes: readonly Shape[] };
+  | { readonly shapes: readonly Shape[] }
+  | {
+      readonly center: { readonly x: number; readonly y: number };
+      readonly symbol: string | undefined;
+    };
 
 /** A stage for tests, which draws nothing and remembers everything. */
 export interface StandInStage extends StageRun {
+  turn(upright: boolean): void;
   /** What code has attached to an element or a reel, from back to front. */
   attached(part: StagePart): readonly Attached[];
 }
@@ -56,32 +67,79 @@ export function createStandInStage(
       ),
     ]),
   );
+  const turns = Object.entries(scenes).flatMap(
+    ([id, { elements, reels, portrait }]) => {
+      if (!portrait) return [];
+      const uprightReels = reels && {
+        ...reels,
+        opening: moveWith(
+          reels.opening,
+          elements[reels.element],
+          portrait.elements[reels.element],
+        ),
+      };
+      return [...(built.get(id) ?? [])].map(([name, part]) => {
+        const upright = portrait.elements[name];
+        if (!upright) throw new Error(`"${name}" has no upright place.`);
+        const landscape = measure(elements[name]!, reels);
+        const next = measure(upright, uprightReels);
+        return { part, landscape, next };
+      });
+    },
+  );
+  let upright = false;
   return {
     ...runStage({
       element: elementFinder(built),
       clock,
       scenes: Object.keys(scenes),
+      looks: new Map(
+        Object.entries(scenes).map(([id, { looks }]) => [id, new Set(looks)]),
+      ),
       onStage,
       arrange() {},
     }),
+    turn(next) {
+      if (upright === next) return;
+      upright = next;
+      for (const { part, landscape, next } of turns) {
+        part.place(upright ? next : landscape);
+      }
+      for (const { part } of turns) part.layoutChanged();
+    },
     attached(part) {
       if (!(part instanceof RecordedPart)) {
         throw new Error("It is not a part of this stage.");
       }
-      return [...part.attached.values()];
+      return [...part.attached.values()].map((entry) => {
+        if (!("look" in entry) || typeof entry.look.within !== "function")
+          return entry;
+        return {
+          ...entry,
+          look: { ...entry.look, within: entry.look.within(part.rest) },
+        };
+      });
     },
   };
 }
 
 class RecordedPart implements StagePart {
-  readonly rest: Box;
+  rest: Box;
   readonly attached = new Map<object, Attached>();
-  readonly visibleAtRest: boolean;
+  visibleAtRest: boolean;
+  #visibility: "trigger" | "module" | undefined;
+  readonly #listeners = new Set<() => void>();
+  readonly #symbols: ReadonlySet<string>;
   pose: Pose;
 
-  constructor(rest: Box, visible = true) {
+  constructor(
+    rest: Box,
+    visible = true,
+    symbols: ReadonlySet<string> = new Set(),
+  ) {
     this.rest = rest;
     this.visibleAtRest = visible;
+    this.#symbols = symbols;
     this.pose = { x: 0, y: 0, opacity: 1, visible };
   }
   move(x: number, y: number) {
@@ -90,8 +148,29 @@ class RecordedPart implements StagePart {
   fade(opacity: number) {
     this.pose = { ...this.pose, opacity };
   }
-  show(visible: boolean) {
+  onLayout(listener: () => void) {
+    this.#listeners.add(listener);
+    return () => void this.#listeners.delete(listener);
+  }
+  layoutChanged() {
+    // A copy, so that a listener that leaves and joins again is not told forever.
+    for (const listener of [...this.#listeners]) {
+      if (this.#listeners.has(listener)) listener();
+    }
+  }
+  show(visible: boolean, byTrigger = false) {
+    this.#visibility = byTrigger ? "trigger" : "module";
     this.pose = { ...this.pose, visible };
+  }
+  resetVisibility() {
+    if (this.#visibility !== "trigger") return;
+    this.#visibility = undefined;
+    this.pose = { ...this.pose, visible: this.visibleAtRest };
+  }
+  setRest(rest: Box, visible: boolean) {
+    this.rest = rest;
+    this.visibleAtRest = visible;
+    if (!this.#visibility) this.pose = { ...this.pose, visible };
   }
   attachText(look: TextLook): TextNode {
     const { set, remove } = this.#attach("text", { look, text: "" });
@@ -101,7 +180,22 @@ class RecordedPart implements StagePart {
     const { set, remove } = this.#attach("drawing", { shapes: [] });
     return { draw: (shapes) => set({ shapes }), remove };
   }
-  #attach(what: "text" | "drawing", start: Attached) {
+  attachSymbol(center: { readonly x: number; readonly y: number }): SymbolNode {
+    const { set, remove } = this.#attach("symbol", {
+      center,
+      symbol: undefined,
+    });
+    return {
+      show: (symbol) => {
+        if (symbol !== undefined && !this.#symbols.has(symbol)) {
+          throw new Error(`The scene has no picture for symbol "${symbol}".`);
+        }
+        set({ center, symbol });
+      },
+      remove,
+    };
+  }
+  #attach(what: "text" | "drawing" | "symbol", start: Attached) {
     const node = {};
     this.attached.set(node, start);
     return {
@@ -115,23 +209,67 @@ class RecordedPart implements StagePart {
 }
 
 class RecordedElement extends RecordedPart implements StageElement {
-  readonly grid: ReelGrid;
+  grid: ReelGrid;
   readonly #name: string;
   readonly #reels: readonly RecordedPart[];
 
   constructor(
     name: string,
-    { x, y, width, height, visible }: StandInElement,
+    element: StandInElement,
     reels: StandInScene["reels"],
   ) {
-    super({ x: -width / 2, y: -height / 2, width, height }, visible);
+    const { rest, grid, visible } = measure(element, reels);
+    super(rest, visible, grid.symbols);
     this.#name = name;
-    const { opening, columns, rows } = reels ?? {
-      opening: { x: 0, y: 0, width: 0, height: 0 },
-      columns: 0,
-      rows: 0,
-    };
-    this.grid = reelGrid(
+    this.grid = grid;
+    this.#reels =
+      reels?.element === name
+        ? reelBoxes(this.grid).map(
+            (box) => new RecordedPart(box, true, grid.symbols),
+          )
+        : [];
+  }
+  place({ rest, grid, visible }: ReturnType<typeof measure>) {
+    if (!this.#reels.length) this.grid = grid;
+    this.setRest(this.#reels.length ? this.rest : rest, visible);
+  }
+  override layoutChanged() {
+    super.layoutChanged();
+    for (const reel of this.#reels) reel.layoutChanged();
+  }
+  reel(column: number) {
+    return reelOf(this.#name, this.#reels, column);
+  }
+}
+
+/** Where a box is after the element that it lies on went from one place to another. */
+function moveWith(box: Box, from?: Box, to?: Box): Box {
+  if (!from || !to) return box;
+  const across = to.width / from.width;
+  const down = to.height / from.height;
+  return {
+    x: to.x + (box.x - from.x) * across,
+    y: to.y + (box.y - from.y) * down,
+    width: box.width * across,
+    height: box.height * down,
+  };
+}
+
+function measure(
+  { x, y, width, height, visible = true }: StandInElement,
+  reels: StandInScene["reels"],
+) {
+  const { opening, columns, rows, symbols, rest } = reels ?? {
+    opening: { x: 0, y: 0, width: 0, height: 0 },
+    columns: 0,
+    rows: 0,
+    symbols: undefined,
+    rest: undefined,
+  };
+  return {
+    visible,
+    rest: { x: -width / 2, y: -height / 2, width, height },
+    grid: reelGrid(
       {
         ...opening,
         x: opening.x - x - width / 2,
@@ -139,13 +277,8 @@ class RecordedElement extends RecordedPart implements StageElement {
       },
       columns,
       rows,
-    );
-    this.#reels =
-      reels?.element === name
-        ? reelBoxes(this.grid).map((box) => new RecordedPart(box))
-        : [];
-  }
-  reel(column: number) {
-    return reelOf(this.#name, this.#reels, column);
-  }
+      new Set(symbols),
+      rest,
+    ),
+  };
 }

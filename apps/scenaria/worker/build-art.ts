@@ -7,7 +7,7 @@ import {
   BuiltScene, type ApprovedBreakdown, type CropTransform, type Dimensions, type Element, type OperationResult,
   type Placement, type Region, type VariantRef,
 } from '../../../libs/scenaria/contracts/index.ts';
-import { composite, drawScene, propPivot } from '../../../libs/scenaria/scene/index.ts';
+import { composite, drawScene, propPivot, type DrawSceneOptions } from '../../../libs/scenaria/scene/index.ts';
 import type { Job } from '../../../libs/scenaria/queue/index.ts';
 
 type Store = ReturnType<typeof artworkStore>;
@@ -24,23 +24,28 @@ export function subjects(plan: ApprovedBreakdown) {
     .sort((a, b) => order[a.kind] - order[b.kind]);
 }
 
-export async function readImage(store: Store, project: string, id: string): Promise<Image> {
+export async function readImage(store: Pick<Store, 'read'>, project: string, id: string): Promise<Image> {
   const { width, height, bytes } = await store.read(project, id);
   const rgba = await sharp(bytes).toColourspace('srgb').ensureAlpha().raw().toBuffer();
   return { dimensions: { width, height }, rgba };
 }
 
 /** The assembled scene. `offset` moves the reels down by that many cells. */
-export async function renderBuild(store: Store, scene: BuiltScene, offset = 0): Promise<Image> {
-  const { sprites } = drawScene(scene, offset);
-  const dimensions = scene.layouts.landscape.size;
+export async function renderBuild(store: Pick<Store, 'read'>, scene: BuiltScene, offset = 0, options?: DrawSceneOptions): Promise<Image> {
+  const { sprites, smooth } = drawScene(scene, offset, options);
+  const layoutName = options?.layout ?? 'landscape';
+  const dimensions = layoutName === 'portrait' ? scene.layouts.portrait!.size : scene.layouts.landscape.size;
   const images = new Map<string, Image['rgba']>();
-  for (const { kind, imageId, clip } of sprites) {
-    // Symbols are built in. Their reel mask is a saved picture.
-    const id = kind === 'reels' ? clip?.imageId : imageId;
-    if (id && !images.has(id)) images.set(id, (await readImage(store, scene.projectId, id)).rgba);
+  for (const { kind, stored, imageId, clip } of sprites) {
+    if (clip?.imageId && !images.has(clip.imageId)) {
+      images.set(clip.imageId, (await readImage(store, scene.projectId, clip.imageId)).rgba);
+    }
+    // Built-in shapes are generated; stored symbols, symbol shadows, and all other elements are read from the store.
+    if (kind !== 'lightEffect' && (kind !== 'reels' || stored) && !images.has(imageId)) {
+      images.set(imageId, (await readImage(store, scene.projectId, imageId)).rgba);
+    }
   }
-  return { dimensions, rgba: composite(dimensions, sprites, images) };
+  return { dimensions, rgba: composite(dimensions, sprites, images, smooth) };
 }
 
 function overlaps(a: Region, b: Region) {

@@ -28,20 +28,26 @@ export interface Pose {
  * is given to it is in its own coordinates, so what is attached moves with it.
  */
 export interface StagePart {
-  /** What it fills at rest. The size to fit things in. */
+  /** What it fills at rest, in the current layout. The size to fit things in. */
   readonly rest: Box;
+  /** Whether the current layout shows it at rest. */
+  readonly visibleAtRest: boolean;
   readonly pose: Pose;
+  /** Hears a turn after every part of the scene has its new rest. Returns how to leave. */
+  onLayout(listener: () => void): () => void;
   /** Moves it at once, to this far from rest. For a motion, call it on each frame. */
   move(x: number, y: number): void;
   fade(opacity: number): void;
+  /** Overrides the layout's visibility, through turns and snaps, until a trigger does. */
   show(visible: boolean): void;
   /** In front of its art and of what was attached before. */
   attachText(look: TextLook): TextNode;
   attachDrawing(): DrawingNode;
+  attachSymbol(center: { readonly x: number; readonly y: number }): SymbolNode;
 }
 
 export interface StageElement extends StagePart {
-  /** The reel area of its scene, in this element's coordinates. */
+  /** The reel area in this element's coordinates, in the current layout. */
   readonly grid: ReelGrid;
   /**
    * One reel of the reel area, from 0. Only the element that is the reel area has them.
@@ -57,6 +63,10 @@ export interface ReelGrid {
   readonly rows: number;
   /** The box of each cell: a list for each reel, from the top. */
   readonly cells: readonly (readonly Box[])[];
+  /** Which symbol ids the scene has a picture for. */
+  readonly symbols: ReadonlySet<string>;
+  /** The scene's grid at rest: a list for each reel, from the top. */
+  readonly rest: readonly (readonly string[])[];
 }
 
 export interface TextLook {
@@ -65,8 +75,8 @@ export interface TextLook {
   /** As in `#ffcc00`. */
   readonly color: string;
   readonly align?: "left" | "center" | "right";
-  /** What it must fit in. The rest box when there is none. */
-  readonly within?: Box;
+  /** What it must fit in. A function follows the rest box when it changes. */
+  readonly within?: Box | ((rest: Box) => Box);
 }
 
 /** Once it is removed, writing to it throws, and removing it again does nothing. */
@@ -79,6 +89,12 @@ export interface TextNode {
 export interface DrawingNode {
   /** Replaces what it showed. The first shape is at the back. */
   draw(shapes: readonly Shape[]): void;
+  remove(): void;
+}
+
+/** Once it is removed, showing a symbol throws, and removing it again does nothing. */
+export interface SymbolNode {
+  show(id: string | undefined): void;
   remove(): void;
 }
 
@@ -108,6 +124,7 @@ export interface Stage {
 }
 
 const scene = { scene: { type: "scene" } } as const;
+const look = { type: "text", optional: true } as const;
 const element = { element: { type: "element" } } as const;
 const position = {
   type: "number",
@@ -120,8 +137,9 @@ const ms = {
 } as const;
 
 /**
- * A snap returns to rest only what the triggers moved, faded, showed or hid. What a
- * module placed or attached stays, and so do the scenes on stage.
+ * A snap returns to rest only what the triggers moved, faded, showed or hid. It gives
+ * visibility decided by a trigger back to the layout. What a module placed or attached
+ * stays, and so do the scenes on stage.
  */
 export const stage: SystemContract<Stage> = {
   descriptor: systemDescriptorSchema.parse({
@@ -138,6 +156,12 @@ export const stage: SystemContract<Stage> = {
         about: "Moves a scene in front of others, or behind them.",
         with: { ...scene, position },
         finishes: "reordered",
+      },
+      setLook: {
+        about:
+          "Changes the scene's look at once. Omit the look to restore the normal one.",
+        with: { ...scene, look },
+        finishes: "lookSet",
       },
       move: {
         about: "Moves an element to a distance from its rest position.",
@@ -156,6 +180,9 @@ export const stage: SystemContract<Stage> = {
       sceneOn: { with: scene },
       sceneOff: { with: scene },
       reordered: { with: scene },
+      lookSet: {
+        with: { ...scene, look, problem: { type: "text", optional: true } },
+      },
       moved: { with: element },
       faded: { with: element },
       elementShown: { with: element },
@@ -164,6 +191,11 @@ export const stage: SystemContract<Stage> = {
     reads: {
       scenes: {
         about: "The ids of the scenes on stage, front first.",
+        gives: "data",
+      },
+      look: {
+        about: "The scene's current look, or null for normal.",
+        with: scene,
         gives: "data",
       },
     },

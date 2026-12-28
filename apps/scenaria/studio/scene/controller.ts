@@ -11,7 +11,7 @@ export type Session = {
   subscribe: (invalidate: (revisionId?: string) => void) => () => void;
 };
 
-type Pending = { change: Change; id: string; override: boolean };
+type Pending = { change: Change; id: string; override: boolean; inverse?: Change };
 type Confirm = (question: string) => boolean;
 
 function prepare(base: BuiltScene, item: Pending, confirm: Confirm) {
@@ -43,7 +43,7 @@ function replay(saved: BuiltScene, prediction: BuiltScene, queue: Pending[]) {
   const locks = new Map(saved.hierarchy.elements.map(e => [e.id, e.lock]));
   if (prediction.hierarchy.elements.some(e => locks.get(e.id) !== e.lock)) return;
   try {
-    const changes = changesBetween(saved, prediction, equal);
+    const changes = changesBetween(saved, prediction, equal, true, true);
     let next = saved;
     for (const item of queue) {
       if (changes.some(remote => !independent(saved, remote, item.change))) return;
@@ -95,10 +95,17 @@ export class SceneController {
   get editable() { return this.owner && !this.conflict && !this.candidate && this.active?.request.path !== '/restore'; }
   get ready() { return this.editable && !this.dirty && !this.offline && !this.refresh && !this.reading; }
   get pending() { return this.queue.map(item => item.change); }
-  get canUndo() { return !!this.stacks.undo.length && this.editable; }
+  private get pendingFrameShadow() {
+    return this.queue.some(item => this.writesFrameShadow(item.change));
+  }
+  private writesFrameShadow({ edit }: Change) {
+    return edit.type === 'SetLightShadows' && edit.pieces.some(piece =>
+      this.base.hierarchy.elements.some(e => e.id === piece.id && e.kind === 'frame'));
+  }
+  get canUndo() { return !!this.stacks.undo.length && this.editable && !this.pendingFrameShadow; }
   /** How many edits Undo would take back. */
   get edits() { return this.stacks.undo.length; }
-  get canRedo() { return !!this.stacks.redo.length && this.editable; }
+  get canRedo() { return !!this.stacks.redo.length && this.editable && !this.pendingFrameShadow; }
   snapshot = () => this.version;
   subscribe = (listen: () => void) => {
     this.listeners.add(listen);
@@ -154,9 +161,10 @@ export class SceneController {
   edit(change: Change, direction?: Stack): true | undefined {
     if (!this.editable) return;
     try {
-      const item = { change, id: crypto.randomUUID(), override: false };
+      const item: Pending = { change, id: crypto.randomUUID(), override: false };
       const result = prepare(this.scene, item, this.confirm);
       if (!result) return;
+      item.inverse = result.inverse;
       if (direction) this.stacks[direction].pop();
       else this.stacks.redo = [];
       this.stacks[direction === 'undo' ? 'redo' : 'undo'].push(result.inverse);
@@ -175,6 +183,7 @@ export class SceneController {
   }
 
   step(direction: Stack) {
+    if (direction === 'undo' ? !this.canUndo : !this.canRedo) return;
     const change = this.stacks[direction].at(-1);
     if (change) this.edit(change, direction);
   }
@@ -192,6 +201,44 @@ export class SceneController {
     this.candidate = send;
     this.emit();
     void this.drain();
+  }
+
+  /**
+   * Applies a change only to the version that was reviewed, never to a later one. Nothing if that version
+   * is gone or the artist keeps a lock. Otherwise whether the server took it, once `scene` shows the outcome.
+   */
+  applyReviewed(revision: string, change: Change): Promise<boolean> | undefined {
+    if (!this.ready || this.base.revisionId !== revision) return;
+    let prepared: ReturnType<typeof prepare>;
+    try {
+      prepared = prepare(this.base, { change, id: crypto.randomUUID(), override: false }, this.confirm);
+    } catch (error) {
+      this.error = error instanceof SceneConflict ? error.message : 'Check the values for this adjustment.';
+      this.emit();
+      return;
+    }
+    if (!prepared) return;
+    const { body, inverse } = prepared;
+    return new Promise(resolve => {
+      let taken: boolean | undefined;
+      const stop = this.subscribe(() => {
+        if (taken === undefined || this.candidate) return;
+        stop();
+        resolve(taken);
+      });
+      this.applyCandidate(revision, async () => {
+        try {
+          const scene = await this.session.api.save({ path: '/commands', body });
+          if (!scene) throw new Rejected('The scene could not be read. Check it and apply again.');
+          taken = true;
+          return { scene, inverse };
+        } catch (error) {
+          if (!(error instanceof Rejected)) throw error;
+          taken = false;
+          throw error.saved ? new Rejected('The scene changed, so nothing was applied. Check the latest version, then apply again.') : error;
+        }
+      });
+    });
   }
 
   private async selectCandidate(send: () => Promise<{ scene: BuiltScene; inverse: Change }>) {
@@ -252,7 +299,7 @@ export class SceneController {
         const result = prepare(next, item, this.confirm);
         if (!result) return;
         next = result.scene;
-        pending.push(item);
+        pending.push({ ...item, inverse: result.inverse });
         undo.push(result.inverse);
       }
     } catch {
@@ -282,11 +329,16 @@ export class SceneController {
     let save: Save;
     let saved: BuiltScene | undefined;
     let rebased = false;
+    let inverse: Change | undefined;
+    let frameWrite: boolean;
     try {
       save = this.active ??= this.nextSave();
       const request = save.request;
+      frameWrite = request.path === '/commands' && this.writesFrameShadow(request.body.command);
       saved = await this.session.api.save(request.path === '/commands'
-        ? { ...request, onRebase: () => { rebased = true; } } : request);
+        ? { ...request, onRebase: () => { rebased = true; },
+          ...(frameWrite && { onInverse: (value: Change) => { inverse = value; } }),
+        } : request);
     } catch (error) {
       if (!(error instanceof Rejected)) throw error;
       if (!this.owner || !this.mounted) return;
@@ -316,7 +368,13 @@ export class SceneController {
     if (save.request.path === '/history' && this.snapshotName.trim() === save.request.body.name) {
       this.snapshotName = '';
     }
-    if (save.request.path === '/commands') this.queue.shift();
+    if (save.request.path === '/commands') {
+      const previousInverse = this.queue.shift()?.inverse;
+      if (inverse && previousInverse) for (const stack of Object.values(this.stacks)) {
+        const index = stack.indexOf(previousInverse);
+        if (index !== -1) stack[index] = inverse;
+      }
+    }
     if (save.request.path === '/restore') {
       this.stacks = { undo: [], redo: [] };
       this.localActions++;
@@ -327,6 +385,11 @@ export class SceneController {
       if (!this.queue.length) this.scene = saved;
       else if (save.prediction && (rebased ||
         JSON.stringify({ ...saved, revisionId: save.prediction.revisionId }) !== JSON.stringify(save.prediction))) {
+        const predictedFrame = frameWrite ? save.prediction.hierarchy.elements.find(e => e.kind === 'frame') : undefined;
+        const savedFrame = frameWrite ? saved.hierarchy.elements.find(e => e.kind === 'frame') : undefined;
+        if (predictedFrame?.kind === 'frame' && predictedFrame.lit && savedFrame?.kind === 'frame' && savedFrame.lit) {
+          predictedFrame.lit.feet = savedFrame.lit.feet;
+        }
         const next = replay(saved, save.prediction, this.queue);
         if (next) this.scene = next;
         else this.conflict = saved;

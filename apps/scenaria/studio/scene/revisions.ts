@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { BuiltScene, Id } from '../../../../libs/scenaria/contracts/index.ts';
-import { Edit, type EditCommand } from '../../../../libs/scenaria/scene/index.ts';
+import { Edit, Expected, type EditCommand } from '../../../../libs/scenaria/scene/index.ts';
 
-export const change = z.object({ target: Id, edit: Edit, expected: Edit.optional() });
+export const change = z.object({ target: Id, edit: Edit, expected: Expected.optional() });
 export type Change = z.infer<typeof change>;
 const entry = z.object({
   commandId: Id, revisionId: Id, at: z.int(), changes: change.array(),
@@ -12,7 +12,8 @@ const review = z.object({ current: BuiltScene, target: BuiltScene, changes: chan
 export type Entry = z.infer<typeof entry>;
 export type Review = z.infer<typeof review>;
 export type Write =
-  | { path: '/commands'; body: { command: EditCommand; confirmation?: string }; onRebase?: () => void }
+  | { path: '/commands'; body: { command: EditCommand; confirmation?: string }; onRebase?: () => void;
+      onInverse?: (inverse: Change) => void }
   | { path: '/history'; body: { commandId: string; expectedRevision: string; name: string } }
   | { path: '/restore'; body: { commandId: string; expectedRevision: string; revisionId: string } };
 
@@ -21,8 +22,8 @@ export class Rejected extends Error {
 }
 export const lockedRestore = 'Change the affected locks before restoring.';
 /** The saved scene moved on from the one a write was made on. */
-export function changedScene(saved: BuiltScene) {
-  const error = new Rejected('The saved scene changed. Review it before continuing.');
+export function changedScene(saved: BuiltScene, reason?: string) {
+  const error = new Rejected(reason ?? 'The saved scene changed. Review it before continuing.');
   error.saved = saved;
   return error;
 }
@@ -38,10 +39,10 @@ export function revisions(request: (path: string, body?: object) => Promise<Resp
     const response = await request(path, body);
     if (response.ok) return response.json();
     if (response.status === 409) {
-      const data = z.object({ code: z.unknown().optional(), saved: z.unknown().optional() })
+      const data = z.object({ code: z.unknown().optional(), saved: z.unknown().optional(), reason: z.string().optional() })
         .safeParse(await response.json()).data;
       if (data?.code === 'locked') throw new Rejected(lockedRestore);
-      throw changedScene(BuiltScene.parse(data?.saved));
+      throw changedScene(BuiltScene.parse(data?.saved), data?.reason);
     }
     if (response.status === 400) throw new Rejected('Invalid request. Check the values and try again.');
     if ([401, 403, 404].includes(response.status)) {
@@ -59,8 +60,11 @@ export function revisions(request: (path: string, body?: object) => Promise<Resp
         entry.parse(reply);
         return;
       }
-      const receipt = z.object({ scene: BuiltScene, rebased: z.boolean().optional() }).parse(reply);
-      if (write.path === '/commands' && receipt.rebased) write.onRebase?.();
+      const receipt = z.object({ scene: BuiltScene, rebased: z.boolean().optional(), inverse: z.unknown().optional() }).parse(reply);
+      if (write.path === '/commands') {
+        if (receipt.rebased) write.onRebase?.();
+        if (write.onInverse && receipt.inverse !== undefined) write.onInverse(change.parse(receipt.inverse));
+      }
       return receipt.scene;
     },
   };

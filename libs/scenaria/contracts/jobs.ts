@@ -1,8 +1,9 @@
 import { z } from 'zod';
 import { Dimensions, Id, Point, Region } from './geometry.ts';
-import { SavedSplit, SplitMethod, SplitStage, StagePictures } from '../splits/saved.ts';
+import { isEdgeLayer, isFillLayer, repairKind, SavedSplit, SplitMethod, SplitRepair, SplitStage, StagePictures } from '../splits/saved.ts';
 import { ApprovedBreakdown } from './scene.ts';
 import { EventEnvelope, JobState, OperationSteps, ShapeDrawing } from './operations.ts';
+import { PickChoice, StepJob, TriesResult } from './tries.ts';
 
 export const buildDependencyUnavailable = 'The saved workflow or a required dependency is unavailable.';
 
@@ -29,17 +30,33 @@ export const FrozenApproval = z.strictObject({
   method: SplitMethod.optional(),
 });
 export type FrozenApproval = z.infer<typeof FrozenApproval>;
+/** Splits the approved concept of a finished scene again. The scene changes only once the artist applies the result. */
+export const SplitAgain = z.strictObject({ kind: z.literal('splitAgain'), approval: ApprovedBreakdown, method: SplitMethod });
+export type SplitAgain = z.infer<typeof SplitAgain>;
+export const SubmitSplit = z.strictObject({ requestId, method: SplitMethod });
+const marks = z.array(z.strictObject({
+  mode: z.enum(['keep', 'remove']), radius: z.number().positive(), points: z.array(Point).min(1),
+})).min(1);
 export const Refinement = z.strictObject({
   kind: z.literal('refine'), ...target,
   change: z.discriminatedUnion('kind', [
     z.strictObject({ kind: z.literal('prompt'), prompt: text }),
-    z.strictObject({ kind: z.literal('mask'), marks: z.array(z.strictObject({
-      mode: z.enum(['keep', 'remove']), radius: z.number().positive(), points: z.array(Point).min(1),
-    })).min(1) }),
+    z.strictObject({ kind: z.literal('mask'), marks }),
     // A shape change the artist drew. The drawing travels with the request.
     z.strictObject({ kind: z.literal('shape'), prompt: text, drawing: ShapeDrawing }),
   ]),
 });
+/**
+ * Corrects one layer in the split that this revision shows: its edge, or with `fill` a hidden area, where Keep
+ * marks what to paint. The marks are on the concept.
+ */
+const repair = { revisionId: Id, ...repairKind, marks };
+export const RepairSplit = z.strictObject({ kind: z.literal('repairSplit'), ...repair });
+export type RepairSplit = z.infer<typeof RepairSplit>;
+const fewPoints = (list: z.infer<typeof marks>) => list.reduce((n, m) => n + m.points.length, 0) <= 16384;
+export const SubmitRepair = z.strictObject({ requestId, ...repair })
+  .refine(({ marks, layer, fill }) => fewPoints(marks) && (fill ? isFillLayer(layer) : isEdgeLayer(layer)));
+export type SubmitRepair = z.infer<typeof SubmitRepair>;
 export const SubmitComparison = z.strictObject({
   actionId: requestId, ...target, intent: z.enum(['appearance', 'material']), prompt: text,
 });
@@ -66,7 +83,7 @@ export const SubmitRefinement = z.strictObject({
   upgradeOf: Id.optional(),
   sourceId: Id.optional(), maskId: Id.optional(),
 }).refine(({ payload, sourceId, maskId }) => payload.change.kind === 'mask'
-  ? !!sourceId && !!maskId && payload.change.marks.reduce((n, m) => n + m.points.length, 0) <= 16384
+  ? !!sourceId && !!maskId && fewPoints(payload.change.marks)
   : !sourceId && !maskId);
 export const RetryElement = z.strictObject({
   kind: z.literal('retryElement'), jobId: Id, elementId: Id, issueId: Id,
@@ -75,7 +92,7 @@ export const RetryElement = z.strictObject({
   workflow: z.literal('latest').optional(),
 });
 export const JobPayload = z.discriminatedUnion('kind', [
-  ConceptRequest, FrozenApproval, Refinement, RetryElement,
+  ConceptRequest, FrozenApproval, SplitAgain, RepairSplit, Refinement, RetryElement, StepJob,
 ]);
 export type JobPayload = z.infer<typeof JobPayload>;
 export const JobControl = z.discriminatedUnion('kind', [
@@ -92,11 +109,17 @@ export const JobResult = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('buildPreview'), previews: z.array(Id).min(1) }),
   z.strictObject({ kind: z.literal('splitStage'), stage: SplitStage, pictures: StagePictures }),
   z.strictObject({ kind: z.literal('build'), revisionId: Id, previews: z.array(Id), split: SavedSplit.optional() }),
+  // One candidate for every layer and the reel mask at once.
+  z.strictObject({ kind: z.literal('split'), split: SavedSplit }),
+  // The same for a split with a corrected edge or a filled area.
+  SplitRepair.extend({ kind: z.literal('repair') }),
   z.strictObject({ kind: z.literal('candidate'), elementId: Id, variantId: Id }),
+  TriesResult,
 ]);
 export type JobResult = z.infer<typeof JobResult>;
 export const JobView = z.strictObject({
   id: Id, requestId: Id, comparisonId: requestId.optional(), state: JobState, progress: z.number().min(0).max(1),
+  refinementElementId: Id.optional(),
   pauseRequested: z.boolean(), attempt, warning: z.string().nullable(), result: JobResult.nullable(),
 });
 export type JobView = z.infer<typeof JobView>;
@@ -112,8 +135,12 @@ export const ChatMessage = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('prompt'), prompt: text, elementId: Id.optional() }),
   z.strictObject({ kind: z.literal('action'), action: z.union([
     JobControl, z.strictObject({ kind: z.literal('build'), approvalId: Id }),
+    z.strictObject({ kind: z.literal('splitAgain'), method: SplitMethod }),
+    z.strictObject({ kind: z.literal('repairSplit'), revisionId: Id, ...repairKind }),
     z.strictObject({ kind: z.literal('refine'), ...target }),
     SelectCandidate.extend({ kind: z.literal('select') }),
+    z.strictObject({ kind: z.literal('step'), step: z.string().trim().min(1).max(128), firstJobId: Id.optional() }),
+    z.strictObject({ kind: z.literal('pickTry'), requestId, firstJobId: Id, choice: PickChoice }),
   ]) }),
   z.strictObject({ kind: z.literal('issue'), ...issue }),
   z.strictObject({ kind: z.literal('comparisonIssue'), ...issue }),

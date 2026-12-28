@@ -1,20 +1,21 @@
-import type { Game } from "mechanaria-engine-core/document";
 import { engineFields } from "mechanaria-engine-core/engine";
 import { gameCheck, type GameCheck } from "mechanaria-engine-core/game-check";
-import { checkMathFacts } from "mechanaria-engine-core/math";
-import { mustPass } from "mechanaria-engine-core/contract";
 import { assets } from "mechanaria-engine-core/systems/frontend/assets";
 import { audio } from "mechanaria-engine-core/systems/frontend/audio";
 import { clock } from "mechanaria-engine-core/systems/clock";
 import { input } from "mechanaria-engine-core/systems/frontend/input";
 import { network } from "mechanaria-engine-core/systems/frontend/network";
 import { stage } from "mechanaria-engine-core/systems/frontend/stage";
-import facts from "mechanaria-pocket-lines/math/facts.json" with { type: "json" };
+import { scenesOf, type GameFiles } from "./game-parts.ts";
 import { registry } from "./registry.ts";
-import { scenes } from "./start-systems.ts";
 
 /** Says what is wrong with the frontend of a game, before anything of it runs. */
-export function checkFrontend(game: Game): GameCheck {
+export function checkFrontend({
+  game,
+  facts,
+  scene,
+}: Pick<GameFiles, "game" | "facts" | "scene">): GameCheck {
+  const scenes = scenesOf({ scene });
   const { errors, warnings } = gameCheck({
     game,
     side: "frontend",
@@ -25,7 +26,7 @@ export function checkFrontend(game: Game): GameCheck {
       ),
       engineFields,
     },
-    math: mustPass("The math facts", checkMathFacts(facts)),
+    math: facts,
     scenes,
   });
   const revisions = new Map(

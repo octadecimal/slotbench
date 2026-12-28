@@ -2,6 +2,8 @@
 
 The JSON Schema files here are written from the Zod schemas in `src/contract`, `src/document` and, for the asset manifest, `src/systems/frontend/assets`. Another language can check the same documents with these files, the rules below and the samples.
 
+The [Label sample](samples/valid/frontend/modules/label.json) has optional settings for the word and its value. Set `size` in scene pixels and `color` as a six-digit hex color. Zero size and an empty color use the Label's original styles.
+
 | Schema                       | Describes                             |
 | ---------------------------- | ------------------------------------- |
 | [module](module.schema.json) | A module's `descriptor.json`          |
@@ -14,14 +16,15 @@ The JSON Schema files here are written from the Zod schemas in `src/contract`, `
 
 These cross between the two apps. Money is a string of digits in whole minor units of the session's currency. A recorded round is the exception: it crosses exactly as the math wrote it, in millionths of the wager.
 
-| Schema                                       | Sent by | Describes                                                                   |
-| -------------------------------------------- | ------- | --------------------------------------------------------------------------- |
-| [session-start](session-start.schema.json)   | Client  | Starts a session, or resumes the one it names                               |
-| [session](session.schema.json)               | Server  | The answer: the session, its balance, currency, language, rules, last round |
-| [spin-request](spin-request.schema.json)     | Client  | A bet, under a request id that is safe to send again                        |
-| [round-answer](round-answer.schema.json)     | Server  | A round that is `settled`, `pending`, `refused` (no debit) or `voided`      |
-| [recorded-round](recorded-round.schema.json) | Server  | The round inside a settled answer                                           |
-| [error](error.schema.json)                   | Server  | Why a message got no other answer                                           |
+| Schema                                           | Sent by | Describes                                                                   |
+| ------------------------------------------------ | ------- | --------------------------------------------------------------------------- |
+| [game-fingerprint](game-fingerprint.schema.json) | Server  | Which game the server will play                                             |
+| [session-start](session-start.schema.json)       | Client  | Starts a session, or resumes the one it names                               |
+| [session](session.schema.json)                   | Server  | The answer: the session, its balance, currency, language, rules, last round |
+| [spin-request](spin-request.schema.json)         | Client  | A bet, under a request id that is safe to send again                        |
+| [round-answer](round-answer.schema.json)         | Server  | A round that is `settled`, `pending`, `refused` (no debit) or `voided`      |
+| [recorded-round](recorded-round.schema.json)     | Server  | The round inside a settled answer                                           |
+| [error](error.schema.json)                       | Server  | Why a message got no other answer                                           |
 
 [math-facts](math-facts.schema.json) is what the core knows of a math package. It does not cross between the apps.
 
@@ -66,7 +69,7 @@ These need the math facts, and the scenes with their grid. They are the game che
 
 What the game check finds by these is a warning.
 
-54. A look comes from the scene, and not from code.
+54. A look comes from the scene, and not from code. An entry of `drawnByCode` with `forEachSymbol` naming an element reference warns once for each symbol of the math without a picture in that reference's scene, and is silent when none is missing.
 55. An answer to the round does not read a field that keeps what an event carried. A jump to a step of the round has no such event.
 56. The branches of a `first-of` set the same fields to the same values, or none. A jump takes the first branch.
 57. What runs at the same time does not set the same field, or read what the other sets. This covers the branches of a `together`, the answers to one event in one phase, the answers to one trigger of a group in one phase, and a group's trigger that nothing waits for.

@@ -16,11 +16,11 @@ const studio = ['workspace', 'browser_api', 'browser', 'release_studio_preview']
 const rust = ['workspace', 'browser_api', 'browser', 'release'];
 const otherProductJobs = Object.values(productJobs).filter((job) => job !== productJobs[emotiona]);
 const scenaria = ['scenaria', ...scenariaCompanionJobs];
-const everything = [...rust, 'deploy_checks', ...otherProductJobs, ...scenariaCompanionJobs];
+const everything = [...rust, 'deploy_checks', 'hosted_release', ...otherProductJobs, ...scenariaCompanionJobs];
 const live = 'a'.repeat(40);
 
 // A valid route that runs these jobs.
-function routeOf(jobs, { version = 'counted', documentsOnly = false, checksRust = true, rustReference = '', scenariaRelease = false } = {}) {
+function routeOf(jobs, { version = 'counted', documentsOnly = false, checksRust = true, rustReference = '', scenariaRelease = false, hostedRelease = false } = {}) {
   const works = jobs.includes('workspace') || jobs.includes('workspace_trusted');
   const web = { name: 'web', projects: 'chat-scripts,emotiona-studio', rust: false, tasks: ['studio-cache-test', ...(jobs.includes('browser') ? ['browser-list'] : [])] };
   const crates = [
@@ -29,7 +29,7 @@ function routeOf(jobs, { version = 'counted', documentsOnly = false, checksRust 
   ];
   const parts = works ? [...(checksRust ? crates : []), web] : [];
   return {
-    base: 'b'.repeat(40), version, documentsOnly, rust: works && checksRust, rustReference, scenariaRelease, parts,
+    base: 'b'.repeat(40), version, documentsOnly, rust: works && checksRust, rustReference, scenariaRelease, hostedRelease, parts,
     jobs: Object.fromEntries(jobNames.map((job) => [job, jobs.includes(job)])),
     projects: {
       workspace: parts.map(({ projects }) => projects).join(','), ...Object.fromEntries(otherProductJobs.map((job) => [job, jobs.includes(job) ? job : ''])),
@@ -62,6 +62,7 @@ const valid = {
   'a counted push without Rust': [routeOf([...rust, 'deploy_checks'], { checksRust: false, rustReference: live }), 'push'],
   'a push without the version rule': [routeOf(everything, { version: 'off' }), 'push'],
   'an uncounted push of the site': [routeOf(['site'], { version: 'uncounted' }), 'push'],
+  'a push of the hosted pages': [routeOf(['hosted_release', 'other_projects'], { version: 'uncounted', hostedRelease: true }), 'push'],
   'a push of Scenaria': [routeOf(scenaria, { version: 'uncounted', scenariaRelease: true }), 'push'],
   'an uncounted push that needs no job': [routeOf([], { version: 'uncounted' }), 'push'],
   'an uncounted push of CI': [routeOf(everything.filter((job) => job !== 'release'), { version: 'uncounted' }), 'push'],
@@ -133,6 +134,9 @@ test('required check rejects a missing, invalid or contradictory route', () => {
     ['no answer about a release of Scenaria', 'push', change(scenariaPush, { scenariaRelease: undefined })],
     ['a release of Scenaria in a pull request', 'pull_request', change(scenariaPull, { scenariaRelease: true })],
     ['a release of an unchecked Scenaria', 'push', change(push, { scenariaRelease: true })],
+    ['no answer about the hosted release', 'push', change(push, { hostedRelease: undefined })],
+    ['a hosted release in a pull request', 'pull_request', change(pull, { hostedRelease: true }, { hosted_release: true })],
+    ['an unchecked hosted release', 'push', change(push, { hostedRelease: true })],
     // Documents, and changes beyond them.
     ['a job for documents', 'pull_request', change(documents, {}, { deploy_checks: true })],
     ['documents with a version', 'push', change(documents, { version: 'counted' })],
@@ -208,7 +212,7 @@ test('required check rejects workspace parts that do not add up to the route', (
 
 test('ci.yml runs each job of the route when the route says so, and check waits for all of them', () => {
   const inWorkflow = [...workflow.slice(workflow.indexOf('\njobs:\n')).matchAll(/^  ([A-Za-z0-9_-]+):\n/gm)].map(([, name]) => name);
-  assert.deepEqual(inWorkflow.filter((name) => !['hygiene', 'check', 'deploy_dev', 'deploy_scenaria'].includes(name)).sort(), [...jobNames].sort());
+  assert.deepEqual(inWorkflow.filter((name) => !['hygiene', 'check', 'deploy_dev', 'deploy_scenaria', 'deploy_hosted'].includes(name)).sort(), [...jobNames].sort());
   for (const name of jobNames) {
     const job = jobBlock(name);
     const dependencies = ['scenaria_browser', 'scenaria_release', 'scenaria_recovery'].includes(name)
@@ -251,6 +255,18 @@ test('ci.yml runs each job of the route when the route says so, and check waits 
   assert.match(animatica, /^        run: corepack pnpm exec nx run animatica:e2e$/m);
   const { scripts } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
   for (const script of ['check', 'check:site']) assert.match(scripts[script], / --targets=format,lint,typecheck,test,build /, script);
+});
+
+test('the shared-project job runs motion browser tests when it selects motion', () => {
+  const job = jobBlock(otherProjectsJob);
+  const [install, testMotion] = job.split(/^      - name: /m).filter((step) =>
+    /^(Install Chromium for motion drawing tests|Test motion drawing in Chromium)\n/.test(step));
+  for (const step of [install, testMotion]) {
+    assert.match(step, /contains\(format\(',\{0\},', fromJSON\(needs\.hygiene\.outputs\.route\)\.projects\.other_projects\), ',shared-motion,'\) \|\|/);
+    assert.match(step, /startsWith\(fromJSON\(needs\.hygiene\.outputs\.route\)\.projects\.other_projects, '\*,'\)/);
+  }
+  assert.match(install, /working-directory: libs\/shared\/motion\n[\s\S]+install-playwright\.sh" --only-shell chromium/);
+  assert.match(testMotion, /nx run shared-motion:e2e/);
 });
 
 test('ci.yml runs the parts of the workspace job that the route names, each with its projects and tasks', () => {
@@ -315,7 +331,7 @@ test('ci.yml workflow contract keeps release clean from source and isolates rele
 
   const deploy = jobBlock('deploy_dev');
   assert.doesNotMatch(workflow, /^  deploy:$/m);
-  assert.deepEqual(workflow.match(/^    environment:.*$/gm), ['    environment: dev', '    environment: scenaria-dev']);
+  assert.deepEqual(workflow.match(/^    environment:.*$/gm), ['    environment: dev', '    environment: scenaria-dev', '    environment: slotbench-apps']);
   assert.match(deploy, /^    environment: dev$/m);
   assert.match(deploy, /^    needs:\s*\[check,\s*release\]$/m);
   assert.doesNotMatch(deploy, /\brelease_studio_preview\b/);
@@ -328,7 +344,7 @@ test('ci.yml packages the Scenaria that it tested, and stores a release only for
   const build = jobBlock('scenaria_build');
   assert.match(build, /run: corepack pnpm exec nx run scenaria:build/);
   assert.match(build, /artifact: \$\{\{ steps\.build\.outputs\.artifact-id \}\}/);
-  assert.match(build, /id: build\n        uses: actions\/upload-artifact@[^\n]*\n        with:[\s\S]*?path: \|\n            apps\/scenaria\/dist\n            libs\/shared\/scene\/dist\n/);
+  assert.match(build, /id: build\n        uses: actions\/upload-artifact@[^\n]*\n        with:[\s\S]*?path: \|\n            apps\/scenaria\/dist\n            libs\/shared\/image-host\/dist\n            libs\/shared\/scene\/dist\n/);
   for (const job of ['scenaria_browser', 'scenaria_release', 'scenaria_recovery']) {
     const consumer = jobBlock(job);
     assert.match(consumer, /BUILD_ARTIFACT_ID: \$\{\{ needs\.scenaria_build\.outputs\.artifact \}\}\n        run: '\[\[ "\$BUILD_ARTIFACT_ID" =~ \^\[1-9\]\[0-9\]\*\$ \]\]'\n      - name: Download the shared Scenaria build/);
@@ -536,4 +552,33 @@ test('browser guard rejects incomplete, duplicate, empty, skipped or failed shar
   for (const shards of [complete.slice(0, -1), [...complete, [setup]]]) {
     assert.throws(() => checkBrowser(inventory, ...shards), /Expected \d browser shards/);
   }
+});
+
+test('only a stored hosted release on an enabled green main push reaches the deploy environment', () => {
+  const release = jobBlock('hosted_release');
+  assert.doesNotMatch(release, /secrets\.|vars\.|environment:|id-token|continue-on-error/);
+  assert.match(release, /actions\/checkout@[\s\S]*?fetch-depth: 0[\s\S]*?node-version-file: \.nvmrc[\s\S]*?pnpm install --frozen-lockfile/);
+  assert.match(release, /corepack pnpm exec nx run login-pages:e2e .*hosted-playwright\.config\.ts/);
+  assert.match(release, /working-directory: apps\/login-pages\n        run: bash .*install-playwright.sh --only-shell chromium/);
+  assert.match(release, /if: github\.event_name == 'push' && github\.ref == 'refs\/heads\/main' && fromJSON\(needs\.hygiene\.outputs\.route\)\.hostedRelease/);
+  const job = jobBlock('deploy_hosted');
+  assert.equal(job.slice(0, job.indexOf('    runs-on:')).trim(), [
+    'needs: [check, hosted_release]',
+    '    if: >-',
+    '      !cancelled() &&',
+    "      github.repository == 'octadecimal/slotbench' &&",
+    "      github.event_name == 'push' && github.ref == 'refs/heads/main' &&",
+    "      needs.check.result == 'success' && needs.hosted_release.result == 'success' &&",
+    "      needs.hosted_release.outputs.release == 'true' && vars.SLOTBENCH_APPS_DEPLOY_ENABLED == 'true'",
+  ].join('\n'));
+  assert.match(job, /app: \[animatica, mechanaria\]/);
+  assert.match(job, /group: slotbench-\$\{\{ matrix.app \}\}\n      queue: max/);
+  assert.match(job, /tags: tag:ci/);
+  assert.match(job, /artifact-ids: \$\{\{ needs\.hosted_release\.outputs\.artifact \}\}/);
+  const steps = job.split(/^      - /m).slice(1);
+  const decided = steps.findIndex((step) => step.includes('superseded.sh'));
+  assert.ok(decided > 0);
+  assert.match(steps[decided - 1], /fetch-depth: 0/);
+  for (const step of steps.slice(decided + 1)) assert.match(step, /^        if: steps.current.outputs.deploy == 'true'$/m);
+  assert.match(steps.at(-1), /deploy\.sh/);
 });

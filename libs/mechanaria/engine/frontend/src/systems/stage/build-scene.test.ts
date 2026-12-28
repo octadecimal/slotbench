@@ -1,3 +1,9 @@
+import wholeGame from "@slotbench/scene/fixtures/whole-game.json" with { type: "json" };
+import { createStandInClock } from "mechanaria-engine-core/systems/clock";
+import {
+  elementFinder,
+  runStage,
+} from "mechanaria-engine-core/systems/frontend/stage";
 import { Container, Graphics, Sprite, Texture } from "pixi.js";
 import { describe, expect, it } from "vitest";
 import { readScene } from "../../scene/index.ts";
@@ -110,7 +116,259 @@ function makeTextures(ids: readonly string[]) {
   return new Map(ids.map((id) => [id, new Texture({ label: id })]));
 }
 
+function sceneTextures(scene: ReturnType<typeof readScene>) {
+  const layouts = [
+    scene,
+    scene.portrait,
+    ...[...(scene.looks?.values() ?? [])].flatMap(({ landscape, portrait }) => [
+      landscape,
+      portrait,
+    ]),
+  ];
+  return makeTextures([
+    ...new Set([
+      ...layouts.flatMap((layout) =>
+        layout
+          ? [
+              ...[...layout.elementSprites.values()].map(
+                ({ imageId }) => imageId,
+              ),
+              ...[...layout.symbols.values()].flatMap(({ symbol, shadow }) => [
+                symbol.id,
+                ...(shadow ? [shadow.id] : []),
+              ]),
+            ]
+          : [],
+      ),
+    ]),
+  ]);
+}
+
 describe("buildScene", () => {
+  it("reuses every node and texture over repeated look changes and a turn", () => {
+    const scene = readScene(wholeGame);
+    const textures = sceneTextures(scene);
+    const table = buildScene(scene, textures, () => {}, new Texture());
+    const host = table.elements.get("host")!;
+    const reel = table.elements.get("reels")!.reel(0);
+    const symbol = reel.attachSymbol({ x: 110, y: 72 });
+    symbol.show("sym.dot");
+    host.move(13, -5);
+    reel.move(0, 30);
+    const nodes = (parent: Container): Container[] => [
+      parent,
+      ...parent.children.flatMap(nodes),
+    ];
+    const all = nodes(table.container);
+    const shown = all.filter((node) => node instanceof Sprite);
+    const dot = shown.find((sprite) => sprite.texture.label === "sym-dot-1");
+    expect(dot).toBeDefined();
+    table.setLook("bonus");
+    expect(dot?.texture).toBe(textures.get("sym-dot-bonus-1"));
+    const first = shown.map((sprite) => sprite.texture);
+    for (let i = 0; i < 49; i++) {
+      table.setLook(undefined);
+      table.setLook("bonus");
+    }
+    expect(nodes(table.container).map(({ uid }) => uid)).toEqual(
+      all.map(({ uid }) => uid),
+    );
+    expect(
+      shown.every((sprite, index) => sprite.texture === first[index]),
+    ).toBe(true);
+    table.turn(true);
+    table.layoutChanged();
+    expect(
+      shown.some(
+        (sprite) => sprite.texture === textures.get("host-shadow-port-bonus-1"),
+      ),
+    ).toBe(true);
+    expect(host.pose).toMatchObject({ x: 13, y: -5 });
+    expect(reel.pose.y).toBe(30);
+    symbol.remove();
+    table.setLook(undefined);
+    expect(dot?.destroyed).toBe(true);
+  });
+  it("turns the same parts during a move and fade, with layout visibility after a snap", async () => {
+    const source = structuredClone(wholeGame);
+    source.layouts.portrait.placements.spin.visible = false;
+    const scene = readScene(source);
+    const textures = sceneTextures(scene);
+    const mask = new Texture({ label: "reel-mask" });
+    const table = buildScene(scene, textures, () => {}, mask);
+    const clock = createStandInClock();
+    const stage = runStage({
+      element: elementFinder(new Map([[scene.id, table.elements]])),
+      clock: clock.system,
+      scenes: [scene.id],
+      onStage: [scene.id],
+      arrange() {},
+    });
+    const reference = { scene: scene.id, element: "spin" };
+    const part = stage.system.element(reference);
+    const reel = table.elements.get("reels")!.reel(0);
+    const reelRest = reel.rest;
+    const seen: boolean[] = [];
+    const leave = reel.onLayout(() => seen.push(part.visibleAtRest));
+    const turn = (upright: boolean) => {
+      table.turn(upright);
+      table.layoutChanged();
+    };
+    const picture = (id: string) =>
+      table.elements
+        .get(id)
+        ?.container.children.find((child) => child instanceof Sprite);
+    const background = picture("bg");
+    const reelMask = picture("reels");
+    expect(reelMask?.texture).toBe(mask);
+    expect(background?.texture.label).toBe("bg-land-1");
+    expect(part.pose.visible).toBe(true);
+    turn(true);
+    expect(part.pose.visible).toBe(false);
+    expect(part.visibleAtRest).toBe(false);
+    expect(picture("bg")).toBe(background);
+    expect(background?.texture.label).toBe("bg-port-1");
+    expect(picture("reels")).toBe(reelMask);
+    expect(table.elements.get("reels")!.reel(0)).toBe(reel);
+    expect(reel.rest).toBe(reelRest);
+    expect(seen).toEqual([false]);
+    leave();
+
+    await stage.running.call("hide", { element: reference });
+    turn(false);
+    expect(part.pose.visible).toBe(false);
+    await stage.running.call("show", { element: reference });
+    const heard: string[] = [];
+    stage.running.listen((event) => heard.push(event));
+    const moved = stage.running.call("move", {
+      element: reference,
+      x: 20,
+      y: -10,
+      ms: 160,
+    });
+    const faded = stage.running.call("fade", {
+      element: reference,
+      to: 0.5,
+      ms: 160,
+    });
+    clock.advance(80);
+    turn(true);
+    expect(part.pose).toEqual({ x: 10, y: -5, opacity: 0.75, visible: true });
+    expect(heard).toEqual([]);
+    clock.advance(80);
+    await Promise.all([moved, faded]);
+    expect(part.pose).toEqual({ x: 20, y: -10, opacity: 0.5, visible: true });
+    expect(heard).toEqual(["moved", "faded"]);
+    stage.running.snap();
+    expect(part.pose.visible).toBe(false);
+    turn(false);
+    expect(part.pose.visible).toBe(true);
+    part.show(false);
+    stage.running.snap();
+    turn(true);
+    turn(false);
+    expect(part.pose.visible).toBe(false);
+    await stage.running.call("show", { element: reference });
+    part.show(false);
+    stage.running.snap();
+    expect(part.pose.visible).toBe(false);
+  });
+
+  it("tells every part of a turn after all have their new rest and grid, until it leaves", () => {
+    const scene = readScene(wholeGame);
+    const table = buildScene(scene, sceneTextures(scene), () => {});
+    const parts = [...table.elements];
+    const now = () =>
+      JSON.stringify(parts.map(([, { rest, grid }]) => [rest, grid]));
+    const before = now();
+    const heard: string[] = [];
+    for (const [, part] of parts) {
+      let leave = () => {};
+      const listener = () => {
+        heard.push(now());
+        // It joins again at once, and still hears one turn once.
+        leave();
+        leave = part.onLayout(listener);
+      };
+      leave = part.onLayout(listener);
+      const text = part.attachText({ size: 10, color: "#ffffff" });
+      text.remove();
+    }
+    const opening = () => {
+      const { x, y, width, height } = table.elements.get("logo")!.grid.opening;
+      return [x, y, width, height].map((one) => Number(one.toFixed(6)));
+    };
+    // The opening at 64, 34, seen from the logo at 139, 14 of the safe area at 20, 10.
+    expect(opening()).toEqual([-95, 10, 150, 108]);
+    expect(table.turn(true)).toBe(true);
+    expect(heard).toEqual([]);
+    table.layoutChanged();
+    expect(heard).toEqual(parts.map(() => now()));
+    expect(now()).not.toBe(before);
+    // The reels go to -27.1, 54 at 0.9 of their size, and the logo to 80, 24. So 44, 24
+    // on the reels is at 12.5, 75.6.
+    expect(opening()).toEqual([-67.5, 51.6, 135, 97.2]);
+    expect(table.turn(true)).toBe(false);
+  });
+
+  it.each(["landscape", "portrait"] as const)(
+    "draws the %s overlay and separate effects in tree order, with unexpanded rest boxes",
+    (layout) => {
+      const base = readScene(wholeGame);
+      const hostShadow =
+        layout === "landscape" ? "host-shadow-land-1" : "host-shadow-port-1";
+      const textures = sceneTextures(base);
+      const { elements } = buildScene(
+        base,
+        textures,
+        () => {},
+        undefined,
+        layout === "portrait",
+      );
+      const element = (id: string) => {
+        const found = elements.get(id);
+        if (!found) throw new Error(`No element "${id}".`);
+        return found;
+      };
+      const childrenOf = (id: string) =>
+        [...elements]
+          .filter(
+            ([, child]) => child.container.parent === element(id).container,
+          )
+          .map(([id]) => id);
+      expect(childrenOf("logo")).toEqual(["logo-art"]);
+      expect(childrenOf("host")).toEqual(["host-art", "host-shadow"]);
+      expect(element("host").rest).toEqual({
+        x: -22,
+        y: -68,
+        width: 44,
+        height: 72,
+      });
+      expect(element("spin").rest).toEqual(element("spin-art").rest);
+      const frame = element("frame").rest;
+      expect(frame.x).toBeCloseTo(-83);
+      expect(frame.y).toBeCloseTo(-62);
+      expect(frame.width).toBeCloseTo(166);
+      expect(frame.height).toBeCloseTo(124);
+      const picture = (id: string) =>
+        element(id).container.children.find((child) => child instanceof Sprite)
+          ?.texture.label;
+      expect(picture("host-shadow")).toBe(hostShadow);
+      expect(picture("frame-shadow")).toBe("frame-shadow-1");
+      expect(picture("overlay")).toBe("overlay-1");
+      const group = element("reels-group").container;
+      expect(group.children.slice(0, 4)).toEqual(
+        ["frame-shadow", "reels", "overlay", "frame"].map(
+          (id) => element(id).container,
+        ),
+      );
+      // The frame names its shadow through castBy, but the shadow moves with the group.
+      element("frame").move(50, 30);
+      expect(element("frame-shadow").container.position.x).toBeCloseTo(123);
+      expect(element("frame-shadow").container.position.y).toBeCloseTo(82);
+    },
+  );
+
   it("draws visible images and reels in the exact painter order of scene.sprites", () => {
     const scene = readScene(sampleDocument());
     const textures = makeTextures([
@@ -199,5 +457,86 @@ describe("buildScene", () => {
       expect(maskedStrips.mask.position.x).toBe(-20);
       expect(maskedStrips.mask.position.y).toBe(-10);
     }
+  });
+
+  it("shares one texture across cells, keeps all reel shadows behind all reel symbols, and handles non-reel and removed symbols", () => {
+    const scene = readScene(wholeGame);
+    const textures = sceneTextures(scene);
+    const built = buildScene(scene, textures, () => {});
+    const reels = built.elements.get("reels")!;
+    const [firstId] = [...reels.grid.symbols];
+    expect(firstId).toBeDefined();
+
+    const nodes = Array.from({ length: 5 }, (_, i) => {
+      const col = i % reels.grid.columns;
+      const cell = reels.grid.cells[col]![0]!;
+      const node = reels.reel(col).attachSymbol({
+        x: cell.x + cell.width / 2,
+        y: cell.y + cell.height / 2,
+      });
+      node.show(firstId);
+      return node;
+    });
+
+    const strips = reels.container.children.find(
+      (child) => child instanceof Container && child.mask != null,
+    ) as Container;
+    expect(strips.children).toHaveLength(3);
+    const [, shadowLayer, reelLayer] = strips.children as [
+      Graphics,
+      Container,
+      Container,
+    ];
+    // Move, fade, and hide on reel 0 move/fade/hide both its shadow container and its symbol container.
+    reels.reel(0).move(12, 34);
+    reels.reel(0).fade(0.4);
+    reels.reel(0).show(false);
+    expect(shadowLayer.children[0]!.position.x).toBe(12);
+    expect(reelLayer.children[0]!.position.x).toBe(12);
+    expect(shadowLayer.children[0]!.position.y).toBe(34);
+    expect(reelLayer.children[0]!.position.y).toBe(34);
+    expect(shadowLayer.children[0]!.alpha).toBeCloseTo(0.4);
+    expect(reelLayer.children[0]!.alpha).toBeCloseTo(0.4);
+    expect(shadowLayer.children[0]!.visible).toBe(false);
+    expect(reelLayer.children[0]!.visible).toBe(false);
+
+    // Every shown symbol uses the exact same Texture instance.
+    const symbolSprites = reelLayer.children.flatMap((col) =>
+      col.children.flatMap((attached) =>
+        attached.children.filter(
+          (c): c is Sprite => c instanceof Sprite && c.visible,
+        ),
+      ),
+    );
+    expect(symbolSprites).toHaveLength(5);
+    expect(new Set(symbolSprites.map((s) => s.texture)).size).toBe(1);
+
+    // Clear one cell, refuse unlisted id, and refuse removed node.
+    const node1Sprite = reelLayer.children[1]!.children[0]!.children[0]!;
+    const node1Shadow = shadowLayer.children[1]!.children[0]!;
+    nodes[1]!.show(undefined);
+    expect(node1Sprite.visible).toBe(false);
+    expect(node1Shadow.visible).toBe(false);
+    expect(() => nodes[1]!.show("not-a-symbol")).toThrow("not-a-symbol");
+    nodes[1]!.remove();
+    expect(node1Sprite.destroyed).toBe(true);
+    expect(node1Shadow.destroyed).toBe(true);
+    expect(() => nodes[1]!.show(firstId)).toThrow("The symbol was removed.");
+
+    // On a non-reel element, the shadow lies directly behind its symbol.
+    const logo = built.elements.get("logo")!;
+    const logoSym = logo.attachSymbol({ x: 0, y: 0 });
+    logoSym.show(firstId);
+    const attached = logo.container.children.at(-1) as Container;
+    const slot = attached.children.at(-1) as Container;
+    expect(slot.children).toHaveLength(2);
+    expect(slot.children[0]).toBeInstanceOf(Sprite);
+    expect(slot.children[1]).toBeInstanceOf(Sprite);
+    expect((slot.children[0] as Sprite).texture).not.toBe(
+      (slot.children[1] as Sprite).texture,
+    );
+    expect((slot.children[1] as Sprite).texture).toBe(
+      symbolSprites[0]!.texture,
+    );
   });
 });

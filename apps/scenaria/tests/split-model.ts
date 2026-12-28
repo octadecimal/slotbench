@@ -16,7 +16,7 @@ const objects: readonly { box: Box; color: Color }[] = [
 const rail: Color = [196, 150, 60], panel: Color = [66, 44, 40];
 const within = (x: number, y: number, [left, top, right, bottom]: Box) => x >= left && x < right && y >= top && y < bottom;
 const scenery = (x: number, y: number): Color => [40 + Math.floor(x * 96), 70 + Math.floor(y * 84), 150];
-const framed = (x: number, y: number) => within(x, y, inner) ? panel : within(x, y, outer) ? rail : scenery(x, y);
+const framed = (x: number, y: number, opening = inner) => within(x, y, opening) ? panel : within(x, y, outer) ? rail : scenery(x, y);
 const objectAt = (x: number, y: number) => objects.findIndex(({ box }) => within(x, y, box));
 
 export const splitScene = { rail, panel, scenery, framed, objects, outer, inner };
@@ -34,8 +34,25 @@ export type SplitModelOptions = {
   frameless?: boolean;
   /** Asked to take the frame off, the model leaves it. */
   keepsFrame?: boolean;
+  /** The opening in the frame, when it isn't the usual one. */
+  opening?: Box;
+  /** Where the reels go, when it isn't the whole opening. */
+  area?: Box;
+  /** Exact pixel predicate for where the reels go. */
+  areaMask?: (px: number, py: number, size: Dimensions) => boolean;
+  /** Objects that the splitting model leaves in the background, 0 for the left one and 1 for the right one. */
+  leaves?: readonly number[];
+  /** Of those, the ones it also returns as a layer. */
+  copies?: readonly number[];
+  /** Asked to take an object off, the model gives the picture back. */
+  keepsObjects?: boolean;
+  /** Finds the reels only while an object is still in the picture. */
+  needsObjects?: boolean;
+  /** The color that a fill paints, everywhere or by place, when it isn't what belongs there. */
+  fills?: Color | ((x: number, y: number) => Color);
 };
 
+export const near = (a: ArrayLike<number>, b: readonly number[], by = 8) => b.every((value, i) => Math.abs(a[i]! - value) <= by);
 const png = (rgba: Uint8Array, size: Dimensions) => sharp(rgba, { raw: { ...size, channels: 4 } }).png().toBuffer();
 const splitterSize = { width: 768, height: 448 };
 
@@ -44,8 +61,10 @@ export function splitModel(db: ReturnType<typeof openDatabase>, resolve: JobLaye
   const calls: OperationInput[] = [];
   const missing = new Map<string, string[]>();
   const state = { online: true };
-  const base = () => options.frameless ? scenery : framed;
+  const opening = options.opening ?? inner;
+  const base = () => options.frameless ? scenery : (x: number, y: number) => framed(x, y, opening);
   const whole = (x: number, y: number) => objects[objectAt(x, y)]?.color ?? base()(x, y);
+  const { leaves = [], copies = [] } = options;
   const paintConcept = (size: Dimensions) => paintSplit(size, whole);
 
   function dependencies({ id }: { id: string }): Promise<WorkflowDependencies> {
@@ -63,7 +82,12 @@ export function splitModel(db: ReturnType<typeof openDatabase>, resolve: JobLaye
       const { width, height } = layer.size;
       const hues = { 'bright green': [0, 255, 0], 'bright magenta': [255, 0, 255], 'bright blue': [0, 80, 255], 'bright yellow': [255, 240, 0] };
       const key = hues[chooseKeyColor(source).name];
-      const painted = options.frameless ? source : paintSplit(layer.size, (x, y) => within(x, y, inner) ? key
+      const at = (x: number, y: number) => source.subarray((Math.floor(y * height) * width + Math.floor(x * width)) * 4);
+      const cleared = options.needsObjects && [[.15, .7], [.85, .8]].every(([x, y]) => near(at(x!, y!), base()(x!, y!)));
+      const inArea = (x: number, y: number) => options.areaMask
+        ? options.areaMask(Math.floor(x * width), Math.floor(y * height), layer.size)
+        : within(x, y, options.area ?? opening);
+      const painted = options.frameless || cleared ? source : paintSplit(layer.size, (x, y) => inArea(x, y) ? key
         : [...source.subarray((Math.floor(y * height) * width + Math.floor(x * width)) * 4).subarray(0, 3)]);
       const { result, provenance } = await layer.finish(painted);
       return OperationResult.parse({ ...result, provider: 'synthetic', layer: { operation, processing: provenance.processing,
@@ -77,19 +101,33 @@ export function splitModel(db: ReturnType<typeof openDatabase>, resolve: JobLaye
       const layer = (at: (x: number, y: number) => Color | undefined) =>
         paintSplit(splitterSize, (x, y) => [...at(x, y) ?? [0, 0, 0], at(x, y) ? 255 : 12]);
       const separate = options.splitsFrame && !options.frameless;
-      const [first, ...rest] = await Promise.all([paintSplit(splitterSize, whole), paintSplit(splitterSize, separate ? scenery : base()),
-        layer((x, y) => separate && within(x, y, outer) && !within(x, y, inner) ? rail : undefined),
-        layer((x, y) => objects[objectAt(x, y)]?.color)].map(rgba => picture(rgba, splitterSize)));
+      const [first, ...rest] = await Promise.all([paintSplit(splitterSize, whole), paintSplit(splitterSize, (x, y) => leaves.includes(objectAt(x, y)) ? whole(x, y) : (separate ? scenery : base())(x, y)),
+        layer((x, y) => separate && within(x, y, outer) && !within(x, y, opening) ? rail : undefined),
+        layer((x, y) => leaves.includes(objectAt(x, y)) && !copies.includes(objectAt(x, y)) ? undefined : objects[objectAt(x, y)]?.color)].map(rgba => picture(rgba, splitterSize)));
       return OperationResult.parse({ ...identity, dimensions: splitterSize, rgba: first!.rgba,
         layer: { ...evidence, original: first!.png, additionalPictures: rest } });
     }
     const size = operation.dimensions;
-    const removed = operation.kind === 'removeForeground' ? calls.filter(({ operation: { kind } }) => kind === 'removeForeground').length : objects.length;
+    if (operation.kind === 'inpaint') {
+      const { prompt, regions } = operation;
+      const { fills } = options;
+      const at = fills ? typeof fills === 'function' ? fills : () => fills : prompt.startsWith('Complete ') ? (x: number, y: number) => within(x, y, outer) && !within(x, y, opening) ? rail : [128, 128, 128]
+        : prompt.includes('panel surface') ? () => panel : prompt.includes(' in it run on ') ? base() : scenery;
+      const painted = new Uint8Array(source), whole = paintSplit(size, at);
+      for (const { x, y, width, height } of regions) for (let row = y; row < y + height; row++) {
+        const from = (row * size.width + x) * 4;
+        painted.set(whole.subarray(from, from + width * 4), from);
+      }
+      const made = await picture(painted, size);
+      return OperationResult.parse({ ...identity, dimensions: size, rgba: made.rgba, layer: { ...evidence, original: made.png } });
+    }
+    // An edit takes the object on the side it names, or else all of them.
+    const side = operation.kind === 'removeForeground' ? ['left', 'right'].findIndex(name => operation.prompt.includes(` on the ${name},`)) : -1;
     const painted = operation.kind === 'removeFrame' ? options.keepsFrame ? new Uint8Array(source) : paintSplit(size, scenery)
-      : paintSplit(size, (x, y) => {
+      : options.keepsObjects ? new Uint8Array(source) : paintSplit(size, (x, y) => {
         const index = objectAt(x, y);
-        // The first edit takes the left object, and the second the right one.
-        return index >= removed ? objects[index]!.color : base()(x, y);
+        return index < 0 || (side >= 0 && index !== side)
+          ? [...source.subarray((Math.floor(y * size.height) * size.width + Math.floor(x * size.width)) * 4).subarray(0, 3)] : base()(x, y);
       });
     const made = await picture(painted, size);
     return OperationResult.parse({ ...identity, dimensions: size, rgba: made.rgba, layer: { ...evidence, original: made.png } });

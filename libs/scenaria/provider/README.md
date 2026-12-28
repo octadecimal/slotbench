@@ -2,7 +2,12 @@
 
 Configure `createComfyProvider(origin)` with one trusted, private ComfyUI
 origin in the worker. Keep that origin and the graph out of API inputs.
-There is no alternate provider. The adapter supports the shared
+There is no alternate provider. The ComfyUI connection, upload, single-submission
+execution, WebSocket progress observation, and BiRefNet background-removal
+workflow live in [`libs/shared/image-host`](../../shared/image-host/README.md);
+this package pins Scenaria's workflows, local pixel processing, and limits
+(up to 4 PNG pictures, 8 MiB per file, the `scenaria_` prefix, and its timeouts).
+The adapter supports the shared
 [`ImageOperations`](../contracts/operations.ts) interface.
 
 1. Use `selectConceptWorkflow()` for new work. For a rerun pass the saved
@@ -28,15 +33,30 @@ There is no alternate provider. The adapter supports the shared
    Cancellation stops polling and discards late output. It leaves the
    shared ComfyUI queue alone.
 
-## Curated workflow
+## Curated workflows
 
 [`flux-concept/v1`](workflows.ts) uses ComfyUI 0.25.0 core nodes and
 the single-file FLUX.1 dev FP8 checkpoint `flux1-dev-fp8.safetensors`
 in the configured checkpoints directory. Provision it separately on the
 trusted host. No custom nodes, external inference or downloads are needed
 by the adapter. The workflow uses Euler with the simple schedule, 20 steps,
-guidance 3.5, CFG 1 and full denoise. A new graph or settings change needs
-a new version and a trusted run.
+guidance 3.5, CFG 1 and full denoise. It is the default concept workflow of
+the hosted app, and of the local app when `SCENARIA_GUIDED_CONCEPTS=0`.
+A new graph or settings change needs a new version and a trusted run.
+
+[`flux-concept/v5`](workflows.ts) is what the local app gives a new concept. It
+has the model and settings of v2, a guide with five reel strips and no rows, and
+words that ask for an ornate surround. v3 and v4 were compared with it and are
+not chosen by any setting.
+
+[`flux-concept/v2`](workflows.ts) is the guided concept workflow that the hosted
+switch chooses.
+It uses the same FLUX.1 dev FP8 checkpoint together with
+`flux1-dev-controlnet-union-pro-2.0.safetensors` in `controlnet`, Canny
+edge detection (`0.1`/`0.3`), guidance 4, ControlNet strength `0.45` from
+step `0` to `0.5`, and no cutout. It uploads the immutable `1152 × 672`
+flat-gray 5×3 grid guide (`frame` `560 × 360` at `296, 150`; `opening`
+`528 × 328` at `312, 166`) and requires no redesign or split permission.
 
 This text-only workflow rejects nonempty references. Each text field is
 limited to 8,192 UTF-16 code units. Each side must be a multiple of 16
@@ -46,12 +66,12 @@ five minutes, with a five-second probe and a bounded native decode.
 
 ## Verification
 
-In `apps/scenaria`, run `npm run build:scene` and
+In `apps/scenaria`, run `npm run build:libs` and
 `node --test tests/provider/concept.test.ts`.
 The tests use only a loopback HTTP double and synthetic pixels.
 
 On an authorized machine outside CI, set `SCENARIA_COMFY_ORIGIN` in the
-process environment, run `npm run build:scene`, and run
+process environment, run `npm run build:libs`, and run
 `node ../../libs/scenaria/provider/smoke.ts` once. It checks
 for an idle queue, submits an original tea-garden prompt, verifies the
 record and prints the temporary PNG location. Inspect the blue teapot,
@@ -107,6 +127,8 @@ upload rejections fail. Never automatically resubmit an interrupted prompt.
 | extract | biref-cut/v4 | BiRefNet-general on the source crop, with recovery for interrupted ornament and molded frames |
 | refine | guided-mask/v2 | Sample Keep and Remove strokes at pixel centers over prior coverage |
 | reconstruct | flux-plate/v6 | Masked sampling with supported lines and smooth lighting across open gaps, denoise 0.48 |
+| inpaint (split layer) | flux-layer-fill/v1 | The same sampling and smooth guide with the caller's words, denoise 0.48. Returns the model's own picture |
+| inpaint (split Frame) | flux-frame-fill/v1 | Kontext edit of the source as it is, guidance 2.5. Returns the model's own picture and needs the `localConceptLayers` grant |
 | inpaint | flux-empty/v2 | Full reference-guided generation, denoise 0.78, can change exterior scenery |
 | regenerate (repair) | flux-variant/v1 | Full-color reference at 512 long side, guidance 3.5 and denoise 0.68 |
 | regenerate (unmasked reference) | flux-variant/v2 | Desaturated reference at 512 long side, guidance 4 and denoise 0.74 |
@@ -135,7 +157,7 @@ generated RGB share the planned dimensions. No regional mask is applied.
 
 Both probes check the selected method's loader menus and file inventories.
 Missing dependencies, including discovery HTTP 404s, block before upload.
-Transient discovery outages wait. Run `npm run build:scene` and
+Transient discovery outages wait. Run `npm run build:libs` and
 `node --test tests/provider/redesign.test.ts` for the synthetic HTTP
 and queue checks. These checks do not assess image quality.
 
@@ -420,7 +442,7 @@ version and clearance. Frames carry neither field.
 Prompt edits can change ornament and silhouette while
 preserving unwanted colors. Compare candidates before applying them.
 
-Run `npm run build:scene` and
+Run `npm run build:libs` and
 `node --test ../../libs/scenaria/provider/tests/*.test.ts` offline. See the
 [engineering runs](layer-proof.md) for safe prompts and limitations.
 
@@ -464,8 +486,8 @@ the key color and the wording.
 
 The workflow has its own grant, `localConceptLayers`. Without it the workflow
 probes as `unknown_workflow` and nothing is sent. The test harnesses' grants
-don't turn it on. In the worker it follows `localMaterialRouting`, which needs
-a loopback provider and which the packaged worker never sets. It uses core
+don't turn it on. In the worker it follows `splitConcepts`, which defaults to
+off on the packaged worker until enabled. It uses core
 ComfyUI 0.25.0 nodes, `flux1-dev-fp8.safetensors` in checkpoints and
 `flux1-dev-kontext_fp8_scaled.safetensors` in diffusion models. Kontext shares
 the FLUX.1 dev non-commercial license.

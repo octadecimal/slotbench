@@ -3,16 +3,19 @@ import { createReadStream } from 'node:fs';
 import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { backup, DatabaseSync } from 'node:sqlite';
 import sharp from 'sharp';
 import { z } from 'zod';
-import { artworkStore, getArtwork, hasFile } from '../../../libs/scenaria/artwork/index.ts';
+import { artworkStore, findArtwork, getArtwork, hasFile } from '../../../libs/scenaria/artwork/index.ts';
 import { JobPayload, JobResult } from '../../../libs/scenaria/contracts/jobs.ts';
 import { appMigrations } from '../../../libs/scenaria/migrations/index.ts';
 import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { controlJob, getJob, settle } from '../../../libs/scenaria/queue/index.ts';
-import { openRevision, validateHistory } from '../../../libs/scenaria/revisions/index.ts';
-import { RecoveryError, validateConcepts, validateJournal, validateResult } from './links.ts';
+import { openRevision, RevisionMissing, validateHistory, validatePiecesProvenance } from '../../../libs/scenaria/revisions/index.ts';
+import { InitializeFromPieces } from '../../../libs/scenaria/scene/index.ts';
+import { parseTriesCheckpoint } from '../../../libs/scenaria/tries/index.ts';
+import { RecoveryError, validateConcepts, validateJournal, validateRepair, validateResult } from './links.ts';
 import { validateRefinements } from './refinements.ts';
 export { RecoveryError } from './links.ts';
 
@@ -82,12 +85,19 @@ export function validateInventory(db: ReturnType<typeof openDatabase>) {
         && typeof job.payload.kind === 'string' && jobKinds.has(job.payload.kind)) {
         throw new RecoveryError('Invalid application job payload');
       }
-      if (payload?.kind === 'refine' && revisions.get(payload.revisionId) !== project) {
+      if ((payload?.kind === 'refine' || payload?.kind === 'repairSplit') && revisions.get(payload.revisionId) !== project) {
         throw new RecoveryError('Refinement revision missing from job project');
       }
       if (payload?.kind === 'build' && (payload.approval.projectId !== project
         || payload.approval.sceneId !== projects.get(project))) {
         throw new RecoveryError('Build approval does not belong to job project');
+      }
+      if (payload?.kind === 'splitAgain') {
+        const approved = tx.get(`SELECT frozen -> '$.approval' AS approval FROM concept_approvals WHERE project=? AND id=? AND superseded=0`,
+          project, payload.approval.approvalId);
+        if (!approved || !isDeepStrictEqual(JSON.parse(String(approved.approval)), payload.approval)) {
+          throw new RecoveryError('Split does not belong to the approved concept');
+        }
       }
       if (payload?.kind === 'retryElement') {
         if (!getJob(tx, project, payload.jobId)) throw new RecoveryError('Retry source job missing from project');
@@ -97,20 +107,86 @@ export function validateInventory(db: ReturnType<typeof openDatabase>) {
           throw new RecoveryError('Retry job has no matching issue report');
         }
       }
+      if (payload?.kind === 'step') {
+        if (payload.step === 'concept' && payload.firstJobId === undefined && payload.plan === undefined) {
+          throw new RecoveryError('First concept step missing plan');
+        }
+        if (payload.firstJobId) {
+          const first = getJob(tx, project, payload.firstJobId);
+          const firstPayload = first && JobPayload.safeParse(first.payload).data;
+          if (!first || firstPayload?.kind !== 'step' || firstPayload.step !== payload.step || firstPayload.firstJobId !== undefined
+            || (payload.plan !== undefined && !isDeepStrictEqual(payload.plan, firstPayload.plan))) {
+            throw new RecoveryError('Step job missing first job in project');
+          }
+        }
+        let tries;
+        try {
+          tries = parseTriesCheckpoint(job.checkpoint).tries;
+        } catch {
+          throw new RecoveryError('Invalid step checkpoint');
+        }
+        if (tries.length > payload.count
+          || tries.some((entry, index) => entry.index !== index + 1)
+          || Math.abs(job.progress - (tries.length / payload.count)) > 1e-9
+          || (job.state === 'completed') !== (tries.length === payload.count)) {
+          throw new RecoveryError('Inconsistent step checkpoint progress');
+        }
+        for (const entry of tries) {
+          if (entry.status === 'ready' && (!hasFile(tx, project, entry.variantId) || !findArtwork(tx, project, entry.variantId))) {
+            throw new RecoveryError('Missing checkpoint try artwork');
+          }
+        }
+        const resultRow = tx.get('SELECT result FROM job_results WHERE project=? AND job=?', project, job.id);
+        if (tries.length === 0) {
+          if (resultRow) {
+            const emptyResult = JobResult.parse(JSON.parse(String(resultRow.result)));
+            if (emptyResult.kind !== 'tries' || emptyResult.firstJobId !== job.id
+              || emptyResult.tries.length !== 0 || !emptyResult.pick) {
+              throw new RecoveryError('Unexpected result for empty step checkpoint');
+            }
+          }
+        } else {
+          if (!resultRow) throw new RecoveryError('Missing result for step checkpoint');
+          const result = JobResult.parse(JSON.parse(String(resultRow.result)));
+          if (result.kind !== 'tries' || !isDeepStrictEqual(result.tries, tries)) {
+            throw new RecoveryError('Step checkpoint differs from published tries');
+          }
+        }
+      }
       const links = payload?.kind === 'concept' ? payload.references
         : payload?.kind === 'build' ? [payload.approval.conceptId, ...payload.references]
-        : payload?.kind === 'refine' ? [payload.variantId] : [];
+        : payload?.kind === 'splitAgain' ? [payload.approval.conceptId]
+        : payload?.kind === 'refine' ? [payload.variantId]
+        : payload?.kind === 'step' ? [
+          ...('sourceId' in payload.operation ? [payload.operation.sourceId] : []),
+          ...('maskId' in payload.operation ? [payload.operation.maskId] : []),
+          ...('references' in payload.operation ? payload.operation.references : []),
+        ] : [];
       if (links.some(id => !hasFile(tx, project, id))) throw new RecoveryError('Missing job input');
     }
     for (const row of tx.all('SELECT project,job,result FROM job_results')) {
-      const project = String(row.project);
-      if (!getJob(tx, project, String(row.job))) throw new RecoveryError('Result has no job in its project');
+      const project = String(row.project), job = getJob(tx, project, String(row.job));
+      if (!job) throw new RecoveryError('Result has no job in its project');
       const result = JobResult.parse(JSON.parse(String(row.result)));
-      validateResult(tx, project, result, revisions);
+      validateResult(tx, project, result, revisions, job);
+      if (result.kind === 'repair') validateRepair(tx, job, result);
     }
     validateConcepts(tx, projects);
     validateJournal(tx, projects, revisions);
     validateRefinements(tx);
+    for (const row of tx.all(`SELECT s.project_id AS project, r.request FROM scene_receipts r
+      JOIN scenes s ON s.id=r.scene WHERE r.request ->> '$.command.type' = 'InitializeFromPieces'`)) {
+      const project = String(row.project);
+      const parsed = z.strictObject({ command: InitializeFromPieces, promptId: z.string() }).parse(JSON.parse(String(row.request)));
+      try {
+        validatePiecesProvenance(tx, project, parsed.command);
+      } catch (error) {
+        if (error instanceof RevisionMissing) {
+          throw new RecoveryError('Piece initialization provenance mismatch');
+        }
+        throw error;
+      }
+    }
     return files;
   });
 }

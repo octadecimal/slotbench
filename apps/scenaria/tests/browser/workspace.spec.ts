@@ -153,3 +153,44 @@ test('exposes panel hints during focus or hover and dismisses them with Escape',
   await page.keyboard.press('Escape');
   await expect(hint).toHaveCount(0);
 });
+
+test('loads shared UI styles before screen styles on every built entry', async ({ page }) => {
+  for (const route of ['/', '/workspace', '/concept-review', '/production-review', '/scene.html']) {
+    await page.goto(route);
+    if (route === '/workspace') await expect(page.getByRole('button', { name: 'Open Moonlit Garden' })).toBeVisible();
+    else if (route === '/concept-review') await expect(page.getByRole('heading', { name: 'Concept review' })).toBeVisible();
+    else if (route === '/production-review') await expect(page.getByRole('heading', { name: 'Production review' })).toBeVisible();
+    else await page.waitForLoadState('networkidle');
+    const hrefs = await page.evaluate(() =>
+      [...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')].map(link => new URL(link.href).pathname),
+    );
+    const uiIndex = hrefs.findIndex(href => /\/assets\/(ui|index)-.*\.css$/.test(href));
+    const workspaceIndex = hrefs.findIndex(href => /\/assets\/workspace-.*\.css$/.test(href));
+    expect(uiIndex, `${route} stylesheets: ${hrefs.join(', ')}`).toBe(0);
+    if (workspaceIndex >= 0) {
+      expect(uiIndex, `${route} stylesheets: ${hrefs.join(', ')}`).toBeLessThan(workspaceIndex);
+    }
+  }
+  await page.goto('/workspace');
+  const row = page.getByRole('button', { name: 'Open Moonlit Garden' });
+  await row.hover();
+  await expect(row).toHaveCSS('background-color', 'rgb(58, 53, 50)');
+  await row.focus();
+  await page.keyboard.press('Enter');
+  const canvas = page.getByRole('region', { name: 'Scene canvas' });
+  await expect(canvas).toBeFocused();
+  await expect(canvas).toHaveCSS('outline-offset', '-3px');
+});
+
+test('phone workspace scene header draws focus rings inside controls at 360px', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 844 });
+  await page.goto('/workspace');
+  await page.getByRole('button', { name: 'Open Moonlit Garden' }).click();
+  await expect(page.getByRole('region', { name: 'Scene canvas' })).toBeVisible();
+  const brand = page.locator('.app-bar .brand');
+  expect((await brand.boundingBox())!.y, '/workspace brand top at 360px').toBeGreaterThanOrEqual(0);
+  await page.keyboard.press('Tab');
+  await brand.focus();
+  await expect(brand).toBeFocused();
+  await expect(brand).toHaveCSS('outline-offset', '-2px');
+});

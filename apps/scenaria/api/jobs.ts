@@ -1,14 +1,14 @@
 import { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
-  BadRequestException, ConflictException, Controller, Get, HttpCode, NotFoundException,
+  BadRequestException, ConflictException, Controller, ForbiddenException, Get, HttpCode, NotFoundException,
   Param, Post, Req, Res, UnauthorizedException,
 } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import sharp from 'sharp';
 import { z } from 'zod';
 import { artworkStore, UnknownFile } from '../../../libs/scenaria/artwork/index.ts';
-import { Id, JobControl, SubmitJob } from '../../../libs/scenaria/contracts/index.ts';
+import { Id, JobControl, JobPayload, SubmitJob, WholeGameDisabled, type Workflow } from '../../../libs/scenaria/contracts/index.ts';
 import { submitConcept } from '../../../libs/scenaria/concepts/index.ts';
 import {
   changeJob, chatHistory, MissingReference, readJob, replay, snapshot,
@@ -35,6 +35,7 @@ export function parse<T>(schema: z.ZodType<T>, input: unknown) {
 export function command<T>(work: () => T) {
   try { return work(); } catch (error) {
     if (error instanceof MissingReference) throw new NotFoundException();
+    if (error instanceof WholeGameDisabled) throw new ForbiddenException(error.message);
     if (error instanceof InvalidTransition || error instanceof RequestConflict) throw new ConflictException();
     if (error instanceof z.ZodError) throw new BadRequestException();
     throw error;
@@ -44,7 +45,7 @@ export function command<T>(work: () => T) {
 export function jobController(
   db: ReturnType<typeof openDatabase>, artworkRoot: string | undefined,
   requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string }, local?: LocalDesign, trial?: Trial,
-  defaultMaterialRouting = false,
+  defaultMaterialRouting = false, wholeGame = false, guidedConcepts = false, localConceptDefault?: Workflow,
 ) {
   const store = artworkRoot && artworkStore(db, artworkRoot);
   const streams = new Set<() => void>();
@@ -66,7 +67,7 @@ export function jobController(
       const input = parse(SubmitJob, req.body);
       return command(() => db.write(tx => {
         authorize(tx, req, project);
-        return submitConcept(tx, project, input);
+        return submitConcept(tx, project, input, false, guidedConcepts, localConceptDefault);
       }));
     }
 
@@ -99,9 +100,14 @@ export function jobController(
           if (action.upgradeOf) rejectComparisonSource(tx, project, action.upgradeOf);
         }
         if (action.kind === 'retry' || action.kind === 'resume') {
-          const group = getJob(tx, project, id)?.comparisonId;
-          if (group) authorizeComparison(tx, project, group, trial);
-          else checkDesignAccess(tx, project, id, local, defaultMaterialRouting);
+          const current = getJob(tx, project, id);
+          if (current && JobPayload.safeParse(current.payload).data?.kind === 'step') {
+            if (!wholeGame) throw new WholeGameDisabled('wholeGame is disabled');
+          } else {
+            const group = current?.comparisonId;
+            if (group) authorizeComparison(tx, project, group, trial);
+            else checkDesignAccess(tx, project, id, local, defaultMaterialRouting);
+          }
         }
         const job = changeJob(tx, project, id, action);
         if (action.kind === 'retryElement') {

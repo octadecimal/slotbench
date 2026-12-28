@@ -1,0 +1,176 @@
+{
+  "version": 1,
+  "title": "Sample Six",
+  "symbols": {
+    "low-1": { "picture": "low-1.png" },
+    "low-2": { "picture": "low-2.png" },
+    "low-3": { "picture": "low-3.png" },
+    "high-1": { "picture": "high-1.png" },
+    "high-2": { "picture": "high-2.png" },
+    "top": { "picture": "top.png" }
+  },
+  "landscape": {
+    "size": { "width": 1200, "height": 675 },
+    "safeArea": { "x": 40, "y": 20, "width": 1120, "height": 635 },
+    "background": "landscape-background.png",
+    "secondBackground": "landscape-evening.png",
+    "reels": {
+      "opening": "landscape-opening.png",
+      "cells": { "x": 350, "y": 140, "width": 500, "height": 270 },
+      "frame": {
+        "picture": "frame.png",
+        "x": 120,
+        "y": 60,
+        "width": 960,
+        "height": 450,
+        "secondPicture": "frame-evening.png"
+      },
+      "board": {
+        "picture": "board.png",
+        "x": 340,
+        "y": 130,
+        "width": 520,
+        "height": 290
+      },
+      "shadow": {
+        "picture": "frame-shadow.png",
+        "x": 120,
+        "y": 60,
+        "width": 960,
+        "height": 450
+      }
+    },
+    "pieces": [
+      {
+        "id": "plant",
+        "picture": "plant.png",
+        "secondPicture": "plant-evening.png",
+        "stands": "behind",
+        "x": 200,
+        "y": 205,
+        "width": 170,
+        "height": 236
+      },
+      {
+        "id": "gardener",
+        "picture": "gardener.png",
+        "stands": "in front",
+        "x": 892,
+        "y": 230,
+        "width": 150,
+        "height": 230,
+        "shadow": {
+          "picture": "ground-shadow.png",
+          "x": 892,
+          "y": 430.1,
+          "width": 150,
+          "height": 36
+        }
+      }
+    ],
+    "logo": {
+      "picture": "logo.png",
+      "x": 485,
+      "y": 29,
+      "width": 230,
+      "height": 66
+    },
+    "winPose": {
+      "insteadOf": "gardener",
+      "picture": "gardener-cheers.png",
+      "x": 892,
+      "y": 230,
+      "width": 150,
+      "height": 230,
+      "shadow": {
+        "picture": "ground-shadow.png",
+        "x": 892,
+        "y": 430.1,
+        "width": 150,
+        "height": 36
+      }
+    }
+  },
+  "portrait": {
+    "size": { "width": 480, "height": 800 },
+    "safeArea": { "x": 16, "y": 18, "width": 448, "height": 764 },
+    "background": "portrait-background.png",
+    "secondBackground": "portrait-evening.png",
+    "reels": {
+      "opening": "portrait-opening.png",
+      "cells": { "x": 52.5, "y": 250, "width": 375, "height": 202.5 },
+      "frame": {
+        "picture": "frame.png",
+        "x": -120,
+        "y": 190,
+        "width": 720,
+        "height": 337.5,
+        "secondPicture": "frame-evening.png"
+      },
+      "board": {
+        "picture": "board.png",
+        "x": 45,
+        "y": 242.5,
+        "width": 390,
+        "height": 217.5
+      },
+      "shadow": {
+        "picture": "frame-shadow.png",
+        "x": -120,
+        "y": 190,
+        "width": 720,
+        "height": 337.5
+      }
+    },
+    "pieces": [
+      {
+        "id": "plant",
+        "picture": "plant.png",
+        "secondPicture": "plant-evening.png",
+        "stands": "behind",
+        "x": 343,
+        "y": 455,
+        "width": 117,
+        "height": 162.42352941176472
+      },
+      {
+        "id": "gardener",
+        "picture": "gardener.png",
+        "stands": "in front",
+        "x": 33,
+        "y": 490,
+        "width": 90,
+        "height": 138,
+        "shadow": {
+          "picture": "ground-shadow.png",
+          "x": 33,
+          "y": 610.06,
+          "width": 90,
+          "height": 21.6
+        }
+      }
+    ],
+    "logo": {
+      "picture": "logo.png",
+      "x": 125,
+      "y": 103,
+      "width": 230,
+      "height": 66
+    },
+    "winPose": {
+      "insteadOf": "gardener",
+      "picture": "gardener-cheers.png",
+      "x": 33,
+      "y": 490,
+      "width": 90,
+      "height": 138,
+      "shadow": {
+        "picture": "ground-shadow.png",
+        "x": 33,
+        "y": 610.06,
+        "width": 90,
+        "height": 21.6
+      }
+    }
+  }
+}

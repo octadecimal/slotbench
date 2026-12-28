@@ -27,45 +27,39 @@ async function expectSignedInLayout(page: Page) {
   expect(overflow).toBeLessThanOrEqual(0);
 }
 
-test("keeps the Emotiona Studio brand together in the sign-in heading", async ({
+test("keeps the heading on one line and the verifier link in the top bar", async ({
   page,
 }) => {
-  for (const width of [320, 1440]) {
+  for (const width of [320, 390, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/sign-in");
 
-    const heading = page.getByRole("heading", {
-      name: "Sign in to Emotiona Studio",
-    });
-    await expect(heading).toBeVisible();
-    const wordTops = await heading.evaluate((element) => {
-      return ["Emotiona", "Studio"].map((word) => {
-        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-        let textNode: Node | null = null;
-        let start = -1;
-        while (walker.nextNode()) {
-          const candidate = walker.currentNode;
-          const index = candidate.textContent?.indexOf(word) ?? -1;
-          if (index >= 0) {
-            textNode = candidate;
-            start = index;
-            break;
-          }
-        }
-        if (!textNode) throw new Error(`Could not find ${word} in the heading`);
+    await expect(page).toHaveTitle("Sign in to Emotiona");
+    const brand = page.locator(".sign-in-heading-brand");
+    await expect(brand).toHaveText("Emotiona");
+    expect(
+      await brand.evaluate((element) => {
         const range = document.createRange();
-        range.setStart(textNode, start);
-        range.setEnd(textNode, start + word.length);
-        return range.getBoundingClientRect().top;
-      });
-    });
-    expect(wordTops[0]).toBe(wordTops[1]);
+        range.selectNodeContents(element);
+        return range.getClientRects().length;
+      }),
+    ).toBe(1);
+    const verify = page
+      .getByRole("banner")
+      .getByRole("link", { name: "Verify an archive offline" });
+    await expect(verify).toBeInViewport({ ratio: 1 });
+    const name = await page.locator(".sign-in-top .brand").boundingBox();
+    const link = await verify.boundingBox();
+    if (!name || !link) throw new Error("The top bar is not drawn.");
+    expect(name.x + name.width).toBeLessThanOrEqual(link.x);
     const overflow = await page.evaluate(
       () =>
         document.documentElement.scrollWidth -
         document.documentElement.clientWidth,
     );
     expect(overflow).toBeLessThanOrEqual(0);
+    await verify.click();
+    await expect(page).toHaveURL(/\/verify$/u);
   }
 });
 
@@ -75,7 +69,7 @@ test("redirects a deep link to sign-in and returns after signing in", async ({
   await page.goto("/workspace?from=link");
   await expect(page).toHaveURL(/\/sign-in\?next=%2Fworkspace%3Ffrom%3Dlink$/u);
   await expect(
-    page.getByRole("heading", { name: "Sign in to Emotiona Studio" }),
+    page.getByRole("heading", { name: "Sign in to Emotiona" }),
   ).toBeVisible();
   await expect(page.getByLabel("Username")).toBeVisible();
   await expect(welcome(page)).toHaveCount(0);
@@ -215,6 +209,21 @@ test("renders the sign-in form and carousel across widths without clipping or ov
       }
     } else {
       expect(panelBox.right).toBeLessThanOrEqual(carouselBox.left + 1);
+    }
+
+    if (size.width <= 640) {
+      // The landscape runs along the bottom, with its sun in view below the carousel.
+      const landscape = page.locator(".sign-in-landscape");
+      const [art, sun, pageHeight] = await Promise.all([
+        landscape.boundingBox(),
+        landscape.locator("circle").boundingBox(),
+        page.evaluate(() => document.documentElement.scrollHeight),
+      ]);
+      if (!art || !sun) throw new Error("Missing landscape or sun");
+      expect(art.y + art.height).toBeCloseTo(pageHeight, 0);
+      expect(sun.x).toBeGreaterThan(0);
+      expect(sun.x + sun.width).toBeLessThan(size.width);
+      expect(sun.y + sun.height / 2).toBeGreaterThan(carouselBox.bottom);
     }
 
     const tabs = carousel.getByRole("tab");
@@ -457,7 +466,7 @@ test.describe("release server", () => {
 
     await page.goto("/workspace");
     await expect(
-      page.getByRole("heading", { name: "Sign in to Emotiona Studio" }),
+      page.getByRole("heading", { name: "Sign in to Emotiona" }),
     ).toBeVisible();
     await expect(page.getByLabel("Username")).toBeVisible();
     await expect(page).toHaveURL(/\/workspace$/u);

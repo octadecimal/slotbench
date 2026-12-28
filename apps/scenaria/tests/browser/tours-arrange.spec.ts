@@ -263,8 +263,9 @@ test('Play all runs every tour in the list, stops for a person, resumes and ends
     const state = box.getByRole('status');
     await expect(box).toContainText(`Tour ${index + 1} of ${tours.length} · ${tour.name}`);
     await expect(state).toHaveText(/^Playing/);
-    // A new sample, untouched by the tour before.
-    await expect(button(page, 'Undo')).toBeDisabled();
+    // A new sample, untouched by the tour before. The one that starts before its scene has no Undo yet.
+    if (tour.id === 'prompt') await expect(page.locator('.tour-stage').getByRole('textbox', { name: 'Scene prompt' })).toHaveValue('');
+    else await expect(button(page, 'Undo')).toBeDisabled();
     // A person takes over in the middle, then resumes.
     await page.locator('.tour-stage .brand').click();
     await expect(state).toHaveText(/^Your turn/);
@@ -321,6 +322,20 @@ test('a narrow window holds an end card, says why and lets the person go on once
   await next.click({ force: true });
   await expect(state).toHaveText(/^Tours need a window/);
   await expect(box).toContainText('Tour 1 of');
+  // The card stays whole in a window that got much smaller, and scrolls when it is taller than the window.
+  for (const [width, height] of [[360, 640], [320, 568], [640, 240]] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(async () => {
+      const { x, y, width: wide, height: high } = (await box.boundingBox())!;
+      expect(Math.min(x, y)).toBeGreaterThanOrEqual(12);
+      expect(x + wide).toBeLessThanOrEqual(width - 12);
+      expect(y + high).toBeLessThanOrEqual(height - 12);
+    }).toPass();
+    expect(await box.evaluate(node => node.scrollWidth - node.clientWidth)).toBe(0);
+    const leave = button(page, 'Back to my work');
+    await leave.scrollIntoViewIfNeeded();
+    await expect(leave).toBeInViewport({ ratio: 1 });
+  }
   await page.setViewportSize({ width: 1100, height: 900 });
   await expect(state).toHaveText('Paused. The next tour waits for you.');
   await button(page, 'Play').click();
@@ -347,3 +362,28 @@ for (const way of ['a click into a field', 'Tab into the editor'] as const) {
     expect(await held.evaluate(node => node === document.activeElement)).toBe(true);
   });
 }
+
+test('an opening card fits a small window, with its buttons and focus in view', async ({ page }) => {
+  await home(page, { width: 1100, height: 360, reduced: true });
+  await start(page);
+  const box = card(page);
+  await expect(box.locator('.tour-pair')).toBeVisible();
+  await expect(box.locator(':focus')).toBeInViewport({ ratio: 1 });
+  for (const [width, height] of [[1100, 360], [360, 640], [320, 568]] as const) {
+    await page.setViewportSize({ width, height });
+    for (const label of ['Back', 'Next']) await expect(box.getByRole('button', { name: label, exact: true })).toBeInViewport({ ratio: 1 });
+    expect(await box.evaluate(node => node.scrollWidth - node.clientWidth), `nothing wider than the card at ${width}px`).toBe(0);
+  }
+});
+
+test('clicking aria-disabled Back keeps focus in the tour card so Escape closes it', async ({ page }) => {
+  await home(page, { reduced: true });
+  await start(page);
+  const back = button(page, 'Back');
+  await expect(back).toHaveAttribute('aria-disabled', 'true');
+  const box = (await back.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(back).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(card(page)).toHaveCount(0);
+});

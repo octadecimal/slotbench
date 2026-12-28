@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import wholeGame from "@slotbench/scene/fixtures/whole-game.json" with { type: "json" };
 import { readScene, restBoxes, type SceneElement } from "./index.ts";
 
 const place = (x: number, y: number, more: object = {}) => ({
@@ -9,6 +10,66 @@ const place = (x: number, y: number, more: object = {}) => ({
   visible: true,
   opacity: 1,
   ...more,
+});
+
+it("prepares each layout's bonus art, including untinted replacement symbols", () => {
+  const scene = readScene(wholeGame);
+  const bonus = scene.looks?.get("bonus");
+  expect(bonus?.landscape.elementSprites.get("bg")?.imageId).toBe("bg-bonus-1");
+  expect(bonus?.portrait?.elementSprites.get("bg")).toMatchObject({
+    imageId: "bg-port-1",
+    tint: "#b0c8ff",
+  });
+  expect(bonus?.portrait?.elementSprites.get("host-shadow")?.imageId).toBe(
+    "host-shadow-port-bonus-1",
+  );
+  expect(bonus?.landscape.symbols.get("sym.dot")?.symbol).toMatchObject({
+    id: "sym-dot-bonus-1",
+    tint: "#ffffff",
+  });
+  expect(bonus?.landscape.symbols.get("sym_tall")?.symbol.tint).toBe("#80d0ff");
+  expect(bonus?.landscape.symbols.get("sym-big")?.symbol.tint).toBe("#ffe8b0");
+  expect(scene.warnings).toEqual([
+    expect.objectContaining({
+      kind: "missing-portrait-look-picture",
+      elementId: "bg",
+    }),
+  ]);
+});
+
+it("reads each layout's pictures when only the portrait layout hides one", () => {
+  const fixture = structuredClone(wholeGame);
+  fixture.layouts.portrait.placements["host-shadow"].visible = false;
+  const scene = readScene(fixture);
+  expect(scene.size).toEqual({ width: 320, height: 180 });
+  expect(scene.portrait?.size).toEqual({ width: 180, height: 320 });
+  expect(scene.elementSprites.get("host-shadow")?.imageId).toBe(
+    "host-shadow-land-1",
+  );
+  expect(
+    scene.portrait?.sprites.find(
+      ({ elementId }) => elementId === "host-shadow",
+    ),
+  ).toBeUndefined();
+  expect(scene.portrait?.elementSprites.get("host-shadow")?.imageId).toBe(
+    "host-shadow-port-1",
+  );
+  expect(scene.portrait?.reelClip?.size).toEqual({ width: 320, height: 180 });
+  expect(readScene(document())).not.toHaveProperty("portrait");
+});
+
+it("reads each layout's pictures when only the landscape layout hides one", () => {
+  const fixture = structuredClone(wholeGame);
+  fixture.layouts.landscape.placements.logo.visible = false;
+  const scene = readScene(fixture);
+  expect(
+    scene.sprites.find(({ elementId }) => elementId === "logo-art"),
+  ).toBeUndefined();
+  expect(scene.elementSprites.get("logo-art")?.imageId).toBe("logo-1");
+  expect(
+    scene.portrait?.sprites.find(({ elementId }) => elementId === "logo-art")
+      ?.imageId,
+  ).toBe("logo-1");
 });
 const sprites = (id: string) => [
   { id: `${id}-art`, name: "artwork", kind: "artwork" },
@@ -345,7 +406,8 @@ describe("a scene that is refused", () => {
     ).toThrow("Expected one background and reels");
   });
   it("has a prop without exactly one artwork, glow and shadow", () => {
-    const reason = "Each prop must own one artwork, glow and shadow sprite";
+    const reason =
+      "Each prop must own one artwork, at most one shadow and glow (with plain ones paired), and those sprites must belong to a prop";
     const face = ({ hierarchy }: Scene) => {
       const found = hierarchy.elements.find(({ id }) => id === "face");
       if (!found || !("children" in found)) throw new Error("face");
@@ -391,7 +453,9 @@ describe("a scene that is refused", () => {
           hierarchy.elements.push(lone);
           layouts.landscape.placements["lone"] = place(0, 0);
         }),
-      ).toThrow("Each prop must own one artwork, glow and shadow sprite");
+      ).toThrow(
+        "Each prop must own one artwork, at most one shadow and glow (with plain ones paired), and those sprites must belong to a prop",
+      );
       expect(
         refused(({ hierarchy, layouts }) => {
           hierarchy.roots.push("holder");
@@ -404,7 +468,9 @@ describe("a scene that is refused", () => {
           layouts.landscape.placements["lone"] = place(0, 0);
           layouts.landscape.placements["holder"] = place(0, 0);
         }),
-      ).toThrow("Each prop must own one artwork, glow and shadow sprite");
+      ).toThrow(
+        "Each prop must own one artwork, at most one shadow and glow (with plain ones paired), and those sprites must belong to a prop",
+      );
     },
   );
   it("has two elements or two images with one id", () => {
@@ -454,4 +520,222 @@ it("reads a pivot by its own name only", () => {
     width: 360,
     height: 180,
   });
+});
+
+it("finds the same cells with small symbols and large shadows as with none", () => {
+  const base = document();
+  const small = document() as ReturnType<typeof document> & {
+    grid: { symbolScale?: number };
+    symbols?: unknown[];
+  };
+  small.grid.symbolScale = 0.4;
+  small.variants.push(
+    variant("gem-v", 40, 80, { assetId: "gem", pivot: { x: 20, y: 40 } }),
+    variant("gem-sh-v", 200, 200, {
+      assetId: "gem-sh",
+      pivot: { x: 100, y: 100 },
+    }),
+  );
+  small.symbols = [
+    {
+      id: "gem",
+      name: "Gem",
+      assetId: "gem",
+      variantId: "gem-v",
+      shadow: { assetId: "gem-sh", variantId: "gem-sh-v" },
+      scale: 0.5,
+    },
+  ];
+  small.grid.symbols = small.grid.symbols.map(() => "gem");
+
+  const baseBoxes = restBoxes(readScene(base));
+  const smallBoxes = restBoxes(readScene(small));
+  expect(smallBoxes.get("reels")?.own).toEqual(baseBoxes.get("reels")?.own);
+  expect(smallBoxes.get("reels")?.grid.cells).toEqual(
+    baseBoxes.get("reels")?.grid.cells,
+  );
+  expect(readScene(small).smooth).toBe(true);
+  expect(readScene(base).smooth).toBe(false);
+});
+
+it("computes exact cells when reels are rotated by 30 degrees inside a moved and scaled group", () => {
+  const base = document();
+  base.layouts.landscape.placements["reels"] = place(40, 25, {
+    scaleX: 0.75,
+    scaleY: 1.25,
+    rotation: Math.PI / 6,
+  });
+  const small = structuredClone(base) as ReturnType<typeof document> & {
+    grid: { symbolScale?: number };
+    symbols?: unknown[];
+  };
+  small.grid.symbolScale = 0.4;
+  small.variants.push(
+    variant("gem-v", 40, 80, { assetId: "gem", pivot: { x: 20, y: 40 } }),
+  );
+  small.symbols = [
+    {
+      id: "gem",
+      name: "Gem",
+      assetId: "gem",
+      variantId: "gem-v",
+      scale: 0.5,
+    },
+  ];
+  small.grid.symbols = small.grid.symbols.map(() => "gem");
+
+  const baseReels = restBoxes(readScene(base)).get("reels")!;
+  const smallReels = restBoxes(readScene(small)).get("reels")!;
+  expect(smallReels.own).toEqual(baseReels.own);
+  expect(smallReels.grid.cells).toEqual(baseReels.grid.cells);
+  // In reels' own coordinates, cell (0,0) is always the unrotated grid cell at (50 - 20, 20 - 10) = (30, 10) with size 30x30
+  expect(smallReels.grid.cells[0]![0]).toEqual(
+    close({ x: 30, y: 10, width: 30, height: 30 }),
+  );
+});
+
+it("reads listed symbols including unplaced ones, dotted ids, and non-square pictures with shadows", () => {
+  const doc = document() as ReturnType<typeof document> & {
+    grid: { symbolScale?: number; symbols: string[] };
+    symbols?: unknown[];
+  };
+  // Opening is 90 x 60, 3 columns x 2 rows -> cell is 30 x 30.
+  doc.grid.symbolScale = 0.8;
+  // Non-square symbol: 40 x 80, pivot (10, 20).
+  // fit = min(30 / 40, 30 / 80) = 0.375.
+  // With symbolScale 0.8 and sym.scale 0.5: scale = 0.375 * 0.8 * 0.5 = 0.15.
+  // From cell center: tx = -10 * 0.15 = -1.5, ty = -20 * 0.15 = -3.
+  // Shadow: 120 x 60, pivot (50, 10), same scale 0.15:
+  // tx = -50 * 0.15 = -7.5, ty = -10 * 0.15 = -1.5.
+  doc.variants.push(
+    variant("wild-v", 40, 80, { assetId: "wild", pivot: { x: 10, y: 20 } }),
+    variant("wild-sh-v", 120, 60, {
+      assetId: "wild-sh",
+      pivot: { x: 50, y: 10 },
+    }),
+    variant("bonus-v", 60, 60, { assetId: "bonus", pivot: { x: 30, y: 30 } }),
+  );
+  doc.symbols = [
+    {
+      id: "wild.2x",
+      name: "Wild",
+      assetId: "wild",
+      variantId: "wild-v",
+      shadow: { assetId: "wild-sh", variantId: "wild-sh-v" },
+      scale: 0.5,
+    },
+    {
+      id: "bonus",
+      name: "Bonus",
+      assetId: "bonus",
+      variantId: "bonus-v",
+    },
+  ];
+  // Grid mixes a pictured symbol ("wild.2x") with an unpictured built-in ("sun"),
+  // while "bonus" is listed in symbols but absent from the grid at rest.
+  doc.grid.symbols = ["wild.2x", "sun", "wild.2x", "sun", "wild.2x", "sun"];
+
+  const scene = readScene(doc);
+  expect([...scene.symbols.keys()]).toEqual(["wild.2x", "bonus"]);
+  expect(scene.grid.rest).toEqual([
+    ["wild.2x", "sun"],
+    ["sun", "wild.2x"],
+    ["wild.2x", "sun"],
+  ]);
+
+  const wild = scene.symbols.get("wild.2x")!;
+  expect(wild.symbol).toEqual({
+    id: "wild-v",
+    width: 40,
+    height: 80,
+    tint: "#ffffff",
+    transform: close({ a: 0.15, b: 0, c: 0, d: 0.15, tx: -1.5, ty: -3 }),
+  });
+  expect(wild.shadow).toEqual({
+    id: "wild-sh-v",
+    width: 120,
+    height: 60,
+    tint: "#ffffff",
+    transform: close({ a: 0.15, b: 0, c: 0, d: 0.15, tx: -7.5, ty: -1.5 }),
+  });
+  const bonus = scene.symbols.get("bonus")!;
+  // fit = 30 / 60 = 0.5, * symbolScale 0.8 = 0.4; tx = -30 * 0.4 = -12.
+  expect(bonus.symbol.transform).toEqual(
+    close({ a: 0.4, b: 0, c: 0, d: 0.4, tx: -12, ty: -12 }),
+  );
+  expect(bonus.shadow).toBeUndefined();
+});
+
+it("refuses both forms of scene light by name until Mechanaria draws them", () => {
+  const scene = document();
+  const lamp = {
+    id: "lamp",
+    name: "Lantern",
+    kind: "light",
+    tint: "#ffb254",
+    reach: 75,
+    height: 18,
+  };
+  const sun = {
+    id: "sun",
+    name: "Daylight",
+    kind: "light",
+    sun: { direction: 0, rise: 45 },
+  };
+  expect(() =>
+    readScene({
+      ...scene,
+      hierarchy: {
+        roots: ["lamp", "sun", ...scene.hierarchy.roots],
+        elements: [...scene.hierarchy.elements, lamp, sun],
+      },
+      layouts: {
+        landscape: {
+          ...scene.layouts.landscape,
+          placements: {
+            ...scene.layouts.landscape.placements,
+            lamp: place(1, 2),
+            sun: place(0, 0),
+          },
+        },
+      },
+    }),
+  ).toThrow(/scene light "lamp", "sun"/);
+});
+
+it("refuses a scene light even when it is off in landscape and on in portrait", () => {
+  const source = structuredClone(wholeGame);
+  const lamp = {
+    id: "lamp",
+    name: "Lantern",
+    kind: "light",
+    tint: "#ffb254",
+    reach: 75,
+    height: 18,
+  };
+  expect(() =>
+    readScene({
+      ...source,
+      hierarchy: {
+        roots: ["lamp", ...source.hierarchy.roots],
+        elements: [...source.hierarchy.elements, lamp],
+      },
+      layouts: {
+        landscape: {
+          ...source.layouts.landscape,
+          placements: {
+            ...source.layouts.landscape.placements,
+            lamp: place(0, 0, { visible: false }),
+          },
+        },
+        portrait: {
+          ...source.layouts.portrait,
+          placements: {
+            ...source.layouts.portrait.placements,
+            lamp: place(30, 40),
+          },
+        },
+      },
+    }),
+  ).toThrow('Mechanaria cannot draw scene light "lamp"');
 });

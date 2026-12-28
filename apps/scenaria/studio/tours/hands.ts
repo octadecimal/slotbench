@@ -1,18 +1,22 @@
 import { flushSync } from 'react-dom';
-import type { Point } from '../../../../libs/scenaria/contracts/index.ts';
+import type { JobView, Point } from '../../../../libs/scenaria/contracts/index.ts';
+import type { Plan } from '../concept/plan.ts';
 import type { Control } from './controls.ts';
-import type { Hands } from './player.ts';
+import type { Hands, Page } from './player.ts';
 import type { Sample } from './sample.ts';
 
 // No real pointer has this ID, so a person's own moves never join the tour's drag.
 const pointerId = 90210;
 
+/** What a tour's sample holds now. There is no sample until there is a scene. */
+export type Opened = { page: Page; sample: Sample | undefined; jobs: readonly JobView[]; plan?: Plan | undefined };
+
 /** What `watchFocus` needs to hear, before the editor does. */
 export const focusEvents = ['focusin', 'click', 'keydown', 'keyup', 'mousedown', 'mouseup'];
 
 /** Works the sample's real controls. Its events are the page's own, so the browser marks them as untrusted. */
-export function createHands({ stage, cursor, sample, reduced }: {
-  stage: () => HTMLElement | null; cursor: () => HTMLElement | null; sample: () => Sample; reduced: () => boolean;
+export function createHands({ stage, cursor, opened, reduced }: {
+  stage: () => HTMLElement | null; cursor: () => HTMLElement | null; opened: () => Opened; reduced: () => boolean;
 }): Hands & { find: (control: Control) => HTMLElement | undefined; keepFocus: (act: () => void) => void;
   // Hears every event named in `focusEvents`.
   watchFocus: (event: Event) => void } {
@@ -100,10 +104,15 @@ export function createHands({ stage, cursor, sample, reduced }: {
   function pixel(control: HTMLElement, { x, y }: Point): Point {
     return new DOMPoint(x, y).matrixTransform(control.querySelector('g')!.getScreenCTM()!);
   }
+  function scene() {
+    const { sample } = opened();
+    if (!sample) throw new Error('There is no scene yet');
+    return sample.controller.scene;
+  }
   /** Where an element of the scene sits on the canvas. */
   function spot(element: string) {
     const board = get('board').getBoundingClientRect();
-    const { size, placements } = sample().controller.scene.layouts.landscape;
+    const { size, placements } = scene().layouts.landscape;
     const { position } = placements[element]!;
     return { x: board.left + position.x / size.width * board.width, y: board.top + position.y / size.height * board.height };
   }
@@ -113,11 +122,13 @@ export function createHands({ stage, cursor, sample, reduced }: {
       restore();
       held = null;
     },
-    scene: () => sample().controller.scene,
-    edits: () => sample().controller.edits,
-    jobs: () => sample().snapshot().jobs,
+    page: () => opened().page,
+    plan: () => opened().plan,
+    scene,
+    edits: () => opened().sample?.controller.edits ?? 0,
+    jobs: () => opened().jobs,
     // The board has its name once the canvas can draw, and a drag on it needs that. A slow machine takes longer.
-    ready: () => sample().controller.ready && !!stage() && !!find('board'),
+    ready: () => !!opened().sample?.controller.ready && !!stage() && !!find('board'),
     usable: control => !!find(control) && !find(control)!.matches(':disabled'),
     pressed: control => find(control)?.getAttribute('aria-pressed') === 'true',
     value: control => {

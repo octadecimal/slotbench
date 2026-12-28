@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Divider, PanelToggle } from '../../../libs/scenaria/ui/index.tsx';
+import { tour } from './tours/controls.ts';
 
 export type WorkspaceSlots = {
   project: ReactNode;
@@ -8,13 +9,14 @@ export type WorkspaceSlots = {
   canvas: ReactNode;
   inspector: ReactNode;
   toolbar?: ReactNode;
+  inert?: boolean;
 };
 
 function focusCanvas(node: HTMLElement | null) {
   node?.focus();
 }
 
-export function Workspace({ project, hierarchy, chat, canvas, inspector, toolbar }: WorkspaceSlots) {
+export function Workspace({ project, hierarchy, chat, canvas, inspector, toolbar, inert = false }: WorkspaceSlots) {
   const prefix = useId();
   const left = `${prefix}-left`;
   const right = `${prefix}-right`;
@@ -39,7 +41,7 @@ export function Workspace({ project, hierarchy, chat, canvas, inspector, toolbar
     return () => observer.disconnect();
   }, []);
   const upperHeight = Math.min(preferredUpperHeight, maxUpperHeight);
-  return <div className="workspace">
+  return <div className="workspace" inert={inert}>
     <div className="workspace-toolbar">
       <PanelToggle label="left panel" expanded={leftOpen} controls={left} onToggle={() => showLeft(!leftOpen)} />
       <div className="workspace-tools">{toolbar}</div>
@@ -60,13 +62,13 @@ export function Workspace({ project, hierarchy, chat, canvas, inspector, toolbar
       </aside>
       {leftOpen && <Divider axis="x" label="Resize left panel" controls={left} min={220} max={390}
         value={leftWidth} step={16} onChange={setLeftWidth} />}
-      <section aria-label="Scene canvas" className="workspace-canvas" tabIndex={-1}
+      <section {...tour('scene')} aria-label="Scene canvas" className="workspace-canvas" tabIndex={-1}
         ref={focusCanvas}>
         {canvas}
       </section>
       {rightOpen && <Divider axis="x" label="Resize Inspector" controls={right} min={240} max={390}
         value={rightWidth} step={16} unitsPerPixel={-1} onChange={setRightWidth} />}
-      <section id={right} aria-label="Inspector" className="workspace-side workspace-inspector"
+      <section {...tour('inspector')} id={right} aria-label="Inspector" className="workspace-side workspace-inspector"
         hidden={!rightOpen} style={{ width: rightWidth }}>
         <h2>Inspector</h2>
         {inspector}

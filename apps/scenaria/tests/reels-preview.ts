@@ -51,7 +51,8 @@ function build({ plan, command }: Seeded) {
     settle(tx, claimNext(tx, now)!, { kind: 'advance', progress: 1, checkpoint: null }, {
       canPublish: () => true,
       publish(tx) {
-        const { scene } = initialize(tx, { ownerId, projectId }, plan, command, 'Build');
+        const { scene } = initialize(tx, { ownerId, projectId }, plan, command, 'Build',
+          command.document.grid.maskId ? { verifiedMaskId: slotMaskId } : {});
         publishResult(tx, projectId, job.id, { kind: 'build', revisionId: scene.revisionId,
           previews: scene.variants.map(variant => variant.id) });
       },

@@ -15,8 +15,8 @@ async function retryStartup<T>(step: () => T): Promise<T> {
   }
 }
 
-export function openApiDatabase(path: string) {
-  return retryStartup(() => openDatabase(path));
+export function openApiDatabase(path: string, options?: { readonly readOnly?: boolean }) {
+  return retryStartup(() => openDatabase(path, options));
 }
 
 export function migrateApiDatabase(db: ReturnType<typeof openDatabase>) {

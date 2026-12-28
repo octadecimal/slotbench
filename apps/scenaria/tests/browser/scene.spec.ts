@@ -901,3 +901,82 @@ test('a moved resize handle cannot resize from its old anchor', async ({ page })
   await expect(page.getByLabel('Scale X')).toHaveValue('1');
   await expect(button(page, 'Undo')).toBeDisabled();
 });
+
+test('phone workbench bar keeps every control and its focus ring inside the viewport and uncovered', async ({ page }) => {
+  for (const width of [320, 360, 390, 430, 520, 640]) {
+    await page.setViewportSize({ width, height: 844 });
+    const bar = page.locator('.workbench-bar');
+    const barBox = (await bar.boundingBox())!;
+    if (width >= 360 && width <= 640) {
+      expect(barBox.height, `unwrapped workbench bar height at ${width}px`).toBeLessThanOrEqual(48);
+    }
+    // Without Tours or Retry, the brand mark stays visible in the phone bar.
+    await expect(bar.locator('.brand')).toBeVisible();
+    const tools = page.locator('.workbench-tools summary');
+    for (const target of [bar.locator('.brand'), tools, bar.getByRole('button', { name: /(Hide|Show) Chat/, exact: true }),
+      bar.getByRole('button', { name: /(Hide|Show) Inspector/, exact: true })]) {
+      await expect(target).toBeInViewport({ ratio: 1 });
+      await target.focus();
+      const ring = await target.evaluate(node => {
+        const box = node.getBoundingClientRect();
+        const barRect = node.closest('.workbench-bar')!.getBoundingClientRect();
+        const style = getComputedStyle(node);
+        const out = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+        return {
+          top: box.top - out >= barRect.top - 0.5,
+          bottom: box.bottom + out <= barRect.bottom + 0.5,
+          left: box.left - out >= 0,
+          right: box.right + out <= innerWidth,
+          hit: node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)),
+        };
+      });
+      expect(ring, `focus ring & hit at ${width}px`).toEqual({ top: true, bottom: true, left: true, right: true, hit: true });
+    }
+    await tools.click();
+    const account = page.locator('.workbench-tool-menu').getByRole('button', { name: 'Switch demo account', exact: true });
+    await expect(account).toBeInViewport({ ratio: 1 });
+    const hit = await account.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+    });
+    expect(hit, `Switch demo account at ${width}px`).toBe(true);
+    await page.keyboard.press('Escape');
+  }
+});
+
+test('layer rows align left without clipping and mark selection on the left', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const row = page.locator('.layer-list .scene-layer > .button').first();
+  await row.click();
+  await expect(row).toHaveAttribute('aria-pressed', 'true');
+  const metrics = await row.evaluate(node => {
+    const rowBox = node.getBoundingClientRect();
+    const mark = node.querySelector('.layer-mark')!;
+    const markBox = mark.getBoundingClientRect();
+    const name = node.querySelector('.workbench-layer-name')!;
+    const nameStyle = getComputedStyle(name);
+    return {
+      iconOffset: markBox.left - rowBox.left,
+      lineHeight: parseFloat(nameStyle.lineHeight),
+      scrollHeight: name.scrollHeight,
+      clientHeight: name.clientHeight,
+      boxShadow: getComputedStyle(node).boxShadow,
+    };
+  });
+  expect(metrics.iconOffset).toBeLessThanOrEqual(12);
+  expect(metrics.lineHeight).toBeGreaterThanOrEqual(18);
+  expect(metrics.scrollHeight).toBeLessThanOrEqual(metrics.clientHeight + 1);
+  expect(metrics.boxShadow).toContain('2px 0px');
+  expect(metrics.boxShadow).not.toContain('-2px');
+
+  // R7: panel heading collapse buttons are 28x28 until Slice 3.
+  const collapseBox = (await page.locator('.workbench-collapse.button').first().boundingBox())!;
+  expect(collapseBox.width).toBe(28);
+  expect(collapseBox.height).toBe(28);
+
+  // R6: collapsed rail icon starts at the top of the rail at 768px.
+  await page.setViewportSize({ width: 768, height: 900 });
+  await page.getByRole('button', { name: 'Collapse Chat', exact: true }).click();
+  const railIcon = (await page.locator('.workbench-rail[data-pane-rail="Chat"] svg').boundingBox())!;
+  expect(railIcon.y).toBeLessThan(120);
+});

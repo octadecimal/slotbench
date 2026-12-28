@@ -2,7 +2,7 @@
 
 ## Workbench comparison demo
 
-In `apps/scenaria`, run `npm run build:scene` and
+In `apps/scenaria`, run `npm run build:libs` and
 `node --import tsx tests/workbench-preview.ts 4335`
 with an unused port. Open the URL labeled **Scenaria Workbench synthetic demo**.
 The demo bundles the real Workbench with the Saffron Quay fixture. It serves
@@ -77,7 +77,12 @@ npm run trial:redesign -- --empty-start --port 4495 --comfy http://127.0.0.1:819
 A new concept then gets a plan of Foreground, Reels and Background, and **Build
 Scene** asks **How to split the picture**. It needs FLUX.1 dev, FLUX.1 Kontext
 and, for Combined and One pass, Qwen-Image-Layered in that ComfyUI. The choice
-names what is missing. Follow the material trial's notes on a private provider
+names what is missing. The finished scene then offers **Split again** and, once
+that is done, **Compare splits**, both in [splits.tsx](splits.tsx). **Refine** on the
+Foreground, the Frame or Runtime reels corrects that layer's edge from marks on
+the concept, in [repair.tsx](repair.tsx). It needs no image model. **Local fill** on the Background, the Panel or the Frame
+paints a hidden area that the artist marks. A Frame needs FLUX.1 Kontext for it and
+the other two FLUX.1 dev. Follow the material trial's notes on a private provider
 and workspace. Its two trial flags turn the split off, because that trial needs
 separate props.
 

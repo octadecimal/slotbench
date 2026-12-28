@@ -77,6 +77,15 @@
     "routing.spec.ts": {
       "seconds": 4.7
     },
+    "scene-light-edit.spec.ts": {
+      "seconds": 6.8
+    },
+    "scene-light.spec.ts": {
+      "seconds": 9.7,
+      "slowerTests": {
+        "the synthetic measurement page reports times at phone width": 72
+      }
+    },
     "scene.spec.ts": {
       "seconds": 3.2
     },
@@ -85,6 +94,13 @@
     },
     "sign-in.spec.ts": {
       "seconds": 1.1
+    },
+    "split-version.spec.ts": {
+      "seconds": 3.8,
+      "slowerTests": {
+        "splitting a v5 scene built with Combined again starts with Combined": 19.9,
+        "splitting a v5 scene built with Step by step again starts with Step by step": 23.2
+      }
     },
     "tours-arrange.spec.ts": {
       "seconds": 7.0,
@@ -137,6 +153,9 @@
     },
     "tours.spec.ts": {
       "seconds": 2.9
+    },
+    "whole-game.spec.ts": {
+      "seconds": 3.0
     },
     "workbench-chat.spec.ts": {
       "seconds": 3.0

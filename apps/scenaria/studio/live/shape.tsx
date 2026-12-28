@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { drawingBudget, drawingWork, opWork, type BuiltScene, type Dimensions, type Point, type Region, type ShapeDrawing, type ShapeOp } from '../../../../libs/scenaria/contracts/index.ts';
 import { fitsDrawing, fitStroke, hasRoom, nudgePart, outlineBounds, propSwatches, redraw, shapeRoom, simplifyStroke, widestStretch,
   type Picture, type Room, type RoomLimit } from '../../../../libs/scenaria/shapes/index.ts';
-import { Button } from '../../../../libs/scenaria/ui/index.tsx';
+import { Button, Chip } from '../../../../libs/scenaria/ui/index.tsx';
 import { tour, type Control } from '../tours/controls.ts';
 import { basePicture, cutoutIn, defaultPart, type Files } from './cutout.ts';
 import type { Drawings, SavedDrawing } from './drawings.ts';
@@ -106,8 +106,8 @@ function paintRoom(ctx: CanvasRenderingContext2D, into: Region, { room: found, i
   ctx.clip();
   ctx.fillStyle = '#3a3633';
   ctx.fillRect(room.x, room.y, room.width, room.height);
-  const text = (value: string, x: number, y: number, align: CanvasTextAlign = 'center', color = '#d3c8bf') => {
-    ctx.font = `600 ${11.5 * px}px Inter, "Segoe UI", system-ui, sans-serif`;
+  const text = (value: string, x: number, y: number, align: CanvasTextAlign = 'center', color = '#cfc3b9') => {
+    ctx.font = `600 ${11.5 * px}px "Inter Variable", Inter, system-ui, sans-serif`;
     ctx.textAlign = align;
     ctx.fillStyle = color;
     ctx.fillText(value, x, y);
@@ -128,7 +128,7 @@ function paintRoom(ctx: CanvasRenderingContext2D, into: Region, { room: found, i
   if (limits) {
     ctx.setLineDash([6 * px, 5 * px]);
     ctx.lineWidth = 1.5 * px;
-    ctx.strokeStyle = limits.atLimit ? '#ffd166' : '#d3c8bf';
+    ctx.strokeStyle = limits.atLimit ? '#ffd95e' : '#cfc3b9';
     ctx.strokeRect(room.x, room.y, room.width, room.height);
     ctx.setLineDash([]);
     const bounds = outlineBounds(limits.alpha, room);
@@ -136,10 +136,10 @@ function paintRoom(ctx: CanvasRenderingContext2D, into: Region, { room: found, i
     const y = room.y + 16 * px;
   const name = (space: number) => space > 0 ? space + ' px of room' : 'No room left';
   const names: [string, string] = [name(left), name(right)];
-    text(names[0], room.x + 6 * px, y, 'left', left > 0 ? '#d3c8bf' : '#ffd166');
+    text(names[0], room.x + 6 * px, y, 'left', left > 0 ? '#cfc3b9' : '#ffd95e');
     // A narrow room has no space for both counts on one line.
     const crowded = ctx.measureText(names[0]).width + ctx.measureText(names[1]).width + 24 * px > room.width;
-    text(names[1], room.x + room.width - 6 * px, y + (crowded ? 15 * px : 0), 'right', right > 0 ? '#d3c8bf' : '#ffd166');
+    text(names[1], room.x + room.width - 6 * px, y + (crowded ? 15 * px : 0), 'right', right > 0 ? '#cfc3b9' : '#ffd95e');
     for (const [name, x] of [[found.limits.left, room.x - 12 * px], [found.limits.right, room.x + room.width + 20 * px]] as const) {
       ctx.save();
       ctx.translate(x, room.y + room.height / 2);
@@ -248,7 +248,7 @@ function Pad({ step, picture, brush, allow, tool, part, showOriginal, busy, stro
       ctx.restore();
     }
     if (busy) {
-      ctx.fillStyle = '#242120b0';
+      ctx.fillStyle = '#1d1a19b0';
       ctx.fillRect(0, 0, width, height);
     }
   });
@@ -518,7 +518,7 @@ export function useShapeStep({ scene, files, drawings, load, paint, ready, runni
     const toolButton = (id: Tool, label: string) => <Button {...id === 'stretch' && tour(id)} aria-pressed={tool === id} disabled={sending}
       onClick={event => { choose(id); focus(label, event); }}>{label}</Button>;
     inspector = <div className="shape-controls" ref={panel}>
-      <div className="comparison-target"><h3>Draw the change</h3><span className="conversation-chip">Structure Control</span></div>
+      <div className="comparison-target"><h3>Draw the change</h3><Chip>Structure Control</Chip></div>
       <blockquote>{step.prompt}</blockquote>
       <p className="shape-quiet">Draw the new outline. The result follows it closely, so keep it simple.</p>
       <div className="scene-row" role="group" aria-label="Tool">

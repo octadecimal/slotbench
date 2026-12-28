@@ -1,128 +1,76 @@
-import { randomUUID } from 'node:crypto';
-import { setTimeout as delay } from 'node:timers/promises';
-import { isDeepStrictEqual } from 'node:util';
+import {
+  createImageHost,
+  defineImageHostJob,
+  ImageHostError,
+  type ImageHostGraph,
+  type ImageHostRequirements,
+} from '@slotbench/image-host';
 import sharp from 'sharp';
-import { z } from 'zod';
-import { isConceptLayerOperation, OperationInput, OperationResult, Workflow, type ConceptLayerOperation,
-  type Dimensions, type ImageOperations, type ReportOperationSteps, type WorkflowDependencies } from '../contracts/index.ts';
+import {
+  isConceptLayerOperation,
+  OperationInput,
+  OperationResult,
+  Workflow,
+  type ConceptLayerOperation,
+  type Dimensions,
+  type ImageOperations,
+  type ReportOperationSteps,
+  type WorkflowDependencies,
+} from '../contracts/index.ts';
 import { prepareLayer, readLayerSource, type LayerResolver } from './layers.ts';
-import { observeSampler } from './progress.ts';
-import { lookup, lookupConceptLayerStage, lookupLayer, outlineId, prepareConcept, ProviderError, segmenter, selectLayerWorkflow } from './workflows.ts';
+import {
+  conceptGuideKind,
+  conceptGuideSpec,
+  conceptGuideSvg,
+  isGuidedConcept,
+  lookup,
+  lookupConceptLayerStage,
+  lookupLayer,
+  outlineId,
+  prepareConcept,
+  ProviderError,
+  selectLayerWorkflow,
+  workflowRequirements,
+} from './workflows.ts';
 
 export { ReelAreaRefused } from './layers.ts';
 export { chooseKeyColor, findReelArea, keyColors, reelAreaLimits,
   type KeyColor, type ReelArea, type ReelAreaRefusal } from './reel-area.ts';
-export { ConceptProvenance, ProviderError, selectConceptWorkflow, selectLayerWorkflow, selectRepairWorkflow } from './workflows.ts';
+export {
+  conceptGuideKind, conceptGuideSpec, conceptGuideSpecFor, conceptGuideSvg, conceptInstructions, ConceptProvenance,
+  guidedConceptWorkflow, isGuidedConcept, ProviderError, selectConceptWorkflow, selectLayerWorkflow, selectRepairWorkflow,
+  type ConceptGuideSpec,
+} from './workflows.ts';
 
-const jsonLimit = 512 * 1024;
-const pngLimit = 8 * 1024 * 1024;
-const submission = z.object({ prompt_id: z.uuid() });
-const history = z.object({
-  prompt: z.tuple([z.number(), z.uuid(), z.unknown(), z.object({ client_id: z.string() }), z.array(z.string())]),
-  status: z.object({ completed: z.boolean(), status_str: z.string() }),
-  outputs: z.record(z.string(), z.unknown()),
-});
-const saved = z.object({
-  images: z.array(z.object({ type: z.literal('output'), subfolder: z.literal(''), filename: z.string() })).min(1).max(4),
-});
-const nodeInfo = z.object({ input: z.object({ required: z.record(z.string(), z.unknown()) }) });
-const choices = z.tuple([z.array(z.string())]).rest(z.unknown());
-
-async function bounded(response: Response, format: 'png' | 'json', maxJson = jsonLimit) {
-  const limit = format === 'png' ? pngLimit : maxJson;
-  const tooLarge = () => new ProviderError(format === 'png' ? 'failed' : 'interrupted', 'Provider response too large');
-  if (!response.ok || !response.body) {
-    await response.body?.cancel();
-    if (format === 'png') {
-      // A transient download failure must not spend another generation.
-      const transient = response.status === 408 || response.status === 429 || response.status >= 500;
-      if (transient) throw new ProviderError('interrupted', 'Concept download interrupted');
-      throw new ProviderError('failed', 'ComfyUI refused the concept output');
-    }
-    throw new Error('Invalid provider response');
+export async function conceptGuidePng(dimensions?: Dimensions, kind: 'cells' | 'strips' = 'cells') {
+  if (dimensions && (dimensions.width !== conceptGuideSpec.width || dimensions.height !== conceptGuideSpec.height)) {
+    throw new ProviderError('failed', `Concept guide requires ${conceptGuideSpec.width}x${conceptGuideSpec.height} dimensions`);
   }
-  if (Number(response.headers.get('content-length')) > limit) {
-    await response.body.cancel();
-    throw tooLarge();
-  }
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for await (const bytes of response.body) {
-    size += bytes.byteLength;
-    if (size > limit) throw tooLarge();
-    chunks.push(bytes);
-  }
-  return Buffer.concat(chunks, size);
+  return sharp(Buffer.from(conceptGuideSvg(kind))).png().toBuffer();
 }
 
-async function readJson(url: URL, signal: AbortSignal, body?: unknown, maxJson = jsonLimit): Promise<unknown> {
-  const response = await fetch(url, {
-    signal, redirect: 'error',
-    ...(body ? { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } } : {}),
-  });
-  if (response.status === 404 && (url.pathname.startsWith('/object_info/') || url.pathname.startsWith('/models/'))) {
-    await response.body?.cancel();
-    throw new ProviderError('missing_dependency', 'Workflow discovery endpoint missing');
-  }
-  if (body && response.status === 400) {
-    await response.body?.cancel();
-    throw new ProviderError('failed', 'ComfyUI rejected the workflow');
-  }
-  return JSON.parse((await bounded(response, 'json', maxJson)).toString('utf8'));
+const SCENARIA_PREFIX = 'scenaria_';
+const SCENARIA_PNG_LIMIT = 8 * 1024 * 1024;
+const PROBE_PREFIX = 'scenaria_00000000-0000-4000-8000-000000000000';
+
+function rethrowProviderError(error: unknown): never {
+  if (error instanceof ImageHostError) throw new ProviderError(error.kind, error.message);
+  throw error;
 }
 
-async function decode(png: Buffer, { width, height }: Dimensions) {
-  if (!png.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))
-    || png.readUInt32BE(16) !== width || png.readUInt32BE(20) !== height) {
-    throw new ProviderError('failed', 'Unexpected workflow format or dimensions');
-  }
-  const image = sharp(png, { limitInputPixels: width * height, failOn: 'warning', ignoreIcc: true });
-  const { data, info } = await image.timeout({ seconds: 5 }).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-  if (info.width !== width || info.height !== height || info.channels !== 4) {
-    throw new ProviderError('failed', 'Unexpected decoded dimensions');
-  }
-  return new Uint8Array(data.buffer, data.byteOffset, data.length);
+function asBuffer(bytes: Uint8Array): Buffer {
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
 
-type Submission = Pick<ReturnType<typeof prepareConcept>, 'graph' | 'output'>;
-
-async function waitForOutput(origin: URL, id: string, client: string, concept: Submission, count: number, signal: AbortSignal) {
-  const url = new URL('/history/' + id, origin);
-  for (;;) {
-    const data = z.record(z.string(), z.unknown()).parse(await readJson(url, signal));
-    if (Object.keys(data).length === 0) {
-      await delay(500, undefined, { signal });
-      continue;
-    }
-    const { prompt, status, outputs } = history.parse(data[id]);
-    if (Object.keys(data).length !== 1 || prompt[1] !== id || prompt[3].client_id !== client
-      || !isDeepStrictEqual(prompt[2], concept.graph) || !isDeepStrictEqual(prompt[4], [concept.output])) {
-      throw new ProviderError('interrupted', 'Uncorrelated workflow reply');
-    }
-    if (status.status_str === 'error') throw new ProviderError('failed', 'Workflow execution failed');
-    if (!status.completed || status.status_str !== 'success') {
-      throw new ProviderError('interrupted', 'Unconfirmed workflow completion');
-    }
-    const result = saved.safeParse(outputs[concept.output]);
-    const filename = new RegExp('^scenaria_' + client + '_[0-9]{5,}_[.]png$');
-    if (!result.success || Object.keys(outputs).length !== 1 || result.data.images.length !== count
-      || result.data.images.some(image => !filename.test(image.filename))
-      || new Set(result.data.images.map(image => image.filename)).size !== count) {
-      throw new ProviderError('failed', 'Unexpected workflow output');
-    }
-    return result.data.images;
-  }
-}
+export type CaptureOperation = (input: OperationInput, pictures: readonly Buffer[],
+  upload: Uint8Array | undefined) => Promise<void>;
 
 /** Worker configuration only. Never accept a service address from an operation. */
 export function createComfyProvider(endpoint: string, {
-  timeoutMs, resolve, localRedesign = false, localConceptLayers = false,
+  timeoutMs, resolve, localRedesign = false, localConceptLayers = false, capture,
 }: { timeoutMs?: number; resolve?: LayerResolver; localRedesign?: boolean | 'control';
-  localConceptLayers?: boolean } = {}) {
-  const origin = new URL(endpoint);
-  if (!['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password
-    || origin.pathname !== '/' || origin.search || origin.hash) throw new Error('Expected a ComfyUI origin');
-  z.int().positive().max(900_000).optional().parse(timeoutMs);
+  localConceptLayers?: boolean; capture?: CaptureOperation } = {}) {
+  const host = createImageHost(endpoint, timeoutMs !== undefined ? { timeoutMs } : {});
 
   /** A workflow without its grant is treated as one that doesn't exist. */
   function granted<T extends ReturnType<typeof lookup> | ReturnType<typeof lookupConceptLayerStage>>(workflow: Workflow, entry: T) {
@@ -140,71 +88,10 @@ export function createComfyProvider(endpoint: string, {
     const parsed = Workflow.safeParse(workflow);
     const entry = parsed.success && granted(parsed.data, lookupConceptLayerStage(parsed.data) ?? lookup(parsed.data));
     if (!entry) return { status: 'unknown_workflow', missingFiles: [] };
-    const deadline = AbortSignal.timeout(Math.min(timeoutMs ?? 5000, 5000));
-    const signal = cancellation ? AbortSignal.any([deadline, cancellation]) : deadline;
-    const missingFiles = new Set<string>();
-    let missingNode = false;
-    const modelFiles = entry.localRedesign ?? entry.conceptLayers;
-    async function catalog(path: string, limit?: number) {
-      try {
-        return await readJson(new URL(path, origin), signal, undefined, limit);
-      } catch (error) {
-        if (error instanceof ProviderError && error.kind === 'missing_dependency') return undefined;
-        throw error;
-      }
-    }
     try {
-      for (const name of entry.nodes) {
-        // LoadImage includes all filenames. Bound it independently of job replies.
-        const limit = name === 'LoadImage' ? 16 * 1024 * 1024 : jsonLimit;
-        const data = await catalog('/object_info/' + name, limit);
-        if (data === undefined) {
-          missingNode = true;
-          continue;
-        }
-        const nodes = z.record(z.string(), z.unknown()).parse(data);
-        const info = nodeInfo.safeParse(nodes[name]);
-        if (!info.success) {
-          missingNode = true;
-          continue;
-        }
-        const { required } = info.data.input;
-        const supports = (key: string, value: string) => choices.safeParse(required[key]).data?.[0].includes(value);
-        const checkFile = (key: string, file: string) => {
-          if (!supports(key, file)) missingFiles.add(file);
-        };
-        if (name === 'CheckpointLoaderSimple') checkFile('ckpt_name', modelFiles?.checkpoints ?? entry.model);
-        if (name === 'ControlNetLoader') {
-          if (modelFiles?.controlnet) checkFile('control_net_name', modelFiles.controlnet);
-          else missingNode = true;
-        }
-        if (name === 'UNETLoader') {
-          checkFile('unet_name', entry.model);
-          if (!supports('weight_dtype', 'default')) missingNode = true;
-        }
-        if (name === 'CLIPLoader' && entry.conceptLayers?.text_encoders) checkFile('clip_name', entry.conceptLayers.text_encoders);
-        if (name === 'VAELoader' && entry.conceptLayers?.vae) checkFile('vae_name', entry.conceptLayers.vae);
-        if (name === 'KSampler' && (!supports('sampler_name', entry.settings.sampler)
-          || !supports('scheduler', entry.settings.scheduler))) missingNode = true;
-        if (name === 'BiRefNetRMBG') {
-          if (!supports('model', segmenter)) missingNode = true;
-          // A menu option alone can trigger an unwanted model download.
-          const files = z.array(z.string()).parse(await catalog('/models/rmbg') ?? [])
-            .map(path => path.replaceAll('\\', '/'));
-          for (const name of [segmenter + '.safetensors', 'birefnet.py', 'BiRefNet_config.py', 'config.json']) {
-            const file = 'BiRefNet/' + name;
-            if (!files.includes(file)) missingFiles.add(file);
-          }
-        }
-      }
-      for (const [folder, file] of Object.entries(modelFiles ?? {})) {
-        const files = z.array(z.string()).parse(await catalog('/models/' + folder) ?? []);
-        if (!files.includes(file)) missingFiles.add(file);
-      }
-      return { status: missingNode || missingFiles.size ? 'missing_dependency' : 'ready', missingFiles: [...missingFiles] };
-    } catch {
-      cancellation?.throwIfAborted();
-      return { status: 'offline', missingFiles: [] };
+      return await host.checkDependencies(workflowRequirements(entry), cancellation);
+    } catch (error) {
+      rethrowProviderError(error);
     }
   }
 
@@ -216,93 +103,88 @@ export function createComfyProvider(endpoint: string, {
     return await probe(workflow) === 'ready';
   }
 
-  async function execute(client: string, concept: Submission, size: Dimensions, cancellation: AbortSignal,
-    upload?: { image: string; bytes: Buffer }, report?: ReportOperationSteps, count = 1, stageTimeout?: number) {
-    cancellation.throwIfAborted();
-    const signal = AbortSignal.any([cancellation, AbortSignal.timeout(timeoutMs ?? stageTimeout ?? 300_000)]);
-    let dispatched = false;
-    let decoding = false;
-    let observer: ReturnType<typeof observeSampler>;
+  async function execute(
+    requirements: ImageHostRequirements,
+    graph: (runPrefix: string) => ImageHostGraph,
+    outputNode: string,
+    size: Dimensions,
+    cancellation: AbortSignal,
+    upload?: { bytes: Uint8Array },
+    report?: ReportOperationSteps,
+    count = 1,
+    stageTimeout?: number,
+  ) {
     try {
-      if (upload) {
-        const body = new FormData();
-        body.set('image', new Blob([new Uint8Array(upload.bytes)], { type: 'image/png' }), upload.image);
-        const response = await fetch(new URL('/upload/image', origin), {
-          method: 'POST', body, signal, redirect: 'error',
-        });
-        if (!response.ok) {
-          await response.body?.cancel();
-          const transient = response.status >= 500 || response.status === 408 || response.status === 429;
-          throw new ProviderError(transient ? 'unavailable' : 'failed', 'Upload rejected before submission');
-        }
-        const reply: unknown = JSON.parse((await bounded(response, 'json')).toString('utf8'));
-        z.object({ name: z.literal(upload.image), subfolder: z.literal(''), type: z.literal('input') }).parse(reply);
-      }
-      // A dropped acknowledgement may still mean work started. Never POST twice.
-      signal.throwIfAborted();
-      const sampler = report && Object.keys(concept.graph).find(node => concept.graph[node]?.class_type === 'KSampler');
-      if (sampler && report) observer = observeSampler(origin, client, sampler, signal, report);
-      dispatched = true;
-      const reply = await readJson(new URL('/prompt', origin), signal, { client_id: client, prompt: concept.graph });
-      const { prompt_id } = submission.parse(reply);
-      observer?.acknowledge(prompt_id);
-      const files = await waitForOutput(origin, prompt_id, client, concept, count, signal);
-      observer?.close();
-      const pictures = [];
-      for (const file of files) {
-        const view = new URL('/view', origin);
-        view.search = new URLSearchParams(file).toString();
-        const response = await fetch(view, { signal, redirect: 'manual' });
-        const png = await bounded(response, 'png');
-        decoding = true;
-        const rgba = await decode(png, size);
-        decoding = false;
-        signal.throwIfAborted();
-        pictures.push({ rgba, png });
-      }
-      return { first: pictures[0]!, remaining: pictures.slice(1) };
+      const job = defineImageHostJob({
+        prefix: SCENARIA_PREFIX,
+        requirements,
+        output: {
+          node: outputNode,
+          pictures: count,
+          format: 'png',
+          size,
+          maxFileBytes: SCENARIA_PNG_LIMIT,
+        },
+        ...(stageTimeout !== undefined ? { timeoutMs: stageTimeout } : {}),
+        ...(upload ? { uploads: [{ bytes: upload.bytes, format: 'png' }] } : {}),
+        graph,
+      });
+      const { pictures } = await host.run(job, cancellation, report);
+      const mapped = pictures.map(picture => ({ rgba: picture.rgba, png: asBuffer(picture.bytes) }));
+      return { first: mapped[0]!, remaining: mapped.slice(1) };
     } catch (error) {
-      cancellation.throwIfAborted();
-      if (signal.aborted && (dispatched || stageTimeout !== undefined)) throw new ProviderError('interrupted', 'Workflow request timed out');
-      if (!dispatched) {
-        if (error instanceof ProviderError && error.kind !== 'interrupted') throw error;
-        const invalid = error instanceof SyntaxError || error instanceof z.ZodError || error instanceof ProviderError;
-        throw new ProviderError(invalid ? 'failed' : 'unavailable', 'Upload failed before submission');
-      }
-      if (error instanceof ProviderError) throw error;
-      if (decoding) throw new ProviderError('failed', 'Invalid workflow image');
-      throw new ProviderError('interrupted', 'Lost or invalid ComfyUI reply');
-    } finally {
-      observer?.close();
+      rethrowProviderError(error);
     }
   }
 
   async function runWithProvenance(raw: unknown, signal: AbortSignal, report?: ReportOperationSteps) {
     signal.throwIfAborted();
-    const client = randomUUID();
-    const concept = prepareConcept(raw, 'scenaria_' + client);
+    const concept = prepareConcept(raw, PROBE_PREFIX);
     const { provenance } = concept;
     const { requestId, provider, model, workflow, dimensions } = provenance;
-    const { first: { rgba, png } } = await execute(client, concept, dimensions, signal, undefined, report);
+    const entry = lookup(workflow);
+    if (!entry) throw new ProviderError('unavailable', 'Recorded workflow unavailable. Choose latest explicitly to upgrade.');
+    const upload = isGuidedConcept(workflow)
+      ? { bytes: await conceptGuidePng(dimensions, conceptGuideKind(workflow)) }
+      : undefined;
+    const { first: { rgba, png } } = await execute(
+      workflowRequirements(entry),
+      concept.graphFor,
+      concept.output,
+      dimensions,
+      signal,
+      upload,
+      report,
+    );
+    if (capture) await capture(OperationInput.parse(raw), [png], upload?.bytes);
     const result = OperationResult.parse({ requestId, provider, model, workflow, dimensions, rgba, png, provenance });
     return { result, provenance, png };
   }
 
   async function runLayer(raw: unknown, signal: AbortSignal) {
     signal.throwIfAborted();
-    const client = randomUUID();
-    const job = await prepareLayer(raw, 'scenaria_' + client, resolve, signal,
+    const job = await prepareLayer(raw, PROBE_PREFIX, resolve, signal,
       id => granted(id, lookupLayer(id))).catch(error => {
       signal.throwIfAborted();
       if (error instanceof ProviderError && error.kind !== 'interrupted') throw error;
       throw new ProviderError('failed', 'Cannot prepare layer source');
     });
+    const entry = granted(job.workflow, lookupLayer(job.workflow));
+    if (!entry) throw new ProviderError('unavailable', 'Recorded layer workflow unavailable');
     const status = await probe(job.workflow, signal);
     if (status !== 'ready') {
       signal.throwIfAborted();
       throw new ProviderError(status === 'missing_dependency' ? status : 'unavailable', 'Layer workflow dependencies unavailable');
     }
-    const { first: { rgba, png } } = await execute(client, job, job.size, signal, job.upload);
+    const { first: { rgba, png } } = await execute(
+      workflowRequirements(entry),
+      job.graphFor,
+      job.output,
+      job.size,
+      signal,
+      job.upload,
+    );
+    if (capture) await capture(OperationInput.parse(raw), [png], job.upload?.bytes);
     try {
       const layer = await job.finish(rgba);
       signal.throwIfAborted();
@@ -347,11 +229,18 @@ export function createComfyProvider(endpoint: string, {
     const image = sharp(source, { raw: { ...sourceSize, channels: 4 } });
     if (stage.size) image.removeAlpha().resize({ ...stage.size, fit: 'fill', kernel: 'lanczos3' });
     const bytes = await image.png().toBuffer();
-    const client = randomUUID();
-    const prefix = 'scenaria_' + client;
-    const graph = stage.graph({ seed, dimensions, prompt }, prefix);
-    const { first, remaining } = await execute(client, { graph, output: '8' }, dimensions, signal,
-      { image: prefix + '.png', bytes }, report, stage.pictures, stage.timeoutMs);
+    const { first, remaining } = await execute(
+      workflowRequirements(stage),
+      runPrefix => stage.graph({ seed, dimensions, prompt }, runPrefix),
+      '8',
+      dimensions,
+      signal,
+      { bytes },
+      report,
+      stage.pictures,
+      stage.timeoutMs,
+    );
+    if (capture) await capture(input, [first.png, ...remaining.map(picture => picture.png)], bytes);
     return OperationResult.parse({ requestId, workflow, provider: 'comfyui', model: stage.model, dimensions, rgba: first.rgba,
       layer: { operation, original: first.png, seed, settings: stage.settings, processing: workflow.id + '-' + workflow.version,
         ...(remaining.length && { additionalPictures: remaining }) } });

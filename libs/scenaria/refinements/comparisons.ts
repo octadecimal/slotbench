@@ -6,6 +6,7 @@ import { MissingReference, requestMessage, submitJob } from '../jobs/index.ts';
 import type { Snapshot, Transaction } from '../persistence/src/index.ts';
 import { getJob, InvalidTransition } from '../queue/index.ts';
 import { openRevision, openScene, RevisionConflict } from '../revisions/index.ts';
+import { canChangePicture } from '../scene/index.ts';
 import { freeze, frozen, refinementInputs, validateFrozenInputs } from './index.ts';
 
 export type Trial = SubmitComparison['intent'] | undefined;
@@ -15,7 +16,8 @@ const limit = 'Prop appearance only. Figures and structural edits are unsupporte
 function eligible(tx: Snapshot, scene: BuiltScene, elementId: string, variantId: string) {
   const element = scene.hierarchy.elements.find(e => e.id === elementId);
   const variant = scene.variants.find(v => v.id === variantId);
-  return element?.kind === 'prop' && element.variantId === variantId && !!variant?.maskId && !!variant.effects
+  return element?.kind === 'prop' && element.variantId === variantId && canChangePicture(scene, elementId)
+    && !!variant?.maskId && !!variant.effects
     && equal(findArtwork(tx, scene.projectId, variantId)?.variant, variant)
     && [variantId, variant.sourceId, variant.maskId, variant.effects.shadow, variant.effects.glow]
       .every(id => hasFile(tx, scene.projectId, id));

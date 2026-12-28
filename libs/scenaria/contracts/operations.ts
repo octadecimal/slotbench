@@ -100,26 +100,24 @@ export function isConceptLayerOperation<T extends { kind: string }>(operation: T
   return operation.kind === 'removeForeground' || operation.kind === 'removeFrame' || operation.kind === 'splitImage';
 }
 
-export const OperationInput = z.strictObject({
-  requestId: Id,
-  workflow: Workflow,
-  seed: seed.optional(),
-  operation: z.discriminatedUnion('kind', [
-    z.strictObject({
-      kind: z.literal('concept'), prompt, dimensions: Dimensions,
-      instructions: z.string().optional(), references: z.array(Id),
-    }),
-    z.strictObject({ kind: z.literal('extract'), ...source, region: Region }),
-    // The source is a picture with its foreground removed. The result is the reel mask, as gray.
-    z.strictObject({ kind: z.literal('reelArea'), ...source }),
-    ...ConceptLayerOperation.options,
-    z.strictObject({ kind: z.literal('inpaint'), ...source, regions: z.array(Region).min(1), prompt }),
-    z.strictObject({ kind: z.literal('refine'), ...source, maskId: Id, marks: z.array(mark).min(1) }),
-    z.strictObject({ kind: z.literal('regenerate'), ...source, region: Region, prompt,
-      drawing: ShapeDrawing.exactOptional() }),
-  ]),
-}).refine(({ operation, seed }) => !isConceptLayerOperation(operation) || seed !== undefined,
-  { path: ['seed'], message: 'Provide a seed for the concept layer stage' }).refine(({ operation }) => {
+export const InpaintOperation = z.strictObject({ kind: z.literal('inpaint'), ...source, regions: z.array(Region).min(1), prompt });
+
+const Operation = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('concept'), prompt, dimensions: Dimensions,
+    instructions: z.string().optional(), references: z.array(Id),
+  }),
+  z.strictObject({ kind: z.literal('extract'), ...source, region: Region }),
+  // The source is a picture with its foreground removed. The result is the reel mask, as gray.
+  z.strictObject({ kind: z.literal('reelArea'), ...source }),
+  ...ConceptLayerOperation.options,
+  InpaintOperation,
+  z.strictObject({ kind: z.literal('refine'), ...source, maskId: Id, marks: z.array(mark).min(1) }),
+  z.strictObject({ kind: z.literal('regenerate'), ...source, region: Region, prompt,
+    drawing: ShapeDrawing.exactOptional() }),
+]);
+
+export function validOperation(operation: z.infer<typeof Operation>): boolean {
   const { dimensions } = operation;
   switch (operation.kind) {
     case 'concept':
@@ -135,7 +133,16 @@ export const OperationInput = z.strictObject({
     case 'refine': return operation.marks.every(stroke => stroke.points.every(({ x, y }) =>
       x >= 0 && x < dimensions.width && y >= 0 && y < dimensions.height));
   }
-}, 'Operation lies outside the source');
+}
+
+export const OperationInput = z.strictObject({
+  requestId: Id,
+  workflow: Workflow,
+  seed: seed.optional(),
+  operation: Operation,
+}).refine(({ operation, seed }) => !isConceptLayerOperation(operation) || seed !== undefined,
+  { path: ['seed'], message: 'Provide a seed for the concept layer stage' })
+  .refine(({ operation }) => validOperation(operation), 'Operation lies outside the source');
 export type OperationInput = z.infer<typeof OperationInput>;
 
 const identity = {

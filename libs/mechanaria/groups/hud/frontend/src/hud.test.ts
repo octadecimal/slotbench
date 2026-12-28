@@ -49,6 +49,7 @@ const box = { x: 0, y: 0, width: 200, height: 40 };
 const scenes = {
   table: {
     grid: { columns: 5, rows: 3 },
+    symbols: new Set(),
     elements: Object.values(roots).map(({ element }) => ({
       id: element,
       name: element,

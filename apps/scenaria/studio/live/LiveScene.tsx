@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { JobControl, SubmitRefinement, type ComparisonReceipt,
-  type JobSnapshot, type Region, type ShapeDrawing, type SubmitComparison } from '../../../../libs/scenaria/contracts/index.ts';
+import { JobControl, SubmitRefinement, SubmitRepair, type BuiltScene, type ComparisonReceipt,
+  type JobSnapshot, type Point, type Region, type ShapeDrawing, type SubmitComparison } from '../../../../libs/scenaria/contracts/index.ts';
 import { JobHttpError } from '../../../../libs/scenaria/job-client/index.ts';
 import { planRefinementRoute, workflowMethodLabel } from '../../../../libs/scenaria/refinements/routing.ts';
 import { sceneView } from '../../../../libs/scenaria/renderer/index.ts';
-import { Button } from '../../../../libs/scenaria/ui/index.tsx';
+import { canChangePicture } from '../../../../libs/scenaria/scene/index.ts';
+import { Button, Chip, SelectField, segmentedClassName, TextAreaField } from '../../../../libs/scenaria/ui/index.tsx';
 import { controlJob, GenerationReady, JobStatus, useChatHistory, type IssueEntry } from '../home/Jobs.tsx';
 import { denied, type Session } from '../home/http.ts';
+import { BuildRefused } from '../concept/plan.ts';
 import type { SceneController } from '../scene/controller.ts';
 import type { Inspection } from '../scene/Canvas.tsx';
+import { pictureProtectionReason } from '../scene/protection.ts';
 import { SceneEditor } from '../scene/SceneEditor.tsx';
 import { Candidate, inspect, type Mark } from './inspection.tsx';
 import { Blocked, endedWithoutResult } from './Blocked.tsx';
@@ -17,23 +20,36 @@ import { useConversationChat } from './ConversationChat.tsx';
 import { projectConversation, type ComparisonMethod, type ConversationComparison } from './conversation.ts';
 import { Thumbnail, useThumbnails } from './Thumbnail.tsx';
 import type { Access, DocumentSession, SceneClient } from './session.ts';
+import type { Splits } from '../concept/SplitChoice.tsx';
+import { useSplits } from './splits.tsx';
+import { edgeKey, markEdge, markFill, repairLayer, shownArea, splitConcept } from './repair.tsx';
+import { isEdgeLayer, isFillLayer, repairLayerText, shownLayers, type RepairLayer } from '../../../../libs/scenaria/splits/saved.ts';
 import { tour } from '../tours/controls.ts';
 import { shapeRoom } from '../../../../libs/scenaria/shapes/index.ts';
 import { cutoutIn } from './cutout.ts';
 import { drawingRoom, savedDrawing, SideBySide, useShapeStep, type ShapeRequest } from './shape.tsx';
 
-type Props = Pick<Access, 'project' | 'signal' | 'expire'> & {
+export type LiveSceneProps = Pick<Access, 'project' | 'signal' | 'expire'> & {
   account: Omit<Session, 'csrfToken'>; client: SceneClient;
   controller: SceneController; document: DocumentSession; snapshot: JobSnapshot;
-  status: ReactNode; info: ReactNode; conceptId: string | undefined;
+  status: ReactNode; tours?: ReactNode; accountControls?: ReactNode | { bar: ReactNode; menu: ReactNode };
+  info: (scene?: BuiltScene) => ReactNode; conceptId: string | undefined;
   offline: boolean; refresh: () => Promise<void>;
+  /** Asks which ways to split a picture can run now. Undefined when splitting isn't enabled. */
+  loadMethods?: Splits['load'] | undefined;
+  /** The local app made this scene's concept with version 5 of the concept workflow. */
+  localV5?: boolean | undefined;
+  onNewProject?: ((conceptId: string, canNavigate?: () => boolean) => Promise<void>) | undefined;
 };
-type Mask = { kind: 'mask'; id: string; marks: Mark[]; drawing?: boolean; confirmed?: Set<Mark> };
+type Props = LiveSceneProps;
+type Mask = { kind: 'mask'; id: string; marks: Mark[]; drawing?: boolean; confirmed?: Set<Mark>;
+  /** Set for a layer of a split concept, with the enlarged part of the picture from 0 to 1 on each axis. With `fill`, the marks paint a hidden area. */
+  edge?: { layer: RepairLayer; at: Point; fill?: true } };
 type Member = ComparisonReceipt['members'][number];
 type ComparisonTarget = { actionId: string; elementId: string; jobId?: string };
 type Redesign = { group: ComparisonReceipt; method: string };
 type Mode = { kind: 'concept'; id: string; region?: Region }
-  | { kind: 'candidate'; item: Candidate; redesign?: Redesign } | Mask;
+  | { kind: 'candidate'; item: Candidate; redesign?: Redesign } | { kind: 'splits' } | Mask;
 
 function methodName(member: Member) {
   return member.workflow.id === 'flux-control' ? 'Structure Control' : 'Kontext';
@@ -59,8 +75,8 @@ function cancelStroke(current: Mode | undefined): Mode | undefined {
   return { ...current, drawing: false };
 }
 
-export function LiveScene({ controller, document, project, snapshot, status, info, client, conceptId,
-  signal, account, expire, offline, refresh }: Props) {
+export function LiveScene({ controller, document, project, snapshot, status, tours, accountControls, info, client, conceptId,
+  signal, account, expire, offline, refresh, loadMethods, localV5, onNewProject }: Props) {
   useSyncExternalStore(controller.subscribe, controller.snapshot);
   const [selected, setSelected] = useState('');
   const [mode, review] = useState<Mode>();
@@ -78,6 +94,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const [error, fail] = useState('');
   const [busy, wait] = useState(false);
   const [pending, setPending] = useState(false);
+  const [creatingProject, setCreatingProject] = useState(false);
   const [strategies, setStrategies] = useState(new Map<string, string>());
   const requests = useRef(new Map<string, object>());
   const generation = useRef(0);
@@ -87,9 +104,11 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const { scene } = controller;
   const element = scene.hierarchy.elements.find(e => e.id === selected);
   const variant = element && 'variantId' in element ? scene.variants.find(v => v.id === element.variantId) : undefined;
+  const canRedesign = canChangePicture(scene, selected);
+  const protectionReason = pictureProtectionReason(scene, selected);
   // The layers of a split concept agree only with each other, so none is painted again alone.
   const repaintable = element && 'variantId' in element && element.kind !== 'foreground' && element.kind !== 'panel'
-    && !(scene.grid.maskId && element.kind !== 'prop') ? element : undefined;
+    && canRedesign ? element : undefined;
   const draft = prompts.get(selected);
   const prompt = draft?.text ?? '';
   const concept = conceptId ?? scene.variants.find(v => v.assetId === variant?.assetId)?.sourceId
@@ -97,7 +116,12 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const ready = controller.ready && !offline && !busy;
   const reader = useChatHistory(snapshot, client, expire);
   const { entries } = reader.history;
-  const issues = entries.flatMap(({ message, jobId }) => message.kind === 'issue'
+  // What a split said about its own layers doesn't describe another split's. It still does once an edge is corrected.
+  const madeSplits = snapshot.jobs.flatMap(({ id, result }) => result && 'split' in result && result.split ? [{ id, split: result.split }] : []);
+  const family = shownLayers(scene.grid.maskId, madeSplits.map(({ split }) => split),
+    snapshot.jobs.flatMap(({ result }) => result?.kind === 'repair' ? [result] : []))?.of;
+  const elsewhere = new Map(madeSplits.flatMap(({ id, split }) => split.id !== family ? [[id, split.id]] : []));
+  const issues = entries.flatMap(({ message, jobId }) => message.kind === 'issue' && !elsewhere.has(jobId)
     ? [{ ...message, jobId }] : []);
   const flags = issues.filter(issue => issue.elementId === selected);
   const candidates = snapshot.jobs.flatMap(job => !job.comparisonId && job.state === 'completed' && job.result?.kind === 'candidate'
@@ -123,7 +147,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       return <>
         <div className="comparison-target">
           <h3>Painting {scene.hierarchy.elements.find(node => node.id === elementId)?.name}</h3>
-          <span className="conversation-chip">Structure Control</span>
+          <Chip>Structure Control</Chip>
         </div>
         <progress max={1} value={paintJob?.progress ?? 0} aria-label="Progress" />
         {paintJob?.state === 'waiting' && <p className="shape-quiet">Waiting for the local generator. Painting starts when it can be reached.</p>}
@@ -147,11 +171,11 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     },
   });
   // Room is measured on the prop's outline. Skip it until a request asks for a shape change.
-  const roomKey = variant && element?.kind === 'prop' ? scene.revisionId + ':' + variant.id : '';
+  const roomKey = variant && element?.kind === 'prop' && canRedesign ? scene.revisionId + ':' + variant.id : '';
   const room = useMemo(() => roomKey ? drawingRoom(scene, selected, document.artwork()) : undefined,
     // The revision and variant identify the scene, selection and artwork.
     [roomKey]);
-  const saved = variant && element?.kind === 'prop' && !shape.step
+  const saved = variant && element?.kind === 'prop' && canRedesign && !shape.step
     ? savedDrawing(document.drawings, selected, variant.id, room?.room) : undefined;
   const groups = snapshot.comparisons ?? [];
   const selectedGroups = groups.filter(group => group.request.elementId === selected);
@@ -164,7 +188,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const displayedGroup = redesign?.group ?? selectedGroups.find(group => group.request.actionId === savedGroup) ?? ownGroup;
   const confirmed = unconfirmed && groups.some(group => group.request.actionId === unconfirmed.actionId);
   const unverified = confirmed ? undefined : unconfirmed;
-  const eligible = advertisement?.eligible.some(target => target.revisionId === scene.revisionId
+  const eligible = canRedesign && advertisement?.eligible.some(target => target.revisionId === scene.revisionId
     && target.elementId === selected && target.variantId === variant?.id);
   const material = advertisement?.intent === 'material';
   const pairsSettled = snapshot.jobs.every(job => !job.comparisonId ||
@@ -195,6 +219,23 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     cancel: useCallback(() => review(cancelStroke), []),
     commit: (mark: Mark) => paint(list => [...list, mark]),
   };
+  const splits = useSplits({ scene, controller, document, snapshot, entries, ready: ready && !account.generationDisabled, signal, expire, refresh,
+    load: loadMethods, localV5, open: mode?.kind === 'splits', tell: fail,
+    // The scene as it is now, because applying a split can take the selected layer out of it.
+    close: () => {
+      select(controller.scene.hierarchy.elements.some(e => e.id === selected) ? selected : '');
+      returnFocus();
+    },
+    applying: () => { edgeInvoker.current = undefined; },
+    show: () => {
+      select(selected);
+      review({ kind: 'splits' });
+    } });
+  const edge = splits.known ? repairLayer(element) : undefined;
+  const filling = mode?.kind === 'mask' && mode.edge?.fill && edge === mode.edge.layer ? edge : undefined;
+  // The key names the layers, and their pictures never change.
+  const fillKey = filling && edgeKey(scene, filling, true);
+  const blocked = useMemo(() => filling && shownArea(scene, filling, document.artwork()), [fillKey]);
   const whole = { x: 0, y: 0, ...scene.layouts.landscape.size };
   // A drawn result: its request, and both versions placed in the room it was painted in.
   const drawn = mode?.kind === 'candidate' && !mode.redesign ? mode.item.artwork.settings?.operation : undefined;
@@ -206,6 +247,10 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     result: cutoutIn(mode.item.artwork.variant, drawn.drawing.room, document.artwork()),
   } : undefined;
   const inspection: Inspection | undefined = shape.step ? { label: painting.has(shape.step.elementId) ? 'Painting' : 'Draw change', view: sceneView(scene), crop: whole, overlay: shape.overlay }
+    : mode?.kind === 'splits' ? splits.inspection
+    : mode?.kind === 'mask' && mode.edge
+    ? edge !== mode.edge.layer || mode.id !== edgeKey(scene, edge, mode.edge.fill) ? undefined
+      : mode.edge.fill ? markFill(scene, edge, zoom, mode.edge.at, brush, blocked) : markEdge(scene, edge, zoom, mode.edge.at, brush)
     : mode?.kind === 'mask'
     ? variant && mode.id === variant.id ? inspect(scene, selected, zoom, false, { kind: 'mask', variant, brush }) : undefined
     : pair?.original && pair.result && sideBySide ? { label: 'Original / Candidate', view: sceneView(scene), crop: whole,
@@ -226,7 +271,9 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     setPending(false);
     review(cancelStroke);
   }, []);
+  // A split being applied stays in view until the server answers.
   function select(id: string) {
+    if (splits.saving.current) return;
     generation.current++;
     setPending(false);
     // Leaving the drawing step keeps the drawing in this browser.
@@ -242,6 +289,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     isolate(false);
   }
   async function show(id: string, load: () => Promise<Mode>, magnification = 2, preserve = false) {
+    if (splits.saving.current) return;
     if (preserve) {
       generation.current++;
       fail('');
@@ -284,6 +332,10 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
 
   async function submitComparison(text: string, replay?: SubmitComparison) {
     if (posting.current || !ready || signal.aborted || !variant || !text.trim()) return;
+    if (!canChangePicture(scene, selected)) {
+      fail(pictureProtectionReason(scene, selected) ?? 'This piece can’t be redesigned on its own.');
+      return;
+    }
     if (replay && (replay.elementId !== selected || replay.variantId !== variant.id)) return;
     const token = generation.current;
     const revisionId = scene.revisionId;
@@ -346,10 +398,11 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
 
   // A placement edit can advance the revision while a receipt is missing.
   // Match by intent, then replay the entire original command including its revision.
-  async function send(path: string, body: object) {
+  // `on` tells the artwork that the intent is about, when the body names it only by revision.
+  async function send(path: string, body: object, on?: string) {
     if (account.generationDisabled || !ready || signal.aborted) return;
-    const key = JSON.stringify([path, body], (field, value: unknown) => field === 'revisionId' ? undefined : value);
-    const schema = path === '/refinements' ? SubmitRefinement : JobControl;
+    const key = JSON.stringify([path, body, on], (field, value: unknown) => field === 'revisionId' ? undefined : value);
+    const schema = path === '/refinements' ? SubmitRefinement : path === '/splits/repairs' ? SubmitRepair : JobControl;
     const command = schema.safeParse(requests.current.get(key) ?? { requestId: crypto.randomUUID(), ...body });
     const invalid = 'Check your request. For a large correction, try fewer or shorter strokes.';
     if (!command.success) {
@@ -372,7 +425,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       if (denied(error)) expire();
       else if (error instanceof JobHttpError && [400, 409].includes(error.status)) {
         requests.current.delete(key);
-        fail(error.status === 400 ? invalid : 'Check the latest artwork and active jobs before trying again.');
+        fail(error.status === 400 ? error.reason ?? invalid : 'Check the latest artwork and active jobs before trying again.');
       } else fail('Request not confirmed. Check progress before trying again.');
     } finally {
       if (!signal.aborted) await refresh();
@@ -440,6 +493,10 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     if (window.document.activeElement === window.document.body) pairView.current?.querySelector('button')?.focus();
   }, [drawnOpen]);
   function draw(elementId: string, text: string, drawing?: ShapeDrawing, run = false) {
+    if (!canChangePicture(scene, elementId)) {
+      fail(pictureProtectionReason(scene, elementId) ?? 'This piece can’t be redesigned on its own.');
+      return;
+    }
     // A prop being painted shows that run with its own drawing. No other drawing opens under it.
     const running = painting.get(elementId);
     if (running) {
@@ -449,6 +506,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     }
     const route = planRefinementRoute(text, scene.hierarchy.elements.find(node => node.id === elementId)?.name ?? '',
       { maskId: 'm', effects: {}, crop: { region: { width: 1, height: 1 }, output: { width: 1, height: 1 } } }, true, true);
+    if (splits.saving.current) return;
     if (elementId !== selected) select(elementId);
     else generation.current++;
     const token = generation.current;
@@ -463,13 +521,15 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     });
   }
   async function refine(change: { kind: 'prompt'; prompt: string } | { kind: 'mask'; marks: Mark[] }) {
-    if (!variant) return;
+    const correction = mode?.kind === 'mask' ? mode.edge : undefined;
+    if (!variant && !correction) return;
     const token = generation.current;
-    const payload = { kind: 'refine', elementId: selected, variantId: variant.id,
+    const payload = correction ? undefined : variant && { kind: 'refine', elementId: selected, variantId: variant.id,
       revisionId: scene.revisionId, change };
-    const done = await send('/refinements', { payload, ...(change.kind === 'mask' && {
-      sourceId: variant.sourceId, maskId: variant.maskId,
-    }) });
+    const done = correction && change.kind === 'mask'
+      ? await send('/splits/repairs', { revisionId: scene.revisionId, layer: correction.layer, ...correction.fill && { fill: correction.fill }, marks: change.marks },
+        edgeKey(scene, correction.layer, correction.fill))
+      : await send('/refinements', { payload, ...(change.kind === 'mask' && { sourceId: variant?.sourceId, maskId: variant?.maskId }) });
     if (done) {
       if (change.kind === 'mask') {
         // Clear the exact submitted draft even if a privacy check interrupted
@@ -479,6 +539,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
           if (!current.drawing && current.marks.length === change.marks.length) return;
           return { ...current, confirmed: new Set(current.confirmed).add(change.marks.at(-1)!) };
         });
+        if (correction) setLeaving(true);
         return;
       }
       write(previous => {
@@ -492,21 +553,34 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       if (generation.current === token) select(selected);
     }
   }
-  function compareIssue({ elementId, region }: IssueEntry['message'], jobId: string) {
+  function candidateIssueResult(elementId: string, jobId: string) {
     const result = snapshot.jobs.find(j => j.id === jobId)?.result;
     const target = scene.hierarchy.elements.find(e => e.id === elementId);
-    if (result?.kind === 'candidate' && result.elementId === elementId && target &&
-      'variantId' in target && target.variantId !== result.variantId) {
-      compareCandidate(result.variantId, jobId, elementId);
+    return result?.kind === 'candidate' && result.elementId === elementId && target
+      && 'variantId' in target && target.variantId !== result.variantId ? result : undefined;
+  }
+  function compareIssue({ elementId, region }: IssueEntry['message'], jobId: string) {
+    const candidateResult = candidateIssueResult(elementId, jobId);
+    if (candidateResult) {
+      if (!canChangePicture(scene, elementId)) {
+        fail(pictureProtectionReason(scene, elementId) ?? 'This piece can’t be redesigned on its own.');
+        return;
+      }
+      compareCandidate(candidateResult.variantId, jobId, elementId);
     } else compare(elementId, region);
   }
   function renderIssue({ message, jobId }: IssueEntry) {
     const target = scene.hierarchy.elements.find(e => e.id === message.elementId);
     if (!target || !concept) return null;
+    const split = elsewhere.get(jobId);
+    const blockedCandidate = !split && !!candidateIssueResult(message.elementId, jobId)
+      && !canChangePicture(scene, message.elementId);
     return <>
       <strong className="conversation-issue-title"><WorkbenchIcon name="warning" small />{target.name} · {message.text}</strong>
-      <Button aria-label={'Compare ' + target.name + ' · ' + message.text}
-        disabled={!controller.editable} onClick={() => compareIssue(message, jobId)}>Compare {target.name}</Button>
+      {split ? <Button wrap aria-label={'Compare splits · ' + message.text} disabled={!controller.editable} onClick={() => splits.compare(split)}>Compare splits</Button>
+        : blockedCandidate ? <p>{pictureProtectionReason(scene, message.elementId)}</p>
+        : <Button wrap aria-label={'Compare ' + target.name + ' · ' + message.text}
+          disabled={!controller.editable} onClick={() => compareIssue(message, jobId)}>Compare {target.name}</Button>}
     </>;
   }
   const item = mode?.kind === 'candidate' ? mode.item : undefined;
@@ -562,6 +636,10 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   }
   function compareMethod(group: ComparisonReceipt, member: Member) {
     const { actionId, elementId } = group.request;
+    if (!canChangePicture(scene, elementId)) {
+      fail(pictureProtectionReason(scene, elementId) ?? 'This piece can’t be redesigned on its own.');
+      return;
+    }
     if (!resolveTarget({ actionId, elementId, jobId: member.jobId })) {
       fail('This saved comparison or method is no longer available.');
       return;
@@ -584,16 +662,17 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       compareMethod(group, member);
     }
     const description = method.warnings.length ? 'comparison-warnings-' + member.jobId : undefined;
-    const unavailable = viewed || group.request.elementId !== selected || !pair.original.live;
-    if (!inChat) return <Button key={member.jobId} tone="quiet"
+    const targetAllowed = canChangePicture(scene, group.request.elementId);
+    const unavailable = viewed || group.request.elementId !== selected || !pair.original.live || !targetAllowed;
+    if (!inChat) return <Button key={member.jobId} tone="quiet" wrap
       className={'conversation-method comparison-choice' + (live ? ' in-scene' : '') + (viewed ? ' viewed' : '') +
         (candidate && !live && !pair.original.live ? ' requires-original' : '')}
       aria-label={candidate ? label : name + ' · ' + methodStateLabel(method)} aria-pressed={viewed}
       aria-describedby={description} disabled={!candidate || unavailable} onClick={onCompare}>
       {thumb(candidate?.variantId, name)}
-      <span>{name}{method.warnings.length > 0 && <small>{method.warnings.length} {method.warnings.length === 1 ? 'warning' : 'warnings'}</small>}</span>
-      <span className={'conversation-chip' + (live ? ' live' : viewed ? ' viewing' :
-        method.availability === 'blocked' ? ' blocked' : description ? ' warning' : '')}>{methodStateLabel(method)}</span>
+      <span><strong>{name}</strong>{method.warnings.length > 0 && <small>{method.warnings.length} {method.warnings.length === 1 ? 'warning' : 'warnings'}</small>}</span>
+      <Chip variant={live ? 'good' : method.availability === 'blocked' ? 'danger' : description ? 'attention' : undefined}
+        className={live ? 'live' : viewed ? 'viewing' : undefined}>{methodStateLabel(method)}</Chip>
     </Button>;
     return <div key={member.jobId} className={'conversation-method' + (live ? ' in-scene' : '') +
       (viewed ? ' viewed' : '')} role="group" aria-label={name}
@@ -602,10 +681,12 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       {open && <div className="conversation-method-art">{thumb(candidate?.variantId, name)}</div>}
       <div className="conversation-method-controls" hidden={!open}>
         <strong>{name}</strong>
-        {candidate ? <span className={'conversation-chip conversation-method-status' + (viewed ? ' viewing' : live ? ' live' : '')}
-          role="status">{methodStateLabel(method)}</span> : job
-          ? <JobStatus job={job} production busy={busy || offline || !!account.generationDisabled}
+        {candidate ? <Chip variant={live ? 'good' : undefined}
+          className={['conversation-method-status', viewed ? 'viewing' : live ? 'live' : undefined].filter(Boolean).join(' ')}
+          role="status">{methodStateLabel(method)}</Chip> : job
+          ? <JobStatus job={job} production allowRestart={targetAllowed} busy={busy || offline || !!account.generationDisabled}
             control={(target, action) => {
+              if (!targetAllowed && (action.kind === 'resume' || action.kind === 'retry')) return;
               void (async () => {
                 wait(true);
                 try { await controlJob(client, target, action); }
@@ -620,7 +701,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         {job?.state === 'failed' && <p>No usable image returned. Check the local worker.</p>}
         {job?.state === 'cancelled' && <p>Stopped without a result.</p>}
         {reviewMethod !== method && warning(method)}
-        {candidate && <Button aria-pressed={viewed} aria-describedby={description}
+        {candidate && <Button wrap aria-pressed={viewed} aria-describedby={description}
           disabled={unavailable} onClick={onCompare}>{label}</Button>}
       </div>
     </div>;
@@ -630,7 +711,46 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const pointerChatPreview = useRef(false);
   const reviewControlsNode = useRef<HTMLDivElement>(null);
   const viewedJobId = reviewMethod ? reviewMethod.member.jobId : undefined;
+  // What opened the marks or the comparison of a split's layer. The control goes while they are open, so it is known by name.
+  const edgeInvoker = useRef<{ control: string; keyboard: boolean } | undefined>(undefined);
+  const edgeControl = (control: string, open: () => void) => ({ 'data-edge-control': control,
+    onClick(event: React.MouseEvent) {
+      edgeInvoker.current = { control, keyboard: event.detail === 0 };
+      open();
+    } });
+  // The control to go back to once the marks or the comparison close. Without one, the scene takes focus. A request may still hold the control back, and it can't take focus until that ends.
+  const [returning, setReturning] = useState<string | undefined>(undefined);
+  const returnFocus = () => {
+    setReturning(edgeInvoker.current?.control ?? 'scene');
+    edgeInvoker.current = undefined;
+  };
+  // Once its marks are sent, a review closes at once, or later when the artist has marked more in the meantime.
+  const [leaving, setLeaving] = useState(false);
+  useEffect(() => {
+    if (!leaving || mode?.kind === 'mask') return;
+    setLeaving(false);
+    if (edgeInvoker.current) returnFocus();
+  }, [leaving, mode]);
+  const steady = !pending && controller.editable;
+  useEffect(() => {
+    if (returning === undefined || !steady) return;
+    setReturning(undefined);
+    const workbench = window.document.querySelector('.workbench'), heading = workbench?.querySelector<HTMLElement>('.workbench-scene');
+    const active = window.document.activeElement;
+    // A shortcut or another control may already have moved focus after close.
+    if (active !== window.document.body && active !== heading) return;
+    const invoker = [...workbench?.querySelectorAll<HTMLButtonElement>('[data-edge-control]') ?? []]
+      .find(button => button.dataset.edgeControl === returning && !button.disabled && button.getClientRects().length);
+    (invoker ?? heading)?.focus({ preventScroll: true });
+  }, [returning, steady]);
   function focusReviewControls() {
+    if (edgeInvoker.current?.keyboard && (mode?.kind === 'splits' || (mode?.kind === 'mask' && mode.edge))) {
+      edgeInvoker.current.keyboard = false;
+      if (window.document.activeElement === window.document.body) {
+        window.document.querySelector<HTMLElement>('.workbench [data-review-start]')?.focus({ preventScroll: true });
+      }
+      return;
+    }
     if (!viewedJobId || keyboardPreview.current !== viewedJobId) return;
     keyboardPreview.current = undefined;
     const invoker = compareInvoker.current;
@@ -640,6 +760,11 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     }
   }
   const closeReview = () => {
+    if (edgeInvoker.current) {
+      select(selected);
+      returnFocus();
+      return;
+    }
     const invoker = compareInvoker.current;
     const workbench = reviewControlsNode.current?.closest('.workbench');
     const pane = invoker?.closest('[aria-label="Chat"], [aria-label="Inspector"]')?.getAttribute('aria-label');
@@ -660,9 +785,9 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   };
   const reviewControls = redesign && inspection && item && <div className="comparison-controls" ref={reviewControlsNode}>
     <div className="comparison-view-controls">
-      <div className="comparison-view-switch" role="group" aria-label="View">
-        <Button aria-pressed={isolated} onClick={() => isolate(true)}>Isolated</Button>
-        <Button aria-pressed={!isolated} onClick={() => isolate(false)}>In scene</Button>
+      <div className={segmentedClassName('comparison-view-switch')} role="group" aria-label="View">
+        <button type="button" aria-pressed={isolated} onClick={() => isolate(true)}>Isolated</button>
+        <button type="button" aria-pressed={!isolated} onClick={() => isolate(false)}>In scene</button>
       </div>
       <label>Zoom · {zoom}×<input type="range" min="1" max="5" step=".5" value={zoom}
         aria-label="Zoom" onChange={event => scale(Number(event.target.value))} /></label>
@@ -673,7 +798,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         Compare latest placement</Button>
       : item.superseded && <p>Another version is selected. This candidate is preserved.</p>}
     <div className="comparison-decision">
-      <Button tone="primary" disabled={!ready || pending || !originalActive || !!outdated || item.superseded || item.current === item.artwork.variant.id}
+      <Button tone="primary" disabled={!ready || pending || !originalActive || !!outdated || item.superseded || item.current === item.artwork.variant.id || !canRedesign}
         aria-describedby={reviewMethod?.warnings.length ? 'comparison-warnings-' + item.jobId : undefined}
         onClick={event => {
           event.currentTarget.closest('.workbench')?.querySelector<HTMLElement>('.workbench-scene')?.focus({ preventScroll: true });
@@ -707,33 +832,43 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   function showInChat(pair: ConversationComparison) {
     const jobId = pair.methods.find(method => method.viewed)?.member.jobId ??
       (targetDetails === pair ? detailsTarget?.jobId : undefined);
-    return <Button tone="quiet" onClick={() => jump('Chat', pair, jobId)}>Show in Chat</Button>;
+    return <Button tone="quiet" size="small" onClick={() => jump('Chat', pair, jobId)}>Show in Chat</Button>;
   }
   const showArtwork = displayedPair && (!inspection || redesign);
   const inspector = shape.step ? <div className="scene-fields live-actions">{shape.inspector}</div>
+    : mode?.kind === 'splits' ? <div className="scene-fields live-actions">{splits.inspector}</div>
     : <div className="scene-fields live-actions">
     {pending && <p role="status">Loading preview…</p>}
+    {!element && !inspection && splits.note}
     {inspection && <>
       <div className="comparison-target"><h3>{element?.name ?? 'Whole scene'}</h3>
-        {redesign && element && <span className="conversation-chip">{element.kind}</span>}
-        {!redesign && method && <span className="conversation-chip">{method}</span>}
+        {redesign && element && <Chip>{element.kind}</Chip>}
+        {!redesign && method && <Chip>{method}</Chip>}
       </div>
       {inspection.revealed && <p>Hidden artwork is visible only during review.</p>}
       {!redesign && !(pair && sideBySide) && <label>Zoom · {zoom}×<input {...tour('zoom')} type="range" min="1" max="5" step=".5" value={zoom}
         aria-label="Zoom" onChange={e => scale(Number(e.target.value))} /></label>}
       {mode?.kind === 'mask' && <>
+        {mode.edge && zoom > 1 && (['x', 'y'] as const).map(axis => <label key={axis}>{axis === 'x' ? 'Move across' : 'Move down'}
+          <input type="range" min="0" max="1" step=".01" value={mode.edge!.at[axis]} disabled={mode.drawing}
+            onChange={e => {
+              const value = Number(e.target.value);
+              review(current => current?.kind === 'mask' && current.edge
+                ? { ...current, edge: { ...current.edge, at: { ...current.edge.at, [axis]: value } } } : current);
+            }} /></label>)}
+        {mode.edge?.fill && <p>Paint over what is wrong. The scene shows the shaded part, so it can’t be filled.</p>}
         <div className="scene-row">{(['keep', 'remove'] as const).map(name =>
-          <Button key={name} {...tour(name)} aria-pressed={tool === name} onClick={() => choose(name)}>
-            {name === 'keep' ? 'Keep' : 'Remove'}
+          <Button key={name} {...tour(name)} data-review-start={mode.edge && tool === name ? '' : undefined} aria-pressed={tool === name} onClick={() => choose(name)}>
+            {mode.edge?.fill ? name === 'keep' ? 'Fill' : 'Erase' : name === 'keep' ? 'Keep' : 'Remove'}
           </Button>)}</div>
         <label>Radius · {radius} source px<input {...tour('radius')} type="range" min="1" max="36" value={radius}
           onChange={e => resize(Number(e.target.value))} /></label>
         <div className="scene-row">
           <Button disabled={!marks.length || mode.drawing} onClick={() => paint(list => list.slice(0, -1))}>Undo mark</Button>
           <Button {...tour('refine-marks')} aria-busy={busy} disabled={!ready || !marks.length || mode.drawing || submitted(mode)} tone="primary"
-            onClick={() => { void refine({ kind: 'mask', marks }); }}>Refine marked area</Button>
+            onClick={() => { void refine({ kind: 'mask', marks }); }}>{mode.edge?.fill ? 'Fill' : 'Refine'} marked area</Button>
         </div>
-        {!mode.drawing && submitted(mode) && <p>These marks were submitted. Change them to refine again.</p>}
+        {!mode.drawing && submitted(mode) && <p>These marks were submitted. Change them to {mode.edge?.fill ? 'fill' : 'refine'} again.</p>}
       </>}
       {item && !redesign && (pair ? <div className="scene-row" role="group" aria-label="View" ref={pairView}>
         <Button {...tour('side-by-side')} aria-pressed={sideBySide} onClick={() => setSideBySide(true)}>Side by side</Button>
@@ -755,7 +890,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       {item && pair && <>
         <p className="shape-warning">The whole prop was painted again. Check the details away from your drawing before you apply.</p>
         {/* Painting from a drawing needs the local generator. */}
-        {!account.generationDisabled && account.localMaterialRouting && <>
+        {!account.generationDisabled && account.localMaterialRouting && canRedesign && <>
           <Button disabled={!ready || pending || !!outdated || item.current !== item.variantId || !room || painting.has(selected)}
             onClick={() => draw(selected, pair.prompt, pair.drawing, true)}>Try again</Button>
           <p className="shape-quiet">Paints the same drawing again. Each try comes out a little different.</p>
@@ -777,7 +912,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         <h4>Artwork · comparison #{selectedGroups.indexOf(displayedPair.receipt) + 1}</h4>{showInChat(displayedPair)}
       </div>
       {!inspection && selectedGroups.length > 1 && <label>Saved comparisons
-        <select value={displayedPair.receipt.request.actionId} onChange={e => {
+        <SelectField value={displayedPair.receipt.request.actionId} onChange={e => {
           setDetailsTarget(undefined);
           showDetails(undefined);
           chooseGroup(e.target.value);
@@ -785,32 +920,34 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
           {selectedGroups.map((group, index) => <option key={group.request.actionId} value={group.request.actionId}>
             {index + 1} · {group.request.prompt.slice(0, 60)}
           </option>)}
-        </select>
+        </SelectField>
       </label>}
       <blockquote>{displayedPair.receipt.request.prompt}</blockquote>
       <div className={'comparison-original conversation-method' + (displayedPair.original.live ? ' in-scene' : '')}>
         {thumb(displayedPair.original.variantId, 'Original')}
         <strong>Original</strong>
-        <span className={'conversation-chip' + (displayedPair.original.live ? ' live' : '')}>
+        <Chip variant={displayedPair.original.live ? 'good' : undefined} className={displayedPair.original.live ? 'live' : undefined}>
           {displayedPair.original.live ? 'In scene' : 'Saved'}
-        </span>
+        </Chip>
       </div>
-      {!inspection && !originalActive && <Button disabled={!controller.editable} onClick={() =>
+      {!inspection && !originalActive && canRedesign && <Button disabled={!controller.editable} onClick={() =>
         controller.edit({ target: selected, edit: { type: 'SelectVariant', variantId: displayedPair.original.variantId } })
       }>Restore Original</Button>}
+      {!inspection && !canRedesign && protectionReason && <p>{protectionReason}</p>}
       {displayedPair.methods.map(method => methodRow(displayedPair, method, false, true))}
-      {!inspection && !originalActive && displayedPair.methods.length > 1 &&
+      {!inspection && !originalActive && canRedesign && displayedPair.methods.length > 1 &&
         <p>Restore Original and compare again to apply another result. Ready results stay saved.</p>}
       {methodDetails(displayedPair)}
     </section>}
     {mode?.kind === 'mask' && !inspection && <p role="alert">
-      Artwork changed. Select {mode.id} to resume these marks, or start a new correction.
+      {mode.edge ? 'The layers changed. Go back to the ones you marked to resume, or start a new correction.'
+        : `Artwork changed. Select ${mode.id} to resume these marks, or start a new correction.`}
     </p>}
     {(!inspection || mode?.kind !== 'mask') && variant && <>
       {flags.map(flag => <div key={flag.issueId} className="live-issue">
         <p>{flag.text}</p>
         {!account.generationDisabled && repaintable &&
-          <label>Retry method<select value={strategies.get(flag.issueId) ?? ''}
+          <label>Retry method<SelectField value={strategies.get(flag.issueId) ?? ''}
             onChange={e => setStrategies(new Map(strategies).set(flag.issueId, e.target.value))}>
             <option value="">Saved method</option>
             {repaintable.kind !== 'background' ? <>
@@ -819,18 +956,34 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
             </> : <>
               <option value="reconstruct">Local fill</option><option value="inpaint">Regenerate entire background</option>
             </>}
-          </select></label>}
+          </SelectField></label>}
         {repaintable && <Button disabled={!ready || account.generationDisabled} onClick={() => { void send('/jobs/' + flag.jobId + '/control', {
           kind: 'retryElement', issueId: flag.issueId, elementId: selected, strategy: strategies.get(flag.issueId) || undefined,
         }); }}>Retry element</Button>}
       </div>)}
-      {!account.generationDisabled && element?.kind === 'prop' && variant.maskId && <Button {...tour('refine')} disabled={pending} onClick={() =>
+      {!account.generationDisabled && element?.kind === 'prop' && variant.maskId && canRedesign && <Button {...tour('refine')} disabled={pending} onClick={() =>
         { void show(selected, async () => {
           await document.image(variant.sourceId, variant.crop.source);
           return { kind: 'mask', id: variant.id, marks: [] };
         }); }}>Refine cutout</Button>}
-      {candidates.map(({ variantId, jobId }, i) => <Button key={jobId} {...!i && tour('candidate')} disabled={pending}
+      {canRedesign && candidates.map(({ variantId, jobId }, i) => <Button key={jobId} {...!i && tour('candidate')} disabled={pending}
         onClick={() => compareCandidate(variantId, jobId)}>Compare candidate {i + 1}</Button>)}
+    </>}
+    {(!inspection || mode?.kind !== 'mask') && edge && <>
+      {!account.generationDisabled && isEdgeLayer(edge) && <Button disabled={!controller.editable || pending} {...edgeControl('refine', () => {
+        const concept = splitConcept(scene);
+        if (concept) void show(selected, async () => {
+          await document.image(concept, scene.layouts.landscape.size);
+          return { kind: 'mask', id: edgeKey(scene, edge), marks: [], edge: { layer: edge, at: { x: .5, y: .5 } } };
+        }, 1);
+      })}>Refine</Button>}
+      {!account.generationDisabled && loadMethods && isFillLayer(edge) && <Button disabled={!controller.editable || pending} {...edgeControl('fill', () => {
+        choose('keep');
+        void show(selected, () => Promise.resolve({ kind: 'mask', id: edgeKey(scene, edge, true), marks: [], edge: { layer: edge, at: { x: .5, y: .5 }, fill: true } }), 1);
+      })}>Local fill</Button>}
+      {splits.candidates(edge).map(({ repaired }, i) => <Button key={repaired.id} disabled={pending || !controller.editable}
+        {...edgeControl(repaired.id, () => splits.compare(repaired.id))}>Compare candidate {i + 1}</Button>)}
+      {splits.refined && <Button disabled={!ready || splits.restoring} onClick={splits.restore}>Restore Original</Button>}
     </>}
   </div>;
   const chat = useConversationChat({
@@ -859,22 +1012,23 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       const blocked = pair.methods.filter(method => method.availability === 'blocked').length;
       return <>
         <div className="conversation-chips">
-          <span className={'conversation-chip' + (liveMethod ? ' live' : '')}>
+          <Chip variant={liveMethod ? 'good' : undefined} className={liveMethod ? 'live' : undefined}>
             {pair.original.live ? 'Original in scene' : liveMethod
               ? methodName(liveMethod.member) + ' in scene' : 'Original saved'}
-          </span>
-          <span className="conversation-chip">{readyCount} ready</span>
-          {warningCount > 0 && <span className="conversation-chip warning"><WorkbenchIcon name="warning" small />{warningCount} {warningCount === 1 ? 'warning' : 'warnings'}</span>}
-          {blocked > 0 && <span className="conversation-chip blocked">{blocked} blocked</span>}
-          {viewedMethod && <span className="conversation-chip viewing">Viewing {methodName(viewedMethod.member)}</span>}
+          </Chip>
+          <Chip>{readyCount} ready</Chip>
+          {warningCount > 0 && <Chip variant="attention"><WorkbenchIcon name="warning" small />{warningCount} {warningCount === 1 ? 'warning' : 'warnings'}</Chip>}
+          {blocked > 0 && <Chip variant="danger">{blocked} blocked</Chip>}
+          {viewedMethod && <Chip className="viewing">Viewing {methodName(viewedMethod.member)}</Chip>}
         </div>
         {bothBlocked && <p className="conversation-card-prompt" role="status">Both methods are blocked. Original and your prompt are saved.</p>}
         <div className="conversation-card-body" hidden={!open && !actionable}>
           <div className={'conversation-method conversation-original' + (pair.original.live ? ' in-scene' : '')} hidden={!open}>
             {open && thumb(pair.original.variantId, 'Original')}
-            <strong>Original</strong><span className={'conversation-chip' + (pair.original.live ? ' live' : '')}>{pair.original.live ? 'In scene' : 'Saved original'}</span>
+            <strong>Original</strong><Chip variant={pair.original.live ? 'good' : undefined} className={pair.original.live ? 'live' : undefined}>{pair.original.live ? 'In scene' : 'Saved original'}</Chip>
           </div>
           {pair.methods.map(method => methodRow(pair, method, true, open || (actionable && !method.candidate)))}
+          {open && !canChangePicture(scene, group.request.elementId) && <p>{pictureProtectionReason(scene, group.request.elementId)}</p>}
           {open && single && needsRecovery && <p>Original and your prompt are saved. Check the issue before trying a new prompt.</p>}
           {open && !single && group === displayedGroup && needsRecovery && advertisement?.intent === 'appearance' && <div>
             <p>Check the selected prop and Original after any local repair. A new comparison runs both methods
@@ -888,9 +1042,9 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
           </div>}
         </div>
         {open && <div className="conversation-card-links">
-          <Button tone="quiet" onClick={() => jump('Inspector', pair, viewedMethod?.member.jobId)}>Method details</Button>
+          <Button tone="quiet" size="small" onClick={() => jump('Inspector', pair, viewedMethod?.member.jobId)}>Method details</Button>
           {scene.hierarchy.elements.some(layer => layer.id === group.request.elementId) &&
-            <Button tone="quiet" onClick={() => {
+            <Button tone="quiet" size="small" wrap onClick={() => {
               if (selected !== group.request.elementId) select(group.request.elementId);
             }}>Select {scene.hierarchy.elements.find(layer => layer.id === group.request.elementId)?.name}</Button>}
         </div>}
@@ -898,13 +1052,14 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     },
   });
   return <SceneEditor controller={controller} title={project.name} session={document.session}
-    artwork={document.artwork} controls={status} production={{
+    sceneLighting={account.sceneLighting}
+    artwork={document.artwork} controls={tours ?? status} account={accountControls} production={{
       selected, currentArtwork, keepChatDuringReview: !!redesign && pointerChatPreview.current,
       inspection: redesign && inspection && element ? {
         ...inspection,
         sides: [originalActive ? 'Original' : 'Original · saved', redesign.method + (reviewMethod?.live ? ' · in scene' : ' · candidate')],
         previewStatus: `Previewing ${redesign.method} on ${element.name} · ${reviewMethod?.live ? 'in scene' : 'not applied'}`,
-      } : inspection, inspector, pending, reviewControls, onReviewControlsReady: focusReviewControls,
+      } : inspection, inspector, pending, reviewControls: mode?.kind === 'splits' ? splits.controls : reviewControls, onReviewControlsReady: focusReviewControls,
       exitInspection: shape.step ? shape.save : closeReview,
       exitLabel: shape.step ? 'Save for later' : redesign ? 'Keep original' : pair ? 'Discard' : 'Done reviewing',
       exitInspectionOnEscape: mode?.kind !== 'mask' && !shape.step, actionError: error,
@@ -912,11 +1067,13 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         // A drag reselects its target even while the mask is suspended.
         if (id !== selected || mode?.kind !== 'mask') select(id);
       },
-      toolbar: <Button disabled={!concept} onClick={() => compare('')}>Compare concept</Button>,
+      toolbar: <><Button tone="quiet" disabled={!concept} onClick={() => compare('')}>Compare concept</Button>{splits.toolbar}</>,
+      dialog: splits.dialog,
       flag: id => {
         const issue = issues.findLast(issue => issue.elementId === id);
         const name = scene.hierarchy.elements.find(e => e.id === id)?.name;
-        return issue && <Button {...tour(`flag-${id}`)} className="live-flag" aria-label={'Inspect ' + name} title={issue.text}
+        const blockedCandidate = !!issue && !!candidateIssueResult(id, issue.jobId) && !canChangePicture(scene, id);
+        return issue && !blockedCandidate && <Button {...tour(`flag-${id}`)} className="live-flag" aria-label={'Inspect ' + name} title={issue.text}
           onClick={() => compareIssue(issue, issue.jobId)}>!</Button>;
       },
       chatHeader: chat.header, chatTop: chat.top, chatRail: chat.rail,
@@ -927,14 +1084,14 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         <p>{painting.has(shape.step.elementId) ? 'Working on ' + shape.step.name + '.'
           : 'Drawing a change. Finish or close it in the Inspector to write a new prompt.'}</p>
       </div> : !inspection && !account.generationDisabled && <div {...tour('composer')} className="conversation-composer">
-      {!account.generationDisabled && element?.kind === 'prop' && variant && !inspection && (() => {
+      {!account.generationDisabled && element?.kind === 'prop' && variant && canRedesign && !inspection && (() => {
         // Without the local worker only a shape request is named, to say why it falls back.
         const planned = prompt.trim() ? planRefinementRoute(prompt, element.name, variant, !!account.localMaterialRouting, !!room) : undefined;
         const fallback = planned?.kind === 'default' && (planned.reason === 'shape-hosted' || planned.reason === 'shape-room');
         const plannedRoute = account.localMaterialRouting || fallback ? planned : undefined;
         const draws = plannedRoute?.kind === 'shape';
         return <>
-        <label>Refine {element.name}<textarea {...tour('prompt')} className="live-prompt" aria-label="Refinement prompt" rows={2}
+        <label>Refine {element.name}<TextAreaField {...tour('prompt')} className="live-prompt" aria-label="Refinement prompt" rows={2}
           placeholder="Describe how the finished prop should look…"
           value={prompt} maxLength={8192} onChange={e => {
             const text = e.target.value;
@@ -981,8 +1138,13 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         </div>}
       </>;
       })()}
-        {!account.generationDisabled && element?.kind !== 'prop' && <p>{scene.hierarchy.elements.some(e => e.kind === 'prop')
-          ? 'Select a prop to refine it.' : 'This scene has no props to refine.'}</p>}
+        {!account.generationDisabled && !edge && (!scene.hierarchy.elements.some(e => e.kind === 'prop') && !splits.known
+          ? <p>This scene has no props to refine.</p>
+          : !canRedesign && protectionReason ? <p>{protectionReason}</p>
+          : element?.kind !== 'prop' && <p>{scene.hierarchy.elements.some(e => e.kind === 'prop')
+            ? 'Select a prop to refine it.' : `Select the Foreground${scene.hierarchy.elements.some(e => e.kind === 'frame')
+            ? ', the Frame' : ''} or Runtime reels to refine its edge.${loadMethods ? ` Local fill paints hidden areas of ${(['background', 'panel', 'frame'] as const)
+            .filter(kind => scene.hierarchy.elements.some(e => e.kind === kind)).map(kind => 'the ' + repairLayerText[kind]).join(', ').replace(/, (?=[^,]*$)/, ' and ')}.` : ''}`}</p>)}
       </div>}</> : undefined,
       destination: navigation && { side: navigation.side, reveal: pane => {
         navigate(undefined);
@@ -1007,7 +1169,17 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         }
       }},
     }} chat={(_, canGenerate) => <>
-      <div className="conversation-project"><GenerationReady value={ready && canGenerate}>{info}</GenerationReady></div>
+      <div className="conversation-project"><GenerationReady value={ready && canGenerate}>{info(controller.ready ? scene : undefined)}</GenerationReady>{onNewProject && conceptId && <Button disabled={creatingProject || offline || controller.dirty}
+        title={controller.dirty ? 'Save or discard changes before creating a new project.' : undefined} onClick={() => {
+        if (creatingProject || offline || controller.dirty) return;
+        setCreatingProject(true);
+        fail('');
+        void onNewProject(conceptId, () => !controller.dirty).catch(err => {
+          setCreatingProject(false);
+          if (denied(err)) expire();
+          else fail(err instanceof BuildRefused ? err.message : 'Could not create a new project. Try again.');
+        });
+      }}>New project from this concept</Button>}</div>
       {!account.generationDisabled && snapshot.jobs.filter(job => job.state === 'blocked' && !job.comparisonId).map(job =>
         <Blocked key={job.id} document={document} jobId={job.id} jobs={snapshot.jobs}
           {...{ scene, signal, expire, send }} ready={ready && canGenerate}

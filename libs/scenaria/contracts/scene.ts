@@ -3,13 +3,18 @@ import { contains, Dimensions, GridPlacement, Id, Region, SceneIdentity } from '
 
 export {
   BuiltScene,
+  Color,
   Element,
   Hierarchy,
   Layout,
   Lock,
+  Look,
   Placement,
+  PortraitLayout,
   SceneDocument,
   SceneIdentity,
+  SceneSymbol,
+  SymbolId,
   UnbuiltScene,
   VariantRef,
 } from '@slotbench/scene';

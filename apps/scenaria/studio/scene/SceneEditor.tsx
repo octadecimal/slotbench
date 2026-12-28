@@ -1,5 +1,6 @@
 import { Brand } from '../BrandMark.tsx';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { shownSplit } from '../../../../libs/scenaria/scene/index.ts';
 import { Button, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
 import { Workbench, WorkbenchIcon, WorkbenchSection, type PaneDestination } from '../Workbench.tsx';
 import '../workspace.css';
@@ -8,16 +9,19 @@ import { GridFitNotice } from './GridFitNotice.tsx';
 import { SceneController, type Session } from './controller.ts';
 import { Conflict, History } from './History.tsx';
 import { Inspector } from './Inspector.tsx';
+import { AddSceneLight, SceneLightingFields, type LightingDraft } from './Lighting.tsx';
 import type { Review } from './revisions.ts';
 import { tour } from '../tours/controls.ts';
 import './scene.css';
 
-export function SceneEditor({ controller, session, artwork, title, chat, controls, production }: {
+export function SceneEditor({ controller, session, artwork, title, chat, controls, account, production, sceneLighting }: {
   production?: {
     chatHeader?: ReactNode; chatTop?: ReactNode; chatFooter?: ((canGenerate: boolean) => ReactNode) | undefined;
     chatRail?: { entries: number; attention: number };
     selected: string; select: (id: string) => void; flag: (id: string) => ReactNode;
     inspection: Inspection | undefined; pending: boolean; inspector: ReactNode; toolbar: ReactNode;
+    /** Stays outside the toolbar, whose Tools menu hides its content when it closes. */
+    dialog?: ReactNode;
     reviewControls?: ReactNode; currentArtwork?: string | undefined; onReviewControlsReady?: () => void;
     destination?: PaneDestination | undefined;
     keepChatDuringReview?: boolean;
@@ -25,6 +29,8 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
   };
   controller: SceneController; session: Session; artwork: Artwork; title: string;
   chat: (selected: string, canGenerate: boolean) => ReactNode; controls?: ReactNode;
+  account?: ReactNode | { bar: ReactNode; menu: ReactNode };
+  sceneLighting?: boolean | undefined;
 }) {
   useSyncExternalStore(controller.subscribe, controller.snapshot);
   const [local, setLocal] = useState('');
@@ -40,13 +46,19 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
   const { scene, conflict, error, dirty, offline, owner } = controller;
   const elements = scene.hierarchy.elements;
   const element = elements.find(e => e.id === selected);
-  const reels = scene.grid.maskId && elements.find(e => e.kind === 'reels');
+  const reels = shownSplit(scene, {}) && elements.find(e => e.kind === 'reels');
   const mask = reels && scene.grid.maskId ? artwork(scene).get(scene.grid.maskId) : undefined;
   const gridKey = mask ? JSON.stringify(scene.grid) : '';
   const { size } = scene.layouts.landscape;
   const current = review?.current.revisionId === scene.revisionId ? review : undefined;
   const inspection = !current && !conflict ? production?.inspection : undefined;
   const editable = controller.editable && !current && !inspection;
+  const [lightPreview, setLightPreview] = useState<{ draft: LightingDraft; revision: string; selected: string }>();
+  const draft = editable && lightPreview?.revision === scene.revisionId && lightPreview.selected === selected
+    ? lightPreview.draft : undefined;
+  const preview = (draft?: LightingDraft) => setLightPreview(draft ? { draft, revision: scene.revisionId, selected } : undefined);
+  const lightingFields = { scene, element, artwork, disabled: !editable, edit: (change: Parameters<typeof controller.edit>[0]) =>
+    controller.edit(change), select, preview };
   // Spin only changes the view. A comparison or review needs the reels at rest.
   const canSpin = owner && !current && !conflict && !inspection;
   useEffect(() => { if (!canSpin) turn(false); }, [canSpin]);
@@ -142,9 +154,12 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
     })}</ul>;
   }
 
-  return <main className="ember scenaria scene-editor">
+  const accountBar = typeof account === 'object' && account !== null && 'bar' in account ? account.bar : account;
+  // A folded Placement hides its controls, and a tour can't open it.
+  return <main {...!placementOpen && tour('folded')} className="ember scenaria scene-editor">
     {!owner ? <>
-      <header className="app-bar"><Brand /><span className="app-status" role="status">Account changed · paused</span>{controls}</header>
+      <header className="app-bar"><Brand /><span className="app-status" role="status">Account changed · paused</span>
+        {(controls || accountBar) && <span className="user-menu">{controls}{accountBar}</span>}</header>
       <p className="panel-copy">Return to the original account to resume this scene.</p>
     </> : <Workbench
         identity={<><Brand /><span className="app-location">{title}</span></>}
@@ -157,6 +172,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
           {offline && <Button onClick={controller.retry}>Retry</Button>}
           {controls}
         </>}
+        account={account}
         onEscape={escape}
         destination={history && !conflict ? undefined : production?.destination}
         keepChatDuringReview={production?.keepChatDuringReview}
@@ -168,16 +184,16 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
         }}
         {...(element && { selection: element.name })}
         toolbar={<>
-          <Button {...tour('undo')} disabled={!controller.canUndo || !editable} onClick={() => controller.step('undo')}>Undo</Button>
-          <Button {...tour('redo')} disabled={!controller.canRedo || !editable} onClick={() => controller.step('redo')}>Redo</Button>
-          <Button disabled={!element || !!current || !!conflict || !!inspection} aria-pressed={solo && !!element}
+          <Button tone="quiet" {...tour('undo')} disabled={!controller.canUndo || !editable} onClick={() => controller.step('undo')}>Undo</Button>
+          <Button tone="quiet" {...tour('redo')} disabled={!controller.canRedo || !editable} onClick={() => controller.step('redo')}>Redo</Button>
+          <Button tone="quiet" disabled={!element || !!current || !!conflict || !!inspection} aria-pressed={solo && !!element}
             onClick={() => isolate(!solo)}>Solo</Button>
-          <Button className={'spin-button' + (spin ? ' spinning' : '')} aria-label={spin ? 'Stop' : 'Spin'} disabled={!canSpin}
+          <Button tone="quiet" {...tour(spin ? 'stop' : 'spin')} className={'spin-button' + (spin ? ' spinning' : '')} aria-label={spin ? 'Stop' : 'Spin'} disabled={!canSpin}
             title={spin ? 'Stop the reels' : 'Spin the reels to preview them. Nothing is saved.'} onClick={() => turn(!spin)}>
             <WorkbenchIcon name={spin ? 'stop' : 'spin'} small />
             {/* Both words hold their place, so the button keeps its width. */}
             <span className="spin-label"><span>Spin</span><span>Stop</span></span></Button>
-          <Button {...tour('history')} disabled={!!conflict || !!inspection || production?.pending} aria-pressed={history}
+          <Button tone="quiet" {...tour('history')} disabled={!!conflict || !!inspection || production?.pending} aria-pressed={history}
             onClick={() => { show(!history); compare(undefined); }}>History</Button>
           {!conflict && !history && production?.toolbar}
         </>}
@@ -187,6 +203,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
           : <div className="chat-content"><strong>{element?.name ?? 'Whole scene'}</strong>
             {chat(selected, controller.ready && !current && !history)}</div>}
         canvas={<><Canvas {...{ scene, artwork, selected, solo, editable, inspection }}
+          lighting={sceneLighting ? { draft, preview } : undefined}
           spinning={spin && canSpin}
           currentArtwork={production?.currentArtwork}
           exitInspection={production?.exitInspection}
@@ -209,20 +226,25 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
         inspector={<>
           <div className="workbench-layers" ref={layersPanel}>
             <WorkbenchSection label="Layers" count={elements.length} open={layersOpen}
-              onToggle={() => setLayersOpen(!layersOpen)}>{layers(scene.hierarchy.roots)}</WorkbenchSection>
+              onToggle={() => setLayersOpen(!layersOpen)}>{layers(scene.hierarchy.roots)}
+              {sceneLighting && editable && <AddSceneLight {...lightingFields} />}
+            </WorkbenchSection>
           </div>
           {conflict ? <Conflict controller={controller} />
             : history ? <History controller={controller} api={session.api} review={current} compare={compare} />
             : inspection ? production?.inspector
             : element ? <><h3 className="workbench-selected-layer">{element.name}</h3>{production?.inspector}
+              {sceneLighting && <SceneLightingFields {...lightingFields} draft={draft} />}
               <WorkbenchSection label="Placement" open={placementOpen} onToggle={() => setPlacementOpen(!placementOpen)}>
               <Inspector key={element.id} scene={scene} element={element} disabled={!editable}
                 edit={edit => controller.edit({ target: selected, edit })} />
             </WorkbenchSection></>
             : <>{production?.inspector}
+              {sceneLighting && <SceneLightingFields {...lightingFields} draft={draft} />}
               <p className="panel-copy">Select a layer or click the canvas to edit. Double-click to go deeper, Ctrl-click for a single layer and Escape to move up.</p>
             </>}
         </>}
       />}
+    {production?.dialog}
   </main>;
 }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { propDirection, readDirection, sceneryDirection } from '../worker/directions.ts';
+import { removalWords } from '../../../libs/scenaria/concept-layers/assembly.ts';
+import { fillDirection, propDirection, readDirection, sceneryDirection } from '../worker/directions.ts';
 
 type Layers = { setting?: string; finish?: string; left?: string; right?: string };
 const both = (prop: string) => ({ left: prop, right: prop });
@@ -101,6 +102,42 @@ const corpus: [group: string, cases: [direction: string, expected: Layers][]][] 
     ['A quiet alpine lake flanked by tall pine trees.', { setting: 'A quiet alpine lake flanked by tall pine trees' }],
     ['A quiet alpine lake with snowy cliffs on each side.', { setting: 'A quiet alpine lake with snowy cliffs on each side' }],
   ]],
+  ['objects in full sentences', [
+    ['A misty forest. A carved oak frame. On the left, a red fox stands in front of the frame. On the right, a brass bell rests beside the frame.',
+      { setting: 'A misty forest', finish: 'A carved oak frame', left: 'a red fox', right: 'a brass bell' }],
+    ['A misty forest. On the left, a wooden wheel stands in front of the lower left corner of the frame. On the right, a stack of old crates sits near the right edge.',
+      { setting: 'A misty forest', left: 'a wooden wheel', right: 'a stack of old crates' }],
+    ['A misty forest. On the left stands a red fox in front of the frame. On the right there sits a barn owl.',
+      { setting: 'A misty forest', left: 'a red fox', right: 'a barn owl' }],
+    ['A misty forest. On the left, a red fox stands on a mossy rock. On the right, two barrels stand beside the frame.',
+      { setting: 'A misty forest', left: 'a red fox on a mossy rock', right: 'two barrels' }],
+    ['A misty forest. On the left, a tall, weathered lantern stands in front of the frame, with a red scarf. On the right, a chest sits open.',
+      { setting: 'A misty forest', left: 'a tall, weathered lantern, with a red scarf', right: 'a chest' }],
+    ['A misty forest. On the left, a red fox stands in front of the frame and a lamp stands on the right.',
+      { setting: 'A misty forest', left: 'a red fox', right: 'a lamp' }],
+    ['A misty forest. On the left, a guard dog lies asleep in front of the frame. On the right, a knight stands guard holding a torch.',
+      { setting: 'A misty forest', left: 'a guard dog', right: 'a knight holding a torch' }],
+    ['A misty forest. On the left, two lions that stand in front of the frame. On the right, there are two owls that sit in front of the frame.',
+      { setting: 'A misty forest', left: 'two lions', right: 'two owls' }],
+    ['A misty forest. On the left, a pair of foxes stand in front of the frame. On the right, a dancing bear stands in front of the frame.',
+      { setting: 'A misty forest', left: 'a pair of foxes', right: 'a dancing bear' }],
+    // Without a verb of standing, these are objects.
+    ['A misty forest. On the left, a brass lamp stand. On the right, two hat stands.', { setting: 'A misty forest', left: 'a brass lamp stand', right: 'two hat stands' }],
+    ['A misty forest. On the left, a row of music stands. On the right, a pair of lamp stands.', { setting: 'A misty forest', left: 'a row of music stands', right: 'a pair of lamp stands' }],
+  ]],
+  ['full sentences about scenery or something that moves', [
+    'A misty forest. On the left, mist lies over the pond.',
+    'A misty forest. On the left, an old tower stands far behind the left edge.',
+    'A misty forest. On the right, a boat lies drifting near the right edge.',
+    'A misty forest. On the left, a dragon sits while smoke drifts.',
+    'A misty forest. On the left, a castle stands in the distance.',
+    'A misty forest. On the left stands a castle in the distance.',
+    'A misty forest. On the left, a castle stands far away.',
+  ].map((direction): [string, Layers] => [direction, { setting: direction }]).concat([
+    ['A misty forest. On the left, there is a bird flying in front of the frame.', { setting: 'A misty forest. On the left, there is a bird flying in front.' }],
+    ['A misty forest. On the left, there is a bird flying directly in front of the frame.', { setting: 'A misty forest. On the left, there is a bird flying directly in front.' }],
+    ['A misty forest. On the left, a bird that flies in front of the frame.', { setting: 'A misty forest. On the left, a bird that flies in front.' }],
+  ])],
   ['directions that belong to the scenery', [
     'A cobblestone path turning to the left through a sunlit alpine village.',
     'A cobblestone path turning to the left.',
@@ -241,14 +278,56 @@ for (const [group, cases] of corpus) {
   });
 }
 
+void test('a build from before full sentences were read gets the words it had', () => {
+  const direction = 'A misty forest. On the left, a red fox stands on a rock. On the right, a brass bell stands in front of the frame.';
+  const { setting, left, right } = readDirection(direction, false);
+  assert.deepEqual({ setting, left, right }, { setting: 'A misty forest. On the right, a brass bell stands in front.', left: 'a red fox stands on a rock', right: undefined });
+  assert.equal(readDirection(direction).right, 'a brass bell');
+});
+
+void test('a removal asks for the whole object of a sentence, and never for scenery or something that moves', () => {
+  const asked = (direction: string) => removalWords(readDirection('A misty forest. ' + direction)).named.map(({ prompt }) => /^Remove (.+?), with anything/.exec(prompt)?.[1]);
+  assert.deepEqual(asked('On the left, a row of music stands. On the right, a pair of lamp stands.'), ['the row of music stands on the left', 'the pair of lamp stands on the right']);
+  assert.deepEqual(asked('On the left, two lions that stand in front of the frame. On the right, there are two owls that sit in front of the frame.'),
+    ['the two lions on the left', 'the two owls on the right']);
+  assert.deepEqual(asked('On the left, there is a lamp with a mountain in the background. On the right, a chest stands in front of a distant hill.'),
+    ['the lamp with a mountain in the background on the left', 'the chest in front of a distant hill on the right']);
+  assert.deepEqual(asked('On the left, a castle stands on a hill in the distance. On the right, there is a bird flying directly in front of the frame.'), []);
+  assert.deepEqual(asked('On the left, there is a castle with a red roof in the distance. On the right, there is a bird flying swiftly in front of the frame.'), []);
+  assert.deepEqual(asked('On the left, there is a lamp with a mountain peak in the background.'), ['the lamp with a mountain peak in the background on the left']);
+  assert.deepEqual(asked('On the left, there is a dancing family in front of the frame.'), ['the dancing family on the left']);
+  assert.deepEqual(asked('On the left, a castle stands in the distance. On the right, there is a bird flying in front of the frame.'), []);
+});
+
+void test('a fill of the Frame asks for the frame alone, and the split’s own words keep all of it', () => {
+  const words = (frame: string) => /^Complete (.*?)\. Its missing part/.exec(fillDirection('frame', true, `Quiet harbor at night. ${frame}.`))![1];
+  const plain = 'the large frame';
+  for (const [text, wanted] of [
+    ['A gold frame with leaves covering the lower left corner', 'the gold frame'],
+    ['A carved oak frame with copper corners and ivy hanging over its left side', 'the carved oak frame with copper corners'],
+    ['A gold frame draped in snow', 'the gold frame'], ['A gold frame with a bear standing in front of it', 'the gold frame'],
+    ...['partly blocked by a polar bear', 'concealed by a barrel', 'overlapped by a coil of rope', 'half swallowed by sand', 'guarded by a stone lion']
+      .map(what => [`A gold frame ${what}`, 'the gold frame'] as const),
+    ['A gold frame with copper corners and a rail eclipsed by a bear', 'the gold frame with copper corners'],
+    ['An oak frame carved by hand', 'the oak frame carved by hand'], ['An iron frame forged by dwarves', 'the iron frame forged by dwarves'],
+    ['An ivy-covered gold frame', plain], ['A gold frame', 'the gold frame'],
+    ['A weathered driftwood frame bound with rope', 'the weathered driftwood frame bound with rope'],
+    ['A wide silver picture frame with carved snowflakes', 'the wide silver picture frame with carved snowflakes'],
+    ['A gold frame with carved leaves', 'the gold frame with carved leaves'],
+  ] as const) assert.equal(words(text), wanted, text);
+  for (const covered of ['with leaves covering the lower left corner', 'partly blocked by a polar bear']) {
+    assert.ok(removalWords(readDirection(`Quiet harbor at night. A gold frame ${covered}.`)).frame.startsWith(`Remove the gold frame ${covered} in the middle of the picture,`), covered);
+  }
+});
+
 void test('repetitive text of the maximum length parses quickly', () => {
   const fill = (text: string) => text.repeat(Math.ceil(8192 / text.length)).slice(0, 8192);
   const inputs = [
     'a' + ' '.repeat(8190) + 'b', 'a ' + ' '.repeat(8180) + 'on left', 'a,' + ' '.repeat(8189) + 'b', 'a' + '\n'.repeat(8190) + 'b',
     ...['a', '-', 'a-', ',', ', ', '.', '. ', ':', 'a: ', 'a ', 'a, ', 'and ', ' and a', 'with a ', 'a with ', 'on the left ', 'a lamp on the left and ',
       'on each side ', 'one on the left ', 'two ', 'two lamps and ', 'the ', 'far ', 'four ', 'gold and ', 'frame ', 'a frame and ', 'gold frame, gold ',
-      'lamps on a ', 'flanked by ', 'flanking the ', 'opening ', 'no ', '5x', '5 ', 'a tall, ', 'art ', 'is ', 'stands on the '].map(fill),
-    'a lamp with ' + fill('dew '), 'two lamps on ' + fill('wet '), 'four ' + fill('wet '), 'flanked by ' + fill('gold '),
+      'lamps on a ', 'flanked by ', 'flanking the ', 'opening ', 'no ', '5x', '5 ', 'a tall, ', 'art ', 'is ', 'stands on the ', 'on the left, a fox stands ', 'a fox stands in front of the ', 'in front of the left '].map(fill),
+    'a lamp with ' + fill('dew '), 'two lamps on ' + fill('wet '), 'four ' + fill('wet '), 'on the left, a ' + fill('fox stands '), 'on the left, a fox stands in front of the ' + fill('wet '), 'flanked by ' + fill('gold '),
   ];
   for (const input of inputs) {
     // Take the best of three, so a pause on a busy CI host doesn't count.

@@ -12,9 +12,6 @@ test.beforeEach(async ({ page }) => {
   page.on("console", (message) => {
     // The test itself reads the pictures back, and the browser calls that slow.
     if (message.text().includes("GPU stall due to ReadPixels")) return;
-    // The sample names placeholder music with no file. The sound test checks reporting.
-    if (message.text().includes('The sound "table-music" cannot be played.'))
-      return;
     if (["error", "warning"].includes(message.type())) {
       problems.push(message.text());
     }
@@ -342,7 +339,7 @@ for (const [how, reason] of [
   ["throws", "The card is on fire."],
 ] as const) {
   for (const [what, game] of [
-    ["the sample game", "game"],
+    ["the game itself", "game"],
     ["a game in which nothing draws", "bareGame"],
   ] as const) {
     test(`a drawing of ${what} that ${how} is a failed build, and the next change works`, async ({

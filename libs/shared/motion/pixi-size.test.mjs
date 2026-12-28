@@ -1,0 +1,71 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { gzipSync } from "node:zlib";
+import { build } from "vite";
+
+async function pageBytes(withMotion, withReading = false) {
+  const entry = "virtual:pixi-page";
+  const result = await build({
+    configFile: false,
+    logLevel: "silent",
+    plugins: [
+      {
+        name: "pixi-size-fixture",
+        resolveId: (id) => (id === entry ? "\0" + id : undefined),
+        load(id) {
+          if (id !== "\0" + entry) return;
+          return `
+          import { Application, Sprite } from "pixi.js";
+          import { BuiltScene, drawScene } from "@slotbench/scene";
+          window.readScene = BuiltScene.parse.bind(BuiltScene);
+          window.drawScene = drawScene;
+          ${withMotion ? 'import { playMotion, createRigDrawing } from "@slotbench/motion/pixi"; import { markersBetween, clipEnd, scenePictures } from "@slotbench/motion"; window.motion = { playMotion, createRigDrawing, markersBetween, clipEnd, scenePictures };' : ""}
+          ${withReading ? 'import { readMotion } from "@slotbench/motion"; window.readMotion = readMotion;' : ""}
+          const app = new Application();
+          await app.init();
+          app.stage.addChild(new Sprite());
+          document.body.append(app.canvas);
+        `;
+        },
+      },
+    ],
+    build: {
+      write: false,
+      minify: true,
+      rolldownOptions: { input: entry },
+    },
+  });
+  const chunks = [result]
+    .flat()
+    .flatMap(({ output }) => output)
+    .filter(({ type }) => type === "chunk");
+  return {
+    bytes: chunks.reduce(
+      (total, { code }) => total + gzipSync(code).byteLength,
+      0,
+    ),
+    schemas: chunks.flatMap(({ modules }) =>
+      Object.entries(modules)
+        .filter(
+          ([id, module]) =>
+            module.renderedLength &&
+            /\/motion\/dist\/(clip|document|effect|frames|movement|place|rig|sequence)\.js$/.test(
+              id,
+            ),
+        )
+        .map(([id]) => id.split("/").at(-1)),
+    ),
+  };
+}
+
+test("the compiled Pixi player adds less than 12 KB gzip", async (t) => {
+  const { bytes: base } = await pageBytes(false);
+  const { bytes: player, schemas } = await pageBytes(true);
+  const { bytes: reader } = await pageBytes(true, true);
+  const bytes = player - base;
+  t.diagnostic(
+    `${bytes} bytes gzip above PixiJS and scene reading (${player} vs ${base}). Document reading adds ${reader - player} bytes gzip.`,
+  );
+  assert.ok(bytes > 0 && bytes < 12000, `Expected 1–11999 bytes, got ${bytes}`);
+  assert.deepEqual(schemas, [], "The player should tree-shake motion schemas");
+});

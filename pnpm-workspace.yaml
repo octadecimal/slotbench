@@ -1,7 +1,9 @@
 packages:
   - apps/animatica
+  - apps/login-pages
   - apps/site
   - apps/scenaria
+  - apps/animatica/trials/motion
   - libs/scenaria
   - apps/*/*
   - libs/*/*

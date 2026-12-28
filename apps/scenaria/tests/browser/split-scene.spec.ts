@@ -79,6 +79,7 @@ test('the plan has three layers, and the build opens a scene with them', async (
     expect(stages()).toEqual(['splitImage', 'reelArea', 'removeFrame']);
     const layers = page.locator('.workbench-layers');
     const rows = layers.locator('.scene-layer > button:first-child');
+    await expect(rows).toHaveCount(6);
     expect(await rows.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))))
       .toEqual(['Diving gear', 'Reels', 'Frame', 'Runtime reels', 'Panel', 'Background']);
     for (const name of ['Diving gear', 'Frame', 'Panel', 'Background']) {
@@ -163,7 +164,7 @@ test('an approval saved while building is off keeps its way to split', async ({ 
 });
 
 test('a build with no reel area says why, and its button opens the choice again', async ({ page }) => {
-  const stack = await journeyPreview(0, undefined, { split: { frameless: true } });
+  const stack = await journeyPreview(0, undefined, { split: { needsObjects: true, splitsFrame: false } });
   const { options, stages } = stack.models!;
   try {
     await concept(page, stack);
@@ -174,10 +175,19 @@ test('a build with no reel area says why, and its button opens the choice again'
     const said = /Build stopped at “Finding the reel area”\. .+ Try another way to split the picture, or edit the plan\. Finished steps are saved\./;
     await expect(page.locator('.live-build-status')).toContainText(said);
     await expect(chat(page)).toContainText(said);
+    for (const width of [1440, 1100]) {
+      await page.setViewportSize({ width, height: 900 });
+      const statusBox = (await page.locator('.live-build-status > [role="status"]').boundingBox())!;
+      for (const label of ['Edit plan', 'Try another way to split']) {
+        const box = (await button(page, label).boundingBox())!;
+        expect(box.x, `${label} beside status at ${width}px`).toBeGreaterThanOrEqual(statusBox.x + statusBox.width);
+      }
+    }
+    await page.setViewportSize({ width: 1680, height: 1000 });
     // The first refusal is final.
     expect(stages()).toEqual(['splitImage', 'reelArea']);
 
-    options.frameless = false;
+    options.needsObjects = false;
     options.keepsFrame = true;
     await button(page, 'Try another way to split').click();
     const dialog = page.getByRole('dialog');
@@ -299,6 +309,51 @@ test('a three-layer plan can’t be confirmed in an app that doesn’t split, wh
     const dialog = page.getByRole('dialog');
     await expect(dialog).toContainText('This plan splits the concept into layers, and this app isn’t set up for that, so it can’t build the plan.');
     await expect(dialog.getByRole('radio')).toHaveCount(0);
+    await expect(button(page, 'Confirm build')).toBeDisabled();
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});
+
+test('unchecked hosted models say when they are checked, and an old prop plan can’t be confirmed when splitting is on', async ({ page }) => {
+  const stack = await journeyPreview(0, undefined, { split: {} });
+  try {
+    await page.route('**/concepts/methods', route => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        methods: [
+          { method: 'combined', status: 'unknown' },
+          { method: 'one-pass', status: 'unknown' },
+          { method: 'step-by-step', status: 'unknown' },
+        ],
+        checked: false,
+      }),
+    }));
+    await concept(page, stack);
+    await button(page, 'Build Scene').first().click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('status')).toHaveText('Models are checked when the build starts.');
+    await expect(button(page, 'Confirm build')).toBeEnabled();
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});
+
+test('an old prop plan is refused in confirmation when splitting is on', async ({ page }) => {
+  const stack = await journeyPreview(0);
+  try {
+    await page.route('**/session', async route => {
+      const response = await route.fetch();
+      if (route.request().method() === 'DELETE') return route.fulfill({ response });
+      await route.fulfill({ response, json: { ...z.looseObject({}).parse(await response.json()), splitMethods: true } });
+    });
+    await concept(page, stack);
+    await button(page, 'Build Scene').first().click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Explore variations to get a concept that splits.');
     await expect(button(page, 'Confirm build')).toBeDisabled();
   } finally {
     await page.close();

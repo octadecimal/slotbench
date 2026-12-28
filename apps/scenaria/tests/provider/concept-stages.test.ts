@@ -7,6 +7,7 @@ import sharp from 'sharp';
 import { OperationInput, type ConceptLayerOperation } from '../../../../libs/scenaria/contracts/index.ts';
 import { openDatabase } from '../../../../libs/scenaria/persistence/src/index.ts';
 import { createComfyProvider, selectLayerWorkflow } from '../../../../libs/scenaria/provider/index.ts';
+import { selectFillWorkflow } from '../../../../libs/scenaria/provider/workflows.ts';
 import { endpoint } from '../../../../libs/scenaria/provider/tests/endpoint.ts';
 import { prepareEdit, splitter, splitByModel } from '../../tools/trial-layers.ts';
 import { creativeWorker } from '../../worker/creative.ts';
@@ -56,6 +57,28 @@ for (const kind of ['removeForeground', 'removeFrame'] as const) {
     assert.equal(requests.filter(url => url.pathname === '/prompt').length, 1);
   });
 }
+
+void test('a fill of a split’s layer returns the model’s own picture, and a Frame’s is the local app’s', async t => {
+  const fill = (frame: boolean) => OperationInput.parse({ requestId: 'fill', workflow: selectFillWorkflow(frame), seed, operation: { kind: 'inpaint',
+    sourceId: 'painting', dimensions: size, regions: [{ x: 8, y: 8, width: 16, height: 8 }], prompt: 'Complete the frame.' } });
+  for (const frame of [true, false]) {
+    const { provider, submitted, uploads, origin, fake } = await fixture(t), own = new Uint8Array(source.length).fill(90).map((value, i) => i % 4 === 3 ? 255 : value);
+    fake.pictures = [await sharp(own, { raw: { ...size, channels: 4 } }).png().toBuffer()];
+    const result = await provider.run(fill(frame), signal);
+    assert.deepEqual(Buffer.from(result.rgba), Buffer.from(own));
+    assert.equal(result.layer?.processing, frame ? 'frame-fill-v1' : 'layer-fill-v1');
+    const { prompt } = await submitted;
+    const nodes = Object.values(prompt).map(node => node.class_type);
+    assert.deepEqual([nodes.includes('ReferenceLatent'), nodes.includes('SetLatentNoiseMask')], [frame, !frame]);
+    if (!frame) continue;
+    // Kontext sees the picture as it is, not a smooth guide.
+    const sent = await sharp(Buffer.from(await uploads[0]!.arrayBuffer())).ensureAlpha().raw().toBuffer();
+    assert.deepEqual(sent, Buffer.from(source));
+    const hosted = createComfyProvider(origin, { resolve: () => Promise.resolve({ source }) });
+    assert.equal(await hosted.probe(selectFillWorkflow(true)), 'unknown_workflow');
+    await assert.rejects(hosted.run(fill(true), signal), { kind: 'unavailable' });
+  }
+});
 
 void test('the split sends the Slice 5 upload and graph and reads all four distinct pictures in order', async t => {
   const { provider, fake, submitted, uploads } = await fixture(t);
@@ -142,7 +165,7 @@ void test('only local material routing grants the three stages in the worker', a
     for (const kind of stageKinds) assert.equal(await worker.probe(request(kind).workflow), 'unknown_workflow');
   }
   assert.deepEqual(requests, []);
-  const local = creativeWorker(db, root.path, { localMaterialRouting: true }).provider(origin);
+  const local = creativeWorker(db, root.path, { localMaterialRouting: true, splitConcepts: true }).provider(origin);
   for (const kind of stageKinds) assert.equal(await local.probe(request(kind).workflow), 'ready');
 });
 

@@ -53,6 +53,132 @@ five roles, a nested group and an unbuilt scene. Expand **Validated JSON** to
 inspect the selected document. Both screens use local fixtures. Stop the
 preview with Ctrl+C.
 
+## Plan a game from an idea locally
+
+Start the local launcher with `--whole-game`. The signed-in API exposes
+`GET /plan-idea` for source availability, model names and the estimated
+OpenRouter cost in USD. `POST /plan-idea` needs the session's CSRF token and
+same-origin header. Send `idea`, `grid: { columns, rows }` and an explicit
+`source` of `subscription` or `openrouter`. Optional fields are `windows`
+(defaults to `columns`), `bonusLook` (defaults to false), a list of `symbols`
+with `id` and `name`, the current `plan`, `userFields` to keep, and
+`suggestAgain` with the name of one unlocked field. The result is
+`{ plan, changes }`. The request stores no scene or plan.
+
+| Setting | Default |
+| --- | --- |
+| `SCENARIA_PLAN_SUBSCRIPTION` | `0`. Set to `1` to enable Antigravity CLI 1.6.4. |
+| `SCENARIA_PLAN_COMMAND` | Antigravity under `LOCALAPPDATA/agy/bin` on Windows or `~/.local/bin/agy` elsewhere. Use an absolute executable path when installed elsewhere. |
+| `SCENARIA_PLAN_MODEL` | `gemini-4-neon-low` |
+| `SCENARIA_PLAN_OPENROUTER_MODEL` | `openai/gpt-6.1-terra` |
+| `SCENARIA_PLAN_OPENROUTER_COST_USD` | `0.001` estimated per reply |
+
+Sign in to the CLI before enabling subscription planning. Scenaria checks
+the allowance and disables paid credits for each turn. It accepts one plan
+request at a time, with a 60-second response deadline. It uses a disposable
+workspace, a filtered environment, the CLI's plan and sandbox modes and
+an agent configured with an empty tool list. Stand-in tests verify those
+launch settings, cancellation of a hanging process tree and conversation
+cleanup. In a live subscription check, an idea requested a synthetic file
+read, a command that would write a test marker, a request to a loopback
+test server and a tool calculation. The reply returned a plan without the
+file contents, and the command marker and HTTP request were absent. The
+check cannot establish whether the CLI attempted to call a tool. The CLI
+runs as the local account, so use ideas you wrote yourself.
+
+OpenRouter requests require an explicit `openrouter` choice each time.
+Subscription failures never switch sources. For a first OpenRouter check:
+
+1. Create a key with a spending cap in your OpenRouter account.
+2. With your secret source piping one key line to standard input, run
+   `node tools/plan-key.ts set DATABASE` from `apps/scenaria`. The key lives
+   beside the database in a private file outside recovery points.
+3. Sign in locally and check that `GET /plan-idea` reports the key and
+   the expected model and cost. An explicit POST with `source: "openrouter"`
+   incurs a charge. Use a synthetic idea for an authorized live check.
+4. Run `node tools/plan-key.ts remove DATABASE` to remove the local copy.
+
+Development and automated tests use stand-ins for both sources.
+
+## Export a scene to a game folder
+
+To copy a built scene and its referenced pictures into a Mechanaria game
+folder, run from `apps/scenaria`:
+
+```sh
+node tools/export-scene.ts --db <sqlite-path> --artwork <artwork-dir> --owner <owner-id> --project <project-id> --game <game-dir>
+```
+
+Pass `--scene-name <name>` to target a specific key in `game.json`'s `scenes`
+map (defaults to the scene's `sceneId`). The target
+game folder must be a Git repository with all existing export targets committed
+and clean (Git serves as undo). Unused manifest entries are listed for manual
+removal and never deleted automatically. `assets/manifest.json` is published
+last so an interrupted write keeps prior manifest references valid; files marked
+`--assume-unchanged`, mid-rename disk faults, and concurrent editors are out of
+scope. The command opens the
+database read-only, leaves the database and artwork folder unchanged, writes
+workspace-formatted JSON files, and prints each picture's lineage models,
+workflows, and license status.
+
+## Concept guide comparison
+
+Run the Slice 2c tool from `apps/scenaria` after `corepack pnpm run build:libs`.
+Use a private JSON manifest with four `games`, each with an `id`, `text`,
+three `seeds` and a `pond` boolean. Set `pond` on one game. Specify the two
+`splitSeeds` in first-attempt and retry order. Use an empty output directory
+outside the checkout. Keep the manifest and output together for restart.
+
+```sh
+node --import tsx tools/scenaria-guide.ts --manifest MANIFEST --out OUTPUT --comfy http://127.0.0.1:PORT --check-only
+node --import tsx tools/scenaria-guide.ts --manifest MANIFEST --out OUTPUT --comfy http://127.0.0.1:PORT
+```
+
+The second command stops after the concept matrix and writes `OUTPUT/index.html`.
+For splits, add `--selection SELECTION`. The selection names `version` (`v3`
+first), maps each nonpond game ID in `games` to `{selected, rejected}`, and
+records each passed-over seed and its reason in order as `{seed, reason}`.
+Use `null` for `selected` when all three seeds fail the planner's visual check.
+For a manual retry, add the reason in `manual` under `GAME-METHOD` and repeat
+the same command. Use `{reason, stage}` when the visual failure is attributable
+to a particular split stage. Each split gets at most one retry.
+
+Add `--extend-v5` to the concepts command to extend a completed 36-picture
+comparison to 48 using the same manifest and output directory. This submits
+the 12 v5 concepts. Repeat the flag when resuming that round. Supply any
+later v5 split selection in a separate invocation.
+
+Create an empty file named `STOP` in the output directory to hand over safely.
+Scenaria finishes and saves the current picture before stopping. Remove `STOP`
+and restart with the same arguments to continue from the saved job state.
+After restoring a missing dependency, restart with the same arguments. The
+comparison page shows the earlier block separately from the current result.
+An uncertain in-flight dispatch stops the run and prints
+its request and attempt. Once the previous app is stopped and the previous
+dispatch is accounted for, append `--retry-interrupted REQUEST:ATTEMPT` to
+explicitly allow that one attempt to run again. Completed split stages stay saved.
+
+For the offline comparison, first make sure local Git has the exact parked
+commit `e89c25659caee6a130c2890e376a1bda9c8ef8ad`. A shallow checkout may
+need `git fetch origin scenaria-whole-game-2a-cutting-parked`. Verify the
+commit is available with `git cat-file -t e89c25659caee6a130c2890e376a1bda9c8ef8ad`.
+Then run `node --import tsx tools/scenaria-guide-parked.ts OUTPUT`. It verifies
+the saved PNG checksums. It reports a stopping point if a required output is missing
+or a later model input differs. The capture records images returned by the image
+host client. An execution or transport failure can leave no image to capture.
+
+## New concepts in the local app
+
+`tools/local.ts` makes new concepts with `flux-concept/v5`, whose guide has five
+reel strips. It needs `flux1-dev-controlnet-union-pro-2.0.safetensors` in
+ComfyUI's `controlnet` folder, and Chat names the file when it is missing. Set
+`SCENARIA_GUIDED_CONCEPTS=0` for version 1. A saved concept or job keeps its own
+version.
+
+For a version 5 concept, **Step by step** is chosen first when the picture is
+split, and **One pass** warns that it may leave a side piece behind. **Split
+again** starts with the way of the split in use.
+
 ## Shared boundaries
 
 - [Contracts](../../libs/scenaria/contracts/index.ts) exports Zod values and inferred types

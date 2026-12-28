@@ -6,7 +6,7 @@ R2 access need separate authorization.
 
 ## Rehearse with synthetic data
 
-1. On Node 24.10+ with dependencies installed, run `npm run build:scene` and
+1. On Node 24.10+ with dependencies installed, run `npm run build:libs` and
    `node --test tests/hosted.test.ts tests/hosting-policy.test.ts tests/recovery-*.test.ts`
    in `apps/scenaria`. A worker
    connection publishes a scene and job result. An in-memory private object
@@ -214,3 +214,39 @@ these unmarked jobs without inventing inputs. Inspect them before resuming.
 To copy a stopped old-layout state directory into an empty private target with
 `scenaria.sqlite`, or to restore and translate an older recovery point without
 modifying the stored point, follow [the old-state carry guide](carry-state.md).
+
+### Whole-game scene format rollout
+
+Before anything writes a scene with the new shared-scene parts (`layouts.portrait`,
+`grid.symbolScale`, `symbols`, `looks`, `animation`, `overlay`, own-picture
+`shadow`/`glow`, or a `prop` without a plain shadow and glow) or stores any
+whole-game job, try, pick, chat action, or piece initialization record (`step`
+jobs with `GamePlan` (including `artStyle`, `colors`, `conceptSymbols`, optional `idea`
+and the `columns` window kind) and areas, `tries` results with measures and `pick` (including `pick.replacesRequestId`),
+`step` and `pickTry` chat actions, and `InitializeFromPieces` receipts), all of
+the following must run the release that includes Slices 1 to 4 of the shared
+scene format and Slices 4 to 8, 8a and 13 of the whole-game plan (or a later one):
+
+- the hosted app;
+- the hosted worker, which runs from its own copy that no deployment replaces
+  (updating it is a server step that requires the owner's approval);
+- each local Scenaria installation and its worker.
+
+A stored scene with a lamp, a sun, a piece marked lit, or a ground setting
+requires shared scene format Slices 9 and 9b and Scenaria whole-game Slice 6a
+on the hosted app, the separately installed worker, and every local app and
+worker that reads it. This is also the rollback floor for backups containing
+lighting edits or those scene records. The lighting editor is enabled in the
+isolated demonstration only. The hosted and regular local app keep lighting
+writes disabled pending the reader rollout. The check on a physical phone belongs
+to Slice 10 of the
+[shared scene format](../../../docs/plans/shared-scene-format.md#slice-10-mechanaria-shows-the-light),
+before a player sees a light. Use the measurement page for it. From the repository
+root, run the following and open <http://127.0.0.1:4320/>. The server uses synthetic pictures.
+
+```sh
+corepack pnpm --filter scenaria exec vite build tools/scene-light --outDir ../../dist/scene-light
+corepack pnpm --filter scenaria exec vite preview tools/scene-light --outDir ../../dist/scene-light --host 127.0.0.1 --port 4320 --strictPort
+```
+
+The page opens in lamp mode. Select **Sun and frame** to measure six pieces and a frame under a turning sun.

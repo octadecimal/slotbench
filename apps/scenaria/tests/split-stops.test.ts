@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
 import { unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import test from 'node:test';
-import { MissingReference, publishResult, submitJob } from '../../../libs/scenaria/jobs/index.ts';
+import { MissingReference, publishResult, snapshot, submitJob } from '../../../libs/scenaria/jobs/index.ts';
 import { freezeRetry, requestRefinement } from '../../../libs/scenaria/refinements/index.ts';
 import { editScene, RevisionConflict } from '../../../libs/scenaria/revisions/index.ts';
-import { claimNext, controlJob, settle } from '../../../libs/scenaria/queue/index.ts';
-import { concepts } from '../../../libs/scenaria/concepts/index.ts';
+import { claimNext, controlJob, getJob, InvalidTransition, settle } from '../../../libs/scenaria/queue/index.ts';
+import { concepts, splitAgain } from '../../../libs/scenaria/concepts/index.ts';
 import { creativeWorker } from '../worker/creative.ts';
 import { SplitProgress } from '../../../libs/scenaria/splits/index.ts';
-import { builtScene, splitSetup, type SplitSetup } from './split-setup.ts';
+import { checkMethod } from '../../../libs/scenaria/splits/models.ts';
+import { builtScene, savedFile, splitSetup, type SplitSetup } from './split-setup.ts';
 
 void test('a concept with no reel area stops at once, with the reason and another way to go', async t => {
   const f = await splitSetup(t, { method: 'one-pass', frameless: true });
@@ -29,6 +29,17 @@ void test('the models of every stage are checked before the first one starts', a
   await f.until(() => f.job().state === 'blocked');
   assert.deepEqual(f.stages(), []);
   assert.match(f.said()!, /Needs FLUX\.1 Kontext, which isn’t installed on the computer that runs ComfyUI\. Restore it, or choose another way/);
+});
+
+void test('Combined says when the model that takes off an object is missing', async t => {
+  const f = await splitSetup(t);
+  f.missing.set('flux-remove-foreground', ['flux1-dev-kontext_fp8_scaled.safetensors']);
+  const status = await checkMethod('combined', f.dependencies);
+  assert.ok(status.status === 'missing');
+  assert.match(status.reason, /^Needs FLUX\.1 Kontext, which isn’t installed/);
+  await f.until(() => f.job().state === 'blocked');
+  assert.deepEqual(f.stages(), []);
+  assert.match(f.said()!, /Needs FLUX\.1 Kontext/);
 });
 
 void test('a model that goes missing stops the build, named, with the finished stages saved', async t => {
@@ -64,7 +75,7 @@ void test('rejected results are tried twice more with new seeds, then the build 
   await f.until(() => f.job().state === 'blocked');
   assert.equal(new Set(seeds).size, 3);
   assert.equal(seeds.length, 3);
-  assert.match(f.said()!, /^Build stopped at “Splitting the picture”\. Try another way/);
+  assert.match(f.said()!, /^Build stopped at “Splitting the picture”\. The image model didn’t return pictures that can be used\. Try another way/);
 });
 
 void test('an interrupted stage resumes with its own seed, and no finished stage runs again', async t => {
@@ -85,11 +96,6 @@ void test('an interrupted stage resumes with its own seed, and no finished stage
   assert.equal(f.calls.at(-1)!.seed, seed);
 });
 
-/** The file of a picture that the build saved. */
-function savedFile(f: SplitSetup, id: string) {
-  const row = f.db.read(tx => tx.get('SELECT batch, slot FROM artwork_files WHERE project=? AND id=?', f.projectId, id))!;
-  return join(f.root, String(row.batch), String(row.slot));
-}
 const saved = (f: SplitSetup) => SplitProgress.parse(f.job().checkpoint);
 
 for (const [when, stages, damage] of [
@@ -165,7 +171,7 @@ void test('a worker without the local app’s grant refuses a method in plain wo
   const f = await splitSetup(t);
   await f.turn(creativeWorker(f.db, f.root));
   assert.equal(f.job().state, 'blocked');
-  assert.match(f.said()!, /works only in the local app/);
+  assert.match(f.said()!, /isn’t enabled on this worker/);
   assert.deepEqual(f.stages(), []);
 });
 
@@ -173,7 +179,6 @@ void test('one layer of a split can’t be changed alone', async t => {
   const f = await splitSetup(t, { method: 'one-pass' });
   await f.until(() => f.job().state === 'completed');
   const scene = builtScene(f), scope = { ownerId: f.ownerId, projectId: f.projectId };
-  const issue = f.chat().find(message => message.kind === 'issue')!;
   for (const element of scene.hierarchy.elements) {
     if (!('variantId' in element)) continue;
     const { id: elementId, variantId } = element;
@@ -182,11 +187,16 @@ void test('one layer of a split can’t be changed alone', async t => {
     assert.throws(() => f.db.write(tx => requestRefinement(tx, scope, { requestId: 'refine-' + elementId, payload: {
       kind: 'refine', revisionId: scene.revisionId, elementId, variantId, change: { kind: 'prompt', prompt: 'Make it blue' } } })), MissingReference);
   }
-  const { id } = f.view();
-  assert.throws(() => f.db.write(tx => {
-    const retry = { kind: 'retryElement' as const, jobId: id, elementId: 'plate', issueId: issue.issueId };
-    const job = submitJob(tx, f.projectId, 'retry', retry);
-    freezeRetry(tx, scope, job.id, retry);
-  }), MissingReference);
+  const again = f.db.write(tx => splitAgain(tx, f.project, { requestId: 'again', method: 'one-pass' }, true)).id;
+  while (f.db.read(tx => getJob(tx, f.projectId, again))!.state !== 'completed') assert.ok(await f.turn());
+  const issues = f.db.read(tx => snapshot(tx, f.projectId)).chat.entries.flatMap(({ jobId, message }) => message.kind === 'issue' ? [{ jobId, issueId: message.issueId }] : []);
+  assert.deepEqual(issues.map(({ jobId }) => jobId), [f.view().id, again]);
+  for (const flagged of issues) {
+    assert.throws(() => f.db.write(tx => {
+      const retry = { kind: 'retryElement' as const, elementId: 'plate', ...flagged };
+      const job = submitJob(tx, f.projectId, 'retry-' + flagged.jobId, retry);
+      freezeRetry(tx, scope, job.id, retry);
+    }), flagged.jobId === again ? InvalidTransition : MissingReference);
+  }
   assert.deepEqual(f.scene(), scene);
 });

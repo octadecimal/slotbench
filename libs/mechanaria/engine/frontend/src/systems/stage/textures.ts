@@ -10,10 +10,26 @@ import { identity } from "../../scene/matrix.ts";
  * image fails, those before it are closed.
  */
 export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
-  const images = scenes.flatMap(({ elements }) => elements.flatMap(imagesIn));
+  const layouts = scenes.flatMap((scene) =>
+    [
+      { landscape: scene, portrait: scene.portrait },
+      ...(scene.looks?.values() ?? []),
+    ].flatMap(({ landscape, portrait }) =>
+      portrait ? [landscape, portrait] : [landscape],
+    ),
+  );
+  const images = [
+    ...layouts.flatMap(({ elements }) => elements.flatMap(imagesIn)),
+    ...layouts.flatMap(({ symbols }) =>
+      [...symbols.values()].flatMap(({ symbol, shadow }) => [
+        symbol,
+        ...(shadow ? [shadow] : []),
+      ]),
+    ),
+  ];
   // Several images may be one file.
   const decoded = new Map<Uint8Array, Texture>();
-  const reelMasks = new Map<Scene, Texture>();
+  const reelMasks = new Map<string, Texture>();
   const close = () => {
     for (const texture of decoded.values()) {
       const image = texture.source.resource as ImageBitmap;
@@ -28,27 +44,40 @@ export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
   const textures = new Map<string, Texture>();
   try {
     for (const { id, width, height } of images) {
-      const bytes = assets.image(id);
-      const texture = decoded.get(bytes) ?? (await decode(bytes));
-      decoded.set(bytes, texture);
-      if (texture.width !== width || texture.height !== height) {
-        throw new Error(
-          `The image "${id}" is ${texture.width} by ${texture.height}, not ${width} by ${height}.`,
-        );
+      let texture = textures.get(id);
+      if (!texture) {
+        const bytes = assets.image(id);
+        texture = decoded.get(bytes) ?? (await decode(bytes));
+        decoded.set(bytes, texture);
+        textures.set(id, texture);
       }
-      textures.set(id, texture);
+      checkSize(id, texture, { width, height });
     }
-    for (const scene of scenes) {
-      if (scene.reelClip?.imageId === undefined || reelMasks.has(scene)) {
-        continue;
-      }
-      reelMasks.set(scene, await decodeMask(scene.reelClip, assets));
+    for (const { reelClip } of layouts) {
+      const id = reelClip?.imageId;
+      if (!reelClip || id === undefined) continue;
+      const texture =
+        reelMasks.get(id) ?? (await decodeMask(id, reelClip, assets));
+      reelMasks.set(id, texture);
+      checkSize(id, texture, reelClip.size);
     }
   } catch (error) {
     close();
     throw error;
   }
   return { textures, reelMasks, close };
+}
+
+function checkSize(
+  id: string,
+  actual: { width: number; height: number },
+  expected: { width: number; height: number },
+) {
+  if (actual.width !== expected.width || actual.height !== expected.height) {
+    throw new Error(
+      `The image "${id}" is ${actual.width} by ${actual.height}, not ${expected.width} by ${expected.height}.`,
+    );
+  }
 }
 
 function imagesIn({ image, children }: SceneElement): SceneImage[] {
@@ -70,11 +99,7 @@ async function decode(bytes: Uint8Array<ArrayBuffer>) {
   });
 }
 
-async function decodeMask(clip: Clip, assets: Assets) {
-  const imageId = clip.imageId;
-  if (imageId === undefined) {
-    throw new Error("Expected a reel mask image id.");
-  }
+async function decodeMask(imageId: string, clip: Clip, assets: Assets) {
   const bytes = assets.image(imageId);
   const bitmap = await createImageBitmap(new Blob([bytes]), {
     premultiplyAlpha: "none",
@@ -82,11 +107,7 @@ async function decodeMask(clip: Clip, assets: Assets) {
   });
   try {
     const { width, height } = clip.size;
-    if (bitmap.width !== width || bitmap.height !== height) {
-      throw new Error(
-        `The image "${imageId}" is ${bitmap.width} by ${bitmap.height}, not ${width} by ${height}.`,
-      );
-    }
+    checkSize(imageId, bitmap, clip.size);
     const context = new OffscreenCanvas(width, height).getContext("2d");
     if (!context) throw new Error("There is no 2D canvas.");
     context.drawImage(bitmap, 0, 0);

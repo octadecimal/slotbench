@@ -32,6 +32,6 @@ export function reelOf<Reel extends StagePart>(
 }
 
 /** What writing to a node throws after it was removed. */
-export function removed(what: "text" | "drawing") {
+export function removed(what: "text" | "drawing" | "symbol") {
   return new Error(`The ${what} was removed.`);
 }

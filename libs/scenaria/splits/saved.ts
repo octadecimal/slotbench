@@ -8,7 +8,7 @@ export type SplitMethod = z.infer<typeof SplitMethod>;
 
 export const splitMethodText: Readonly<Record<SplitMethod, { name: string; description: string }>> = {
   combined: { name: 'Combined',
-    description: 'Splits the whole picture at once, then takes the frame off if it was left behind.' },
+    description: 'Splits the whole picture at once, then takes off what was left behind.' },
   'one-pass': { name: 'One pass',
     description: 'Splits the whole picture at once. Edges are cleanest when a layer moves, but the frame often stays in the background.' },
   'step-by-step': { name: 'Step by step',
@@ -22,7 +22,7 @@ export const MethodStatus = z.discriminatedUnion('status', [
   z.strictObject({ method: SplitMethod, status: z.literal('missing'), reason: z.string() }),
 ]);
 export type MethodStatus = z.infer<typeof MethodStatus>;
-export const MethodStatuses = z.strictObject({ methods: z.array(MethodStatus) });
+export const MethodStatuses = z.strictObject({ methods: z.array(MethodStatus), checked: z.boolean().exactOptional() });
 
 /** The steps of a split that a model works on. Taking off the objects can take two. */
 export const SplitStage = z.enum(['split', 'objects', 'reels', 'frame']);
@@ -55,6 +55,41 @@ export const SavedSplit = z.strictObject({
 }).refine(({ input, layers }) => !!input.frame === !!layers.frame && !!input.panel === !!layers.panel,
   'Expected a picture for each layer the split was given');
 export type SavedSplit = z.infer<typeof SavedSplit>;
+
+/** What the artist can correct in a split. For the reels it is the edge of the reel mask. */
+export const RepairLayer = z.enum(['foreground', 'frame', 'reels', 'panel', 'background']);
+export type RepairLayer = z.infer<typeof RepairLayer>;
+export const repairLayerText: Readonly<Record<RepairLayer, string>> = {
+  foreground: 'Foreground', frame: 'Frame', reels: 'reel area', panel: 'Panel', background: 'Background',
+};
+/** The layers whose edge can be corrected, and those whose hidden areas can be painted again. */
+export const edgeLayers = ['foreground', 'frame', 'reels'] as const satisfies readonly RepairLayer[];
+export const fillLayers = ['background', 'panel', 'frame'] as const satisfies readonly RepairLayer[];
+export type EdgeLayer = typeof edgeLayers[number];
+export type FillLayer = typeof fillLayers[number];
+export const isFillLayer = (layer: RepairLayer | undefined): layer is FillLayer => fillLayers.some(name => name === layer);
+export const isEdgeLayer = (layer: RepairLayer | undefined): layer is EdgeLayer => edgeLayers.some(name => name === layer);
+
+/** What was asked of a layer: a hidden area painted again, or else a new edge. */
+export const repairKind = { layer: RepairLayer, fill: z.literal(true).exactOptional() };
+export function repairName({ layer, fill }: { layer: RepairLayer; fill?: true }) {
+  return fill ? `Local fill of the ${repairLayerText[layer]}` : `new edge of the ${repairLayerText[layer]}`;
+}
+
+/**
+ * A split whose layers were made again after a correction or a fill. It has the form of a split, but it belongs
+ * to the split `of` that it corrects and is never listed as one. Its reel mask is always a file of its
+ * own, so the mask still tells which layers a scene shows.
+ */
+export const SplitRepair = z.strictObject({ of: Id, ...repairKind, repaired: SavedSplit });
+export type SplitRepair = z.infer<typeof SplitRepair>;
+
+/** The split that a scene with this reel mask belongs to, and the layers it shows: that split's own or corrected ones. */
+export function shownLayers(maskId: string | undefined, splits: readonly SavedSplit[], repairs: readonly SplitRepair[]) {
+  const shows = ({ input }: SavedSplit) => input.reelMask === maskId;
+  const split = splits.find(shows), repair = repairs.find(({ repaired }) => shows(repaired));
+  return split ? { of: split.id, shown: split } : repair && { of: repair.of, shown: repair.repaired };
+}
 
 /** Every picture a saved split needs. */
 export function splitFiles({ conceptId, input: { frame, ...input }, layers }: SavedSplit) {

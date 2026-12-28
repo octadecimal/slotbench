@@ -1,0 +1,27 @@
+{
+  "name": "mechanaria-game-folder",
+  "version": "0.1.0",
+  "private": true,
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "prettier": "mechanaria-tools/prettier.json",
+  "dependencies": {
+    "@slotbench/scene": "workspace:*",
+    "mechanaria-engine-core": "workspace:*",
+    "mechanaria-engine-frontend": "workspace:*",
+    "mechanaria-round-picker-backend": "workspace:*",
+    "sharp": "0.35.6",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "eslint": "10.17.0",
+    "mechanaria-tools": "workspace:*",
+    "prettier": "3.10.3",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}

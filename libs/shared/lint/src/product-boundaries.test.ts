@@ -70,6 +70,20 @@ const byPath = /^Projects cannot be imported by a relative or absolute path/;
 
 const one = "libs/one/game";
 const reader = "libs/shared/reader";
+const animatica = "apps/animatica";
+const motionPixi =
+  "Only apps/animatica/src/live-picture and apps/animatica/trials/motion/src/player-mount may import";
+const bypasses = [
+  'export * from "../../../libs/shared/motion/src/pixi/index.js";',
+  'export * from "../../../libs/shared/motion/dist/pixi/index.js";',
+  'export * from "../../../libs/shared/motion/dist/../src/pixi/index.js";',
+  'export type Renderer = import("@slotbench/motion/pixi").RigLayer;',
+  "export const load = () => import(`@slotbench/motion/pixi`);",
+  "export const load = (name: string) => import(name);",
+  "export const drawing = require(`@slotbench/motion/pixi`);",
+  "export const load = (name: string) => require(name);",
+  'import drawing = require("@slotbench/motion/pixi"); export { drawing };',
+];
 const cases: readonly (readonly [
   what: string,
   from: string,
@@ -108,7 +122,13 @@ await test("a project imports only its own product and shared libraries", async 
   write("package.json", '{ "name": "temporary", "private": true }');
   write("scripts/ci/tool.js", "export const part = 1;\n");
   write("docs/one/table.js", "export const part = 1;\n");
-  for (const name of ["@nx/devkit", "@nx/eslint-plugin", "eslint", "nx"]) {
+  for (const name of [
+    "@nx/devkit",
+    "@nx/eslint-plugin",
+    "eslint",
+    "nx",
+    "typescript-eslint",
+  ]) {
     link(name, join(lint, "node_modules", name));
   }
   link("@slotbench/lint", lint);
@@ -117,6 +137,36 @@ await test("a project imports only its own product and shared libraries", async 
   project("libs/two/game", "two-game", "two");
   project(reader, "shared-reader", "shared");
   project("libs/shared/parts", "shared-parts", "shared");
+  project(animatica, "animatica", "animatica");
+  write(
+    `${animatica}/eslint.config.js`,
+    `
+    import tseslint from "typescript-eslint";
+    import { productBoundaries } from "@slotbench/lint/product-boundaries";
+    export default [
+      ...productBoundaries("animatica"),
+      { files: ["**/*.ts"], languageOptions: { parser: tseslint.parser } },
+    ];
+  `,
+  );
+  for (const [i, code] of bypasses.entries())
+    write(`${animatica}/src/bypass-${i}.ts`, code);
+  write(
+    `${animatica}/src/live-picture.ts`,
+    'export * from "@slotbench/motion/pixi";',
+  );
+  write(
+    `${animatica}/trials/motion/src/player-mount.ts`,
+    'export * from "@slotbench/motion/pixi";',
+  );
+  write(
+    `${animatica}/src/forbidden.js`,
+    'export const load = () => import("@slotbench/motion/pixi");',
+  );
+  write(
+    `${animatica}/src/views/live-picture.ts`,
+    'export * from "@slotbench/motion/pixi";',
+  );
   for (const [index, [, from, imported]] of cases.entries()) {
     write(`${from}/src/case-${index}.js`, `export * from "${imported}";\n`);
   }
@@ -129,6 +179,10 @@ for (const folder of ${JSON.stringify([one, reader])}) {
   for (const { filePath, messages } of await eslint.lintFiles("src/case-*.js")) {
     found[/case-(\\d+)/.exec(filePath)[1]] = messages.map(({ message }) => message);
   }
+}
+const animatica = new ESLint({ cwd: ${JSON.stringify(join(root, animatica))} });
+for (const { filePath, messages } of await animatica.lintFiles(["src/live-picture.ts", "trials/motion/src/player-mount.ts", "src/forbidden.js", "src/views/live-picture.ts", "src/bypass-*.ts"])) {
+  found[filePath.replaceAll("\\\\", "/").split("/src/").at(-1)] = messages.map(({ message }) => message);
 }
 console.log("found" + JSON.stringify(found));
 `,
@@ -143,6 +197,25 @@ console.log("found" + JSON.stringify(found));
   const found = JSON.parse(
     output.slice(output.lastIndexOf("found{") + 5),
   ) as Record<string, string[]>;
+  await t.test(
+    "only the Animatica app's live-picture module can import drawing",
+    () => {
+      assert.deepEqual(found["live-picture.ts"], []);
+      assert.deepEqual(found["player-mount.ts"], []);
+      for (const [i, code] of bypasses.entries())
+        assert.ok(
+          found[`bypass-${i}.ts`]?.some((message) =>
+            message.includes(motionPixi),
+          ),
+          code,
+        );
+      assert.match(found["forbidden.js"]?.[0] ?? "", new RegExp(motionPixi));
+      assert.match(
+        found["views/live-picture.ts"]?.[0] ?? "",
+        new RegExp(motionPixi),
+      );
+    },
+  );
   for (const [index, [what, , , refused]] of cases.entries()) {
     await t.test(`${refused ? "refuses" : "allows"} ${what}`, () => {
       const messages = found[index];

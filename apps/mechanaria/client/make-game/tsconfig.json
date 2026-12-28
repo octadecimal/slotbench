@@ -1,0 +1,7 @@
+{
+  "extends": [
+    "../../../../tsconfig.base.json",
+    "mechanaria-tools/tsconfig/backend.json"
+  ],
+  "include": ["."]
+}

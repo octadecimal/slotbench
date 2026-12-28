@@ -1,0 +1,53 @@
+{
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "name": "shared-image-host",
+  "tags": ["product:shared"],
+  "namedInputs": {
+    "imageHostWorkspace": [
+      "{workspaceRoot}/package.json",
+      "{workspaceRoot}/pnpm-workspace.yaml",
+      "{workspaceRoot}/.nvmrc",
+      { "runtime": "node -v" }
+    ],
+    "imageHostSources": ["{projectRoot}/**/*", "!{projectRoot}/dist/**/*"],
+    "imageHostCheck": ["imageHostWorkspace", "imageHostSources"],
+    "library": ["imageHostSources", "{workspaceRoot}/tsconfig.base.json"]
+  },
+  "targets": {
+    "format": {
+      "command": "prettier --check .",
+      "cache": true,
+      "inputs": ["imageHostCheck"],
+      "outputs": [],
+      "options": { "cwd": "libs/shared/image-host" }
+    },
+    "lint": {
+      "command": "eslint .",
+      "cache": true,
+      "inputs": ["imageHostCheck", "{workspaceRoot}/libs/shared/lint/**/*"],
+      "outputs": [],
+      "options": { "cwd": "libs/shared/image-host" }
+    },
+    "typecheck": {
+      "command": "tsc --noEmit",
+      "cache": true,
+      "inputs": ["imageHostCheck"],
+      "outputs": [],
+      "options": { "cwd": "libs/shared/image-host" }
+    },
+    "test": {
+      "command": "vitest run",
+      "cache": true,
+      "inputs": ["imageHostCheck"],
+      "outputs": [],
+      "options": { "cwd": "libs/shared/image-host" }
+    },
+    "build": {
+      "command": "tsc -p tsconfig.build.json",
+      "cache": true,
+      "inputs": ["imageHostCheck"],
+      "outputs": ["{projectRoot}/dist"],
+      "options": { "cwd": "libs/shared/image-host" }
+    }
+  }
+}

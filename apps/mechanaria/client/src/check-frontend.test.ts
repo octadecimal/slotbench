@@ -1,17 +1,19 @@
 import type { Game } from "mechanaria-engine-core/document";
 import { expect, it } from "vitest";
 import { checkFrontend } from "./check-frontend.ts";
-import { game } from "./game.test-support.ts";
+import { facts, game, scene } from "./game.test-support.ts";
 import { statusWords } from "./status-line.ts";
 
 const errorsOf = (change: Partial<Game>) =>
-  checkFrontend({ ...game, ...change }).errors.map(({ at }) => at);
+  checkFrontend({ game: { ...game, ...change }, facts, scene }).errors.map(
+    ({ at }) => at,
+  );
 
-it("passes the finished game, with only the three known warnings", () => {
-  const { errors, warnings } = checkFrontend(game);
+it("passes the finished game, with only the two known warnings", () => {
+  const { errors, warnings } = checkFrontend({ game, facts, scene });
   expect(errors).toEqual([]);
-  // The symbols, the words and the outlines, which Scenaria cannot draw yet.
-  expect(warnings.map(({ rule }) => rule)).toEqual([54, 54, 54]);
+  // The words and the outlines, which Scenaria cannot draw yet.
+  expect(warnings.map(({ rule }) => rule)).toEqual([54, 54]);
 });
 
 it("refuses the game with other math, another scene or an event without an answer", () => {
@@ -19,7 +21,7 @@ it("refuses the game with other math, another scene or an event without an answe
     "math/identity",
   ]);
   expect(
-    errorsOf({ scenes: { "pocket-table": { revision: "2", plays: [] } } }),
+    errorsOf({ scenes: { "pocket-table": { revision: "3", plays: [] } } }),
   ).toEqual(["scenes/pocket-table/revision"]);
   const { drawn, ...others } = game.frontend.orchestrations;
   expect(drawn).toBeDefined();
@@ -34,4 +36,58 @@ it("has every word that the page itself says, in each language", () => {
       expect.arrayContaining(Object.values(statusWords)),
     );
   }
+});
+
+it("reports an unknown look at its call and includes the scene's drawing warnings", () => {
+  const changed: Game = {
+    ...game,
+    frontend: {
+      ...game.frontend,
+      orchestrations: {
+        ...game.frontend.orchestrations,
+        lookAtStart: {
+          title: "Change the look",
+          on: { round: "round-started" },
+          phase: "before",
+          do: [
+            {
+              block: "call",
+              target: "stage",
+              trigger: "setLook",
+              wait: true,
+              with: {
+                scene: { value: "pocket-table" },
+                look: { value: "missing" },
+              },
+            },
+          ],
+        },
+      },
+    },
+  };
+  const check = checkFrontend({
+    game: changed,
+    facts,
+    scene: {
+      ...scene,
+      warnings: [
+        {
+          kind: "missing-portrait-look-picture",
+          elementId: "table",
+          lookId: "bonus",
+          message: "Missing upright bonus table.",
+        },
+      ],
+    },
+  });
+  expect(check.errors).toContainEqual({
+    rule: 18,
+    at: "frontend/orchestrations/lookAtStart/do/0/with/look/value",
+    message: 'The scene "pocket-table" has no look "missing".',
+  });
+  expect(check.warnings).toContainEqual({
+    rule: "schema",
+    at: "scenes/pocket-table",
+    message: "Missing upright bonus table.",
+  });
 });

@@ -148,11 +148,36 @@ test('packaged private dev plays the sign-in carousel under its content security
       });
     });
     const errors: string[] = [];
+    const fonts: Array<{ url: string; status: number; type: string | undefined; cache: string | undefined }> = [];
     page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
     page.on('pageerror', error => errors.push(error.message));
-    const response = await page.goto(fixture.origin);
+    page.on('response', response => {
+      if (new URL(response.url()).pathname.endsWith('.woff2')) {
+        fonts.push({
+          url: response.url(),
+          status: response.status(),
+          type: response.headers()['content-type'],
+          cache: response.headers()['cache-control'],
+        });
+      }
+    });
+    // The page can ask for its first font after the load event, and fonts.ready
+    // resolves at once while none is loading. Listen for it before navigating.
+    const [, response] = await Promise.all([
+      page.waitForResponse(font => new URL(font.url()).pathname.endsWith('.woff2')),
+      page.goto(fixture.origin),
+    ]);
     // The page needs no inline styles, whether or not the policy allows them.
     expect(await response!.text()).not.toMatch(/<style|\sstyle=/);
+    await page.evaluate(() => document.fonts.ready);
+    expect(fonts.length).toBeGreaterThan(0);
+    for (const font of fonts) {
+      expect(font.status, font.url).toBe(200);
+      expect(font.type, font.url).toMatch(/^font\/woff2/);
+      expect(font.cache, font.url).toBe('public, max-age=31536000, immutable');
+    }
+    expect(await page.evaluate(() => [...document.fonts].some(font =>
+      font.family.includes('Inter Variable') && font.status === 'loaded'))).toBe(true);
     const tabs = page.getByRole('tab');
     await expect(tabs).toHaveCount(5);
     for (const tab of await tabs.all()) {

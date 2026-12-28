@@ -1,12 +1,17 @@
 # Slotbench landing page
 
-One page with an early-access signup, for https://slotbench.com. It is a
+The Slotbench home page and four product pages share an early-access signup. The site is a
 Cloudflare Worker that serves the files in `site/` and one API route, and keeps
 signups in a Cloudflare D1 database.
 
 | Path | What it holds |
 | --- | --- |
-| `site/` | The page, published as it is: HTML, CSS, script, fonts and images. |
+| `site/` | Published HTML, CSS, script, fonts, images and clips. |
+| `scripts/pages.ts` | The shared markup and product list used to generate the HTML pages. |
+| `scripts/one-picture.ts` | The content for `/blog/one-picture-one-slot-game` and its entry on `/blog`. |
+| `site/blog.js` | The two pictures in that post that come apart. Each one stays a still without it. |
+| `scripts/breed.ts` | The content for `/blog/how-to-breed-a-slot-game` and its entry on `/blog`. |
+| `site/breed.js`, `site/breed-games.js` | The breeding post’s interactive figures and the two games used in the race. |
 | `src/` | The Worker. `signup.ts` handles `POST /api/signup`. |
 | `migrations/` | The database schema. |
 | `cloudflare.config.ts`, `database.ts` | The Worker's settings, and the database id they use. |
@@ -27,24 +32,51 @@ corepack pnpm exec nx run site:dev
 This prepares a local database and prints the page's address. Signups go into
 that database, in `apps/site/.cloudflare/`, which Git ignores.
 
+The product URLs are `/emotiona`, `/scenaria`, `/animatica` and `/mechanaria`.
+Cloudflare's [default HTML handling](https://developers.cloudflare.com/workers/static-assets/routing/advanced/html-handling/)
+serves the corresponding files and redirects their `.html` URLs to the clean
+paths. The Vite dev server also serves the files directly at their `.html` URLs.
+
 ## Check it
 
 From the repository root:
 
 ```sh
 corepack pnpm check:site             # lint, types, API tests and build
-corepack pnpm exec nx run site:e2e   # the signup journey in Chromium
+corepack pnpm exec nx run site:e2e   # signup, navigation and carousel journeys in Chromium
 ```
 
-The signup journey needs the site's own Chromium. Install it once, in `apps/site`:
+The browser journeys use the site's own Playwright browsers. Install Chromium
+once in `apps/site`:
 
 ```sh
 corepack pnpm exec playwright install chromium
 ```
 
 CI runs both in its `site` job. `corepack pnpm exec nx run site:compare` is a local
-check of the built page against the approved mockup. It writes screenshots and
-difference images to `.preview/landing/build/`, which Git ignores.
+check of all five published pages against the approved mockup. It writes stills,
+difference images and mid-move frames to `.preview/landing/`, which Git ignores.
+
+For local Firefox and WebKit checks, install both with
+`corepack pnpm exec playwright install firefox webkit` in `apps/site`.
+Set `SLOTBENCH_LOCAL_BROWSERS=1`, then run
+`corepack pnpm exec nx run site:e2e -- --project=firefox --project=webkit`
+from the repository root.
+
+After editing the shared markup or product list, regenerate the committed HTML
+with `corepack pnpm exec nx run site:pages`. The site tests fail if any generated
+page differs from its committed version.
+
+## Recording clips
+
+To re-record the carousel clips and posters from the public product sign-in
+pages (requires `ffmpeg` on `PATH` or `FFMPEG` set to its path):
+
+```sh
+corepack pnpm exec nx run site:record -- --size phone --out site
+```
+
+Use `--product <id>` to record one product and `--size wide` for the wide set.
 
 ## Deploying
 

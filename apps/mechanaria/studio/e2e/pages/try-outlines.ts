@@ -2,7 +2,7 @@ import type { Game } from "mechanaria-engine-core/document";
 import type { Mark, Preview } from "mechanaria-studio-editing/preview";
 import type { SampleRound } from "mechanaria-studio-editing/rounds";
 
-/** Hands-on controls for the sample page's optional outlines demo. */
+/** Hands-on controls for the preview page's optional outlines demo. */
 export function tryOutlines(
   preview: Preview,
   game: Game,

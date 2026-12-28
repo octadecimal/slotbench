@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
 import { Id, OperationInput, RetryElement, Workflow, type BuiltScene, type JobView, type ShapeDrawing } from '../../../../libs/scenaria/contracts/index.ts';
-import { Button } from '../../../../libs/scenaria/ui/index.tsx';
+import { canChangePicture } from '../../../../libs/scenaria/scene/index.ts';
+import { Button, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
 import { denied } from '../home/http.ts';
+import { pictureProtectionReason } from '../scene/protection.ts';
 import { Rejected } from '../scene/revisions.ts';
 import type { DocumentSession } from './session.ts';
 
@@ -45,8 +47,8 @@ export function Blocked({ document, signal, expire, jobId, jobs, scene, ready, s
     return () => scope.abort();
   }, [jobId, jobs.length, released, document, signal, expire, attempt]);
   const recovery = failed ? <>
-    <p role="alert">Could not load the saved workflow.</p>
-    <Button onClick={() => reload(n => n + 1)}>Retry loading workflow</Button>
+    <FieldError id={'blocked-error-' + jobId}>Could not load the saved workflow.</FieldError>
+    <Button wrap onClick={() => reload(n => n + 1)}>Retry loading workflow</Button>
   </> : null;
   if (!details) return recovery;
   if (details.upgradedBy && !released) return null;
@@ -78,16 +80,19 @@ export function Blocked({ document, signal, expire, jobId, jobs, scene, ready, s
         payload: { ...target, change: { kind: 'prompt', prompt: operation.prompt } } } };
     }
   }
-  const next = !released && !failed && details.canUpgrade && upgrade();
+  const allowed = canChangePicture(scene, elementId);
+  const protection = pictureProtectionReason(scene, elementId);
+  const next = allowed && !released && !failed && details.canUpgrade && upgrade();
   // A rejected drawing can be painted again or changed while its artwork is still selected.
-  const drawing = operation.kind === 'regenerate' && operation.sourceId === current.sourceId
+  const drawing = allowed && operation.kind === 'regenerate' && operation.sourceId === current.sourceId
     && (details.blockedReason === 'rejected_output' || details.blockedReason === 'detached_output') ? operation.drawing : undefined;
   return <div className="live-issue">
     <strong>{element.name} · {workflow.id} {workflow.version}</strong>
     <p>{details.warning ?? 'Workflow blocked.'}</p>
     {recovery}
-    {!released && !failed && details.canUpgrade && !next && <p>Select the original artwork to upgrade this request.</p>}
-    {next && <Button disabled={!ready} onClick={() => {
+    {!allowed && protection && <p>{protection}</p>}
+    {allowed && !released && !failed && details.canUpgrade && !next && <p>Select the original artwork to upgrade this request.</p>}
+    {next && <Button wrap disabled={!ready} onClick={() => {
       void (async () => {
         if (!window.confirm('Run this request again with the latest workflow for ' + element.name + '?')) return;
         const upgradedBy = await send(next.path, { ...next.body, upgradeOf: jobId });
@@ -95,8 +100,8 @@ export function Blocked({ document, signal, expire, jobId, jobs, scene, ready, s
       })();
     }}>Use latest workflow</Button>}
     {drawing && redraw && operation.kind === 'regenerate' && <div className="scene-row">
-      <Button disabled={!ready || painting?.(elementId)} onClick={() => redraw(elementId, operation.prompt, drawing, true)}>Try again</Button>
-      <Button disabled={painting?.(elementId)} onClick={() => redraw(elementId, operation.prompt, drawing, false)}>Edit the drawing</Button>
+      <Button wrap disabled={!ready || painting?.(elementId)} onClick={() => redraw(elementId, operation.prompt, drawing, true)}>Try again</Button>
+      <Button wrap disabled={painting?.(elementId)} onClick={() => redraw(elementId, operation.prompt, drawing, false)}>Edit the drawing</Button>
     </div>}
   </div>;
 }

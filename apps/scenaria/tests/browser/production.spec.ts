@@ -238,3 +238,37 @@ test('a pending prompt stays with its target through selection, compare and rest
   await button(page, 'Cancel').click();
   await expect(button(page, 'Original')).toHaveAttribute('aria-pressed', 'true');
 });
+
+test('phone toolbars keep controls inside the viewport and uncovered', async ({ page }) => {
+  for (const width of [360, 390, 430, 759, 760, 761]) {
+    await page.setViewportSize({ width, height: 844 });
+    const bar = page.locator('.production .app-bar');
+    expect(await bar.evaluate(node => node.scrollWidth), `bar overflow at ${width}px`).toBeLessThanOrEqual(width);
+    const brand = (await bar.locator('.brand').boundingBox())!;
+    const replayBtn = button(page, 'Replay build');
+    const replay = (await replayBtn.boundingBox())!;
+    if (width <= 640) {
+      expect(replay.y, `Replay build top at ${width}px`).toBeGreaterThanOrEqual(0);
+      await page.keyboard.press('Tab');
+      await replayBtn.focus();
+      await expect(replayBtn).toBeFocused();
+      await expect(replayBtn).toHaveCSS('outline-offset', '-2px');
+    } else {
+      expect(replay.y, `Replay build top clearance at ${width}px`).toBeGreaterThanOrEqual(4);
+    }
+    expect(replay.height, `Replay build single line at ${width}px`).toBeLessThanOrEqual(45);
+    if (width < 760) {
+      expect(Math.abs(replay.y - brand.y), `Replay build row at ${width}px`).toBeLessThanOrEqual(12);
+      expect(replay.x + replay.width, `Replay build right alignment at ${width}px`).toBeGreaterThanOrEqual(width - 16);
+    }
+    for (const name of ['Scene', 'Detail', 'Compare concept', 'Hide Inspector', 'Replay build']) {
+      const control = button(page, name);
+      await expect(control).toBeInViewport({ ratio: 1 });
+      const hit = await control.evaluate(node => {
+        const rect = node.getBoundingClientRect();
+        return node.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+      });
+      expect(hit, `${name} at ${width}px`).toBe(true);
+    }
+  }
+});

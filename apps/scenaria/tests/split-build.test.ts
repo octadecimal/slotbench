@@ -1,15 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { isDeepStrictEqual } from 'node:util';
-import { findArtwork, getArtwork } from '../../../libs/scenaria/artwork/index.ts';
-import { splitLayers } from '../../../libs/scenaria/concept-layers/index.ts';
+import { findArtwork } from '../../../libs/scenaria/artwork/index.ts';
 import { checkReels } from '../../../libs/scenaria/scene/index.ts';
-import { readPicture, readSplit, splitFiles } from '../../../libs/scenaria/splits/index.ts';
+import { fitGrid } from '../../../libs/scenaria/scene/fit-grid.ts';
+import { readPicture } from '../../../libs/scenaria/splits/index.ts';
 import { renderBuild } from '../worker/build.ts';
-import { splitScene } from './split-model.ts';
-import { builtScene, splitSetup, splitSize as size, type SplitSetup } from './split-setup.ts';
+import { near, splitScene } from './split-model.ts';
+import { builtScene, checkSaved, splitSetup, splitSize as size } from './split-setup.ts';
 
-const near = (a: ArrayLike<number>, b: readonly number[], by = 8) => b.every((value, i) => Math.abs(a[i]! - value) <= by);
 
 void test('Combined splits a confirmed concept into a scene that opens, looks like the concept and spins', async t => {
   const f = await splitSetup(t);
@@ -43,40 +42,6 @@ void test('Combined splits a confirmed concept into a scene that opens, looks li
   }
   assert.notDeepEqual(spun.rgba, rgba);
 });
-
-/** The saved split gives exactly the layers the scene shows. */
-async function checkSaved(f: SplitSetup) {
-  const { result } = f.view();
-  assert.ok(result?.kind === 'build' && result.split);
-  const { split } = result;
-  assert.equal(split.conceptId, f.plan.conceptId);
-  assert.ok(splitFiles(split).includes(split.conceptId));
-  assert.ok(Math.abs(Date.now() - Date.parse(split.createdAt)) < 60_000);
-  const again = splitLayers(await readSplit(f.store, f.projectId, split));
-  const scene = builtScene(f);
-  assert.equal(again.measures.atRest.faults, 0);
-  for (const name of ['background', 'panel', 'frame', 'foreground'] as const) {
-    const id = split.layers[name], element = scene.hierarchy.elements.find(e => e.kind === name);
-    assert.equal(!!id, !!again[name], name);
-    if (!id) {
-      assert.equal(element, undefined);
-      continue;
-    }
-    assert.ok(element && 'variantId' in element);
-    assert.equal(element.variantId, id);
-    const saved = await readPicture(f.store, f.projectId, id);
-    assert.deepEqual([saved.width, saved.height], [size.width, size.height]);
-    assert.ok(Buffer.from(saved.pixels).equals(Buffer.from(again[name]!)), name);
-    const record = f.db.read(tx => getArtwork(tx, f.projectId, id));
-    assert.equal(record.settings.split, split.id);
-    assert.equal(record.settings.method, split.method);
-  }
-  assert.equal(scene.variants.length, Object.keys(split.layers).length);
-  assert.equal(scene.grid.maskId, split.input.reelMask);
-  assert.deepEqual({ ...scene.grid, maskId: undefined }, { ...f.plan.grid, maskId: undefined });
-  assert.equal(new Set(splitFiles(split)).size, splitFiles(split).length);
-  return split;
-}
 
 void test('One pass keeps a frame the model left behind in the background, says so and still plays', async t => {
   const f = await splitSetup(t, { method: 'one-pass' });
@@ -136,4 +101,45 @@ void test('Step by step takes off each object and then the frame, and saves ever
     const record = f.db.read(tx => findArtwork(tx, f.projectId, artworkId))!;
     assert.ok(record.settings.operation && Number.isInteger(record.settings.seed));
   }
+});
+
+void test('First split build fits a misfit grid opening to the reel mask without mutating approval', async t => {
+  const fullSize = { width: 1152, height: 672 };
+  const maskBox = [355 / fullSize.width, 67 / fullSize.height, (355 + 451) / fullSize.width, (67 + 418) / fullSize.height] as const;
+  const areaMask = (px: number, py: number) => {
+    if (px < 355 || px >= 355 + 451 || py < 67 || py >= 67 + 418) return false;
+    return py < 67 + 418 - 100 || (px >= 355 + 15 && px < 355 + 451 - 15);
+  };
+  const f = await splitSetup(t, { method: 'one-pass', size: fullSize, opening: maskBox, areaMask });
+  assert.deepEqual(f.plan.grid.opening, { x: 241, y: 134, width: 670, height: 404 });
+  await f.until(() => f.job().state === 'completed');
+
+  const scene = builtScene(f);
+  const mask = await readPicture(f.store, f.projectId, scene.grid.maskId!);
+  const approvedRest = checkReels({ grid: f.plan.grid, size: fullSize, mask: mask.pixels });
+  assert.equal(approvedRest.fits, false);
+  assert.equal(approvedRest.hidden.length, 6);
+
+  const expected = fitGrid(mask.pixels, fullSize, f.plan.grid);
+  assert.deepEqual(scene.grid.opening, expected.opening);
+  assert.deepEqual(f.plan.grid.opening, { x: 241, y: 134, width: 670, height: 404 });
+
+  const rest = checkReels({ grid: scene.grid, size: fullSize, mask: mask.pixels });
+  const mid = checkReels({ grid: scene.grid, size: fullSize, mask: mask.pixels, offset: 0.5 });
+  assert.equal(rest.hidden.length, 0);
+  assert.ok(rest.fits && rest.passes && mid.passes);
+});
+
+void test('First split build falls back to the approved grid when no acceptable fit exists', async t => {
+  const fullSize = { width: 1152, height: 672 };
+  const maskBox = [355 / fullSize.width, 67 / fullSize.height, (355 + 451) / fullSize.width, (67 + 418) / fullSize.height] as const;
+  // A 100x80 notch in the top-center keeps >= 70% row coverage so fitGrid keeps it, but symbols leak outside the mask.
+  const areaMask = (px: number, py: number) => {
+    if (px < 355 || px >= 355 + 451 || py < 67 || py >= 67 + 418) return false;
+    return !(py < 67 + 80 && px >= 530 && px < 630);
+  };
+  const f = await splitSetup(t, { method: 'one-pass', size: fullSize, opening: maskBox, areaMask });
+  await f.until(() => f.job().state === 'completed');
+  const scene = builtScene(f);
+  assert.deepEqual(scene.grid.opening, f.plan.grid.opening);
 });
