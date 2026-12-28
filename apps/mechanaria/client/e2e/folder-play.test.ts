@@ -238,7 +238,7 @@ for (const layout of ["landscape", "portrait"] as const) {
     }
   });
   for (const tiles of ["cell", "shadow"] as const)
-    test(`Sample Six painted edges during a real spin in ${layout} with ${tiles} tiles`, async ({
+    test(`Sample Six painted edges during the first spin in ${layout} with ${tiles} tiles`, async ({
       page,
     }) => {
       const folder = await copy("sample-six");
@@ -247,7 +247,7 @@ for (const layout of ["landscape", "portrait"] as const) {
       try {
         const address = dev.resolvedUrls?.local[0];
         if (!address) throw new Error("The client did not start.");
-        await server.start({ game: folder, rounds: "loss,loss" });
+        await server.start({ game: folder, rounds: "loss" });
         await page.setViewportSize(size);
         await page.clock.install();
         const ready = session(page);
@@ -268,19 +268,12 @@ for (const layout of ["landscape", "portrait"] as const) {
         };
         await check(0);
         await holdTime(page);
-        const spin = async () => {
-          const response = page.waitForResponse(
-            (answer) => new URL(answer.url()).pathname === "/api/spin",
-          );
-          await page.keyboard.press("Space");
-          await response;
-          await expect(up).toBeDisabled();
-        };
-        // Establish a recorded grid on the reels before measuring the moving tiles.
-        await spin();
-        await page.clock.runFor(16_000);
-        await expect(up).toBeEnabled();
-        await spin();
+        const response = page.waitForResponse(
+          (answer) => new URL(answer.url()).pathname === "/api/spin",
+        );
+        await page.keyboard.press("Space");
+        await response;
+        await expect(up).toBeDisabled();
         for (let step = 1; step <= 10; step++) {
           await page.clock.runFor(33);
           await check(step);
@@ -288,7 +281,7 @@ for (const layout of ["landscape", "portrait"] as const) {
         expect(checked.size).toBeGreaterThan(5);
         await page.clock.runFor(16_000);
         await expect(up).toBeEnabled();
-        expect(server.closed().map(({ total }) => total)).toEqual(["0", "0"]);
+        expect(server.closed().map(({ total }) => total)).toEqual(["0"]);
       } finally {
         await dev.close();
       }
