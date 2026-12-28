@@ -55,7 +55,12 @@ import {
   type LayoutName,
 } from "./reel-pictures.ts";
 import { filesIn, replaceTarget } from "./target.ts";
-import { placeControls } from "./controls.ts";
+import {
+  placeControls,
+  readoutHeight,
+  readouts,
+  readoutWidths,
+} from "./controls.ts";
 
 const games = join(import.meta.dirname, "../../../../libs/mechanaria/games");
 const sample = join(games, "sample-six");
@@ -227,7 +232,15 @@ async function writeGame(
   const images: typeof originalAssets.images = {};
   const files = new Set<string>();
   const elements = original.hierarchy.elements.filter(
-    ({ id }) => id !== "table" && id !== "reel-frame",
+    ({ id }) =>
+      id !== "table" &&
+      id !== "reel-frame" &&
+      !readouts.some(
+        (name) =>
+          id === name + "-readout" ||
+          id.startsWith(name + "-label") ||
+          id.startsWith(name + "-value"),
+      ),
   );
   const bound = new Set(
     elements.flatMap((element) =>
@@ -312,6 +325,138 @@ async function writeGame(
     landscape.placements[element.id] = l;
     portrait.placements[element.id] = p;
   };
+  const clear = originalAssets.images["label-slot-1"]!;
+  const slot = (id: string, assetId: string, size: Size) => {
+    const v = variant(id, assetId, size, 0.5, 0.5);
+    v.crop.output = { width: 1, height: 1 };
+    images[id] = clear;
+    variants.push(v);
+    return v;
+  };
+  const plate = await raster(join(pocket, "assets/images/plate.png"));
+  async function readoutPart(
+    id: string,
+    part: "plate" | "label" | "value",
+    widths: readonly [number, number],
+  ) {
+    const element = id + "-" + part;
+    const picture = async (layout: LayoutName, width: number) => {
+      const key = element + "-" + layout;
+      const size = {
+        // Text gets two pixels of room at each side after the module's margin.
+        width: 2 * (width + (part === "value" ? 8 : 0)),
+        height: part === "plate" ? 2 * readoutHeight : 40,
+      };
+      if (part !== "plate") return slot(key, element, size);
+      const file = `images/${key}.png`;
+      const v = variant(key, element, size, size.width / 2, size.height / 2);
+      variants.push(v);
+      images[key] = { levels: [{ file }] };
+      // Keep the original corners and repeat the flat center to fit the two lines.
+      const sampleAt = (pixel: number, output: number, input: number) =>
+        pixel < output / 2
+          ? Math.min(pixel, input / 2 - 1)
+          : Math.max(input - output + pixel, input / 2);
+      const data = Buffer.alloc(size.width * size.height * 4);
+      for (let y = 0; y < size.height; y++) {
+        for (let x = 0; x < size.width; x++) {
+          const u = sampleAt(x, size.width, plate.width);
+          const v = sampleAt(y, size.height, plate.height);
+          const at = 4 * (v * plate.width + u);
+          plate.data.copy(data, 4 * (y * size.width + x), at, at + 4);
+        }
+      }
+      await sharp(data, { raw: { ...size, channels: 4 } })
+        .png(png)
+        .toFile(join(folder, "assets", file));
+      return v;
+    };
+    const main = await picture("landscape", widths[0]);
+    const upright = await picture("portrait", widths[1]);
+    portrait.pictures[element] = upright.id;
+    const art = element + "-art";
+    add(
+      { kind: "artwork", id: art, name: "artwork" },
+      placement(),
+      placement(),
+    );
+    add(
+      {
+        kind: "prop",
+        id: element,
+        name: part,
+        assetId: main.assetId,
+        variantId: main.id,
+        children: [art],
+      },
+      placement(),
+      placement(),
+    );
+    return element;
+  }
+  for (const [index, id] of readouts.entries()) {
+    const widths = [
+      readoutWidths.landscape[index]!,
+      readoutWidths.portrait[index]!,
+    ] as const;
+    const children = [];
+    for (const part of ["label", "value", "plate"] as const)
+      children.push(await readoutPart(id, part, widths));
+    add(
+      { kind: "group", id: id + "-readout", name: id, children },
+      placement(),
+      placement(),
+    );
+  }
+  for (const id of ["bet-minus", "bet-plus"]) {
+    const hit = id + "-hit";
+    const size = original.variants.find(({ id }) => id === "arrow-1")!.crop
+      .output;
+    const v = slot(hit, hit, size);
+    const art = hit + "-art";
+    add(
+      { kind: "artwork", id: art, name: "artwork" },
+      placement(),
+      placement(),
+    );
+    add(
+      {
+        kind: "prop",
+        id: hit,
+        name: "hit box",
+        assetId: v.assetId,
+        variantId: v.id,
+        children: [art],
+      },
+      placement(),
+      placement(),
+    );
+    const root = elements.find((element) => element.id === id);
+    if (root?.kind === "group") root.children = [...root.children, hit];
+  }
+  async function visibleBox(box: PictureBox) {
+    const { data, width, height } = await read(box.picture);
+    let left = width,
+      top = height,
+      right = 0,
+      bottom = 0;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        if (!data[4 * (y * width + x) + 3]) continue;
+        left = Math.min(left, x);
+        top = Math.min(top, y);
+        right = Math.max(right, x + 1);
+        bottom = Math.max(bottom, y + 1);
+      }
+    }
+    if (left >= right) return undefined;
+    return {
+      x: box.x + (left * box.width) / width,
+      y: box.y + (top * box.height) / height,
+      width: ((right - left) * box.width) / width,
+      height: ((bottom - top) * box.height) / height,
+    };
+  }
   async function bind(
     id: string,
     l: PictureBox | undefined,
@@ -480,8 +625,24 @@ async function writeGame(
         name,
         area,
         measured[name].bounds,
-        list[name].pieces,
+        (
+          await Promise.all(
+            [
+              ...list[name].pieces,
+              ...(list[name].winPose
+                ? [{ ...list[name].winPose, id: list[name].winPose.insteadOf }]
+                : []),
+            ].flatMap(({ id, shadow, ...piece }) =>
+              [piece, ...(shadow ? [shadow] : [])].map(async (picture) => {
+                const box = await visibleBox(picture);
+                return box ? [{ ...box, id }] : [];
+              }),
+            ),
+          )
+        ).flat(),
         original,
+        warn,
+        list[name].size,
       ),
     );
   }
@@ -618,6 +779,32 @@ async function writeGame(
         },
       }
     : {};
+  const hud = pocketGame.frontend.children.hud;
+  const hudReferences = { ...hud.references };
+  const labels = Object.fromEntries(
+    readouts.map((id) => {
+      Reflect.deleteProperty(hudReferences, id + ".root");
+      return [
+        id,
+        {
+          library: "mechanaria-label-frontend",
+          version: "0.1.0",
+          settings: {
+            word: id,
+            size: 34,
+            color: "#ffffff",
+            ...(id === "win"
+              ? {}
+              : {
+                  format: "money",
+                  shows: id === "bet" ? "chosen.bet" : "shown.balance",
+                }),
+          },
+          references: { root: { scene: sceneId, element: id + "-readout" } },
+        },
+      ];
+    }),
+  );
   const game = {
     ...pocketGame,
     title: list.title,
@@ -625,6 +812,11 @@ async function writeGame(
     math: { identity: loss.snapshotId },
     frontend: {
       ...pocketGame.frontend,
+      children: {
+        ...pocketGame.frontend.children,
+        hud: { ...hud, references: hudReferences },
+        ...labels,
+      },
       orchestrations: {
         ...pocketGame.frontend.orchestrations,
         ...orchestrations,

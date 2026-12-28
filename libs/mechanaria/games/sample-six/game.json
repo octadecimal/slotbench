@@ -88,13 +88,43 @@
           "lessBet.root": { "scene": "pocket-table", "element": "bet-minus" },
           "lessBet.press": { "sound": "button-click" },
           "moreBet.root": { "scene": "pocket-table", "element": "bet-plus" },
-          "moreBet.press": { "sound": "button-click" },
-          "balance.root": {
-            "scene": "pocket-table",
-            "element": "balance-readout"
-          },
-          "bet.root": { "scene": "pocket-table", "element": "bet-readout" },
-          "win.root": { "scene": "pocket-table", "element": "win-readout" }
+          "moreBet.press": { "sound": "button-click" }
+        }
+      },
+      "balance": {
+        "library": "mechanaria-label-frontend",
+        "version": "0.1.0",
+        "settings": {
+          "word": "balance",
+          "size": 34,
+          "color": "#ffffff",
+          "format": "money",
+          "shows": "shown.balance"
+        },
+        "references": {
+          "root": { "scene": "pocket-table", "element": "balance-readout" }
+        }
+      },
+      "bet": {
+        "library": "mechanaria-label-frontend",
+        "version": "0.1.0",
+        "settings": {
+          "word": "bet",
+          "size": 34,
+          "color": "#ffffff",
+          "format": "money",
+          "shows": "chosen.bet"
+        },
+        "references": {
+          "root": { "scene": "pocket-table", "element": "bet-readout" }
+        }
+      },
+      "win": {
+        "library": "mechanaria-label-frontend",
+        "version": "0.1.0",
+        "settings": { "word": "win", "size": 34, "color": "#ffffff" },
+        "references": {
+          "root": { "scene": "pocket-table", "element": "win-readout" }
         }
       }
     },

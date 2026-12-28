@@ -1,61 +1,67 @@
 import type { BuiltScene, Placement } from "@slotbench/scene";
-import type { Box, PicturesLayout } from "./pictures.ts";
+import type { Box, Size } from "./pictures.ts";
 import type { LayoutName } from "./reel-pictures.ts";
+
+export const readouts = ["balance", "bet", "win"] as const;
+export const readoutHeight = 40;
+export const readoutWidths = {
+  landscape: [102, 47, 47],
+  portrait: [116, 60, 60],
+} as const;
 
 export function placeControls(
   name: LayoutName,
   safe: Box,
   opening: Box,
-  pieces: PicturesLayout["pieces"],
+  pieces: readonly (Box & { id: string; shadow?: Box | undefined })[],
   original: BuiltScene,
+  warn: (message: string) => void = console.warn,
+  size: Size = safe,
 ) {
   const portrait = name === "portrait";
   const view = portrait
     ? { width: 390, height: 664 }
     : { width: 640, height: 360 };
-  const fit = Math.min(view.width / safe.width, view.height / safe.height);
-  const gap = 6 / fit;
+  const fit = Math.min(
+    Math.max(view.width / size.width, view.height / size.height),
+    view.width / safe.width,
+    view.height / safe.height,
+  );
+  const clearance = 6 / fit;
+  const gap = (portrait ? 6 : 2) / fit;
   const base = original.layouts.landscape.placements;
-  const dimensions = (id: string) =>
-    original.variants.find((v) => v.id === id)!.crop.output;
-  const spin = dimensions("spin-1").width;
-  const arrow = dimensions("arrow-1").width;
-  const plate = dimensions("plate-1");
-  const spinScale = (portrait ? 72 : 56) / (fit * spin);
-  const arrowScale = 44 / (fit * arrow);
-  // The label module writes its smaller word at 24 scene pixels.
-  const labelScale = 12 / (fit * 24);
-  const plateWidth = plate.width * labelScale * (portrait ? 0.7 : 1);
+  const width = (id: string) =>
+    original.variants.find((v) => v.id === id)!.crop.output.width;
+  const spin = (portrait ? 72 : 44) / fit;
+  const arrowTarget = portrait ? 48 : 44;
+  const arrow = arrowTarget / fit;
+  const box = (index: 0 | 1 | 2) => readoutWidths[name][index] / fit;
   const row = [
-    ["balance-readout", plateWidth, labelScale],
-    ["bet-minus", arrow * arrowScale, arrowScale],
-    ["bet-readout", plateWidth, labelScale],
-    ["bet-plus", arrow * arrowScale, arrowScale],
-    ["win-readout", plateWidth, labelScale],
+    ["balance-readout", box(0), 0.5 / fit],
+    ["bet-minus", arrow, arrow / width("arrow-1")],
+    ["bet-readout", box(1), 0.5 / fit],
+    ["bet-plus", arrow, arrow / width("arrow-1")],
+    ["win-readout", box(2), 0.5 / fit],
   ] as const;
-  const readoutHeight = (plate.height / 2 + 12 + 46 + 12) * labelScale;
-  const spinSize = spin * spinScale;
   const entries = portrait
     ? row
-    : [...row, ["spin-button", spinSize, spinScale] as const];
+    : [...row, ["spin-button", spin, spin / width("spin-1")] as const];
   const rowWidth = entries.reduce(
     (sum, [, width]) => sum + width,
     gap * (entries.length - 1),
   );
-  const rowHeight = Math.max(readoutHeight, 44 / fit, portrait ? 0 : spinSize);
+  const rowHeight = (portrait ? readoutHeight : 44) / fit;
   const yBottom = safe.y + safe.height;
-  const rowTop = portrait
-    ? opening.y + opening.height + gap
-    : yBottom - rowHeight;
+  const first = opening.y + opening.height;
+  const last = yBottom - rowHeight - (portrait ? clearance + spin : 0);
   const result: Record<string, Placement> = {
     hud: { ...base["hud"]!, position: { x: 0, y: 0 } },
   };
-
   const put = (id: string, x: number, y: number, scale: number) => {
     result[id] = {
       ...base[id]!,
       position: { x: x - safe.x, y: y - safe.y },
-      scaleX: portrait && id.endsWith("readout") ? scale * 0.7 : scale,
+      scaleX: scale,
       scaleY: scale,
     };
   };
@@ -65,69 +71,112 @@ export function placeControls(
     );
   };
   if (rowWidth > safe.width) fail("readouts", rowWidth - safe.width);
-  if (rowTop < safe.y)
-    fail(
-      !portrait && rowHeight === spinSize ? "spin-button" : "readouts",
-      safe.y - rowTop,
-    );
-  if (!portrait && rowTop < opening.y + opening.height && yBottom > opening.y)
-    fail(
-      rowHeight === spinSize ? "spin-button" : "readouts",
-      opening.y + opening.height - rowTop,
-    );
-  const rowBottom = rowTop + rowHeight;
-  if (portrait && rowBottom + gap > yBottom - spinSize)
-    fail("spin-button", rowBottom + gap - (yBottom - spinSize));
-  function freeCenter(top: number, bottom: number, needed: number) {
-    const start = safe.x;
-    const end = safe.x + safe.width;
-    const intrusions = pieces
-      .flatMap((piece) => [piece, ...(piece.shadow ? [piece.shadow] : [])])
-      .filter(
-        (piece) =>
-          piece.y < bottom &&
-          piece.y + piece.height > top &&
-          piece.x < end &&
-          piece.x + piece.width > start,
-      )
-      .sort((a, b) => a.x - b.x);
-    let left = start;
-    let bestLeft = start;
+  if (last < first) fail("spin-button", first - last);
+
+  const blocked = pieces
+    .flatMap(({ id, shadow, ...piece }) =>
+      shadow
+        ? [
+            { ...piece, id },
+            { ...shadow, id },
+          ]
+        : [{ ...piece, id }],
+    )
+    .filter(({ width, height }) => width > 0 && height > 0)
+    .sort((a, b) => a.x - b.x);
+  const center = safe.x + safe.width / 2;
+  const right = safe.x + safe.width;
+  const overlaps = (piece: Box, top: number, height: number) =>
+    piece.y - clearance < top + height &&
+    piece.y + piece.height + clearance > top;
+  function freeCenter(top: number, height: number, needed: number) {
+    let left = safe.x;
+    let best: number | undefined;
     let bestWidth = 0;
-    for (const piece of [...intrusions, { x: end, width: 0 }]) {
-      if (piece.x - left > bestWidth) {
-        bestLeft = left;
-        bestWidth = piece.x - left;
+    for (const piece of blocked) {
+      if (!overlaps(piece, top, height)) continue;
+      if (piece.x - clearance >= right) break;
+      const end = piece.x - clearance;
+      if (end - left >= needed && end - left > bestWidth) {
+        bestWidth = end - left;
+        best = (left + end) / 2;
       }
-      left = Math.max(left, piece.x + piece.width);
+      left = Math.max(left, piece.x + piece.width + clearance);
     }
-    return bestWidth >= needed
-      ? bestLeft + bestWidth / 2
-      : start + safe.width / 2;
+    return right - left >= needed && right - left > bestWidth
+      ? (left + right) / 2
+      : best;
   }
-  let x =
-    (portrait
-      ? safe.x + safe.width / 2
-      : freeCenter(rowTop, rowBottom, rowWidth)) -
-    rowWidth / 2;
+  const preferred = portrait ? Math.min(first + clearance, last) : last;
+  const candidates = portrait
+    ? [
+        preferred,
+        first,
+        ...blocked.map((piece) => piece.y + piece.height + clearance),
+      ].filter((top) => top >= first && top <= last)
+    : [preferred];
+  const rowSpot = candidates
+    .map((y) => ({ y, center: freeCenter(y, rowHeight, rowWidth) }))
+    .find(({ center }) => center !== undefined);
+  const rowTop = rowSpot?.y ?? preferred;
+  const rowCenter = rowSpot?.center ?? center;
+  const warnCoverage = (
+    top: number,
+    height: number,
+    middle: number,
+    span: number,
+  ) => {
+    for (const id of new Set(
+      blocked
+        .filter(
+          (piece) =>
+            overlaps(piece, top, height) &&
+            middle - span / 2 < piece.x + piece.width + clearance &&
+            middle + span / 2 > piece.x - clearance,
+        )
+        .map(({ id }) => id),
+    ))
+      warn(`${name}/controls: too little room beside piece "${id}".`);
+  };
+  if (!rowSpot) warnCoverage(rowTop, rowHeight, rowCenter, rowWidth);
+  let x = rowCenter - rowWidth / 2;
   for (const [id, width, scale] of entries) {
-    const y =
-      rowTop +
-      rowHeight / 2 +
-      (id.endsWith("readout")
-        ? ((46 + 12 - 12 - plate.height / 2) * scale) / 2
-        : 0);
-    put(id, x + width / 2, y, scale);
+    put(id, x + width / 2, rowTop + rowHeight / 2, scale);
     x += width + gap;
   }
   if (portrait) {
-    if (spinSize > safe.width) fail("spin-button", spinSize - safe.width);
+    if (spin > safe.width) fail("spin-button", spin - safe.width);
+    const top = yBottom - spin;
+    const uprightCenter = freeCenter(top, spin, spin);
+    if (uprightCenter === undefined) warnCoverage(top, spin, center, spin);
     put(
       "spin-button",
-      freeCenter(yBottom - spinSize, yBottom, spinSize),
-      yBottom - spinSize / 2,
-      spinScale,
+      uprightCenter ?? center,
+      yBottom - spin / 2,
+      spin / width("spin-1"),
     );
+  }
+  // The face sits inside the word row and the hit box stays 44px wide at 360px.
+  if (portrait) {
+    for (const id of ["bet-minus-face", "bet-plus-face"]) {
+      result[id] = {
+        ...base[id]!,
+        scaleX: 36 / arrowTarget,
+        scaleY: 36 / arrowTarget,
+      };
+    }
+  }
+  for (const id of readouts) {
+    for (const [part, y] of [
+      ["plate", 0],
+      ["label", -18],
+      ["value", 18],
+    ] as const) {
+      result[id + "-" + part] = {
+        ...base[id + "-label"]!,
+        position: { x: 0, y },
+      };
+    }
   }
   return result;
 }

@@ -2,6 +2,8 @@
 
 The JSON Schema files here are written from the Zod schemas in `src/contract`, `src/document` and, for the asset manifest, `src/systems/frontend/assets`. Another language can check the same documents with these files, the rules below and the samples.
 
+The [Label sample](samples/valid/frontend/modules/label.json) has optional settings for the word and its value. Set `size` in scene pixels and `color` as a six-digit hex color. Zero size and an empty color use the Label's original styles.
+
 | Schema                       | Describes                             |
 | ---------------------------- | ------------------------------------- |
 | [module](module.schema.json) | A module's `descriptor.json`          |

@@ -3,8 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
+import { BuiltScene } from "@slotbench/scene";
+import { fitScene } from "mechanaria-engine-frontend/scene";
+import sharp from "sharp";
 import { createServer as vite } from "vite";
 import { createServer } from "./server.ts";
+import { holdTime } from "./time.ts";
 
 const games = new URL("../../../../libs/mechanaria/games/", import.meta.url);
 const configFile = fileURLToPath(
@@ -172,6 +176,120 @@ test("dev checks the frontend before serving the game", async () => {
     /game\.json frontend\/orchestrations:.*drawn/,
   );
 });
+
+for (const viewport of [
+  { width: 640, height: 360 },
+  { width: 390, height: 664 },
+  { width: 360, height: 640 },
+]) {
+  test(`Sample Six plays with its buttons at ${viewport.width} × ${viewport.height}`, async ({
+    page,
+  }, info) => {
+    const folder = await copy("sample-six");
+    const dev = await client(folder);
+    try {
+      const address = dev.resolvedUrls?.local[0];
+      if (!address) throw new Error("The client did not start.");
+      await server.start({
+        game: folder,
+        rounds: "line-win",
+        balance: "1000000",
+      });
+      await page.setViewportSize(viewport);
+      await page.clock.install();
+      const ready = session(page);
+      await page.goto(address);
+      await ready;
+      const spin = page.getByRole("button", { name: "Spin", exact: true });
+      const up = page.getByRole("button", { name: "Raise the bet" });
+      const down = page.getByRole("button", { name: "Lower the bet" });
+      await expect(up).toBeEnabled();
+      const scene = BuiltScene.parse(
+        JSON.parse(await readFile(join(folder, "scene", "scene.json"), "utf8")),
+      );
+      const layout =
+        scene.layouts[
+          viewport.width > viewport.height ? "landscape" : "portrait"
+        ]!;
+      const fit = fitScene(viewport, layout.size, layout.safeArea);
+      const position = (id: string) => {
+        const at = layout.placements[id]!.position;
+        return {
+          x: fit.x + fit.scale * (layout.safeArea.x + at.x),
+          y: fit.y + fit.scale * (layout.safeArea.y + at.y),
+        };
+      };
+      const press = (id: string, dx = 0, dy = 0) => {
+        const { x, y } = position(id);
+        return page.mouse.click(x + dx, y + dy);
+      };
+      await page
+        .locator("canvas")
+        .screenshot({ path: info.outputPath("rest.png") });
+      await press("bet-plus", 21.5);
+      await expect(down).toBeEnabled();
+      await press("bet-minus", 0, -21.5);
+      await expect(down).toBeDisabled();
+      await holdTime(page);
+      const response = page.waitForResponse(
+        (answer) => new URL(answer.url()).pathname === "/api/spin",
+      );
+      await expect(spin).toBeEnabled();
+      await press("spin-button");
+      await response;
+      await page.clock.runFor(16_000);
+      await expect(up).toBeEnabled();
+      expect(server.closed()).toMatchObject([{ as: "settled", bet: "100" }]);
+      const picture = await page
+        .locator("canvas")
+        .screenshot({ path: info.outputPath("win.png") });
+      if (viewport.width !== 360) {
+        const {
+          data,
+          info: { width, channels },
+        } = await sharp(picture).raw().toBuffer({ resolveWithObject: true });
+        const luminance = (x: number, y: number) => {
+          const at = (y * width + x) * channels;
+          const linear = (offset: number) => {
+            const value = data[at + offset]! / 255;
+            return value <= 0.04045
+              ? value / 12.92
+              : ((value + 0.055) / 1.055) ** 2.4;
+          };
+          return 0.2126 * linear(0) + 0.7152 * linear(1) + 0.0722 * linear(2);
+        };
+        for (const [part, plateWidth] of [
+          ["balance", viewport.width === 640 ? 102 : 116],
+          ["bet", viewport.width === 640 ? 47 : 60],
+          ["win", viewport.width === 640 ? 47 : 60],
+        ] as const) {
+          const { x, y } = position(part + "-readout");
+          const left = Math.ceil(x - plateWidth / 2 + 3);
+          const right = Math.floor(x + plateWidth / 2 - 3);
+          const ground = luminance(Math.floor(x), Math.floor(y));
+          expect(ground, part + " sits on a dark plate").toBeLessThan(0.035);
+          for (const [index, center] of [y - 9, y + 9].entries()) {
+            const rows: number[] = [];
+            for (let yy = Math.ceil(center - 9); yy < center + 9; yy++) {
+              for (let xx = left; xx <= right; xx++) {
+                if ((luminance(xx, yy) + 0.05) / (ground + 0.05) >= 4.5) {
+                  rows.push(yy);
+                  break;
+                }
+              }
+            }
+            expect(
+              rows.length,
+              `${part} line ${index + 1} has 12 rows at 4.5:1`,
+            ).toBeGreaterThanOrEqual(12);
+          }
+        }
+      }
+    } finally {
+      await dev.close();
+    }
+  });
+}
 
 test("declines a press after a restart with different game files and the same journal", async ({
   page,

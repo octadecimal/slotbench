@@ -21,6 +21,20 @@
       "title": "Shows",
       "of": "data",
       "default": "shown.balance"
+    },
+    "size": {
+      "type": "number",
+      "title": "Letter size",
+      "unit": "px",
+      "min": 0,
+      "default": 0,
+      "about": "Scene pixels for both lines. Zero keeps the separate word and value sizes."
+    },
+    "color": {
+      "type": "text",
+      "title": "Letter color",
+      "default": "",
+      "about": "A six-digit hex color such as #ffffff for both lines. Leave empty for the separate word and value colors."
     }
   },
   "references": {

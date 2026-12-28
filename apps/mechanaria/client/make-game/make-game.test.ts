@@ -781,6 +781,68 @@ it("warns about an enclosed frame cutout that shows the background", async () =>
   }
 });
 
+it("fits the landscape controls in a 350-pixel opening between pieces and shadows", async () => {
+  const pocket = BuiltScene.parse(
+    JSON.parse(
+      await readFile(join(sample, "../pocket-lines/scene/scene.json"), "utf8"),
+    ),
+  );
+  const safe = { x: 0, y: 0, width: 640, height: 360 };
+  const opening = { x: 150, y: 50, width: 330, height: 150 };
+  const piece = { picture: "side.png", stands: "in front" } as const;
+  const controls = placeControls(
+    "landscape",
+    safe,
+    opening,
+    [
+      {
+        ...piece,
+        id: "left",
+        x: 0,
+        y: 300,
+        width: 135,
+        height: 60,
+        shadow: { x: 0, y: 325, width: 145, height: 35 },
+      },
+      { ...piece, id: "right", x: 495, y: 300, width: 145, height: 60 },
+    ],
+    pocket,
+  );
+  expect(controls["balance-readout"]!.position.x).toBeGreaterThanOrEqual(202);
+  expect(controls["spin-button"]!.position.x).toBeLessThanOrEqual(467);
+  for (const id of ["balance-readout", "bet-readout", "win-readout"]) {
+    const at = controls[id]!;
+    expect(at.scaleX).toBe(at.scaleY);
+  }
+});
+
+it("moves the upright row up when a higher cheering pose would touch it", async () => {
+  const pocket = BuiltScene.parse(
+    JSON.parse(
+      await readFile(join(sample, "../pocket-lines/scene/scene.json"), "utf8"),
+    ),
+  );
+  const safe = { x: 0, y: 0, width: 390, height: 664 };
+  const opening = { x: 15, y: 80, width: 360, height: 371 };
+  const figure = { id: "figure", x: 0, width: 100, height: 70 };
+  const warnings: string[] = [];
+  const controls = placeControls(
+    "portrait",
+    safe,
+    opening,
+    [
+      { ...figure, y: 555 },
+      { ...figure, y: 500, shadow: { x: 0, y: 498, width: 105, height: 80 } },
+    ],
+    pocket,
+    (message) => warnings.push(message),
+  );
+  const at = controls["balance-readout"]!.position.y;
+  expect(at - 20).toBeGreaterThanOrEqual(451);
+  expect(at + 20).toBeLessThanOrEqual(492);
+  expect(warnings).toEqual([]);
+});
+
 it("refuses wide readouts and separates the upright controls from each other and piece shadows", async () => {
   const pocket = BuiltScene.parse(
     JSON.parse(
@@ -791,12 +853,12 @@ it("refuses wide readouts and separates the upright controls from each other and
   expect(() =>
     placeControls(
       "landscape",
-      { x: 0, y: 0, width: 400, height: 360 },
+      { x: 0, y: 0, width: 300, height: 360 },
       opening,
       [],
       pocket,
     ),
-  ).toThrow("landscape/controls/readouts: needs 134.00 more CSS px");
+  ).toThrow("landscape/controls/readouts: needs 38.00 more CSS px");
   expect(() =>
     placeControls(
       "portrait",
@@ -812,22 +874,39 @@ it("refuses wide readouts and separates the upright controls from each other and
     "portrait",
     safe,
     opening,
-    [{ ...art, id: "plant", stands: "behind", shadow: { ...art, y: 630 } }],
+    [{ ...art, id: "plant", shadow: { ...art, y: 630 } }],
     pocket,
   );
-  expect(controls["spin-button"]?.position.x).toBe(207.5);
+  expect(controls["spin-button"]?.position.x).toBe(210.5);
 });
 
 it.each([
   {
     name: "landscape",
     safe: { x: 0, y: 0, width: 640, height: 360 },
-    spin: 56,
+    spin: 44,
+    arrow: 44,
+    gap: 2,
+    widths: [102, 47, 47],
   },
-  { name: "portrait", safe: { x: 0, y: 0, width: 390, height: 664 }, spin: 72 },
+  {
+    name: "portrait",
+    safe: { x: 0, y: 0, width: 390, height: 664 },
+    spin: 72,
+    arrow: 48,
+    gap: 6,
+    widths: [116, 60, 60],
+  },
 ] as const)(
   "fits $name controls with wide, narrow and zero free width at the bottom",
-  async ({ name, safe, spin }) => {
+  async ({
+    name,
+    safe,
+    spin,
+    arrow,
+    gap,
+    widths: [balanceWidth, betWidth, winWidth],
+  }) => {
     const pocket = BuiltScene.parse(
       JSON.parse(
         await readFile(
@@ -845,8 +924,6 @@ it.each([
         [
           {
             id: "side",
-            picture: "side.png",
-            stands: "in front",
             x: 0,
             y: safe.height - 75,
             width,
@@ -862,28 +939,28 @@ it.each([
       const go = controls["spin-button"]!;
       const win = controls["win-readout"]!;
       expect(go.scaleX * 160).toBeCloseTo(spin);
-      expect(minus.scaleY * 72).toBeCloseTo(44);
-      expect(plus.scaleY * 72).toBeCloseTo(44);
-      expect(bet.scaleY * 24).toBe(12);
+      expect(minus.scaleY * 72).toBeCloseTo(arrow);
+      expect(plus.scaleY * 72).toBeCloseTo(arrow);
+      expect(bet.scaleY).toBe(0.5);
       for (const [left, right, halfWidths] of [
-        [balance, minus, 120 * balance.scaleX + 22],
-        [minus, bet, 22 + 120 * bet.scaleX],
-        [bet, plus, 120 * bet.scaleX + 22],
-        [plus, win, 22 + 120 * win.scaleX],
+        [balance, minus, (balanceWidth + arrow) / 2],
+        [minus, bet, (betWidth + arrow) / 2],
+        [bet, plus, (betWidth + arrow) / 2],
+        [plus, win, (winWidth + arrow) / 2],
       ] as const) {
-        expect(right.position.x - left.position.x - halfWidths).toBeCloseTo(6);
+        expect(right.position.x - left.position.x - halfWidths).toBeCloseTo(
+          gap,
+        );
       }
-      expect(balance.position.x - 120 * balance.scaleX).toBeGreaterThanOrEqual(
-        0,
-      );
+      expect(balance.position.x - balanceWidth / 2).toBeGreaterThanOrEqual(0);
       expect(go.position.x + spin / 2).toBeLessThanOrEqual(safe.width);
       expect(go.position.y + spin / 2).toBeCloseTo(safe.height);
-      expect(bet.position.y - 58 * bet.scaleY).toBeGreaterThanOrEqual(220);
+      expect(bet.position.y - 20).toBeGreaterThanOrEqual(220);
       if (name === "portrait")
         expect(go.position.x).toBeCloseTo(
-          (safe.width + (width === 25 ? 25 : 0)) / 2,
+          (safe.width + (width === 25 ? 31 : 0)) / 2,
         );
-      else expect(go.position.x).toBeCloseTo(559 + (width === 25 ? 12.5 : 0));
+      else expect(go.position.x).toBeCloseTo(467 + (width === 25 ? 15.5 : 0));
     }
   },
 );

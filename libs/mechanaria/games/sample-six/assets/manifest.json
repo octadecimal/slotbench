@@ -2,14 +2,43 @@
   "images": {
     "spin-1": { "levels": [{ "file": "images/spin.png" }] },
     "arrow-1": { "levels": [{ "file": "images/arrow.png" }] },
-    "plate-1": { "levels": [{ "file": "images/plate.png" }] },
-    "label-slot-1": { "levels": [{ "file": "images/clear.png" }] },
     "outline-slot-1": { "levels": [{ "file": "images/clear.png" }] },
     "spin-mask": { "levels": [{ "file": "images/spin-mask.png" }] },
     "arrow-mask": { "levels": [{ "file": "images/arrow-mask.png" }] },
-    "plate-mask": { "levels": [{ "file": "images/plate-mask.png" }] },
     "clear-mask": { "levels": [{ "file": "images/clear.png" }] },
     "reel-mask": { "levels": [{ "file": "images/reel-mask.png" }] },
+    "balance-label-landscape": { "levels": [{ "file": "images/clear.png" }] },
+    "balance-label-portrait": { "levels": [{ "file": "images/clear.png" }] },
+    "balance-value-landscape": { "levels": [{ "file": "images/clear.png" }] },
+    "balance-value-portrait": { "levels": [{ "file": "images/clear.png" }] },
+    "balance-plate-landscape": {
+      "levels": [{ "file": "images/balance-plate-landscape.png" }]
+    },
+    "balance-plate-portrait": {
+      "levels": [{ "file": "images/balance-plate-portrait.png" }]
+    },
+    "bet-label-landscape": { "levels": [{ "file": "images/clear.png" }] },
+    "bet-label-portrait": { "levels": [{ "file": "images/clear.png" }] },
+    "bet-value-landscape": { "levels": [{ "file": "images/clear.png" }] },
+    "bet-value-portrait": { "levels": [{ "file": "images/clear.png" }] },
+    "bet-plate-landscape": {
+      "levels": [{ "file": "images/bet-plate-landscape.png" }]
+    },
+    "bet-plate-portrait": {
+      "levels": [{ "file": "images/bet-plate-portrait.png" }]
+    },
+    "win-label-landscape": { "levels": [{ "file": "images/clear.png" }] },
+    "win-label-portrait": { "levels": [{ "file": "images/clear.png" }] },
+    "win-value-landscape": { "levels": [{ "file": "images/clear.png" }] },
+    "win-value-portrait": { "levels": [{ "file": "images/clear.png" }] },
+    "win-plate-landscape": {
+      "levels": [{ "file": "images/win-plate-landscape.png" }]
+    },
+    "win-plate-portrait": {
+      "levels": [{ "file": "images/win-plate-portrait.png" }]
+    },
+    "bet-minus-hit": { "levels": [{ "file": "images/clear.png" }] },
+    "bet-plus-hit": { "levels": [{ "file": "images/clear.png" }] },
     "game-background-1": {
       "levels": [{ "file": "images/pictures/landscape-background.png" }]
     },
