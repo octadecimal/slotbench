@@ -8,7 +8,8 @@ import {
 import { bareSwap, leaving, showSplit, shownSplit, SwapSplit } from './swap.ts';
 import { SceneConflict } from './conflict.ts';
 import {
-  castEffects, pictureEntry, propMembers, propSnapshot, readPicture, SetPiecePictures, SetProp, writePictures, writeProp,
+  castEffects, ownEffects, pictureEntry, pieceArtworkAssets, propMembers, propSnapshot, readPicture,
+  SetPieceEffects, SetPiecePictures, SetProp, snapshotNodes, writeEffects, writePictures, writeProp,
 } from './pieces.ts';
 export { SceneConflict } from './conflict.ts';
 
@@ -18,7 +19,6 @@ const context = z.strictObject({
   actor: z.enum(['artist', 'director']),
   revisionId: Id,
   confirmation: z.string().optional(),
-  wholeGame: z.boolean().optional(),
 });
 export type CommandContext = z.infer<typeof context>;
 
@@ -133,6 +133,7 @@ export const Edit = z.discriminatedUnion('type', [
   }).refine(e => e.maskId !== undefined || e.opening !== undefined || e.overlay !== undefined,
     'SetReelWindows must change maskId, opening, or overlay'),
   SetPiecePictures,
+  SetPieceEffects,
   SetProp,
   // Aimed at the reels, whose mask it changes with every layer.
   SwapSplit,
@@ -154,6 +155,7 @@ export function isWholeGameEdit(edit: Edit): boolean {
     case 'SetSymbolPicture':
     case 'SetReelWindows':
     case 'SetPiecePictures':
+    case 'SetPieceEffects':
     case 'SetProp':
       return true;
     default:
@@ -281,7 +283,7 @@ export function initializeFromPieces(current: SceneDocument, input: InitializeFr
 export function applyEdit(current: BuiltScene, input: EditCommand, authority: CommandContext) {
   const scene = BuiltScene.parse(current);
   const command = EditCommand.parse(input);
-  const { actor, revisionId, confirmation, wholeGame } = context.parse(authority);
+  const { actor, revisionId, confirmation } = context.parse(authority);
   const { commandId, target, edit } = command;
   if (command.expectedRevision !== scene.revisionId || scene.revisionId === revisionId) {
     throw new SceneConflict('Expected a current base and a fresh revision');
@@ -321,6 +323,10 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
     if (shownSplit(scene, {})) throw new SceneConflict('Use SwapSplit to change pictures of a split scene');
     addVariants(scene, edit.variants);
     writePictures(scene, target, edit, command.expected?.type === 'SceneParts');
+  } else if (edit.type === 'SetPieceEffects') {
+    addVariants(scene, edit.variants);
+    writeEffects(scene, target, edit, command.expected?.type === 'SceneParts');
+    pruneUnusedVariants(scene);
   } else if (edit.type === 'SetProp') {
     addVariants(scene, edit.variants);
     writeProp(scene, target, edit, command.expected?.type === 'SceneParts');
@@ -349,7 +355,7 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
   // Iterating a Set visits newly added children too. Expand just the edited
   // subtrees before checking ancestors, so unrelated branches stay editable.
   // A swap already counts every layer the scene had, and a layer it adds has no lock to break.
-  if (edit.type !== 'SetLock' && !swapped) {
+  if (edit.type !== 'SetLock' && edit.type !== 'SetPieceEffects' && !swapped) {
     for (const node of affected) {
       if ('children' in node) for (const id of node.children) affected.add(elements.get(id)!);
     }
@@ -357,7 +363,7 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
   for (let ancestor = parent; ancestor; ancestor = parents.get(ancestor.id)) affected.add(ancestor);
   const blockedSet = new Set(
     beforePortrait || beforeLook || beforeWindows || beforeSymbols || edit.type === 'SetPortraitLayout' || edit.type === 'SetLook'
-      || edit.type === 'SetPiecePictures' || edit.type === 'SetProp'
+      || edit.type === 'SetPiecePictures' || edit.type === 'SetPieceEffects' || edit.type === 'SetProp'
       ? []
       : [...affected].filter(e => e.lock && (protects(e.lock, edit) || swapped?.left.includes(e))),
   );
@@ -392,6 +398,34 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
   if (edit.type === 'SetPiecePictures') {
     for (const { id } of edit.pictures) {
       addBlocked(id, 'artwork', allDescendants);
+    }
+  } else if (edit.type === 'SetPieceEffects') {
+    for (const { caster } of edit.pieces) {
+      const before = snapshotNodes(current, ownEffects(current, caster).map(e => e.id));
+      const after = snapshotNodes(result.data, ownEffects(result.data, caster).map(e => e.id));
+      const ids = new Set([...before, ...after].map(n => n.element.id));
+      for (const id of ids) {
+        const old = before.find(n => n.element.id === id);
+        const next = after.find(n => n.element.id === id);
+        if (!old && next?.element.lock && actor !== 'artist') throw new LockError();
+        const placement = (n: typeof old) => n && [n.parent, n.index, n.landscape, n.portrait,
+          'pivots' in n.element ? n.element.pivots : undefined];
+        const artwork = (n: typeof old) => {
+          if (!n) return null;
+          const node = { ...n.element };
+          delete node.lock;
+          if ('pivots' in node) delete node.pivots;
+          return [node, n.portraitPicture, n.looks];
+        };
+        for (const kind of ['layout', 'artwork'] as const) {
+          const value = kind === 'layout' ? placement : artwork;
+          if (canonical(value(old)) === canonical(value(next))) continue;
+          addBlocked(caster, kind);
+          addBlocked(id, kind);
+          if (old?.parent) addBlocked(old.parent, kind);
+          if (next?.parent) addBlocked(next.parent, kind);
+        }
+      }
     }
   } else if (edit.type === 'SetProp') {
     if (edit.nodes) {
@@ -502,7 +536,7 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
       addBlocked(target, 'layout');
     }
   }
-  if (edit.type !== 'SetLock' && (wholeGame || isWholeGameEdit(edit))) {
+  if (edit.type !== 'SetLock') {
     for (const node of affected) {
       if (!('castBy' in node) || !node.castBy) continue;
       for (let caster = elements.get(node.castBy); caster; caster = parents.get(caster.id)) {
@@ -578,8 +612,10 @@ export function editVariantIds(edit: Edit): string[] {
     case 'SetPiecePictures': return edit.pictures.flatMap(p =>
       [p.variantId, p.portraitPicture, ...(p.looks?.flatMap(l => [l.picture, l.portraitPicture]) ?? [])]
         .filter((id): id is string => typeof id === 'string'));
-    case 'SetProp': return (edit.nodes ?? []).flatMap(n =>
+    case 'SetPieceEffects':
+    case 'SetProp': return (edit.type === 'SetProp' ? edit.nodes ?? [] : edit.pieces.flatMap(p => p.nodes)).flatMap(n =>
       [('variantId' in n.element ? n.element.variantId : undefined), n.portraitPicture,
+        ...('pivots' in n.element ? Object.keys(n.element.pivots ?? {}) : []),
         ...(n.looks?.flatMap(l => [l.picture, l.portraitPicture]) ?? [])]
         .filter((id): id is string => typeof id === 'string'));
     default: return [];
@@ -797,6 +833,37 @@ function projection(scene: BuiltScene, { target, edit }: Operation): Expected {
       }
       break;
     }
+    case 'SetPieceEffects': {
+      include('effects portrait layout', Boolean(scene.layouts.portrait));
+      for (const { caster, nodes } of edit.pieces) {
+        affected.add(caster);
+        const saved = snapshotNodes(scene, ownEffects(scene, caster).map(e => e.id));
+        const casterNode = elements.get(caster);
+        if (casterNode && 'variantId' in casterNode) {
+          include('caster ' + caster, {
+            variantId: casterNode.variantId,
+            landscape: scene.layouts.landscape.placements[caster],
+            portrait: scene.layouts.portrait?.placements[caster],
+          });
+        }
+        include('effects of ' + caster, saved.map(({ element, ...entry }) => {
+          const observed = { ...element };
+          delete observed.lock;
+          return { ...entry, element: observed };
+        }));
+        for (const { element, parent } of [...saved, ...nodes]) {
+          affected.add(element.id);
+          if (parent === undefined) include('root draw order', scene.hierarchy.roots);
+          else {
+            affected.add(parent);
+            const group = elements.get(parent);
+            include('draw order of ' + parent, group && 'children' in group ? group.children : null);
+          }
+        }
+        variants('effects of ' + caster, pieceArtworkAssets([...saved, ...nodes].map(n => n.element)));
+      }
+      break;
+    }
     case 'SetProp': {
       const current = propSnapshot(scene, target);
       const entries = edit.nodes ?? current;
@@ -832,6 +899,8 @@ function projection(scene: BuiltScene, { target, edit }: Operation): Expected {
   for (const id of affected) {
     const parent = parents.get(id);
     if (parent) affected.add(parent);
+    const e = elements.get(id);
+    if (e && 'castBy' in e && e.castBy) affected.add(e.castBy);
   }
   for (const id of [...affected].sort()) include('lock on ' + id, elements.get(id)?.lock);
   return { type: 'SceneParts', parts };
@@ -875,6 +944,15 @@ function previousValue(scene: BuiltScene, { target, edit }: Pick<EditCommand, 't
     const dropVariants = edit.variants?.filter(v => !scene.variants.some(old => old.id === v.id)).map(v => v.id);
     return { type: 'SetPiecePictures', pictures: prior,
       ...(variants.length && { variants }), ...(dropVariants?.length ? { dropVariants } : {}) };
+  }
+  if (edit.type === 'SetPieceEffects') {
+    const pieces = edit.pieces.map(({ caster }) => ({ caster, nodes: snapshotNodes(scene, ownEffects(scene, caster).map(e => e.id)) }));
+    const assets = pieceArtworkAssets(pieces.flatMap(p => p.nodes.map(n => n.element)));
+    const dropped = new Set(edit.dropVariants);
+    const variants = scene.variants.filter(v => assets.has(v.assetId) || dropped.has(v.id));
+    const dropVariants = edit.variants?.filter(v => !scene.variants.some(old => old.id === v.id)).map(v => v.id);
+    return { type: 'SetPieceEffects', pieces, ...(variants.length && { variants }),
+      ...(dropVariants?.length ? { dropVariants } : {}) };
   }
   if (edit.type === 'SetProp') {
     if (edit.nodes) {

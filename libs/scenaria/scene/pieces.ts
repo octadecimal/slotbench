@@ -42,6 +42,28 @@ export const SetProp = z.strictObject({
 });
 export type SetProp = z.infer<typeof SetProp>;
 
+export const SetPieceEffects = z.strictObject({
+  type: z.literal('SetPieceEffects'),
+  pieces: z.array(z.strictObject({ caster: Id, nodes: z.array(PropNode) })).min(1),
+  variants: z.array(VariantRef).optional(),
+  dropVariants: z.array(Id).optional(),
+});
+export type SetPieceEffects = z.infer<typeof SetPieceEffects>;
+
+export function ownEffects(scene: BuiltScene, caster: string) {
+  const piece = scene.hierarchy.elements.find(e => e.id === caster);
+  return scene.hierarchy.elements.filter(e => (e.kind === 'shadow' || e.kind === 'glow') && 'variantId' in e
+    && (piece?.kind === 'prop' && piece.children.includes(e.id) || 'castBy' in e && e.castBy === caster));
+}
+
+export function pieceArtworkAssets(elements: Iterable<Element>) {
+  return new Set(Array.from(elements).flatMap(e => 'variantId' in e ? [e.assetId] : []));
+}
+
+export function checkPieceArtwork(assets: ReadonlySet<string>, variants?: VariantRef[]) {
+  if (variants?.some(v => !assets.has(v.assetId))) throw new SceneConflict('Edit supplies artwork of another piece');
+}
+
 export function castEffects(scene: BuiltScene, caster: string) {
   return scene.hierarchy.elements.filter(e => 'castBy' in e && e.castBy === caster);
 }
@@ -138,6 +160,7 @@ export function writePictures(scene: BuiltScene, target: string, edit: SetPieceP
     writePortraitPicture(scene, id, picture.portraitPicture);
     for (const entry of looks) writeLookPictures(scene, id, entry);
   }
+  checkPieceArtwork(pieceArtworkAssets(ids.map(id => pictureElement(scene, id))), edit.variants);
   if (edit.dropVariants?.length) {
     if (!restoring) throw new SceneConflict('Removing variants requires a guarded picture set');
     const assets = new Set(edit.pictures.map(p => pictureElement(scene, p.id).assetId));
@@ -161,7 +184,11 @@ function siblingsOf(scene: BuiltScene, parent?: string) {
 }
 
 export function propSnapshot(scene: BuiltScene, id: string): PropNode[] {
-  return propMembers(scene, id).map(member => {
+  return snapshotNodes(scene, propMembers(scene, id));
+}
+
+export function snapshotNodes(scene: BuiltScene, ids: string[]): PropNode[] {
+  return ids.map(member => {
     const element = scene.hierarchy.elements.find(e => e.id === member)!;
     const parent = parentOf(scene, member)?.id;
     const landscape = scene.layouts.landscape.placements[member];
@@ -203,27 +230,14 @@ export function writeProp(scene: BuiltScene, id: string, edit: SetProp, guarded:
       }
       scene.variants = scene.variants.filter(v => !drop.has(v.id));
     }
-    scene.hierarchy.elements = scene.hierarchy.elements.filter(e => !ids.has(e.id));
-    scene.hierarchy.roots = scene.hierarchy.roots.filter(child => !ids.has(child));
-    for (const e of scene.hierarchy.elements) {
-      if ('children' in e) e.children = e.children.filter(child => !ids.has(child));
-    }
-    for (const key of ids) {
-      delete scene.layouts.landscape.placements[key];
-      if (scene.layouts.portrait) delete scene.layouts.portrait.placements[key];
-      writePortraitPicture(scene, key, null);
-      for (const look of scene.looks ?? []) {
-        writeEntry(look, 'pictures', key, null);
-        writeEntry(look, 'portraitPictures', key, null);
-        writeEntry(look, 'tints', key, null);
-      }
-    }
+    removeNodes(scene, ids);
     return;
   }
 
   const prop = edit.nodes.find(n => n.element.id === id)?.element;
   if (prop?.kind !== 'prop') throw new SceneConflict('Expected a prop on ' + id);
   if (edit.dropVariants?.length) throw new SceneConflict('An added prop cannot remove artwork');
+  checkPieceArtwork(pieceArtworkAssets(edit.nodes.map(n => n.element)), edit.variants);
   checkDistinct(edit.nodes.map(n => n.element.id));
   const existing = new Set(scene.hierarchy.elements.map(e => e.id));
   for (const { element, parent, index, landscape, portrait, portraitPicture, looks } of edit.nodes.toSorted((a, b) => a.index - b.index)) {
@@ -251,6 +265,90 @@ export function writeProp(scene: BuiltScene, id: string, edit: SetProp, guarded:
     }
   }
   for (const { element, parent, index } of edit.nodes) {
+    if (siblingsOf(scene, parent)[index] !== element.id) throw new SceneConflict('Conflicting draw position on ' + element.id);
+  }
+}
+
+function removeNodes(scene: BuiltScene, ids: ReadonlySet<string>) {
+  scene.hierarchy.elements = scene.hierarchy.elements.filter(e => !ids.has(e.id));
+  scene.hierarchy.roots = scene.hierarchy.roots.filter(child => !ids.has(child));
+  for (const e of scene.hierarchy.elements) {
+    if ('children' in e) e.children = e.children.filter(child => !ids.has(child));
+  }
+  for (const key of ids) {
+    delete scene.layouts.landscape.placements[key];
+    if (scene.layouts.portrait) delete scene.layouts.portrait.placements[key];
+    writePortraitPicture(scene, key, null);
+    for (const look of scene.looks ?? []) {
+      writeEntry(look, 'pictures', key, null);
+      writeEntry(look, 'portraitPictures', key, null);
+      writeEntry(look, 'tints', key, null);
+    }
+  }
+}
+
+export function writeEffects(scene: BuiltScene, target: string, edit: SetPieceEffects, guarded: boolean) {
+  checkDistinct(edit.pieces.map(p => p.caster));
+  if (!edit.pieces.some(p => p.caster === target)) throw new SceneConflict('Effect edit must include ' + target);
+  const nodes = edit.pieces.flatMap(p => p.nodes);
+  checkDistinct(nodes.map(n => n.element.id));
+  const original = new Map<string, Element>();
+  const originalCasters = new Map<string, string>();
+  for (const { caster, nodes: effects } of edit.pieces) {
+    const owner = scene.hierarchy.elements.find(e => e.id === caster);
+    if (!owner || !['prop', 'background', 'frame', 'foreground', 'panel'].includes(owner.kind)) {
+      throw new SceneConflict('Expected an effect caster on ' + caster);
+    }
+    for (const e of ownEffects(scene, caster)) {
+      original.set(e.id, e);
+      originalCasters.set(e.id, caster);
+    }
+    for (const { element, parent } of effects) {
+      if ((element.kind !== 'shadow' && element.kind !== 'glow') || !('variantId' in element)
+        || (parent === caster
+          ? owner.kind !== 'prop' || 'castBy' in element && element.castBy !== undefined
+          : !('castBy' in element) || element.castBy !== caster)) {
+        throw new SceneConflict('Unrelated effect on ' + caster + ': ' + element.id);
+      }
+    }
+  }
+  for (const { caster, nodes: effects } of edit.pieces) {
+    for (const { element } of effects) {
+      const previousCaster = originalCasters.get(element.id);
+      if (previousCaster && previousCaster !== caster) throw new SceneConflict('Effect belongs to ' + previousCaster);
+    }
+  }
+  const assets = pieceArtworkAssets(nodes.map(n => n.element));
+  for (const asset of pieceArtworkAssets(original.values())) assets.add(asset);
+  checkPieceArtwork(assets, edit.variants);
+  if (edit.dropVariants?.length) {
+    if (!guarded) throw new SceneConflict('Removing variants requires a guarded effect edit');
+    const drop = new Set(edit.dropVariants);
+    checkPieceArtwork(assets, scene.variants.filter(v => drop.has(v.id)));
+    scene.variants = scene.variants.filter(v => !drop.has(v.id));
+  }
+  removeNodes(scene, new Set(original.keys()));
+  const existing = new Set(scene.hierarchy.elements.map(e => e.id));
+  for (const { element, parent, index, landscape, portrait, portraitPicture, looks } of nodes.toSorted((a, b) => a.index - b.index)) {
+    const id = element.id;
+    if (existing.has(id)) throw new SceneConflict('This piece already exists: ' + id);
+    if (original.has(id)) {
+      const lock = original.get(id)?.lock;
+      if (lock) element.lock = lock;
+      else delete element.lock;
+    }
+    const siblings = siblingsOf(scene, parent);
+    if (index > siblings.length) throw new SceneConflict('Invalid draw position on ' + id);
+    siblings.splice(index, 0, id);
+    scene.hierarchy.elements.push(element);
+    scene.layouts.landscape.placements[id] = landscape;
+    if (scene.layouts.portrait && portrait) scene.layouts.portrait.placements[id] = portrait;
+    else if (scene.layouts.portrait || portrait) throw new SceneConflict('Missing or unexpected portrait placement on ' + id);
+    writePortraitPicture(scene, id, portraitPicture);
+    checkDistinct((looks ?? []).map(l => l.lookId));
+    for (const entry of looks ?? []) writeLookPictures(scene, id, entry);
+  }
+  for (const { element, parent, index } of nodes) {
     if (siblingsOf(scene, parent)[index] !== element.id) throw new SceneConflict('Conflicting draw position on ' + element.id);
   }
 }

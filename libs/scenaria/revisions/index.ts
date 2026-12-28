@@ -380,7 +380,7 @@ export function initializeFromPieces(tx: Transaction, scope: Scope, input: Initi
   return commit(tx, project, scope, request, { scene }, { actor, commandId, kind: 'prompt', promptId, changes: [] });
 }
 
-function canRebase(tx: Snapshot, saved: BuiltScene, command: EditCommand, window?: ReceiptWindow, wholeGame = false) {
+function canRebase(tx: Snapshot, saved: BuiltScene, command: EditCommand, window?: ReceiptWindow) {
   const base = window ? window.bases.get(command.expectedRevision)
     : tx.get('SELECT seq FROM scene_receipts WHERE scene=? AND revision=? ORDER BY seq LIMIT 1',
       saved.sceneId, command.expectedRevision)?.seq;
@@ -392,7 +392,7 @@ function canRebase(tx: Snapshot, saved: BuiltScene, command: EditCommand, window
     : tx.all('SELECT point FROM scene_receipts WHERE scene=? AND seq>?', saved.sceneId, base);
   return later.every(row => {
     const entry = parsePoint(row.point);
-    return entry.kind !== 'restore' && entry.changes.every(change => independent(saved, command, change, !wholeGame));
+    return entry.kind !== 'restore' && entry.changes.every(change => independent(saved, command, change));
   });
 }
 
@@ -421,9 +421,8 @@ function validateMaskWrite(tx: Snapshot, projectId: string,
 }
 
 function validatePieceArtwork(tx: Snapshot, project: Project, edit: Edit) {
-  if ((edit.type !== 'SetPiecePictures' && edit.type !== 'SetProp') || !edit.variants?.length) return;
+  if ((edit.type !== 'SetPiecePictures' && edit.type !== 'SetProp' && edit.type !== 'SetPieceEffects') || !edit.variants?.length) return;
   const refs = new Set(editVariantIds(edit));
-  const assets = new Set(edit.variants.filter(v => refs.has(v.id)).map(v => v.assetId));
   for (const variant of edit.variants) {
     const referenced = refs.has(variant.id);
     if (referenced && !tx.get('SELECT 1 FROM refinements WHERE project=? AND candidate=?', project.projectId, variant.id)) {
@@ -431,7 +430,7 @@ function validatePieceArtwork(tx: Snapshot, project: Project, edit: Edit) {
     }
     // Only the refinement's Apply path may introduce an unpublished candidate.
     // Unselected companion records may return when brought back from history.
-    if ((!referenced && !assets.has(variant.assetId)) || !tx.get(
+    if (!tx.get(
       `SELECT 1 FROM scene_revisions sr, json_each(sr.document, '$.variants') v
        WHERE sr.scene=? AND v.value ->> '$.id'=? LIMIT 1`, project.sceneId, variant.id,
     )) throw new RevisionMissing();
@@ -462,11 +461,11 @@ export function editScene(tx: Transaction, scope: Scope, input: EditCommand,
   }
   const saved = load(tx, project);
   const rebased = saved.revisionId !== command.expectedRevision;
-  if (rebased && (confirmation !== undefined || !canRebase(tx, saved, command, undefined, options?.wholeGame))) {
+  if (rebased && (confirmation !== undefined || !canRebase(tx, saved, command))) {
     throw new RevisionConflict(saved);
   }
   const { scene, inverse } = checked(saved, () => applyEdit(saved, { ...command, expectedRevision: saved.revisionId },
-    { actor, revisionId: randomUUID(), confirmation, wholeGame: options?.wholeGame }), command.expectedRevision);
+    { actor, revisionId: randomUUID(), confirmation }), command.expectedRevision);
   validatePieceArtwork(tx, project, edit);
   validateMaskWrite(tx, project.projectId, saved.grid.maskId, scene.grid.maskId, options?.verifiedMaskId);
   return commit(tx, project, scope, request, { scene, ...(actor === 'artist' && { inverse }), ...(rebased && { rebased }) },
@@ -525,7 +524,12 @@ function hasWholeGameParts(scene: BuiltScene) {
     || scene.looks?.length
     || scene.symbols !== undefined
     || scene.grid.symbolScale !== undefined
-    || scene.hierarchy.elements.some(e => e.kind === 'overlay'),
+    || scene.hierarchy.elements.some(e => {
+      if (e.kind === 'overlay' || ((e.kind === 'shadow' || e.kind === 'glow') && 'variantId' in e)) return true;
+      if (e.kind !== 'prop') return false;
+      const plain = scene.hierarchy.elements.filter(child => e.children.includes(child.id) && !('variantId' in child));
+      return !plain.some(child => child.kind === 'shadow') || !plain.some(child => child.kind === 'glow');
+    }),
   );
 }
 
