@@ -122,24 +122,38 @@ const within = (box: Box, x: number, y: number) =>
 
 const isOpen = (alpha: number) => alpha < 128;
 
-/** The board bounds distinguish reel cutouts from clear pixels outside the rim. */
+/**
+ * The board tells a hole from the clear pixels outside the rim. A board may end up to 2px
+ * inside the hole, so a pixel within 3px of the hole counts as well.
+ */
 export function changedFrameHole(
   normal: Raster,
   alternate: Raster,
   frame: Box,
   board: Box,
 ) {
-  for (let y = 0; y < normal.height; y++) {
-    for (let x = 0; x < normal.width; x++) {
-      const offset = 4 * (y * normal.width + x) + 3;
-      if (isOpen(normal.data[offset]!) === isOpen(alternate.data[offset]!))
-        continue;
+  const { width, height } = normal;
+  const open = ({ data }: Raster, x: number, y: number) =>
+    isOpen(data[4 * (y * width + x) + 3]!);
+  const onBoard = (x: number, y: number) =>
+    within(
+      board,
+      frame.x + ((x + 0.5) * frame.width) / width,
+      frame.y + ((y + 0.5) * frame.height) / height,
+    );
+  const inHole = (x: number, y: number) =>
+    x >= 0 &&
+    y >= 0 &&
+    x < width &&
+    y < height &&
+    onBoard(x, y) &&
+    open(normal, x, y);
+  const reach = Math.ceil((3 * width) / frame.width);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
       if (
-        within(
-          board,
-          frame.x + ((x + 0.5) * frame.width) / normal.width,
-          frame.y + ((y + 0.5) * frame.height) / normal.height,
-        )
+        open(normal, x, y) !== open(alternate, x, y) &&
+        (onBoard(x, y) || near(inHole, x, y, reach))
       )
         return { x, y };
     }
