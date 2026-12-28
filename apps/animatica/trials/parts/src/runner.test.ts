@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import {
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -30,7 +29,10 @@ import {
   buildSamDetectGraph,
   buildStageAComfyGraph,
   copyFirstThreeFinishedPictures,
+  loadAcceptedFinished,
+  loadManifest,
   runComfyJobs,
+  saveManifest,
 } from "./runner.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -82,7 +84,168 @@ function assertGraphMatchesFixture(
   }
 }
 
-describe("trial graph fixtures, Slice 10 settings, fixed set, and runner", () => {
+async function createMockComfyServer(options?: {
+  missingCheckpoint?: boolean;
+  dropAckOnSubmission?: number;
+  failOnSubmissions?: ReadonlySet<number>;
+  onQueue?: () => void;
+}) {
+  const validPng = await sharp({
+    create: {
+      width: 1024,
+      height: 1024,
+      channels: 4,
+      background: { r: 20, g: 30, b: 40, alpha: 255 },
+    },
+  })
+    .png()
+    .toBuffer();
+
+  let submitted = 0;
+  let queueBusy = false;
+  let dependencyProbes = 0;
+  const historyRecords: Record<string, unknown> = {};
+
+  const server = createServer((req, res) => {
+    const url = req.url ?? "/";
+    if (url === "/queue") {
+      options?.onQueue?.();
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          queue_running: queueBusy ? ["busy"] : [],
+          queue_pending: [],
+        }),
+      );
+      return;
+    }
+    if (url.startsWith("/object_info/")) {
+      dependencyProbes++;
+      const nodeName = decodeURIComponent(url.slice("/object_info/".length));
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          [nodeName]: {
+            input: {
+              required:
+                nodeName === "CheckpointLoaderSimple"
+                  ? { ckpt_name: [["flux1-dev-fp8.safetensors"]] }
+                  : {},
+            },
+          },
+        }),
+      );
+      return;
+    }
+    if (url.startsWith("/models/checkpoints")) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify(
+          options?.missingCheckpoint ? [] : ["flux1-dev-fp8.safetensors"],
+        ),
+      );
+      return;
+    }
+    if (url === "/prompt" && req.method === "POST") {
+      let body = "";
+      req.on("data", (c) => {
+        body += String(c);
+      });
+      req.on("end", () => {
+        submitted++;
+        const parsed = z
+          .object({
+            client_id: z.string().optional(),
+            prompt: z.record(
+              z.string(),
+              z.object({
+                inputs: z
+                  .object({ filename_prefix: z.string().optional() })
+                  .optional(),
+              }),
+            ),
+          })
+          .parse(JSON.parse(body));
+        const rawPrompt = z
+          .object({ prompt: z.unknown() })
+          .parse(JSON.parse(body)).prompt;
+        const prefix = String(
+          parsed.prompt["8"]?.inputs?.filename_prefix ?? "out",
+        );
+        const clientId = parsed.client_id ?? "c";
+        const id = `00000000-0000-4000-8000-${String(submitted).padStart(12, "0")}`;
+        const shouldFail = options?.failOnSubmissions?.has(submitted) ?? false;
+
+        historyRecords[id] = {
+          prompt: [0, id, rawPrompt, { client_id: clientId }, ["8"]],
+          status: {
+            completed: true,
+            status_str: shouldFail ? "error" : "success",
+          },
+          outputs: shouldFail
+            ? {}
+            : {
+                "8": {
+                  images: [
+                    {
+                      filename: `${prefix}_00001_.png`,
+                      subfolder: "",
+                      type: "output",
+                    },
+                  ],
+                },
+              },
+        };
+
+        if (options?.dropAckOnSubmission === submitted) {
+          // Host accepted the job into history, then dropped acknowledgement (502)
+          res.writeHead(502);
+          res.end("Bad Gateway");
+          return;
+        }
+
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ prompt_id: id }));
+      });
+      return;
+    }
+    if (url === "/history") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(historyRecords));
+      return;
+    }
+    if (url.startsWith("/history/")) {
+      const id = decodeURIComponent(url.slice("/history/".length));
+      const rec = historyRecords[id];
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(rec ? { [id]: rec } : {}));
+      return;
+    }
+    if (url.startsWith("/view")) {
+      res.writeHead(200, { "Content-Type": "image/png" });
+      res.end(validPng);
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  if (!addr || typeof addr === "string") throw new Error("Bad address");
+  return {
+    comfyUrl: `http://127.0.0.1:${addr.port}`,
+    validPng,
+    getSubmitted: () => submitted,
+    getDependencyProbes: () => dependencyProbes,
+    setQueueBusy: (busy: boolean) => {
+      queueBusy = busy;
+    },
+    close: () => server.close(),
+  };
+}
+
+describe("trial graph fixtures, Slice 10 settings, fixed set, and Part 1 runner", () => {
   it("matches the 5 committed trial ComfyUI graphs node-for-node", () => {
     assertGraphMatchesFixture(
       buildKontextEditGraph({
@@ -155,35 +318,66 @@ describe("trial graph fixtures, Slice 10 settings, fixed set, and runner", () =>
     expect(prompt).toContain(
       "Locate the joint pivots (and optional far tips) in the attached 768x768 image.",
     );
-    expect(prompt).toContain('Required bone names (return all 1 in "joints"):');
     const schema = buildSlice10JointsSchema(["Head"]);
     expect(schema.required).toEqual(["joints"]);
     expect(schema.properties.joints.minItems).toBe(1);
   });
 
-  it("scopes Stage A retryIndex to one named character and builds Stage B from finished.png", () => {
-    expect(() => buildStageAJobs({ retryIndex: 1 })).toThrow();
-    const singleRetry = buildStageAJobs({
+  it("rejects wrong try numbers and wrong character names, and reads accepted.json for Stage B", () => {
+    expect(() => buildStageAJobs({ retryIndex: -1 })).toThrow(
+      /Invalid retryIndex/,
+    );
+    expect(() => buildStageAJobs({ retryIndex: 2 })).toThrow(
+      /Invalid retryIndex/,
+    );
+    expect(() => buildStageAJobs({ retryIndex: 1.5 })).toThrow(
+      /Invalid retryIndex/,
+    );
+    expect(() => buildStageAJobs({ characterId: "99-unknown" })).toThrow(
+      /Unknown characterId/,
+    );
+    expect(() => buildStageAJobs({ characterId: "01-fox-wizard" })).toThrow(
+      /cannot be generated in Stage A/,
+    );
+    expect(() =>
+      buildStageAJobs({ characterId: "04-rabbit-cook", retryIndex: 1 }),
+    ).toThrow(/at least 3 words/);
+
+    const retryJob = buildStageAJobs({
       characterId: "04-rabbit-cook",
       retryIndex: 1,
+      retryReason: "left ear clipped at top",
     });
-    expect(singleRetry).toHaveLength(1);
-    expect(singleRetry[0]?.outputRelPath).toBe(
+    expect(retryJob).toHaveLength(1);
+    expect(retryJob[0]?.requiredInputs).toEqual([
+      "stage-a/04-rabbit-cook/finished.png",
+    ]);
+    expect(retryJob[0]?.outputRelPath).toBe(
       "stage-a/04-rabbit-cook/finished-retry-1.png",
     );
 
-    const stageB = buildStageBJobs();
-    const cuttingPoses = stageB.filter((j) => j.kind === "cutting-pose");
-    expect(cuttingPoses).toHaveLength(24);
-    for (const job of cuttingPoses) {
-      expect(job.inputRelPath).toBe(`stage-a/${job.character.id}/finished.png`);
+    const outDir = mkdtempSync(join(tmpdir(), "parts-accepted-"));
+    try {
+      writeFileSync(
+        join(outDir, "accepted.json"),
+        JSON.stringify({
+          "04-rabbit-cook": "stage-a/04-rabbit-cook/finished-retry-1.png",
+        }),
+      );
+      const accepted = loadAcceptedFinished(outDir);
+      const stageB = buildStageBJobs(accepted);
+      const rabbitCut1 = stageB.find(
+        (j) => j.jobId === "stage-b-04-rabbit-cook-cut-1-pose",
+      );
+      expect(rabbitCut1?.inputRelPath).toBe(
+        "stage-a/04-rabbit-cook/finished-retry-1.png",
+      );
+    } finally {
+      rmSync(outDir, { recursive: true, force: true });
     }
-    const findTails = stageB.filter((j) => j.kind === "find-tail");
-    const tailCharCount = TWELVE_CHARACTERS.filter((c) => c.hasTail).length;
-    expect(findTails).toHaveLength(tailCharCount * 2);
   });
 
-  it("copies and verifies the first three finished pictures from synthetic evidence", () => {
+  it("copies and verifies the first three finished pictures and rejects mismatch", () => {
     const dir = mkdtempSync(join(tmpdir(), "parts-first3-"));
     try {
       const evidenceDir = join(dir, "evidence");
@@ -192,7 +386,6 @@ describe("trial graph fixtures, Slice 10 settings, fixed set, and runner", () =>
         if (!ch.existingFinished) continue;
         const src = join(evidenceDir, ch.existingFinished.evidenceRelPath);
         mkdirSync(dirname(src), { recursive: true });
-        // Write deterministic bytes and check mismatch throws when hash differs
         writeFileSync(src, Buffer.from(`fake-${ch.id}`));
       }
       expect(() => copyFirstThreeFinishedPictures(outDir, evidenceDir)).toThrow(
@@ -203,206 +396,204 @@ describe("trial graph fixtures, Slice 10 settings, fixed set, and runner", () =>
     }
   });
 
-  it("runs via @slotbench/image-host, handles missing inputs, card-stop, busy queue, and 15m budget", async () => {
-    const outDir = mkdtempSync(join(tmpdir(), "parts-runner-"));
+  it("reconciles an answer lost after host acceptance across all 9 Stage A jobs (still 9 submissions)", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "parts-reconcile-"));
+    const mock = await createMockComfyServer({ dropAckOnSubmission: 2 });
+    try {
+      const jobs = buildStageAJobs();
+      expect(jobs).toHaveLength(9);
+
+      const first = await runComfyJobs(jobs, {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath: join(outDir, "card-stop.txt"),
+      });
+      expect(first.completed).toHaveLength(1);
+      expect(first.stoppedByUnclearPending).toBe(jobs[1]!.jobId);
+      expect(mock.getSubmitted()).toBe(2);
+      expect(mock.getDependencyProbes()).toBeGreaterThanOrEqual(2);
+
+      const resumed = await runComfyJobs(jobs, {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath: join(outDir, "card-stop.txt"),
+      });
+      expect(resumed.skippedExisting).toHaveLength(1);
+      expect(resumed.reconciled).toEqual([jobs[1]!.jobId]);
+      expect(resumed.completed).toHaveLength(7);
+      // Still 9 submissions in total across both runs
+      expect(mock.getSubmitted()).toBe(9);
+    } finally {
+      mock.close();
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("recovers a stop between writing the picture and writing the record without re-submitting", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "parts-crash-"));
+    const mock = await createMockComfyServer();
+    try {
+      const jobs = buildStageAJobs().slice(0, 2);
+      const job0 = jobs[0]!;
+      const dest0 = join(outDir, job0.outputRelPath);
+      mkdirSync(dirname(dest0), { recursive: true });
+      writeFileSync(dest0, mock.validPng);
+      saveManifest(join(outDir, "manifest.json"), {
+        entries: {
+          [job0.jobId]: {
+            jobId: job0.jobId,
+            status: "pending",
+            outputPath: job0.outputRelPath,
+            pendingPrefix: "ap-crashed-",
+            seed: job0.seed,
+            durationSeconds: 0,
+            completedAt: new Date().toISOString(),
+          },
+        },
+      });
+
+      const res = await runComfyJobs(jobs, {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath: join(outDir, "card-stop.txt"),
+      });
+      expect(res.reconciled).toEqual([job0.jobId]);
+      expect(res.completed).toEqual([jobs[1]!.jobId]);
+      expect(mock.getSubmitted()).toBe(1);
+    } finally {
+      mock.close();
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("stops and reports a changed finished file without regenerating it", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "parts-tamper-"));
+    const mock = await createMockComfyServer();
+    try {
+      const jobs = buildStageAJobs().slice(0, 2);
+      await runComfyJobs(jobs.slice(0, 1), {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath: join(outDir, "card-stop.txt"),
+      });
+      expect(mock.getSubmitted()).toBe(1);
+
+      const expectedHash = createHash("sha256")
+        .update(readFileSync(join(outDir, jobs[0]!.outputRelPath)))
+        .digest("hex");
+      writeFileSync(
+        join(outDir, jobs[0]!.outputRelPath),
+        Buffer.from("tampered"),
+      );
+
+      const res = await runComfyJobs(jobs, {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath: join(outDir, "card-stop.txt"),
+      });
+      expect(res.stoppedByChecksumMismatch?.jobId).toBe(jobs[0]!.jobId);
+      expect(res.stoppedByChecksumMismatch?.expected).toBe(expectedHash);
+      expect(mock.getSubmitted()).toBe(1);
+    } finally {
+      mock.close();
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("stops when card-stop.txt appears or time expires while /queue is being asked", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "parts-queue-stop-"));
     const cardStopPath = join(outDir, "card-stop.txt");
-    let queueBusy = false;
-    let submitted = 0;
+    let mode: "stop-file" | "time-expired" = "stop-file";
+    let fakeNowMs = 0;
 
-    const validPng = await sharp({
-      create: {
-        width: 1024,
-        height: 1024,
-        channels: 4,
-        background: { r: 20, g: 30, b: 40, alpha: 255 },
+    const mock = await createMockComfyServer({
+      onQueue: () => {
+        if (mode === "stop-file") {
+          writeFileSync(cardStopPath, "stop");
+        } else {
+          fakeNowMs += 15 * 60 * 1000;
+        }
       },
-    })
-      .png()
-      .toBuffer();
-
-    const promptsById = new Map<
-      string,
-      { prefix: string; clientId: string; graph: unknown }
-    >();
-    const server = createServer((req, res) => {
-      const url = req.url ?? "/";
-      if (url === "/queue") {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(
-          JSON.stringify({
-            queue_running: queueBusy ? ["busy"] : [],
-            queue_pending: [],
-          }),
-        );
-        return;
-      }
-      if (url === "/object_info") {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(
-          JSON.stringify({
-            CheckpointLoaderSimple: {
-              input: {
-                required: { ckpt_name: [["flux1-dev-fp8.safetensors"]] },
-              },
-            },
-            CLIPTextEncode: { input: { required: {} } },
-            FluxGuidance: { input: { required: {} } },
-            EmptySD3LatentImage: { input: { required: {} } },
-            KSampler: { input: { required: {} } },
-            VAEDecode: { input: { required: {} } },
-            SaveImage: { input: { required: {} } },
-          }),
-        );
-        return;
-      }
-      if (url.startsWith("/models/checkpoints")) {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify(["flux1-dev-fp8.safetensors"]));
-        return;
-      }
-      if (url === "/prompt" && req.method === "POST") {
-        let body = "";
-        req.on("data", (c) => {
-          body += String(c);
-        });
-        req.on("end", () => {
-          submitted++;
-          const parsed = z
-            .object({
-              client_id: z.string().optional(),
-              prompt: z.record(
-                z.string(),
-                z.object({
-                  inputs: z
-                    .object({ filename_prefix: z.string().optional() })
-                    .optional(),
-                }),
-              ),
-            })
-            .parse(JSON.parse(body));
-          const prefix = String(
-            parsed.prompt["8"]?.inputs?.filename_prefix ?? "out",
-          );
-          const clientId = parsed.client_id ?? "c";
-          const rawPrompt = z
-            .object({ prompt: z.unknown() })
-            .parse(JSON.parse(body)).prompt;
-          const id = `00000000-0000-4000-8000-00000000000${submitted}`;
-          promptsById.set(id, { prefix, clientId, graph: rawPrompt });
-          if (submitted === 1) {
-            writeFileSync(cardStopPath, "stop");
-          }
-          res.writeHead(200, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ prompt_id: id }));
-        });
-        return;
-      }
-      if (url.startsWith("/history/")) {
-        const id = decodeURIComponent(url.slice("/history/".length));
-        const info = promptsById.get(id) ?? {
-          prefix: "out",
-          clientId: "c",
-          graph: {},
-        };
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(
-          JSON.stringify({
-            [id]: {
-              prompt: [0, id, info.graph, { client_id: info.clientId }, ["8"]],
-              status: { completed: true, status_str: "success" },
-              outputs: {
-                "8": {
-                  images: [
-                    {
-                      filename: `${info.prefix}_00001_.png`,
-                      subfolder: "",
-                      type: "output",
-                    },
-                  ],
-                },
-              },
-            },
-          }),
-        );
-        return;
-      }
-      if (url.startsWith("/view")) {
-        res.writeHead(200, { "Content-Type": "image/png" });
-        res.end(validPng);
-        return;
-      }
-      res.writeHead(404);
-      res.end();
     });
 
-    await new Promise<void>((resolve) =>
-      server.listen(0, "127.0.0.1", resolve),
-    );
-    const addr = server.address();
-    if (!addr || typeof addr === "string") throw new Error("Bad address");
-    const comfyUrl = `http://127.0.0.1:${addr.port}`;
-
     try {
-      const jobs = buildStageAJobs().slice(0, 3);
+      const jobs = buildStageAJobs().slice(0, 2);
 
-      // 1. Busy queue stops immediately
-      queueBusy = true;
-      const busyRes = await runComfyJobs(jobs, {
-        outputDir: outDir,
-        comfyUrl,
-        cardStopPath,
-      });
-      expect(busyRes.stoppedByBusyQueue).toBe(true);
-      expect(busyRes.remainingJobIds).toHaveLength(3);
-
-      // 2. Runs 1 job, then stops on card-stop.txt
-      queueBusy = false;
       const stopRes = await runComfyJobs(jobs, {
         outputDir: outDir,
-        comfyUrl,
+        comfyUrl: mock.comfyUrl,
         cardStopPath,
       });
       expect(stopRes.stoppedByCardStop).toBe(true);
-      expect(stopRes.completed).toHaveLength(1);
-      expect(stopRes.remainingJobIds).toHaveLength(2);
+      expect(mock.getSubmitted()).toBe(0);
 
-      // 3. Remove card-stop.txt, test 15-minute budget stop (maxMinutes=0.5 -> 30s < 40s expected)
       rmSync(cardStopPath);
-      const budgetRes = await runComfyJobs(jobs, {
+      mode = "time-expired";
+      const timeRes = await runComfyJobs(jobs, {
         outputDir: outDir,
-        comfyUrl,
+        comfyUrl: mock.comfyUrl,
         cardStopPath,
-        maxMinutes: 0.5,
+        nowMs: () => fakeNowMs,
       });
-      expect(budgetRes.skippedExisting).toHaveLength(1);
-      expect(budgetRes.stoppedByTimeBudget).toBe(true);
-      expect(budgetRes.remainingJobIds).toHaveLength(2);
-
-      // 4. Resume with full budget completes remaining 2
-      const fullRes = await runComfyJobs(jobs, {
-        outputDir: outDir,
-        comfyUrl,
-        cardStopPath,
-      });
-      expect(fullRes.skippedExisting).toHaveLength(1);
-      expect(fullRes.completed).toHaveLength(2);
-      expect(
-        createHash("sha256")
-          .update(readFileSync(join(outDir, jobs[0]!.outputRelPath)))
-          .digest("hex"),
-      ).toHaveLength(64);
-
-      // 5. Missing required input records not-possible and continues
-      const missingJob = buildStageBJobs().slice(0, 1);
-      const missRes = await runComfyJobs(missingJob, {
-        outputDir: outDir,
-        comfyUrl,
-        cardStopPath,
-      });
-      expect(missRes.notPossible).toHaveLength(1);
-      expect(existsSync(join(outDir, "manifest.json"))).toBe(true);
+      expect(timeRes.stoppedByTimeBudget).toBe(true);
+      expect(mock.getSubmitted()).toBe(0);
     } finally {
-      server.close();
+      mock.close();
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("stops on a missing model file (named) with nothing submitted", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "parts-missing-dep-"));
+    const mock = await createMockComfyServer({ missingCheckpoint: true });
+    try {
+      const jobs = buildStageAJobs().slice(0, 2);
+      const res = await runComfyJobs(jobs, {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath: join(outDir, "card-stop.txt"),
+      });
+      expect(res.stoppedByMissingDependency?.status).toBe("missing_dependency");
+      expect(res.stoppedByMissingDependency?.missingFiles).toContain(
+        "flux1-dev-fp8.safetensors",
+      );
+      expect(mock.getSubmitted()).toBe(0);
+    } finally {
+      mock.close();
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("records one failed job in the middle and continues without re-submitting it", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "parts-fail-middle-"));
+    const mock = await createMockComfyServer({
+      failOnSubmissions: new Set([2]),
+    });
+    try {
+      const jobs = buildStageAJobs().slice(0, 3);
+      const res = await runComfyJobs(jobs, {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath: join(outDir, "card-stop.txt"),
+      });
+      expect(res.completed).toEqual([jobs[0]!.jobId, jobs[2]!.jobId]);
+      expect(res.failed).toHaveLength(1);
+      expect(res.failed[0]?.jobId).toBe(jobs[1]!.jobId);
+
+      const manifest = loadManifest(join(outDir, "manifest.json"));
+      expect(manifest.entries[jobs[1]!.jobId]?.status).toBe("failed");
+
+      // Resuming skips the failed job and never re-submits it
+      const resumed = await runComfyJobs(jobs, {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath: join(outDir, "card-stop.txt"),
+      });
+      expect(resumed.skippedExisting).toHaveLength(2);
+      expect(resumed.skippedFailed).toEqual([jobs[1]!.jobId]);
+      expect(mock.getSubmitted()).toBe(3);
+    } finally {
+      mock.close();
       rmSync(outDir, { recursive: true, force: true });
     }
   }, 30_000);

@@ -1,15 +1,18 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import {
+  backgroundRemovalSegmentRequirements,
   createImageHost,
   defineImageHostJob,
+  ImageHostError,
   type ImageHostGraph,
   type ImageHostJob,
   type ImageHostOptions,
@@ -29,6 +32,7 @@ export const DEFAULT_CARD_STOP_PATH =
 export const DEFAULT_EVIDENCE_ROOT = "C:\\code\\animatica-trial\\evidence";
 export const DEFAULT_COMFY_URL = "http://127.0.0.1:8188";
 export const DEFAULT_PIECE_MINUTES = 15;
+export const DEFAULT_QUEUE_TIMEOUT_MS = 5000;
 
 export type CopiedPictureRecord = {
   characterId: string;
@@ -39,12 +43,14 @@ export type CopiedPictureRecord = {
 
 export type RunnerManifestEntry = {
   jobId: string;
-  status: "completed" | "not-possible";
+  status: "pending" | "completed" | "failed" | "not-possible";
   outputPath: string;
   sha256?: string | undefined;
+  pendingPrefix?: string | undefined;
   seed: number;
   durationSeconds: number;
   reason?: string | undefined;
+  retryReason?: string | undefined;
   completedAt: string;
 };
 
@@ -54,12 +60,33 @@ export type RunnerManifest = {
 
 export type RunnerResult = {
   completed: string[];
+  reconciled: string[];
   skippedExisting: string[];
+  skippedFailed: string[];
+  failed: Array<{ jobId: string; reason: string }>;
   notPossible: Array<{ jobId: string; reason: string }>;
   remainingJobIds: string[];
   stoppedByCardStop: boolean;
   stoppedByBusyQueue: boolean;
   stoppedByTimeBudget: boolean;
+  stoppedByUnclearPending?: string | undefined;
+  stoppedByChecksumMismatch?:
+    | {
+        jobId: string;
+        path: string;
+        expected: string;
+        actual: string | null;
+      }
+    | undefined;
+  stoppedByMissingDependency?:
+    | {
+        jobId: string;
+        status: string;
+        missingFiles: readonly string[];
+      }
+    | undefined;
+  stoppedByConsecutiveFailures: boolean;
+  stoppedByHostUnavailable: boolean;
   elapsedSeconds: number;
 };
 
@@ -112,12 +139,16 @@ const ManifestSchema = z.object({
     z.string(),
     z.object({
       jobId: z.string(),
-      status: z.enum(["completed", "not-possible"]).default("completed"),
+      status: z
+        .enum(["pending", "completed", "failed", "not-possible"])
+        .default("completed"),
       outputPath: z.string(),
       sha256: z.string().optional(),
+      pendingPrefix: z.string().optional(),
       seed: z.number(),
       durationSeconds: z.number().default(0),
       reason: z.string().optional(),
+      retryReason: z.string().optional(),
       completedAt: z.string(),
     }),
   ),
@@ -129,12 +160,31 @@ export function loadManifest(manifestPath: string): RunnerManifest {
   return ManifestSchema.parse(parsed);
 }
 
+/**
+ * Persist manifest atomically via temp file + rename.
+ */
 export function saveManifest(
   manifestPath: string,
   manifest: RunnerManifest,
 ): void {
   mkdirSync(dirname(manifestPath), { recursive: true });
-  writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+  const tmpPath = `${manifestPath}.tmp`;
+  writeFileSync(tmpPath, JSON.stringify(manifest, null, 2));
+  renameSync(tmpPath, manifestPath);
+}
+
+const AcceptedSchema = z.record(z.string(), z.string());
+
+/**
+ * Load `accepted.json` from `outputDir` if present (maps characterId -> relative image path).
+ */
+export function loadAcceptedFinished(
+  outputDir: string,
+): Record<string, string> {
+  const acceptedPath = join(outputDir, "accepted.json");
+  if (!existsSync(acceptedPath)) return {};
+  const parsed: unknown = JSON.parse(readFileSync(acceptedPath, "utf8"));
+  return AcceptedSchema.parse(parsed);
 }
 
 const QueueSchema = z.object({
@@ -145,8 +195,11 @@ const QueueSchema = z.object({
 export async function isComfyQueueEmpty(
   comfyUrl = DEFAULT_COMFY_URL,
   fetchFn: typeof fetch = fetch,
+  timeoutMs = DEFAULT_QUEUE_TIMEOUT_MS,
 ): Promise<boolean> {
-  const res = await fetchFn(`${comfyUrl}/queue`);
+  const res = await fetchFn(`${comfyUrl}/queue`, {
+    signal: AbortSignal.timeout(Math.max(1, timeoutMs)),
+  });
   if (!res.ok) {
     throw new Error(`ComfyUI /queue failed: ${res.status} ${res.statusText}`);
   }
@@ -382,16 +435,15 @@ export function buildBiRefNetOutlineGraph(params: {
   };
 }
 
-const SAFE_JOB_PREFIX = "animatica-parts";
-
 async function defineHostJobForSpec(
   job: StageAJobSpec | StageBJobSpec,
   outputDir: string,
+  jobPrefix: string,
 ): Promise<ImageHostJob> {
   const maxFileBytes = 16 * 1024 * 1024;
   if (job.stage === "A") {
     return defineImageHostJob({
-      prefix: SAFE_JOB_PREFIX,
+      prefix: jobPrefix,
       requirements: {
         nodes: [
           "CheckpointLoaderSimple",
@@ -421,15 +473,20 @@ async function defineHostJobForSpec(
 
   if (job.kind === "outline" || job.kind === "nohead-outline") {
     return defineImageHostJob({
-      prefix: SAFE_JOB_PREFIX,
+      prefix: jobPrefix,
       requirements: {
-        nodes: ["LoadImage", "BiRefNetRMBG", "MaskToImage", "SaveImage"],
-        modelFiles: [
-          {
-            folder: "RMBG",
-            file: "BiRefNet/BiRefNet-general.safetensors",
-          },
+        nodes: [
+          "LoadImage",
+          ...backgroundRemovalSegmentRequirements.nodes,
+          "MaskToImage",
+          "SaveImage",
         ],
+        ...(backgroundRemovalSegmentRequirements.menuChecks
+          ? { menuChecks: [...backgroundRemovalSegmentRequirements.menuChecks] }
+          : {}),
+        ...(backgroundRemovalSegmentRequirements.modelFiles
+          ? { modelFiles: [...backgroundRemovalSegmentRequirements.modelFiles] }
+          : {}),
       },
       output: {
         node: "8",
@@ -449,7 +506,7 @@ async function defineHostJobForSpec(
 
   if (job.kind === "find-head" || job.kind === "find-tail") {
     return defineImageHostJob({
-      prefix: SAFE_JOB_PREFIX,
+      prefix: jobPrefix,
       requirements: {
         nodes: [
           "CheckpointLoaderSimple",
@@ -516,9 +573,8 @@ async function defineHostJobForSpec(
     });
   }
 
-  // Kontext edit jobs: cutting-pose, nohead, headonly, changed-color, changed-pose
   return defineImageHostJob({
-    prefix: SAFE_JOB_PREFIX,
+    prefix: jobPrefix,
     requirements: {
       nodes: [
         "CheckpointLoaderSimple",
@@ -561,20 +617,136 @@ async function defineHostJobForSpec(
   });
 }
 
+const HistoryEntrySchema = z.object({
+  prompt: z.tuple([
+    z.number(),
+    z.string(),
+    z.record(
+      z.string(),
+      z.object({
+        class_type: z.string(),
+        inputs: z.record(z.string(), z.unknown()),
+      }),
+    ),
+    z.unknown(),
+    z.array(z.string()),
+  ]),
+  status: z.object({
+    completed: z.boolean(),
+    status_str: z.string(),
+  }),
+  outputs: z.record(
+    z.string(),
+    z.object({
+      images: z
+        .array(
+          z.object({
+            filename: z.string(),
+            subfolder: z.string().optional(),
+            type: z.string().optional(),
+          }),
+        )
+        .optional(),
+    }),
+  ),
+});
+
+async function reconcilePendingJob(params: {
+  job: StageAJobSpec | StageBJobSpec;
+  pendingPrefix: string;
+  destPath: string;
+  comfyUrl: string;
+  fetchFn: typeof fetch;
+  timeoutMs: number;
+}): Promise<
+  | { status: "recovered-disk" }
+  | { status: "recovered-host"; bytes: Buffer }
+  | { status: "failed-host"; reason: string }
+  | { status: "unclear" }
+> {
+  if (existsSync(params.destPath)) {
+    try {
+      const meta = await sharp(params.destPath).metadata();
+      if (meta.width && meta.height) {
+        return { status: "recovered-disk" };
+      }
+    } catch {
+      // Partial or unreadable file on disk; fall through to /history check
+    }
+  }
+
+  try {
+    const res = await params.fetchFn(`${params.comfyUrl}/history`, {
+      signal: AbortSignal.timeout(params.timeoutMs),
+    });
+    if (!res.ok) return { status: "unclear" };
+    const raw: unknown = await res.json();
+    const historyMap = z.record(z.string(), HistoryEntrySchema).safeParse(raw);
+    if (!historyMap.success) return { status: "unclear" };
+
+    for (const entry of Object.values(historyMap.data)) {
+      const graph = entry.prompt[2];
+      const hasPrefix = Object.values(graph).some(
+        (node) =>
+          node.class_type === "SaveImage" &&
+          typeof node.inputs["filename_prefix"] === "string" &&
+          node.inputs["filename_prefix"].startsWith(params.pendingPrefix),
+      );
+      if (!hasPrefix) continue;
+
+      if (entry.status.status_str === "error") {
+        return {
+          status: "failed-host",
+          reason: "Reconciled failed job from ComfyUI history",
+        };
+      }
+      if (entry.status.completed && entry.status.status_str === "success") {
+        for (const out of Object.values(entry.outputs)) {
+          const img = out.images?.[0];
+          if (!img) continue;
+          const qs = new URLSearchParams({
+            type: img.type ?? "output",
+            subfolder: img.subfolder ?? "",
+            filename: img.filename,
+          });
+          const viewRes = await params.fetchFn(
+            `${params.comfyUrl}/view?${qs.toString()}`,
+            { signal: AbortSignal.timeout(params.timeoutMs) },
+          );
+          if (!viewRes.ok) return { status: "unclear" };
+          return {
+            status: "recovered-host",
+            bytes: Buffer.from(await viewRes.arrayBuffer()),
+          };
+        }
+      }
+      return { status: "unclear" };
+    }
+    return { status: "unclear" };
+  } catch {
+    return { status: "unclear" };
+  }
+}
+
 export type RunJobsOptions = {
   outputDir: string;
   comfyUrl?: string;
   cardStopPath?: string;
   manifestPath?: string;
   maxMinutes?: number;
+  queueTimeoutMs?: number;
   nowMs?: () => number;
+  fetchFn?: typeof fetch;
   hostOptions?: ImageHostOptions;
 };
 
 /**
  * Run Stage A or Stage B jobs sequentially using `@slotbench/image-host`.
- * Checks `card-stop.txt`, empty ComfyUI `/queue`, 15-minute piece budget, and
- * required inputs before each job. Records card duration in `manifest.json`.
+ * - Persists atomic `pending` before submission and reconciles unclear stops without re-submitting.
+ * - Never regenerates a `completed` picture whose checksum differs.
+ * - Calls `host.checkDependencies` before submission and stops on missing dependencies.
+ * - Bounds `/queue` and rechecks `card-stop.txt` and remaining time immediately before dispatch.
+ * - Records failed jobs with their reason and continues; stops after 3 consecutive failures or host unavailability.
  */
 export async function runComfyJobs(
   jobs: readonly (StageAJobSpec | StageBJobSpec)[],
@@ -589,16 +761,41 @@ export async function runComfyJobs(
       DEFAULT_PIECE_MINUTES,
       options.maxMinutes ?? DEFAULT_PIECE_MINUTES,
     ) * 60;
+  const queueTimeoutMs = options.queueTimeoutMs ?? DEFAULT_QUEUE_TIMEOUT_MS;
   const nowMs = options.nowMs ?? (() => Date.now());
-  const fetchFn = fetch;
+  const fetchFn = options.fetchFn ?? fetch;
 
   const host = createImageHost(comfyUrl, options.hostOptions);
 
   const manifest = loadManifest(manifestPath);
   const completed: string[] = [];
+  const reconciled: string[] = [];
   const skippedExisting: string[] = [];
+  const skippedFailed: string[] = [];
+  const failed: Array<{ jobId: string; reason: string }> = [];
   const notPossible: Array<{ jobId: string; reason: string }> = [];
   const pieceStartMs = nowMs();
+  let consecutiveFailures = 0;
+
+  const makeStopResult = (
+    idx: number,
+    overrides: Partial<RunnerResult>,
+  ): RunnerResult => ({
+    completed,
+    reconciled,
+    skippedExisting,
+    skippedFailed,
+    failed,
+    notPossible,
+    remainingJobIds: jobs.slice(idx).map((j) => j.jobId),
+    stoppedByCardStop: false,
+    stoppedByBusyQueue: false,
+    stoppedByTimeBudget: false,
+    stoppedByConsecutiveFailures: false,
+    stoppedByHostUnavailable: false,
+    elapsedSeconds: (nowMs() - pieceStartMs) / 1000,
+    ...overrides,
+  });
 
   for (let idx = 0; idx < jobs.length; idx++) {
     const job = jobs[idx];
@@ -606,14 +803,91 @@ export async function runComfyJobs(
 
     const destPath = join(options.outputDir, job.outputRelPath);
     const existing = manifest.entries[job.jobId];
-    if (
-      existing?.status === "completed" &&
-      existing.sha256 &&
-      existsSync(destPath) &&
-      sha256File(destPath) === existing.sha256
-    ) {
+
+    if (existing?.status === "completed") {
+      if (!existsSync(destPath)) {
+        return makeStopResult(idx, {
+          stoppedByChecksumMismatch: {
+            jobId: job.jobId,
+            path: job.outputRelPath,
+            expected: existing.sha256 ?? "",
+            actual: null,
+          },
+        });
+      }
+      const actualHash = sha256File(destPath);
+      if (existing.sha256 && actualHash !== existing.sha256) {
+        return makeStopResult(idx, {
+          stoppedByChecksumMismatch: {
+            jobId: job.jobId,
+            path: job.outputRelPath,
+            expected: existing.sha256,
+            actual: actualHash,
+          },
+        });
+      }
       skippedExisting.push(job.jobId);
       continue;
+    }
+
+    if (existing?.status === "failed") {
+      skippedFailed.push(job.jobId);
+      continue;
+    }
+
+    if (existing?.status === "pending" && existing.pendingPrefix) {
+      const rec = await reconcilePendingJob({
+        job,
+        pendingPrefix: existing.pendingPrefix,
+        destPath,
+        comfyUrl,
+        fetchFn,
+        timeoutMs: queueTimeoutMs,
+      });
+      if (rec.status === "recovered-disk") {
+        manifest.entries[job.jobId] = {
+          ...existing,
+          status: "completed",
+          sha256: sha256File(destPath),
+          completedAt: new Date(nowMs()).toISOString(),
+        };
+        saveManifest(manifestPath, manifest);
+        reconciled.push(job.jobId);
+        consecutiveFailures = 0;
+        continue;
+      }
+      if (rec.status === "recovered-host") {
+        mkdirSync(dirname(destPath), { recursive: true });
+        writeFileSync(destPath, rec.bytes);
+        manifest.entries[job.jobId] = {
+          ...existing,
+          status: "completed",
+          sha256: sha256File(destPath),
+          completedAt: new Date(nowMs()).toISOString(),
+        };
+        saveManifest(manifestPath, manifest);
+        reconciled.push(job.jobId);
+        consecutiveFailures = 0;
+        continue;
+      }
+      if (rec.status === "failed-host") {
+        manifest.entries[job.jobId] = {
+          ...existing,
+          status: "failed",
+          reason: rec.reason,
+          completedAt: new Date(nowMs()).toISOString(),
+        };
+        saveManifest(manifestPath, manifest);
+        failed.push({ jobId: job.jobId, reason: rec.reason });
+        consecutiveFailures++;
+        if (consecutiveFailures >= 3) {
+          return makeStopResult(idx + 1, {
+            stoppedByConsecutiveFailures: true,
+          });
+        }
+        continue;
+      }
+      return makeStopResult(idx, { stoppedByUnclearPending: job.jobId });
     }
 
     const missingInput = job.requiredInputs.find(
@@ -635,88 +909,150 @@ export async function runComfyJobs(
       continue;
     }
 
+    const attemptPrefix = `ap-${randomUUID().replaceAll("-", "").slice(0, 12)}-`;
+    const hostJob = await defineHostJobForSpec(
+      job,
+      options.outputDir,
+      attemptPrefix,
+    );
+
+    const dep = await host.checkDependencies(
+      hostJob.requirements,
+      AbortSignal.timeout(queueTimeoutMs),
+    );
+    if (dep.status !== "ready") {
+      return makeStopResult(idx, {
+        stoppedByMissingDependency: {
+          jobId: job.jobId,
+          status: dep.status,
+          missingFiles: dep.missingFiles,
+        },
+      });
+    }
+
     if (existsSync(cardStopPath)) {
-      return {
-        completed,
-        skippedExisting,
-        notPossible,
-        remainingJobIds: jobs.slice(idx).map((j) => j.jobId),
-        stoppedByCardStop: true,
-        stoppedByBusyQueue: false,
-        stoppedByTimeBudget: false,
-        elapsedSeconds: (nowMs() - pieceStartMs) / 1000,
-      };
+      return makeStopResult(idx, { stoppedByCardStop: true });
     }
 
-    const elapsedSeconds = (nowMs() - pieceStartMs) / 1000;
-    if (elapsedSeconds + job.expectedSeconds > maxSeconds) {
-      return {
-        completed,
-        skippedExisting,
-        notPossible,
-        remainingJobIds: jobs.slice(idx).map((j) => j.jobId),
-        stoppedByCardStop: false,
-        stoppedByBusyQueue: false,
-        stoppedByTimeBudget: true,
-        elapsedSeconds,
-      };
+    const preQueueElapsed = (nowMs() - pieceStartMs) / 1000;
+    if (preQueueElapsed + job.expectedSeconds > maxSeconds) {
+      return makeStopResult(idx, { stoppedByTimeBudget: true });
     }
 
-    const empty = await isComfyQueueEmpty(comfyUrl, fetchFn);
-    if (!empty) {
-      return {
-        completed,
-        skippedExisting,
-        notPossible,
-        remainingJobIds: jobs.slice(idx).map((j) => j.jobId),
-        stoppedByCardStop: false,
-        stoppedByBusyQueue: true,
-        stoppedByTimeBudget: false,
-        elapsedSeconds: (nowMs() - pieceStartMs) / 1000,
-      };
+    const remainingMs = Math.max(1, (maxSeconds - preQueueElapsed) * 1000);
+    let queueEmpty: boolean;
+    try {
+      queueEmpty = await isComfyQueueEmpty(
+        comfyUrl,
+        fetchFn,
+        Math.min(queueTimeoutMs, remainingMs),
+      );
+    } catch {
+      const postErrElapsed = (nowMs() - pieceStartMs) / 1000;
+      if (postErrElapsed + job.expectedSeconds > maxSeconds) {
+        return makeStopResult(idx, { stoppedByTimeBudget: true });
+      }
+      return makeStopResult(idx, { stoppedByHostUnavailable: true });
     }
 
-    const hostJob = await defineHostJobForSpec(job, options.outputDir);
-    const jobStartMs = nowMs();
-    const res = await host.run(hostJob, new AbortController().signal);
-    const durationSeconds = Number(((nowMs() - jobStartMs) / 1000).toFixed(2));
-
-    const pic = res.pictures[0];
-    if (!pic) {
-      throw new Error(`Job ${job.jobId} returned no pictures`);
+    // Recheck stop file and remaining budget immediately after /queue returns
+    if (existsSync(cardStopPath)) {
+      return makeStopResult(idx, { stoppedByCardStop: true });
+    }
+    const postQueueElapsed = (nowMs() - pieceStartMs) / 1000;
+    if (postQueueElapsed + job.expectedSeconds > maxSeconds) {
+      return makeStopResult(idx, { stoppedByTimeBudget: true });
+    }
+    if (!queueEmpty) {
+      return makeStopResult(idx, { stoppedByBusyQueue: true });
     }
 
-    mkdirSync(dirname(destPath), { recursive: true });
-    writeFileSync(destPath, pic.bytes);
-
+    const retryReason = job.stage === "A" ? job.retryReason : undefined;
     manifest.entries[job.jobId] = {
       jobId: job.jobId,
-      status: "completed",
+      status: "pending",
       outputPath: job.outputRelPath,
-      sha256: sha256File(destPath),
+      pendingPrefix: attemptPrefix,
       seed: job.seed,
-      durationSeconds,
+      durationSeconds: 0,
+      ...(retryReason ? { retryReason } : {}),
       completedAt: new Date(nowMs()).toISOString(),
     };
     saveManifest(manifestPath, manifest);
-    completed.push(job.jobId);
+
+    const jobStartMs = nowMs();
+    try {
+      const res = await host.run(hostJob, new AbortController().signal);
+      const durationSeconds = Number(
+        ((nowMs() - jobStartMs) / 1000).toFixed(2),
+      );
+      const pic = res.pictures[0];
+      if (!pic) {
+        throw new ImageHostError(
+          "failed",
+          `Job ${job.jobId} returned no pictures`,
+        );
+      }
+
+      mkdirSync(dirname(destPath), { recursive: true });
+      writeFileSync(destPath, pic.bytes);
+
+      manifest.entries[job.jobId] = {
+        jobId: job.jobId,
+        status: "completed",
+        outputPath: job.outputRelPath,
+        sha256: sha256File(destPath),
+        pendingPrefix: attemptPrefix,
+        seed: job.seed,
+        durationSeconds,
+        ...(retryReason ? { retryReason } : {}),
+        completedAt: new Date(nowMs()).toISOString(),
+      };
+      saveManifest(manifestPath, manifest);
+      completed.push(job.jobId);
+      consecutiveFailures = 0;
+    } catch (err) {
+      const durationSeconds = Number(
+        ((nowMs() - jobStartMs) / 1000).toFixed(2),
+      );
+      if (err instanceof ImageHostError) {
+        if (err.kind === "unavailable") {
+          return makeStopResult(idx, { stoppedByHostUnavailable: true });
+        }
+        if (err.kind === "interrupted") {
+          return makeStopResult(idx, { stoppedByUnclearPending: job.jobId });
+        }
+        const reason = err.message;
+        manifest.entries[job.jobId] = {
+          jobId: job.jobId,
+          status: "failed",
+          outputPath: job.outputRelPath,
+          seed: job.seed,
+          durationSeconds,
+          reason,
+          completedAt: new Date(nowMs()).toISOString(),
+        };
+        saveManifest(manifestPath, manifest);
+        failed.push({ jobId: job.jobId, reason });
+        consecutiveFailures++;
+        if (consecutiveFailures >= 3) {
+          return makeStopResult(idx + 1, {
+            stoppedByConsecutiveFailures: true,
+          });
+        }
+        continue;
+      }
+      throw err;
+    }
   }
 
-  return {
-    completed,
-    skippedExisting,
-    notPossible,
-    remainingJobIds: [],
-    stoppedByCardStop: false,
-    stoppedByBusyQueue: false,
-    stoppedByTimeBudget: false,
-    elapsedSeconds: (nowMs() - pieceStartMs) / 1000,
-  };
+  return makeStopResult(jobs.length, {});
 }
 
 export function getDefaultStageAJobs(options?: {
   characterId?: string;
   retryIndex?: number;
+  retryReason?: string;
 }): StageAJobSpec[] {
   return buildStageAJobs(options);
 }

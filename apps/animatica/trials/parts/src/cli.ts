@@ -8,6 +8,7 @@ import {
   DEFAULT_EVIDENCE_ROOT,
   DEFAULT_PIECE_MINUTES,
   getDefaultStageAJobs,
+  loadAcceptedFinished,
   runComfyJobs,
 } from "./runner.js";
 import { verifyFrozenCharacters } from "./verify-frozen.js";
@@ -36,10 +37,12 @@ async function main(args: string[]): Promise<void> {
   if (cmd === "run-stage-a") {
     const characterId = args[2];
     const retryIndex = args[3] ? Number(args[3]) : 0;
+    const retryReason = args.slice(4).join(" ").trim() || undefined;
     copyFirstThreeFinishedPictures(outDir, DEFAULT_EVIDENCE_ROOT);
     const jobs = getDefaultStageAJobs({
       ...(characterId ? { characterId } : {}),
       retryIndex,
+      ...(retryReason ? { retryReason } : {}),
     });
     const res = await runComfyJobs(jobs, {
       outputDir: outDir,
@@ -52,7 +55,8 @@ async function main(args: string[]): Promise<void> {
   }
 
   if (cmd === "run-stage-b") {
-    const jobs = buildStageBJobs();
+    const accepted = loadAcceptedFinished(outDir);
+    const jobs = buildStageBJobs(accepted);
     const res = await runComfyJobs(jobs, {
       outputDir: outDir,
       comfyUrl: DEFAULT_COMFY_URL,

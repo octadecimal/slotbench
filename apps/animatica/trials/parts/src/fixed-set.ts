@@ -324,6 +324,7 @@ export type StageAJobSpec = {
   width: 1024;
   height: 1024;
   expectedSeconds: number;
+  retryReason?: string;
 };
 
 export type StageBJobKind =
@@ -353,19 +354,50 @@ export type StageBJobSpec = {
 
 /**
  * Stage A generates the 9 new finished pictures (characters 4..12).
- * Point 21: `retryIndex` applies to ONE named character (`characterId`), never to all nine,
- * and keeps the first finished picture on disk as `finished.png`.
+ * Decision 4 / Finding 4: `retryIndex` may only be 0 or 1. When `retryIndex === 1`,
+ * it applies to ONE named new character, requires `reason` (at least 3 words),
+ * requires the first try (`stage-a/<id>/finished.png`) to be in `requiredInputs`,
+ * and writes `finished-retry-1.png` so `finished.png` stays on disk.
  */
 export function buildStageAJobs(options?: {
   characterId?: string;
   retryIndex?: number;
+  retryReason?: string;
 }): StageAJobSpec[] {
   const retryIndex = options?.retryIndex ?? 0;
   const targetId = options?.characterId;
-  if (retryIndex > 0 && !targetId) {
+
+  if (!Number.isInteger(retryIndex) || retryIndex < 0 || retryIndex > 1) {
     throw new Error(
-      "retryIndex > 0 requires a specific characterId so other characters are not re-run",
+      `Invalid retryIndex ${String(retryIndex)}: expected 0 or 1`,
     );
+  }
+
+  if (targetId !== undefined) {
+    const found = TWELVE_CHARACTERS.find((c) => c.id === targetId);
+    if (!found) {
+      throw new Error(`Unknown characterId: "${targetId}"`);
+    }
+    if (found.existingFinished || !found.stageAPrompt) {
+      throw new Error(
+        `Character "${targetId}" uses an existing picture and cannot be generated in Stage A`,
+      );
+    }
+  }
+
+  if (retryIndex === 1) {
+    if (!targetId) {
+      throw new Error(
+        "retryIndex 1 requires a specific characterId so other characters are not re-run",
+      );
+    }
+    const reason = options?.retryReason?.trim() ?? "";
+    const wordCount = reason ? reason.split(/\s+/).length : 0;
+    if (wordCount < 3) {
+      throw new Error(
+        "retryIndex 1 requires a retryReason of at least 3 words",
+      );
+    }
   }
 
   const jobs: StageAJobSpec[] = [];
@@ -373,24 +405,24 @@ export function buildStageAJobs(options?: {
     if (ch.existingFinished || !ch.stageAPrompt) continue;
     if (targetId && ch.id !== targetId) continue;
     const outputRelPath =
-      retryIndex > 0
-        ? `stage-a/${ch.id}/finished-retry-${retryIndex}.png`
+      retryIndex === 1
+        ? `stage-a/${ch.id}/finished-retry-1.png`
         : `stage-a/${ch.id}/finished.png`;
     jobs.push({
-      jobId:
-        retryIndex > 0
-          ? `stage-a-${ch.id}-retry-${retryIndex}`
-          : `stage-a-${ch.id}`,
+      jobId: retryIndex === 1 ? `stage-a-${ch.id}-retry-1` : `stage-a-${ch.id}`,
       stage: "A",
       kind: "finished",
       character: ch,
       seed: ch.baseSeed + retryIndex * ch.retrySeedStep,
       prompt: ch.stageAPrompt,
-      requiredInputs: [],
+      requiredInputs: retryIndex === 1 ? [`stage-a/${ch.id}/finished.png`] : [],
       outputRelPath,
       width: 1024,
       height: 1024,
       expectedSeconds: 40,
+      ...(retryIndex === 1 && options?.retryReason
+        ? { retryReason: options.retryReason.trim() }
+        : {}),
     });
   }
   return jobs;
@@ -404,11 +436,14 @@ export function buildStageAJobs(options?: {
  * - For each of the 24 cutting poses: outline, find-head, nohead-1, nohead-1-outline,
  *   headonly-1, optional find-tail (when hasTail), and Slice 9 find-parts.
  */
-export function buildStageBJobs(): StageBJobSpec[] {
+export function buildStageBJobs(
+  acceptedFinished?: Readonly<Record<string, string>>,
+): StageBJobSpec[] {
   const jobs: StageBJobSpec[] = [];
 
   for (const ch of TWELVE_CHARACTERS) {
-    const finishedPath = `stage-a/${ch.id}/finished.png`;
+    const finishedPath =
+      acceptedFinished?.[ch.id] ?? `stage-a/${ch.id}/finished.png`;
 
     jobs.push({
       jobId: `stage-b-${ch.id}-finished-outline`,
