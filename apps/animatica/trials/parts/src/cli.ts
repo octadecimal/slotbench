@@ -1,14 +1,15 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  buildAllMarksTargets,
   buildChangedPicturesJobs,
   buildCuttingPicturesJobs,
+  buildJointsJobs,
   buildPartsExtractionJobs,
-  TWELVE_CHARACTERS,
 } from "./fixed-set.js";
-import { placeJointsByModel } from "./joints.js";
-import { checkHandMarks } from "./marks.js";
+import { DEFAULT_LLAMA_URL } from "./joints.js";
+import { readAndVerifyMarksFile } from "./marks.js";
 import {
   copyFirstThreeFinishedPictures,
   DEFAULT_CARD_STOP_PATH,
@@ -18,189 +19,300 @@ import {
   DEFAULT_PIECE_MINUTES,
   getDefaultStageAJobs,
   loadAcceptedFinished,
-  runComfyJobs,
+  loadManifest,
+  runCardJobs,
+  type RunCardJobsOptions,
+  type RunnerResult,
 } from "./runner.js";
 import { verifyFrozenCharacters } from "./verify-frozen.js";
 
 const DEFAULT_DESKTOP_OUT_DIR = "C:\\code\\animatica-parts-trial";
 
-async function main(args: string[]): Promise<void> {
-  const resetConsecutiveFailures = args.includes("--reset-failures");
-  const cleanArgs = args.filter((a) => a !== "--reset-failures");
-  const cmd = cleanArgs[0];
-  const outDir = cleanArgs[1] ?? DEFAULT_DESKTOP_OUT_DIR;
+export type CliOverrides = {
+  comfyUrl?: string;
+  llamaUrl?: string;
+  cardStopPath?: string;
+  gpuTurnDir?: string | undefined;
+  maxMinutes?: number;
+  editOutputSize?: number;
+  nowMs?: () => number;
+  fetchFn?: typeof fetch;
+  evidenceRoot?: string;
+  silent?: boolean;
+};
+
+export type CliRunOutcome = {
+  exitCode: number;
+  output: unknown;
+};
+
+function parseCliFlags(args: readonly string[]): {
+  positional: string[];
+  resetConsecutiveFailures: boolean;
+  comfyUrl?: string;
+  llamaUrl?: string;
+  cardStopPath?: string;
+  gpuTurnDir?: string;
+  noGpuTurn: boolean;
+  maxMinutes?: number;
+  characterId?: string;
+  marksScope?: "all" | "cutting" | "changed" | "finished";
+} {
+  const positional: string[] = [];
+  let resetConsecutiveFailures = false;
+  let comfyUrl: string | undefined;
+  let llamaUrl: string | undefined;
+  let cardStopPath: string | undefined;
+  let gpuTurnDir: string | undefined;
+  let noGpuTurn = false;
+  let maxMinutes: number | undefined;
+  let characterId: string | undefined;
+  let marksScope: "all" | "cutting" | "changed" | "finished" | undefined;
+
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a === "--reset-failures") {
+      resetConsecutiveFailures = true;
+    } else if (a === "--no-gpu-turn") {
+      noGpuTurn = true;
+    } else if (a === "--comfy-url" && args[i + 1]) {
+      comfyUrl = args[++i];
+    } else if (a === "--llama-url" && args[i + 1]) {
+      llamaUrl = args[++i];
+    } else if (a === "--card-stop" && args[i + 1]) {
+      cardStopPath = args[++i];
+    } else if (a === "--gpu-turn-dir" && args[i + 1]) {
+      gpuTurnDir = args[++i];
+    } else if (a === "--max-minutes" && args[i + 1]) {
+      maxMinutes = Number(args[++i]);
+    } else if (a === "--character" && args[i + 1]) {
+      characterId = args[++i];
+    } else if (a === "--scope" && args[i + 1]) {
+      const s = args[++i];
+      if (
+        s === "all" ||
+        s === "cutting" ||
+        s === "changed" ||
+        s === "finished"
+      ) {
+        marksScope = s;
+      }
+    } else {
+      positional.push(a);
+    }
+  }
+
+  return {
+    positional,
+    resetConsecutiveFailures,
+    ...(comfyUrl ? { comfyUrl } : {}),
+    ...(llamaUrl ? { llamaUrl } : {}),
+    ...(cardStopPath ? { cardStopPath } : {}),
+    ...(gpuTurnDir ? { gpuTurnDir } : {}),
+    noGpuTurn,
+    ...(maxMinutes !== undefined ? { maxMinutes } : {}),
+    ...(characterId ? { characterId } : {}),
+    ...(marksScope ? { marksScope } : {}),
+  };
+}
+
+function runnerResultExitCode(res: RunnerResult): number {
+  if (
+    res.stoppedByInvalidMarks ||
+    res.stoppedByMissingDependency ||
+    res.stoppedByChecksumMismatch ||
+    res.stoppedByUnclearPending ||
+    res.stoppedByConsecutiveFailures ||
+    res.stoppedByHostUnavailable ||
+    res.stoppedByActiveLock ||
+    res.stoppedByGpuTurnBusy
+  ) {
+    return 1;
+  }
+  return 0;
+}
+
+export async function runCli(
+  args: readonly string[],
+  overrides: CliOverrides = {},
+): Promise<CliRunOutcome> {
+  const parsed = parseCliFlags(args);
+  const cmd = parsed.positional[0];
+  const outDir = parsed.positional[1] ?? DEFAULT_DESKTOP_OUT_DIR;
+
+  const log = (value: unknown) => {
+    if (!overrides.silent) {
+      console.log(JSON.stringify(value, null, 2));
+    }
+  };
+
+  const makeCardOptions = (): RunCardJobsOptions => {
+    const resolvedGpuTurn = parsed.noGpuTurn
+      ? undefined
+      : "gpuTurnDir" in overrides
+        ? overrides.gpuTurnDir
+        : (parsed.gpuTurnDir ?? DEFAULT_GPU_TURN_DIR);
+    return {
+      outputDir: outDir,
+      comfyUrl: overrides.comfyUrl ?? parsed.comfyUrl ?? DEFAULT_COMFY_URL,
+      llamaUrl: overrides.llamaUrl ?? parsed.llamaUrl ?? DEFAULT_LLAMA_URL,
+      cardStopPath:
+        overrides.cardStopPath ?? parsed.cardStopPath ?? DEFAULT_CARD_STOP_PATH,
+      ...(resolvedGpuTurn ? { gpuTurnDir: resolvedGpuTurn } : {}),
+      maxMinutes:
+        overrides.maxMinutes ?? parsed.maxMinutes ?? DEFAULT_PIECE_MINUTES,
+      resetConsecutiveFailures: parsed.resetConsecutiveFailures,
+      ...(overrides.editOutputSize !== undefined
+        ? { editOutputSize: overrides.editOutputSize }
+        : {}),
+      ...(overrides.nowMs ? { nowMs: overrides.nowMs } : {}),
+      ...(overrides.fetchFn ? { fetchFn: overrides.fetchFn } : {}),
+    };
+  };
 
   if (cmd === "verify-frozen") {
-    const res = await verifyFrozenCharacters(cleanArgs[1]);
-    console.log(JSON.stringify(res, null, 2));
-    return;
+    const res = await verifyFrozenCharacters(parsed.positional[1]);
+    log(res);
+    return { exitCode: 0, output: res };
   }
 
   if (cmd === "copy-first-three") {
     const copied = copyFirstThreeFinishedPictures(
       outDir,
-      DEFAULT_EVIDENCE_ROOT,
+      overrides.evidenceRoot ?? DEFAULT_EVIDENCE_ROOT,
     );
-    console.log(JSON.stringify({ copied }, null, 2));
-    return;
+    const out = { copied };
+    log(out);
+    return { exitCode: 0, output: out };
   }
 
   if (cmd === "run-stage-a") {
-    const characterId = cleanArgs[2];
-    const retryIndex = cleanArgs[3] ? Number(cleanArgs[3]) : 0;
-    const retryReason = cleanArgs.slice(4).join(" ").trim() || undefined;
-    copyFirstThreeFinishedPictures(outDir, DEFAULT_EVIDENCE_ROOT);
+    const characterId = parsed.characterId ?? parsed.positional[2];
+    const retryIndex = parsed.positional[3] ? Number(parsed.positional[3]) : 0;
+    const retryReason =
+      parsed.positional.slice(4).join(" ").trim() || undefined;
+    copyFirstThreeFinishedPictures(
+      outDir,
+      overrides.evidenceRoot ?? DEFAULT_EVIDENCE_ROOT,
+    );
     const jobs = getDefaultStageAJobs({
       ...(characterId ? { characterId } : {}),
       retryIndex,
       ...(retryReason ? { retryReason } : {}),
     });
-    const res = await runComfyJobs(jobs, {
-      outputDir: outDir,
-      comfyUrl: DEFAULT_COMFY_URL,
-      cardStopPath: DEFAULT_CARD_STOP_PATH,
-      gpuTurnDir: DEFAULT_GPU_TURN_DIR,
-      maxMinutes: DEFAULT_PIECE_MINUTES,
-      resetConsecutiveFailures,
-    });
-    console.log(JSON.stringify(res, null, 2));
-    return;
+    const res = await runCardJobs(jobs, makeCardOptions());
+    log(res);
+    return { exitCode: runnerResultExitCode(res), output: res };
   }
 
   if (cmd === "cutting-pictures") {
     const accepted = loadAcceptedFinished(outDir);
-    const res = await runComfyJobs(buildCuttingPicturesJobs(accepted), {
-      outputDir: outDir,
-      comfyUrl: DEFAULT_COMFY_URL,
-      cardStopPath: DEFAULT_CARD_STOP_PATH,
-      gpuTurnDir: DEFAULT_GPU_TURN_DIR,
-      maxMinutes: DEFAULT_PIECE_MINUTES,
-      resetConsecutiveFailures,
-    });
-    console.log(JSON.stringify(res, null, 2));
-    return;
+    const allJobs = buildCuttingPicturesJobs(accepted);
+    const jobs = parsed.characterId
+      ? allJobs.filter((j) => j.character.id === parsed.characterId)
+      : allJobs;
+    const res = await runCardJobs(jobs, makeCardOptions());
+    log(res);
+    return { exitCode: runnerResultExitCode(res), output: res };
   }
 
   if (cmd === "changed-pictures") {
     const accepted = loadAcceptedFinished(outDir);
-    const res = await runComfyJobs(buildChangedPicturesJobs(accepted), {
-      outputDir: outDir,
-      comfyUrl: DEFAULT_COMFY_URL,
-      cardStopPath: DEFAULT_CARD_STOP_PATH,
-      gpuTurnDir: DEFAULT_GPU_TURN_DIR,
-      maxMinutes: DEFAULT_PIECE_MINUTES,
-      resetConsecutiveFailures,
-    });
-    console.log(JSON.stringify(res, null, 2));
-    return;
+    const allJobs = buildChangedPicturesJobs(accepted);
+    const jobs = parsed.characterId
+      ? allJobs.filter((j) => j.character.id === parsed.characterId)
+      : allJobs;
+    const res = await runCardJobs(jobs, makeCardOptions());
+    log(res);
+    return { exitCode: runnerResultExitCode(res), output: res };
   }
 
   if (cmd === "check-marks") {
-    const report: Array<{ path: string; valid: boolean; errors: string[] }> =
-      [];
-    for (const ch of TWELVE_CHARACTERS) {
-      for (const cutIdx of [1, 2] as const) {
-        const marksRel = `stage-b/${ch.id}/cut-${cutIdx}/marks.json`;
-        const marksPath = join(outDir, marksRel);
-        if (!existsSync(marksPath)) {
-          report.push({
-            path: marksRel,
-            valid: false,
-            errors: ["missing marks.json"],
-          });
-          continue;
-        }
-        const raw: unknown = JSON.parse(readFileSync(marksPath, "utf8"));
-        const res = await checkHandMarks(raw, {
-          kind: ch.kind,
-          requireTail: ch.hasTail,
-          requireProp: ch.hasProp,
-          baseDir: outDir,
-        });
-        report.push({ path: marksRel, ...res });
-      }
+    const accepted = loadAcceptedFinished(outDir);
+    const manifest = loadManifest(join(outDir, "manifest.json"));
+    const scope = parsed.marksScope ?? "all";
+    const allTargets = buildAllMarksTargets(accepted, scope);
+    const targets = parsed.characterId
+      ? allTargets.filter((t) => t.expectedCharacterId === parsed.characterId)
+      : allTargets;
+
+    const report: Array<{
+      path: string;
+      characterId: string;
+      mode: "full" | "joints-only";
+      valid: boolean;
+      errors: string[];
+    }> = [];
+
+    for (const target of targets) {
+      const poseEntry = target.poseJobId
+        ? manifest.entries[target.poseJobId]
+        : undefined;
+      const res = await readAndVerifyMarksFile({
+        baseDir: outDir,
+        marksRelPath: target.marksRelPath,
+        expectedCharacterId: target.expectedCharacterId,
+        expectedKind: target.expectedKind,
+        expectedMode: target.expectedMode,
+        expectedImageRelPath: target.expectedImageRelPath,
+        requireTail: target.requireTail,
+        requireProp: target.requireProp,
+        ...(poseEntry?.status === "completed"
+          ? { expectedNotBeforeIso: poseEntry.completedAt }
+          : {}),
+      });
+      report.push({
+        path: res.path,
+        characterId: target.expectedCharacterId,
+        mode: target.expectedMode,
+        valid: res.valid,
+        errors: [...res.errors],
+      });
     }
-    console.log(JSON.stringify(report, null, 2));
-    if (report.some((r) => !r.valid)) process.exitCode = 1;
-    return;
+
+    log(report);
+    const exitCode = report.some((r) => !r.valid) ? 1 : 0;
+    return { exitCode, output: report };
   }
 
   if (cmd === "joints") {
-    const results: Array<{ path: string; ok: boolean; reason?: string }> = [];
-    for (const ch of TWELVE_CHARACTERS) {
-      for (const cutIdx of [1, 2] as const) {
-        const cutDir = `stage-b/${ch.id}/cut-${cutIdx}`;
-        const posePath = join(outDir, cutDir, "pose-1.png");
-        const outPath = join(outDir, cutDir, "slice10-joints.json");
-        if (!existsSync(posePath) || existsSync(outPath)) continue;
-        const bones = [
-          { name: "Body", description: "feet / root" },
-          { name: "Head", description: "neck", parentId: "Body" },
-          { name: "Left arm", description: "left shoulder", parentId: "Body" },
-          {
-            name: "Right arm",
-            description: "right shoulder",
-            parentId: "Body",
-          },
-          ...(ch.hasTail
-            ? [{ name: "Tail", description: "tail root", parentId: "Body" }]
-            : []),
-        ];
-        const placed = await placeJointsByModel({
-          imagePath: posePath,
-          characterName: ch.name,
-          characterKind: ch.kind,
-          bones,
-          outputWidth: 1024,
-          outputHeight: 1024,
-          seed: ch.baseSeed + cutIdx * 100 + 3000,
-          cardStopPath: DEFAULT_CARD_STOP_PATH,
-        });
-        if (placed.ok) {
-          writeFileSync(
-            outPath,
-            JSON.stringify({ joints: placed.joints }, null, 2),
-          );
-        }
-        results.push({
-          path: `${cutDir}/slice10-joints.json`,
-          ok: placed.ok,
-          ...(placed.reason ? { reason: placed.reason } : {}),
-        });
-      }
-    }
-    console.log(JSON.stringify(results, null, 2));
-    return;
+    const allJobs = buildJointsJobs();
+    const jobs = parsed.characterId
+      ? allJobs.filter((j) => j.character.id === parsed.characterId)
+      : allJobs;
+    const res = await runCardJobs(jobs, makeCardOptions());
+    log(res);
+    return { exitCode: runnerResultExitCode(res), output: res };
   }
 
   if (cmd === "parts") {
-    const res = await runComfyJobs(buildPartsExtractionJobs(), {
-      outputDir: outDir,
-      comfyUrl: DEFAULT_COMFY_URL,
-      cardStopPath: DEFAULT_CARD_STOP_PATH,
-      gpuTurnDir: DEFAULT_GPU_TURN_DIR,
-      maxMinutes: DEFAULT_PIECE_MINUTES,
-      resetConsecutiveFailures,
-    });
-    console.log(JSON.stringify(res, null, 2));
-    return;
+    const allJobs = buildPartsExtractionJobs();
+    const jobs = parsed.characterId
+      ? allJobs.filter((j) => j.character.id === parsed.characterId)
+      : allJobs;
+    const res = await runCardJobs(jobs, makeCardOptions());
+    log(res);
+    return { exitCode: runnerResultExitCode(res), output: res };
   }
 
   if (cmd === "evaluate") {
-    console.log(
-      JSON.stringify({
-        status: "ready",
-        outputDir: outDir,
-        note: "Evaluates sealed marks, built parts, Slice 10 joints, refits, and look verdicts per character.",
-      }),
-    );
-    return;
+    const out = {
+      status: "incomplete" as const,
+      outputDir: outDir,
+      directoryExists: existsSync(outDir),
+      reason:
+        "evaluate measurement pipeline is scheduled for Delivery B; refusing to report ready without measuring.",
+    };
+    log(out);
+    return { exitCode: 1, output: out };
   }
 
-  console.error(
-    "Usage: node dist/cli.js <verify-frozen|copy-first-three|run-stage-a|cutting-pictures|changed-pictures|check-marks|joints|parts|evaluate> [outputDir] [--reset-failures]",
-  );
-  process.exitCode = 1;
+  if (!overrides.silent) {
+    console.error(
+      "Usage: node dist/cli.js <verify-frozen|copy-first-three|run-stage-a|cutting-pictures|changed-pictures|check-marks|joints|parts|evaluate> [outputDir] [--reset-failures] [--character <id>] [--scope all|cutting|changed|finished]",
+    );
+  }
+  return { exitCode: 1, output: { error: "unknown command", command: cmd } };
 }
 
 const isEntry =
@@ -208,5 +320,6 @@ const isEntry =
   resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
 
 if (isEntry) {
-  await main(process.argv.slice(2));
+  const outcome = await runCli(process.argv.slice(2));
+  process.exitCode = outcome.exitCode;
 }

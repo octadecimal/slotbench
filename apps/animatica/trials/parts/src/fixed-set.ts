@@ -1,4 +1,14 @@
-export type CharacterKind = "upright" | "bird" | "four-legs";
+import {
+  CHARACTER_KINDS,
+  getSlice10BonesForKind,
+  LIMBS_WORD,
+  type CharacterKind,
+  type Slice10BoneSpec,
+} from "./kinds.js";
+import { slice10JointsSeed } from "./joints.js";
+
+export type { CharacterKind } from "./kinds.js";
+export { LIMBS_WORD } from "./kinds.js";
 
 export type CharacterStyle =
   "painted-glossy" | "flat-cartoon" | "soft-watercolor" | "modelled-clay";
@@ -34,12 +44,6 @@ export type CharacterDef = {
 
 export const BASE_SEED_OFFSET = 27120100;
 export const RETRY_SEED_STEP = 100;
-
-export const LIMBS_WORD: Readonly<Record<CharacterKind, string>> = {
-  upright: "arms",
-  bird: "wings",
-  "four-legs": "front legs",
-};
 
 export const STYLE_PROMPT_SUFFIX: Readonly<Record<CharacterStyle, string>> = {
   "painted-glossy":
@@ -312,8 +316,21 @@ export function buildRigrunHeadonlyPrompt(ch: CharacterDef): string {
   return `Remove the body, the clothes, both ${limbs}, the legs and the feet completely. Keep only the ${what}'s head, exactly as it is, in the same place and at the same size, with the same colors and lighting. Complete the bottom of the head with its chin and a short neck. Plain flat dark background everywhere else. Do not add anything.`;
 }
 
+export type MarksRequirement = {
+  marksRelPath: string;
+  expectedCharacterId: string;
+  expectedKind: CharacterKind;
+  expectedMode: "full" | "joints-only";
+  expectedImageRelPath: string;
+  requireTail: boolean;
+  requireProp: boolean;
+  /** Optional manifest jobId that produced the image, to verify marking time. */
+  poseJobId?: string;
+};
+
 export type StageAJobSpec = {
   jobId: string;
+  backend: "comfy";
   stage: "A";
   kind: "finished";
   character: CharacterDef;
@@ -327,7 +344,7 @@ export type StageAJobSpec = {
   retryReason?: string;
 };
 
-export type StageBJobKind =
+export type StageBComfyJobKind =
   | "cutting-pose"
   | "outline"
   | "find-head"
@@ -340,10 +357,11 @@ export type StageBJobKind =
   | "find-parts-names"
   | "find-parts-points";
 
-export type StageBJobSpec = {
+export type StageBComfyJobSpec = {
   jobId: string;
+  backend: "comfy";
   stage: "B";
-  kind: StageBJobKind;
+  kind: StageBComfyJobKind;
   character: CharacterDef;
   seed: number;
   prompt: string;
@@ -351,12 +369,35 @@ export type StageBJobSpec = {
   inputRelPath: string;
   outputRelPath: string;
   expectedSeconds: number;
+  marksRequirement?: MarksRequirement;
+  outlineRelPath?: string;
+  jointsRelPath?: string;
 };
+
+export type StageBJointsJobSpec = {
+  jobId: string;
+  backend: "llama";
+  stage: "B";
+  kind: "slice10-joints";
+  character: CharacterDef;
+  seed: number;
+  bones: readonly Slice10BoneSpec[];
+  requiredInputs: readonly string[];
+  inputRelPath: string;
+  outputRelPath: string;
+  expectedSeconds: number;
+  marksRequirement: MarksRequirement;
+};
+
+export type CardJobSpec =
+  StageAJobSpec | StageBComfyJobSpec | StageBJointsJobSpec;
+
+export type StageBJobSpec = StageBComfyJobSpec | StageBJointsJobSpec;
 
 /**
  * Stage A generates the 9 new finished pictures (characters 4..12).
  * Decision 4 / Finding 4: `retryIndex` may only be 0 or 1. When `retryIndex === 1`,
- * it applies to ONE named new character, requires `reason` (at least 3 words),
+ * it applies to ONE named new character, requires `retryReason` (at least 3 words),
  * requires the first try (`stage-a/<id>/finished.png`) to be in `requiredInputs`,
  * and writes `finished-retry-1.png` so `finished.png` stays on disk.
  */
@@ -411,6 +452,7 @@ export function buildStageAJobs(options?: {
         : `stage-a/${ch.id}/finished.png`;
     jobs.push({
       jobId: retryIndex === 1 ? `stage-a-${ch.id}-retry-1` : `stage-a-${ch.id}`,
+      backend: "comfy",
       stage: "A",
       kind: "finished",
       character: ch,
@@ -430,27 +472,20 @@ export function buildStageAJobs(options?: {
 }
 
 /**
- * Stage B jobs per character (Point 19):
- * - Outline of the finished picture (12)
- * - Two changed pictures from the finished picture (24) + their outlines (24)
- * - Two cutting poses, BOTH from the finished picture, with two fixed seeds (24)
- * - For each of the 24 cutting poses: outline, find-head, nohead-1, nohead-1-outline,
- *   headonly-1, optional find-tail (when hasTail), and Slice 9 find-parts.
- */
-/**
  * Step 1 of Stage B: 12 finished outlines + 24 cutting poses (from accepted finished pictures)
  * and their 24 outlines. Stops before any head detection or part cutting so marks are made blind.
  */
 export function buildCuttingPicturesJobs(
   acceptedFinished?: Readonly<Record<string, string>>,
-): StageBJobSpec[] {
-  const jobs: StageBJobSpec[] = [];
+): StageBComfyJobSpec[] {
+  const jobs: StageBComfyJobSpec[] = [];
   for (const ch of TWELVE_CHARACTERS) {
     const finishedPath =
       acceptedFinished?.[ch.id] ?? `stage-a/${ch.id}/finished.png`;
 
     jobs.push({
       jobId: `stage-b-${ch.id}-finished-outline`,
+      backend: "comfy",
       stage: "B",
       kind: "outline",
       character: ch,
@@ -468,6 +503,7 @@ export function buildCuttingPicturesJobs(
 
       jobs.push({
         jobId: `stage-b-${ch.id}-cut-${cutIdx}-pose`,
+        backend: "comfy",
         stage: "B",
         kind: "cutting-pose",
         character: ch,
@@ -481,6 +517,7 @@ export function buildCuttingPicturesJobs(
 
       jobs.push({
         jobId: `stage-b-${ch.id}-cut-${cutIdx}-outline`,
+        backend: "comfy",
         stage: "B",
         kind: "outline",
         character: ch,
@@ -501,8 +538,8 @@ export function buildCuttingPicturesJobs(
  */
 export function buildChangedPicturesJobs(
   acceptedFinished?: Readonly<Record<string, string>>,
-): StageBJobSpec[] {
-  const jobs: StageBJobSpec[] = [];
+): StageBComfyJobSpec[] {
+  const jobs: StageBComfyJobSpec[] = [];
   for (const ch of TWELVE_CHARACTERS) {
     const finishedPath =
       acceptedFinished?.[ch.id] ?? `stage-a/${ch.id}/finished.png`;
@@ -512,6 +549,7 @@ export function buildChangedPicturesJobs(
       const changedPath = `${redrawDir}/changed.png`;
       jobs.push({
         jobId: `stage-b-${ch.id}-redraw-${redrawIdx}`,
+        backend: "comfy",
         stage: "B",
         kind: redrawIdx === 1 ? "changed-color" : "changed-pose",
         character: ch,
@@ -524,6 +562,7 @@ export function buildChangedPicturesJobs(
       });
       jobs.push({
         jobId: `stage-b-${ch.id}-redraw-${redrawIdx}-outline`,
+        backend: "comfy",
         stage: "B",
         kind: "outline",
         character: ch,
@@ -540,34 +579,132 @@ export function buildChangedPicturesJobs(
 }
 
 /**
- * Step 3 of Stage B (`parts`): requires sealed `marks.json` (and `slice10-joints.json` for
- * point-guided `find-parts-points`) for each cutting pose before running head removal,
- * head-only, SAM head/tail detection, and both Slice 9 `find-parts` comparisons.
+ * Step 3 of Stage B (`joints`): all 48 Slice 10 joint placement jobs
+ * (24 cutting poses + 24 changed pictures), using the kind table and Slice 10's
+ * `3000 + index` seed formula. Each job requires verified sealed marks before dispatch.
  */
-export function buildPartsExtractionJobs(): StageBJobSpec[] {
-  const jobs: StageBJobSpec[] = [];
+export function buildJointsJobs(): StageBJointsJobSpec[] {
+  const jobs: StageBJointsJobSpec[] = [];
+  let index = 0;
+
   for (const ch of TWELVE_CHARACTERS) {
+    const bones = getSlice10BonesForKind(ch.kind, ch.hasTail);
+
     for (const cutIdx of [1, 2] as const) {
       const cutDir = `stage-b/${ch.id}/cut-${cutIdx}`;
       const posePath = `${cutDir}/pose-1.png`;
       const marksPath = `${cutDir}/marks.json`;
+      jobs.push({
+        jobId: `stage-b-${ch.id}-cut-${cutIdx}-joints`,
+        backend: "llama",
+        stage: "B",
+        kind: "slice10-joints",
+        character: ch,
+        seed: slice10JointsSeed(index),
+        bones,
+        requiredInputs: [posePath, marksPath],
+        inputRelPath: posePath,
+        outputRelPath: `${cutDir}/slice10-joints.json`,
+        expectedSeconds: 15,
+        marksRequirement: {
+          marksRelPath: marksPath,
+          expectedCharacterId: ch.id,
+          expectedKind: ch.kind,
+          expectedMode: "full",
+          expectedImageRelPath: posePath,
+          requireTail: ch.hasTail,
+          requireProp: ch.hasProp,
+          poseJobId: `stage-b-${ch.id}-cut-${cutIdx}-pose`,
+        },
+      });
+      index++;
+    }
+
+    for (const redrawIdx of [1, 2] as const) {
+      const redrawDir = `stage-b/${ch.id}/redraw-${redrawIdx}`;
+      const changedPath = `${redrawDir}/changed.png`;
+      const marksPath = `${redrawDir}/marks.json`;
+      jobs.push({
+        jobId: `stage-b-${ch.id}-redraw-${redrawIdx}-joints`,
+        backend: "llama",
+        stage: "B",
+        kind: "slice10-joints",
+        character: ch,
+        seed: slice10JointsSeed(index),
+        bones,
+        requiredInputs: [changedPath, marksPath],
+        inputRelPath: changedPath,
+        outputRelPath: `${redrawDir}/slice10-joints.json`,
+        expectedSeconds: 15,
+        marksRequirement: {
+          marksRelPath: marksPath,
+          expectedCharacterId: ch.id,
+          expectedKind: ch.kind,
+          expectedMode: "joints-only",
+          expectedImageRelPath: changedPath,
+          requireTail: ch.hasTail,
+          requireProp: false,
+          poseJobId: `stage-b-${ch.id}-redraw-${redrawIdx}`,
+        },
+      });
+      index++;
+    }
+  }
+
+  return jobs;
+}
+
+/**
+ * Step 4 of Stage B (`parts`): requires verified sealed `marks.json` (and `outline.png`
+ * for opaque Slice 9 `find-parts`, plus `slice10-joints.json` for `find-parts-points`)
+ * for each cutting pose before running head removal, head-only, SAM head/tail detection,
+ * and both Slice 9 `find-parts` comparisons.
+ */
+export function buildPartsExtractionJobs(): StageBComfyJobSpec[] {
+  const jobs: StageBComfyJobSpec[] = [];
+  for (const ch of TWELVE_CHARACTERS) {
+    const kindSpec = CHARACTER_KINDS[ch.kind];
+    const headPrompt =
+      kindSpec.parts.find((p) => p.id === "head")?.prompt ?? "head";
+    const tailPrompt =
+      kindSpec.parts.find((p) => p.id === "tail")?.prompt ?? "tail";
+
+    for (const cutIdx of [1, 2] as const) {
+      const cutDir = `stage-b/${ch.id}/cut-${cutIdx}`;
+      const posePath = `${cutDir}/pose-1.png`;
+      const outlinePath = `${cutDir}/outline.png`;
+      const marksPath = `${cutDir}/marks.json`;
       const noheadPath = `${cutDir}/nohead-1.png`;
+      const jointsPath = `${cutDir}/slice10-joints.json`;
+      const marksRequirement: MarksRequirement = {
+        marksRelPath: marksPath,
+        expectedCharacterId: ch.id,
+        expectedKind: ch.kind,
+        expectedMode: "full",
+        expectedImageRelPath: posePath,
+        requireTail: ch.hasTail,
+        requireProp: ch.hasProp,
+        poseJobId: `stage-b-${ch.id}-cut-${cutIdx}-pose`,
+      };
 
       jobs.push({
         jobId: `stage-b-${ch.id}-cut-${cutIdx}-find-head`,
+        backend: "comfy",
         stage: "B",
         kind: "find-head",
         character: ch,
         seed: 0,
-        prompt: "head",
+        prompt: headPrompt,
         requiredInputs: [posePath, marksPath],
         inputRelPath: posePath,
         outputRelPath: `${cutDir}/find-head.png`,
         expectedSeconds: 5,
+        marksRequirement,
       });
 
       jobs.push({
         jobId: `stage-b-${ch.id}-cut-${cutIdx}-nohead`,
+        backend: "comfy",
         stage: "B",
         kind: "nohead",
         character: ch,
@@ -577,10 +714,12 @@ export function buildPartsExtractionJobs(): StageBJobSpec[] {
         inputRelPath: posePath,
         outputRelPath: noheadPath,
         expectedSeconds: 40,
+        marksRequirement,
       });
 
       jobs.push({
         jobId: `stage-b-${ch.id}-cut-${cutIdx}-nohead-outline`,
+        backend: "comfy",
         stage: "B",
         kind: "nohead-outline",
         character: ch,
@@ -590,10 +729,12 @@ export function buildPartsExtractionJobs(): StageBJobSpec[] {
         inputRelPath: noheadPath,
         outputRelPath: `${cutDir}/nohead-1-outline.png`,
         expectedSeconds: 6,
+        marksRequirement,
       });
 
       jobs.push({
         jobId: `stage-b-${ch.id}-cut-${cutIdx}-headonly`,
+        backend: "comfy",
         stage: "B",
         kind: "headonly",
         character: ch,
@@ -603,51 +744,118 @@ export function buildPartsExtractionJobs(): StageBJobSpec[] {
         inputRelPath: posePath,
         outputRelPath: `${cutDir}/headonly-1.png`,
         expectedSeconds: 40,
+        marksRequirement,
       });
 
       if (ch.hasTail) {
         jobs.push({
           jobId: `stage-b-${ch.id}-cut-${cutIdx}-find-tail`,
+          backend: "comfy",
           stage: "B",
           kind: "find-tail",
           character: ch,
           seed: 0,
-          prompt: "tail",
+          prompt: tailPrompt,
           requiredInputs: [posePath, marksPath],
           inputRelPath: posePath,
           outputRelPath: `${cutDir}/find-tail.png`,
           expectedSeconds: 5,
+          marksRequirement,
         });
       }
 
       jobs.push({
         jobId: `stage-b-${ch.id}-cut-${cutIdx}-find-parts-names`,
+        backend: "comfy",
         stage: "B",
         kind: "find-parts-names",
         character: ch,
         seed: 0,
         prompt: "find-parts-names",
-        requiredInputs: [posePath, marksPath],
+        requiredInputs: [posePath, outlinePath, marksPath],
         inputRelPath: posePath,
+        outlineRelPath: outlinePath,
         outputRelPath: `${cutDir}/find-parts-names.json`,
         expectedSeconds: 10,
+        marksRequirement,
       });
 
       jobs.push({
         jobId: `stage-b-${ch.id}-cut-${cutIdx}-find-parts-points`,
+        backend: "comfy",
         stage: "B",
         kind: "find-parts-points",
         character: ch,
         seed: 0,
         prompt: "find-parts-points",
-        requiredInputs: [posePath, `${cutDir}/slice10-joints.json`, marksPath],
+        requiredInputs: [posePath, outlinePath, jointsPath, marksPath],
         inputRelPath: posePath,
+        outlineRelPath: outlinePath,
+        jointsRelPath: jointsPath,
         outputRelPath: `${cutDir}/find-parts-points.json`,
         expectedSeconds: 10,
+        marksRequirement,
       });
     }
   }
   return jobs;
+}
+
+/**
+ * All expected hand-mark targets across Stage B:
+ * 24 cutting poses (full), 24 changed pictures (joints-only), and optionally 12 finished pictures (joints-only).
+ */
+export function buildAllMarksTargets(
+  acceptedFinished?: Readonly<Record<string, string>>,
+  scope: "all" | "cutting" | "changed" | "finished" = "all",
+): MarksRequirement[] {
+  const targets: MarksRequirement[] = [];
+  for (const ch of TWELVE_CHARACTERS) {
+    if (scope === "all" || scope === "finished") {
+      const finishedPath =
+        acceptedFinished?.[ch.id] ?? `stage-a/${ch.id}/finished.png`;
+      targets.push({
+        marksRelPath: `stage-a/${ch.id}/marks.json`,
+        expectedCharacterId: ch.id,
+        expectedKind: ch.kind,
+        expectedMode: "joints-only",
+        expectedImageRelPath: finishedPath,
+        requireTail: ch.hasTail,
+        requireProp: false,
+      });
+    }
+    if (scope === "all" || scope === "cutting") {
+      for (const cutIdx of [1, 2] as const) {
+        const cutDir = `stage-b/${ch.id}/cut-${cutIdx}`;
+        targets.push({
+          marksRelPath: `${cutDir}/marks.json`,
+          expectedCharacterId: ch.id,
+          expectedKind: ch.kind,
+          expectedMode: "full",
+          expectedImageRelPath: `${cutDir}/pose-1.png`,
+          requireTail: ch.hasTail,
+          requireProp: ch.hasProp,
+          poseJobId: `stage-b-${ch.id}-cut-${cutIdx}-pose`,
+        });
+      }
+    }
+    if (scope === "all" || scope === "changed") {
+      for (const redrawIdx of [1, 2] as const) {
+        const redrawDir = `stage-b/${ch.id}/redraw-${redrawIdx}`;
+        targets.push({
+          marksRelPath: `${redrawDir}/marks.json`,
+          expectedCharacterId: ch.id,
+          expectedKind: ch.kind,
+          expectedMode: "joints-only",
+          expectedImageRelPath: `${redrawDir}/changed.png`,
+          requireTail: ch.hasTail,
+          requireProp: false,
+          poseJobId: `stage-b-${ch.id}-redraw-${redrawIdx}`,
+        });
+      }
+    }
+  }
+  return targets;
 }
 
 export function buildStageBJobs(
@@ -656,6 +864,7 @@ export function buildStageBJobs(
   return [
     ...buildCuttingPicturesJobs(acceptedFinished),
     ...buildChangedPicturesJobs(acceptedFinished),
+    ...buildJointsJobs(),
     ...buildPartsExtractionJobs(),
   ];
 }

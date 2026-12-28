@@ -8,31 +8,39 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
-import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
-import { buildRig } from "@slotbench/motion/build";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { runCli } from "./cli.js";
 import {
   buildChangedPicturesJobs,
   buildCuttingPicturesJobs,
+  buildJointsJobs,
   buildPartsExtractionJobs,
   buildStageAJobs,
   buildStageBJobs,
   TWELVE_CHARACTERS,
+  type CharacterDef,
 } from "./fixed-set.js";
 import {
   buildSlice10JointsPrompt,
   buildSlice10JointsSchema,
-  placeJointsByModel,
+  parseAndScaleModelJoints,
+  SLICE10_JOINTS_SEED_BASE,
   SLICE10_JOINTS_SETTINGS,
 } from "./joints.js";
-import { checkHandMarks, sealHandMarks } from "./marks.js";
-import { evaluateWholePicture, rasterizePolygon } from "./measurements.js";
-import { evaluateRefitPair } from "./refit.js";
-import { FIXED_RIGBUILD_OPTIONS, tryBuildRigFromDir } from "./rigbuild.js";
+import {
+  buildFindPartsQueriesForKind,
+  CHARACTER_KINDS,
+  getSlice10BonesForKind,
+  isIntendedOverlapForKind,
+  normalizeJointId,
+  normalizePartId,
+} from "./kinds.js";
+import { sealHandMarks, type HandMarksFile } from "./marks.js";
 import {
   buildBiRefNetOutlineGraph,
   buildKontextEditGraph,
@@ -41,12 +49,54 @@ import {
   copyFirstThreeFinishedPictures,
   loadAcceptedFinished,
   loadManifest,
-  runComfyJobs,
+  runCardJobs,
   saveManifest,
+  sha256File,
 } from "./runner.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TRIAL_GRAPHS_DIR = join(HERE, "fixtures", "trial-graphs");
+const SLICE10_SRC_DIR = join(HERE, "..", "..", "motion", "src");
+
+function readInputString(
+  inputs: Record<string, unknown>,
+  key: string,
+  fallback = "",
+): string {
+  const v = inputs[key];
+  return typeof v === "string" ? v : fallback;
+}
+
+const RunnerOutcomeSchema = z
+  .object({
+    completed: z.array(z.string()),
+    reconciled: z.array(z.string()),
+    remade: z.array(
+      z.object({
+        jobId: z.string(),
+        reason: z.string(),
+        archivedPath: z.string().optional(),
+      }),
+    ),
+    skippedExisting: z.array(z.string()),
+    failed: z.array(z.object({ jobId: z.string(), reason: z.string() })),
+    stoppedByGpuTurnBusy: z
+      .object({ path: z.string(), owner: z.string() })
+      .optional(),
+    stoppedByUnclearPending: z.string().optional(),
+    stoppedByInvalidMarks: z
+      .object({
+        jobId: z.string(),
+        path: z.string(),
+        errors: z.array(z.string()),
+      })
+      .optional(),
+  })
+  .passthrough();
+
+function parseRunnerOutcome(value: unknown) {
+  return RunnerOutcomeSchema.parse(value);
+}
 
 const GraphFixtureSchema = z.object({
   graph: z.record(
@@ -94,27 +144,143 @@ function assertGraphMatchesFixture(
   }
 }
 
+async function makeSolidPng(
+  width: number,
+  height: number,
+  color: { r: number; g: number; b: number; alpha: number } = {
+    r: 30,
+    g: 40,
+    b: 50,
+    alpha: 255,
+  },
+): Promise<Buffer> {
+  return sharp({
+    create: { width, height, channels: 4, background: color },
+  })
+    .png()
+    .toBuffer();
+}
+
+async function makeRegionMaskPng(
+  width: number,
+  height: number,
+  rect: { x0: number; y0: number; x1: number; y1: number },
+): Promise<Buffer> {
+  const buf = Buffer.alloc(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const inside = x >= rect.x0 && x < rect.x1 && y >= rect.y0 && y < rect.y1;
+      const idx = (y * width + x) * 4;
+      const v = inside ? 255 : 0;
+      buf[idx] = v;
+      buf[idx + 1] = v;
+      buf[idx + 2] = v;
+      buf[idx + 3] = 255;
+    }
+  }
+  return sharp(buf, { raw: { width, height, channels: 4 } })
+    .png()
+    .toBuffer();
+}
+
+function makeCirclePoly(
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+): Array<[number, number]> {
+  const pts: Array<[number, number]> = [];
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    pts.push([
+      Math.round(cx + Math.cos(a) * rx),
+      Math.round(cy + Math.sin(a) * ry),
+    ]);
+  }
+  return pts;
+}
+
+function createSealedMarksForCharacter(params: {
+  outDir: string;
+  ch: CharacterDef;
+  imageRelPath: string;
+  mode: "full" | "joints-only";
+  size: number;
+  markedAt?: string;
+}): HandMarksFile {
+  const { outDir, ch, imageRelPath, mode, size } = params;
+  const imgSha = sha256File(join(outDir, imageRelPath));
+  const s = size / 128;
+  const [leftId, rightId] = CHARACTER_KINDS[ch.kind].limbPair;
+
+  const joints: Record<string, [number, number]> = {
+    neck: [Math.round(64 * s), Math.round(32 * s)],
+    "left-shoulder": [Math.round(36 * s), Math.round(64 * s)],
+    "right-shoulder": [Math.round(92 * s), Math.round(64 * s)],
+    ...(ch.hasTail
+      ? { "tail-root": [Math.round(64 * s), Math.round(108 * s)] }
+      : {}),
+  };
+
+  const parts: Record<string, Array<[number, number]>> | undefined =
+    mode === "full"
+      ? {
+          head: makeCirclePoly(64 * s, 20 * s, 12 * s, 10 * s),
+          body: makeCirclePoly(64 * s, 68 * s, 16 * s, 24 * s),
+          [leftId]: makeCirclePoly(24 * s, 64 * s, 12 * s, 8 * s),
+          [rightId]: makeCirclePoly(104 * s, 64 * s, 12 * s, 8 * s),
+          ...(ch.hasTail
+            ? { tail: makeCirclePoly(64 * s, 112 * s, 10 * s, 8 * s) }
+            : {}),
+          ...(ch.hasProp
+            ? { prop: makeCirclePoly(14 * s, 44 * s, 6 * s, 6 * s) }
+            : {}),
+        }
+      : undefined;
+
+  return sealHandMarks({
+    characterId: ch.id,
+    mode,
+    imageRelPath,
+    imageSha256: imgSha,
+    width: size,
+    height: size,
+    orderIndex: 0,
+    markedAt: params.markedAt ?? "2026-12-28T23:00:00Z",
+    correctedOnce: true,
+    ...(parts ? { parts } : {}),
+    joints,
+  });
+}
+
 async function createMockComfyServer(options?: {
   missingCheckpoint?: boolean;
   dropAckOnSubmission?: number;
   failOnSubmissions?: ReadonlySet<number>;
   onQueue?: () => void;
+  onUpload?: (filename: string) => void;
 }) {
-  const validPng = await sharp({
-    create: {
-      width: 1024,
-      height: 1024,
-      channels: 4,
-      background: { r: 20, g: 30, b: 40, alpha: 255 },
-    },
-  })
-    .png()
-    .toBuffer();
+  const pngCache = new Map<string, Buffer>();
+  const uploadedSizes = new Map<string, { width: number; height: number }>();
+  const filePayloads = new Map<string, Buffer>();
+  const submittedGraphs: Array<
+    Record<string, { class_type: string; inputs: Record<string, unknown> }>
+  > = [];
 
   let submitted = 0;
   let queueBusy = false;
   let dependencyProbes = 0;
   const historyRecords: Record<string, unknown> = {};
+
+  const getSolidPng = async (width: number, height: number) => {
+    const key = `solid-${width}x${height}`;
+    let buf = pngCache.get(key);
+    if (!buf) {
+      buf = await makeSolidPng(width, height);
+      pngCache.set(key, buf);
+    }
+    return buf;
+  };
 
   const server = createServer((req, res) => {
     const url = req.url ?? "/";
@@ -147,11 +313,7 @@ async function createMockComfyServer(options?: {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
-          [nodeName]: {
-            input: {
-              required: requiredByNode[nodeName] ?? {},
-            },
-          },
+          [nodeName]: { input: { required: requiredByNode[nodeName] ?? {} } },
         }),
       );
       return;
@@ -191,15 +353,22 @@ async function createMockComfyServer(options?: {
       const chunks: Buffer[] = [];
       req.on("data", (c: Buffer) => chunks.push(c));
       req.on("end", () => {
-        const raw = Buffer.concat(chunks).toString("utf8");
-        const m = /filename="([^"]+)"/.exec(raw);
+        const raw = Buffer.concat(chunks);
+        const text = raw.toString("latin1");
+        const m = /filename="([^"]+)"/.exec(text);
+        const filename = m?.[1] ?? "input.png";
+        // Extract PNG IHDR width/height directly from the multipart body
+        const pngSig = Buffer.from("89504e470d0a1a0a", "hex");
+        const sigPos = raw.indexOf(pngSig);
+        if (sigPos >= 0 && sigPos + 24 <= raw.length) {
+          const width = raw.readUInt32BE(sigPos + 16);
+          const height = raw.readUInt32BE(sigPos + 20);
+          uploadedSizes.set(filename, { width, height });
+        }
+        options?.onUpload?.(filename);
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(
-          JSON.stringify({
-            name: m?.[1] ?? "input.png",
-            subfolder: "",
-            type: "input",
-          }),
+          JSON.stringify({ name: filename, subfolder: "", type: "input" }),
         );
       });
       return;
@@ -210,60 +379,102 @@ async function createMockComfyServer(options?: {
         body += String(c);
       });
       req.on("end", () => {
-        submitted++;
-        const parsed = z
-          .object({
-            client_id: z.string().optional(),
-            prompt: z.record(
-              z.string(),
-              z.object({
-                inputs: z
-                  .object({ filename_prefix: z.string().optional() })
-                  .optional(),
-              }),
-            ),
-          })
-          .parse(JSON.parse(body));
-        const rawPrompt = z
-          .object({ prompt: z.unknown() })
-          .parse(JSON.parse(body)).prompt;
-        const prefix = String(
-          parsed.prompt["8"]?.inputs?.filename_prefix ?? "out",
-        );
-        const clientId = parsed.client_id ?? "c";
-        const id = `00000000-0000-4000-8000-${String(submitted).padStart(12, "0")}`;
-        const shouldFail = options?.failOnSubmissions?.has(submitted) ?? false;
+        void (async () => {
+          submitted++;
+          const parsedBody = z
+            .object({
+              client_id: z.string().optional(),
+              prompt: z.record(
+                z.string(),
+                z.object({
+                  class_type: z.string(),
+                  inputs: z.record(z.string(), z.unknown()),
+                }),
+              ),
+            })
+            .parse(JSON.parse(body));
+          const graph = parsedBody.prompt;
+          submittedGraphs.push(graph);
 
-        historyRecords[id] = {
-          prompt: [0, id, rawPrompt, { client_id: clientId }, ["8"]],
-          status: {
-            completed: true,
-            status_str: shouldFail ? "error" : "success",
-          },
-          outputs: shouldFail
-            ? {}
-            : {
-                "8": {
-                  images: [
-                    {
-                      filename: `${prefix}_00001_.png`,
-                      subfolder: "",
-                      type: "output",
-                    },
-                  ],
-                },
-              },
-        };
+          let saveNodeId = "8";
+          let prefix = "out";
+          let width = 1024;
+          let height = 1024;
+          let samDetectCount = 0;
+          const hasEmptyLatent = Object.values(graph).some(
+            (n) => n.class_type === "EmptySD3LatentImage",
+          );
 
-        if (options?.dropAckOnSubmission === submitted) {
-          // Host accepted the job into history, then dropped acknowledgement (502)
-          res.writeHead(502);
-          res.end("Bad Gateway");
-          return;
-        }
+          for (const [nodeId, node] of Object.entries(graph)) {
+            if (node.class_type === "SaveImage") {
+              saveNodeId = nodeId;
+              prefix = readInputString(node.inputs, "filename_prefix", "out");
+            }
+            if (node.class_type === "EmptySD3LatentImage") {
+              width = Number(node.inputs["width"] ?? 1024);
+              height = Number(node.inputs["height"] ?? 1024);
+            }
+            if (node.class_type === "LoadImage") {
+              const imgName = readInputString(node.inputs, "image");
+              const dims = uploadedSizes.get(imgName);
+              if (dims && !hasEmptyLatent) {
+                width = dims.width;
+                height = dims.height;
+              }
+            }
+            if (node.class_type === "SAM3_Detect") {
+              samDetectCount++;
+            }
+          }
 
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ prompt_id: id }));
+          const pictureCount =
+            saveNodeId === "99" ? Math.max(1, samDetectCount) : 1;
+          const clientId = parsedBody.client_id ?? "c";
+          const id = `00000000-0000-4000-8000-${String(submitted).padStart(12, "0")}`;
+          const shouldFail =
+            options?.failOnSubmissions?.has(submitted) ?? false;
+
+          const images: Array<{
+            filename: string;
+            subfolder: string;
+            type: string;
+          }> = [];
+          if (!shouldFail) {
+            const bandW = Math.max(1, Math.floor(width / pictureCount));
+            for (let i = 0; i < pictureCount; i++) {
+              const filename = `${prefix}_${String(i + 1).padStart(5, "0")}_.png`;
+              const buf =
+                pictureCount > 1
+                  ? await makeRegionMaskPng(width, height, {
+                      x0: i * bandW,
+                      y0: 0,
+                      x1: Math.min(width, (i + 1) * bandW),
+                      y1: height,
+                    })
+                  : await getSolidPng(width, height);
+              filePayloads.set(filename, buf);
+              images.push({ filename, subfolder: "", type: "output" });
+            }
+          }
+
+          historyRecords[id] = {
+            prompt: [0, id, graph, { client_id: clientId }, [saveNodeId]],
+            status: {
+              completed: true,
+              status_str: shouldFail ? "error" : "success",
+            },
+            outputs: shouldFail ? {} : { [saveNodeId]: { images } },
+          };
+
+          if (options?.dropAckOnSubmission === submitted) {
+            res.writeHead(502);
+            res.end("Bad Gateway");
+            return;
+          }
+
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ prompt_id: id }));
+        })();
       });
       return;
     }
@@ -280,8 +491,109 @@ async function createMockComfyServer(options?: {
       return;
     }
     if (url.startsWith("/view")) {
+      const qs = new URL(url, "http://127.0.0.1").searchParams;
+      const filename = qs.get("filename") ?? "";
+      const payload = filePayloads.get(filename);
+      if (!payload) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
       res.writeHead(200, { "Content-Type": "image/png" });
-      res.end(validPng);
+      res.end(payload);
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  if (!addr || typeof addr === "string") throw new Error("Bad address");
+  const validPng1024 = await getSolidPng(1024, 1024);
+  return {
+    comfyUrl: `http://127.0.0.1:${addr.port}`,
+    validPng: validPng1024,
+    getSubmitted: () => submitted,
+    getSubmittedGraphs: () => submittedGraphs,
+    getDependencyProbes: () => dependencyProbes,
+    setQueueBusy: (busy: boolean) => {
+      queueBusy = busy;
+    },
+    close: () => server.close(),
+  };
+}
+
+async function createMockLlamaServer(options?: {
+  dropAckOnRequest?: number;
+  extraJointOnRequest?: number;
+  duplicateJointOnRequest?: number;
+  onRequest?: () => void;
+}) {
+  let requests = 0;
+  const capturedBodies: unknown[] = [];
+
+  const server = createServer((req, res) => {
+    const url = req.url ?? "/";
+    if (url === "/v1/chat/completions" && req.method === "POST") {
+      let body = "";
+      req.on("data", (c) => {
+        body += String(c);
+      });
+      req.on("end", () => {
+        requests++;
+        const parsed: unknown = JSON.parse(body);
+        capturedBodies.push(parsed);
+        options?.onRequest?.();
+
+        if (options?.dropAckOnRequest === requests) {
+          res.writeHead(502);
+          res.end("Bad Gateway");
+          return;
+        }
+
+        const reqObj = z
+          .object({
+            response_format: z.object({
+              json_schema: z.object({
+                schema: z.object({
+                  properties: z.object({
+                    joints: z.object({
+                      items: z.object({
+                        properties: z.object({
+                          name: z.object({ enum: z.array(z.string()) }),
+                        }),
+                      }),
+                    }),
+                  }),
+                }),
+              }),
+            }),
+          })
+          .parse(parsed);
+        const boneNames =
+          reqObj.response_format.json_schema.schema.properties.joints.items
+            .properties.name.enum;
+
+        const joints = boneNames.map((name, idx) => ({
+          name,
+          x: 200 + idx * 150,
+          y: 250 + idx * 100,
+        }));
+        if (options?.extraJointOnRequest === requests) {
+          joints.push({ name: "Unexpected extra", x: 500, y: 500 });
+        }
+        if (options?.duplicateJointOnRequest === requests && joints[0]) {
+          joints.push({ ...joints[0] });
+        }
+
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            choices: [{ message: { content: JSON.stringify({ joints }) } }],
+          }),
+        );
+      });
       return;
     }
     res.writeHead(404);
@@ -292,18 +604,14 @@ async function createMockComfyServer(options?: {
   const addr = server.address();
   if (!addr || typeof addr === "string") throw new Error("Bad address");
   return {
-    comfyUrl: `http://127.0.0.1:${addr.port}`,
-    validPng,
-    getSubmitted: () => submitted,
-    getDependencyProbes: () => dependencyProbes,
-    setQueueBusy: (busy: boolean) => {
-      queueBusy = busy;
-    },
+    llamaUrl: `http://127.0.0.1:${addr.port}`,
+    getRequests: () => requests,
+    getCapturedBodies: () => capturedBodies,
     close: () => server.close(),
   };
 }
 
-describe("trial graph fixtures, Slice 10 settings, fixed set, and Part 1 runner", () => {
+describe("Delivery A: single table of kinds, marks gate, and unified card runner", () => {
   it("matches the 5 committed trial ComfyUI graphs node-for-node", () => {
     assertGraphMatchesFixture(
       buildKontextEditGraph({
@@ -357,7 +665,61 @@ describe("trial graph fixtures, Slice 10 settings, fixed set, and Part 1 runner"
     expect(fluxGraph["6"]?.inputs["steps"]).toBe(20);
   });
 
-  it("matches Slice 10 joints prompt, schema, and settings", () => {
+  it("matches Slice 10's source files for seed formula, wording, schema, and settings, and refuses extra joints (Finding 18)", () => {
+    const s10Prompts = readFileSync(
+      join(SLICE10_SRC_DIR, "prompts.ts"),
+      "utf8",
+    );
+    const s10Runner = readFileSync(join(SLICE10_SRC_DIR, "runner.ts"), "utf8");
+    const s10Schemas = readFileSync(
+      join(SLICE10_SRC_DIR, "schemas.ts"),
+      "utf8",
+    );
+
+    // Seed formula in Slice 10 runner.ts is `seed: 3000 + ...`
+    expect(s10Runner).toContain("seed: 3000 +");
+    expect(SLICE10_JOINTS_SEED_BASE).toBe(3000);
+
+    const jointJobs = buildJointsJobs();
+    expect(jointJobs).toHaveLength(48); // 24 cutting + 24 changed
+    expect(jointJobs.map((j) => j.seed)).toEqual(
+      Array.from({ length: 48 }, (_, i) => 3000 + i),
+    );
+
+    // Prompt wording matches Slice 10 prompts.ts verbatim
+    const prompt = buildSlice10JointsPrompt({
+      name: "Pirate parrot",
+      kind: "bird",
+      markedJoints: getSlice10BonesForKind("bird", true),
+    });
+    expect(s10Prompts).toContain(
+      "Locate the joint pivots (and optional far tips) in the attached 768x768 image. The pivot is the point where the part joins its parent and turns, and the tip is its far end.",
+    );
+    expect(prompt).toContain(
+      "Locate the joint pivots (and optional far tips) in the attached 768x768 image. The pivot is the point where the part joins its parent and turns, and the tip is its far end.",
+    );
+    expect(prompt).toContain("Left wing");
+    expect(prompt).toContain("Right wing");
+    expect(prompt).not.toMatch(/\barm\b/i);
+
+    // Four-legs bones ask for front legs, never arms
+    const fourLegsBones = getSlice10BonesForKind("four-legs", true).map(
+      (b) => b.name,
+    );
+    expect(fourLegsBones).toEqual([
+      "Body",
+      "Head",
+      "Left front leg",
+      "Right front leg",
+      "Tail",
+    ]);
+
+    // Schema & settings match Slice 10
+    expect(s10Schemas).toContain("export function jointsJsonSchema");
+    const schema = buildSlice10JointsSchema(["Body", "Head"]);
+    expect(schema.required).toEqual(["joints"]);
+    expect(schema.properties.joints.minItems).toBe(2);
+    expect(schema.properties.joints.maxItems).toBe(2);
     expect(SLICE10_JOINTS_SETTINGS).toEqual({
       imageSize: 768,
       temperature: 0.2,
@@ -368,27 +730,622 @@ describe("trial graph fixtures, Slice 10 settings, fixed set, and Part 1 runner"
       imageMinTokens: 1024,
       nCpuMoe: 24,
     });
-    const prompt = buildSlice10JointsPrompt({
-      name: "Fox wizard",
-      kind: "upright",
-      markedJoints: [{ name: "Head", description: "neck", parentId: "Body" }],
-    });
-    expect(prompt).toContain(
-      "Locate the joint pivots (and optional far tips) in the attached 768x768 image.",
-    );
-    const schema = buildSlice10JointsSchema(["Head"]);
-    expect(schema.required).toEqual(["joints"]);
-    expect(schema.properties.joints.minItems).toBe(1);
+
+    // Refuses unexpected extra joint, missing joint, and duplicate joint
+    expect(() =>
+      parseAndScaleModelJoints(
+        JSON.stringify({
+          joints: [
+            { name: "Body", x: 500, y: 900 },
+            { name: "Head", x: 500, y: 200 },
+            { name: "Extra", x: 100, y: 100 },
+          ],
+        }),
+        1024,
+        1024,
+        ["Body", "Head"],
+      ),
+    ).toThrow(/Unexpected extra joints/);
+
+    expect(() =>
+      parseAndScaleModelJoints(
+        JSON.stringify({ joints: [{ name: "Body", x: 500, y: 900 }] }),
+        1024,
+        1024,
+        ["Body", "Head"],
+      ),
+    ).toThrow(/Missing expected joints/);
+
+    expect(() =>
+      parseAndScaleModelJoints(
+        JSON.stringify({
+          joints: [
+            { name: "Body", x: 500, y: 900 },
+            { name: "Body", x: 500, y: 900 },
+          ],
+        }),
+        1024,
+        1024,
+        ["Body"],
+      ),
+    ).toThrow(/Duplicate joint name/);
   });
 
-  it("rejects wrong try numbers and wrong character names, and reads accepted.json for Stage B", () => {
+  it("normalizes part/joint IDs and exemptions from the single kind table and rejects missing points (0b.1)", () => {
+    expect(normalizePartId("left-arm", "bird")).toBe("left-wing");
+    expect(normalizePartId("right-arm", "four-legs")).toBe("right-front-leg");
+    expect(normalizeJointId("Head")).toBe("neck");
+    expect(normalizeJointId("Left wing")).toBe("left-shoulder");
+    expect(normalizeJointId("Right front leg")).toBe("right-shoulder");
+
+    const cap = new Uint8Array([0, 1, 0]);
+    expect(
+      isIntendedOverlapForKind("bird", "body", "left-wing", 1, {
+        neckUnderMask: new Uint8Array(3),
+        armCapMasks: { "left-arm": cap },
+      }),
+    ).toBe(true);
+    expect(
+      isIntendedOverlapForKind("four-legs", "body", "right-front-leg", 1, {
+        neckUnderMask: new Uint8Array(3),
+        armCapMasks: { "right-arm": cap },
+      }),
+    ).toBe(true);
+
+    // Points mode: each part gets ONLY its own single point
+    const birdPoints = buildFindPartsQueriesForKind({
+      kind: "bird",
+      hasTail: true,
+      mode: "points",
+      joints: {
+        Head: [100, 50],
+        Body: [100, 180],
+        "Left wing": [40, 100],
+        "Right wing": [160, 100],
+        Tail: [100, 210],
+      },
+    });
+    expect(birdPoints.map((q) => q.name)).toEqual([
+      "head",
+      "body",
+      "left-wing",
+      "right-wing",
+      "tail",
+    ]);
+    for (const q of birdPoints) {
+      expect(q.positivePoints).toHaveLength(1);
+      expect(q.prompt).toBeUndefined();
+    }
+
+    // Missing point throws an error — NEVER silently turns into a text query (0b.1)
+    expect(() =>
+      buildFindPartsQueriesForKind({
+        kind: "bird",
+        hasTail: false,
+        mode: "points",
+        joints: {
+          neck: [100, 50],
+          feet: [100, 180],
+          "right-shoulder": [160, 100],
+        },
+      }),
+    ).toThrow(
+      /Missing required joint point "left-shoulder" for part "left-wing"/,
+    );
+  });
+
+  it("runs joints through the shared card controls for both cutting and changed poses, with lock, budget, and pending recovery (Finding 1)", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "parts-joints-ctrl-"));
+    const gpuTurnDir = join(outDir, "gpu-turn");
+    const cardStopPath = join(outDir, "card-stop.txt");
+    const llama = await createMockLlamaServer({ dropAckOnRequest: 1 });
+    try {
+      const ch = TWELVE_CHARACTERS.find((c) => c.id === "03-pirate-parrot")!;
+      const img = await makeSolidPng(128, 128);
+
+      // Seed both cutting poses and both changed pictures + valid sealed marks
+      for (const cutIdx of [1, 2] as const) {
+        const rel = `stage-b/${ch.id}/cut-${cutIdx}/pose-1.png`;
+        const abs = join(outDir, rel);
+        mkdirSync(dirname(abs), { recursive: true });
+        writeFileSync(abs, img);
+        const marks = createSealedMarksForCharacter({
+          outDir,
+          ch,
+          imageRelPath: rel,
+          mode: "full",
+          size: 128,
+        });
+        writeFileSync(
+          join(outDir, `stage-b/${ch.id}/cut-${cutIdx}/marks.json`),
+          JSON.stringify(marks, null, 2),
+        );
+      }
+      for (const redrawIdx of [1, 2] as const) {
+        const rel = `stage-b/${ch.id}/redraw-${redrawIdx}/changed.png`;
+        const abs = join(outDir, rel);
+        mkdirSync(dirname(abs), { recursive: true });
+        writeFileSync(abs, img);
+        const marks = createSealedMarksForCharacter({
+          outDir,
+          ch,
+          imageRelPath: rel,
+          mode: "joints-only",
+          size: 128,
+        });
+        writeFileSync(
+          join(outDir, `stage-b/${ch.id}/redraw-${redrawIdx}/marks.json`),
+          JSON.stringify(marks, null, 2),
+        );
+      }
+
+      // 1. Foreign gpu-turn blocks joints before any request
+      mkdirSync(gpuTurnDir);
+      writeFileSync(join(gpuTurnDir, "owner.txt"), "other-worker pid=123");
+      const blocked = await runCli(["joints", outDir, "--character", ch.id], {
+        llamaUrl: llama.llamaUrl,
+        cardStopPath,
+        gpuTurnDir,
+        silent: true,
+      });
+      expect(blocked.exitCode).toBe(1);
+      expect(
+        parseRunnerOutcome(blocked.output).stoppedByGpuTurnBusy?.owner,
+      ).toBe("other-worker pid=123");
+      expect(llama.getRequests()).toBe(0);
+      rmSync(gpuTurnDir, { recursive: true, force: true });
+
+      // 2. First request drops ack -> leaves pending and stops; resume refuses to re-submit
+      const dropRun = await runCli(["joints", outDir, "--character", ch.id], {
+        llamaUrl: llama.llamaUrl,
+        cardStopPath,
+        gpuTurnDir,
+        silent: true,
+      });
+      expect(dropRun.exitCode).toBe(1);
+      expect(parseRunnerOutcome(dropRun.output).stoppedByUnclearPending).toBe(
+        `stage-b-${ch.id}-cut-1-joints`,
+      );
+      expect(llama.getRequests()).toBe(1);
+
+      const resumeBlocked = await runCli(
+        ["joints", outDir, "--character", ch.id],
+        {
+          llamaUrl: llama.llamaUrl,
+          cardStopPath,
+          gpuTurnDir,
+          silent: true,
+        },
+      );
+      expect(resumeBlocked.exitCode).toBe(1);
+      expect(
+        parseRunnerOutcome(resumeBlocked.output).stoppedByUnclearPending,
+      ).toBe(`stage-b-${ch.id}-cut-1-joints`);
+      expect(llama.getRequests()).toBe(1);
+
+      // 3. Clear the unclear pending entry, then run all 4 jobs (2 cutting + 2 changed)
+      const manifest = loadManifest(join(outDir, "manifest.json"));
+      delete manifest.entries[`stage-b-${ch.id}-cut-1-joints`];
+      saveManifest(join(outDir, "manifest.json"), manifest);
+
+      const fullRun = await runCli(["joints", outDir, "--character", ch.id], {
+        llamaUrl: llama.llamaUrl,
+        cardStopPath,
+        gpuTurnDir,
+        silent: true,
+      });
+      expect(fullRun.exitCode).toBe(0);
+      const out = parseRunnerOutcome(fullRun.output);
+      expect(out.completed).toEqual([
+        `stage-b-${ch.id}-cut-1-joints`,
+        `stage-b-${ch.id}-cut-2-joints`,
+        `stage-b-${ch.id}-redraw-1-joints`,
+        `stage-b-${ch.id}-redraw-2-joints`,
+      ]);
+      // Verify both cutting and changed slice10-joints.json exist with bird bone names & native size 128
+      const redraw1Joints = z
+        .object({
+          width: z.number(),
+          height: z.number(),
+          rawJoints: z.record(z.string(), z.unknown()),
+        })
+        .parse(
+          JSON.parse(
+            readFileSync(
+              join(outDir, `stage-b/${ch.id}/redraw-1/slice10-joints.json`),
+              "utf8",
+            ),
+          ),
+        );
+      expect(redraw1Joints.width).toBe(128);
+      expect(redraw1Joints.height).toBe(128);
+      expect(Object.keys(redraw1Joints.rawJoints)).toContain("Left wing");
+      expect(Object.keys(redraw1Joints.rawJoints)).not.toContain("Left arm");
+    } finally {
+      llama.close();
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("blocks /prompt dispatch when card-stop.txt appears or clock hits 901s DURING upload (Finding 2)", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "parts-upload-stop-"));
+    const cardStopPath = join(outDir, "card-stop.txt");
+    let mode: "stop-file" | "clock-901" = "stop-file";
+    let fakeNowMs = 1_000_000;
+
+    const mock = await createMockComfyServer({
+      onUpload: () => {
+        if (mode === "stop-file") {
+          writeFileSync(cardStopPath, "stop during upload");
+        } else {
+          fakeNowMs += 901_000;
+        }
+      },
+    });
+
+    try {
+      const ch = TWELVE_CHARACTERS[0]!;
+      const finishedRel = `stage-a/${ch.id}/finished.png`;
+      mkdirSync(dirname(join(outDir, finishedRel)), { recursive: true });
+      writeFileSync(join(outDir, finishedRel), await makeSolidPng(768, 768));
+
+      const jobs = buildCuttingPicturesJobs().filter(
+        (j) => j.jobId === `stage-b-${ch.id}-finished-outline`,
+      );
+
+      // Stop file created during upload -> ZERO /prompt submissions
+      const res1 = await runCardJobs(jobs, {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath,
+        nowMs: () => fakeNowMs,
+      });
+      expect(res1.stoppedByCardStop).toBe(true);
+      expect(mock.getSubmitted()).toBe(0);
+
+      // Clock advances to 901 seconds during upload -> ZERO /prompt submissions
+      rmSync(cardStopPath);
+      mode = "clock-901";
+      fakeNowMs = 2_000_000;
+      const res2 = await runCardJobs(jobs, {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath,
+        nowMs: () => fakeNowMs,
+      });
+      expect(res2.stoppedByTimeBudget).toBe(true);
+      expect(mock.getSubmitted()).toBe(0);
+    } finally {
+      mock.close();
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("stops parts and joints on invalid marks ('not json') and refuses ready from evaluate on missing dir (Finding 3)", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "parts-marks-gate-"));
+    const mock = await createMockComfyServer();
+    const llama = await createMockLlamaServer();
+    try {
+      const ch = TWELVE_CHARACTERS[0]!;
+      const cutDir = join(outDir, `stage-b/${ch.id}/cut-1`);
+      mkdirSync(cutDir, { recursive: true });
+      writeFileSync(join(cutDir, "pose-1.png"), await makeSolidPng(128, 128));
+      writeFileSync(join(cutDir, "outline.png"), await makeSolidPng(128, 128));
+      writeFileSync(join(cutDir, "marks.json"), "not json");
+
+      const partsOutcome = await runCli(
+        ["parts", outDir, "--character", ch.id, "--no-gpu-turn"],
+        {
+          comfyUrl: mock.comfyUrl,
+          cardStopPath: join(outDir, "card-stop.txt"),
+          silent: true,
+        },
+      );
+      expect(partsOutcome.exitCode).toBe(1);
+      expect(
+        parseRunnerOutcome(partsOutcome.output).stoppedByInvalidMarks?.path,
+      ).toBe(`stage-b/${ch.id}/cut-1/marks.json`);
+      expect(mock.getSubmitted()).toBe(0);
+
+      const jointsOutcome = await runCli(
+        ["joints", outDir, "--character", ch.id, "--no-gpu-turn"],
+        {
+          llamaUrl: llama.llamaUrl,
+          cardStopPath: join(outDir, "card-stop.txt"),
+          silent: true,
+        },
+      );
+      expect(jointsOutcome.exitCode).toBe(1);
+      expect(
+        parseRunnerOutcome(jointsOutcome.output).stoppedByInvalidMarks?.path,
+      ).toBe(`stage-b/${ch.id}/cut-1/marks.json`);
+      expect(llama.getRequests()).toBe(0);
+
+      const checkOutcome = await runCli(
+        ["check-marks", outDir, "--character", ch.id, "--scope", "cutting"],
+        { silent: true },
+      );
+      expect(checkOutcome.exitCode).toBe(1);
+
+      // evaluate NEVER prints "ready" on a nonexistent directory
+      const missingDir = join(outDir, "does-not-exist");
+      const evalOutcome = await runCli(["evaluate", missingDir], {
+        silent: true,
+      });
+      expect(evalOutcome.exitCode).toBe(1);
+      expect(
+        z.object({ status: z.string() }).parse(evalOutcome.output).status,
+      ).toBe("incomplete");
+    } finally {
+      mock.close();
+      llama.close();
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("handles opaque pictures for both Slice 9 comparisons, saves every mask, and recovers cleanly via the same parser/writer (Finding 4 & 0b.1)", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "parts-findparts-opaque-"));
+    const mock = await createMockComfyServer({ dropAckOnSubmission: 1 });
+    try {
+      const ch = TWELVE_CHARACTERS.find((c) => c.id === "03-pirate-parrot")!;
+      const cutRel = `stage-b/${ch.id}/cut-1`;
+      const cutAbs = join(outDir, cutRel);
+      mkdirSync(cutAbs, { recursive: true });
+
+      // Opaque pose (alpha=255 everywhere) + BiRefNet grayscale foreground outline
+      writeFileSync(
+        join(cutAbs, "pose-1.png"),
+        await makeSolidPng(128, 128, { r: 140, g: 120, b: 90, alpha: 255 }),
+      );
+      writeFileSync(
+        join(cutAbs, "outline.png"),
+        await makeRegionMaskPng(128, 128, { x0: 16, y0: 8, x1: 112, y1: 120 }),
+      );
+      const marks = createSealedMarksForCharacter({
+        outDir,
+        ch,
+        imageRelPath: `${cutRel}/pose-1.png`,
+        mode: "full",
+        size: 128,
+      });
+      writeFileSync(join(cutAbs, "marks.json"), JSON.stringify(marks, null, 2));
+      writeFileSync(
+        join(cutAbs, "slice10-joints.json"),
+        JSON.stringify(
+          {
+            model: "Qwen4-35B-A3B",
+            seed: 3008,
+            width: 128,
+            height: 128,
+            joints: {
+              feet: [64, 110],
+              neck: [64, 24],
+              "left-shoulder": [24, 64],
+              "right-shoulder": [104, 64],
+              "tail-root": [64, 108],
+            },
+            rawJoints: {
+              Body: [64, 110],
+              Head: [64, 24],
+              "Left wing": [24, 64],
+              "Right wing": [104, 64],
+              Tail: [64, 108],
+            },
+          },
+          null,
+          2,
+        ),
+      );
+
+      const fpJobs = buildPartsExtractionJobs().filter(
+        (j) =>
+          j.jobId === `stage-b-${ch.id}-cut-1-find-parts-names` ||
+          j.jobId === `stage-b-${ch.id}-cut-1-find-parts-points`,
+      );
+      expect(fpJobs).toHaveLength(2);
+
+      // Run 1: submission 1 (find-parts-names) drops ack -> stops unclear pending
+      const run1 = await runCardJobs(fpJobs, {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath: join(outDir, "card-stop.txt"),
+      });
+      expect(run1.stoppedByUnclearPending).toBe(fpJobs[0]!.jobId);
+      expect(mock.getSubmitted()).toBe(1);
+
+      // Run 2: recovers find-parts-names cleanly via same parser/writer AND completes find-parts-points
+      const run2 = await runCardJobs(fpJobs, {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath: join(outDir, "card-stop.txt"),
+      });
+      expect(run2.reconciled).toEqual([fpJobs[0]!.jobId]);
+      expect(run2.completed).toEqual([fpJobs[1]!.jobId]);
+      expect(mock.getSubmitted()).toBe(2);
+
+      // Both JSON files are valid JSON (NOT PNG bytes) and persist every mask PNG on disk
+      const savedSchema = z.object({
+        foregroundArea: z.number(),
+        parts: z.array(
+          z.object({
+            name: z.string(),
+            claimedMaskRelPath: z.string(),
+            claimedMaskSha256: z.string(),
+            exclusiveMaskRelPath: z.string(),
+            exclusiveMaskSha256: z.string(),
+          }),
+        ),
+        unclaimed: z.object({
+          maskRelPath: z.string(),
+          maskSha256: z.string(),
+        }),
+      });
+      for (const fileName of [
+        "find-parts-names.json",
+        "find-parts-points.json",
+      ]) {
+        const saved = savedSchema.parse(
+          JSON.parse(readFileSync(join(cutAbs, fileName), "utf8")),
+        );
+        expect(saved.foregroundArea).toBeGreaterThan(0);
+        expect(saved.parts.map((p) => p.name)).toEqual([
+          "head",
+          "body",
+          "left-wing",
+          "right-wing",
+          "tail",
+        ]);
+        for (const p of saved.parts) {
+          expect(existsSync(join(outDir, p.claimedMaskRelPath))).toBe(true);
+          expect(sha256File(join(outDir, p.claimedMaskRelPath))).toBe(
+            p.claimedMaskSha256,
+          );
+          expect(existsSync(join(outDir, p.exclusiveMaskRelPath))).toBe(true);
+          expect(sha256File(join(outDir, p.exclusiveMaskRelPath))).toBe(
+            p.exclusiveMaskSha256,
+          );
+        }
+        expect(existsSync(join(outDir, saved.unclaimed.maskRelPath))).toBe(
+          true,
+        );
+        expect(sha256File(join(outDir, saved.unclaimed.maskRelPath))).toBe(
+          saved.unclaimed.maskSha256,
+        );
+      }
+
+      // Inspect captured graphs: find-parts-points has ZERO CLIPTextEncode nodes and 1 positive point per part
+      const pointsGraph = mock.getSubmittedGraphs()[1]!;
+      const clipNodes = Object.values(pointsGraph).filter(
+        (n) => n.class_type === "CLIPTextEncode",
+      );
+      expect(clipNodes).toHaveLength(0);
+      const detectNodes = Object.values(pointsGraph).filter(
+        (n) => n.class_type === "SAM3_Detect",
+      );
+      expect(detectNodes).toHaveLength(5);
+      for (const dn of detectNodes) {
+        const coords = z
+          .array(z.unknown())
+          .parse(
+            JSON.parse(readInputString(dn.inputs, "positive_coords", "[]")),
+          );
+        expect(coords).toHaveLength(1);
+      }
+
+      // Run 3: resume skips both cleanly
+      const run3 = await runCardJobs(fpJobs, {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath: join(outDir, "card-stop.txt"),
+      });
+      expect(run3.skippedExisting).toEqual(fpJobs.map((j) => j.jobId));
+      expect(mock.getSubmitted()).toBe(2);
+
+      // Missing point in slice10-joints.json fails without ever submitting a text query (0b.1)
+      writeFileSync(
+        join(cutAbs, "slice10-joints.json"),
+        JSON.stringify({ joints: { neck: [64, 24] } }),
+      );
+      const manifest = loadManifest(join(outDir, "manifest.json"));
+      delete manifest.entries[fpJobs[1]!.jobId];
+      saveManifest(join(outDir, "manifest.json"), manifest);
+      const missingPtRes = await runCardJobs([fpJobs[1]!], {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath: join(outDir, "card-stop.txt"),
+      });
+      expect(missingPtRes.failed).toHaveLength(1);
+      expect(missingPtRes.failed[0]?.reason).toContain(
+        "Missing required joint",
+      );
+      expect(mock.getSubmitted()).toBe(2);
+    } finally {
+      mock.close();
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("resumes and recovers 768x768 work cleanly and remakes with archived backup when inputs change (Finding 5)", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "parts-768-resume-"));
+    const mock = await createMockComfyServer({ dropAckOnSubmission: 1 });
+    try {
+      const ch = TWELVE_CHARACTERS[0]!;
+      const finishedRel = `stage-a/${ch.id}/finished.png`;
+      const finishedAbs = join(outDir, finishedRel);
+      mkdirSync(dirname(finishedAbs), { recursive: true });
+      writeFileSync(
+        finishedAbs,
+        await makeSolidPng(768, 768, { r: 50, g: 60, b: 70, alpha: 255 }),
+      );
+
+      const jobs = buildCuttingPicturesJobs().filter(
+        (j) => j.jobId === `stage-b-${ch.id}-finished-outline`,
+      );
+
+      // Run 1: 768x768 outline drops ack
+      const run1 = await runCardJobs(jobs, {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath: join(outDir, "card-stop.txt"),
+      });
+      expect(run1.stoppedByUnclearPending).toBe(jobs[0]!.jobId);
+      expect(mock.getSubmitted()).toBe(1);
+
+      // Run 2: recovers 768x768 PNG (does NOT demand 1024x1024!)
+      const run2 = await runCardJobs(jobs, {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath: join(outDir, "card-stop.txt"),
+      });
+      expect(run2.reconciled).toEqual([jobs[0]!.jobId]);
+      expect(mock.getSubmitted()).toBe(1);
+      const outPath = join(outDir, jobs[0]!.outputRelPath);
+      const meta = await sharp(outPath).metadata();
+      expect(meta.width).toBe(768);
+      expect(meta.height).toBe(768);
+
+      // Run 3: resume skips existing 768x768 job with NO false checksum mismatch
+      const run3 = await runCardJobs(jobs, {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath: join(outDir, "card-stop.txt"),
+      });
+      expect(run3.skippedExisting).toEqual([jobs[0]!.jobId]);
+      expect(run3.stoppedByChecksumMismatch).toBeUndefined();
+      expect(mock.getSubmitted()).toBe(1);
+
+      // Run 4: change the input file -> archives old output beside it with reason and remakes
+      writeFileSync(
+        finishedAbs,
+        await makeSolidPng(768, 768, { r: 200, g: 100, b: 50, alpha: 255 }),
+      );
+      const run4 = await runCardJobs(jobs, {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath: join(outDir, "card-stop.txt"),
+      });
+      expect(run4.completed).toEqual([jobs[0]!.jobId]);
+      expect(run4.remade).toHaveLength(1);
+      expect(run4.remade[0]?.reason).toContain("input checksum changed");
+      const archived = run4.remade[0]?.archivedPath;
+      expect(archived).toBeDefined();
+      expect(existsSync(join(outDir, archived!))).toBe(true);
+      expect(
+        existsSync(join(outDir, `stage-a/${ch.id}/outline.prev-1.reason.json`)),
+      ).toBe(true);
+      expect(mock.getSubmitted()).toBe(2);
+    } finally {
+      mock.close();
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("enforces Stage A safeguards: retry guards, accepted.json, first-three checksums, tampered stop, missing model, 3 failures, locks, and 0b.3 prompts", async () => {
+    // Retry validation
     expect(() => buildStageAJobs({ retryIndex: -1 })).toThrow(
       /Invalid retryIndex/,
     );
     expect(() => buildStageAJobs({ retryIndex: 2 })).toThrow(
-      /Invalid retryIndex/,
-    );
-    expect(() => buildStageAJobs({ retryIndex: 1.5 })).toThrow(
       /Invalid retryIndex/,
     );
     expect(() => buildStageAJobs({ characterId: "99-unknown" })).toThrow(
@@ -401,505 +1358,7 @@ describe("trial graph fixtures, Slice 10 settings, fixed set, and Part 1 runner"
       buildStageAJobs({ characterId: "04-rabbit-cook", retryIndex: 1 }),
     ).toThrow(/at least 3 words/);
 
-    const retryJob = buildStageAJobs({
-      characterId: "04-rabbit-cook",
-      retryIndex: 1,
-      retryReason: "left ear clipped at top",
-    });
-    expect(retryJob).toHaveLength(1);
-    expect(retryJob[0]?.requiredInputs).toEqual([
-      "stage-a/04-rabbit-cook/finished.png",
-    ]);
-    expect(retryJob[0]?.outputRelPath).toBe(
-      "stage-a/04-rabbit-cook/finished-retry-1.png",
-    );
-
-    const outDir = mkdtempSync(join(tmpdir(), "parts-accepted-"));
-    try {
-      writeFileSync(
-        join(outDir, "accepted.json"),
-        JSON.stringify({
-          "04-rabbit-cook": "stage-a/04-rabbit-cook/finished-retry-1.png",
-        }),
-      );
-      const accepted = loadAcceptedFinished(outDir);
-      const stageB = buildStageBJobs(accepted);
-      const rabbitCut1 = stageB.find(
-        (j) => j.jobId === "stage-b-04-rabbit-cook-cut-1-pose",
-      );
-      expect(rabbitCut1?.inputRelPath).toBe(
-        "stage-a/04-rabbit-cook/finished-retry-1.png",
-      );
-    } finally {
-      rmSync(outDir, { recursive: true, force: true });
-    }
-  });
-
-  it("copies and verifies the first three finished pictures and rejects mismatch", () => {
-    const dir = mkdtempSync(join(tmpdir(), "parts-first3-"));
-    try {
-      const evidenceDir = join(dir, "evidence");
-      const outDir = join(dir, "out");
-      for (const ch of TWELVE_CHARACTERS) {
-        if (!ch.existingFinished) continue;
-        const src = join(evidenceDir, ch.existingFinished.evidenceRelPath);
-        mkdirSync(dirname(src), { recursive: true });
-        writeFileSync(src, Buffer.from(`fake-${ch.id}`));
-      }
-      expect(() => copyFirstThreeFinishedPictures(outDir, evidenceDir)).toThrow(
-        /Checksum mismatch/,
-      );
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("reconciles an answer lost after host acceptance across all 9 Stage A jobs (still 9 submissions)", async () => {
-    const outDir = mkdtempSync(join(tmpdir(), "parts-reconcile-"));
-    const mock = await createMockComfyServer({ dropAckOnSubmission: 2 });
-    try {
-      const jobs = buildStageAJobs();
-      expect(jobs).toHaveLength(9);
-
-      const first = await runComfyJobs(jobs, {
-        outputDir: outDir,
-        comfyUrl: mock.comfyUrl,
-        cardStopPath: join(outDir, "card-stop.txt"),
-      });
-      expect(first.completed).toHaveLength(1);
-      expect(first.stoppedByUnclearPending).toBe(jobs[1]!.jobId);
-      expect(mock.getSubmitted()).toBe(2);
-      expect(mock.getDependencyProbes()).toBeGreaterThanOrEqual(2);
-
-      const resumed = await runComfyJobs(jobs, {
-        outputDir: outDir,
-        comfyUrl: mock.comfyUrl,
-        cardStopPath: join(outDir, "card-stop.txt"),
-      });
-      expect(resumed.skippedExisting).toHaveLength(1);
-      expect(resumed.reconciled).toEqual([jobs[1]!.jobId]);
-      expect(resumed.completed).toHaveLength(7);
-      // Still 9 submissions in total across both runs
-      expect(mock.getSubmitted()).toBe(9);
-    } finally {
-      mock.close();
-      rmSync(outDir, { recursive: true, force: true });
-    }
-  }, 30_000);
-
-  it("recovers a stop between writing the picture and writing the record without re-submitting", async () => {
-    const outDir = mkdtempSync(join(tmpdir(), "parts-crash-"));
-    const mock = await createMockComfyServer();
-    try {
-      const jobs = buildStageAJobs().slice(0, 2);
-      const job0 = jobs[0]!;
-      const dest0 = join(outDir, job0.outputRelPath);
-      mkdirSync(dirname(dest0), { recursive: true });
-      writeFileSync(dest0, mock.validPng);
-      saveManifest(join(outDir, "manifest.json"), {
-        entries: {
-          [job0.jobId]: {
-            jobId: job0.jobId,
-            status: "pending",
-            outputPath: job0.outputRelPath,
-            pendingPrefix: "ap-crashed-",
-            seed: job0.seed,
-            durationSeconds: 0,
-            completedAt: new Date().toISOString(),
-          },
-        },
-      });
-
-      const res = await runComfyJobs(jobs, {
-        outputDir: outDir,
-        comfyUrl: mock.comfyUrl,
-        cardStopPath: join(outDir, "card-stop.txt"),
-      });
-      expect(res.reconciled).toEqual([job0.jobId]);
-      expect(res.completed).toEqual([jobs[1]!.jobId]);
-      expect(mock.getSubmitted()).toBe(1);
-    } finally {
-      mock.close();
-      rmSync(outDir, { recursive: true, force: true });
-    }
-  }, 30_000);
-
-  it("stops and reports a changed finished file without regenerating it", async () => {
-    const outDir = mkdtempSync(join(tmpdir(), "parts-tamper-"));
-    const mock = await createMockComfyServer();
-    try {
-      const jobs = buildStageAJobs().slice(0, 2);
-      await runComfyJobs(jobs.slice(0, 1), {
-        outputDir: outDir,
-        comfyUrl: mock.comfyUrl,
-        cardStopPath: join(outDir, "card-stop.txt"),
-      });
-      expect(mock.getSubmitted()).toBe(1);
-
-      const expectedHash = createHash("sha256")
-        .update(readFileSync(join(outDir, jobs[0]!.outputRelPath)))
-        .digest("hex");
-      writeFileSync(
-        join(outDir, jobs[0]!.outputRelPath),
-        Buffer.from("tampered"),
-      );
-
-      const res = await runComfyJobs(jobs, {
-        outputDir: outDir,
-        comfyUrl: mock.comfyUrl,
-        cardStopPath: join(outDir, "card-stop.txt"),
-      });
-      expect(res.stoppedByChecksumMismatch?.jobId).toBe(jobs[0]!.jobId);
-      expect(res.stoppedByChecksumMismatch?.expected).toBe(expectedHash);
-      expect(mock.getSubmitted()).toBe(1);
-    } finally {
-      mock.close();
-      rmSync(outDir, { recursive: true, force: true });
-    }
-  }, 30_000);
-
-  it("stops when card-stop.txt appears or time expires while /queue is being asked", async () => {
-    const outDir = mkdtempSync(join(tmpdir(), "parts-queue-stop-"));
-    const cardStopPath = join(outDir, "card-stop.txt");
-    let mode: "stop-file" | "time-expired" = "stop-file";
-    let fakeNowMs = 0;
-
-    const mock = await createMockComfyServer({
-      onQueue: () => {
-        if (mode === "stop-file") {
-          writeFileSync(cardStopPath, "stop");
-        } else {
-          fakeNowMs += 15 * 60 * 1000;
-        }
-      },
-    });
-
-    try {
-      const jobs = buildStageAJobs().slice(0, 2);
-
-      const stopRes = await runComfyJobs(jobs, {
-        outputDir: outDir,
-        comfyUrl: mock.comfyUrl,
-        cardStopPath,
-      });
-      expect(stopRes.stoppedByCardStop).toBe(true);
-      expect(mock.getSubmitted()).toBe(0);
-
-      rmSync(cardStopPath);
-      mode = "time-expired";
-      const timeRes = await runComfyJobs(jobs, {
-        outputDir: outDir,
-        comfyUrl: mock.comfyUrl,
-        cardStopPath,
-        nowMs: () => fakeNowMs,
-      });
-      expect(timeRes.stoppedByTimeBudget).toBe(true);
-      expect(mock.getSubmitted()).toBe(0);
-    } finally {
-      mock.close();
-      rmSync(outDir, { recursive: true, force: true });
-    }
-  }, 30_000);
-
-  it("stops on a missing model file (named) with nothing submitted", async () => {
-    const outDir = mkdtempSync(join(tmpdir(), "parts-missing-dep-"));
-    const mock = await createMockComfyServer({ missingCheckpoint: true });
-    try {
-      const jobs = buildStageAJobs().slice(0, 2);
-      const res = await runComfyJobs(jobs, {
-        outputDir: outDir,
-        comfyUrl: mock.comfyUrl,
-        cardStopPath: join(outDir, "card-stop.txt"),
-      });
-      expect(res.stoppedByMissingDependency?.status).toBe("missing_dependency");
-      expect(res.stoppedByMissingDependency?.missingFiles).toContain(
-        "flux1-dev-fp8.safetensors",
-      );
-      expect(mock.getSubmitted()).toBe(0);
-    } finally {
-      mock.close();
-      rmSync(outDir, { recursive: true, force: true });
-    }
-  }, 30_000);
-
-  it("records one failed job in the middle and continues without re-submitting it", async () => {
-    const outDir = mkdtempSync(join(tmpdir(), "parts-fail-middle-"));
-    const mock = await createMockComfyServer({
-      failOnSubmissions: new Set([2]),
-    });
-    try {
-      const jobs = buildStageAJobs().slice(0, 3);
-      const res = await runComfyJobs(jobs, {
-        outputDir: outDir,
-        comfyUrl: mock.comfyUrl,
-        cardStopPath: join(outDir, "card-stop.txt"),
-      });
-      expect(res.completed).toEqual([jobs[0]!.jobId, jobs[2]!.jobId]);
-      expect(res.failed).toHaveLength(1);
-      expect(res.failed[0]?.jobId).toBe(jobs[1]!.jobId);
-
-      const manifest = loadManifest(join(outDir, "manifest.json"));
-      expect(manifest.entries[jobs[1]!.jobId]?.status).toBe("failed");
-
-      // Resuming skips the failed job and never re-submits it
-      const resumed = await runComfyJobs(jobs, {
-        outputDir: outDir,
-        comfyUrl: mock.comfyUrl,
-        cardStopPath: join(outDir, "card-stop.txt"),
-      });
-      expect(resumed.skippedExisting).toHaveLength(2);
-      expect(resumed.skippedFailed).toEqual([jobs[1]!.jobId]);
-      expect(mock.getSubmitted()).toBe(3);
-    } finally {
-      mock.close();
-      rmSync(outDir, { recursive: true, force: true });
-    }
-  }, 30_000);
-
-  it("throws away a half PNG on disk during pending reconciliation and recovers from host", async () => {
-    const outDir = mkdtempSync(join(tmpdir(), "parts-half-png-"));
-    const mock = await createMockComfyServer({ dropAckOnSubmission: 1 });
-    try {
-      const jobs = buildStageAJobs().slice(0, 1);
-      const job0 = jobs[0]!;
-      const first = await runComfyJobs(jobs, {
-        outputDir: outDir,
-        comfyUrl: mock.comfyUrl,
-        cardStopPath: join(outDir, "card-stop.txt"),
-      });
-      expect(first.stoppedByUnclearPending).toBe(job0.jobId);
-
-      // Simulate a half/corrupt PNG left on disk
-      const dest0 = join(outDir, job0.outputRelPath);
-      mkdirSync(dirname(dest0), { recursive: true });
-      writeFileSync(dest0, Buffer.from("half-written-png"));
-
-      const resumed = await runComfyJobs(jobs, {
-        outputDir: outDir,
-        comfyUrl: mock.comfyUrl,
-        cardStopPath: join(outDir, "card-stop.txt"),
-      });
-      expect(resumed.reconciled).toEqual([job0.jobId]);
-      const meta = await sharp(dest0).metadata();
-      expect(meta.width).toBe(1024);
-      expect(meta.height).toBe(1024);
-      expect(mock.getSubmitted()).toBe(1);
-    } finally {
-      mock.close();
-      rmSync(outDir, { recursive: true, force: true });
-    }
-  }, 30_000);
-
-  it("enforces output folder lock for live PID and takes over stale dead-PID lock", async () => {
-    const outDir = mkdtempSync(join(tmpdir(), "parts-lock-"));
-    const mock = await createMockComfyServer();
-    try {
-      const jobs = buildStageAJobs().slice(0, 1);
-      const lockPath = join(outDir, "runner.lock");
-
-      // Live process (parent PID or another live PID; use process.ppid if > 1, else spawn-free check)
-      const livePid = process.ppid > 1 ? process.ppid : process.pid + 1;
-      if (livePid !== process.pid) {
-        writeFileSync(
-          lockPath,
-          JSON.stringify({ pid: livePid, startedAt: new Date().toISOString() }),
-        );
-        const lockedRes = await runComfyJobs(jobs, {
-          outputDir: outDir,
-          comfyUrl: mock.comfyUrl,
-          cardStopPath: join(outDir, "card-stop.txt"),
-        });
-        expect(lockedRes.stoppedByActiveLock?.pid).toBe(livePid);
-        expect(mock.getSubmitted()).toBe(0);
-      }
-
-      // Stale lock (dead PID) is taken over and cleaned up
-      writeFileSync(
-        lockPath,
-        JSON.stringify({ pid: 999999, startedAt: new Date().toISOString() }),
-      );
-      const okRes = await runComfyJobs(jobs, {
-        outputDir: outDir,
-        comfyUrl: mock.comfyUrl,
-        cardStopPath: join(outDir, "card-stop.txt"),
-      });
-      expect(okRes.completed).toHaveLength(1);
-    } finally {
-      mock.close();
-      rmSync(outDir, { recursive: true, force: true });
-    }
-  }, 30_000);
-
-  it("rechecks stop file after writing pending and removes pending if stopped before submission", async () => {
-    const outDir = mkdtempSync(join(tmpdir(), "parts-post-pending-"));
-    const cardStopPath = join(outDir, "card-stop.txt");
-    const mock = await createMockComfyServer();
-    let tick = 0;
-    try {
-      const jobs = buildStageAJobs().slice(0, 1);
-      const res = await runComfyJobs(jobs, {
-        outputDir: outDir,
-        comfyUrl: mock.comfyUrl,
-        cardStopPath,
-        nowMs: () => {
-          tick++;
-          // Trigger stop file right as pending entry timestamp is generated
-          if (tick === 4) {
-            writeFileSync(cardStopPath, "stop");
-          }
-          return tick * 10;
-        },
-      });
-      expect(res.stoppedByCardStop).toBe(true);
-      expect(mock.getSubmitted()).toBe(0);
-      const manifest = loadManifest(join(outDir, "manifest.json"));
-      expect(manifest.entries[jobs[0]!.jobId]).toBeUndefined();
-    } finally {
-      mock.close();
-      rmSync(outDir, { recursive: true, force: true });
-    }
-  }, 30_000);
-
-  it("requires completed first try with matching checksum for retry and keeps retryReason on failure", async () => {
-    const outDir = mkdtempSync(join(tmpdir(), "parts-retry-guard-"));
-    const mock = await createMockComfyServer({
-      failOnSubmissions: new Set([2]),
-    });
-    try {
-      const firstJobs = buildStageAJobs({ characterId: "04-rabbit-cook" });
-      const retryJobs = buildStageAJobs({
-        characterId: "04-rabbit-cook",
-        retryIndex: 1,
-        retryReason: "left ear clipped at top",
-      });
-
-      // Without completed first try in manifest -> not-possible
-      const noFirst = await runComfyJobs(retryJobs, {
-        outputDir: outDir,
-        comfyUrl: mock.comfyUrl,
-        cardStopPath: join(outDir, "card-stop.txt"),
-      });
-      expect(noFirst.notPossible).toHaveLength(1);
-      expect(mock.getSubmitted()).toBe(0);
-
-      // Run first try to completion, then clear retry's not-possible entry and run retry (fails)
-      await runComfyJobs(firstJobs, {
-        outputDir: outDir,
-        comfyUrl: mock.comfyUrl,
-        cardStopPath: join(outDir, "card-stop.txt"),
-      });
-      const m = loadManifest(join(outDir, "manifest.json"));
-      delete m.entries[retryJobs[0]!.jobId];
-      saveManifest(join(outDir, "manifest.json"), m);
-
-      const retryRes = await runComfyJobs(retryJobs, {
-        outputDir: outDir,
-        comfyUrl: mock.comfyUrl,
-        cardStopPath: join(outDir, "card-stop.txt"),
-      });
-      expect(retryRes.failed).toHaveLength(1);
-      const after = loadManifest(join(outDir, "manifest.json"));
-      expect(after.entries[retryJobs[0]!.jobId]?.status).toBe("failed");
-      expect(after.entries[retryJobs[0]!.jobId]?.retryReason).toBe(
-        "left ear clipped at top",
-      );
-    } finally {
-      mock.close();
-      rmSync(outDir, { recursive: true, force: true });
-    }
-  }, 30_000);
-
-  it("persists consecutiveFailures across stops and ends the piece at 3 in a row", async () => {
-    const outDir = mkdtempSync(join(tmpdir(), "parts-3fails-"));
-    const mock = await createMockComfyServer({
-      failOnSubmissions: new Set([1, 2, 3]),
-    });
-    try {
-      const jobs = buildStageAJobs().slice(0, 4);
-
-      // Run 1: first 2 jobs fail, then stops
-      const run1 = await runComfyJobs(jobs.slice(0, 2), {
-        outputDir: outDir,
-        comfyUrl: mock.comfyUrl,
-        cardStopPath: join(outDir, "card-stop.txt"),
-      });
-      expect(run1.failed).toHaveLength(2);
-      expect(run1.stoppedByConsecutiveFailures).toBe(false);
-
-      // Run 2: 3rd job fails -> consecutiveFailures reaches 3 -> stops before 4th job
-      const run2 = await runComfyJobs(jobs, {
-        outputDir: outDir,
-        comfyUrl: mock.comfyUrl,
-        cardStopPath: join(outDir, "card-stop.txt"),
-      });
-      expect(run2.stoppedByConsecutiveFailures).toBe(true);
-      expect(run2.remainingJobIds).toEqual([jobs[3]!.jobId]);
-      expect(mock.getSubmitted()).toBe(3);
-    } finally {
-      mock.close();
-      rmSync(outDir, { recursive: true, force: true });
-    }
-  }, 30_000);
-
-  it("enforces gpuTurnDir lock (and resetConsecutiveFailures) without removing another owner's lock", async () => {
-    const outDir = mkdtempSync(join(tmpdir(), "parts-gputurn-"));
-    const gpuTurnDir = join(outDir, "gpu-turn");
-    const mock = await createMockComfyServer({
-      failOnSubmissions: new Set([1, 2, 3]),
-    });
-    try {
-      // Pre-existing gpu-turn folder blocks start and is NOT removed
-      mkdirSync(gpuTurnDir);
-      writeFileSync(join(gpuTurnDir, "owner.txt"), "other-product pid=42");
-      const jobs = buildStageAJobs().slice(0, 4);
-      const blocked = await runComfyJobs(jobs, {
-        outputDir: outDir,
-        comfyUrl: mock.comfyUrl,
-        cardStopPath: join(outDir, "card-stop.txt"),
-        gpuTurnDir,
-      });
-      expect(blocked.stoppedByGpuTurnBusy?.owner).toBe("other-product pid=42");
-      expect(existsSync(gpuTurnDir)).toBe(true);
-      expect(mock.getSubmitted()).toBe(0);
-
-      // Remove foreign gpu-turn, run 3 failures -> stops, then resetConsecutiveFailures allows continuing
-      rmSync(gpuTurnDir, { recursive: true, force: true });
-      const failRun = await runComfyJobs(jobs, {
-        outputDir: outDir,
-        comfyUrl: mock.comfyUrl,
-        cardStopPath: join(outDir, "card-stop.txt"),
-        gpuTurnDir,
-      });
-      expect(failRun.stoppedByConsecutiveFailures).toBe(true);
-      expect(existsSync(gpuTurnDir)).toBe(false);
-
-      // Next start without reset is blocked immediately
-      const stillBlocked = await runComfyJobs(jobs, {
-        outputDir: outDir,
-        comfyUrl: mock.comfyUrl,
-        cardStopPath: join(outDir, "card-stop.txt"),
-        gpuTurnDir,
-      });
-      expect(stillBlocked.stoppedByConsecutiveFailures).toBe(true);
-
-      // With resetConsecutiveFailures: true, it resets count and records lastFailureResetAt
-      const resetRun = await runComfyJobs(jobs, {
-        outputDir: outDir,
-        comfyUrl: mock.comfyUrl,
-        cardStopPath: join(outDir, "card-stop.txt"),
-        gpuTurnDir,
-        resetConsecutiveFailures: true,
-      });
-      const m = loadManifest(join(outDir, "manifest.json"));
-      expect(m.lastFailureResetAt).toBeDefined();
-      expect(resetRun.skippedFailed).toHaveLength(3);
-    } finally {
-      mock.close();
-      rmSync(outDir, { recursive: true, force: true });
-    }
-  }, 30_000);
-
-  it("verifies 0b.3 changed-picture prompts, separated Stage B steps, 768px outlines, and Slice 10 joint request", async () => {
+    // 0b.3 changed-picture preservation sentence
     const changed = buildChangedPicturesJobs().filter(
       (j) => j.kind === "changed-color" || j.kind === "changed-pose",
     );
@@ -910,336 +1369,272 @@ describe("trial graph fixtures, Slice 10 settings, fixed set, and Part 1 runner"
       );
     }
 
-    const cutting = buildCuttingPicturesJobs();
-    expect(cutting.some((j) => j.kind === "find-head")).toBe(false);
-    expect(cutting.some((j) => j.kind === "cutting-pose")).toBe(true);
+    const dir = mkdtempSync(join(tmpdir(), "parts-stage-a-guards-"));
+    const mockMissing = await createMockComfyServer({
+      missingCheckpoint: true,
+    });
+    const mockFail3 = await createMockComfyServer({
+      failOnSubmissions: new Set([1, 2, 3]),
+    });
+    const mockOk = await createMockComfyServer();
 
-    const partsJobs = buildPartsExtractionJobs();
-    expect(partsJobs.some((j) => j.kind === "find-parts-names")).toBe(true);
-    expect(partsJobs.some((j) => j.kind === "find-parts-points")).toBe(true);
-
-    // Slice 10 joint request: image_url FIRST, text SECOND, seed present, rejects duplicate names
-    const dir = mkdtempSync(join(tmpdir(), "parts-s10-"));
     try {
-      const imgPath = join(dir, "pose.png");
-      await sharp({
-        create: {
-          width: 256,
-          height: 256,
-          channels: 4,
-          background: { r: 80, g: 80, b: 80, alpha: 255 },
-        },
-      })
-        .png()
-        .toFile(imgPath);
-
-      let capturedBody: unknown;
-      const res = await placeJointsByModel({
-        imagePath: imgPath,
-        characterName: "Synthetic",
-        characterKind: "upright",
-        bones: [
-          { name: "Head", description: "neck", parentId: "Body" },
-          { name: "Body", description: "feet" },
-        ],
-        outputWidth: 1024,
-        outputHeight: 1024,
-        seed: 3001,
-        fetchImpl: (_url, init) => {
-          capturedBody = JSON.parse(
-            typeof init?.body === "string" ? init.body : "{}",
-          );
-          return Promise.resolve(
-            new Response(
-              JSON.stringify({
-                choices: [
-                  {
-                    message: {
-                      content: JSON.stringify({
-                        joints: [
-                          { name: "Head", x: 500, y: 250 },
-                          { name: "Body", x: 500, y: 900 },
-                        ],
-                      }),
-                    },
-                  },
-                ],
-              }),
-              { status: 200, headers: { "Content-Type": "application/json" } },
-            ),
-          );
-        },
-      });
-      expect(res.ok).toBe(true);
-      const parsedBody = z
-        .object({
-          seed: z.number(),
-          messages: z.array(
-            z.object({
-              content: z.array(z.object({ type: z.string() })),
-            }),
-          ),
-        })
-        .parse(capturedBody);
-      expect(parsedBody.seed).toBe(3001);
-      expect(parsedBody.messages[0]?.content.map((c) => c.type)).toEqual([
-        "image_url",
-        "text",
-      ]);
-
-      // Rejects duplicate joint names
-      await expect(
-        placeJointsByModel({
-          imagePath: imgPath,
-          characterName: "Synthetic",
-          characterKind: "upright",
-          bones: [{ name: "Head", description: "neck" }],
-          outputWidth: 1024,
-          outputHeight: 1024,
-          fetchImpl: () =>
-            Promise.resolve(
-              new Response(
-                JSON.stringify({
-                  choices: [
-                    {
-                      message: {
-                        content: JSON.stringify({
-                          joints: [
-                            { name: "Head", x: 500, y: 250 },
-                            { name: "Head", x: 500, y: 250 },
-                          ],
-                        }),
-                      },
-                    },
-                  ],
-                }),
-                {
-                  status: 200,
-                  headers: { "Content-Type": "application/json" },
-                },
-              ),
-            ),
+      // accepted.json flows into Stage B
+      const acceptedDir = join(dir, "acc");
+      mkdirSync(acceptedDir, { recursive: true });
+      writeFileSync(
+        join(acceptedDir, "accepted.json"),
+        JSON.stringify({
+          "04-rabbit-cook": "stage-a/04-rabbit-cook/finished-retry-1.png",
         }),
-      ).rejects.toThrow(/Duplicate joint name/);
+      );
+      const stageB = buildStageBJobs(loadAcceptedFinished(acceptedDir));
+      expect(
+        stageB.find((j) => j.jobId === "stage-b-04-rabbit-cook-cut-1-pose")
+          ?.inputRelPath,
+      ).toBe("stage-a/04-rabbit-cook/finished-retry-1.png");
+
+      // First three checksum mismatch
+      const evDir = join(dir, "evidence");
+      for (const ch of TWELVE_CHARACTERS) {
+        if (!ch.existingFinished) continue;
+        const p = join(evDir, ch.existingFinished.evidenceRelPath);
+        mkdirSync(dirname(p), { recursive: true });
+        writeFileSync(p, Buffer.from(`bad-${ch.id}`));
+      }
+      expect(() =>
+        copyFirstThreeFinishedPictures(join(dir, "first3"), evDir),
+      ).toThrow(/Checksum mismatch/);
+
+      // Missing model file stops with 0 submissions
+      const jobs = buildStageAJobs().slice(0, 4);
+      const depRes = await runCardJobs(jobs, {
+        outputDir: join(dir, "dep"),
+        comfyUrl: mockMissing.comfyUrl,
+        cardStopPath: join(dir, "card-stop.txt"),
+      });
+      expect(depRes.stoppedByMissingDependency?.missingFiles).toContain(
+        "flux1-dev-fp8.safetensors",
+      );
+      expect(mockMissing.getSubmitted()).toBe(0);
+
+      // 3 consecutive failures stop + resetConsecutiveFailures allows continuing
+      const failDir = join(dir, "fail3");
+      const failRes = await runCardJobs(jobs, {
+        outputDir: failDir,
+        comfyUrl: mockFail3.comfyUrl,
+        cardStopPath: join(dir, "card-stop.txt"),
+      });
+      expect(failRes.stoppedByConsecutiveFailures).toBe(true);
+      expect(failRes.remainingJobIds).toEqual([jobs[3]!.jobId]);
+      expect(mockFail3.getSubmitted()).toBe(3);
+
+      const resetRes = await runCardJobs(jobs, {
+        outputDir: failDir,
+        comfyUrl: mockFail3.comfyUrl,
+        cardStopPath: join(dir, "card-stop.txt"),
+        resetConsecutiveFailures: true,
+      });
+      expect(resetRes.skippedFailed).toHaveLength(3);
+      expect(resetRes.completed).toEqual([jobs[3]!.jobId]);
+
+      // Stage A tampered finished file stops with stoppedByChecksumMismatch without regenerating
+      const tamperDir = join(dir, "tamper");
+      await runCardJobs(jobs.slice(0, 1), {
+        outputDir: tamperDir,
+        comfyUrl: mockOk.comfyUrl,
+        cardStopPath: join(dir, "card-stop.txt"),
+      });
+      const expectedHash = createHash("sha256")
+        .update(readFileSync(join(tamperDir, jobs[0]!.outputRelPath)))
+        .digest("hex");
+      writeFileSync(
+        join(tamperDir, jobs[0]!.outputRelPath),
+        Buffer.from("tampered"),
+      );
+      const tamperRes = await runCardJobs(jobs.slice(0, 2), {
+        outputDir: tamperDir,
+        comfyUrl: mockOk.comfyUrl,
+        cardStopPath: join(dir, "card-stop.txt"),
+      });
+      expect(tamperRes.stoppedByChecksumMismatch?.expected).toBe(expectedHash);
+      expect(mockOk.getSubmitted()).toBe(1);
+
+      // Stale output lock is taken over; live lock blocks
+      const lockDir = join(dir, "lock");
+      mkdirSync(lockDir, { recursive: true });
+      const livePid = process.ppid > 1 ? process.ppid : process.pid + 1;
+      if (livePid !== process.pid) {
+        writeFileSync(
+          join(lockDir, "runner.lock"),
+          JSON.stringify({ pid: livePid, startedAt: new Date().toISOString() }),
+        );
+        const locked = await runCardJobs(jobs.slice(0, 1), {
+          outputDir: lockDir,
+          comfyUrl: mockOk.comfyUrl,
+          cardStopPath: join(dir, "card-stop.txt"),
+        });
+        expect(locked.stoppedByActiveLock?.pid).toBe(livePid);
+      }
+      writeFileSync(
+        join(lockDir, "runner.lock"),
+        JSON.stringify({ pid: 999999, startedAt: new Date().toISOString() }),
+      );
+      const staleTaken = await runCardJobs(jobs.slice(0, 1), {
+        outputDir: lockDir,
+        comfyUrl: mockOk.comfyUrl,
+        cardStopPath: join(dir, "card-stop.txt"),
+      });
+      expect(staleTaken.completed).toHaveLength(1);
     } finally {
+      mockMissing.close();
+      mockFail3.close();
+      mockOk.close();
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 
-  it("runs one made-up character end-to-end through Stage B (pictures, marks, joints, parts, evaluate, refit)", async () => {
-    const outDir = mkdtempSync(join(tmpdir(), "parts-e2e-b-"));
+  it("runs all 12 characters through real CLI card commands (cutting, changed, check-marks, joints, parts) and rejects extra joints / request drift", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "parts-all12-cli-"));
+    const cardStopPath = join(outDir, "card-stop.txt");
     const mock = await createMockComfyServer();
+    const llama = await createMockLlamaServer();
+    const llamaExtra = await createMockLlamaServer({ extraJointOnRequest: 1 });
     try {
-      const ch = TWELVE_CHARACTERS.find((c) => c.id === "05-short-viking")!;
-      const N = 128;
-
-      // 1. Seed finished.png on disk
-      const finishedRel = `stage-a/${ch.id}/finished.png`;
-      const finishedAbs = join(outDir, finishedRel);
-      mkdirSync(dirname(finishedAbs), { recursive: true });
-      const inHead = (x: number, y: number) => Math.hypot(x - 64, y - 28) <= 16;
-      const inBody = (x: number, y: number) =>
-        x >= 44 && x <= 84 && y >= 44 && y <= 112;
-      const inLeft = (x: number, y: number) =>
-        x >= 12 && x < 44 && y >= 48 && y <= 62;
-      const inRight = (x: number, y: number) =>
-        x > 84 && x <= 116 && y >= 48 && y <= 62;
-      const inFig = (x: number, y: number) =>
-        inHead(x, y) || inBody(x, y) || inLeft(x, y) || inRight(x, y);
-
-      const makeMaskPng = async (
-        rel: string,
-        pred: (x: number, y: number) => boolean,
-        rgb = false,
-      ) => {
-        const chCount = rgb ? 4 : 1;
-        const buf = Buffer.alloc(N * N * chCount);
-        for (let y = 0; y < N; y++) {
-          for (let x = 0; x < N; x++) {
-            if (pred(x, y)) {
-              const i = (y * N + x) * chCount;
-              buf[i] = 220;
-              if (rgb) {
-                buf[i + 1] = 160;
-                buf[i + 2] = 110;
-                buf[i + 3] = 255;
-              }
-            }
-          }
-        }
-        const abs = join(outDir, rel);
-        mkdirSync(dirname(abs), { recursive: true });
-        await sharp(buf, { raw: { width: N, height: N, channels: chCount } })
-          .png()
-          .toFile(abs);
-        return new Uint8Array(buf);
-      };
-
-      // 2. Run finished-outline via stand-in host (using 1024x1024 to match mock /view)
-      writeFileSync(finishedAbs, mock.validPng);
-      const cutJobs = buildCuttingPicturesJobs().filter(
-        (j) => j.jobId === `stage-b-${ch.id}-finished-outline`,
-      );
-      const outlineRes = await runComfyJobs(cutJobs, {
-        outputDir: outDir,
-        comfyUrl: mock.comfyUrl,
-        cardStopPath: join(outDir, "card-stop.txt"),
-      });
-      expect(outlineRes.completed).toHaveLength(1);
-      // Restore 128x128 finished.png for fast in-memory refit check below
-      const finishedRgba = await makeMaskPng(finishedRel, inFig, true);
-
-      // 3. Create synthetic cutting pose inputs, seal marks, and check them
-      const cutDir = `stage-b/${ch.id}/cut-1`;
-      await Promise.all([
-        makeMaskPng(`${cutDir}/pose-1.png`, inFig, true),
-        makeMaskPng(
-          `${cutDir}/nohead-1.png`,
-          (x, y) => inBody(x, y) || inLeft(x, y) || inRight(x, y),
-          true,
-        ),
-        makeMaskPng(`${cutDir}/outline.png`, inFig),
-        makeMaskPng(`${cutDir}/find-head.png`, inHead),
-        makeMaskPng(
-          `${cutDir}/nohead-1-outline.png`,
-          (x, y) => inBody(x, y) || inLeft(x, y) || inRight(x, y),
-        ),
-      ]);
-
-      const poseHash = createHash("sha256")
-        .update(readFileSync(join(outDir, `${cutDir}/pose-1.png`)))
-        .digest("hex");
-
-      const poly = (x0: number, y0: number, x1: number, y1: number) => {
-        const pts: Array<[number, number]> = [];
-        for (let i = 0; i < 12; i++) {
-          const a = (i / 12) * Math.PI * 2;
-          pts.push([
-            Math.round((x0 + x1) / 2 + Math.cos(a) * ((x1 - x0) / 2)),
-            Math.round((y0 + y1) / 2 + Math.sin(a) * ((y1 - y0) / 2)),
-          ]);
-        }
-        return pts;
-      };
-
-      const marks = sealHandMarks({
-        characterId: ch.id,
-        mode: "full",
-        imageRelPath: `${cutDir}/pose-1.png`,
-        imageSha256: poseHash,
-        width: N,
-        height: N,
-        orderIndex: 0,
-        markedAt: "2026-12-28T23:00:00Z",
-        correctedOnce: true,
-        parts: {
-          head: poly(48, 12, 80, 44),
-          body: poly(44, 44, 84, 112),
-          "left-arm": poly(12, 48, 43, 62),
-          "right-arm": poly(85, 48, 116, 62),
-        },
-        joints: {
-          neck: [64, 42],
-          "left-shoulder": [44, 55],
-          "right-shoulder": [84, 55],
-        },
-      });
-      expect((await checkHandMarks(marks, { baseDir: outDir })).valid).toBe(
-        true,
-      );
-
-      // 4. Build parts with rigbuild + evaluateWholePicture + evaluateRefitPair
-      const built = await tryBuildRigFromDir(join(outDir, cutDir), {
-        ...FIXED_RIGBUILD_OPTIONS,
-        size: N,
-      });
-      expect(built.ok).toBe(true);
-      if (built.ok) {
-        const markedMasks: Record<string, Uint8Array> = {};
-        for (const [id, pts] of Object.entries(marks.parts ?? {})) {
-          markedMasks[id] = rasterizePolygon(pts, N);
-        }
-        const evalRes = evaluateWholePicture({
-          rigBuild: built,
-          kind: ch.kind,
-          markedMasks,
-          markedJoints: marks.joints,
-          actualJoints: marks.joints,
-          correctionCount: 0,
-          size: N,
-          imageSha256: poseHash,
-          visualVerdict: {
-            imageSha256: poseHash,
-            reviewer: "coordinator",
-            sentence: "Synthetic character parts pass visual check.",
-            passed: true,
-          },
-          seamBandPx: 4,
-        });
-        expect(evalRes.rows.find((r) => r.id === "parts-look")?.passed).toBe(
-          true,
-        );
-
-        const prevRig = buildRig({
-          target: { kind: "element", id: ch.id },
-          variant: {
-            id: "v1",
-            assetId: "a1",
-            sourceId: "s1",
-            crop: {
-              source: { width: N, height: N },
-              region: { x: 0, y: 0, width: N, height: N },
-              output: { width: N, height: N },
-            },
-            pivot: { x: N / 2, y: N / 2 },
-          },
-          picture: { width: N, height: N, data: finishedRgba },
-          bones: [
-            {
-              id: "body",
-              name: "Body",
-              joint: { x: 64, y: 110 },
-              tip: { x: 64, y: 44 },
-            },
-            {
-              id: "head",
-              name: "Head",
-              joint: { x: 64, y: 42 },
-              tip: { x: 64, y: 14 },
-              parentId: "body",
-            },
-          ],
-        }).rig;
-
-        const refitRes = evaluateRefitPair({
-          pairId: `${ch.id}-redraw-1`,
-          previousRig: prevRig,
-          oldOutline: { width: N, height: N, data: finishedRgba },
-          newOutline: { width: N, height: N, data: finishedRgba },
-          newPicture: { width: N, height: N, data: finishedRgba },
-          newVariant: {
-            id: "v2",
-            assetId: "a1",
-            sourceId: "s2",
-            crop: {
-              source: { width: N, height: N },
-              region: { x: 0, y: 0, width: N, height: N },
-              output: { width: N, height: N },
-            },
-            pivot: { x: N / 2, y: N / 2 },
-          },
-          placedJoints: { neck: [64, 42] },
-          markedChangedJoints: { neck: [64, 42] },
-          changedCharacterHeight: 100,
-          bandScale: N / 1024,
-          stepDeg: 20,
-        });
-        expect(refitRes.refitNumber).toBe(0);
-        expect(refitRes.bad).toBe(false);
+      const N = 64;
+      const solid = await makeSolidPng(N, N);
+      for (const ch of TWELVE_CHARACTERS) {
+        const fin = join(outDir, `stage-a/${ch.id}/finished.png`);
+        mkdirSync(dirname(fin), { recursive: true });
+        writeFileSync(fin, solid);
       }
+
+      const cliOpts = {
+        comfyUrl: mock.comfyUrl,
+        llamaUrl: llama.llamaUrl,
+        cardStopPath,
+        gpuTurnDir: undefined,
+        editOutputSize: N,
+        silent: true,
+      };
+
+      // 1. cutting-pictures (12 finished outlines + 24 cutting poses + 24 cutting outlines = 60)
+      const cutOut = await runCli(["cutting-pictures", outDir], cliOpts);
+      expect(cutOut.exitCode).toBe(0);
+      expect(parseRunnerOutcome(cutOut.output).completed).toHaveLength(60);
+
+      // 2. changed-pictures (24 changed + 24 outlines = 48)
+      const chgOut = await runCli(["changed-pictures", outDir], cliOpts);
+      expect(chgOut.exitCode).toBe(0);
+      expect(parseRunnerOutcome(chgOut.output).completed).toHaveLength(48);
+
+      // 3. Seal marks for all 12 finished + 24 cutting + 24 changed = 60 poses
+      const futureMarkIso = new Date(Date.now() + 60_000).toISOString();
+      for (const ch of TWELVE_CHARACTERS) {
+        writeFileSync(
+          join(outDir, `stage-a/${ch.id}/marks.json`),
+          JSON.stringify(
+            createSealedMarksForCharacter({
+              outDir,
+              ch,
+              imageRelPath: `stage-a/${ch.id}/finished.png`,
+              mode: "joints-only",
+              size: N,
+              markedAt: futureMarkIso,
+            }),
+          ),
+        );
+        for (const cutIdx of [1, 2] as const) {
+          writeFileSync(
+            join(outDir, `stage-b/${ch.id}/cut-${cutIdx}/marks.json`),
+            JSON.stringify(
+              createSealedMarksForCharacter({
+                outDir,
+                ch,
+                imageRelPath: `stage-b/${ch.id}/cut-${cutIdx}/pose-1.png`,
+                mode: "full",
+                size: N,
+                markedAt: futureMarkIso,
+              }),
+            ),
+          );
+        }
+        for (const redrawIdx of [1, 2] as const) {
+          writeFileSync(
+            join(outDir, `stage-b/${ch.id}/redraw-${redrawIdx}/marks.json`),
+            JSON.stringify(
+              createSealedMarksForCharacter({
+                outDir,
+                ch,
+                imageRelPath: `stage-b/${ch.id}/redraw-${redrawIdx}/changed.png`,
+                mode: "joints-only",
+                size: N,
+                markedAt: futureMarkIso,
+              }),
+            ),
+          );
+        }
+      }
+
+      // 4. check-marks validates all 60 marks files
+      const marksOut = await runCli(["check-marks", outDir], cliOpts);
+      expect(marksOut.exitCode).toBe(0);
+      expect(z.array(z.unknown()).parse(marksOut.output)).toHaveLength(60);
+
+      // 5. joints runs all 48 Slice 10 requests (24 cutting + 24 changed) via shared card controls
+      const jointsOut = await runCli(["joints", outDir], cliOpts);
+      expect(jointsOut.exitCode).toBe(0);
+      expect(parseRunnerOutcome(jointsOut.output).completed).toHaveLength(48);
+      expect(llama.getRequests()).toBe(48);
+
+      // 6. parts runs all extraction + Slice 9 jobs across bird & four-legs characters
+      const parts1 = await runCli(
+        ["parts", outDir, "--character", "03-pirate-parrot"],
+        cliOpts,
+      );
+      expect(parts1.exitCode).toBe(0);
+      expect(parseRunnerOutcome(parts1.output).completed).toHaveLength(14);
+
+      const parts2 = await runCli(
+        ["parts", outDir, "--character", "06-tabby-cat"],
+        cliOpts,
+      );
+      expect(parts2.exitCode).toBe(0);
+      expect(parseRunnerOutcome(parts2.output).completed).toHaveLength(14);
+
+      // Verify extra joint from llama-server is rejected as failed in card runner
+      const extraJob = buildJointsJobs()[0]!;
+      const extraDir = join(outDir, "extra-joint-test");
+      const ch0 = TWELVE_CHARACTERS[0]!;
+      const poseRel = `stage-b/${ch0.id}/cut-1/pose-1.png`;
+      mkdirSync(dirname(join(extraDir, poseRel)), { recursive: true });
+      writeFileSync(join(extraDir, poseRel), solid);
+      writeFileSync(
+        join(extraDir, `stage-b/${ch0.id}/cut-1/marks.json`),
+        JSON.stringify(
+          createSealedMarksForCharacter({
+            outDir: extraDir,
+            ch: ch0,
+            imageRelPath: poseRel,
+            mode: "full",
+            size: N,
+            markedAt: futureMarkIso,
+          }),
+        ),
+      );
+      const extraRes = await runCardJobs([extraJob], {
+        outputDir: extraDir,
+        llamaUrl: llamaExtra.llamaUrl,
+        cardStopPath,
+      });
+      expect(extraRes.failed).toHaveLength(1);
+      expect(extraRes.failed[0]?.reason).toContain("Unexpected extra joints");
+      expect(existsSync(join(extraDir, extraJob.outputRelPath))).toBe(false);
     } finally {
       mock.close();
+      llama.close();
+      llamaExtra.close();
       rmSync(outDir, { recursive: true, force: true });
     }
-  }, 30_000);
+  }, 60_000);
 });

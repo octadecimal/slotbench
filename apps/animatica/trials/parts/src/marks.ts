@@ -1,15 +1,19 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import sharp from "sharp";
 import { z } from "zod";
-import type { CharacterKind } from "./fixed-set.js";
 import {
-  REQUIRED_PARTS_BY_KIND,
-  SEAM_BAND_PX,
-  rasterizePolygon,
-} from "./measurements.js";
-import { chamferDistance } from "./rigbuild.js";
+  getRequiredHandMarkJoints,
+  getRequiredHandMarkParts,
+  normalizeJointId,
+  normalizePartId,
+  type CharacterKind,
+} from "./kinds.js";
+import { SEAM_BAND_PX } from "./measurements.js";
+
+const ISO_TIMESTAMP_RE =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 
 const PointTupleSchema = z.tuple([
   z.number().finite().nonnegative(),
@@ -52,10 +56,36 @@ export function sealHandMarks(payload: HandMarksPayload): HandMarksFile {
   };
 }
 
+export type HandMarksCheckOptions = {
+  kind?: CharacterKind;
+  requireTail?: boolean;
+  requireProp?: boolean;
+  baseDir?: string;
+  maxSeamOverlapPx?: number;
+  expectedCharacterId?: string;
+  expectedMode?: "full" | "joints-only";
+  expectedImageRelPath?: string;
+  expectedNotBeforeIso?: string;
+  expectedNotAfterIso?: string;
+};
+
 export type HandMarksCheckResult = {
   valid: boolean;
   errors: string[];
 };
+
+export type VerifiedMarksReadResult =
+  | {
+      valid: true;
+      path: string;
+      marks: HandMarksFile;
+      errors: [];
+    }
+  | {
+      valid: false;
+      path: string;
+      errors: string[];
+    };
 
 function polygonArea(pts: readonly (readonly [number, number])[]): number {
   let sum = 0;
@@ -68,23 +98,112 @@ function polygonArea(pts: readonly (readonly [number, number])[]): number {
   return Math.abs(sum) / 2;
 }
 
+function rasterizePolygonRect(
+  points: readonly (readonly [number, number])[],
+  width: number,
+  height: number,
+): Uint8Array {
+  const mask = new Uint8Array(width * height);
+  if (points.length < 3) return mask;
+
+  let minY = height - 1;
+  let maxY = 0;
+  for (const [, y] of points) {
+    minY = Math.max(0, Math.min(minY, Math.floor(y)));
+    maxY = Math.min(height - 1, Math.max(maxY, Math.ceil(y)));
+  }
+
+  for (let y = minY; y <= maxY; y++) {
+    const py = y + 0.5;
+    const xs: number[] = [];
+    for (let i = 0; i < points.length; i++) {
+      const a = points[i];
+      const b = points[(i + 1) % points.length];
+      if (!a || !b) continue;
+      const [x1, y1] = a;
+      const [x2, y2] = b;
+      if ((y1 <= py && y2 > py) || (y2 <= py && y1 > py)) {
+        const t = (py - y1) / (y2 - y1);
+        xs.push(x1 + t * (x2 - x1));
+      }
+    }
+    xs.sort((a, b) => a - b);
+    for (let k = 0; k + 1 < xs.length; k += 2) {
+      const xStart = Math.max(0, Math.ceil((xs[k] ?? 0) - 0.5));
+      const xEnd = Math.min(width - 1, Math.floor((xs[k + 1] ?? 0) - 0.5));
+      for (let x = xStart; x <= xEnd; x++) {
+        mask[y * width + x] = 1;
+      }
+    }
+  }
+  return mask;
+}
+
 /**
- * Validate a hand-marks file:
- * - Schema, marksSha256, valid ISO timestamp (`markedAt`)
- * - Bounds, non-degenerate polygon outlines (distinct points & non-zero area)
- * - Required parts by `kind` (upright / bird / four-legs), plus `tail` and `prop` when required
- * - Optional `baseDir` check: verifies image exists, SHA-256 matches, and dimensions match
- * - Seam overlap check: rejects marked part overlaps > 12 px in depth
+ * Chamfer distance (1, 1.414) to the nearest 0 of a binary mask over `width x height`.
+ */
+export function chamferDistance2D(
+  mask: Uint8Array,
+  width: number,
+  height: number,
+): Float32Array {
+  const n = width * height;
+  const d = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    d[i] = mask[i] ? 1e9 : 0;
+  }
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x;
+      let v = d[i] ?? 0;
+      if (v === 0) continue;
+      if (x > 0) v = Math.min(v, (d[i - 1] ?? 0) + 1);
+      if (y > 0) {
+        v = Math.min(v, (d[i - width] ?? 0) + 1);
+        if (x > 0) v = Math.min(v, (d[i - width - 1] ?? 0) + 1.414);
+        if (x < width - 1) v = Math.min(v, (d[i - width + 1] ?? 0) + 1.414);
+      }
+      d[i] = v;
+    }
+  }
+  for (let y = height - 1; y >= 0; y--) {
+    for (let x = width - 1; x >= 0; x--) {
+      const i = y * width + x;
+      let v = d[i] ?? 0;
+      if (v === 0) continue;
+      if (x < width - 1) v = Math.min(v, (d[i + 1] ?? 0) + 1);
+      if (y < height - 1) {
+        v = Math.min(v, (d[i + width] ?? 0) + 1);
+        if (x < width - 1) v = Math.min(v, (d[i + width + 1] ?? 0) + 1.414);
+        if (x > 0) v = Math.min(v, (d[i + width - 1] ?? 0) + 1.414);
+      }
+      d[i] = v;
+    }
+  }
+  return d;
+}
+
+function normalizeRelPath(p: string): string {
+  return p.replaceAll("\\", "/").replace(/^\.\//, "");
+}
+
+function isInsideBaseDir(baseDir: string, targetPath: string): boolean {
+  const absBase = resolve(baseDir);
+  const absTarget = resolve(targetPath);
+  return absTarget === absBase || absTarget.startsWith(absBase + sep);
+}
+
+/**
+ * Validate a parsed hand-marks object:
+ * - Form (schema), seal (`marksSha256`), valid ISO timestamp (`markedAt`), optional time window
+ * - Exact character, mode, and image path when expected values are given
+ * - Referenced image existence, SHA-256, and dimensions when `baseDir` is given
+ * - Required joints and parts from the single table of kinds
+ * - Bounds, non-degenerate polygon outlines, and interior overlap depth (<= 12 px) using the uninverted own mask
  */
 export async function checkHandMarks(
   raw: unknown,
-  options: {
-    kind?: CharacterKind;
-    requireTail?: boolean;
-    requireProp?: boolean;
-    baseDir?: string;
-    maxSeamOverlapPx?: number;
-  } = {},
+  options: HandMarksCheckOptions = {},
 ): Promise<HandMarksCheckResult> {
   const parsed = HandMarksFileSchema.safeParse(raw);
   if (!parsed.success) {
@@ -97,9 +216,28 @@ export async function checkHandMarks(
   }
   const data = parsed.data;
   const errors: string[] = [];
+  const kind = options.kind ?? "upright";
 
-  if (Number.isNaN(Date.parse(data.markedAt))) {
+  const markedAtMs = Date.parse(data.markedAt);
+  if (!ISO_TIMESTAMP_RE.test(data.markedAt) || Number.isNaN(markedAtMs)) {
     errors.push(`invalid markedAt timestamp: "${data.markedAt}"`);
+  } else {
+    if (options.expectedNotBeforeIso) {
+      const notBeforeMs = Date.parse(options.expectedNotBeforeIso);
+      if (!Number.isNaN(notBeforeMs) && markedAtMs < notBeforeMs) {
+        errors.push(
+          `markedAt "${data.markedAt}" precedes pose creation time "${options.expectedNotBeforeIso}"`,
+        );
+      }
+    }
+    if (options.expectedNotAfterIso) {
+      const notAfterMs = Date.parse(options.expectedNotAfterIso);
+      if (!Number.isNaN(notAfterMs) && markedAtMs > notAfterMs) {
+        errors.push(
+          `markedAt "${data.markedAt}" is after method completion time "${options.expectedNotAfterIso}"`,
+        );
+      }
+    }
   }
 
   const { marksSha256, ...payload } = data;
@@ -110,9 +248,41 @@ export async function checkHandMarks(
     );
   }
 
+  if (
+    options.expectedCharacterId !== undefined &&
+    data.characterId !== options.expectedCharacterId
+  ) {
+    errors.push(
+      `characterId mismatch: got "${data.characterId}", expected "${options.expectedCharacterId}"`,
+    );
+  }
+
+  if (
+    options.expectedMode !== undefined &&
+    data.mode !== options.expectedMode
+  ) {
+    errors.push(
+      `mode mismatch: got "${data.mode}", expected "${options.expectedMode}"`,
+    );
+  }
+
+  if (
+    options.expectedImageRelPath !== undefined &&
+    normalizeRelPath(data.imageRelPath) !==
+      normalizeRelPath(options.expectedImageRelPath)
+  ) {
+    errors.push(
+      `imageRelPath mismatch: got "${data.imageRelPath}", expected "${options.expectedImageRelPath}"`,
+    );
+  }
+
   if (options.baseDir) {
     const imgPath = join(options.baseDir, data.imageRelPath);
-    if (!existsSync(imgPath)) {
+    if (!isInsideBaseDir(options.baseDir, imgPath)) {
+      errors.push(
+        `referenced image escapes output directory: ${data.imageRelPath}`,
+      );
+    } else if (!existsSync(imgPath)) {
       errors.push(`referenced image does not exist: ${data.imageRelPath}`);
     } else {
       const actualHash = createHash("sha256")
@@ -127,7 +297,7 @@ export async function checkHandMarks(
         const meta = await sharp(imgPath).metadata();
         if (meta.width !== data.width || meta.height !== data.height) {
           errors.push(
-            `image dimensions ${meta.width}x${meta.height} do not match marks ${data.width}x${data.height}`,
+            `image dimensions ${String(meta.width)}x${String(meta.height)} do not match marks ${String(data.width)}x${String(data.height)}`,
           );
         }
       } catch {
@@ -136,81 +306,112 @@ export async function checkHandMarks(
     }
   }
 
+  const normalizedJointIds = new Set<string>();
   for (const [jId, [x, y]] of Object.entries(data.joints)) {
+    normalizedJointIds.add(normalizeJointId(jId));
     if (x < 0 || x >= data.width || y < 0 || y >= data.height) {
       errors.push(
-        `joint "${jId}" [${x}, ${y}] out of bounds ${data.width}x${data.height}`,
+        `joint "${jId}" [${String(x)}, ${String(y)}] out of bounds ${String(data.width)}x${String(data.height)}`,
       );
     }
   }
 
-  for (const reqJoint of ["neck", "left-shoulder", "right-shoulder"]) {
-    if (!data.joints[reqJoint]) {
+  const reqJoints = getRequiredHandMarkJoints(kind, {
+    ...(options.requireTail !== undefined
+      ? { requireTail: options.requireTail }
+      : {}),
+  });
+  for (const reqJoint of reqJoints) {
+    if (!normalizedJointIds.has(reqJoint)) {
       errors.push(`missing required joint "${reqJoint}"`);
     }
-  }
-  if (options.requireTail && !data.joints["tail-root"]) {
-    errors.push(`missing required joint "tail-root"`);
   }
 
   if (data.mode === "full") {
     if (!data.parts) {
       errors.push(`mode "full" requires parts outlines`);
     } else {
-      const kind = options.kind ?? "upright";
-      for (const reqPart of REQUIRED_PARTS_BY_KIND[kind]) {
-        if (!data.parts[reqPart]) {
-          errors.push(`missing required part "${reqPart}"`);
-        }
-      }
-      if (options.requireTail && !data.parts["tail"]) {
-        errors.push(`missing required part "tail"`);
-      }
-      if (options.requireProp && !data.parts["prop"]) {
-        errors.push(`missing required part "prop"`);
-      }
+      const normalizedPartMasks: Record<string, Uint8Array> = {};
+      const seenCanonicalParts = new Set<string>();
 
-      const partMasks: Record<string, Uint8Array> = {};
-      for (const [pId, pts] of Object.entries(data.parts)) {
+      for (const [rawPartId, pts] of Object.entries(data.parts)) {
+        const canonicalId = normalizePartId(rawPartId, kind);
+        if (seenCanonicalParts.has(canonicalId)) {
+          errors.push(
+            `duplicate part outline for canonical part "${canonicalId}" ("${rawPartId}")`,
+          );
+          continue;
+        }
+        seenCanonicalParts.add(canonicalId);
+
         for (const [idx, [x, y]] of pts.entries()) {
           if (x < 0 || x >= data.width || y < 0 || y >= data.height) {
             errors.push(
-              `part "${pId}" point ${idx} [${x}, ${y}] out of bounds ${data.width}x${data.height}`,
+              `part "${rawPartId}" point ${String(idx)} [${String(x)}, ${String(y)}] out of bounds ${String(data.width)}x${String(data.height)}`,
             );
           }
         }
         const distinct = new Set(pts.map(([x, y]) => `${x},${y}`));
         if (distinct.size < 3 || polygonArea(pts) <= 0) {
           errors.push(
-            `part "${pId}" outline is degenerate (must have >= 3 distinct points and non-zero area)`,
+            `part "${rawPartId}" outline is degenerate (must have >= 3 distinct points and non-zero area)`,
           );
-        } else if (data.width === data.height) {
-          partMasks[pId] = rasterizePolygon(pts, data.width);
+        } else {
+          const mask = rasterizePolygonRect(pts, data.width, data.height);
+          let area = 0;
+          for (let i = 0; i < mask.length; i++) if (mask[i]) area++;
+          if (area === 0) {
+            errors.push(`part "${rawPartId}" outline rasterizes to 0 pixels`);
+          } else {
+            normalizedPartMasks[canonicalId] = mask;
+          }
+        }
+      }
+
+      const reqParts = getRequiredHandMarkParts(kind, {
+        ...(options.requireTail !== undefined
+          ? { requireTail: options.requireTail }
+          : {}),
+        ...(options.requireProp !== undefined
+          ? { requireProp: options.requireProp }
+          : {}),
+      });
+      for (const reqPart of reqParts) {
+        if (!seenCanonicalParts.has(reqPart)) {
+          errors.push(`missing required part "${reqPart}"`);
         }
       }
 
       const maxOverlap = options.maxSeamOverlapPx ?? SEAM_BAND_PX;
-      const maskEntries = Object.entries(partMasks);
-      if (maskEntries.length > 1 && data.width === data.height) {
-        const size = data.width;
-        const n = size * size;
+      const maskEntries = Object.entries(normalizedPartMasks);
+      if (maskEntries.length > 1) {
+        const n = data.width * data.height;
         for (const [pId, own] of maskEntries) {
           const others = new Uint8Array(n);
           for (const [oId, om] of maskEntries) {
             if (oId === pId) continue;
             for (let i = 0; i < n; i++) if (om[i]) others[i] = 1;
           }
-          const ownInv = Uint8Array.from(own, (v) => (v ? 0 : 1));
-          const distOut = chamferDistance(ownInv, size);
+          // Interior distance inside `own` (uninverted mask: distance to nearest 0 of `own`).
+          const distIn = chamferDistance2D(own, data.width, data.height);
           let maxDepth = 0;
+          let exclusivePixels = 0;
           for (let i = 0; i < n; i++) {
-            if (own[i] && others[i] && (distOut[i] ?? 0) > maxDepth) {
-              maxDepth = distOut[i] ?? 0;
+            if (!own[i]) continue;
+            if (others[i]) {
+              const d = distIn[i] ?? 0;
+              if (d > maxDepth) maxDepth = d;
+            } else {
+              exclusivePixels++;
             }
           }
-          if (maxDepth > maxOverlap) {
+          if (exclusivePixels === 0) {
             errors.push(
-              `part "${pId}" overlaps neighboring marked outlines by ${maxDepth.toFixed(1)} px (> ${maxOverlap} px)`,
+              `part "${pId}" is completely covered by neighboring marked outlines`,
+            );
+          } else if (maxDepth > maxOverlap) {
+            errors.push(
+              `part "${pId}" overlaps neighboring marked outlines by ${maxDepth.toFixed(1)} px (> ${String(maxOverlap)} px)`,
             );
           }
         }
@@ -219,6 +420,87 @@ export async function checkHandMarks(
   }
 
   return { valid: errors.length === 0, errors };
+}
+
+/**
+ * The single reader for hand-marks files across the entire trial.
+ * Checks existence, JSON syntax, schema, seal, kind, required parts/joints,
+ * referenced pose path/checksum/dimensions, timestamp, and seam overlap depth.
+ */
+export async function readAndVerifyMarksFile(params: {
+  baseDir: string;
+  marksRelPath: string;
+  expectedCharacterId: string;
+  expectedKind: CharacterKind;
+  expectedMode: "full" | "joints-only";
+  expectedImageRelPath: string;
+  requireTail: boolean;
+  requireProp: boolean;
+  expectedNotBeforeIso?: string;
+  expectedNotAfterIso?: string;
+  maxSeamOverlapPx?: number;
+}): Promise<VerifiedMarksReadResult> {
+  const fullPath = join(params.baseDir, params.marksRelPath);
+  if (!isInsideBaseDir(params.baseDir, fullPath)) {
+    return {
+      valid: false,
+      path: params.marksRelPath,
+      errors: [`marks path escapes output directory: ${params.marksRelPath}`],
+    };
+  }
+  if (!existsSync(fullPath)) {
+    return {
+      valid: false,
+      path: params.marksRelPath,
+      errors: [`missing marks file: ${params.marksRelPath}`],
+    };
+  }
+
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(fullPath, "utf8"));
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return {
+      valid: false,
+      path: params.marksRelPath,
+      errors: [`invalid JSON in ${params.marksRelPath}: ${msg}`],
+    };
+  }
+
+  const check = await checkHandMarks(raw, {
+    baseDir: params.baseDir,
+    kind: params.expectedKind,
+    expectedCharacterId: params.expectedCharacterId,
+    expectedMode: params.expectedMode,
+    expectedImageRelPath: params.expectedImageRelPath,
+    requireTail: params.requireTail,
+    requireProp: params.requireProp,
+    ...(params.expectedNotBeforeIso
+      ? { expectedNotBeforeIso: params.expectedNotBeforeIso }
+      : {}),
+    ...(params.expectedNotAfterIso
+      ? { expectedNotAfterIso: params.expectedNotAfterIso }
+      : {}),
+    ...(params.maxSeamOverlapPx !== undefined
+      ? { maxSeamOverlapPx: params.maxSeamOverlapPx }
+      : {}),
+  });
+
+  if (!check.valid) {
+    return {
+      valid: false,
+      path: params.marksRelPath,
+      errors: check.errors,
+    };
+  }
+
+  return {
+    valid: true,
+    path: params.marksRelPath,
+    marks: HandMarksFileSchema.parse(raw),
+    errors: [],
+  };
 }
 
 /**

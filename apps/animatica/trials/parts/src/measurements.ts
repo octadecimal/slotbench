@@ -1,5 +1,12 @@
 import { z } from "zod";
-import type { CharacterKind } from "./fixed-set.js";
+import {
+  isIntendedOverlapForKind,
+  LIMB_PAIR_BY_KIND,
+  mapPartsByKind,
+  REQUIRED_PARTS_BY_KIND,
+  type CharacterKind,
+  type Point2D,
+} from "./kinds.js";
 import { checkSoftJointGaps, type GapCheckResult } from "./gaps.js";
 import {
   chamferDistance,
@@ -7,7 +14,8 @@ import {
   type RigBuildResult,
 } from "./rigbuild.js";
 
-export type Point2D = readonly [number, number];
+export { LIMB_PAIR_BY_KIND, mapPartsByKind, REQUIRED_PARTS_BY_KIND };
+export type { Point2D };
 
 export type JointMap = Readonly<Record<string, Point2D>>;
 
@@ -19,22 +27,6 @@ export const SEAM_BAND_PX = 12;
 export const MIN_VALID_PART_SOLID_PIXELS = 50;
 export const IN_PLACE_DIFF_LIMIT = 5.0;
 export const REFIT_JOINT_LIMIT = 0.05;
-
-export const REQUIRED_PARTS_BY_KIND: Readonly<
-  Record<CharacterKind, readonly string[]>
-> = {
-  upright: ["head", "body", "left-arm", "right-arm"],
-  bird: ["head", "body", "left-wing", "right-wing"],
-  "four-legs": ["head", "body", "left-front-leg", "right-front-leg"],
-};
-
-export const LIMB_PAIR_BY_KIND: Readonly<
-  Record<CharacterKind, readonly [string, string]>
-> = {
-  upright: ["left-arm", "right-arm"],
-  bird: ["left-wing", "right-wing"],
-  "four-legs": ["left-front-leg", "right-front-leg"],
-};
 
 export const VisualLookVerdictSchema = z.object({
   imageSha256: z.string().regex(/^[0-9a-f]{64}$/),
@@ -434,35 +426,15 @@ function isIntentionalOverlap(
   otherId: string,
   pixelIndex: number,
   intentional?: IntentionalOverlapMasks,
+  kind: CharacterKind = "upright",
 ): boolean {
-  if (
-    (partId === "head" && otherId === "body-back") ||
-    (partId === "body-back" && otherId === "head")
-  ) {
-    return true;
-  }
-  if (
-    ((partId === "head" && otherId === "body") ||
-      (partId === "body" && otherId === "head")) &&
-    Boolean(intentional?.neckUnderMask?.[pixelIndex])
-  ) {
-    return true;
-  }
-  if (
-    partId === "body" &&
-    (otherId === "left-arm" || otherId === "right-arm") &&
-    Boolean(intentional?.armCapMasks?.[otherId]?.[pixelIndex])
-  ) {
-    return true;
-  }
-  if (
-    (partId === "left-arm" || partId === "right-arm") &&
-    otherId === "body" &&
-    Boolean(intentional?.armCapMasks?.[partId]?.[pixelIndex])
-  ) {
-    return true;
-  }
-  return false;
+  return isIntendedOverlapForKind(
+    kind,
+    partId,
+    otherId,
+    pixelIndex,
+    intentional,
+  );
 }
 
 /**
@@ -490,28 +462,6 @@ export function mergePropIntoCarryingArm(
     out["prop"] = propMask;
   }
   return out;
-}
-
-/**
- * Map a rig's part IDs (`left-arm`/`right-arm`) to a kind's canonical names
- * (`left-wing`/`right-wing` for bird, `left-front-leg`/`right-front-leg` for four-legs).
- */
-export function mapPartsByKind(
-  parts: Readonly<Record<string, Uint8Array>>,
-  kind: CharacterKind,
-): Record<string, Uint8Array> {
-  const [leftName, rightName] = LIMB_PAIR_BY_KIND[kind];
-  const mapped: Record<string, Uint8Array> = {};
-  for (const [id, buf] of Object.entries(parts)) {
-    if (id === "left-arm" && leftName !== "left-arm") {
-      mapped[leftName] = buf;
-    } else if (id === "right-arm" && rightName !== "right-arm") {
-      mapped[rightName] = buf;
-    } else {
-      mapped[id] = buf;
-    }
-  }
-  return mapped;
 }
 
 /**
