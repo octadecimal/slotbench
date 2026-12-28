@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import {
   createServer,
   type IncomingMessage,
@@ -30,6 +30,7 @@ import {
   buildMakeFramesTurnJob,
   buildPaintInJob,
   buildRedrawNeutralJob,
+  buildRedrawNeutralPrompt,
   composePaintIn,
   cutPartsWithEffects,
   defaultBurstFps,
@@ -137,6 +138,7 @@ interface DoubleOptions {
   onHistory?: () => void;
   burstFrames?: readonly Uint8Array[];
   partsByPrompt?: ReadonlyMap<string, Uint8Array>;
+  partsByPositiveCoords?: ReadonlyMap<string, Uint8Array>;
 }
 
 async function startComfyDouble(options: DoubleOptions = {}) {
@@ -301,20 +303,31 @@ async function startComfyDouble(options: DoubleOptions = {}) {
         const outW = options.outputSize?.width ?? 16;
         const outH = options.outputSize?.height ?? 16;
         outputFiles = [];
-        const samPrompts = Object.values(body.prompt)
-          .filter((n) => n.class_type === "SAM3_Detect")
-          .map((n) => {
-            const cond = n.inputs.conditioning;
-            if (Array.isArray(cond) && typeof cond[0] === "string") {
-              return body.prompt[cond[0]]?.inputs.text;
-            }
-            return undefined;
-          });
-        if (options.partsByPrompt && samPrompts.length > 0) {
-          for (let i = 0; i < samPrompts.length; i++) {
-            const p = samPrompts[i];
+        const samNodes = Object.values(body.prompt).filter(
+          (n) => n.class_type === "SAM3_Detect",
+        );
+        if (
+          (options.partsByPrompt || options.partsByPositiveCoords) &&
+          samNodes.length > 0
+        ) {
+          for (let i = 0; i < samNodes.length; i++) {
+            const node = samNodes[i]!;
+            const cond = node.inputs.conditioning;
+            const promptText =
+              Array.isArray(cond) && typeof cond[0] === "string"
+                ? body.prompt[cond[0]]?.inputs.text
+                : undefined;
+            const posCoords =
+              typeof node.inputs.positive_coords === "string"
+                ? node.inputs.positive_coords
+                : undefined;
             const matched =
-              typeof p === "string" ? options.partsByPrompt.get(p) : undefined;
+              (posCoords !== undefined
+                ? options.partsByPositiveCoords?.get(posCoords)
+                : undefined) ??
+              (typeof promptText === "string"
+                ? options.partsByPrompt?.get(promptText)
+                : undefined);
             if (matched) {
               outputFiles.push({
                 filename: `${prefix}_0000${String(i + 1)}_.png`,
@@ -3001,6 +3014,7 @@ describe("host integration and Desktop CLI against loopback double", () => {
             z.object({
               name: z.string(),
               state: z.string(),
+              reasons: z.array(z.string()),
               rawArea: z.number(),
               claimedArea: z.number(),
               exclusiveArea: z.number(),
@@ -3372,5 +3386,641 @@ describe("host integration and Desktop CLI against loopback double", () => {
 
   it("library index does not export renderCoinFrame", () => {
     expect("renderCoinFrame" in PicturesApi).toBe(false);
+  });
+
+  it("buildRedrawNeutralPrompt matches the full trial text with pose sentences for the default fox list", () => {
+    const prompt = buildRedrawNeutralPrompt([
+      "head",
+      "left arm",
+      "right arm",
+      "left leg",
+      "right leg",
+      "tail",
+    ]);
+    expect(prompt).toBe(
+      "Redraw this very same character in a full-body straight front view suitable as a rig reference. " +
+        "Both arms are in a relaxed A pose, angled down and out from the shoulders with open space between each elbow and the torso, hands empty and fully visible. " +
+        "Both legs are separated with space between their feet. " +
+        "Place any tail out to one side clear of clothing. " +
+        "Keep these moving parts clearly separated with open space between them and the torso: head, left arm, right arm, left leg, right leg, tail. " +
+        "Preserve the original expression, face markings, headwear, body proportions, clothing colors, belt, fabric trim, boots, and painterly lighting. " +
+        "Same character scale with a full silhouette and margins, uniform neutral gray backdrop.",
+    );
+  });
+
+  it("buildRedrawNeutralPrompt omits arm, leg, and tail pose sentences when none appear", () => {
+    const prompt = buildRedrawNeutralPrompt(["head", "torso", "cape"]);
+    expect(prompt).toBe(
+      "Redraw this very same character in a full-body straight front view suitable as a rig reference. " +
+        "Keep these moving parts clearly separated with open space between them and the torso: head, torso, cape. " +
+        "Preserve the original expression, face markings, headwear, body proportions, clothing colors, belt, fabric trim, boots, and painterly lighting. " +
+        "Same character scale with a full silhouette and margins, uniform neutral gray backdrop.",
+    );
+  });
+
+  it("buildRedrawNeutralPrompt matches hyphenated left-arm and plurals while ignoring armor and legend", () => {
+    const leftArmPrompt = buildRedrawNeutralPrompt(["left-arm"]);
+    expect(leftArmPrompt).toBe(
+      "Redraw this very same character in a full-body straight front view suitable as a rig reference. " +
+        "Both arms are in a relaxed A pose, angled down and out from the shoulders with open space between each elbow and the torso, hands empty and fully visible. " +
+        "Keep these moving parts clearly separated with open space between them and the torso: left-arm. " +
+        "Preserve the original expression, face markings, headwear, body proportions, clothing colors, belt, fabric trim, boots, and painterly lighting. " +
+        "Same character scale with a full silhouette and margins, uniform neutral gray backdrop.",
+    );
+
+    const armorLegendPrompt = buildRedrawNeutralPrompt(["armor", "legend"]);
+    expect(armorLegendPrompt).toBe(
+      "Redraw this very same character in a full-body straight front view suitable as a rig reference. " +
+        "Keep these moving parts clearly separated with open space between them and the torso: armor, legend. " +
+        "Preserve the original expression, face markings, headwear, body proportions, clothing colors, belt, fabric trim, boots, and painterly lighting. " +
+        "Same character scale with a full silhouette and margins, uniform neutral gray backdrop.",
+    );
+
+    const pluralsPrompt = buildRedrawNeutralPrompt([
+      "Left-Wings",
+      "BOOTS",
+      "Tails",
+    ]);
+    expect(pluralsPrompt).toContain("Both arms are in a relaxed A pose");
+    expect(pluralsPrompt).toContain(
+      "Both legs are separated with space between their feet.",
+    );
+    expect(pluralsPrompt).toContain(
+      "Place any tail out to one side clear of clothing.",
+    );
+  });
+
+  it("buildMakeFramesBurstJob uses the trial explosion-2 default negative prompt and seed 452103", () => {
+    const job = buildMakeFramesBurstJob({
+      prompt: "test burst",
+      size: { width: 320, height: 320 },
+      count: 16,
+    });
+    const graph = job.buildGraph("burst_run");
+    expect(graph["5"]?.inputs.text).toBe(
+      "persistent candle flame, fire droplet, emoji, fire logo, flat decal, cartoon shape, outline, solid colored background, camera movement, repeated burst, text",
+    );
+    expect(graph["8"]?.inputs.seed).toBe(452103);
+  });
+
+  it("make-frames CLI uses the trial explosion-2 default prompt, negative prompt, and seed", async () => {
+    const burstFrame = (await makePng(320, 320, [240, 140, 40, 255])).png;
+    const dbl = await startComfyDouble({
+      outputSize: { width: 320, height: 320 },
+      burstFrames: Array.from({ length: 25 }, () => burstFrame),
+    });
+    try {
+      const scratch = mkdtempSync(join(tmpdir(), "pictures-burst-defaults-"));
+      cleanupDirs.push(scratch);
+      await runPicturesCli(
+        [
+          "make-frames",
+          "--count",
+          "16",
+          "--width",
+          "320",
+          "--height",
+          "320",
+          "--out",
+          join(scratch, "out"),
+          "--host",
+          dbl.origin,
+        ],
+        AbortSignal.timeout(15_000),
+      );
+      const graph = dbl.getSubmittedGraph();
+      expect(graph?.["4"]?.inputs.text).toBe(
+        "A small ground mine detonates into ONE sudden, fast, radial explosion of realistic turbulent yellow-orange fire and dark smoke, viewed as an isolated square game VFX sprite. The center is empty black at first, then a brief white flash expands immediately into a wide irregular starburst with flying sparks, rolling orange fire and a diffuse circular smoke cloud. Fire collapses and nearly disappears at the end. Entire burst fits within the frame. Fixed camera. Perfect uniform deep black backdrop, no surface or horizon. Photographic luminous combustion with soft thin smoke, no outline, no cartoon fire icon.",
+      );
+      expect(graph?.["5"]?.inputs.text).toBe(
+        "persistent candle flame, fire droplet, emoji, fire logo, flat decal, cartoon shape, outline, solid colored background, camera movement, repeated burst, text",
+      );
+      expect(graph?.["8"]?.inputs.seed).toBe(452103);
+    } finally {
+      await dbl.close();
+    }
+  });
+
+  it("buildFindPartsJob omits CLIPTextEncode and conditioning for a pointed part while keeping both for a text-only part beside it", async () => {
+    const { rgba } = await makePng(32, 32, [0, 0, 0, 255]);
+    const job = await buildFindPartsJob({
+      picture: { width: 32, height: 32, data: rgba },
+      parts: [
+        {
+          name: "left-arm",
+          prompt: "arm on the left of the image",
+          positivePoints: [{ x: 6, y: 14 }],
+          negativePoints: [{ x: 24, y: 14 }],
+        },
+        {
+          name: "right-arm",
+          prompt: "arm on the right of the image",
+        },
+        {
+          name: "tail",
+          prompt: "fox tail",
+          positivePoints: [],
+          negativePoints: [],
+        },
+      ],
+    });
+    const graph = job.buildGraph("parts_mixed");
+    // Part 0 (left-arm, pointed): no CLIPTextEncode and no conditioning
+    expect(graph["10"]).toBeUndefined();
+    expect(graph["11"]?.class_type).toBe("SAM3_Detect");
+    expect("conditioning" in (graph["11"]?.inputs ?? {})).toBe(false);
+    expect(graph["11"]?.inputs.positive_coords).toBe('[{"x":6,"y":14}]');
+    expect(graph["11"]?.inputs.negative_coords).toBe('[{"x":24,"y":14}]');
+
+    // Part 1 (right-arm, no points): keeps CLIPTextEncode and conditioning
+    expect(graph["20"]?.class_type).toBe("CLIPTextEncode");
+    expect(graph["20"]?.inputs.text).toBe("arm on the right of the image");
+    expect(graph["21"]?.class_type).toBe("SAM3_Detect");
+    expect(graph["21"]?.inputs.conditioning).toEqual(["20", 0]);
+    expect("positive_coords" in (graph["21"]?.inputs ?? {})).toBe(false);
+
+    // Part 2 (tail, empty lists count as none): keeps CLIPTextEncode and conditioning
+    expect(graph["30"]?.class_type).toBe("CLIPTextEncode");
+    expect(graph["30"]?.inputs.text).toBe("fox tail");
+    expect(graph["31"]?.inputs.conditioning).toEqual(["30", 0]);
+    expect("positive_coords" in (graph["31"]?.inputs ?? {})).toBe(false);
+    expect("negative_coords" in (graph["31"]?.inputs ?? {})).toBe(false);
+  });
+
+  it("buildFindPartsJob rejects negative points without a positive point", async () => {
+    const { rgba } = await makePng(32, 32, [0, 0, 0, 255]);
+    for (const part of [
+      { name: "left-arm", negativePoints: [{ x: 10, y: 10 }] },
+      {
+        name: "left-arm",
+        positivePoints: [],
+        negativePoints: [{ x: 10, y: 10 }],
+      },
+    ]) {
+      await expect(
+        buildFindPartsJob({
+          picture: { width: 32, height: 32, data: rgba },
+          parts: [part],
+        }),
+      ).rejects.toMatchObject({ kind: "failed" });
+    }
+  });
+
+  it("assemblePartMasks checks sides: right way round, wrong way round, missing counterpart, unasked counterpart, duplicate, points confirm, points missed, and negative point hit", () => {
+    const size = { width: 10, height: 4 };
+    const fg = new Uint8Array(size.width * size.height).fill(255);
+    const makeRect = (x0: number, x1: number, y0 = 0, y1 = 4) => {
+      const rgba = new Uint8Array(size.width * size.height * 4);
+      for (let y = y0; y < y1; y++) {
+        for (let x = x0; x < x1; x++) {
+          const off = (y * size.width + x) * 4;
+          rgba[off] = 255;
+          rgba[off + 3] = 255;
+        }
+      }
+      return rgba;
+    };
+    const leftRegion = makeRect(0, 3);
+    const rightRegion = makeRect(7, 10);
+    const emptyRegion = new Uint8Array(size.width * size.height * 4);
+
+    // 1. Right way round (including mixed-case "Right wing" / "Left wing")
+    const rightWay = assemblePartMasks(
+      [
+        { name: "Left wing", rgba: leftRegion },
+        { name: "Right wing", rgba: rightRegion },
+      ],
+      size,
+      fg,
+    );
+    expect(
+      rightWay.parts.map((p) => ({
+        name: p.name,
+        state: p.state,
+        reasons: p.reasons,
+      })),
+    ).toEqual([
+      { name: "Left wing", state: "found", reasons: [] },
+      { name: "Right wing", state: "found", reasons: [] },
+    ]);
+
+    // 2. Wrong way round: both unclear with side-contradicted, masks NOT swapped
+    const wrongWay = assemblePartMasks(
+      [
+        { name: "left-arm", rgba: rightRegion },
+        { name: "right-arm", rgba: leftRegion },
+      ],
+      size,
+      fg,
+    );
+    expect(
+      wrongWay.parts.map((p) => ({
+        name: p.name,
+        state: p.state,
+        reasons: p.reasons,
+      })),
+    ).toEqual([
+      { name: "left-arm", state: "unclear", reasons: ["side-contradicted"] },
+      { name: "right-arm", state: "unclear", reasons: ["side-contradicted"] },
+    ]);
+    // Verify masks were not swapped: left-arm still claims x=7..9, right-arm still claims x=0..2
+    expect(wrongWay.parts[0]!.claimedMask[7]).toBe(255);
+    expect(wrongWay.parts[0]!.claimedMask[0]).toBe(0);
+    expect(wrongWay.parts[1]!.claimedMask[0]).toBe(255);
+    expect(wrongWay.parts[1]!.claimedMask[7]).toBe(0);
+
+    // 3. Counterpart missing
+    const missingCounterpart = assemblePartMasks(
+      [
+        { name: "left-arm", rgba: leftRegion },
+        { name: "right-arm", rgba: emptyRegion },
+      ],
+      size,
+      fg,
+    );
+    expect(
+      missingCounterpart.parts.map((p) => ({
+        name: p.name,
+        state: p.state,
+        reasons: p.reasons,
+      })),
+    ).toEqual([
+      { name: "left-arm", state: "unclear", reasons: ["side-unconfirmed"] },
+      { name: "right-arm", state: "missing", reasons: [] },
+    ]);
+
+    // 4. Counterpart not asked for
+    const unaskedCounterpart = assemblePartMasks(
+      [{ name: "left-arm", rgba: leftRegion }],
+      size,
+      fg,
+    );
+    expect(
+      unaskedCounterpart.parts.map((p) => ({
+        name: p.name,
+        state: p.state,
+        reasons: p.reasons,
+      })),
+    ).toEqual([
+      { name: "left-arm", state: "unclear", reasons: ["side-unconfirmed"] },
+    ]);
+
+    // 5. Duplicate left/right counterparts
+    const duplicateSides = assemblePartMasks(
+      [
+        { name: "left-leg", rgba: rightRegion },
+        { name: "right-leg", rgba: rightRegion },
+      ],
+      size,
+      fg,
+    );
+    expect(
+      duplicateSides.parts.map((p) => ({
+        name: p.name,
+        state: p.state,
+        reasons: p.reasons,
+      })),
+    ).toEqual([
+      {
+        name: "left-leg",
+        state: "unclear",
+        reasons: ["duplicate", "mostly-shared", "side-unconfirmed"],
+      },
+      {
+        name: "right-leg",
+        state: "unclear",
+        reasons: ["duplicate", "mostly-shared", "side-unconfirmed"],
+      },
+    ]);
+
+    // 6. Points confirm one of two contradicted parts
+    const oneConfirmed = assemblePartMasks(
+      [
+        {
+          name: "left-arm",
+          rgba: rightRegion,
+          positivePoints: [{ x: 8, y: 1 }],
+        },
+        { name: "right-arm", rgba: leftRegion },
+      ],
+      size,
+      fg,
+    );
+    expect(
+      oneConfirmed.parts.map((p) => ({
+        name: p.name,
+        state: p.state,
+        reasons: p.reasons,
+      })),
+    ).toEqual([
+      { name: "left-arm", state: "found", reasons: [] },
+      { name: "right-arm", state: "unclear", reasons: ["side-contradicted"] },
+    ]);
+
+    // 7. Points missed (both sided and unsided)
+    const pointsMissed = assemblePartMasks(
+      [
+        {
+          name: "left-arm",
+          rgba: leftRegion,
+          positivePoints: [{ x: 8, y: 1 }],
+        },
+        {
+          name: "head",
+          rgba: rightRegion,
+          positivePoints: [{ x: 1, y: 1 }],
+        },
+      ],
+      size,
+      fg,
+    );
+    expect(
+      pointsMissed.parts.map((p) => ({
+        name: p.name,
+        state: p.state,
+        reasons: p.reasons,
+      })),
+    ).toEqual([
+      { name: "left-arm", state: "unclear", reasons: ["points-missed"] },
+      { name: "head", state: "unclear", reasons: ["points-missed"] },
+    ]);
+
+    // 8. Negative point hit (both sided and unsided, plus clamping/rounding check)
+    const negativeHit = assemblePartMasks(
+      [
+        {
+          name: "left-arm",
+          rgba: leftRegion,
+          positivePoints: [{ x: 0.2, y: 1.2 }],
+          negativePoints: [{ x: 1.9, y: 1.1 }],
+        },
+        {
+          name: "torso",
+          rgba: rightRegion,
+          positivePoints: [{ x: 8, y: 1 }],
+          negativePoints: [{ x: 9.4, y: 2 }],
+        },
+      ],
+      size,
+      fg,
+    );
+    expect(
+      negativeHit.parts.map((p) => ({
+        name: p.name,
+        state: p.state,
+        reasons: p.reasons,
+      })),
+    ).toEqual([
+      { name: "left-arm", state: "unclear", reasons: ["points-missed"] },
+      { name: "torso", state: "unclear", reasons: ["points-missed"] },
+    ]);
+  });
+
+  it("assemblePartMasks marks recorded fox swapped arms as unclear with side-contradicted", async () => {
+    const fixturesDir = join(import.meta.dirname, "fixtures");
+    const loadMask = async (name: string) => {
+      const { data, info } = await sharp(join(fixturesDir, name))
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      const out = new Uint8Array(info.width * info.height);
+      for (let i = 0; i < out.length; i++) out[i] = data[i * info.channels]!;
+      return { width: info.width, height: info.height, data: out };
+    };
+    const toRgba = (mask: Uint8Array) => {
+      const rgba = new Uint8Array(mask.length * 4);
+      for (let i = 0; i < mask.length; i++) {
+        rgba[i * 4] = mask[i]!;
+        rgba[i * 4 + 3] = 255;
+      }
+      return rgba;
+    };
+    const foxFg = await loadMask("fox-fg-alpha.webp");
+    const foxNames = [
+      "head",
+      "torso",
+      "left-arm",
+      "right-arm",
+      "left-leg",
+      "right-leg",
+      "tail",
+      "object",
+    ];
+    const foxMasks = await Promise.all(
+      foxNames.map(async (name) => ({
+        name,
+        rgba: toRgba((await loadMask(`fox-sam-${name}.webp`)).data),
+      })),
+    );
+    const foxResult = assemblePartMasks(
+      foxMasks,
+      { width: foxFg.width, height: foxFg.height },
+      foxFg.data,
+    );
+    const byName = new Map(foxResult.parts.map((p) => [p.name, p]));
+    expect(byName.get("left-arm")?.state).toBe("unclear");
+    expect(byName.get("left-arm")?.reasons).toEqual(["side-contradicted"]);
+    expect(byName.get("right-arm")?.state).toBe("unclear");
+    expect(byName.get("right-arm")?.reasons).toEqual(["side-contradicted"]);
+    expect(byName.get("left-leg")?.reasons).toEqual([
+      "duplicate",
+      "mostly-shared",
+      "side-unconfirmed",
+    ]);
+    expect(byName.get("right-leg")?.reasons).toEqual([
+      "duplicate",
+      "mostly-shared",
+      "side-unconfirmed",
+    ]);
+    expect(byName.get("head")?.state).toBe("found");
+    expect(byName.get("head")?.reasons).toEqual([]);
+  });
+
+  it("find-parts CLI accepts --points, omits text node for pointed part, writes reasons, and rejects unknown names or out-of-bounds points", async () => {
+    const w = 16;
+    const h = 16;
+    const makeSideMaskPng = async (x0: number, x1: number) => {
+      const rgba = new Uint8Array(w * h * 4);
+      for (let y = 0; y < h; y++) {
+        for (let x = x0; x < x1; x++) {
+          const off = (y * w + x) * 4;
+          rgba[off] = 255;
+          rgba[off + 1] = 255;
+          rgba[off + 2] = 255;
+          rgba[off + 3] = 255;
+        }
+      }
+      return new Uint8Array(
+        await sharp(rgba, { raw: { width: w, height: h, channels: 4 } })
+          .png()
+          .toBuffer(),
+      );
+    };
+    const leftMask = await makeSideMaskPng(0, 6);
+    const rightMask = await makeSideMaskPng(10, 16);
+
+    const scratch = mkdtempSync(join(tmpdir(), "pictures-cli-points-"));
+    cleanupDirs.push(scratch);
+    const inputPng = join(scratch, "in.png");
+    const fgPng = join(scratch, "fg.png");
+    await sharp((await makePng(w, h, [120, 80, 40, 255])).png).toFile(inputPng);
+    await sharp((await makePng(w, h, [255, 255, 255, 255])).png).toFile(fgPng);
+
+    // Valid points file: left-arm has points, right-arm uses text
+    const validPointsFile = join(scratch, "points-valid.json");
+    writeFileSync(
+      validPointsFile,
+      JSON.stringify({
+        "left-arm": {
+          positive: [{ x: 2, y: 8 }],
+          negative: [{ x: 12, y: 8 }],
+        },
+      }),
+    );
+
+    const dbl = await startComfyDouble({
+      outputSize: { width: w, height: h },
+      partsByPrompt: new Map([["arm on the right of the image", rightMask]]),
+      partsByPositiveCoords: new Map([['[{"x":2,"y":8}]', leftMask]]),
+    });
+    try {
+      const outDir = join(scratch, "out-valid");
+      const report = await runPicturesCli(
+        [
+          "find-parts",
+          "--input",
+          inputPng,
+          "--foreground",
+          fgPng,
+          "--parts",
+          "left-arm,right-arm",
+          "--points",
+          validPointsFile,
+          "--out",
+          outDir,
+          "--host",
+          dbl.origin,
+        ],
+        AbortSignal.timeout(10_000),
+      );
+      const graph = dbl.getSubmittedGraph();
+      expect(graph?.["10"]).toBeUndefined();
+      expect("conditioning" in (graph?.["11"]?.inputs ?? {})).toBe(false);
+      expect(graph?.["11"]?.inputs.positive_coords).toBe('[{"x":2,"y":8}]');
+      expect(graph?.["11"]?.inputs.negative_coords).toBe('[{"x":12,"y":8}]');
+      expect(graph?.["20"]?.class_type).toBe("CLIPTextEncode");
+      expect(graph?.["21"]?.inputs.conditioning).toEqual(["20", 0]);
+
+      const written = z
+        .object({
+          parts: z.array(
+            z.object({
+              name: z.string(),
+              state: z.string(),
+              reasons: z.array(z.string()),
+            }),
+          ),
+        })
+        .parse(JSON.parse(readFileSync(join(outDir, "report.json"), "utf8")));
+      expect(
+        written.parts.map((p) => ({
+          name: p.name,
+          state: p.state,
+          reasons: p.reasons,
+        })),
+      ).toEqual([
+        { name: "left-arm", state: "found", reasons: [] },
+        { name: "right-arm", state: "found", reasons: [] },
+      ]);
+      expect(
+        report.parts?.map((p) => ({
+          name: p.name,
+          state: p.state,
+          reasons: p.reasons,
+        })),
+      ).toEqual([
+        { name: "left-arm", state: "found", reasons: [] },
+        { name: "right-arm", state: "found", reasons: [] },
+      ]);
+
+      // Unknown part name
+      const unknownPointsFile = join(scratch, "points-unknown.json");
+      writeFileSync(
+        unknownPointsFile,
+        JSON.stringify({ "mystery-fin": { positive: [{ x: 2, y: 2 }] } }),
+      );
+      await expect(
+        runPicturesCli(
+          [
+            "find-parts",
+            "--input",
+            inputPng,
+            "--foreground",
+            fgPng,
+            "--parts",
+            "left-arm,right-arm",
+            "--points",
+            unknownPointsFile,
+            "--out",
+            join(scratch, "out-unknown"),
+            "--host",
+            dbl.origin,
+          ],
+          AbortSignal.timeout(10_000),
+        ),
+      ).rejects.toThrow(/mystery-fin|unknown/i);
+
+      // Point outside the picture
+      const outsidePointsFile = join(scratch, "points-outside.json");
+      writeFileSync(
+        outsidePointsFile,
+        JSON.stringify({ "left-arm": { positive: [{ x: 16, y: 2 }] } }),
+      );
+      await expect(
+        runPicturesCli(
+          [
+            "find-parts",
+            "--input",
+            inputPng,
+            "--foreground",
+            fgPng,
+            "--parts",
+            "left-arm,right-arm",
+            "--points",
+            outsidePointsFile,
+            "--out",
+            join(scratch, "out-outside"),
+            "--host",
+            dbl.origin,
+          ],
+          AbortSignal.timeout(10_000),
+        ),
+      ).rejects.toThrow(/outside|bounds/i);
+
+      // Malformed JSON file
+      const malformedPointsFile = join(scratch, "points-bad.json");
+      writeFileSync(malformedPointsFile, "{ not json");
+      await expect(
+        runPicturesCli(
+          [
+            "find-parts",
+            "--input",
+            inputPng,
+            "--foreground",
+            fgPng,
+            "--parts",
+            "left-arm,right-arm",
+            "--points",
+            malformedPointsFile,
+            "--out",
+            join(scratch, "out-bad"),
+            "--host",
+            dbl.origin,
+          ],
+          AbortSignal.timeout(10_000),
+        ),
+      ).rejects.toThrow(/points/i);
+    } finally {
+      await dbl.close();
+    }
   });
 });

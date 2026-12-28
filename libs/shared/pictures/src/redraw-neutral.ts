@@ -107,20 +107,77 @@ export interface RedrawNeutralResult {
   ];
 }
 
+const ARM_POSE_WORDS = new Set([
+  "arm",
+  "arms",
+  "wing",
+  "wings",
+  "hand",
+  "hands",
+  "paw",
+  "paws",
+]);
+
+const LEG_POSE_WORDS = new Set([
+  "leg",
+  "legs",
+  "foot",
+  "feet",
+  "boot",
+  "boots",
+]);
+
+const TAIL_POSE_WORDS = new Set(["tail", "tails"]);
+
+function extractLowerWords(parts: readonly string[]): Set<string> {
+  const words = new Set<string>();
+  for (const part of parts) {
+    for (const token of part.toLowerCase().split(/[^a-z0-9]+/)) {
+      if (token.length > 0) words.add(token);
+    }
+  }
+  return words;
+}
+
+function hasAnyWord(
+  words: ReadonlySet<string>,
+  targets: ReadonlySet<string>,
+): boolean {
+  for (const target of targets) {
+    if (words.has(target)) return true;
+  }
+  return false;
+}
+
 export function buildRedrawNeutralPrompt(
   moveParts: readonly string[],
   promptSuffix?: string,
 ): string {
   const parts = MovePartsSchema.parse(moveParts);
-  const base =
-    "Redraw this very same character in a full-body straight front view suitable as a rig reference. " +
-    `Keep these moving parts clearly separated with open space between them and the torso: ${parts.join(", ")}. ` +
-    "Preserve the original expression, face markings, headwear, body proportions, clothing colors, trim, footwear, and painterly lighting. " +
-    "Same character scale with a full silhouette and margins, uniform neutral gray backdrop.";
-  if (promptSuffix === undefined || promptSuffix.trim() === "") {
-    return base;
+  const words = extractLowerWords(parts);
+  const sentences: string[] = [
+    "Redraw this very same character in a full-body straight front view suitable as a rig reference.",
+  ];
+  if (hasAnyWord(words, ARM_POSE_WORDS)) {
+    sentences.push(
+      "Both arms are in a relaxed A pose, angled down and out from the shoulders with open space between each elbow and the torso, hands empty and fully visible.",
+    );
   }
-  return `${base} ${promptSuffix.trim()}`;
+  if (hasAnyWord(words, LEG_POSE_WORDS)) {
+    sentences.push("Both legs are separated with space between their feet.");
+  }
+  if (hasAnyWord(words, TAIL_POSE_WORDS)) {
+    sentences.push("Place any tail out to one side clear of clothing.");
+  }
+  sentences.push(
+    `Keep these moving parts clearly separated with open space between them and the torso: ${parts.join(", ")}.`,
+    "Preserve the original expression, face markings, headwear, body proportions, clothing colors, belt, fabric trim, boots, and painterly lighting.",
+    "Same character scale with a full silhouette and margins, uniform neutral gray backdrop.",
+  );
+  if (promptSuffix !== undefined && promptSuffix.trim() !== "") {
+    sentences.push(promptSuffix.trim());
+  }
+  return sentences.join(" ");
 }
 
 export async function buildRedrawNeutralJob(

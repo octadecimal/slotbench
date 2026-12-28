@@ -110,9 +110,17 @@ export interface FindPartsInput {
 
 export type PartState = "found" | "unclear" | "missing";
 
+export type PartUnclearReason =
+  | "duplicate"
+  | "mostly-shared"
+  | "side-contradicted"
+  | "side-unconfirmed"
+  | "points-missed";
+
 export interface PartMaskReport {
   readonly name: string;
   readonly state: PartState;
+  readonly reasons: readonly PartUnclearReason[];
   readonly rawArea: number;
   readonly claimedArea: number;
   readonly exclusiveArea: number;
@@ -147,17 +155,71 @@ export interface FindPartsResult extends FindPartsAssembly {
   readonly clientId: string;
 }
 
-function serializePoints(
+function normalizePoints(
   points: readonly Point[] | undefined,
   size: ImageSize,
-): string | undefined {
+  label: string,
+): readonly Point[] | undefined {
   if (!points || points.length === 0) return undefined;
-  return JSON.stringify(
-    points.map((point) => ({
+  return points.map((point) => {
+    if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) {
+      throw new ImageHostError("failed", `Invalid coordinates for ${label}`);
+    }
+    return {
       x: Math.max(0, Math.min(size.width - 1, Math.round(point.x))),
       y: Math.max(0, Math.min(size.height - 1, Math.round(point.y))),
-    })),
-  );
+    };
+  });
+}
+
+interface ParsedPartSide {
+  readonly side: "left" | "right";
+  readonly counterpartExact: string;
+  readonly counterpartLower: string;
+}
+
+function replaceSidePreservingCase(
+  token: string,
+  target: "left" | "right",
+): string {
+  if (token === token.toUpperCase()) return target.toUpperCase();
+  if (token[0] === token[0]!.toUpperCase()) {
+    return target[0]!.toUpperCase() + target.slice(1);
+  }
+  return target;
+}
+
+function parsePartSide(name: string): ParsedPartSide | undefined {
+  const pattern = /(^|[^a-z0-9])(left|right)(?=$|[^a-z0-9])/gi;
+  const matches: { index: number; prefix: string; word: string }[] = [];
+  for (const match of name.matchAll(pattern)) {
+    if (match.index !== undefined && match[2] !== undefined) {
+      matches.push({
+        index: match.index,
+        prefix: match[1] ?? "",
+        word: match[2],
+      });
+    }
+  }
+  if (matches.length !== 1) return undefined;
+  const only = matches[0]!;
+  const side = only.word.toLowerCase() === "left" ? "left" : "right";
+  const opposite: "left" | "right" = side === "left" ? "right" : "left";
+  const wordStart = only.index + only.prefix.length;
+  const wordEnd = wordStart + only.word.length;
+  const counterpartExact =
+    name.slice(0, wordStart) +
+    replaceSidePreservingCase(only.word, opposite) +
+    name.slice(wordEnd);
+  return {
+    side,
+    counterpartExact,
+    counterpartLower: counterpartExact.toLowerCase(),
+  };
+}
+
+function pairKey(a: number, b: number): string {
+  return a < b ? `${String(a)}:${String(b)}` : `${String(b)}:${String(a)}`;
 }
 
 export async function buildFindPartsJob(
@@ -195,7 +257,30 @@ export async function buildFindPartsJob(
   }
 
   const maxFileBytes = input.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
-  const parts = parsedParts.data;
+  const parts = parsedParts.data.map((part) => {
+    const positivePoints = normalizePoints(
+      part.positivePoints,
+      size,
+      `part "${part.name}" positivePoints`,
+    );
+    const negativePoints = normalizePoints(
+      part.negativePoints,
+      size,
+      `part "${part.name}" negativePoints`,
+    );
+    if (negativePoints !== undefined && positivePoints === undefined) {
+      throw new ImageHostError(
+        "failed",
+        `Part "${part.name}" has negative points without any positive point`,
+      );
+    }
+    return {
+      name: part.name,
+      prompt: part.prompt,
+      positivePoints,
+      negativePoints,
+    };
+  });
   const prefix = input.prefix ?? "animatica_parts";
   if (!input.foregroundMask && !hasAnyTransparency(input.picture)) {
     assertPrefixWithSuffixes(prefix, ["_fg"]);
@@ -233,33 +318,46 @@ export async function buildFindPartsJob(
         const detectId = String(base + 1);
         const maskImgId = String(base + 2);
 
-        graph[clipId] = {
-          class_type: "CLIPTextEncode",
-          inputs: {
-            clip: ["2", 1],
-            text: part.prompt ?? part.name,
-          },
-        };
-
-        const positiveCoords = serializePoints(part.positivePoints, size);
-        const negativeCoords = serializePoints(part.negativePoints, size);
-        graph[detectId] = {
-          class_type: "SAM3_Detect",
-          inputs: {
-            model: ["2", 0],
-            image: ["1", 0],
-            conditioning: [clipId, 0],
-            threshold,
-            refine_iterations: refineIterations,
-            individual_masks: false,
-            ...(positiveCoords !== undefined
-              ? { positive_coords: positiveCoords }
-              : {}),
-            ...(negativeCoords !== undefined
-              ? { negative_coords: negativeCoords }
-              : {}),
-          },
-        };
+        if (part.positivePoints !== undefined) {
+          const positiveCoords = JSON.stringify(part.positivePoints);
+          const negativeCoords =
+            part.negativePoints !== undefined
+              ? JSON.stringify(part.negativePoints)
+              : undefined;
+          graph[detectId] = {
+            class_type: "SAM3_Detect",
+            inputs: {
+              model: ["2", 0],
+              image: ["1", 0],
+              threshold,
+              refine_iterations: refineIterations,
+              individual_masks: false,
+              positive_coords: positiveCoords,
+              ...(negativeCoords !== undefined
+                ? { negative_coords: negativeCoords }
+                : {}),
+            },
+          };
+        } else {
+          graph[clipId] = {
+            class_type: "CLIPTextEncode",
+            inputs: {
+              clip: ["2", 1],
+              text: part.prompt ?? part.name,
+            },
+          };
+          graph[detectId] = {
+            class_type: "SAM3_Detect",
+            inputs: {
+              model: ["2", 0],
+              image: ["1", 0],
+              conditioning: [clipId, 0],
+              threshold,
+              refine_iterations: refineIterations,
+              individual_masks: false,
+            },
+          };
+        }
 
         graph[maskImgId] = {
           class_type: "MaskToImage",
@@ -297,12 +395,16 @@ export async function buildFindPartsJob(
 export interface RawPartMask {
   readonly name: string;
   readonly rgba: Uint8Array;
+  readonly positivePoints?: readonly Point[];
+  readonly negativePoints?: readonly Point[];
 }
 
 /**
- * Assemble raw SAM 3.1 masks keeping every claim without guessing.
+ * Assemble raw SAM 3.1 masks keeping every claim without guessing or swapping.
  * A pair is a duplicate when `sharedArea / unionArea >= 0.9`.
- * A part is `"unclear"` when it is in a duplicate pair or when its exclusive area is less than half of its claimed area.
+ * A non-missing part is `"unclear"` with explicit `reasons` when it is in a duplicate pair,
+ * has exclusive area under half its claimed area, misses its points (or hits a negative point),
+ * or has a left/right name without points whose side is contradicted or unconfirmed.
  */
 export function assemblePartMasks(
   rawParts: readonly RawPartMask[],
@@ -318,14 +420,31 @@ export function assemblePartMasks(
       "Foreground alpha length does not match picture dimensions",
     );
   }
-  for (const part of rawParts) {
+  const normalizedPoints = rawParts.map((part) => {
     if (part.rgba.byteLength !== pixelCount * 4) {
       throw new ImageHostError(
         "failed",
         `Raw mask buffer size mismatch for part ${part.name}`,
       );
     }
-  }
+    const positivePoints = normalizePoints(
+      part.positivePoints,
+      size,
+      `part "${part.name}" positivePoints`,
+    );
+    const negativePoints = normalizePoints(
+      part.negativePoints,
+      size,
+      `part "${part.name}" negativePoints`,
+    );
+    if (negativePoints !== undefined && positivePoints === undefined) {
+      throw new ImageHostError(
+        "failed",
+        `Part "${part.name}" has negative points without any positive point`,
+      );
+    }
+    return { positivePoints, negativePoints };
+  });
 
   const foreground = new Uint8Array(pixelCount);
   let foregroundArea = 0;
@@ -342,23 +461,27 @@ export function assemblePartMasks(
   const rawAreas = new Int32Array(rawParts.length);
   const claimedAreas = new Int32Array(rawParts.length);
   const exclusiveAreas = new Int32Array(rawParts.length);
+  const meanXs = new Float64Array(rawParts.length);
 
   for (let p = 0; p < rawParts.length; p++) {
     const rgba = rawParts[p]!.rgba;
     const claimed = claimedMasks[p]!;
     let rawArea = 0;
     let claimedArea = 0;
+    let sumX = 0;
     for (let i = 0; i < pixelCount; i++) {
       if (rgba[i * 4]! >= 128) {
         rawArea++;
         if (foreground[i] === 1) {
           claimed[i] = 255;
           claimedArea++;
+          sumX += i % size.width;
         }
       }
     }
     rawAreas[p] = rawArea;
     claimedAreas[p] = claimedArea;
+    meanXs[p] = claimedArea > 0 ? sumX / claimedArea : Number.NaN;
   }
 
   const unclaimedMask = new Uint8Array(pixelCount);
@@ -386,6 +509,7 @@ export function assemblePartMasks(
   const overlaps: PartOverlap[] = [];
   const duplicatePairs: PartOverlap[] = [];
   const inDuplicate = new Set<number>();
+  const duplicatePairSet = new Set<string>();
 
   for (let a = 0; a < rawParts.length; a++) {
     for (let b = a + 1; b < rawParts.length; b++) {
@@ -413,28 +537,93 @@ export function assemblePartMasks(
         duplicatePairs.push(overlap);
         inDuplicate.add(a);
         inDuplicate.add(b);
+        duplicatePairSet.add(pairKey(a, b));
       }
     }
   }
 
+  const indexByExactName = new Map<string, number>();
+  const indexByLowerName = new Map<string, number>();
+  rawParts.forEach((part, idx) => {
+    indexByExactName.set(part.name, idx);
+    const lower = part.name.toLowerCase();
+    if (!indexByLowerName.has(lower)) {
+      indexByLowerName.set(lower, idx);
+    }
+  });
+
   const parts: PartMaskReport[] = rawParts.map((part, idx) => {
     const claimedArea = claimedAreas[idx]!;
     const exclusiveArea = exclusiveAreas[idx]!;
-    let state: PartState;
+    const claimed = claimedMasks[idx]!;
     if (claimedArea === 0) {
-      state = "missing";
-    } else if (inDuplicate.has(idx) || exclusiveArea * 2 < claimedArea) {
-      state = "unclear";
-    } else {
-      state = "found";
+      return {
+        name: part.name,
+        state: "missing",
+        reasons: [],
+        rawArea: rawAreas[idx]!,
+        claimedArea,
+        exclusiveArea,
+        claimedMask: claimed,
+        exclusiveMask: exclusiveMasks[idx]!,
+      };
     }
+
+    const reasons: PartUnclearReason[] = [];
+    if (inDuplicate.has(idx)) {
+      reasons.push("duplicate");
+    }
+    if (exclusiveArea * 2 < claimedArea) {
+      reasons.push("mostly-shared");
+    }
+
+    const { positivePoints, negativePoints } = normalizedPoints[idx]!;
+    if (positivePoints !== undefined) {
+      const hitPositive = positivePoints.some(
+        (pt) => claimed[pt.y * size.width + pt.x] === 255,
+      );
+      const hitNegative = (negativePoints ?? []).some(
+        (pt) => claimed[pt.y * size.width + pt.x] === 255,
+      );
+      if (!hitPositive || hitNegative) {
+        reasons.push("points-missed");
+      }
+    } else {
+      const parsedSide = parsePartSide(part.name);
+      if (parsedSide !== undefined) {
+        const counterpartIdx =
+          indexByExactName.get(parsedSide.counterpartExact) ??
+          indexByLowerName.get(parsedSide.counterpartLower);
+        const hasUsableCounterpart =
+          counterpartIdx !== undefined &&
+          counterpartIdx !== idx &&
+          claimedAreas[counterpartIdx]! > 0 &&
+          !duplicatePairSet.has(pairKey(idx, counterpartIdx));
+        if (!hasUsableCounterpart) {
+          reasons.push("side-unconfirmed");
+        } else {
+          const leftMeanX =
+            parsedSide.side === "left" ? meanXs[idx]! : meanXs[counterpartIdx]!;
+          const rightMeanX =
+            parsedSide.side === "right"
+              ? meanXs[idx]!
+              : meanXs[counterpartIdx]!;
+          if (!(leftMeanX < rightMeanX)) {
+            reasons.push("side-contradicted");
+          }
+        }
+      }
+    }
+
+    const state: PartState = reasons.length > 0 ? "unclear" : "found";
     return {
       name: part.name,
       state,
+      reasons,
       rawArea: rawAreas[idx]!,
       claimedArea,
       exclusiveArea,
-      claimedMask: claimedMasks[idx]!,
+      claimedMask: claimed,
       exclusiveMask: exclusiveMasks[idx]!,
     };
   });
@@ -472,7 +661,22 @@ export function parseFindPartsResult(
         `Missing mask output for part ${part.name}`,
       );
     }
-    return { name: part.name, rgba: picture.rgba };
+    const positivePoints = normalizePoints(
+      part.positivePoints,
+      size,
+      `part "${part.name}" positivePoints`,
+    );
+    const negativePoints = normalizePoints(
+      part.negativePoints,
+      size,
+      `part "${part.name}" negativePoints`,
+    );
+    return {
+      name: part.name,
+      rgba: picture.rgba,
+      ...(positivePoints !== undefined ? { positivePoints } : {}),
+      ...(negativePoints !== undefined ? { negativePoints } : {}),
+    };
   });
 
   let foregroundAlpha: Uint8Array;

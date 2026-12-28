@@ -1,4 +1,4 @@
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
@@ -11,7 +11,12 @@ import {
 import sharp from "sharp";
 import { z } from "zod";
 import { encodeSheetDeliveryVariants } from "./delivery.js";
-import { findParts, PART_SIDE_CONVENTION } from "./find-parts.js";
+import {
+  findParts,
+  PART_SIDE_CONVENTION,
+  type PartQuery,
+  type PartUnclearReason,
+} from "./find-parts.js";
 import { makeFramesBurst, makeFramesTurn } from "./make-frames.js";
 import { paintIn } from "./paint-in.js";
 import { redrawNeutral } from "./redraw-neutral.js";
@@ -43,6 +48,7 @@ export interface CliMemorySample {
 export interface CliPartSummary {
   readonly name: string;
   readonly state: "found" | "unclear" | "missing";
+  readonly reasons: readonly PartUnclearReason[];
   readonly rawArea: number;
   readonly claimedArea: number;
   readonly exclusiveArea: number;
@@ -83,6 +89,75 @@ const TRIAL_FOX_PART_PROMPTS: Readonly<Record<string, string>> = {
 };
 
 const DEFAULT_FOX_PART_NAMES = Object.keys(TRIAL_FOX_PART_PROMPTS);
+
+const DEFAULT_BURST_PROMPT =
+  "A small ground mine detonates into ONE sudden, fast, radial explosion of realistic turbulent yellow-orange fire and dark smoke, viewed as an isolated square game VFX sprite. The center is empty black at first, then a brief white flash expands immediately into a wide irregular starburst with flying sparks, rolling orange fire and a diffuse circular smoke cloud. Fire collapses and nearly disappears at the end. Entire burst fits within the frame. Fixed camera. Perfect uniform deep black backdrop, no surface or horizon. Photographic luminous combustion with soft thin smoke, no outline, no cartoon fire icon.";
+
+const CliPointSchema = z.strictObject({
+  x: z.number().finite(),
+  y: z.number().finite(),
+});
+
+const CliPartPointsSchema = z.strictObject({
+  positive: z.array(CliPointSchema).max(32).optional(),
+  negative: z.array(CliPointSchema).max(32).optional(),
+});
+
+const CliPointsFileSchema = z.record(z.string().min(1), CliPartPointsSchema);
+
+async function readPointsFile(
+  path: string,
+  allowedParts: readonly string[],
+  size: { readonly width: number; readonly height: number },
+): Promise<ReadonlyMap<string, z.infer<typeof CliPartPointsSchema>>> {
+  let rawText: string;
+  try {
+    rawText = await readFile(path, "utf8");
+  } catch (error: unknown) {
+    throw new Error(
+      `Could not read points file "${path}": ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  }
+  let rawJson: unknown;
+  try {
+    rawJson = JSON.parse(rawText);
+  } catch (error: unknown) {
+    throw new Error(`Malformed JSON in points file "${path}"`, {
+      cause: error,
+    });
+  }
+  const parsed = CliPointsFileSchema.safeParse(rawJson);
+  if (!parsed.success) {
+    throw new Error(
+      `Invalid points file "${path}": expected an object mapping part names to { positive?: [{x, y}], negative?: [{x, y}] }`,
+    );
+  }
+  const allowed = new Set(allowedParts);
+  const map = new Map<string, z.infer<typeof CliPartPointsSchema>>();
+  for (const [partName, entry] of Object.entries(parsed.data)) {
+    if (!allowed.has(partName)) {
+      throw new Error(
+        `Unknown part name "${partName}" in points file "${path}"`,
+      );
+    }
+    for (const [kind, list] of [
+      ["positive", entry.positive],
+      ["negative", entry.negative],
+    ] as const) {
+      if (!list) continue;
+      for (const pt of list) {
+        if (pt.x < 0 || pt.x >= size.width || pt.y < 0 || pt.y >= size.height) {
+          throw new Error(
+            `Point (${String(pt.x)}, ${String(pt.y)}) in ${kind} list for part "${partName}" is outside picture bounds (${String(size.width)}x${String(size.height)})`,
+          );
+        }
+      }
+    }
+    map.set(partName, entry);
+  }
+  return map;
+}
 
 function validateCheckedOrigin(endpoint: string): URL {
   if (
@@ -238,7 +313,7 @@ export async function runPicturesCli(
   const hostOrigin = parseFlag(argv, "--host") ?? "http://127.0.0.1:8188";
   if (!command || !outDir) {
     throw new Error(
-      "Usage: <redraw-neutral|find-parts|paint-in|make-frames|coin> --out <dir> [--host <url>] [--input <png>] [--mask <png>] [--foreground <png>]",
+      "Usage: <redraw-neutral|find-parts|paint-in|make-frames|coin> --out <dir> [--host <url>] [--input <png>] [--mask <png>] [--foreground <png>] [--points <file.json>]",
     );
   }
 
@@ -368,9 +443,26 @@ export async function runPicturesCli(
             .map((s) => s.trim())
             .filter(Boolean)
         : DEFAULT_FOX_PART_NAMES;
-      const queries = partNames.map((name) => {
+      const pointsPath = parseFlag(argv, "--points");
+      const pointsByPart = pointsPath
+        ? await readPointsFile(pointsPath, partNames, {
+            width: picture.width,
+            height: picture.height,
+          })
+        : undefined;
+      const queries: PartQuery[] = partNames.map((name) => {
         const prompt = TRIAL_FOX_PART_PROMPTS[name];
-        return prompt ? { name, prompt } : { name };
+        const pts = pointsByPart?.get(name);
+        return {
+          name,
+          ...(prompt ? { prompt } : {}),
+          ...(pts?.positive !== undefined
+            ? { positivePoints: pts.positive }
+            : {}),
+          ...(pts?.negative !== undefined
+            ? { negativePoints: pts.negative }
+            : {}),
+        };
       });
       const result = await findParts(
         host,
@@ -408,6 +500,7 @@ export async function runPicturesCli(
         parts: result.parts.map((p) => ({
           name: p.name,
           state: p.state,
+          reasons: p.reasons,
           rawArea: p.rawArea,
           claimedArea: p.claimedArea,
           exclusiveArea: p.exclusiveArea,
@@ -471,9 +564,7 @@ export async function runPicturesCli(
       const fpsArg = parseFlag(argv, "--fps");
       const width = Number(parseFlag(argv, "--width") ?? "320");
       const height = Number(parseFlag(argv, "--height") ?? "320");
-      const prompt =
-        parseFlag(argv, "--prompt") ??
-        "A single stylized fantasy arcade fire explosion effect on a perfectly pure black background. Static front view, locked camera, centered and contained in frame.";
+      const prompt = parseFlag(argv, "--prompt") ?? DEFAULT_BURST_PROMPT;
       const result = await makeFramesBurst(
         host,
         {

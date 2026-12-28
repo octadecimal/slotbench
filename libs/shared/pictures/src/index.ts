@@ -1,6 +1,8 @@
 export {
   runPicturesCli,
   type CliMemorySample,
+  type CliOverlapSummary,
+  type CliPartSummary,
   type CliRunReport,
 } from "./cli.js";
 export {
@@ -31,6 +33,7 @@ export {
   type PartQuery,
   type PartSideConvention,
   type PartState,
+  type PartUnclearReason,
   type RawPartMask,
 } from "./find-parts.js";
 export {
@@ -38,6 +41,8 @@ export {
   buildMakeFramesBurstJob,
   buildMakeFramesTurnJob,
   burstRequestedFrameCount,
+  DEFAULT_BURST_NEGATIVE_PROMPT,
+  DEFAULT_BURST_SEED,
   DEFAULT_COIN_EDGE_COLOR,
   defaultBurstFps,
   extractBrightnessAlpha,

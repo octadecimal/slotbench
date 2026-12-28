@@ -36,6 +36,10 @@ export const MAX_SHEET_FRAMES = 1_024;
 export const MAX_FPS = 120;
 export const SHEET_EDGE_PADDING = 2;
 
+export const DEFAULT_BURST_NEGATIVE_PROMPT =
+  "persistent candle flame, fire droplet, emoji, fire logo, flat decal, cartoon shape, outline, solid colored background, camera movement, repeated burst, text";
+export const DEFAULT_BURST_SEED = 452103;
+
 export const DEFAULT_COIN_EDGE_COLOR = Object.freeze({
   r: 176,
   g: 98,
@@ -687,9 +691,8 @@ export function buildMakeFramesBurstJob(
     throw new ImageHostError("failed", "Burst job requires a non-empty prompt");
   }
   const negativePrompt =
-    input.negativePrompt?.trim() ||
-    "camera motion, scenery, horizon, floor, daylight, text, border, watermark, gray backdrop";
-  const seed = input.seed ?? 452102;
+    input.negativePrompt?.trim() || DEFAULT_BURST_NEGATIVE_PROMPT;
+  const seed = input.seed ?? DEFAULT_BURST_SEED;
   assertValidSeed(seed, "burst seed");
   const prefix = input.prefix ?? "animatica_burst";
   assertPrefixWithSuffixes(prefix, []);

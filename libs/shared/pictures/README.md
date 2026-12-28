@@ -17,8 +17,8 @@ Every job takes decoded pixels (`PixelPicture`) and masks (`MaskPicture`) of the
 ### Side convention and SAM 3.1 points
 
 - `find-parts` uses `sideConvention: "viewer"` (`left` = viewer's left / smaller `x`, `right` = viewer's right / larger `x`).
-- `SAM3_Detect` in this ComfyUI inventory accepts `positive_coords` and `negative_coords` as JSON strings (`[{"x": int, "y": int}, ...]`).
-- Every part's full `claimedMask`/`claimedArea`, `exclusiveMask`/`exclusiveArea`, and `state` (`"found"`, `"unclear"`, `"missing"`) are returned alongside `overlaps`, `duplicatePairs` (`sharedArea / unionArea >= 0.9`), and `unclaimed`.
+- `SAM3_Detect` in this ComfyUI inventory accepts `positive_coords` and `negative_coords` as JSON strings (`[{"x": int, "y": int}, ...]`). When a part supplies positive points, `find-parts` omits `CLIPTextEncode` and `conditioning` so point prompts replace text search rather than unioning with it; negative points without a positive point are rejected.
+- Every part's full `claimedMask`/`claimedArea`, `exclusiveMask`/`exclusiveArea`, `state` (`"found"`, `"unclear"`, `"missing"`), and `reasons` (`"duplicate"`, `"mostly-shared"`, `"side-contradicted"`, `"side-unconfirmed"`, `"points-missed"`) are returned alongside `overlaps`, `duplicatePairs` (`sharedArea / unionArea >= 0.9`), and `unclaimed`. Sided parts without points require a usable non-duplicate counterpart whose centers lie the right way round (left smaller `x` than right); pointed parts are confirmed when their claimed mask contains at least one positive point and no negative point.
 
 ### Transparency for frame sheets
 
@@ -61,10 +61,12 @@ Run on Desktop beside ComfyUI (`--host http://127.0.0.1:8188` by default), writi
 
 ```sh
 node libs/shared/pictures/dist/cli.js redraw-neutral --input C:/code/animatica-trial/evidence/redraw/fox-original.png --out out/redraw
-node libs/shared/pictures/dist/cli.js find-parts --input C:/code/animatica-trial/evidence/parts/fox.png --foreground C:/code/animatica-trial/evidence/redraw/fox-segment-8-0.png --out out/parts
+node libs/shared/pictures/dist/cli.js find-parts --input C:/code/animatica-trial/evidence/parts/fox.png --foreground C:/code/animatica-trial/evidence/redraw/fox-segment-8-0.png --out out/parts [--points points.json]
 node libs/shared/pictures/dist/cli.js paint-in --input C:/code/animatica-trial/evidence/parts/fox.png --mask C:/code/animatica-trial/evidence/parts/fox-joints.png --out out/paint
 node libs/shared/pictures/dist/cli.js make-frames --count 16 --width 320 --height 320 --out out/frames
 node libs/shared/pictures/dist/cli.js coin --out out/coin
 ```
+
+`find-parts --points <file.json>` takes a JSON object mapping part names to `{ "positive": [{ "x": 120, "y": 240 }], "negative": [{ "x": 300, "y": 240 }] }` (pixel coordinates within the picture). Unknown part names, malformed files, negative points without a positive point, and out-of-bounds coordinates fail with a clear error.
 
 Note: `make-frames` burst sheets use `blend: "add"`, which `@slotbench/motion` cannot store in its motion format yet.
