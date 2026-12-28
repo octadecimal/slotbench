@@ -400,7 +400,7 @@ for (const start of [
       await page.clock.install();
       await server.start({
         game: folder,
-        rounds: "loss,line-win,feature,feature,feature,feature",
+        rounds: "loss,line-win,feature,line-win,feature,feature,feature",
       });
       await page.route(/\/src\/open-game\.ts(?:\?|$)/, async (route) => {
         const response = await route.fetch();
@@ -520,6 +520,14 @@ for (const start of [
       await expect(up).toBeEnabled();
       expect(await hasPlate()).toBe(false);
       await page.setViewportSize(start);
+      const nextLineSound = (await soundCount("line-win")) + 1;
+      await startRound();
+      await advanceUntil("line-win", nextLineSound);
+      expect(await hasPlate()).toBe(false);
+      await page.clock.runFor(16_000);
+      await expect(up).toBeEnabled();
+      expect(await hasPlate()).toBe(false);
+      expect(await soundCount("620 ms")).toBe(1);
 
       await startRound();
       await advanceUntil("620 ms", 2);
@@ -554,6 +562,7 @@ for (const start of [
         ["settled", "0"],
         ["settled", "1000000"],
         ["settled", "4000000"],
+        ["settled", "1000000"],
         ["settled", "4000000"],
         ["settled", "4000000"],
         ["settled", "4000000"],

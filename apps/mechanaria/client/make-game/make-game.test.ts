@@ -24,6 +24,13 @@ import {
 import { UstarReader } from "@emotiona/consumer";
 import { mustPass } from "mechanaria-engine-core/contract";
 import { checkGame } from "mechanaria-engine-core/document";
+import { createModel } from "mechanaria-engine-core/model";
+import { stepsOf } from "mechanaria-engine-core/orchestration";
+import { createStandInClock } from "mechanaria-engine-core/systems/clock";
+import {
+  createStandInStage,
+  stage,
+} from "mechanaria-engine-core/systems/frontend/stage";
 import { gameCheck } from "mechanaria-engine-core/game-check";
 import sharp from "sharp";
 import { expect, it, vi } from "vitest";
@@ -164,6 +171,16 @@ it("makes a deterministic game and refuses an unowned file before replacing it",
       height: 429,
     });
     expect(sceneWarnings(scene)).toEqual([]);
+    const upright = scene.layouts.portrait!;
+    const readout = upright.placements["balance-readout"]!;
+    const plate = scene.variants.find(
+      ({ id }) => id === "balance-plate-portrait",
+    )!;
+    const rowTop =
+      upright.safeArea.y +
+      readout.position.y -
+      (readout.scaleY * plate.crop.output.height) / 2;
+    expect(rowTop).toBeGreaterThanOrEqual(360);
     expect(scene.grid.opening).toEqual({
       x: 150,
       y: 100,
@@ -985,9 +1002,85 @@ it("measures a raised arm only if it reaches the controls", async () => {
     expect(warnings).toEqual([
       "landscape/controls: too little room for bet €10.00 and win €100.00 at full size.",
     ]);
+    warnings.length = 0;
+    list.landscape.winPose.y = 398;
+    await writeFile(join(root, "pictures.json"), JSON.stringify(list));
+    await makeGame(root, join(root, "game"), (message: string) =>
+      warnings.push(message),
+    );
+    expect(warnings).toContain(
+      'landscape/controls: too little room beside piece "figure".',
+    );
+
+    warnings.length = 0;
+    for (const layout of [list.landscape, list.portrait]) {
+      layout.pieces = [];
+      delete layout.winPose;
+    }
+    list.landscape.logo = {
+      picture: "right.png",
+      x: 310,
+      y: 370,
+      width: 180,
+      height: 80,
+    };
+    await writeFile(join(root, "pictures.json"), JSON.stringify(list));
+    await makeGame(root, join(root, "game"), (message: string) =>
+      warnings.push(message),
+    );
+    expect(warnings).toContain(
+      'landscape/controls: too little room beside piece "logo".',
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+it("names the pieces covered by the upright row and spin button", async () => {
+  const original = BuiltScene.parse(
+    JSON.parse(
+      await readFile(join(sample, "../pocket-lines/scene/scene.json"), "utf8"),
+    ),
+  );
+  const safe = { x: 0, y: 0, width: 390, height: 664 };
+  const warn = vi.fn();
+  placeControls(
+    "portrait",
+    safe,
+    { x: 15, y: 20, width: 360, height: 200 },
+    [
+      { id: "row-piece", x: 0, y: 220, width: 390, height: 355 },
+      { id: "spin-piece", x: 0, y: 596, width: 390, height: 68 },
+    ],
+    original,
+    warn,
+  );
+  expect(warn.mock.calls).toEqual([
+    ['portrait/controls: too little room beside piece "row-piece".'],
+    ['portrait/controls: too little room beside piece "spin-piece".'],
+  ]);
+});
+
+it("announces an accepted feature but ignores a lower award", async () => {
+  const game = mustPass(
+    "Sample Six",
+    checkGame(JSON.parse(await readFile(join(sample, "game.json"), "utf8"))),
+  );
+  const clock = createStandInClock();
+  const table = createStandInStage(clock.system, {});
+  const scope = {
+    orchestrations: game.frontend.orchestrations,
+    targets: { stage: { offer: stage.descriptor, running: table.running } },
+  };
+  const first = (disposition: string) =>
+    stepsOf("announceFeature", scope, createModel({}), {
+      event: { payload: { candidates: [{ ruleId: "feature", disposition }] } },
+    }).next();
+  expect(first("accepted").value).toMatchObject({
+    do: "call",
+    trigger: "show",
+  });
+  expect(first("lower-award").done).toBe(true);
 });
 
 it("retries a busy rename when installing the new folder", async () => {

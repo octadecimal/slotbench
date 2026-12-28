@@ -648,6 +648,9 @@ async function writeGame(
         await Promise.all(
           [
             ...list[name].pieces,
+            ...(list[name].logo
+              ? [{ ...list[name].logo, id: "logo", shadow: undefined }]
+              : []),
             ...(list[name].winPose
               ? [{ ...list[name].winPose, id: list[name].winPose.insteadOf }]
               : []),
