@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import timers from 'node:timers/promises';
 import sharp from 'sharp';
 import { z } from 'zod';
 import { Dimensions, Id, VariantRef, Workflow } from '../contracts/index.ts';
@@ -289,7 +290,17 @@ export function artworkStore(db: ReturnType<typeof openDatabase>, directory: str
     try {
       await stage(folder, metadata, pending);
       const published = join(root, batch);
-      await fs.rename(folder, published);
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await fs.rename(folder, published);
+          break;
+        } catch (error) {
+          // Windows can transiently refuse a staged directory rename.
+          if (process.platform !== 'win32' || attempt === 5 || !(error instanceof Error)
+            || !('code' in error) || (error.code !== 'EPERM' && error.code !== 'EBUSY')) throw error;
+          await timers.setTimeout(20 * 2 ** attempt);
+        }
+      }
       folder = published;
       await syncDirectory(root);
       return { batch, folder, insert: (tx: Transaction) => save(tx, project, record, metadata) };
