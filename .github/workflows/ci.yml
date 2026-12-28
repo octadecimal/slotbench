@@ -393,6 +393,7 @@ jobs:
           name: scenaria-build-${{ github.run_attempt }}
           path: |
             apps/scenaria/dist
+            libs/shared/image-host/dist
             libs/shared/scene/dist
           if-no-files-found: error
           include-hidden-files: true
