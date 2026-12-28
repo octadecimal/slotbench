@@ -161,7 +161,7 @@ test("spinning the whole game with nine windows keeps symbols and shadows inside
     }
   }
 
-  // A turn shows the grid in the new layout while the spin clock keeps running.
+  // A turn keeps the symbols moving in the new layout.
   await page.setViewportSize({ width: 180, height: 320 });
   await page.clock.runFor(48);
   const portraitA = await page.locator("canvas").screenshot();
@@ -174,7 +174,7 @@ test("spinning the whole game with nine windows keeps symbols and shadows inside
     height: 0,
   });
   expect(portraitDiff.sizes).toEqual([180, 320, 180, 320]);
-  expect(portraitDiff.different).toBe(0);
+  expect(portraitDiff.different).toBeGreaterThan(50);
 });
 
 test("a large picture of scale 3 does not cover the drawn stand-in of the cell below it", async ({

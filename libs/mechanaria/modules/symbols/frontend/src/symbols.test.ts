@@ -227,6 +227,8 @@ it("mixes pictured and unpictured symbols in one grid, attaches top down, and us
 
   // When a session starts without a prior round (idle with empty grid), shows the rest grid.
   expect(pictures(0)).toEqual([
+    { y: -320, symbol: undefined },
+    { y: -240, symbol: undefined },
     { y: -160, symbol: undefined },
     { y: -80, symbol: "cherry" },
     { y: 0, symbol: undefined },
@@ -240,7 +242,7 @@ it("mixes pictured and unpictured symbols in one grid, attaches top down, and us
     "shapes" in one ? "drawing" : "symbol" in one ? "symbol" : "text",
   );
   expect(order).toEqual(
-    Array.from({ length: 4 }, () => ["drawing", "symbol", "text"]).flat(),
+    Array.from({ length: 6 }, () => ["drawing", "symbol", "text"]).flat(),
   );
 
   // The first round keeps the rest grid until its own grid is known.
@@ -263,6 +265,8 @@ it("mixes pictured and unpictured symbols in one grid, attaches top down, and us
     ["lemon", "cherry", "lemon"],
   ]);
   expect(pictures(0).map(({ symbol }) => symbol)).toEqual([
+    undefined,
+    undefined,
     undefined,
     "cherry",
     undefined,

@@ -67,7 +67,8 @@ export interface ReelFrame {
 export interface ReelPart extends StagePart {
   /** A reel's pixel offset and strip position for one frame. Omit the frame at rest. */
   roll(y: number, frame?: ReelFrame): void;
-  onRoll(listener: (frame: ReelFrame | undefined) => void): () => void;
+  /** A frame, an ordinary pixel move, or a return to rest. */
+  onRoll(listener: (frame: ReelFrame | "move" | undefined) => void): () => void;
 }
 
 export interface ReelGrid {

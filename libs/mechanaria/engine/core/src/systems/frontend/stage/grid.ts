@@ -36,12 +36,16 @@ export function reelBoxes({ opening, cells }: ReelGrid): Box[] {
 
 /** Shares a reel's position with its attachments when its mover places a frame. */
 export function reelTravel(
-  move: (y: number) => void,
-): Pick<ReelPart, "roll" | "onRoll"> {
-  const listeners = new Set<(frame: ReelFrame | undefined) => void>();
+  move: (x: number, y: number) => void,
+): Pick<ReelPart, "move" | "roll" | "onRoll"> {
+  const listeners = new Set<(frame: ReelFrame | "move" | undefined) => void>();
   return {
+    move(x, y) {
+      move(x, y);
+      for (const listener of listeners) listener("move");
+    },
     roll(y, frame) {
-      move(y);
+      move(0, y);
       for (const listener of listeners) listener(frame);
     },
     onRoll(listener) {

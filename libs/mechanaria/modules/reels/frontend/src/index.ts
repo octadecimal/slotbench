@@ -180,23 +180,14 @@ function reelsOf(area: StageElement) {
   return cells.map((_, column) => {
     const part = area.reel(column);
     let atRest = true;
-    let turned = false;
-    if (symbols.size > 0)
-      part.onLayout(() => {
-        if (atRest) return;
-        turned = true;
-        part.roll(0);
-      });
     return {
       isAtRest: () => atRest,
       /** Undefined puts it at rest. */
       place(cells: number | undefined, frame?: ReelFrame) {
         atRest = cells === undefined;
         if (symbols.size === 0) part.move(0, (cells ?? 0) * height);
-        else if (atRest) {
-          turned = false;
-          part.roll(0);
-        } else if (!turned && frame) {
+        else if (atRest) part.roll(0);
+        else if (frame) {
           part.roll((frame.distance % 1) * height, frame);
         }
       },

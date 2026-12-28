@@ -210,7 +210,10 @@ class RecordedPart implements StagePart {
 }
 
 class RecordedReel extends RecordedPart implements ReelPart {
-  readonly #travel = reelTravel((y) => this.move(0, y));
+  readonly #travel = reelTravel((x, y) => super.move(x, y));
+  override move(x: number, y: number) {
+    this.#travel.move(x, y);
+  }
   readonly roll = this.#travel.roll;
   readonly onRoll = this.#travel.onRoll;
 }

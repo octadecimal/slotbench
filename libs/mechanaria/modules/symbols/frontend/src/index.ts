@@ -47,7 +47,8 @@ function symbolsOn(
   const strips = cells.map((own, column) => {
     const part = area.reel(column);
     // Attach from the top down so lower rows lie in front of upper ones.
-    const above = listed ? (stripPadding?.above ?? 1) : rows;
+    const rollingAbove = stripPadding?.above ?? 1;
+    const above = Math.max(rows, rollingAbove);
     const below = stripPadding?.below ?? 0;
     const top = own[0]!;
     const boxes = listed
@@ -103,30 +104,40 @@ function symbolsOn(
     let lastCell = -1;
     let lastTarget: number | undefined;
     let lastResult: Reel | undefined;
+    let moved = false;
     const fromList = (cell: number) => list[(column - cell - 1) % list.length];
     const atRest = () => {
       for (const [i, draw] of slots.entries()) {
         const row = i - above;
         draw(
-          row < 0 && above > 1
-            ? fromList(row)
-            : row >= 0 && row < rows
-              ? (current[row] ?? null)
-              : undefined,
+          moved
+            ? row >= -rows && row < rows
+              ? (current[(row + rows) % rows] ?? null)
+              : undefined
+            : row < 0 && rollingAbove > 1 && row >= -rollingAbove
+              ? fromList(row)
+              : row >= 0 && row < rows
+                ? (current[row] ?? null)
+                : undefined,
         );
       }
     };
     part.onRoll((frame) => {
-      if (!frame) {
+      if (!frame || frame === "move") {
+        moved = frame === "move";
         start = landing = undefined;
         lastCell = -1;
         atRest();
         return;
       }
+      moved = false;
       start ??= current;
       const { distance, landsAt } = frame;
       // Keep the landing grid once its first picture can reach the opening.
-      if (landsAt !== undefined && distance + rows + above - 1 > landsAt) {
+      if (
+        landsAt !== undefined &&
+        distance + rows + rollingAbove - 1 > landsAt
+      ) {
         landing ??= current;
       }
       const whole = Math.floor(distance);
@@ -142,6 +153,10 @@ function symbolsOn(
       lastTarget = landsAt;
       lastResult = resultGrid;
       for (const [i, draw] of slots.entries()) {
+        if (i < above - rollingAbove) {
+          draw(undefined);
+          continue;
+        }
         const cell = i - above - whole;
         const result = cell + (landsAt ?? 0);
         if (resultGrid && result >= 0 && result < rows)

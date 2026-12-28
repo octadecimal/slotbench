@@ -164,7 +164,7 @@ describe("buildScene", () => {
     const seen = new Set<Texture>();
     reel.onRoll((frame) =>
       symbol.show(
-        frame === undefined
+        frame === undefined || frame === "move"
           ? undefined
           : ids[Math.floor(frame.distance) % ids.length],
       ),

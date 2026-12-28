@@ -519,9 +519,9 @@ describe.each([false, true])("listed reels (upright: %s)", (upright) => {
       expect(nodes()).toEqual(countAtStart);
       expect(heard).toEqual(["spinning"]);
       game.turn(!upright);
-      expect(idsOn(visible())).toEqual(gridOf("win"));
+      expect(visible()).toEqual(previous);
       await frame();
-      expect(idsOn(visible())).toEqual(gridOf("win"));
+      expect(visible()).not.toEqual(previous);
     },
   );
 });
@@ -533,20 +533,29 @@ it.each([0, 1, 2, 6, 12])(
       name: keyof typeof rounds,
       ids: readonly string[],
       upright = false,
+      turnAt?: number,
     ) => {
-      const { graph, running, visible, frame, heard, reported } = play(
+      const { graph, running, visible, frame, heard, reported, turn } = play(
         ids,
         upright,
       );
       const times: [string, number][] = [];
       let time = 0;
+      const tick = async () => {
+        time += 16;
+        await frame();
+        if (time === turnAt) {
+          const same = visible();
+          turn(!upright);
+          expect(visible()).toEqual(same);
+        }
+      };
       running.listen((event) => void times.push([event, time]));
       graph.model.write("shown.grid", oldGrid);
       void running.call("spin");
       const before = [];
       while (time < 256) {
-        time += 16;
-        await frame();
+        await tick();
         before.push(visible());
         if (time === 128) {
           graph.model.write("shown.grid", gridOf(name));
@@ -577,8 +586,7 @@ it.each([0, 1, 2, 6, 12])(
       const bounced = new Set<number>();
       while (!heard.includes("stopped") && time < 1500) {
         const previous = visible();
-        time += 16;
-        await frame();
+        await tick();
         if (!ids.length) continue;
         const elapsed = time - 256;
         for (const [column, reel] of visible().entries()) {
@@ -609,6 +617,14 @@ it.each([0, 1, 2, 6, 12])(
     const loss = await collect("loss", pictureIds(count), true);
     if (count > 0) expect(win.before).toEqual(loss.before);
     expect(win.times).toEqual(loss.times);
+    if (count === 6) {
+      for (const at of [16, 256, 320]) {
+        expect(await collect("win", pictureIds(count), false, at)).toEqual(win);
+        expect(await collect("loss", pictureIds(count), true, at)).toEqual(
+          loss,
+        );
+      }
+    }
     expect(win.times).toEqual((await collect("win", [])).times);
     expect(win.times).toEqual([
       ["spinning", 256],
