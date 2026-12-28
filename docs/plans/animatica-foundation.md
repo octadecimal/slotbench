@@ -505,7 +505,7 @@ The slice covers:
 - Slice 9's way of finding parts on the same pictures, by name and with the joints of Slice 10's method as points. The better of the two is chosen for each kind of character. Both are drawn with the trial's soft joint, `play-parts/soft-joint.mjs`, whether or not Slice 11b is merged.
 - For each picture: the measurements below, how many corrections it took, how far each joint is from the marked one as a share of the character's height, and the time on the graphics card. The joints of Slice 10's method are measured beside them.
 - The same joints on the two pictures of one character, by name.
-- Changed artwork, as Scenaria makes it: for each character's first picture, one edit that changes a color or a detail, and one that changes the pose or the shape.
+- Changed artwork, as Scenaria makes it: for each character's finished picture, from before the pose was changed for cutting, one edit that changes a color or a detail, and one that changes the pose or the shape.
 
 A picture passes when all of these hold with nothing corrected. A pixel is visible when its alpha is above 24 of 255. Two pixels differ when a color multiplied by its alpha, or the alpha, is more than 24 of 255 apart. Shares are of the character's visible pixels, not of the whole picture.
 
