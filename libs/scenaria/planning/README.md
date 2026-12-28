@@ -1,14 +1,14 @@
 # Idea planning rule coverage
 
-Each row maps a requirement in [The agent's rules](https://github.com/octadecimal/slotbench/blob/730cc201478e67de3884b9377b0b7eb366e1c9b3/docs/plans/scenaria-whole-game.md#the-agents-rules) to the prompt shared by both model sources.
+Each row maps a requirement in [The agent's rules](https://github.com/octadecimal/slotbench/blob/ae1fc6c9f5ee69cf1362e2f8359a025c15288716/docs/plans/scenaria-whole-game.md#the-agents-rules) to the prompt shared by both model sources.
 
 | Plan requirement | Prompt |
 | --- | --- |
-| Keep subject, mood and time of day. Move removed details into another field or leave them out. | [General rules](idea.ts#L129) |
-| Adapt conflicting wishes and report each field, original words and reason, including a replaced room or street and an omitted event. | [General rules](idea.ts#L129) |
+| Keep the subject. Name the mood and time of day in `placeAndMood` even if the title names them. Move removed details into another field or leave them out. | [General rules](idea.ts#L129) |
+| Adapt conflicting wishes and report each field, original words and reason, including a replaced room or street, an omitted event and an action the figure no longer does. | [General rules](idea.ts#L129) |
 | Preserve user-set fields and every other field during a single-field suggestion. Keep the title separate and omit titles, logos and lettering from painted descriptions. | [General rules](idea.ts#L129) |
 | Write painted descriptions in English, the title and reasons in the idea's language, and original quotes and supplied names verbatim. | [Language](idea.ts#L131) |
-| Describe open ground, distant setting and light in order. Use the listed ground materials and move indoor, water, air and space ideas to the nearest open ground. | [Ground](idea.ts#L135) |
+| Describe open ground, distant setting and light in order. Use the listed ground materials and move indoor, surface-water, air and space ideas to the nearest open ground. An underwater scene may use an open sandy sea floor. | [Ground](idea.ts#L135) |
 | Keep scenery distant and towns on the horizon. | [Distant scenery](idea.ts#L136) |
 | Exclude people, crowds, traffic, vehicles, animals and moving or flying things. Exclude the listed words and express neon through colors. | [Place exclusions](idea.ts#L137) |
 | Keep buildings, halls, stages, machines and screens out of the place field. | [Place exclusions](idea.ts#L138) |
@@ -28,10 +28,11 @@ Each row maps a requirement in [The agent's rules](https://github.com/octadecima
 | Exclude writing and numbers, all listed objects that carry them, and use related substitutes. | [Symbol exclusions](idea.ts#L159) |
 | Use strong bright colors, each distinct among the six. Apply the daytime allowance and exclude black, gray, dark brown and bone white from dark scenes. | [Symbol colors](idea.ts#L160) |
 | Use distinct outlines, with at most one ball-like and one long thin symbol among the six. | [Symbol outlines](idea.ts#L161) |
-| Avoid thin and lacy symbols and all listed examples. | [Symbol thickness](idea.ts#L162) |
+| Avoid thin and lacy symbols and all listed examples, including leaves. | [Symbol thickness](idea.ts#L162) |
 | Avoid repeating the host or side piece. | [Symbol repetition](idea.ts#L163) |
 | Keep supplied names and IDs, choose up to six and report each selected rule violation. | [Supplied symbols](idea.ts#L165) |
-| Show every response field with its type, including a single string for colors. On retry, correct the reported fields and return the complete object. | [Response instructions and example](idea.ts#L167), [retry data](idea.ts#L183) |
+| Before answering, check every field, each of the ten names and every wish in the idea against the rules. | [Final check](idea.ts#L167) |
+| Show every response field with its type, including a single string for colors. On retry, correct the reported fields and return the complete object. | [Response instructions and example](idea.ts#L169), [retry data](idea.ts#L185) |
 
 ## Rendered instruction checksums
 
@@ -41,8 +42,8 @@ For these request examples, the idea is the button mender sentence from the prom
 
 | Runtime bytes | UTF-8 bytes | SHA-256 |
 | --- | ---: | --- |
-| Shared rules and example | 7,343 | `f7084f04c0b058f8af3abf8f60d3e636b26ffb8569f2ea09302a6d0120c218b9` |
-| Subscription agent file | 7,477 | `44aecd873b44a82987e9008ee0559e56bd0199eaddc7826eb40a4ecfaebd10df` |
+| Shared rules and example | 7,782 | `f3f84b046beef77828bc54bf5a14f08bef2ab2452cbc821ec5ab8cc1275718cd` |
+| Subscription agent file | 7,916 | `241a0e4959e4b32c82ca8bd4b1932b34bebfc9c994348081d95d473088108cfe` |
 | Initial user message | 150 | `299b261f4d0024548c7e7752dae4b47f77c29b3b44768443332fb2e9205d2734` |
 | Initial subscription stdin record | 210 | `a05c005cee7f39c233272fa09c5e34a58fec91b5f385c2326f24597f5cca4e5f` |
 | Retry user message | 906 | `7bbfa7be3b7d9496827d6cb6acbe499d509b3257f8a1c3100830fd32e3fe57aa` |

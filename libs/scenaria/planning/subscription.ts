@@ -146,11 +146,17 @@ export function subscriptionPlanSource(options: {
       });
       await Promise.race([closed, interrupted]);
       if (stop.aborted) {
-        const killed = child.pid ? await stopTree(child.pid) : false;
-        child.stdout.destroy();
-        await Promise.race([closed, delay(2000, undefined, { ref: false })]);
-        record(phase, since, killed ? 'killed' : !child.pid ? 'never_started' : 'unknown', null,
-          deadline.aborted ? 'Command timed out' : 'Command exceeded its output limit');
+        let killed = false;
+        try {
+          if (child.pid) killed = await stopTree(child.pid);
+        } finally {
+          child.stdout.destroy();
+          await Promise.race([closed, delay(2000, undefined, { ref: false })]);
+          const ended = !child.pid ? 'never_started' : killed || child.signalCode ? 'killed'
+            : child.exitCode !== null ? 'exited' : 'unknown';
+          record(phase, since, ended, ended === 'exited' ? child.exitCode : null,
+            deadline.aborted ? 'Command timed out' : 'Command exceeded its output limit');
+        }
         throw new PlanningError(deadline.aborted ? 'timeout' : 'failed');
       }
       const { exitCode, signalCode } = child;

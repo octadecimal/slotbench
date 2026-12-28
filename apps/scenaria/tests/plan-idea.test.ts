@@ -189,11 +189,13 @@ void test('suggesting symbols again replaces generated IDs and their dependent s
   const request = { ...initial, plan, suggestAgain: 'symbols' };
   assert.equal(IdeaRequest.safeParse({ ...request, symbols: oldSymbols }).success, false);
   assert.equal(IdeaRequest.safeParse({ ...request, userFields: ['conceptSymbols'] }).success, false);
-  const result = readProposal(IdeaRequest.parse(request), JSON.stringify({ ...proposal, title: 'Other title' }));
+  const changes = [{ field: 'conceptSymbols', original: idea, reason: 'The replacement symbols need a new selection.' }];
+  const result = readProposal(IdeaRequest.parse(request), JSON.stringify({ ...proposal, title: 'Other title', changes }));
   assert.ok(!Array.isArray(result));
   assert.equal(result.plan.title, plan.title);
   assert.equal(result.plan.symbols[0]?.id, 'symbol-1-gold-shell');
   assert.deepEqual(result.plan.conceptSymbols, result.plan.symbols.slice(0, 6).map(symbol => symbol.id));
+  assert.deepEqual(result.changes, changes);
 });
 
 void test('OpenRouter stand-in observes only explicit calls and returns fixed failure codes', async t => {
@@ -357,8 +359,12 @@ void test('a killed allowance probe reports a timeout and safe process diagnosti
   const probeChild = Number(await readFile(join(directory, 'probe-child'), 'utf8'));
   assert.ok(Number.isInteger(probeChild) && probeChild > 0);
   const processStat = `/proc/${probeChild}/stat`;
-  if (process.platform === 'linux' && existsSync(processStat)) {
-    assert.match(await readFile(processStat, 'utf8'), /\) Z /);
+  if (process.platform === 'linux') {
+    const state = await readFile(processStat, 'utf8').catch((error: unknown) => {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined;
+      throw error;
+    });
+    if (state !== undefined) assert.match(state, /\) Z /);
   } else {
     assert.throws(() => process.kill(probeChild, 0), { code: 'ESRCH' });
   }
@@ -370,6 +376,11 @@ void test('a killed allowance probe reports a timeout and safe process diagnosti
     await assert.rejects(source.ask(data, signal), { message: 'failed' });
     await rm(path);
     if (marker === 'interrupted-probe') assert.equal(trace.at(-1)?.ended, 'killed');
+    if (marker === 'large-probe') {
+      const last = trace.at(-1);
+      assert.equal(last?.error, 'Command exceeded its output limit');
+      assert.ok(last.ended === 'killed' || last.ended === 'exited');
+    }
   }
   const absent = subscriptionPlanSource({ ...settings, command: join(directory, 'missing.exe') });
   await assert.rejects(absent.ask(data, signal), { message: 'missing' });
