@@ -32,6 +32,7 @@ import {
   buildMoveSelectionPrompt,
   buildPairDiffPrompt,
 } from "./prompts.js";
+import { measureClipMotionFromRest } from "./rasterizer.js";
 import {
   directMovementJsonSchema,
   jointsJsonSchema,
@@ -39,11 +40,17 @@ import {
   pictureDiffJsonSchema,
 } from "./schemas.js";
 import {
+  scaleJointsFrom1000ToPixels,
   scoreChangeRequest,
   scoreJoints,
   validateAndRepairClip,
 } from "./scoring.js";
-import { getSubject, subjectImageAbsPath, SUBJECTS } from "./subjects.js";
+import {
+  getSubject,
+  subjectImageAbsPath,
+  SUBJECTS,
+  subjectTextures,
+} from "./subjects.js";
 import type { CaseRecord, GenerationWay, ModelSettings } from "./types.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -61,7 +68,7 @@ const RULES_PATH = join(EVIDENCE_DIR, "MEASUREMENT_RULES.md");
 
 export const DEFAULT_MODEL_SETTINGS: ModelSettings = {
   temperature: 0.2,
-  maxTokens: 1200,
+  maxTokens: 3072,
   ctxSize: 8192,
   thinking: false,
   gpuLayers: "all",
@@ -73,7 +80,7 @@ export const DEFAULT_MODEL_SETTINGS: ModelSettings = {
 export const MODEL_SETTINGS_PRESETS: Readonly<Record<string, ModelSettings>> = {
   "Qwen3.5-2B": {
     temperature: 0.2,
-    maxTokens: 1200,
+    maxTokens: 3072,
     ctxSize: 8192,
     thinking: false,
     gpuLayers: "all",
@@ -83,7 +90,7 @@ export const MODEL_SETTINGS_PRESETS: Readonly<Record<string, ModelSettings>> = {
   },
   "Qwen3-VL-8B-Instruct": {
     temperature: 0.2,
-    maxTokens: 1200,
+    maxTokens: 3072,
     ctxSize: 8192,
     thinking: false,
     gpuLayers: "all",
@@ -93,7 +100,7 @@ export const MODEL_SETTINGS_PRESETS: Readonly<Record<string, ModelSettings>> = {
   },
   "Qwen4-35B-A3B": {
     temperature: 0.2,
-    maxTokens: 1200,
+    maxTokens: 3072,
     ctxSize: 8192,
     thinking: false,
     gpuLayers: "all",
@@ -560,15 +567,15 @@ export function createFakeProvider(
         );
         const joints = (subj ?? SUBJECTS[0]!).markedJoints.map((j, idx) => ({
           name: j.name,
-          x: j.joint.x + ((seed + idx) % 7) - 3,
-          y: j.joint.y + ((seed + idx) % 7) - 3,
+          x: Math.round(((j.joint.x + ((seed + idx) % 7) - 3) / 768) * 1000),
+          y: Math.round(((j.joint.y + ((seed + idx) % 7) - 3) / 768) * 1000),
         }));
         return Promise.resolve({
           content: JSON.stringify({ joints }),
           finishReason: "stop",
         });
       }
-      if (prompt.includes("Compare the two attached images")) {
+      if (prompt.includes("Compare the two attached")) {
         const pair = PICTURE_PAIRS.find((p) =>
           prompt.includes(`"${p.subjectName}"`),
         );
@@ -585,29 +592,31 @@ export function createFakeProvider(
           const parsed: unknown = JSON.parse(match[1]);
           const clipRes = ClipSchema.safeParse(parsed);
           if (clipRes.success) {
+            const reqMatch = /Change request:\s*"([^"]+)"/.exec(prompt);
+            const reqText = reqMatch?.[1] ?? prompt;
             const clip = structuredClone(clipRes.data);
             if (clip.kind === "movement") {
               if (
-                prompt.includes("twice as long") ||
-                prompt.includes("two and a half seconds")
+                reqText.includes("twice as long") ||
+                reqText.includes("two and a half seconds")
               )
                 clip.length = 2400;
-              else if (prompt.includes("half the duration")) clip.length = 600;
-              else if (prompt.includes("two thirds of the time"))
+              else if (reqText.includes("half the duration")) clip.length = 600;
+              else if (reqText.includes("two thirds of the time"))
                 clip.length = 750;
-              if (prompt.includes("around half a second")) clip.hold = 500;
-              if (prompt.includes("Remove the hold")) clip.hold = 0;
-              if (prompt.includes("Double the hold time")) clip.hold = 600;
-              if (prompt.includes("about 400 ms")) clip.hold = 400;
-              if (prompt.includes("noticeably stronger")) clip.strength = 1.6;
+              if (reqText.includes("around half a second")) clip.hold = 500;
+              if (reqText.includes("Remove the hold")) clip.hold = 0;
+              if (reqText.includes("Double the hold time")) clip.hold = 600;
+              if (reqText.includes("about 400 ms")) clip.hold = 400;
+              if (reqText.includes("noticeably stronger")) clip.strength = 1.6;
               if (
-                prompt.includes("strength to about half") ||
-                prompt.includes("half strength")
+                reqText.includes("strength to about half") ||
+                reqText.includes("half strength")
               )
                 clip.strength = 0.5;
-              if (prompt.includes("bouncy")) clip.easing = "bouncy";
-              if (prompt.includes("snappy")) clip.easing = "snappy";
-              if (prompt.includes("steady even")) clip.easing = "even";
+              if (reqText.includes("bouncy")) clip.easing = "bouncy";
+              if (reqText.includes("snappy")) clip.easing = "snappy";
+              if (reqText.includes("steady even")) clip.easing = "even";
               if (prompt.includes("loop continuously"))
                 clip.loop = { start: 0, end: 1200 };
               if (prompt.includes("Stop looping")) delete clip.loop;
@@ -891,7 +900,7 @@ export async function createLlamaProvider(args: {
       seed,
       jsonSchema,
       imagePaths,
-      timeoutMs = 45_000,
+      timeoutMs = 180_000,
     }) {
       const contentParts: (
         | { type: "image_url"; image_url: { url: string } }
@@ -1022,6 +1031,12 @@ const CaseRecordSchema = z.object({
   rawResponse: z.string(),
   repairedResponse: z.string().optional(),
   repairCount: z.number(),
+  rawOutOfRange: z.array(z.string()).optional(),
+  still: z.boolean().optional(),
+  restMaxFloor: z.number().optional(),
+  convertedJoints: z
+    .array(z.object({ name: z.string(), x: z.number(), y: z.number() }))
+    .optional(),
   elapsedMs: z.number(),
   batchWarmMs: z.number().optional(),
   batchColdMs: z.number().optional(),
@@ -1076,6 +1091,10 @@ export async function runTrial(options: RunOptions): Promise<RunSummary> {
     runVerify: (raw: string) => {
       valid: boolean;
       repairCount: number;
+      rawOutOfRange?: readonly string[];
+      still?: boolean;
+      restMaxFloor?: number;
+      convertedJoints?: readonly { name: string; x: number; y: number }[];
       repairedResponse?: string;
       error?: string;
       parsedClip?: Clip;
@@ -1123,9 +1142,26 @@ export async function runTrial(options: RunOptions): Promise<RunSummary> {
                 `${c.id}-v${v}`,
                 way,
               );
+              const motionCheck =
+                res.valid && res.clip?.kind === "movement"
+                  ? measureClipMotionFromRest(
+                      subject.rig,
+                      res.clip,
+                      subjectTextures(subject),
+                    )
+                  : undefined;
               return {
                 valid: res.valid,
                 repairCount: res.repairCount,
+                ...(res.rawOutOfRange
+                  ? { rawOutOfRange: res.rawOutOfRange }
+                  : {}),
+                ...(motionCheck
+                  ? {
+                      still: motionCheck.still,
+                      restMaxFloor: motionCheck.maxFloor,
+                    }
+                  : {}),
                 ...(res.repairedJson
                   ? { repairedResponse: res.repairedJson }
                   : {}),
@@ -1222,15 +1258,21 @@ export async function runTrial(options: RunOptions): Promise<RunSummary> {
                     ),
                   })
                   .parse(JSON.parse(raw));
+                const convertedJoints = scaleJointsFrom1000ToPixels(
+                  parsed.joints,
+                  768,
+                  768,
+                );
                 const res = scoreJoints(
                   subj.markedJoints,
-                  parsed.joints,
+                  convertedJoints,
                   subj.baselineJoints,
                   subj.bbox,
                 );
                 return {
                   valid: Number.isFinite(res.modelMeanNorm),
                   repairCount: 0,
+                  convertedJoints,
                 };
               } catch (err) {
                 return {
@@ -1327,6 +1369,11 @@ export async function runTrial(options: RunOptions): Promise<RunSummary> {
       let rawResponse = "";
       let valid = false;
       let repairCount = 0;
+      let rawOutOfRange: readonly string[] | undefined;
+      let still: boolean | undefined;
+      let restMaxFloor: number | undefined;
+      let convertedJoints:
+        readonly { name: string; x: number; y: number }[] | undefined;
       let repairedResponse: string | undefined;
       let error: string | undefined;
       let parsedClip: Clip | undefined;
@@ -1348,6 +1395,10 @@ export async function runTrial(options: RunOptions): Promise<RunSummary> {
           const verification = task.runVerify(rawResponse);
           valid = verification.valid;
           repairCount = verification.repairCount;
+          rawOutOfRange = verification.rawOutOfRange;
+          still = verification.still;
+          restMaxFloor = verification.restMaxFloor;
+          convertedJoints = verification.convertedJoints;
           repairedResponse = verification.repairedResponse;
           error = verification.error;
           parsedClip = verification.parsedClip;
@@ -1411,6 +1462,10 @@ export async function runTrial(options: RunOptions): Promise<RunSummary> {
         rawResponse,
         ...(repairedResponse ? { repairedResponse } : {}),
         repairCount,
+        ...(rawOutOfRange ? { rawOutOfRange } : {}),
+        ...(still !== undefined ? { still } : {}),
+        ...(restMaxFloor !== undefined ? { restMaxFloor } : {}),
+        ...(convertedJoints ? { convertedJoints } : {}),
         elapsedMs,
         ...(batchWarmMs !== undefined ? { batchWarmMs } : {}),
         ...(batchColdMs !== undefined ? { batchColdMs } : {}),

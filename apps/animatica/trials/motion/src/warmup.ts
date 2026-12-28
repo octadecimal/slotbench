@@ -12,7 +12,11 @@ import { parseArgs } from "node:util";
 import sharp from "sharp";
 import { z } from "zod";
 import { readMotion, type Movement } from "@slotbench/motion";
-import { buildRig, type PixelPicture } from "@slotbench/motion/build";
+import {
+  buildRig,
+  placeJoints,
+  type PixelPicture,
+} from "@slotbench/motion/build";
 import {
   buildChangePrompt,
   buildDirectGenerationPrompt,
@@ -20,7 +24,11 @@ import {
   buildMoveSelectionPrompt,
   buildPairDiffPrompt,
 } from "./prompts.js";
-import { measureClipDifference, type FrameBuffer } from "./rasterizer.js";
+import {
+  measureClipDifference,
+  measureClipMotionFromRest,
+  type FrameBuffer,
+} from "./rasterizer.js";
 import {
   buildLlamaServerArgs,
   CardStopError,
@@ -36,7 +44,11 @@ import {
   moveSelectionJsonSchema,
   pictureDiffJsonSchema,
 } from "./schemas.js";
-import { validateAndRepairClip } from "./scoring.js";
+import {
+  scaleJointsFrom1000ToPixels,
+  scoreJoints,
+  validateAndRepairClip,
+} from "./scoring.js";
 import type { ModelSettings, SubjectDef } from "./types.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -171,7 +183,7 @@ async function callChat(args: {
   if (isStopRequested(stopFile)) {
     throw new CardStopError(stopFile);
   }
-  const stopWatch = createStopAbortSignal(stopFile, 60_000, stopPollMs);
+  const stopWatch = createStopAbortSignal(stopFile, 180_000, stopPollMs);
   const t0 = Date.now();
   let res: Response;
   try {
@@ -256,6 +268,13 @@ const WarmupRecordSchema = z.object({
   tps: z.number().nullable(),
   error: z.string().nullable(),
   valid: z.boolean(),
+  repairCount: z.number().optional(),
+  rawOutOfRange: z.array(z.string()).optional(),
+  still: z.boolean().optional(),
+  restMaxFloor: z.number().optional(),
+  convertedJoints: z
+    .array(z.object({ name: z.string(), x: z.number(), y: z.number() }))
+    .optional(),
 });
 type WarmupRecord = z.infer<typeof WarmupRecordSchema>;
 
@@ -366,29 +385,29 @@ try {
       {
         id: "body",
         name: "Body",
-        joint: { x: 256, y: 270 },
-        tip: { x: 256, y: 185 },
+        joint: { x: 384, y: 405 },
+        tip: { x: 384, y: 278 },
       },
       {
         id: "head",
         name: "Head",
         parentId: "body",
-        joint: { x: 256, y: 178 },
-        tip: { x: 256, y: 75 },
+        joint: { x: 384, y: 267 },
+        tip: { x: 384, y: 112 },
       },
       {
         id: "arm",
         name: "Arm",
         parentId: "body",
-        joint: { x: 318, y: 205 },
-        tip: { x: 210, y: 250 },
+        joint: { x: 477, y: 308 },
+        tip: { x: 315, y: 375 },
       },
       {
         id: "tail",
         name: "Tail",
         parentId: "body",
-        joint: { x: 315, y: 365 },
-        tip: { x: 408, y: 300 },
+        joint: { x: 472, y: 548 },
+        tip: { x: 612, y: 450 },
       },
     ],
   });
@@ -400,38 +419,38 @@ try {
     source: "drawn-in-code",
     sourceDetail: "warmup-outside-fixed-set",
     imageRelPath: "warmup-assets/mascot-before.webp",
-    bbox: { x: 138, y: 38, width: 280, height: 408 },
+    bbox: { x: 207, y: 57, width: 419, height: 611 },
     markedJoints: [
       {
         id: "body",
         name: "Body",
         description: "torso center",
-        joint: { x: 256, y: 270 },
-        tip: { x: 256, y: 185 },
+        joint: { x: 384, y: 405 },
+        tip: { x: 384, y: 278 },
       },
       {
         id: "head",
         name: "Head",
         description: "neck base of head",
         parentId: "body",
-        joint: { x: 256, y: 178 },
-        tip: { x: 256, y: 75 },
+        joint: { x: 384, y: 267 },
+        tip: { x: 384, y: 112 },
       },
       {
         id: "arm",
         name: "Arm",
         description: "shoulder of arm holding wand",
         parentId: "body",
-        joint: { x: 318, y: 205 },
-        tip: { x: 210, y: 250 },
+        joint: { x: 477, y: 308 },
+        tip: { x: 315, y: 375 },
       },
       {
         id: "tail",
         name: "Tail",
         description: "base of tail",
         parentId: "body",
-        joint: { x: 315, y: 365 },
-        tip: { x: 408, y: 300 },
+        joint: { x: 472, y: 548 },
+        tip: { x: 612, y: 450 },
       },
     ],
     rig,
@@ -510,6 +529,10 @@ try {
             r.finishReason !== "length" &&
             val.valid &&
             val.clip?.kind === "movement";
+          const motionCheck =
+            valid && val.clip?.kind === "movement"
+              ? measureClipMotionFromRest(rig, val.clip, textures)
+              : undefined;
           saveRecord({
             taskId,
             prompt,
@@ -520,6 +543,16 @@ try {
             error:
               r.finishReason === "length" ? "truncated" : (val.error ?? null),
             valid,
+            repairCount: val.repairCount,
+            ...(val.rawOutOfRange
+              ? { rawOutOfRange: [...val.rawOutOfRange] }
+              : {}),
+            ...(motionCheck
+              ? {
+                  still: motionCheck.still,
+                  restMaxFloor: motionCheck.maxFloor,
+                }
+              : {}),
           });
           if (valid && val.clip?.kind === "movement") {
             validCount++;
@@ -674,6 +707,8 @@ try {
 
   // Joints picture (outside fixed set: mascot-before.webp)
   let jointsValid = false;
+  let jointsMeanNorm: number | null = null;
+  let jointsMeanPx: number | null = null;
   const jointsTaskId = `warmup:${modelId}:joints`;
   if (!existingById.has(jointsTaskId) && Date.now() < deadlineMs) {
     const jPrompt = buildJointsPrompt(mascotSubj);
@@ -684,6 +719,7 @@ try {
       jsonSchema: jointsJsonSchema(rig.bones.map((b) => b.name)),
       imagePaths: [mascotImgPath],
     });
+    let convertedJoints: { name: string; x: number; y: number }[] | undefined;
     try {
       const jParsed = z
         .object({
@@ -692,7 +728,21 @@ try {
           ),
         })
         .parse(JSON.parse(jointsRes.content));
-      jointsValid = jParsed.joints.length >= 1;
+      convertedJoints = scaleJointsFrom1000ToPixels(jParsed.joints, 768, 768);
+      const baselineJoints = placeJoints({
+        variant: rig.variant,
+        picture: mascotPx,
+      });
+      const jScore = scoreJoints(
+        mascotSubj.markedJoints,
+        convertedJoints,
+        baselineJoints,
+        mascotSubj.bbox,
+      );
+      jointsMeanNorm = jScore.modelMeanNorm;
+      jointsMeanPx = jScore.modelMeanNorm * mascotSubj.bbox.height;
+      jointsValid =
+        jParsed.joints.length >= 1 && Number.isFinite(jointsMeanNorm);
     } catch {
       jointsValid = false;
     }
@@ -705,9 +755,25 @@ try {
       tps: jointsRes.tps,
       error: jointsValid ? null : "joints check failed",
       valid: jointsValid,
+      ...(convertedJoints ? { convertedJoints } : {}),
     });
   } else {
-    jointsValid = existingById.get(jointsTaskId)?.valid ?? false;
+    const prevJ = existingById.get(jointsTaskId);
+    jointsValid = prevJ?.valid ?? false;
+    if (prevJ?.convertedJoints) {
+      const baselineJoints = placeJoints({
+        variant: rig.variant,
+        picture: mascotPx,
+      });
+      const jScore = scoreJoints(
+        mascotSubj.markedJoints,
+        prevJ.convertedJoints,
+        baselineJoints,
+        mascotSubj.bbox,
+      );
+      jointsMeanNorm = jScore.modelMeanNorm;
+      jointsMeanPx = jScore.modelMeanNorm * mascotSubj.bbox.height;
+    }
   }
 
   // Picture pair (outside fixed set: mascot-before.webp vs mascot-after.webp)
@@ -754,6 +820,10 @@ try {
       error: r.error,
     }));
 
+  const allRecs = Array.from(existingById.values());
+  const stillCount = allRecs.filter((r) => r.still).length;
+  const repairedCount = allRecs.filter((r) => (r.repairCount ?? 0) > 0).length;
+
   const report = {
     modelId,
     loaded: true,
@@ -764,10 +834,14 @@ try {
     stoppedByBudget,
     completedNow,
     totalRecords: existingById.size,
+    stillCount,
+    repairedCount,
     failures,
     batches,
     changeValid,
     jointsValid,
+    jointsMeanNorm,
+    jointsMeanPx,
     pairValid,
   };
   writeFileSync(

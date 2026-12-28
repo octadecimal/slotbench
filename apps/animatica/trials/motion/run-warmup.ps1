@@ -21,8 +21,8 @@ if ($CardTurn -eq $RealCardTurn) {
 $MotionDir = $PSScriptRoot
 $DistWarmup = Join-Path $MotionDir "dist\warmup.js"
 $DistCli = Join-Path $MotionDir "dist\cli.js"
-$RunsDir = Join-Path $MotionDir "runs\warmup"
-$HashCache = Join-Path $RunsDir "model-hashes.json"
+$RunsDir = Join-Path $MotionDir "runs\warmup-2"
+$HashCache = Join-Path $MotionDir "runs\warmup\model-hashes.json"
 
 if (-not $SkipPreflight) {
   Write-Host "=== Running preflight check for all 6 warm-up pieces ==="

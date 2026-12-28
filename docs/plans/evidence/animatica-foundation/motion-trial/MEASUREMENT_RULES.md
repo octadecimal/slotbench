@@ -7,6 +7,8 @@ All thresholds are fixed by `docs/plans/animatica-foundation.md#slice-10-prove-m
    - At most **one** automatic repair is permitted: either extracting JSON from surrounding prose/markdown fences, OR clamping out-of-range numeric fields (`at` in `[0,1]`, `strength` in `[0,2]`, `length > 0`, `hold >= 0`) and deduplicating/sorting keyframe times.
    - HTTP errors, request timeouts, length-truncated replies (`finish_reason === "length"`), and unknown bone IDs are recorded as failed answers and never retried.
    - The resulting clip must pass `readMotion` and `problems(doc)` from `@slotbench/motion` with zero problems.
+   - **Still clips:** Each valid movement clip is also drawn at 8 equally spaced moments (`384 -> 96` premultiplied RGBA) and compared to the rest pose. If `maxFloor = max(|A_k - rest| / subjectRestMass) < 0.020`, the clip is marked `still` and counted separately beside the valid count (it remains a valid clip and does not alter any plan threshold).
+   - **Raw out-of-range fields:** Any clip whose raw `length`/`lengthMs` (`300..10000`), `hold`/`holdMs` (`0..3000`), `strength` (`0.1..2`), or `at` (`0..1`) was outside the allowed range before clamping is counted as repaired and records its raw out-of-range values.
 
 2. **Differ visibly (>= 18 of 24 cases)**
    - Both clips are compared at the same 8 equally spaced moments (`t_k = k * maxDuration / 8`, `k = 0..7`) of the longer clip (capped at 4000 ms for looping clips) using `momentAt`.

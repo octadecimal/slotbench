@@ -125,6 +125,11 @@ export type CaseRecord = {
   rawResponse: string;
   repairedResponse?: string | undefined;
   repairCount: number;
+  rawOutOfRange?: readonly string[] | undefined;
+  still?: boolean | undefined;
+  restMaxFloor?: number | undefined;
+  convertedJoints?:
+    readonly { name: string; x: number; y: number }[] | undefined;
   elapsedMs: number;
   batchWarmMs?: number | undefined;
   batchColdMs?: number | undefined;

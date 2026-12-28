@@ -303,3 +303,62 @@ export function clipsDifferVisibly(
     floorThreshold,
   ).differ;
 }
+
+const restFrameCache = new WeakMap<
+  Rig,
+  { restFrame: FrameBuffer; mass: number }
+>();
+
+export function measureClipMotionFromRest(
+  rig: Rig,
+  clip: Movement,
+  textures: ReadonlyMap<string, FrameBuffer>,
+  floorThreshold = DIFFER_FLOOR_THRESHOLD,
+): { maxFloor: number; still: boolean } {
+  let cached = restFrameCache.get(rig);
+  if (!cached) {
+    const restClip: Movement = {
+      kind: "movement",
+      id: "__rest__",
+      name: "rest",
+      target: rig.target,
+      length: 1000,
+      strength: 1,
+      hold: 0,
+      easing: "even",
+      bones: [],
+    };
+    const docRest: MotionDocument = {
+      schemaVersion: 1,
+      rigs: [rig],
+      clips: [restClip],
+    };
+    const restMoment = momentAt(docRest, restClip, 0);
+    if (!restMoment) return { maxFloor: 0, still: true };
+    const restFrame = rasterizeMovementMoment(rig, restMoment, textures);
+    const mass = subjectMass(restFrame);
+    cached = { restFrame, mass };
+    restFrameCache.set(rig, cached);
+  }
+  const { restFrame, mass } = cached;
+
+  const doc: MotionDocument = {
+    schemaVersion: 1,
+    rigs: [rig],
+    clips: [clip],
+  };
+  const dur = Math.min(
+    4000,
+    Number.isFinite(clipEnd(clip)) ? clipEnd(clip) : clip.length + clip.hold,
+  );
+  const maxDur = Math.max(dur, 200);
+  let maxFloor = 0;
+  for (let k = 0; k < 8; k++) {
+    const t = (k * maxDur) / 8;
+    const m = momentAt(doc, clip, t);
+    if (!m) continue;
+    const f = rasterizeMovementMoment(rig, m, textures);
+    maxFloor = Math.max(maxFloor, frameAbsDiff(f, restFrame) / mass);
+  }
+  return { maxFloor, still: maxFloor < floorThreshold };
+}

@@ -17,7 +17,11 @@ import {
 } from "@slotbench/motion";
 import { CHANGE_REQUESTS, FIXED_CASES, PICTURE_PAIRS } from "./fixed-set.js";
 import { compileMoveSelection, MOVE_NAMES } from "./moves.js";
-import { clipsDifferVisibly, DIFFER_R_THRESHOLD } from "./rasterizer.js";
+import {
+  measureClipMotionFromRest,
+  clipsDifferVisibly,
+  DIFFER_R_THRESHOLD,
+} from "./rasterizer.js";
 import {
   assertWarmupAssetsDistinctFromTestSet,
   buildLlamaServerArgs,
@@ -39,13 +43,19 @@ import {
   verifyLlamaServerState,
 } from "./runner.js";
 import {
+  scaleJointsFrom1000ToPixels,
   scoreChangeRequest,
   scoreFourVersionsDifferVisibly,
   scoreJoints,
   scorePicturePairsTotal,
   validateAndRepairClip,
 } from "./scoring.js";
-import { getSubject, SUBJECTS, subjectTextures } from "./subjects.js";
+import {
+  getSubject,
+  SUBJECTS,
+  subjectImageAbsPath,
+  subjectTextures,
+} from "./subjects.js";
 import type { PairJudgment } from "./types.js";
 
 describe("Stage A fixed set, rigs, and moves", () => {
@@ -730,7 +740,7 @@ describe("Runner: images, real SHA-256, clocks, failures, and freeze hash", () =
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 60_000);
 
   it("builds llama-server args from per-model settings, verifies /props+log, and passes thinking off in requests", async () => {
     const q4Settings = getModelSettingsForModel("Qwen4-35B-A3B");
@@ -1243,7 +1253,7 @@ describe("Runner: images, real SHA-256, clocks, failures, and freeze hash", () =
             return;
           }
 
-          if (promptText.includes("Compare the two attached images")) {
+          if (promptText.includes("Compare the two attached")) {
             res.writeHead(200, { "Content-Type": "application/json" });
             res.end(
               JSON.stringify({
@@ -1696,7 +1706,7 @@ process.on("SIGTERM", () => { srv.close(); process.exit(0); });
       expect(summary.validCount).toBe(242);
       expect(summary.stoppedByBudget).toBe(false);
 
-      // 3) Point 5: verify largest request (text + max 2116 tokens/image) fits in ctxSize 8192
+      // 3) Point 3 (stage-a-7): verify largest request (text + max 2116 tokens/image) + 3072 output fits in ctxSize 8192
       const recs = loadCompletedRecords(fixedState);
       let maxTokensEst = 0;
       for (const r of recs) {
@@ -1704,7 +1714,7 @@ process.on("SIGTERM", () => { srv.close(); process.exit(0); });
         const imgTokens = (r.imageHashes?.length ?? 0) * 2116;
         maxTokensEst = Math.max(maxTokensEst, textTokens + imgTokens);
       }
-      expect(maxTokensEst + 1200).toBeLessThanOrEqual(8192);
+      expect(maxTokensEst + 3072).toBeLessThanOrEqual(8192);
     } finally {
       comfy.close();
       llama.close();
@@ -1715,7 +1725,7 @@ process.on("SIGTERM", () => { srv.close(); process.exit(0); });
         retryDelay: 50,
       });
     }
-  }, 60_000);
+  }, 120_000);
 
   it("normalizes C:/ vs C:\\ cache keys and reports all preflight errors at once", async () => {
     const dir = mkdtempSync(join(tmpdir(), "motion-norm-"));
@@ -1909,5 +1919,107 @@ process.on("SIGTERM", () => { srv.close(); process.exit(0); });
       maxRetries: 5,
       retryDelay: 50,
     });
-  }, 30_000);
+  }, 60_000);
+
+  it("verifies 768x768 picture sizes, joints inside bbox, still-clip detection, raw range tracking, and 0..1000 joint scaling", async () => {
+    // 1) All 8 fixed subjects + warm-up mascot have 768x768 images and all markedJoints inside bbox.
+    const here = dirname(fileURLToPath(import.meta.url));
+    const mascotPath = join(here, "..", "warmup-assets", "mascot-before.webp");
+    const mascotMeta = await sharp(readFileSync(mascotPath)).metadata();
+    expect(mascotMeta.width).toBe(768);
+    expect(mascotMeta.height).toBe(768);
+    const mascotBbox = { x: 207, y: 57, width: 419, height: 611 };
+    const mascotJoints = [
+      { x: 384, y: 405 },
+      { x: 384, y: 267 },
+      { x: 477, y: 308 },
+      { x: 472, y: 548 },
+    ];
+    for (const j of mascotJoints) {
+      expect(j.x).toBeGreaterThanOrEqual(mascotBbox.x);
+      expect(j.x).toBeLessThanOrEqual(mascotBbox.x + mascotBbox.width);
+      expect(j.y).toBeGreaterThanOrEqual(mascotBbox.y);
+      expect(j.y).toBeLessThanOrEqual(mascotBbox.y + mascotBbox.height);
+    }
+
+    for (const s of SUBJECTS) {
+      const meta = await sharp(
+        readFileSync(subjectImageAbsPath(s.imageRelPath)),
+      ).metadata();
+      expect(meta.width).toBe(768);
+      expect(meta.height).toBe(768);
+      for (const mj of s.markedJoints) {
+        expect(mj.joint.x).toBeGreaterThanOrEqual(s.bbox.x);
+        expect(mj.joint.x).toBeLessThanOrEqual(s.bbox.x + s.bbox.width);
+        expect(mj.joint.y).toBeGreaterThanOrEqual(s.bbox.y);
+        expect(mj.joint.y).toBeLessThanOrEqual(s.bbox.y + s.bbox.height);
+      }
+    }
+
+    // 2) Raw range tracking: length=4 and strength=100 are counted as repaired with rawOutOfRange recorded.
+    const subj = SUBJECTS[0]!;
+    const len4 = validateAndRepairClip(
+      JSON.stringify({
+        length: 4,
+        strength: 1,
+        hold: 0,
+        easing: "even",
+        whole: [
+          { at: 0, pose: [0, 0, 0, 1, 1] },
+          { at: 1, pose: [0, 0, 0, 1, 1] },
+        ],
+        bones: [],
+      }),
+      subj.rig,
+      "len4",
+      "len4",
+      "direct",
+    );
+    expect(len4.valid).toBe(true);
+    expect(len4.repairCount).toBe(1);
+    expect(len4.rawOutOfRange).toContain("length=4");
+    expect(len4.clip?.kind === "movement" && len4.clip.length).toBe(300);
+
+    const str100 = validateAndRepairClip(
+      JSON.stringify({
+        length: 1000,
+        strength: 100,
+        hold: 0,
+        easing: "even",
+        whole: [
+          { at: 0, pose: [0, 0, 0, 1, 1] },
+          { at: 1, pose: [0, 0, 0, 1, 1] },
+        ],
+        bones: [],
+      }),
+      subj.rig,
+      "str100",
+      "str100",
+      "direct",
+    );
+    expect(str100.valid).toBe(true);
+    expect(str100.repairCount).toBe(1);
+    expect(str100.rawOutOfRange).toContain("strength=100");
+    expect(str100.clip?.kind === "movement" && str100.clip.strength).toBe(2);
+
+    // 3) Still clip detection: rest-only clip is valid AND marked still=true.
+    if (len4.clip?.kind === "movement") {
+      const restCheck = measureClipMotionFromRest(
+        subj.rig,
+        len4.clip,
+        subjectTextures(subj),
+      );
+      expect(restCheck.still).toBe(true);
+      expect(restCheck.maxFloor).toBe(0);
+    }
+
+    // 4) 0..1000 joint scaling to 768x768 pixels.
+    const scaled = scaleJointsFrom1000ToPixels(
+      [{ name: "Body", x: 500, y: 250 }],
+      768,
+      768,
+    );
+    expect(scaled[0]?.x).toBe(384);
+    expect(scaled[0]?.y).toBe(192);
+  });
 });

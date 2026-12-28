@@ -22,6 +22,7 @@ import type {
 export type ClipValidationResult = {
   valid: boolean;
   repairCount: number;
+  rawOutOfRange?: readonly string[];
   clip?: Clip;
   repairedJson?: string;
   error?: string;
@@ -106,6 +107,26 @@ export function validateAndRepairClip(
     if (!isRecord(parsed)) {
       return { valid: false, repairCount, error: "Expected JSON object" };
     }
+    const rawOutOfRange: string[] = [];
+    if (
+      typeof parsed["length"] === "number" &&
+      (parsed["length"] < 300 || parsed["length"] > 10000)
+    ) {
+      rawOutOfRange.push(`length=${parsed["length"]}`);
+    }
+    if (
+      typeof parsed["hold"] === "number" &&
+      (parsed["hold"] < 0 || parsed["hold"] > 3000)
+    ) {
+      rawOutOfRange.push(`hold=${parsed["hold"]}`);
+    }
+    if (
+      typeof parsed["strength"] === "number" &&
+      (parsed["strength"] < 0.1 || parsed["strength"] > 2)
+    ) {
+      rawOutOfRange.push(`strength=${parsed["strength"]}`);
+    }
+
     const baseObj: Record<string, unknown> = {
       ...parsed,
       kind: "movement",
@@ -113,31 +134,34 @@ export function validateAndRepairClip(
       name: clipName,
       target: rig.target,
     };
-    try {
-      const validated = readMotion({
-        schemaVersion: 1,
-        rigs: [rig],
-        clips: [baseObj],
-      });
-      const prob = problems(validated);
-      if (prob.length === 0 && validated.clips[0]?.kind === "movement") {
-        return {
-          valid: true,
-          repairCount,
-          clip: validated.clips[0],
-          ...(repairCount > 0
-            ? { repairedJson: JSON.stringify(validated.clips[0]) }
-            : {}),
-        };
+    if (rawOutOfRange.length === 0) {
+      try {
+        const validated = readMotion({
+          schemaVersion: 1,
+          rigs: [rig],
+          clips: [baseObj],
+        });
+        const prob = problems(validated);
+        if (prob.length === 0 && validated.clips[0]?.kind === "movement") {
+          return {
+            valid: true,
+            repairCount,
+            clip: validated.clips[0],
+            ...(repairCount > 0
+              ? { repairedJson: JSON.stringify(validated.clips[0]) }
+              : {}),
+          };
+        }
+      } catch {
+        // Fall through to single automatic repair if not already used
       }
-    } catch {
-      // Fall through to single automatic repair if not already used
     }
 
     if (repairCount >= 1) {
       return {
         valid: false,
         repairCount,
+        ...(rawOutOfRange.length > 0 ? { rawOutOfRange } : {}),
         error: "Failed validation after 1 automatic repair",
       };
     }
@@ -146,15 +170,18 @@ export function validateAndRepairClip(
     const repairedObj: Record<string, unknown> = { ...baseObj };
     if (typeof repairedObj["strength"] === "number") {
       repairedObj["strength"] = Math.max(
-        0,
+        0.1,
         Math.min(2, repairedObj["strength"]),
       );
     }
     if (typeof repairedObj["length"] === "number") {
-      repairedObj["length"] = Math.max(100, repairedObj["length"]);
+      repairedObj["length"] = Math.max(
+        300,
+        Math.min(10000, repairedObj["length"]),
+      );
     }
     if (typeof repairedObj["hold"] === "number") {
-      repairedObj["hold"] = Math.max(0, repairedObj["hold"]);
+      repairedObj["hold"] = Math.max(0, Math.min(3000, repairedObj["hold"]));
     }
     if (Array.isArray(repairedObj["whole"])) {
       const rawWhole = repairedObj["whole"].filter(
@@ -190,14 +217,22 @@ export function validateAndRepairClip(
         return {
           valid: false,
           repairCount,
+          ...(rawOutOfRange.length > 0 ? { rawOutOfRange } : {}),
           error: prob[0]?.message ?? "Invalid movement",
         };
       }
-      candidateClip = validated.clips[0];
+      return {
+        valid: true,
+        repairCount,
+        ...(rawOutOfRange.length > 0 ? { rawOutOfRange } : {}),
+        clip: validated.clips[0],
+        repairedJson: JSON.stringify(validated.clips[0]),
+      };
     } catch (err) {
       return {
         valid: false,
         repairCount,
+        ...(rawOutOfRange.length > 0 ? { rawOutOfRange } : {}),
         error: err instanceof Error ? err.message : "Validation failed",
       };
     }
@@ -464,6 +499,18 @@ export function scoreChangeRequest(
     changedOtherClip,
     failedChecks,
   };
+}
+
+export function scaleJointsFrom1000ToPixels(
+  joints: readonly { name: string; x: number; y: number }[],
+  width = 768,
+  height = 768,
+): { name: string; x: number; y: number }[] {
+  return joints.map((j) => ({
+    name: j.name,
+    x: (j.x / 1000) * width,
+    y: (j.y / 1000) * height,
+  }));
 }
 
 export function scoreJoints(
