@@ -23,6 +23,7 @@ import {
   layoutAndRigChoice,
   wholePieceShadow,
   emptySceneAndMissingSymbol,
+  effectPlacesInView,
   particleCalls,
   productExamples,
   symbolCells,
@@ -310,6 +311,7 @@ const motionProbe = {
   layoutAndRigChoice,
   wholePieceShadow,
   emptySceneAndMissingSymbol,
+  effectPlacesInView,
   translucentGlow,
 };
 declare global {

@@ -31,6 +31,13 @@ export type MotionScene = {
   /** Optional map from subject key to the shown variant id.
    * Slice 12 will pass kept prop variants here so a kept prop shows its earlier picture. */
   shownPictures?: ReadonlyMap<string, string> | undefined;
+  /** Active layout and look for placing effects and frame sheets. */
+  view?:
+    | {
+        layout?: "landscape" | "portrait" | undefined;
+        look?: string | undefined;
+      }
+    | undefined;
   /** In a transformed group, give this slot the inverse of the group's rest
    * world transform so that its local coordinates are scene pixels. */
   front(elementId?: string): Container | undefined;
@@ -76,6 +83,10 @@ type Started = {
 type Follower = {
   container: Container;
   originalLocal: Matrix;
+  origPos: { x: number; y: number };
+  origScale: { x: number; y: number };
+  origRotation: number;
+  origSkew: { x: number; y: number };
   pInvC: Matrix;
   cInvP: Matrix;
   active: boolean;
@@ -196,6 +207,10 @@ export function playMotion(
       result.push({
         container,
         originalLocal,
+        origPos: { x: container.position.x, y: container.position.y },
+        origScale: { x: container.scale.x, y: container.scale.y },
+        origRotation: container.rotation,
+        origSkew: { x: container.skew.x, y: container.skew.y },
         pInvC: pMat.clone().invert().append(cMat),
         cInvP: cMat.clone().invert().append(pMat),
         active: false,
@@ -243,15 +258,19 @@ export function playMotion(
       const chosen = rigForTarget(rig.target);
       if (!chosen) continue;
       const view = bind(chosen);
-      if (view) showRig(view, drawMovement(chosen, [], 0));
+      if (view) showRig(view, drawMovement(chosen, [], 0), false);
     }
   }
 
-  function showRig(view: RigView, moment: MovementMoment | undefined) {
+  function showRig(
+    view: RigView,
+    moment: MovementMoment | undefined,
+    playing = false,
+  ) {
     view.rest.renderable = !moment && view.renderable;
     view.drawing.draw(moment);
     for (const follower of view.followers) {
-      if (moment) {
+      if (moment && playing) {
         const { a, b, c, d, tx, ty } = moment.whole;
         const whole = new Matrix(a, b, c, d, tx, ty);
         const next = follower.pInvC
@@ -262,7 +281,13 @@ export function playMotion(
         follower.container.setFromMatrix(next);
         follower.active = true;
       } else if (follower.active) {
-        follower.container.setFromMatrix(follower.originalLocal);
+        follower.container.position.set(follower.origPos.x, follower.origPos.y);
+        follower.container.scale.set(
+          follower.origScale.x,
+          follower.origScale.y,
+        );
+        follower.container.rotation = follower.origRotation;
+        follower.container.skew.set(follower.origSkew.x, follower.origSkew.y);
         follower.active = false;
       }
     }
@@ -313,7 +338,16 @@ export function playMotion(
         position,
         subjectBoneIds(motion, rig.target),
       );
-      showRig(view, moment);
+      const playing = starts.some(
+        (s) =>
+          targetKey(s.clip.target) === targetKey(rig.target) &&
+          (rig.target.kind === "element" ||
+            (s.position?.column === position?.column &&
+              s.position?.row === position?.row)) &&
+          s.start <= time &&
+          time < s.end,
+      );
+      showRig(view, moment, playing);
       if (moment && place && drawing.artwork)
         animated.set(place, drawing.artwork);
     }
@@ -367,7 +401,13 @@ export function playMotion(
       const place = placeKey(moment.place);
       let resolved = boxes.get(place);
       if (!resolved) {
-        resolved = resolvePlace(scene.layout, moment.place);
+        resolved = resolvePlace(
+          scene.layout,
+          moment.place,
+          undefined,
+          scene.view?.layout,
+          scene.view?.look,
+        );
         boxes.set(place, resolved);
       }
       if (resolved.kind !== "placed") continue;

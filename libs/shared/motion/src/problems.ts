@@ -265,64 +265,87 @@ export function problems(
       undefined,
       ...(scene.looks?.map((l) => l.id) ?? []),
     ];
-    const shownByTarget = new Map<string, Set<string>>();
+    const viewsByTarget = new Map<string, Map<string, Set<string>>>();
     for (const layout of layouts) {
       for (const look of looks) {
+        const viewKey = `${layout}\0${look ?? ""}`;
         const pics = scenePictures(scene, layout, look);
         for (const tKey of validTargets) {
           const shown = pics.get(tKey);
           if (shown === undefined) continue;
-          let set = shownByTarget.get(tKey);
-          if (!set) {
-            set = new Set();
-            shownByTarget.set(tKey, set);
+          let byShown = viewsByTarget.get(tKey);
+          if (!byShown) {
+            byShown = new Map();
+            viewsByTarget.set(tKey, byShown);
           }
-          set.add(shown);
+          let viewSet = byShown.get(shown);
+          if (!viewSet) {
+            viewSet = new Set();
+            byShown.set(shown, viewSet);
+          }
+          viewSet.add(viewKey);
         }
       }
     }
-    for (const [tKey, shownVariants] of shownByTarget) {
+    for (const [tKey, byShown] of viewsByTarget) {
       const entriesForTarget = fittedByTarget.get(tKey) ?? [];
       if (entriesForTarget.length === 0) continue;
-      for (const shown of shownVariants) {
+      for (const [shown, views] of byShown) {
         if (entriesForTarget.some(({ entry }) => entry.variant === shown)) {
           continue;
         }
-        const undecided = entriesForTarget.find(
-          ({ entry }) => entry.kept === undefined,
+        const matchingEntries = entriesForTarget.filter(({ entry }) =>
+          views.has(`${entry.layout ?? "landscape"}\0${entry.look ?? ""}`),
         );
-        const kept = entriesForTarget.find(({ entry }) => entry.kept === shown);
-        if (undecided) {
-          add(
-            "picture-changed",
-            "scene",
-            "animation",
-            "fitted",
-            undecided.index,
+        if (matchingEntries.length > 0) {
+          const undecided = matchingEntries.find(
+            ({ entry }) => entry.kept !== shown,
           );
-        } else if (kept) {
-          add("picture-kept", "scene", "animation", "fitted", kept.index);
+          if (undecided) {
+            add(
+              "picture-changed",
+              "scene",
+              "animation",
+              "fitted",
+              undecided.index,
+            );
+          } else {
+            const kept = matchingEntries.find(
+              ({ entry }) => entry.kept === shown,
+            )!;
+            add("picture-kept", "scene", "animation", "fitted", kept.index);
+          }
         } else {
-          add(
-            "picture-changed",
-            "scene",
-            "animation",
-            "fitted",
-            entriesForTarget[0]!.index,
+          const kept = entriesForTarget.find(
+            ({ entry }) => entry.kept === shown,
           );
+          if (kept) {
+            add("picture-kept", "scene", "animation", "fitted", kept.index);
+          } else {
+            add(
+              "picture-changed",
+              "scene",
+              "animation",
+              "fitted",
+              entriesForTarget[0]!.index,
+            );
+          }
         }
       }
     }
   }
 
   if (scene?.animation && motion) {
-    const unmatchedFittedTargets = new Set<string>();
+    const unmatchedFittedCount = new Map<string, number>();
     for (const [index, entry] of scene.animation.fitted.entries()) {
       const tKey = targetKey(entry.target);
       if (!validTargets.has(tKey)) continue;
       const subjectRigs = rigsByTarget.get(tKey) ?? [];
       if (!subjectRigs.some((r) => r.variant.id === entry.variant)) {
-        unmatchedFittedTargets.add(tKey);
+        unmatchedFittedCount.set(
+          tKey,
+          (unmatchedFittedCount.get(tKey) ?? 0) + 1,
+        );
         add(
           "fitted-rig-mismatch",
           "scene",
@@ -333,6 +356,7 @@ export function problems(
         );
       }
     }
+    const unmatchedRigsByTarget = new Map<string, number[]>();
     for (const [index, rig] of motion.rigs.entries()) {
       const tKey = targetKey(rig.target);
       if (!validTargets.has(tKey)) continue;
@@ -340,8 +364,16 @@ export function problems(
       const hasMatch = entries.some(
         ({ entry }) => entry.variant === rig.variant.id,
       );
-      if (!hasMatch && !unmatchedFittedTargets.has(tKey)) {
-        add("fitted-rig-mismatch", "motion", "rigs", index, "variant", "id");
+      if (!hasMatch) {
+        const list = unmatchedRigsByTarget.get(tKey);
+        if (list) list.push(index);
+        else unmatchedRigsByTarget.set(tKey, [index]);
+      }
+    }
+    for (const [tKey, rigIndices] of unmatchedRigsByTarget) {
+      const paired = unmatchedFittedCount.get(tKey) ?? 0;
+      for (const rigIndex of rigIndices.slice(paired)) {
+        add("fitted-rig-mismatch", "motion", "rigs", rigIndex, "variant", "id");
       }
     }
   }

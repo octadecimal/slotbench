@@ -962,6 +962,19 @@ export function wholePieceShadow() {
   shadowGroup.position.set(20, 30);
   let currentShadow = shadowGroup.addChild(new Container());
   currentShadow.position.set(15, 25);
+  currentShadow.scale.set(-1, 1.5);
+  currentShadow.rotation = 0.2;
+  currentShadow.skew.set(0.1, -0.05);
+  const snapshot = (c: Container) => ({
+    x: c.position.x,
+    y: c.position.y,
+    sx: c.scale.x,
+    sy: c.scale.y,
+    rot: c.rotation,
+    kx: c.skew.x,
+    ky: c.skew.y,
+  });
+  const beforeBind = snapshot(currentShadow);
   const rest = new Container();
   const groupPlayer = playMotion(
     {
@@ -988,27 +1001,30 @@ export function wholePieceShadow() {
     },
     motion,
   );
-  groupPlayer.play("Hop", 0, { target: { kind: "element", id: "hero" } });
+  const afterBind = snapshot(currentShadow);
+  groupPlayer.draw(0);
+  const afterRestDraw = snapshot(currentShadow);
+  const playId = groupPlayer.play("Hop", 0, {
+    target: { kind: "element", id: "hero" },
+  })!;
   groupPlayer.draw(0);
   currentShadow.updateLocalTransform();
-  // rigGroup maps +x -> +y (rot 90, scaleX -1 -> (x, y) -> (100 - (-y)? wait: scale(-1,1) then rot(90) => world dx = -sin(90)*y, dy = cos(90)*y - sin(90)*(-x) => dx = -10, dy = -20)
-  // Actually let's check via world position delta from (15, 25) in shadowGroup:
   const worldPos = currentShadow.getGlobalPosition();
+  groupPlayer.stop(playId, 500);
+  groupPlayer.draw(500);
+  const afterEnd = snapshot(currentShadow);
+  groupPlayer.play("Hop", 600, { target: { kind: "element", id: "hero" } });
+  groupPlayer.draw(600);
   // Replace container before update()
   const oldShadow = currentShadow;
   currentShadow = shadowGroup.addChild(new Container());
   currentShadow.position.set(5, 8);
+  currentShadow.scale.set(-1, 1);
   groupPlayer.update(motion);
-  oldShadow.updateLocalTransform();
-  const oldRestored =
-    Math.abs(oldShadow.localTransform.tx - 15) < 1e-6 &&
-    Math.abs(oldShadow.localTransform.ty - 25) < 1e-6;
-  groupPlayer.draw(0);
+  const oldRestored = snapshot(oldShadow);
+  groupPlayer.draw(600);
   groupPlayer.destroy();
-  currentShadow.updateLocalTransform();
-  const newRestored =
-    Math.abs(currentShadow.localTransform.tx - 5) < 1e-6 &&
-    Math.abs(currentShadow.localTransform.ty - 8) < 1e-6;
+  const newRestored = snapshot(currentShadow);
 
   return {
     landscape: testCombo("landscape"),
@@ -1017,8 +1033,112 @@ export function wholePieceShadow() {
     groupedMoved:
       Math.abs(worldPos.x - (20 + 15)) > 1 ||
       Math.abs(worldPos.y - (30 + 25)) > 1,
+    beforeBind,
+    afterBind,
+    afterRestDraw,
+    afterEnd,
     oldRestored,
     newRestored,
+  };
+}
+
+export function effectPlacesInView() {
+  const scene = makeRigFixtureScene();
+  scene.layouts.portrait!.placements.reels = {
+    position: { x: 15, y: 40 },
+    scaleX: 0.8,
+    scaleY: 0.8,
+    rotation: 0,
+    visible: true,
+    opacity: 1,
+  };
+  const origV = scene.variants.find((v) => v.id === "hero-land")!;
+  const bigSize = { width: 400, height: 400 };
+  scene.variants.push({
+    ...origV,
+    id: "hero-big-look",
+    sourceId: "hero-big-src",
+    crop: {
+      source: bigSize,
+      region: { x: 0, y: 0, ...bigSize },
+      output: bigSize,
+    },
+  });
+  scene.looks!.push({
+    id: "big-look",
+    name: "Big",
+    pictures: { hero: "hero-big-look" },
+  });
+  const sheet = Texture.WHITE;
+  const pictures = new Map([["sheet", sheet]]);
+
+  function runEffect(
+    place:
+      | { kind: "element"; id: string }
+      | { kind: "reel"; column: number; row: number },
+    view?: { layout?: "landscape" | "portrait"; look?: string },
+  ) {
+    const front = new Container();
+    const player = playMotion(
+      {
+        layout: scene,
+        pictures,
+        ...(view ? { view } : {}),
+        front: () => front,
+        artwork: () => undefined,
+        rig: () => undefined,
+      },
+      readMotion({
+        schemaVersion: 1,
+        rigs: [],
+        clips: [
+          {
+            kind: "frames",
+            id: "f",
+            name: "f",
+            place,
+            sheet: "sheet",
+            count: 1,
+            columns: 1,
+            fps: 1,
+            length: 1000,
+            repeat: false,
+          },
+        ],
+      }),
+    );
+    player.play("f", 0);
+    player.draw(0);
+    const sprite = front.children[0];
+    const result =
+      sprite instanceof Sprite
+        ? { x: sprite.position.x, y: sprite.position.y, sx: sprite.scale.x }
+        : undefined;
+    player.destroy();
+    return result;
+  }
+
+  return {
+    elemLand: runEffect(
+      { kind: "element", id: "hero" },
+      { layout: "landscape" },
+    ),
+    elemPort: runEffect(
+      { kind: "element", id: "hero" },
+      { layout: "portrait" },
+    ),
+    cellLand: runEffect(
+      { kind: "reel", column: 0, row: 0 },
+      { layout: "landscape" },
+    ),
+    cellPort: runEffect(
+      { kind: "reel", column: 0, row: 0 },
+      { layout: "portrait" },
+    ),
+    elemLook: runEffect(
+      { kind: "element", id: "hero" },
+      { layout: "landscape", look: "big-look" },
+    ),
   };
 }
 

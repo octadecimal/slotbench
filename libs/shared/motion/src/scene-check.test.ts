@@ -631,7 +631,7 @@ describe("scene and animation checks (animatica-foundation/7a)", () => {
     expect(expectedWhole.b).not.toBe(0);
   });
 
-  it("Point 2: sees pictures without an entry in portrait or looks, reports missing layout/look, and still checks scene when document is missing", async () => {
+  it("reports un-fitted pictures in portrait or looks, missing layout or look entries, and checks the scene even when the document is missing", async () => {
     const scene = BuiltScene.parse(wholeGameFixture);
     const bg = scene.hierarchy.elements.find((e) => e.kind === "background")!;
     if (!("variantId" in bg)) throw new Error("Expected background variantId");
@@ -706,7 +706,7 @@ describe("scene and animation checks (animatica-foundation/7a)", () => {
     ]);
   });
 
-  it("Point 2 & 9: undecided entry wins over kept entry regardless of order", async () => {
+  it("prefers an undecided matching-view entry over a kept entry regardless of order", async () => {
     const scene = BuiltScene.parse(wholeGameFixture);
     const bg = scene.hierarchy.elements.find((e) => e.kind === "background")!;
     if (!("variantId" in bg)) throw new Error("Expected background variantId");
@@ -746,7 +746,162 @@ describe("scene and animation checks (animatica-foundation/7a)", () => {
     ).toEqual([["picture-changed", "scene", ["animation", "fitted", 1]]]);
   });
 
-  it("Point 3: compares fitted entries and rigs both ways (rig without entry, entry without rig)", async () => {
+  it("reports picture-kept when a portrait entry declined the new portrait picture even though an unchanged landscape entry has no kept", async () => {
+    const scene = BuiltScene.parse(wholeGameFixture);
+    const prop = scene.hierarchy.elements.find((e) => e.kind === "prop")!;
+    if (!("variantId" in prop)) throw new Error("Expected prop variantId");
+    const vLand = scene.variants.find((v) => v.id === prop.variantId)!;
+    const vPortOld = { ...vLand, id: "host-port" };
+    const vPortNew = { ...vLand, id: "host-port-2" };
+    scene.variants.push(vPortOld, vPortNew);
+    scene.looks = [];
+    scene.layouts.portrait!.pictures = { [prop.id]: vPortNew.id };
+
+    const motion = readMotion({
+      schemaVersion: 1,
+      rigs: [
+        makeRig({ kind: "element", id: prop.id }, vLand),
+        makeRig({ kind: "element", id: prop.id }, vPortOld),
+      ],
+      clips: [],
+    });
+    const checksum = await motionChecksum(motion);
+    scene.animation = {
+      motion: checksum,
+      pictures: [],
+      fitted: [
+        { target: { kind: "element", id: prop.id }, variant: vLand.id },
+        {
+          target: { kind: "element", id: prop.id },
+          layout: "portrait",
+          variant: vPortOld.id,
+          kept: vPortNew.id,
+        },
+      ],
+    };
+    expect(
+      problems(scene, { document: motion, checksum }).map((i) => [
+        i.code,
+        i.source,
+        i.path,
+      ]),
+    ).toEqual([["picture-kept", "scene", ["animation", "fitted", 1]]]);
+
+    // Reverse entry order -> still picture-kept on the portrait entry
+    scene.animation.fitted.reverse();
+    expect(
+      problems(scene, { document: motion, checksum }).map((i) => [
+        i.code,
+        i.source,
+        i.path,
+      ]),
+    ).toEqual([["picture-kept", "scene", ["animation", "fitted", 0]]]);
+  });
+
+  it("reports picture-changed when a matching-view entry declined only an older picture, and uses the subject's first entry when no entry matches the view", async () => {
+    const scene = BuiltScene.parse(wholeGameFixture);
+    const prop = scene.hierarchy.elements.find((e) => e.kind === "prop")!;
+    if (!("variantId" in prop)) throw new Error("Expected prop variantId");
+    const vLand = scene.variants.find((v) => v.id === prop.variantId)!;
+    const vPortOld = { ...vLand, id: "host-port" };
+    const vPortOlder = { ...vLand, id: "host-port-older" };
+    const vPortNew = { ...vLand, id: "host-port-2" };
+    scene.variants.push(vPortOld, vPortOlder, vPortNew);
+    scene.looks = [];
+    scene.layouts.portrait!.pictures = { [prop.id]: vPortNew.id };
+
+    const motion = readMotion({
+      schemaVersion: 1,
+      rigs: [
+        makeRig({ kind: "element", id: prop.id }, vLand),
+        makeRig({ kind: "element", id: prop.id }, vPortOld),
+      ],
+      clips: [],
+    });
+    const checksum = await motionChecksum(motion);
+    // Matching-view entry has kept naming an older picture -> picture-changed on that entry
+    scene.animation = {
+      motion: checksum,
+      pictures: [],
+      fitted: [
+        { target: { kind: "element", id: prop.id }, variant: vLand.id },
+        {
+          target: { kind: "element", id: prop.id },
+          layout: "portrait",
+          variant: vPortOld.id,
+          kept: vPortOlder.id,
+        },
+      ],
+    };
+    expect(
+      problems(scene, { document: motion, checksum }).map((i) => [
+        i.code,
+        i.source,
+        i.path,
+      ]),
+    ).toEqual([["picture-changed", "scene", ["animation", "fitted", 1]]]);
+
+    // No entry is for portrait, portrait shows vPortNew -> uses subject's first entry
+    scene.animation.fitted = [
+      { target: { kind: "element", id: prop.id }, variant: vLand.id },
+    ];
+    expect(
+      problems(scene, { document: motion, checksum }).map((i) => [
+        i.code,
+        i.source,
+        i.path,
+      ]),
+    ).toEqual([
+      ["picture-changed", "scene", ["animation", "fitted", 0]],
+      ["fitted-rig-mismatch", "motion", ["rigs", 1, "variant", "id"]],
+    ]);
+  });
+
+  it("reports every unmatched fitted entry and every extra unmatched rig for a subject", async () => {
+    const scene = BuiltScene.parse(wholeGameFixture);
+    const frameEl = scene.hierarchy.elements.find((e) => e.id === "frame")!;
+    if (!("variantId" in frameEl)) throw new Error("Expected frame variantId");
+    const vA = {
+      ...scene.variants.find((v) => v.id === frameEl.variantId)!,
+      id: "vA",
+    };
+    const vB = scene.variants.find((v) => v.id === frameEl.variantId)!;
+    const vC = { ...vB, id: "vC" };
+    const vD = { ...vB, id: "vD" };
+    scene.looks = [];
+    delete scene.layouts.portrait!.pictures;
+
+    const motion = readMotion({
+      schemaVersion: 1,
+      rigs: [
+        makeRig({ kind: "element", id: "frame" }, vB),
+        makeRig({ kind: "element", id: "frame" }, vC),
+        makeRig({ kind: "element", id: "frame" }, vD),
+      ],
+      clips: [],
+    });
+    const checksum = await motionChecksum(motion);
+    scene.animation = {
+      motion: checksum,
+      pictures: [],
+      fitted: [
+        { target: { kind: "element", id: "frame" }, variant: vA.id },
+        { target: { kind: "element", id: "frame" }, variant: vB.id },
+      ],
+    };
+    expect(
+      problems(scene, { document: motion, checksum }).map((i) => [
+        i.code,
+        i.source,
+        i.path,
+      ]),
+    ).toEqual([
+      ["fitted-rig-mismatch", "scene", ["animation", "fitted", 0, "variant"]],
+      ["fitted-rig-mismatch", "motion", ["rigs", 2, "variant", "id"]],
+    ]);
+  });
+
+  it("compares fitted entries and rigs both ways when a rig or an entry is missing its counterpart", async () => {
     const scene = BuiltScene.parse(wholeGameFixture);
     const frameEl = scene.hierarchy.elements.find((e) => e.id === "frame")!;
     if (!("variantId" in frameEl)) throw new Error("Expected frame variantId");
@@ -798,7 +953,7 @@ describe("scene and animation checks (animatica-foundation/7a)", () => {
     ]);
   });
 
-  it("Point 4 & 7: momentAt ignores position for elements, supports pictures map for sequences, and rejects unknown bones", () => {
+  it("ignores reel position for element movements, resolves sequences across subjects with pictures map, and rejects unknown bones", () => {
     const scene = BuiltScene.parse(wholeGameFixture);
     const v1 = scene.variants[0]!;
     const v2 = { ...v1, id: "v2" };
@@ -873,7 +1028,7 @@ describe("scene and animation checks (animatica-foundation/7a)", () => {
     ).toBeUndefined();
   });
 
-  it("Point 6: large symbol with scale 13 does not shift other symbols in scenePictures", () => {
+  it("does not shift symbol pictures in scenePictures when a large symbol adds extra rows", () => {
     const scene = BuiltScene.parse(wholeGameFixture);
     const syms = scene.symbols!;
     expect(syms.length).toBeGreaterThanOrEqual(2);
@@ -884,7 +1039,7 @@ describe("scene and animation checks (animatica-foundation/7a)", () => {
     }
   });
 
-  it("Point 11: resolvePlace respects look when a look changes an element's picture size", () => {
+  it("resolves an element place using the look's picture size", () => {
     const scene = BuiltScene.parse(wholeGameFixture);
     const prop = scene.hierarchy.elements.find((e) => e.kind === "prop")!;
     if (!("variantId" in prop)) throw new Error("Expected prop variantId");
@@ -928,184 +1083,170 @@ describe("scene and animation checks (animatica-foundation/7a)", () => {
     }
   });
 
-  it("each problem alone: picture-changed, picture-kept, portrait-only, look-only, missing-symbol for rig, missing-symbol for clip", async () => {
-    const base = () => {
-      const s = BuiltScene.parse(wholeGameFixture);
-      s.looks = [];
-      delete s.layouts.portrait!.pictures;
-      delete s.animation;
-      return s;
+  function cleanBaseScene() {
+    const s = BuiltScene.parse(wholeGameFixture);
+    s.looks = [];
+    delete s.layouts.portrait!.pictures;
+    delete s.animation;
+    return s;
+  }
+
+  it("reports picture-changed alone when a picture changed without a kept decision", async () => {
+    const scene = cleanBaseScene();
+    const frame = scene.hierarchy.elements.find((e) => e.id === "frame")!;
+    if (!("variantId" in frame)) throw new Error("Expected frame variantId");
+    const oldV = {
+      ...scene.variants.find((v) => v.id === frame.variantId)!,
+      id: "old-frame",
     };
+    const motion = readMotion({
+      schemaVersion: 1,
+      rigs: [makeRig({ kind: "element", id: "frame" }, oldV)],
+      clips: [],
+    });
+    const checksum = await motionChecksum(motion);
+    scene.animation = {
+      motion: checksum,
+      pictures: [],
+      fitted: [{ target: { kind: "element", id: "frame" }, variant: oldV.id }],
+    };
+    expect(
+      problems(scene, { document: motion, checksum }).map((i) => [
+        i.code,
+        i.source,
+        i.path,
+      ]),
+    ).toEqual([["picture-changed", "scene", ["animation", "fitted", 0]]]);
+  });
 
-    // 1) picture-changed alone
-    {
-      const scene = base();
-      const frame = scene.hierarchy.elements.find((e) => e.id === "frame")!;
-      if (!("variantId" in frame)) throw new Error("Expected frame variantId");
-      const oldV = {
-        ...scene.variants.find((v) => v.id === frame.variantId)!,
-        id: "old-frame",
-      };
-      const motion = readMotion({
-        schemaVersion: 1,
-        rigs: [makeRig({ kind: "element", id: "frame" }, oldV)],
-        clips: [],
-      });
-      const checksum = await motionChecksum(motion);
-      scene.animation = {
-        motion: checksum,
-        pictures: [],
-        fitted: [
-          { target: { kind: "element", id: "frame" }, variant: oldV.id },
-        ],
-      };
-      expect(
-        problems(scene, { document: motion, checksum }).map((i) => [
-          i.code,
-          i.source,
-          i.path,
-        ]),
-      ).toEqual([["picture-changed", "scene", ["animation", "fitted", 0]]]);
-    }
+  it("reports picture-kept alone when the changed picture was declined", async () => {
+    const scene = cleanBaseScene();
+    const frame = scene.hierarchy.elements.find((e) => e.id === "frame")!;
+    if (!("variantId" in frame)) throw new Error("Expected frame variantId");
+    const oldV = {
+      ...scene.variants.find((v) => v.id === frame.variantId)!,
+      id: "old-frame",
+    };
+    const motion = readMotion({
+      schemaVersion: 1,
+      rigs: [makeRig({ kind: "element", id: "frame" }, oldV)],
+      clips: [],
+    });
+    const checksum = await motionChecksum(motion);
+    scene.animation = {
+      motion: checksum,
+      pictures: [],
+      fitted: [
+        {
+          target: { kind: "element", id: "frame" },
+          variant: oldV.id,
+          kept: frame.variantId,
+        },
+      ],
+    };
+    expect(
+      problems(scene, { document: motion, checksum }).map((i) => [
+        i.code,
+        i.source,
+        i.path,
+      ]),
+    ).toEqual([["picture-kept", "scene", ["animation", "fitted", 0]]]);
+  });
 
-    // 2) picture-kept alone
-    {
-      const scene = base();
-      const frame = scene.hierarchy.elements.find((e) => e.id === "frame")!;
-      if (!("variantId" in frame)) throw new Error("Expected frame variantId");
-      const oldV = {
-        ...scene.variants.find((v) => v.id === frame.variantId)!,
-        id: "old-frame",
-      };
-      const motion = readMotion({
-        schemaVersion: 1,
-        rigs: [makeRig({ kind: "element", id: "frame" }, oldV)],
-        clips: [],
-      });
-      const checksum = await motionChecksum(motion);
-      scene.animation = {
-        motion: checksum,
-        pictures: [],
-        fitted: [
-          {
-            target: { kind: "element", id: "frame" },
-            variant: oldV.id,
-            kept: frame.variantId,
-          },
-        ],
-      };
-      expect(
-        problems(scene, { document: motion, checksum }).map((i) => [
-          i.code,
-          i.source,
-          i.path,
-        ]),
-      ).toEqual([["picture-kept", "scene", ["animation", "fitted", 0]]]);
-    }
+  it("reports picture-changed when only the portrait layout shows a new picture", async () => {
+    const scene = cleanBaseScene();
+    const frame = scene.hierarchy.elements.find((e) => e.id === "frame")!;
+    if (!("variantId" in frame)) throw new Error("Expected frame variantId");
+    const landV = scene.variants.find((v) => v.id === frame.variantId)!;
+    const portV = { ...landV, id: "frame-port-new" };
+    scene.variants.push(portV);
+    scene.layouts.portrait!.pictures = { frame: portV.id };
+    const motion = readMotion({
+      schemaVersion: 1,
+      rigs: [makeRig({ kind: "element", id: "frame" }, landV)],
+      clips: [],
+    });
+    const checksum = await motionChecksum(motion);
+    scene.animation = {
+      motion: checksum,
+      pictures: [],
+      fitted: [{ target: { kind: "element", id: "frame" }, variant: landV.id }],
+    };
+    expect(
+      problems(scene, { document: motion, checksum }).map((i) => [
+        i.code,
+        i.source,
+        i.path,
+      ]),
+    ).toEqual([["picture-changed", "scene", ["animation", "fitted", 0]]]);
+  });
 
-    // 3) changed picture in portrait only
-    {
-      const scene = base();
-      const frame = scene.hierarchy.elements.find((e) => e.id === "frame")!;
-      if (!("variantId" in frame)) throw new Error("Expected frame variantId");
-      const landV = scene.variants.find((v) => v.id === frame.variantId)!;
-      const portV = { ...landV, id: "frame-port-new" };
-      scene.variants.push(portV);
-      scene.layouts.portrait!.pictures = { frame: portV.id };
-      const motion = readMotion({
-        schemaVersion: 1,
-        rigs: [makeRig({ kind: "element", id: "frame" }, landV)],
-        clips: [],
-      });
-      const checksum = await motionChecksum(motion);
-      scene.animation = {
-        motion: checksum,
-        pictures: [],
-        fitted: [
-          { target: { kind: "element", id: "frame" }, variant: landV.id },
-        ],
-      };
-      expect(
-        problems(scene, { document: motion, checksum }).map((i) => [
-          i.code,
-          i.source,
-          i.path,
-        ]),
-      ).toEqual([["picture-changed", "scene", ["animation", "fitted", 0]]]);
-    }
+  it("reports picture-changed when only a look shows a new picture", async () => {
+    const scene = cleanBaseScene();
+    const frame = scene.hierarchy.elements.find((e) => e.id === "frame")!;
+    if (!("variantId" in frame)) throw new Error("Expected frame variantId");
+    const landV = scene.variants.find((v) => v.id === frame.variantId)!;
+    const lookV = { ...landV, id: "frame-look-new" };
+    scene.variants.push(lookV);
+    scene.looks = [
+      { id: "bonus", name: "Bonus", pictures: { frame: lookV.id } },
+    ];
+    const motion = readMotion({
+      schemaVersion: 1,
+      rigs: [makeRig({ kind: "element", id: "frame" }, landV)],
+      clips: [],
+    });
+    const checksum = await motionChecksum(motion);
+    scene.animation = {
+      motion: checksum,
+      pictures: [],
+      fitted: [{ target: { kind: "element", id: "frame" }, variant: landV.id }],
+    };
+    expect(
+      problems(scene, { document: motion, checksum }).map((i) => [
+        i.code,
+        i.source,
+        i.path,
+      ]),
+    ).toEqual([["picture-changed", "scene", ["animation", "fitted", 0]]]);
+  });
 
-    // 4) changed picture in a look only
-    {
-      const scene = base();
-      const frame = scene.hierarchy.elements.find((e) => e.id === "frame")!;
-      if (!("variantId" in frame)) throw new Error("Expected frame variantId");
-      const landV = scene.variants.find((v) => v.id === frame.variantId)!;
-      const lookV = { ...landV, id: "frame-look-new" };
-      scene.variants.push(lookV);
-      scene.looks = [
-        { id: "bonus", name: "Bonus", pictures: { frame: lookV.id } },
-      ];
-      const motion = readMotion({
-        schemaVersion: 1,
-        rigs: [makeRig({ kind: "element", id: "frame" }, landV)],
-        clips: [],
-      });
-      const checksum = await motionChecksum(motion);
-      scene.animation = {
-        motion: checksum,
-        pictures: [],
-        fitted: [
-          { target: { kind: "element", id: "frame" }, variant: landV.id },
-        ],
-      };
-      expect(
-        problems(scene, { document: motion, checksum }).map((i) => [
-          i.code,
-          i.source,
-          i.path,
-        ]),
-      ).toEqual([["picture-changed", "scene", ["animation", "fitted", 0]]]);
-    }
+  it("reports missing-symbol alone for a rig targeting an absent symbol", async () => {
+    const scene = cleanBaseScene();
+    const v = scene.variants[0]!;
+    const motion = readMotion({
+      schemaVersion: 1,
+      rigs: [makeRig({ kind: "symbol", id: "gone.sym" }, v)],
+      clips: [],
+    });
+    const checksum = await motionChecksum(motion);
+    expect(
+      problems(scene, { document: motion, checksum }).map((i) => [
+        i.code,
+        i.source,
+        i.path,
+      ]),
+    ).toEqual([["missing-symbol", "motion", ["rigs", 0, "target", "id"]]]);
+  });
 
-    // 5) missing-symbol for a rig alone
-    {
-      const scene = base();
-      const v = scene.variants[0]!;
-      const motion = readMotion({
-        schemaVersion: 1,
-        rigs: [makeRig({ kind: "symbol", id: "gone.sym" }, v)],
-        clips: [],
-      });
-      const checksum = await motionChecksum(motion);
-      expect(
-        problems(scene, { document: motion, checksum }).map((i) => [
-          i.code,
-          i.source,
-          i.path,
-        ]),
-      ).toEqual([["missing-symbol", "motion", ["rigs", 0, "target", "id"]]]);
-    }
-
-    // 6) missing-symbol for a clip alone (beside a valid rig? no, clip only -> missing-symbol + missing-rig, or check code)
-    {
-      const scene = base();
-      const motion = readMotion({
-        schemaVersion: 1,
-        rigs: [],
-        clips: [makeMove("spin", { kind: "symbol", id: "gone.sym" })],
-      });
-      const checksum = await motionChecksum(motion);
-      expect(
-        problems(scene, { document: motion, checksum }).map((i) => [
-          i.code,
-          i.source,
-          i.path,
-        ]),
-      ).toEqual([
-        ["missing-symbol", "motion", ["clips", 0, "target", "id"]],
-        ["missing-rig", "motion", ["clips", 0, "target"]],
-      ]);
-    }
+  it("reports missing-symbol for a clip targeting an absent symbol", async () => {
+    const scene = cleanBaseScene();
+    const motion = readMotion({
+      schemaVersion: 1,
+      rigs: [],
+      clips: [makeMove("spin", { kind: "symbol", id: "gone.sym" })],
+    });
+    const checksum = await motionChecksum(motion);
+    expect(
+      problems(scene, { document: motion, checksum }).map((i) => [
+        i.code,
+        i.source,
+        i.path,
+      ]),
+    ).toEqual([
+      ["missing-symbol", "motion", ["clips", 0, "target", "id"]],
+      ["missing-rig", "motion", ["clips", 0, "target"]],
+    ]);
   });
 
   it("checks a character with one picture in both layouts, with two, and with a second picture that has no rig in problems()", async () => {

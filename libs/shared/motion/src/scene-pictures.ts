@@ -29,11 +29,23 @@ export function visibleSceneForLayout(
   };
 }
 
-export function picturesFromDrawn(
+/** Resolves the variantId currently shown for every element and stored symbol via @slotbench/scene. */
+export function scenePictures(
   scene: BuiltScene,
-  drawn: ReturnType<typeof drawScene>,
+  layout: "landscape" | "portrait" = "landscape",
   look?: string,
 ): Map<string, string> {
+  if (
+    !scene.layouts[layout] ||
+    (look !== undefined && !scene.looks?.some((l) => l.id === look))
+  ) {
+    return new Map();
+  }
+  const drawn = drawScene(visibleSceneForLayout(scene, layout), 0, {
+    layout,
+    look,
+    lighting: false,
+  });
   const pictures = new Map<string, string>();
   const byElement = new Map(
     drawn.sprites
@@ -79,27 +91,4 @@ export function picturesFromDrawn(
     });
   }
   return pictures;
-}
-
-/** Resolves the variantId currently shown for every element and stored symbol via @slotbench/scene. */
-export function scenePictures(
-  scene: BuiltScene,
-  layout: "landscape" | "portrait" = "landscape",
-  look?: string,
-): Map<string, string> {
-  if (
-    !scene.layouts[layout] ||
-    (look !== undefined && !scene.looks?.some((l) => l.id === look))
-  ) {
-    return new Map();
-  }
-  return picturesFromDrawn(
-    scene,
-    drawScene(visibleSceneForLayout(scene, layout), 0, {
-      layout,
-      look,
-      lighting: false,
-    }),
-    look,
-  );
 }

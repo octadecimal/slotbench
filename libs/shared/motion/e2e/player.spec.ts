@@ -190,8 +190,28 @@ test("moves an own-picture shadow with the whole piece without bending and match
     expect(combo.unbentA).toBeCloseTo(1);
   }
   expect(result.groupedMoved).toBe(true);
-  expect(result.oldRestored).toBe(true);
-  expect(result.newRestored).toBe(true);
+  expect(result.afterBind).toEqual(result.beforeBind);
+  expect(result.afterRestDraw).toEqual(result.beforeBind);
+  expect(result.afterEnd).toEqual(result.beforeBind);
+  expect(result.oldRestored).toEqual(result.beforeBind);
+  expect(result.newRestored).toEqual({
+    x: 5,
+    y: 8,
+    sx: -1,
+    sy: 1,
+    rot: 0,
+    kx: 0,
+    ky: 0,
+  });
+});
+
+test("places effects in portrait and look views", async ({ page }) => {
+  const result = await page.evaluate(() =>
+    window.motionProbe.effectPlacesInView(),
+  );
+  expect(result.elemPort).not.toEqual(result.elemLand);
+  expect(result.cellPort).not.toEqual(result.cellLand);
+  expect(result.elemLook?.sx).toBeCloseTo((result.elemLand?.sx ?? 0) * 2);
 });
 
 test("plays an empty dummy scene, rests an unknown symbol, and matches momentAt in sequences", async ({
