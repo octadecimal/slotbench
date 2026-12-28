@@ -1,4 +1,5 @@
-import { contains, Dimensions, Grid, Id, type BuiltScene, type Region } from '../contracts/index.ts';
+import { prepareSceneDrawing } from '@slotbench/scene';
+import { contains, Dimensions, Grid, Id, type BuiltScene, type Point, type Region } from '../contracts/index.ts';
 import { drawScene, gridSprites, type DrawSceneOptions, type DrawnCell, type Sprite } from '../scene/index.ts';
 
 export type View = {
@@ -14,7 +15,21 @@ export type View = {
 // Keep registration in scene pixels, including when showing just one subtree.
 // `offset` moves the reels down by that many cells.
 export function sceneView(scene: BuiltScene, isolate?: string, offset = 0, options?: DrawSceneOptions): View {
-  const { nodes, sprites, cells, smooth } = drawScene(scene, offset, isolate === undefined ? options : { ...options, lighting: false });
+  return editorView(scene, drawScene(scene, offset, drawOptions(isolate, options)), isolate, options);
+}
+
+export function prepareSceneView(scene: BuiltScene) {
+  const draw = prepareSceneDrawing(scene);
+  return (isolate?: string, offset = 0, options?: DrawSceneOptions, positions?: ReadonlyMap<string, Point>) =>
+    editorView(scene, draw(offset, drawOptions(isolate, options), positions), isolate, options);
+}
+
+function drawOptions(isolate: string | undefined, options?: DrawSceneOptions): DrawSceneOptions | undefined {
+  return isolate === undefined ? options : { ...options, lighting: false };
+}
+
+function editorView(scene: BuiltScene, { nodes, sprites, cells, smooth }: ReturnType<typeof drawScene>,
+  isolate?: string, options?: DrawSceneOptions): View {
   if (isolate !== undefined && !nodes.has(isolate)) throw new RangeError('Unknown layer ' + isolate);
   const parents = new Map<string, string>();
   for (const node of scene.hierarchy.elements) {

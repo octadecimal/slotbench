@@ -6,7 +6,7 @@ import { Button, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
 import { tour } from '../tours/controls.ts';
 import { pictureProtectionReason } from './protection.ts';
 
-function NumberField({ label, value, commit, min, max }: {
+export function NumberField({ label, value, commit, min, max }: {
   label: string; value: number; commit: (n: number) => void; min?: number; max?: number;
 }) {
   const id = useId();
@@ -29,7 +29,7 @@ function NumberField({ label, value, commit, min, max }: {
   </label>;
 }
 
-function ColorField({ value, commit }: { value: string; commit: (tint: string) => void }) {
+export function ColorField({ value, commit }: { value: string; commit: (tint: string) => void }) {
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const field = input.current!;
@@ -80,7 +80,7 @@ export function Inspector({ scene, element, disabled, edit }: {
         <option value="artwork">Lock artwork</option><option value="all">Lock all</option>
       </SelectField>
     </label>
-    <strong>Transform</strong>
+    {element.kind !== 'light' && <><strong>Transform</strong>
     <div className="scene-grid">
       {(['x', 'y'] as const).map(axis => <NumberField key={axis} label={axis.toUpperCase()} value={pose.position[axis]}
         commit={value => edit({ type: 'MoveElement', position: { ...pose.position, [axis]: value } })} />)}
@@ -91,7 +91,7 @@ export function Inspector({ scene, element, disabled, edit }: {
       <NumberField label="Opacity" min={0} max={1} value={pose.opacity}
         commit={opacity => edit({ type: 'AdjustEffect', opacity })} />
       <ColorField value={element.tint} commit={tint => edit({ type: 'AdjustEffect', tint })} />
-    </div>}
+    </div>}</>}
     {variant && pivot && <>
       {canChangePicture(scene, element.id) ? <label>Artwork variant<SelectField value={variant.id}
         onChange={e => edit({ type: 'SelectVariant', variantId: e.target.value })}>
