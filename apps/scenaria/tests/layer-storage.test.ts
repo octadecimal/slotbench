@@ -48,7 +48,7 @@ async function saved(t: TestContext, parts?: Parameters<typeof layerScene>[0]) {
   const scope = { ownerId, projectId };
   const plan = { ...layerApproval, projectId, sceneId };
   const { scene } = db.write(tx => initialize(tx, scope, plan, { type: 'InitializeScene', commandId: 'build',
-    approvalId: plan.approvalId, planRevision: plan.planRevision, document }, 'prompt'));
+    approvalId: plan.approvalId, planRevision: plan.planRevision, document }, 'prompt', { verifiedMaskId: layerMaskId }));
   let last = scene;
   const edit = (target: string, change: Edit) => {
     last = db.write(tx => editScene(tx, scope, { commandId: 'edit-' + last.revisionId, expectedRevision: last.revisionId,

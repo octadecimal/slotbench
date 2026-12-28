@@ -1,10 +1,11 @@
 import { z } from 'zod';
 import { provisionalSymbols } from './symbols.ts';
 import {
-  ApprovedBreakdown, BuiltScene, GamePlan, Id, Lock, Look, PieceSource, Placement, Point, PortraitLayout, Region,
+  ApprovedBreakdown, BuiltScene, Color, GamePlan, Id, Lock, Look, PieceSource, Placement, Point, PortraitLayout,
+  Region, SceneSymbol, SymbolId,
   UnbuiltScene, VariantRef, type Element, type SceneDocument,
 } from '../contracts/index.ts';
-import { bareSwap, leaving, showSplit, SwapSplit } from './swap.ts';
+import { bareSwap, leaving, showSplit, shownSplit, SwapSplit } from './swap.ts';
 
 // Supplied by the caller after authentication. The repository assigns a
 // fresh revision and commits the result only against the same current head.
@@ -34,6 +35,48 @@ export type InitializeFromPieces = z.infer<typeof InitializeFromPieces>;
 export const LayoutName = z.enum(['landscape', 'portrait']);
 export type LayoutName = z.infer<typeof LayoutName>;
 
+export const GridSymbolsUpdate = z.strictObject({
+  columns: z.int().positive(),
+  rows: z.int().positive(),
+  symbols: z.array(SymbolId),
+}).refine(g => g.symbols.length === g.columns * g.rows, 'Expected one symbol per cell');
+export type GridSymbolsUpdate = z.infer<typeof GridSymbolsUpdate>;
+
+export const SymbolLookPicture = z.strictObject({
+  variantId: Id.nullable().optional(),
+  shadowVariantId: Id.nullable().optional(),
+}).refine(v => v.variantId !== undefined || v.shadowVariantId !== undefined,
+  'Look symbol picture must specify variantId or shadowVariantId');
+export type SymbolLookPicture = z.infer<typeof SymbolLookPicture>;
+
+const symbolLookMap = z.custom<Record<string, z.infer<typeof SymbolLookPicture> | null>>(
+  v => typeof v === 'object' && v !== null && !Object.hasOwn(v, '__proto__'),
+  'Invalid key: __proto__',
+).pipe(z.record(Id, SymbolLookPicture.nullable()));
+
+export const OverlaySpec = z.strictObject({
+  id: Id,
+  name: z.string().trim().min(1),
+  assetId: Id,
+  variantId: Id,
+  lock: Lock.optional(),
+  pivots: z.record(Id, Point).optional(),
+  placement: Placement,
+  portraitPlacement: Placement.optional(),
+  index: z.int().nonnegative().optional(),
+  portraitPicture: Id.optional(),
+  looks: z.array(z.strictObject({
+    lookId: Id,
+    picture: Id.optional(),
+    portraitPicture: Id.optional(),
+    tint: Color.optional(),
+  }).refine(l => l.picture !== undefined || l.portraitPicture !== undefined || l.tint !== undefined,
+    'Overlay look override must specify picture, portraitPicture, or tint'))
+    .refine(looks => new Set(looks.map(l => l.lookId)).size === looks.length,
+      'Overlay look overrides must not repeat a lookId').optional(),
+});
+export type OverlaySpec = z.infer<typeof OverlaySpec>;
+
 export const Edit = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('MoveElement'), position: Point, layout: LayoutName.optional() }),
   z.strictObject({ type: z.literal('SetGridOpening'), opening: Region }),
@@ -58,6 +101,31 @@ export const Edit = z.discriminatedUnion('type', [
     type: z.literal('SetLook'), look: Look, index: z.int().nonnegative().optional(), variants: z.array(VariantRef).optional(),
   }),
   z.strictObject({ type: z.literal('RemoveLook'), lookId: Id }),
+  z.strictObject({
+    type: z.literal('SetSymbols'),
+    symbols: z.array(SceneSymbol).nullable().optional(),
+    grid: GridSymbolsUpdate.optional(),
+    symbolScale: z.number().positive().nullable().optional(),
+    clearShadows: z.array(SymbolId).optional(),
+    variants: z.array(VariantRef).optional(),
+  }).refine(e => e.symbols !== undefined || e.grid !== undefined || e.symbolScale !== undefined,
+    'SetSymbols must change symbols, grid, or symbolScale'),
+  z.strictObject({
+    type: z.literal('SetSymbolPicture'),
+    symbolId: SymbolId,
+    variantId: Id,
+    shadow: z.strictObject({ assetId: Id, variantId: Id }).nullable().optional(),
+    looks: symbolLookMap.optional(),
+    variants: z.array(VariantRef).optional(),
+  }),
+  z.strictObject({
+    type: z.literal('SetReelWindows'),
+    maskId: Id.nullable().optional(),
+    opening: Region.optional(),
+    overlay: OverlaySpec.nullable().optional(),
+    variants: z.array(VariantRef).optional(),
+  }).refine(e => e.maskId !== undefined || e.opening !== undefined || e.overlay !== undefined,
+    'SetReelWindows must change maskId, opening, or overlay'),
   // Aimed at the reels, whose mask it changes with every layer.
   SwapSplit,
 ]);
@@ -74,27 +142,26 @@ export function isWholeGameEdit(edit: Edit): boolean {
     case 'RemovePortraitLayout':
     case 'SetLook':
     case 'RemoveLook':
+    case 'SetSymbols':
+    case 'SetSymbolPicture':
+    case 'SetReelWindows':
       return true;
     default:
       return false;
   }
 }
 
+// Legacy commands keep their original edit-shaped expectations. New commands
+// carry a named snapshot of each affected part, never an authorization token.
+export const Expected = z.union([Edit, z.strictObject({
+  type: z.literal('SceneParts'), parts: z.record(z.string(), z.string()),
+})]);
+export type Expected = z.infer<typeof Expected>;
+
 export const EditCommand = z.strictObject({
-  commandId: Id, expectedRevision: Id, target: Id, edit: Edit, expected: Edit.optional(),
+  commandId: Id, expectedRevision: Id, target: Id, edit: Edit, expected: Expected.optional(),
 });
 export type EditCommand = z.infer<typeof EditCommand>;
-
-/** What undo compares to see that nothing changed since. The edit itself, without what doesn't identify it. */
-export function undoGuard(edit: Edit): Edit {
-  switch (edit.type) {
-    case 'SelectVariant': return { type: edit.type, variantId: edit.variantId };
-    case 'SetPortraitLayout': return { type: edit.type, layout: edit.layout };
-    case 'SetLook': return { type: edit.type, look: edit.look };
-    case 'SwapSplit': return bareSwap(edit);
-    default: return edit;
-  }
-}
 
 /**
  * Whether one piece of the scene can get another picture on its own.
@@ -228,14 +295,21 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
   const beforeLook = edit.type === 'SetLook' || edit.type === 'RemoveLook'
     ? structuredClone(scene.looks?.find(l => l.id === (edit.type === 'SetLook' ? edit.look.id : edit.lookId)))
     : undefined;
+  const beforeWindows = edit.type === 'SetReelWindows'
+    ? {
+      maskId: scene.grid.maskId ?? null,
+      opening: structuredClone(scene.grid.opening),
+      overlay: snapshotOverlay(scene),
+      wasSplit: scene.hierarchy.elements.some(e => e.kind === 'foreground' || e.kind === 'panel'),
+    }
+    : undefined;
+  const beforeSymbols = edit.type === 'SetSymbols'
+    ? { symbols: structuredClone(scene.symbols), grid: structuredClone(scene.grid) }
+    : undefined;
   // Validate on the private copy before offering to override any locks.
-  const previous = write(scene, element, siblings, command);
-  const canonical = (value: unknown): unknown => value && typeof value === 'object' && !Array.isArray(value)
-    ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, canonical(v)]))
-    : Array.isArray(value) ? value.map(canonical) : value;
-  if (command.expected && JSON.stringify(canonical(undoGuard(command.expected))) !== JSON.stringify(canonical(undoGuard(previous)))) {
-    throw new SceneConflict('A later change overlaps this edit');
-  }
+  const inverse = inverseFor(scene, command);
+  const previous = inverse.edit;
+  write(scene, element, siblings, command);
   scene.revisionId = revisionId;
   const result = BuiltScene.safeParse(scene);
   if (!result.success) throw new SceneConflict('Invalid scene after ' + edit.type, { cause: result.error });
@@ -264,7 +338,7 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
   }
   for (let ancestor = parent; ancestor; ancestor = parents.get(ancestor.id)) affected.add(ancestor);
   const blockedSet = new Set(
-    beforePortrait || beforeLook || edit.type === 'SetPortraitLayout' || edit.type === 'SetLook'
+    beforePortrait || beforeLook || beforeWindows || beforeSymbols || edit.type === 'SetPortraitLayout' || edit.type === 'SetLook'
       ? []
       : [...affected].filter(e => e.lock && (protects(e.lock, edit) || swapped?.left.includes(e))),
   );
@@ -314,6 +388,75 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
       const reelsEl = [...elements.values()].find(e => e.kind === 'reels');
       if (reelsEl) addBlocked(reelsEl.id, 'artwork');
     }
+  } else if (beforeWindows) {
+    if (beforeWindows.wasSplit && edit.type === 'SetReelWindows'
+      && edit.maskId !== undefined && edit.maskId !== beforeWindows.maskId) {
+      throw new SceneConflict('Use SwapSplit to change a split scene mask');
+    }
+    const afterMaskId = result.data.grid.maskId ?? null;
+    const afterOpening = result.data.grid.opening;
+    if (beforeWindows.maskId !== afterMaskId) addBlocked(target, 'artwork');
+    if (JSON.stringify(beforeWindows.opening) !== JSON.stringify(afterOpening)) addBlocked(target, 'layout');
+    if (edit.type === 'SetReelWindows' && edit.overlay !== undefined) {
+      const oldOverlay = beforeWindows.overlay;
+      const afterOverlay = snapshotOverlay(result.data);
+      if (oldOverlay) {
+        if (!afterOverlay || oldOverlay.id !== afterOverlay.id) {
+          if (afterOverlay?.lock !== undefined && actor !== 'artist') throw new LockError();
+          addBlocked(oldOverlay.id, 'artwork');
+          addBlocked(oldOverlay.id, 'layout');
+        } else {
+          if (oldOverlay.lock !== afterOverlay.lock) {
+            if (actor !== 'artist') throw new LockError();
+            if (oldOverlay.lock) {
+              addBlocked(oldOverlay.id, oldOverlay.lock === 'all' ? 'layout' : oldOverlay.lock);
+            }
+          }
+          if (oldOverlay.name !== afterOverlay.name || oldOverlay.assetId !== afterOverlay.assetId || oldOverlay.variantId !== afterOverlay.variantId
+            || oldOverlay.portraitPicture !== afterOverlay.portraitPicture
+            || JSON.stringify(oldOverlay.looks) !== JSON.stringify(afterOverlay.looks)) {
+            addBlocked(oldOverlay.id, 'artwork');
+          }
+          if (JSON.stringify(oldOverlay.placement) !== JSON.stringify(afterOverlay.placement)
+            || JSON.stringify(oldOverlay.portraitPlacement) !== JSON.stringify(afterOverlay.portraitPlacement)
+            || oldOverlay.index !== afterOverlay.index
+            || JSON.stringify(oldOverlay.pivots) !== JSON.stringify(afterOverlay.pivots)) {
+            addBlocked(oldOverlay.id, 'layout');
+          }
+        }
+        if (afterOverlay && oldOverlay.index !== undefined && afterOverlay.index !== undefined
+          && oldOverlay.index !== afterOverlay.index && parent && 'children' in parent) {
+          const lo = Math.min(oldOverlay.index, afterOverlay.index);
+          const hi = Math.max(oldOverlay.index, afterOverlay.index);
+          for (let i = lo; i <= hi; i++) {
+            const sibId = parent.children[i];
+            if (sibId && sibId !== oldOverlay.id && sibId !== afterOverlay.id) {
+              addBlocked(sibId, 'layout', allDescendants);
+            }
+          }
+        }
+      } else if (afterOverlay) {
+        if (afterOverlay.lock !== undefined && actor !== 'artist') throw new LockError();
+        if (parent) {
+          addBlocked(parent.id, 'layout');
+          addBlocked(parent.id, 'artwork');
+        }
+      }
+    }
+  } else if (beforeSymbols) {
+    const stripScale = (syms?: SceneSymbol[]) => syms?.map(s => {
+      const copy = { ...s };
+      delete copy.scale;
+      return copy;
+    });
+    if (JSON.stringify(stripScale(beforeSymbols.symbols)) !== JSON.stringify(stripScale(result.data.symbols))) {
+      addBlocked(target, 'artwork');
+    }
+    const scales = (syms?: SceneSymbol[]) => syms?.map(s => [s.id, s.scale ?? null]);
+    if (JSON.stringify(beforeSymbols.grid) !== JSON.stringify(result.data.grid)
+      || JSON.stringify(scales(beforeSymbols.symbols)) !== JSON.stringify(scales(result.data.symbols))) {
+      addBlocked(target, 'layout');
+    }
   }
   const blocked = [...blockedSet];
   if (blocked.length) {
@@ -323,7 +466,7 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
     if (actor !== 'artist') throw new LockError();
     if (confirmation !== proposal) throw new LockError(proposal);
   }
-  return { scene: result.data, actor, commandId, inverse: { target, edit: previous, expected: undoGuard(edit) } };
+  return { scene: result.data, actor, commandId, inverse: inverse.finish(result.data) };
 }
 
 function protects(lock: z.infer<typeof Lock>, edit: Edit) {
@@ -332,7 +475,10 @@ function protects(lock: z.infer<typeof Lock>, edit: Edit) {
     case 'SelectVariant':
     case 'SetLook':
     case 'RemoveLook':
+    case 'SetSymbolPicture':
     case 'SwapSplit': return lock !== 'layout';
+    case 'SetSymbols': return (edit.symbols !== undefined && lock !== 'layout')
+      || ((edit.grid !== undefined || edit.symbolScale !== undefined) && lock !== 'artwork');
     case 'AdjustEffect': return (edit.tint !== undefined && lock !== 'layout')
       || (edit.opacity !== undefined && lock !== 'artwork');
     default: return lock !== 'artwork';
@@ -349,6 +495,70 @@ export function lookVariantIds(look: Look): string[] {
     ...Object.values(look.portraitPictures ?? {}),
     ...(look.symbols ?? []).flatMap(s => [s.variantId, s.shadowVariantId].filter((id): id is string => id !== undefined)),
   ];
+}
+
+export function symbolListVariantIds(symbols: readonly SceneSymbol[]): string[] {
+  return symbols.flatMap(s => [s.variantId, ...(s.shadow ? [s.shadow.variantId] : [])]);
+}
+
+export function overlayVariantIds(overlay: OverlaySpec): string[] {
+  return [
+    overlay.variantId,
+    ...Object.keys(overlay.pivots ?? {}),
+    ...(overlay.portraitPicture ? [overlay.portraitPicture] : []),
+    ...(overlay.looks ?? []).flatMap(l => [l.picture, l.portraitPicture].filter((id): id is string => id !== undefined)),
+  ];
+}
+
+export function editVariantIds(edit: Edit): string[] {
+  switch (edit.type) {
+    case 'SetPortraitLayout': return portraitVariantIds(edit.layout);
+    case 'SetLook': return lookVariantIds(edit.look);
+    case 'SetSymbols': return edit.symbols ? symbolListVariantIds(edit.symbols) : [];
+    case 'SetSymbolPicture': return [
+      edit.variantId,
+      ...(edit.shadow ? [edit.shadow.variantId] : []),
+      ...Object.values(edit.looks ?? {}).flatMap(l =>
+        l ? [l.variantId, l.shadowVariantId].filter((id): id is string => typeof id === 'string') : []),
+    ];
+    case 'SetReelWindows': return edit.overlay ? overlayVariantIds(edit.overlay) : [];
+    default: return [];
+  }
+}
+
+export function snapshotOverlay(scene: BuiltScene): OverlaySpec | null {
+  const overlay = scene.hierarchy.elements.find(e => e.kind === 'overlay');
+  if (!overlay || !('variantId' in overlay)) return null;
+  const group = scene.hierarchy.elements.find(e => 'children' in e && e.children.includes(overlay.id));
+  const index = group && 'children' in group ? group.children.indexOf(overlay.id) : 0;
+  const placement = scene.layouts.landscape.placements[overlay.id]!;
+  const portraitPlacement = scene.layouts.portrait?.placements[overlay.id];
+  const portraitPicture = scene.layouts.portrait?.pictures?.[overlay.id];
+  const looks = (scene.looks ?? []).flatMap(look => {
+    const picture = look.pictures?.[overlay.id];
+    const lookPortraitPicture = look.portraitPictures?.[overlay.id];
+    const tint = look.tints?.[overlay.id];
+    if (picture === undefined && lookPortraitPicture === undefined && tint === undefined) return [];
+    return [{
+      lookId: look.id,
+      ...(picture !== undefined && { picture }),
+      ...(lookPortraitPicture !== undefined && { portraitPicture: lookPortraitPicture }),
+      ...(tint !== undefined && { tint }),
+    }];
+  });
+  return {
+    id: overlay.id,
+    name: overlay.name,
+    assetId: overlay.assetId,
+    variantId: overlay.variantId,
+    ...(overlay.lock !== undefined && { lock: overlay.lock }),
+    ...(overlay.pivots !== undefined && { pivots: structuredClone(overlay.pivots) }),
+    placement: structuredClone(placement),
+    ...(portraitPlacement !== undefined && { portraitPlacement: structuredClone(portraitPlacement) }),
+    index,
+    ...(portraitPicture !== undefined && { portraitPicture }),
+    ...(looks.length > 0 && { looks }),
+  };
 }
 
 export function referencedVariants(scene: BuiltScene, ids: Iterable<string>): VariantRef[] {
@@ -370,6 +580,18 @@ function addVariants(scene: BuiltScene, variants?: VariantRef[]) {
   }
 }
 
+function pruneUnusedVariants(scene: BuiltScene) {
+  const assets = new Set<string>();
+  for (const e of scene.hierarchy.elements) {
+    if ('variantId' in e) assets.add(e.assetId);
+  }
+  for (const sym of scene.symbols ?? []) {
+    assets.add(sym.assetId);
+    if (sym.shadow) assets.add(sym.shadow.assetId);
+  }
+  scene.variants = scene.variants.filter(v => assets.has(v.assetId));
+}
+
 function layoutPlacement(scene: BuiltScene, elementId: string, layoutName?: LayoutName) {
   if (layoutName === 'portrait') {
     if (!scene.layouts.portrait) throw new SceneConflict('Scene has no portrait layout');
@@ -378,7 +600,327 @@ function layoutPlacement(scene: BuiltScene, elementId: string, layoutName?: Layo
   return scene.layouts.landscape.placements[elementId]!;
 }
 
-function write(scene: BuiltScene, element: Element, siblings: string[], { edit, expected }: EditCommand): Edit {
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_, item: unknown) =>
+    item && typeof item === 'object' && !Array.isArray(item)
+      ? Object.fromEntries(Object.keys(item).sort().map(key => [key, Reflect.get(item, key)]))
+      : item);
+}
+
+function legacyGuard(edit: Edit): Edit {
+  if (edit.type === 'SelectVariant') return { type: edit.type, variantId: edit.variantId };
+  if (edit.type === 'SwapSplit') return bareSwap(edit);
+  return edit;
+}
+
+type Operation = Pick<EditCommand, 'target' | 'edit' | 'expected'>;
+
+// Project from the scene, not the submitted values. The inverse can remove
+// records the edit added, so include even inactive variants of those assets.
+function projection(scene: BuiltScene, { target, edit }: Operation): Expected {
+  const parts: Record<string, string> = {};
+  const include = (name: string, value: unknown) => { parts[name] = canonical(value ?? null); };
+  const elements = new Map(scene.hierarchy.elements.map(e => [e.id, e]));
+  const parents = new Map<string, string>();
+  for (const e of elements.values()) {
+    if ('children' in e) for (const child of e.children) parents.set(child, e.id);
+  }
+  const affected = new Set<string>();
+  const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+  const byId = (a: { id: string }, b: { id: string }) => compare(a.id, b.id);
+  const reels = scene.hierarchy.elements.find(e => e.kind === 'reels')!;
+  const variants = (name: string, assets: Set<string>) => {
+    include(name + ' artwork', scene.variants.filter(v => assets.has(v.assetId)).sort(byId));
+  };
+  const symbolLooks = (id?: string) => (scene.looks ?? []).flatMap(look => {
+    const symbols = look.symbols?.filter(s => !id || s.id === id).sort(byId);
+    return symbols?.length ? [{ id: look.id, symbols }] : [];
+  }).sort(byId);
+  switch (edit.type) {
+    case 'MoveElement':
+    case 'ResizeElement':
+    case 'SetVisibility':
+    case 'AdjustEffect': {
+      const layout = edit.layout!;
+      affected.add(target);
+      include(layout + ' entry of ' + target, {
+        placement: scene.layouts[layout]?.placements[target],
+        picture: layout === 'portrait' ? scene.layouts.portrait?.pictures?.[target] : undefined,
+      });
+      break;
+    }
+    case 'SetPortraitLayout':
+    case 'RemovePortraitLayout':
+      for (const id of elements.keys()) affected.add(id);
+      include('portrait layout', scene.layouts.portrait);
+      include('portrait look pictures', (scene.looks ?? []).flatMap(l =>
+        l.portraitPictures ? [{ id: l.id, pictures: l.portraitPictures }] : []).sort(byId));
+      break;
+    case 'SetLook':
+    case 'RemoveLook': {
+      const id = edit.type === 'SetLook' ? edit.look.id : edit.lookId;
+      const look = scene.looks?.find(l => l.id === id);
+      include('look ' + id, look && { ...look, symbols: look.symbols?.toSorted(byId) });
+      for (const l of [look, edit.type === 'SetLook' ? edit.look : undefined]) {
+        if (!l) continue;
+        for (const map of [l.pictures, l.portraitPictures, l.tints]) {
+          for (const key of Object.keys(map ?? {})) affected.add(key);
+        }
+        if (l.symbols?.length) affected.add(reels.id);
+      }
+      break;
+    }
+    case 'SetSymbolPicture':
+    case 'SetSymbols': {
+      affected.add(reels.id);
+      const id = edit.type === 'SetSymbolPicture' ? edit.symbolId : undefined;
+      const name = id ? 'symbol ' + id : 'symbols';
+      const { columns, rows, symbols: cells, symbolScale } = scene.grid;
+      if (!id) include('symbol grid', { columns, rows, cells, symbolScale });
+      if (id || (edit.type === 'SetSymbols' && edit.symbols !== undefined)) {
+        const symbols = scene.symbols?.filter(s => !id || s.id === id) ?? [];
+        include(name, symbols);
+        include(name + ' looks', symbolLooks(id));
+        variants(name, new Set(symbols.flatMap(s => [s.assetId, ...(s.shadow ? [s.shadow.assetId] : [])])));
+      }
+      break;
+    }
+    case 'SetReelWindows': {
+      affected.add(reels.id);
+      include('reel windows', { maskId: scene.grid.maskId, opening: scene.grid.opening });
+      if (edit.overlay !== undefined) {
+        const overlay = snapshotOverlay(scene);
+        include('overlay portrait layout', Boolean(scene.layouts.portrait));
+        if (overlay) {
+          affected.add(overlay.id);
+          delete overlay.lock; // Compared separately by name with every other lock.
+          overlay.looks?.sort((a, b) => compare(a.lookId, b.lookId));
+          variants('overlay', new Set([overlay.assetId]));
+        }
+        include('overlay', overlay);
+        const group = elements.get(parents.get(reels.id) ?? '');
+        if (group && 'children' in group) {
+          include('overlay draw order', group.children);
+          const from = overlay?.index, to = edit.overlay?.index;
+          if (from !== undefined && to !== undefined) {
+            for (const id of group.children.slice(Math.min(from, to), Math.max(from, to) + 1)) affected.add(id);
+          }
+        }
+      }
+      break;
+    }
+    default:
+      throw new SceneConflict('Unexpected whole-game edit');
+  }
+  // Expand children before parents so a sibling's lock does not block this edit.
+  for (const id of affected) {
+    const e = elements.get(id);
+    if (e && 'children' in e) for (const child of e.children) affected.add(child);
+  }
+  for (const id of affected) {
+    const parent = parents.get(id);
+    if (parent) affected.add(parent);
+  }
+  for (const id of [...affected].sort()) include('lock on ' + id, elements.get(id)?.lock);
+  return { type: 'SceneParts', parts };
+}
+
+function checkExpected(expected: Expected, actual: Expected) {
+  if (actual.type === 'SceneParts') {
+    if (expected.type !== 'SceneParts') throw new SceneConflict('Missing part or lock information for undo');
+    for (const key of new Set([...Object.keys(actual.parts), ...Object.keys(expected.parts)])) {
+      if (actual.parts[key] !== expected.parts[key]) throw new SceneConflict('A later change affected ' + key);
+    }
+  } else if (expected.type === 'SceneParts' || canonical(legacyGuard(expected)) !== canonical(actual)) {
+    throw new SceneConflict('A later change overlaps this edit');
+  }
+}
+
+// Live undo, redo and receipt recovery read the same before and after values.
+// The returned command is checked against the newest scene on its next use.
+export function inverseFor(before: BuiltScene, command: Operation) {
+  const { target, edit, expected } = command;
+  const whole = isWholeGameEdit(edit);
+  if (whole && expected) checkExpected(expected, projection(before, command));
+  const prior = previousValue(before, command);
+  if (!prior) throw new SceneConflict('Missing part for ' + edit.type);
+  if (!whole && expected) checkExpected(expected, legacyGuard(prior));
+  const inverse = { target, edit: structuredClone(prior) };
+  return {
+    edit: inverse.edit,
+    finish(after: BuiltScene) {
+      return { ...inverse, expected: whole ? projection(after, inverse) : legacyGuard(edit) };
+    },
+  };
+}
+
+// Read only the fields the command would have saved for undo. In particular,
+// partial resizes and effect adjustments leave the other fields untouched.
+function previousValue(scene: BuiltScene, { target, edit }: Pick<EditCommand, 'target' | 'edit'>): Edit | undefined {
+  const { elements, roots } = scene.hierarchy;
+  const element = elements.find(e => e.id === target);
+  if (!element) return;
+  const layoutName = edit.type === 'MoveElement' || edit.type === 'ResizeElement'
+    || edit.type === 'SetVisibility' || edit.type === 'AdjustEffect' ? edit.layout : undefined;
+  const placement = layoutName === 'portrait'
+    ? scene.layouts.portrait?.placements[target]
+    : scene.layouts.landscape.placements[target];
+  const { type } = edit;
+  switch (type) {
+    case 'SetGridOpening':
+      if (element.kind === 'reels' && scene.grid.maskId) return { type, opening: scene.grid.opening };
+      return;
+    case 'MoveElement':
+      return placement && { type, position: placement.position, ...(layoutName !== undefined && { layout: layoutName }) };
+    case 'ResizeElement':
+      return placement && { type,
+        ...(edit.scaleX !== undefined && { scaleX: placement.scaleX }),
+        ...(edit.scaleY !== undefined && { scaleY: placement.scaleY }),
+        ...(layoutName !== undefined && { layout: layoutName }) };
+    case 'SetVisibility':
+      return placement && { type, visible: placement.visible, ...(layoutName !== undefined && { layout: layoutName }) };
+    case 'ReorderElement': {
+      const parent = elements.find(e => 'children' in e && e.children.includes(target));
+      return { type, siblings: parent && 'children' in parent ? parent.children : roots };
+    }
+    case 'AdjustEffect':
+      if (!('tint' in element) || !placement) return;
+      return { type, ...(edit.tint !== undefined && { tint: element.tint }),
+        ...(edit.opacity !== undefined && { opacity: placement.opacity }),
+        ...(layoutName !== undefined && { layout: layoutName }) };
+    case 'SetPivot': {
+      if (!('variantId' in element)) return;
+      const { variantId } = edit;
+      const pivot = element.pivots && Object.hasOwn(element.pivots, variantId) ? element.pivots[variantId]! : null;
+      return { type, variantId, pivot };
+    }
+    case 'SelectVariant':
+      if ('variantId' in element) return { type, variantId: element.variantId };
+      return;
+    case 'SetLock': return { type, lock: element.lock ?? null };
+    case 'SwapSplit': return shownSplit(scene, edit.layers);
+    case 'SetPortraitLayout': {
+      if (element.kind !== 'background') return;
+      if (!scene.layouts.portrait) return { type: 'RemovePortraitLayout' };
+      const variants = referencedVariants(scene, portraitVariantIds(scene.layouts.portrait));
+      return { type: 'SetPortraitLayout', layout: scene.layouts.portrait, ...(variants.length && { variants }) };
+    }
+    case 'RemovePortraitLayout': {
+      if (element.kind !== 'background' || !scene.layouts.portrait) return;
+      const variants = referencedVariants(scene, portraitVariantIds(scene.layouts.portrait));
+      return { type: 'SetPortraitLayout', layout: scene.layouts.portrait, ...(variants.length && { variants }) };
+    }
+    case 'SetLook': {
+      if (element.kind !== 'background') return;
+      const existing = scene.looks?.find(l => l.id === edit.look.id);
+      if (!existing) return { type: 'RemoveLook', lookId: edit.look.id };
+      const variants = referencedVariants(scene, lookVariantIds(existing));
+      return { type: 'SetLook', look: existing, ...(variants.length && { variants }) };
+    }
+    case 'RemoveLook': {
+      if (element.kind !== 'background') return;
+      const idx = scene.looks?.findIndex(l => l.id === edit.lookId) ?? -1;
+      const existing = idx >= 0 ? scene.looks![idx] : undefined;
+      if (!existing) return;
+      const variants = referencedVariants(scene, lookVariantIds(existing));
+      return { type: 'SetLook', look: existing, index: idx, ...(variants.length && { variants }) };
+    }
+    case 'SetSymbols': {
+      if (element.kind !== 'reels') return;
+      const prior: typeof edit = { type };
+      const oldIds: string[] = [];
+      const priorClearedShadows: string[] = [];
+      if (edit.symbols !== undefined) {
+        prior.symbols = scene.symbols ? structuredClone(scene.symbols) : null;
+        if (scene.symbols) {
+          const symAssets = new Set(scene.symbols.flatMap(s => [s.assetId, ...(s.shadow ? [s.shadow.assetId] : [])]));
+          oldIds.push(...symbolListVariantIds(scene.symbols),
+            ...scene.variants.filter(v => symAssets.has(v.assetId)).map(v => v.id));
+          if (edit.symbols !== null) {
+            for (const oldSym of scene.symbols) {
+              const newSym = edit.symbols.find(s => s.id === oldSym.id);
+              if (newSym && !oldSym.shadow && newSym.shadow) priorClearedShadows.push(oldSym.id);
+            }
+          }
+        }
+      }
+      if (edit.grid !== undefined) {
+        prior.grid = { columns: scene.grid.columns, rows: scene.grid.rows, symbols: [...scene.grid.symbols] };
+      }
+      if (edit.symbolScale !== undefined) {
+        prior.symbolScale = scene.grid.symbolScale ?? null;
+      }
+      if (priorClearedShadows.length) prior.clearShadows = priorClearedShadows;
+      const variants = referencedVariants(scene, oldIds);
+      if (variants.length) prior.variants = variants;
+      return prior;
+    }
+    case 'SetSymbolPicture': {
+      if (element.kind !== 'reels') return;
+      const sym = scene.symbols?.find(s => s.id === edit.symbolId);
+      if (!sym) return;
+      const oldLooks: Record<string, SymbolLookPicture | null> = {};
+      const oldIds = [
+        sym.variantId,
+        ...(sym.shadow ? [
+          sym.shadow.variantId,
+          ...(edit.shadow !== undefined && edit.shadow?.assetId !== sym.shadow.assetId ? scene.variants.filter(v => v.assetId === sym.shadow!.assetId).map(v => v.id) : []),
+        ] : []),
+      ];
+      for (const look of scene.looks ?? []) {
+        if (!edit.looks || !Object.hasOwn(edit.looks, look.id)) continue;
+        const entry = look.symbols?.find(s => s.id === edit.symbolId);
+        const spec = edit.looks[look.id];
+        if (entry && (entry.variantId !== undefined || entry.shadowVariantId !== undefined)) {
+          const addingPicture = entry.variantId === undefined && spec !== null && typeof spec?.variantId === 'string';
+          const addingShadow = entry.shadowVariantId === undefined && spec !== null
+            && edit.shadow !== null && typeof spec?.shadowVariantId === 'string';
+          oldLooks[look.id] = {
+            ...(entry.variantId !== undefined
+              ? { variantId: entry.variantId }
+              : addingPicture ? { variantId: null } : {}),
+            ...(entry.shadowVariantId !== undefined
+              ? { shadowVariantId: entry.shadowVariantId }
+              : addingShadow ? { shadowVariantId: null } : {}),
+          };
+          if (entry.variantId !== undefined) oldIds.push(entry.variantId);
+          if (entry.shadowVariantId !== undefined) oldIds.push(entry.shadowVariantId);
+        } else {
+          oldLooks[look.id] = null;
+        }
+      }
+      const variants = referencedVariants(scene, oldIds);
+      return {
+        type,
+        symbolId: edit.symbolId,
+        variantId: sym.variantId,
+        ...(edit.shadow !== undefined && { shadow: sym.shadow ? { ...sym.shadow } : null }),
+        ...(Object.keys(oldLooks).length > 0 && { looks: oldLooks }),
+        ...(variants.length && { variants }),
+      };
+    }
+    case 'SetReelWindows': {
+      if (element.kind !== 'reels') return;
+      const prior: typeof edit = { type };
+      const oldIds: string[] = [];
+      if (edit.maskId !== undefined) prior.maskId = scene.grid.maskId ?? null;
+      if (edit.opening !== undefined) prior.opening = scene.grid.opening;
+      if (edit.overlay !== undefined) {
+        const oldOverlay = snapshotOverlay(scene);
+        prior.overlay = oldOverlay;
+        if (oldOverlay) {
+          oldIds.push(...overlayVariantIds(oldOverlay),
+            ...scene.variants.filter(v => v.assetId === oldOverlay.assetId).map(v => v.id));
+        }
+      }
+      const variants = referencedVariants(scene, oldIds);
+      if (variants.length) prior.variants = variants;
+      return prior;
+    }
+  }
+}
+
+function write(scene: BuiltScene, element: Element, siblings: string[], { edit, expected }: EditCommand) {
   const { type } = edit;
   switch (type) {
     case 'SetGridOpening': {
@@ -386,57 +928,46 @@ function write(scene: BuiltScene, element: Element, siblings: string[], { edit, 
       if (edit.opening.width < scene.grid.columns || edit.opening.height < scene.grid.rows) {
         throw new SceneConflict('Grid opening must have room for every column and row');
       }
-      const { opening } = scene.grid;
       scene.grid.opening = edit.opening;
-      return { type, opening };
+      return;
     }
     case 'MoveElement': {
       const placement = layoutPlacement(scene, element.id, edit.layout);
-      const position = placement.position;
       placement.position = edit.position;
-      return { type, position, ...(edit.layout !== undefined && { layout: edit.layout }) };
+      return;
     }
     case 'ResizeElement': {
       const placement = layoutPlacement(scene, element.id, edit.layout);
-      const prior: typeof edit = { type };
       for (const axis of ['scaleX', 'scaleY'] as const) {
         if (edit[axis] !== undefined) {
-          prior[axis] = placement[axis];
           placement[axis] = edit[axis];
         }
       }
-      if (edit.layout !== undefined) prior.layout = edit.layout;
-      return prior;
+      return;
     }
     case 'SetVisibility': {
       const placement = layoutPlacement(scene, element.id, edit.layout);
-      const visible = placement.visible;
       placement.visible = edit.visible;
-      return { type, visible, ...(edit.layout !== undefined && { layout: edit.layout }) };
+      return;
     }
     case 'ReorderElement': {
       const ids = new Set(edit.siblings);
       if (siblings.length !== edit.siblings.length || siblings.some(id => !ids.has(id))) {
         throw new SceneConflict('Order must contain exactly the current siblings');
       }
-      const previous = siblings.slice();
       for (const [i, id] of edit.siblings.entries()) siblings[i] = id;
-      return { type, siblings: previous };
+      return;
     }
     case 'AdjustEffect': {
       if (!('tint' in element)) throw new SceneConflict('Expected an effect sprite');
       const placement = layoutPlacement(scene, element.id, edit.layout);
-      const prior: typeof edit = { type };
       if (edit.opacity !== undefined) {
-        prior.opacity = placement.opacity;
         placement.opacity = edit.opacity;
       }
       if (edit.tint !== undefined) {
-        prior.tint = element.tint;
         element.tint = edit.tint;
       }
-      if (edit.layout !== undefined) prior.layout = edit.layout;
-      return prior;
+      return;
     }
     case 'SetPivot': {
       const { variantId, pivot } = edit;
@@ -449,12 +980,11 @@ function write(scene: BuiltScene, element: Element, siblings: string[], { edit, 
         if (!guarded || !bound) throw new SceneConflict('Pivot belongs to a different variant');
       }
       const pivots = element.pivots ?? {};
-      const old = Object.hasOwn(pivots, variantId) ? pivots[variantId]! : null;
       if (pivot) pivots[variantId] = pivot;
       else delete pivots[variantId];
       if (Object.keys(pivots).length) element.pivots = pivots;
       else delete element.pivots;
-      return { type, variantId, pivot: old };
+      return;
     }
     case 'SelectVariant': {
       if (!('variantId' in element)) throw new SceneConflict('Expected an artwork instance');
@@ -474,63 +1004,267 @@ function write(scene: BuiltScene, element: Element, siblings: string[], { edit, 
         if (!Object.keys(element.pivots).length) delete element.pivots;
       }
       element.variantId = edit.variantId;
-      return { type, variantId };
+      return;
     }
     case 'SetLock': {
-      const lock = element.lock ?? null;
       if (edit.lock) element.lock = edit.lock;
       else delete element.lock;
-      return { type, lock };
+      return;
     }
     case 'SwapSplit': {
       const previous = element.kind === 'reels' ? showSplit(scene, edit) : undefined;
       if (!previous) throw new SceneConflict('Expected the reels of a split scene');
-      return previous;
+      return;
     }
     case 'SetPortraitLayout': {
       if (element.kind !== 'background') throw new SceneConflict('Expected background');
       addVariants(scene, edit.variants);
-      const previous = scene.layouts.portrait;
       scene.layouts.portrait = edit.layout;
-      if (!previous) return { type: 'RemovePortraitLayout' };
-      const variants = referencedVariants(scene, portraitVariantIds(previous));
-      return { type, layout: previous, ...(variants.length && { variants }) };
+      return;
     }
     case 'RemovePortraitLayout': {
       if (element.kind !== 'background') throw new SceneConflict('Expected background');
-      const previous = scene.layouts.portrait;
-      if (!previous) throw new SceneConflict('Scene has no portrait layout');
+      if (!scene.layouts.portrait) throw new SceneConflict('Scene has no portrait layout');
+      const blockingLook = scene.looks?.find(l => l.portraitPictures && Object.keys(l.portraitPictures).length > 0);
+      if (blockingLook) {
+        throw new SceneConflict(`Look ${blockingLook.id} still has portraitPictures`);
+      }
       delete scene.layouts.portrait;
-      const variants = referencedVariants(scene, portraitVariantIds(previous));
-      return { type: 'SetPortraitLayout', layout: previous, ...(variants.length && { variants }) };
+      return;
     }
     case 'SetLook': {
       if (element.kind !== 'background') throw new SceneConflict('Expected background');
       addVariants(scene, edit.variants);
+      if (!scene.layouts.portrait && edit.look.portraitPictures && Object.keys(edit.look.portraitPictures).length) {
+        throw new SceneConflict(`Look ${edit.look.id} needs a portrait layout for its pictures`);
+      }
       const looks = (scene.looks ??= []);
       const idx = looks.findIndex(l => l.id === edit.look.id);
       if (idx >= 0) {
-        const previous = looks[idx]!;
         looks[idx] = edit.look;
-        const variants = referencedVariants(scene, lookVariantIds(previous));
-        return { type, look: previous, ...(variants.length && { variants }) };
+        return;
       }
       if (edit.index !== undefined && edit.index <= looks.length) {
         looks.splice(edit.index, 0, edit.look);
       } else {
+        if (expected && edit.index !== undefined) {
+          throw new SceneConflict('Look order changed since removal');
+        }
         looks.push(edit.look);
       }
-      return { type: 'RemoveLook', lookId: edit.look.id };
+      return;
     }
     case 'RemoveLook': {
       if (element.kind !== 'background') throw new SceneConflict('Expected background');
       const looks = scene.looks;
       const idx = looks?.findIndex(l => l.id === edit.lookId) ?? -1;
       if (!looks || idx < 0) throw new SceneConflict('Look not found');
-      const [removed] = looks.splice(idx, 1);
+      looks.splice(idx, 1);
       if (!looks.length) delete scene.looks;
-      const variants = referencedVariants(scene, lookVariantIds(removed!));
-      return { type: 'SetLook', look: removed!, index: idx, ...(variants.length && { variants }) };
+      return;
+    }
+    case 'SetSymbols': {
+      if (element.kind !== 'reels') throw new SceneConflict('Expected reels');
+      addVariants(scene, edit.variants);
+      const clearedShadows = new Set(edit.clearShadows ?? []);
+      if (edit.symbols !== undefined && edit.symbols !== null && scene.symbols !== undefined) {
+        for (const oldSym of scene.symbols) {
+          const newSym = edit.symbols.find(s => s.id === oldSym.id);
+          if (!newSym) continue;
+          if (newSym.variantId === oldSym.variantId) continue;
+          if (oldSym.shadow && !newSym.shadow && !clearedShadows.has(oldSym.id)) {
+            throw new SceneConflict(`Symbol ${oldSym.id} has a shadow (${oldSym.shadow.variantId}) that must be replaced or kept`);
+          }
+          for (const look of scene.looks ?? []) {
+            const entry = look.symbols?.find(s => s.id === oldSym.id);
+            if (entry && (entry.variantId !== undefined || entry.shadowVariantId !== undefined)) {
+              throw new SceneConflict(`Symbol ${oldSym.id} has a picture in look ${look.id} that must be replaced or cleared`);
+            }
+          }
+        }
+      }
+      if (edit.symbols !== undefined) {
+        if (edit.symbols === null) delete scene.symbols;
+        else scene.symbols = edit.symbols;
+      }
+      if (edit.grid !== undefined) {
+        if (scene.grid.opening.width < edit.grid.columns || scene.grid.opening.height < edit.grid.rows) {
+          throw new SceneConflict('Grid opening must have room for every column and row');
+        }
+        scene.grid.columns = edit.grid.columns;
+        scene.grid.rows = edit.grid.rows;
+        scene.grid.symbols = edit.grid.symbols;
+      }
+      if (edit.symbolScale !== undefined) {
+        if (edit.symbolScale === null) delete scene.grid.symbolScale;
+        else scene.grid.symbolScale = edit.symbolScale;
+      }
+      if (scene.symbols === undefined) {
+        const invalid = scene.grid.symbols.find(id => !provisionalSymbols.includes(id));
+        if (invalid !== undefined) {
+          throw new SceneConflict(`Grid symbol ${invalid} is not a built-in symbol`);
+        }
+      }
+      if (edit.symbols !== undefined) pruneUnusedVariants(scene);
+      return;
+    }
+    case 'SetSymbolPicture': {
+      if (element.kind !== 'reels') throw new SceneConflict('Expected reels');
+      const sym = scene.symbols?.find(s => s.id === edit.symbolId);
+      if (!sym) throw new SceneConflict(`Symbol ${edit.symbolId} not found`);
+      addVariants(scene, edit.variants);
+      const sceneLooks = scene.looks ?? [];
+      for (const lookId of Object.keys(edit.looks ?? {})) {
+        if (!sceneLooks.some(l => l.id === lookId)) throw new SceneConflict(`Look ${lookId} not found`);
+      }
+      if (sym.shadow && edit.shadow === undefined) {
+        throw new SceneConflict(`Symbol ${edit.symbolId} has a shadow (${sym.shadow.variantId}) that must be replaced or cleared`);
+      }
+      for (const look of sceneLooks) {
+        const entry = look.symbols?.find(s => s.id === edit.symbolId);
+        const hasPicture = entry !== undefined && (entry.variantId !== undefined || entry.shadowVariantId !== undefined);
+        const hasSpec = edit.looks !== undefined && Object.hasOwn(edit.looks, look.id);
+        if (hasPicture && !hasSpec) {
+          throw new SceneConflict(`Symbol ${edit.symbolId} has a picture in look ${look.id} that must be replaced or cleared`);
+        }
+        if (!hasSpec) continue;
+        const spec = edit.looks![look.id]!;
+        if (edit.shadow === null && spec !== null && typeof spec.shadowVariantId === 'string') {
+          throw new SceneConflict(`Cannot set a look shadow picture in look ${look.id} when clearing the symbol shadow`);
+        }
+        if (hasPicture) {
+          if (spec !== null) {
+            if (entry.variantId !== undefined && spec.variantId === undefined) {
+              throw new SceneConflict(`Symbol ${edit.symbolId} picture in look ${look.id} must be replaced or cleared`);
+            }
+            if (entry.shadowVariantId !== undefined && edit.shadow !== null && spec.shadowVariantId === undefined) {
+              throw new SceneConflict(`Symbol ${edit.symbolId} shadow picture in look ${look.id} must be replaced or cleared`);
+            }
+          }
+        } else {
+          if (spec !== null && entry?.tint !== undefined) {
+            throw new SceneConflict(`Symbol ${edit.symbolId} in look ${look.id} has a tint and cannot also have a picture`);
+          }
+        }
+      }
+      sym.variantId = edit.variantId;
+      if (edit.shadow === null) delete sym.shadow;
+      else if (edit.shadow !== undefined) sym.shadow = edit.shadow;
+      for (const look of sceneLooks) {
+        if (!edit.looks || !Object.hasOwn(edit.looks, look.id)) continue;
+        const spec = edit.looks[look.id]!;
+        const idx = look.symbols?.findIndex(s => s.id === edit.symbolId) ?? -1;
+        const oldEntry = idx >= 0 ? look.symbols![idx] : undefined;
+        if (spec === null) {
+          if (idx >= 0 && oldEntry && (oldEntry.variantId !== undefined || oldEntry.shadowVariantId !== undefined)) {
+            look.symbols!.splice(idx, 1);
+            if (!look.symbols!.length) delete look.symbols;
+          }
+        } else {
+          const picVar = typeof spec.variantId === 'string' ? spec.variantId : undefined;
+          const shadowVar = edit.shadow !== null && typeof spec.shadowVariantId === 'string'
+            ? spec.shadowVariantId : undefined;
+          const nextEntry = {
+            id: edit.symbolId,
+            ...(picVar !== undefined && { variantId: picVar }),
+            ...(shadowVar !== undefined && { shadowVariantId: shadowVar }),
+          };
+          if (idx >= 0) look.symbols![idx] = nextEntry;
+          else (look.symbols ??= []).push(nextEntry);
+        }
+      }
+      if (edit.shadow !== undefined) pruneUnusedVariants(scene);
+      return;
+    }
+    case 'SetReelWindows': {
+      if (element.kind !== 'reels') throw new SceneConflict('Expected reels');
+      addVariants(scene, edit.variants);
+      if (edit.maskId !== undefined) {
+        if (edit.maskId === null) delete scene.grid.maskId;
+        else scene.grid.maskId = edit.maskId;
+      }
+      if (edit.opening !== undefined) {
+        if (edit.opening.width < scene.grid.columns || edit.opening.height < scene.grid.rows) {
+          throw new SceneConflict('Grid opening must have room for every column and row');
+        }
+        scene.grid.opening = edit.opening;
+      }
+      if (edit.overlay !== undefined) {
+        const oldOverlay = snapshotOverlay(scene);
+        if (oldOverlay) {
+          const oldIdx = scene.hierarchy.elements.findIndex(e => e.id === oldOverlay.id);
+          if (oldIdx >= 0) scene.hierarchy.elements.splice(oldIdx, 1);
+          const group = scene.hierarchy.elements.find(e => 'children' in e && e.children.includes(oldOverlay.id));
+          if (group && 'children' in group) {
+            const ci = group.children.indexOf(oldOverlay.id);
+            if (ci >= 0) group.children.splice(ci, 1);
+          }
+          delete scene.layouts.landscape.placements[oldOverlay.id];
+          if (scene.layouts.portrait) {
+            delete scene.layouts.portrait.placements[oldOverlay.id];
+            if (scene.layouts.portrait.pictures) {
+              delete scene.layouts.portrait.pictures[oldOverlay.id];
+              if (!Object.keys(scene.layouts.portrait.pictures).length) delete scene.layouts.portrait.pictures;
+            }
+          }
+          for (const look of scene.looks ?? []) {
+            if (look.pictures) {
+              delete look.pictures[oldOverlay.id];
+              if (!Object.keys(look.pictures).length) delete look.pictures;
+            }
+            if (look.portraitPictures) {
+              delete look.portraitPictures[oldOverlay.id];
+              if (!Object.keys(look.portraitPictures).length) delete look.portraitPictures;
+            }
+            if (look.tints) {
+              delete look.tints[oldOverlay.id];
+              if (!Object.keys(look.tints).length) delete look.tints;
+            }
+          }
+        }
+        if (edit.overlay !== null) {
+          const group = scene.hierarchy.elements.find(e => 'children' in e && e.children.includes(element.id));
+          if (!group || !('children' in group)) {
+            throw new SceneConflict('Reels must belong to a group to have an overlay');
+          }
+          const ov = edit.overlay;
+          const reelsIdx = group.children.indexOf(element.id);
+          if (ov.index !== undefined && ov.index > reelsIdx) {
+            throw new SceneConflict('Overlay must come before reels');
+          }
+          const insertAt = ov.index ?? reelsIdx;
+          group.children.splice(insertAt, 0, ov.id);
+          scene.hierarchy.elements.push({
+            id: ov.id,
+            name: ov.name,
+            kind: 'overlay',
+            assetId: ov.assetId,
+            variantId: ov.variantId,
+            ...(ov.lock !== undefined && { lock: ov.lock }),
+            ...(ov.pivots !== undefined && { pivots: ov.pivots }),
+          });
+          scene.layouts.landscape.placements[ov.id] = ov.placement;
+          if (!scene.layouts.portrait && (ov.portraitPlacement !== undefined || ov.portraitPicture !== undefined
+            || ov.looks?.some(l => l.portraitPicture !== undefined))) {
+            throw new SceneConflict('Scene has no portrait layout');
+          }
+          if (scene.layouts.portrait) {
+            scene.layouts.portrait.placements[ov.id] = ov.portraitPlacement ?? ov.placement;
+            if (ov.portraitPicture !== undefined) {
+              (scene.layouts.portrait.pictures ??= {})[ov.id] = ov.portraitPicture;
+            }
+          }
+          for (const entry of ov.looks ?? []) {
+            const look = scene.looks?.find(l => l.id === entry.lookId);
+            if (!look) throw new SceneConflict(`Look ${entry.lookId} not found`);
+            if (entry.picture !== undefined) (look.pictures ??= {})[ov.id] = entry.picture;
+            if (entry.portraitPicture !== undefined) (look.portraitPictures ??= {})[ov.id] = entry.portraitPicture;
+            if (entry.tint !== undefined) (look.tints ??= {})[ov.id] = entry.tint;
+          }
+        }
+      }
+      if (edit.overlay !== undefined) pruneUnusedVariants(scene);
+      return;
     }
   }
 }

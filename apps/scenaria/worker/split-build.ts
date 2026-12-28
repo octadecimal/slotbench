@@ -165,10 +165,12 @@ export function splitHandler(db: Database, root: string, guard: Guard, allowed: 
     const reelsId = plan.elements.find(e => e.kind === 'reels')?.id;
     return advance(progress, 0.9, (tx, { projectId, id }) => {
       for (const insert of publish) insert(tx);
+      // checkGridFit consumed exactly one coverage byte per pixel. These
+      // files and the build result are published in this same transaction.
       const { scene: initial } = initialize(tx, scope(tx, projectId), plan, {
         type: 'InitializeScene', commandId: randomUUID(), planRevision: plan.planRevision, approvalId: plan.approvalId,
         document: assembleSplitScene(plan, variants, split.input.reelMask),
-      }, id);
+      }, id, { verifiedMaskId: split.input.reelMask });
       const { scene } = fittedOpening && reelsId
         ? editScene(tx, scope(tx, projectId), {
             commandId: randomUUID(), expectedRevision: initial.revisionId,
