@@ -22,6 +22,8 @@ import {
   transformPoint,
 } from "@slotbench/scene";
 import { UstarReader } from "@emotiona/consumer";
+import { mustPass } from "mechanaria-engine-core/contract";
+import { checkGame } from "mechanaria-engine-core/document";
 import { gameCheck } from "mechanaria-engine-core/game-check";
 import sharp from "sharp";
 import { expect, it, vi } from "vitest";
@@ -135,6 +137,12 @@ it("makes a deterministic game and refuses an unowned file before replacing it",
   const root = await mkdtemp(join(tmpdir(), "make-game-"));
   try {
     const list = await pictures(root);
+    list.landscape.safeArea = {
+      x: 10.25,
+      y: 9.25,
+      width: 780.5,
+      height: 430.5,
+    };
     await writeFile(join(root, "pictures.json"), JSON.stringify(list));
     const target = join(root, "game");
     await makeGame(root, target);
@@ -149,6 +157,12 @@ it("makes a deterministic game and refuses an unowned file before replacing it",
       );
     const initialFiles = await snapshot();
     const scene = BuiltScene.parse(JSON.parse(first));
+    expect(scene.layouts.landscape.safeArea).toEqual({
+      x: 11,
+      y: 10,
+      width: 779,
+      height: 429,
+    });
     expect(sceneWarnings(scene)).toEqual([]);
     expect(scene.grid.opening).toEqual({
       x: 150,
@@ -326,6 +340,54 @@ it("refuses graph errors and a grid missing one of the six symbols", async () =>
   }
 });
 
+it("checks the staged game with the client before replacing the old folder", async () => {
+  const root = await mkdtemp(join(tmpdir(), "client-refusal-"));
+  const actual = await vi.importActual<typeof FsPromises>("node:fs/promises");
+  try {
+    const list = await pictures(root);
+    await writeFile(join(root, "pictures.json"), JSON.stringify(list));
+    const target = join(root, "game");
+    await makeGame(root, target);
+    const snapshot = async () =>
+      Promise.all(
+        (await filesIn(target)).map(async (file) => [
+          file,
+          await readFile(join(target, file)),
+        ]),
+      );
+    const before = await snapshot();
+    vi.mocked(readFile).mockImplementation(
+      async (...args: Parameters<typeof readFile>) => {
+        const data = await actual.readFile(...args);
+        if (
+          !Buffer.isBuffer(data) ||
+          typeof args[0] !== "string" ||
+          !args[0].endsWith(join("next", "game.json"))
+        )
+          return data;
+        const staged = mustPass(
+          "Staged game",
+          checkGame(JSON.parse(data.toString())),
+        );
+        expect(
+          Reflect.deleteProperty(staged.frontend.orchestrations, "drawn"),
+        ).toBe(true);
+        return Buffer.from(JSON.stringify(staged));
+      },
+    );
+    await expect(makeGame(root, target)).rejects.toThrow(
+      /game\.json frontend\/orchestrations:.*drawn/,
+    );
+    expect(await snapshot()).toEqual(before);
+    expect(
+      (await readdir(root)).filter((name) => name.startsWith(".make-game-")),
+    ).toEqual([]);
+  } finally {
+    vi.mocked(readFile).mockReset();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 it.each(["directory", "worktree", "junction"])(
   "refuses a %s Git target",
   async (kind) => {
@@ -392,8 +454,9 @@ it("regenerates Sample Six from its carved frame, including both looks", async (
         },
       ],
     });
-    expect(game.frontend.orchestrations["poseAtStart"]).toMatchObject({
-      on: { round: "round-started" },
+    expect(game.frontend.orchestrations["restorePose"]).toMatchObject({
+      on: { round: "round-completed" },
+      phase: "after",
       do: [
         { block: "call", trigger: "hide" },
         { block: "call", trigger: "show" },
@@ -485,7 +548,7 @@ it.each([
   ["outside the list", /landscape\/logo\/picture.*\.\./s],
   ["symbol missing", /symbols\/low-1\/picture.*missing\.png/s],
   ["safe area", /landscape\/reels\/opening.*20px.*limit 0px/],
-  ["centers", /landscape\/reels\/cells.*5px.*limit 2px/],
+  ["centers", /landscape\/reels\/cells.*2\.5px.*limit 2px/],
   ["front piece", /landscape\/pieces\/in-way.*limit 0/],
   ["controls", /landscape\/controls\/spin-button.*more CSS px/],
   ["frame mismatch", /landscape\/reels\/frame.*beyond 2px/],
@@ -512,7 +575,7 @@ it.each([
       list.symbols["low-1"].picture = "missing.png";
     if (fault === "safe area")
       land.safeArea = { x: 0, y: 120, width: 800, height: 330 };
-    if (fault === "centers") land.reels.cells.x += 5;
+    if (fault === "centers") land.reels.cells.x += 2.5;
     if (fault === "front piece")
       land.pieces.push({
         id: "in-way",
@@ -781,6 +844,229 @@ it("warns about an enclosed frame cutout that shows the background", async () =>
   }
 });
 
+it("fits the landscape controls in a 350-pixel opening between pieces and shadows", async () => {
+  const pocket = BuiltScene.parse(
+    JSON.parse(
+      await readFile(join(sample, "../pocket-lines/scene/scene.json"), "utf8"),
+    ),
+  );
+  const safe = { x: 0, y: 0, width: 640, height: 360 };
+  const opening = { x: 150, y: 50, width: 330, height: 150 };
+  const piece = { picture: "side.png", stands: "in front" } as const;
+  const controls = placeControls(
+    "landscape",
+    safe,
+    opening,
+    [
+      {
+        ...piece,
+        id: "left",
+        x: 0,
+        y: 300,
+        width: 135,
+        height: 60,
+        shadow: { x: 0, y: 325, width: 145, height: 35 },
+      },
+      { ...piece, id: "right", x: 495, y: 300, width: 145, height: 60 },
+    ],
+    pocket,
+  );
+  expect(controls["balance-readout"]!.position.x).toBeGreaterThanOrEqual(202);
+  expect(controls["spin-button"]!.position.x).toBeLessThanOrEqual(467);
+  for (const id of ["balance-readout", "bet-readout", "win-readout"]) {
+    const at = controls[id]!;
+    expect(at.scaleX).toBe(at.scaleY);
+  }
+});
+
+it("uses the 39 pixels below the upright opening and above a taller cheering pose", async () => {
+  const pocket = BuiltScene.parse(
+    JSON.parse(
+      await readFile(join(sample, "../pocket-lines/scene/scene.json"), "utf8"),
+    ),
+  );
+  const safe = { x: 0, y: 0, width: 390, height: 664 };
+  const opening = { x: 15, y: 80, width: 360, height: 371 };
+  const figure = { id: "figure", x: 0, width: 100, height: 70 };
+  const warnings: string[] = [];
+  const controls = placeControls(
+    "portrait",
+    safe,
+    opening,
+    [
+      { ...figure, y: 555 },
+      { ...figure, y: 496, shadow: { x: 0, y: 496, width: 105, height: 80 } },
+    ],
+    pocket,
+    (message) => warnings.push(message),
+  );
+  const at = controls["balance-readout"]!.position.y;
+  expect(at - 19).toBeGreaterThanOrEqual(451);
+  expect(at + 19).toBeLessThanOrEqual(490);
+  expect(warnings).toEqual([]);
+});
+
+it("measures a raised arm only if it reaches the controls", async () => {
+  const root = await mkdtemp(join(tmpdir(), "make-game-arms-"));
+  try {
+    const list = await pictures(root);
+    const draw = async (
+      file: string,
+      width: number,
+      height: number,
+      art: string,
+    ) => {
+      await sharp(
+        Buffer.from(
+          `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${art}</svg>`,
+        ),
+      )
+        .png()
+        .toFile(join(root, file));
+    };
+    await draw(
+      "figure.png",
+      240,
+      90,
+      '<rect x="55" y="10" width="115" height="80" fill="white"/>',
+    );
+    await draw(
+      "cheering.png",
+      240,
+      90,
+      '<path d="M55 0H240V20H170V90H55Z" fill="white"/>',
+    );
+    await draw(
+      "right.png",
+      180,
+      80,
+      '<rect width="180" height="80" fill="white"/>',
+    );
+    const figure = {
+      id: "figure",
+      picture: "figure.png",
+      x: 0,
+      y: 360,
+      width: 240,
+      height: 90,
+      stands: "in front",
+    } as const;
+    list.landscape.pieces = [
+      figure,
+      {
+        id: "right",
+        picture: "right.png",
+        x: 620,
+        y: 370,
+        width: 180,
+        height: 80,
+        stands: "in front",
+      },
+    ];
+    list.landscape.winPose = {
+      insteadOf: "figure",
+      picture: "cheering.png",
+      x: 0,
+      y: 360,
+      width: 240,
+      height: 90,
+    };
+    list.portrait.pieces = [{ ...figure, y: 490 }];
+    list.portrait.winPose = { ...list.landscape.winPose, y: 490 };
+    await writeFile(join(root, "pictures.json"), JSON.stringify(list));
+    const warnings: string[] = [];
+    await makeGame(root, join(root, "game"), (message: string) =>
+      warnings.push(message),
+    );
+    expect(warnings).toEqual([]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("retries a busy rename when installing the new folder", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rename-busy-"));
+  const target = join(root, "game");
+  const actual = await vi.importActual<typeof FsPromises>("node:fs/promises");
+  try {
+    vi.mocked(rename).mockRejectedValueOnce(
+      Object.assign(new Error("busy"), { code: "EPERM" }),
+    );
+    await replaceTarget(target, sample, async (next) => {
+      await mkdir(next);
+      await writeFile(join(next, "game.json"), "new game");
+    });
+    expect(await readFile(join(target, "game.json"), "utf8")).toBe("new game");
+  } finally {
+    vi.mocked(rename).mockImplementation(actual.rename);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("restores Sample Six when any of its eight output renames fail", async () => {
+  const actual = await vi.importActual<typeof FsPromises>("node:fs/promises");
+  const root = await mkdtemp(join(tmpdir(), "sample-rename-"));
+  const target = join(root, "sample-six");
+  const files = [
+    "assets/test.png",
+    "scene/scene.json",
+    "game.json",
+    "made.json",
+  ];
+  const inventory = JSON.stringify({ files });
+  const put = async (folder: string, contents: string) => {
+    await mkdir(join(folder, "assets"), { recursive: true });
+    await mkdir(join(folder, "scene"), { recursive: true });
+    for (const file of files)
+      await writeFile(
+        join(folder, file),
+        file === "made.json" ? inventory : contents,
+      );
+  };
+  try {
+    await put(target, "old");
+    await mkdir(join(target, "math"));
+    await writeFile(join(target, "math", "facts.json"), "kept");
+    const snapshot = async () =>
+      Promise.all(
+        (await filesIn(target)).map(async (file) => [
+          file,
+          await readFile(join(target, file), "utf8"),
+        ]),
+      );
+    const before = await snapshot();
+    for (let failed = 1; failed <= 8; failed++) {
+      let calls = 0;
+      vi.mocked(rename).mockImplementation(async (from, to) => {
+        if (++calls === failed) throw new Error(`rename ${failed} failed`);
+        await actual.rename(from, to);
+      });
+      await expect(
+        replaceTarget(target, target, (staged) => put(staged, "new")),
+      ).rejects.toThrow(`rename ${failed} failed`);
+      expect(await snapshot()).toEqual(before);
+      expect(await readdir(root)).toEqual(["sample-six"]);
+    }
+  } finally {
+    vi.mocked(rename).mockImplementation(actual.rename);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("names the unexpected output in the Sample Six inventory", async () => {
+  const target = await mkdtemp(join(tmpdir(), "sample-inventory-"));
+  try {
+    await writeFile(join(target, "made.json"), '{"files":["math/facts.json"]}');
+    const stage = vi.fn();
+    await expect(replaceTarget(target, target, stage)).rejects.toThrow(
+      /made\.json.*math\/facts\.json/,
+    );
+    expect(stage).not.toHaveBeenCalled();
+  } finally {
+    await rm(target, { recursive: true, force: true });
+  }
+});
+
 it("refuses wide readouts and separates the upright controls from each other and piece shadows", async () => {
   const pocket = BuiltScene.parse(
     JSON.parse(
@@ -791,12 +1077,12 @@ it("refuses wide readouts and separates the upright controls from each other and
   expect(() =>
     placeControls(
       "landscape",
-      { x: 0, y: 0, width: 400, height: 360 },
+      { x: 0, y: 0, width: 300, height: 360 },
       opening,
       [],
       pocket,
     ),
-  ).toThrow("landscape/controls/readouts: needs 134.00 more CSS px");
+  ).toThrow("landscape/controls/readouts: needs 34.00 more CSS px");
   expect(() =>
     placeControls(
       "portrait",
@@ -812,22 +1098,39 @@ it("refuses wide readouts and separates the upright controls from each other and
     "portrait",
     safe,
     opening,
-    [{ ...art, id: "plant", stands: "behind", shadow: { ...art, y: 630 } }],
+    [{ ...art, id: "plant", shadow: { ...art, y: 630 } }],
     pocket,
   );
-  expect(controls["spin-button"]?.position.x).toBe(207.5);
+  expect(controls["spin-button"]?.position.x).toBe(210.5);
 });
 
 it.each([
   {
     name: "landscape",
     safe: { x: 0, y: 0, width: 640, height: 360 },
-    spin: 56,
+    spin: 44,
+    arrow: 44,
+    gap: 2,
+    widths: [98, 47, 47],
   },
-  { name: "portrait", safe: { x: 0, y: 0, width: 390, height: 664 }, spin: 72 },
+  {
+    name: "portrait",
+    safe: { x: 0, y: 0, width: 390, height: 664 },
+    spin: 72,
+    arrow: 48,
+    gap: 6,
+    widths: [116, 60, 60],
+  },
 ] as const)(
   "fits $name controls with wide, narrow and zero free width at the bottom",
-  async ({ name, safe, spin }) => {
+  async ({
+    name,
+    safe,
+    spin,
+    arrow,
+    gap,
+    widths: [balanceWidth, betWidth, winWidth],
+  }) => {
     const pocket = BuiltScene.parse(
       JSON.parse(
         await readFile(
@@ -845,8 +1148,6 @@ it.each([
         [
           {
             id: "side",
-            picture: "side.png",
-            stands: "in front",
             x: 0,
             y: safe.height - 75,
             width,
@@ -862,28 +1163,28 @@ it.each([
       const go = controls["spin-button"]!;
       const win = controls["win-readout"]!;
       expect(go.scaleX * 160).toBeCloseTo(spin);
-      expect(minus.scaleY * 72).toBeCloseTo(44);
-      expect(plus.scaleY * 72).toBeCloseTo(44);
-      expect(bet.scaleY * 24).toBe(12);
+      expect(minus.scaleY * 72).toBeCloseTo(arrow);
+      expect(plus.scaleY * 72).toBeCloseTo(arrow);
+      expect(bet.scaleY).toBe(0.5);
       for (const [left, right, halfWidths] of [
-        [balance, minus, 120 * balance.scaleX + 22],
-        [minus, bet, 22 + 120 * bet.scaleX],
-        [bet, plus, 120 * bet.scaleX + 22],
-        [plus, win, 22 + 120 * win.scaleX],
+        [balance, minus, (balanceWidth + arrow) / 2],
+        [minus, bet, (betWidth + arrow) / 2],
+        [bet, plus, (betWidth + arrow) / 2],
+        [plus, win, (winWidth + arrow) / 2],
       ] as const) {
-        expect(right.position.x - left.position.x - halfWidths).toBeCloseTo(6);
+        expect(right.position.x - left.position.x - halfWidths).toBeCloseTo(
+          gap,
+        );
       }
-      expect(balance.position.x - 120 * balance.scaleX).toBeGreaterThanOrEqual(
-        0,
-      );
+      expect(balance.position.x - balanceWidth / 2).toBeGreaterThanOrEqual(0);
       expect(go.position.x + spin / 2).toBeLessThanOrEqual(safe.width);
       expect(go.position.y + spin / 2).toBeCloseTo(safe.height);
-      expect(bet.position.y - 58 * bet.scaleY).toBeGreaterThanOrEqual(220);
+      expect(bet.position.y - 20).toBeGreaterThanOrEqual(220);
       if (name === "portrait")
         expect(go.position.x).toBeCloseTo(
-          (safe.width + (width === 25 ? 25 : 0)) / 2,
+          (safe.width + (width === 25 ? 31 : 0)) / 2,
         );
-      else expect(go.position.x).toBeCloseTo(559 + (width === 25 ? 12.5 : 0));
+      else expect(go.position.x).toBeCloseTo(465 + (width === 25 ? 15.5 : 0));
     }
   },
 );
@@ -1018,7 +1319,7 @@ it("protects Sample Six library files and rejects invented ownership in every ta
       '{"files":["game.json","made.json","math/keep"]}',
     );
     await expect(replaceTarget(target, target, stage)).rejects.toThrow(
-      "Sample Six made.json names a file outside its generated output.",
+      "Sample Six made.json names a file outside its generated output: math/keep",
     );
     await rm(join(root, ".git"), { recursive: true });
     await mkdir(scratch);
@@ -1327,3 +1628,46 @@ function measureScene(
   }
   return undefined;
 }
+
+it("keeps no unused picture variants from Pocket Lines and matches its own scene revision", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "make-game-variants-"));
+  try {
+    const list = await pictures(folder);
+    await writeFile(join(folder, "pictures.json"), JSON.stringify(list));
+    const out = join(folder, "out");
+    await makeGame(folder, out);
+    const scene = JSON.parse(
+      await readFile(join(out, "scene", "scene.json"), "utf8"),
+    ) as BuiltScene;
+    const game = JSON.parse(await readFile(join(out, "game.json"), "utf8")) as {
+      scenes: Record<string, { revision: string }>;
+    };
+    const usedVariants = new Set<string>();
+    for (const el of scene.hierarchy.elements) {
+      if ("variantId" in el && el.variantId) usedVariants.add(el.variantId);
+    }
+    for (const sym of scene.symbols ?? []) {
+      usedVariants.add(sym.variantId);
+      if (sym.shadow) usedVariants.add(sym.shadow.variantId);
+    }
+    for (const pic of Object.values(scene.layouts.portrait?.pictures ?? {})) {
+      usedVariants.add(pic);
+    }
+    for (const look of scene.looks ?? []) {
+      for (const pic of Object.values(look.pictures ?? {})) {
+        usedVariants.add(pic);
+      }
+      for (const pic of Object.values(look.portraitPictures ?? {})) {
+        usedVariants.add(pic);
+      }
+      for (const sym of look.symbols ?? []) {
+        if (sym.variantId) usedVariants.add(sym.variantId);
+        if (sym.shadowVariantId) usedVariants.add(sym.shadowVariantId);
+      }
+    }
+    expect(scene.variants.every((v) => usedVariants.has(v.id))).toBe(true);
+    expect(game.scenes[scene.sceneId]?.revision).toBe(scene.revisionId);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});

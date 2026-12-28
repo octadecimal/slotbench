@@ -13,7 +13,15 @@ export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
   const layouts = scenes.flatMap((scene) =>
     scene.portrait ? [scene, scene.portrait] : [scene],
   );
-  const images = layouts.flatMap(({ elements }) => elements.flatMap(imagesIn));
+  const images = [
+    ...layouts.flatMap(({ elements }) => elements.flatMap(imagesIn)),
+    ...scenes.flatMap(({ symbols }) =>
+      [...symbols.values()].flatMap(({ symbol, shadow }) => [
+        symbol,
+        ...(shadow ? [shadow] : []),
+      ]),
+    ),
+  ];
   // Several images may be one file.
   const decoded = new Map<Uint8Array, Texture>();
   const reelMasks = new Map<string, Texture>();

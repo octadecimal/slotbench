@@ -2,6 +2,8 @@
 
 The JSON Schema files here are written from the Zod schemas in `src/contract`, `src/document` and, for the asset manifest, `src/systems/frontend/assets`. Another language can check the same documents with these files, the rules below and the samples.
 
+The [Label sample](samples/valid/frontend/modules/label.json) has optional settings for the word and its value. Set `size` in scene pixels and `color` as a six-digit hex color. Zero size and an empty color use the Label's original styles.
+
 | Schema                       | Describes                             |
 | ---------------------------- | ------------------------------------- |
 | [module](module.schema.json) | A module's `descriptor.json`          |
@@ -67,7 +69,7 @@ These need the math facts, and the scenes with their grid. They are the game che
 
 What the game check finds by these is a warning.
 
-54. A look comes from the scene, and not from code.
+54. A look comes from the scene, and not from code. An entry of `drawnByCode` with `forEachSymbol` naming an element reference warns once for each symbol of the math without a picture in that reference's scene, and is silent when none is missing.
 55. An answer to the round does not read a field that keeps what an event carried. A jump to a step of the round has no such event.
 56. The branches of a `first-of` set the same fields to the same values, or none. A jump takes the first branch.
 57. What runs at the same time does not set the same field, or read what the other sets. This covers the branches of a `together`, the answers to one event in one phase, the answers to one trigger of a group in one phase, and a group's trigger that nothing waits for.

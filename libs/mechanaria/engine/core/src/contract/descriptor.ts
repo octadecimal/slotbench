@@ -155,6 +155,13 @@ export const moduleDescriptorSchema = z
             .string()
             .min(1)
             .describe("The Scenaria addition that ends it."),
+          forEachSymbol: z
+            .string()
+            .min(1)
+            .optional()
+            .describe(
+              "Element reference whose scene is checked for each symbol of the math.",
+            ),
         }),
       )
       .default([]),

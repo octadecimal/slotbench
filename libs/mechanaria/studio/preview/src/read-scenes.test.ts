@@ -63,6 +63,7 @@ it("gives a scene as plain data, by the id that the game uses", () => {
       id: "table",
       revision: "r7",
       grid: { columns: 4, rows: 2 },
+      symbols: [],
       elements: [
         {
           id: "middle",

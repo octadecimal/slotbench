@@ -74,6 +74,15 @@ function open(
     reported,
     snap: () => graph.snap(),
     turn: stage.turn.bind(stage),
+    looks: () =>
+      ["over", "plate"].map((element) => {
+        const [text] = stage.attached(
+          stage.system.element({ scene: "table", element }),
+        );
+        return text && "look" in text
+          ? { size: text.look.size, color: text.look.color }
+          : undefined;
+      }),
     /** Where the value has to fit, from the middle of its plate. */
     room: () => {
       const plate = stage.system.element({ scene: "table", element: "plate" });
@@ -109,6 +118,14 @@ it("equals its sample", () => {
 });
 
 describe("words and money", () => {
+  it("uses the configured size and color for both lines", () => {
+    const look = { size: 36, color: "#ffeebb" };
+    expect(open({ ...balance, ...look }).looks()).toEqual([look, look]);
+    expect(open(balance).looks()).toEqual([
+      { size: 24, color: "#a9c6c0" },
+      { size: 34, color: "#ffffff" },
+    ]);
+  });
   it.each([
     ["en", "USD", ["Balance", "$1,234.56"]],
     ["en", "EUR", ["Balance", "€1,234.56"]],

@@ -10,6 +10,7 @@ node apps/mechanaria/client/make-game/make-game.ts <pictures-folder> <game-folde
 
 The maker checks the opening against the frame, fits the reels and controls in
 both layouts, and writes the scene, game document, assets and Sample Six math.
+It runs the client's game check on the staged folder before replacing the target.
 Use an empty folder outside Git. Rerunning the command replaces the output
 listed in that folder's `made.json`. The Sample Six folder in this checkout is
 the one in-repository destination. Its existing math and library files stay in
@@ -27,7 +28,9 @@ node apps/mechanaria/client/make-game/capture.ts libs/mechanaria/games/sample-si
 
 The [Sample Six picture list](../../../../libs/mechanaria/games/sample-six/pictures/pictures.json) is a complete working example.
 
-If a run leaves a lock, remove it only after confirming the maker has stopped. If restoration fails, the error names the backup folder.
+If a run leaves a lock, remove it only after confirming the maker has stopped.
+After a crash the old game can be in the hidden `.make-game-…/old` folder next
+to the destination. A failed restoration reports the backup path.
 
 ## Fields
 

@@ -255,7 +255,7 @@ test("each populated rail panel scrolls inside the approved frame", async ({
     await expect(tab).toHaveCSS("gap", "6px");
     await expect(tab).toHaveCSS("white-space", "nowrap");
     const chip = page.getByRole("button", {
-      name: "Scenes rev 1",
+      name: "Scenes rev 2",
       exact: true,
     });
     await expect(chip).toHaveCSS("height", "26px");

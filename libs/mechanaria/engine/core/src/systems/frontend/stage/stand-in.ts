@@ -7,6 +7,7 @@ import type {
   Shape,
   StageElement,
   StagePart,
+  SymbolNode,
   TextLook,
   TextNode,
 } from "./contract.ts";
@@ -27,13 +28,19 @@ export interface StandInScene {
     readonly opening: Box;
     readonly columns: number;
     readonly rows: number;
+    readonly symbols?: readonly string[];
+    readonly rest?: readonly (readonly string[])[];
   };
 }
 
-/** A text node or a drawing node, as it is now. */
+/** A text node, a drawing node, or a symbol node, as it is now. */
 export type Attached =
   | { readonly look: TextLook; readonly text: string }
-  | { readonly shapes: readonly Shape[] };
+  | { readonly shapes: readonly Shape[] }
+  | {
+      readonly center: { readonly x: number; readonly y: number };
+      readonly symbol: string | undefined;
+    };
 
 /** A stage for tests, which draws nothing and remembers everything. */
 export interface StandInStage extends StageRun {
@@ -118,11 +125,17 @@ class RecordedPart implements StagePart {
   visibleAtRest: boolean;
   #visibility: "trigger" | "module" | undefined;
   readonly #listeners = new Set<() => void>();
+  readonly #symbols: ReadonlySet<string>;
   pose: Pose;
 
-  constructor(rest: Box, visible = true) {
+  constructor(
+    rest: Box,
+    visible = true,
+    symbols: ReadonlySet<string> = new Set(),
+  ) {
     this.rest = rest;
     this.visibleAtRest = visible;
+    this.#symbols = symbols;
     this.pose = { x: 0, y: 0, opacity: 1, visible };
   }
   move(x: number, y: number) {
@@ -163,7 +176,22 @@ class RecordedPart implements StagePart {
     const { set, remove } = this.#attach("drawing", { shapes: [] });
     return { draw: (shapes) => set({ shapes }), remove };
   }
-  #attach(what: "text" | "drawing", start: Attached) {
+  attachSymbol(center: { readonly x: number; readonly y: number }): SymbolNode {
+    const { set, remove } = this.#attach("symbol", {
+      center,
+      symbol: undefined,
+    });
+    return {
+      show: (symbol) => {
+        if (symbol !== undefined && !this.#symbols.has(symbol)) {
+          throw new Error(`The scene has no picture for symbol "${symbol}".`);
+        }
+        set({ center, symbol });
+      },
+      remove,
+    };
+  }
+  #attach(what: "text" | "drawing" | "symbol", start: Attached) {
     const node = {};
     this.attached.set(node, start);
     return {
@@ -187,12 +215,14 @@ class RecordedElement extends RecordedPart implements StageElement {
     reels: StandInScene["reels"],
   ) {
     const { rest, grid, visible } = measure(element, reels);
-    super(rest, visible);
+    super(rest, visible, grid.symbols);
     this.#name = name;
     this.grid = grid;
     this.#reels =
       reels?.element === name
-        ? reelBoxes(this.grid).map((box) => new RecordedPart(box))
+        ? reelBoxes(this.grid).map(
+            (box) => new RecordedPart(box, true, grid.symbols),
+          )
         : [];
   }
   place({ rest, grid, visible }: ReturnType<typeof measure>) {
@@ -225,10 +255,12 @@ function measure(
   { x, y, width, height, visible = true }: StandInElement,
   reels: StandInScene["reels"],
 ) {
-  const { opening, columns, rows } = reels ?? {
+  const { opening, columns, rows, symbols, rest } = reels ?? {
     opening: { x: 0, y: 0, width: 0, height: 0 },
     columns: 0,
     rows: 0,
+    symbols: undefined,
+    rest: undefined,
   };
   return {
     visible,
@@ -241,6 +273,8 @@ function measure(
       },
       columns,
       rows,
+      new Set(symbols),
+      rest,
     ),
   };
 }

@@ -68,6 +68,7 @@ export const pocketScenes: Readonly<Record<string, StudioScene>> = {
     id: "pocket-table",
     revision: "1",
     grid: { columns: 5, rows: 3 },
+    symbols: [],
     elements: [...new Set(elements)].map((id) => ({
       id,
       name: id,

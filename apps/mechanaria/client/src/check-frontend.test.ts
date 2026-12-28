@@ -9,11 +9,11 @@ const errorsOf = (change: Partial<Game>) =>
     ({ at }) => at,
   );
 
-it("passes the finished game, with only the three known warnings", () => {
+it("passes the finished game, with only the two known warnings", () => {
   const { errors, warnings } = checkFrontend({ game, facts, scene });
   expect(errors).toEqual([]);
-  // The symbols, the words and the outlines, which Scenaria cannot draw yet.
-  expect(warnings.map(({ rule }) => rule)).toEqual([54, 54, 54]);
+  // The words and the outlines, which Scenaria cannot draw yet.
+  expect(warnings.map(({ rule }) => rule)).toEqual([54, 54]);
 });
 
 it("refuses the game with other math, another scene or an event without an answer", () => {
@@ -21,7 +21,7 @@ it("refuses the game with other math, another scene or an event without an answe
     "math/identity",
   ]);
   expect(
-    errorsOf({ scenes: { "pocket-table": { revision: "2", plays: [] } } }),
+    errorsOf({ scenes: { "pocket-table": { revision: "3", plays: [] } } }),
   ).toEqual(["scenes/pocket-table/revision"]);
   const { drawn, ...others } = game.frontend.orchestrations;
   expect(drawn).toBeDefined();

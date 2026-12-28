@@ -28,6 +28,7 @@ describe("the demo", () => {
     expect(errors).toEqual([]);
     expect(places(warnings)).toEqual([
       "54 at frontend/children/reelSet",
+      "54 at frontend/children/reelSet",
       "54 at frontend/children/winPresentation",
       "54 at frontend/children/winPresentation",
     ]);
@@ -321,5 +322,97 @@ describe("the mode map", () => {
   it("is plain data", () => {
     const map = modeMap(demo, world, math);
     expect(JSON.parse(JSON.stringify(map))).toEqual(map);
+  });
+});
+
+describe("symbol pictures in rule 54", () => {
+  const pocket = scenes["pocket-table"]!;
+  const symbolWarnings = (
+    override: Record<string, (typeof scenes)[string]>,
+  ): readonly Problem[] =>
+    check({ scenes: { ...scenes, ...override } }).warnings.filter(
+      ({ rule, at }) => rule === 54 && at === "frontend/children/reelSet",
+    );
+
+  it("is silent when every symbol of the math has a picture, ignoring extra ids", () => {
+    expect(
+      symbolWarnings({
+        "pocket-table": { ...pocket, symbols: ["cherry", "lemon", "wild"] },
+      }),
+    ).toEqual([]);
+  });
+
+  it("warns once for each missing math symbol, naming the symbol and scene", () => {
+    const oneMissing = symbolWarnings({
+      "pocket-table": { ...pocket, symbols: ["cherry"] },
+    });
+    expect(oneMissing).toHaveLength(1);
+    expect(oneMissing[0]?.message).toContain('"lemon"');
+    expect(oneMissing[0]?.message).toContain('"pocket-table"');
+
+    const allMissing = symbolWarnings({
+      "pocket-table": { ...pocket, symbols: [] },
+    });
+    expect(allMissing).toHaveLength(2);
+    expect(allMissing.map(({ message }) => message).join()).toContain(
+      '"cherry"',
+    );
+    expect(allMissing.map(({ message }) => message).join()).toContain(
+      '"lemon"',
+    );
+  });
+
+  it("checks the module's own scene even when another scene has the pictures", () => {
+    const warnings = symbolWarnings({
+      "pocket-table": { ...pocket, symbols: [] },
+      other: { ...pocket, symbols: ["cherry", "lemon"] },
+    });
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]?.message).toContain('"pocket-table"');
+  });
+
+  it("warns for each scene missing a symbol when two scenes are used", () => {
+    const reelSet = demo.frontend.children["reelSet"];
+    if (!reelSet || !("references" in reelSet))
+      throw new Error("reelSet missing");
+    const otherGame: Game = {
+      ...demo,
+      scenes: { ...demo.scenes, other: { revision: "1", plays: [] } },
+      frontend: {
+        ...demo.frontend,
+        children: {
+          ...demo.frontend.children,
+          otherReelSet: {
+            ...reelSet,
+            references: Object.fromEntries(
+              Object.entries(reelSet.references).map(([k, v]) => [
+                k,
+                "scene" in v && v.scene === "pocket-table"
+                  ? { ...v, scene: "other" }
+                  : v,
+              ]),
+            ),
+          },
+        },
+      },
+    };
+    const warnings = gameCheck({
+      game: otherGame,
+      side: "frontend",
+      world,
+      math,
+      scenes: {
+        "pocket-table": { ...pocket, symbols: ["cherry", "lemon"] },
+        other: { ...pocket, symbols: ["cherry"] },
+      },
+    }).warnings.filter(
+      ({ rule, at }) => rule === 54 && at === "frontend/children/otherReelSet",
+    );
+    expect(warnings.map(({ at, message }) => [at, message])).toEqual([
+      [
+        "frontend/children/otherReelSet",
+        expect.stringContaining('Symbol "lemon" in scene "other"'),
+      ],
+    ]);
   });
 });

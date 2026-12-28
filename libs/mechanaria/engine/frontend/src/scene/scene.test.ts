@@ -525,7 +525,10 @@ it("finds the same cells with small symbols and large shadows as with none", () 
 
   const baseBoxes = restBoxes(readScene(base));
   const smallBoxes = restBoxes(readScene(small));
-  expect(smallBoxes.get("reels")).toEqual(baseBoxes.get("reels"));
+  expect(smallBoxes.get("reels")?.own).toEqual(baseBoxes.get("reels")?.own);
+  expect(smallBoxes.get("reels")?.grid.cells).toEqual(
+    baseBoxes.get("reels")?.grid.cells,
+  );
   expect(readScene(small).smooth).toBe(true);
   expect(readScene(base).smooth).toBe(false);
 });
@@ -558,11 +561,84 @@ it("computes exact cells when reels are rotated by 30 degrees inside a moved and
 
   const baseReels = restBoxes(readScene(base)).get("reels")!;
   const smallReels = restBoxes(readScene(small)).get("reels")!;
-  expect(smallReels).toEqual(baseReels);
+  expect(smallReels.own).toEqual(baseReels.own);
+  expect(smallReels.grid.cells).toEqual(baseReels.grid.cells);
   // In reels' own coordinates, cell (0,0) is always the unrotated grid cell at (50 - 20, 20 - 10) = (30, 10) with size 30x30
   expect(smallReels.grid.cells[0]![0]).toEqual(
     close({ x: 30, y: 10, width: 30, height: 30 }),
   );
+});
+
+it("reads listed symbols including unplaced ones, dotted ids, and non-square pictures with shadows", () => {
+  const doc = document() as ReturnType<typeof document> & {
+    grid: { symbolScale?: number; symbols: string[] };
+    symbols?: unknown[];
+  };
+  // Opening is 90 x 60, 3 columns x 2 rows -> cell is 30 x 30.
+  doc.grid.symbolScale = 0.8;
+  // Non-square symbol: 40 x 80, pivot (10, 20).
+  // fit = min(30 / 40, 30 / 80) = 0.375.
+  // With symbolScale 0.8 and sym.scale 0.5: scale = 0.375 * 0.8 * 0.5 = 0.15.
+  // From cell center: tx = -10 * 0.15 = -1.5, ty = -20 * 0.15 = -3.
+  // Shadow: 120 x 60, pivot (50, 10), same scale 0.15:
+  // tx = -50 * 0.15 = -7.5, ty = -10 * 0.15 = -1.5.
+  doc.variants.push(
+    variant("wild-v", 40, 80, { assetId: "wild", pivot: { x: 10, y: 20 } }),
+    variant("wild-sh-v", 120, 60, {
+      assetId: "wild-sh",
+      pivot: { x: 50, y: 10 },
+    }),
+    variant("bonus-v", 60, 60, { assetId: "bonus", pivot: { x: 30, y: 30 } }),
+  );
+  doc.symbols = [
+    {
+      id: "wild.2x",
+      name: "Wild",
+      assetId: "wild",
+      variantId: "wild-v",
+      shadow: { assetId: "wild-sh", variantId: "wild-sh-v" },
+      scale: 0.5,
+    },
+    {
+      id: "bonus",
+      name: "Bonus",
+      assetId: "bonus",
+      variantId: "bonus-v",
+    },
+  ];
+  // Grid mixes a pictured symbol ("wild.2x") with an unpictured built-in ("sun"),
+  // while "bonus" is listed in symbols but absent from the grid at rest.
+  doc.grid.symbols = ["wild.2x", "sun", "wild.2x", "sun", "wild.2x", "sun"];
+
+  const scene = readScene(doc);
+  expect([...scene.symbols.keys()]).toEqual(["wild.2x", "bonus"]);
+  expect(scene.grid.rest).toEqual([
+    ["wild.2x", "sun"],
+    ["sun", "wild.2x"],
+    ["wild.2x", "sun"],
+  ]);
+
+  const wild = scene.symbols.get("wild.2x")!;
+  expect(wild.symbol).toEqual({
+    id: "wild-v",
+    width: 40,
+    height: 80,
+    tint: "#ffffff",
+    transform: close({ a: 0.15, b: 0, c: 0, d: 0.15, tx: -1.5, ty: -3 }),
+  });
+  expect(wild.shadow).toEqual({
+    id: "wild-sh-v",
+    width: 120,
+    height: 60,
+    tint: "#ffffff",
+    transform: close({ a: 0.15, b: 0, c: 0, d: 0.15, tx: -7.5, ty: -1.5 }),
+  });
+  const bonus = scene.symbols.get("bonus")!;
+  // fit = 30 / 60 = 0.5, * symbolScale 0.8 = 0.4; tx = -30 * 0.4 = -12.
+  expect(bonus.symbol.transform).toEqual(
+    close({ a: 0.4, b: 0, c: 0, d: 0.4, tx: -12, ty: -12 }),
+  );
+  expect(bonus.shadow).toBeUndefined();
 });
 
 it("refuses both forms of scene light by name until Mechanaria draws them", () => {
