@@ -889,6 +889,7 @@ async function writeGame(
     },
     frontend: {
       ...pocketGame.frontend,
+      fields: { "specialWin.pending": { type: "boolean", start: false } },
       children: {
         ...pocketGame.frontend.children,
         hud: { ...hud, references: hudReferences },
@@ -931,6 +932,11 @@ async function writeGame(
                       then: [
                         call("show", feature),
                         {
+                          block: "set",
+                          field: "specialWin.pending",
+                          to: { value: true },
+                        },
+                        {
                           block: "call",
                           target: "audio",
                           trigger: "play",
@@ -941,6 +947,28 @@ async function writeGame(
                     },
                   ],
                 },
+              ],
+            },
+          ],
+        },
+        holdFeature: {
+          title: "Keep the announcement during the award",
+          on: { round: "award-applied" },
+          do: [
+            {
+              block: "if",
+              condition: {
+                left: { from: "specialWin.pending" },
+                is: "equal",
+                right: { value: true },
+              },
+              then: [
+                {
+                  block: "set",
+                  field: "specialWin.pending",
+                  to: { value: false },
+                },
+                { block: "wait-for-time", ms: 2500 },
               ],
             },
           ],

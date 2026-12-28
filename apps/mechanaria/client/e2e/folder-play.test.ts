@@ -214,10 +214,13 @@ for (const upright of [false, true]) {
         await response;
         await expect(up).toBeDisabled();
       };
-      const finish = async () => {
-        await page.clock.runFor(16_000);
-        await expect(up).toBeEnabled();
-        expect(await hasPlate()).toBe(false);
+      const finishAt = async (started: number) => {
+        for (let i = 0; i < 160; i++) {
+          if (await up.isEnabled())
+            return (await page.evaluate(() => Date.now())) - started;
+          await page.clock.runFor(50);
+        }
+        throw new Error("The round never reached idle.");
       };
       const soundCount = async (sound: string) =>
         (await soundsInOrder(page)).filter((id) => id === sound).length;
@@ -227,12 +230,19 @@ for (const upright of [false, true]) {
         expect(await soundCount(sound), sound).toBe(count);
       };
       expect(await hasPlate()).toBe(false);
+      const lossStarted = await page.evaluate(() => Date.now());
       await startRound();
-      await finish();
+      const lossAt = await finishAt(lossStarted);
+      expect(lossAt).toBeGreaterThanOrEqual(1100);
+      expect(lossAt).toBeLessThanOrEqual(1200);
+      expect(await hasPlate()).toBe(false);
+      const lineStarted = await page.evaluate(() => Date.now());
       await startRound();
       await advanceUntil("line-win", 1);
       expect(await hasPlate("line.png")).toBe(false);
-      await finish();
+      const lineAt = await finishAt(lineStarted);
+      expect(lineAt).toBeGreaterThanOrEqual(2900);
+      expect(lineAt).toBeLessThanOrEqual(3050);
       expect(await soundCount("620 ms")).toBe(0);
 
       await startRound();
@@ -240,7 +250,11 @@ for (const upright of [false, true]) {
       expect(await hasPlate("feature.png")).toBe(true);
       await page.setViewportSize(upright ? wide : tall);
       expect(await hasPlate("turned.png")).toBe(true);
-      await finish();
+      await page.clock.runFor(2500);
+      expect(await hasPlate()).toBe(true);
+      await page.clock.runFor(800);
+      await expect(up).toBeEnabled();
+      expect(await hasPlate()).toBe(false);
       await page.setViewportSize(start);
 
       await startRound();

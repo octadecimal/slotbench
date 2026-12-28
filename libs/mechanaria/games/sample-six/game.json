@@ -260,6 +260,11 @@
                         }
                       },
                       {
+                        "block": "set",
+                        "field": "specialWin.pending",
+                        "to": { "value": true }
+                      },
+                      {
                         "block": "call",
                         "target": "audio",
                         "trigger": "play",
@@ -270,6 +275,28 @@
                   }
                 ]
               }
+            ]
+          }
+        ]
+      },
+      "holdFeature": {
+        "title": "Keep the announcement during the award",
+        "on": { "round": "award-applied" },
+        "do": [
+          {
+            "block": "if",
+            "condition": {
+              "left": { "from": "specialWin.pending" },
+              "is": "equal",
+              "right": { "value": true }
+            },
+            "then": [
+              {
+                "block": "set",
+                "field": "specialWin.pending",
+                "to": { "value": false }
+              },
+              { "block": "wait-for-time", "ms": 2500 }
             ]
           }
         ]
@@ -291,7 +318,8 @@
           }
         ]
       }
-    }
+    },
+    "fields": { "specialWin.pending": { "type": "boolean", "start": false } }
   },
   "backend": {
     "children": {
