@@ -1260,13 +1260,15 @@ void test('today concept jobs are still stored and retried up to 3 attempts on r
   assert.equal(db.read(tx => readJob(tx, projectId, job.id)).state, 'completed');
 });
 
-void test('GamePlan with artStyle, colors, and conceptSymbols stores, backs up, and restores with wholeGame off', async t => {
+void test('GamePlan with art fields, reel columns, and verbatim idea backs up and restores with wholeGame off', async t => {
   const { dir, db, artRoot, ownerId, projectId, sceneId } = setupDb(t);
   const fullPlan = GamePlan.parse({
     ...samplePlan,
     artStyle: 'Crisp storybook watercolor',
     colors: 'Midnight teal and copper',
     conceptSymbols: ['sym.lotus', 'sym_koi'],
+    windows: 'columns',
+    idea: '  Lotus et koi\nau crépuscule  ',
   });
   const worker = creativeWorker(db, artRoot, { wholeGame: true });
   const provider = fakeProvider(async (_input, i) => pngWithWorkflowChunk(64, 64, [i * 30, 110, 180, 255], 'wf'));

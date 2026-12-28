@@ -45,6 +45,28 @@
 .finale figcaption { margin-top: 14px; text-align: center; font-size: 17px; color: var(--soft); }
 .post .about { margin-top: 34px; padding-top: 20px; border-top: 1px solid var(--line); font-size: 16px; color: var(--faint); }
 
+.play { margin: 30px 0 40px; }
+.stage { position: relative; aspect-ratio: 1152 / 672; overflow: hidden; border-radius: 18px; background: radial-gradient(80% 80% at 50% 45%, #2c2c38, #131319); touch-action: pan-y pinch-zoom; user-select: none; -webkit-user-select: none; }
+.stage > img { display: block; width: 100%; height: auto; }
+.stage.ready > img { opacity: 0; }
+.world, .piece, .reelstrip, .zone { position: absolute; }
+.world { transform-style: preserve-3d; }
+.stage:not(.ready) .world { visibility: hidden; }
+.piece { background-size: 100% 100%; background-repeat: no-repeat; will-change: transform; pointer-events: none; }
+.reelstrip { overflow: hidden; pointer-events: none; will-change: transform; }
+.reelstrip::before { content: ''; position: absolute; inset: 0 2%; border: 1px solid rgb(255 214 150 / .3); border-radius: 12px; background: linear-gradient(#131b26, #3a332f 50%, #131b26); opacity: var(--bare, 0); }
+.reelstrip > div { position: absolute; inset: 0 0 auto; height: 320%; will-change: transform; }
+.reelstrip i { display: block; height: 6.25%; background-size: 600% 100%; }
+.zone { padding: 0; border: 0; background: none; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.hold { position: absolute; right: 12px; bottom: 12px; z-index: 2; width: 40px; height: 40px; border: 0; border-radius: 50%; background: rgb(12 12 16 / .55); cursor: pointer; opacity: .75; }
+.hold:hover, .hold:focus-visible { opacity: 1; }
+.hold::before { content: ''; position: absolute; inset: 13px 12px 13px 15px; background: var(--cream); clip-path: polygon(0 0, 100% 50%, 0 100%); }
+.hold.on::before { inset: 13px 14px; clip-path: polygon(0 0, 35% 0, 35% 100%, 0 100%, 0 0, 65% 0, 100% 0, 100% 100%, 65% 100%, 65% 0); }
+.play figcaption { margin: 14px auto 0; width: min(680px, 100%); font-size: 16px; line-height: 1.45; text-align: center; color: var(--soft); text-wrap: balance; }
+.play .touch { display: none; }
+@media (hover: none) { .play .mouse { display: none; } .play .touch { display: inline; } }
+@media (max-width: 699.98px) { .hold { right: 4px; bottom: 4px; scale: .7; } }
+
 /* Breeding article */
 .entry + .entry { margin-top: 20px; }
 .shots.mid { max-width: 680px; margin-inline: auto; }

@@ -125,7 +125,7 @@ function home() {
   <section id="suite">
     <div class="wrap">
       <p class="kicker">On the bench</p>
-      <h2>Three applications. One engine. One game.</h2>
+      <h2>Four applications. One engine. One game.</h2>
       <p class="sub">Each does one part of the job and hands its work to the next.</p>
       <div class="cards">
         ${products.map(card).join("\n        ")}
@@ -194,7 +194,7 @@ function productPage(product: Product, index: number) {
     <div class="who"><img class="mark" src="/assets/${mark}" alt=""><div><span class="tagc">${tag}</span><h1>${name}</h1></div></div>
     ${status(product)}
     <p class="line">${escapeHtml(description)}</p>
-    <div class="do"><a class="btn go" href="#access">${signin ? "Ask for a place" : "Tell me when it opens"}</a>${signin ? `<a class="quiet" href="${signin}">Sign in <span aria-hidden="true">→</span></a>` : ""}</div>
+    <div class="do"><a class="btn go" href="#access">${signin ? "Ask for a place" : "Tell me when it opens"}</a>${signin ? `<a class="quiet" href="${signin}" target="_blank" rel="noopener">Sign in <span aria-hidden="true">→</span></a>` : ""}</div>
   </div>
   <section class="player col" id="player" aria-label="${name} in ${slides.length} short clips" data-slides="${escapeHtml(JSON.stringify(slides))}">
     <div class="phead"><span class="n">01 · ${escapeHtml(tab)}</span><span class="chip">${escapeHtml(chip)}</span></div>
@@ -297,7 +297,7 @@ ${post || blogIndex ? '<link rel="stylesheet" href="/blog.css">\n' : ""}<script 
         <summary>Sign in</summary>
         <ul>
           ${products.map(({ signin, mark, name }) => signin
-            ? `<li><a href="${signin}"><img src="/assets/${mark}" alt=""><span>${name}</span></a></li>`
+            ? `<li><a href="${signin}" target="_blank" rel="noopener"><img src="/assets/${mark}" alt=""><span>${name}</span></a></li>`
             : `<li class="shut"><img src="/assets/${mark}" alt=""><span>${name}<small>Not open yet</small></span></li>`).join("\n          ")}
         </ul>
       </details>
@@ -308,9 +308,9 @@ ${post || blogIndex ? '<link rel="stylesheet" href="/blog.css">\n' : ""}<script 
 ${main}
 <footer>
   <div class="wrap">
-    <span>© 2026 Dylan Heyes</span>
+    <span class="copyright">© 2026 <a href="https://www.octadecimal.com" target="_blank" rel="noopener">Dylan Heyes</a></span>
     <span class="links">${product
-      ? `<a href="/">All of Slotbench</a>${product.signin ? `<a href="${product.signin}">Sign in to ${product.name}</a>` : ""}`
+      ? `<a href="/">All of Slotbench</a>${product.signin ? `<a href="${product.signin}" target="_blank" rel="noopener">Sign in to ${product.name}</a>` : ""}`
       : products.map(({ id, name }) => `<a href="/${id}">${name}</a>`).join("") + '<a href="/blog">Blog</a>'}<a href="${anchorPrefix}#access">Early access</a></span>
   </div>
 </footer>
