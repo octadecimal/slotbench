@@ -15,7 +15,7 @@ import { renderBuild } from '../worker/build-art.ts';
 import { checkStop, DependencyRecovery, digest, GuideStopped, json, list, readRecord, record, save, withGuideApp } from './scenaria-guide-local.ts';
 import { GuideFile, writeGuidePage } from './scenaria-guide-report.ts';
 
-const versions = ['v1', 'v3', 'v4'] as const;
+const versions = ['v1', 'v3', 'v4', 'v5'] as const;
 const methods = SplitMethod.options;
 const size = { width: conceptGuideSpec.width, height: conceptGuideSpec.height };
 const seed = z.int().min(0).max(0xffffffff);
@@ -27,20 +27,22 @@ const Manifest = z.strictObject({
 }).refine(({ games, splitSeeds }) => games.filter(g => g.pond).length === 1
   && new Set(games.map(g => g.id)).size === 4 && new Set(games.flatMap(g => g.seeds)).size === 12 && splitSeeds[0] !== splitSeeds[1]);
 const Selection = z.strictObject({
-  version: z.enum(['v3', 'v4']),
+  version: z.enum(['v3', 'v4', 'v5']),
   games: z.record(key, z.strictObject({ selected: seed.nullable(), rejected: z.array(z.strictObject({ seed, reason })) })),
   manual: z.record(z.string(), z.union([reason, z.object({ reason, stage: z.enum(['split', 'objects', 'reels', 'frame']) })])).default({}),
 });
 const model = (version: typeof versions[number]) => ({ id: 'flux-concept', version });
 
 export async function runGuide(raw: string, out: string, endpoint: string,
-  selectionInput?: unknown, options: { check?: boolean; stop?: (count: number) => void;
+  selectionInput?: unknown, options: { check?: boolean; extendV5?: boolean; stop?: (count: number) => void;
     recovery?: { requestId: string; attempt: number }; afterTurn?: () => void } = {}) {
   const manifest = Manifest.parse(JSON.parse(raw));
   const selection = selectionInput === undefined ? undefined : Selection.parse(selectionInput);
+  if (selection && options.extendV5) throw new Error('Extend the concept comparison before supplying a split selection');
   const games = manifest.games.filter(game => !game.pond);
   const concepts = manifest.games.flatMap(game => game.seeds.flatMap(seed => versions.map(version =>
     ({ id: [game.id, version, seed].join('-'), game: game.id, version, seed, text: game.text }))));
+  const baseline = concepts.filter(entry => entry.version !== 'v5');
   if (selection) {
     if (Object.keys(selection.games).length !== games.length) throw new Error('Select for each of the three nonpond games');
     for (const { id, seeds } of games) {
@@ -56,20 +58,34 @@ export async function runGuide(raw: string, out: string, endpoint: string,
   }
   if (options.check) {
     const provider = createComfyProvider(endpoint, { localConceptLayers: true });
-    const required = selection ? methods.flatMap(method => Object.values(splitWorkflows(method))) : versions.map(model);
+    const required = selection ? methods.flatMap(method => Object.values(splitWorkflows(method)))
+      : options.extendV5 ? [model('v5')] : versions.filter(version => version !== 'v5').map(model);
     const checks = await Promise.all([...new Map(required.map(w => [w.id + '/' + w.version, w])).values()]
       .map(async workflow => ({ workflow, ...await provider.dependencies(workflow) })));
     return { checks };
   }
 
-  await mkdir(out, { recursive: true });
   const identity = join(out, 'manifest.sha256');
   const files = await list(out);
+  if (options.extendV5 && (!files.includes('manifest.sha256') || !files.includes('scenaria.sqlite'))) {
+    throw new Error('Extend an existing completed comparison with its original manifest and database');
+  }
+  await mkdir(out, { recursive: true });
   if (files.length && !files.includes('manifest.sha256')) throw new Error('Use an empty directory for a new trial');
   await writeFile(identity, digest(raw), { flag: 'wx' }).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'EEXIST') throw error;
   });
   if (await readFile(identity, 'utf8') !== digest(raw)) throw new Error('The manifest changed since this run started');
+  const savedBaseline: z.infer<typeof ConceptResult>[] = [];
+  if (options.extendV5) {
+    for (const entry of baseline) {
+      const saved = await readConcept(out, entry);
+      if (!saved || saved.missing || saved.job.state !== 'completed' || !saved.picture || !saved.conceptId) {
+        throw new Error('Complete all 36 baseline concepts before extending: ' + entry.id);
+      }
+      savedBaseline.push(saved);
+    }
+  }
   const pins = new Map(concepts.map(entry => [entry.id, entry.seed]));
   const workflow = new Map(concepts.map(entry => [entry.id, model(entry.version)]));
   const stopped = await withGuideApp(out, endpoint, pins, workflow, async ({ db, store, request, run }) => {
@@ -85,20 +101,16 @@ export async function runGuide(raw: string, out: string, endpoint: string,
       return { internal, messages, recovered, priorBlockMessages, missing: internal?.blockedReason === 'missing_dependency' };
     }
     let count = 0;
-    const results = [];
-    for (const { text, ...entry } of concepts) {
+    const results = [...savedBaseline];
+    const round = options.extendV5 ? concepts.filter(entry => entry.version === 'v5')
+      : selection?.version === 'v5' ? concepts : baseline;
+    for (const { text, ...entry } of round) {
       checkStop(out);
       const { id } = entry;
       const folder = join(out, id);
       await mkdir(folder, { recursive: true });
-      const prior = await readRecord(join(folder, 'result.json'), ConceptResult);
+      const prior = await readConcept(out, entry);
       if (prior && !prior.missing) {
-        if (prior.id !== id || prior.version !== entry.version || prior.seed !== entry.seed || prior.game !== entry.game) {
-          throw new Error('Mismatched concept record for ' + id);
-        }
-        if (prior.picture && digest(await readFile(join(folder, prior.picture.file))) !== prior.picture.sha256) {
-          throw new Error('Concept checksum mismatch for ' + id);
-        }
         results.push(prior);
         continue;
       }
@@ -109,7 +121,7 @@ export async function runGuide(raw: string, out: string, endpoint: string,
       const project = '/projects/' + projectId;
       const job = await run(project, initial);
       const conceptId = ConceptState.parse((await request(project + '/concepts')).body).directions.find(d => d.jobId === job.id)?.plan.conceptId;
-      const picture = conceptId && await save(folder, 'concept.png', (await store.read(projectId, conceptId)).bytes);
+      const picture = conceptId ? await save(folder, 'concept.png', (await store.read(projectId, conceptId)).bytes) : undefined;
       if (conceptId) {
         const artwork = db.read(tx => getArtwork(tx, projectId, conceptId));
         if (artwork.settings.seed !== entry.seed || artwork.workflow.version !== entry.version) throw new Error('Concept evidence differs from request');
@@ -209,11 +221,25 @@ const ConceptResult = z.object({
   conceptId: z.uuid().optional(), picture: GuideFile.optional(), missing: z.boolean().optional(),
 });
 
+async function readConcept(out: string, entry: Pick<z.infer<typeof ConceptResult>, 'id' | 'game' | 'seed' | 'version'>) {
+  const folder = join(out, entry.id);
+  const prior = await readRecord(join(folder, 'result.json'), ConceptResult);
+  if (!prior) return;
+  if (prior.id !== entry.id || prior.version !== entry.version || prior.seed !== entry.seed || prior.game !== entry.game) {
+    throw new Error('Mismatched concept record for ' + entry.id);
+  }
+  if (prior.picture && digest(await readFile(join(folder, prior.picture.file))) !== prior.picture.sha256) {
+    throw new Error('Concept checksum mismatch for ' + entry.id);
+  }
+  return prior;
+}
+
 if (import.meta.main) {
-  const { values: { manifest, out, comfy, selection, 'check-only': check, 'retry-interrupted': retry } } = parseArgs({ options: {
+  const { values: { manifest, out, comfy, selection, 'check-only': check, 'retry-interrupted': retry, 'extend-v5': extendV5 } } = parseArgs({ options: {
     manifest: { type: 'string' }, out: { type: 'string' }, comfy: { type: 'string' }, selection: { type: 'string' },
     'check-only': { type: 'boolean' },
     'retry-interrupted': { type: 'string' },
+    'extend-v5': { type: 'boolean' },
   } });
   if (!manifest || (!out && !check) || !comfy || !/^http:\/\/127\.0\.0\.1:[0-9]+$/.test(comfy)) {
     throw new Error('Supply --manifest FILE --comfy http://127.0.0.1:PORT and either --out DIRECTORY or --check-only');
@@ -221,7 +247,7 @@ if (import.meta.main) {
   const confirmed = retry && /^([a-z0-9-]+):(\d+)$/.exec(retry);
   if (retry && (!confirmed || check)) throw new Error('Use --retry-interrupted REQUEST:ATTEMPT after verifying the previous dispatch');
   const { checks, stopped } = await runGuide(await readFile(manifest, 'utf8'), out ? resolve(out) : '', comfy,
-    selection ? await json(selection) : undefined, { check: check === true,
+    selection ? await json(selection) : undefined, { check: check === true, extendV5: extendV5 === true,
       ...(confirmed && { recovery: { requestId: confirmed[1]!, attempt: Number(confirmed[2]) } }) });
   if (checks) {
     console.log(JSON.stringify(checks, null, 2));

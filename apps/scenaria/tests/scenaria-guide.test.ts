@@ -147,6 +147,8 @@ void test('local API submits the fixed guide matrix once across restart, then ru
   await assert.rejects(runGuide(raw, out.path, host.origin), /concept dependency is missing.*amber-v3-1/);
   assert.match(await readFile(join(out.path, 'index.html'), 'utf8'), /controlnet-union/);
   assert.equal(host.state.graphs.length, 1);
+  await assert.rejects(runGuide(raw, out.path, host.origin, undefined, { extendV5: true }), /Complete all 36 baseline concepts/);
+  assert.equal(host.state.graphs.length, 1);
   inventory.controlnet = [controlNet];
   loseReply = true;
   await assert.rejects(runGuide(raw, out.path, host.origin), /recovery for amber-v3-1 at attempt 1/);
@@ -293,4 +295,22 @@ void test('local API submits the fixed guide matrix once across restart, then ru
     assert.ok(fallbacks > 0);
   }
   await assert.rejects(checkedPicture(join(out.path, 'amber-v3-2'), { file: 'concept.png', sha256: '0'.repeat(64) }), /Checksum mismatch/);
+  const prior = ['manifest.sha256', 'amber-v3-2/result.json', 'amber-v3-2/stage-00/evidence.json',
+    'amber-v3-2/stage-00/0.png', 'amber-v3-2/concept.png'];
+  const baseline = await Promise.all(prior.map(file => readFile(join(out.path, file))));
+  stopAfterPicture = after + 1;
+  assert.equal((await runGuide(raw, out.path, host.origin, undefined, { extendV5: true })).stopped, true);
+  assert.equal(host.state.graphs.length, after + 1);
+  await unlink(stopFile);
+  await runGuide(raw, out.path, host.origin, undefined, { extendV5: true });
+  await runGuide(raw, out.path, host.origin, undefined, { extendV5: true });
+  const added = host.state.graphs.slice(after);
+  assert.deepEqual(added.map(seedOf), games.flatMap(game => game.seeds));
+  assert.ok(added.every(isControlNet));
+  assert.deepEqual(await Promise.all(prior.map(file => readFile(join(out.path, file)))), baseline);
+  assert.match(await readFile(join(out.path, 'index.html'), 'utf8'), /<th>v1<\/th><th>v3<\/th><th>v4<\/th><th>v5<\/th>/);
+  const noEligible = Object.fromEntries(games.filter(game => !game.pond).map(game => [game.id,
+    { selected: null, rejected: game.seeds.map(seed => ({ seed, reason: 'Synthetic unselected concept' })) }]));
+  await runGuide(raw, out.path, host.origin, { version: 'v5', games: noEligible });
+  assert.equal(host.state.graphs.length, after + 12);
 });

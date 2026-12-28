@@ -78,15 +78,17 @@ export async function writeGuidePage(out: string) {
       ? detail(value.input.operation.kind + ' · seed ' + value.input.seed, figures(row.id + '/' + stage, [...value.upload ? [value.upload] : [], ...value.pictures]))
       : '<p>' + escape(stage) + ' evidence missing.</p>').join('');
   const games = [...new Set(concepts.map(row => row.game))];
+  const versions = concepts.some(row => row.version === 'v5') ? ['v1', 'v3', 'v4', 'v5'] : ['v1', 'v3', 'v4'];
   const conceptTables = games.map(game => {
     const own = concepts.filter(row => row.game === game);
-    return '<h2>' + escape(game) + '</h2><table><thead><tr><th>Seed</th><th>v1</th><th>v3</th><th>v4</th></tr></thead><tbody>'
+    return '<h2>' + escape(game) + '</h2><table><thead><tr><th>Seed</th>'
+      + versions.map(version => '<th>' + version + '</th>').join('') + '</tr></thead><tbody>'
       + [...new Set(own.map(row => row.seed))].map(seed => '<tr><th>' + seed + '</th>'
-        + ['v1', 'v3', 'v4'].map(version => '<td>' + own.filter(row => row.seed === seed && row.version === version).map(cell).join('') + '</td>').join('')
+        + versions.map(version => '<td>' + own.filter(row => row.seed === seed && row.version === version).map(cell).join('') + '</td>').join('')
         + '</tr>').join('') + '</tbody></table>';
   });
   const splitTables = [];
-  for (const version of ['v3', 'v4']) {
+  for (const version of ['v3', 'v4', 'v5']) {
     const selection = await optional(join(out, 'selection-' + version + '.json'), z.object({ games: Pick }));
     if (!selection) continue;
     const all = splits.filter(row => row.version === version);

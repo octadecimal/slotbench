@@ -138,11 +138,11 @@ export const conceptGuideSpec: ConceptGuideSpec = Object.freeze({
 });
 
 export function isGuidedConcept(workflow: Workflow) {
-  return workflow.id === latest.id && (workflow.version === 'v2' || workflow.version === 'v3' || workflow.version === 'v4');
+  return workflow.id === latest.id && ['v2', 'v3', 'v4', 'v5'].includes(workflow.version);
 }
 
 export function conceptGuideKind(workflow: Workflow): 'cells' | 'strips' {
-  return workflow.version === 'v3' || workflow.version === 'v4' ? 'strips' : 'cells';
+  return ['v3', 'v4', 'v5'].includes(workflow.version) ? 'strips' : 'cells';
 }
 
 export function conceptGuideSpecFor(workflow: Workflow): ConceptGuideSpec {
@@ -195,6 +195,12 @@ const conceptInstructionsByVersion = {
 } as const;
 
 export function conceptInstructions(workflow: Workflow) {
+  if (workflow.version === 'v5') {
+    return conceptInstructionsByVersion.v3.replace(
+      'The frame stands in the center with one side piece to its left and one to its right.',
+      'An ornate surround, richly carved from one solid material of the scene and with decorated corners, stands in the center with one side piece to its left and one to its right.',
+    );
+  }
   return workflow.version === 'v4'
     ? conceptInstructionsByVersion.v4
     : workflow.version === 'v3'

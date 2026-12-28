@@ -325,7 +325,7 @@ void test('local and hosted APIs default to v1, opt into v2 independently, prese
     writeFileSync(join(dir.path, 'dist', 'harness', 'assets', 'app-12345678.js'), '');
     writeFileSync(join(dir.path, 'dist', 'harness', 'index.html'), '<!doctype html><script type="module" src="/assets/app-12345678.js"></script>');
     const hDb = openDatabase(join(dir.path, 'api.sqlite'));
-    const localConceptWorkflow = () => ({ id: 'flux-concept', version: 'v3' });
+    const localConceptWorkflow = () => ({ id: 'flux-concept', version: 'v5' });
     await assert.rejects(createApi({ db: hDb, origin: 'https://www.scenaria.app', key: Buffer.alloc(32, 7),
       privateDevRoot: dir.path, localConceptWorkflow }), /Concept workflow overrides require a local API/);
     await assert.rejects(createApi({ db: hDb, origin: 'https://www.scenaria.app', key: Buffer.alloc(32, 7),
@@ -346,7 +346,7 @@ void test('local and hosted APIs default to v1, opt into v2 independently, prese
     const hStart = StartedConcept.parse((await hReq('/concepts', { requestId: 'hosted-start', payload })).json());
     const hVar = JobView.parse((await hReq('/projects/' + hStart.project.projectId + '/jobs', { requestId: 'hosted-var', payload })).json());
     const route = '/projects/' + hStart.project.projectId;
-    for (const fields of [{ version: 'v3' }, { workflow: localConceptWorkflow() }, { seed: 1 }]) {
+    for (const fields of [{ version: 'v3' }, { version: 'v5' }, { workflow: localConceptWorkflow() }, { seed: 1 }]) {
       for (const url of ['/concepts', route + '/jobs']) {
         assert.equal((await hReq(url, { requestId: 'override', payload, ...fields })).statusCode, 400);
         assert.equal((await hReq(url, { requestId: 'override', payload: { ...payload, ...fields } })).statusCode, 400);
@@ -499,6 +499,7 @@ void test('server entry points wire SCENARIA_GUIDED_CONCEPTS and SCENARIA_DEV_GU
 
 const v3 = { id: 'flux-concept', version: 'v3' } as const;
 const v4 = { id: 'flux-concept', version: 'v4' } as const;
+const v5 = { id: 'flux-concept', version: 'v5' } as const;
 const expectedV3Words =
   'Straight-on landscape slot game illustration. The frame stands in the center with one side piece to its left and one to its right. '
   + 'Keep all three pieces fully within the picture, each freestanding with a visible gap around it and completely separate. '
@@ -522,8 +523,13 @@ void test('flux-concept/v3 and v4 keep exact plan wording, upload 5-strip guide,
   assert.deepEqual(guidedConceptWorkflow, v2);
   assert.deepEqual(selectConceptWorkflow(v3), v3);
   assert.deepEqual(selectConceptWorkflow(v4), v4);
+  assert.deepEqual(selectConceptWorkflow(v5), v5);
   assert.equal(conceptInstructions(v3), expectedV3Words);
   assert.equal(conceptInstructions(v4), expectedV4Words);
+  const expectedV5Words = 'Straight-on landscape slot game illustration. '
+    + 'An ornate surround, richly carved from one solid material of the scene and with decorated corners, stands in the center with one side piece to its left and one to its right. '
+    + expectedV3Words.slice(expectedV3Words.indexOf('Keep all three pieces'));
+  assert.equal(conceptInstructions(v5), expectedV5Words);
 
   const png = await blankPng(fullSize.width, fullSize.height);
   const { origin } = await serve(t, png, model);
@@ -535,7 +541,8 @@ void test('flux-concept/v3 and v4 keep exact plan wording, upload 5-strip guide,
   const expectedStrips = await conceptGuidePng(fullSize, 'strips');
   assert.ok(!expectedCells.equals(expectedStrips), '5-strip guide must differ from 5x3 cells guide');
 
-  for (const [wf, words] of [[v3, expectedV3Words], [v4, expectedV4Words]] as const) {
+  let v3Settings;
+  for (const [wf, words] of [[v3, expectedV3Words], [v4, expectedV4Words], [v5, expectedV5Words]] as const) {
     const ep = await serve(t, png, model);
     const epProvider = createComfyProvider(ep.origin, { localRedesign: false, localConceptLayers: false });
     const { result, provenance } = await epProvider.runWithProvenance({
@@ -546,6 +553,8 @@ void test('flux-concept/v3 and v4 keep exact plan wording, upload 5-strip guide,
     }, new AbortController().signal);
     assert.deepEqual(result.workflow, wf);
     assert.equal(provenance.settings.guidance, 4);
+    if (wf === v3) v3Settings = provenance.settings;
+    if (wf === v5) assert.deepEqual(provenance.settings, v3Settings);
     assert.equal(ep.uploads.length, 1);
     const uploaded = Buffer.from(await ep.uploads[0]!.arrayBuffer());
     assert.ok(uploaded.equals(expectedStrips), `${wf.version} must upload 5-strip guide`);

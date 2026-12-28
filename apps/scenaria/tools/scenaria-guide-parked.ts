@@ -57,7 +57,7 @@ export async function loadParked() {
 export async function compareParked(out: string, parked: Omit<Awaited<ReturnType<typeof loadParked>>, typeof Symbol.asyncDispose>) {
   const { stages, assembly, provider, directions } = parked;
   for (const id of await list(out)) {
-    if (!/^[a-z0-9-]+-v[34]-\d+-(combined|one-pass|step-by-step)-[01]$/.test(id)) continue;
+    if (!/^[a-z0-9-]+-v[345]-\d+-(combined|one-pass|step-by-step)-[01]$/.test(id)) continue;
     const path = join(out, id);
     async function finish(message: string, pictures: z.infer<typeof GuideFile>[] = []) {
       await record(join(path, 'parked.json'), { revision, message, pictures });

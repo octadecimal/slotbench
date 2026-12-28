@@ -96,6 +96,11 @@ For a manual retry, add the reason in `manual` under `GAME-METHOD` and repeat
 the same command. Use `{reason, stage}` when the visual failure is attributable
 to a particular split stage. Each split gets at most one retry.
 
+Add `--extend-v5` to the concepts command to extend a completed 36-picture
+comparison to 48 using the same manifest and output directory. This submits
+the 12 v5 concepts. Repeat the flag when resuming that round. Supply any
+later v5 split selection in a separate invocation.
+
 Create an empty file named `STOP` in the output directory to hand over safely.
 Scenaria finishes and saves the current picture before stopping. Remove `STOP`
 and restart with the same arguments to continue from the saved job state.
