@@ -3,7 +3,9 @@ import { once } from 'node:events';
 import { expect, test, type Page } from '@playwright/test';
 import { z } from 'zod';
 import { BuiltScene } from '../../../../libs/scenaria/contracts/index.ts';
+import { composite, drawScene } from '../../../../libs/scenaria/scene/index.ts';
 import { button, largestDifference, rgba } from './reels-page.ts';
+import { loadWholeGameFixture } from './whole-game-page.ts';
 
 async function withWholeGameEditor(
   page: Page,
@@ -70,16 +72,6 @@ async function withWholeGameEditor(
   }
 }
 
-function hasScatterWhitePixel(frame: Uint8Array, width: number, opening: { x: number; y: number; width: number; height: number }) {
-  for (let y = opening.y + 4; y < opening.y + opening.height - 4; y++) {
-    for (let x = opening.x + 4; x < opening.x + opening.width - 4; x++) {
-      const i = (y * width + x) * 4;
-      if (frame[i]! > 220 && frame[i + 1]! > 220 && frame[i + 2]! > 220) return true;
-    }
-  }
-  return false;
-}
-
 function regionMaxDiff(
   a: Uint8Array,
   b: Uint8Array,
@@ -139,8 +131,9 @@ test('whole-game editor protects redesigns including saved history, retains port
     await expect(button(page, 'Generate variant')).toBeEnabled();
     await chat.getByLabel('Refinement prompt').fill('');
 
-    // Protected prop (Host) offers no redesign, retains read-only comparison & blocked history, and blocks Restore/Compare/Upgrade/Redraw.
+    // Protected prop (Host) offers no redesign, retains read-only comparison & blocked history, and blocks Restore/Compare/Upgrade/Redraw/Restart/CandidateIssue.
     await layers.getByRole('button', { name: 'Host', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Inspect Host' })).toHaveCount(0);
     await expect(inspector.getByLabel('Artwork variant')).toHaveCount(0);
     await expect(inspector).toContainText('Host can’t be redesigned on its own because it has a shadow or glow with its own picture.');
     await expect(inspector.getByRole('region', { name: 'Saved redesign artwork' })).toBeVisible();
@@ -149,12 +142,18 @@ test('whole-game editor protects redesigns including saved history, retains port
     await expect(inspector.getByRole('button', { name: /Kontext · In scene/ })).toBeDisabled();
 
     await expect(chat.getByLabel('Refinement prompt')).toHaveCount(0);
-    for (const action of ['Generate variant', 'Draw the change', 'Compare both', 'Refine cutout', 'Use latest workflow', 'Try again', 'Edit the drawing']) {
+    for (const action of ['Generate variant', 'Draw the change', 'Compare both', 'Refine cutout', 'Use latest workflow', 'Try again', 'Edit the drawing', 'Resume', 'Retry anyway', 'Compare Host']) {
       await expect(button(page, action)).toHaveCount(0);
     }
+    await expect(chat).toContainText('Host · Check the host edge.');
     await expect(chat).toContainText('Host · flux-control v1');
     await expect(chat).toContainText('The painted picture couldn’t be used, and nothing changed. Try again.');
     await expect(chat).toContainText('Host can’t be redesigned on its own because it has a shadow or glow with its own picture.');
+    // Paused/interrupted comparisons on a protected piece still allow Cancel job and Dismiss.
+    await expect(button(page, 'Cancel job')).toBeVisible();
+    await expect(button(page, 'Dismiss')).toBeVisible();
+    await expect(button(page, 'Resume')).toHaveCount(0);
+    await expect(button(page, 'Retry anyway')).toHaveCount(0);
 
     for (const name of ['Frame', 'Cell overlay', 'Host shadow', 'Frame shadow', 'Background']) {
       await layers.getByRole('button', { name, exact: true }).click();
@@ -190,30 +189,67 @@ test('portrait-only scene keeps smooth drawing during active pointer-down drag',
   });
 });
 
+function meanChannelDiff(a: Uint8Array, b: Uint8Array) {
+  let total = 0;
+  let count = 0;
+  for (let i = 0; i < a.length; i += 4) {
+    for (let c = 0; c < 3; c++) {
+      total += Math.abs(a[i + c]! - b[i + c]!);
+      count++;
+    }
+  }
+  return total / count;
+}
+
 test('spin preview runs the full eleven-cell cycle for whole-game symbols', async ({ page }) => {
+  const { rawImages } = await loadWholeGameFixture();
   await page.clock.install();
   await withWholeGameEditor(page, /^Whole Game Landscape/, { width: 1500, height: 900 }, async ({ picture, fetchScene }) => {
     const scene = await fetchScene('Whole Game');
     const { size } = scene.layouts.landscape;
-    const { opening } = scene.grid;
     const restFrame = await picture();
-    expect(hasScatterWhitePixel(restFrame, size.width, opening)).toBe(false);
+    expect(meanChannelDiff(restFrame, composite(size, drawScene(scene, 0).sprites, rawImages))).toBeLessThan(1.5);
 
     await button(page, 'Spin').click();
-    await page.clock.runFor(16);
-    // Step across one full 11-cell cycle (1000ms at 11 cells/s): sym_scatter appears at cell 6,
-    // leaves at cell 7-8, and appears again at cell 10 before the cycle completes.
-    let phases = 0;
-    let prevScatter = false;
-    for (let i = 0; i < 22; i++) {
-      await page.clock.runFor(50);
-      const scatter = hasScatterWhitePixel(await picture(), size.width, opening);
-      if (scatter !== prevScatter) {
-        phases++;
-        prevScatter = scatter;
+    const matchRange = (frame: Uint8Array, minOffset: number, maxOffset: number, step = 0.02) => {
+      let bestOffset = minOffset;
+      let bestMean = Infinity;
+      for (let off = minOffset; off <= maxOffset + 1e-6; off += step) {
+        const expected = composite(size, drawScene(scene, off).sprites, rawImages);
+        const mean = meanChannelDiff(frame, expected);
+        if (mean < bestMean) {
+          bestMean = mean;
+          bestOffset = off;
+        }
       }
+      return { bestOffset, bestMean };
+    };
+
+    // Advance until the reels pass offset 9 into [9.2, 9.8] of the 11-cell cycle.
+    await page.clock.runFor(16);
+    let m1 = { bestOffset: 0, bestMean: Infinity };
+    let frame1 = restFrame;
+    for (let i = 0; i < 70; i++) {
+      await page.clock.runFor(16);
+      frame1 = await picture();
+      m1 = matchRange(frame1, 9.2, 9.8);
+      if (m1.bestMean < 1.5) break;
     }
-    expect(phases).toBeGreaterThanOrEqual(3);
+    expect(m1.bestMean).toBeLessThan(1.5);
+    expect(largestDifference(frame1, composite(size, drawScene(scene, m1.bestOffset % 9).sprites, rawImages))).toBeGreaterThan(100);
+
+    // Continue advancing into [10.1, 10.8], still matching the 11-cell strip beyond m1.
+    let m2 = { bestOffset: 0, bestMean: Infinity };
+    let frame2 = frame1;
+    for (let i = 0; i < 30; i++) {
+      await page.clock.runFor(16);
+      frame2 = await picture();
+      m2 = matchRange(frame2, 10.1, 10.8);
+      if (m2.bestMean < 1.5) break;
+    }
+    expect(m2.bestMean).toBeLessThan(1.5);
+    expect(m2.bestOffset).toBeGreaterThan(m1.bestOffset);
+    expect(largestDifference(frame2, composite(size, drawScene(scene, m2.bestOffset % 9).sprites, rawImages))).toBeGreaterThan(100);
 
     // Stop and advance until the reels decelerate back to rest.
     await button(page, 'Stop').click();

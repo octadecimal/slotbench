@@ -13,7 +13,7 @@ import { z } from 'zod';
 import { createApi } from '../api/http.ts';
 import { artworkStore, type Artwork } from '../../../libs/scenaria/artwork/index.ts';
 import { BuiltScene, ComparisonReceipt, ShapeDrawing, type ApprovedBreakdown } from '../../../libs/scenaria/contracts/index.ts';
-import { publishResult, submitJob } from '../../../libs/scenaria/jobs/index.ts';
+import { publishResult, reportIssue, submitJob } from '../../../libs/scenaria/jobs/index.ts';
 import { appMigrations } from '../../../libs/scenaria/migrations/index.ts';
 import { appendEvent, openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { createProject, insertAccount, projectMigrations } from '../../../libs/scenaria/projects/index.ts';
@@ -173,6 +173,34 @@ async function seedWholeGameProject(name: string, customize?: (scene: BuiltScene
           });
         },
       }, now);
+
+      const actionId2 = 'cmp-host-2';
+      const pausedJob = submitJob(tx, projectId, 'req-cmp-control-2', {
+        kind: 'refine', revisionId: 'wg-0', elementId: 'host', variantId: 'host-old',
+        change: { kind: 'prompt', prompt: 'Give the host a cape' },
+      }, null, actionId2);
+      tx.run("UPDATE worker_jobs SET job = json_set(job, '$.state', 'paused') WHERE id = ?", pausedJob.id);
+      const interruptedJob = submitJob(tx, projectId, 'req-cmp-kontext-2', {
+        kind: 'refine', revisionId: 'wg-0', elementId: 'host', variantId: 'host-old',
+        change: { kind: 'prompt', prompt: 'Give the host a cape' },
+      }, null, actionId2);
+      settle(tx, claimNext(tx, now)!, { kind: 'interrupted' }, {
+        canPublish: () => true,
+        publish() {},
+      }, now);
+      const receipt2 = ComparisonReceipt.parse({
+        request: {
+          actionId: actionId2, revisionId: 'wg-0', intent: 'appearance',
+          elementId: 'host', variantId: 'host-old', prompt: 'Give the host a cape',
+        },
+        members: [
+          { jobId: pausedJob.id, requestId: 'req-cmp-control-2', workflow: { id: 'flux-control', version: 'v1' } },
+          { jobId: interruptedJob.id, requestId: 'req-cmp-kontext-2', workflow: { id: 'flux-kontext', version: 'v1' } },
+        ],
+      });
+      tx.run('INSERT INTO comparison_groups(project, action, receipt, seed) VALUES (?, ?, ?, ?)',
+        projectId, actionId2, JSON.stringify(receipt2), 12346);
+
       const actionId = 'cmp-host-1';
       const controlJob = submitJob(tx, projectId, 'req-cmp-control-1', {
         kind: 'refine', revisionId: 'wg-0', elementId: 'host', variantId: 'host-old',
@@ -206,6 +234,22 @@ async function seedWholeGameProject(name: string, customize?: (scene: BuiltScene
       });
       tx.run('INSERT INTO comparison_groups(project, action, receipt, seed) VALUES (?, ?, ?, ?)',
         projectId, actionId, JSON.stringify(receipt), 12345);
+
+      const candidateIssueJob = submitJob(tx, projectId, 'req-cand-issue-host', {
+        kind: 'refine', revisionId: 'wg-0', elementId: 'host', variantId: 'host-old',
+        change: { kind: 'prompt', prompt: 'Add a crown' },
+      });
+      settle(tx, claimNext(tx, now)!, { kind: 'advance', progress: 1, checkpoint: null }, {
+        canPublish: () => true,
+        publish(tx) {
+          publishResult(tx, projectId, candidateIssueJob.id, {
+            kind: 'candidate', elementId: 'host', variantId: 'host-old',
+          });
+          reportIssue(tx, projectId, candidateIssueJob.id, {
+            elementId: 'host', text: 'Check the host edge.',
+          });
+        },
+      }, now);
 
       const blockedRequest = {
         kind: 'refine' as const, revisionId: scene.revisionId, elementId: 'host', variantId: 'host-1',

@@ -550,21 +550,32 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
       if (generation.current === token) select(selected);
     }
   }
-  function compareIssue({ elementId, region }: IssueEntry['message'], jobId: string) {
+  function candidateIssueResult(elementId: string, jobId: string) {
     const result = snapshot.jobs.find(j => j.id === jobId)?.result;
     const target = scene.hierarchy.elements.find(e => e.id === elementId);
-    if (result?.kind === 'candidate' && result.elementId === elementId && target &&
-      'variantId' in target && target.variantId !== result.variantId) {
-      compareCandidate(result.variantId, jobId, elementId);
+    return result?.kind === 'candidate' && result.elementId === elementId && target
+      && 'variantId' in target && target.variantId !== result.variantId ? result : undefined;
+  }
+  function compareIssue({ elementId, region }: IssueEntry['message'], jobId: string) {
+    const candidateResult = candidateIssueResult(elementId, jobId);
+    if (candidateResult) {
+      if (!canChangePicture(scene, elementId)) {
+        fail(pictureProtectionReason(scene, elementId) ?? 'This piece can’t be redesigned on its own.');
+        return;
+      }
+      compareCandidate(candidateResult.variantId, jobId, elementId);
     } else compare(elementId, region);
   }
   function renderIssue({ message, jobId }: IssueEntry) {
     const target = scene.hierarchy.elements.find(e => e.id === message.elementId);
     if (!target || !concept) return null;
     const split = elsewhere.get(jobId);
+    const blockedCandidate = !split && !!candidateIssueResult(message.elementId, jobId)
+      && !canChangePicture(scene, message.elementId);
     return <>
       <strong className="conversation-issue-title"><WorkbenchIcon name="warning" small />{target.name} · {message.text}</strong>
       {split ? <Button wrap aria-label={'Compare splits · ' + message.text} disabled={!controller.editable} onClick={() => splits.compare(split)}>Compare splits</Button>
+        : blockedCandidate ? <p>{pictureProtectionReason(scene, message.elementId)}</p>
         : <Button wrap aria-label={'Compare ' + target.name + ' · ' + message.text}
           disabled={!controller.editable} onClick={() => compareIssue(message, jobId)}>Compare {target.name}</Button>}
     </>;
@@ -648,7 +659,8 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
       compareMethod(group, member);
     }
     const description = method.warnings.length ? 'comparison-warnings-' + member.jobId : undefined;
-    const unavailable = viewed || group.request.elementId !== selected || !pair.original.live || !canChangePicture(scene, group.request.elementId);
+    const targetAllowed = canChangePicture(scene, group.request.elementId);
+    const unavailable = viewed || group.request.elementId !== selected || !pair.original.live || !targetAllowed;
     if (!inChat) return <Button key={member.jobId} tone="quiet" wrap
       className={'conversation-method comparison-choice' + (live ? ' in-scene' : '') + (viewed ? ' viewed' : '') +
         (candidate && !live && !pair.original.live ? ' requires-original' : '')}
@@ -669,8 +681,9 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
         {candidate ? <Chip variant={live ? 'good' : undefined}
           className={['conversation-method-status', viewed ? 'viewing' : live ? 'live' : undefined].filter(Boolean).join(' ')}
           role="status">{methodStateLabel(method)}</Chip> : job
-          ? <JobStatus job={job} production busy={busy || offline || !!account.generationDisabled}
+          ? <JobStatus job={job} production allowRestart={targetAllowed} busy={busy || offline || !!account.generationDisabled}
             control={(target, action) => {
+              if (!targetAllowed && (action.kind === 'resume' || action.kind === 'retry')) return;
               void (async () => {
                 wait(true);
                 try { await controlJob(client, target, action); }
@@ -1055,7 +1068,8 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
       flag: id => {
         const issue = issues.findLast(issue => issue.elementId === id);
         const name = scene.hierarchy.elements.find(e => e.id === id)?.name;
-        return issue && <Button {...tour(`flag-${id}`)} className="live-flag" aria-label={'Inspect ' + name} title={issue.text}
+        const blockedCandidate = !!issue && !!candidateIssueResult(id, issue.jobId) && !canChangePicture(scene, id);
+        return issue && !blockedCandidate && <Button {...tour(`flag-${id}`)} className="live-flag" aria-label={'Inspect ' + name} title={issue.text}
           onClick={() => compareIssue(issue, issue.jobId)}>!</Button>;
       },
       chatHeader: chat.header, chatTop: chat.top, chatRail: chat.rail,
