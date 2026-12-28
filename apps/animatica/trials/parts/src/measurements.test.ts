@@ -2,7 +2,11 @@ import type { Rig } from "@slotbench/motion";
 import { buildRig } from "@slotbench/motion/build";
 import type { VariantRef } from "@slotbench/scene";
 import { describe, expect, it } from "vitest";
-import { checkSoftJointGaps, rasterizeRigAtMoment } from "./gaps.js";
+import {
+  checkSoftJointGaps,
+  classifyTransparentSpaces,
+  rasterizeRigAtMoment,
+} from "./gaps.js";
 import {
   compositePartsOver,
   evaluateInPlaceDiff,
@@ -814,5 +818,157 @@ describe("Slice 11 plan table measurements (Part 2 rules and limits)", () => {
     expect(res.passed).toBe(false);
     expect(res.maxNewGapPixels).toBeGreaterThan(4);
     expect(res.worstStep?.angleDeg).not.toBe(0);
+  });
+
+  it("distinguishes gaps (>4px enclosed formerly-visible), notches (touches rest background), and pose space", () => {
+    const size = 40;
+    // Base solid square [8..31, 8..31]
+    const restBase = makeRgba(
+      size,
+      (x, y) => x >= 8 && x <= 31 && y >= 8 && y <= 31,
+    );
+
+    // 1. Middle-of-body tear of 4 px (passes <= 4) vs 5 px (fails > 4)
+    const tear4 = makeRgba(
+      size,
+      (x, y) =>
+        x >= 8 &&
+        x <= 31 &&
+        y >= 8 &&
+        y <= 31 &&
+        !(y === 20 && x >= 18 && x <= 21),
+    );
+    const tear5 = makeRgba(
+      size,
+      (x, y) =>
+        x >= 8 &&
+        x <= 31 &&
+        y >= 8 &&
+        y <= 31 &&
+        !(y === 20 && x >= 18 && x <= 22),
+    );
+    const r4 = classifyTransparentSpaces(tear4, restBase, size);
+    expect(r4.maxNewGapPixels).toBe(4);
+    expect(r4.openNotchPixels).toBe(0);
+    expect(r4.poseSpacePixels).toBe(0);
+
+    const r5 = classifyTransparentSpaces(tear5, restBase, size);
+    expect(r5.maxNewGapPixels).toBe(5);
+    expect(r5.openNotchPixels).toBe(0);
+
+    // 2. Same 4px and 5px tears when pose has also closed a background space elsewhere ([12..14, 4..7] closed by top bridge y=2..3)
+    const closedElsewhere = (tearPred: (x: number, y: number) => boolean) =>
+      makeRgba(
+        size,
+        (x, y) =>
+          tearPred(x, y) ||
+          (x >= 10 && x <= 16 && y >= 2 && y <= 3) ||
+          ((x === 10 || x === 16) && y >= 4 && y <= 7),
+      );
+    const r4Closed = classifyTransparentSpaces(
+      closedElsewhere(
+        (x, y) =>
+          x >= 8 &&
+          x <= 31 &&
+          y >= 8 &&
+          y <= 31 &&
+          !(y === 20 && x >= 18 && x <= 21),
+      ),
+      restBase,
+      size,
+    );
+    expect(r4Closed.maxNewGapPixels).toBe(4);
+    expect(r4Closed.poseSpacePixels).toBe(20); // 5 cols (11..15) x 4 rows (4..7)
+
+    const r5Closed = classifyTransparentSpaces(
+      closedElsewhere(
+        (x, y) =>
+          x >= 8 &&
+          x <= 31 &&
+          y >= 8 &&
+          y <= 31 &&
+          !(y === 20 && x >= 18 && x <= 22),
+      ),
+      restBase,
+      size,
+    );
+    expect(r5Closed.maxNewGapPixels).toBe(5);
+    expect(r5Closed.poseSpacePixels).toBe(20);
+
+    // 3. Tear that reaches the outer edge => notch (not a gap)
+    const edgeTear = makeRgba(
+      size,
+      (x, y) =>
+        x >= 8 &&
+        x <= 31 &&
+        y >= 8 &&
+        y <= 31 &&
+        !(x === 8 && y >= 15 && y <= 22),
+    );
+    const rEdge = classifyTransparentSpaces(edgeTear, restBase, size);
+    expect(rEdge.maxNewGapPixels).toBe(0);
+    expect(rEdge.openNotchPixels).toBe(8);
+
+    // 4. Pose closes a space and also pulls an edge in (raccoon's case) => notch + poseSpace, 0 gap
+    const raccoonCase = makeRgba(
+      size,
+      (x, y) =>
+        (x >= 8 &&
+          x <= 31 &&
+          y >= 8 &&
+          y <= 31 &&
+          !(x >= 12 && x <= 16 && y >= 8 && y <= 11)) ||
+        (x >= 10 && x <= 18 && y >= 2 && y <= 3) ||
+        ((x === 10 || x === 18) && y >= 4 && y <= 7),
+    );
+    const rRaccoon = classifyTransparentSpaces(raccoonCase, restBase, size);
+    expect(rRaccoon.maxNewGapPixels).toBe(0);
+    expect(rRaccoon.poseSpacePixels).toBe(28); // 7 cols (11..17) x 4 rows (4..7)
+    expect(rRaccoon.openNotchPixels).toBe(20); // 5 cols (12..16) x 4 rows (8..11)
+
+    // 5. Hole that was already there at rest and grows => notch, 0 gap
+    const restWithHole = makeRgba(
+      size,
+      (x, y) =>
+        x >= 8 &&
+        x <= 31 &&
+        y >= 8 &&
+        y <= 31 &&
+        !(x >= 18 && x <= 19 && y >= 18 && y <= 19),
+    );
+    const grownHole = makeRgba(
+      size,
+      (x, y) =>
+        x >= 8 &&
+        x <= 31 &&
+        y >= 8 &&
+        y <= 31 &&
+        !(x >= 18 && x <= 21 && y >= 18 && y <= 21),
+    );
+    const rGrown = classifyTransparentSpaces(grownHole, restWithHole, size);
+    expect(rGrown.maxNewGapPixels).toBe(0);
+    expect(rGrown.openNotchPixels).toBe(12); // 16 - 4 = 12 newly empty pixels
+  });
+
+  it("wrong-part-share skips body-back and does not fail on no-eligible-pixels", () => {
+    const size = 20;
+    const bodyBack = new Uint8Array(size * size);
+    bodyBack.fill(1);
+    const headMask = new Uint8Array(size * size);
+    for (let y = 0; y < 8; y++) {
+      for (let x = 0; x < size; x++) headMask[y * size + x] = 1;
+    }
+    const produced = {
+      "body-back": makeRgba(size, () => true),
+      head: makeRgba(size, (x, y) => y < 8),
+    };
+    const res = measureWrongPartShare(
+      { "body-back": bodyBack, head: headMask },
+      produced,
+      size,
+      12,
+    );
+    expect(res.find((r) => r.partId === "body-back")).toBeUndefined();
+    expect(res.find((r) => r.partId === "head")?.noEligiblePixels).toBe(true);
   });
 });

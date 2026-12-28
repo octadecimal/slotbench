@@ -84,6 +84,19 @@ Reproducible TypeScript implementation for `animatica-foundation/11` ("Prove par
 
    All GPU runner commands (`run-stage-a`, `cutting-pictures`, `changed-pictures`, `parts`) support `--reset-failures` (to clear a 3-failure-in-a-row lock after coordinator inspection) and `--gpu-turn-dir <path>` (defaults to `C:\Users\dheye\scenaria-evidence\workspace-22\gpu-turn`).
 
+## Final Measurement Rules (One Line Per Row)
+
+- **The parts, put together, look like the picture (`rest-difference`):** Fewer than 2% of visible rest pixels may differ from the original by more than 24/255 in alpha or premultiplied RGB.
+- **Every pixel belongs to a part (`unclaimed-pixels`):** Fewer than 2% of visible original pixels may be left out of every produced part.
+- **Parts missed (`parts-missed`):** Zero required parts for the character kind may be missing (non-zero visible pixels; `body-back` `< 50` solid pixels is empty, `tail` is optional, and a held `prop` merges into its carrying arm).
+- **Left and right swapped (`left-right-swapped`):** Must be `false` — the produced left/right limbs must match the marked left/right limbs better than their swapped counterparts.
+- **Pixels on the wrong part (`wrong-part-share`):** Looks only at human-marked parts (`body-back` excluded), ignoring a 12 px band along marked seams and intentional neck/arm-cap overlap; `> 3%` or "no eligible pixels" flags for the visual look without failing by itself (seam overlap `> 12 px` is a marking error).
+- **Are the parts right? (`parts-look`):** Requires a recorded visual verdict tied to the picture's SHA-256 checksum; otherwise reports `not looked at yet`.
+- **Gaps when turned (`gaps`):** In 5° soft-joint turns, a **gap** is a connected empty space surrounded by the character where every pixel was visible at rest (`> 4 px` fails); any other newly-empty pixels touching rest background (open or enclosed pose space) form a **notch** (biggest reported for the look, never fails by itself), and enclosed rest-background **pose space** is only reported.
+- **No-head edit stayed in place (`in-place`):** Mean RGB/alpha shift of the unchanged body/arm core against `original` must be `< 5.0` (with at least 1 sampled pixel).
+- **Joint distance from hand marks (`joint-errors`):** Distance from placed joints to hand-marked joints divided by character height is recorded (`< 5%` for refit matching).
+- **Hand corrections needed (`corrections`):** Zero hand corrections allowed.
+
 ## What is left
 
 - On Desktop (with GPU / ComfyUI): generate the 9 new finished pictures for characters 4–12 (about 15 minutes), build the Stage A preview page of the 12 finished pictures, and hand off for owner review before Stage B.

@@ -72,9 +72,10 @@ async function evaluateFrozenOne(
     },
   });
 
-  // Diagnostic masks from retained parts (exclusive by draw order) and rig joints
+  // Diagnostic masks from retained parts (exclusive by draw order; body-back is never marked)
   const markedMasks: Record<string, Uint8Array> = {};
   for (const p of outputs.rig.parts) {
+    if (p.id === "body-back") continue;
     const buf = outputs.retainedParts[p.id];
     if (!buf) continue;
     const m = new Uint8Array(N * N);
@@ -105,12 +106,6 @@ async function evaluateFrozenOne(
     correctionCount: 0,
     size: N,
     imageSha256: poseHash,
-    visualVerdict: {
-      imageSha256: poseHash,
-      reviewer: "trial-frozen",
-      sentence: "Frozen reference judged good by eye in the trial.",
-      passed: true,
-    },
     gapInput: {
       rig: builtMotion.rig,
       partPictures,
@@ -121,18 +116,32 @@ async function evaluateFrozenOne(
     },
   });
 
-  let worstStepPath: string | null = null;
-  if (evalRes.gaps && !evalRes.gaps.passed && evalRes.gaps.worstStep) {
+  let worstGapPath: string | null = null;
+  let worstNotchPath: string | null = null;
+  if (evalRes.gaps) {
     mkdirSync(worstOutDir, { recursive: true });
-    worstStepPath = join(
-      worstOutDir,
-      `${character}-worst-${evalRes.gaps.worstStep.boneId}-${evalRes.gaps.worstStep.angleDeg}.png`,
-    );
-    await sharp(evalRes.gaps.worstStep.rendered, {
-      raw: { width: N, height: N, channels: 4 },
-    })
-      .png()
-      .toFile(worstStepPath);
+    if (evalRes.gaps.worstStep) {
+      worstGapPath = join(
+        worstOutDir,
+        `${character}-worst-gap-${evalRes.gaps.worstStep.boneId}-${evalRes.gaps.worstStep.angleDeg}.png`,
+      );
+      await sharp(evalRes.gaps.worstStep.rendered, {
+        raw: { width: N, height: N, channels: 4 },
+      })
+        .png()
+        .toFile(worstGapPath);
+    }
+    if (evalRes.gaps.worstNotchStep) {
+      worstNotchPath = join(
+        worstOutDir,
+        `${character}-worst-notch-${evalRes.gaps.worstNotchStep.boneId}-${evalRes.gaps.worstNotchStep.angleDeg}.png`,
+      );
+      await sharp(evalRes.gaps.worstNotchStep.rendered, {
+        raw: { width: N, height: N, channels: 4 },
+      })
+        .png()
+        .toFile(worstNotchPath);
+    }
   }
 
   return {
@@ -155,9 +164,21 @@ async function evaluateFrozenOne(
                 poseSpacePixels: evalRes.gaps.worstStep.poseSpacePixels,
                 poseSpacePlace: evalRes.gaps.worstStep.poseSpacePlace,
                 openNotchPixels: evalRes.gaps.worstStep.openNotchPixels,
+                openNotchPlace: evalRes.gaps.worstStep.openNotchPlace,
               }
             : null,
-          worstStepPath,
+          worstNotchStep: evalRes.gaps.worstNotchStep
+            ? {
+                boneId: evalRes.gaps.worstNotchStep.boneId,
+                angleDeg: evalRes.gaps.worstNotchStep.angleDeg,
+                openNotchPixels: evalRes.gaps.worstNotchStep.openNotchPixels,
+                openNotchPlace: evalRes.gaps.worstNotchStep.openNotchPlace,
+                poseSpacePixels: evalRes.gaps.worstNotchStep.poseSpacePixels,
+                maxNewGapPixels: evalRes.gaps.worstNotchStep.maxNewGapPixels,
+              }
+            : null,
+          worstGapPath,
+          worstNotchPath,
         }
       : null,
   };

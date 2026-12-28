@@ -531,6 +531,7 @@ export function measureWrongPartShare(
   const results: WrongPartMeasurement[] = [];
 
   for (const partId of markedIds) {
+    if (partId === "body-back") continue;
     const mask = markedMasks[partId];
     if (!mask) continue;
 
@@ -803,10 +804,10 @@ export function evaluateWholePicture(params: {
   const seamErrors = wrongPartShares.filter(
     (w) => w.seamOverlapDepthPx > (params.seamBandPx ?? SEAM_BAND_PX),
   );
-  const wrongPartMeasurable =
-    wrongPartShares.length > 0 &&
-    wrongPartShares.every((w) => !w.noEligiblePixels) &&
-    seamErrors.length === 0;
+  const wrongPartPassed = wrongPartShares.length > 0 && seamErrors.length === 0;
+  const wrongPartFlags = wrongPartShares
+    .filter((w) => w.noEligiblePixels || w.flaggedForLook)
+    .map((w) => `${w.partId}: ${w.reason ?? "inspect"}`);
 
   const tailWrongPart = tailMask
     ? (measureWrongPartShare(
@@ -892,16 +893,12 @@ export function evaluateWholePicture(params: {
         wrongPartShares.reduce((m, w) => Math.max(m, w.share), 0).toFixed(4),
       ),
       limit: "inspect > 3%",
-      passed: wrongPartMeasurable,
-      ...(!wrongPartMeasurable
-        ? {
-            reason:
-              wrongPartShares
-                .filter((w) => w.noEligiblePixels)
-                .map((w) => `${w.partId}: ${w.reason ?? "unmeasurable"}`)
-                .join("; ") || "no marked parts",
-          }
-        : {}),
+      passed: wrongPartPassed,
+      ...(wrongPartFlags.length > 0
+        ? { reason: wrongPartFlags.join("; ") }
+        : !wrongPartPassed
+          ? { reason: "no marked parts" }
+          : {}),
     },
     {
       id: "parts-look",
