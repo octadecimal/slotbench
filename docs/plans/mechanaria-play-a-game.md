@@ -91,12 +91,12 @@ A folder holds everything about one game, in the form that Pocket Lines has: `ga
 - **Status:** authorized on Dec 28, 2026
 - **Merge:** on green
 - **Depends on:** animatica-foundation/11a, shared-scene-format/5a
-- **Touches:** `apps/mechanaria/client/**`, `apps/mechanaria/server/**`, `libs/mechanaria/engine/**`, `apps/mechanaria/README.md`
+- **Touches:** `apps/mechanaria/client/**`, `apps/mechanaria/server/**`, `libs/mechanaria/engine/**`, `libs/mechanaria/tools/**`, `apps/mechanaria/README.md`, `libs/mechanaria/AGENTS.md`, `pnpm-lock.yaml`
 
 **Outcome** The page and the server start with any game's folder, also one outside the repository. **Changes for members** None. Without a folder, Pocket Lines opens as before.
 
 - **One object with the game's files** goes through the start of the page, its systems and its check, in place of today's fixed imports. It brings the page's title and spoken name, and the id of the scene, which are Pocket Lines' own today. The workbench uses it as well. The test pages of the systems stay with Pocket Lines, because they name its parts.
-- The server takes `--game <folder>`, and the page's commands take `MECHANARIA_GAME`. Both check the whole folder at the start and say everything that is wrong with it, with the file's name. Every file is outside input, and is checked before it is used. The package is the one that `identity.json` names, with its checksum. The server compares `facts.json` with it.
+- The server takes `--game <folder>`, and the page's commands take `MECHANARIA_GAME`. Both check the whole folder at the start and say everything that is wrong with it, with the file's name. Every file is outside input, and is checked before it is used. The server and the page's commands share one reader for the folder, a small library that runs in Node and that only the apps may use. The package is the one that `identity.json` names, with its checksum. The server compares `facts.json` with it.
 - **The page and the server must have the same game.** The server answers one new request, `GET /api/game`, with a fingerprint of the game file, the scene and the math's identity. The page compares it before it opens a session, and says so instead of playing when they differ. While the server does not answer, the page waits and tries again, as it does for a session. Today only a different scene is noticed.
 - **The page serves only that folder's own game file, scene, facts and assets,** and no other file beside them. So a list of the allowed files takes the place of the folder that is served whole today. A path that leads out of the folder is refused, also through a link or to another drive.
 - A build of a page with a folder from outside writes its result outside the repository too, and is never taken from Nx's cache.
