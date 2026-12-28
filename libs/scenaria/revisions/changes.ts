@@ -3,6 +3,7 @@ import {
   applyEdit, canChangePicture, isWholeGameEdit, lookVariantIds, overlayVariantIds, portraitVariantIds, referencedVariants,
   SceneConflict, showSplit, shownSplit, snapshotOverlay, type Edit, type EditCommand,
 } from '../scene/index.ts';
+import { castEffects, ownEffects, pieceArtworkAssets, propSnapshot, readPicture, snapshotNodes } from '../scene/pieces.ts';
 
 export type Change = Pick<EditCommand, 'target' | 'edit' | 'expected'>;
 
@@ -22,7 +23,8 @@ function layoutOf(edit: Edit): 'landscape' | 'portrait' | undefined {
 // Only commands with disjoint effects may cross an intervening edit.
 // Check each intervening command, even when later edits cancelled it out.
 export function independent(scene: BuiltScene, a: Change, b: Change) {
-  const structural = (edit: Edit) => edit.type === 'SetLock' || edit.type === 'ReorderElement' || edit.type === 'SwapSplit';
+  const structural = (edit: Edit) => edit.type === 'SetLock' || edit.type === 'ReorderElement' || edit.type === 'SwapSplit'
+    || edit.type === 'SetProp' || edit.type === 'SetPieceEffects';
   if (structural(a.edit) || structural(b.edit)) return false;
 
   const isPortraitEdit = (edit: Edit) => edit.type === 'SetPortraitLayout' || edit.type === 'RemovePortraitLayout';
@@ -31,6 +33,33 @@ export function independent(scene: BuiltScene, a: Change, b: Change) {
   const isWindowEdit = (edit: Edit) => edit.type === 'SetReelWindows' || edit.type === 'SetGridOpening';
   const lookIdOf = (edit: Edit) => edit.type === 'SetLook' ? edit.look.id : edit.type === 'RemoveLook' ? edit.lookId : undefined;
   const binding = (edit: Edit) => edit.type === 'SelectVariant' || edit.type === 'SetPivot';
+  const parents = new Map<string, string>();
+  const casters = new Map<string, string>();
+  for (const e of scene.hierarchy.elements) {
+    if ('children' in e) for (const child of e.children) parents.set(child, e.id);
+    if ('castBy' in e && e.castBy) casters.set(e.id, e.castBy);
+  }
+  const props = new Set(scene.hierarchy.elements.filter(e => e.kind === 'prop').map(e => e.id));
+  for (const e of scene.hierarchy.elements) {
+    if ((e.kind !== 'shadow' && e.kind !== 'glow') || !('variantId' in e)) continue;
+    const parent = parents.get(e.id);
+    if (parent && props.has(parent)) casters.set(e.id, parent);
+  }
+  function ancestor(id: string, child: string) {
+    for (let p = parents.get(child); p; p = parents.get(p)) if (p === id) return true;
+    return false;
+  }
+  function related(id: string, other: string) {
+    return [...casters].some(([effect, caster]) => (effect === id || ancestor(id, effect))
+      && (caster === other || ancestor(other, caster)));
+  }
+  if (a.edit.type === 'SetPiecePictures' || b.edit.type === 'SetPiecePictures') {
+    if (isPortraitEdit(a.edit) || isPortraitEdit(b.edit) || isLookEdit(a.edit) || isLookEdit(b.edit)) return false;
+    const targets = (c: Change) => c.edit.type === 'SetPiecePictures' ? c.edit.pictures.map(p => p.id) : [c.target];
+    return !targets(a).some(x => targets(b).some(y => x === y
+      || related(x, y) || related(y, x) || ancestor(x, y) || ancestor(y, x)));
+  }
+  if (related(a.target, b.target) || related(b.target, a.target)) return false;
 
   if (isPortraitEdit(a.edit) || isPortraitEdit(b.edit)) {
     const other = isPortraitEdit(a.edit) ? b.edit : a.edit;
@@ -80,14 +109,6 @@ export function independent(scene: BuiltScene, a: Change, b: Change) {
     }
     return a.edit.type !== b.edit.type && !(binding(a.edit) && binding(b.edit));
   }
-  const parents = new Map<string, string>();
-  for (const e of scene.hierarchy.elements) {
-    if ('children' in e) for (const child of e.children) parents.set(child, e.id);
-  }
-  function ancestor(id: string, child: string) {
-    for (let p = parents.get(child); p; p = parents.get(p)) if (p === id) return true;
-    return false;
-  }
   return !ancestor(a.target, b.target) && !ancestor(b.target, a.target);
 }
 
@@ -110,9 +131,143 @@ function splitChange(current: BuiltScene, target: BuiltScene) {
   return { scene, change: { target: scene.hierarchy.elements.find(e => e.kind === 'reels')!.id, edit } };
 }
 
+function stagePieces(from: BuiltScene, target: BuiltScene) {
+  let current = from;
+  const changes: Change[] = [];
+  // Stage added/removed pieces before the layout and look edits. Those edits
+  // can then address exactly the elements present in the restored tree.
+  const stagePiece = (id: string, edit: Edit) => {
+    const withoutLocks = structuredClone(current);
+    for (const e of withoutLocks.hierarchy.elements) delete e.lock;
+    const next = applyEdit(withoutLocks, { target: id, edit, commandId: 'cmp', expectedRevision: current.revisionId },
+      { actor: 'artist', revisionId: 'cmp-' + edit.type }).scene;
+    next.revisionId = current.revisionId;
+    const locks = new Map(current.hierarchy.elements.map(e => [e.id, e.lock]));
+    for (const e of next.hierarchy.elements) {
+      const lock = locks.get(e.id);
+      if (lock !== undefined) e.lock = lock;
+    }
+    current = next;
+    changes.push({ target: id, edit });
+  };
+  for (const e of from.hierarchy.elements) {
+    if (e.kind === 'prop' && !target.hierarchy.elements.some(n => n.id === e.id)) {
+      stagePiece(e.id, { type: 'SetProp', nodes: null });
+    }
+  }
+  for (const e of target.hierarchy.elements) {
+    if (e.kind !== 'prop' || current.hierarchy.elements.some(n => n.id === e.id)) continue;
+    const nodes = propSnapshot(target, e.id);
+    const assets = new Set(nodes.flatMap(n => 'variantId' in n.element ? [n.element.assetId] : []));
+    const present = new Set([...current.hierarchy.elements.map(n => n.id), ...nodes.map(n => n.element.id)]);
+    for (const node of nodes) {
+      node.element = { ...node.element };
+      delete node.element.lock;
+      const group = target.hierarchy.elements.find(n => n.id === node.parent);
+      const order = group && 'children' in group ? group.children : target.hierarchy.roots;
+      node.index = order.slice(0, node.index).filter(id => present.has(id)).length;
+      if (!current.layouts.portrait) {
+        delete node.portrait;
+        delete node.portraitPicture;
+      } else {
+        node.portrait ??= node.landscape;
+      }
+      if (node.looks) {
+        node.looks = node.looks.filter(l => current.looks?.some(look => look.id === l.lookId));
+        if (!current.layouts.portrait) for (const look of node.looks) delete look.portraitPicture;
+      }
+    }
+    stagePiece(e.id, { type: 'SetProp', nodes, variants: target.variants.filter(v => assets.has(v.assetId)) });
+  }
+
+  const effectShape = (scene: BuiltScene, id: string) => snapshotNodes(scene, ownEffects(scene, id).map(e => e.id))
+    .map(({ element, parent, landscape, portrait }) => ({
+      id: element.id, name: element.name, kind: element.kind, parent, landscape,
+      ...(current.layouts.portrait && target.layouts.portrait && { portrait }),
+      tint: 'tint' in element ? element.tint : undefined,
+      castBy: 'castBy' in element ? element.castBy : undefined,
+      assetId: 'assetId' in element ? element.assetId : undefined,
+    }));
+  const effects: Extract<Edit, { type: 'SetPieceEffects' }>['pieces'] = [];
+  for (const caster of target.hierarchy.elements) {
+    if (!current.hierarchy.elements.some(e => e.id === caster.id)
+      || sameJson(effectShape(current, caster.id), effectShape(target, caster.id))) continue;
+    const nodes = snapshotNodes(target, ownEffects(target, caster.id).map(e => e.id));
+    for (const node of nodes) {
+      node.element = { ...node.element };
+      delete node.element.lock;
+      if (!current.layouts.portrait) {
+        delete node.portrait;
+        delete node.portraitPicture;
+      } else node.portrait ??= node.landscape;
+      if (node.looks) {
+        node.looks = node.looks.filter(l => current.looks?.some(look => look.id === l.lookId));
+        if (!current.layouts.portrait) for (const look of node.looks) delete look.portraitPicture;
+      }
+    }
+    effects.push({ caster: caster.id, nodes });
+  }
+  if (effects.length) {
+    const ids = new Set(effects.flatMap(p => p.nodes.map(n => n.element.id)));
+    const leaving = new Set(effects.flatMap(p => ownEffects(current, p.caster).map(e => e.id)));
+    const present = new Set([...current.hierarchy.elements.filter(e => !leaving.has(e.id)).map(e => e.id), ...ids]);
+    for (const { nodes } of effects) {
+      for (const node of nodes) {
+        const group = target.hierarchy.elements.find(e => e.id === node.parent);
+        const order = group && 'children' in group ? group.children : target.hierarchy.roots;
+        node.index = order.slice(0, node.index).filter(id => present.has(id)).length;
+      }
+    }
+    const assets = pieceArtworkAssets(effects.flatMap(p => p.nodes.map(n => n.element)));
+    stagePiece(effects[0]!.caster, {
+      type: 'SetPieceEffects', pieces: effects, variants: target.variants.filter(v => assets.has(v.assetId)),
+    });
+  }
+
+  const oldElements = new Map(current.hierarchy.elements.map(e => [e.id, e]));
+  const needsSet = target.hierarchy.elements.filter(e => {
+    if (!('variantId' in e) || e.kind === 'overlay') return false;
+    const old = oldElements.get(e.id);
+    return old && 'variantId' in old && old.variantId !== e.variantId
+      && (!canChangePicture(current, e.id) || !current.variants.some(v => v.id === e.variantId));
+  });
+  if (needsSet.length) {
+    const ids = new Set(needsSet.map(e => e.id));
+    for (const e of needsSet) {
+      for (const effect of castEffects(current, e.id)) ids.add(effect.id);
+      if (e.kind === 'prop') for (const id of e.children) {
+        const child = oldElements.get(id);
+        if (child && 'tint' in child && 'variantId' in child) ids.add(id);
+      }
+    }
+    const assets = new Set<string>();
+    const pictures = [...ids].map(id => {
+      const element = target.hierarchy.elements.find(e => e.id === id);
+      if (!element || !('variantId' in element)) incompatible();
+      assets.add(element.assetId);
+      const observed = readPicture(current, { id, variantId: element.variantId });
+      const picture = readPicture(target, { id, variantId: element.variantId, looks: observed.looks });
+      for (const entry of observed.looks ?? []) {
+        if (!target.looks?.some(l => l.id === entry.lookId)) {
+          (picture.looks ??= []).push({ lookId: entry.lookId, picture: null, portraitPicture: null });
+        }
+      }
+      picture.looks = picture.looks?.filter(l => current.looks?.some(look => look.id === l.lookId))
+        .map(l => current.layouts.portrait ? l : { ...l, portraitPicture: null });
+      if (!current.layouts.portrait) picture.portraitPicture = null;
+      return picture;
+    });
+    stagePiece(needsSet[0]!.id, {
+      type: 'SetPiecePictures', pictures, variants: target.variants.filter(v => assets.has(v.assetId)),
+    });
+  }
+  return { scene: current, changes };
+}
+
 // Comparison and restore preserve the artist's current locks. Only an
 // explicit SetLock command can change them. applyEdit checks each edit.
-export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: unknown, b: unknown) => boolean): Change[] {
+export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: unknown, b: unknown) => boolean,
+  allowPieceEdits = false): Change[] {
   if (target.grid.opening.width < target.grid.columns || target.grid.opening.height < target.grid.rows) {
     throw new SceneConflict('Grid opening must have room for every column and row');
   }
@@ -120,8 +275,10 @@ export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: 
     throw new SceneConflict('Look pictures need a portrait layout');
   }
   const swap = splitChange(from, target);
-  const current = swap?.scene ?? from;
-  const changes: Change[] = swap ? [swap.change] : [];
+  const base = swap?.scene ?? from;
+  const staged = allowPieceEdits ? stagePieces(base, target) : { scene: base, changes: [] };
+  const current = staged.scene;
+  const changes: Change[] = swap ? [swap.change, ...staged.changes] : staged.changes;
   const before = current.layouts.landscape;
   const after = target.layouts.landscape;
   const { opening, ...grid } = current.grid;
@@ -436,9 +593,10 @@ const ordered = (_: string, value: unknown) => value && typeof value === 'object
 export const sameJson = (a: unknown, b: unknown) => JSON.stringify(a, ordered) === JSON.stringify(b, ordered);
 
 /** What a restore would change, or null when the current edit commands can't represent it. */
-export function restorable(current: BuiltScene, target: BuiltScene, equal: (a: unknown, b: unknown) => boolean) {
+export function restorable(current: BuiltScene, target: BuiltScene, equal: (a: unknown, b: unknown) => boolean,
+  allowPieceEdits = false) {
   try {
-    const changes = changesBetween(current, target, equal);
+    const changes = changesBetween(current, target, equal, allowPieceEdits);
     let sim = structuredClone(current);
     for (const el of sim.hierarchy.elements) delete el.lock;
     let step = 0;
@@ -455,8 +613,8 @@ export function restorable(current: BuiltScene, target: BuiltScene, equal: (a: u
 
 /** Apply each change to reach the target. A lock on anything that would change throws a LockError. */
 export function restoreScene(current: BuiltScene, target: BuiltScene, equal: (a: unknown, b: unknown) => boolean,
-  commandId: string, nextRevision: () => string) {
-  const changes = changesBetween(current, target, equal);
+  commandId: string, nextRevision: () => string, allowPieceEdits = false) {
+  const changes = changesBetween(current, target, equal, allowPieceEdits);
   let scene = current;
   for (const change of changes) {
     scene = applyEdit(scene, { ...change, commandId, expectedRevision: scene.revisionId },
