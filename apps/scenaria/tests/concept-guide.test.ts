@@ -518,7 +518,7 @@ const expectedV4Words =
   + 'Every reel is plain, dark and empty from top to bottom. Leave clear open scenery above the board. '
   + 'No logo, text, letters or numbers anywhere.';
 
-void test('flux-concept/v3 and v4 keep exact plan wording, upload 5-strip guide, stay candidate-only, and survive retry and backup/recovery', async t => {
+void test('flux-concept/v3, v4 and v5 keep exact wording and the five-strip guide, with v3 and v4 surviving retry and recovery', async t => {
   assert.deepEqual(selectConceptWorkflow(), v1);
   assert.deepEqual(guidedConceptWorkflow, v2);
   assert.deepEqual(selectConceptWorkflow(v3), v3);
@@ -536,6 +536,7 @@ void test('flux-concept/v3 and v4 keep exact plan wording, upload 5-strip guide,
   const provider = createComfyProvider(origin, { localRedesign: false, localConceptLayers: false });
   assert.equal(await provider.probe(v3), 'ready');
   assert.equal(await provider.probe(v4), 'ready');
+  assert.equal(await provider.probe(v5), 'ready');
 
   const expectedCells = await conceptGuidePng(fullSize, 'cells');
   const expectedStrips = await conceptGuidePng(fullSize, 'strips');

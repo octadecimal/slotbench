@@ -141,9 +141,23 @@ void test('local API submits the fixed guide matrix once across restart, then ru
   });
   const { checks } = await runGuide(raw, out.path, host.origin, undefined, { check: true });
   assert.ok(checks?.every(check => check.status === 'ready'), JSON.stringify(checks));
+  const missingOutput = join(out.path, 'missing-extension');
+  await assert.rejects(runGuide(raw, missingOutput, host.origin, undefined, { extendV5: true }), /existing completed comparison/);
+  await assert.rejects(readdir(missingOutput), { code: 'ENOENT' });
+  await assert.rejects(runGuide(raw, out.path, host.origin, undefined, { extendV5: true }), /existing completed comparison/);
+  assert.deepEqual(await readdir(out.path), []);
+  await assert.rejects(runGuide(raw, out.path, host.origin, { version: 'v5', games: {} }, { extendV5: true }),
+    new Error('Extend the concept comparison before supplying a split selection'));
   assert.equal(host.state.graphs.length, 0);
   const stop = new Error('Stop the in-process app halfway');
   inventory.controlnet = [];
+  const v5Check = await runGuide(raw, out.path, host.origin, undefined, { check: true, extendV5: true });
+  assert.equal(v5Check.checks?.length, 1);
+  assert.deepEqual(v5Check.checks?.[0]?.workflow, { id: 'flux-concept', version: 'v5' });
+  assert.equal(v5Check.checks?.[0]?.status, 'missing_dependency');
+  assert.deepEqual(v5Check.checks?.[0]?.missingFiles, [controlNet]);
+  assert.equal(host.state.graphs.length, 0);
+  assert.deepEqual(await readdir(out.path), []);
   offlineOnce = true;
   await assert.rejects(runGuide(raw, out.path, host.origin), /concept dependency is missing.*amber-v3-1/);
   assert.match(await readFile(join(out.path, 'index.html'), 'utf8'), /controlnet-union/);
