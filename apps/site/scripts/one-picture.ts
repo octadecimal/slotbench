@@ -148,6 +148,17 @@ export function onePicture(scenariaCard: string) {
     <figure>${image("bonus-base", "A teal deep sea game with a purple octopus", 1152, 672, 640)}<figcaption>Base game</figcaption></figure>
     <figure>${image("bonus", "The same deep sea scene in dark gold light", 1152, 672, 640)}<figcaption>Bonus round</figcaption></figure>
   </div>
+  <h2>Go on, take it apart</h2>
+  <p>This isn’t a flat picture any more. Every piece is its own layer, and there’s a whole street behind them.</p>
+  <figure class="play">
+    <div class="stage" data-play="west">${image("west-3", "The wild west game coming apart into a board, symbols, a cowboy and crates, with a complete empty street behind them", 1152, 672, 640, "(max-width: 1120px) calc(100vw - 40px), 1024px")}</div>
+    <figcaption><span class="mouse">Move your mouse across it.</span><span class="touch">Slide a finger across it.</span> Left is the finished game, right is just the street.</figcaption>
+  </figure>
+  <p>The frame can have real holes in it, too. In this fairground, which we made after the first eight games, the reels turn behind the tent.</p>
+  <figure class="play">
+    <div class="stage" data-play="fair">${image("play/fair-still", "A fairground game with symbols turning on reels behind a striped tent, between a ringmaster and a popcorn cart", 1152, 672, 640, "(max-width: 1120px) calc(100vw - 40px), 1024px")}</div>
+    <figcaption><span class="mouse">Point at the reels, the tent, the ringmaster or the popcorn.</span><span class="touch">Tap the reels, the tent, the ringmaster or the popcorn.</span> The lights were tied to the tent, so without it they hang from nothing.</figcaption>
+  </figure>
   <h2>Our favorite failures</h2>
   <div class="shots s2">
     <figure>${image("eggs", "A volcanic valley with a giant stone egg on each side of the board", 1152, 672, 640)}<figcaption>We asked, firmly, for a baby triceratops and an egg. We got two eggs. Give it time.</figcaption></figure>
@@ -180,5 +191,6 @@ export function onePicture(scenariaCard: string) {
   <figure class="finale">${image("finale", "A moonlit fairy forest slot game with glowing mushrooms, crystals, acorns and a fairy sitting on a toadstool", 1152, 604, 640, "(max-width: 1192px) calc(100vw - 40px), 1152px")}<figcaption>And our favorite of the eight: the fairy forest.</figcaption></figure>
   <p class="about">Scenaria is a hobby project in early development, and not everything shown here is in it yet. The pictures were made with image models.</p>
 </article>
+<script src="/blog.js" type="module"></script>
 </main>`;
 }
