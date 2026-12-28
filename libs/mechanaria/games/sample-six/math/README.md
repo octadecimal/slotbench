@@ -31,4 +31,4 @@ Remove-Item Env:SAMPLE_SIX_OUT
 corepack pnpm --filter mechanaria-sample-six exec prettier --write math
 ```
 
-When the bytes change on purpose, the test writes `sample-six.tar`, `identity.json`, and the three recorded rounds and then fails on the old pin. Put the new SHA-256 in both tests ([sample_six.rs](../../../../emotiona/export/tests/suite/sample_six.rs) and [src/math.test.ts](../src/math.test.ts)), the new `mathHash` wherever the game pins it, and update `facts.json` to match the `math.facts` that the server's test ([sample-six-math.test.ts](../../../../../../apps/mechanaria/server/src/sample-six-math.test.ts)) expects.
+When the bytes change on purpose, the test writes `sample-six.tar`, `identity.json`, and the three recorded rounds and then fails on the old pin. Put the new SHA-256 in both tests ([sample_six.rs](../../../../emotiona/export/tests/suite/sample_six.rs) and [src/math.test.ts](../src/math.test.ts)), the new `mathHash` wherever the game pins it, and update `facts.json` to match the `math.facts` that the server's test ([sample-six-math.test.ts](../../../../../apps/mechanaria/server/src/sample-six-math.test.ts)) expects.

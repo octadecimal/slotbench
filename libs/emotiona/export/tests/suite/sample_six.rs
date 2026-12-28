@@ -317,6 +317,22 @@ fn independent_check_of_win_rules_by_hand() {
     let definition = &snapshot.snapshot().definition;
     let rules = snapshot.win_rules().unwrap();
 
+    let actual_lines: Vec<(&str, [usize; 5])> = definition
+        .lines
+        .iter()
+        .map(|line| (line.id.as_str(), line.rows))
+        .collect();
+    assert_eq!(
+        actual_lines,
+        [
+            ("bottom", [2, 2, 2, 2, 2]),
+            ("caret", [2, 1, 0, 1, 2]),
+            ("middle", [1, 1, 1, 1, 1]),
+            ("top", [0, 0, 0, 0, 0]),
+            ("v", [0, 1, 2, 1, 0]),
+        ]
+    );
+
     // No line win, fewer than 3 `top` -> 0.
     let loss = [
         ["low-1", "low-2", "low-3"],
