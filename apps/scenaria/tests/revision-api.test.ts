@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { hash } from '@node-rs/argon2';
-import { openDatabase, type Transaction } from '../../../libs/scenaria/persistence/src/index.ts';
+import { openDatabase, type Snapshot, type Transaction } from '../../../libs/scenaria/persistence/src/index.ts';
 import { createProject, insertAccount } from '../../../libs/scenaria/projects/index.ts';
 import { initialize } from '../../../libs/scenaria/revisions/index.ts';
 import { seedArtwork } from './revision-fixture.ts';
@@ -20,7 +20,7 @@ async function checkSceneAccess(t: TestContext, wholeGame: boolean) {
   const dir = mkdtempSync(join(tmpdir(), 'revision-api-'));
   const db = openDatabase(join(dir, 'test.sqlite'));
   const origin = 'http://127.0.0.1:4180';
-  const app = await createApi({ db, origin, key: randomBytes(32), wholeGame });
+  const app = await createApi({ db, origin, key: randomBytes(32), wholeGame, artworkRoot: join(dir, 'art') });
   t.after(async () => {
     await app.close();
     db.close();
@@ -71,21 +71,35 @@ async function checkSceneAccess(t: TestContext, wholeGame: boolean) {
   assert.deepEqual(bodyOf(unknown, ConflictBody).saved, first);
   const payload = { command: { ...choose, edit: { ...select, variant: foreign.alternate } } };
   assert.equal((await post('/commands', payload)).statusCode, 404);
-  const write = db.write;
+  const { read, write } = db;
   const reads: string[] = [];
-  const trackReads = t.mock.method(db, 'write', <T>(work: (tx: Transaction) => T) => write(tx => work({
+  const tracked = (tx: Snapshot): Snapshot => ({
     ...tx,
     get(sql, ...values) {
       reads.push(sql);
       return tx.get(sql, ...values);
     },
-  })));
-  const denied = await post('/commands', payload, stranger);
-  const missing = await app.inject({ method: 'POST', url: '/projects/missing/scene/commands', payload, headers: stranger });
+  });
+  const trackReads = t.mock.method(db, 'read', <T>(work: (tx: Snapshot) => T) => read(tx => work(tracked(tx))));
+  const trackWrites = t.mock.method(db, 'write', <T>(work: (tx: Transaction) => T) =>
+    write(tx => work({ ...tx, ...tracked(tx) })));
+  const look = { command: { ...edit, target: 'bg', edit: { type: 'SetLook',
+    look: { id: 'bonus', name: 'Bonus', pictures: { left: foreign.alternate.id } },
+    variants: [foreign.alternate, first.variants[0]] } } };
+  const windows = { command: { ...edit, target: 'reels', edit: { type: 'SetReelWindows', maskId: 'plate-1' } } };
+  for (const body of [payload, look, windows]) {
+    const denied = await post('/commands', body, stranger);
+    const missing = await app.inject({ method: 'POST', url: '/projects/missing/scene/commands', payload: body, headers: stranger });
+    assert.equal(denied.statusCode, 404);
+    assert.equal(missing.statusCode, 404);
+    assert.equal(denied.body, missing.body);
+  }
+  assert.ok(reads.every(sql => !/\b(refinements|scene_revisions|artwork_files)\b/i.test(sql)));
+  // The owner's synthetic color plate reaches mask validation only when enabled.
+  assert.equal((await post('/commands', windows)).statusCode, wholeGame ? 400 : 403);
+  assert.equal(reads.some(sql => /\bartwork_files\b/i.test(sql)), wholeGame);
   trackReads.mock.restore();
-  assert.equal(denied.statusCode, 404);
-  assert.equal(denied.body, missing.body);
-  assert.ok(reads.every(sql => !/\brefinements\b/i.test(sql)), 'an inaccessible scene must skip candidate reads');
+  trackWrites.mock.restore();
   assert.equal((await app.inject({ url: url + '/history/' + forest.revisionId, headers: artist })).statusCode, 404);
   assert.equal((await post('/restore', { commandId: 'foreign', expectedRevision,
     revisionId: forest.revisionId })).statusCode, 404);

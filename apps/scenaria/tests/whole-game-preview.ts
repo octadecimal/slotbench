@@ -409,7 +409,7 @@ await seedWholeGameProject('Portrait only', scene => {
         const { scene } = initialize(tx, { ownerId, projectId }, { ...plan, projectId, sceneId }, {
           type: 'InitializeScene', commandId: 'build', approvalId: plan.approvalId,
           planRevision: plan.planRevision, document,
-        }, 'Build');
+        }, 'Build', { verifiedMaskId: slotMaskId });
         publishResult(tx, projectId, job.id, {
           kind: 'build', revisionId: scene.revisionId, previews: scene.variants.map(v => v.id),
         });
