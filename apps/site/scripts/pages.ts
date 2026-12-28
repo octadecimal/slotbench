@@ -116,7 +116,7 @@ function home() {
   <section id="suite">
     <div class="wrap">
       <p class="kicker">On the bench</p>
-      <h2>Three applications. One engine. One game.</h2>
+      <h2>Four applications. One engine. One game.</h2>
       <p class="sub">Each does one part of the job and hands its work to the next.</p>
       <div class="cards">
         ${products.map(card).join("\n        ")}
@@ -297,7 +297,7 @@ ${post || blogIndex ? '<link rel="stylesheet" href="/blog.css">\n' : ""}<script 
 ${main}
 <footer>
   <div class="wrap">
-    <span>© 2026 Dylan Heyes</span>
+    <span>© 2026 <a href="https://www.octadecimal.com">Dylan Heyes</a></span>
     <span class="links">${product
       ? `<a href="/">All of Slotbench</a>${product.signin ? `<a href="${product.signin}">Sign in to ${product.name}</a>` : ""}`
       : products.map(({ id, name }) => `<a href="/${id}">${name}</a>`).join("") + '<a href="/blog">Blog</a>'}<a href="${anchorPrefix}#access">Early access</a></span>
