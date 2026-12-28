@@ -6,66 +6,46 @@ import wholeGame from "@slotbench/scene/fixtures/whole-game.json" with { type: "
 import wholeGamePictures from "@slotbench/scene/fixtures/whole-game-images.json" with { type: "json" };
 import { compare } from "./pictures.ts";
 import { holdTime } from "./time.ts";
+import { expectWholeGamePicture } from "./whole-game-picture.ts";
 
-test("a later reel's shadow crossing an earlier reel's opaque symbol sits behind it, pixel by pixel", async ({
+for (const layout of ["landscape", "portrait"] as const) {
+test(`reels that have moved by different numbers of cells agree with the ${layout} picture`, async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 320, height: 180 });
+  await page.setViewportSize(wholeGame.layouts[layout].size);
+  // Each reel starts some cells further on, and then moves down by as many.
+  const { columns, rows, opening, symbols } = wholeGame.grid;
+  const steps = [1, 2, 3];
+  const turned = structuredClone(wholeGame);
+  turned.grid.symbols = symbols.map((_, place) => {
+    const column = place % columns;
+    const row = Math.floor(place / columns) + steps[column]!;
+    return symbols[(row % rows) * columns + column]!;
+  });
+  await page.route("**/fixtures/whole-game.json*", (route) =>
+    route.fulfill({
+      contentType: "text/javascript",
+      body: `export default ${JSON.stringify(turned)};`,
+    }),
+  );
   await page.goto("/e2e/pages/whole-game-spin.html");
   await expect(page).toHaveTitle("Ready");
-
-  // Move reel 0 and reel 1 to different offsets so reel 1's wide shadow crosses into
-  // reel 0's window; check both an opaque symbol pixel in reel 0 (must stay symbol color,
-  // not shadow) and a shadow-only pixel (must be darkened by the shadow).
-  const result = await page.evaluate(async () => {
-    const { stage } = window.spinProof;
-    const area = stage.system.element({
-      scene: "whole-game",
-      element: "reels",
-    });
-    area.reel(0).move(0, 12);
-    area.reel(1).move(0, 18);
-    stage.draw();
-    await new Promise<void>((r) => requestAnimationFrame(() => r()));
-    const canvas = document.querySelector("canvas")!;
-    if (canvas.width !== 320 || canvas.height !== 180) {
-      throw new Error(`Unexpected canvas ${canvas.width}x${canvas.height}`);
-    }
-    const gl = canvas.getContext("webgl2")!;
-    const readAt = (x: number, y: number) => {
-      const p = new Uint8Array(4);
-      gl.readPixels(
-        x,
-        canvas.height - 1 - y,
-        1,
-        1,
-        gl.RGBA,
-        gl.UNSIGNED_BYTE,
-        p,
-      );
-      return [...p];
-    };
-    const withShadows = readAt(88, 60);
-    // Also read with reels hidden to prove the symbol & shadow pixels are really from the reels.
-    area.show(false);
-    stage.draw();
-    await new Promise<void>((r) => requestAnimationFrame(() => r()));
-    const withoutReels = readAt(88, 60);
-    area.show(true);
-    stage.draw();
-    return {
-      width: canvas.width,
-      height: canvas.height,
-      withShadows,
-      withoutReels,
-    };
-  });
-
-  expect(result.width).toBe(320);
-  expect(result.height).toBe(180);
-  expect(result.withShadows).not.toEqual(result.withoutReels);
-  expect(Math.max(...result.withShadows.slice(0, 3))).toBeGreaterThan(60);
+  await page.evaluate(
+    ({ steps, cell }) => {
+      const { stage } = window.spinProof;
+      const area = stage.system.element({
+        scene: "whole-game",
+        element: "reels",
+      });
+      for (const [column, step] of steps.entries())
+        area.reel(column).move(0, step * cell);
+      stage.draw();
+    },
+    { steps, cell: opening.height / rows },
+  );
+  await expectWholeGamePicture(page, layout);
 });
+}
 
 test("spinning the whole game with nine windows keeps symbols and shadows inside the mask at ten moments and survives a turn", async ({
   page,
@@ -112,24 +92,6 @@ test("spinning the whole game with nine windows keeps symbols and shadows inside
     stage.system.element({ scene: "whole-game", element: "reels" }).show(true);
     stage.draw();
   });
-
-  // Also capture a frame with the overlay hidden to prove the overlay is drawn in front.
-  await page.evaluate(() => {
-    const { stage } = window.spinProof;
-    stage.system
-      .element({ scene: "whole-game", element: "overlay" })
-      .show(false);
-    stage.draw();
-  });
-  const withoutOverlay = await page.locator("canvas").screenshot();
-  await page.evaluate(() => {
-    const { stage } = window.spinProof;
-    stage.system
-      .element({ scene: "whole-game", element: "overlay" })
-      .show(true);
-    stage.draw();
-  });
-  expect(withoutOverlay.equals(withoutReels)).toBe(false);
 
   await page.evaluate(() => window.spinProof.startSpin());
   const frames: Buffer[] = [];

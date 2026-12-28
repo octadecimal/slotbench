@@ -65,10 +65,10 @@ test("marks follow the picture and pressing cycles through the elements below", 
     .poll(() => outline.boundingBox())
     .toEqual({
       // The safe area, 810 high from 45 on, fills the height.
-      x: expect.closeTo(400 - (400 * 225) / 810, 1) as number,
-      y: expect.closeTo(((130 - 45) * 225) / 810, 1) as number,
-      width: expect.closeTo((800 * 225) / 810, 1) as number,
-      height: expect.closeTo((480 * 225) / 810, 1) as number,
+      x: expect.closeTo(400 - (400 * 225) / 810, 1),
+      y: expect.closeTo(((130 - 45) * 225) / 810, 1),
+      width: expect.closeTo((800 * 225) / 810, 1),
+      height: expect.closeTo((480 * 225) / 810, 1),
     });
 
   await page.evaluate(() => window.preview.stop());

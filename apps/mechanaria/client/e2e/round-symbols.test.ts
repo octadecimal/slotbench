@@ -3,27 +3,9 @@ import { fileURLToPath } from "node:url";
 import { verifyArchive } from "@emotiona/consumer";
 import { expect, type Page } from "@playwright/test";
 import pocketTable from "mechanaria-pocket-lines/scene/scene.json" with { type: "json" };
+import { compare } from "./pictures.ts";
 import { test } from "./server.ts";
 import { holdTime } from "./time.ts";
-
-declare global {
-  interface Window {
-    game: {
-      readonly model: { read(field: string): unknown };
-      readonly corners: (ref: {
-        scene: string;
-        element: string;
-      }) =>
-        | readonly [
-            { x: number; y: number },
-            { x: number; y: number },
-            { x: number; y: number },
-            { x: number; y: number },
-          ]
-        | undefined;
-    };
-  }
-}
 
 async function open(page: Page) {
   await page.goto("/");
@@ -33,6 +15,42 @@ async function open(page: Page) {
     content: 'import { game } from "/src/index.ts"; window.game = game;',
   });
   await page.waitForFunction(() => "game" in window);
+}
+
+/** Holds back the first session. Returns how to let it through. */
+async function holdSession(page: Page) {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  await page.route(
+    "**/api/session",
+    async (route) => {
+      await gate;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  return release;
+}
+
+/** A picture of the reels' opening alone. */
+async function reelsOf(page: Page) {
+  const clip = await page.evaluate(() => {
+    const corners = window.game.corners({
+      scene: "pocket-table",
+      element: "reel-cells",
+    });
+    if (!corners) throw new Error("The reels are not shown.");
+    const [{ x, y }, , end] = corners;
+    return { x, y, width: end.x - x, height: end.y - y };
+  });
+  return page.screenshot({ clip });
+}
+
+/** The share of the opening that has something else than its empty cells. */
+async function filled(page: Page, ours: Buffer, empty: Buffer) {
+  const none = { x: 0, y: 0, width: 0, height: 0 };
+  const { compared, different } = await compare(page, ours, empty, none);
+  return different / compared;
 }
 
 test("rest grid has no winning line, shows after session loads, and never flashes on reload", async ({
@@ -97,40 +115,24 @@ test("rest grid has no winning line, shows after session loads, and never flashe
 
   await server.start({ rounds: "win" });
 
-  // Delay /api/session to verify rest grid is NOT shown while loading.
-  let releaseSession = () => {};
-  const sessionGate = new Promise<void>((r) => (releaseSession = r));
-  await page.route(
-    "**/api/session",
-    async (route) => {
-      await sessionGate;
-      await route.continue();
-    },
-    { times: 1 },
-  );
-
+  // While it loads, the rest grid is not shown.
+  const releaseSession = await holdSession(page);
   await page.setViewportSize({ width: 1280, height: 720 });
-  await page.goto("/");
-  await expect(page.getByRole("progressbar")).toHaveCount(0);
-  const whileLoading = await page.locator("canvas").screenshot();
+  await open(page);
+  const empty = await reelsOf(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const emptyUpright = await reelsOf(page);
   releaseSession();
-  await page.addScriptTag({
-    type: "module",
-    content: 'import { game } from "/src/index.ts"; window.game = game;',
-  });
   await page.waitForFunction(
     () => window.game.model.read("lifecycle") === "idle",
   );
-  const atRestLandscape = await page.locator("canvas").screenshot();
-  expect(atRestLandscape.equals(whileLoading)).toBe(false);
-
-  // Also check upright rest grid.
-  await page.setViewportSize({ width: 390, height: 844 });
-  const atRestPortrait = await page.locator("canvas").screenshot();
-  expect(atRestPortrait.length).toBeGreaterThan(0);
+  expect(await filled(page, await reelsOf(page), emptyUpright)).toBeGreaterThan(
+    0.5,
+  );
+  await page.setViewportSize({ width: 1280, height: 720 });
+  expect(await filled(page, await reelsOf(page), empty)).toBeGreaterThan(0.5);
 
   // Spin a win, then reload: must show the round's grid, never the rest grid.
-  await page.setViewportSize({ width: 1280, height: 720 });
   await page.locator("canvas").click({ position: { x: 1064, y: 606 } });
   await page.waitForFunction(
     () => window.game.model.read("lifecycle") === "idle",
@@ -168,28 +170,29 @@ test("reloading an open round after debit never shows the rest grid before the w
   )?.payload.columns;
 
   await server.start({ rounds: "win", "pause-after": "debited" });
+  const releaseSession = await holdSession(page);
   await page.setViewportSize({ width: 1280, height: 720 });
   await open(page);
+  const empty = await reelsOf(page);
+  releaseSession();
   await page.waitForFunction(
     () => window.game.model.read("lifecycle") === "idle",
   );
-  const atRestLandscape = await page.locator("canvas").screenshot();
 
+  // The first spin moves the symbols at rest until the server answers.
   await page.locator("canvas").click({ position: { x: 1064, y: 606 } });
   await server.says("Paused after");
+  for (let frame = 0; frame < 5; frame++)
+    expect(await filled(page, await reelsOf(page), empty)).toBeGreaterThan(0.5);
 
+  // Whoever comes back to that round does not see them.
   await page.reload();
   await open(page);
   await page.waitForFunction(
     () => window.game.model.read("lifecycle") === "waiting",
   );
-  for (let frame = 0; frame < 5; frame++) {
-    const shot = await page.locator("canvas").screenshot();
-    expect(shot.equals(atRestLandscape)).toBe(false);
-    await page.evaluate(
-      () => new Promise<void>((r) => requestAnimationFrame(() => r())),
-    );
-  }
+  for (let frame = 0; frame < 5; frame++)
+    expect(await filled(page, await reelsOf(page), empty)).toBe(0);
 
   await server.kill();
   await server.start({ rounds: "win" });

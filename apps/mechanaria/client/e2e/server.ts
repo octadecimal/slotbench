@@ -135,6 +135,7 @@ export function createServer() {
 
 /** Playwright test with an isolated server fixture per test. */
 export const test = base.extend<{ server: ReturnType<typeof createServer> }>({
+  // Playwright wants the first one to be taken apart.
   // eslint-disable-next-line no-empty-pattern
   server: async ({}, use) => {
     const server = createServer();

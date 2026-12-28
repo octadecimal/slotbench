@@ -16,7 +16,6 @@ declare global {
     spinProof: {
       readonly stage: PageStage;
       startSpin(): void;
-      advance(ms: number): void;
       stopSpin(): void;
     };
   }
@@ -106,10 +105,6 @@ window.spinProof = {
   stage,
   startSpin: () => {
     void runningReels.call("spin", {});
-  },
-  advance: (ms) => {
-    // Clock uses performance.now() + requestAnimationFrame, driven by page.clock in Playwright.
-    void ms;
   },
   stopSpin: () => {
     void runningReels.call("stop", {});
