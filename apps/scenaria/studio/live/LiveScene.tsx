@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { JobControl, SubmitRefinement, SubmitRepair, type ComparisonReceipt,
+import { JobControl, SubmitRefinement, SubmitRepair, type BuiltScene, type ComparisonReceipt,
   type JobSnapshot, type Point, type Region, type ShapeDrawing, type SubmitComparison } from '../../../../libs/scenaria/contracts/index.ts';
 import { JobHttpError } from '../../../../libs/scenaria/job-client/index.ts';
 import { planRefinementRoute, workflowMethodLabel } from '../../../../libs/scenaria/refinements/routing.ts';
@@ -32,7 +32,8 @@ import { drawingRoom, savedDrawing, SideBySide, useShapeStep, type ShapeRequest 
 export type LiveSceneProps = Pick<Access, 'project' | 'signal' | 'expire'> & {
   account: Omit<Session, 'csrfToken'>; client: SceneClient;
   controller: SceneController; document: DocumentSession; snapshot: JobSnapshot;
-  status: ReactNode; tours?: ReactNode; accountControls?: ReactNode | { bar: ReactNode; menu: ReactNode }; info: ReactNode; conceptId: string | undefined;
+  status: ReactNode; tours?: ReactNode; accountControls?: ReactNode | { bar: ReactNode; menu: ReactNode };
+  info: (scene?: BuiltScene) => ReactNode; conceptId: string | undefined;
   offline: boolean; refresh: () => Promise<void>;
   /** Asks which ways to split a picture can run now. Undefined when splitting isn't enabled. */
   loadMethods?: Splits['load'] | undefined;
@@ -1165,7 +1166,7 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
         }
       }},
     }} chat={(_, canGenerate) => <>
-      <div className="conversation-project"><GenerationReady value={ready && canGenerate}>{info}</GenerationReady>{onNewProject && conceptId && <Button disabled={creatingProject || offline || controller.dirty}
+      <div className="conversation-project"><GenerationReady value={ready && canGenerate}>{info(controller.ready ? scene : undefined)}</GenerationReady>{onNewProject && conceptId && <Button disabled={creatingProject || offline || controller.dirty}
         title={controller.dirty ? 'Save or discard changes before creating a new project.' : undefined} onClick={() => {
         if (creatingProject || offline || controller.dirty) return;
         setCreatingProject(true);

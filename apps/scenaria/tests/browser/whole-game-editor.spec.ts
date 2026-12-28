@@ -265,63 +265,77 @@ test('spin preview runs the full eleven-cell cycle for whole-game symbols', asyn
   });
 });
 
-test('delayed and failed scene responses suppress comparison restart controls before the editor opens', async ({ page }) => {
-  const server = fork('tests/whole-game-preview.ts', ['0'], { execArgv: ['--import', 'tsx'] });
-  try {
-    const url: unknown = (await Promise.race([
-      once(server, 'message'),
-      once(server, 'exit').then(() => { throw new Error('Whole-game preview failed'); }),
-    ]))[0];
-    if (typeof url !== 'string') throw new Error('Expected a preview URL');
-    await page.setViewportSize({ width: 1500, height: 900 });
+for (const jobs of ['comparison', 'standalone'] as const) {
+  test(`delayed and failed scene responses suppress ${jobs} restart controls before the editor opens`, async ({ page }) => {
+    const standalone = jobs === 'standalone';
+    const server = fork('tests/whole-game-preview.ts', ['0'], { execArgv: ['--import', 'tsx'] });
+    try {
+      const url: unknown = (await Promise.race([
+        once(server, 'message'),
+        once(server, 'exit').then(() => { throw new Error('Whole-game preview failed'); }),
+      ]))[0];
+      if (typeof url !== 'string') throw new Error('Expected a preview URL');
+      await page.setViewportSize({ width: 1500, height: 900 });
 
-    const gate = Promise.withResolvers<void>();
-    let failNext = false;
-    await page.route('**/projects/*/scene', async route => {
-      if (failNext) {
-        await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ message: 'Scene load failed' }) });
-        return;
+      const gate = Promise.withResolvers<void>();
+      let failNext = false;
+      await page.route('**/projects/*/scene', async route => {
+        if (failNext) {
+          await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ message: 'Scene load failed' }) });
+          return;
+        }
+        await gate.promise;
+        await route.continue();
+      });
+
+      await page.goto(url);
+      await page.getByLabel('Username', { exact: true }).fill('test');
+      await page.getByLabel('Password', { exact: true }).fill('test');
+      await page.getByLabel('Password', { exact: true }).press('Enter');
+      await page.getByRole('button', { name: standalone ? /^Standalone refinements/ : /^Whole Game Landscape/ }).click();
+
+      // Comparison jobs are hidden until the editor opens. Standalone jobs still offer Cancel and Dismiss.
+      const checkBeforeOpen = async () => {
+        for (const action of ['Cancel job', 'Dismiss']) {
+          await expect(button(page, action)).toHaveCount(standalone ? 2 : 0);
+        }
+        for (const action of ['Resume', 'Retry anyway']) {
+          await expect.soft(button(page, action)).toHaveCount(0, { timeout: 2000 });
+        }
+      };
+      await expect(page.getByRole('heading', { name: 'Opening scene' })).toBeVisible();
+      await checkBeforeOpen();
+
+      // Opening the scene restores restart controls only for the plain Logo prop.
+      gate.resolve();
+      await expect(page.locator('.scene-board canvas')).toBeVisible();
+      for (const action of ['Cancel job', 'Dismiss']) {
+        await expect(button(page, action)).toHaveCount(standalone ? 2 : 1);
       }
-      await gate.promise;
-      await route.continue();
-    });
+      for (const [action, stop] of [['Resume', 'Cancel job'], ['Retry anyway', 'Dismiss']] as const) {
+        const restart = button(page, action);
+        await expect.soft(restart).toHaveCount(standalone ? 1 : 0, { timeout: 2000 });
+        if (standalone) {
+          // Standalone cards follow submission order: Host, then Logo.
+          const cards = page.locator('.job').filter({ has: button(page, stop) });
+          await expect(cards.last().getByRole('button', { name: action, exact: true })).toBeEnabled();
+        }
+      }
 
-    await page.goto(url);
-    await page.getByLabel('Username', { exact: true }).fill('test');
-    await page.getByLabel('Password', { exact: true }).fill('test');
-    await page.getByLabel('Password', { exact: true }).press('Enter');
-    await page.getByRole('button', { name: /^Whole Game Landscape/ }).click();
-
-    // While /scene is delayed, BuildProgress renders Opening scene with comparison jobs suppressed.
-    await expect(page.getByRole('heading', { name: 'Opening scene' })).toBeVisible();
-    for (const action of ['Resume', 'Retry anyway', 'Cancel job', 'Dismiss']) {
-      await expect(button(page, action)).toHaveCount(0);
+      failNext = true;
+      await page.reload();
+      await expect(page.getByText('Scene unavailable.')).toBeVisible();
+      await checkBeforeOpen();
+    } finally {
+      await page.close();
+      if (server.connected) {
+        const exit = once(server, 'exit');
+        server.disconnect();
+        await exit;
+      }
     }
-
-    // Releasing the scene response opens the protected editor controls.
-    gate.resolve();
-    await expect(page.locator('.scene-board canvas')).toBeVisible();
-    await expect(button(page, 'Cancel job')).toBeVisible();
-    await expect(button(page, 'Dismiss')).toBeVisible();
-    await expect(button(page, 'Resume')).toHaveCount(0);
-    await expect(button(page, 'Retry anyway')).toHaveCount(0);
-
-    // When /scene fails, wait for Scene unavailable. and verify restart controls remain suppressed.
-    failNext = true;
-    await page.reload();
-    await expect(page.getByText('Scene unavailable.')).toBeVisible();
-    for (const action of ['Resume', 'Retry anyway', 'Cancel job', 'Dismiss']) {
-      await expect(button(page, action)).toHaveCount(0);
-    }
-  } finally {
-    await page.close();
-    if (server.connected) {
-      const exit = once(server, 'exit');
-      server.disconnect();
-      await exit;
-    }
-  }
-});
+  });
+}
 
 test('Fit grid is hidden on masked whole-game scenes', async ({ page }) => {
   await withWholeGameEditor(page, /^Whole Game · misfit opening/, { width: 1500, height: 900 }, async () => {

@@ -45,7 +45,9 @@ const rawPng = async (id: string, bw = false) => {
   return sharp(gray, { raw: { width: info.width, height: info.height, channels: 1 } }).toColourspace('b-w').png().toBuffer();
 };
 
-async function seedWholeGameProject(name: string, customize?: (scene: BuiltScene) => void, withSavedHostHistory = false) {
+async function seedWholeGameProject(name: string, customize?: (scene: BuiltScene) => void,
+  history?: 'comparisons' | 'standalone') {
+  const withSavedHostHistory = history === 'comparisons';
   const { projectId, sceneId } = db.write(tx => createProject(tx, ownerId, {
     requestId: 'wg-' + randomBytes(6).toString('hex'), name,
   }).project);
@@ -175,9 +177,8 @@ async function seedWholeGameProject(name: string, customize?: (scene: BuiltScene
     JSON.stringify({ commandId: 'init-1', revisionId: scene.revisionId, at: 1, actor: 'director', changes: [], kind: 'prompt', promptId: 'prompt-1' }));
     appendEvent(tx, projectId, JSON.stringify({ type: 'revision', sceneId, revisionId: scene.revisionId }));
 
-    if (withSavedHostHistory) {
-      const hostVariant = scene.variants.find(v => v.id === 'host-1')!;
-      const now = Date.now();
+    const now = Date.now();
+    if (history) {
       const buildJob = submitJob(tx, projectId, 'req-build-' + projectId, {
         kind: 'build', approval, references: [],
       });
@@ -189,7 +190,10 @@ async function seedWholeGameProject(name: string, customize?: (scene: BuiltScene
           });
         },
       }, now);
+    }
 
+    if (withSavedHostHistory) {
+      const hostVariant = scene.variants.find(v => v.id === 'host-1')!;
       const actionId2 = 'cmp-host-2';
       const pausedJob = submitJob(tx, projectId, 'req-cmp-control-2', {
         kind: 'refine', revisionId: 'wg-0', elementId: 'host', variantId: 'host-old',
@@ -330,10 +334,23 @@ async function seedWholeGameProject(name: string, customize?: (scene: BuiltScene
         canPublish: () => true, publish() {},
       }, now);
     }
+    if (history === 'standalone') {
+      for (const elementId of ['host', 'logo']) {
+        const target = {
+          kind: 'refine' as const, revisionId: scene.revisionId, elementId, variantId: elementId + '-1',
+          change: { kind: 'prompt' as const, prompt: 'Refresh the colors' },
+        };
+        const paused = submitJob(tx, projectId, 'paused-' + elementId, target);
+        tx.run("UPDATE worker_jobs SET job = json_set(job, '$.state', 'paused') WHERE id = ?", paused.id);
+        submitJob(tx, projectId, 'interrupted-' + elementId, target);
+        settle(tx, claimNext(tx, now)!, { kind: 'interrupted' }, { canPublish: () => true, publish() {} }, now);
+      }
+    }
   });
 }
 
-await seedWholeGameProject('Whole Game', undefined, true);
+await seedWholeGameProject('Whole Game', undefined, 'comparisons');
+await seedWholeGameProject('Standalone refinements', undefined, 'standalone');
 await seedWholeGameProject('Whole Game · misfit opening', scene => { scene.grid.opening.x = 85; });
 await seedWholeGameProject('Portrait only', scene => {
   delete scene.symbols;
