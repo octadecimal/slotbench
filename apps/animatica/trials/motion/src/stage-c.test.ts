@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   mkdirSync,
   mkdtempSync,
@@ -5,6 +6,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,6 +24,7 @@ import {
   extractRequestFromPrompt,
 } from "./prompts.js";
 import { buildFixedReport, formatFixedReportMarkdown } from "./report.js";
+import { runColdBenchmark, runHandoverBenchmark } from "./runner.js";
 import { scorePicturePairsTotal } from "./scoring.js";
 import { getSubject } from "./subjects.js";
 
@@ -666,6 +669,199 @@ describe("Stage C report and judging page", () => {
       expect(repPartial.ownerControls).toHaveLength(1);
       expect(repPartial.ownerControls[0]?.keptSlots).toEqual(["B"]);
     } finally {
+      rmSync(dir, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 50,
+      });
+    }
+  });
+
+  it("rehearses cold moves benchmark with 1s VRAM log and ComfyUI handover (a, b) with cleanup", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "motion-section-c-"));
+    const modelFile = join(dir, "fake-35b.gguf");
+    writeFileSync(modelFile, "fake-35b-weights");
+    const sha = createHash("sha256")
+      .update(readFileSync(modelFile))
+      .digest("hex");
+    const hashCachePath = join(dir, "hashes.json");
+    writeFileSync(
+      hashCachePath,
+      JSON.stringify({
+        [modelFile.replace(/\\/g, "/").toLowerCase()]: {
+          path: modelFile,
+          sha256: sha,
+          size: 16,
+          mtimeMs: 0,
+        },
+      }),
+    );
+
+    let queueBusyChecks = 0;
+    let llamaLoaded = false;
+    let freedCount = 0;
+    let promptCount = 0;
+    const comfyServer = createServer((req, res) => {
+      const u = req.url ?? "/";
+      if (u === "/queue") {
+        const busy = queueBusyChecks > 0;
+        if (queueBusyChecks > 0) queueBusyChecks--;
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            queue_running: busy ? [["p-1"]] : [],
+            queue_pending: [],
+          }),
+        );
+        return;
+      }
+      if (u === "/prompt" && req.method === "POST") {
+        promptCount++;
+        if (promptCount === 4) {
+          queueBusyChecks = 1;
+        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ prompt_id: `p-${promptCount}` }));
+        return;
+      }
+      if (u.startsWith("/history/")) {
+        const pid = u.slice("/history/".length);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            [pid]: { status: { completed: true, status_str: "success" } },
+          }),
+        );
+        return;
+      }
+      if (u === "/free" && req.method === "POST") {
+        freedCount++;
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end("{}");
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const llamaServer = createServer((req, res) => {
+      if (req.url === "/v1/chat/completions" && req.method === "POST") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            choices: [
+              {
+                finish_reason: "stop",
+                message: {
+                  content: JSON.stringify({
+                    move: "idle_sway",
+                    boneIds: ["root", "shell", "crest"],
+                    lengthMs: 1200,
+                    holdMs: 0,
+                    strength: 0.9,
+                    easing: "soft",
+                    loop: true,
+                  }),
+                },
+              },
+            ],
+          }),
+        );
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ status: "ok" }));
+    });
+
+    await new Promise<void>((r) => comfyServer.listen(0, "127.0.0.1", r));
+    await new Promise<void>((r) => llamaServer.listen(0, "127.0.0.1", r));
+    const comfyAddr = comfyServer.address();
+    const llamaAddr = llamaServer.address();
+    if (
+      !comfyAddr ||
+      typeof comfyAddr === "string" ||
+      !llamaAddr ||
+      typeof llamaAddr === "string"
+    ) {
+      throw new Error("Expected TCP addresses");
+    }
+    const comfyUrl = `http://127.0.0.1:${comfyAddr.port}`;
+    const llamaUrl = `http://127.0.0.1:${llamaAddr.port}`;
+
+    try {
+      const coldDir = join(dir, "cold-moves-1");
+      const coldRes = await runColdBenchmark({
+        comfyUrl,
+        llamaBaseUrl: llamaUrl,
+        modelId: "Qwen4-35B-A3B",
+        modelPath: modelFile,
+        hashCachePath,
+        requireCachedHash: false,
+        way: "moves",
+        modelSettings: {
+          temperature: 0.7,
+          maxTokens: 3072,
+          ctxSize: 8192,
+          thinking: false,
+          gpuLayers: "all",
+          parallel: 1,
+          imageMinTokens: 1024,
+          nCpuMoe: 24,
+        },
+        stateDir: coldDir,
+        startLlamaServer: () => {
+          llamaLoaded = true;
+          return Promise.resolve();
+        },
+        stopLlamaServer: () => {
+          llamaLoaded = false;
+          return Promise.resolve();
+        },
+        queryGpuMemoryUsedMb: () => Promise.resolve(llamaLoaded ? 10653 : 1200),
+      });
+      expect(coldRes.batchRecords).toHaveLength(4);
+      expect(coldRes.batchRecords.every((r) => r.way === "moves")).toBe(true);
+      const coldMeta = z
+        .object({ way: z.string() })
+        .parse(
+          JSON.parse(
+            readFileSync(join(coldDir, "cold-benchmark.json"), "utf8"),
+          ),
+        );
+      expect(coldMeta.way).toBe("moves");
+      const vramLines = readFileSync(
+        join(coldDir, "nvidia-smi-vram.jsonl"),
+        "utf8",
+      )
+        .trim()
+        .split("\n");
+      expect(vramLines.length).toBeGreaterThanOrEqual(1);
+
+      const handoverDir = join(dir, "handover");
+      const hoRes = await runHandoverBenchmark({
+        comfyUrl,
+        stateDir: handoverDir,
+        startLlamaServer: () => {
+          llamaLoaded = true;
+          return Promise.resolve();
+        },
+        stopLlamaServer: () => {
+          llamaLoaded = false;
+          return Promise.resolve();
+        },
+        queryGpuMemoryUsedMb: () => Promise.resolve(llamaLoaded ? 10653 : 1200),
+      });
+      expect(hoRes.caseBPassed).toBe(true);
+      expect(hoRes.caseBIdleLlamaVramMb).toBe(10653);
+      expect(llamaLoaded).toBe(false);
+      expect(freedCount).toBeGreaterThanOrEqual(3);
+      expect(
+        readFileSync(join(handoverDir, "handover-benchmark.json"), "utf8"),
+      ).toContain("baselineJobMs");
+    } finally {
+      comfyServer.close();
+      llamaServer.close();
       rmSync(dir, {
         recursive: true,
         force: true,

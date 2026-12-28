@@ -3,20 +3,28 @@
 ## 1. Provenance & Frozen Settings
 
 - **Raw answers baseline commit:** `82e2a12f39ad928415c97d4abd23eacfa72fb6dc` (`animatica-foundation-10`)
-- **Durable raw archive (outside Git):** `C:\code\animatica-motion-trial\f10-fixed-raw.tgz` (SHA-256 `9ec5692f344a1f742cfc37e77869eb341adac12c211320fcd65e326dfc48950e`) and unpacked copies in `C:\code\animatica-motion-trial\runs-fixed` (`SHA256SUMS.txt`).
+- **Durable raw archive (outside Git):**
+  - Desktop: `C:\code\animatica-motion-trial\f10-fixed-raw.tgz` (SHA-256 `9ec5692f344a1f742cfc37e77869eb341adac12c211320fcd65e326dfc48950e`) and unpacked copies in `C:\code\animatica-motion-trial\runs-fixed` (`SHA256SUMS.txt`).
+  - Strix: `C:\Users\<user>\animatica-evidence\foundation-10-raw` (same archive, SHA-256 `9ec5692f344a1f742cfc37e77869eb341adac12c211320fcd65e326dfc48950e`).
+- **Blind judgment files (outside Git, in `C:\code\animatica-briefs\pair-judging\`):**
+  - `pair-judgments-Qwen3.5-2B.json` (SHA-256 `289b19c65a0697e64effd0b013d02fd5ea013d8f2e86c3e8a2df3219e32e8ad6`)
+  - `pair-judgments-Qwen3-VL-8B-Instruct.json` (SHA-256 `ec89f845809d91c9ed607f8c9eb71a33d7fcf39a091bf01efd9a088112489d64`)
+  - `pair-judgments-Qwen4-35B-A3B.json` (SHA-256 `17dfd84818d4d941330426fff0aa33ce4f06b3c9f305ad657a0ecb851889fccd`)
+- **Regenerating the report:** Run `buildFixedReport({ fixedDir, pairJudgmentFiles, judgeAnswersPath })` via `apps/animatica/trials/motion/dist/report.js` (with `--fixed-dir` and `--pair-judgments` / `--judge-answers` or via `stage-c` script).
 - **Settings chosen from the warm-up (Dec 28, 2026, before any fixed case had run):**
   - **Temperatures:** `0.7` for `generate` (at `0.2` the 4 versions were too alike); `0.2` for `exact` (`change`, `joints`, `pair-diff`).
   - **Answer limit:** `maxTokens: 3072` (within `ctxSize: 8192`, `thinking: false`, `parallel: 1`, `imageMinTokens: 1024`).
-  - **35B MoE offloading:** `--n-cpu-moe 24 --load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU --no-mmproj-offload` (`10,653 MiB` on the card; `9,169 MiB` projected device memory and `21,326 MiB` host memory).
+  - **35B MoE offloading:** `--n-cpu-moe 24 --load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU --no-mmproj-offload` (`10,653 MiB` `nvidia-smi` reading taken by the coordinator during the fixed run, not stored in the archive; `9,169 MiB` projected device memory and `21,326 MiB` host memory in `llama-server.log`).
   - **Sequential version context:** Versions 2–4 receive earlier valid versions of the same case and way (`moves` as compact JSON; `direct` as a short summary).
   - **Prompt refinements:** Millisecond units, explicit `"loop": ... | null`, still-clip / joint-scale wording, and removal of answer-leaking examples (`decisions a-7, a-8, a-9`).
 - **Model card memory & server flags (recorded in `results.jsonl` / `llama-server.log`):**
   - `Qwen3.5-2B`: `--gpu-layers all` (`1,386 MiB` projected device memory: `1,211 MiB` model + `115 MiB` context + `60 MiB` compute; `+223 MiB` `mtmd_context`).
   - `Qwen3-VL-8B-Instruct`: `--gpu-layers all` (`5,783 MiB` projected device memory: `4,455 MiB` model + `1,152 MiB` context + `176 MiB` compute; `+372 MiB` `mtmd_context`).
-  - `Qwen4-35B-A3B`: `--gpu-layers all --n-cpu-moe 24 --load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU --no-mmproj-offload` (`10,653 MiB` on card; `9,169 MiB` projected device memory: `8,671 MiB` model + `263 MiB` context + `234 MiB` compute; `21,326 MiB` host).
-- **Post-run scoring updates (Dec 28, 2026; no model answers changed):**
-  1. **Change requests (`loop: null`):** Decided **after reading `Qwen3-VL-8B-Instruct` change results** (`chg-10` failed there) and **before `Qwen4-35B-A3B` results were known**. `report.ts` re-scores saved raw answers normalizing `loop: null` to no loop (`asRun` vs `corrected`). `27/30` is **exactly the `>= 27/30` limit**, and `Qwen4-35B-A3B` (`26/30` as run -> `27/30` corrected) passes only with this correction.
-  2. **Picture pairs (`covers`):** Decided **after all runs ended and before any pair verdict was known**. `scorePicturePairsTotal` counts distinct listed changes covered per pair via `covers` over all 31 listed changes.
+  - `Qwen4-35B-A3B`: `--gpu-layers all --n-cpu-moe 24 --load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU --no-mmproj-offload` (`10,653 MiB` `nvidia-smi` reading by the coordinator during the fixed run, not in the archive; `9,169 MiB` projected device memory: `8,671 MiB` model + `263 MiB` context + `234 MiB` compute; `21,326 MiB` host).
+- **Post-run rule & scoring updates (Dec 28, 2026; no model answers changed):**
+  1. **Median latency rule:** Decided by the coordinator at `3:48 a.m. PT` (`11:48 UTC`), as the first fixed run started and before any answer, noted only in the private build log (no commit from then). Implemented at `12:07 UTC` (`18761d55`) after `8B`. Until then the code used the maximum; by the maximum rule only `Qwen4-35B-A3B direct` would change (`84.2 s`, fail), and it fails anyway.
+  2. **Change requests (`loop: null`):** Decided **after reading `Qwen3-VL-8B-Instruct` change results** (`chg-10` failed there) and **before `Qwen4-35B-A3B` results were known**. `report.ts` re-scores saved raw answers normalizing `loop: null` to no loop (`asRun` vs `corrected`). `27/30` is **exactly the `>= 27/30` limit**, and `Qwen4-35B-A3B` (`26/30` as run -> `27/30` corrected) passes only with this correction.
+  3. **Picture pairs (`covers`):** Decided at about `12:24 UTC`, after the models' statements had been read, before any verdict, and before `Qwen4-35B-A3B`'s motion run ended at `12:51 UTC`. `scorePicturePairsTotal` counts distinct listed changes covered per pair via `covers` over all 31 listed changes.
 
 ## 2. Approved Models, Files, Licenses & Serving Program
 
@@ -33,28 +41,31 @@ All models ran locally on `127.0.0.1` via **llama.cpp b13368** (MIT license; CUD
 | Model | Way | Valid (`>=95%`) | Repaired (tried / helped) | Still | Loop Mismatch | Differ (`>=18/24`) | Change as-run / corr (`>=27/30`) | Warm med / max / over (`<=60s`) | Cold med / max (`<=150s`) | Auto Pass |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |
 | `Qwen3.5-2B` | `direct` | 82.3% (79/96) FAIL | 19 / 8 | 16 | 13 | 9/24 FAIL | 13/30 -> 13/30 FAIL | 6.8s / 17.9s (0/24) PASS | 35.4s / 35.4s PASS | NO |
-| `Qwen3.5-2B` | `moves` | 100.0% (96/96) PASS | 0 / 0 | 1 | 11 | 22/24 PASS | 13/30 -> 13/30 FAIL | 1.9s / 2.8s (0/24) PASS | 35.4s / 35.4s PASS | NO |
+| `Qwen3.5-2B` | `moves` | 100.0% (96/96) PASS | 0 / 0 | 1 | 11 | 22/24 PASS | 13/30 -> 13/30 FAIL | 1.9s / 2.8s (0/24) PASS | not measured | NO |
 | `Qwen3-VL-8B-Instruct` | `direct` | 97.9% (94/96) PASS | 2 / 1 | 0 | 0 | 19/24 PASS | 21/30 -> 22/30 FAIL | 17.0s / 50.8s (0/24) PASS | 40.7s / 40.7s PASS | NO |
-| `Qwen3-VL-8B-Instruct` | `moves` | 100.0% (96/96) PASS | 0 / 0 | 0 | 8 | 23/24 PASS | 21/30 -> 22/30 FAIL | 2.7s / 3.2s (0/24) PASS | 40.7s / 40.7s PASS | NO |
+| `Qwen3-VL-8B-Instruct` | `moves` | 100.0% (96/96) PASS | 0 / 0 | 0 | 8 | 23/24 PASS | 21/30 -> 22/30 FAIL | 2.7s / 3.2s (0/24) PASS | not measured | NO |
 | `Qwen4-35B-A3B` | `direct` | 88.5% (85/96) FAIL | 11 / 0 | 1 | 14 | 17/24 FAIL | 26/30 -> 27/30 PASS | 58.4s / 84.2s (11/24) PASS* | 86.6s / 87.6s PASS | NO |
-| `Qwen4-35B-A3B` | `moves` | **100.0% (96/96) PASS** | 0 / 0 | 1 | 10 | **23/24 PASS** | **26/30 -> 27/30 PASS** | **9.4s / 29.5s (0/24) PASS** | **86.6s / 87.6s PASS** | **YES** |
+| `Qwen4-35B-A3B` | `moves` | **100.0% (96/96) PASS** | 0 / 0 | 1 | 10 | **23/24 PASS** | **26/30 -> 27/30 PASS** | **9.4s / 29.5s (0/24) PASS** | **not measured** | **All measured pass; cold open** |
 
-- **\*Warm 60 s rule note:** The median rule (`<= 60 s` median across full batches) was fixed before any fixed-set result; `Qwen4-35B-A3B direct` passes on median (`58.4 s`), though `11 of 24` batches exceeded `60 s` (max `84.2 s`) so by an "every batch" rule it would fail.
+- **\*Warm 60 s rule note:** The median rule (`<= 60 s` median across full batches) was fixed at 11:48 UTC before any fixed-set result; `Qwen4-35B-A3B direct` passes on median (`58.4 s`), though `11 of 24` batches exceeded `60 s` (max `84.2 s`) so by a maximum ("every batch") rule it would fail (`84.2 s`), and it fails anyway.
+- **Cold-start note:** Cold times (`cold-1`, `cold-2`) were measured for `direct` only (`Qwen3.5-2B`'s `cold-1` batch had one invalid answer, `3/4` valid). Cold start for `moves` is not measured yet (open until Section C runs).
 - **What-if (not a score):** Of `Qwen4-35B-A3B` `direct`'s 11 invalid answers (all 11 received a repair attempt and all 11 remained invalid), 7 only repeat an identical bone track (`"The movement already has a track for this bone"`). Dropping identical repeats would give `92/96` (`95.8%`).
-- **Change-request `loop: null` diffs & `35B` real failures:** `chg-10` (`"Stop looping so it plays once"`) flipped from `false` to `true` for both `Qwen3-VL-8B-Instruct` (`21 -> 22`) and `Qwen4-35B-A3B` (`26 -> 27`, passing the `>= 27/30` limit only with this correction). `otherClipsChanged = 0` for all models. The 3 remaining `Qwen4-35B-A3B` change failures (`chg-20`: modified `bones` and missed gentler nod strength; `chg-28`: modified `recipe.speed` and missed faster-rising sparkles; `chg-30`: missed wider/softer glow opacity) mean the owner would see an unintended part move or a sparkle/glow adjustment that did not soften/speed up as asked.
+- **Change-request `loop: null` diffs & `35B` real failures:** `chg-10` (`"Stop looping so it plays once"`) flipped from `false` to `true` for both `Qwen3-VL-8B-Instruct` (`21 -> 22`) and `Qwen4-35B-A3B` (`26 -> 27`, passing the `>= 27/30` limit only with this correction). `otherClipsChanged = 0` for all models. The 3 remaining `Qwen4-35B-A3B` change failures: `chg-20` halved only the head's angle (`0.2` to `0.1`) instead of `strength` (check expected `strength` in `0.35..0.65` with `bones` unchanged — defensible reading); `chg-28` doubled the sparkles' speed (`[60, 140]` to `[120, 280]`) instead of what the fixed check expected (`recipe.gravity` in `-220..-60` with `recipe.speed` unchanged — defensible reading); `chg-30` doubled the radius (`[32, 64]`) but left `opacity` at `0.85` (check expected `opacity` in `0.30..0.70`), so the owner would see a glow that is wider without softening.
 - **`35B moves` loop mismatches (10 of 96):** Eight are `case-04` (idle hover) and `case-24` (bonus celebration wiggle) where looping fits the motion even though the prompt lacked the word "loop", while two (`case-08:v3` wave and `case-23:v3` wind gust) loop continuously when the owner would expect a single action.
 - **Estimated token usage (`generate`):** `2B direct` ~108.2K prompt / ~26.5K response; `2B moves` ~117.8K / ~4.1K; `8B direct` ~110.3K / ~19.8K; `8B moves` ~117.4K / ~3.8K; `35B direct` ~112.5K / ~28.5K; `35B moves` ~117.8K / ~4.1K.
 
 ## 4. Cold Handoff & ComfyUI Behavior
 
-Every cold measurement started after a `flux1-dev-fp8.safetensors` (`256 x 256`, 4 steps) ComfyUI job and `POST /free` (`{"unload_models":true,"free_memory":true}`):
+Every cold measurement (`direct` only) started after a `flux1-dev-fp8.safetensors` (`256 x 256`, 4 steps) ComfyUI job and `POST /free` (`{"unload_models":true,"free_memory":true}`):
 
 | Model | Run | VRAM wait (< 3,500 MiB) | `llama-server` cold + 4-version batch | ComfyUI usable again |
 | --- | --- | ---: | ---: | ---: |
-| `Qwen3.5-2B` | `cold-1` | 0.8 s | 35.4 s | 6.3 s |
-| `Qwen3-VL-8B-Instruct` | `cold-1` | 0.7 s | 40.7 s | 8.2 s |
-| `Qwen4-35B-A3B` | `cold-1` | 0.6 s | 87.6 s | 9.4 s |
-| `Qwen4-35B-A3B` | `cold-2` | 0.6 s | 85.7 s | 9.6 s |
+| `Qwen3.5-2B` | `cold-1` (`direct`, 3/4 valid) | 0.8 s | 35.4 s | 6.3 s |
+| `Qwen3-VL-8B-Instruct` | `cold-1` (`direct`) | 0.7 s | 40.7 s | 8.2 s |
+| `Qwen4-35B-A3B` | `cold-1` (`direct`) | 0.6 s | 87.6 s | 9.4 s |
+| `Qwen4-35B-A3B` | `cold-2` (`direct`) | 0.6 s | 85.7 s | 9.6 s |
+
+- **Not measured yet:** Cold `moves` runs (`cold-moves-1`, `cold-moves-2`), and ComfyUI hand-over with another user's job already in the queue or arriving while `Qwen4-35B-A3B` is loaded and idle (prepared in Section C).
 
 ## 5. Standalone Tasks: Joints vs Shapes-Only Baseline
 

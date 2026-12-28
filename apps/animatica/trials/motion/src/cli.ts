@@ -15,6 +15,7 @@ import {
   isStopRequested,
   probeThinkingOff,
   runColdBenchmark,
+  runHandoverBenchmark,
   runPreflightCheck,
   runTrial,
   verifyLlamaServerState,
@@ -37,6 +38,8 @@ const { values } = parseArgs({
     "comfy-checkpoint": { type: "string" },
     "cold-handoff": { type: "boolean", default: false },
     "cold-benchmark": { type: "boolean", default: false },
+    "handover-benchmark": { type: "boolean", default: false },
+    way: { type: "string" },
     "warmup-only": { type: "boolean", default: false },
     "start-server": { type: "boolean", default: false },
     "llama-bin": {
@@ -363,149 +366,172 @@ try {
       results.push({ path: f.path, sha256, matched: true });
     }
     console.log(JSON.stringify({ cachePath, results }, null, 2));
-  } else if (values["cold-benchmark"]) {
-    const bench = await runColdBenchmark({
-      comfyUrl: values["comfy-url"],
-      ...(values["comfy-checkpoint"]
-        ? { comfyCheckpoint: values["comfy-checkpoint"] }
-        : {}),
-      llamaBaseUrl: values["base-url"],
-      modelId: values.model,
-      modelPath: values["model-path"],
-      ...(extraModelPaths.length > 0 ? { extraModelPaths } : {}),
-      ...(values["hash-cache"] ? { hashCachePath: values["hash-cache"] } : {}),
-      ...(values["expected-sha256"]
-        ? { expectedSha256: values["expected-sha256"] }
-        : {}),
-      requireCachedHash: true,
-      modelSettings,
-      stateDir: values["state-dir"],
-      startLlamaServer: startServer,
-      stopLlamaServer: stopServer,
-      queryGpuMemoryUsedMb: () => {
-        try {
-          const bin = values["nvidia-smi-bin"];
-          const args = [
-            "--query-gpu=memory.used",
-            "--format=csv,noheader,nounits",
-          ];
-          const out = /\.(mjs|js)$/i.test(bin)
-            ? execFileSync(process.execPath, [bin, ...args], {
-                encoding: "utf8",
-                timeout: 5000,
-              })
-            : execFileSync(bin, args, { encoding: "utf8", timeout: 5000 });
-          const n = Number(out.trim().split(/\r?\n/)[0]?.trim());
-          return Promise.resolve(Number.isFinite(n) ? n : null);
-        } catch {
-          return Promise.resolve(null);
-        }
-      },
-      ...(values["warmup-only"] ? { warmupOnly: true } : {}),
-    });
-    console.log(
-      JSON.stringify({
-        checkpoint: bench.checkpoint,
-        vramWaitMs: bench.vramWaitMs,
-        llamaColdMs: bench.llamaColdMs,
-        comfyColdMs: bench.comfyColdMs,
-        validCount: bench.batchRecords.filter((r) => r.valid).length,
-      }),
-    );
   } else {
-    if (values.provider === "llama") {
-      const port = Number(new URL(values["base-url"]).port || "8080");
-      const preflight = await runPreflightCheck({
-        ...(values["start-server"] ? { llamaBin: values["llama-bin"] } : {}),
+    const queryGpuMem = () => {
+      try {
+        const bin = values["nvidia-smi-bin"];
+        const args = [
+          "--query-gpu=memory.used",
+          "--format=csv,noheader,nounits",
+        ];
+        const out = /\.(mjs|js)$/i.test(bin)
+          ? execFileSync(process.execPath, [bin, ...args], {
+              encoding: "utf8",
+              timeout: 5000,
+            })
+          : execFileSync(bin, args, { encoding: "utf8", timeout: 5000 });
+        const n = Number(out.trim().split(/\r?\n/)[0]?.trim());
+        return Promise.resolve(Number.isFinite(n) ? n : null);
+      } catch {
+        return Promise.resolve(null);
+      }
+    };
+
+    if (values["handover-benchmark"]) {
+      const res = await runHandoverBenchmark({
+        comfyUrl: values["comfy-url"],
+        ...(values["comfy-checkpoint"]
+          ? { comfyCheckpoint: values["comfy-checkpoint"] }
+          : {}),
+        stateDir: values["state-dir"],
+        startLlamaServer: startServer,
+        stopLlamaServer: stopServer,
+        queryGpuMemoryUsedMb: queryGpuMem,
+      });
+      console.log(JSON.stringify(res));
+    } else if (values["cold-benchmark"]) {
+      const coldWay = values.way
+        ? z.enum(["direct", "moves"]).parse(values.way)
+        : undefined;
+      const bench = await runColdBenchmark({
+        comfyUrl: values["comfy-url"],
+        ...(values["comfy-checkpoint"]
+          ? { comfyCheckpoint: values["comfy-checkpoint"] }
+          : {}),
+        llamaBaseUrl: values["base-url"],
+        modelId: values.model,
+        modelPath: values["model-path"],
+        ...(extraModelPaths.length > 0 ? { extraModelPaths } : {}),
         ...(values["hash-cache"]
           ? { hashCachePath: values["hash-cache"] }
           : {}),
-        pieces: [
-          {
-            name: values.model,
-            modelFiles: [values["model-path"], ...extraModelPaths],
-            stateDir: values["state-dir"],
-            ...(values["start-server"] ? { port } : {}),
-            requireCachedHashes: Boolean(values["hash-cache"]),
-          },
-        ],
+        ...(values["expected-sha256"]
+          ? { expectedSha256: values["expected-sha256"] }
+          : {}),
+        requireCachedHash: true,
+        modelSettings,
+        stateDir: values["state-dir"],
+        ...(coldWay ? { way: coldWay } : {}),
+        startLlamaServer: startServer,
+        stopLlamaServer: stopServer,
+        queryGpuMemoryUsedMb: queryGpuMem,
+        ...(values["warmup-only"] ? { warmupOnly: true } : {}),
       });
-      if (!preflight.ok) {
-        throw new Error(
-          `Preflight check failed:\n${preflight.errors.join("\n")}`,
-        );
+      console.log(
+        JSON.stringify({
+          checkpoint: bench.checkpoint,
+          way: coldWay ?? "direct",
+          vramWaitMs: bench.vramWaitMs,
+          llamaColdMs: bench.llamaColdMs,
+          comfyColdMs: bench.comfyColdMs,
+          validCount: bench.batchRecords.filter((r) => r.valid).length,
+        }),
+      );
+    } else {
+      if (values.provider === "llama") {
+        const port = Number(new URL(values["base-url"]).port || "8080");
+        const preflight = await runPreflightCheck({
+          ...(values["start-server"] ? { llamaBin: values["llama-bin"] } : {}),
+          ...(values["hash-cache"]
+            ? { hashCachePath: values["hash-cache"] }
+            : {}),
+          pieces: [
+            {
+              name: values.model,
+              modelFiles: [values["model-path"], ...extraModelPaths],
+              stateDir: values["state-dir"],
+              ...(values["start-server"] ? { port } : {}),
+              requireCachedHashes: Boolean(values["hash-cache"]),
+            },
+          ],
+        });
+        if (!preflight.ok) {
+          throw new Error(
+            `Preflight check failed:\n${preflight.errors.join("\n")}`,
+          );
+        }
       }
-    }
-    const provider =
-      values.provider === "llama"
-        ? await createLlamaProvider({
-            modelId: values.model,
-            modelPath: values["model-path"],
-            ...(extraModelPaths.length > 0 ? { extraModelPaths } : {}),
-            ...(values["hash-cache"]
-              ? { hashCachePath: values["hash-cache"] }
-              : {}),
-            ...(values["expected-sha256"]
-              ? { expectedSha256: values["expected-sha256"] }
-              : {}),
-            ...(values["cold-handoff"] ? { requireCachedHash: true } : {}),
-            baseUrl: values["base-url"],
-            modelSettings,
-            stopFile,
-            stopPollMs,
-          })
-        : createFakeProvider(values.model, modelSettings);
+      const provider =
+        values.provider === "llama"
+          ? await createLlamaProvider({
+              modelId: values.model,
+              modelPath: values["model-path"],
+              ...(extraModelPaths.length > 0 ? { extraModelPaths } : {}),
+              ...(values["hash-cache"]
+                ? { hashCachePath: values["hash-cache"] }
+                : {}),
+              ...(values["expected-sha256"]
+                ? { expectedSha256: values["expected-sha256"] }
+                : {}),
+              ...(values["cold-handoff"] ? { requireCachedHash: true } : {}),
+              baseUrl: values["base-url"],
+              modelSettings,
+              stopFile,
+              stopPollMs,
+            })
+          : createFakeProvider(values.model, modelSettings);
 
-    let coldStartBeginMs: number | undefined;
-    if (values["start-server"]) {
-      await startServer();
-    } else if (values["cold-handoff"]) {
-      const handoff = await handoffAndLoadModel({
-        comfyUrl: values["comfy-url"],
-        llamaUrl: values["base-url"],
-        modelId: values.model,
+      let coldStartBeginMs: number | undefined;
+      if (values["start-server"]) {
+        await startServer();
+      } else if (values["cold-handoff"]) {
+        const handoff = await handoffAndLoadModel({
+          comfyUrl: values["comfy-url"],
+          llamaUrl: values["base-url"],
+          modelId: values.model,
+        });
+        coldStartBeginMs = handoff.coldStartBeginMs;
+      }
+
+      const OnlySchema = z.array(
+        z.enum(["generate", "change", "joints", "pair-diff"]),
+      );
+      const WaysSchema = z.array(z.enum(["direct", "moves"]));
+      const onlyList = values.only
+        ? OnlySchema.parse(values.only.split(",").filter(Boolean))
+        : undefined;
+      const waysList = values.ways
+        ? WaysSchema.parse(values.ways.split(",").filter(Boolean))
+        : undefined;
+
+      const summary = await runTrial({
+        provider,
+        stateDir: values["state-dir"],
+        budgetStartMs: turnStartMs,
+        ...(coldStartBeginMs !== undefined ? { coldStartBeginMs } : {}),
+        ...(values["budget-minutes"] !== undefined
+          ? { budgetMinutes: Number(values["budget-minutes"]) }
+          : {}),
+        ...(values["max-tasks"] !== undefined
+          ? { maxTasks: Number(values["max-tasks"]) }
+          : {}),
+        ...(onlyList ? { only: onlyList } : {}),
+        ...(waysList ? { ways: waysList } : {}),
+        stopFile,
       });
-      coldStartBeginMs = handoff.coldStartBeginMs;
+
+      console.log(
+        JSON.stringify({
+          freezeHash: summary.freezeHash,
+          completedNow: summary.completedNow,
+          totalCompleted: summary.totalCompleted,
+          stoppedByBudget: summary.stoppedByBudget,
+          loopMismatches: summary.loopMismatches,
+          validCount: summary.records.filter((r) => r.valid).length,
+          stillCount: summary.records.filter((r) => r.still).length,
+        }),
+      );
     }
-
-    const OnlySchema = z.array(
-      z.enum(["generate", "change", "joints", "pair-diff"]),
-    );
-    const WaysSchema = z.array(z.enum(["direct", "moves"]));
-    const onlyList = values.only
-      ? OnlySchema.parse(values.only.split(",").filter(Boolean))
-      : undefined;
-    const waysList = values.ways
-      ? WaysSchema.parse(values.ways.split(",").filter(Boolean))
-      : undefined;
-
-    const summary = await runTrial({
-      provider,
-      stateDir: values["state-dir"],
-      budgetStartMs: turnStartMs,
-      ...(coldStartBeginMs !== undefined ? { coldStartBeginMs } : {}),
-      ...(values["budget-minutes"] !== undefined
-        ? { budgetMinutes: Number(values["budget-minutes"]) }
-        : {}),
-      ...(values["max-tasks"] !== undefined
-        ? { maxTasks: Number(values["max-tasks"]) }
-        : {}),
-      ...(onlyList ? { only: onlyList } : {}),
-      ...(waysList ? { ways: waysList } : {}),
-      stopFile,
-    });
-
-    console.log(
-      JSON.stringify({
-        freezeHash: summary.freezeHash,
-        completedNow: summary.completedNow,
-        totalCompleted: summary.totalCompleted,
-        stoppedByBudget: summary.stoppedByBudget,
-        loopMismatches: summary.loopMismatches,
-        validCount: summary.records.filter((r) => r.valid).length,
-        stillCount: summary.records.filter((r) => r.still).length,
-      }),
-    );
   }
 } catch (err) {
   if (err instanceof CardStopError) {

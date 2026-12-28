@@ -3,6 +3,9 @@ import { readMotion, type Movement, type Rig } from "@slotbench/motion";
 import { playMotion, type MotionPlayer } from "@slotbench/motion/pixi";
 import type { BuiltScene } from "@slotbench/scene";
 
+export const JUDGE_CANVAS_SIZE = 340;
+export const JUDGE_CANVAS_FIT_FACTOR = 0.56;
+
 export type ActivePlayer = {
   app: Application;
   player: MotionPlayer;
@@ -108,13 +111,19 @@ export async function mountVersionPlayer(
   clip: Movement,
   imageUrls: Record<string, string>,
 ): Promise<ActivePlayer> {
+  const dpr = Math.min(
+    typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1,
+    2,
+  );
   const app = new Application();
   await app.init({
-    width: 300,
-    height: 300,
+    width: JUDGE_CANVAS_SIZE,
+    height: JUDGE_CANVAS_SIZE,
     backgroundAlpha: 0,
     antialias: true,
     preference: "webgl",
+    resolution: dpr,
+    autoDensity: true,
   });
   app.canvas.style.width = "100%";
   app.canvas.style.height = "auto";
@@ -130,7 +139,9 @@ export async function mountVersionPlayer(
   }
 
   const rootStage = new Container();
-  const scale = 300 / 768;
+  const scale = (JUDGE_CANVAS_SIZE / 768) * JUDGE_CANVAS_FIT_FACTOR;
+  const offset = (JUDGE_CANVAS_SIZE * (1 - JUDGE_CANVAS_FIT_FACTOR)) / 2;
+  rootStage.position.set(offset, offset);
   rootStage.scale.set(scale, scale);
   app.stage.addChild(rootStage);
 

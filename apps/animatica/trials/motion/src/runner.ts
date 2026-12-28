@@ -1736,7 +1736,74 @@ async function queueAndWaitComfyJob(
   const { prompt_id: promptId } = z
     .object({ prompt_id: z.string() })
     .parse(await postRes.json());
+  return await waitComfyPrompt(comfyUrl, promptId, timeoutMs);
+}
 
+async function postComfyJob(
+  comfyUrl: string,
+  checkpoint: string,
+): Promise<string> {
+  const workflow = {
+    "1": {
+      class_type: "CheckpointLoaderSimple",
+      inputs: { ckpt_name: checkpoint },
+    },
+    "2": {
+      class_type: "CLIPTextEncode",
+      inputs: { text: "stand-in handover probe", clip: ["1", 1] },
+    },
+    "3": {
+      class_type: "CLIPTextEncode",
+      inputs: { text: "", clip: ["1", 1] },
+    },
+    "4": {
+      class_type: "EmptyLatentImage",
+      inputs: { width: 256, height: 256, batch_size: 1 },
+    },
+    "5": {
+      class_type: "KSampler",
+      inputs: {
+        seed: 42,
+        steps: 4,
+        cfg: 1,
+        sampler_name: "euler",
+        scheduler: "simple",
+        denoise: 1,
+        model: ["1", 0],
+        positive: ["2", 0],
+        negative: ["3", 0],
+        latent_image: ["4", 0],
+      },
+    },
+    "6": {
+      class_type: "VAEDecode",
+      inputs: { samples: ["5", 0], vae: ["1", 2] },
+    },
+    "7": {
+      class_type: "PreviewImage",
+      inputs: { images: ["6", 0] },
+    },
+  };
+  const postRes = await fetch(`${comfyUrl}/prompt`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(10_000),
+    body: JSON.stringify({ prompt: workflow }),
+  });
+  if (!postRes.ok) {
+    throw new Error(`ComfyUI /prompt failed: HTTP ${postRes.status}`);
+  }
+  const { prompt_id: promptId } = z
+    .object({ prompt_id: z.string() })
+    .parse(await postRes.json());
+  return promptId;
+}
+
+async function waitComfyPrompt(
+  comfyUrl: string,
+  promptId: string,
+  timeoutMs = 120_000,
+): Promise<string> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const histRes = await fetch(`${comfyUrl}/history/${promptId}`, {
@@ -1811,6 +1878,7 @@ export async function runColdBenchmark(args: {
   requireCachedHash?: boolean;
   modelSettings: ModelSettings;
   stateDir: string;
+  way?: GenerationWay;
   startLlamaServer: () => Promise<void>;
   stopLlamaServer: () => Promise<void>;
   queryGpuMemoryUsedMb?: () => Promise<number | null>;
@@ -1819,162 +1887,368 @@ export async function runColdBenchmark(args: {
   now?: () => number;
 }): Promise<ColdBenchmarkResult> {
   const now = args.now ?? Date.now;
+  const way = args.way ?? "direct";
   const queryMem = args.queryGpuMemoryUsedMb ?? defaultQueryGpuMemoryUsedMb;
   mkdirSync(args.stateDir, { recursive: true });
+  const vramLogPath = join(args.stateDir, "nvidia-smi-vram.jsonl");
+  writeFileSync(vramLogPath, "", "utf8");
+  const sampleVramOnce = async () => {
+    const usedMb = await queryMem();
+    appendFileSync(
+      vramLogPath,
+      JSON.stringify({
+        timestamp: new Date(now()).toISOString(),
+        vramUsedMb: usedMb,
+      }) + "\n",
+      "utf8",
+    );
+  };
+  await sampleVramOnce();
+  const vramTimer = setInterval(() => {
+    void sampleVramOnce();
+  }, 1000);
 
-  // a) Check ComfyUI queue is empty and warm ComfyUI with one small picture job (flux1-dev-fp8.safetensors, 300 s first load).
-  const qRes = await fetch(`${args.comfyUrl}/queue`, {
-    signal: AbortSignal.timeout(5000),
-  });
-  if (!qRes.ok) {
-    throw new Error(`ComfyUI /queue check failed: HTTP ${qRes.status}`);
-  }
-  const q = z
-    .object({
-      queue_running: z.array(z.unknown()),
-      queue_pending: z.array(z.unknown()),
-    })
-    .parse(await qRes.json());
-  if (q.queue_running.length > 0 || q.queue_pending.length > 0) {
-    throw new Error("ComfyUI queue is not empty; refusing cold benchmark.");
-  }
-
-  const checkpoint = args.comfyCheckpoint ?? "flux1-dev-fp8.safetensors";
-  await queueAndWaitComfyJob(args.comfyUrl, checkpoint, 300_000);
-
-  // b) Start the clock when the ComfyUI job finishes.
-  const t1 = now();
-  let vramWaitMs: number;
-  let llamaColdMs: number;
-  let batchRecords: CaseRecord[];
   try {
-    // c) POST /free, wait until nvidia-smi shows < 3,500 MiB (max 60 s), start llama-server, run batch of 4.
-    const freeRes = await fetch(`${args.comfyUrl}/free`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: AbortSignal.timeout(15_000),
-      body: JSON.stringify({ unload_models: true, free_memory: true }),
+    // a) Check ComfyUI queue is empty and warm ComfyUI with one small picture job (flux1-dev-fp8.safetensors, 300 s first load).
+    const qRes = await fetch(`${args.comfyUrl}/queue`, {
+      signal: AbortSignal.timeout(5000),
     });
-    if (!freeRes.ok) {
-      throw new Error(`ComfyUI /free failed: HTTP ${freeRes.status}`);
+    if (!qRes.ok) {
+      throw new Error(`ComfyUI /queue check failed: HTTP ${qRes.status}`);
+    }
+    const q = z
+      .object({
+        queue_running: z.array(z.unknown()),
+        queue_pending: z.array(z.unknown()),
+      })
+      .parse(await qRes.json());
+    if (q.queue_running.length > 0 || q.queue_pending.length > 0) {
+      throw new Error("ComfyUI queue is not empty; refusing cold benchmark.");
     }
 
-    const vramDeadline = Date.now() + 60_000;
-    const vramStart = now();
-    let freed = false;
-    while (Date.now() < vramDeadline) {
-      const usedMb = await queryMem();
-      if (usedMb !== null && usedMb < 3500) {
-        freed = true;
-        break;
+    const checkpoint = args.comfyCheckpoint ?? "flux1-dev-fp8.safetensors";
+    await queueAndWaitComfyJob(args.comfyUrl, checkpoint, 300_000);
+
+    // b) Start the clock when the ComfyUI job finishes.
+    const t1 = now();
+    let vramWaitMs: number;
+    let llamaColdMs: number;
+    let batchRecords: CaseRecord[];
+    try {
+      // c) POST /free, wait until nvidia-smi shows < 3,500 MiB (max 60 s), start llama-server, run batch of 4.
+      const freeRes = await fetch(`${args.comfyUrl}/free`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(15_000),
+        body: JSON.stringify({ unload_models: true, free_memory: true }),
+      });
+      if (!freeRes.ok) {
+        throw new Error(`ComfyUI /free failed: HTTP ${freeRes.status}`);
       }
+
+      const vramDeadline = Date.now() + 60_000;
+      const vramStart = now();
+      let freed = false;
+      while (Date.now() < vramDeadline) {
+        const usedMb = await queryMem();
+        if (usedMb !== null && usedMb < 3500) {
+          freed = true;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      vramWaitMs = now() - vramStart;
+      if (!freed) {
+        throw new Error(
+          `GPU memory did not drop below 3500 MiB within 60 s after ComfyUI /free`,
+        );
+      }
+
+      await args.startLlamaServer();
+      const provider = await createLlamaProvider({
+        modelId: args.modelId,
+        modelPath: args.modelPath,
+        ...(args.extraModelPaths
+          ? { extraModelPaths: args.extraModelPaths }
+          : {}),
+        ...(args.hashCachePath ? { hashCachePath: args.hashCachePath } : {}),
+        ...(args.expectedSha256 ? { expectedSha256: args.expectedSha256 } : {}),
+        ...(args.requireCachedHash !== undefined
+          ? { requireCachedHash: args.requireCachedHash }
+          : {}),
+        baseUrl: args.llamaBaseUrl,
+        modelSettings: args.modelSettings,
+      });
+      if (args.warmupOnly) {
+        batchRecords = [];
+        for (let v = 0; v < 4; v++) {
+          const t0 = now();
+          const res = await provider.complete({
+            prompt: `Warm-up motion clip version ${v + 1} for a drawn mascot waving its tail gently. Bones: body, head, arm, tail. Return valid JSON.`,
+            seed: 9000 + v,
+            jsonSchema: directMovementJsonSchema([
+              "body",
+              "head",
+              "arm",
+              "tail",
+            ]),
+            ...(args.requestTimeoutMs !== undefined
+              ? { timeoutMs: args.requestTimeoutMs }
+              : {}),
+          });
+          const elapsedMs = now() - t0;
+          batchRecords.push({
+            freezeHash: "warmup",
+            taskId: `warmup:${args.modelId}:cold:v${v}`,
+            taskKind: "generate",
+            modelId: args.modelId,
+            modelFileHash: provider.modelFileHash,
+            modelSettings: args.modelSettings,
+            way: "direct",
+            caseId: "warmup-mascot",
+            versionIndex: v,
+            batchSize: 4,
+            seed: 9000 + v,
+            timestamp: new Date(now()).toISOString(),
+            prompt: "warmup-mascot",
+            rawResponse: res.content,
+            repairCount: 0,
+            elapsedMs,
+            valid: res.content.length > 0 && res.finishReason !== "length",
+          });
+        }
+      } else {
+        const summary = await runTrial({
+          provider,
+          stateDir: args.stateDir,
+          only: ["generate"],
+          ways: [way],
+          maxTasks: 4,
+          coldStartBeginMs: t1,
+          ...(args.requestTimeoutMs !== undefined
+            ? { requestTimeoutMs: args.requestTimeoutMs }
+            : {}),
+          now,
+        });
+        batchRecords = summary.records;
+      }
+      // d) Stop the clock after the batch of 4 finishes.
+      llamaColdMs = now() - t1;
+    } finally {
+      await args.stopLlamaServer();
+    }
+
+    // Other way: stop llama-server, start clock, queue the same small picture job, stop when done.
+    const t2 = now();
+    await queueAndWaitComfyJob(args.comfyUrl, checkpoint);
+    const comfyColdMs = now() - t2;
+
+    const result: ColdBenchmarkResult = {
+      checkpoint,
+      vramWaitMs,
+      llamaColdMs,
+      comfyColdMs,
+      batchRecords,
+    };
+    writeFileSync(
+      join(args.stateDir, "cold-benchmark.json"),
+      JSON.stringify(
+        {
+          checkpoint,
+          way,
+          vramWaitMs,
+          llamaColdMs,
+          comfyColdMs,
+          modelId: args.modelId,
+          modelSettings: args.modelSettings,
+        },
+        null,
+        2,
+      ),
+      "utf8",
+    );
+    return result;
+  } finally {
+    clearInterval(vramTimer);
+    await sampleVramOnce();
+  }
+}
+
+export type HandoverBenchmarkResult = {
+  checkpoint: string;
+  baselineJobMs: number;
+  baselinePeakVramMb: number | null;
+  caseAWaitMs: number;
+  caseAPeakVramMb: number | null;
+  caseBJobMs: number;
+  caseBPassed: boolean;
+  caseBError: string | null;
+  caseBIdleLlamaVramMb: number | null;
+  caseBPeakVramMb: number | null;
+};
+
+export async function runHandoverBenchmark(args: {
+  comfyUrl: string;
+  comfyCheckpoint?: string;
+  stateDir: string;
+  startLlamaServer: () => Promise<void>;
+  stopLlamaServer: () => Promise<void>;
+  queryGpuMemoryUsedMb?: () => Promise<number | null>;
+  now?: () => number;
+}): Promise<HandoverBenchmarkResult> {
+  const now = args.now ?? Date.now;
+  const queryMem = args.queryGpuMemoryUsedMb ?? defaultQueryGpuMemoryUsedMb;
+  const checkpoint = args.comfyCheckpoint ?? "flux1-dev-fp8.safetensors";
+  mkdirSync(args.stateDir, { recursive: true });
+  const vramLogPath = join(args.stateDir, "nvidia-smi-vram.jsonl");
+  writeFileSync(vramLogPath, "", "utf8");
+
+  let stepPeakVram: number | null = null;
+  const sampleVram = async (): Promise<number | null> => {
+    const usedMb = await queryMem();
+    if (usedMb !== null) {
+      stepPeakVram =
+        stepPeakVram === null ? usedMb : Math.max(stepPeakVram, usedMb);
+    }
+    appendFileSync(
+      vramLogPath,
+      JSON.stringify({
+        timestamp: new Date(now()).toISOString(),
+        vramUsedMb: usedMb,
+      }) + "\n",
+      "utf8",
+    );
+    return usedMb;
+  };
+  const vramTimer = setInterval(() => {
+    void sampleVram();
+  }, 1000);
+
+  const freeComfy = async () => {
+    try {
+      await fetch(`${args.comfyUrl}/free`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(15_000),
+        body: JSON.stringify({ unload_models: true, free_memory: true }),
+      });
+    } catch {
+      // best effort cleanup
+    }
+    const deadline = Date.now() + 60_000;
+    while (Date.now() < deadline) {
+      const m = await queryMem();
+      if (m !== null && m < 3500) break;
       await new Promise((r) => setTimeout(r, 500));
     }
-    vramWaitMs = now() - vramStart;
-    if (!freed) {
-      throw new Error(
-        `GPU memory did not drop below 3500 MiB within 60 s after ComfyUI /free`,
-      );
-    }
-
-    await args.startLlamaServer();
-    const provider = await createLlamaProvider({
-      modelId: args.modelId,
-      modelPath: args.modelPath,
-      ...(args.extraModelPaths
-        ? { extraModelPaths: args.extraModelPaths }
-        : {}),
-      ...(args.hashCachePath ? { hashCachePath: args.hashCachePath } : {}),
-      ...(args.expectedSha256 ? { expectedSha256: args.expectedSha256 } : {}),
-      ...(args.requireCachedHash !== undefined
-        ? { requireCachedHash: args.requireCachedHash }
-        : {}),
-      baseUrl: args.llamaBaseUrl,
-      modelSettings: args.modelSettings,
-    });
-    if (args.warmupOnly) {
-      batchRecords = [];
-      for (let v = 0; v < 4; v++) {
-        const t0 = now();
-        const res = await provider.complete({
-          prompt: `Warm-up motion clip version ${v + 1} for a drawn mascot waving its tail gently. Bones: body, head, arm, tail. Return valid JSON.`,
-          seed: 9000 + v,
-          jsonSchema: directMovementJsonSchema(["body", "head", "arm", "tail"]),
-          ...(args.requestTimeoutMs !== undefined
-            ? { timeoutMs: args.requestTimeoutMs }
-            : {}),
-        });
-        const elapsedMs = now() - t0;
-        batchRecords.push({
-          freezeHash: "warmup",
-          taskId: `warmup:${args.modelId}:cold:v${v}`,
-          taskKind: "generate",
-          modelId: args.modelId,
-          modelFileHash: provider.modelFileHash,
-          modelSettings: args.modelSettings,
-          way: "direct",
-          caseId: "warmup-mascot",
-          versionIndex: v,
-          batchSize: 4,
-          seed: 9000 + v,
-          timestamp: new Date(now()).toISOString(),
-          prompt: "warmup-mascot",
-          rawResponse: res.content,
-          repairCount: 0,
-          elapsedMs,
-          valid: res.content.length > 0 && res.finishReason !== "length",
-        });
-      }
-    } else {
-      const summary = await runTrial({
-        provider,
-        stateDir: args.stateDir,
-        only: ["generate"],
-        ways: ["direct"],
-        maxTasks: 4,
-        coldStartBeginMs: t1,
-        ...(args.requestTimeoutMs !== undefined
-          ? { requestTimeoutMs: args.requestTimeoutMs }
-          : {}),
-        now,
-      });
-      batchRecords = summary.records;
-    }
-    // d) Stop the clock after the batch of 4 finishes.
-    llamaColdMs = now() - t1;
-  } finally {
-    await args.stopLlamaServer();
-  }
-
-  // Other way: stop llama-server, start clock, queue the same small picture job, stop when done.
-  const t2 = now();
-  await queueAndWaitComfyJob(args.comfyUrl, checkpoint);
-  const comfyColdMs = now() - t2;
-
-  const result: ColdBenchmarkResult = {
-    checkpoint,
-    vramWaitMs,
-    llamaColdMs,
-    comfyColdMs,
-    batchRecords,
   };
-  writeFileSync(
-    join(args.stateDir, "cold-benchmark.json"),
-    JSON.stringify(
-      {
-        checkpoint,
-        vramWaitMs,
-        llamaColdMs,
-        comfyColdMs,
-        modelId: args.modelId,
-        modelSettings: args.modelSettings,
-      },
-      null,
-      2,
-    ),
-    "utf8",
-  );
-  return result;
+
+  try {
+    // Ensure queue starts empty
+    const qRes = await fetch(`${args.comfyUrl}/queue`, {
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!qRes.ok) {
+      throw new Error(`ComfyUI /queue check failed: HTTP ${qRes.status}`);
+    }
+    const q = z
+      .object({
+        queue_running: z.array(z.unknown()),
+        queue_pending: z.array(z.unknown()),
+      })
+      .parse(await qRes.json());
+    if (q.queue_running.length > 0 || q.queue_pending.length > 0) {
+      throw new Error("ComfyUI queue is not empty; refusing handover test.");
+    }
+
+    // Baseline: single 256x256 ComfyUI job alone
+    stepPeakVram = await sampleVram();
+    const tBase = now();
+    try {
+      await queueAndWaitComfyJob(args.comfyUrl, checkpoint, 300_000);
+    } finally {
+      await freeComfy();
+    }
+    const baselineJobMs = now() - tBase;
+    const baselinePeakVramMb = stepPeakVram;
+
+    // Case (a): stand-in job is already in ComfyUI's queue when we want the card
+    stepPeakVram = await sampleVram();
+    const tA = now();
+    try {
+      await postComfyJob(args.comfyUrl, checkpoint);
+      const deadline = Date.now() + 300_000;
+      while (Date.now() < deadline) {
+        const curQRes = await fetch(`${args.comfyUrl}/queue`, {
+          signal: AbortSignal.timeout(5000),
+        });
+        if (curQRes.ok) {
+          const curQ = z
+            .object({
+              queue_running: z.array(z.unknown()),
+              queue_pending: z.array(z.unknown()),
+            })
+            .parse(await curQRes.json());
+          if (
+            curQ.queue_running.length === 0 &&
+            curQ.queue_pending.length === 0
+          ) {
+            break;
+          }
+        }
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    } finally {
+      await freeComfy();
+    }
+    const caseAWaitMs = now() - tA;
+    const caseAPeakVramMb = stepPeakVram;
+
+    // Case (b): job arrives while 35B is loaded and idle
+    let caseBJobMs = 0;
+    let caseBPassed = false;
+    let caseBError: string | null = null;
+    let caseBIdleLlamaVramMb: number | null = null;
+    stepPeakVram = null;
+    try {
+      await args.startLlamaServer();
+      caseBIdleLlamaVramMb = await sampleVram();
+      const tB = now();
+      try {
+        await queueAndWaitComfyJob(args.comfyUrl, checkpoint, 300_000);
+        caseBPassed = true;
+      } catch (err) {
+        caseBError = err instanceof Error ? err.message : String(err);
+      }
+      caseBJobMs = now() - tB;
+    } finally {
+      await args.stopLlamaServer();
+      await freeComfy();
+    }
+    const caseBPeakVramMb = stepPeakVram;
+
+    const result: HandoverBenchmarkResult = {
+      checkpoint,
+      baselineJobMs,
+      baselinePeakVramMb,
+      caseAWaitMs,
+      caseAPeakVramMb,
+      caseBJobMs,
+      caseBPassed,
+      caseBError,
+      caseBIdleLlamaVramMb,
+      caseBPeakVramMb,
+    };
+    writeFileSync(
+      join(args.stateDir, "handover-benchmark.json"),
+      JSON.stringify(result, null, 2),
+      "utf8",
+    );
+    return result;
+  } finally {
+    clearInterval(vramTimer);
+    await sampleVram();
+  }
 }
 
 type SmallGrayImage = {

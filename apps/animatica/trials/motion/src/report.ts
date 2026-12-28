@@ -207,7 +207,13 @@ export function buildFixedReport(options: {
 
     // Fixed cold-* benchmarks under fixedDir/<modelId>/cold-*
     const modelDir = join(options.fixedDir, modelId);
-    const coldMeasurements: ModelWayReport["coldMeasurements"] = [];
+    const coldMeasurementsByWay: Record<
+      GenerationWay,
+      ModelWayReport["coldMeasurements"]
+    > = {
+      direct: [],
+      moves: [],
+    };
     if (existsSync(modelDir)) {
       const coldDirs = readdirSync(modelDir, { withFileTypes: true })
         .filter((d) => d.isDirectory() && d.name.startsWith("cold-"))
@@ -224,7 +230,10 @@ export function buildFixedReport(options: {
           })
           .parse(JSON.parse(readFileSync(coldPath, "utf8")));
         if (typeof parsed.llamaColdMs === "number") {
-          coldMeasurements.push({
+          const targetWay: GenerationWay = cd.startsWith("cold-moves-")
+            ? "moves"
+            : "direct";
+          coldMeasurementsByWay[targetWay].push({
             name: cd,
             llamaColdMs: parsed.llamaColdMs,
             comfyColdMs: parsed.comfyColdMs ?? null,
@@ -233,8 +242,8 @@ export function buildFixedReport(options: {
         }
       }
     }
-    // Fallback to warmupDir only if fixed cold-* is absent
-    if (coldMeasurements.length === 0 && options.warmupDir) {
+    // Fallback to warmupDir only if fixed cold-* is absent (direct only)
+    if (coldMeasurementsByWay.direct.length === 0 && options.warmupDir) {
       const coldPath = join(
         options.warmupDir,
         `${modelId}-cold`,
@@ -249,7 +258,7 @@ export function buildFixedReport(options: {
           })
           .parse(JSON.parse(readFileSync(coldPath, "utf8")));
         if (typeof parsed.llamaColdMs === "number") {
-          coldMeasurements.push({
+          coldMeasurementsByWay.direct.push({
             name: "warmup-cold",
             llamaColdMs: parsed.llamaColdMs,
             comfyColdMs: parsed.comfyColdMs ?? null,
@@ -503,6 +512,7 @@ export function buildFixedReport(options: {
       const coldTimes = wayRecs
         .filter((r) => r.batchSize === 4 && typeof r.batchColdMs === "number")
         .map((r) => r.batchColdMs!);
+      const coldMeasurements = coldMeasurementsByWay[way];
       if (coldTimes.length === 0 && coldMeasurements.length > 0) {
         for (const cm of coldMeasurements) {
           coldTimes.push(cm.llamaColdMs);
@@ -694,7 +704,7 @@ export function buildFixedReport(options: {
     rawAnswersBaselineCommit: "82e2a12f39ad928415c97d4abd23eacfa72fb6dc",
     scoringUpdatedAfterRun: true,
     scoringChangesNote:
-      "Raw answers were generated at 82e2a12f; scoring.ts was updated afterwards without invalidating the raw runs: (1) change-request loop:null normalization was decided after reading the 8B change results (chg-10 failed there) and before 35B results were known; (2) distinct listed-change pair recall was decided after all runs ended and before any pair verdict was known.",
+      "Raw answers were generated at 82e2a12f; scoring/reporting updates without invalidating raw runs: (1) median latency rule decided by the coordinator at 3:48 a.m. PT (11:48 UTC) before any fixed answer and implemented at 12:07 UTC (18761d55) after 8B; (2) change-request loop:null normalization decided after reading 8B change results (chg-10 failed there) and before 35B results were known; (3) distinct listed-change pair recall decided at ~12:24 UTC after reading statements, before any verdict, and before 35B motion ended at 12:51 UTC.",
     models: modelStandalones,
     modelWays,
     passingPairs,
@@ -722,7 +732,7 @@ export function formatFixedReportMarkdown(report: FixedReport): string {
     const cold =
       mw.coldMedianMs !== null
         ? `${(mw.coldMedianMs / 1000).toFixed(1)}s (${(mw.coldMaxMs! / 1000).toFixed(1)}s, ${mw.coldOverCount}/${mw.coldBatchCount})`
-        : "n/a";
+        : "not measured";
     lines.push(
       `| ${mw.modelId} | ${mw.way} | ${pct} | ${mw.repairCount} / ${mw.repairedHelpedCount} | ${mw.stillCount} | ${mw.loopMismatchCount} | ${mw.differCasesPass}/${mw.differCasesTotal} | ${mw.changePassAsRun}/${mw.changeTotal} -> ${mw.changePassCorrected}/${mw.changeTotal} | ${warm} | ${cold} | ${mw.passesAutomatic ? "YES" : "NO"} | ${mw.ownerScoreLabel ?? "pending"} |`,
     );
