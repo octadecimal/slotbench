@@ -2,7 +2,7 @@ import { mountVersionPlayer, type ActivePlayer } from "./player-mount.js";
 
 type VersionItem = {
   slotId: string;
-  clip: Movement;
+  clip: Movement | null;
 };
 
 type JudgeCase = {
@@ -23,6 +23,7 @@ type SavedAnswer = {
 
 type JudgeRound = {
   roundIndex: number;
+  optional?: boolean;
   items: JudgeCase[];
 };
 
@@ -167,8 +168,13 @@ function renderDoneScreen() {
   showPanel("done");
   const anotherBtn = document.getElementById("btn-another-round");
   if (anotherBtn) {
-    anotherBtn.style.display =
-      currentRoundIndex + 1 < casesData.rounds.length ? "block" : "none";
+    const nextRound = casesData.rounds[currentRoundIndex + 1];
+    anotherBtn.style.display = nextRound ? "block" : "none";
+    if (nextRound) {
+      anotherBtn.textContent = nextRound.optional
+        ? `Round ${nextRound.roundIndex + 1} (optional)`
+        : `Round ${nextRound.roundIndex + 1}`;
+    }
   }
   const list = document.getElementById("done-list");
   if (!list) return;
@@ -257,21 +263,30 @@ async function renderCase(index: number) {
   for (const v of item.versions) {
     const card = el("div", "version-card");
     const stageHost = el("div", "stage-host");
-    const btn = el("button", "keep-btn", `Keep ${v.slotId}`);
-    btn.type = "button";
-    btn.dataset.slot = v.slotId;
-    btn.addEventListener("click", () => {
-      const prev = casesData?.answers[item.itemId];
-      const currentKept = prev && !prev.none ? [...prev.keptSlots] : [];
-      const nextKept = currentKept.includes(v.slotId)
-        ? currentKept.filter((s) => s !== v.slotId)
-        : [...currentKept, v.slotId];
-      void saveJudgment(item.itemId, nextKept, false);
-    });
-    card.appendChild(stageHost);
-    card.appendChild(btn);
+    if (v.clip === null) {
+      stageHost.appendChild(el("div", "empty-msg", "No motion"));
+      card.appendChild(stageHost);
+      const emptyBtn = el("button", "keep-btn", "No motion");
+      emptyBtn.type = "button";
+      emptyBtn.disabled = true;
+      card.appendChild(emptyBtn);
+    } else {
+      const btn = el("button", "keep-btn", `Keep ${v.slotId}`);
+      btn.type = "button";
+      btn.dataset.slot = v.slotId;
+      btn.addEventListener("click", () => {
+        const prev = casesData?.answers[item.itemId];
+        const currentKept = prev && !prev.none ? [...prev.keptSlots] : [];
+        const nextKept = currentKept.includes(v.slotId)
+          ? currentKept.filter((s) => s !== v.slotId)
+          : [...currentKept, v.slotId];
+        void saveJudgment(item.itemId, nextKept, false);
+      });
+      card.appendChild(stageHost);
+      card.appendChild(btn);
+      hosts.push({ host: stageHost, v });
+    }
     grid.appendChild(card);
-    hosts.push({ host: stageHost, v });
   }
 
   renderCurrentCaseControls();
@@ -283,9 +298,16 @@ async function renderCase(index: number) {
   if (playBtn) playBtn.textContent = "Pause";
 
   const players = await Promise.all(
-    hosts.map(({ host, v }) =>
-      mountVersionPlayer(host, item.rig, v.clip, item.imageUrls),
-    ),
+    hosts
+      .filter(
+        (
+          h,
+        ): h is { host: HTMLElement; v: { slotId: string; clip: Movement } } =>
+          h.v.clip !== null,
+      )
+      .map(({ host, v }) =>
+        mountVersionPlayer(host, item.rig, v.clip, item.imageUrls),
+      ),
   );
   activePlayers = players;
   startAnimationLoop();

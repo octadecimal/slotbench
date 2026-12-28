@@ -25,7 +25,7 @@ export type PublicJudgeItem = {
   request: string;
   rig: Rig;
   imageUrls: Record<string, string>;
-  versions: { slotId: string; clip: Movement }[];
+  versions: { slotId: string; clip: Movement | null }[];
 };
 
 export type JudgeKeyEntry = {
@@ -40,6 +40,7 @@ export type JudgeKeyEntry = {
 
 export type PublicJudgeRound = {
   roundIndex: number;
+  optional?: boolean;
   items: PublicJudgeItem[];
 };
 
@@ -225,10 +226,10 @@ export async function prepareJudgeData(options: {
     modelId?: string;
     way?: GenerationWay;
     caseId?: string;
-    clips: { clip: Movement; versionIndex: number; taskId?: string }[];
+    clips: { clip: Movement | null; versionIndex: number; taskId?: string }[];
   };
 
-  const rawRounds: RawGroup[][] = [];
+  const rawRounds: { optional: boolean; groups: RawGroup[] }[] = [];
 
   if (options.mode === "warmup") {
     const groups: RawGroup[] = [];
@@ -319,7 +320,7 @@ export async function prepareJudgeData(options: {
       sourceKind: "hand-written",
       clips: hwClips.map((clip, i) => ({ clip, versionIndex: i })),
     });
-    rawRounds.push(groups);
+    rawRounds.push({ optional: false, groups });
   } else {
     const fixedRoot = options.fixedDir ?? join(HERE, "..", "runs", "fixed");
     const report = buildFixedReport({
@@ -327,39 +328,50 @@ export async function prepareJudgeData(options: {
       ...(options.warmupDir ? { warmupDir: options.warmupDir } : {}),
     });
 
-    const hwGroups: RawGroup[] = [];
-    for (const trialSubjId of [
-      "emerald-crown",
-      "clockwork-owl",
-      "coral-knight",
-      "treasure-chest",
-    ] as const) {
-      const subj = getSubject(trialSubjId);
-      const matchingChgs = CHANGE_REQUESTS.filter(
-        (c) => c.subjectId === trialSubjId && c.kind === "movement",
-      );
-      const baseClip = matchingChgs[0]?.baseDocument.clips.find(
-        (c): c is Movement => c.kind === "movement",
-      );
-      if (!baseClip) continue;
-      const hwVersions: Movement[] = [0.8, 1.0, 1.25, 1.4].map((s, idx) => ({
-        ...baseClip,
-        id: `hw-${trialSubjId}-${idx}`,
-        strength: Number((baseClip.strength * s).toFixed(2)),
-      }));
-      hwGroups.push({
-        subjectName: subj.name,
-        request:
-          FIXED_CASES.find((c) => c.subjectId === trialSubjId)?.request ??
-          "Subtle idle motion",
-        rig: subj.rig,
-        imageUrls: subjectImageUrls(subj.id),
-        sourceKind: "hand-written",
-        clips: hwVersions.map((clip, i) => ({ clip, versionIndex: i })),
-      });
-    }
+    const makeHwGroups = (suffix: string): RawGroup[] => {
+      const hw: RawGroup[] = [];
+      for (const trialSubjId of [
+        "emerald-crown",
+        "clockwork-owl",
+        "coral-knight",
+        "treasure-chest",
+      ] as const) {
+        const subj = getSubject(trialSubjId);
+        const matchingChgs = CHANGE_REQUESTS.filter(
+          (c) => c.subjectId === trialSubjId && c.kind === "movement",
+        );
+        const baseClip =
+          suffix === "b" && matchingChgs.length > 1
+            ? matchingChgs[1]?.baseDocument.clips.find(
+                (c): c is Movement => c.kind === "movement",
+              )
+            : matchingChgs[0]?.baseDocument.clips.find(
+                (c): c is Movement => c.kind === "movement",
+              );
+        if (!baseClip) continue;
+        const hwVersions: Movement[] = [0.8, 1.0, 1.25, 1.4].map((s, idx) => ({
+          ...baseClip,
+          id: `hw-${trialSubjId}-${suffix}-${idx}`,
+          strength: Number((baseClip.strength * s).toFixed(2)),
+        }));
+        hw.push({
+          subjectName: subj.name,
+          request:
+            FIXED_CASES.find((c) => c.subjectId === trialSubjId)?.request ??
+            "Subtle idle motion",
+          rig: subj.rig,
+          imageUrls: subjectImageUrls(subj.id),
+          sourceKind: "hand-written",
+          clips: hwVersions.map((clip, i) => ({ clip, versionIndex: i })),
+        });
+      }
+      return hw;
+    };
 
-    for (const pair of report.selectedPairs) {
+    const buildPairGroups = (
+      pair: { modelId: string; way: GenerationWay },
+      allowPartialInvalid: boolean,
+    ): RawGroup[] => {
       const roundGroups: RawGroup[] = [];
       const genPath = join(
         fixedRoot,
@@ -367,7 +379,7 @@ export async function prepareJudgeData(options: {
         "generate",
         "results.jsonl",
       );
-      if (!existsSync(genPath)) continue;
+      if (!existsSync(genPath)) return [];
       const lines = readFileSync(genPath, "utf8")
         .split(/\r?\n/)
         .filter((l) => l.trim().length > 0)
@@ -388,7 +400,7 @@ export async function prepareJudgeData(options: {
       for (const fc of FIXED_CASES) {
         const subj = getSubject(fc.subjectId);
         const clips: {
-          clip: Movement;
+          clip: Movement | null;
           versionIndex: number;
           taskId?: string;
         }[] = [];
@@ -401,7 +413,16 @@ export async function prepareJudgeData(options: {
           if (rec?.prompt && !reqFromPrompt) {
             reqFromPrompt = extractRequestFromPrompt(rec.prompt) ?? "";
           }
-          if (!rec || !rec.valid) continue;
+          if (!rec || !rec.valid) {
+            if (allowPartialInvalid) {
+              clips.push({
+                clip: null,
+                versionIndex: v,
+                ...(rec?.taskId ? { taskId: rec.taskId } : {}),
+              });
+            }
+            continue;
+          }
           const val = validateAndRepairClip(
             rec.repairedResponse ?? rec.rawResponse,
             subj.rig,
@@ -411,6 +432,12 @@ export async function prepareJudgeData(options: {
           );
           if (val.valid && val.clip?.kind === "movement") {
             clips.push({ clip: val.clip, versionIndex: v, taskId: rec.taskId });
+          } else if (allowPartialInvalid) {
+            clips.push({
+              clip: null,
+              versionIndex: v,
+              taskId: rec.taskId,
+            });
           }
         }
         if (clips.length === 4) {
@@ -427,8 +454,34 @@ export async function prepareJudgeData(options: {
           });
         }
       }
-      if (roundGroups.length > 0) {
-        rawRounds.push([...roundGroups, ...hwGroups]);
+      return roundGroups;
+    };
+
+    for (const pair of report.selectedPairs) {
+      const rg = buildPairGroups(pair, true);
+      if (rg.length > 0) {
+        rawRounds.push({
+          optional: false,
+          groups: [...rg, ...makeHwGroups("a")],
+        });
+      }
+    }
+
+    // Optional Round 2: if only 35B moves passed, include 35B direct as optional Round 2
+    const has35BMoves =
+      report.selectedPairs.length === 1 &&
+      report.selectedPairs[0]?.modelId === "Qwen4-35B-A3B" &&
+      report.selectedPairs[0]?.way === "moves";
+    if (has35BMoves) {
+      const optRg = buildPairGroups(
+        { modelId: "Qwen4-35B-A3B", way: "direct" },
+        true,
+      );
+      if (optRg.length > 0) {
+        rawRounds.push({
+          optional: true,
+          groups: [...optRg, ...makeHwGroups("b")],
+        });
       }
     }
   }
@@ -436,13 +489,13 @@ export async function prepareJudgeData(options: {
   const rounds: PublicJudgeRound[] = [];
   const keyEntries: JudgeKeyEntry[] = [];
 
-  rawRounds.forEach((roundGroups, roundIndex) => {
-    const shuffledGroups = shuffle(roundGroups);
+  rawRounds.forEach((roundEntry, roundIndex) => {
+    const shuffledGroups = shuffle(roundEntry.groups);
     const items: PublicJudgeItem[] = [];
     shuffledGroups.forEach((g, idx) => {
       const itemId = `r${roundIndex + 1}-item-${String(idx + 1).padStart(2, "0")}`;
       const shuffledClips = shuffle(g.clips);
-      const versions: { slotId: string; clip: Movement }[] = [];
+      const versions: { slotId: string; clip: Movement | null }[] = [];
       const slotMap: Record<string, { versionIndex: number; taskId?: string }> =
         {};
       shuffledClips.forEach((entry, sIdx) => {
@@ -471,7 +524,11 @@ export async function prepareJudgeData(options: {
         slots: slotMap,
       });
     });
-    rounds.push({ roundIndex, items });
+    rounds.push({
+      roundIndex,
+      ...(roundEntry.optional ? { optional: true } : {}),
+      items,
+    });
   });
 
   writeFileSync(itemsPath, JSON.stringify({ rounds }, null, 2), "utf8");

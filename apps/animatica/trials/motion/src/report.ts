@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -26,6 +26,8 @@ export type ModelWayReport = {
   rawOutOfRangeCount: number;
   stillCount: number;
   loopMismatchCount: number;
+  whatIfIdenticalRepeatCount: number;
+  whatIfValidCount: number;
   differCasesPass: number;
   differCasesTotal: number;
   keptCasesCount: number | null;
@@ -47,6 +49,12 @@ export type ModelWayReport = {
   coldMedianMs: number | null;
   coldOverCount: number;
   coldBatchCount: number;
+  coldMeasurements: {
+    name: string;
+    llamaColdMs: number;
+    comfyColdMs: number | null;
+    vramWaitMs: number | null;
+  }[];
   passesAutomatic: boolean;
   failures: {
     taskId: string;
@@ -70,6 +78,13 @@ export type ModelStandaloneReport = {
     meanNormError: number | null;
     baselineMeanNormError: number | null;
     beatsBaseline: boolean;
+    perSubject: {
+      subjectId: string;
+      subjectName: string;
+      modelMeanNorm: number;
+      baselineMeanNorm: number;
+      beatsBaseline: boolean;
+    }[];
   };
   pairDiff: {
     count: number;
@@ -176,9 +191,36 @@ export function buildFixedReport(options: {
     const genRecords = readJsonlRecords(join(genDir, "results.jsonl"));
     const exactRecords = readJsonlRecords(join(exactDir, "results.jsonl"));
 
-    // Warmup cold benchmark fallback if cold clock isn't in fixed records
-    let warmupColdMs: number | null = null;
-    if (options.warmupDir) {
+    // Fixed cold-* benchmarks under fixedDir/<modelId>/cold-*
+    const modelDir = join(options.fixedDir, modelId);
+    const coldMeasurements: ModelWayReport["coldMeasurements"] = [];
+    if (existsSync(modelDir)) {
+      const coldDirs = readdirSync(modelDir, { withFileTypes: true })
+        .filter((d) => d.isDirectory() && d.name.startsWith("cold-"))
+        .map((d) => d.name)
+        .sort();
+      for (const cd of coldDirs) {
+        const coldPath = join(modelDir, cd, "cold-benchmark.json");
+        if (!existsSync(coldPath)) continue;
+        const parsed = z
+          .object({
+            llamaColdMs: z.number().optional(),
+            comfyColdMs: z.number().optional(),
+            vramWaitMs: z.number().optional(),
+          })
+          .parse(JSON.parse(readFileSync(coldPath, "utf8")));
+        if (typeof parsed.llamaColdMs === "number") {
+          coldMeasurements.push({
+            name: cd,
+            llamaColdMs: parsed.llamaColdMs,
+            comfyColdMs: parsed.comfyColdMs ?? null,
+            vramWaitMs: parsed.vramWaitMs ?? null,
+          });
+        }
+      }
+    }
+    // Fallback to warmupDir only if fixed cold-* is absent
+    if (coldMeasurements.length === 0 && options.warmupDir) {
       const coldPath = join(
         options.warmupDir,
         `${modelId}-cold`,
@@ -186,10 +228,19 @@ export function buildFixedReport(options: {
       );
       if (existsSync(coldPath)) {
         const parsed = z
-          .object({ llamaColdMs: z.number().optional() })
+          .object({
+            llamaColdMs: z.number().optional(),
+            comfyColdMs: z.number().optional(),
+            vramWaitMs: z.number().optional(),
+          })
           .parse(JSON.parse(readFileSync(coldPath, "utf8")));
         if (typeof parsed.llamaColdMs === "number") {
-          warmupColdMs = parsed.llamaColdMs;
+          coldMeasurements.push({
+            name: "warmup-cold",
+            llamaColdMs: parsed.llamaColdMs,
+            comfyColdMs: parsed.comfyColdMs ?? null,
+            vramWaitMs: parsed.vramWaitMs ?? null,
+          });
         }
       }
     }
@@ -199,6 +250,7 @@ export function buildFixedReport(options: {
     let jointModelSum = 0;
     let jointBaseSum = 0;
     let jointCount = 0;
+    const perSubject: ModelStandaloneReport["joints"]["perSubject"] = [];
     for (const r of jointRecs) {
       const subjId = r.taskId.split(":").pop() ?? "";
       const subj = SUBJECTS.find((s) => s.id === subjId);
@@ -213,6 +265,13 @@ export function buildFixedReport(options: {
         jointModelSum += res.modelMeanNorm;
         jointBaseSum += res.baselineMeanNorm;
         jointCount++;
+        perSubject.push({
+          subjectId: subj.id,
+          subjectName: subj.name,
+          modelMeanNorm: res.modelMeanNorm,
+          baselineMeanNorm: res.baselineMeanNorm,
+          beatsBaseline: res.beatsBaseline,
+        });
       }
     }
     const meanNormError = jointCount > 0 ? jointModelSum / jointCount : null;
@@ -266,6 +325,7 @@ export function buildFixedReport(options: {
         meanNormError,
         baselineMeanNormError,
         beatsBaseline,
+        perSubject,
       },
       pairDiff: {
         count: pairRecs.length,
@@ -349,6 +409,41 @@ export function buildFixedReport(options: {
         (r) => (r.rawOutOfRange?.length ?? 0) > 0,
       ).length;
       const stillCount = validRecs.filter((r) => r.still).length;
+      let whatIfIdenticalRepeatCount = 0;
+      if (way === "direct") {
+        for (const r of wayRecs) {
+          if (r.valid) continue;
+          if (!r.error?.includes("already has a track for this bone")) continue;
+          try {
+            const parsed = z
+              .object({
+                bones: z.array(
+                  z.object({ boneId: z.string(), keys: z.unknown() }),
+                ),
+              })
+              .parse(JSON.parse(r.repairedResponse ?? r.rawResponse));
+            const seen = new Map<string, string>();
+            let hasDuplicateDifferent = false;
+            let hasDuplicateIdentical = false;
+            for (const b of parsed.bones) {
+              const ser = JSON.stringify(b.keys);
+              const prev = seen.get(b.boneId);
+              if (prev !== undefined) {
+                if (prev === ser) hasDuplicateIdentical = true;
+                else hasDuplicateDifferent = true;
+              } else {
+                seen.set(b.boneId, ser);
+              }
+            }
+            if (hasDuplicateIdentical && !hasDuplicateDifferent) {
+              whatIfIdenticalRepeatCount++;
+            }
+          } catch {
+            // ignore
+          }
+        }
+      }
+      const whatIfValidCount = validRecs.length + whatIfIdenticalRepeatCount;
 
       let loopMismatchCount = 0;
       let differCasesPass = 0;
@@ -391,8 +486,10 @@ export function buildFixedReport(options: {
       const coldTimes = wayRecs
         .filter((r) => r.batchSize === 4 && typeof r.batchColdMs === "number")
         .map((r) => r.batchColdMs!);
-      if (coldTimes.length === 0 && warmupColdMs !== null) {
-        coldTimes.push(warmupColdMs);
+      if (coldTimes.length === 0 && coldMeasurements.length > 0) {
+        for (const cm of coldMeasurements) {
+          coldTimes.push(cm.llamaColdMs);
+        }
       }
 
       const warmMaxMs = warmTimes.length > 0 ? Math.max(...warmTimes) : null;
@@ -445,6 +542,8 @@ export function buildFixedReport(options: {
         rawOutOfRangeCount,
         stillCount,
         loopMismatchCount,
+        whatIfIdenticalRepeatCount,
+        whatIfValidCount,
         differCasesPass,
         differCasesTotal: FIXED_CASES.length,
         keptCasesCount: null,
@@ -461,6 +560,7 @@ export function buildFixedReport(options: {
         coldMedianMs,
         coldOverCount,
         coldBatchCount: coldTimes.length,
+        coldMeasurements,
         passesAutomatic,
         failures,
         tokens: {

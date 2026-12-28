@@ -1,0 +1,78 @@
+# Animatica Foundation Slice 10: Motion Trial Results
+
+## 1. Provenance & Frozen Settings
+
+- **Raw answers baseline commit:** `82e2a12f39ad928415c97d4abd23eacfa72fb6dc` (`animatica-foundation-10`)
+- **Durable raw archive (outside Git):** `C:\code\animatica-motion-trial\f10-fixed-raw.tgz` (SHA-256 `9ec5692f344a1f742cfc37e77869eb341adac12c211320fcd65e326dfc48950e`) and unpacked copies in `C:\code\animatica-motion-trial\runs-fixed` (`SHA256SUMS.txt`).
+- **Frozen settings (decided before fixed runs):**
+  - `generate`: `temperature: 0.7`, `maxTokens: 3072`, `ctxSize: 8192`, `thinking: false`, `gpuLayers: "all"`, `parallel: 1`, `imageMinTokens: 1024`.
+  - `exact` (`change`, `joints`, `pair-diff`): `temperature: 0.2`, same context/token/parallel/thinking/image settings.
+  - `Qwen4-35B-A3B` ran with `--cpu-moe` (experts on host CPU).
+- **Post-run scoring updates (Dec 28, 2026):** Decided before any verdict was known; no model answers changed:
+  1. Change requests: `report.ts` re-scores saved raw answers normalizing `loop: null` to no loop (`asRun` vs `corrected`).
+  2. Picture pairs: `scorePicturePairsTotal` counts distinct listed changes covered per pair via `covers` over all 31 listed changes.
+
+## 2. Approved Models, Files, Licenses & Serving Program
+
+All models ran locally on `127.0.0.1` via **llama.cpp b13368** (MIT license; CUDA 12.4 Windows x64).
+
+| Model | License | Files & Published SHA-256 |
+| --- | --- | --- |
+| `Qwen3.5-2B` (`Q4_K_M`) | Apache 2.0 | `Qwen3.5-2B-Q4_K_M.gguf` (`aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223`), `mmproj-F16.gguf` (`7035e9cb8d7c6a9681d07eef9a364783e86ea4cd73faab2eabb4f43a101830c7`) |
+| `Qwen3-VL-8B-Instruct` (`Q4_K_M`) | Apache 2.0 | `Qwen3VL-8B-Instruct-Q4_K_M.gguf` (`67d1659bfe71b89d50b45a4ad1a9e5b997e5bb16ce5da66a6a6167abd569e9e2`), `mmproj-Qwen3VL-8B-Instruct-F16.gguf` (`ca524100ebf825c9a870db1c580d03879e0da0ab2541697e2458e64891cf9d38`) |
+| `Qwen4-35B-A3B` (`UD-IQ4_XS`) | Apache 2.0 | `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` (`9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832`), `Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf` (`419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4`), `mmproj-F16.gguf` (`3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6`) |
+
+## 3. Fixed-Set Scores (Automatic Questions)
+
+| Model | Way | Valid (`>=95%`) | Repaired | Still | Loop Mismatch | Differ (`>=18/24`) | Change as-run / corr (`>=27/30`) | Warm med / max / over (`<=60s`) | Cold med / max (`<=150s`) | Auto Pass |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| `Qwen3.5-2B` | `direct` | 82.3% (79/96) FAIL | 19 | 16 | 13 | 9/24 FAIL | 13/30 -> 13/30 FAIL | 6.8s / 17.9s (0/24) PASS | 35.4s / 35.4s PASS | NO |
+| `Qwen3.5-2B` | `moves` | 100.0% (96/96) PASS | 0 | 1 | 11 | 22/24 PASS | 13/30 -> 13/30 FAIL | 1.9s / 2.8s (0/24) PASS | 35.4s / 35.4s PASS | NO |
+| `Qwen3-VL-8B-Instruct` | `direct` | 97.9% (94/96) PASS | 2 | 0 | 0 | 19/24 PASS | 21/30 -> 22/30 FAIL | 17.0s / 50.8s (0/24) PASS | 40.7s / 40.7s PASS | NO |
+| `Qwen3-VL-8B-Instruct` | `moves` | 100.0% (96/96) PASS | 0 | 0 | 8 | 23/24 PASS | 21/30 -> 22/30 FAIL | 2.7s / 3.2s (0/24) PASS | 40.7s / 40.7s PASS | NO |
+| `Qwen4-35B-A3B` | `direct` | 88.5% (85/96) FAIL | 11 | 1 | 14 | 17/24 FAIL | 26/30 -> 27/30 PASS | 58.4s / 84.2s (11/24) PASS | 86.6s / 87.6s PASS | NO |
+| `Qwen4-35B-A3B` | `moves` | **100.0% (96/96) PASS** | 0 | 1 | 10 | **23/24 PASS** | **26/30 -> 27/30 PASS** | **9.4s / 29.5s (0/24) PASS** | **86.6s / 87.6s PASS** | **YES** |
+
+- **What-if (not a score):** Of `Qwen4-35B-A3B` `direct`'s 11 invalid answers, 7 only repeat an identical bone track (`"The movement already has a track for this bone"`). Dropping identical repeats would give `92/96` (`95.8%`).
+- **Change-request `loop: null` diffs (`asRun -> corrected`):** `chg-10` (`"Stop looping so it plays once"`) flipped from `false` to `true` for both `Qwen3-VL-8B-Instruct` (`21 -> 22`) and `Qwen4-35B-A3B` (`26 -> 27`). `otherClipsChanged = 0` for all models.
+- **Estimated token usage (`generate`):** `2B direct` ~108.2K prompt / ~26.5K response; `2B moves` ~117.8K / ~4.1K; `8B direct` ~110.3K / ~19.8K; `8B moves` ~117.4K / ~3.8K; `35B direct` ~112.5K / ~28.5K; `35B moves` ~117.8K / ~4.1K.
+
+## 4. Cold Handoff & ComfyUI Behavior
+
+Every cold measurement started after a `flux1-dev-fp8.safetensors` (`256 x 256`, 4 steps) ComfyUI job and `POST /free` (`{"unload_models":true,"free_memory":true}`):
+
+| Model | Run | VRAM wait (< 3,500 MiB) | `llama-server` cold + 4-version batch | ComfyUI usable again |
+| --- | --- | ---: | ---: | ---: |
+| `Qwen3.5-2B` | `cold-1` | 0.8 s | 35.4 s | 6.3 s |
+| `Qwen3-VL-8B-Instruct` | `cold-1` | 0.7 s | 40.7 s | 8.2 s |
+| `Qwen4-35B-A3B` | `cold-1` | 0.6 s | 87.6 s | 9.4 s |
+| `Qwen4-35B-A3B` | `cold-2` | 0.6 s | 85.7 s | 9.6 s |
+
+## 5. Standalone Tasks: Joints vs Shapes-Only Baseline
+
+All three models beat the Slice 3a shapes-only baseline (`0.1815` mean normalized error) overall:
+
+| Subject | Baseline | `2B` | `8B` | `35B` |
+| --- | ---: | ---: | ---: | ---: |
+| Golden Scarab | 0.1636 | 0.1065 | 0.0666 | 0.0710 |
+| Emerald Crown | 0.1465 | 0.2325 | 0.1334 | 0.0490 |
+| Fox Wizard | 0.1940 | 0.0766 | 0.0659 | 0.0403 |
+| Clockwork Owl | 0.2040 | 0.1348 | 0.1006 | 0.0220 |
+| Coral Knight | 0.1919 | 0.1245 | 0.0439 | 0.0112 |
+| Brass Lantern | 0.1706 | 0.0305 | 0.0673 | 0.0753 |
+| Treasure Chest | 0.1939 | 0.2905 | 0.2691 | 0.0310 |
+| Tropical Palm | 0.1875 | 0.0686 | 0.0355 | 0.0518 |
+| **Overall Mean** | **0.1815** | **0.1331 (YES)** | **0.0978 (YES)** | **0.0439 (YES)** |
+
+## 6. Standalone Tasks: Picture Pairs (Blind Judged)
+
+| Model | Distinct listed changes (`>= 80%` of 31) | Max false in one pair (`<= 1`) | Pass? |
+| --- | ---: | ---: | --- |
+| `Qwen3.5-2B` | 13 / 31 (41.9%) | 8 | NO |
+| `Qwen3-VL-8B-Instruct` | 18 / 31 (58.1%) | 2 | NO |
+| `Qwen4-35B-A3B` | 22 / 31 (71.0%) | 3 | NO |
+
+## 7. What Was Not Measured
+
+- **Owner judgment ("worth keeping after a small adjustment", `>= 18/24`):** Pending owner review on the live judging page (Round 1: 28 items, ~7 minutes; Round 2 optional: 28 items, ~7 minutes).
+- **2B / 8B / 35B `exact` failures:** All failed answers are counted as invalid and preserved in `C:\code\animatica-motion-trial\runs-fixed`; no answers were retried or dropped.
