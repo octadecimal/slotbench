@@ -127,7 +127,25 @@ export function placeControls(
     return best;
   }
   const preferred = portrait ? Math.min(first + clearance, last) : last;
-  const findRow = (obstacles: Obstacle[], underFrame = false) => {
+  // At 17 CSS px, allow 10px for each digit and the euro sign, 5px for punctuation, and 4px of room.
+  const needed = (amount: string) =>
+    4 +
+    [...amount].reduce(
+      (sum, glyph) => sum + (glyph === "." || glyph === "," ? 5 : 10),
+      0,
+    );
+  const missing = (amount: string | undefined, index: 1 | 2) =>
+    amount === undefined
+      ? 0
+      : Math.max(0, needed(amount) - readoutWidths[name][index]);
+  const betNeeds = missing(amounts?.bet, 1);
+  const winNeeds = missing(amounts?.win, 2);
+  const fullWidth = minimumWidth + (betNeeds + winNeeds) / fit;
+  const findRow = (
+    obstacles: Obstacle[],
+    underFrame = false,
+    width = minimumWidth,
+  ) => {
     const candidates = underFrame
       ? Array.from(
           { length: Math.floor((last - preferred) * fit) + 1 },
@@ -141,27 +159,21 @@ export function placeControls(
           ].filter((top) => top >= first && top <= last)
         : [preferred];
     for (const y of candidates) {
-      const band = freeBand(y, rowHeight, minimumWidth, obstacles);
+      const band = freeBand(y, rowHeight, width, obstacles);
       if (band) return { y, ...band };
     }
   };
+  const belowFrame = (width: number) =>
+    portrait && frame.length
+      ? findRow([...blocked, ...frame], true, width)
+      : undefined;
+  // A lower place with room for the whole amounts comes before a higher one that shrinks them.
   const rowSpot =
-    (portrait && frame.length
-      ? findRow([...blocked, ...frame], true)
-      : undefined) ?? findRow(blocked);
+    belowFrame(fullWidth) ?? belowFrame(minimumWidth) ?? findRow(blocked);
   const rowTop = rowSpot?.y ?? preferred;
   const rowCenter = rowSpot?.center ?? center;
   const widths: [number, number, number] = [...readoutWidths[name]];
   if (amounts) {
-    // At 17 CSS px, allow 10px for each digit and the euro sign, 5px for punctuation, and 4px of room.
-    const needed = (amount: string) =>
-      4 +
-      [...amount].reduce(
-        (sum, glyph) => sum + (glyph === "." || glyph === "," ? 5 : 10),
-        0,
-      );
-    const betNeeds = Math.max(0, needed(amounts.bet) - widths[1]);
-    const winNeeds = Math.max(0, needed(amounts.win) - widths[2]);
     const spare = Math.max(
       0,
       Math.floor(((rowSpot?.width ?? 0) - minimumWidth) * fit + 1e-8),
