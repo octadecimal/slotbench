@@ -529,7 +529,7 @@ it("computes exact cells when reels are rotated by 30 degrees inside a moved and
   );
 });
 
-it("refuses a scene light by name until Mechanaria draws it", () => {
+it("refuses both forms of scene light by name until Mechanaria draws them", () => {
   const scene = document();
   const lamp = {
     id: "lamp",
@@ -539,12 +539,18 @@ it("refuses a scene light by name until Mechanaria draws it", () => {
     reach: 75,
     height: 18,
   };
+  const sun = {
+    id: "sun",
+    name: "Daylight",
+    kind: "light",
+    sun: { direction: 0, rise: 45 },
+  };
   expect(() =>
     readScene({
       ...scene,
       hierarchy: {
-        roots: ["lamp", ...scene.hierarchy.roots],
-        elements: [...scene.hierarchy.elements, lamp],
+        roots: ["lamp", "sun", ...scene.hierarchy.roots],
+        elements: [...scene.hierarchy.elements, lamp, sun],
       },
       layouts: {
         landscape: {
@@ -552,9 +558,10 @@ it("refuses a scene light by name until Mechanaria draws it", () => {
           placements: {
             ...scene.layouts.landscape.placements,
             lamp: place(1, 2),
+            sun: place(0, 0),
           },
         },
       },
     }),
-  ).toThrow(/scene light "lamp"/);
+  ).toThrow(/scene light "lamp", "sun"/);
 });

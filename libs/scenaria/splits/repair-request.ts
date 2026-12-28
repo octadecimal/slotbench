@@ -23,8 +23,8 @@ type Scope = { ownerId: string; projectId: string };
 
 const splitNotKept = 'This scene has parts made for the layers on screen, so its layers can’t be corrected.';
 function refuseLight(scene: BuiltScene) {
-  const light = scene.hierarchy.elements.find(e => e.kind === 'light');
-  if (light) throw new RepairRefused(`This scene has a light (${light.id}), so its split can’t be corrected.`);
+  const lights = scene.hierarchy.elements.filter(e => e.kind === 'light');
+  if (lights.length) throw new RepairRefused(`This scene has a light (${lights.map(e => e.id).join(', ')}), so its split can’t be corrected.`);
 }
 
 const notASplit = 'This scene wasn’t made by splitting its concept.';
@@ -34,7 +34,8 @@ function hasUnkeptSplitParts(scene: BuiltScene): boolean {
     || scene.layouts.portrait !== undefined
     || Boolean(scene.looks?.length)
     || scene.hierarchy.elements.some(e =>
-      e.kind === 'overlay' || ((e.kind === 'shadow' || e.kind === 'glow') && 'variantId' in e));
+      e.kind === 'overlay' || (e.kind === 'frame' && e.lit)
+      || ((e.kind === 'shadow' || e.kind === 'glow') && 'variantId' in e));
 }
 
 /** The split that a revision belongs to, the layers it shows, and its scene. */

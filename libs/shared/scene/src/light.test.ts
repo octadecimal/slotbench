@@ -41,6 +41,29 @@ function scene() {
   };
 }
 
+it("accepts a sun alongside the lamp and applies each look to its own light", () => {
+  const input = scene();
+  input.hierarchy.roots.unshift("sun");
+  input.hierarchy.elements.push({
+    kind: "light",
+    id: "sun",
+    name: "Sun",
+    sun: { direction: 90, rise: 45 },
+  });
+  input.layouts.landscape.placements.sun = placement;
+  const doc = BuiltScene.parse({
+    ...input,
+    looks: [
+      { id: "day", name: "Day", sun: { strength: 1 }, light: { strength: 0 } },
+    ],
+  });
+  expect(
+    drawScene(doc, 0, { look: "day" }).sprites.some(
+      (s) => s.blend === "screen",
+    ),
+  ).toBe(false);
+});
+
 it("draws an optional light and preserves the serialized unlit scene", () => {
   expect(JSON.stringify(BuiltScene.parse(base))).toBe(
     JSON.stringify(Frozen.parse(base)),
@@ -101,7 +124,7 @@ it("refuses a carried light on a lit prop and picture or tint overrides for a li
       hierarchy: {
         ...input.hierarchy,
         elements: input.hierarchy.elements.map((e) =>
-          e.id === carrier.id ? { ...e, lit: true } : e,
+          e.id === carrier.id ? { ...e, lit: { amount: 1 } } : e,
         ),
       },
     }),

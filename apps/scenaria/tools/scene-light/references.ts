@@ -10,9 +10,9 @@ const refs = new URL('scene-light/', root);
 const fixture = syntheticScene();
 await mkdir(refs, { recursive: true });
 await writeFile(new URL('scene-light.json', root), await format(JSON.stringify(fixture), { parser: 'json' }));
-const images = syntheticLightImages(fixture);
 for (const pose of lightCases) {
   const { scene, size, options } = lightFixturePose(fixture, pose);
+  const images = syntheticLightImages(scene);
   const { sprites, smooth } = drawScene(scene, 0, options);
   const rgba = composite(size, sprites, images, smooth);
   const bytes = await sharp(rgba, { raw: { ...size, channels: 4 } }).png().toBuffer();

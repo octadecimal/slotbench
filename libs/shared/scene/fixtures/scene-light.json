@@ -36,7 +36,7 @@
         "assetId": "piece-0",
         "variantId": "piece-0-1",
         "children": ["piece-0-art"],
-        "lit": true
+        "lit": { "amount": 1 }
       },
       { "id": "piece-0-art", "name": "Artwork", "kind": "artwork" },
       {
@@ -46,7 +46,7 @@
         "assetId": "piece-1",
         "variantId": "piece-1-1",
         "children": ["piece-1-art"],
-        "lit": true
+        "lit": { "amount": 1 }
       },
       { "id": "piece-1-art", "name": "Artwork", "kind": "artwork" },
       {
@@ -56,7 +56,7 @@
         "assetId": "piece-2",
         "variantId": "piece-2-1",
         "children": ["piece-2-art"],
-        "lit": true
+        "lit": { "amount": 1 }
       },
       { "id": "piece-2-art", "name": "Artwork", "kind": "artwork" },
       {

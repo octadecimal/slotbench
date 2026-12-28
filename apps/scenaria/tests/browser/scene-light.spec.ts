@@ -4,7 +4,7 @@ import sharp from 'sharp';
 import { build, preview } from 'vite';
 import { BuiltScene, drawScene, transformPoint, type Sprite } from '@slotbench/scene';
 import { lightCases, lightFixturePose } from '../../tools/scene-light/cases.ts';
-import { syntheticLightImages } from '../../tools/scene-light/synthetic.ts';
+import { syntheticLightImages, withDaylight } from '../../tools/scene-light/synthetic.ts';
 import { bundleRenderer } from './whole-game-page.ts';
 
 declare const SceneRenderer: typeof import('../../../../libs/scenaria/renderer/index.ts');
@@ -22,20 +22,21 @@ function nearEdge(sprite: Sprite, px: number, py: number) {
   });
 }
 
-test('WebGL matches the worker’s nine light references', async ({ page }) => {
+test('WebGL matches the worker’s lamp and sun references', async ({ page }) => {
   const fixture = (path: string) => new URL(import.meta.resolve('@slotbench/scene/fixtures/' + path));
   const doc = BuiltScene.parse(JSON.parse(await readFile(fixture('scene-light.json'), 'utf8')));
-  const images = Object.fromEntries([...syntheticLightImages(doc)].map(([id, bytes]) => [id, Array.from(bytes)]));
+  const images = [doc, withDaylight(doc)].map(scene =>
+    Object.fromEntries([...syntheticLightImages(scene)].map(([id, bytes]) => [id, Array.from(bytes)])));
   const cases = lightCases.map(c => lightFixturePose(doc, c));
   await page.addScriptTag({ content: await bundleRenderer() });
   const results = await page.evaluate(async ({ cases, images }) => {
     const canvas = document.createElement('canvas');
     const renderer = await SceneRenderer.createSceneRenderer(canvas);
-    const map = new Map(Object.entries(images).map(([id, bytes]) => [id, Uint8Array.from(bytes)]));
+    const maps = images.map(image => new Map(Object.entries(image).map(([id, bytes]) => [id, Uint8Array.from(bytes)])));
     try {
       return cases.map(({ scene, options }) => {
         const view = SceneRenderer.sceneView(scene, undefined, 0, options);
-        const { hitTest } = renderer.render(view, map);
+        const { hitTest } = renderer.render(view, maps[scene.hierarchy.elements.some(e => e.id === 'sun') ? 1 : 0]!);
         if (hitTest({ x: 4, y: 4 }).join() !== 'plate') throw new Error('Light intercepted a background click');
         const ctx = document.createElement('canvas').getContext('2d')!;
         ctx.canvas.width = canvas.width;
@@ -68,6 +69,8 @@ test('WebGL matches the worker’s nine light references', async ({ page }) => {
 });
 
 test('the synthetic measurement page reports times at phone width', async ({ page }) => {
+  // Each mode needs its own warmup and sample batch on software-rendered CI.
+  test.setTimeout(150_000);
   const root = 'tools/scene-light';
   const dist = '../../dist/scene-light-e2e';
   await build({ root, logLevel: 'error', build: { outDir: dist } });
@@ -104,6 +107,17 @@ test('the synthetic measurement page reports times at phone width', async ({ pag
     await expect(page.getByRole('alert')).toBeEmpty();
     await page.getByRole('button', { name: 'Show light' }).click();
     await expect(page.getByRole('button', { name: 'Show light' })).toHaveAttribute('aria-pressed', 'false');
+    await page.getByRole('link', { name: 'Sun and frame' }).click();
+    await expect(page.locator('#preparation')).toHaveText(/^[\d.]+ ms$/);
+    const sunPrepared = await mipmaps();
+    expect(sunPrepared).toBeGreaterThan(0);
+    for (const id of ['preparation', 'lit', 'unlit', 'delta']) {
+      const output = page.locator('#' + id);
+      await expect(output).toHaveText(/^-?[\d.]+ ms$/, { timeout: 40_000 });
+      console.log(`scene sun ${id} ${await output.textContent()}`);
+    }
+    expect(await mipmaps()).toBe(sunPrepared);
+    await expect(page.getByRole('alert')).toBeEmpty();
   } finally {
     await server.close();
   }

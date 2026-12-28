@@ -259,8 +259,8 @@ export function splitAgain(tx: Transaction, { projectId, sceneId }: Project, { r
   if (!jobByRequest(tx, projectId, requestId)) {
     const row = tx.get('SELECT document FROM scene_revisions WHERE scene = ? ORDER BY seq DESC LIMIT 1', sceneId);
     const scene = row && BuiltScene.parse(JSON.parse(String(row.document)));
-    const light = scene && scene.hierarchy.elements.find(e => e.kind === 'light');
-    if (light) throw new SplitRefused(`This scene has a light (${light.id}), so its concept can’t be split again.`);
+    const lights = scene?.hierarchy.elements.filter(e => e.kind === 'light');
+    if (lights?.length) throw new SplitRefused(`This scene has a light (${lights.map(e => e.id).join(', ')}), so its concept can’t be split again.`);
     if (scene && !shownSplit(scene, {})) {
       throw new SplitRefused('This scene has parts made for the layers on screen, so its concept can’t be split again.');
     }

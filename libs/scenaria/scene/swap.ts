@@ -66,7 +66,8 @@ export function shownSplit(scene: BuiltScene, without: { [Name in AddedName]?: u
   if (!maskId || !rest.group || !background || !foreground
     || scene.layouts.landscape.ground !== undefined || scene.layouts.portrait !== undefined || Boolean(scene.looks?.length)
     || scene.hierarchy.elements.some(e =>
-      e.kind === 'light' || e.kind === 'prop' || e.kind === 'overlay' || ((e.kind === 'shadow' || e.kind === 'glow') && 'variantId' in e))) {
+      e.kind === 'light' || e.kind === 'prop' || e.kind === 'overlay' || (e.kind === 'frame' && e.lit) ||
+      ((e.kind === 'shadow' || e.kind === 'glow') && 'variantId' in e))) {
     return;
   }
   const optional = (name: AddedName) => {

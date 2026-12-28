@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isLamp, isSun } from '@slotbench/scene';
 import { provisionalSymbols } from './symbols.ts';
 import {
   ApprovedBreakdown, BuiltScene, Color, GamePlan, Id, Lock, Look, PieceSource, Placement, Point, PortraitLayout,
@@ -300,8 +301,8 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
   if (edit.type === 'SetLock' && actor !== 'artist') throw new LockError();
 
   if (edit.type === 'SwapSplit') {
-    const light = scene.hierarchy.elements.find(e => e.kind === 'light');
-    if (light) throw new SceneConflict(`Cannot swap a split with scene light ${light.id}`);
+    const lights = scene.hierarchy.elements.filter(e => e.kind === 'light');
+    if (lights.length) throw new SceneConflict(`Cannot swap a split with scene light ${lights.map(e => e.id).join(', ')}`);
   }
   if (edit.type === 'SetPortraitLayout' || edit.type === 'RemovePortraitLayout') {
     const before = scene.layouts.portrait?.ground;
@@ -474,9 +475,13 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
         addBlocked(id, 'artwork', tintDependentChild);
       }
     }
-    const light = [...elements.values()].find(e => e.kind === 'light');
-    if (light && beforeLook?.light?.strength !== afterLook?.light?.strength) addBlocked(light.id, 'layout');
-    if (light && beforeLook?.light?.tint !== afterLook?.light?.tint) addBlocked(light.id, 'artwork');
+    for (const light of elements.values()) {
+      if (isLamp(light)) {
+        if (beforeLook?.light?.strength !== afterLook?.light?.strength) addBlocked(light.id, 'layout');
+        if (beforeLook?.light?.tint !== afterLook?.light?.tint) addBlocked(light.id, 'artwork');
+      }
+      if (isSun(light) && beforeLook?.sun?.strength !== afterLook?.sun?.strength) addBlocked(light.id, 'layout');
+    }
     if (JSON.stringify(beforeLook?.symbols) !== JSON.stringify(afterLook?.symbols)) {
       const reelsEl = [...elements.values()].find(e => e.kind === 'reels');
       if (reelsEl) addBlocked(reelsEl.id, 'artwork');
@@ -779,8 +784,9 @@ function projection(scene: BuiltScene, { target, edit }: Operation): Expected {
           for (const key of Object.keys(map ?? {})) affected.add(key);
         }
         if (l.symbols?.length) affected.add(reels.id);
-        const light = l.light && [...elements.values()].find(e => e.kind === 'light');
-        if (light) affected.add(light.id);
+        for (const light of elements.values()) {
+          if ((l.light && isLamp(light)) || (l.sun && isSun(light))) affected.add(light.id);
+        }
       }
       break;
     }
@@ -1011,8 +1017,9 @@ function previousValue(scene: BuiltScene, { target, edit }: Pick<EditCommand, 't
       return { type, siblings: parent && 'children' in parent ? parent.children : roots };
     }
     case 'AdjustEffect':
-      if (!('tint' in element) || !placement) return;
-      return { type, ...(edit.tint !== undefined && { tint: element.tint }),
+      if (isSun(element) && edit.tint !== undefined) throw new SceneConflict(`Sun ${element.id} cannot have a color`);
+      if ((!('tint' in element) && !isSun(element)) || !placement) return;
+      return { type, ...(edit.tint !== undefined && 'tint' in element && { tint: element.tint }),
         ...(edit.opacity !== undefined && { opacity: placement.opacity }),
         ...(layoutName !== undefined && { layout: layoutName }) };
     case 'SetPivot': {
@@ -1186,12 +1193,13 @@ function write(scene: BuiltScene, element: Element, siblings: string[], { edit, 
       return;
     }
     case 'AdjustEffect': {
-      if (!('tint' in element)) throw new SceneConflict('Expected an effect sprite');
+      if (isSun(element) && edit.tint !== undefined) throw new SceneConflict(`Sun ${element.id} cannot have a color`);
+      if (!('tint' in element) && !isSun(element)) throw new SceneConflict('Expected an effect sprite');
       const placement = layoutPlacement(scene, element.id, edit.layout);
       if (edit.opacity !== undefined) {
         placement.opacity = edit.opacity;
       }
-      if (edit.tint !== undefined) {
+      if (edit.tint !== undefined && 'tint' in element) {
         element.tint = edit.tint;
       }
       return;
