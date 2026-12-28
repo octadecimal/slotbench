@@ -104,6 +104,7 @@ function run(stage, act) {
     },
     /** @param {number} wait */
     give(wait) {
+      if (!held) return;
       clearTimeout(letGo);
       letGo = setTimeout(() => { held = false; time = act.release(); }, wait);
     },
@@ -216,7 +217,8 @@ async function fair(stage) {
   const cart = piece(world, `${path}cart.webp`, [944, 309, 183, 299]);
 
   const now = { tent: 0, man: 0, cart: 0, reels: 0 };
-  const goal = { tent: 0, man: 0, cart: 0, reels: 0 };
+  const goal = { ...now };
+  const settle = () => { Object.assign(goal, { tent: 0, man: 0, cart: 0, reels: 0 }); };
   let clock = 0;
   let turn = -1;
 
@@ -278,18 +280,18 @@ async function fair(stage) {
     button.type = 'button';
     button.setAttribute('aria-label', name);
     put(stage, button, 'zone', box);
-    const enter = () => { control.take(); Object.assign(goal, { tent: 0, man: 0, cart: 0, reels: 0 }); over(); };
+    const enter = () => { control.take(); settle(); over(); };
     button.addEventListener('pointerenter', enter);
     button.addEventListener('focus', () => { if (button.matches(':focus-visible')) enter(); });
     button.addEventListener('click', enter);
-    button.addEventListener('blur', () => control.give(300));
+    button.addEventListener('blur', () => { settle(); control.give(300); });
   }
   zone('Lift the tent', [224, 18, 704, 552], () => { goal.tent = 1; });
   zone('Spin the reels', [313, 206, 529, 290], spin);
   zone('Move the ringmaster', [9, 316, 235, 280], () => { goal.man = 1; });
   zone('Move the popcorn cart', [944, 309, 183, 299], () => { goal.cart = 1; });
   stage.addEventListener('pointerleave', (event) => {
-    if (event.pointerType === 'mouse') Object.assign(goal, { tent: 0, man: 0, cart: 0, reels: 0 });
+    if (event.pointerType === 'mouse') settle();
     control.give(event.pointerType === 'mouse' ? 500 : 3000);
   });
 }
