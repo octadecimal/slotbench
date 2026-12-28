@@ -58,7 +58,7 @@ A folder holds everything about one game, in the form that Pocket Lines has: `ga
 - **A symbol fills 90% of its strip's width or 84% of its row's height,** whichever comes first, with its own proportions. The list can make one larger or smaller. Taller ones touched each other in the trial.
 - **Shadows keep the pieces on the ground.** A piece and the pose for a win can each bring a shadow picture. The command draws a soft one under each symbol.
 - **The buttons and readouts** are Pocket Lines' own plain pictures. In landscape they stand in one row under the reels, and in upright in two rows under the board, inside the safe area. Places for them in the list can come later.
-- **On a win** the figure changes to its cheering pose if the list has one, and back. **On `feature`** a plate with large words over the reels says that it is a special win, with a sound of its own, until the end of the round. From [Slice 7 of the format plan](shared-scene-format.md#slice-7-switch-to-the-bonus-look) on, the scene also goes to its second look and back at the end of the round. The second look is another background if the list names one, or else a tint. From that slice on, the list can also name a second picture for the frame and for each piece.
+- **On a win** the figure changes to its cheering pose if the list has one, and back. **On `feature`** a plate with large words over the reels says that it is a special win, with a sound of its own, until the end of the round. From [Slice 7 of the format plan](shared-scene-format.md#slice-7-switch-to-the-bonus-look) on, the scene also goes to its second look and back at the end of the round. The second look uses the second pictures that the list names: a background, and from that slice on also a frame and pieces. If the list names none at all, it is a tint.
 - **Before the first round** the reels show the scene's grid at rest, never an empty board. The command writes a grid without a win, with each of the six symbols at least once.
 
 ## What can start together
@@ -128,7 +128,7 @@ A folder holds everything about one game, in the form that Pocket Lines has: `ga
 - **Status:** authorized on Dec 28, 2026
 - **Merge:** on green
 - **Depends on:** Slice 2, Slice 3, shared-scene-format/6
-- **Touches:** `apps/mechanaria/client/**`, `libs/mechanaria/modules/label/**`, `libs/mechanaria/games/sample-six/**`, `apps/mechanaria/README.md`
+- **Touches:** `apps/mechanaria/client/**`, `libs/mechanaria/modules/label/**`, `libs/mechanaria/engine/core/schemas/samples/valid/frontend/modules/label.json`, `libs/mechanaria/games/sample-six/**`, `apps/mechanaria/README.md`
 
 **Outcome** The folder that the command makes plays from its first start to the end of a round. **Changes for members** None.
 
