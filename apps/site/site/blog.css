@@ -1,3 +1,15 @@
+.posts { padding-top: clamp(36px, 6vw, 72px); padding-bottom: 24px; }
+.posts h1 { margin-top: 0; }
+.posts .lede { text-wrap: balance; }
+.entry { display: grid; grid-template-columns: minmax(0, 1fr); border: 1px solid var(--line); border-radius: 28px; padding: 14px; gap: 8px 32px; background: linear-gradient(#22222b, #15151b); }
+.entry:hover { border-color: rgb(255 244 230 / .4); }
+.entry:focus-visible { border-radius: 28px; }
+.entry img { display: block; width: 100%; height: auto; border-radius: 16px; }
+.entry div { padding: 12px 10px 14px; align-self: center; }
+.entry h2 { font-size: clamp(26px, 3vw, 36px); }
+.entry p:not(.kicker) { margin: 0; color: var(--soft); }
+@media (min-width: 700px) { .entry { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); } }
+
 .post { padding-top: clamp(36px, 6vw, 72px); padding-bottom: clamp(56px, 7vw, 88px); }
 .post > :is(p, h2, .head) { width: min(680px, 100%); margin-inline: auto; }
 .post > p { margin-block: 0 18px; font-size: 19px; line-height: 1.6; color: rgb(255 244 230 / .84); text-wrap: pretty; }
@@ -8,6 +20,8 @@
 .post > h2 { margin-block: clamp(56px, 7vw, 88px) 14px; font-size: clamp(27px, 3.4vw, 38px); }
 .post .head h1 { font-size: clamp(38px, 5.6vw, 60px); margin: 0 0 18px; }
 .post .head .lede { text-wrap: pretty; margin-bottom: clamp(28px, 4vw, 44px); }
+.post .kicker a { color: var(--soft); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgb(255 244 230 / .35); }
+.post .kicker a:hover { color: var(--cream); }
 .shots { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px 16px; margin: 30px 0 36px; }
 .shots figure { margin: 0; }
 .shots img { display: block; width: 100%; height: auto; border-radius: 14px; background: var(--ink-2); }
