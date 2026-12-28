@@ -120,3 +120,14 @@ test("the demo opens and its slider redraws both rigs", async ({ page }) => {
   expect((await pixels()).every((frame, i) => frame !== before[i])).toBe(true);
   expect(errors).toEqual([]);
 });
+
+test("player rest drawing of a stance rig agrees with renderRigRest within the two-drawings limit", async ({
+  page,
+}) => {
+  const { meanAll, clearMaxInterior, clearMeanAll } = await page.evaluate(() =>
+    window.motionProbe.restDrawingAgreement(),
+  );
+  expect(meanAll).toBeLessThanOrEqual(1);
+  expect(clearMaxInterior).toBeLessThanOrEqual(8);
+  expect(clearMeanAll).toBeLessThanOrEqual(1);
+});

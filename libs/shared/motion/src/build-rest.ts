@@ -1,0 +1,237 @@
+import { checkPixels, type PixelPicture } from "./build-silhouette.js";
+import { drawMovement } from "./moment.js";
+import type { Rig } from "./rig.js";
+
+type MipLevel = {
+  width: number;
+  height: number;
+  /** Premultiplied RGBA in [0, 1]. */
+  data: Float32Array;
+};
+
+function buildPyramid(picture: PixelPicture): MipLevel[] {
+  checkPixels(picture);
+  const { width, height, data } = picture;
+  const level0 = new Float32Array(width * height * 4);
+  for (let i = 0; i < width * height; i++) {
+    const p = i * 4;
+    const a = data[p + 3]! / 255;
+    level0[p] = (data[p]! / 255) * a;
+    level0[p + 1] = (data[p + 1]! / 255) * a;
+    level0[p + 2] = (data[p + 2]! / 255) * a;
+    level0[p + 3] = a;
+  }
+  const levels: MipLevel[] = [{ width, height, data: level0 }];
+  let prev = levels[0]!;
+  while (prev.width > 1 || prev.height > 1) {
+    const w = Math.max(1, Math.floor(prev.width / 2));
+    const h = Math.max(1, Math.floor(prev.height / 2));
+    const next = new Float32Array(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      const y0 = y * 2;
+      const y1 = Math.min(prev.height - 1, y0 + 1);
+      for (let x = 0; x < w; x++) {
+        const x0 = x * 2;
+        const x1 = Math.min(prev.width - 1, x0 + 1);
+        const i00 = (y0 * prev.width + x0) * 4;
+        const i10 = (y0 * prev.width + x1) * 4;
+        const i01 = (y1 * prev.width + x0) * 4;
+        const i11 = (y1 * prev.width + x1) * 4;
+        const dst = (y * w + x) * 4;
+        for (let c = 0; c < 4; c++) {
+          next[dst + c] =
+            (prev.data[i00 + c]! +
+              prev.data[i10 + c]! +
+              prev.data[i01 + c]! +
+              prev.data[i11 + c]!) *
+            0.25;
+        }
+      }
+    }
+    prev = { width: w, height: h, data: next };
+    levels.push(prev);
+  }
+  return levels;
+}
+
+function sampleLevel(
+  level: MipLevel,
+  tx: number,
+  ty: number,
+  out: [number, number, number, number],
+) {
+  const { width, height, data } = level;
+  const sx = Math.max(0, Math.min(width - 1, tx - 0.5));
+  const sy = Math.max(0, Math.min(height - 1, ty - 0.5));
+  const x0 = Math.floor(sx);
+  const y0 = Math.floor(sy);
+  const x1 = Math.min(width - 1, x0 + 1);
+  const y1 = Math.min(height - 1, y0 + 1);
+  const dx = sx - x0;
+  const dy = sy - y0;
+  const w00 = (1 - dx) * (1 - dy);
+  const w10 = dx * (1 - dy);
+  const w01 = (1 - dx) * dy;
+  const w11 = dx * dy;
+  const i00 = (y0 * width + x0) * 4;
+  const i10 = (y0 * width + x1) * 4;
+  const i01 = (y1 * width + x0) * 4;
+  const i11 = (y1 * width + x1) * 4;
+  for (let c = 0; c < 4; c++) {
+    out[c] =
+      data[i00 + c]! * w00 +
+      data[i10 + c]! * w10 +
+      data[i01 + c]! * w01 +
+      data[i11 + c]! * w11;
+  }
+}
+
+function sampleTrilinear(
+  levels: readonly MipLevel[],
+  tx: number,
+  ty: number,
+  lod: number,
+  sample0: [number, number, number, number],
+  sample1: [number, number, number, number],
+) {
+  const base = levels[0]!;
+  const maxLod = levels.length - 1;
+  const clamped = Math.max(0, Math.min(maxLod, lod));
+  const l0 = Math.floor(clamped);
+  const l1 = Math.min(maxLod, l0 + 1);
+  const frac = clamped - l0;
+  const level0 = levels[l0]!;
+  sampleLevel(
+    level0,
+    tx * (level0.width / base.width),
+    ty * (level0.height / base.height),
+    sample0,
+  );
+  if (l0 === l1 || frac === 0) return sample0;
+  const level1 = levels[l1]!;
+  sampleLevel(
+    level1,
+    tx * (level1.width / base.width),
+    ty * (level1.height / base.height),
+    sample1,
+  );
+  for (let c = 0; c < 4; c++) {
+    sample0[c] = sample0[c]! * (1 - frac) + sample1[c]! * frac;
+  }
+  return sample0;
+}
+
+const edge = (
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cx: number,
+  cy: number,
+) => (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+
+/**
+ * Draw a rig at rest (applying its stance and placement, with no clip active)
+ * into plain RGBA pixels of `rig.variant.crop.output` dimensions.
+ */
+export function renderRigRest(
+  rig: Rig,
+  pictures: ReadonlyMap<string, PixelPicture>,
+): PixelPicture {
+  const moment = drawMovement(rig, [], 0);
+  if (!moment) throw new Error("Unable to compute rest moment for rig");
+  const { width, height } = rig.variant.crop.output;
+  const pyramids = new Map<string, MipLevel[]>();
+  for (const part of rig.parts) {
+    if (pyramids.has(part.pictureId)) continue;
+    const pic = pictures.get(part.pictureId);
+    if (!pic) throw new RangeError(`Missing rig picture "${part.pictureId}"`);
+    pyramids.set(part.pictureId, buildPyramid(pic));
+  }
+
+  const out = new Float32Array(width * height * 4);
+  const sample0: [number, number, number, number] = [0, 0, 0, 0];
+  const sample1: [number, number, number, number] = [0, 0, 0, 0];
+
+  for (const [partIndex, part] of rig.parts.entries()) {
+    const levels = pyramids.get(part.pictureId)!;
+    const points = moment.parts[partIndex]!.points;
+    const { region, packed, mesh } = part;
+    const { vertices, indices } = mesh;
+    const hit = new Uint8Array(width * height);
+    const texCoords = vertices.map(([vx, vy]): [number, number] => {
+      const u = (vx - region.x) / region.width;
+      const v = (vy - region.y) / region.height;
+      return packed
+        ? [
+            packed.region.x + u * packed.region.width,
+            packed.region.y + v * packed.region.height,
+          ]
+        : [u * region.width, v * region.height];
+    });
+
+    for (let i = 0; i < indices.length; i += 3) {
+      const i0 = indices[i]!;
+      const i1 = indices[i + 1]!;
+      const i2 = indices[i + 2]!;
+      const a = points[i0]!;
+      const b = points[i1]!;
+      const c = points[i2]!;
+      const area = edge(a[0], a[1], b[0], b[1], c[0], c[1]);
+      if (Math.abs(area) < 1e-9) continue;
+      const [tx0, ty0] = texCoords[i0]!;
+      const [tx1, ty1] = texCoords[i1]!;
+      const [tx2, ty2] = texCoords[i2]!;
+      const texArea = edge(tx0, ty0, tx1, ty1, tx2, ty2);
+      const scale = texArea === 0 ? 1 : Math.sqrt(Math.abs(texArea / area));
+      const lod = Math.max(0, Math.log2(scale));
+
+      const left = Math.max(0, Math.floor(Math.min(a[0], b[0], c[0])));
+      const right = Math.min(width, Math.ceil(Math.max(a[0], b[0], c[0])));
+      const top = Math.max(0, Math.floor(Math.min(a[1], b[1], c[1])));
+      const bottom = Math.min(height, Math.ceil(Math.max(a[1], b[1], c[1])));
+
+      for (let y = top; y < bottom; y++) {
+        const py = y + 0.5;
+        for (let x = left; x < right; x++) {
+          const pixel = y * width + x;
+          if (hit[pixel]) continue;
+          const px = x + 0.5;
+          const w0 = edge(b[0], b[1], c[0], c[1], px, py) / area;
+          const w1 = edge(c[0], c[1], a[0], a[1], px, py) / area;
+          const w2 = 1 - w0 - w1;
+          if (Math.min(w0, w1, w2) < -1e-8) continue;
+          hit[pixel] = 1;
+          const rgba = sampleTrilinear(
+            levels,
+            w0 * tx0 + w1 * tx1 + w2 * tx2,
+            w0 * ty0 + w1 * ty1 + w2 * ty2,
+            lod,
+            sample0,
+            sample1,
+          );
+          const srcA = rgba[3];
+          if (srcA <= 0) continue;
+          const dst = pixel * 4;
+          const invA = 1 - srcA;
+          out[dst] = rgba[0] + out[dst]! * invA;
+          out[dst + 1] = rgba[1] + out[dst + 1]! * invA;
+          out[dst + 2] = rgba[2] + out[dst + 2]! * invA;
+          out[dst + 3] = srcA + out[dst + 3]! * invA;
+        }
+      }
+    }
+  }
+
+  const data = new Uint8Array(width * height * 4);
+  for (let i = 0; i < width * height; i++) {
+    const p = i * 4;
+    const a = out[p + 3]!;
+    if (a <= 0) continue;
+    data[p] = Math.min(255, Math.round((out[p]! / a) * 255));
+    data[p + 1] = Math.min(255, Math.round((out[p + 1]! / a) * 255));
+    data[p + 2] = Math.min(255, Math.round((out[p + 2]! / a) * 255));
+    data[p + 3] = Math.min(255, Math.round(a * 255));
+  }
+  return { width, height, data };
+}

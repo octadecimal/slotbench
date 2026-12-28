@@ -278,3 +278,19 @@ test("update recomputes subjectBones when another rig of the subject gains and l
   expect(result.afterGainX).toBeCloseTo(40);
   expect(result.afterLossX).toBeCloseTo(0);
 });
+
+test("leaves own-picture shadow and glow untouched at stance rest and moves them with whole", async ({
+  page,
+}) => {
+  const r = await page.evaluate(() => window.motionProbe.stanceShadowAndGlow());
+  expect(r.atBindShadow).toEqual(r.initShadow);
+  expect(r.atBindGlow).toEqual(r.initGlow);
+  expect(r.atRestShadow).toEqual(r.initShadow);
+  expect(r.atRestGlow).toEqual(r.initGlow);
+  expect(r.atMoveShadow.x).toBeCloseTo(r.initShadow.x + 18);
+  expect(r.atMoveShadow.y).toBeCloseTo(r.initShadow.y - 12);
+  expect(r.atMoveGlow.x).toBeCloseTo(r.initGlow.x + 18);
+  expect(r.atMoveGlow.y).toBeCloseTo(r.initGlow.y - 12);
+  expect(r.atEndShadow).toEqual(r.initShadow);
+  expect(r.atEndGlow).toEqual(r.initGlow);
+});

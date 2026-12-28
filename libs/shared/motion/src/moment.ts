@@ -454,15 +454,40 @@ export function drawMovement(
   );
   const pose = blendedPose(candidates, time);
   if (!pose && rig.target.kind === "symbol") return;
+  const place: Matrix = rig.stance
+    ? {
+        a: rig.stance.scale,
+        b: 0,
+        c: 0,
+        d: rig.stance.scale,
+        tx: rig.stance.offset.x,
+        ty: rig.stance.offset.y,
+      }
+    : { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
   const whole = transform(pose?.whole ?? rest, rig.variant.pivot);
+  const stanceTurns = rig.stance?.turns;
   const matrices = new Map<string, Matrix>();
   for (const bone of bones) {
     const parent =
-      bone.parentId === undefined ? whole : matrices.get(bone.parentId)!;
-    matrices.set(
-      bone.id,
-      compose(parent, transform(pose?.bones.get(bone.id) ?? rest, bone.joint)),
+      bone.parentId === undefined ? undefined : matrices.get(bone.parentId)!;
+    const stanceTurn = stanceTurns?.[bone.id] ?? 0;
+    const clipTransform = transform(
+      pose?.bones.get(bone.id) ?? rest,
+      bone.joint,
     );
+    const local =
+      stanceTurn !== 0
+        ? compose(
+            clipTransform,
+            transform([0, 0, stanceTurn, 1, 1], bone.joint),
+          )
+        : clipTransform;
+    matrices.set(bone.id, parent ? compose(parent, local) : local);
+  }
+  const worldPlace = compose(whole, place);
+  const worldMatrices = new Map<string, Matrix>();
+  for (const [id, boneMatrix] of matrices) {
+    worldMatrices.set(id, compose(worldPlace, boneMatrix));
   }
 
   const parts: MovementMoment["parts"] = [];
@@ -480,7 +505,7 @@ export function drawMovement(
       let dx = 0;
       let dy = 0;
       for (const [boneId, weight] of weights) {
-        const matrix = matrices.get(boneId);
+        const matrix = worldMatrices.get(boneId);
         if (!matrix) return undefined;
         dx += ((matrix.a - 1) * x + matrix.c * y + matrix.tx) * weight;
         dy += (matrix.b * x + (matrix.d - 1) * y + matrix.ty) * weight;

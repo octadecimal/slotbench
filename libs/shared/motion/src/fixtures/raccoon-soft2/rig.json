@@ -1,0 +1,140 @@
+{
+  "size": {
+    "width": 256,
+    "height": 256
+  },
+  "parts": [
+    {
+      "id": "body-back",
+      "file": "body-back.png",
+      "bones": ["body"],
+      "region": {
+        "x": 104,
+        "y": 74,
+        "width": 50,
+        "height": 13
+      }
+    },
+    {
+      "id": "tail",
+      "file": "tail.png",
+      "bones": ["tail"],
+      "region": {
+        "x": 15,
+        "y": 147,
+        "width": 116,
+        "height": 57
+      }
+    },
+    {
+      "id": "head",
+      "file": "head.png",
+      "bones": ["head"],
+      "region": {
+        "x": 89,
+        "y": 27,
+        "width": 83,
+        "height": 96
+      }
+    },
+    {
+      "id": "body",
+      "file": "body.png",
+      "bones": ["body"],
+      "region": {
+        "x": 15,
+        "y": 84,
+        "width": 156,
+        "height": 145
+      }
+    },
+    {
+      "id": "left-arm",
+      "file": "left-arm.png",
+      "bones": ["left-arm"],
+      "region": {
+        "x": 14,
+        "y": 79,
+        "width": 109,
+        "height": 39
+      }
+    },
+    {
+      "id": "right-arm",
+      "file": "right-arm.png",
+      "bones": ["right-arm"],
+      "region": {
+        "x": 135,
+        "y": 71,
+        "width": 108,
+        "height": 47
+      }
+    }
+  ],
+  "bones": [
+    {
+      "id": "body",
+      "name": "Body",
+      "joint": {
+        "x": 113.5,
+        "y": 227.25
+      },
+      "tip": {
+        "x": 130.5,
+        "y": 86
+      }
+    },
+    {
+      "id": "left-arm",
+      "name": "Left arm",
+      "joint": {
+        "x": 101.75,
+        "y": 97.75
+      },
+      "tip": {
+        "x": 20.5,
+        "y": 108
+      },
+      "parentId": "body"
+    },
+    {
+      "id": "right-arm",
+      "name": "Right arm",
+      "joint": {
+        "x": 156,
+        "y": 98
+      },
+      "tip": {
+        "x": 236.25,
+        "y": 108.25
+      },
+      "parentId": "body"
+    },
+    {
+      "id": "head",
+      "name": "Head",
+      "joint": {
+        "x": 130.5,
+        "y": 79
+      },
+      "tip": {
+        "x": 130.5,
+        "y": 28.75
+      },
+      "parentId": "body"
+    },
+    {
+      "id": "tail",
+      "name": "Tail",
+      "joint": {
+        "x": 94.25,
+        "y": 175.75
+      },
+      "tip": {
+        "x": 15.75,
+        "y": 182.5
+      },
+      "parentId": "body"
+    }
+  ]
+}

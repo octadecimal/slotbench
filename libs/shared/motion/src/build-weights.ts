@@ -171,3 +171,60 @@ export function weightSampler(
     );
   };
 }
+
+/**
+ * Weight a soft-joint part along its bone from the parent bone (0) to its own
+ * bone (1), over a band proportional to the part's width at the joint.
+ */
+export function softJointSampler(
+  shape: Silhouette,
+  bone: Bone,
+  parentId: string,
+): (point: Point) => Weights {
+  const { joint, tip = joint } = bone;
+  const dx = tip.x - joint.x;
+  const dy = tip.y - joint.y;
+  const length = Math.hypot(dx, dy);
+  if (length === 0) return () => [[bone.id, 1]];
+  const ux = dx / length;
+  const uy = dy / length;
+  const vx = -uy;
+  const vy = ux;
+  const band = Math.max(2, length * 0.05);
+  let minW = Infinity;
+  let maxW = -Infinity;
+  let anyMinW = Infinity;
+  let anyMaxW = -Infinity;
+  for (const pixel of shape.pixels) {
+    const p = shape.point(pixel);
+    const px = p.x - joint.x;
+    const py = p.y - joint.y;
+    const s = px * ux + py * uy;
+    const w = px * vx + py * vy;
+    if (w < anyMinW) anyMinW = w;
+    if (w > anyMaxW) anyMaxW = w;
+    if (Math.abs(s) <= band) {
+      if (w < minW) minW = w;
+      if (w > maxW) maxW = w;
+    }
+  }
+  const width = Math.max(
+    1,
+    Number.isFinite(minW) ? maxW - minW : anyMaxW - anyMinW,
+  );
+  const from = -0.4 * width;
+  const to = 0.6 * width;
+  const span = to - from;
+  return (point) => {
+    const s = (point.x - joint.x) * ux + (point.y - joint.y) * uy;
+    const t = Math.min(1, Math.max(0, (s - from) / span));
+    const smooth = t * t * (3 - 2 * t);
+    const wBone = Math.round(smooth * 10_000);
+    if (wBone <= 0) return [[parentId, 1]];
+    if (wBone >= 10_000) return [[bone.id, 1]];
+    return [
+      [parentId, (10_000 - wBone) / 10_000],
+      [bone.id, wBone / 10_000],
+    ];
+  };
+}

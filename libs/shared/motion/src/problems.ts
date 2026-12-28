@@ -30,6 +30,9 @@ const messages = {
   "weight-sum": "The weights for the point must add to one.",
   "missing-weight-bone": "A weight refers to a missing bone.",
   "duplicate-weight-bone": "The point already has a weight for this bone.",
+  "missing-stance-bone": "The stance refers to a missing bone.",
+  "stance-uncut-effects":
+    "A rig with a stance cannot use uncut variant effects.",
   "duplicate-clip": "Another clip has this ID.",
   "duplicate-clip-name": "The subject already has a clip with this name.",
   "missing-rig": "The movement's subject has no rig.",
@@ -231,6 +234,25 @@ export function problems(
           add("bone-cycle", "motion", "rigs", index, "bones", i, "parentId");
         }
         for (const member of chain) placed.add(member);
+      }
+
+      if (rig.stance) {
+        for (const boneId of Object.keys(rig.stance.turns)) {
+          if (!ids.has(boneId)) {
+            add(
+              "missing-stance-bone",
+              "motion",
+              "rigs",
+              index,
+              "stance",
+              "turns",
+              boneId,
+            );
+          }
+        }
+        if (rig.variant.effects && rig.parts.some((p) => !p.effects)) {
+          add("stance-uncut-effects", "motion", "rigs", index, "stance");
+        }
       }
 
       const partIds = new Set<string>();
