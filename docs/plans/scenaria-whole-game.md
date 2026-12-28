@@ -37,7 +37,7 @@ You write your idea in a sentence and choose the grid. An agent turns it into a 
 | 6 Reel windows and overlay | Slices 9 and 22. The check in motion is Mechanaria's, in [Slice 6 of the format plan](shared-scene-format.md#slice-6-symbol-pictures-on-moving-reels) |
 | 7 Wins | Slice 28 makes the pictures. Showing them needs a later Mechanaria plan |
 | 8 Bonus look | Slice 26 |
-| 9 Motion | [Animatica](animatica-studio.md), once you resume it |
+| 9 Motion | [Animatica](animatica-studio.md) |
 | 10 It plays in Mechanaria | Slices 5 to 8 of the [format plan](shared-scene-format.md#slices), tried with a new game in Slice 31 |
 | 11 Right to ship | Slice 11 lists what each picture came from. Slices 3, 3a and 12, which look for models that may be sold with, are parked |
 
@@ -1122,7 +1122,7 @@ The models and their licenses are then read again, because both change fast. The
 
 None of these is authorized here.
 
-- **States of a symbol,** such as winning or dimmed (Decision 16). The scene format needs nothing for them. A glow or sheen is a clip in Animatica's motion document. A painted state is a picture that its `animation.pictures` names, and Mechanaria decides when a state plays. Two things are missing: a clip cannot darken or gray a symbol, and a light board needs a stronger or white glow. Both belong to [Animatica's plan](animatica-studio.md) when it resumes. Scenaria can paint an extra state picture with the same swap on a sheet of the approved symbols, so Slice 21 holds no place for it.
+- **States of a symbol,** such as winning or dimmed (Decision 16). The scene format needs nothing for them. A glow or sheen is a clip in Animatica's motion document. A painted state is a picture that its `animation.pictures` names, and Mechanaria decides when a state plays. Two things are missing: a clip cannot darken or gray a symbol, and a light board needs a stronger or white glow. Both belong to [Animatica's plan](animatica-studio.md). Scenaria can paint an extra state picture with the same swap on a sheet of the approved symbols, so Slice 21 holds no place for it.
 - **A light that flickers.** Slice 17 gives each light on the scenery its own picture, so Animatica can move it. The glow inside a lantern stays part of the lantern.
 - **The shared game file.** It replaces the typed grid and symbol names (Decision 13). It has its own plan.
 - **Showing the win pieces, a second game in Mechanaria, and a client for any game.** Later Mechanaria plans, as the [format plan](shared-scene-format.md#later) says. **Lettering and digits** are point 7's other half (Decision 5), and buttons and popups in the game's style also come later.
