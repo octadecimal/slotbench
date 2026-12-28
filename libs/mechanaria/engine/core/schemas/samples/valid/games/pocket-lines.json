@@ -7,7 +7,7 @@
   },
   "scenes": {
     "pocket-table": {
-      "revision": "1"
+      "revision": "2"
     }
   },
   "stage": ["pocket-table"],

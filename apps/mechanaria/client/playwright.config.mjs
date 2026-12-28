@@ -9,6 +9,7 @@ const withServer = [
   "**/round.test.ts",
   "**/round-turn.test.ts",
   "**/folder-play.test.ts",
+  "**/round-symbols.test.ts",
 ];
 const url = `http://127.0.0.1:${port}`;
 

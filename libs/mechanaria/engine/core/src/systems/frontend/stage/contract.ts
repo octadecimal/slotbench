@@ -43,6 +43,7 @@ export interface StagePart {
   /** In front of its art and of what was attached before. */
   attachText(look: TextLook): TextNode;
   attachDrawing(): DrawingNode;
+  attachSymbol(center: { readonly x: number; readonly y: number }): SymbolNode;
 }
 
 export interface StageElement extends StagePart {
@@ -62,6 +63,10 @@ export interface ReelGrid {
   readonly rows: number;
   /** The box of each cell: a list for each reel, from the top. */
   readonly cells: readonly (readonly Box[])[];
+  /** Which symbol ids the scene has a picture for. */
+  readonly symbols: ReadonlySet<string>;
+  /** The scene's grid at rest: a list for each reel, from the top. */
+  readonly rest: readonly (readonly string[])[];
 }
 
 export interface TextLook {
@@ -84,6 +89,12 @@ export interface TextNode {
 export interface DrawingNode {
   /** Replaces what it showed. The first shape is at the back. */
   draw(shapes: readonly Shape[]): void;
+  remove(): void;
+}
+
+/** Once it is removed, showing a symbol throws, and removing it again does nothing. */
+export interface SymbolNode {
+  show(id: string | undefined): void;
   remove(): void;
 }
 

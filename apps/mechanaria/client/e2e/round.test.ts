@@ -1,6 +1,5 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { compare } from "./pictures.ts";
-import { givePocketLinesPortrait } from "./portrait.test-support.ts";
 import { createServer } from "./server.ts";
 import { holdTime } from "./time.ts";
 
@@ -124,25 +123,25 @@ test("Pocket Lines plays at its upright button positions, even when the backdrop
   server,
 }) => {
   await server.start({ rounds: "loss,win" });
-  await givePocketLinesPortrait(page);
   const player = playOn(page);
   let rounds = 0;
-  for (const height of [450, 401]) {
+  for (const [height, spin, betPlus] of [
+    [450, [200, 375], [294.8, 299.0]],
+    [401, [200, 334.2], [284.5, 266.4]],
+  ] as const) {
     await page.setViewportSize({ width: 400, height });
     if (rounds === 0) await player.open();
     else await player.reload();
     await player.is("idle");
 
-    // At one quarter scale, the inset and the HUD put the buttons at
-    // (77.5, 189.5) and (287.5, 192.5). The cropped canvas loses only the bottom.
     const bet = await player.read("chosen.bet");
     await page.mouse.click(332.5, 189.5);
     await page.mouse.click(197.75, 192.5);
     expect(await player.read("chosen.bet")).toEqual(bet);
-    await page.mouse.click(287.5, 192.5);
+    await page.mouse.click(betPlus[0], betPlus[1]);
     await expect.poll(() => player.read("chosen.bet")).not.toEqual(bet);
     expect(server.opened()).toBe(rounds);
-    await page.mouse.click(77.5, 189.5);
+    await page.mouse.click(spin[0], spin[1]);
     rounds++;
     await agree(player, server, rounds);
   }

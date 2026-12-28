@@ -203,6 +203,11 @@
             "type": "string",
             "minLength": 1,
             "description": "The Scenaria addition that ends it."
+          },
+          "forEachSymbol": {
+            "description": "Warn once for each symbol of the math without a picture in the module's scene.",
+            "type": "boolean",
+            "const": true
           }
         },
         "required": ["what", "until"],

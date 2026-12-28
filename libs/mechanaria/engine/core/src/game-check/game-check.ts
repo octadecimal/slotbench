@@ -21,6 +21,8 @@ import { symbolProblems } from "./symbol-problems.ts";
 /** A scene as the check needs it. What a scene reader gives can be passed in as it is. */
 export interface CheckedScene extends SceneTree {
   readonly grid: { readonly columns: number; readonly rows: number };
+  readonly symbols?:
+    ReadonlyMap<string, unknown> | ReadonlySet<string> | readonly string[];
 }
 
 /** What one side of a game is checked with. Nothing here runs. */
@@ -87,7 +89,15 @@ export function gameCheck({
         ),
       ),
     ],
-    warnings: [...warnings, ...looks(top), ...once(jumpWarnings(top))],
+    warnings: [
+      ...warnings,
+      ...drawnLooks(top, math.symbols, scenes).map(({ at, message }) => ({
+        rule: drawnByCode,
+        at,
+        message,
+      })),
+      ...once(jumpWarnings(top)),
+    ],
   };
 }
 
@@ -114,26 +124,90 @@ function gridProblems(
   });
 }
 
+export interface DrawnLook {
+  readonly what: string;
+  readonly until: string;
+  /** The titles that the modules' libraries have. */
+  readonly by: readonly string[];
+  /** The paths of the modules that draw it. */
+  readonly paths: readonly string[];
+  /** The place of the first module that draws it. */
+  readonly at: string;
+  /** The full rule 54 warning message. */
+  readonly message: string;
+}
+
+function symbolIdsOf(scene: CheckedScene | undefined): ReadonlySet<string> {
+  const symbols = scene?.symbols;
+  if (!symbols) return new Set();
+  if ("get" in symbols) return new Set(symbols.keys());
+  if ("has" in symbols) return symbols;
+  return new Set(symbols);
+}
+
 /** One warning for each look, however many modules draw it. */
-function looks(top: ResolvedGroup): Problem[] {
+export function drawnLooks(
+  top: ResolvedGroup,
+  mathSymbols: readonly string[],
+  scenes: Readonly<Record<string, CheckedScene>>,
+): DrawnLook[] {
   const found = new Map<
     string,
-    { what: string; until: string; by: string[] }
+    { what: string; until: string; by: string[]; paths: string[]; at: string }
   >();
-  const places = new Map<string, string>();
-  for (const { place, library } of modulesIn(top)) {
+  const add = (
+    key: string,
+    what: string,
+    until: string,
+    title: string,
+    path: string,
+    at: string,
+  ) => {
+    const look = found.get(key) ?? { what, until, by: [], paths: [], at };
+    if (!look.by.includes(title)) look.by.push(title);
+    look.paths.push(path);
+    found.set(key, look);
+  };
+  for (const { place, library, references } of modulesIn(top)) {
     const { title, drawnByCode: drawn } = library.descriptor;
-    for (const { what, until } of drawn) {
-      const key = JSON.stringify([what, until]);
-      const look = found.get(key) ?? { what, until, by: [] };
-      if (!look.by.includes(title)) look.by.push(title);
-      found.set(key, look);
-      if (!places.has(key)) places.set(key, place.at);
+    const sceneId = Object.values(references).find(
+      (ref): ref is { readonly scene: string; readonly element: string } =>
+        ref !== undefined && "scene" in ref,
+    )?.scene;
+    const pictured = symbolIdsOf(sceneId ? own(scenes, sceneId) : undefined);
+    for (const { what, until, forEachSymbol } of drawn) {
+      if (forEachSymbol) {
+        if (!sceneId) continue;
+        for (const symbol of mathSymbols) {
+          if (pictured.has(symbol)) continue;
+          const label = `Symbol "${symbol}" in scene "${sceneId}"`;
+          add(
+            JSON.stringify([label, until]),
+            label,
+            until,
+            title,
+            place.path,
+            place.at,
+          );
+        }
+      } else {
+        add(
+          JSON.stringify([what, until]),
+          what,
+          until,
+          title,
+          place.path,
+          place.at,
+        );
+      }
     }
   }
-  return [...found].map(([key, { what, until, by }]) => ({
-    rule: drawnByCode,
-    at: places.get(key) ?? "",
+  return [...found.values()].map(({ what, until, by, paths, at }) => ({
+    what,
+    until,
+    by,
+    paths,
+    at,
     message: `Drawn by code: ${what} (${by.join(", ")}). It ends when: ${until}`,
   }));
 }

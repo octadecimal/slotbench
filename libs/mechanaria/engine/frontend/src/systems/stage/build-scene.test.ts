@@ -116,18 +116,27 @@ function makeTextures(ids: readonly string[]) {
   return new Map(ids.map((id) => [id, new Texture({ label: id })]));
 }
 
+function sceneTextures(scene: ReturnType<typeof readScene>) {
+  return makeTextures([
+    ...new Set([
+      ...[scene, ...(scene.portrait ? [scene.portrait] : [])].flatMap(
+        ({ elementSprites }) =>
+          [...elementSprites.values()].map(({ imageId }) => imageId),
+      ),
+      ...[...scene.symbols.values()].flatMap(({ symbol, shadow }) => [
+        symbol.id,
+        ...(shadow ? [shadow.id] : []),
+      ]),
+    ]),
+  ]);
+}
+
 describe("buildScene", () => {
   it("turns the same parts during a move and fade, with layout visibility after a snap", async () => {
     const source = structuredClone(wholeGame);
     source.layouts.portrait.placements.spin.visible = false;
     const scene = readScene(source);
-    const textures = makeTextures([
-      ...new Set(
-        [scene, scene.portrait!].flatMap(({ elementSprites }) =>
-          [...elementSprites.values()].map(({ imageId }) => imageId),
-        ),
-      ),
-    ]);
+    const textures = sceneTextures(scene);
     const mask = new Texture({ label: "reel-mask" });
     const table = buildScene(scene, textures, () => {}, mask);
     const clock = createStandInClock();
@@ -210,15 +219,7 @@ describe("buildScene", () => {
 
   it("tells every part of a turn after all have their new rest and grid, until it leaves", () => {
     const scene = readScene(wholeGame);
-    const table = buildScene(
-      scene,
-      makeTextures(
-        [scene, scene.portrait!].flatMap(({ elementSprites }) =>
-          [...elementSprites.values()].map(({ imageId }) => imageId),
-        ),
-      ),
-      () => {},
-    );
+    const table = buildScene(scene, sceneTextures(scene), () => {});
     const parts = [...table.elements];
     const now = () =>
       JSON.stringify(parts.map(([, { rest, grid }]) => [rest, grid]));
@@ -259,20 +260,7 @@ describe("buildScene", () => {
       const base = readScene(wholeGame);
       const hostShadow =
         layout === "landscape" ? "host-shadow-land-1" : "host-shadow-port-1";
-      const textures = makeTextures([
-        "bg-land-1",
-        "bg-port-1",
-        "frame-1",
-        "frame-shadow-1",
-        "overlay-1",
-        "logo-1",
-        "host-1",
-        "host-shadow-land-1",
-        "host-shadow-port-1",
-        "spin-1",
-        "spin-shadow-1",
-        "spin-glow-1",
-      ]);
+      const textures = sceneTextures(base);
       const { elements } = buildScene(
         base,
         textures,
@@ -412,5 +400,73 @@ describe("buildScene", () => {
       expect(maskedStrips.mask.position.x).toBe(-20);
       expect(maskedStrips.mask.position.y).toBe(-10);
     }
+  });
+
+  it("shares one texture across cells, keeps all reel shadows behind all reel symbols, and handles non-reel and removed symbols", () => {
+    const scene = readScene(wholeGame);
+    const textures = sceneTextures(scene);
+    const built = buildScene(scene, textures, () => {});
+    const reels = built.elements.get("reels")!;
+    const [firstId] = [...reels.grid.symbols];
+    expect(firstId).toBeDefined();
+
+    const nodes = Array.from({ length: 5 }, (_, i) => {
+      const col = i % reels.grid.columns;
+      const cell = reels.grid.cells[col]![0]!;
+      const node = reels.reel(col).attachSymbol({
+        x: cell.x + cell.width / 2,
+        y: cell.y + cell.height / 2,
+      });
+      node.show(firstId);
+      return node;
+    });
+
+    const strips = reels.container.children.find(
+      (child) => child instanceof Container && child.mask != null,
+    ) as Container;
+    expect(strips.children).toHaveLength(3);
+    const [, shadowLayer, reelLayer] = strips.children as [
+      Graphics,
+      Container,
+      Container,
+    ];
+    // Move, fade, and hide on reel 0 move/fade/hide both its shadow container and its symbol container.
+    reels.reel(0).move(12, 34);
+    reels.reel(0).fade(0.4);
+    reels.reel(0).show(false);
+    expect(shadowLayer.children[0]!.position.y).toBe(34);
+    expect(reelLayer.children[0]!.position.y).toBe(34);
+    expect(shadowLayer.children[0]!.alpha).toBeCloseTo(0.4);
+    expect(reelLayer.children[0]!.alpha).toBeCloseTo(0.4);
+    expect(shadowLayer.children[0]!.visible).toBe(false);
+    expect(reelLayer.children[0]!.visible).toBe(false);
+
+    // Every shown symbol uses the exact same Texture instance.
+    const symbolSprites = reelLayer.children.flatMap((col) =>
+      col.children.flatMap((attached) =>
+        attached.children.filter(
+          (c): c is Sprite => c instanceof Sprite && c.visible,
+        ),
+      ),
+    );
+    expect(symbolSprites).toHaveLength(5);
+    expect(new Set(symbolSprites.map((s) => s.texture)).size).toBe(1);
+
+    // Clear one cell, refuse unlisted id, and refuse removed node.
+    nodes[1]!.show(undefined);
+    expect(() => nodes[1]!.show("not-a-symbol")).toThrow("not-a-symbol");
+    nodes[1]!.remove();
+    expect(() => nodes[1]!.show(firstId)).toThrow("The symbol was removed.");
+    nodes[1]!.remove();
+
+    // On a non-reel element, the shadow lies directly behind its symbol.
+    const logo = built.elements.get("logo")!;
+    const logoSym = logo.attachSymbol({ x: 0, y: 0 });
+    logoSym.show(firstId);
+    const attached = logo.container.children.at(-1) as Container;
+    const slot = attached.children.at(-1) as Container;
+    expect(slot.children).toHaveLength(2);
+    expect(slot.children[0]).toBeInstanceOf(Sprite);
+    expect(slot.children[1]).toBeInstanceOf(Sprite);
   });
 });

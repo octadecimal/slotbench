@@ -85,6 +85,7 @@ function sample(name: string) {
           columns: math.grid.reels,
           rows: math.grid.rows,
         },
+        symbols: [],
         elements: z
           .array(elementSchema)
           .parse(parsed.scenes?.[id]?.elements ?? []),
@@ -615,4 +616,61 @@ it("works the list out again for another game", async () => {
   expect(issuesOf({ game: { ...game, sounds }, reading })).toHaveLength(
     first.length + 1,
   );
+});
+
+it("leads a missing symbol picture warning to the Symbols module", () => {
+  const symbolsModule = defineModule(
+    {
+      name: "stand-in-symbols",
+      version: "1.0.0",
+      title: "Symbols",
+      about: "Draws symbols.",
+      references: {
+        root: { kind: "element", title: "Reel area" },
+      },
+      drawnByCode: [
+        {
+          what: "The symbols",
+          until: "the scene has a picture for it.",
+          forEachSymbol: true,
+        },
+      ],
+    },
+    (_context, published) => createRunning(published, () => ({ triggers: {} })),
+  );
+  const issues = issuesOf(
+    readWith(
+      {
+        ...standInGame,
+        frontend: {
+          ...standInGame.frontend,
+          children: {
+            symbols: {
+              library: "stand-in-symbols",
+              version: "1.0.0",
+              references: {
+                root: { scene: "main", element: "spare" },
+              },
+            },
+          },
+        },
+      },
+      {
+        world: { ...standInWorld, libraries: [symbolsModule] },
+        math: { ...standInMath, symbols: ["cherry", "lemon"] },
+        scenes: {
+          main: {
+            ...standInScenes.main!,
+            symbols: ["cherry"],
+          },
+        },
+      },
+    ),
+  );
+  const missing = issues.filter(({ text }) => text.includes('"lemon"'));
+  expect(missing).toHaveLength(1);
+  expect(missing[0]?.places[0]?.target).toEqual({
+    kind: "module",
+    path: "frontend/children/symbols/",
+  });
 });

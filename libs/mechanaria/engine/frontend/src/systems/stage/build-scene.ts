@@ -14,7 +14,7 @@ import {
   type SceneElement,
 } from "../../scene/index.ts";
 import { identity, relative } from "../../scene/matrix.ts";
-import { DrawnElement, DrawnPart } from "./drawn-part.ts";
+import { DrawnElement, DrawnPart, type SymbolLook } from "./drawn-part.ts";
 
 const pixiMatrix = ({ a, b, c, d, tx, ty }: Matrix) =>
   new PixiMatrix(a, b, c, d, tx, ty);
@@ -68,6 +68,30 @@ export function buildScene(
 
   const landscape = measure(scene);
   const portrait = scene.portrait && measure(scene.portrait);
+  const symbolLooks = new Map<string, SymbolLook>();
+  for (const [id, { symbol, shadow }] of scene.symbols) {
+    const symbolTexture = textures.get(symbol.id);
+    if (!symbolTexture) throw new Error(`"${symbol.id}" was not decoded.`);
+    const shadowTexture = shadow && textures.get(shadow.id);
+    if (shadow && !shadowTexture) {
+      throw new Error(`"${shadow.id}" was not decoded.`);
+    }
+    symbolLooks.set(id, {
+      symbol: {
+        texture: symbolTexture,
+        tint: symbol.tint,
+        matrix: pixiMatrix(symbol.transform),
+      },
+      ...(shadow &&
+        shadowTexture && {
+          shadow: {
+            texture: shadowTexture,
+            tint: shadow.tint,
+            matrix: pixiMatrix(shadow.transform),
+          },
+        }),
+    });
+  }
   const elements = new Map<string, DrawnElement>();
   const updates = {
     landscape: [] as (() => void)[],
@@ -91,11 +115,17 @@ export function buildScene(
     const sprite = first.picture && new Sprite();
     if (sprite) container.addChild(sprite);
 
+    const shadowLayer = new Container();
+    const reelLayer = new Container();
     const reels =
       kind === "reels"
-        ? reelBoxes(first.grid).map(
-            (rest) => new DrawnPart(new Container(), rest, changed),
-          )
+        ? reelBoxes(first.grid).map((rest) => {
+            const shadows = new Container();
+            const cells = new Container();
+            shadowLayer.addChild(shadows);
+            reelLayer.addChild(cells);
+            return new DrawnPart(cells, rest, changed, symbolLooks, shadows);
+          })
         : [];
     const mask =
       reels.length === 0
@@ -114,7 +144,7 @@ export function buildScene(
       const strips = new Container({ mask });
       if (mask instanceof Sprite) container.addChild(mask);
       else strips.addChild(mask);
-      strips.addChild(...reels.map(({ container }) => container));
+      strips.addChild(shadowLayer, reelLayer);
       container.addChild(strips);
     }
 
@@ -126,6 +156,7 @@ export function buildScene(
       first.grid,
       reels,
       kind !== "overlay",
+      symbolLooks,
     );
     elements.set(id, part);
 

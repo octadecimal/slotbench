@@ -11,7 +11,12 @@
     "plate-mask": { "levels": [{ "file": "images/plate-mask.png" }] },
     "label-slot-1": { "levels": [{ "file": "images/clear.png" }] },
     "outline-slot-1": { "levels": [{ "file": "images/clear.png" }] },
-    "clear-mask": { "levels": [{ "file": "images/clear.png" }] }
+    "clear-mask": { "levels": [{ "file": "images/clear.png" }] },
+    "table-upright-1": { "levels": [{ "file": "images/table-upright.png" }] },
+    "cherry-1": { "levels": [{ "file": "images/cherry.png" }] },
+    "cherry-shadow-1": { "levels": [{ "file": "images/cherry-shadow.png" }] },
+    "lemon-1": { "levels": [{ "file": "images/lemon.png" }] },
+    "lemon-shadow-1": { "levels": [{ "file": "images/lemon-shadow.png" }] }
   },
   "sounds": {
     "reel-spin": {
