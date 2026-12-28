@@ -250,16 +250,16 @@ test("guards rotated near-zero scale groups on both sides and keeps small real s
   );
   expect(result.casterZero.x).toBeCloseTo(15);
   expect(result.casterZero.y).toBeCloseTo(25);
-  expect(result.casterRecovered.x).toBeCloseTo(15 + 40 * Math.cos(0.4));
-  expect(result.casterRecovered.y).toBeCloseTo(25 + 40 * Math.sin(0.4));
+  expect(result.casterRecovered.x).toBeCloseTo(15 + 40 * Math.cos(1));
+  expect(result.casterRecovered.y).toBeCloseTo(25 + 40 * Math.sin(1));
   expect(
     Math.hypot(result.casterSmallScale.x - 15, result.casterSmallScale.y - 25),
   ).toBeGreaterThan(0.01);
 
   expect(result.followerZero.x).toBeCloseTo(15);
   expect(result.followerZero.y).toBeCloseTo(25);
-  expect(result.followerRecovered.x).toBeCloseTo(15 + 40 * Math.cos(-0.4));
-  expect(result.followerRecovered.y).toBeCloseTo(25 + 40 * Math.sin(-0.4));
+  expect(result.followerRecovered.x).toBeCloseTo(15 + 40 * Math.cos(-1));
+  expect(result.followerRecovered.y).toBeCloseTo(25 + 40 * Math.sin(-1));
   expect(
     Math.hypot(
       result.followerSmallScale.x - 15,

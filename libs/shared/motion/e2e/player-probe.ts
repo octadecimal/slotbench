@@ -1622,12 +1622,12 @@ export function rotatedZeroScaleGroups() {
     ],
   });
 
-  // Caster's side: outer group rotated 0.1, child rotated 0.3, outer scale (0, 1)
+  // Caster's side: outer group rotated 0.4, child rotated 0.6, outer scale (0, 1)
   const cStage = new Container();
   const cOuter = cStage.addChild(new Container());
-  cOuter.rotation = 0.1;
+  cOuter.rotation = 0.4;
   const cChild = cOuter.addChild(new Container());
-  cChild.rotation = 0.3;
+  cChild.rotation = 0.6;
   const cShadow = cStage.addChild(new Container());
   cShadow.position.set(15, 25);
   const cPlayer = playMotion(
@@ -1668,13 +1668,13 @@ export function rotatedZeroScaleGroups() {
   const casterSmallScale = { x: cShadow.position.x, y: cShadow.position.y };
   cPlayer.destroy();
 
-  // Follower's side: outer group rotated 0.1, child rotated 0.3, outer scale (0, 1)
+  // Follower's side: outer group rotated 0.4, child rotated 0.6, outer scale (0, 1)
   const fStage = new Container();
   const fRigParent = fStage.addChild(new Container());
   const fOuter = fStage.addChild(new Container());
-  fOuter.rotation = 0.1;
+  fOuter.rotation = 0.4;
   const fChild = fOuter.addChild(new Container());
-  fChild.rotation = 0.3;
+  fChild.rotation = 0.6;
   const fShadow = fChild.addChild(new Container());
   fShadow.position.set(15, 25);
   const fPlayer = playMotion(
