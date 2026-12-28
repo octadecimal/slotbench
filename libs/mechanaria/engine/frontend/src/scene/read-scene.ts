@@ -71,6 +71,9 @@ export interface Scene {
 /** Reads a scene document through `@slotbench/scene`. Throws when it cannot be drawn. */
 export function readScene(json: unknown): Scene {
   const document = mustPass("The scene", check(BuiltScene, json));
+  const light = document.hierarchy.elements.find((e) => e.kind === "light");
+  if (light)
+    throw new RangeError(`Mechanaria cannot draw scene light "${light.id}"`);
   const { hierarchy, layouts, grid } = document;
   const { size, safeArea, placements } = layouts.landscape;
   const drawn = drawScene(document);

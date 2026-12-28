@@ -104,6 +104,7 @@ export function resolvePlace(
           !sprite.extra &&
           sprite.kind !== "reels" &&
           sprite.kind !== "symbolShadow" &&
+          sprite.kind !== "lightEffect" &&
           (sprite.elementId === place.id ||
             (sprite.kind !== "shadow" && sprite.kind !== "glow")),
       ),

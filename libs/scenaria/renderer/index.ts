@@ -1,3 +1,4 @@
+import { lightEffectPixels, lightEffectSource } from '@slotbench/scene';
 import { BufferImageSource, Container, Graphics, Matrix, Sprite, Texture, WebGLRenderer } from 'pixi.js';
 import { contains, Region, type Dimensions, type Point } from '../contracts/index.ts';
 import { coveragePicture, pixelAt, symbolImage, type Clip, type Matrix as SceneMatrix } from '../scene/index.ts';
@@ -14,7 +15,7 @@ export type RenderOptions = {
 type Images = ReadonlyMap<string, Uint8Array>;
 type Hit = { sprite: Sprite; id: string; pixels: Uint8Array; cell?: (point: Point) => boolean };
 type Rasterize = (clip: Clip, size: Dimensions, images: Images) => Uint8Array;
-type TextureLookup = (bytes: Uint8Array, size: Dimensions, smooth: boolean) => Texture;
+type TextureLookup = (bytes: Uint8Array, size: Dimensions, smooth: boolean, lightSource?: Uint8Array | null) => Texture;
 
 // How far to move a clipped reel's symbols, in picture pixels, so that a pixel center
 // between two symbol pixels falls clearly on the one the worker picks. Graphics cards
@@ -64,12 +65,14 @@ function buildLayer(view: View, images: Images, texture: TextureLookup,
     }
     const isProvisional = cell && !item.stored;
     if (isProvisional && !symbols.has(imageId)) symbols.set(imageId, symbolImage(imageId).rgba);
-    const pixels = (isProvisional ? symbols : images).get(imageId);
+    const pixels = item.kind === 'lightEffect' ? lightEffectPixels(item, images) : (isProvisional ? symbols : images).get(imageId);
     if (!pixels || pixels.length !== size.width * size.height * 4) {
       throw new RangeError('Missing or incorrectly sized RGBA image ' + imageId);
     }
+    const sourceId = item.kind === 'lightEffect' ? lightEffectSource(item) : undefined;
+    const source = sourceId === undefined ? (item.kind === 'lightEffect' ? null : undefined) : images.get(sourceId);
     const parent = inReels ? reels! : layer;
-    const sprite = parent.addChild(new Sprite({ texture: texture(pixels, size, smooth), label: inReels ? imageId : elementId }));
+    const sprite = parent.addChild(new Sprite({ texture: texture(pixels, size, smooth, source), label: inReels ? imageId : elementId }));
     const matrix = new Matrix(m.a, m.b, m.c, m.d, m.tx, m.ty);
     if (!smooth && cell && clip) {
       const x = -nudge / Math.hypot(m.a, m.b);
@@ -79,6 +82,10 @@ function buildLayer(view: View, images: Images, texture: TextureLookup,
     sprite.setFromMatrix(matrix);
     sprite.alpha = item.opacity;
     sprite.tint = item.tint;
+    if (item.kind === 'lightEffect') {
+      if (item.blend) sprite.blendMode = item.blend;
+      continue;
+    }
     if (item.kind === 'symbolShadow') continue;
     if (!cell) {
       if (clip) sprite.mask = layer.addChild(new Sprite(texture(rasterize(clip, view.size, images), view.size, false)));
@@ -137,6 +144,7 @@ export async function createSceneRenderer(canvas: HTMLCanvasElement) {
   const symbols = new Map<string, Uint8Array>();
   const nearestTextures = new Map<Uint8Array, Texture>();
   const smoothTextures = new Map<Uint8Array, Texture>();
+  const textureSources = new WeakMap<Uint8Array, Uint8Array | null>();
   // A spin reuses its coverage, because only the symbols move.
   let rasters = new Map<string, { mask: Uint8Array | undefined; coverage: Uint8Array }>();
   let stage = new Container();
@@ -152,7 +160,8 @@ export async function createSceneRenderer(canvas: HTMLCanvasElement) {
     if (compare && !(compare.split >= 0 && compare.split <= 1)) throw new RangeError('Invalid split');
     const usedNearest = new Set<Uint8Array>();
     const usedSmooth = new Set<Uint8Array>();
-    const texture: TextureLookup = (bytes, size, smooth) => {
+    const texture: TextureLookup = (bytes, size, smooth, lightSource) => {
+      if (lightSource !== undefined) textureSources.set(bytes, lightSource);
       const cache = smooth ? smoothTextures : nearestTextures;
       const used = smooth ? usedSmooth : usedNearest;
       used.add(bytes);
@@ -198,9 +207,11 @@ export async function createSceneRenderer(canvas: HTMLCanvasElement) {
     attach(current.layer, split, crop.width - split);
     if (canvas.width !== crop.width || canvas.height !== crop.height) renderer.resize(crop.width, crop.height);
     renderer.render(stage);
+    const loaded = new Set(images.values());
     for (const [cache, used] of [[nearestTextures, usedNearest], [smoothTextures, usedSmooth]] as const) {
       for (const [bytes, cached] of cache) {
-        if (used.has(bytes)) continue;
+        const source = textureSources.get(bytes);
+        if (used.has(bytes) || source === null || (source && loaded.has(source))) continue;
         cached.destroy(true);
         cache.delete(bytes);
       }

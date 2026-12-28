@@ -15,7 +15,7 @@ import {
   inverseFor, type FinishedSplits,
 } from '../scene/index.ts';
 import { shownLayers, type SavedSplit } from '../splits/saved.ts';
-import { historyEntries, independent, restorable, restoreScene } from './changes.ts';
+import { checkLightRestore, historyEntries, independent, restorable, restoreScene } from './changes.ts';
 import { SnapshotName } from './snapshot.ts';
 
 export const SnapshotCommand = z.strictObject({
@@ -303,6 +303,7 @@ export function initialize(tx: Transaction, scope: Scope, approval: ApprovedBrea
   const { command } = request;
   const prior = replay(tx, project, scope, command.commandId, request);
   if (prior) return prior.result;
+  rejectNewLight(command.document);
   if (hasScene(tx, project)) throw new RevisionConflict(load(tx, project));
   const { conceptId, source } = request.approval;
   if (!tx.get('SELECT 1 FROM artwork_files WHERE project=? AND id=? AND width=? AND height=?',
@@ -372,6 +373,7 @@ export function initializeFromPieces(tx: Transaction, scope: Scope, input: Initi
   const prior = replay(tx, project, scope, command.commandId, request);
   if (prior) return prior.result;
   if (!options?.wholeGame) throw new WholeGameDisabled('wholeGame is disabled');
+  rejectNewLight(command.document);
   if (hasScene(tx, project)) throw new RevisionConflict(load(tx, project));
   validateMaskWrite(tx, projectId, undefined, command.document.grid.maskId, options?.verifiedMaskId);
   validatePiecesProvenance(tx, projectId, command);
@@ -460,6 +462,17 @@ export function editScene(tx: Transaction, scope: Scope, input: EditCommand,
     throw new WholeGameDisabled('wholeGame is disabled');
   }
   const saved = load(tx, project);
+  if (!options?.wholeGame && affectsLight(saved, target, edit)) {
+    throw new WholeGameDisabled('wholeGame is disabled for scene light edits');
+  }
+  if (edit.type === 'SetProp' && edit.nodes?.some(n => n.element.kind === 'light' || (n.element.kind === 'prop' && n.element.lit))) {
+    const known = tx.all("SELECT inverse FROM scene_receipts WHERE scene=? AND json_extract(inverse, '$.target')=?",
+      saved.sceneId, target).some(row => {
+      const inverse = undo.parse(JSON.parse(String(row.inverse)));
+      return isDeepStrictEqual(inverse, { target, edit, expected: command.expected });
+    });
+    if (!known) throw new WholeGameDisabled('Cannot set light or lit on a new piece: ' + target);
+  }
   const rebased = saved.revisionId !== command.expectedRevision;
   if (rebased && (confirmation !== undefined || !canRebase(tx, saved, command))) {
     throw new RevisionConflict(saved);
@@ -518,17 +531,38 @@ export function openRevision(tx: Snapshot, scope: Scope, revisionId: string) {
   return load(tx, owned(tx, scope), Id.parse(revisionId));
 }
 
+function rejectNewLight(scene: BuiltScene) {
+  const light = scene.hierarchy.elements.find(e => e.kind === 'light');
+  if (light) throw new WholeGameDisabled(`Cannot initialize scene light ${light.id}`);
+  if (scene.hierarchy.elements.some(e => e.kind === 'prop' && e.lit)) throw new WholeGameDisabled('Cannot initialize a lit prop');
+  if (scene.layouts.landscape.ground || scene.layouts.portrait?.ground) throw new WholeGameDisabled('Cannot initialize ground');
+}
+
+function affectsLight(scene: BuiltScene, target: string, edit: Edit) {
+  const elements = scene.hierarchy.elements;
+  const light = elements.find(e => e.kind === 'light');
+  if (!light || light.id === target) return light !== undefined;
+  if (edit.type === 'ReorderElement') return edit.siblings.includes(light.id);
+  if (edit.type !== 'MoveElement' && edit.type !== 'ResizeElement' && edit.type !== 'SetVisibility' && edit.type !== 'SetLock') return false;
+  const parent = (id: string) => elements.find(e => 'children' in e && e.children.includes(id));
+  for (let node = parent(light.id); node; node = parent(node.id)) {
+    if (node.id === target) return true;
+  }
+  return false;
+}
+
 function hasWholeGameParts(scene: BuiltScene) {
   return Boolean(
     scene.layouts.portrait
+    || scene.layouts.landscape.ground
     || scene.looks?.length
     || scene.symbols !== undefined
     || scene.grid.symbolScale !== undefined
     || scene.hierarchy.elements.some(e => {
-      if (e.kind === 'overlay' || ((e.kind === 'shadow' || e.kind === 'glow') && 'variantId' in e)) return true;
+      if (e.kind === 'light' || e.kind === 'overlay' || ((e.kind === 'shadow' || e.kind === 'glow') && 'variantId' in e)) return true;
       if (e.kind !== 'prop') return false;
       const plain = scene.hierarchy.elements.filter(child => e.children.includes(child.id) && !('variantId' in child));
-      return !plain.some(child => child.kind === 'shadow') || !plain.some(child => child.kind === 'glow');
+      return e.lit || !plain.some(child => child.kind === 'shadow') || !plain.some(child => child.kind === 'glow');
     }),
   );
 }
@@ -559,6 +593,7 @@ export function restore(tx: Transaction, scope: Scope, input: z.infer<typeof Res
   const current = load(tx, project);
   if (current.revisionId !== expectedRevision) throw new RevisionConflict(current);
   const target = load(tx, project, revisionId);
+  checked(current, () => checkLightRestore(current, target, isDeepStrictEqual));
   if (!options?.wholeGame && (hasWholeGameParts(current) || hasWholeGameParts(target))) {
     throw new WholeGameDisabled('wholeGame is disabled');
   }

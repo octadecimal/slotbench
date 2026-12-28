@@ -299,6 +299,16 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
   const siblings = parent && 'children' in parent ? parent.children : scene.hierarchy.roots;
   if (edit.type === 'SetLock' && actor !== 'artist') throw new LockError();
 
+  if (edit.type === 'SwapSplit') {
+    const light = scene.hierarchy.elements.find(e => e.kind === 'light');
+    if (light) throw new SceneConflict(`Cannot swap a split with scene light ${light.id}`);
+  }
+  if (edit.type === 'SetPortraitLayout' || edit.type === 'RemovePortraitLayout') {
+    const before = scene.layouts.portrait?.ground;
+    const after = edit.type === 'SetPortraitLayout' ? edit.layout.ground : undefined;
+    if (before?.top !== after?.top || before?.depth !== after?.depth) throw new SceneConflict('Cannot change ground');
+  }
+
   const swapped = edit.type === 'SwapSplit' ? { left: leaving(scene, edit), layers: [...elements.values()] } : undefined;
   const beforePortrait = edit.type === 'SetPortraitLayout' || edit.type === 'RemovePortraitLayout'
     ? structuredClone(scene.layouts.portrait) : undefined;
@@ -464,6 +474,9 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
         addBlocked(id, 'artwork', tintDependentChild);
       }
     }
+    const light = [...elements.values()].find(e => e.kind === 'light');
+    if (light && beforeLook?.light?.strength !== afterLook?.light?.strength) addBlocked(light.id, 'layout');
+    if (light && beforeLook?.light?.tint !== afterLook?.light?.tint) addBlocked(light.id, 'artwork');
     if (JSON.stringify(beforeLook?.symbols) !== JSON.stringify(afterLook?.symbols)) {
       const reelsEl = [...elements.values()].find(e => e.kind === 'reels');
       if (reelsEl) addBlocked(reelsEl.id, 'artwork');
@@ -766,6 +779,8 @@ function projection(scene: BuiltScene, { target, edit }: Operation): Expected {
           for (const key of Object.keys(map ?? {})) affected.add(key);
         }
         if (l.symbols?.length) affected.add(reels.id);
+        const light = l.light && [...elements.values()].find(e => e.kind === 'light');
+        if (light) affected.add(light.id);
       }
       break;
     }
