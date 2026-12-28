@@ -206,6 +206,11 @@ test("moves an own-picture shadow with the whole piece without bending and match
     ky: 0,
   });
   expect(result.glowMovedX).toBeCloseTo(50);
+  expect(result.opMovedTx).toBeCloseTo(result.opExpectedTx);
+  expect(result.opMovedTy).toBeCloseTo(result.opExpectedTy);
+  expect(result.afterZeroScale).toEqual(result.opOrigSnapshot);
+  expect(result.afterRecoverTx).toBeCloseTo(result.opExpectedTx);
+  expect(result.afterOpDestroy).toEqual(result.opOrigSnapshot);
 });
 
 test("places effects in portrait and look views", async ({ page }) => {

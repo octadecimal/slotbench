@@ -175,9 +175,11 @@ export function problems(
 
   const rigsByPicture = new Map<string, Rig>();
   const rigsByTarget = new Map<string, Rig[]>();
+  const firstRigIndex = new Map<string, number>();
   if (motion) {
     for (const [index, rig] of motion.rigs.entries()) {
       const tKey = targetKey(rig.target);
+      if (!firstRigIndex.has(tKey)) firstRigIndex.set(tKey, index);
       if (rig.target.kind === "element") {
         checkElement(rig.target.id, "motion", "rigs", index, "target", "id");
         if (elements?.has(rig.target.id)) validTargets.add(tKey);
@@ -289,9 +291,17 @@ export function problems(
     }
     for (const [tKey, byShown] of viewsByTarget) {
       const entriesForTarget = fittedByTarget.get(tKey) ?? [];
-      if (entriesForTarget.length === 0) continue;
+      const subjectRigs = rigsByTarget.get(tKey) ?? [];
       for (const [shown, views] of byShown) {
         if (entriesForTarget.some(({ entry }) => entry.variant === shown)) {
+          continue;
+        }
+        if (entriesForTarget.length === 0) {
+          if (subjectRigs.some((r) => r.variant.id === shown)) continue;
+          const rigIdx = firstRigIndex.get(tKey);
+          if (rigIdx !== undefined) {
+            add("picture-changed", "motion", "rigs", rigIdx, "variant", "id");
+          }
           continue;
         }
         const matchingEntries = entriesForTarget.filter(({ entry }) =>

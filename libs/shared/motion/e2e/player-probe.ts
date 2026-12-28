@@ -1180,6 +1180,66 @@ export function wholePieceShadow() {
   const glowMovedX = glowBox.position.x;
   glowPlayer.destroy();
 
+  // Origin + pivot + zero-scale group guard
+  const opStage = new Container();
+  const opGroup = opStage.addChild(new Container());
+  const opRigParent = opGroup.addChild(new Container());
+  const opShadow = opStage.addChild(new Container());
+  opShadow.position.set(15, 25);
+  opShadow.scale.set(-2, 1.5);
+  opShadow.rotation = 0.2;
+  opShadow.pivot.set(4, 6);
+  opShadow.origin.set(10, 5);
+  opShadow.updateLocalTransform();
+  const opOrigLocal = opShadow.localTransform.clone();
+  const opOrigSnapshot = snapshot(opShadow);
+  const opPlayer = playMotion(
+    {
+      layout: scene,
+      pictures,
+      shownPictures: scenePictures(scene, "landscape"),
+      front: () => undefined,
+      artwork: (place) =>
+        place.kind === "element" && place.id === "hero-shadow"
+          ? opShadow
+          : undefined,
+      rig: () => ({
+        parent: opRigParent,
+        rest: new Container(),
+        layers: [
+          {
+            kind: "artwork",
+            transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+            opacity: 1,
+            tint: "#ffffff",
+          },
+        ],
+      }),
+    },
+    groupMotion,
+  );
+  opPlayer.play("Right40", 0, { target: { kind: "element", id: "hero" } });
+  opPlayer.draw(0);
+  opShadow.updateLocalTransform();
+  const opMovedTx = opShadow.localTransform.tx;
+  const opMovedTy = opShadow.localTransform.ty;
+  const opExpectedTx = opOrigLocal.tx + 40;
+  const opExpectedTy = opOrigLocal.ty;
+
+  // Group scaled to zero -> follower restored, no NaN
+  opGroup.scale.set(0, 1);
+  opPlayer.draw(0);
+  const afterZeroScale = snapshot(opShadow);
+
+  // Restore usable group -> follower moves again
+  opGroup.scale.set(1, 1);
+  opPlayer.draw(0);
+  opShadow.updateLocalTransform();
+  const afterRecoverTx = opShadow.localTransform.tx;
+
+  opPlayer.destroy();
+  const afterOpDestroy = snapshot(opShadow);
+
   return {
     landscape: testCombo("landscape"),
     portrait: testCombo("portrait"),
@@ -1193,6 +1253,14 @@ export function wholePieceShadow() {
     oldRestored,
     newRestored,
     glowMovedX,
+    opMovedTx,
+    opMovedTy,
+    opExpectedTx,
+    opExpectedTy,
+    opOrigSnapshot,
+    afterZeroScale,
+    afterRecoverTx,
+    afterOpDestroy,
   };
 }
 

@@ -100,6 +100,7 @@ type RigView = {
   drawing: ReturnType<typeof createRigDrawing>;
   rest: Container;
   renderable: boolean;
+  subjectBones: ReadonlySet<string>;
   followers: Follower[];
 };
 type Effect = NonNullable<ReturnType<typeof leafAt>>;
@@ -228,6 +229,7 @@ export function playMotion(
       ),
       rest: binding.rest,
       renderable: binding.rest.renderable,
+      subjectBones: subjectBoneIds(motion, rig.target),
       followers: collectFollowers(rig, binding.parent, binding.layers),
     };
     rigs.set(key, view);
@@ -252,6 +254,19 @@ export function playMotion(
     return a === 1 && b === 0 && c === 0 && d === 1 && tx === 0 && ty === 0;
   }
 
+  function restoreFollower(follower: Follower) {
+    follower.container.position.set(follower.origPos.x, follower.origPos.y);
+    follower.container.scale.set(follower.origScale.x, follower.origScale.y);
+    follower.container.rotation = follower.origRotation;
+    follower.container.skew.set(follower.origSkew.x, follower.origSkew.y);
+    follower.active = false;
+  }
+
+  function invertible(m: Matrix) {
+    const det = m.a * m.d - m.b * m.c;
+    return det !== 0 && Number.isFinite(det);
+  }
+
   function showRig(view: RigView, moment: MovementMoment | undefined) {
     view.rest.renderable = !moment && view.renderable;
     view.drawing.draw(moment);
@@ -267,6 +282,10 @@ export function playMotion(
           follower.layerMatrix,
         );
         const pMat = matrixToAncestor(follower.container.parent, anc);
+        if (!invertible(cMat) || !invertible(pMat)) {
+          if (follower.active) restoreFollower(follower);
+          continue;
+        }
         const next = pMat
           .clone()
           .invert()
@@ -276,16 +295,14 @@ export function playMotion(
           .append(pMat)
           .append(follower.originalLocal);
         follower.container.setFromMatrix(next);
+        follower.container.updateLocalTransform();
+        follower.container.position.x +=
+          next.tx - follower.container.localTransform.tx;
+        follower.container.position.y +=
+          next.ty - follower.container.localTransform.ty;
         follower.active = true;
       } else if (follower.active) {
-        follower.container.position.set(follower.origPos.x, follower.origPos.y);
-        follower.container.scale.set(
-          follower.origScale.x,
-          follower.origScale.y,
-        );
-        follower.container.rotation = follower.origRotation;
-        follower.container.skew.set(follower.origSkew.x, follower.origSkew.y);
-        follower.active = false;
+        restoreFollower(follower);
       }
     }
   }
@@ -327,14 +344,8 @@ export function playMotion(
     }
     const animated = new Map<string, Container>();
     for (const view of rigs.values()) {
-      const { rig, position, place, drawing } = view;
-      const moment = drawMovement(
-        rig,
-        starts,
-        time,
-        position,
-        subjectBoneIds(motion, rig.target),
-      );
+      const { rig, position, place, drawing, subjectBones } = view;
+      const moment = drawMovement(rig, starts, time, position, subjectBones);
       showRig(view, moment);
       if (moment && place && drawing.artwork)
         animated.set(place, drawing.artwork);

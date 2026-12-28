@@ -1437,4 +1437,38 @@ describe("scene and animation checks (animatica-foundation/7a)", () => {
       ]),
     ).toEqual([["picture-kept", "scene", ["animation", "fitted", 0]]]);
   });
+
+  it("reports picture-changed on the first rig for un-fitted shown pictures when fitted is empty", async () => {
+    const scene = BuiltScene.parse(wholeGameFixture);
+    const bg = scene.hierarchy.elements.find((e) => e.kind === "background")!;
+    if (!("variantId" in bg)) throw new Error("Expected background variantId");
+    const bgBase = scene.variants.find((v) => v.id === bg.variantId)!;
+    const bgPort = { ...bgBase, id: "bg-port" };
+    const bgBonus = { ...bgBase, id: "bg-bonus" };
+    scene.variants.push(bgPort, bgBonus);
+    scene.layouts.portrait!.pictures = { [bg.id]: bgPort.id };
+    scene.looks = [
+      { id: "bonus-bg", name: "Bonus BG", pictures: { [bg.id]: bgBonus.id } },
+    ];
+
+    const motion = readMotion({
+      schemaVersion: 1,
+      rigs: [makeRig({ kind: "element", id: bg.id }, bgBase)],
+      clips: [],
+    });
+    const checksum = await motionChecksum(motion);
+    scene.animation = { motion: checksum, pictures: [], fitted: [] };
+
+    expect(
+      problems(scene, { document: motion, checksum }).map((i) => [
+        i.code,
+        i.source,
+        i.path,
+      ]),
+    ).toEqual([
+      ["picture-changed", "motion", ["rigs", 0, "variant", "id"]],
+      ["picture-changed", "motion", ["rigs", 0, "variant", "id"]],
+      ["fitted-rig-mismatch", "motion", ["rigs", 0, "variant", "id"]],
+    ]);
+  });
 });
