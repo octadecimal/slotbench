@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import sharp from 'sharp';
@@ -13,7 +13,7 @@ import { GuideFile, writeGuidePage } from './scenaria-guide-report.ts';
 import { digest, json, list, record, save } from './scenaria-guide-local.ts';
 
 const revision = 'e89c25659caee6a130c2890e376a1bda9c8ef8ad';
-const Evidence = z.object({ input: OperationInput, upload: GuideFile, pictures: z.array(GuideFile).min(1) });
+const Evidence = z.object({ input: OperationInput, checkpoint: z.hash('sha256').optional(), upload: GuideFile, pictures: z.array(GuideFile).min(1) });
 const Split = z.object({ method: SplitMethod, conceptRequest: z.string().regex(/^[a-z0-9-]+$/),
   plan: ApprovedBreakdown, prompt: z.string(), picture: GuideFile });
 
@@ -28,8 +28,9 @@ export async function loadParked() {
   const cwd = fileURLToPath(new URL('../../../', import.meta.url));
   const actual = execFileSync('git', ['rev-parse', revision + '^{commit}'], { cwd, encoding: 'utf8' }).trim();
   if (actual !== revision) throw new Error('The pinned parked branch is unavailable: ' + revision);
-  const root = fileURLToPath(new URL('../node_modules/.cache/scenaria-parked/', import.meta.url));
-  await mkdir(root, { recursive: true });
+  const cache = fileURLToPath(new URL('../node_modules/.cache/', import.meta.url));
+  await mkdir(cache, { recursive: true });
+  const root = await mkdtemp(join(cache, 'scenaria-parked-'));
   const archive = join(root, 'files.tar');
   execFileSync('git', ['archive', '--output=' + archive, actual, 'libs/scenaria', 'apps/scenaria/worker', 'apps/scenaria/package.json'], { cwd });
   execFileSync('tar', ['-xf', archive, '-C', root]);
@@ -52,21 +53,29 @@ export async function compareParked(out: string, parked: Awaited<ReturnType<type
   for (const id of await list(out)) {
     if (!/^[a-z0-9-]+-v[34]-\d+-(combined|one-pass|step-by-step)-[01]$/.test(id)) continue;
     const path = join(out, id);
-    const parsed = Split.safeParse(await json(join(path, 'result.json')));
-    if (!parsed.success) throw parsed.error;
-    const { method, conceptRequest, plan, prompt, picture } = parsed.data;
-    const size = plan.source;
     async function finish(message: string, pictures: z.infer<typeof GuideFile>[] = []) {
       await record(join(path, 'parked.json'), { revision, message, pictures });
     }
+    if (!(await list(path)).includes('result.json')) {
+      await finish('Split job record missing. Finish or recover this split first.');
+      continue;
+    }
+    const { method, conceptRequest, plan, prompt, picture } = Split.parse(await json(join(path, 'result.json')));
+    const size = plan.source;
     const concept = (await checkedPicture(join(out, conceptRequest), picture)).pixels;
     const names = (await list(path)).filter(name => /^stage-\d+$/.test(name)).sort();
     let state = stages.startState(concept, size);
     let planned = stages.planStages(method, { ...assembly.removalWords(directions.readDirection(prompt)), concept: prompt });
     let stopped: string | undefined;
+    const dispatches = new Map<string, { name: string; evidence: z.infer<typeof Evidence> }>();
     for (const name of names) {
       const folder = join(path, name);
-      const { input, upload, pictures } = Evidence.parse(await json(join(folder, 'evidence.json')));
+      if (!(await list(folder)).includes('evidence.json')) continue;
+      const evidence = Evidence.parse(await json(join(folder, 'evidence.json')));
+      dispatches.set(evidence.checkpoint ?? name, { name, evidence });
+    }
+    for (const { name, evidence: { input, upload, pictures } } of dispatches.values()) {
+      const folder = join(path, name);
       const next = planned[0];
       if (!next || next.kind !== input.operation.kind
         || ('prompt' in input.operation && input.operation.prompt !== next.prompt)) {

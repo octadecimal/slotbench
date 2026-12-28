@@ -2,6 +2,7 @@ import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { JobView } from '../../../libs/scenaria/contracts/index.ts';
+import { digest } from './scenaria-guide-local.ts';
 
 export const GuideFile = z.object({
   file: z.string().regex(/^[a-z0-9-]+\.png$/), sha256: z.hash('sha256'),
@@ -10,13 +11,15 @@ const Entry = z.object({
   id: z.string(), game: z.string(), version: z.string(), seed: z.number(), job: JobView.optional(),
   conceptRequest: z.string().optional(), messages: z.array(z.string()).default([]),
   method: z.string().optional(), index: z.number().optional(), picture: GuideFile.optional(),
-  pictures: z.array(GuideFile).default([]), refusal: z.unknown().optional(), manual: z.string().optional(),
-  internal: z.object({ blockedReason: z.string().optional() }).optional(), fit: z.unknown().optional(),
+  pictures: z.array(GuideFile).default([]), refusal: z.unknown().optional(),
+  manual: z.union([z.string(), z.object({ reason: z.string(), stage: z.string() })]).optional(),
+  internal: z.object({ checkpoint: z.json().optional() }).optional(), fit: z.unknown().optional(),
 });
 const Pick = z.record(z.string(), z.object({
   selected: z.number().nullable(), rejected: z.array(z.object({ seed: z.number(), reason: z.string() })),
 }));
-const evidence = z.object({ input: z.object({ seed: z.number(), operation: z.object({ kind: z.string() }) }),
+const evidence = z.object({ checkpoint: z.hash('sha256').optional(),
+  input: z.object({ seed: z.number(), operation: z.object({ kind: z.string(), prompt: z.string().optional() }) }),
   upload: GuideFile.optional(), pictures: z.array(GuideFile) });
 const parked = z.object({ message: z.string(), pictures: z.array(GuideFile).default([]) });
 
@@ -59,7 +62,7 @@ export async function writeGuidePage(out: string) {
       + (row.offline ? '<section><h4>Parked cutting</h4><p>' + escape(row.offline.message) + '</p>' + figures(row.id, row.offline.pictures) + '</section>' : '')
       + '</div>' : '')
     + row.messages.map(message => '<p>' + escape(message) + '</p>').join('')
-    + (row.manual ? '<p>Manual failure · ' + escape(row.manual) + '</p>' : '')
+    + (row.index === 0 && row.manual ? '<p>Manual failure · ' + escape(typeof row.manual === 'string' ? row.manual : row.manual.reason) + '</p>' : '')
     + (row.refusal ? '<p>' + escape(JSON.stringify(row.refusal)) + '</p>' : '')
     + '<p><a href="' + escape(row.id) + '/result.json">Job record</a></p>'
     + row.raw.map(({ stage, value }) => value
@@ -86,10 +89,28 @@ export async function writeGuidePage(out: string) {
       const own = all.filter(row => row.game === game);
       splitTables.push('<h3>' + escape(game) + '</h3><p>' + (pick.selected === null ? 'No eligible seed' : 'Selected seed ' + pick.selected) + '</p><ul>'
         + pick.rejected.map(r => '<li>' + r.seed + ' · ' + escape(r.reason) + '</li>').join('') + '</ul>');
-      const failures = own.filter(r => r.job?.result?.kind === 'splitStage' && !completed(r));
-      for (const stage of new Set(failures.flatMap(r => r.job?.result?.kind === 'splitStage' ? [r.job.result.stage] : []))) {
-        const shared = new Set(failures.filter(r => r.job?.result?.kind === 'splitStage' && r.job.result.stage === stage).map(r => r.method));
-        if (shared.size > 1) splitTables.push('<p>Failed at ' + escape(stage) + ' · ' + escape([...shared].join(', ')) + '</p>');
+      const groups = new Map<string, { stage: string; seed: number; methods: Set<string> }>();
+      for (const row of own) {
+        if (completed(row) || !row.method) continue;
+        const stage = row.index === 0 && typeof row.manual === 'object' ? row.manual.stage
+          : row.job?.result?.kind === 'splitStage' ? row.job.result.stage : undefined;
+        if (!stage) continue;
+        const kind = { split: 'splitImage', objects: 'removeForeground', reels: 'reelArea', frame: 'removeFrame' }[stage];
+        const checkpoint = row.internal?.checkpoint;
+        const failedAt = checkpoint === undefined ? undefined : digest(JSON.stringify(checkpoint));
+        const matches = row.raw.flatMap(({ value }) => value && value.input.operation.kind === kind
+          && (row.job?.state === 'completed' || failedAt && failedAt === value.checkpoint) ? [value] : []);
+        const input = stage === 'split' && (row.method === 'combined' || row.method === 'one-pass') ? row.conceptRequest
+          : matches.length === 1 && matches[0]?.upload
+            ? [matches[0].upload.sha256, matches[0].input.operation.prompt] : undefined;
+        if (!input) continue;
+        const key = JSON.stringify([stage, row.index, row.seed, input]);
+        const group = groups.get(key) ?? { stage, seed: row.seed, methods: new Set<string>() };
+        group.methods.add(row.method);
+        groups.set(key, group);
+      }
+      for (const { stage, seed, methods } of groups.values()) if (methods.size > 1) {
+        splitTables.push('<p>Shared failure at ' + escape(stage) + ' · seed ' + seed + ' · ' + escape([...methods].sort().join(', ')) + '</p>');
       }
       splitTables.push(...own.map(row => '<h4>' + escape(String(row.method)) + ' · try ' + ((row.index ?? 0) + 1) + '</h4>' + cell(row)));
     }

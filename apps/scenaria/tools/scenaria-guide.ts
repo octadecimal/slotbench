@@ -29,12 +29,13 @@ const Manifest = z.strictObject({
 const Selection = z.strictObject({
   version: z.enum(['v3', 'v4']),
   games: z.record(key, z.strictObject({ selected: seed.nullable(), rejected: z.array(z.strictObject({ seed, reason })) })),
-  manual: z.record(z.string(), reason).default({}),
+  manual: z.record(z.string(), z.union([reason, z.object({ reason, stage: z.enum(['split', 'objects', 'reels', 'frame']) })])).default({}),
 });
 const model = (version: typeof versions[number]) => ({ id: 'flux-concept', version });
 
 export async function runGuide(raw: string, out: string, endpoint: string,
-  selectionInput?: unknown, options: { check?: boolean; stop?: (count: number) => void } = {}) {
+  selectionInput?: unknown, options: { check?: boolean; stop?: (count: number) => void;
+    recovery?: { requestId: string; attempt: number }; afterTurn?: () => void } = {}) {
   const manifest = Manifest.parse(JSON.parse(raw));
   const selection = selectionInput === undefined ? undefined : Selection.parse(selectionInput);
   const games = manifest.games.filter(game => !game.pond);
@@ -72,6 +73,13 @@ export async function runGuide(raw: string, out: string, endpoint: string,
   const pins = new Map(concepts.map(entry => [entry.id, entry.seed]));
   const workflow = new Map(concepts.map(entry => [entry.id, model(entry.version)]));
   await withGuideApp(out, endpoint, pins, workflow, async ({ db, store, request, run }) => {
+    async function evidence(projectId: string, job: JobView | undefined) {
+      const internal = job && db.read(tx => getJob(tx, projectId, job.id));
+      const messages = job && ChatPage.parse((await request('/projects/' + projectId + '/chat')).body).entries
+        .filter(entry => entry.jobId === job.id && entry.attempt === job.attempt)
+        .flatMap(({ message }) => 'text' in message ? [message.text] : []);
+      return { internal, messages, missing: internal?.blockedReason === 'missing_dependency' };
+    }
     let count = 0;
     const results = [];
     for (const { text, ...entry } of concepts) {
@@ -79,7 +87,7 @@ export async function runGuide(raw: string, out: string, endpoint: string,
       const folder = join(out, id);
       await mkdir(folder, { recursive: true });
       const prior = await readRecord(join(folder, 'result.json'), ConceptResult);
-      if (prior) {
+      if (prior && !prior.missing) {
         if (prior.id !== id || prior.version !== entry.version || prior.seed !== entry.seed || prior.game !== entry.game) {
           throw new Error('Mismatched concept record for ' + id);
         }
@@ -101,8 +109,12 @@ export async function runGuide(raw: string, out: string, endpoint: string,
         const artwork = db.read(tx => getArtwork(tx, projectId, conceptId));
         if (artwork.settings.seed !== entry.seed || artwork.workflow.version !== entry.version) throw new Error('Concept evidence differs from request');
       }
-      const result = { ...entry, projectId, job, conceptId, picture };
+      const result = { ...entry, projectId, job, conceptId, picture, ...await evidence(projectId, job) };
       await record(join(folder, 'result.json'), result);
+      if (result.missing) {
+        await writeGuidePage(out);
+        throw new Error('A concept dependency is missing at ' + id + ': ' + result.messages?.join(' '));
+      }
       results.push(result);
       options.stop?.(++count);
     }
@@ -126,7 +138,7 @@ export async function runGuide(raw: string, out: string, endpoint: string,
             const id = concept.id + '-' + method + '-' + index;
             const folder = join(out, id);
             await mkdir(folder, { recursive: true });
-            const manual = selection.manual[name];
+            const manual = index === 0 ? selection.manual[name] : undefined;
             const file = join(folder, 'result.json');
             const existing = await readRecord(file, z.object({ job: JobView.optional(), missing: z.boolean() }));
             if (existing && !existing.missing) {
@@ -145,7 +157,7 @@ export async function runGuide(raw: string, out: string, endpoint: string,
             const approval = ConceptApproval.safeParse(reply.body);
             if (!approval.success && ![400, 409].includes(reply.status)) throw new Error(JSON.stringify(reply.body));
             const job = approval.success && approval.data.job ? await run(project, approval.data.job) : undefined;
-            const internal = job && db.read(tx => getJob(tx, projectId, job.id));
+            const notes = await evidence(projectId, job);
             const split = job?.result?.kind === 'build' && job.result.split;
             let fit;
             const pictures = [];
@@ -163,29 +175,28 @@ export async function runGuide(raw: string, out: string, endpoint: string,
               }
             }
             const refusal = job ? undefined : reply.body;
-            const messages = job && ChatPage.parse((await request(project + '/chat')).body).entries
-              .filter(entry => entry.jobId === job.id).flatMap(({ message }) => 'text' in message ? [message.text] : []);
-            const missing = internal?.blockedReason === 'missing_dependency' || reply.status === 409 && !approval.success;
+            const missing = notes.missing || reply.status === 409 && z.object({ missing: SplitMethod }).safeParse(refusal).success;
             await record(file, { ...concept, id, method, seed, index, splitProject: projectId,
-              job, internal, refusal, manual, messages, pictures, fit, plan, missing, conceptRequest: concept.id,
+              job, ...notes, refusal, manual, pictures, fit, plan, missing, conceptRequest: concept.id,
               prompt: db.read(tx => getArtwork(tx, projectId, conceptId).prompt) });
             if (missing) {
               await writeGuidePage(out);
-              throw new Error('A split dependency is missing at ' + id + ': ' + JSON.stringify(refusal ?? internal?.blockedReason));
+              throw new Error('A split dependency is missing at ' + id + ': ' + (notes.messages?.join(' ') || JSON.stringify(refusal)));
             }
+            options.stop?.(++count);
             if (!index && job?.state === 'completed' && !manual) break;
           }
         }
       }
     }
     await writeGuidePage(out);
-  });
+  }, options.recovery, options.afterTurn);
   return {};
 }
 
 const ConceptResult = z.object({
   id: z.string(), game: key, version: z.enum(versions), seed, projectId: z.uuid(), job: JobView,
-  conceptId: z.uuid().optional(), picture: GuideFile.optional(),
+  conceptId: z.uuid().optional(), picture: GuideFile.optional(), missing: z.boolean().optional(),
 });
 
 async function readRecord<T>(file: string, schema: z.ZodType<T>) {
@@ -195,15 +206,19 @@ async function readRecord<T>(file: string, schema: z.ZodType<T>) {
 }
 
 if (import.meta.main) {
-  const { values: { manifest, out, comfy, selection, 'check-only': check } } = parseArgs({ options: {
+  const { values: { manifest, out, comfy, selection, 'check-only': check, 'retry-interrupted': retry } } = parseArgs({ options: {
     manifest: { type: 'string' }, out: { type: 'string' }, comfy: { type: 'string' }, selection: { type: 'string' },
     'check-only': { type: 'boolean' },
+    'retry-interrupted': { type: 'string' },
   } });
   if (!manifest || (!out && !check) || !comfy || !/^http:\/\/127\.0\.0\.1:[0-9]+$/.test(comfy)) {
     throw new Error('Supply --manifest FILE --comfy http://127.0.0.1:PORT and either --out DIRECTORY or --check-only');
   }
+  const confirmed = retry && /^([a-z0-9-]+):(\d+)$/.exec(retry);
+  if (retry && (!confirmed || check)) throw new Error('Use --retry-interrupted REQUEST:ATTEMPT after verifying the previous dispatch');
   const { checks } = await runGuide(await readFile(manifest, 'utf8'), out ? resolve(out) : '', comfy,
-    selection ? await json(selection) : undefined, { check: check === true });
+    selection ? await json(selection) : undefined, { check: check === true,
+      ...(confirmed && { recovery: { requestId: confirmed[1]!, attempt: Number(confirmed[2]) } }) });
   if (checks) {
     console.log(JSON.stringify(checks, null, 2));
     if (checks.some(item => item.status !== 'ready')) process.exitCode = 1;

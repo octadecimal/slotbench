@@ -1,12 +1,13 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { hash } from '@node-rs/argon2';
 import { z } from 'zod';
 import { artworkStore } from '../../../libs/scenaria/artwork/index.ts';
 import { JobView, type Workflow } from '../../../libs/scenaria/contracts/index.ts';
 import { credentials, insertAccount } from '../../../libs/scenaria/projects/index.ts';
-import { runningClaim } from '../../../libs/scenaria/queue/index.ts';
+import { getJob, retryMissingDependency, runningClaim, settle } from '../../../libs/scenaria/queue/index.ts';
 import { openApiDatabase } from '../api/database.ts';
 import { creativeWorker } from '../worker/creative.ts';
 import { runTurn } from '../worker/runner.ts';
@@ -34,7 +35,8 @@ type GuideApp = {
 };
 
 export async function withGuideApp(out: string, endpoint: string, pins: ReadonlyMap<string, number>,
-  workflow: ReadonlyMap<string, Workflow>, work: (app: GuideApp) => Promise<void>) {
+  workflow: ReadonlyMap<string, Workflow>, work: (app: GuideApp) => Promise<void>,
+  recovery?: { requestId: string; attempt: number }, afterTurn?: () => void) {
   const { createApi } = await import('../api/http.ts');
   const root = join(out, 'artwork');
   const db = await openApiDatabase(join(out, 'scenaria.sqlite'));
@@ -49,7 +51,8 @@ export async function withGuideApp(out: string, endpoint: string, pins: Readonly
       const folder = join(parent, 'stage-' + sequence);
       await mkdir(folder, { recursive: true });
       await record(join(folder, 'evidence.json'), {
-        input, upload: upload && await save(folder, 'upload.png', upload),
+        input, checkpoint: digest(JSON.stringify(claim.checkpoint)),
+        upload: upload && await save(folder, 'upload.png', upload),
         pictures: await Promise.all(pictures.map((bytes, i) => save(folder, String(i) + '.png', bytes))),
       });
     },
@@ -82,12 +85,33 @@ export async function withGuideApp(out: string, endpoint: string, pins: Readonly
     }
     async function run(project: string, initial: JobView) {
       let job = initial;
+      const refresh = async () => JobView.parse((await request(project + '/jobs/' + job.id)).body);
+      const internal = () => db.read(tx => getJob(tx, project.slice('/projects/'.length), job.id));
+      const before = internal();
+      if (before?.state === 'blocked' && before.blockedReason === 'missing_dependency') {
+        db.write(tx => retryMissingDependency(tx, before.projectId, before.id));
+        job = await refresh();
+      }
+      if (before && recovery?.requestId === job.requestId && recovery.attempt === job.attempt
+        && (job.state === 'running' || job.state === 'interrupted')) {
+        if (before.state === 'running' && before.claim) {
+          const claim = before.claim;
+          db.write(tx => settle(tx, { ...before, claim }, { kind: 'interrupted' },
+            { canPublish: () => false, publish: () => undefined }, Date.now()));
+        }
+        const reply = await request(project + '/jobs/' + job.id + '/control', {
+          kind: 'retry', acknowledged: true, attempt: recovery.attempt,
+        });
+        if (reply.status !== 200) throw new Error('Scenaria refused recovery: ' + JSON.stringify(reply.body));
+        job = await refresh();
+      }
       while (job.state === 'queued' || job.state === 'waiting') {
-        if (!await runTurn(db, provider, worker.handler)) throw new Error('Scenaria is waiting for the image host; restart to continue');
-        job = JobView.parse((await request(project + '/jobs/' + job.id)).body);
+        if (await runTurn(db, provider, worker.handler)) afterTurn?.();
+        else await delay(Math.max(50, (internal()?.readyAt ?? 0) - Date.now()));
+        job = await refresh();
       }
       if (job.state === 'running' || job.state === 'interrupted' || job.state === 'paused') {
-        throw new Error('Scenaria needs recovery for ' + job.requestId + ' before continuing');
+        throw new Error('Scenaria needs recovery for ' + job.requestId + ' at attempt ' + job.attempt);
       }
       return job;
     }

@@ -93,9 +93,14 @@ first), maps each nonpond game ID in `games` to `{selected, rejected}`, and
 records each passed-over seed and its reason in order as `{seed, reason}`.
 Use `null` for `selected` when all three seeds fail the planner's visual check.
 For a manual retry, add the reason in `manual` under `GAME-METHOD` and repeat
-the same command. Each split gets at most one retry. Restart with the same
-arguments after a stop between jobs. A lost in-flight job requires Scenaria
-recovery before continuing.
+the same command. Use `{reason, stage}` when the visual failure is attributable
+to a particular split stage. Each split gets at most one retry.
+
+Restart with the same arguments after a stop between jobs or after restoring
+a missing dependency. An uncertain in-flight dispatch stops the run and prints
+its request and attempt. Once the previous app is stopped and the previous
+dispatch is accounted for, append `--retry-interrupted REQUEST:ATTEMPT` to
+explicitly allow that one attempt to run again. Completed split stages stay saved.
 
 Run `node --import tsx tools/scenaria-guide-parked.ts OUTPUT` for the offline
 comparison. It reads the pinned parked revision from local Git and verifies the

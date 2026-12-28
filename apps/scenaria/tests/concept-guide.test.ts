@@ -21,6 +21,7 @@ import { endpoint as serve } from '../../../libs/scenaria/provider/tests/endpoin
 import { missingNames, missingSentence } from '../../../libs/scenaria/splits/models.ts';
 import { backupPoint, restorePoint, type PrivateStore } from '../hosted/recovery.ts';
 import { conceptHandler } from '../worker/concepts.ts';
+import { creativeWorker } from '../worker/creative.ts';
 import { runTurn } from '../worker/runner.ts';
 import { conceptFixture } from './concept-fixture.ts';
 import { bodyOf, SessionToken } from './response.ts';
@@ -324,6 +325,15 @@ void test('local and hosted APIs default to v1, opt into v2 independently, prese
     writeFileSync(join(dir.path, 'dist', 'harness', 'assets', 'app-12345678.js'), '');
     writeFileSync(join(dir.path, 'dist', 'harness', 'index.html'), '<!doctype html><script type="module" src="/assets/app-12345678.js"></script>');
     const hDb = openDatabase(join(dir.path, 'api.sqlite'));
+    const localConceptWorkflow = () => ({ id: 'flux-concept', version: 'v3' });
+    await assert.rejects(createApi({ db: hDb, origin: 'https://www.scenaria.app', key: Buffer.alloc(32, 7),
+      privateDevRoot: dir.path, localConceptWorkflow }), /Concept workflow overrides require a local API/);
+    await assert.rejects(createApi({ db: hDb, origin: 'https://www.scenaria.app', key: Buffer.alloc(32, 7),
+      localConceptWorkflow }), /Concept workflow overrides require a local API/);
+    const worker = creativeWorker(hDb, dir.path, { localTrial: {
+      seed: () => 1, capture: () => Promise.resolve(),
+    } });
+    assert.throws(() => worker.provider('https://example.test'), /loopback provider/);
     const hApi = await createApi({
       db: hDb, origin: 'https://www.scenaria.app', key: Buffer.alloc(32, 7),
       privateDevRoot: dir.path, privateDevGenerationUser: 'owner', splitConcepts: true,
@@ -335,6 +345,15 @@ void test('local and hosted APIs default to v1, opt into v2 independently, prese
     const hReq = await signedInClient(hApi, 'https://www.scenaria.app');
     const hStart = StartedConcept.parse((await hReq('/concepts', { requestId: 'hosted-start', payload })).json());
     const hVar = JobView.parse((await hReq('/projects/' + hStart.project.projectId + '/jobs', { requestId: 'hosted-var', payload })).json());
+    const route = '/projects/' + hStart.project.projectId;
+    for (const fields of [{ version: 'v3' }, { workflow: localConceptWorkflow() }, { seed: 1 }]) {
+      for (const url of ['/concepts', route + '/jobs']) {
+        assert.equal((await hReq(url, { requestId: 'override', payload, ...fields })).statusCode, 400);
+        assert.equal((await hReq(url, { requestId: 'override', payload: { ...payload, ...fields } })).statusCode, 400);
+      }
+      assert.equal((await hReq(route + '/concepts/confirm', { requestId: 'override', conceptId: randomUUID(),
+        planRevision: 1, source: fullSize, method: 'one-pass', ...fields })).statusCode, 400);
+    }
     const expected = guidedOpt ? v2 : v1;
     assert.deepEqual(hDb.read(tx => conceptWorkflow(tx, hStart.job.id)), expected);
     assert.deepEqual(hDb.read(tx => conceptWorkflow(tx, hVar.id)), expected);

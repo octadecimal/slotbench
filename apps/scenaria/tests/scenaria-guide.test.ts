@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { mkdtempDisposableSync } from 'node:fs';
-import { readFile, readdir } from 'node:fs/promises';
+import { cp, mkdir, readFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import 'tsx/esm';
+import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { conceptGuideSpec, type Graph } from '../../../libs/scenaria/provider/workflows.ts';
+import { claimNext } from '../../../libs/scenaria/queue/index.ts';
 import * as stages from '../../../libs/scenaria/splits/stages.ts';
 import * as assembly from '../../../libs/scenaria/concept-layers/assembly.ts';
 import * as provider from '../../../libs/scenaria/provider/layers.ts';
@@ -81,34 +83,91 @@ void test('local API submits the fixed guide matrix once across restart, then ru
   ].map((game, n) => ({ ...game, pond: n === 3, seeds: [1, 2, 3].map(value => n * 10 + value) }));
   const raw = JSON.stringify({ games, splitSeeds: [111, 112] });
   let fail = false;
-  const host = await trialHost(installed(), (graph, input) => {
-    if (fail && seedOf(graph) === 111) { fail = false; throw new Error('Synthetic execution failure'); }
-    return perfect(graph, input);
-  }, {
+  const inventory = {
     checkpoints: ['flux1-dev-fp8.safetensors'], controlnet: [controlNet],
     diffusion_models: ['flux1-dev-kontext_fp8_scaled.safetensors', 'qwen_image_layered_fp8mixed.safetensors'],
     text_encoders: ['qwen_2.5_vl_7b_fp8_scaled.safetensors'], vae: ['qwen_image_layered_vae.safetensors'],
+  };
+  const host = await trialHost(installed(), (graph, input) => {
+    if (fail && seedOf(graph) === 111) { fail = false; throw new Error('Synthetic execution failure'); }
+    return perfect(graph, input);
+  }, inventory);
+  let loseReply = false;
+  let offlineOnce = false;
+  t.mock.method(globalThis, 'fetch', async (url: string | URL | Request, init?: RequestInit) => {
+    if (offlineOnce) {
+      offlineOnce = false;
+      throw new Error('Synthetic pre-dispatch outage');
+    }
+    const response = await host.fetch(url, init);
+    if (loseReply && new URL(url instanceof Request ? url.url : url).pathname === '/prompt') {
+      loseReply = false;
+      throw new Error('Synthetic lost dispatch reply');
+    }
+    return response;
   });
-  t.mock.method(globalThis, 'fetch', host.fetch);
   const { checks } = await runGuide(raw, out.path, host.origin, undefined, { check: true });
   assert.ok(checks?.every(check => check.status === 'ready'), JSON.stringify(checks));
   assert.equal(host.state.graphs.length, 0);
   const stop = new Error('Stop the in-process app halfway');
-  await assert.rejects(runGuide(raw, out.path, host.origin, undefined, { stop(n) { if (n === 18) throw stop; } }), stop);
-  assert.equal(host.state.graphs.length, 18);
+  inventory.controlnet = [];
+  offlineOnce = true;
+  await assert.rejects(runGuide(raw, out.path, host.origin), /concept dependency is missing.*amber-v3-1/);
+  assert.match(await readFile(join(out.path, 'index.html'), 'utf8'), /controlnet-union/);
+  assert.equal(host.state.graphs.length, 1);
+  inventory.controlnet = [controlNet];
+  loseReply = true;
+  await assert.rejects(runGuide(raw, out.path, host.origin), /recovery for amber-v3-1 at attempt 1/);
+  await assert.rejects(runGuide(raw, out.path, host.origin), /recovery for amber-v3-1 at attempt 1/);
+  assert.equal(host.state.graphs.length, 2);
+  await assert.rejects(runGuide(raw, out.path, host.origin, undefined, {
+    recovery: { requestId: 'amber-v3-1', attempt: 1 }, stop(n) { if (n === 17) throw stop; },
+  }), stop);
+  assert.equal(host.state.graphs.length, 19);
   await runGuide(raw, out.path, host.origin);
-  const graphSeeds = host.state.graphs.map(seedOf);
+  const graphs = host.state.graphs.filter((_, i) => i !== 1);
+  const graphSeeds = graphs.map(seedOf);
   assert.deepEqual(graphSeeds, games.flatMap(game => game.seeds.flatMap(seed => [seed, seed, seed])));
-  const guided = host.state.graphs.filter(isControlNet);
+  const guided = graphs.filter(isControlNet);
   assert.equal(guided.length, 24);
   assert.equal((await readdir(out.path)).filter(name => name.includes('-v')).length, 36);
 
   const selection = { version: 'v3', games: {
     amber: { selected: 2, rejected: [{ seed: 1, reason: 'Synthetic missing side piece' }] },
     pearl: { selected: 11, rejected: [] }, violet: { selected: 21, rejected: [] },
-  }, manual: { 'violet-one-pass': 'Synthetic visual failure' } };
+  }, manual: {
+    'amber-one-pass': { reason: 'Synthetic split layer failure', stage: 'split' },
+    'violet-one-pass': 'Synthetic visual failure',
+  } };
+  inventory.controlnet = [];
+  const splitCheck = await runGuide(raw, out.path, host.origin, selection, { check: true });
+  assert.ok(splitCheck.checks?.every(check => check.status === 'ready' && check.workflow.id !== 'flux-concept'));
+  const diffusion = inventory.diffusion_models;
+  await assert.rejects(runGuide(raw, out.path, host.origin, selection, {
+    afterTurn() { inventory.diffusion_models = []; },
+  }), /split dependency is missing.*amber-v3-2-combined-0/);
+  assert.equal(host.state.graphs.length, 37);
+  inventory.diffusion_models = [];
+  const missing = await runGuide(raw, out.path, host.origin, selection, { check: true });
+  assert.ok(missing.checks?.some(item => item.status === 'missing_dependency'));
+  inventory.diffusion_models = diffusion;
   fail = true;
-  await runGuide(raw, out.path, host.origin, selection);
+  await assert.rejects(runGuide(raw, out.path, host.origin, selection, { stop(n) { if (n === 4) throw stop; } }), stop);
+  let recovery: { requestId: string; attempt: number } | undefined;
+  await assert.rejects(runGuide(raw, out.path, host.origin, selection, { afterTurn() {
+    const db = openDatabase(join(out.path, 'scenaria.sqlite'));
+    try {
+      const claim = db.write(tx => claimNext(tx, Date.now()));
+      if (!claim) return;
+      recovery = { requestId: claim.requestId, attempt: claim.attempt };
+      throw stop;
+    } finally { db.close(); }
+  } }), stop);
+  assert.ok(recovery);
+  const beforeRecovery = host.state.graphs.length;
+  await assert.rejects(runGuide(raw, out.path, host.origin, selection), /Scenaria needs recovery/);
+  assert.equal(host.state.graphs.length, beforeRecovery);
+  await runGuide(raw, out.path, host.origin, selection, { recovery });
   const after = host.state.graphs.length;
   assert.ok(after > 36);
   assert.equal(fail, false);
@@ -122,11 +181,61 @@ void test('local API submits the fixed guide matrix once across restart, then ru
   assert.match(page, /Synthetic missing side piece/);
   assert.match(page, /reassembled\.png/);
   assert.match(page, /Synthetic visual failure/);
+  assert.equal(page.match(/Manual failure · Synthetic visual failure/g)?.length, 1);
+  assert.match(page, /Shared failure at split · seed 111 · combined, one-pass/);
   assert.equal((await readdir(out.path)).filter(name => /v3-\d+-(combined|one-pass|step-by-step)-0$/.test(name)).length, 9);
-  const offline = process.env.SCENARIA_GUIDE_VERIFY_PARKED === '1' ? await loadParked() : { stages, assembly, provider, directions };
+  const realParked = process.env.SCENARIA_GUIDE_VERIFY_PARKED === '1';
+  let change: 'stage' | 'source' | 'fallback' | undefined;
+  let fallbacks = 0;
+  const synthetic = {
+    assembly, directions,
+    stages: { ...stages,
+      planStages(method: Parameters<typeof stages.planStages>[0], words: Parameters<typeof stages.planStages>[1]) {
+        change = method === 'one-pass' && words.concept.includes('pearl') ? 'stage'
+          : method === 'one-pass' && words.concept.includes('amber') ? 'source'
+            : method === 'combined' && words.concept.includes('violet') ? 'fallback' : undefined;
+        const plan = stages.planStages(method, words);
+        return change === 'stage' ? plan.slice(1) : plan;
+      },
+      async applyStage(...args: Parameters<typeof stages.applyStage>) {
+        const result = await stages.applyStage(...args);
+        if (change === 'source') {
+          const bare = result.bare.slice();
+          bare[0] = (bare[0]! + 1) % 256;
+          return { ...result, bare };
+        }
+        return change === 'fallback' ? { ...result, before: result.bare } : result;
+      },
+      withoutReels(...args: Parameters<typeof stages.withoutReels>) {
+        const fallback = stages.withoutReels(...args);
+        if (fallback) fallbacks++;
+        return fallback;
+      },
+    },
+    provider: { ...provider,
+      async prepareLayer(...args: Parameters<typeof provider.prepareLayer>) {
+        const prepared = await provider.prepareLayer(...args);
+        return change === 'fallback' ? { ...prepared, finish: (painted: Uint8Array) => {
+          throw new provider.ReelAreaRefused('missing', 'Synthetic refused reel area', painted);
+        } } : prepared;
+      },
+    },
+  };
+  const offline = realParked ? await loadParked() : synthetic;
+  const duplicate = join(out.path, 'pearl-v3-11-step-by-step-0');
+  await cp(join(duplicate, 'stage-00'), join(duplicate, 'stage-99'), { recursive: true });
+  const partial = join(out.path, 'pond-v3-31-one-pass-0');
+  await mkdir(partial);
   await compareParked(out.path, offline);
   assert.equal(host.state.graphs.length, after);
   const replayed = await readFile(join(out.path, 'index.html'), 'utf8');
   assert.match(replayed, /Parked stages completed with the saved pictures/);
+  assert.match(await readFile(join(partial, 'parked.json'), 'utf8'), /Split job record missing/);
+  if (!realParked) {
+    assert.match(await readFile(join(duplicate, 'parked.json'), 'utf8'), /Parked stages completed/);
+    assert.match(replayed, /Parked cutting needs a different stage/);
+    assert.match(replayed, /The model input changed under parked cutting/);
+    assert.ok(fallbacks > 0);
+  }
   await assert.rejects(checkedPicture(join(out.path, 'amber-v3-2'), { file: 'concept.png', sha256: '0'.repeat(64) }), /Checksum mismatch/);
 });
