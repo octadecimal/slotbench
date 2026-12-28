@@ -267,7 +267,7 @@ One game of the first trial was played in Mechanaria's engine by hand, with work
 ## What can start together
 
 - **Slices 1 to 4** are merged. Animatica's [Slice 7a](animatica-foundation.md#slice-7a-check-animations-against-their-scene) no longer waits for this plan, and the owner ended its hold on Dec 28, 2026.
-- **Released (Decision 13):** Slices 5, 5a, 6 and 7, one after the other, because each changes Mechanaria's stage. Slice 8 follows Slice 6 and can run beside Slice 7. Both change the Symbols module, and the later one rebases.
+- **Released (Decision 13):** Slices 5, 5a, 6 and 7, one after the other, because each changes Mechanaria's stage. Slice 8 follows Slice 6. **So that the first real game is played soon,** [its plan](mechanaria-play-a-game.md#what-can-start-together) goes in between: its Slice 3 beside or after Slice 5a, its Slices 2, 3a and 4 after Slice 6, and then Slices 7 and 8 here.
 - **Slice 9 is released.** It starts after Slice 6 of Scenaria's whole-game plan, because both change how edits are kept. Slice 9b follows it, then Slice 6a there. Only those and Slices 9a and 10 here wait for it. Slice 10 does not wait for Slice 9a.
 - **Scenaria's whole-game plan** can be written now. Its picture making needs only Slice 1. Its first stored scene needs Slices 3 and 4 and the list above.
 - **[Scenaria's shared interface](scenaria-shared-ui.md) Slices 2 to 6** own `apps/scenaria/studio`, `libs/scenaria/ui` and the existing files in `apps/scenaria/tests`. No slice here edits those. New tests are new files. Three things in the studio are left for Scenaria's whole-game plan. The spin preview passes no symbol list to `reelLength`. A redesign is still offered for pieces that Slice 4 protects. And `Canvas.tsx` drops the upright layout from the scene that it draws during a drag, which would switch smooth drawing off. Until that plan stores a scene with new parts, none of them can show.
@@ -401,25 +401,26 @@ Picked for a build by the user on Dec 28, 2026.
 
 **Outcome** Pocket Lines shows its symbols as pictures with shadows, spins them, and plays in both layouts.
 
-**Changes for members** The demo's cherry and lemon are pictures instead of shapes with a name on them. On an upright phone the demo fills the screen. In a landscape window of another shape than 16:9, its background fills more of the window and the game is drawn up to 11% larger.
+**Changes for members** The demo's cherry and lemon are pictures instead of shapes with a name on them. Before the first spin, the reels show symbols and not empty cells. On an upright phone the demo fills the screen. In a landscape window of another shape than 16:9, its background fills more of the window and the game is drawn up to 11% larger.
 
 The slice covers:
 
 - A stage part can show a symbol of the scene, with its shadow, at the size that the format gives it. Copies of one symbol share one texture.
+- **Before the first round the reels show the scene's grid at rest,** until the first result takes its place. Today they show empty cells. A round that is taken up again shows its own grid.
 - The Symbols module uses pictures when the scene lists the symbol, and its simple shape with a name otherwise. The game check no longer reports the shapes as drawn by code when every symbol of the math has a picture. It warns about each one that has none.
 - The shadows of all reels are behind the symbols of all reels, also while the reels move at different speeds. The mask cuts both. The overlay stays still in front of them.
 - **Pocket Lines' own scene,** which it has from [animatica-foundation Slice 11a](animatica-foundation.md#slice-11a-give-pocket-lines-a-scene-of-its-own), gets two symbol pictures, their shadows, and an upright layout. The shared fixture does not change. The grid at rest names the game's own symbols.
 
 Foundation [Slice 13](animatica-foundation.md#slice-13-animated-symbols-on-the-reels) adds the clips later.
 
-**Verify** Tests cover a symbol with and without a picture in one grid, a symbol that is not in the grid at rest, a dot in an id, the same symbol in five cells, a picture that is not square, and a cell without a symbol. A browser test spins the whole game with nine windows and finds no symbol pixel outside them at ten moments, and the overlay unchanged. At rest the whole game matches its reference pictures within the [limit](#drawing), now with its symbols. The pull request has captures and a short clip of a spin and a win, landscape and upright, and a local preview for the owner.
+**Verify** A new player sees the grid at rest, and Pocket Lines' own holds no win. A player who comes back in the middle of a round sees that round. Tests cover a symbol with and without a picture in one grid, a symbol that is not in the grid at rest, a dot in an id, the same symbol in five cells, a picture that is not square, and a cell without a symbol. A browser test spins the whole game with nine windows and finds no symbol pixel outside them at ten moments, and the overlay unchanged. At rest the whole game matches its reference pictures within the [limit](#drawing), now with its symbols. The pull request has captures and a short clip of a spin and a win, landscape and upright, and a local preview for the owner.
 
 ### Slice 7: Switch to the bonus look
 
 - **Status:** authorized on Dec 28, 2026
 - **Merge:** on green
-- **Depends on:** Slice 6
-- **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/modules/symbols/**`, `libs/mechanaria/studio/**`, `apps/mechanaria/client/**`
+- **Depends on:** Slice 6, mechanaria-play-a-game/3a
+- **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/modules/symbols/**`, `libs/mechanaria/studio/**`, `apps/mechanaria/client/**`, `libs/mechanaria/games/sample-six/**`
 
 Picked for a build by the user on Dec 28, 2026.
 
@@ -434,8 +435,10 @@ The slice covers:
 - A snap treats the look as it treats the list of scenes on stage, so both agree with each other.
 - The game check refuses a look that the scene does not have, and shows the list from `sceneWarnings`.
 - The pictures of every look are loaded at the start.
+- **The special moment of a [game from finished pictures](mechanaria-play-a-game.md) changes the look,** and goes back at the end of the round. Its command wires this into `game.json`, and Sample Six is made again. The announcement stays. If [the first real game](mechanaria-play-a-game.md#slice-4-play-one-of-the-trials-games) is already made, it is made again outside the repository, and its preview starts again.
+- **The list of pictures can name a second picture for the frame and for each piece,** beside the second background it can name today. Lists without them stay valid. A second frame must have the same size and the same hole as the first, or the command stops and names the place. A piece with a second picture keeps its place. What has no second picture stays as it is, or takes the tint when the list names no second picture at all.
 
-**Verify** Tests switch at rest, during a spin, while a prop moves, twice in a row, and right before a turn of the screen. The whole game at rest matches all four reference pictures within the [limit](#drawing). A symbol with its own bonus picture is not tinted, and its neighbors are. An unknown look is an error in the check, and in a running game the trigger finishes at once with a report, so that a round never hangs. The pull request has captures of both looks in both layouts.
+**Verify** Sample Six's `feature` changes to the second look and back in the browser, in both layouts, also when the page is loaded again in the middle of the round. A line win never changes the look. Sample Six's second look has another background, frame and one piece, and the other piece stays. A second frame with another hole is refused. The same list gives the same folder, byte for byte. Tests switch at rest, during a spin, while a prop moves, twice in a row, and right before a turn of the screen. The whole game at rest matches all four reference pictures within the [limit](#drawing). A symbol with its own bonus picture is not tinted, and its neighbors are. An unknown look is an error in the check, and in a running game the trigger finishes at once with a report, so that a round never hangs. The pull request has captures of both looks in both layouts.
 
 ### Slice 8: Reels show every symbol as they spin
 
