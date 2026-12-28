@@ -127,8 +127,8 @@ export const conceptGuideSpec: ConceptGuideSpec = Object.freeze({
   columns: 5, rows: 3,
 });
 
-export function conceptGuideSvg(guide: ConceptGuideSpec = conceptGuideSpec) {
-  const { width, height, frame, opening, columns, rows } = guide;
+export function conceptGuideSvg() {
+  const { width, height, frame, opening, columns, rows } = conceptGuideSpec;
   const rect = (r: { x: number; y: number; width: number; height: number }, fill: string) =>
     `<rect x="${r.x}" y="${r.y}" width="${r.width}" height="${r.height}" fill="${fill}"/>`;
   const cells = Array.from({ length: columns * rows }, (_, i) => {

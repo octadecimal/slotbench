@@ -9,7 +9,7 @@ import { prepareLayer, readLayerSource, type LayerResolver } from './layers.ts';
 import { observeSampler } from './progress.ts';
 import {
   conceptGuideSpec, conceptGuideSvg, lookup, lookupConceptLayerStage, lookupLayer, outlineId, prepareConcept, ProviderError,
-  segmenter, selectLayerWorkflow, type ConceptGuideSpec,
+  segmenter, selectLayerWorkflow,
 } from './workflows.ts';
 
 export { ReelAreaRefused } from './layers.ts';
@@ -20,11 +20,11 @@ export {
   selectConceptWorkflow, selectLayerWorkflow, selectRepairWorkflow, type ConceptGuideSpec,
 } from './workflows.ts';
 
-export async function conceptGuidePng(guide: ConceptGuideSpec = conceptGuideSpec, dimensions?: Dimensions) {
-  if (dimensions && (dimensions.width !== guide.width || dimensions.height !== guide.height)) {
-    throw new ProviderError('failed', `Concept guide requires ${guide.width}x${guide.height} dimensions`);
+export async function conceptGuidePng(dimensions?: Dimensions) {
+  if (dimensions && (dimensions.width !== conceptGuideSpec.width || dimensions.height !== conceptGuideSpec.height)) {
+    throw new ProviderError('failed', `Concept guide requires ${conceptGuideSpec.width}x${conceptGuideSpec.height} dimensions`);
   }
-  return sharp(Buffer.from(conceptGuideSvg(guide))).png().toBuffer();
+  return sharp(Buffer.from(conceptGuideSvg())).png().toBuffer();
 }
 
 const jsonLimit = 512 * 1024;
@@ -293,7 +293,7 @@ export function createComfyProvider(endpoint: string, {
     }
   }
 
-  async function runWithProvenance(raw: unknown, signal: AbortSignal, report?: ReportOperationSteps, guide?: ConceptGuideSpec) {
+  async function runWithProvenance(raw: unknown, signal: AbortSignal, report?: ReportOperationSteps) {
     signal.throwIfAborted();
     const client = randomUUID();
     const prefix = 'scenaria_' + client;
@@ -301,7 +301,7 @@ export function createComfyProvider(endpoint: string, {
     const { provenance } = concept;
     const { requestId, provider, model, workflow, dimensions } = provenance;
     const upload = workflow.id === 'flux-concept' && workflow.version === 'v2'
-      ? { image: prefix + '.png', bytes: await conceptGuidePng(guide ?? conceptGuideSpec, dimensions) }
+      ? { image: prefix + '.png', bytes: await conceptGuidePng(dimensions) }
       : undefined;
     const { first: { rgba, png } } = await execute(client, concept, dimensions, signal, upload, report);
     const result = OperationResult.parse({ requestId, provider, model, workflow, dimensions, rgba, png, provenance });

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdtempDisposableSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -89,7 +90,7 @@ void test('flux-concept/v2 runs without redesign permission, uploads exact 1152x
 
   // Fixed v2 dimensions (1152x672) are enforced before any guide upload or dispatch.
   await assert.rejects(
-    conceptGuidePng(undefined, { width: 512, height: 512 }),
+    conceptGuidePng({ width: 512, height: 512 }),
     error => error instanceof Error && /1152x672/.test(error.message),
   );
   await assert.rejects(
@@ -115,8 +116,17 @@ void test('flux-concept/v2 runs without redesign permission, uploads exact 1152x
   assert.equal(provenance.settings.guidance, 4);
   assert.equal(uploads.length, 1);
   const uploaded = Buffer.from(await uploads[0]!.arrayBuffer());
-  const expectedGuide = await conceptGuidePng(conceptGuideSpec, fullSize);
+  const expectedGuide = await conceptGuidePng(fullSize);
   assert.ok(uploaded.equals(expectedGuide), 'uploaded guide matches conceptGuidePng bytes');
+  assert.equal(createHash('sha256').update(uploaded).digest('hex'), '74b3ae52cc6bf182d1f4c63ac90ceb65fb135951affec45580f8fa8fb378c97f');
+  assert.equal(provider.runWithProvenance.length, 3, 'runWithProvenance accepts no guide override argument');
+  const rejectOverrideCheck: () => Promise<unknown> = () => provider.runWithProvenance(
+    { requestId: 'override-rejected', workflow: v2, seed: 103, operation: { kind: 'concept', dimensions: fullSize, prompt: payload.prompt, instructions: expectedV2Words, references: [] } },
+    new AbortController().signal, undefined,
+    // @ts-expect-error v2 guide is immutable and runWithProvenance must not accept a guide override
+    { ...conceptGuideSpec, columns: 3 },
+  );
+  assert.equal(typeof rejectOverrideCheck, 'function');
   const meta = await sharp(uploaded).metadata();
   assert.equal(meta.width, 1152);
   assert.equal(meta.height, 672);
