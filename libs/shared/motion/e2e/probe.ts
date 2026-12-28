@@ -20,6 +20,12 @@ import {
 import {
   outlineCheck,
   groupedSheet,
+  layoutAndRigChoice,
+  wholePieceShadow,
+  emptySceneAndMissingSymbol,
+  effectPlacesInView,
+  rotatedZeroScaleGroups,
+  updateSubjectBones,
   particleCalls,
   productExamples,
   symbolCells,
@@ -304,6 +310,12 @@ const motionProbe = {
   releasePlayer,
   outlineCheck,
   groupedSheet,
+  layoutAndRigChoice,
+  wholePieceShadow,
+  emptySceneAndMissingSymbol,
+  effectPlacesInView,
+  rotatedZeroScaleGroups,
+  updateSubjectBones,
   translucentGlow,
 };
 declare global {
