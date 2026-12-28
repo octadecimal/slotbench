@@ -82,7 +82,6 @@ async function openStage(
   { canvas, clock, assets, scenes, onStage, afterDraw }: StageOptions,
   taken: (() => void)[],
 ): Promise<Omit<PageStage, "stop">> {
-  const upright = canvas.clientHeight > canvas.clientWidth;
   const { textures, reelMasks, close } = await loadTextures(
     Object.values(scenes),
     assets,
@@ -123,6 +122,7 @@ async function openStage(
   canvas.addEventListener("webglcontextrestored", changed);
   taken.push(() => canvas.removeEventListener("webglcontextrestored", changed));
 
+  const upright = canvas.clientHeight > canvas.clientWidth;
   const built = new Map(
     Object.entries(scenes).map(([id, scene]) => {
       const layout = (upright && scene.portrait) || scene;

@@ -33,6 +33,32 @@ it("fills to the safe area and clamps its center against the edges of the pictur
   });
 });
 
+it.each([
+  [25, 0],
+  [125, -25],
+  [275, -100],
+])(
+  "centers a safe area starting at %i and clamps it to %i",
+  (start, offset) => {
+    expect(
+      fitScene({ width: 300, height: 200 }, landscape, {
+        x: start,
+        y: 0,
+        width: 100,
+        height: 150,
+      }),
+    ).toEqual({ scale: 1, x: offset, y: 0 });
+    expect(
+      fitScene({ width: 200, height: 300 }, portrait, {
+        x: 0,
+        y: start,
+        width: 150,
+        height: 100,
+      }),
+    ).toEqual({ scale: 1, x: 0, y: offset });
+  },
+);
+
 it.each([landscape, portrait])(
   "keeps the safe area visible at each edge of %j",
   (size) => {

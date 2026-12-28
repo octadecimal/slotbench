@@ -5,6 +5,12 @@ import type {} from "./pages/scene.ts";
 
 const fixturePage = "/e2e/pages/scene.html?whole-game";
 
+declare global {
+  interface Window {
+    turnCanvas(): Promise<void>;
+  }
+}
+
 test("the stage decodes the scene images and shared reel mask once across both layouts", async ({
   page,
 }) => {
@@ -28,10 +34,25 @@ test("the stage decodes the scene images and shared reel mask once across both l
   await expect(page.locator("html")).toHaveAttribute("data-decodes", "13");
 });
 
-test("a tall canvas opens the portrait layout and keeps it after resize", async ({
+test("a canvas that turns tall during startup opens portrait and keeps it after resize", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 180, height: 320 });
+  await page.setViewportSize({ width: 320, height: 180 });
+  await page.exposeFunction("turnCanvas", () =>
+    page.setViewportSize({ width: 180, height: 320 }),
+  );
+  await page.addInitScript(() => {
+    const decode = window.createImageBitmap.bind(window);
+    window.createImageBitmap = new Proxy(decode, {
+      async apply(target, receiver: unknown, args: unknown[]) {
+        window.createImageBitmap = decode;
+        await window.turnCanvas();
+        return Reflect.apply(target, receiver, args) as ReturnType<
+          typeof decode
+        >;
+      },
+    });
+  });
   await page.goto(fixturePage);
   await expect(page).toHaveTitle("Ready");
   const pointAt = (clientX: number, clientY: number) =>
@@ -64,10 +85,18 @@ test("a tall canvas opens the portrait layout and keeps it after resize", async 
     [198.6, 171],
     [175.4, 171],
   ]);
-  await page.setViewportSize({ width: 180, height: 180 });
-  await page.goto(fixturePage);
-  await expect(page).toHaveTitle("Ready");
-  expect(await pointAt(166, 126)).toBe(true);
+  const square = await page.context().newPage();
+  await square.setViewportSize({ width: 180, height: 180 });
+  await square.goto(fixturePage);
+  await expect(square).toHaveTitle("Ready");
+  expect(
+    await square.evaluate(() =>
+      window.fixtureStage.frontAt([{ scene: "whole-game", element: "spin" }], {
+        clientX: 166,
+        clientY: 126,
+      }),
+    ),
+  ).toEqual({ scene: "whole-game", element: "spin" });
 });
 
 test("opening landscape checks portrait pictures before taking the canvas", async ({

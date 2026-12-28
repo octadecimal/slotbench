@@ -120,7 +120,6 @@ for (const layout of ["landscape", "portrait"] as const) {
         edges,
       },
     );
-    console.log(layout, result);
     expect(result.compared - result.edgePixels).toBeGreaterThan(40_000);
     expect(result.interiorMax).toBeLessThanOrEqual(8);
     expect(result.mean).toBeLessThanOrEqual(1);

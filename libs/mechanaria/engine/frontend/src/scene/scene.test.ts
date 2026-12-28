@@ -12,9 +12,8 @@ const place = (x: number, y: number, more: object = {}) => ({
   ...more,
 });
 
-it("reads each layout's pictures and keeps a hidden layout picture ready to show", () => {
+it("reads each layout's pictures when only the portrait layout hides one", () => {
   const fixture = structuredClone(wholeGame);
-  fixture.layouts.landscape.placements.logo.visible = false;
   fixture.layouts.portrait.placements["host-shadow"].visible = false;
   const scene = readScene(fixture);
   expect(scene.size).toEqual({ width: 320, height: 180 });
@@ -30,6 +29,14 @@ it("reads each layout's pictures and keeps a hidden layout picture ready to show
   expect(scene.portrait?.elementSprites.get("host-shadow")?.imageId).toBe(
     "host-shadow-port-1",
   );
+  expect(scene.portrait?.reelClip?.size).toEqual({ width: 320, height: 180 });
+  expect(readScene(document())).not.toHaveProperty("portrait");
+});
+
+it("reads each layout's pictures when only the landscape layout hides one", () => {
+  const fixture = structuredClone(wholeGame);
+  fixture.layouts.landscape.placements.logo.visible = false;
+  const scene = readScene(fixture);
   expect(
     scene.sprites.find(({ elementId }) => elementId === "logo-art"),
   ).toBeUndefined();
@@ -38,8 +45,6 @@ it("reads each layout's pictures and keeps a hidden layout picture ready to show
     scene.portrait?.sprites.find(({ elementId }) => elementId === "logo-art")
       ?.imageId,
   ).toBe("logo-1");
-  expect(scene.portrait?.reelClip?.size).toEqual({ width: 320, height: 180 });
-  expect(readScene(document())).not.toHaveProperty("portrait");
 });
 const sprites = (id: string) => [
   { id: `${id}-art`, name: "artwork", kind: "artwork" },
