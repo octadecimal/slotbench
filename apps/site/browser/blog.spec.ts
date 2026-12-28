@@ -327,14 +327,20 @@ test("a paused fairground stays as it is, and starts again on request", async ({
   await expect.poll(async () => (await place(stage, "fair-tent")).bottom, { timeout: 14_000 }).toBeCloseTo(570 / 672, 2);
 });
 
+/** Opens the breeding post with its clock stopped, so time passes only when a test moves it. */
+async function openBreed(page: Page) {
+  await page.clock.install({ time: 0 });
+  await page.goto(breed);
+  await page.clock.pauseAt(60_000);
+}
+
 test.describe("breeding figures", () => {
   test.beforeEach(async ({ page }) => {
     await page.addInitScript(() => {
       let seed = 1943;
       Math.random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32);
     });
-    await page.clock.install();
-    await page.goto(breed);
+    await openBreed(page);
   });
 
   test("the hills play, pause, and move the light with a pointer or arrow key", async ({ page }) => {
@@ -401,8 +407,8 @@ test.describe("breeding figures", () => {
     await page.clock.runFor(2800);
     await expect(pets.locator("[data-gen]")).toHaveText("Generation 1");
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.clock.runFor(3000);
     await expect(pets.getByRole("button", { name: "Play the pets" })).toBeVisible();
+    await page.clock.runFor(3000);
     await expect(pets.locator("[data-gen]")).toHaveText("Generation 1");
   });
 
@@ -487,7 +493,6 @@ test("the breeding figures reserve their height before their script loads", asyn
 
 test.describe("breeding playback regressions", () => {
   test.beforeEach(async ({ page }) => {
-    await page.clock.install();
     await page.addInitScript(() => {
       let seed = 1943;
       Math.random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32);
@@ -497,7 +502,7 @@ test.describe("breeding playback regressions", () => {
   test("draws still hills when opened in a hidden tab", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.addInitScript(() => Object.defineProperty(document, "hidden", { configurable: true, value: true }));
-    await page.goto(breed);
+    await openBreed(page);
     const canvas = page.locator("#hills canvas");
     await expect.poll(() => canvas.evaluate((node: HTMLCanvasElement) => node.getContext("2d")?.getImageData(1, 1, 1, 1).data[3])).toBe(255);
   });
@@ -505,12 +510,12 @@ test.describe("breeding playback regressions", () => {
   test("older canvas implementations draw the hills without rounded rectangles", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.addInitScript(() => Reflect.deleteProperty(CanvasRenderingContext2D.prototype, "roundRect"));
-    await page.goto(breed);
+    await openBreed(page);
     await expect(page.locator("#race .pause")).toBeVisible();
   });
 
   test("hover cannot restart paused hills", async ({ page }) => {
-    await page.goto(breed);
+    await openBreed(page);
     const hills = page.locator("#hills");
     const canvas = hills.locator("canvas");
     await canvas.scrollIntoViewIfNeeded();
@@ -523,7 +528,7 @@ test.describe("breeding playback regressions", () => {
 
   test("a canceled touch scroll leaves the hills alone, and a tap moves them", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.goto(breed);
+    await openBreed(page);
     const hills = page.locator("#hills");
     await hills.locator("canvas").evaluate((canvas) => {
       const rect = canvas.getBoundingClientRect();
@@ -540,7 +545,7 @@ test.describe("breeding playback regressions", () => {
   });
 
   test("mouse reset restarts pet breeding without moving the mouse into the litter", async ({ page }) => {
-    await page.goto(breed);
+    await openBreed(page);
     const pets = page.locator("#pets");
     await pets.locator(".view").scrollIntoViewIfNeeded();
     await pets.getByRole("button", { name: /^Machine 3:/ }).click();
@@ -552,7 +557,7 @@ test.describe("breeding playback regressions", () => {
   });
 
   test("pausing during a pet pick completes the generation and leaves it usable", async ({ page }) => {
-    await page.goto(breed);
+    await openBreed(page);
     const pets = page.locator("#pets");
     await pets.locator(".view").scrollIntoViewIfNeeded();
     await expect(pets.getByRole("button", { name: "Pause the pets" })).toBeVisible();
@@ -566,7 +571,7 @@ test.describe("breeding playback regressions", () => {
   });
 
   test("pressing Play before first seeing the timer starts it", async ({ page }) => {
-    await page.goto(breed);
+    await openBreed(page);
     const wait = page.locator("#wait");
     await wait.getByRole("button", { name: "Play the timer" }).evaluate((button: HTMLButtonElement) => button.click());
     await wait.locator(".view").scrollIntoViewIfNeeded();
@@ -574,7 +579,7 @@ test.describe("breeding playback regressions", () => {
   });
 
   test("reduced motion restores the picture before the timer has been seen", async ({ page }) => {
-    await page.goto(breed);
+    await openBreed(page);
     const wait = page.locator("#wait");
     await expect(wait.locator(".row span")).toHaveText(["0:00", "0:00"]);
     await page.emulateMedia({ reducedMotion: "reduce" });
@@ -598,7 +603,7 @@ test.describe("breeding playback regressions", () => {
 
   test("reduced motion allows an animated race after explicitly pressing Play", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.goto(breed);
+    await openBreed(page);
     const race = page.locator("#race");
     await race.locator(".view").scrollIntoViewIfNeeded();
     await race.getByRole("button", { name: "Play the race" }).press("Enter");
@@ -609,7 +614,7 @@ test.describe("breeding playback regressions", () => {
   });
 
   test("another $100 while paused runs exactly one race", async ({ page }) => {
-    await page.goto(breed);
+    await openBreed(page);
     const race = page.locator("#race");
     await race.locator(".view").scrollIntoViewIfNeeded();
     await race.getByRole("button", { name: "Pause the race" }).press("Enter");
