@@ -158,7 +158,7 @@ describe("buildScene", () => {
     const before = descendants(table.container);
     const ids = [...scene.symbols.keys()];
     const slots = before.filter(
-      (node) => node instanceof Sprite && !node.visible,
+      (node): node is Sprite => node instanceof Sprite && !node.visible,
     );
     const prepared = new Set(textures.values());
     const seen = new Set<Texture>();
