@@ -4365,4 +4365,84 @@ describe("host integration and Desktop CLI against loopback double", () => {
       await dbl.close();
     }
   });
+
+  it("CLI rejects repeated flags such as --points valid.json --points and --points valid.json --points '' before submitting anything", async () => {
+    const w = 16;
+    const h = 16;
+    const scratch = mkdtempSync(join(tmpdir(), "pictures-cli-dup-flags-"));
+    cleanupDirs.push(scratch);
+    const inputPng = join(scratch, "in.png");
+    const fgPng = join(scratch, "fg.png");
+    const validPointsFile = join(scratch, "valid.json");
+    await sharp((await makePng(w, h, [120, 80, 40, 255])).png).toFile(inputPng);
+    await sharp((await makePng(w, h, [255, 255, 255, 255])).png).toFile(fgPng);
+    writeFileSync(
+      validPointsFile,
+      JSON.stringify({ "left-arm": { positive: [{ x: 2, y: 8 }] } }),
+    );
+
+    const dbl = await startComfyDouble({ outputSize: { width: w, height: h } });
+    try {
+      const repeatedArgvs: readonly (readonly string[])[] = [
+        [
+          "find-parts",
+          "--input",
+          inputPng,
+          "--foreground",
+          fgPng,
+          "--parts",
+          "left-arm,right-arm",
+          "--points",
+          validPointsFile,
+          "--points",
+          "--out",
+          join(scratch, "out-dup-bare"),
+          "--host",
+          dbl.origin,
+        ],
+        [
+          "find-parts",
+          "--input",
+          inputPng,
+          "--foreground",
+          fgPng,
+          "--parts",
+          "left-arm,right-arm",
+          "--out",
+          join(scratch, "out-dup-end"),
+          "--host",
+          dbl.origin,
+          "--points",
+          validPointsFile,
+          "--points",
+        ],
+        [
+          "find-parts",
+          "--input",
+          inputPng,
+          "--foreground",
+          fgPng,
+          "--parts",
+          "left-arm,right-arm",
+          "--out",
+          join(scratch, "out-dup-empty"),
+          "--host",
+          dbl.origin,
+          "--points",
+          validPointsFile,
+          "--points",
+          "",
+        ],
+      ];
+      for (const argv of repeatedArgvs) {
+        await expect(
+          runPicturesCli(argv, AbortSignal.timeout(10_000)),
+        ).rejects.toThrow(/repeated|more than once|duplicate/i);
+      }
+      expect(dbl.getUploadCount()).toBe(0);
+      expect(dbl.getPromptCount()).toBe(0);
+    } finally {
+      await dbl.close();
+    }
+  });
 });

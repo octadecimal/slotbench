@@ -297,18 +297,32 @@ async function readDecodedMask(path: string): Promise<MaskPicture> {
   return { width: info.width, height: info.height, data: out };
 }
 
+function isFlagToken(token: string): boolean {
+  return /^--|^-[a-zA-Z]/.test(token);
+}
+
 function parseFlag(args: readonly string[], name: string): string | undefined {
-  const index = args.indexOf(name);
-  if (index === -1) return undefined;
-  const value = args[index + 1];
-  if (
-    value === undefined ||
-    value.trim() === "" ||
-    /^--|^-[a-zA-Z]/.test(value)
-  ) {
-    throw new Error(`Flag "${name}" requires a non-empty value`);
+  let found: string | undefined;
+  let i = 1;
+  while (i < args.length) {
+    const token = args[i]!;
+    const next = args[i + 1];
+    if (token === name) {
+      if (found !== undefined) {
+        throw new Error(`Flag "${name}" must not be repeated`);
+      }
+      if (next === undefined || next.trim() === "" || isFlagToken(next)) {
+        throw new Error(`Flag "${name}" requires a non-empty value`);
+      }
+      found = next;
+      i += 2;
+    } else if (isFlagToken(token)) {
+      i += next !== undefined && !isFlagToken(next) ? 2 : 1;
+    } else {
+      i += 1;
+    }
   }
-  return value;
+  return found;
 }
 
 const COMMAND_FLAGS: Readonly<Record<string, readonly string[]>> = {
