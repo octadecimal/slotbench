@@ -2176,3 +2176,106 @@ it.each([
     expect(warn).not.toHaveBeenCalled();
   },
 );
+
+it.each([
+  ["lower, where a whole win fits", 480, 486, "€10.00", "€100.00", 60, 69],
+  ["lower, where a whole bet fits", 480, 486, "€100.00", "€10.00", 69, 60],
+  ["in the only, narrow place", 650, 426, "€10.00", "€100.00", 60, 62],
+] as const)(
+  "places the upright row between posts %s",
+  async (_, postEnd, top, bet, win, betWidth, winWidth) => {
+    const original = BuiltScene.parse(
+      JSON.parse(
+        await readFile(
+          join(sample, "../pocket-lines/scene/scene.json"),
+          "utf8",
+        ),
+      ),
+    );
+    const safe = { x: 0, y: 0, width: 390, height: 664 };
+    const warn = vi.fn();
+    const post = { y: 410, width: 10, height: postEnd - 410 };
+    const controls = placeControls(
+      "portrait",
+      safe,
+      { x: 20, y: 300, width: 350, height: 120 },
+      [],
+      original,
+      warn,
+      safe,
+      { bet, win },
+      [
+        { ...post, id: "left", x: 0 },
+        { ...post, id: "right", x: 380 },
+      ],
+    );
+    expect(controls.placements["balance-readout"]!.position.y - 19).toBe(top);
+    expect(controls.widths).toEqual([116, betWidth, winWidth]);
+    expect(warn).toHaveBeenCalledTimes(postEnd === 480 ? 0 : 1);
+  },
+);
+
+it("keeps the upright row clear of a side piece when the frame leaves no place", async () => {
+  const original = BuiltScene.parse(
+    JSON.parse(
+      await readFile(join(sample, "../pocket-lines/scene/scene.json"), "utf8"),
+    ),
+  );
+  const safe = { x: 0, y: 0, width: 390, height: 664 };
+  const warn = vi.fn();
+  const { placements } = placeControls(
+    "portrait",
+    safe,
+    { x: 20, y: 300, width: 350, height: 120 },
+    [{ id: "side", x: 0, y: 410, width: 20, height: 60 }],
+    original,
+    warn,
+    safe,
+    undefined,
+    [{ id: "frame", x: 0, y: 410, width: 390, height: 240 }],
+  );
+  // The row is 356px wide and stands in the middle of the free 26px to 390px.
+  expect(placements["balance-readout"]!.position).toEqual({ x: 88, y: 445 });
+  expect(warn).not.toHaveBeenCalled();
+});
+
+it("places the upright controls between the posts of a frame picture", async () => {
+  const root = await mkdtemp(join(tmpdir(), "frame-posts-"));
+  try {
+    const list = await pictures(root);
+    const frame = list.portrait.reels.frame;
+    const post = await sharp({
+      create: { width: 12, height: 60, channels: 4, background: "#683047" },
+    })
+      .png()
+      .toBuffer();
+    await sharp(
+      await sharp(join(root, frame.picture))
+        .extend({ bottom: 60, background: "#00000000" })
+        .png()
+        .toBuffer(),
+    )
+      .composite([
+        { input: post, left: 0, top: 280 },
+        { input: post, left: 548, top: 280 },
+      ])
+      .png()
+      .toFile(join(root, "posts.png"));
+    frame.picture = "posts.png";
+    frame.height += 60;
+    await writeFile(join(root, "pictures.json"), JSON.stringify(list));
+    const target = join(root, "game");
+    await makeGame(root, target);
+    const { document } = await readMadeScene(target);
+    const layout = document.layouts.portrait!;
+    const pixel = list.portrait.size.width / 390;
+    const top =
+      layout.placements["balance-readout"]!.position.y +
+      layout.safeArea.y -
+      19 * pixel;
+    expect(top).toBeGreaterThanOrEqual(frame.y + 280 + 6 * pixel - 1e-6);
+    expect(top).toBeLessThan(frame.y + 280 + 8 * pixel);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
