@@ -14,14 +14,15 @@ The JSON Schema files here are written from the Zod schemas in `src/contract`, `
 
 These cross between the two apps. Money is a string of digits in whole minor units of the session's currency. A recorded round is the exception: it crosses exactly as the math wrote it, in millionths of the wager.
 
-| Schema                                       | Sent by | Describes                                                                   |
-| -------------------------------------------- | ------- | --------------------------------------------------------------------------- |
-| [session-start](session-start.schema.json)   | Client  | Starts a session, or resumes the one it names                               |
-| [session](session.schema.json)               | Server  | The answer: the session, its balance, currency, language, rules, last round |
-| [spin-request](spin-request.schema.json)     | Client  | A bet, under a request id that is safe to send again                        |
-| [round-answer](round-answer.schema.json)     | Server  | A round that is `settled`, `pending`, `refused` (no debit) or `voided`      |
-| [recorded-round](recorded-round.schema.json) | Server  | The round inside a settled answer                                           |
-| [error](error.schema.json)                   | Server  | Why a message got no other answer                                           |
+| Schema                                           | Sent by | Describes                                                                   |
+| ------------------------------------------------ | ------- | --------------------------------------------------------------------------- |
+| [game-fingerprint](game-fingerprint.schema.json) | Server  | Which game the server will play                                             |
+| [session-start](session-start.schema.json)       | Client  | Starts a session, or resumes the one it names                               |
+| [session](session.schema.json)                   | Server  | The answer: the session, its balance, currency, language, rules, last round |
+| [spin-request](spin-request.schema.json)         | Client  | A bet, under a request id that is safe to send again                        |
+| [round-answer](round-answer.schema.json)         | Server  | A round that is `settled`, `pending`, `refused` (no debit) or `voided`      |
+| [recorded-round](recorded-round.schema.json)     | Server  | The round inside a settled answer                                           |
+| [error](error.schema.json)                       | Server  | Why a message got no other answer                                           |
 
 [math-facts](math-facts.schema.json) is what the core knows of a math package. It does not cross between the apps.
 

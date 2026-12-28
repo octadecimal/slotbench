@@ -1,0 +1,5 @@
+{
+  "document": { "fingerprint": "0123456789abcdef" },
+  "fails": { "rule": "schema", "at": "fingerprint" },
+  "why": "A SHA-256 fingerprint has 64 hexadecimal digits."
+}

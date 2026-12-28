@@ -3,22 +3,19 @@
 //   node apps/mechanaria/server/src/main.ts --data .preview/mechanaria
 //
 // README.md in this app has every option.
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import game from "mechanaria-pocket-lines/game.json" with { type: "json" };
+import { openServerGame, rehearse } from "./game-folder.ts";
 import { pausableSteps } from "./pause.ts";
 import { startServer } from "./start.ts";
-
-const packageUrl = import.meta
-  .resolve("mechanaria-pocket-lines/math/pocket-lines.tar");
 
 try {
   const { values } = parseArgs({
     options: {
       data: { type: "string" },
+      game: { type: "string" },
       host: { type: "string" },
       port: { type: "string" },
+      rounds: { type: "string" },
       "pause-after": { type: "string" },
     },
   });
@@ -39,10 +36,21 @@ try {
   if (asked !== undefined && !pauseAfter) {
     throw new Error(`--pause-after is one of ${pausableSteps.join(", ")}.`);
   }
+  if (
+    values.rounds !== undefined &&
+    (!["127.0.0.1", "::1", "localhost"].includes(values.host ?? "127.0.0.1") ||
+      process.env["NODE_ENV"] === "production")
+  )
+    throw new Error(
+      "Only a local server for trying things out can rehearse recorded rounds.",
+    );
 
+  const opened = await openServerGame(values.game);
+  const { game, math, fingerprint } = opened;
   const server = await startServer({
     game,
-    math: readFileSync(fileURLToPath(packageUrl)),
+    math: values.rounds === undefined ? math : rehearse(opened, values.rounds),
+    fingerprint,
     data,
     port,
     ...(values.host !== undefined && { host: values.host }),

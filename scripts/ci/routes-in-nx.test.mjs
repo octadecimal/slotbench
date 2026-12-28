@@ -236,7 +236,7 @@ const cases = {
     changes: { [consumerSource]: edit }, runs: [...studio, 'mechanaria', 'other_projects'],
     checks: {
       workspace: 'emotiona-studio',
-      mechanaria: 'mechanaria-client,mechanaria-play-money-operator-backend,mechanaria-round-picker-backend,mechanaria-server',
+      mechanaria: 'mechanaria-client,mechanaria-game-folder,mechanaria-play-money-operator-backend,mechanaria-round-picker-backend,mechanaria-server',
       other_projects: 'emotiona-consumer',
     },
     parts: { web: 'emotiona-studio' }, rust: false,
@@ -258,7 +258,7 @@ const cases = {
     changes: { 'libs/shared/scene/src/drawing.ts': edit },
     runs: ['mechanaria', ...scenaria, 'other_projects'],
     checks: {
-      mechanaria: 'mechanaria-client,mechanaria-engine-frontend,mechanaria-studio,mechanaria-studio-preview',
+      mechanaria: 'mechanaria-client,mechanaria-engine-frontend,mechanaria-game-folder,mechanaria-server,mechanaria-studio,mechanaria-studio-preview',
       scenaria: 'scenaria,scenaria-libs',
       other_projects: 'shared-motion,shared-pictures,shared-scene',
     },

@@ -4,8 +4,6 @@ import { z } from "zod";
 /** The storage of a tab. */
 export type Memory = Pick<Storage, "getItem" | "setItem">;
 
-const key = "mechanaria";
-
 const keptSchema = z.object({
   sessionId: spinRequestSchema.shape.sessionId.optional(),
   /** A spin that has no answer yet. */
@@ -21,7 +19,9 @@ export type Asked = NonNullable<Kept["asked"]>;
 export function createMemory(
   storage: () => Memory,
   report: (failure: unknown) => void,
+  identity?: string,
 ) {
+  const key = identity === undefined ? "mechanaria" : `mechanaria:${identity}`;
   let kept: Kept | undefined;
   const load = (): Kept => {
     try {

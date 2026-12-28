@@ -10,6 +10,24 @@ const studio = [
   ["apps/mechanaria/studio", "studio", "frontend", ""],
 ] as const;
 
+it("gives the game folder reader a shared side and Node settings", () => {
+  const reader = libraryIn("libs/mechanaria/engine/game-folder");
+  expect(reader.name).toBe("mechanaria-game-folder");
+  expect(tagsOf(reader)).toEqual([
+    "product:mechanaria",
+    "type:folder",
+    "side:shared",
+  ]);
+  expect(libraryFiles(reader)["tsconfig.src.json"]).toContain(
+    "tsconfig/backend.json",
+  );
+  expect(
+    Object.entries(mayImport)
+      .filter(([, allowed]) => allowed.includes("type:folder"))
+      .map(([type]) => type),
+  ).toEqual(["app", "studio"]);
+});
+
 function libraryIn(folder: string) {
   const library = libraryAt(folder);
   if (!library) throw new Error(`No library belongs in ${folder}`);

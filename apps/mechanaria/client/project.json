@@ -54,12 +54,30 @@
       "options": {
         "cwd": "{projectRoot}"
       },
+      "dependsOn": ["^build", "check-default-build"]
+    },
+    "check-default-build": {
+      "command": "node build-game.mjs --check-default",
+      "cache": false,
+      "dependsOn": ["^build"],
+      "options": {
+        "cwd": "{projectRoot}"
+      }
+    },
+    "build-game": {
+      "command": "node build-game.mjs",
+      "cache": false,
+      "outputs": [],
+      "options": {
+        "cwd": "{projectRoot}"
+      },
       "dependsOn": ["^build"]
     },
     "dev": {
       "command": "vite",
       "cache": false,
       "continuous": true,
+      "dependsOn": ["^build"],
       "options": {
         "cwd": "{projectRoot}"
       }

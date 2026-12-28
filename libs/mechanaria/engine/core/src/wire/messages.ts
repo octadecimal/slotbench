@@ -8,6 +8,11 @@ const sessionId = z.string().regex(/^[A-Za-z0-9_-]{22,128}$/);
 /** The client makes a new one for each spin. A repeat is answered with the same round. */
 const requestId = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/);
 
+export const gameFingerprintSchema = z
+  .strictObject({ fingerprint: z.string().regex(/^[0-9a-f]{64}$/) })
+  .meta({ title: "Game fingerprint" });
+export type GameFingerprint = z.infer<typeof gameFingerprintSchema>;
+
 export const sessionStartSchema = z
   .strictObject({
     sessionId: sessionId
@@ -76,6 +81,7 @@ export const errorCodes = [
   "unknown-session",
   "bet-not-allowed",
   "round-open",
+  "different-game",
   "unavailable",
 ] as const;
 
@@ -84,7 +90,7 @@ export const wireErrorSchema = z
     error: z
       .enum(errorCodes)
       .describe(
-        "`bad-request`: the message does not fit its schema. `unknown-session`: start a new one. `bet-not-allowed`: the bet is not one of the levels. `round-open`: another round of the session is not closed. `unavailable`: try again later.",
+        "`bad-request`: the message does not fit its schema. `unknown-session`: start a new one. `bet-not-allowed`: the bet is not one of the levels. `round-open`: another round of the session is not closed. `different-game`: the page is for another game. `unavailable`: try again later.",
       ),
     message: z.string().min(1).describe("For a log, not for the player."),
   })

@@ -1,5 +1,6 @@
 // The demo scene with a spin button and both bet buttons, which only say what they hear.
 import { startSystems } from "../../src/start-systems.ts";
+import { pocketLines } from "./pocket-lines.ts";
 
 declare global {
   interface Window {
@@ -18,7 +19,10 @@ type ButtonName = keyof typeof elements;
 
 const heard: string[] = [];
 window.heard = heard;
-const { input, stage } = await startSystems(document);
+const { input, stage } = await startSystems(
+  document,
+  await pocketLines(document),
+);
 input.running.listen((event) => heard.push(event));
 const watch = (name: ButtonName) => {
   const button = input.system.watch(
