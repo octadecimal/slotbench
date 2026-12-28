@@ -6,6 +6,7 @@ import { paths, watch } from "./support.ts";
 const SUCCESS = "Thanks. You’re on the list.";
 const INVALID = "Enter a valid email address.";
 const RETRY = "That didn’t go through. Please try again.";
+const AUTHOR_URL = "https://www.octadecimal.com";
 
 function storedEmails(): string[] {
   const output = localD1(["raw"], ["--sql", "SELECT email FROM signups ORDER BY email"]);
@@ -17,6 +18,46 @@ const centre = async (locator: Locator) => {
   if (!box) throw new Error("not visible");
   return box.y + box.height / 2;
 };
+
+for (const width of [320, 390]) {
+  test(`home footer fits one navigation row at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("/");
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+    const footer = page.locator("footer");
+    const navigation = footer.locator(".links");
+    const links = navigation.locator("a");
+    await expect(links).toHaveCount(6);
+    const bounds = await navigation.evaluate((nav) => {
+      const navBox = nav.getBoundingClientRect();
+      const wrapBox = nav.parentElement!.getBoundingClientRect();
+      const linkBoxes = [...nav.querySelectorAll("a")].map((link) => link.getBoundingClientRect());
+      return {
+        navLeft: navBox.left,
+        navRight: navBox.right,
+        wrapLeft: wrapBox.left,
+        wrapRight: wrapBox.right,
+        links: linkBoxes.map(({ left, right, y }) => ({ left, right, y })),
+      };
+    });
+    expect(bounds.links.every(({ y }) => Math.abs(y - bounds.links[0]!.y) < 1)).toBe(true);
+    expect(bounds.links[0]!.left).toBeGreaterThanOrEqual(bounds.navLeft);
+    expect(bounds.links.at(-1)!.right).toBeLessThanOrEqual(bounds.navRight);
+    expect(bounds.navLeft).toBeGreaterThanOrEqual(bounds.wrapLeft);
+    expect(bounds.navRight).toBeLessThanOrEqual(bounds.wrapRight);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  });
+}
+
+test("home heading and author link are correct", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Four applications. One engine. One game." })).toBeVisible();
+  const footer = page.locator("footer");
+  const author = footer.getByRole("link", { name: "Dylan Heyes" });
+  await expect(author).toHaveAttribute("href", AUTHOR_URL);
+  await expect(footer.locator(`a[href="${AUTHOR_URL}"]`)).toHaveCount(1);
+});
 
 for (const [name, formIndex] of [
   ["hero", 0],
@@ -198,7 +239,20 @@ test("old anchors, metadata, product statuses and link targets", async ({ page }
     await expect(page.locator('meta[name="robots"]')).toHaveCount(0);
     const links = await page.locator("a").evaluateAll((anchors) => anchors.map((a) => a.getAttribute("href")));
     for (const link of links) {
-      expect([...paths, ...external, "/blog", "#suite", "#access"]).toContain(link);
+      expect([...paths, ...external, AUTHOR_URL, "/blog", "#suite", "#access"]).toContain(link);
+    }
+    const targets = await page.locator("a[href]").evaluateAll((anchors) => anchors.map((anchor) => ({
+      href: anchor.getAttribute("href"),
+      target: anchor.getAttribute("target"),
+      rel: anchor.getAttribute("rel"),
+    })));
+    for (const link of targets) {
+      if (link.href?.startsWith("https://") && !link.href.startsWith("https://slotbench.com/")) {
+        expect(link.target, link.href).toBe("_blank");
+        expect(link.rel?.split(/\s+/), link.href).toContain("noopener");
+      } else {
+        expect(link.target, link.href ?? "missing href").toBeNull();
+      }
     }
     await page.locator(".signin summary").click();
     await expect(page.locator(".signin a")).toHaveCount(2);
