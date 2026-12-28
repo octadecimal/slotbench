@@ -331,10 +331,7 @@ export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: 
   // Phase 1: remove portrait/looks that target drops or that block a SelectVariant or symbol removal.
   const oldP = current.layouts.portrait;
   const newP = target.layouts.portrait;
-  if (oldP && !newP) {
-    changes.push({ target: bgId, edit: { type: 'RemovePortraitLayout' } });
-    delete unblocked.layouts.portrait;
-  } else if (oldP && newP && oldP.pictures && [...selectIds].some(id => Object.hasOwn(oldP.pictures!, id))) {
+  if (oldP && newP && oldP.pictures && [...selectIds].some(id => Object.hasOwn(oldP.pictures!, id))) {
     const kept = Object.fromEntries(Object.entries(oldP.pictures).filter(([id]) => !selectIds.has(id)));
     const nextLayout = { ...structuredClone(oldP), ...(Object.keys(kept).length ? { pictures: kept } : {}) };
     if (!Object.keys(kept).length) delete nextLayout.pictures;
@@ -350,6 +347,7 @@ export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: 
   let lastTargetIdx = -1;
   for (const oldLook of oldLooks) {
     const targetEntry = newById.get(oldLook.id);
+    const blocksPortraitRemoval = Boolean(oldP && !newP && oldLook.portraitPictures && Object.keys(oldLook.portraitPictures).length > 0);
     const blocksSelect = [...selectIds].some(id =>
       (oldLook.pictures && Object.hasOwn(oldLook.pictures, id))
       || (oldLook.portraitPictures && Object.hasOwn(oldLook.portraitPictures, id)));
@@ -364,7 +362,7 @@ export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: 
       }
       return false;
     }) ?? false;
-    if (!targetEntry || blocksSelect || blocksSymbolChange || targetEntry.index < lastTargetIdx) {
+    if (!targetEntry || blocksSelect || blocksSymbolChange || blocksPortraitRemoval || targetEntry.index < lastTargetIdx) {
       changes.push({ target: bgId, edit: { type: 'RemoveLook', lookId: oldLook.id } });
       removedLookIds.add(oldLook.id);
     } else {
@@ -374,6 +372,10 @@ export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: 
   if (removedLookIds.size && unblocked.looks) {
     unblocked.looks = unblocked.looks.filter(l => !removedLookIds.has(l.id));
     if (!unblocked.looks.length) delete unblocked.looks;
+  }
+  if (oldP && !newP) {
+    changes.push({ target: bgId, edit: { type: 'RemovePortraitLayout' } });
+    delete unblocked.layouts.portrait;
   }
 
   const reels = target.hierarchy.elements.find(element => element.kind === 'reels');
@@ -406,6 +408,19 @@ export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: 
     || unblocked.grid.rows !== target.grid.rows
     || !equal(unblocked.grid.symbols, target.grid.symbols)
     || unblocked.grid.symbolScale !== target.grid.symbolScale) {
+    if (opening.width < target.grid.columns || opening.height < target.grid.rows) {
+      if (!reels) incompatible();
+      const safeOpening = {
+        ...nextOpening,
+        width: Math.max(opening.width, nextOpening.width),
+        height: Math.max(opening.height, nextOpening.height),
+      };
+      const openEdit: Edit = grid.maskId
+        ? { type: 'SetGridOpening', opening: safeOpening }
+        : { type: 'SetReelWindows', opening: safeOpening };
+      changes.push({ target: reels.id, edit: openEdit });
+      simulate(openEdit);
+    }
     const symbolsChanged = !equal(unblocked.symbols, target.symbols);
     const gridChanged = unblocked.grid.columns !== target.grid.columns
       || unblocked.grid.rows !== target.grid.rows

@@ -71,7 +71,9 @@ export const OverlaySpec = z.strictObject({
     portraitPicture: Id.optional(),
     tint: Color.optional(),
   }).refine(l => l.picture !== undefined || l.portraitPicture !== undefined || l.tint !== undefined,
-    'Overlay look override must specify picture, portraitPicture, or tint')).optional(),
+    'Overlay look override must specify picture, portraitPicture, or tint'))
+    .refine(looks => new Set(looks.map(l => l.lookId)).size === looks.length,
+      'Overlay look overrides must not repeat a lookId').optional(),
 });
 export type OverlaySpec = z.infer<typeof OverlaySpec>;
 
@@ -163,6 +165,7 @@ export function undoGuard(edit: Edit, before?: BuiltScene): Edit {
     case 'SetSymbols': {
       const rest = { ...edit };
       delete rest.variants;
+      delete rest.clearShadows;
       return rest;
     }
     case 'SetSymbolPicture': {
@@ -365,8 +368,16 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
   const canonical = (value: unknown): unknown => value && typeof value === 'object' && !Array.isArray(value)
     ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, canonical(v)]))
     : Array.isArray(value) ? value.map(canonical) : value;
-  if (command.expected && JSON.stringify(canonical(undoGuard(command.expected, beforeScene)))
-    !== JSON.stringify(canonical(undoGuard(previous, beforeScene)))) {
+  const withoutLock = (value: Edit): Edit => {
+    if (value.type === 'SetReelWindows' && value.overlay) {
+      const ov = { ...value.overlay };
+      delete ov.lock;
+      return { ...value, overlay: ov };
+    }
+    return value;
+  };
+  if (command.expected && JSON.stringify(canonical(withoutLock(undoGuard(command.expected))))
+    !== JSON.stringify(canonical(withoutLock(undoGuard(previous, beforeScene))))) {
     throw new SceneConflict('A later change overlaps this edit');
   }
   scene.revisionId = revisionId;
@@ -460,14 +471,21 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
       const oldOverlay = beforeWindows.overlay;
       const afterOverlay = snapshotOverlay(result.data);
       if (oldOverlay) {
+        const ownLockUnchanged = command.expected?.type === 'SetReelWindows'
+          && oldOverlay.lock !== undefined
+          && command.expected.overlay?.lock === oldOverlay.lock;
         if (!afterOverlay || oldOverlay.id !== afterOverlay.id) {
           if (afterOverlay?.lock !== undefined && actor !== 'artist') throw new LockError();
-          addBlocked(oldOverlay.id, 'artwork');
-          addBlocked(oldOverlay.id, 'layout');
+          if (!ownLockUnchanged) {
+            addBlocked(oldOverlay.id, 'artwork');
+            addBlocked(oldOverlay.id, 'layout');
+          }
         } else {
           if (oldOverlay.lock !== afterOverlay.lock) {
             if (actor !== 'artist') throw new LockError();
-            if (oldOverlay.lock) addBlocked(oldOverlay.id, oldOverlay.lock === 'all' ? 'layout' : oldOverlay.lock);
+            if (oldOverlay.lock && !ownLockUnchanged) {
+              addBlocked(oldOverlay.id, oldOverlay.lock === 'all' ? 'layout' : oldOverlay.lock);
+            }
           }
           if (oldOverlay.assetId !== afterOverlay.assetId || oldOverlay.variantId !== afterOverlay.variantId
             || oldOverlay.portraitPicture !== afterOverlay.portraitPicture
@@ -488,7 +506,7 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
           for (let i = lo; i <= hi; i++) {
             const sibId = parent.children[i];
             if (sibId && sibId !== oldOverlay.id && sibId !== afterOverlay.id) {
-              addBlocked(sibId, 'layout');
+              addBlocked(sibId, 'layout', allDescendants);
             }
           }
         }
@@ -776,6 +794,10 @@ function write(scene: BuiltScene, element: Element, siblings: string[], { edit, 
       if (element.kind !== 'background') throw new SceneConflict('Expected background');
       const previous = scene.layouts.portrait;
       if (!previous) throw new SceneConflict('Scene has no portrait layout');
+      const blockingLook = scene.looks?.find(l => l.portraitPictures && Object.keys(l.portraitPictures).length > 0);
+      if (blockingLook) {
+        throw new SceneConflict(`Look ${blockingLook.id} still has portraitPictures`);
+      }
       delete scene.layouts.portrait;
       const variants = referencedVariants(scene, portraitVariantIds(previous));
       return { type: 'SetPortraitLayout', layout: previous, ...(variants.length && { variants }) };
@@ -794,6 +816,9 @@ function write(scene: BuiltScene, element: Element, siblings: string[], { edit, 
       if (edit.index !== undefined && edit.index <= looks.length) {
         looks.splice(edit.index, 0, edit.look);
       } else {
+        if (expected?.type === 'RemoveLook' && edit.index !== undefined) {
+          throw new SceneConflict('Look order changed since removal');
+        }
         looks.push(edit.look);
       }
       return { type: 'RemoveLook', lookId: edit.look.id };

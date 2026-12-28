@@ -354,7 +354,7 @@ export function validatePiecesProvenance(tx: Snapshot, projectId: string, comman
 }
 
 export function initializeFromPieces(tx: Transaction, scope: Scope, input: InitializeFromPieces,
-  promptId: string, options?: { wholeGame?: boolean }) {
+  promptId: string, options?: { wholeGame?: boolean; verifiedMaskId?: string }) {
   const project = owned(tx, scope);
   const { projectId, sceneId } = project;
   const request = piecesInitialization.parse(JSON.parse(JSON.stringify({
@@ -365,6 +365,7 @@ export function initializeFromPieces(tx: Transaction, scope: Scope, input: Initi
   if (prior) return prior.result;
   if (!options?.wholeGame) throw new WholeGameDisabled('wholeGame is disabled');
   if (hasScene(tx, project)) throw new RevisionConflict(load(tx, project));
+  validateMaskWrite(tx, projectId, sceneId, undefined, command.document.grid.maskId, options?.verifiedMaskId);
   validatePiecesProvenance(tx, projectId, command);
   const { scene, commandId, actor } = applyInitializeFromPieces({ state: 'unbuilt', projectId, sceneId },
     command, { actor: 'director', revisionId: randomUUID() });
@@ -402,14 +403,12 @@ function checked<T>(saved: BuiltScene, apply: () => T, reviewedRevision = saved.
   }
 }
 
-function validateMaskWrite(tx: Snapshot, projectId: string, sceneId: string,
+function validateMaskWrite(tx: Snapshot, projectId: string, _sceneId: string,
   previousMaskId: string | undefined, nextMaskId: string | undefined, verifiedMaskId?: string) {
   if (!nextMaskId || nextMaskId === previousMaskId) return;
   if (nextMaskId === verifiedMaskId) return;
   if (savedSplits(tx, projectId).some(s => s.input.reelMask === nextMaskId)) return;
   if (savedRepairs(tx, projectId).some(r => r.repaired.input.reelMask === nextMaskId)) return;
-  if (tx.get("SELECT 1 FROM scene_revisions WHERE scene=? AND document ->> '$.grid.maskId'=? LIMIT 1",
-    sceneId, nextMaskId)) return;
   throw new RevisionMissing();
 }
 

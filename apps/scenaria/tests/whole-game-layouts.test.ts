@@ -310,6 +310,7 @@ void test('portrait layout add/change/remove with pictures: apply, undo, redo, r
   const wg = wholeGameFixture();
   const baseWithoutPortrait = structuredClone(wg);
   delete baseWithoutPortrait.layouts.portrait;
+  for (const look of baseWithoutPortrait.looks ?? []) delete look.portraitPictures;
   const { db, store, projectId, scope, scene } = await seedSceneDb(t, baseWithoutPortrait);
   const bgId = scene.hierarchy.elements.find(e => e.kind === 'background')!.id;
   const propId = scene.hierarchy.elements.find(e => e.kind === 'prop')!.id;

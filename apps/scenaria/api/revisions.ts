@@ -84,7 +84,13 @@ export function revisionController(db: ReturnType<typeof openDatabase>,
           if ((edit.type === 'SetPortraitLayout' || edit.type === 'SetLook' || edit.type === 'SetSymbols'
             || edit.type === 'SetSymbolPicture' || edit.type === 'SetReelWindows') && edit.variants?.length) {
             const used = new Set(editVariantIds(edit));
-            if (edit.variants.some(v => !used.has(v.id))) {
+            const usedAssets = new Set(edit.variants.filter(v => used.has(v.id)).map(v => v.assetId));
+            const companions = edit.variants.filter(v => !used.has(v.id));
+            if (companions.some(v => !usedAssets.has(v.assetId) || !tx.get(
+              `SELECT 1 FROM scene_revisions sr JOIN scenes s ON s.id=sr.scene, json_each(sr.document, '$.variants') j
+               WHERE s.project_id=? AND json_extract(j.value, '$.id')=? LIMIT 1`,
+              project, v.id,
+            ))) {
               throw new BadRequestException('Every supplied variant must be referenced by the edit');
             }
             const ids = JSON.stringify(edit.variants.map(v => v.id));
