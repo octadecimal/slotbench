@@ -1001,8 +1001,8 @@
             "x": 540,
             "y": 1600
           },
-          "scaleX": 1.6,
-          "scaleY": 1.6,
+          "scaleX": 2,
+          "scaleY": 2,
           "rotation": 0,
           "visible": true,
           "opacity": 1
@@ -1053,11 +1053,11 @@
         },
         "bet-minus": {
           "position": {
-            "x": 505,
-            "y": 1276
+            "x": 471,
+            "y": 1275.6
           },
-          "scaleX": 1.9,
-          "scaleY": 1.9,
+          "scaleX": 1.85,
+          "scaleY": 1.85,
           "rotation": 0,
           "visible": true,
           "opacity": 1
@@ -1108,11 +1108,11 @@
         },
         "bet-plus": {
           "position": {
-            "x": 985,
-            "y": 1276
+            "x": 944.4,
+            "y": 1275.6
           },
-          "scaleX": 1.9,
-          "scaleY": 1.9,
+          "scaleX": 1.85,
+          "scaleY": 1.85,
           "rotation": 0,
           "visible": true,
           "opacity": 1
@@ -1163,11 +1163,11 @@
         },
         "balance-readout": {
           "position": {
-            "x": 230,
+            "x": 225,
             "y": 1260
           },
-          "scaleX": 1.4,
-          "scaleY": 1.4,
+          "scaleX": 1.3,
+          "scaleY": 1.3,
           "rotation": 0,
           "visible": true,
           "opacity": 1
@@ -1262,7 +1262,7 @@
         },
         "bet-readout": {
           "position": {
-            "x": 745,
+            "x": 708,
             "y": 1260
           },
           "scaleX": 1.3,
@@ -1520,7 +1520,7 @@
     "symbols": [
       "cherry",
       "lemon",
-      "cherry",
+      "lemon",
       "cherry",
       "lemon",
       "lemon",

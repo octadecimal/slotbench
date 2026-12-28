@@ -4,12 +4,10 @@ import { BuiltScene, drawScene, transformPoint } from "@slotbench/scene";
 import wholeGame from "@slotbench/scene/fixtures/whole-game.json" with { type: "json" };
 
 for (const layout of ["landscape", "portrait"] as const) {
-  test(`the whole game agrees with its ${layout} picture outside the reel opening`, async ({
-    page,
-  }) => {
+  test(`the whole game agrees with its ${layout} picture`, async ({ page }) => {
     const size = wholeGame.layouts[layout].size;
     await page.setViewportSize(size);
-    await page.goto("/e2e/pages/scene.html?whole-game");
+    await page.goto("/e2e/pages/scene.html?whole-game&symbols");
     await expect(page).toHaveTitle("Ready");
     const ours = await page.locator("canvas").screenshot();
     const reference = await readFile(
@@ -19,31 +17,44 @@ for (const layout of ["landscape", "portrait"] as const) {
       ),
     );
     const { sprites } = drawScene(BuiltScene.parse(wholeGame), 0, { layout });
+    const boxOf = ({
+      size: { width, height },
+      transform,
+    }: (typeof sprites)[number]) => {
+      const corners = [
+        { x: 0, y: 0 },
+        { x: width, y: 0 },
+        { x: width, y: height },
+        { x: 0, y: height },
+      ].map((point) => transformPoint(transform, point));
+      return corners;
+    };
     const edges = sprites
-      .filter(
-        ({ opacity, kind }) =>
-          opacity > 0 && kind !== "reels" && kind !== "symbolShadow",
-      )
-      .flatMap(({ size: { width, height }, transform }) => {
-        const corners = [
-          { x: 0, y: 0 },
-          { x: width, y: 0 },
-          { x: width, y: height },
-          { x: 0, y: height },
-        ].map((point) => transformPoint(transform, point));
+      .filter(({ opacity }) => opacity > 0)
+      .flatMap((sprite) => {
+        const corners = boxOf(sprite);
         return corners.map((start, i) => ({
           start,
           end: corners[(i + 1) % 4]!,
         }));
       });
-    // The 150 x 108 opening moves with the portrait reel group (-27.1, 54)
-    // and scales by 0.9 from the landscape safe area's origin (20, 10).
-    const opening =
-      layout === "landscape"
-        ? { x: 64, y: 34, width: 150, height: 108 }
-        : { x: 22.5, y: 95.6, width: 135, height: 97.2 };
+    // The reference repeats the symbol list above and below the grid (extra: true),
+    // which Mechanaria does not draw until Slice 8.
+    const extraBoxes = sprites
+      .filter(({ extra }) => extra)
+      .map((sprite) => {
+        const corners = boxOf(sprite);
+        const xs = corners.map((c) => c.x);
+        const ys = corners.map((c) => c.y);
+        return {
+          x: Math.min(...xs),
+          y: Math.min(...ys),
+          width: Math.max(...xs) - Math.min(...xs),
+          height: Math.max(...ys) - Math.min(...ys),
+        };
+      });
     const result = await page.evaluate(
-      async ({ images, opening, edges }) => {
+      async ({ images, edges, extraBoxes }) => {
         const pixels = async (image: string) => {
           const picture = new Image();
           picture.src = `data:image/png;base64,${image}`;
@@ -67,19 +78,27 @@ for (const layout of ["landscape", "portrait"] as const) {
         }
         let compared = 0;
         let edgePixels = 0;
-        let reelPixels = 0;
+        let extraPixels = 0;
         let interiorMax = 0;
+        let overLimit = 0;
+        let worst = {
+          x: 0,
+          y: 0,
+          delta: 0,
+          actual: [0, 0, 0],
+          expected: [0, 0, 0],
+        };
         let total = 0;
         for (let i = 0; i < actual.width * actual.height; i++) {
           const x = (i % actual.width) + 0.5;
           const y = Math.floor(i / actual.width) + 0.5;
           if (
-            x >= opening.x &&
-            x < opening.x + opening.width &&
-            y >= opening.y &&
-            y < opening.y + opening.height
+            extraBoxes.some(
+              (b) =>
+                x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height,
+            )
           ) {
-            reelPixels++;
+            extraPixels++;
             continue;
           }
           const nearEdge = edges.some(({ start, end }) => {
@@ -102,22 +121,44 @@ for (const layout of ["landscape", "portrait"] as const) {
           for (let color = 0; color < 3; color++) {
             const index = i * 4 + color;
             const delta = Math.abs(actual.data[index]! - expected.data[index]!);
-            if (!nearEdge) interiorMax = Math.max(interiorMax, delta);
+            if (!nearEdge) {
+              interiorMax = Math.max(interiorMax, delta);
+              if (delta > 8) overLimit++;
+              if (delta > worst.delta) {
+                worst = {
+                  x,
+                  y,
+                  delta,
+                  actual: [
+                    actual.data[i * 4]!,
+                    actual.data[i * 4 + 1]!,
+                    actual.data[i * 4 + 2]!,
+                  ],
+                  expected: [
+                    expected.data[i * 4]!,
+                    expected.data[i * 4 + 1]!,
+                    expected.data[i * 4 + 2]!,
+                  ],
+                };
+              }
+            }
             total += delta;
           }
         }
         return {
           compared,
-          reelPixels,
           edgePixels,
+          extraPixels,
           interiorMax,
+          overLimit,
+          worst,
           mean: total / (compared * 3),
         };
       },
       {
         images: [ours.toString("base64"), reference.toString("base64")],
-        opening,
         edges,
+        extraBoxes,
       },
     );
     expect(result.compared - result.edgePixels).toBeGreaterThan(40_000);

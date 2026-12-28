@@ -194,7 +194,7 @@ test("the game at rest matches each opening, and a held press checks its release
     }
 
     expect(await read(page, "chosen.bet")).toBe("100");
-    await page.mouse.move(304.3, 299.1);
+    await page.mouse.move(294.8, 299.0);
     await page.mouse.down();
     await page.setViewportSize(wide);
     await picture(page);
@@ -206,9 +206,9 @@ test("the game at rest matches each opening, and a held press checks its release
     await picture(page);
     await page.mouse.click(197.75, 192.5);
     expect(await read(page, "chosen.bet")).toBe("200");
-    await page.mouse.click(304.3, 299.1);
+    await page.mouse.click(294.8, 299.0);
     await expect.poll(() => read(page, "chosen.bet")).toBe("500");
-    await page.mouse.move(304.3, 299.1);
+    await page.mouse.move(294.8, 299.0);
     await page.mouse.down();
     await page.setViewportSize(wide);
     await picture(page);

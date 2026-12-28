@@ -126,8 +126,8 @@ test("Pocket Lines plays at its upright button positions, even when the backdrop
   const player = playOn(page);
   let rounds = 0;
   for (const [height, spin, betPlus] of [
-    [450, [200, 375], [304.3, 299.1]],
-    [401, [200, 334.2], [292.9, 266.5]],
+    [450, [200, 375], [294.8, 299.0]],
+    [401, [200, 334.2], [284.5, 266.4]],
   ] as const) {
     await page.setViewportSize({ width: 400, height });
     if (rounds === 0) await player.open();

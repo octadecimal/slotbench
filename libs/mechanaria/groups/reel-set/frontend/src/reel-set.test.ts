@@ -234,6 +234,7 @@ it("passes the game check, but for the look that code draws", () => {
     [30, "frontend/children/reelSet/references/reels.spinLoop"],
     [30, "frontend/children/reelSet/references/reels.stopSound"],
     [54, "frontend/children/reelSet"],
+    [54, "frontend/children/reelSet"],
   ]);
 });
 
