@@ -67,13 +67,19 @@ export function revisionController(db: ReturnType<typeof openDatabase>,
       // scope rechecks the session in the protected transaction.
       db.read(tx => requireAccount(tx, req));
       const { command, confirmation } = respond(() => manual.parse(req.body));
-      const verifiedMaskId = wholeGame && artworkRoot && command.edit.type === 'SetReelWindows' && command.edit.maskId
-        ? await verifySolidGrayMask(db, artworkRoot, project, command.edit.maskId)
-        : undefined;
+      function commandOwner(tx: Snapshot) {
+        const owner = scope(tx, req, project);
+        if (!ownedProject(tx, owner.ownerId, project)) throw new RevisionMissing();
+        return owner;
+      }
+      let verifiedMaskId: string | undefined;
+      if (wholeGame && artworkRoot && command.edit.type === 'SetReelWindows' && command.edit.maskId) {
+        respond(() => db.read(commandOwner));
+        verifiedMaskId = await verifySolidGrayMask(db, artworkRoot, project, command.edit.maskId);
+      }
       return respond(() => {
         return db.write(tx => {
-          const owner = scope(tx, req, project);
-          if (!ownedProject(tx, owner.ownerId, project)) throw new RevisionMissing();
+          const owner = commandOwner(tx);
           // Only Apply may introduce pending artwork into the scene. Later
           // manual switches reference a variant already registered by ID.
           const { edit } = command;
