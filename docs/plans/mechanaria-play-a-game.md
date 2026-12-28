@@ -32,7 +32,7 @@ A trial made finished pictures for more than ten games. They move only in demo p
 - **One math for all of these games.** Its symbols have plain ids, and each game says which picture stands for which. A game of its own math can come later.
 - **The upright version keeps the three rows** of the math.
 - **Plain buttons first,** the ones that Pocket Lines has. Displays in the game's own style come [later](#later).
-- **The first game** is the one of the trial's two leading games whose pieces are cleaner after the trial has mended the edges of its reels. The coordinator names it before Slice 4 starts.
+- **The first game is chosen** (Dec 28, 2026), of the trial's two leading ones. Its reels are evenly spaced, and its figure is the only one that also exists in movable parts, for later. The brief of Slice 4 names it.
 - **The special moment of the math is a short change of look,** and not free spins. Mechanaria cannot play free spins yet.
 
 ## Design
@@ -53,8 +53,11 @@ A folder holds everything about one game, in the form that Pocket Lines has: `ga
 - **A command reads the list and writes a game's folder:** the scene, copies of the pictures, the manifest, `game.json` with the buttons and readouts wired, and the math. It writes only into an empty folder or one that it made itself. It refuses a folder inside a Git repository, except for the sample game's own, so a private picture cannot be committed by accident. For this it follows links to the real place and looks for `.git` in every folder above it, as a folder or as a file, because worktrees have a file.
 - **From back to front:** background, the pieces that stand behind the frame, the empty reels, the symbols, the frame's shadow on them as the scene's overlay, the frame with its painted dividers, the pieces in front of it, the logo, the pose for a win, and the buttons and readouts.
 - **The frame covers the edge of the symbols.** The scene has one mask for both layouts. It is about 3 pixels larger than the opening in each of them, and the frame's own painted edge in front makes the visible cut. The rules and the four measures are those of [Where the symbols end](scenaria-whole-game.md#where-the-symbols-end).
-- **An upright board needs the proportions of the landscape one,** because both layouts share one grid and a symbol is never stretched. The trial's upright boards are made for four or five rows. With three rows, parts of further symbols would show above and below. So the width of the opening must fit within 2 pixels at each side. In height, 5% of a row is allowed, because the reels go on above and below and each symbol has a margin of its own. No part of a further symbol may show at rest. Otherwise the command names the difference. The trial paints a lower upright board for the chosen game. If that fails, the landscape frame stands in the upright picture, smaller.
-- **The buttons and readouts** are Pocket Lines' own plain pictures. In landscape they stand in one row under the reels, and in upright in two rows under the board, inside the safe area. The list can move them.
+- **An upright board needs the proportions of the landscape one,** because both layouts share one grid and a symbol is never stretched. The trial's upright boards are made for four or five rows, and three repaints for three rows failed. So the first game uses its landscape frame in upright too, scaled, on the upright background without its board. A wide frame may reach past the picture at the sides, so that the symbols become larger. The opening stays inside. It is found once, on the landscape frame, and scaled with it: on the small frame the finder missed a thin divider. For a board that is painted for upright, parts of further symbols could show above and below. So the width of the opening must fit within 2 pixels at each side. In height, 5% of a row is allowed, because the reels go on above and below and each symbol has a margin of its own. No part of a further symbol may show at rest. Otherwise the command names the difference.
+- **The columns are fitted to the painted strips** and not to the opening. Dividers have a width, so the even grid is a little wider than the opening and reaches under the frame. Each column's center is at most 2 pixels from the center of its strip.
+- **A symbol fills 90% of its strip's width or 84% of its row's height,** whichever comes first, with its own proportions. The list can make one larger or smaller. Taller ones touched each other in the trial.
+- **Shadows keep the pieces on the ground.** A piece and the pose for a win can each bring a shadow picture. The command draws a soft one under each symbol.
+- **The buttons and readouts** are Pocket Lines' own plain pictures. In landscape they stand in one row under the reels, and in upright in two rows under the board, inside the safe area. Places for them in the list can come later.
 - **On a win** the figure changes to its cheering pose if the list has one, and back. **On `feature`** the scene goes to its second look and back at the end of the round. The second look is another background if the list names one, or else a tint.
 
 ## What can start together
@@ -119,7 +122,7 @@ A folder holds everything about one game, in the form that Pocket Lines has: `ga
 - **Status:** authorized on Dec 28, 2026
 - **Merge:** on green
 - **Depends on:** Slice 3, shared-scene-format/8
-- **Gates:** the trial has the chosen game's pictures ready, with mended reel edges, an upright board for three rows and the list; the coordinator has named the game
+- **Gates:** the trial has the chosen game's pictures ready, with mended reel edges, both layouts and the list, and their checksums; someone who did not write the trial's rule has marked the inner edge of the frame
 - **Touches:** `apps/mechanaria/**`, `libs/mechanaria/games/sample-six/**`, `docs/plans/mechanaria-play-a-game.md`
 
 **Outcome** The owner plays one of the trial's games with play money, on a computer and on a phone. **Changes for members** None in the repository but mended faults, and what this plan learned.
@@ -130,7 +133,7 @@ A folder holds everything about one game, in the form that Pocket Lines has: `ga
 - **A second of the trial's games** is made with the command alone, as proof that one command is enough, if its pictures and list are ready by then. If it needs a hand, the report says where. If they are not ready, this stays open in the report and does not hold the pull request.
 - **The pull request merges on green, and the owner plays from the preview** when it suits them: it starts on their phone, can be played with a thumb and runs smoothly. What they find becomes a small pull request of its own.
 
-**Verify** Fifty rounds in a row in the browser, with every picture loaded and no error. A win, a loss and a `feature`, each in landscape and upright, and a turn of the screen in a spin. At ten moments of a spin and at rest, the four measures hold, against an inner edge that someone marked by hand on the frame's picture first. Reloading in the middle of a round ends it with the same result. Captures at 390 pixels wide go to the coordinator, who judges whether dark symbols stand out from their reels. The report says how large the pictures are together and how long the first start takes.
+**Verify** Fifty rounds in a row in the browser, with every picture loaded and no error. A win, a loss and a `feature`, each in landscape and upright, and a turn of the screen in a spin. At ten moments of a spin and at rest, the four measures hold, against the marked inner edge. Reloading in the middle of a round ends it with the same result. Captures at 390 pixels wide go to the coordinator, who judges whether dark symbols stand out from their reels. The report says how large the pictures are together and how long the first start takes.
 
 ## Later
 
