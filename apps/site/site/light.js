@@ -1,6 +1,8 @@
-// Lights a scene made of flat pieces with one lamp. Every piece stands on the ground at its own depth and carries a map of its
-// rounded shape, so the lamp can light its near side, leave its far side dark, and throw its shadow over the ground, the frame
-// and the reels. Lengths are the picture's own pixels: x to the right, y up from the ground, z away from the viewer.
+// Lights a scene made of flat painted pieces with one lamp. Every piece stands on the ground at its own depth and carries a map of
+// its outline, so its shadow is its own shape: dark and sharp at the feet, softer and fainter further away. The paint stays as it
+// was painted. A piece only gets warmer near the lamp and darker far from it, all over at once. A map of its rounded shape can
+// add relief, in the amount each scene asks for. Lengths are the picture's own pixels: x to the right, y up from the ground, z
+// away from the viewer.
 
 // Empty space around each shape map, and the distance from the outline that its darkest and lightest values stand for.
 const PAD = 40;
@@ -15,24 +17,23 @@ const casters = [...Array(CASTERS).keys()];
 /** @typedef {[number, number, number]} Triple */
 /** @typedef {[number, number, number, number]} Quad */
 /**
- * x, y, width and height place the piece. `scale` is their size against the shape map. `foot` is where it stands, as a share of its width, and `base` as a share of its height.
- * `thick` is how far it bulges. A `wall` spans its whole width. `glow` lights painted flames and `within` lights it from inside.
- * @typedef {{ file: string, x: number, y: number, w: number, h: number, foot?: number, base?: number, thick?: number, wall?: boolean, scale?: number,
- *   sheen?: number, glow?: number, within?: number, paint?: number, lit?: number }} Piece
+ * x, y, width and height place the piece. `foot` is where it stands, as a share of its width, and `base` as a share of its height.
+ * A `wall` spans its whole width. `relief` is how much its rounded shape shows, from 0 to 1. `glow` lights painted flames.
+ * @typedef {{ file: string, x: number, y: number, w: number, h: number, foot?: number, base?: number, wall?: boolean, relief?: number, glow?: number }} Piece
  */
 /**
+ * `size` is the whole painting and `view` the part of it to show. `reach` is how far the lamp shines, `warm` its color and `lift`
+ * how much higher it hangs for the shadows, which keeps them from stretching forever. `night` is what the dark leaves of the paint.
  * @typedef {{
- *   size: [number, number], plate?: string, pieces: Piece[], lamp: { file: string, w: number, h: number, flame: number, within?: number },
- *   reels?: { box: Quad, backing: string, symbols: string[], strips: number[][], size: number, fill: number, glow: number },
- *   ground: number, slant: number, horizon: number, reach: number, power: number, disc: Quad, pale: number, core: number,
- *   flakes: number, warm: Triple, sky: Triple, bounce: Triple, dusk: Triple, moon: Triple, moonFrom: Triple }} Scene
+ *   size: [number, number], view?: Quad, plate: string, pieces: Piece[], lamp: { file: string, w: number, h: number, flame: number, within?: number },
+ *   reels: { box: Quad, backing: string, symbols: string[], strips: number[][], size: number, fill: number, glow: number },
+ *   ground: number, slant: number, horizon: number, reach: number, lift: number, warm: Triple, night: Triple, disc: Quad, pale: number, flakes: number }} Scene
  */
-/** @typedef {{ lamp: Triple, night: number, power: number, spin: number[], swing: number, paint: number }} Moment */
+/** @typedef {{ lamp: Triple, night: number, power: number, spin: number[], swing: number, relief: number }} Moment */
 
 const VERTEX = `#version 300 es
 in vec2 at;
-uniform vec4 box;
-uniform vec2 view;
+uniform vec4 box, view;
 uniform float swing;
 out vec2 uv;
 out vec2 px;
@@ -42,7 +43,8 @@ void main() {
   vec2 handle = vec2(.5, .08), p = (at - handle) * box.zw;
   float c = cos(swing), s = sin(swing);
   px = box.xy + handle * box.zw + vec2(c * p.x - s * p.y, s * p.x + c * p.y);
-  gl_Position = vec4(px.x / view.x * 2. - 1., 1. - px.y / view.y * 2., 0, 1);
+  vec2 seen = (px - view.xy) / view.zw;
+  gl_Position = vec4(seen.x * 2. - 1., 1. - seen.y * 2., 0, 1);
 }`;
 
 const SHARED = `#version 300 es
@@ -50,45 +52,58 @@ precision highp float;
 in vec2 uv;
 in vec2 px;
 out vec4 color;
-uniform float night, power, reach, ground, slant, core, pale;
-uniform vec3 lamp, warm, sky, bounce, moon, moonFrom;
+uniform float night, power, reach, ground, slant, lift, pale;
+uniform vec3 lamp, warm, dark;
 uniform int count;
 uniform sampler2D ${casters.map((i) => `shape${i}`).join(', ')};
 uniform vec4 stand[${CASTERS}], size[${CASTERS}];
 const vec3 GREY = vec3(.3, .6, .1);
 vec3 linear(vec3 c) { return pow(c, vec3(2.2)); }
-// The grain keeps dark slopes of light from showing steps.
-vec3 shown(vec3 c) { return pow(1. - exp(-c * 1.35), vec3(1. / 2.2)) + (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - .5) / 160.; }
+// Paint keeps its own colors, and only the brightest light is held back. The grain keeps dark slopes from showing steps.
+vec3 shown(vec3 c) {
+  c = mix(c, .7 + .3 * (1. - exp((.7 - c) / .3)), step(.7, c));
+  return pow(c, vec3(1. / 2.2)) + (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - .5) / 160.;
+}
 vec3 faded(vec3 c, float amount) { return mix(c, vec3(dot(c, GREY)), amount); }
-vec3 lampOn(vec3 paint) { return faded(paint, .4) * warm; }
 float fall(float d) { return 1. / (1. + pow(d / reach, 2.) * (1. + d / reach * .35)); }
-// Light wraps a little past the edge, as it does on anything round.
-float facing(float n) { return max(n, 0.) * .9 + .1 * smoothstep(-.35, .5, n); }
+// How the lamp falls on a rounded shape. It wraps a little past the edge.
+float facing(float n) { return max(n, 0.) * 1.25 + .12 * smoothstep(-.35, .5, n); }
 // How much a painted color looks like a flame.
 float flame(vec3 c) {
   float yellow = smoothstep(.5, .85, c.r) * smoothstep(.12, .4, c.r - c.b) * smoothstep(.45, .8, c.g);
-  float white = smoothstep(.9, .97, c.r) * smoothstep(.85, .95, c.g) * smoothstep(0., .06, c.r - c.b);
-  return max(yellow, core * white);
+  float white = smoothstep(.9, .97, c.r) * smoothstep(.85, .95, c.g) * smoothstep(.03, .1, c.r - c.b);
+  return max(yellow, white);
 }
-// How much of the lamp reaches p past one piece. The piece is turned to face the lamp, so its shadow is its own outline.
+// How far inside an outline a point is. Near the ground every piece is as wide as it is just above, so it touches the ground all along.
+float inside(sampler2D shape, vec4 sizes, vec2 at) {
+  float up = sizes.w > .5 ? at.y : max(at.y, sizes.y * .06);
+  vec2 m = (vec2(at.x, sizes.y - up) + ${PAD}.) / (sizes.xy + ${PAD * 2}.);
+  if (m.x < 0. || m.y < 0. || m.x > 1. || m.y > 1.) return -${RANGE}.;
+  return (texture(shape, vec2(m.x, m.y + 1.) * .5).r * 2. - 1.) * ${RANGE}.;
+}
+// How much of the lamp gets from 'from' to p past an upright outline that stands along 'along'. 'flame' is the size of the light, so
+// an edge blurs more the further its shadow falls. Shadows also fade with distance, at the rate 'fade'.
+float behind(sampler2D shape, vec4 stands, vec4 sizes, vec3 from, vec3 p, vec2 along, float flame, float fade) {
+  vec2 across = vec2(-along.y, along.x);
+  float t = dot(across, stands.xy - from.xz) / dot(across, p.xz - from.xz);
+  if (!(t > 0. && t < sizes.z)) return 1.;
+  vec3 q = mix(from, p, t);
+  if (q.y < 0.) return 1.;
+  float edge = inside(shape, sizes, vec2(dot(q.xz - stands.xy, along) + stands.z, q.y));
+  float far = length(p - q), blur = 1. + far * flame / max(distance(from, q), 60.);
+  return 1. - smoothstep(-blur, blur, edge) * stands.w * exp(-far / fade);
+}
+// How much of the lamp reaches p past one piece. A piece stands square to the viewer, so its shadow starts exactly at its feet. With
+// the lamp beside it that shadow would shrink to a line, so the piece is turned a little, one way or the other, and the two blend.
 float past(sampler2D shape, vec4 stands, vec4 sizes, vec3 p) {
-  bool wall = sizes.w < 0.;
-  float scale = abs(sizes.w), pad = scale * ${PAD}.;
-  vec2 away = wall ? vec2(0, stands.y > lamp.z ? 1. : -1.) : stands.xy - lamp.xz;
-  float d = wall ? abs(stands.y - lamp.z) : max(length(away), 1.);
-  if (!wall) away /= d;
-  float whole = dot(p.xz - lamp.xz, away);
-  if (whole < d + sizes.z) return 1.;
-  vec3 q = mix(lamp, p, d / whole);
-  vec2 side = vec2(away.y, -away.x);
-  float across = wall ? q.x - stands.x : dot(q.xz - stands.xy, side) * (side.x < 0. ? -1. : 1.);
-  vec2 m = (vec2(across + stands.z, sizes.y - q.y) + pad) / (sizes.xy + pad * 2.);
-  if (m.x < 0. || m.y < 0. || m.x > 1. || m.y > 1.) return 1.;
-  float outline = (texture(shape, vec2(m.x, m.y + 1.) * .5).r * 2. - 1.) * ${RANGE}. * scale;
-  // Shadows soften and fade with distance.
-  float far = length(p - q), blur = 1.2 + far * .034;
-  float strength = stands.w * exp(-far / 900.) * (wall ? 1. : smoothstep(2., 45., d));
-  return 1. - smoothstep(-blur, blur, outline) * strength;
+  if (sizes.w > .5) return behind(shape, stands, sizes, lamp, p, vec2(1, 0), 10., 900.);
+  vec3 from = lamp + vec3(0, lift, 0);
+  vec2 away = stands.xy - lamp.xz;
+  float angle = atan(away.y * (away.x < 0. ? -1. : 1.), max(abs(away.x), .001));
+  float one = min(0., angle - .75), other = max(0., angle + .75);
+  float a = behind(shape, stands, sizes, from, p, vec2(cos(one), sin(one)), 13., 700.);
+  float b = behind(shape, stands, sizes, from, p, vec2(cos(other), sin(other)), 13., 700.);
+  return mix(1., mix(b, a, smoothstep(-.3, .3, angle)), smoothstep(2., 45., length(away)));
 }
 float open(vec3 p, int self) {
   float o = 1.;
@@ -100,82 +115,84 @@ ${casters.map((i) => `  if (count > ${i} && self != ${i}) o *= past(shape${i}, s
 const GROUND = `${SHARED}
 uniform sampler2D art;
 uniform float horizon;
-uniform vec3 dusk;
 uniform vec4 disc;
-uniform vec2 view;
-float grey(vec2 p) { return dot(texture(art, p).rgb, GREY); }
+// The dark right under a piece: a thin line where it touches the ground, and a soft spot around it.
+float touch(sampler2D shape, vec4 stands, vec4 sizes, vec3 p) {
+  if (sizes.w > .5) return 1.;
+  float back = p.z - stands.y, line = smoothstep(-5., 4., inside(shape, sizes, vec2(p.x - stands.x + stands.z, 0)));
+  vec2 o = vec2(p.x - stands.x - sizes.x * .5 + stands.z, back) / vec2(sizes.x * .46, sizes.x * .4);
+  return (1. - .8 * line * exp(-back * back / (back > 0. ? 900. : 160.))) * (1. - .45 * exp(-dot(o, o) * 2.2));
+}
 void main() {
   vec3 day = texture(art, uv).rgb;
-  // Slopes on the ground come from the painting: a brighter patch faces up more. Faint ones are only noise.
-  vec2 e = 1.5 / view;
-  vec2 slope = vec2(grey(uv + vec2(e.x, 0)) - grey(uv - vec2(e.x, 0)), grey(uv + vec2(0, e.y)) - grey(uv - vec2(0, e.y)));
-  slope *= smoothstep(.012, .06, length(slope)) * 5.;
   float land = smoothstep(horizon - 6., horizon + 26., px.y);
-  vec3 p = vec3(px.x, 0, (ground - px.y) / slant), to = lamp - p;
-  float d = length(to), n = dot(normalize(vec3(-slope.x, 1., slope.y)), to / d);
-  float lit = (max(n, 0.) * .82 + .18 * smoothstep(-.2, .6, n)) * fall(d) * open(p, -1) * land;
-  // Whatever is painted at the back stands up, so the lamp only grazes it.
-  lit += (1. - land) * .05 * fall(distance(lamp, vec3(px.x, max(horizon - px.y, 0.), (ground - horizon) / slant)));
-  // The dark spot right under each piece.
+  vec3 p = vec3(px.x, 0, (ground - px.y) / slant);
+  // A shadow takes away some of the moonlight too, so it still shows where the lamp is weak.
+  float near = fall(distance(lamp, p)) * land, clear = open(p, -1), light = near * clear;
+  float shade = (1. - clear) * power * min(1., near * 2.2) * .68;
+  // Whatever is painted at the back is far away, so the lamp only grazes it.
+  light += (1. - land) * .06 * fall(distance(lamp, vec3(px.x, max(horizon - px.y, 0.), (ground - horizon) / slant)));
   float close = 1.;
-  for (int i = 0; i < count; i++) {
-    if (size[i].w < 0.) continue;
-    vec2 o = (p.xz - stand[i].xy - vec2(size[i].x * .5 - stand[i].z, 0)) / vec2(size[i].x * .46, size[i].x * .5);
-    close *= 1. - .55 * exp(-dot(o, o) * 2.2);
-  }
+${casters.map((i) => `  if (count > ${i}) close *= touch(shape${i}, stand[${i}], size[${i}], p);`).join('\n')}
   // The painted sun turns into a moon.
   float m = distance(px, disc.xy) / disc.z;
-  vec3 paint = linear(day), c = faded(paint, mix(max(pale, exp(-m * .35)), .35, land)) * dusk * mix(1., close, land);
-  c += lampOn(paint) * lit * power * mix(1., close, .6) + vec3(.55, .72, 1.) * disc.w * (smoothstep(1.03, .97, m) * .6 + .13 * exp(-m * .7));
+  vec3 paint = linear(day), c = faded(paint, mix(max(pale, exp(-m * .35)), 0., land)) * dark * mix(1., close, land) * (1. - shade);
+  c += paint * warm * light * power * mix(1., close, .85);
+  c += vec3(.55, .72, 1.) * disc.w * (smoothstep(1.03, .97, m) * .7 + .1 * exp(-m * .7));
   color = vec4(mix(day * mix(1., mix(close, 1., .7), land), shown(c), night), 1);
 }`;
 
 const PIECE = `${SHARED}
 uniform sampler2D art, map;
 uniform vec4 box;
-uniform float foot, upright, thick, sheen, glow, within, paint, lit, pad;
+uniform float foot, upright, glow, within, relief, level;
 uniform int self;
 void main() {
   vec4 day = texture(art, uv);
   if (day.a < .004) discard;
-  vec2 m = (uv * box.zw + pad) / (box.zw + pad * 2.) * .5;
-  vec2 slope = vec2(texture(map, m).r, texture(map, m + vec2(.5, 0)).r) * 2. - 1.;
-  vec3 n = normalize(vec3(slope, -sqrt(max(.02, 1. - dot(slope, slope)))));
-  vec3 p = vec3(px.x, upright - px.y, foot - texture(map, m + .5).r * thick), to = lamp - p;
-  float d = length(to);
-  to /= d;
-  // Without its paint a piece is plain clay.
-  vec3 a = mix(vec3(.4, .38, .36), linear(day.rgb), paint);
-  float light = facing(dot(n, to)) * fall(d) * open(p, self) * power;
-  vec3 c = faded(a, .25) * (mix(bounce, sky, n.y * .5 + .5) + moon * max(dot(n, moonFrom), 0.)) + lampOn(a) * light;
-  c += warm * sheen * pow(max(dot(n, normalize(to + vec3(0, .15, -1.))), 0.), 24.) * light * .5;
-  c += a * (vec3(1.6, 1.25, .8) * flame(day.rgb) * glow * paint + warm * within);
-  color = vec4(mix(day.rgb, shown(c), night * lit), 1) * day.a;
+  vec3 p = vec3(px.x, upright - px.y, foot), a = linear(day.rgb);
+  float light = level;
+  if (relief > 0.) {
+    vec2 m = (uv * box.zw + ${PAD}.) / (box.zw + ${PAD * 2}.) * .5;
+    vec2 slope = vec2(texture(map, m).r, texture(map, m + vec2(.5, 0)).r) * 2. - 1.;
+    vec3 to = lamp - p;
+    light = mix(level, facing(dot(normalize(vec3(slope, -sqrt(max(.02, 1. - dot(slope, slope))))), to / max(length(to), .001))) * fall(length(to)), relief);
+  }
+  vec3 c = a * (dark + warm * (light * open(p, self) * power + within) + vec3(1.6, 1.25, .8) * flame(day.rgb) * glow);
+  color = vec4(mix(day.rgb, shown(c), night), 1) * day.a;
 }`;
 
 const REELS = `${SHARED}
 uniform sampler2D art, paint, slopes;
 uniform vec4 box;
-uniform float foot, upright, glow;
+uniform float foot, upright, glow, relief;
 void main() {
-  vec3 day = texture(art, uv).rgb, back = linear(day), p = vec3(px.x, upright - px.y, foot), to = lamp - p;
-  float d = length(to);
+  vec3 day = texture(art, uv).rgb, p = vec3(px.x, upright - px.y, foot), to = lamp - p;
+  float d = max(length(to), .001);
   to /= d;
   // Symbols float just in front of the reel, so their shadows slide away from the lamp.
   vec2 slide = to.xy / max(-to.z, .25) * 9.;
-  float shade = texture(paint, uv + vec2(slide.x, -slide.y) / box.zw).a, under = texture(paint, uv - vec2(0, 5) / box.zw).a;
+  slide *= min(1., 26. / max(length(slide), 1.));
+  float shade = 0., under = texture(paint, uv - vec2(0, 5) / box.zw).a;
+  for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) {
+    vec2 near = vec2(x, y) * (1.5 + length(slide) * .16);
+    shade += texture(paint, uv + (vec2(slide.x, -slide.y) + near) / box.zw).a / 9.;
+  }
   float light = fall(d) * open(p, -1) * power;
-  vec4 symbol = texture(paint, uv), s = texture(slopes, uv);
-  vec3 c = back * sky * .9 + lampOn(back) * (max(-to.z, 0.) * .85 + .1) * light * (1. - .8 * shade);
-  day *= 1. - .55 * under * (1. - symbol.a);
+  vec3 c = linear(day) * (dark + warm * light * 1.5 * (1. - .9 * shade));
+  day *= 1. - .55 * under;
+  vec4 symbol = texture(paint, uv);
   if (symbol.a > .003) {
-    vec2 slope = s.xy / max(s.a, .01) * 2. - 1.;
-    vec3 n = normalize(vec3(slope, -sqrt(max(.03, 1. - dot(slope, slope))))), raw = symbol.rgb / symbol.a, a = linear(raw);
-    float on = facing(dot(n, to)) * light;
-    vec3 e = a * mix(bounce, sky, n.y * .5 + .5) + lampOn(a) * on;
-    e += warm * pow(max(dot(n, normalize(to + vec3(0, .1, -1.))), 0.), 30.) * on * .35;
-    e += a * vec3(1.5, 1.15, .7) * flame(raw) * glow;
-    c = mix(c, e, symbol.a);
+    vec3 raw = symbol.rgb / symbol.a;
+    float on = light, shine = 0.;
+    if (relief > 0.) {
+      vec4 s = texture(slopes, uv);
+      vec2 slope = s.xy / max(s.a, .01) * 2. - 1.;
+      vec3 n = normalize(vec3(slope, -sqrt(max(.03, 1. - dot(slope, slope)))));
+      on *= mix(1., facing(dot(n, to)) * 1.7, relief);
+      shine = pow(max(dot(n, normalize(to + vec3(0, .1, -1.))), 0.), 24.) * light * relief * .3;
+    }
+    c = mix(c, linear(raw) * (dark * (1. - .5 * relief) + warm * on + vec3(1.5, 1.15, .7) * flame(raw) * glow) + warm * shine, symbol.a);
     day = mix(day, raw, symbol.a);
   }
   color = vec4(mix(day, shown(c), night), 1);
@@ -205,14 +222,15 @@ void main() { color = vec4(warm * strong * pow(max(1. - length(uv - .5) * 2., 0.
 const FLAKE_VERTEX = `#version 300 es
 in vec4 at;
 uniform vec3 lamp;
-uniform vec2 view;
+uniform vec4 view;
 uniform float ground, slant, dots, night, reach;
 out float bright;
 void main() {
   float d = distance(at.xy, vec2(lamp.x, ground - lamp.y - lamp.z * slant)) / (reach * .55);
   bright = night * at.w * (.1 + 1.1 / (1. + d * d));
   gl_PointSize = at.z * dots;
-  gl_Position = vec4(at.x / view.x * 2. - 1., 1. - at.y / view.y * 2., 0, 1);
+  vec2 seen = (at.xy - view.xy) / view.zw;
+  gl_Position = vec4(seen.x * 2. - 1., 1. - seen.y * 2., 0, 1);
 }`;
 const FLAKE = `#version 300 es
 precision highp float;
@@ -330,15 +348,7 @@ function tools(gl) {
     return { texture: built, buffer, width, height };
   }
 
-  function plain() {
-    const built = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, built);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([120, 116, 124, 255]));
-    smooth(gl.LINEAR);
-    return built;
-  }
-
-  return { program, use, fill, texture, target, plain };
+  return { program, use, fill, texture, target };
 }
 
 /**
@@ -349,8 +359,9 @@ function tools(gl) {
 export async function light(canvas, scene) {
   const gl = canvas.getContext('webgl2', { alpha: false, antialias: false });
   if (!gl) throw new Error('This browser has no WebGL 2.');
-  const { program, use, fill, texture, target, plain } = tools(gl);
+  const { program, use, fill, texture, target } = tools(gl);
   const [width, height] = scene.size;
+  const view = scene.view ?? [0, 0, width, height];
   const { reels, ground, slant } = scene;
 
   /** Each picture is drawn once, however many pieces share it. @type {Map<string, Promise<WebGLTexture>>} */
@@ -372,12 +383,12 @@ export async function light(canvas, scene) {
   const depth = (y) => (ground - y) / slant;
 
   const [plate, lantern, backing, symbols, pieces] = await Promise.all([
-    scene.plate ? load(scene.plate, false) : plain(),
+    load(scene.plate, false),
     shaped(scene.lamp.file),
-    reels ? load(reels.backing, false) : undefined,
-    Promise.all((reels?.symbols ?? []).map(shaped)),
+    load(reels.backing, false),
+    Promise.all(reels.symbols.map(shaped)),
     Promise.all(scene.pieces.map(async (piece) => {
-      const upright = piece.y + piece.h * (piece.base ?? 0.97);
+      const upright = piece.y + piece.h * (piece.base ?? 0.96);
       return { ...piece, ...await shaped(piece.file), upright, z: depth(upright) };
     })),
   ]);
@@ -389,20 +400,20 @@ export async function light(canvas, scene) {
 
   /** What every program knows about the scene. @type {Record<string, number | readonly number[] | WebGLTexture>} */
   const fixed = {
-    view: scene.size, reach: scene.reach, ground, slant, core: scene.core, pale: scene.pale, warm: scene.warm, sky: scene.sky,
-    bounce: scene.bounce, moon: scene.moon, moonFrom: scene.moonFrom, horizon: scene.horizon, dusk: scene.dusk, disc: scene.disc, swing: 0,
+    view, reach: scene.reach, lift: scene.lift, ground, slant, pale: scene.pale, warm: scene.warm, dark: scene.night,
+    horizon: scene.horizon, disc: scene.disc, swing: 0,
     count: pieces.length,
     stand: pieces.flatMap(({ x, w, z, foot = 0.5, wall: spans }) => [x + foot * w, z, foot * w, spans ? 0.92 : 0.96]),
-    size: pieces.flatMap(({ y, w, upright, scale = 1, wall: spans }) => [w, upright - y, spans ? 6 : 2, spans ? -scale : scale]),
+    size: pieces.flatMap(({ y, w, upright, wall: spans }) => [w, upright - y, spans ? 0.99 : 0.997, spans ? 1 : 0]),
   };
   for (const i of casters) fixed[`shape${i}`] = (pieces[i] ?? pieces[0])?.map ?? plate;
 
-  const paint = reels && target(Math.round(reels.box[2] * 1.5), Math.round(reels.box[3] * 1.5));
-  const slopes = reels && target(Math.round(reels.box[2]), Math.round(reels.box[3]));
+  const paint = target(Math.round(reels.box[2] * 1.5), Math.round(reels.box[3] * 1.5));
+  const slopes = target(Math.round(reels.box[2]), Math.round(reels.box[3]));
   let turned = '';
   /** Draws the symbols flat, only when they have moved. @param {number[]} spin */
   function turn(spin) {
-    if (!reels || !paint || !slopes || !gl || turned === spin.join()) return;
+    if (!gl || turned === spin.join()) return;
     turned = spin.join();
     const [, , boxWidth, boxHeight] = reels.box;
     const cellWidth = (boxWidth - TUCK * 2) / reels.strips.length;
@@ -422,7 +433,7 @@ export async function light(canvas, scene) {
           if (!symbol) continue;
           const x = TUCK + (column + 0.5) * cellWidth - side / 2;
           const y = TUCK + (row + 0.5 + offset - whole) * cellHeight - side / 2;
-          use(programs.symbol, { art: symbol.art, map: symbol.map, side: reels.size, sloped: layer === slopes ? 1 : 0, view: [boxWidth, boxHeight], swing: 0, box: [x, boxHeight - y - side, side, side] });
+          use(programs.symbol, { art: symbol.art, map: symbol.map, side: reels.size, sloped: layer === slopes ? 1 : 0, view: [0, 0, boxWidth, boxHeight], swing: 0, box: [x, boxHeight - y - side, side, side] });
           fill();
         }
       });
@@ -445,17 +456,30 @@ export async function light(canvas, scene) {
     }
   }
 
+  /**
+   * How much of the lamp one whole piece gets: less with distance, and less with the lamp behind it.
+   * @param {Triple} lamp @param {{ x: number, w: number, h: number, z: number }} piece
+   */
+  function level([x, y, z], piece) {
+    // The nearest point in the middle half of the piece stands for all of it.
+    const across = x - Math.max(piece.x + piece.w / 4, Math.min(piece.x + piece.w * 3 / 4, x));
+    const up = y - Math.max(piece.h / 4, Math.min(piece.h * 3 / 4, y));
+    const d = Math.hypot(across, up, z - piece.z) / scene.reach;
+    const front = Math.max(0, Math.min(1, (piece.z - z + 70) / 140));
+    return (0.3 + 0.7 * front * front * (3 - 2 * front)) / (1 + d * d * (1 + d * 0.35));
+  }
+
   /** @param {Moment} moment */
-  function draw({ lamp, night, power, spin, swing, paint: painted }) {
+  function draw({ lamp, night, power, spin, swing, relief }) {
     if (!gl) return;
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     turn(spin);
     gl.viewport(0, 0, canvas.width, canvas.height);
-    const shared = { ...fixed, lamp, night, power: power * scene.power };
+    const shared = { ...fixed, lamp, night, power };
     use(programs.ground, { ...shared, art: plate, box: [0, 0, width, height] });
     fill();
-    if (reels && wall && backing && paint && slopes) {
-      use(programs.reels, { ...shared, art: backing, paint: paint.texture, slopes: slopes.texture, box: reels.box, foot: wall.z + 16, upright: wall.upright, glow: reels.glow });
+    if (wall) {
+      use(programs.reels, { ...shared, art: backing, paint: paint.texture, slopes: slopes.texture, box: reels.box, foot: wall.z + 16, upright: wall.upright, glow: reels.glow, relief });
       fill();
     }
     const [x, , z] = lamp;
@@ -463,22 +487,22 @@ export async function light(canvas, scene) {
     /** @param {number} radius @param {number} strong @param {number} tight */
     const halo = (radius, strong, tight) => {
       gl.blendFunc(gl.ONE, gl.ONE);
-      use(programs.halo, { view: scene.size, swing: 0, warm: scene.warm, box: [x - radius, y - radius, radius * 2, radius * 2], strong: strong * night * power, tight });
+      use(programs.halo, { view, swing: 0, warm: scene.warm, box: [x - radius, y - radius, radius * 2, radius * 2], strong: strong * night * power, tight });
       fill();
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     };
     const hang = () => {
       const { w, h, flame, within = 0 } = scene.lamp;
-      halo(330, 0.2, 2.6);
-      use(programs.piece, { ...shared, ...lantern, box: [x - w / 2, y - h * flame, w, h], swing, foot: z - 30, upright: ground - z * slant, thick: 10, sheen: 0, glow: 1.5 * power, within: within * power, paint: 1, lit: 1, pad: PAD, self: -1, count: 0 });
+      halo(330, 0.13, 2.6);
+      use(programs.piece, { ...shared, ...lantern, box: [x - w / 2, y - h * flame, w, h], swing, foot: z, upright: ground - z * slant, glow: 1.5 * power, within: within * power, relief: 0, level: 0.12, self: -1, count: 0 });
       fill();
-      halo(95, 0.55, 2.2);
+      halo(95, 0.4, 2.2);
     };
     let hung = false;
     for (const piece of farFirst) {
       if (!hung && piece.z < z) { hang(); hung = true; }
-      const { art, map, w, h, upright, thick = 40, sheen = 0, glow = 0, within = 0, lit = 1 } = piece;
-      use(programs.piece, { ...shared, art, map, box: [piece.x, piece.y, w, h], foot: piece.z, upright, thick, sheen, glow, within, paint: piece.paint ?? painted, lit, pad: PAD * (piece.scale ?? 1), self: pieces.indexOf(piece) });
+      const { art, map, w, h, upright, glow = 0 } = piece;
+      use(programs.piece, { ...shared, art, map, box: [piece.x, piece.y, w, h], foot: piece.z, upright, glow, within: 0, relief: piece.relief ?? 0, level: level(lamp, piece), self: pieces.indexOf(piece) });
       fill();
     }
     if (!hung) hang();
@@ -489,7 +513,7 @@ export async function light(canvas, scene) {
       gl.enableVertexAttribArray(0);
       gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0);
       gl.blendFunc(gl.ONE, gl.ONE);
-      use(programs.flake, { ...shared, dots: canvas.width / width });
+      use(programs.flake, { ...shared, dots: canvas.width / view[2] });
       gl.drawArrays(gl.POINTS, 0, snow.length);
     }
   }

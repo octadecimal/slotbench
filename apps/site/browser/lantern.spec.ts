@@ -56,7 +56,7 @@ for (const width of [390, 1440]) {
 test("the lamp follows the mouse", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(post);
-  const scene = page.locator('[data-light="cast"]');
+  const scene = page.locator('[data-light="feet"]');
   await scene.scrollIntoViewIfNeeded();
   await expect(scene).toHaveClass(/ready/);
   const box = await scene.boundingBox();
@@ -65,8 +65,8 @@ test("the lamp follows the mouse", async ({ page }) => {
   const left = await look(scene);
   await page.mouse.move(box.x + box.width * 0.9, box.y + box.height * 0.8);
   const right = await look(scene);
-  expect(brightness(left, 0, 8)).toBeGreaterThan(brightness(right, 0, 8) * 1.5);
-  expect(brightness(right, 22, 30)).toBeGreaterThan(brightness(left, 22, 30) * 1.5);
+  expect(brightness(left, 0, 4)).toBeGreaterThan(brightness(right, 0, 4) * 1.2);
+  expect(brightness(right, 24, 32)).toBeGreaterThan(brightness(left, 24, 32) * 1.2);
 });
 
 test("with reduced motion a scene waits at night, and the sun button brings the day back", async ({ page }) => {
@@ -81,6 +81,18 @@ test("with reduced motion a scene waits at night, and the sun button brings the 
   await scene.getByRole("button", { name: "Turn the sun off in the arctic scene" }).click();
   const night = await look(scene);
   expect(brightness(day, 0, 32)).toBeGreaterThan(brightness(night, 0, 32) * 1.5);
+});
+
+test("the graveyard symbols switch between paint and shape", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(post);
+  const scene = page.locator('[data-light="symbols"]');
+  await scene.scrollIntoViewIfNeeded();
+  await expect(scene).toHaveAttribute("data-look", "relief");
+  await scene.click({ position: { x: 100, y: 60 } });
+  await expect(scene).toHaveAttribute("data-look", "paint");
+  await scene.click({ position: { x: 100, y: 60 } });
+  await expect(scene).toHaveAttribute("data-look", "relief");
 });
 
 test("without WebGL the stills stay", async ({ page }) => {

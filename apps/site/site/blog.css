@@ -188,18 +188,21 @@
 }
 
 /* Lantern article */
-.lit { cursor: crosshair; }
-.lit.low { aspect-ratio: 1152 / 440; }
-.lit.mid { aspect-ratio: 1152 / 470; }
+.lit.ready { cursor: crosshair; }
+.key { position: absolute; padding: 0; border: 0; background: none; pointer-events: none; }
+.lit.low { aspect-ratio: 2; }
+.lit.mid { aspect-ratio: 540 / 340; }
 .lit canvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .4s; }
 .lit.ready > img { opacity: 1; }
 .lit.ready canvas { opacity: 1; }
-.sun { position: absolute; right: 60px; bottom: 12px; width: 40px; height: 40px; border: 0; border-radius: 50%; background: rgb(12 12 16 / .55); cursor: pointer; opacity: .75; }
+.sun { position: absolute; z-index: 2; right: 60px; bottom: 12px; width: 40px; height: 40px; border: 0; border-radius: 50%; background: rgb(12 12 16 / .55); cursor: pointer; opacity: .75; }
 .sun:hover, .sun:focus-visible { opacity: 1; }
 .sun::before { content: ''; position: absolute; inset: 14px; border-radius: 50%; background: var(--cream); box-shadow: 0 -9px 0 -5px var(--cream), 0 9px 0 -5px var(--cream), 9px 0 0 -5px var(--cream), -9px 0 0 -5px var(--cream), 6.4px 6.4px 0 -5px var(--cream), -6.4px 6.4px 0 -5px var(--cream), 6.4px -6.4px 0 -5px var(--cream), -6.4px -6.4px 0 -5px var(--cream); }
-.names { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 12px 0 0; text-align: center; font-weight: 600; color: var(--cream); }
+.lit[data-look]::after { content: 'As painted'; position: absolute; left: 14px; bottom: 14px; padding: 7px 14px; border-radius: 99px; background: rgb(12 12 16 / .6); font-size: 15px; font-weight: 600; color: var(--cream); pointer-events: none; }
+.lit[data-look='relief']::after { content: 'With shape'; }
 @media (max-width: 699.98px) {
   .sun { right: 40px; bottom: 4px; scale: .7; }
+  .lit :is(.sun, .hold)::after { content: ''; position: absolute; inset: -14px -5px; }
   .play:has(.lit) { margin-inline: -20px; }
   .play:has(.lit) figcaption { padding-inline: 20px; }
   .lit { border-radius: 0; }

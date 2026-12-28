@@ -33,7 +33,7 @@ export function lantern(scenariaCard: string) {
   </div>
   <figure class="play">
     ${lit("arctic", "An icy slot game at night. A lantern lights a penguin, the frame and the snow around it.", 672, "", "eager")}
-    <figcaption><span class="mouse">Move your mouse. You’re carrying the lantern. Click the reels to spin them.</span><span class="touch">Slide a finger across it. You’re carrying the lantern. Tap the reels to spin them.</span></figcaption>
+    <figcaption><span class="mouse">Move your mouse. You’re carrying the lantern. Click the reels to spin them.</span><span class="touch">Tap anywhere to put the lantern there, or slide a finger across. Tap the reels to spin them.</span></figcaption>
   </figure>
   <p>This began as one flat painting of a sunny day. Nobody ever painted the night.</p>
   <h2>The sun is in the paint</h2>
@@ -43,33 +43,26 @@ export function lantern(scenariaCard: string) {
     <figure>${image("day", "The arctic slot game in bright daylight", 1152, 672, 640)}<figcaption>Noon</figcaption></figure>
     <figure>${image("noon-at-night", "The same game with a dark sky and snow, but a brightly lit penguin, frame and sled", 1152, 672, 640)}<figcaption>Midnight. Nobody told the penguin.</figcaption></figure>
   </div>
-  <h2>First try: a cardboard penguin</h2>
-  <p>So we made everything darker and tinted the side that faced the lantern.</p>
+  <h2>Leave the paint alone</h2>
+  <p>First we tinted whichever side faced the lantern. It looked like cardboard. Then we gave every piece a rounded shape and lit that. It was clever, and it looked like a 3D demo. The painting was gone.</p>
+  <p>So we stopped touching the paint. Now a piece only gets a little warmer near the lantern and a little darker far from it, all over at once.</p>
   <div class="shots s2">
-    <figure>${image("first-try", "A dim penguin with a flat orange tint beside a lantern", 960, 720, 480)}<figcaption>First try</figcaption></figure>
-    <figure>${image("now", "The same penguin with lantern light wrapping around its belly, wing and beak", 960, 720, 480)}<figcaption>Now</figcaption></figure>
+    <figure>${image("first-try", "A dim penguin with a flat orange tint and a hard, crooked shadow beside a lantern", 960, 720, 480)}<figcaption>First try</figcaption></figure>
+    <figure>${image("now", "The penguin in its own painted colors, with a soft shadow falling away from the lantern", 960, 720, 480)}<figcaption>Now</figcaption></figure>
   </div>
-  <p>The first one isn’t terrible. It’s just flat. Real light wraps around a belly, catches the edge of a wing and misses the far cheek. Our penguin didn’t have a belly. It was a cut-out.</p>
-  <h2>So we gave it a belly</h2>
-  <p>From the outline and the paint, we work out how much each part should bulge. Then the lantern knows which way every bit of penguin is facing.</p>
+  <h2>Watch the feet</h2>
+  <p>What sells the light isn’t on the penguin at all. It’s on the snow.</p>
   <figure class="play">
-    ${lit("steps", "Three penguins around a lantern. One is painted and flat, one is bare clay, and one has both paint and shape.", 440, " low")}
-    <p class="names"><span>The paint</span><span>The shape</span><span>Both</span></p>
-    <figcaption>The first penguin doesn’t care where you put the lantern. The other two do.</figcaption>
+    ${lit("feet", "A close look at the penguin beside a lantern, with a soft shadow starting at its feet", 576, " low")}
+    <figcaption>Carry the lantern around the penguin and watch the shadow swing.</figcaption>
   </figure>
-  <p>It works on anything with an outline: fur, firewood, presents, even a ghost.</p>
-  <figure class="play">
-    ${lit("cast", "A ghost, a stack of logs, a beaver and a sled of presents, all in bare clay, lit by a lantern", 470, " mid")}
-    <figcaption>Every one of these is a flat picture. Wait a moment and the paint comes back.</figcaption>
-  </figure>
-  <h2>Then the shadows</h2>
-  <p>A shadow should start dark at the feet and go soft as it stretches. And everything should have one, down to the smallest fish.</p>
+  <p>A good shadow is dark and sharp where it touches the feet. Then it stretches, softens and fades. Everything gets one, down to the smallest fish.</p>
   <div class="shots s2">
-    <figure>${image("shadow-ground", "A penguin with a lantern behind it, throwing a long shadow that goes soft at the far end", 1152, 720, 640)}<figcaption>Dark at the feet, soft at the far end.</figcaption></figure>
-    <figure>${image("shadow-reels", "Slot symbols throwing shadows away from a lantern that hangs in front of the reels", 1152, 720, 640)}<figcaption>Every symbol throws its own, always away from the lantern.</figcaption></figure>
+    <figure>${image("shadow-ground", "A beaver with a lantern behind it and a soft shadow stretching over the snow in front", 1152, 720, 640)}<figcaption>Dark at the feet, soft at the far end.</figcaption></figure>
+    <figure>${image("shadow-reels", "Slot symbols throwing small shadows away from a lantern that hangs in front of the reels", 1152, 720, 640)}<figcaption>Small ones on the reels, always away from the lantern.</figcaption></figure>
   </div>
   <h2>Another picture, another night</h2>
-  <p>Same lantern, same trick, new painting. Try holding the light behind the beaver.</p>
+  <p>Same lantern, new painting. Try holding the light behind the beaver.</p>
   <figure class="play">
     ${lit("cabin", "A log-framed slot game in a snowy forest at night, lit by a lantern beside a beaver", 672)}
     <figcaption>The small sun in the corner brings the day back.</figcaption>
@@ -80,10 +73,15 @@ export function lantern(scenariaCard: string) {
     ${lit("graveyard", "A graveyard slot game lit by a glowing pumpkin, with a ghost holding a candle", 672)}
     <figcaption><span class="mouse">Take it for a walk.</span><span class="touch">Take it for a walk with your finger.</span> It always goes home to its stump.</figcaption>
   </figure>
-  <p><strong>Where it falls short:</strong> a piece still carries the light it was painted with, so the ghost’s cheek stays a little brighter on the candle side wherever the pumpkin goes.</p>
+  <p>Remember the rounded shapes? This is the one place we kept them. The symbols here are small and dark, and a little shape helps them catch the pumpkin’s glow.</p>
+  <figure class="play">
+    ${lit("symbols", "The graveyard symbols up close, with the glowing pumpkin floating in front of them", 725, " mid")}
+    <figcaption>It switches back and forth by itself. <span class="mouse">Click</span><span class="touch">Tap</span> to do it yourself.</figcaption>
+  </figure>
+  <p><strong>Where it falls short:</strong> a piece still carries the light it was painted with, so the back of the penguin’s head keeps a bit of noon shine, even at midnight.</p>
   <h2>One picture, any light</h2>
   <p>That’s the part we’re happy about. Paint a scene once, and it can be noon, or midnight, or the moment somebody walks in with a lantern. It still looks like your picture.</p>
-  <p>And none of this is video. Every shadow on this page is worked out while you watch.</p>
+  <p>And none of this is video. In the scenes you can touch, every shadow is worked out while you watch.</p>
   <h2>On its way into Scenaria</h2>
   <p><a href="/scenaria">Scenaria</a> is our tool for making slot game art, and this is why we’re doing all of it. The lantern isn’t in there yet. But it’s on its way: make a scene, take it apart, then light it however you like.</p>
   <p>Want to be there when the lights go out?</p>

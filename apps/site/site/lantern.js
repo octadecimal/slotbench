@@ -7,8 +7,8 @@ import { light } from './light.js';
 /** @typedef {import('./light.js').Triple} Triple */
 /**
  * `route` is where the lamp goes by itself, `rest` is how high its flame is when it stands on the ground, and `back` is as far
- * away as it can go. A scene with a `day` starts in the sun.
- * @typedef {{ name: string, scene: Scene, route: Triple[], pace: number, rest: number, back: number, day?: boolean, repaint?: boolean }} Act
+ * away as it can go. A scene with a `day` starts in the sun. `relief` is how rounded the symbols look, and `fades` lets it come and go.
+ * @typedef {{ name: string, scene: Scene, route: Triple[], pace: number, rest: number, back: number, day?: boolean, relief?: number, fades?: boolean }} Act
  */
 
 const files = '/blog/lantern/';
@@ -19,25 +19,23 @@ const lantern = { file: `${files}arctic/lamp`, w: 96, h: 96, flame: 0.56 };
 
 /** @type {Scene} */
 const arctic = {
-  size: [1152, 672], ground: 672, slant: 0.32, horizon: 470, reach: 300, power: 4.2, flakes: 90, pale: 0.35, core: 0,
-  plate: `${files}arctic/plate.webp`, disc: [172, 112, 44, 0.9], warm: [1, 0.56, 0.2],
-  sky: [0.028, 0.05, 0.13], bounce: [0.014, 0.024, 0.06], dusk: [0.02, 0.036, 0.1], moon: [0.05, 0.09, 0.2], moonFrom: [-0.55, 0.6, 0.35],
+  size: [1152, 672], ground: 672, slant: 0.32, horizon: 470, reach: 260, lift: 230, flakes: 90, pale: 0.35,
+  plate: `${files}arctic/plate.webp`, disc: [172, 112, 44, 0.9], warm: [1.05, 0.68, 0.34], night: [0.05, 0.085, 0.2],
   pieces: [
-    { file: `${files}arctic/frame`, x: 189, y: 99, w: 801, h: 437, thick: 44, wall: true, sheen: 0.5 },
-    { file: `${files}arctic/left`, x: 96, y: 402, w: 159, h: 196, foot: 0.55, thick: 44 },
+    { file: `${files}arctic/frame`, x: 189, y: 99, w: 801, h: 437, wall: true },
+    { file: `${files}arctic/left`, x: 96, y: 402, w: 159, h: 196, foot: 0.55 },
     { file: `${files}arctic/right`, x: 896, y: 453, w: 233, h: 117 },
   ],
-  lamp: lantern,
+  lamp: { file: `${files}arctic/lamp`, w: 96, h: 96, flame: 0.56 },
   reels: { box: [305, 167, 543, 334], backing: `${files}arctic/backing.webp`, symbols: symbols('arctic'), strips, size: 100, fill: 0.92, glow: 1 },
 };
 
 /** @type {Scene} */
 const cabin = {
-  ...arctic, plate: `${files}cabin/plate.webp`, disc: [196, 137, 27, 0.9], pale: 0.65,
-  sky: [0.035, 0.055, 0.12], bounce: [0.018, 0.027, 0.06], dusk: [0.045, 0.06, 0.12], moon: [0.07, 0.1, 0.18], moonFrom: [-0.7, 0.5, 0.3],
+  ...arctic, plate: `${files}cabin/plate.webp`, disc: [196, 137, 27, 0.9], pale: 0.65, night: [0.07, 0.1, 0.2], warm: [1.25, 0.68, 0.32],
   pieces: [
-    { file: `${files}cabin/frame`, x: 220, y: 100, w: 713, h: 450, thick: 38, wall: true },
-    { file: `${files}cabin/left`, x: 14, y: 393, w: 190, h: 221, foot: 0.6, thick: 51 },
+    { file: `${files}cabin/frame`, x: 220, y: 100, w: 713, h: 450, wall: true },
+    { file: `${files}cabin/left`, x: 14, y: 393, w: 190, h: 221, foot: 0.6 },
     { file: `${files}cabin/right`, x: 895, y: 461, w: 249, h: 158 },
   ],
   reels: { box: [305, 159, 542, 342], backing: `${files}cabin/backing.webp`, symbols: symbols('cabin'), strips, size: 100, fill: 0.92, glow: 0 },
@@ -45,39 +43,17 @@ const cabin = {
 
 /** @type {Scene} */
 const graveyard = {
-  ...arctic, plate: `${files}graveyard/plate.webp`, disc: [580, 65, 29, 1.6], horizon: 520, flakes: 0, pale: 0.1, core: 1, power: 6.5, warm: [1, 0.47, 0.12],
-  sky: [0.16, 0.24, 0.34], bounce: [0.08, 0.1, 0.14], dusk: [0.3, 0.42, 0.5], moon: [0.1, 0.22, 0.26], moonFrom: [0, 0.8, 0.5],
+  ...arctic, plate: `${files}graveyard/plate.webp`, disc: [580, 65, 29, 1.2], horizon: 520, flakes: 0, pale: 0, lift: 200,
+  warm: [2.1, 1.05, 0.4], night: [0.42, 0.52, 0.62],
   pieces: [
-    { file: `${files}graveyard/frame`, x: 190, y: 54, w: 756, h: 523, base: 0.955, thick: 30, wall: true, glow: 1.6 },
-    { file: `${files}graveyard/left`, x: 68, y: 409, w: 139, h: 170, foot: 0.45, thick: 44, glow: 1.5 },
-    { file: `${files}graveyard/right`, x: 872, y: 394, w: 241, h: 197, thick: 50 },
+    { file: `${files}graveyard/frame`, x: 190, y: 54, w: 756, h: 523, base: 0.955, wall: true, glow: 0.8 },
+    { file: `${files}graveyard/left`, x: 68, y: 409, w: 139, h: 170, foot: 0.45, glow: 0.8 },
+    { file: `${files}graveyard/right`, x: 872, y: 394, w: 241, h: 197 },
   ],
-  lamp: { file: `${files}graveyard/lamp`, w: 105, h: 89, flame: 0.55, within: 0.7 },
+  lamp: { file: `${files}graveyard/lamp`, w: 105, h: 89, flame: 0.55, within: 0.5 },
   reels: { box: [306.6, 166.5, 539.5, 337], backing: `${files}graveyard/backing.webp`, symbols: symbols('graveyard'), strips, size: 84, fill: 0.76, glow: 1 },
 };
-
-// Two rows of pieces on a plain floor, to show their shapes.
-/** @type {Omit<Scene, 'size' | 'ground' | 'pieces'>} */
-const studio = {
-  slant: 0.32, horizon: 190, reach: 330, power: 4.6, flakes: 0, pale: 1, core: 0, disc: [-900, 0, 1, 0], warm: [1, 0.6, 0.27],
-  sky: [0.035, 0.042, 0.07], bounce: [0.018, 0.02, 0.03], dusk: [0.03, 0.032, 0.044], moon: [0.05, 0.06, 0.1], moonFrom: [-0.4, 0.8, 0.3], lamp: lantern,
-};
-const penguin = { file: `${files}arctic/left`, y: 55, w: 278, h: 343, foot: 0.55, thick: 77, scale: 1.75 };
-/** @type {Scene} */
-const steps = {
-  ...studio, size: [1152, 440], ground: 440,
-  pieces: [{ ...penguin, x: 53, lit: 0 }, { ...penguin, x: 437, paint: 0 }, { ...penguin, x: 821 }],
-};
-/** @type {Scene} */
-const cast = {
-  ...studio, size: [1152, 470], ground: 470,
-  pieces: [
-    { file: `${files}graveyard/left`, x: 60, y: 195, w: 181, h: 221, foot: 0.45, thick: 57, scale: 1.3, glow: 1.5 },
-    { file: `${files}cabin/right`, x: 262, y: 184, w: 299, h: 190, thick: 48, scale: 1.2 },
-    { file: `${files}cabin/left`, x: 586, y: 142, w: 238, h: 276, foot: 0.6, thick: 64, scale: 1.25 },
-    { file: `${files}arctic/right`, x: 838, y: 245, w: 280, h: 140, thick: 48, scale: 1.2 },
-  ],
-};
+const RELIEF = 0.8;
 
 /** @type {Record<string, Act>} */
 export const acts = {
@@ -90,11 +66,17 @@ export const acts = {
     route: [[250, 45, 250], [150, 45, 330], [20, 45, 330], [10, 45, 180], [130, 45, 60], [330, 45, 170], [420, 200, 326], [600, 290, 326], [760, 170, 326], [870, 45, 220], [1010, 45, 300], [1130, 45, 220], [930, 45, 60], [560, 45, 200]],
   },
   graveyard: {
-    name: 'graveyard scene', scene: graveyard, rest: 40, back: 300, pace: 2.8,
+    name: 'graveyard scene', scene: graveyard, relief: RELIEF, rest: 40, back: 300, pace: 2.8,
     route: [[995, 135, 280], [995, 135, 280], [900, 150, 270], [760, 60, 230], [540, 40, 200], [320, 40, 220], [205, 40, 290], [90, 45, 300], [60, 40, 170], [190, 40, 90], [360, 120, 200], [440, 250, 290], [600, 330, 296], [760, 250, 290], [900, 190, 285]],
   },
-  steps: { name: 'three penguins', scene: steps, rest: 45, back: 330, pace: 2.2, route: [[576, 60, 60], [760, 60, 30], [1000, 60, 50], [1120, 80, 170], [960, 130, 330], [770, 90, 270], [576, 110, 330], [380, 90, 270], [190, 130, 330], [30, 80, 170], [150, 60, 50], [390, 60, 30]] },
-  cast: { name: 'clay figures', scene: cast, rest: 45, back: 380, pace: 2.2, repaint: true, route: [[570, 60, 60], [760, 60, 30], [1000, 60, 60], [1120, 80, 230], [980, 120, 370], [830, 60, 260], [570, 170, 350], [420, 200, 380], [250, 60, 260], [120, 120, 340], [20, 80, 200], [140, 60, 50], [380, 60, 60]] },
+  feet: {
+    name: 'penguin', scene: { ...arctic, view: [24, 366, 560, 280], flakes: 0 }, rest: 45, back: 415, pace: 2.4,
+    route: [[330, 45, 330], [390, 45, 240], [360, 45, 120], [240, 45, 70], [110, 45, 90], [50, 45, 200], [60, 45, 330], [190, 45, 390]],
+  },
+  symbols: {
+    name: 'graveyard symbols', scene: { ...graveyard, view: [306, 166, 540, 340] }, relief: RELIEF, fades: true, rest: 40, back: 296, pace: 2.4,
+    route: [[330, 300, 280], [480, 400, 280], [700, 380, 280], [830, 300, 280], [720, 170, 280], [560, 260, 280], [420, 170, 280]],
+  },
 };
 
 // How long the sun takes to set before the lamp starts to move.
@@ -117,11 +99,13 @@ function along(route, at) {
 const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
 /** @param {HTMLElement} stage @param {Act} act */
-async function carry(stage, { name, scene, route, pace, rest, back, day = false, repaint = false }) {
+async function carry(stage, { name, scene, route, pace, rest, back, day = false, relief = 0, fades = false }) {
   const canvas = document.createElement('canvas');
+  const listening = new AbortController();
+  const { signal } = listening;
   canvas.setAttribute('aria-hidden', 'true');
   const { draw, drift } = await light(canvas, scene);
-  const [width, height] = scene.size;
+  const [left, top, width, height] = scene.view ?? [0, 0, ...scene.size];
   const intro = day ? SUNSET : 0;
   const start = along(route, 0);
   /** @type {Triple} */
@@ -131,11 +115,12 @@ async function carry(stage, { name, scene, route, pace, rest, back, day = false,
   let sun = day && !still.matches;
   let night = sun ? 0 : 1;
   let power = 0;
-  let paint = repaint ? 0 : 1;
-  let repainted = false;
-  // Set once a visitor uses the sun button.
+  let round = relief;
+  let rounded = relief > 0;
+  // Set once a visitor changes the sun or the relief.
   let chosen = false;
   let held = false;
+  let dragging = false;
   let swing = 0;
   let turning = 0;
   let sharpness = 1;
@@ -143,18 +128,24 @@ async function carry(stage, { name, scene, route, pace, rest, back, day = false,
   let spins = 0;
   const reels = strips.map(() => ({ from: 0, to: 0, time: 9 }));
 
+  const sunButton = document.createElement('button');
+  /** @param {boolean} on */
+  function shine(on) {
+    sun = on;
+    sunButton.setAttribute('aria-label', `Turn the sun ${sun ? 'off' : 'on'} in the ${name}`);
+  }
   function spin() {
     spins++;
     reels.forEach((reel, i) => {
       if (reel.time < 1) return;
       reel.from = reel.to;
-      reel.to += 12 + i * 3;
+      reel.to += 13 + i * 4;
       reel.time = 0;
     });
   }
   /** Fits the canvas to the page. A slow device gets fewer pixels. @param {number} delta */
   function fit(delta) {
-    slow = delta > 0.03 && delta < 1 ? slow + 1 : 0;
+    slow = delta > 0.042 && delta < 1 ? slow + 1 : 0;
     if (slow > 40 && sharpness > 0.5) { sharpness *= 0.8; slow = 0; }
     const wide = Math.round(Math.min(stage.clientWidth * devicePixelRatio, 1440) * sharpness);
     if (canvas.width === wide) return;
@@ -165,10 +156,11 @@ async function carry(stage, { name, scene, route, pace, rest, back, day = false,
   const control = run(stage, name, {
     alive: true,
     auto(time) {
-      if (day && !chosen) sun = time < 1.5;
-      goal = along(route, Math.max(0, time - intro) / pace);
-      if (Math.floor((time - intro) / 9) > spins) spin();
-      if (repaint) repainted = time % 14 > 8;
+      if (day && !chosen && !still.matches) shine(time < 1.5);
+      // In daylight the lamp stays where it is.
+      if (!sun) goal = along(route, Math.max(0, time - intro) / pace);
+      if (!scene.view && Math.floor((time - intro) / 9) > spins) spin();
+      if (fades && !chosen) rounded = time % 8 > 4;
     },
     draw(delta, _unit, time, moving) {
       fit(delta);
@@ -180,18 +172,22 @@ async function carry(stage, { name, scene, route, pace, rest, back, day = false,
       lamp = [lamp[0] + (goal[0] - lamp[0]) * follow, lamp[1] + (goal[1] - lamp[1]) * follow, lamp[2] + (goal[2] - lamp[2]) * follow];
       night = settle ? sun ? 0 : 1 : clamp(night + Math.sign((sun ? 0 : 1) - night) * delta / 1.8);
       power += ((night > 0.55 ? 1 : 0) - power) * share(5);
-      paint += ((repainted || !repaint ? 1 : 0) - paint) * share(3);
+      round += ((rounded ? relief : 0) - round) * share(4);
+      if (fades) stage.dataset.look = rounded ? 'relief' : 'paint';
       if (settle) swing = turning = 0;
       else {
         const lean = Math.max(-0.45, Math.min(0.45, (lamp[0] - before) / Math.max(delta, 0.001) * 0.0007));
-        turning += ((lean - swing) * 60 - turning * 3.2) * delta;
-        swing += turning * delta;
+        // Small steps, so it settles as fast on a slow device.
+        for (let step = 0; step < 4; step++) {
+          turning += ((lean - swing) * 60 - turning * 3.2) * delta / 4;
+          swing += turning * delta / 4;
+        }
       }
       for (const reel of reels) reel.time = settle ? 1 : Math.min(1, reel.time + delta / 2.2);
       if (moving) drift(time, delta);
       const flicker = moving ? 1 + 0.05 * Math.sin(time * 9.1) * Math.sin(time * 5.3) + 0.035 * Math.sin(time * 23.7) * Math.sin(time * 3.1) : 1;
       draw({
-        lamp, night: ease(night), power: power * flicker, swing, paint,
+        lamp, night: ease(night), power: power * flicker, swing, relief: round,
         spin: reels.map(({ from, to, time: at }) => from + (to - from) * (1 - (1 - at) ** 3)),
       });
     },
@@ -208,44 +204,71 @@ async function carry(stage, { name, scene, route, pace, rest, back, day = false,
   function aim(event) {
     const box = stage.getBoundingClientRect();
     const lift = event.pointerType === 'mouse' ? 0 : 30;
-    const x = (event.clientX - box.left) / box.width * width;
-    const y = (event.clientY - box.top - lift) / box.height * height;
+    const x = left + (event.clientX - box.left) / box.width * width;
+    const y = top + (event.clientY - box.top - lift) / box.height * height;
     const z = Math.max(8, Math.min(back, (scene.ground - rest - y) / scene.slant));
-    goal = [Math.max(20, Math.min(width - 20, x)), Math.max(rest, scene.ground - y - z * scene.slant), z];
+    goal = [Math.max(left + 20, Math.min(left + width - 20, x)), Math.max(rest, scene.ground - y - z * scene.slant), z];
     held = true;
-    if (!chosen) sun = false;
+    if (day && !chosen) shine(false);
     control.take();
   }
   /** @param {Event} event */
   const onButton = (event) => event.target instanceof HTMLButtonElement;
-  stage.addEventListener('pointerdown', (event) => { if (!onButton(event)) aim(event); });
-  stage.addEventListener('pointermove', (event) => { if (!onButton(event) && (event.pointerType === 'mouse' || held)) aim(event); });
+  stage.addEventListener('pointerdown', (event) => {
+    if (onButton(event)) return;
+    dragging = true;
+    aim(event);
+  }, { signal });
+  stage.addEventListener('pointermove', (event) => { if (!onButton(event) && (event.pointerType === 'mouse' || dragging)) aim(event); }, { signal });
   for (const type of /** @type {const} */ (['pointerup', 'pointercancel'])) {
-    stage.addEventListener(type, (event) => { if (event.pointerType !== 'mouse') control.give(4000); });
+    stage.addEventListener(type, (event) => {
+      dragging = false;
+      if (event.pointerType !== 'mouse') control.give(4000);
+    }, { signal });
   }
-  stage.addEventListener('pointerleave', (event) => { if (event.pointerType === 'mouse') control.give(900); });
+  stage.addEventListener('pointerleave', (event) => { if (event.pointerType === 'mouse') control.give(900); }, { signal });
+
+  /** What a click on the scene does. */
+  function act() {
+    if (fades) {
+      chosen = true;
+      rounded = !rounded;
+    } else spin();
+    control.take();
+  }
+  const [reelsLeft, reelsTop, reelsWidth, reelsHeight] = scene.reels.box;
   stage.addEventListener('click', (event) => {
-    if (!scene.reels || onButton(event)) return;
+    if (onButton(event)) return;
     const box = stage.getBoundingClientRect();
-    const [left, top, wide, high] = scene.reels.box;
-    const x = (event.clientX - box.left) / box.width * width - left;
-    const y = (event.clientY - box.top) / box.height * height - top;
-    if (x > 0 && y > 0 && x < wide && y < high) spin();
-  });
-  if (day) {
+    const across = left + (event.clientX - box.left) / box.width * width - reelsLeft;
+    const down = top + (event.clientY - box.top) / box.height * height - reelsTop;
+    if (across > 0 && down > 0 && across < reelsWidth && down < reelsHeight) act();
+  }, { signal });
+  if (!scene.view || fades) {
+    // The same thing for the keyboard. The mouse goes straight through it.
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = 'sun';
-    const label = () => button.setAttribute('aria-label', `Turn the sun ${sun ? 'off' : 'on'} in the ${name}`);
-    button.addEventListener('click', () => { chosen = true; sun = !sun; label(); control.take(); control.give(1500); });
-    // The sun also sets by itself.
-    button.addEventListener('focus', label);
-    button.addEventListener('pointerenter', label);
-    label();
+    button.className = 'key';
+    button.setAttribute('aria-label', fades ? `Switch the ${name} between paint and shape` : `Spin the reels in the ${name}`);
+    button.style.cssText = `left:${(reelsLeft - left) / width * 100}%;top:${(reelsTop - top) / height * 100}%;width:${reelsWidth / width * 100}%;height:${reelsHeight / height * 100}%`;
+    button.addEventListener('click', () => { act(); control.give(4000); });
     stage.append(button);
   }
+  if (day) {
+    sunButton.type = 'button';
+    sunButton.className = 'sun';
+    sunButton.addEventListener('click', () => { chosen = true; shine(!sun); control.take(); control.give(1500); });
+    shine(sun);
+    stage.append(sunButton);
+  }
   // If the browser takes the graphics away, the still comes back.
-  canvas.addEventListener('webglcontextlost', () => { stage.classList.remove('ready'); canvas.remove(); });
+  canvas.addEventListener('webglcontextlost', () => {
+    listening.abort();
+    control.stop();
+    stage.classList.remove('ready');
+    delete stage.dataset.look;
+    for (const added of stage.querySelectorAll('canvas, .sun, .key')) added.remove();
+  });
   stage.prepend(canvas);
 }
 

@@ -70,6 +70,8 @@ export function run(stage, name, act) {
   let frame = 0;
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let letGo;
+  const listening = new AbortController();
+  const { signal } = listening;
 
   function label() {
     button.classList.toggle('on', !paused);
@@ -77,16 +79,16 @@ export function run(stage, name, act) {
   }
   /** @param {number} now */
   function loop(now) {
-    const delta = Math.min(0.05, (now - last) / 1000);
+    const delta = Math.max(0, Math.min(0.05, (now - last) / 1000));
     last = now;
     const playing = seen && !paused && !held;
     if (playing) {
       time += delta;
       act.auto(time);
     }
-    act.draw(still.matches ? 1 : delta, stage.clientWidth / W, now / 1000, !paused);
+    act.draw(still.matches && paused ? 1 : delta, stage.clientWidth / W, now / 1000, !paused);
     // Everything a visitor starts has settled well within this time.
-    quiet = playing || (act.alive && !paused) ? 0 : quiet + delta;
+    quiet = playing || (act.alive && seen && !paused) ? 0 : quiet + delta;
     frame = inView && !document.hidden && quiet < 6 ? requestAnimationFrame(loop) : 0;
   }
   function wake() {
@@ -101,15 +103,16 @@ export function run(stage, name, act) {
     time = act.release();
     wake();
   }
-  new IntersectionObserver((entries) => {
+  const watching = new IntersectionObserver((entries) => {
     const entry = entries.at(-1);
     inView = entry?.isIntersecting ?? false;
     seen = (entry?.intersectionRatio ?? 0) >= 0.35;
     wake();
-  }, { threshold: [0, 0.35] }).observe(stage);
-  addEventListener('resize', wake);
-  document.addEventListener('visibilitychange', wake);
-  still.addEventListener('change', () => { paused = still.matches; label(); wake(); });
+  }, { threshold: [0, 0.35] });
+  watching.observe(stage);
+  addEventListener('resize', wake, { signal });
+  document.addEventListener('visibilitychange', wake, { signal });
+  still.addEventListener('change', () => { paused = still.matches; label(); wake(); }, { signal });
   button.addEventListener('click', () => {
     paused = !paused;
     label();
@@ -132,6 +135,13 @@ export function run(stage, name, act) {
       clearTimeout(letGo);
       letGo = setTimeout(resume, wait);
       return true;
+    },
+    stop() {
+      listening.abort();
+      watching.disconnect();
+      clearTimeout(letGo);
+      cancelAnimationFrame(frame);
+      button.remove();
     },
   };
 }
