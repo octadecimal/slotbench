@@ -35,6 +35,62 @@ void test('a solid board can have painted dividing lines between five plain stri
   assert.equal(assign(pieces, divided).frame, 3);
 });
 
+void test('painted strips require a solid join and can sit below unrelated plain trim', () => {
+  const size = { width: 768, height: 448 };
+  const { width, height } = size;
+  const layer = (at: (x: number, y: number) => number) => Uint8Array.from(
+    { length: width * height * 4 }, (_, index) => {
+      const p = Math.floor(index / 4);
+      const light = at(p % width, Math.floor(p / width));
+      return index % 4 === 3 ? (light ? 255 : 0) : light;
+    });
+  const background = layer(() => 100);
+  const assign = (...layers: Uint8Array[]) => assignLayers([background, background, ...layers], size);
+  const board = (x: number, y: number) => x >= 208 && x < 560 && y >= 122 && y < 322;
+  const seam = (x: number) => (x - 208) % 70 >= 68;
+  const slits = layer((x, y) => board(x, y) && !seam(x) ? 180 : 0);
+  const fence = layer((x, y) => board(x, y) ? (seam(x) ? (y < 175 ? 0 : 45) : 180) : 0);
+  const trim = (x: number, y: number) => x >= 305 && x < 344 && y >= 12 && y < 100;
+  const painted = (x: number, y: number) => board(x, y) ? (seam(x) ? 45 : 180) : 0;
+  const decorated = layer((x, y) => trim(x, y) ? 175 : painted(x, y));
+  const plain = layer((x, y) => board(x, y) ? 180 : 0);
+  const rail = (bottom: boolean) => layer((x, y) => board(x, y)
+    && (x < 225 || x >= 543 || y < 139 || bottom && y >= 305) ? 180 : 0);
+
+  assert.equal(assign(slits).frame, undefined, 'narrow transparent slits');
+  assert.equal(assign(fence).frame, undefined, 'partially transparent slits');
+  assert.equal(assign(decorated).frame, 2, 'a crest above the strip band');
+  assert.equal(assign(decorated, plain).frame, 3, 'a plain panel keeps precedence');
+  assert.equal(assign(decorated, rail(true)).found, 'hole');
+  assert.equal(assign(decorated, rail(false)).found, 'open bottom');
+
+  const rows = [
+    { label: 'four strips', widths: [68, 68, 68, 68] },
+    { label: 'unequal widths', widths: [52, 52, 92, 52, 52] },
+    { label: 'wide gap', gap: 73 },
+    { label: 'offset strip ends', tops: [122, 102, 142, 122, 122] },
+    { label: 'too small', widths: [30, 30, 30, 30, 30], height: 105 },
+    { label: 'off center', left: 48 },
+  ];
+  for (const { label, widths = [60, 60, 60, 60, 60], gap = 6, tops = [122, 122, 122, 122, 122],
+    height = 200, left = 208 } of rows) {
+    let start = left;
+    const bands = widths.map((wide, i) => {
+      const band = { start, stop: start + wide, top: tops[i]! };
+      start = band.stop + (i === 2 ? gap : 6);
+      return band;
+    });
+    const { stop } = bands.at(-1)!;
+    const top = Math.min(...tops), bottom = Math.max(...tops) + height;
+    const candidate = layer((x, y) => {
+      if (x < left || x >= stop || y < top || y >= bottom) return 0;
+      if (bands.some(({ start, stop, top }) => x >= start && x < stop && y >= top && y < top + height)) return 180;
+      return (x + y) % 2 ? 45 : 90;
+    });
+    assert.equal(assign(candidate).frame, undefined, label);
+  }
+});
+
 void test('the frame removal edits only its own area and leaves an earlier object fill alone', () => {
   const size = { width: 144, height: 96 };
   const inReels = (x: number, y: number) => x >= 36 && x < 108 && y >= 25 && y < 70;

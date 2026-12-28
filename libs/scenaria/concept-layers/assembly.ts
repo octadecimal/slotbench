@@ -732,17 +732,26 @@ function stripedPanel(plain: Mask, solid: Mask, size: Dimensions) {
     .sort((a, b) => a.left - b.left);
   let best = 0;
   for (let i = 0; i + 5 <= strips.length; i++) {
-    const row = strips.slice(i, i + 5);
-    const first = row[0]!, last = row[4]!;
+    const first = strips[i]!;
+    const row = strips.slice(i).filter(strip =>
+      Math.abs(strip.top - first.top) <= first.wide / 2 && Math.abs(strip.bottom - first.bottom) <= first.wide / 2).slice(0, 5);
+    const last = row[4];
+    if (!last) continue;
     const narrow = Math.min(...row.map(strip => strip.wide));
     const tolerance = narrow / 2;
+    const top = Math.max(...row.map(strip => strip.top)), bottom = Math.min(...row.map(strip => strip.bottom));
+    if (top - Math.min(...row.map(strip => strip.top)) > tolerance
+      || Math.max(...row.map(strip => strip.bottom)) - bottom > tolerance) continue;
     if (row.some((strip, n) => {
       const previous = row[n - 1];
       const gap = previous ? strip.left - previous.right - 1 : 0;
-      return gap < 0 || gap > .75 * narrow || strip.wide - narrow > tolerance
-        || Math.abs(strip.top - first.top) > tolerance || Math.abs(strip.bottom - first.bottom) > tolerance;
+      if (gap < 0 || gap > .75 * narrow || strip.wide - narrow > tolerance) return true;
+      if (!previous) return false;
+      for (let y = top; y <= bottom; y++) {
+        if (solid.subarray(y * width + previous.right + 1, y * width + strip.left).includes(0)) return true;
+      }
+      return false;
     })) continue;
-    const top = Math.max(...row.map(strip => strip.top)), bottom = Math.min(...row.map(strip => strip.bottom));
     const board = new Uint8Array(plain.length);
     let covered = 0;
     for (let y = top; y <= bottom; y++) {
@@ -757,12 +766,12 @@ function stripedPanel(plain: Mask, solid: Mask, size: Dimensions) {
   return best;
 }
 
-/** The large plain area in the middle of a solid layer. */
-function panelIn(rgba: Rgba, size: Dimensions, striped = false) {
+/** The plain areas inside the solid part of a layer. */
+function panelMasks(rgba: Rgba, size: Dimensions) {
   const light = lab(rgba, size, 0)[0]!, smooth = blur(light, size, 4);
   const solid = shrink(channel(rgba, 3).map(value => value > 128 ? 1 : 0), size, 3);
   const plain = opened(solid.map((value, i) => value && Math.abs(light[i]! - smooth[i]!) < 2.2 ? 1 : 0), size, 7);
-  return striped ? stripedPanel(plain, solid, size) : central(closed(fillHoles(largest(plain, size), size), size, 5), size);
+  return { plain, solid };
 }
 
 /**
@@ -775,9 +784,13 @@ export function assignLayers(pictures: readonly Rgba[], size: Dimensions, source
   const front = pictures.slice(2);
   // The model leaves a faint haze where a layer is clear, and stops just short of solid where it isn't.
   const alphas = front.map(rgba => channel(rgba, 3).map(value => Math.round(255 * Math.min(1, Math.max(0, (value - 20) / 215)))));
+  const panels: ReturnType<typeof panelMasks>[] = [];
   const tests: [string, (i: number) => number][] = [['hole', i => holeIn(alphas[i]!, size, false)],
-    ['panel', i => panelIn(front[i]!, size)], ['open bottom', i => holeIn(alphas[i]!, size, true)],
-    ['panel', i => panelIn(front[i]!, size, true)]];
+    ['panel', i => {
+      const { plain } = panels[i] = panelMasks(front[i]!, size);
+      return central(closed(fillHoles(largest(plain, size), size), size, 5), size);
+    }], ['open bottom', i => holeIn(alphas[i]!, size, true)],
+    ['panel', i => stripedPanel(panels[i]!.plain, panels[i]!.solid, size)]];
   let frame = -1, found: string | undefined;
   for (const [name, test] of tests) {
     const areas = front.map((_, i) => test(i)), best = areas.indexOf(Math.max(...areas));
