@@ -157,6 +157,7 @@ export async function replaceTarget(
             throw new AggregateError(
               [error, restoreError],
               `Could not restore Sample Six. Its backup files are in ${scratch}.`,
+              { cause: restoreError },
             );
           throw restoreError;
         }
@@ -178,6 +179,7 @@ export async function replaceTarget(
             throw new AggregateError(
               [error, restoreError],
               `Could not restore the old game. It is in ${old}.`,
+              { cause: restoreError },
             );
           }
         }

@@ -1,3 +1,5 @@
+import type * as FsPromises from "node:fs/promises";
+import type * as GameCheckModule from "mechanaria-engine-core/game-check";
 import {
   copyFile,
   cp,
@@ -39,7 +41,7 @@ const sample = join(
 );
 
 vi.mock("node:fs/promises", async (original) => {
-  const actual = await original<typeof import("node:fs/promises")>();
+  const actual = await original<typeof FsPromises>();
   return {
     ...actual,
     rename: vi.fn(actual.rename),
@@ -47,8 +49,7 @@ vi.mock("node:fs/promises", async (original) => {
   };
 });
 vi.mock("mechanaria-engine-core/game-check", async (original) => {
-  const actual =
-    await original<typeof import("mechanaria-engine-core/game-check")>();
+  const actual = await original<typeof GameCheckModule>();
   return { ...actual, gameCheck: vi.fn(actual.gameCheck) };
 });
 
@@ -304,15 +305,13 @@ it("refuses graph errors and a grid missing one of the six symbols", async () =>
     await expect(makeGame(root, target)).rejects.toThrow(
       "frontend/orchestrations: test graph error",
     );
-    const actual =
-      await vi.importActual<typeof import("node:fs/promises")>(
-        "node:fs/promises",
-      );
+    const actual = await vi.importActual<typeof FsPromises>("node:fs/promises");
     vi.mocked(readFile).mockImplementation(
       async (...args: Parameters<typeof readFile>) => {
         const value = await actual.readFile(...args);
         return typeof value === "string" &&
-          String(args[0]).endsWith("loss.json")
+          typeof args[0] === "string" &&
+          args[0].endsWith("loss.json")
           ? value.replaceAll('"top"', '"low-1"')
           : value;
       },
@@ -931,10 +930,7 @@ it("keeps the prior game intact when a copy fails after another file was staged"
 it("rechecks ownership and restores the old game when the second rename fails", async () => {
   const root = await mkdtemp(join(tmpdir(), "rename-game-"));
   const target = join(root, "game");
-  const actual =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
+  const actual = await vi.importActual<typeof FsPromises>("node:fs/promises");
   const stage = async (folder: string) => {
     await mkdir(folder);
     await writeFile(join(folder, "game.json"), "new game");
