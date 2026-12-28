@@ -4,21 +4,21 @@ Mechanaria is the slot game engine. Its design is in the [engine plan](../../doc
 
 ## Where code goes
 
-| Folder | Holds | May import |
-| --- | --- | --- |
-| `engine/core` | The contract, the game document, the runtime, and each system's contract and stand-in | No other library |
-| `engine/<side>` | The systems of one side | The core, and `product:shared` libraries |
-| `modules/<name>/<side>` | One module | The core, and `product:shared` libraries |
-| `groups/<name>/<side>` | One library group, as data | The core and modules |
-| `games/<name>` | One game, as data | The core |
-| `apps/mechanaria/<client or server>` | The apps. Each has one file that lists the libraries it registers | Everything above, and `product:shared` libraries |
-| `theme` | The theme's colors, the colors only Mechanaria uses, and a Storybook of the shared parts in them | `product:shared` libraries |
-| `studio/editing` | The studio's document, commands, undo, selection and problems | The core |
-| `studio/preview` | What runs the engine in the studio | The core, `engine/frontend` and editing |
-| `studio/parts` | The parts that only the editor has | The theme and `product:shared` libraries |
-| `studio/views/<name>` | One view of the studio | Editing, parts, the theme and `product:shared` libraries |
-| `apps/mechanaria/studio` | The studio app | What an app may import, the theme and the four studio kinds |
-| `tools` | The shared settings, the boundaries and the layout check | No other library |
+| Folder                               | Holds                                                                                            | May import                                                  |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------- |
+| `engine/core`                        | The contract, the game document, the runtime, and each system's contract and stand-in            | No other library                                            |
+| `engine/<side>`                      | The systems of one side                                                                          | The core, and `product:shared` libraries                    |
+| `modules/<name>/<side>`              | One module                                                                                       | The core, and `product:shared` libraries                    |
+| `groups/<name>/<side>`               | One library group, as data                                                                       | The core and modules                                        |
+| `games/<name>`                       | One game, as data                                                                                | The core                                                    |
+| `apps/mechanaria/<client or server>` | The apps. Each has one file that lists the libraries it registers                                | Everything above, and `product:shared` libraries            |
+| `theme`                              | The theme's colors, the colors only Mechanaria uses, and a Storybook of the shared parts in them | `product:shared` libraries                                  |
+| `studio/editing`                     | The studio's document, commands, undo, selection and problems                                    | The core                                                    |
+| `studio/preview`                     | What runs the engine in the studio                                                               | The core, `engine/frontend` and editing                     |
+| `studio/parts`                       | The parts that only the editor has                                                               | The theme and `product:shared` libraries                    |
+| `studio/views/<name>`                | One view of the studio                                                                           | Editing, parts, the theme and `product:shared` libraries    |
+| `apps/mechanaria/studio`             | The studio app                                                                                   | What an app may import, the theme and the four studio kinds |
+| `tools`                              | The shared settings, the boundaries and the layout check                                         | No other library                                            |
 
 - A side is `frontend` or `backend`, and neither imports the other. Two halves of one feature are two libraries that meet only in wire messages.
 - Only `engine/frontend` imports `pixi.js`. No frontend file imports `@emotiona/consumer`, except a test.
@@ -28,6 +28,7 @@ Mechanaria is the slot game engine. Its design is in the [engine plan](../../doc
 - `import()` takes a plain string, so that lint can check it.
 - A view never imports another view, the core, the preview or `engine/frontend`. Views meet only through selection and commands, and editing passes on the core's types that they need.
 - In the studio app, a file in `src` does not import from `server`. The server may import from `src`.
+- In the client app, a file in `src` does not import from `make-game`, which runs in Node with tests that end in `.test.ts`.
 - Editing uses no React and no browser API. Only the theme, the studio app, its parts and its views use React, at the versions that Emotiona's Studio uses.
 - The studio libraries' names are `mechanaria-studio-<name>`, as in `mechanaria-studio-rail`, and the app's is `mechanaria-studio`.
 - A folder's path gives the library's name and tags. [libraries.ts](tools/src/libraries.ts) is the one table of names, tags and imports.

@@ -27,7 +27,7 @@
       "dependsOn": ["^build"]
     },
     "typecheck": {
-      "command": "tsc && tsc --project tsconfig.src.json",
+      "command": "tsc && tsc --project tsconfig.src.json && tsc --project make-game/tsconfig.json",
       "cache": true,
       "inputs": ["library", "^library"],
       "outputs": [],
