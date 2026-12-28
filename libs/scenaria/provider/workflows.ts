@@ -1,4 +1,14 @@
 import { randomInt } from 'node:crypto';
+import {
+  BACKGROUND_REMOVAL_MODEL,
+  backgroundRemovalNode,
+  backgroundRemovalSegmentRequirements,
+  buildBackgroundRemovalGraph,
+  type ImageHostGraph,
+  type ImageHostMenuCheck,
+  type ImageHostModelFile,
+  type ImageHostRequirements,
+} from '@slotbench/image-host';
 import { z } from 'zod';
 import { GenerationProvenance, OperationInput, Workflow, type ConceptLayerOperation, type Dimensions } from '../contracts/index.ts';
 import { outlineDenoise } from '../shapes/index.ts';
@@ -55,7 +65,7 @@ function fluxV1(record: FluxInputs, prefix: string): Graph {
 
 export type Graph = Record<string, { class_type: string; inputs: Record<string, unknown> }>;
 const fluxNodes = ['CheckpointLoaderSimple', 'CLIPTextEncode', 'FluxGuidance', 'KSampler', 'VAEDecode', 'SaveImage'];
-export const segmenter = 'BiRefNet-general';
+export const segmenter = BACKGROUND_REMOVAL_MODEL;
 const layerIds = { extract: 'biref-cut', refine: 'guided-mask', regenerate: 'flux-variant',
   inpaint: 'flux-empty', reconstruct: 'flux-plate', reelArea: 'flux-reel-area',
   removeForeground: 'flux-remove-foreground', removeFrame: 'flux-remove-frame', splitImage: 'qwen-image-layered' } as const;
@@ -109,9 +119,59 @@ export function selectRepairWorkflow(choice?: 'latest') {
   return selectLayerWorkflow('regenerate', { id: 'flux-variant', version: 'v1' }, choice);
 }
 
+export const guidedConceptWorkflow = Object.freeze({ id: 'flux-concept', version: 'v2' } as const);
+
+export type ConceptGuideSpec = {
+  readonly width: number;
+  readonly height: number;
+  readonly frame: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+  readonly opening: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+  readonly columns: number;
+  readonly rows: number;
+};
+
+export const conceptGuideSpec: ConceptGuideSpec = Object.freeze({
+  width: 1152, height: 672,
+  frame: Object.freeze({ x: 296, y: 150, width: 560, height: 360 }),
+  opening: Object.freeze({ x: 312, y: 166, width: 528, height: 328 }),
+  columns: 5, rows: 3,
+});
+
+export function conceptGuideSvg() {
+  const { width, height, frame, opening, columns, rows } = conceptGuideSpec;
+  const rect = (r: { x: number; y: number; width: number; height: number }, fill: string) =>
+    `<rect x="${r.x}" y="${r.y}" width="${r.width}" height="${r.height}" fill="${fill}"/>`;
+  const cells = Array.from({ length: columns * rows }, (_, i) => {
+    const x = Math.round(opening.x + (i % columns) * opening.width / columns);
+    const y = Math.round(opening.y + Math.floor(i / columns) * opening.height / rows);
+    const w = Math.round(opening.width / columns);
+    const h = Math.round(opening.height / rows);
+    return rect({ x: x + 1, y: y + 1, width: w - 2, height: h - 2 }, '#707070');
+  }).join('');
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">`
+    + `${rect({ x: 0, y: 0, width, height }, '#444')}${rect(frame, '#aaa')}${rect(opening, '#222')}${cells}</svg>`;
+}
+
+const conceptInstructionsByVersion = {
+  v1: 'Landscape game painting, straight-on view. Center a large ornate rectangular frame '
+    + 'around a 5 by 3 reel opening. Put one distinct foreground object at each lower side. No text.',
+  v2: 'Straight-on landscape slot game illustration. The frame stands in the center with one side piece to its left and one to its right. '
+    + 'Keep all three pieces fully within the picture, each freestanding with a visible gap around it and completely separate. '
+    + 'Nothing overlaps them or obscures their feet or edges. '
+    + 'The two side pieces are small, shorter than the board, each shown whole from top to base, standing on the ground beside the board with open ground between it and the board, never in front of the board and never at the picture edge. '
+    + 'The center is a wide flat dark board with exactly 5 columns and 3 rows of straight, evenly spaced cells: five across and three down. '
+    + 'Every cell is plain, dark and empty. Leave clear open scenery above the board. '
+    + 'No logo, text, letters or numbers anywhere.',
+} as const;
+
+export function conceptInstructions(workflow: Workflow) {
+  return workflow.version === 'v2' ? conceptInstructionsByVersion.v2 : conceptInstructionsByVersion.v1;
+}
+
 type Entry = {
   model: string;
   settings: typeof settings;
+  controlNet?: string;
   localRedesign?: { checkpoints: string; controlnet?: string; diffusion_models?: string };
   /** Model files of the concept-layer workflows, which have their own grant. */
   conceptLayers?: Readonly<Record<string, string>>;
@@ -156,6 +216,27 @@ const guidedVariant = { ...variant, settings: { ...settings, guidance: 4, denois
 const control = {
   ...settings, guidance: 4, checkpoint: model, controlNet: 'flux1-dev-controlnet-union-pro-2.0.safetensors',
   lowThreshold: 0.1, highThreshold: 0.3, strength: 0.7, startPercent: 0, endPercent: 0.8,
+};
+const conceptV2: Entry = {
+  model,
+  settings: { ...settings, guidance: 4 },
+  controlNet: control.controlNet,
+  nodes: [...concept.nodes, 'LoadImage', 'Canny', 'ControlNetLoader', 'ControlNetApplyAdvanced'],
+  graph: (record, prefix) => {
+    const graph = fluxV1(record, prefix);
+    graph['9'] = { class_type: 'LoadImage', inputs: { image: prefix + '.png' } };
+    graph['13'] = { class_type: 'ControlNetLoader', inputs: { control_net_name: control.controlNet } };
+    graph['14'] = { class_type: 'Canny', inputs: {
+      image: ['9', 0], low_threshold: control.lowThreshold, high_threshold: control.highThreshold,
+    } };
+    graph['15'] = { class_type: 'ControlNetApplyAdvanced', inputs: {
+      positive: ['3', 0], negative: ['4', 0], control_net: ['13', 0], image: ['14', 0], vae: ['1', 2],
+      strength: 0.45, start_percent: 0, end_percent: 0.5,
+    } };
+    graph['6']!.inputs.positive = ['15', 0];
+    graph['6']!.inputs.negative = ['15', 1];
+    return graph;
+  },
 };
 const kontext = {
   ...settings, guidance: 2.5, checkpoint: model, unet: 'flux1-dev-kontext_fp8_scaled.safetensors', weightDtype: 'default',
@@ -279,21 +360,25 @@ export function lookupConceptLayerStage(workflow: Workflow) {
 }
 
 function segment(id: string) {
-  return { class_type: 'BiRefNetRMBG', inputs: { image: [id, 0], model: segmenter,
-    mask_blur: 0, mask_offset: 0, invert_output: false, refine_foreground: false, background: 'Alpha' } };
+  const node = backgroundRemovalNode(id);
+  return { class_type: node.class_type, inputs: { ...node.inputs } };
 }
 
 function maskGraph(prefix: string, refine: boolean): Graph {
+  if (!refine) {
+    const graph = buildBackgroundRemovalGraph(prefix);
+    return Object.fromEntries(
+      Object.entries(graph).map(([id, node]) => [id, { class_type: node.class_type, inputs: { ...node.inputs } }]),
+    );
+  }
   const channel = (channel: string) => ({ class_type: 'ImageToMask', inputs: { image: ['1', 0], channel } });
   const combine = (operation: string, a: string, b: string) => ({ class_type: 'MaskComposite',
     inputs: { operation, destination: [a, 0], source: [b, 0], x: 0, y: 0 } });
   return {
     '1': { class_type: 'LoadImage', inputs: { image: prefix + '.png' } },
-    ...(refine ? {
-      '2': channel('red'), '3': channel('green'), '4': channel('blue'),
-      '5': combine('add', '2', '3'), '6': combine('subtract', '5', '4'),
-    } : { '2': segment('1') }),
-    '7': { class_type: 'MaskToImage', inputs: { mask: refine ? ['6', 0] : ['2', 1] } },
+    '2': channel('red'), '3': channel('green'), '4': channel('blue'),
+    '5': combine('add', '2', '3'), '6': combine('subtract', '5', '4'),
+    '7': { class_type: 'MaskToImage', inputs: { mask: ['6', 0] } },
     '8': { class_type: 'SaveImage', inputs: { images: ['7', 0], filename_prefix: prefix } },
   };
 }
@@ -370,7 +455,10 @@ function referenceGraph(record: FluxInputs, prefix: string, masked: boolean) {
 }
 
 export function lookup(workflow: Workflow) {
-  return workflow.id === latest.id && workflow.version === latest.version ? concept : lookupLayer(workflow);
+  if (workflow.id === latest.id) {
+    return workflow.version === 'v1' ? concept : workflow.version === 'v2' ? conceptV2 : undefined;
+  }
+  return lookupLayer(workflow);
 }
 
 export function selectConceptWorkflow(recorded?: Workflow, choice?: 'latest'): Workflow {
@@ -395,11 +483,68 @@ export function prepareConcept(raw: unknown, prefix: string) {
   if (!entry) {
     throw new ProviderError('unavailable', 'Recorded workflow unavailable. Choose latest explicitly to upgrade.');
   }
+  if (workflow.id === latest.id && workflow.version === 'v2'
+    && (operation.dimensions.width !== conceptGuideSpec.width || operation.dimensions.height !== conceptGuideSpec.height)) {
+    throw new ProviderError('failed', `Guided concept workflow requires ${conceptGuideSpec.width}x${conceptGuideSpec.height} dimensions`);
+  }
   const record = ConceptProvenance.safeParse({
     requestId, workflow, provider: 'comfyui', model: entry.model, settings: entry.settings,
     seed: seed ?? randomInt(2 ** 32), prompt: operation.prompt, instructions: operation.instructions,
     dimensions: operation.dimensions, references: operation.references,
   });
   if (!record.success) throw new ProviderError('failed', 'Unsupported concept inputs');
-  return { provenance: record.data, graph: entry.graph(record.data, prefix), output: '8' };
+  const graphFor = (runPrefix: string): ImageHostGraph => entry.graph(record.data, runPrefix);
+  let cachedGraph: Graph | undefined;
+  return {
+    provenance: record.data,
+    get graph() {
+      return (cachedGraph ??= entry.graph(record.data, prefix));
+    },
+    graphFor,
+    output: '8',
+  };
+}
+
+type RequirementSource = Pick<Entry, 'model' | 'nodes' | 'controlNet' | 'localRedesign' | 'conceptLayers'> & {
+  settings: Pick<FluxInputs['settings'], 'sampler' | 'scheduler'>;
+};
+
+export function workflowRequirements(entry: RequirementSource): ImageHostRequirements {
+  const modelFiles = entry.localRedesign ?? entry.conceptLayers;
+  const controlNet = modelFiles?.controlnet ?? entry.controlNet;
+  const menuChecks: ImageHostMenuCheck[] = [];
+  const files: ImageHostModelFile[] = [];
+  for (const name of entry.nodes) {
+    if (name === 'CheckpointLoaderSimple') {
+      menuChecks.push({ node: name, input: 'ckpt_name', value: modelFiles?.checkpoints ?? entry.model, kind: 'file' });
+    }
+    if (name === 'ControlNetLoader' && controlNet) {
+      menuChecks.push({ node: name, input: 'control_net_name', value: controlNet, kind: 'file' });
+    }
+    if (name === 'UNETLoader') {
+      menuChecks.push({ node: name, input: 'unet_name', value: entry.model, kind: 'file' });
+      menuChecks.push({ node: name, input: 'weight_dtype', value: 'default', kind: 'option' });
+    }
+    if (name === 'CLIPLoader' && entry.conceptLayers?.text_encoders) {
+      menuChecks.push({ node: name, input: 'clip_name', value: entry.conceptLayers.text_encoders, kind: 'file' });
+    }
+    if (name === 'VAELoader' && entry.conceptLayers?.vae) {
+      menuChecks.push({ node: name, input: 'vae_name', value: entry.conceptLayers.vae, kind: 'file' });
+    }
+    if (name === 'KSampler') {
+      menuChecks.push({ node: name, input: 'sampler_name', value: entry.settings.sampler, kind: 'option' });
+      menuChecks.push({ node: name, input: 'scheduler', value: entry.settings.scheduler, kind: 'option' });
+    }
+    if (name === 'BiRefNetRMBG') {
+      menuChecks.push(...(backgroundRemovalSegmentRequirements.menuChecks ?? []));
+      files.push(...(backgroundRemovalSegmentRequirements.modelFiles ?? []));
+    }
+  }
+  for (const [folder, file] of Object.entries(modelFiles ?? {})) {
+    files.push({ folder, file });
+  }
+  if (entry.controlNet && !modelFiles?.controlnet) {
+    files.push({ folder: 'controlnet', file: entry.controlNet });
+  }
+  return { nodes: entry.nodes, menuChecks, modelFiles: files };
 }

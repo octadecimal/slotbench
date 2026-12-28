@@ -8,7 +8,7 @@
  *   node dist/node/apps/scenaria/api/provision.js <dbPath> <username>
  *
  * Start from `apps/scenaria` (with `--import tsx` for NestJS decorators):
- *   node --import tsx tools/local.ts [--whole-game]
+ *   node --import tsx tools/local.ts [--whole-game] [--guided-concepts]
  */
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -31,6 +31,7 @@ export interface LocalScenariaOptions {
   port?: number;
   wholeGame?: boolean;
   splitConcepts?: boolean;
+  guidedConcepts?: boolean;
   sessionKey?: Buffer;
   onWorkerError?: (error: unknown) => void;
 }
@@ -73,6 +74,7 @@ export async function startLocalScenaria(options: LocalScenariaOptions = {}) {
   const splitConcepts = options.splitConcepts ?? (process.env.SCENARIA_SPLIT_CONCEPTS !== undefined
     ? process.env.SCENARIA_SPLIT_CONCEPTS === '1'
     : true);
+  const guidedConcepts = options.guidedConcepts ?? (process.env.SCENARIA_GUIDED_CONCEPTS === '1');
   const key = loadSessionKey(dbPath, options.sessionKey);
 
   const db = await openApiDatabase(dbPath);
@@ -117,6 +119,7 @@ export async function startLocalScenaria(options: LocalScenariaOptions = {}) {
       checkModels: (workflow, signal) => provider.dependencies(workflow, signal),
       splitConcepts,
       wholeGame,
+      guidedConcepts,
     });
     await app.listen(0, '127.0.0.1');
     const apiUrl = await app.getUrl();
@@ -150,7 +153,7 @@ export async function startLocalScenaria(options: LocalScenariaOptions = {}) {
       }
     });
 
-    return { url, apiUrl, dbPath, artworkRoot, wholeGame, splitConcepts, db, close };
+    return { url, apiUrl, dbPath, artworkRoot, wholeGame, splitConcepts, guidedConcepts, db, close };
   } catch (error) {
     await close();
     throw error;
@@ -159,14 +162,17 @@ export async function startLocalScenaria(options: LocalScenariaOptions = {}) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const wholeGameFlag = process.argv.includes('--whole-game');
+  const guidedConceptsFlag = process.argv.includes('--guided-concepts');
   const instance = await startLocalScenaria({
     ...(wholeGameFlag && { wholeGame: true }),
+    ...(guidedConceptsFlag && { guidedConcepts: true }),
   });
   console.log({
     url: instance.url,
     apiUrl: instance.apiUrl,
     dbPath: instance.dbPath,
     wholeGame: instance.wholeGame,
+    guidedConcepts: instance.guidedConcepts,
     pid: process.pid,
   });
   const shutdown = () => { void instance.close().then(() => process.exit(0)); };

@@ -60,6 +60,7 @@ export const scenariaCompanionJobs = ['scenaria_build', 'scenaria_browser', 'sce
 export const scenariaReleasePaths = [
   'apps/scenaria/',
   'libs/scenaria/',
+  'libs/shared/image-host/',
   'libs/shared/scene/',
   'libs/shared/ui/src/',
   'libs/shared/ui/package.json',

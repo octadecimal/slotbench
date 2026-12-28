@@ -2,7 +2,12 @@
 
 Configure `createComfyProvider(origin)` with one trusted, private ComfyUI
 origin in the worker. Keep that origin and the graph out of API inputs.
-There is no alternate provider. The adapter supports the shared
+There is no alternate provider. The ComfyUI connection, upload, single-submission
+execution, WebSocket progress observation, and BiRefNet background-removal
+workflow live in [`libs/shared/image-host`](../../shared/image-host/README.md);
+this package pins Scenaria's workflows, local pixel processing, and limits
+(up to 4 PNG pictures, 8 MiB per file, the `scenaria_` prefix, and its timeouts).
+The adapter supports the shared
 [`ImageOperations`](../contracts/operations.ts) interface.
 
 1. Use `selectConceptWorkflow()` for new work. For a rerun pass the saved
@@ -28,15 +33,24 @@ There is no alternate provider. The adapter supports the shared
    Cancellation stops polling and discards late output. It leaves the
    shared ComfyUI queue alone.
 
-## Curated workflow
+## Curated workflows
 
 [`flux-concept/v1`](workflows.ts) uses ComfyUI 0.25.0 core nodes and
 the single-file FLUX.1 dev FP8 checkpoint `flux1-dev-fp8.safetensors`
 in the configured checkpoints directory. Provision it separately on the
 trusted host. No custom nodes, external inference or downloads are needed
 by the adapter. The workflow uses Euler with the simple schedule, 20 steps,
-guidance 3.5, CFG 1 and full denoise. A new graph or settings change needs
-a new version and a trusted run.
+guidance 3.5, CFG 1 and full denoise. It remains the default concept
+workflow everywhere until comparison results authorize a default change.
+A new graph or settings change needs a new version and a trusted run.
+
+[`flux-concept/v2`](workflows.ts) is the opt-in guided concept workflow.
+It uses the same FLUX.1 dev FP8 checkpoint together with
+`flux1-dev-controlnet-union-pro-2.0.safetensors` in `controlnet`, Canny
+edge detection (`0.1`/`0.3`), guidance 4, ControlNet strength `0.45` from
+step `0` to `0.5`, and no cutout. It uploads the immutable `1152 × 672`
+flat-gray 5×3 grid guide (`frame` `560 × 360` at `296, 150`; `opening`
+`528 × 328` at `312, 166`) and requires no redesign or split permission.
 
 This text-only workflow rejects nonempty references. Each text field is
 limited to 8,192 UTF-16 code units. Each side must be a multiple of 16
@@ -46,12 +60,12 @@ five minutes, with a five-second probe and a bounded native decode.
 
 ## Verification
 
-In `apps/scenaria`, run `npm run build:scene` and
+In `apps/scenaria`, run `npm run build:libs` and
 `node --test tests/provider/concept.test.ts`.
 The tests use only a loopback HTTP double and synthetic pixels.
 
 On an authorized machine outside CI, set `SCENARIA_COMFY_ORIGIN` in the
-process environment, run `npm run build:scene`, and run
+process environment, run `npm run build:libs`, and run
 `node ../../libs/scenaria/provider/smoke.ts` once. It checks
 for an idle queue, submits an original tea-garden prompt, verifies the
 record and prints the temporary PNG location. Inspect the blue teapot,
@@ -137,7 +151,7 @@ generated RGB share the planned dimensions. No regional mask is applied.
 
 Both probes check the selected method's loader menus and file inventories.
 Missing dependencies, including discovery HTTP 404s, block before upload.
-Transient discovery outages wait. Run `npm run build:scene` and
+Transient discovery outages wait. Run `npm run build:libs` and
 `node --test tests/provider/redesign.test.ts` for the synthetic HTTP
 and queue checks. These checks do not assess image quality.
 
@@ -422,7 +436,7 @@ version and clearance. Frames carry neither field.
 Prompt edits can change ornament and silhouette while
 preserving unwanted colors. Compare candidates before applying them.
 
-Run `npm run build:scene` and
+Run `npm run build:libs` and
 `node --test ../../libs/scenaria/provider/tests/*.test.ts` offline. See the
 [engineering runs](layer-proof.md) for safe prompts and limitations.
 
