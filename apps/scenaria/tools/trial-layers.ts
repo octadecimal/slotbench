@@ -58,7 +58,7 @@ type Rgba = Uint8Array;
 
 const picture = (size: Dimensions, pixels: Uint8Array): Picture => ({ ...size, pixels });
 
-function layerSprite(name: string, kind: 'background' | 'frame' | 'artwork', size: Dimensions, x = 0): Sprite {
+export function layerSprite(name: string, kind: 'background' | 'frame' | 'artwork', size: Dimensions, x = 0): Sprite {
   return { elementId: name, kind, imageId: name, size, opacity: 1, tint: '#ffffff', transform: { a: 1, b: 0, c: 0, d: 1, tx: x, ty: 0 } };
 }
 

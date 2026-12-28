@@ -23,7 +23,7 @@ too. They never upload a release or enter the deploy job.
 
 **Only a change to Scenaria ships.** On `main`, the job packages and stores a
 release only if the push changes a file in `apps/scenaria`, `libs/scenaria`,
-`libs/shared/scene`, `libs/shared/ui/src` or `libs/shared/ui/package.json` that is not a document, or if CI cannot tell what the push
+`libs/shared/image-host`, `libs/shared/scene`, `libs/shared/ui/src` or `libs/shared/ui/package.json` that is not a document, or if CI cannot tell what the push
 changed. A CI edit runs the checks and ships nothing, and a package change that
 touches only the lockfile ships with the next change to Scenaria.
 

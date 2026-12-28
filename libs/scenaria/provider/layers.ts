@@ -103,10 +103,13 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
   if (operation.kind === 'reelArea') {
     const key = chooseKeyColor(source);
     const prompt = reelAreaPrompt(key.name);
-    const graph = entry.graph({ seed, dimensions: size, model, settings, prompt }, prefix);
+    const graphFor = (runPrefix: string) => entry.graph({ seed, dimensions: size, model, settings, prompt }, runPrefix);
+    let cachedGraph: ReturnType<typeof graphFor> | undefined;
     const bytes = await sharp(source, { raw: { ...size, channels: 4 } }).png().toBuffer();
     return {
-      workflow, graph, output: '8', size, upload: { image, bytes },
+      workflow,
+      get graph() { return (cachedGraph ??= graphFor(prefix)); },
+      graphFor, output: '8', size, upload: { image, bytes },
       finish: finishSynchronously(painted => {
         const area = findReelArea(source, painted, size, key);
         if (!area.mask) throw new ReelAreaRefused(area.refusal, area.message, painted);
@@ -121,9 +124,12 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
     };
   }
   if (operation.kind === 'inpaint' && processing === 'scenery-v1') {
-    const graph = entry.graph({ seed, dimensions: size, model, settings, prompt: operation.prompt }, prefix);
+    const graphFor = (runPrefix: string) => entry.graph({ seed, dimensions: size, model, settings, prompt: operation.prompt }, runPrefix);
+    let cachedGraph: ReturnType<typeof graphFor> | undefined;
     return {
-      workflow, graph, output: '8', size, upload: undefined,
+      workflow,
+      get graph() { return (cachedGraph ??= graphFor(prefix)); },
+      graphFor, output: '8', size, upload: undefined,
       finish: finishSynchronously(rgba => {
         if (rgba.some((v, i) => i % 4 === 3 && v !== 255)) reject('Expected opaque scenery');
         return {
@@ -172,7 +178,8 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
     }
     const prompt = sampling ? operation.prompt : '';
     const positivePrompt = design ? designPrompt(prompt) : prompt;
-    const graph = entry.graph({ seed, dimensions: render, model, settings, prompt: positivePrompt }, prefix);
+    const graphFor = (runPrefix: string) => entry.graph({ seed, dimensions: render, model, settings, prompt: positivePrompt }, runPrefix);
+    let cachedGraph: ReturnType<typeof graphFor> | undefined;
     const provenance = {
       ...base, operation, crop, opening, processing, lighting: opening ? undefined : entry.lighting,
       ...(sampling ? { seed, settings: {
@@ -181,7 +188,9 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
       }, render, segmenter } : {}),
     };
     return {
-      workflow, graph, output: '8', size: render, upload,
+      workflow,
+      get graph() { return (cachedGraph ??= graphFor(prefix)); },
+      graphFor, output: '8', size: render, upload,
       async finish(decoded: Uint8Array) {
         // Resize straight RGB and coverage independently. Premultiplication
         // would erase hidden source pixels needed by a later Keep stroke.
@@ -236,9 +245,12 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
   }
   const data = processing === 'frame-fill-v1' ? source : boundary?.guide ?? sceneryGuide(source, size, operation.regions);
   const bytes = await sharp(data, { raw: { ...size, channels: 4 } }).png().toBuffer();
-  const graph = entry.graph({ seed, dimensions: size, model, settings, prompt: operation.prompt }, prefix);
+  const graphFor = (runPrefix: string) => entry.graph({ seed, dimensions: size, model, settings, prompt: operation.prompt }, runPrefix);
+  let cachedGraph: ReturnType<typeof graphFor> | undefined;
   return {
-    workflow, graph, output: '8', size, upload: { image, bytes },
+    workflow,
+    get graph() { return (cachedGraph ??= graphFor(prefix)); },
+    graphFor, output: '8', size, upload: { image, bytes },
     finish: finishSynchronously(rgba => {
       const plate = own ? { pixels: rgba } : boundary ? boundaryPlate(boundary, rgba, size, operation.regions)
         : repairFlatRegions(rgba, size, operation.regions);

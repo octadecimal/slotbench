@@ -108,7 +108,7 @@ const samplePlan = {
   ],
 };
 
-function conceptStepInput(plan = samplePlan): StepJob {
+function conceptStepInput(plan: GamePlan = samplePlan): StepJob {
   return StepJob.parse({
     kind: 'step',
     step: 'concept',
@@ -191,6 +191,34 @@ function fakeProvider(
 
 void test('all specified record shapes validate and reject invalid inputs', () => {
   assert.ok(GamePlan.parse(samplePlan));
+  assert.ok(GamePlan.parse({ ...samplePlan, artStyle: 'Painterly gouache' }));
+  assert.ok(GamePlan.parse({ ...samplePlan, colors: 'Deep indigo and warm gold' }));
+  assert.ok(GamePlan.parse({ ...samplePlan, conceptSymbols: ['sym.lotus'] }));
+  const sixSymbols = [
+    { id: 's1', name: 'One' }, { id: 's2', name: 'Two' }, { id: 's3', name: 'Three' },
+    { id: 's4', name: 'Four' }, { id: 's5', name: 'Five' }, { id: 's6', name: 'Six' },
+    { id: 's7', name: 'Seven' },
+  ];
+  assert.ok(GamePlan.parse({
+    ...samplePlan,
+    artStyle: 'Painterly gouache',
+    colors: 'Deep indigo and warm gold',
+    symbols: sixSymbols,
+    conceptSymbols: ['s1', 's2', 's3', 's4', 's5', 's6'],
+  }));
+  // Refuse 7 conceptSymbols, duplicate, unknown, empty, and blank artStyle/colors.
+  assert.throws(() => GamePlan.parse({
+    ...samplePlan,
+    symbols: sixSymbols,
+    conceptSymbols: ['s1', 's2', 's3', 's4', 's5', 's6', 's7'],
+  }));
+  assert.throws(() => GamePlan.parse({ ...samplePlan, conceptSymbols: ['sym.lotus', 'sym.lotus'] }));
+  assert.throws(() => GamePlan.parse({ ...samplePlan, conceptSymbols: ['unknown_sym'] }));
+  assert.throws(() => GamePlan.parse({ ...samplePlan, conceptSymbols: [] }));
+  assert.throws(() => GamePlan.parse({ ...samplePlan, artStyle: '' }));
+  assert.throws(() => GamePlan.parse({ ...samplePlan, artStyle: '   ' }));
+  assert.throws(() => GamePlan.parse({ ...samplePlan, colors: '' }));
+  assert.throws(() => GamePlan.parse({ ...samplePlan, colors: '   ' }));
   assert.throws(() => GamePlan.parse({
     ...samplePlan,
     symbols: [{ id: 'dup', name: 'A' }, { id: 'dup', name: 'B' }],
@@ -1230,4 +1258,76 @@ void test('today concept jobs are still stored and retried up to 3 attempts on r
   assert.equal(await runTurn(db, provider, worker.handler), true);
   assert.equal(calls, 3);
   assert.equal(db.read(tx => readJob(tx, projectId, job.id)).state, 'completed');
+});
+
+void test('GamePlan with artStyle, colors, and conceptSymbols stores, backs up, and restores with wholeGame off', async t => {
+  const { dir, db, artRoot, ownerId, projectId, sceneId } = setupDb(t);
+  const fullPlan = GamePlan.parse({
+    ...samplePlan,
+    artStyle: 'Crisp storybook watercolor',
+    colors: 'Midnight teal and copper',
+    conceptSymbols: ['sym.lotus', 'sym_koi'],
+  });
+  const worker = creativeWorker(db, artRoot, { wholeGame: true });
+  const provider = fakeProvider(async (_input, i) => pngWithWorkflowChunk(64, 64, [i * 30, 110, 180, 255], 'wf'));
+
+  const firstJob = db.write(tx => submitJob(tx, projectId, 'req-full-plan', conceptStepInput(fullPlan), null, undefined, { wholeGame: true }));
+  for (let i = 0; i < 3; i++) assert.equal(await runTurn(db, provider, worker.handler), true);
+  const firstView = db.read(tx => readJob(tx, projectId, firstJob.id));
+  assert.equal(firstView.result?.kind, 'tries');
+  const chosen = firstView.result.tries[0]!;
+  assert.equal(chosen.status, 'ready');
+
+  db.write(tx => {
+    const doc = BuiltScene.parse({
+      schemaVersion: 1,
+      state: 'built',
+      projectId,
+      sceneId,
+      revisionId: 'rev-full-plan',
+      layouts: {
+        landscape: {
+          size: { width: 64, height: 64 },
+          safeArea: { x: 0, y: 0, width: 64, height: 64 },
+          placements: {
+            bg: { position: { x: 0, y: 0 }, scaleX: 1, scaleY: 1, rotation: 0, opacity: 1, visible: true },
+            reels: { position: { x: 0, y: 0 }, scaleX: 1, scaleY: 1, rotation: 0, opacity: 1, visible: true },
+          },
+        },
+      },
+      grid: { columns: 5, rows: 3, opening: { x: 8, y: 8, width: 48, height: 48 }, symbols: Array(15).fill('sun') },
+      hierarchy: {
+        roots: ['bg', 'reels'],
+        elements: [
+          { kind: 'background', id: 'bg', name: 'Background', assetId: chosen.variantId, variantId: chosen.variantId },
+          { kind: 'reels', id: 'reels', name: 'Reels' },
+        ],
+      },
+      variants: [{ id: chosen.variantId, assetId: chosen.variantId, sourceId: chosen.variantId, pivot: { x: 32, y: 32 }, crop: { source: { width: 64, height: 64 }, region: { x: 0, y: 0, width: 64, height: 64 }, output: { width: 64, height: 64 } } }],
+    });
+    initializeFromPieces(tx, { ownerId, projectId }, {
+      type: 'InitializeFromPieces',
+      commandId: 'init-full-plan',
+      conceptJobId: firstJob.id,
+      plan: fullPlan,
+      pieces: [{ elementId: 'bg', variantId: chosen.variantId, stepJobId: firstJob.id }],
+      document: doc,
+    }, firstJob.id, { wholeGame: true });
+  });
+
+  // Restore into an empty directory with default/off setting (jobs.disabled written by restorePoint).
+  const store = memoryStore();
+  const pointId = await backupPoint(dir, store);
+  const restored = mkdtempSync(join(tmpdir(), 'scenaria-full-plan-restored-'));
+  await restorePoint(pointId, restored, store);
+  const restoredDb = openDatabase(join(restored, 'scenaria.sqlite'));
+  t.after(() => {
+    restoredDb.close();
+    rmSync(restored, { recursive: true, force: true });
+  });
+  assert.equal(restoredDb.read(tx => openScene(tx, { ownerId, projectId }).scene.state), 'built');
+  assert.deepEqual(
+    StepJob.parse(restoredDb.read(tx => getJob(tx, projectId, firstJob.id)!).payload).plan,
+    fullPlan,
+  );
 });

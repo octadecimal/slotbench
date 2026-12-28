@@ -139,6 +139,7 @@ void test('flux-concept/v2 runs without redesign permission, uploads exact 1152x
   assert.equal(px(312 + 5, 166 + 5), 0x70);
 
   const { prompt } = await submitted;
+  assert.equal(prompt['9']!.inputs.image, uploads[0]!.name, 'submitted LoadImage matches uploaded guide filename');
   assert.deepEqual(Object.values(prompt).map(n => n.class_type), [
     'CheckpointLoaderSimple', 'CLIPTextEncode', 'FluxGuidance', 'CLIPTextEncode',
     'EmptySD3LatentImage', 'KSampler', 'VAEDecode', 'SaveImage',

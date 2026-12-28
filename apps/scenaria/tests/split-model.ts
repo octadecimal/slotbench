@@ -38,6 +38,8 @@ export type SplitModelOptions = {
   opening?: Box;
   /** Where the reels go, when it isn't the whole opening. */
   area?: Box;
+  /** Exact pixel predicate for where the reels go. */
+  areaMask?: (px: number, py: number, size: Dimensions) => boolean;
   /** Objects that the splitting model leaves in the background, 0 for the left one and 1 for the right one. */
   leaves?: readonly number[];
   /** Of those, the ones it also returns as a layer. */
@@ -82,7 +84,10 @@ export function splitModel(db: ReturnType<typeof openDatabase>, resolve: JobLaye
       const key = hues[chooseKeyColor(source).name];
       const at = (x: number, y: number) => source.subarray((Math.floor(y * height) * width + Math.floor(x * width)) * 4);
       const cleared = options.needsObjects && [[.15, .7], [.85, .8]].every(([x, y]) => near(at(x!, y!), base()(x!, y!)));
-      const painted = options.frameless || cleared ? source : paintSplit(layer.size, (x, y) => within(x, y, options.area ?? opening) ? key
+      const inArea = (x: number, y: number) => options.areaMask
+        ? options.areaMask(Math.floor(x * width), Math.floor(y * height), layer.size)
+        : within(x, y, options.area ?? opening);
+      const painted = options.frameless || cleared ? source : paintSplit(layer.size, (x, y) => inArea(x, y) ? key
         : [...source.subarray((Math.floor(y * height) * width + Math.floor(x * width)) * 4).subarray(0, 3)]);
       const { result, provenance } = await layer.finish(painted);
       return OperationResult.parse({ ...result, provider: 'synthetic', layer: { operation, processing: provenance.processing,

@@ -102,7 +102,7 @@ Pass `{ actor: 'director', promptId }` for an automatic edit. Keep provider
 work outside the transaction. A competing artwork choice must stay a
 candidate for review. Never retry it by changing its expected revision.
 
-In `apps/scenaria`, run `npm run build:scene` and
+In `apps/scenaria`, run `npm run build:libs` and
 `node --test tests/private-projects.test.ts tests/revisions.test.ts tests/revision-api.test.ts` for disposable database,
 CLI and HTTP checks. The test loads the decorator compiler for Nest only.
 
@@ -262,9 +262,9 @@ In the build handler call [currentApproval](../../../libs/scenaria/concepts/inde
 with the running job in the publication transaction. An absent approval
 means the claim or snapshot is stale. Never initialize twice.
 
-Run `npm run build:scene` and `node --test tests/concepts.test.ts` for synthetic coverage. Outside CI,
+Run `npm run build:libs` and `node --test tests/concepts.test.ts` for synthetic coverage. Outside CI,
 with an authorized, idle loopback ComfyUI origin in `SCENARIA_COMFY_ORIGIN`,
-run `npm run build:scene` and `node tools/check-concept-recovery.mjs` to submit one public tea-garden prompt,
+run `npm run build:libs` and `node tools/check-concept-recovery.mjs` to submit one public tea-garden prompt,
 close the API during generation, then verify the same job, direction and
 original bytes on restart. It uses a disposable database and artwork root.
 ComfyUI retains its normal output and history.
@@ -298,7 +298,7 @@ belongs to slice 20. See the [HTTP and worker examples](../tests/refinements.tes
   Both exclude the single-family harness. The API requires loopback outside
   private dev. The worker requires a loopback provider. Neither packaged server
   enables comparisons. To test without models or private data, run
-  `npm run build:scene` and `node --test --test-name-pattern="comparison " tests/refinements.test.ts`.
+  `npm run build:libs` and `node --test --test-name-pattern="comparison " tests/refinements.test.ts`.
   After `npm run build`, run `npm run test:browser -- redesign.spec.ts -g "paired API"`
   to exercise the packaged route and reconnect with the synthetic provider.
   For an interactive synthetic API, after `npm run build`, use

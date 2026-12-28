@@ -4,14 +4,16 @@
   "license": "PolyForm-Noncommercial-1.0.0",
   "scripts": {
     "build:scene": "tsc -p ../../libs/shared/scene/tsconfig.build.json",
-    "lint": "tsc -p ../../libs/shared/scene/tsconfig.build.json && cd ../.. && eslint --config apps/scenaria/eslint.config.mjs --max-warnings 0 apps/scenaria libs/scenaria",
-    "typecheck": "tsc -p ../../libs/shared/scene/tsconfig.build.json && tsc --noEmit",
-    "test": "tsc -p ../../libs/shared/scene/tsconfig.build.json && node --test \"{api,hosted,studio,worker,tests,tools}/**/*.test.{ts,mjs}\" \"../../libs/scenaria/**/*.test.{ts,mjs}\"",
+    "build:image-host": "tsc -p ../../libs/shared/image-host/tsconfig.build.json",
+    "build:libs": "tsc -p ../../libs/shared/scene/tsconfig.build.json && tsc -p ../../libs/shared/image-host/tsconfig.build.json",
+    "lint": "tsc -p ../../libs/shared/scene/tsconfig.build.json && tsc -p ../../libs/shared/image-host/tsconfig.build.json && cd ../.. && eslint --config apps/scenaria/eslint.config.mjs --max-warnings 0 apps/scenaria libs/scenaria",
+    "typecheck": "tsc -p ../../libs/shared/scene/tsconfig.build.json && tsc -p ../../libs/shared/image-host/tsconfig.build.json && tsc --noEmit",
+    "test": "tsc -p ../../libs/shared/scene/tsconfig.build.json && tsc -p ../../libs/shared/image-host/tsconfig.build.json && node --test \"{api,hosted,studio,worker,tests,tools}/**/*.test.{ts,mjs}\" \"../../libs/scenaria/**/*.test.{ts,mjs}\"",
     "prebuild": "node -e \"require('node:fs').rmSync('dist/node', { recursive: true, force: true })\"",
-    "build": "tsc -p ../../libs/shared/scene/tsconfig.build.json && tsc -p tsconfig.build.json && vite build studio --outDir ../dist/harness --emptyOutDir",
+    "build": "tsc -p ../../libs/shared/scene/tsconfig.build.json && tsc -p ../../libs/shared/image-host/tsconfig.build.json && tsc -p tsconfig.build.json && vite build studio --outDir ../dist/harness --emptyOutDir",
     "preview": "vite preview studio --outDir ../dist/harness --host 127.0.0.1 --strictPort",
-    "trial:redesign": "tsc -p ../../libs/shared/scene/tsconfig.build.json && node --import tsx tools/trial-redesign.mjs",
-    "test:browser": "tsc -p ../../libs/shared/scene/tsconfig.build.json && playwright test"
+    "trial:redesign": "tsc -p ../../libs/shared/scene/tsconfig.build.json && tsc -p ../../libs/shared/image-host/tsconfig.build.json && node --import tsx tools/trial-redesign.mjs",
+    "test:browser": "tsc -p ../../libs/shared/scene/tsconfig.build.json && tsc -p ../../libs/shared/image-host/tsconfig.build.json && playwright test"
   },
   "type": "module",
   "engines": {
@@ -25,6 +27,7 @@
     "@nestjs/core": "12.7.3",
     "@nestjs/platform-fastify": "12.7.3",
     "@node-rs/argon2": "2.2.2",
+    "@slotbench/image-host": "workspace:*",
     "@slotbench/scene": "workspace:*",
     "fastify": "5.12.10",
     "pixi.js": "8.24.0",
@@ -34,7 +37,6 @@
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.2",
     "sharp": "0.35.6",
-    "ws": "8.23.4",
     "zod": "4.6.7"
   },
   "devDependencies": {
@@ -46,7 +48,6 @@
     "@types/node": "24.19.5",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "@types/ws": "8.18.2",
     "eslint": "10.17.0",
     "globals": "17.15.1",
     "tsx": "4.23.16",
