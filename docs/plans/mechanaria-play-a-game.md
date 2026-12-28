@@ -59,10 +59,10 @@ A folder holds everything about one game, in the form that Pocket Lines has: `ga
 
 ## What can start together
 
-- **At once:** Slice 1. **After [Slice 11a of Animatica's foundation](animatica-foundation.md#slice-11a-give-pocket-lines-a-scene-of-its-own):** Slice 2, because it gives Pocket Lines its scene in its own folder.
-- **After Slices 1 and 2, and Slice 5 of the format plan:** Slice 3. The trial can write its list as soon as Slice 3's first commit has the form of it.
+- **At once:** Slice 1. **After [Slice 11a of Animatica's foundation](animatica-foundation.md#slice-11a-give-pocket-lines-a-scene-of-its-own) and Slice 5a of the format plan:** Slice 2. The first gives Pocket Lines its scene in its own folder, and the second changes the same client.
+- **After Slices 1 and 2:** Slice 3. The trial can write its list as soon as Slice 3's first commit has the form of it.
 - **Last:** Slice 4, after Slices 7 and 8 of the format plan.
-- Slices 5 to 7 of the format plan change the same client. The later one rebases.
+- Slices 6 to 8 of the format plan change little in the same client. The later one rebases.
 
 ## Slices
 
@@ -83,16 +83,18 @@ A folder holds everything about one game, in the form that Pocket Lines has: `ga
 
 - **Status:** authorized on Dec 28, 2026
 - **Merge:** on green
-- **Depends on:** animatica-foundation/11a
+- **Depends on:** animatica-foundation/11a, shared-scene-format/5a
 - **Touches:** `apps/mechanaria/client/**`, `apps/mechanaria/server/**`, `apps/mechanaria/README.md`
 
 **Outcome** The page and the server start with any game's folder, also one outside the repository. **Changes for members** None. Without a folder, Pocket Lines opens as before.
 
-- The server takes `--game <folder>`, and the page's commands take `MECHANARIA_GAME`. Both check the whole folder at the start and say everything that is wrong with it, with the file's name. The server compares `facts.json` with the package. When the page and the server have different games, the page says so instead of playing.
+- **One object with the game's files** goes through the start of the page, its systems and its check, in place of today's fixed imports. The workbench and the test pages use it as well.
+- The server takes `--game <folder>`, and the page's commands take `MECHANARIA_GAME`. Both check the whole folder at the start and say everything that is wrong with it, with the file's name. Every file is outside input, and is checked before it is used. The server compares `facts.json` with the package. When the page and the server have different games or different math, the page says so instead of playing. Today only a different scene is noticed.
 - **The page serves only that folder's own game file, scene, facts and assets,** and no other file beside them. A path that leads out of the folder is refused, also through a link.
 - A build of a page with a folder from outside writes its result outside the repository too.
 - The journal of one game is refused by the server of another, because its open rounds belong to other math.
-- The studio keeps opening Pocket Lines.
+- The server's rehearsed win and loss come from the game's own recorded rounds. A game without them has none, and says so.
+- The studio is not part of this, and keeps opening Pocket Lines.
 
 **Verify** A copy of Pocket Lines under another name and with another title, in a temporary folder with a space in its path, plays a round to its end in the browser. Each of these stops the start with a clear message: no folder, a missing picture, a damaged package, facts of other math, a scene of another revision. The page answers no request for a file beside the game's own ones. A page and a server with different games. Every existing test passes with Pocket Lines.
 
@@ -100,7 +102,7 @@ A folder holds everything about one game, in the form that Pocket Lines has: `ga
 
 - **Status:** authorized on Dec 28, 2026
 - **Merge:** on green
-- **Depends on:** Slice 1, Slice 2, shared-scene-format/5
+- **Depends on:** Slice 1, Slice 2
 - **Touches:** `apps/mechanaria/client/**`, `libs/mechanaria/games/sample-six/**`, `apps/mechanaria/README.md`, `libs/mechanaria/AGENTS.md`, `pnpm-lock.yaml`
 
 **Outcome** One command turns [a list of pictures](#from-pictures-to-a-scene) into a game's folder that plays. **Changes for members** None. A second game, Sample Six, is in the repository.
