@@ -20,6 +20,7 @@ export type StandInElement = Box & { readonly visible?: boolean };
 
 export interface StandInScene {
   readonly elements: Readonly<Record<string, StandInElement>>;
+  readonly looks?: readonly string[];
   /** Upright places for the same elements. The opening moves and scales with its element. */
   readonly portrait?: Pick<StandInScene, "elements">;
   readonly reels?: {
@@ -92,6 +93,9 @@ export function createStandInStage(
       element: elementFinder(built),
       clock,
       scenes: Object.keys(scenes),
+      looks: new Map(
+        Object.entries(scenes).map(([id, { looks }]) => [id, new Set(looks)]),
+      ),
       onStage,
       arrange() {},
     }),

@@ -22,6 +22,11 @@ export interface Running {
   read(name: string, data?: Data): Json;
   /** Draws from the model at once, and cuts short every trigger that has not finished. */
   snap(): void;
+  /** Display state that can be restored and replayed without announcing events. */
+  readonly replay?: {
+    remember(): () => void;
+    apply(trigger: string, data: Data): void;
+  };
 }
 
 /** The code behind a `Running`, with one function for each trigger and read. */

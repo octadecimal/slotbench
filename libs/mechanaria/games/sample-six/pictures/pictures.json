@@ -22,7 +22,8 @@
         "x": 120,
         "y": 60,
         "width": 960,
-        "height": 450
+        "height": 450,
+        "secondPicture": "frame-evening.png"
       },
       "board": {
         "picture": "board.png",
@@ -43,6 +44,7 @@
       {
         "id": "plant",
         "picture": "plant.png",
+        "secondPicture": "plant-evening.png",
         "stands": "behind",
         "x": 200,
         "y": 205,
@@ -102,7 +104,8 @@
         "x": -120,
         "y": 190,
         "width": 720,
-        "height": 337.5
+        "height": 337.5,
+        "secondPicture": "frame-evening.png"
       },
       "board": {
         "picture": "board.png",
@@ -123,6 +126,7 @@
       {
         "id": "plant",
         "picture": "plant.png",
+        "secondPicture": "plant-evening.png",
         "stands": "behind",
         "x": 343,
         "y": 455,

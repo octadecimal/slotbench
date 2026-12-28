@@ -124,6 +124,7 @@ export interface Stage {
 }
 
 const scene = { scene: { type: "scene" } } as const;
+const look = { type: "text", optional: true } as const;
 const element = { element: { type: "element" } } as const;
 const position = {
   type: "number",
@@ -156,6 +157,12 @@ export const stage: SystemContract<Stage> = {
         with: { ...scene, position },
         finishes: "reordered",
       },
+      setLook: {
+        about:
+          "Changes the scene's look at once. Omit the look to restore the normal one.",
+        with: { ...scene, look },
+        finishes: "lookSet",
+      },
       move: {
         about: "Moves an element to a distance from its rest position.",
         with: { ...element, x: { type: "number" }, y: { type: "number" }, ms },
@@ -173,6 +180,9 @@ export const stage: SystemContract<Stage> = {
       sceneOn: { with: scene },
       sceneOff: { with: scene },
       reordered: { with: scene },
+      lookSet: {
+        with: { ...scene, look, problem: { type: "text", optional: true } },
+      },
       moved: { with: element },
       faded: { with: element },
       elementShown: { with: element },
@@ -181,6 +191,11 @@ export const stage: SystemContract<Stage> = {
     reads: {
       scenes: {
         about: "The ids of the scenes on stage, front first.",
+        gives: "data",
+      },
+      look: {
+        about: "The scene's current look, or null for normal.",
+        with: scene,
         gives: "data",
       },
     },

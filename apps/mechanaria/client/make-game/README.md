@@ -10,6 +10,7 @@ node apps/mechanaria/client/make-game/make-game.ts <pictures-folder> <game-folde
 
 The maker checks the opening against the frame, fits the reels and controls in
 both layouts, and writes the scene, game document, assets and Sample Six math.
+It runs the client's game check on the staged folder before replacing the target.
 Use an empty folder outside Git. Rerunning the command replaces the output
 listed in that folder's `made.json`. The Sample Six folder in this checkout is
 the one in-repository destination. Its existing math and library files stay in
@@ -27,7 +28,9 @@ node apps/mechanaria/client/make-game/capture.ts libs/mechanaria/games/sample-si
 
 The [Sample Six picture list](../../../../libs/mechanaria/games/sample-six/pictures/pictures.json) is a complete working example.
 
-If a run leaves a lock, remove it only after confirming the maker has stopped. If restoration fails, the error names the backup folder.
+If a run leaves a lock, remove it only after confirming the maker has stopped.
+After a crash the old game can be in the hidden `.make-game-…/old` folder next
+to the destination. A failed restoration reports the backup path.
 
 ## Fields
 
@@ -43,11 +46,14 @@ Unknown fields are refused everywhere. Places (`x`, `y`, `width`, `height`) are 
 - `reels.cells`: `{ x, y, width, height }` of all 5 columns and 3 rows together, fitted to the strips between painted dividers so each column's center matches its strip's center (it may be wider than the opening and reach under the frame; fractional pixels are allowed). Must lie inside `size`, not necessarily inside the opening. Both layouts' `cells` must share one scale from landscape to portrait within 4 px in width and 5% of a portrait row in height.
 - `reels.board`, `reels.frame`, `reels.shadow` (optional): `{ picture, x, y, width, height }`. `board` is the empty reels behind the symbols (need not have transparency); `frame` has its opening cut out and carries the painted dividers; `reels.shadow` is the soft shadow the frame throws on the reels; `frame` and `shadow` must support transparency.
 - `pieces`: array (may be empty) ordered back to front. Each piece has `{ id, picture, x, y, width, height, stands, shadow? }` where `id` uses letters, digits, `_`, and `-` (not starting with `_` or `-`) and is unique within a layout, and `stands` is `"behind"` or `"in front"` of the frame's group. A piece in one layout only is hidden in the other; shared pieces must keep the same `stands` and relative order across layouts.
+- `reels.frame.secondPicture` and `pieces[].secondPicture` (optional) name alternate PNGs for the special win. Export at the original image's pixel size and keep every open pixel in the frame's cutout. Both pictures share the same placement and count when fitting the controls.
 - `logo` (optional): `{ picture, x, y, width, height }`.
 - `winPose` (optional): `{ insteadOf, picture, x, y, width, height, shadow? }`, replaces its piece on a win, present in both layouts or neither, with `insteadOf` naming the same piece `id` in both layouts.
 - `shadow` (optional on `reels`, each piece, and `winPose`): `{ picture, x, y, width, height }`; a piece's or pose's shadow stands directly behind its own picture and is hidden with it.
 
 ## Files, paths, and places
+
+Existing lists keep the same scene and assets. The game document switches to the second look during the special win whenever the scene has one. A second background by itself leaves the frame and pieces as painted. With no alternate pictures, the second look tints the background and board.
 
 The list's own mistakes are checked first (`pictures.json` must be UTF-8 without a byte order mark); files are checked once the list is right.
 

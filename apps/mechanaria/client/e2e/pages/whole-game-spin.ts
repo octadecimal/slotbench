@@ -1,6 +1,7 @@
 import wholeGame from "@slotbench/scene/fixtures/whole-game.json" with { type: "json" };
 import wholeGamePictures from "@slotbench/scene/fixtures/whole-game-images.json" with { type: "json" };
 import { createModel } from "mechanaria-engine-core/model";
+import { createStandInClock } from "mechanaria-engine-core/systems/clock";
 import { createAssets } from "mechanaria-engine-frontend/systems/assets";
 import { createClock } from "mechanaria-engine-frontend/systems/clock";
 import { readScene } from "mechanaria-engine-frontend/scene";
@@ -17,6 +18,7 @@ declare global {
       readonly stage: PageStage;
       startSpin(): void;
       stopSpin(): void;
+      advance(ms: number): void;
     };
   }
 }
@@ -41,13 +43,16 @@ const folder = new URL(
 const assets = createAssets(manifest, folder.href);
 await assets.load();
 
-const clock = createClock();
+const params = new URLSearchParams(location.search);
+const manual = params.has("manual") ? createStandInClock() : undefined;
+const clock = manual ?? createClock();
 const stage = await createStage({
   canvas,
   clock: clock.system,
   assets: assets.system,
   scenes: { [scene.id]: scene },
   onStage: [scene.id],
+  ...(params.has("bonus") && { initialLooks: new Map([[scene.id, "bonus"]]) }),
 });
 
 const model = createModel({
@@ -109,5 +114,6 @@ window.spinProof = {
   stopSpin: () => {
     void runningReels.call("stop", {});
   },
+  advance: (ms) => manual?.advance(ms),
 };
 document.title = "Ready";

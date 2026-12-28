@@ -57,6 +57,7 @@ interface Round {
   readonly rest: bigint;
   /** What the fields that its answers set were before it. */
   readonly before: readonly (readonly [field: string, value: Json])[];
+  readonly restoreDisplay: () => void;
 }
 
 export function createEngine({
@@ -166,6 +167,7 @@ export function createEngine({
   /** Sets every field as it is at a step. Whoever does this has everything drawn. */
   const setTo = (step: number) => {
     halt();
+    round?.restoreDisplay();
     for (const [field, value] of round?.before ?? []) write(field, value);
     pass(0);
     for (
@@ -269,6 +271,7 @@ export function createEngine({
       balance: BigInt(balance),
       rest: rest < 0n ? 0n : rest,
       before: graph.fieldsSetByRound.map((field) => [field, read(field)]),
+      restoreDisplay: graph.rememberDisplay(),
     };
     write("settled.bet", bet);
     write("settled.win", win);

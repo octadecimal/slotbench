@@ -51,7 +51,11 @@ const pictureBoxSchema = boxSchema.extend({
   picture: pngPathSchema,
 });
 
-const pieceSchema = pictureBoxSchema.extend({
+const pictureWithSecondSchema = pictureBoxSchema.extend({
+  secondPicture: pngPathSchema.optional(),
+});
+
+const pieceSchema = pictureWithSecondSchema.extend({
   id: Id,
   stands: z.enum(["behind", "in front"]),
   shadow: pictureBoxSchema.optional(),
@@ -76,7 +80,7 @@ const layoutSchema = z.strictObject({
     opening: pngPathSchema,
     cells: boxSchema,
     board: pictureBoxSchema,
-    frame: pictureBoxSchema,
+    frame: pictureWithSecondSchema,
     shadow: pictureBoxSchema.optional(),
   }),
   pieces: z.array(pieceSchema),
@@ -102,6 +106,7 @@ export const picturesSchema = z.strictObject({
 export type Box = z.infer<typeof boxSchema>;
 export type Size = z.infer<typeof sizeSchema>;
 export type PictureBox = z.infer<typeof pictureBoxSchema>;
+export type PictureWithSecond = z.infer<typeof pictureWithSecondSchema>;
 export type PicturesList = z.infer<typeof picturesSchema>;
 export type PicturesLayout = PicturesList["landscape"];
 

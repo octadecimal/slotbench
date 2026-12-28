@@ -11,6 +11,7 @@ const cells = { scene: "table", element: "cells" };
 function setUp() {
   const clock = createStandInClock();
   const table = {
+    looks: ["bonus"],
     elements: {
       button: { x: 100, y: 200, width: 80, height: 40 },
       cells: { x: 0, y: 0, width: 300, height: 150 },
@@ -42,6 +43,31 @@ function setUp() {
 }
 
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+it("switches a scene's look immediately and keeps it through snaps", async () => {
+  const { running, heard } = setUp();
+  const done = running.call("setLook", { scene: "table", look: "bonus" });
+  expect(running.read("look", { scene: "table" })).toBe("bonus");
+  await expect(done).resolves.toEqual({ scene: "table", look: "bonus" });
+  expect(heard).toEqual([["lookSet", { scene: "table", look: "bonus" }]]);
+  running.snap();
+  expect(running.read("look", { scene: "table" })).toBe("bonus");
+  expect(running.read("scenes")).toEqual(["table"]);
+  await running.call("setLook", { scene: "table" });
+  expect(running.read("look", { scene: "table" })).toBeNull();
+});
+
+it("finishes and reports an unknown look without changing the scene", async () => {
+  const { running, heard } = setUp();
+  const message = 'The scene "table" has no look "missing".';
+  await expect(
+    running.call("setLook", { scene: "table", look: "missing" }),
+  ).resolves.toEqual({ scene: "table", look: "missing", problem: message });
+  expect(heard).toEqual([
+    ["lookSet", { scene: "table", look: "missing", problem: message }],
+  ]);
+  expect(running.read("look", { scene: "table" })).toBeNull();
+});
 
 it("turns every element before notifying and keeps a running pose", async () => {
   const { clock, standIn, running, system, heard } = setUp();

@@ -12,12 +12,15 @@ import {
   type Scene,
   type SceneLayout,
   type SceneElement,
+  type SceneSymbolImage,
 } from "../../scene/index.ts";
 import { identity, relative } from "../../scene/matrix.ts";
 import { DrawnElement, DrawnPart, type SymbolLook } from "./drawn-part.ts";
 
 const pixiMatrix = ({ a, b, c, d, tx, ty }: Matrix) =>
   new PixiMatrix(a, b, c, d, tx, ty);
+
+type LayoutName = "landscape" | "portrait";
 
 /** Measures both layouts before making the parts that they share. */
 export function buildScene(
@@ -27,28 +30,29 @@ export function buildScene(
   reelMask?: Texture,
   upright = false,
 ) {
+  const paint = (layout: SceneLayout, id: string) => {
+    const picture = layout.elementSprites.get(id);
+    if (!picture) return undefined;
+    const texture = textures.get(picture.imageId);
+    if (!texture) throw new Error(`"${picture.imageId}" was not decoded.`);
+    const node = layout.nodes.get(id)!;
+    return {
+      texture,
+      tint: picture.tint,
+      matrix: pixiMatrix(relative(node.world, picture.transform)),
+    };
+  };
   function measure(layout: SceneLayout) {
     const boxes = restBoxes(layout);
     const places = new Map(
       [...boxes].map(([id, box]) => {
         const node = layout.nodes.get(id);
         if (!node) throw new Error(`"${id}" was not drawn.`);
-        const picture = layout.elementSprites.get(id);
-        const texture = picture && textures.get(picture.imageId);
-        if (picture && !texture) {
-          throw new Error(`"${picture.imageId}" was not decoded.`);
-        }
         return [
           id,
           {
             ...box,
             node,
-            picture: picture &&
-              texture && {
-                texture,
-                tint: picture.tint,
-                matrix: pixiMatrix(relative(node.world, picture.transform)),
-              },
             mask:
               layout.reelClip &&
               pixiMatrix(relative(node.world, layout.reelClip.transform)),
@@ -68,30 +72,40 @@ export function buildScene(
 
   const landscape = measure(scene);
   const portrait = scene.portrait && measure(scene.portrait);
-  const symbolLooks = new Map<string, SymbolLook>();
-  for (const [id, { symbol, shadow }] of scene.symbols) {
-    const symbolTexture = textures.get(symbol.id);
-    if (!symbolTexture) throw new Error(`"${symbol.id}" was not decoded.`);
-    const shadowTexture = shadow && textures.get(shadow.id);
-    if (shadow && !shadowTexture) {
-      throw new Error(`"${shadow.id}" was not decoded.`);
-    }
-    symbolLooks.set(id, {
-      symbol: {
-        texture: symbolTexture,
-        tint: symbol.tint,
-        matrix: pixiMatrix(symbol.transform),
-      },
-      ...(shadow &&
-        shadowTexture && {
-          shadow: {
-            texture: shadowTexture,
-            tint: shadow.tint,
-            matrix: pixiMatrix(shadow.transform),
+  function prepareLook(wide: SceneLayout, tall?: SceneLayout) {
+    const pictures = (layout: SceneLayout) =>
+      new Map(
+        [...layout.elementSprites.keys()].map((id) => [id, paint(layout, id)!]),
+      );
+    const image = ({ id, tint, transform }: SceneSymbolImage) => {
+      const texture = textures.get(id);
+      if (!texture) throw new Error(`"${id}" was not decoded.`);
+      return { texture, tint, matrix: pixiMatrix(transform) };
+    };
+    return {
+      landscape: pictures(wide),
+      portrait: pictures(tall ?? wide),
+      symbols: new Map<string, SymbolLook>(
+        [...wide.symbols].map(([id, { symbol, shadow }]) => [
+          id,
+          {
+            symbol: image(symbol),
+            ...(shadow && { shadow: image(shadow) }),
           },
-        }),
-    });
+        ]),
+      ),
+    };
   }
+  const normal = prepareLook(scene, scene.portrait);
+  const looks = new Map(
+    [...(scene.looks ?? [])].map(([id, { landscape, portrait }]) => [
+      id,
+      prepareLook(landscape, portrait),
+    ]),
+  );
+  let look = normal;
+  const art = new Map<string, Sprite>();
+  const symbolLooks = () => look.symbols;
   const elements = new Map<string, DrawnElement>();
   const updates = {
     landscape: [] as (() => void)[],
@@ -112,8 +126,11 @@ export function buildScene(
       container.addChild(child);
     }
 
-    const sprite = first.picture && new Sprite();
-    if (sprite) container.addChild(sprite);
+    if (normal.landscape.has(id) || normal.portrait.has(id)) {
+      const sprite = new Sprite();
+      art.set(id, sprite);
+      container.addChild(sprite);
+    }
 
     const shadowLayer = new Container();
     const reelLayer = new Container();
@@ -161,7 +178,7 @@ export function buildScene(
     elements.set(id, part);
 
     const prepare = (measured: typeof landscape, current: SceneElement) => {
-      const { own, grid, node, picture, mask: matrix } = measured.place(id);
+      const { own, grid, node, mask: matrix } = measured.place(id);
       const above =
         parent === undefined ? undefined : measured.place(parent).node;
       const local = relative(above?.world ?? identity, node.world);
@@ -181,11 +198,6 @@ export function buildScene(
       return () => {
         container.scale.set(scaleX, scaleY);
         container.rotation = rotation;
-        if (sprite && picture) {
-          sprite.texture = picture.texture;
-          sprite.tint = picture.tint;
-          sprite.setFromMatrix(picture.matrix);
-        }
         if (mask instanceof Sprite && matrix) mask.setFromMatrix(matrix);
         // The reels and their mask keep their own landscape coordinates.
         part.grid = kind === "reels" ? first.grid : grid;
@@ -206,13 +218,24 @@ export function buildScene(
       )
       .toReversed(),
   );
-  let current: "landscape" | "portrait" | undefined;
+  const applyLook = (layout: LayoutName) => {
+    for (const [id, sprite] of art) {
+      const picture = look[layout].get(id);
+      sprite.visible = picture !== undefined;
+      if (!picture) continue;
+      sprite.texture = picture.texture;
+      sprite.tint = picture.tint;
+      sprite.setFromMatrix(picture.matrix);
+    }
+  };
+  let current: LayoutName | undefined;
   /** Gives every part its new rest, and returns whether anything changed. */
   const turn = (tall: boolean) => {
     const next = tall && portrait ? "portrait" : "landscape";
     if (current === next) return false;
     current = next;
     for (const apply of updates[next]) apply();
+    applyLook(next);
     return true;
   };
   turn(upright);
@@ -220,6 +243,14 @@ export function buildScene(
     container,
     elements,
     turn,
+    setLook(id: string | undefined) {
+      const next = id === undefined ? normal : looks.get(id);
+      if (!next || next === look) return;
+      look = next;
+      applyLook(current!);
+      for (const part of elements.values()) part.lookChanged();
+      changed();
+    },
     /** Tells who listens. Call it after a turn, once the scene also has its new size. */
     layoutChanged() {
       for (const part of elements.values()) part.layoutChanged();
