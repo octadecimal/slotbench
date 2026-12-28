@@ -2,6 +2,8 @@ import {
   BadRequestException, ConflictException, Controller, ForbiddenException, Get, NotFoundException, Param, Post, Req,
 } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
+import { propContact } from '@slotbench/scene';
+import sharp from 'sharp';
 import { z } from 'zod';
 import { artworkStore, hasFile } from '../../../libs/scenaria/artwork/index.ts';
 import type { openDatabase, Snapshot } from '../../../libs/scenaria/persistence/src/index.ts';
@@ -49,7 +51,8 @@ async function verifySolidGrayMask(db: ReturnType<typeof openDatabase>, artworkR
 }
 
 export function revisionController(db: ReturnType<typeof openDatabase>,
-  requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string }, wholeGame = false, artworkRoot?: string) {
+  requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string }, wholeGame = false, artworkRoot?: string,
+  sceneLighting = false) {
   function scope(tx: Snapshot, req: FastifyRequest, projectId: string) {
     return { ownerId: requireAccount(tx, req).id, projectId };
   }
@@ -76,6 +79,28 @@ export function revisionController(db: ReturnType<typeof openDatabase>,
       if (wholeGame && artworkRoot && command.edit.type === 'SetReelWindows' && command.edit.maskId) {
         respond(() => db.read(commandOwner));
         verifiedMaskId = await verifySolidGrayMask(db, artworkRoot, project, command.edit.maskId);
+      }
+      if (sceneLighting && command.edit.type === 'SetLightShadows' && command.expected === undefined) {
+        if (!artworkRoot) throw new BadRequestException('Frame artwork is unavailable');
+        const base = respond(() => db.read(tx => openRevision(tx, commandOwner(tx), command.expectedRevision)));
+        const frame = base.hierarchy.elements.find(e => e.kind === 'frame');
+        const choice = frame && command.edit.pieces.find(p => p.id === frame.id);
+        if (frame && choice && choice.amount !== null && (choice.feet !== undefined || !frame.lit)) {
+          const pictures = new Set([frame.variantId, base.layouts.portrait?.pictures?.[frame.id],
+            ...(base.looks ?? []).flatMap(l => [l.pictures?.[frame.id], l.portraitPictures?.[frame.id]])]);
+          const store = artworkStore(db, artworkRoot);
+          const feet: NonNullable<typeof choice.feet> = {};
+          for (const id of pictures) {
+            if (!id) continue;
+            const { bytes } = await store.read(project, id, tx => { commandOwner(tx); });
+            const { data, info } = await sharp(bytes).toColourspace('srgb').ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+            const alpha = new Uint8Array(info.width * info.height);
+            for (let pixel = 0; pixel < alpha.length; pixel++) alpha[pixel] = data[pixel * 4 + 3]!;
+            const foot = propContact(info, alpha)?.pivot;
+            if (foot) feet[id] = foot;
+          }
+          choice.feet = feet;
+        }
       }
       return respond(() => {
         return db.write(tx => {
@@ -109,7 +134,7 @@ export function revisionController(db: ReturnType<typeof openDatabase>,
             )) throw new RevisionMissing();
           }
           return editScene(tx, owner, command, { actor: 'artist', confirmation },
-            { wholeGame, ...(verifiedMaskId !== undefined && { verifiedMaskId }) });
+            { wholeGame, sceneLighting, ...(verifiedMaskId !== undefined && { verifiedMaskId }) });
         });
       });
     }
@@ -128,7 +153,7 @@ export function revisionController(db: ReturnType<typeof openDatabase>,
 
     @Get('history/:revisionId')
     compare(@Req() req: FastifyRequest, @Param('projectId') project: string, @Param('revisionId') id: string) {
-      return respond(() => db.read(tx => compareRevision(tx, scope(tx, req, project), id, { wholeGame })));
+      return respond(() => db.read(tx => compareRevision(tx, scope(tx, req, project), id, { wholeGame, sceneLighting })));
     }
 
     @Post('restore')
@@ -143,7 +168,7 @@ export function revisionController(db: ReturnType<typeof openDatabase>,
         }
       }
       return respond(() => db.write(tx => restore(tx, scope(tx, req, project), input,
-        { wholeGame, ...(verifiedMaskId !== undefined && { verifiedMaskId }) })));
+        { wholeGame, sceneLighting, ...(verifiedMaskId !== undefined && { verifiedMaskId }) })));
     }
   }
   return RevisionController;

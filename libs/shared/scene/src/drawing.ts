@@ -53,6 +53,7 @@ export type DrawSceneOptions = {
   layout?: "landscape" | "portrait" | undefined;
   look?: string | undefined;
   lighting?: false;
+  ground?: NonNullable<BuiltScene["layouts"]["landscape"]["ground"]>;
   sun?: { direction: number; rise: number };
 };
 
@@ -621,8 +622,21 @@ function drawValidatedScene(
   if (layoutName === "portrait" && !layouts.portrait) {
     throw new RangeError("Scene has no portrait layout");
   }
-  const layout =
+  const savedLayout =
     layoutName === "portrait" ? layouts.portrait! : layouts.landscape;
+  const ground = options?.ground;
+  if (
+    ground &&
+    (!Number.isFinite(ground.top) ||
+      ground.top < 0 ||
+      ground.top > savedLayout.size.height ||
+      !Number.isFinite(ground.depth) ||
+      ground.depth < 0.1 ||
+      ground.depth > 1)
+  ) {
+    throw new RangeError("Invalid preview ground");
+  }
+  const layout = ground ? { ...savedLayout, ground } : savedLayout;
   let look: Look | undefined;
   if (options?.look !== undefined) {
     look = looks?.find((l) => l.id === options.look);

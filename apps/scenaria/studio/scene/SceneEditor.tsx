@@ -9,11 +9,12 @@ import { GridFitNotice } from './GridFitNotice.tsx';
 import { SceneController, type Session } from './controller.ts';
 import { Conflict, History } from './History.tsx';
 import { Inspector } from './Inspector.tsx';
+import { AddSceneLight, SceneLightingFields, type LightingDraft } from './Lighting.tsx';
 import type { Review } from './revisions.ts';
 import { tour } from '../tours/controls.ts';
 import './scene.css';
 
-export function SceneEditor({ controller, session, artwork, title, chat, controls, account, production }: {
+export function SceneEditor({ controller, session, artwork, title, chat, controls, account, production, sceneLighting }: {
   production?: {
     chatHeader?: ReactNode; chatTop?: ReactNode; chatFooter?: ((canGenerate: boolean) => ReactNode) | undefined;
     chatRail?: { entries: number; attention: number };
@@ -29,6 +30,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
   controller: SceneController; session: Session; artwork: Artwork; title: string;
   chat: (selected: string, canGenerate: boolean) => ReactNode; controls?: ReactNode;
   account?: ReactNode | { bar: ReactNode; menu: ReactNode };
+  sceneLighting?: boolean | undefined;
 }) {
   useSyncExternalStore(controller.subscribe, controller.snapshot);
   const [local, setLocal] = useState('');
@@ -51,6 +53,12 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
   const current = review?.current.revisionId === scene.revisionId ? review : undefined;
   const inspection = !current && !conflict ? production?.inspection : undefined;
   const editable = controller.editable && !current && !inspection;
+  const [lightPreview, setLightPreview] = useState<{ draft: LightingDraft; revision: string; selected: string }>();
+  const draft = editable && lightPreview?.revision === scene.revisionId && lightPreview.selected === selected
+    ? lightPreview.draft : undefined;
+  const preview = (draft?: LightingDraft) => setLightPreview(draft ? { draft, revision: scene.revisionId, selected } : undefined);
+  const lightingFields = { scene, element, artwork, disabled: !editable, edit: (change: Parameters<typeof controller.edit>[0]) =>
+    controller.edit(change), select, preview };
   // Spin only changes the view. A comparison or review needs the reels at rest.
   const canSpin = owner && !current && !conflict && !inspection;
   useEffect(() => { if (!canSpin) turn(false); }, [canSpin]);
@@ -195,6 +203,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
           : <div className="chat-content"><strong>{element?.name ?? 'Whole scene'}</strong>
             {chat(selected, controller.ready && !current && !history)}</div>}
         canvas={<><Canvas {...{ scene, artwork, selected, solo, editable, inspection }}
+          lighting={sceneLighting ? { draft, preview } : undefined}
           spinning={spin && canSpin}
           currentArtwork={production?.currentArtwork}
           exitInspection={production?.exitInspection}
@@ -217,17 +226,21 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
         inspector={<>
           <div className="workbench-layers" ref={layersPanel}>
             <WorkbenchSection label="Layers" count={elements.length} open={layersOpen}
-              onToggle={() => setLayersOpen(!layersOpen)}>{layers(scene.hierarchy.roots)}</WorkbenchSection>
+              onToggle={() => setLayersOpen(!layersOpen)}>{layers(scene.hierarchy.roots)}
+              {sceneLighting && editable && <AddSceneLight {...lightingFields} />}
+            </WorkbenchSection>
           </div>
           {conflict ? <Conflict controller={controller} />
             : history ? <History controller={controller} api={session.api} review={current} compare={compare} />
             : inspection ? production?.inspector
             : element ? <><h3 className="workbench-selected-layer">{element.name}</h3>{production?.inspector}
+              {sceneLighting && <SceneLightingFields {...lightingFields} draft={draft} />}
               <WorkbenchSection label="Placement" open={placementOpen} onToggle={() => setPlacementOpen(!placementOpen)}>
               <Inspector key={element.id} scene={scene} element={element} disabled={!editable}
                 edit={edit => controller.edit({ target: selected, edit })} />
             </WorkbenchSection></>
             : <>{production?.inspector}
+              {sceneLighting && <SceneLightingFields {...lightingFields} draft={draft} />}
               <p className="panel-copy">Select a layer or click the canvas to edit. Double-click to go deeper, Ctrl-click for a single layer and Escape to move up.</p>
             </>}
         </>}

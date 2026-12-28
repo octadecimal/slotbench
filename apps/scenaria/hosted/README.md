@@ -236,7 +236,9 @@ A stored scene with a lamp, a sun, a piece marked lit, or a ground setting
 requires shared scene format Slices 9 and 9b and Scenaria whole-game Slice 6a
 on the hosted app, the separately installed worker, and every local app and
 worker that reads it. This is also the rollback floor for backups containing
-those records. Use the measurement page before clearing the phone check in
+lighting edits or those scene records. The lighting editor is enabled in the
+isolated demonstration only. The hosted and regular local app keep lighting
+writes disabled pending the reader rollout. Use the measurement page before clearing the phone check in
 Slice 6a. From the repository root, run
 the following and open <http://127.0.0.1:4320/>. The server uses synthetic pictures.
 

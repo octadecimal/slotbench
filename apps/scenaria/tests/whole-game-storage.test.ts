@@ -17,9 +17,9 @@ import { appMigrations } from '../../../libs/scenaria/migrations/index.ts';
 import { appendEvent, openDatabase, type Transaction } from '../../../libs/scenaria/persistence/src/index.ts';
 type Db = ReturnType<typeof openDatabase>;
 import { createProject, insertAccount, projectMigrations } from '../../../libs/scenaria/projects/index.ts';
-import { compareRevision, editScene, openScene, restore, RevisionConflict, validateHistory } from '../../../libs/scenaria/revisions/index.ts';
+import { compareRevision, editScene, openScene, restore, RevisionConflict, validateHistory, WholeGameDisabled } from '../../../libs/scenaria/revisions/index.ts';
 import { restorable, restoreScene, sameJson } from '../../../libs/scenaria/revisions/changes.ts';
-import { SceneConflict, type Edit } from '../../../libs/scenaria/scene/index.ts';
+import { SceneConflict, type Edit, type EditCommand } from '../../../libs/scenaria/scene/index.ts';
 import { approval as legacyApproval, layerScene } from '../../../libs/scenaria/testing/index.ts';
 import { syntheticScene, withDaylight } from '../tools/scene-light/synthetic.ts';
 import { backupPoint, restorePoint, validateInventory, type PrivateStore } from '../hosted/recovery.ts';
@@ -898,7 +898,7 @@ void test('restore refuses orphan portrait pictures and removes them before drop
 void test('scene light survives move, restore, prop removal and undo, backup and recovery', async t => {
   const { db, dir, scope, initial } = await seedWholeGameDb(t, withDaylight(syntheticScene(), 1, true));
   const run = (commandId: string, expectedRevision: string, target: string, edit: Edit, wholeGame = true) =>
-    db.write(tx => editScene(tx, scope, { commandId, expectedRevision, target, edit }, { actor: 'artist' }, { wholeGame }));
+    db.write(tx => editScene(tx, scope, { commandId, expectedRevision, target, edit }, { actor: 'artist' }, { wholeGame, sceneLighting: true }));
   assert.throws(() => run('reorder-off', initial.revisionId, 'piece-3-art', {
     type: 'ReorderElement', siblings: ['lamp', 'piece-3-art'],
   }, false), /wholeGame.*light/);
@@ -914,13 +914,13 @@ void test('scene light survives move, restore, prop removal and undo, backup and
   const dimmed = run('dim-sun', moved.revisionId, 'sun', { type: 'AdjustEffect', opacity: 0.25 }).scene;
   assert.equal(dimmed.layouts.landscape.placements.sun!.opacity, 0.25);
   const portrait = run('dim-upright-sun', dimmed.revisionId, 'sun', { type: 'AdjustEffect', opacity: 0.25, layout: 'portrait' }).scene;
-  const comparison = db.read(tx => compareRevision(tx, scope, dimmed.revisionId, { wholeGame: true }));
+  const comparison = db.read(tx => compareRevision(tx, scope, dimmed.revisionId, { wholeGame: true, sceneLighting: true }));
   assert.deepEqual(comparison.changes?.map(({ target, edit }) => ({ target, edit })), [
     { target: 'sun', edit: { type: 'AdjustEffect', opacity: 1, layout: 'portrait' } },
   ]);
   const original = db.write(tx => restore(tx, scope, {
     commandId: 'restore-light', expectedRevision: portrait.revisionId, revisionId: initial.revisionId,
-  }, { wholeGame: true })).scene;
+  }, { wholeGame: true, sceneLighting: true })).scene;
   assert.deepEqual(original, { ...initial, revisionId: original.revisionId });
 
   const removed = run('remove-carrier', original.revisionId, 'piece-3', { type: 'SetProp', nodes: null });
@@ -931,7 +931,7 @@ void test('scene light survives move, restore, prop removal and undo, backup and
   assert.ok(removed.inverse);
   const restored = db.write(tx => editScene(tx, scope, {
     ...removed.inverse!, commandId: 'undo-remove-carrier', expectedRevision: removed.scene.revisionId,
-  }, { actor: 'artist' }, { wholeGame: true })).scene;
+  }, { actor: 'artist' }, { wholeGame: true, sceneLighting: true })).scene;
   assert.deepEqual(restored.looks, initial.looks);
   assert.deepEqual(restored.hierarchy.elements.find(isLamp), initial.hierarchy.elements.find(isLamp));
   assert.deepEqual(restored.layouts.landscape.placements.lamp, initial.layouts.landscape.placements.lamp);
@@ -991,4 +991,52 @@ void test('restores of changed light fields are refused by name with wholeGame o
   assert.throws(() => db.write(tx => restore(tx, scope, {
     commandId: 'restore-matching-off', expectedRevision: 'head', revisionId: initial.revisionId,
   })), /wholeGame is disabled/);
+});
+
+void test('new lighting commands persist only in the isolated preview and rebase without losing other edits', async t => {
+  const { db, dir, scope, initial } = await seedWholeGameDb(t);
+  const preview = { wholeGame: true, sceneLighting: true };
+  const placement = { position: { x: 5, y: 8 }, rotation: 0, scaleX: 1, scaleY: 1, opacity: 0.6, visible: true };
+  const command = { commandId: 'new-lamp', expectedRevision: initial.revisionId, target: 'lamp', edit: {
+    type: 'SetSceneLight', lightKind: 'lamp', light: {
+      element: { id: 'lamp', kind: 'light', name: 'Lamp', tint: '#ffb254', reach: 100, height: 10 },
+      parent: 'host', landscape: placement, portrait: placement,
+    },
+  } } satisfies EditCommand;
+  for (const options of [{ wholeGame: false, sceneLighting: true }, { wholeGame: true }]) {
+    assert.throws(() => db.write(tx => editScene(tx, scope, command, undefined, options)), WholeGameDisabled);
+  }
+  const lit = db.write(tx => editScene(tx, scope, command, undefined, preview)).scene;
+  const other = db.write(tx => editScene(tx, scope, {
+    commandId: 'move-logo', expectedRevision: lit.revisionId, target: 'logo',
+    edit: { type: 'MoveElement', position: { x: 10, y: 30 } },
+  }, undefined, preview)).scene;
+  const ground = db.write(tx => editScene(tx, scope, {
+    commandId: 'lower-ground', expectedRevision: lit.revisionId, target: 'bg',
+    edit: { type: 'SetSceneGround', layout: 'landscape', ground: { top: 18, depth: 0.2 } },
+  }, undefined, preview));
+  assert.equal(ground.rebased, true);
+  assert.deepEqual(ground.scene.layouts.landscape.placements.logo, other.layouts.landscape.placements.logo);
+  const carrier = db.write(tx => editScene(tx, scope, {
+    commandId: 'move-carrier', expectedRevision: ground.scene.revisionId, target: 'host',
+    edit: { type: 'MoveElement', position: { x: 20, y: 30 } },
+  }, undefined, preview)).scene;
+  assert.throws(() => db.write(tx => editScene(tx, scope, {
+    ...command, commandId: 'change-lamp', expectedRevision: ground.scene.revisionId,
+  }, undefined, preview)), RevisionConflict);
+  const request = { commandId: 'restore-no-light', expectedRevision: carrier.revisionId, revisionId: initial.revisionId };
+  assert.throws(() => db.write(tx => restore(tx, scope, request, { wholeGame: false })), /ground|wholeGame/);
+  const restored = db.write(tx => restore(tx, scope, request, preview)).scene;
+  assert.deepEqual(restored, { ...initial, revisionId: restored.revisionId });
+  const remote = memoryStore();
+  const point = await backupPoint(dir, remote);
+  const recovered = mkdtempSync(join(tmpdir(), 'light-receipts-'));
+  t.after(() => rmSync(recovered, { recursive: true, force: true }));
+  await restorePoint(point, recovered, remote);
+  const copy = openDatabase(join(recovered, 'scenaria.sqlite'));
+  try {
+    assert.deepEqual(copy.read(tx => openScene(tx, scope)).scene, restored);
+  } finally {
+    copy.close();
+  }
 });

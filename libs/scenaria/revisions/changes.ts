@@ -5,6 +5,7 @@ import {
   SceneConflict, showSplit, shownSplit, snapshotOverlay, type Edit, type EditCommand,
 } from '../scene/index.ts';
 import { castEffects, ownEffects, pieceArtworkAssets, propSnapshot, readPicture, snapshotNodes } from '../scene/pieces.ts';
+import { lightKindOf, readSceneLight } from '../scene/lights.ts';
 
 export type Change = Pick<EditCommand, 'target' | 'edit' | 'expected'>;
 
@@ -42,6 +43,11 @@ export function independent(scene: BuiltScene, a: Change, b: Change) {
   }
   const props = new Set(scene.hierarchy.elements.filter(e => e.kind === 'prop').map(e => e.id));
   for (const e of scene.hierarchy.elements) {
+    if (isLamp(e)) {
+      const parent = parents.get(e.id);
+      if (parent) casters.set(e.id, parent);
+      continue;
+    }
     if ((e.kind !== 'shadow' && e.kind !== 'glow') || !('variantId' in e)) continue;
     const parent = parents.get(e.id);
     if (parent && props.has(parent)) casters.set(e.id, parent);
@@ -53,6 +59,30 @@ export function independent(scene: BuiltScene, a: Change, b: Change) {
   function related(id: string, other: string) {
     return [...casters].some(([effect, caster]) => (effect === id || ancestor(id, effect))
       && (caster === other || ancestor(other, caster)));
+  }
+  const lights = scene.hierarchy.elements.filter(e => e.kind === 'light');
+  const lightingTargets = ({ edit, target }: Change) => {
+    if (edit.type === 'SetLightShadows') return edit.pieces.map(p => p.id);
+    if (edit.type === 'SetSceneLight') return [target, ...lights.filter(e => lightKindOf(e) === edit.lightKind).map(e => e.id),
+      ...(edit.light?.parent ? [edit.light.parent] : [])];
+    if (edit.type === 'SetPiecePictures') return edit.pictures.map(p => p.id);
+    if (edit.type === 'SetLook' || edit.type === 'RemoveLook') {
+      const look = edit.type === 'SetLook' ? edit.look : undefined;
+      const prior = scene.looks?.find(l => l.id === lookIdOf(edit));
+      return [target, ...lights.filter(e => isSun(e) ? look?.sun || prior?.sun : look?.light || prior?.light).map(e => e.id)];
+    }
+    return [target];
+  };
+  if (a.edit.type === 'SetSceneLight' || b.edit.type === 'SetSceneLight'
+    || a.edit.type === 'SetLightShadows' || b.edit.type === 'SetLightShadows'
+    || a.edit.type === 'SetSceneGround' || b.edit.type === 'SetSceneGround') {
+    if (a.edit.type === 'SetSceneLight' && b.edit.type === 'SetSceneLight' && a.edit.lightKind === b.edit.lightKind) return false;
+    if (isPortraitEdit(a.edit) || isPortraitEdit(b.edit)) return false;
+    if ((a.edit.type === 'SetSceneLight' && isLookEdit(b.edit)) || (b.edit.type === 'SetSceneLight' && isLookEdit(a.edit))) return false;
+    if ((a.edit.type === 'SetLightShadows' && isLookEdit(b.edit)) || (b.edit.type === 'SetLightShadows' && isLookEdit(a.edit))) return false;
+    if (a.edit.type === 'SetSceneGround' && b.edit.type === 'SetSceneGround') return a.edit.layout !== b.edit.layout;
+    return !lightingTargets(a).some(x => lightingTargets(b).some(y =>
+      x === y || ancestor(x, y) || ancestor(y, x) || related(x, y) || related(y, x)));
   }
   if (a.edit.type === 'SetPiecePictures' || b.edit.type === 'SetPiecePictures') {
     if (isPortraitEdit(a.edit) || isPortraitEdit(b.edit) || isLookEdit(a.edit) || isLookEdit(b.edit)) return false;
@@ -301,19 +331,71 @@ export function checkLightRestore(from: BuiltScene, target: BuiltScene, equal: (
 // Comparison and restore preserve the artist's current locks. Only an
 // explicit SetLock command can change them. applyEdit checks each edit.
 export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: unknown, b: unknown) => boolean,
-  allowPieceEdits = false): Change[] {
+  allowPieceEdits = false, allowLighting = false): Change[] {
   if (target.grid.opening.width < target.grid.columns || target.grid.opening.height < target.grid.rows) {
     throw new SceneConflict('Grid opening must have room for every column and row');
   }
   if (!target.layouts.portrait && target.looks?.some(l => Object.keys(l.portraitPictures ?? {}).length)) {
     throw new SceneConflict('Look pictures need a portrait layout');
   }
-  checkLightRestore(from, target, equal);
-  const swap = splitChange(from, target);
-  const base = swap?.scene ?? from;
+  if (!allowLighting) checkLightRestore(from, target, equal);
+  let lightBase = from;
+  const prep: Change[] = [];
+  const stageLight = (change: Change) => {
+    const copy = structuredClone(lightBase);
+    for (const node of copy.hierarchy.elements) delete node.lock;
+    const next = applyEdit(copy, { ...change, commandId: 'stage-light', expectedRevision: copy.revisionId },
+      { actor: 'artist', revisionId: 'stage-light-' + prep.length }).scene;
+    const oldLocks = new Map(lightBase.hierarchy.elements.map(e => [e.id, e.lock]));
+    for (const node of next.hierarchy.elements) {
+      const lock = oldLocks.get(node.id);
+      if (lock) node.lock = lock;
+    }
+    lightBase = next;
+    prep.push(change);
+  };
+  const bgId = from.hierarchy.elements.find(e => e.kind === 'background')!.id;
+  if (allowLighting) {
+    for (const node of from.hierarchy.elements) {
+      const lightKind = lightKindOf(node);
+      if (lightKind && lightKindOf(target.hierarchy.elements.find(e => e.id === node.id)) !== lightKind) {
+        stageLight({ target: node.id, edit: { type: 'SetSceneLight', lightKind, light: null } });
+      }
+    }
+    if (from.layouts.portrait?.ground && !target.layouts.portrait) {
+      stageLight({ target: bgId, edit: { type: 'SetSceneGround', layout: 'portrait', ground: null } });
+    }
+  }
+  const swap = splitChange(lightBase, target);
+  const base = swap?.scene ?? lightBase;
   const staged = allowPieceEdits ? stagePieces(base, target) : { scene: base, changes: [] };
-  const current = staged.scene;
-  const changes: Change[] = swap ? [swap.change, ...staged.changes] : staged.changes;
+  lightBase = staged.scene;
+  prep.push(...(swap ? [swap.change] : []), ...staged.changes);
+  if (allowLighting) {
+    for (const node of target.hierarchy.elements) {
+      const lightKind = lightKindOf(node);
+      if (!lightKind) continue;
+      const saved = readSceneLight(lightBase, node.id);
+      const wanted = readSceneLight(target, node.id)!;
+      if (wanted.parent && lightBase.hierarchy.elements.some(e => e.id === wanted.parent && e.kind === 'prop' && e.lit)) {
+        stageLight({ target: wanted.parent, edit: { type: 'SetLightShadows', pieces: [{ id: wanted.parent, amount: null }] } });
+      }
+      const sameParent = saved && saved.parent === wanted.parent;
+      const portrait = lightBase.layouts.portrait
+        && (sameParent && saved.portrait || wanted.portrait || wanted.landscape);
+      const element = { ...wanted.element };
+      if (saved?.element.lock) element.lock = saved.element.lock;
+      else delete element.lock;
+      const adjusted = { element, landscape: sameParent ? saved.landscape : wanted.landscape,
+        ...(portrait && { portrait }), ...(wanted.parent && { parent: wanted.parent }),
+        ...(sameParent && { index: saved.index }), ...(saved?.looks && { looks: saved.looks }) };
+      if (!equal(saved, adjusted)) {
+        stageLight({ target: node.id, edit: { type: 'SetSceneLight', lightKind, light: adjusted } });
+      }
+    }
+  }
+  const current = lightBase;
+  const changes = prep;
   const before = current.layouts.landscape;
   const after = target.layouts.landscape;
   const { opening, ...grid } = current.grid;
@@ -356,13 +438,16 @@ export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: 
     }
   }
 
-  const bgId = current.hierarchy.elements.find(e => e.kind === 'background')!.id;
   const targetSymbolsById = new Map((target.symbols ?? []).map(s => [s.id, s]));
   const currentSymbolsById = new Map((current.symbols ?? []).map(s => [s.id, s]));
 
   // Phase 1: remove portrait/looks that target drops or that block a SelectVariant or symbol removal.
   const oldP = current.layouts.portrait;
-  const newP = target.layouts.portrait;
+  const newP = target.layouts.portrait && { ...target.layouts.portrait };
+  if (allowLighting && newP) {
+    if (oldP?.ground) newP.ground = oldP.ground;
+    else delete newP.ground;
+  }
   if (oldP && newP && oldP.pictures && [...selectIds].some(id => Object.hasOwn(oldP.pictures!, id))) {
     const kept = Object.fromEntries(Object.entries(oldP.pictures).filter(([id]) => !selectIds.has(id)));
     const nextLayout = { ...structuredClone(oldP), ...(Object.keys(kept).length ? { pictures: kept } : {}) };
@@ -614,6 +699,24 @@ export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: 
       });
     }
   }
+  if (allowLighting) {
+    for (const layout of ['landscape', 'portrait'] as const) {
+      const old = current.layouts[layout]?.ground;
+      const next = target.layouts[layout];
+      if (next && !equal(old, next.ground)) {
+        changes.push({ target: bgId, edit: { type: 'SetSceneGround', layout, ground: next.ground ?? null } });
+      }
+    }
+    for (const next of target.hierarchy.elements) {
+      if (next.kind !== 'prop' && next.kind !== 'frame') continue;
+      const old = elements.get(next.id);
+      if ((old?.kind === 'prop' || old?.kind === 'frame') && !equal(old.lit, next.lit)) {
+        changes.push({ target: next.id, edit: { type: 'SetLightShadows', pieces: [{
+          id: next.id, amount: next.lit?.amount ?? null, ...(next.kind === 'frame' && next.lit && { feet: next.lit.feet }),
+        }] } });
+      }
+    }
+  }
 
   if (target.variants.some(v => !supplied.has(v.id) && !current.variants.some(candidate => equal(candidate, v)))) {
     incompatible();
@@ -631,9 +734,9 @@ export const sameJson = (a: unknown, b: unknown) => JSON.stringify(a, ordered) =
 
 /** What a restore would change, or null when the current edit commands can't represent it. */
 export function restorable(current: BuiltScene, target: BuiltScene, equal: (a: unknown, b: unknown) => boolean,
-  allowPieceEdits = false) {
+  allowPieceEdits = false, allowLighting = false) {
   try {
-    const changes = changesBetween(current, target, equal, allowPieceEdits);
+    const changes = changesBetween(current, target, equal, allowPieceEdits, allowLighting);
     let sim = structuredClone(current);
     for (const el of sim.hierarchy.elements) delete el.lock;
     let step = 0;
@@ -650,8 +753,8 @@ export function restorable(current: BuiltScene, target: BuiltScene, equal: (a: u
 
 /** Apply each change to reach the target. A lock on anything that would change throws a LockError. */
 export function restoreScene(current: BuiltScene, target: BuiltScene, equal: (a: unknown, b: unknown) => boolean,
-  commandId: string, nextRevision: () => string, allowPieceEdits = false) {
-  const changes = changesBetween(current, target, equal, allowPieceEdits);
+  commandId: string, nextRevision: () => string, allowPieceEdits = false, allowLighting = false) {
+  const changes = changesBetween(current, target, equal, allowPieceEdits, allowLighting);
   let scene = current;
   for (const change of changes) {
     scene = applyEdit(scene, { ...change, commandId, expectedRevision: scene.revisionId },

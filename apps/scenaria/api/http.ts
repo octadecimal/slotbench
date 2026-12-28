@@ -88,6 +88,8 @@ interface ApiOptions {
   /** Grants concept splitting without local model checks (for the hosted private-dev API). */
   splitConcepts?: boolean;
   wholeGame?: boolean;
+  /** Only isolated demo launchers enable lighting writes before the reader rollout. */
+  sceneLighting?: boolean;
   planSources?: PlanSources;
   localStop?: AbortSignal;
   /** Opt-in: pins new concept jobs to flux-concept/v2 with the grid guide. Defaults to off everywhere. */
@@ -104,9 +106,10 @@ interface ApiOptions {
 export async function createApi({
   db, origin, key, artworkRoot, buildEnabled = false, privateDevRoot, privateDevGenerationUser,
   localDesign, localComparison = false, localControl = false, localMaterialRouting = false,
-  checkModels, splitConcepts, wholeGame = false, guidedConcepts = false, planSources, localStop,
+  checkModels, splitConcepts, wholeGame = false, sceneLighting = false, guidedConcepts = false, planSources, localStop,
 }: ApiOptions) {
   const privateDev = privateDevRoot !== undefined;
+  if (sceneLighting && !wholeGame) throw new Error('Scene lighting requires an isolated wholeGame preview');
   if (wholeGame && privateDev) {
     throw new Error('SCENARIA_WHOLE_GAME is only supported in the local app');
   }
@@ -115,7 +118,8 @@ export async function createApi({
   const canGenerate = (name: string | undefined) => generationUser !== undefined && generationUser === name;
   const canSplit = (name: string) => splits && (!privateDev || canGenerate(name));
   function capabilities(name?: string) {
-    if (!privateDev) return { ...(localMaterialRouting && { localMaterialRouting: true as const }), ...(splits && { splitMethods: true as const }) };
+    if (!privateDev) return { ...(localMaterialRouting && { localMaterialRouting: true as const }),
+      ...(splits && { splitMethods: true as const }), ...(sceneLighting && { sceneLighting: true as const }) };
     // Guests only see a pause notice when generation is paused for the whole site.
     const enabled = name === undefined ? generationUser !== undefined : canGenerate(name);
     if (!enabled) return { generationDisabled: true as const };
@@ -264,7 +268,7 @@ export async function createApi({
   }
 
   @Module({ controllers: [
-    SessionController, ProjectsController, revisionController(db, requireAccount, wholeGame, artworkRoot),
+    SessionController, ProjectsController, revisionController(db, requireAccount, wholeGame, artworkRoot, sceneLighting),
     jobController(db, artworkRoot, requireCreativeAccount, localDesign, trial, localMaterialRouting, wholeGame, guidedConcepts),
     conceptController(db, privateDev ? generationUser !== undefined : buildEnabled, requireCreativeAccount, checkModels, splits, canSplit, artworkRoot, guidedConcepts),
     splitController(db, artworkRoot, requireCreativeAccount, checkModels, splits),
