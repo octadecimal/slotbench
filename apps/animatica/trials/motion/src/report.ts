@@ -260,32 +260,6 @@ export function buildFixedReport(options: {
         }
       }
     }
-    // Fallback to warmupDir only if fixed cold-* is absent (direct only)
-    if (coldMeasurementsByWay.direct.length === 0 && options.warmupDir) {
-      const coldPath = join(
-        options.warmupDir,
-        `${modelId}-cold`,
-        "cold-benchmark.json",
-      );
-      if (existsSync(coldPath)) {
-        const parsed = z
-          .object({
-            llamaColdMs: z.number().optional(),
-            comfyColdMs: z.number().optional(),
-            vramWaitMs: z.number().optional(),
-          })
-          .parse(JSON.parse(readFileSync(coldPath, "utf8")));
-        if (typeof parsed.llamaColdMs === "number") {
-          coldMeasurementsByWay.direct.push({
-            name: "warmup-cold",
-            llamaColdMs: parsed.llamaColdMs,
-            comfyColdMs: parsed.comfyColdMs ?? null,
-            vramWaitMs: parsed.vramWaitMs ?? null,
-          });
-        }
-      }
-    }
-
     // Standalone: joints
     const jointRecs = exactRecords.filter((r) => r.taskKind === "joints");
     let jointModelSum = 0;

@@ -1063,6 +1063,105 @@ describe("Stage C report and judging page", () => {
       )!;
       expect(mwMoves.coldBatchCount).toBe(1);
       expect(mwMoves.coldMeasurements[0]?.name).toBe("cold-named-other");
+
+      // f10-review-7 Point 3: warm-up cold benchmark with time and no answers is refused
+      const wuFallbackDir = join(dir, "wu-fallback");
+      mkdirSync(join(wuFallbackDir, "Qwen4-35B-A3B-cold"), { recursive: true });
+      writeFileSync(
+        join(wuFallbackDir, "Qwen4-35B-A3B-cold", "cold-benchmark.json"),
+        JSON.stringify({ llamaColdMs: 42000 }),
+      );
+      const repWuCheck = buildFixedReport({
+        fixedDir: repDir,
+        warmupDir: wuFallbackDir,
+        models: ["Qwen4-35B-A3B"],
+      });
+      const mwDirectWu = repWuCheck.modelWays.find(
+        (m) => m.modelId === "Qwen4-35B-A3B" && m.way === "direct",
+      )!;
+      expect(mwDirectWu.coldBatchCount).toBe(0);
+
+      // f10-review-7 Point 4: last job + cleanup both failing reports both
+      let promptCalls = 0;
+      let freeCalls = 0;
+      const failLastServer = createServer((req, res) => {
+        if (req.url === "/queue") {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ queue_running: [], queue_pending: [] }));
+          return;
+        }
+        if (req.url === "/prompt") {
+          promptCalls++;
+          if (promptCalls === 1) {
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ prompt_id: "p-ok" }));
+          } else {
+            res.writeHead(500);
+            res.end("last prompt failed");
+          }
+          return;
+        }
+        if (req.url?.startsWith("/history/")) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              "p-ok": { status: { completed: true, status_str: "success" } },
+            }),
+          );
+          return;
+        }
+        if (req.url === "/free") {
+          freeCalls++;
+          if (freeCalls === 1) {
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end("{}");
+          } else {
+            res.writeHead(500);
+            res.end("last free failed");
+          }
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+      await new Promise<void>((r) => failLastServer.listen(0, "127.0.0.1", r));
+      const flAddr = failLastServer.address();
+      if (!flAddr || typeof flAddr === "string") throw new Error("addr");
+      try {
+        await expect(
+          runColdBenchmark({
+            comfyUrl: `http://127.0.0.1:${flAddr.port}`,
+            llamaBaseUrl: llamaUrl,
+            modelId: "Qwen4-35B-A3B",
+            modelPath: modelFile,
+            hashCachePath,
+            requireCachedHash: false,
+            way: "moves",
+            modelSettings: {
+              temperature: 0.7,
+              maxTokens: 3072,
+              ctxSize: 8192,
+              thinking: false,
+              gpuLayers: "all",
+              parallel: 1,
+              imageMinTokens: 1024,
+            },
+            stateDir: join(dir, "cold-fail-last"),
+            startLlamaServer: () => {
+              llamaLoaded = true;
+              return Promise.resolve();
+            },
+            stopLlamaServer: () => {
+              llamaLoaded = false;
+              return Promise.resolve();
+            },
+            queryGpuMemoryUsedMb: () =>
+              Promise.resolve(llamaLoaded ? 10653 : 1200),
+          }),
+        ).rejects.toThrow(/cleanup also failed/);
+      } finally {
+        failLastServer.close();
+      }
     } finally {
       comfyServer.close();
       llamaServer.close();

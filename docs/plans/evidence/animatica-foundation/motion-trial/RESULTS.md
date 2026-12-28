@@ -56,7 +56,7 @@ All models ran locally on `127.0.0.1` via **llama.cpp b13368** (MIT license; CUD
 
 ## 4. Cold Handoff & ComfyUI Behavior
 
-Every cold measurement started after a `flux1-dev-fp8.safetensors` (`256 x 256`, 4 steps) ComfyUI job and `POST /free` (`{"unload_models":true,"free_memory":true}`):
+Each cold measurement's ComfyUI warm-up ran a `flux1-dev-fp8.safetensors` (`256 x 256`, 4 steps) job, and the cold clock started immediately after that job finished (before `POST /free` `{"unload_models":true,"free_memory":true}`):
 
 | Model | Run | VRAM wait (< 3,500 MiB) | `llama-server` cold + 4-version batch | ComfyUI usable again |
 | --- | --- | ---: | ---: | ---: |
@@ -68,7 +68,7 @@ Every cold measurement started after a `flux1-dev-fp8.safetensors` (`256 x 256`,
 | `Qwen4-35B-A3B` | `cold-moves-2` (`moves`, 4/4 valid; model peak 10,411 MiB, run peak 11,787 MiB) | 0.6 s | 65.1 s | 9.3 s |
 
 - **Hand-over (`handover`, 1-second `nvidia-smi` log):**
-  - Baseline (`6.4 s`, peak `11,720 MiB`) and the queued-job case (`5.8 s`, peak `11,368 MiB`) include freeing the memory (`POST /free`); the concurrent case does not, so do not compare those. The queued-job case uses the same `postComfyJob`/`waitComfyPrompt` workflow, its `5.8 s` includes cleanup, and it is left as measured without rewriting the measurement.
+  - Baseline (`6.4 s`, peak `11,720 MiB`) and the queued-job case (`5.8 s`, peak `11,368 MiB`) include freeing the memory (`POST /free`); the concurrent case does not, so do not compare those. The queued-job case posted a `256 x 256` `flux1-dev-fp8.safetensors` job (4 steps, `euler` / `simple`) directly to ComfyUI's queue and polled `/history` until completion, and its `5.8 s` includes `POST /free` cleanup; it is left as measured without rewriting the measurement.
   - Concurrent ComfyUI `256 x 256` job arriving while `Qwen4-35B-A3B` is loaded and idle (`10,531 MiB` idle): succeeded in `21.9 s` (`11,832 MiB` peak from the 1-second log), comparable with `comfyColdMs` (`9.1 s` and `9.3 s` alone — same workflow and same clock).
 
 ## 5. Standalone Tasks: Joints vs Shapes-Only Baseline

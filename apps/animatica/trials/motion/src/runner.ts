@@ -2074,12 +2074,31 @@ export async function runColdBenchmark(args: {
     // Other way: stop llama-server, start clock, queue the same small picture job, stop when done, then free ComfyUI.
     if (isStopRequested(stopFile)) throw new CardStopError(stopFile);
     const t2 = now();
-    let comfyColdMs: number;
+    let comfyColdMs = 0;
+    let lastJobErr: Error | null = null;
     try {
       await queueAndWaitComfyJob(args.comfyUrl, checkpoint);
       comfyColdMs = now() - t2;
-    } finally {
+    } catch (err) {
+      lastJobErr = err instanceof Error ? err : new Error(String(err));
+    }
+    try {
       await freeComfyStrict();
+    } catch (cleanErr) {
+      if (lastJobErr !== null) {
+        const cleanMsg =
+          cleanErr instanceof Error ? cleanErr.message : String(cleanErr);
+        throw new Error(
+          `${lastJobErr.message}; cleanup also failed: ${cleanMsg}`,
+          {
+            cause: cleanErr,
+          },
+        );
+      }
+      throw cleanErr;
+    }
+    if (lastJobErr !== null) {
+      throw lastJobErr;
     }
 
     const result: ColdBenchmarkResult = {

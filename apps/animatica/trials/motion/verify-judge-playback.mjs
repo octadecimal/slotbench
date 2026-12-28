@@ -331,6 +331,123 @@ try {
       await sharedCtx.close();
     }
 
+    // f10-review-7 Point 1: at 390 wide, hold screen 2 pic, tap None, hold save, fail pic, tap Keep B, release save -> B not lost
+    {
+      rmSync(join(rehearsalState, "judge-answers.json"), { force: true });
+      rmSync(join(rehearsalState, "judge-answers.json.bak"), { force: true });
+      const ctx390 = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+      });
+      const p390 = await ctx390.newPage();
+      let failPic = false;
+      let releaseSave = null;
+      let holdPic = false;
+      let releasePic = null;
+      await p390.route("**/assets/**", async (route) => {
+        if (holdPic) {
+          await new Promise((r) => {
+            releasePic = r;
+          });
+        }
+        if (failPic) {
+          await route.abort();
+          return;
+        }
+        await route.continue();
+      });
+      await p390.route("**/api/judge", async (route) => {
+        if (releaseSave === null) {
+          await new Promise((r) => {
+            releaseSave = r;
+          });
+        }
+        await route.continue();
+      });
+      await p390.goto(url, { waitUntil: "networkidle" });
+      await p390.click("#btn-start");
+      await p390.click("#btn-none");
+      releaseSave?.();
+      releaseSave = null;
+      await p390.waitForFunction(() =>
+        document
+          .getElementById("progress-line")
+          ?.textContent?.startsWith("2 of 28"),
+      );
+      holdPic = true;
+      failPic = true;
+      await p390.click("#btn-none");
+      await p390.waitForSelector("#saving-status", { state: "visible" });
+      releasePic?.();
+      await p390.waitForTimeout(200);
+      if (!(await p390.isDisabled('button[data-slot="B"]'))) {
+        throw new Error(
+          "Keep B must stay disabled while save is still in flight after failed picture load!",
+        );
+      }
+      releaseSave?.();
+      await p390.waitForFunction(() =>
+        document
+          .getElementById("progress-line")
+          ?.textContent?.startsWith("3 of 28"),
+      );
+      await ctx390.close();
+    }
+
+    // f10-review-7 Point 2: Tab 2 textarea disabled while saving
+    {
+      rmSync(join(rehearsalState, "judge-answers.json"), { force: true });
+      rmSync(join(rehearsalState, "judge-answers.json.bak"), { force: true });
+      const ctxT2 = await browser.newContext({
+        viewport: { width: 1280, height: 900 },
+      });
+      const pT2 = await ctxT2.newPage();
+      const cases = await (await fetch(`${url}/api/cases`)).json();
+      for (const round of cases.rounds) {
+        for (const it of round.items) {
+          const res = await fetch(`${url}/api/judge`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              itemId: it.itemId,
+              keptSlots: [],
+              none: true,
+              expectedRevision: 0,
+            }),
+          });
+          if (!res.ok) {
+            throw new Error(`POST /api/judge failed: ${res.status}`);
+          }
+        }
+      }
+      let releasePairSave = null;
+      await pT2.route("**/api/tab2/pairs", async (route) => {
+        await new Promise((r) => {
+          releasePairSave = r;
+        });
+        await route.continue();
+      });
+      await pT2.goto(url, { waitUntil: "networkidle" });
+      await pT2.click("#tab-optional");
+      await pT2.waitForSelector(".pair-textarea");
+      await pT2.locator(".pair-textarea").first().fill("Edited line 1");
+      await pT2
+        .locator(".pair-textarea")
+        .first()
+        .locator("..")
+        .locator("button")
+        .click();
+      if (!(await pT2.locator(".pair-textarea").first().isDisabled())) {
+        throw new Error("Expected pair textarea to be disabled while saving");
+      }
+      releasePairSave?.();
+      await pT2.waitForFunction(
+        () =>
+          document.querySelector(".pair-textarea + button + .progress")
+            ?.textContent === "Saved",
+      );
+      await ctxT2.close();
+    }
+
     // Reset rehearsal answers for remaining checks
     rmSync(join(rehearsalState, "judge-answers.json"), { force: true });
     rmSync(join(rehearsalState, "judge-answers.json.bak"), { force: true });

@@ -459,24 +459,34 @@ async function renderCase(index: number) {
   const playBtn = document.getElementById("btn-play-pause");
   if (playBtn) playBtn.textContent = "Pause";
 
-  const players = await Promise.all(
-    hosts
-      .filter(
-        (
-          h,
-        ): h is { host: HTMLElement; v: { slotId: string; clip: Movement } } =>
-          h.v.clip !== null,
-      )
-      .map(({ host, v }) =>
-        mountVersionPlayer(
-          host,
-          item.rig,
-          v.clip,
-          item.imageUrls,
-          item.fitFactor,
+  let players: ActivePlayer[];
+  try {
+    players = await Promise.all(
+      hosts
+        .filter(
+          (
+            h,
+          ): h is {
+            host: HTMLElement;
+            v: { slotId: string; clip: Movement };
+          } => h.v.clip !== null,
+        )
+        .map(({ host, v }) =>
+          mountVersionPlayer(
+            host,
+            item.rig,
+            v.clip,
+            item.imageUrls,
+            item.fitFactor,
+          ),
         ),
-      ),
-  );
+    );
+  } catch {
+    if (mySeq === renderCaseSeq) {
+      showSaveError("Could not load pictures for this item.", false);
+    }
+    return;
+  }
   if (mySeq !== renderCaseSeq) {
     for (const p of players) {
       try {
@@ -601,24 +611,25 @@ async function saveCurrentDraft() {
     pendingRetryKind = null;
     showSaveError(null);
     setLocked(false);
-
-    const nextAfter = items.findIndex(
-      (it, idx) => idx > currentIndex && !isItemDone(it.itemId),
-    );
-    if (nextAfter >= 0) {
-      await renderCase(nextAfter);
-    } else {
-      const anyUnjudged = items.findIndex((it) => !isItemDone(it.itemId));
-      if (anyUnjudged >= 0) {
-        await renderCase(anyUnjudged);
-      } else {
-        await tryFinishRound();
-      }
-    }
   } catch {
     setLocked(false);
     pendingRetryKind = "save";
     showSaveError("Could not save. Try again", true);
+    return;
+  }
+
+  const nextAfter = items.findIndex(
+    (it, idx) => idx > currentIndex && !isItemDone(it.itemId),
+  );
+  if (nextAfter >= 0) {
+    await renderCase(nextAfter);
+  } else {
+    const anyUnjudged = items.findIndex((it) => !isItemDone(it.itemId));
+    if (anyUnjudged >= 0) {
+      await renderCase(anyUnjudged);
+    } else {
+      await tryFinishRound();
+    }
   }
 }
 
@@ -772,6 +783,7 @@ async function loadTab2() {
         .map((s) => s.trim())
         .filter(Boolean);
       saveBtn.disabled = true;
+      textarea.disabled = true;
       statusMsg.textContent = "Saving…";
       void (async () => {
         try {
@@ -789,6 +801,7 @@ async function loadTab2() {
           statusMsg.textContent = "Could not reach server to save";
         } finally {
           saveBtn.disabled = false;
+          textarea.disabled = false;
         }
       })();
     });
