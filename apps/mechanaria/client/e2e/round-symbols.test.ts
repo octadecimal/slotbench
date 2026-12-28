@@ -1,23 +1,29 @@
 import { readFileSync } from "node:fs";
-import { expect, test as base, type Page } from "@playwright/test";
+import { fileURLToPath } from "node:url";
+import { verifyArchive } from "@emotiona/consumer";
+import { expect, type Page } from "@playwright/test";
 import pocketTable from "mechanaria-pocket-lines/scene/scene.json" with { type: "json" };
-import { createServer } from "./server.ts";
+import { test } from "./server.ts";
 import { holdTime } from "./time.ts";
 
 declare global {
   interface Window {
-    game: { readonly model: { read(field: string): unknown } };
+    game: {
+      readonly model: { read(field: string): unknown };
+      readonly corners: (ref: {
+        scene: string;
+        element: string;
+      }) =>
+        | readonly [
+            { x: number; y: number },
+            { x: number; y: number },
+            { x: number; y: number },
+            { x: number; y: number },
+          ]
+        | undefined;
+    };
   }
 }
-
-const test = base.extend<{ server: ReturnType<typeof createServer> }>({
-  // eslint-disable-next-line no-empty-pattern
-  server: async ({}, use) => {
-    const server = createServer();
-    await use(server);
-    await server.end();
-  },
-});
 
 async function open(page: Page) {
   await page.goto("/");
@@ -33,19 +39,40 @@ test("rest grid has no winning line, shows after session loads, and never flashe
   page,
   server,
 }) => {
-  // Check Pocket Lines' rest grid against the math's win rules (no 3+ consecutive
-  // matching symbols from reel 0 on horizontal or V/inverted-V lines).
+  // Read Pocket Lines' paylines from its math package and check the rest grid
+  // has no 3+ consecutive matching symbols from reel 0 on any payline.
+  const pkgBytes = new Uint8Array(
+    readFileSync(
+      fileURLToPath(
+        import.meta.resolve("mechanaria-pocket-lines/math/pocket-lines.tar"),
+      ),
+    ),
+  );
+  const verified = verifyArchive(pkgBytes);
+  if (!verified.ok || verified.archive.kind !== "run-package") {
+    throw new Error("The committed math package is not a seeded run package.");
+  }
+  const defFile = verified.archive.files.find(
+    (f) => f.path === "definition.json",
+  );
+  if (!defFile) throw new Error("definition.json missing from math package.");
+  const rawDef = JSON.parse(
+    new TextDecoder().decode(defFile.rawBytes),
+  ) as unknown[];
+  const inner = (
+    rawDef[0] === "emotiona-win-rules-math"
+      ? rawDef[2]
+      : rawDef[0] === "emotiona-maximum-return-math"
+        ? rawDef[1]
+        : rawDef
+  ) as unknown[];
+  const lines = (inner[8] as [string, number[]][]).map(([, rows]) => rows);
+  expect(lines.length).toBeGreaterThan(0);
+
   const { columns, rows, symbols } = pocketTable.grid;
   const grid = Array.from({ length: columns }, (_, c) =>
     Array.from({ length: rows }, (_, r) => symbols[r * columns + c]!),
   );
-  const lines = [
-    [0, 0, 0, 0, 0],
-    [1, 1, 1, 1, 1],
-    [2, 2, 2, 2, 2],
-    [0, 1, 2, 1, 0],
-    [2, 1, 0, 1, 2],
-  ];
   for (const line of lines) {
     const first = grid[0]![line[0]!]!;
     const run = line.findIndex((row, col) => grid[col]![row] !== first);
@@ -123,14 +150,69 @@ test("rest grid has no winning line, shows after session loads, and never flashe
   ).toEqual(winGrid);
 });
 
-test("upright layout meets touch target (>=44px) and text (>=12px) sizes at 390x844 and 360x640", async ({
+test("reloading an open round after debit never shows the rest grid before the win settles", async ({
+  page,
+  server,
+}) => {
+  const winRound = JSON.parse(
+    readFileSync(
+      new URL(
+        "../../../../libs/mechanaria/games/pocket-lines/math/rounds/win.json",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  ) as { events: { payload: { kind: string; columns?: string[][] } }[] };
+  const winGrid = winRound.events.find(
+    (e) => e.payload.kind === "grid-revealed",
+  )?.payload.columns;
+
+  await server.start({ rounds: "win", "pause-after": "debited" });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await open(page);
+  await page.waitForFunction(
+    () => window.game.model.read("lifecycle") === "idle",
+  );
+  const atRestLandscape = await page.locator("canvas").screenshot();
+
+  await page.locator("canvas").click({ position: { x: 1064, y: 606 } });
+  await server.says("Paused after");
+
+  await page.reload();
+  await open(page);
+  await page.waitForFunction(
+    () => window.game.model.read("lifecycle") === "waiting",
+  );
+  for (let frame = 0; frame < 5; frame++) {
+    const shot = await page.locator("canvas").screenshot();
+    expect(shot.equals(atRestLandscape)).toBe(false);
+    await page.evaluate(
+      () => new Promise<void>((r) => requestAnimationFrame(() => r())),
+    );
+  }
+
+  await server.kill();
+  await server.start({ rounds: "win" });
+  await page.waitForFunction(
+    () => window.game.model.read("lifecycle") === "idle",
+  );
+  expect(
+    await page.evaluate(() => window.game.model.read("shown.win")),
+  ).not.toBe("0");
+  expect(
+    await page.evaluate(() => window.game.model.read("shown.grid")),
+  ).toEqual(winGrid);
+});
+
+test("upright layout meets touch target (>=44px) and text (>=12px) sizes at 360x640, 390x844 and 768x1024", async ({
   page,
   server,
 }) => {
   await server.start({ rounds: "loss,win" });
   for (const viewport of [
-    { width: 390, height: 844 },
     { width: 360, height: 640 },
+    { width: 390, height: 844 },
+    { width: 768, height: 1024 },
   ]) {
     await page.setViewportSize(viewport);
     await open(page);
@@ -138,18 +220,73 @@ test("upright layout meets touch target (>=44px) and text (>=12px) sizes at 390x
       () => window.game.model.read("lifecycle") === "idle",
     );
 
-    const scale = Math.min(viewport.width / 1080, viewport.height / 1920);
-    const placements = pocketTable.layouts.portrait.placements;
-    const spin = placements["spin-button"];
-    const minus = placements["bet-minus"];
-    const plus = placements["bet-plus"];
-    // Spin face is 124x124 circle inside 160x160, scaled by spin.scaleX * scale.
-    expect(124 * spin.scaleX * scale).toBeGreaterThanOrEqual(44);
-    expect(72 * minus.scaleX * scale).toBeGreaterThanOrEqual(44);
-    expect(72 * plus.scaleX * scale).toBeGreaterThanOrEqual(44);
-    // Label slot height is 28 * readout.scaleY * scale.
-    const betLabel = placements["bet-readout"];
-    expect(28 * betLabel.scaleY * scale).toBeGreaterThanOrEqual(12);
+    // Measure real transformed corners in CSS pixels on the canvas.
+    const measured = await page.evaluate(() => {
+      const boxOf = (element: string) => {
+        const c = window.game.corners({ scene: "pocket-table", element });
+        if (!c) throw new Error(`Missing corners for ${element}`);
+        const xs = c.map((p) => p.x);
+        const ys = c.map((p) => p.y);
+        return {
+          left: Math.min(...xs),
+          right: Math.max(...xs),
+          top: Math.min(...ys),
+          bottom: Math.max(...ys),
+          width: Math.max(...xs) - Math.min(...xs),
+          height: Math.max(...ys) - Math.min(...ys),
+        };
+      };
+      return {
+        spin: boxOf("spin-face"),
+        minus: boxOf("bet-minus-face"),
+        plus: boxOf("bet-plus-face"),
+        winLabel: boxOf("win-label"),
+        winValue: boxOf("win-value"),
+        balanceLabel: boxOf("balance-label"),
+        balanceValue: boxOf("balance-value"),
+        betLabel: boxOf("bet-label"),
+        betValue: boxOf("bet-value"),
+      };
+    });
+
+    // Touch targets >= 44 x 44 CSS px, and spin is the largest.
+    for (const target of [measured.spin, measured.minus, measured.plus]) {
+      expect(target.width).toBeGreaterThanOrEqual(44);
+      expect(target.height).toBeGreaterThanOrEqual(44);
+    }
+    expect(measured.spin.width).toBeGreaterThan(measured.minus.width);
+    expect(measured.spin.width).toBeGreaterThan(measured.plus.width);
+
+    // Font size after all scales: wordLook is 24 in 28-high label-slot; valueLook is 34 in 64-high plate.
+    for (const label of [
+      measured.winLabel,
+      measured.balanceLabel,
+      measured.betLabel,
+    ]) {
+      expect(label.height * (24 / 28)).toBeGreaterThanOrEqual(12);
+    }
+    for (const value of [
+      measured.winValue,
+      measured.balanceValue,
+      measured.betValue,
+    ]) {
+      expect(value.height * (34 / 64)).toBeGreaterThanOrEqual(12);
+    }
+
+    // Bet row symmetry, non-overlapping boxes, and >= 4 CSS px gap between each label word and its box.
+    expect(measured.minus.right).toBeLessThan(measured.betValue.left);
+    expect(measured.betValue.right).toBeLessThan(measured.plus.left);
+    expect(measured.balanceValue.bottom).toBeLessThan(measured.betLabel.top);
+    expect(measured.betValue.bottom).toBeLessThan(measured.spin.top);
+    expect(
+      measured.winValue.top - measured.winLabel.bottom,
+    ).toBeGreaterThanOrEqual(4);
+    expect(
+      measured.balanceValue.top - measured.balanceLabel.bottom,
+    ).toBeGreaterThanOrEqual(4);
+    expect(
+      measured.betValue.top - measured.betLabel.bottom,
+    ).toBeGreaterThanOrEqual(4);
   }
 });
 
@@ -171,17 +308,17 @@ test("Pocket Lines plays a loss and a win in both layouts and responds to all th
   const at = (x: number, y: number) => ({ x: x * scale, y: sy + y * scale });
 
   // Press all three buttons upright: bet-plus, bet-minus, spin-button.
-  await page.locator("canvas").click({ position: at(944.4, 1275.6) });
+  await page.locator("canvas").click({ position: at(875, 1371) });
   expect(await page.evaluate(() => window.game.model.read("chosen.bet"))).toBe(
     "200",
   );
-  await page.locator("canvas").click({ position: at(471, 1275.6) });
+  await page.locator("canvas").click({ position: at(205, 1371) });
   expect(await page.evaluate(() => window.game.model.read("chosen.bet"))).toBe(
     "100",
   );
 
   // Upright loss.
-  await page.locator("canvas").click({ position: at(540, 1600) });
+  await page.locator("canvas").click({ position: at(540, 1630) });
   await page.waitForFunction(
     () => window.game.model.read("lifecycle") === "presenting",
   );
@@ -194,7 +331,7 @@ test("Pocket Lines plays a loss and a win in both layouts and responds to all th
   );
 
   // Upright win.
-  await page.locator("canvas").click({ position: at(540, 1600) });
+  await page.locator("canvas").click({ position: at(540, 1630) });
   await page.waitForFunction(
     () => window.game.model.read("lifecycle") === "presenting",
   );

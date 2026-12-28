@@ -21,8 +21,7 @@ import { symbolProblems } from "./symbol-problems.ts";
 /** A scene as the check needs it. What a scene reader gives can be passed in as it is. */
 export interface CheckedScene extends SceneTree {
   readonly grid: { readonly columns: number; readonly rows: number };
-  readonly symbols?:
-    ReadonlyMap<string, unknown> | ReadonlySet<string> | readonly string[];
+  readonly symbols: { has(id: string): boolean } | readonly string[];
 }
 
 /** What one side of a game is checked with. Nothing here runs. */
@@ -137,14 +136,6 @@ export interface DrawnLook {
   readonly message: string;
 }
 
-function symbolIdsOf(scene: CheckedScene | undefined): ReadonlySet<string> {
-  const symbols = scene?.symbols;
-  if (!symbols) return new Set();
-  if ("get" in symbols) return new Set(symbols.keys());
-  if ("has" in symbols) return symbols;
-  return new Set(symbols);
-}
-
 /** One warning for each look, however many modules draw it. */
 export function drawnLooks(
   top: ResolvedGroup,
@@ -170,16 +161,19 @@ export function drawnLooks(
   };
   for (const { place, library, references } of modulesIn(top)) {
     const { title, drawnByCode: drawn } = library.descriptor;
-    const sceneId = Object.values(references).find(
-      (ref): ref is { readonly scene: string; readonly element: string } =>
-        ref !== undefined && "scene" in ref,
-    )?.scene;
-    const pictured = symbolIdsOf(sceneId ? own(scenes, sceneId) : undefined);
     for (const { what, until, forEachSymbol } of drawn) {
       if (forEachSymbol) {
+        const ref = own(references, forEachSymbol);
+        const sceneId = ref && "scene" in ref ? ref.scene : undefined;
         if (!sceneId) continue;
+        const pictured = own(scenes, sceneId)?.symbols;
+        const hasSymbol = pictured
+          ? "has" in pictured
+            ? (symbol: string) => pictured.has(symbol)
+            : (symbol: string) => pictured.includes(symbol)
+          : () => false;
         for (const symbol of mathSymbols) {
-          if (pictured.has(symbol)) continue;
+          if (hasSymbol(symbol)) continue;
           const label = `Symbol "${symbol}" in scene "${sceneId}"`;
           add(
             JSON.stringify([label, until]),

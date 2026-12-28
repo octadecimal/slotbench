@@ -434,6 +434,8 @@ describe("buildScene", () => {
     reels.reel(0).move(12, 34);
     reels.reel(0).fade(0.4);
     reels.reel(0).show(false);
+    expect(shadowLayer.children[0]!.position.x).toBe(12);
+    expect(reelLayer.children[0]!.position.x).toBe(12);
     expect(shadowLayer.children[0]!.position.y).toBe(34);
     expect(reelLayer.children[0]!.position.y).toBe(34);
     expect(shadowLayer.children[0]!.alpha).toBeCloseTo(0.4);
@@ -453,11 +455,16 @@ describe("buildScene", () => {
     expect(new Set(symbolSprites.map((s) => s.texture)).size).toBe(1);
 
     // Clear one cell, refuse unlisted id, and refuse removed node.
+    const node1Sprite = reelLayer.children[1]!.children[0]!.children[0]!;
+    const node1Shadow = shadowLayer.children[1]!.children[0]!;
     nodes[1]!.show(undefined);
+    expect(node1Sprite.visible).toBe(false);
+    expect(node1Shadow.visible).toBe(false);
     expect(() => nodes[1]!.show("not-a-symbol")).toThrow("not-a-symbol");
     nodes[1]!.remove();
+    expect(node1Sprite.destroyed).toBe(true);
+    expect(node1Shadow.destroyed).toBe(true);
     expect(() => nodes[1]!.show(firstId)).toThrow("The symbol was removed.");
-    nodes[1]!.remove();
 
     // On a non-reel element, the shadow lies directly behind its symbol.
     const logo = built.elements.get("logo")!;
@@ -468,5 +475,11 @@ describe("buildScene", () => {
     expect(slot.children).toHaveLength(2);
     expect(slot.children[0]).toBeInstanceOf(Sprite);
     expect(slot.children[1]).toBeInstanceOf(Sprite);
+    expect((slot.children[0] as Sprite).texture).not.toBe(
+      (slot.children[1] as Sprite).texture,
+    );
+    expect((slot.children[1] as Sprite).texture).toBe(
+      symbolSprites[0]!.texture,
+    );
   });
 });

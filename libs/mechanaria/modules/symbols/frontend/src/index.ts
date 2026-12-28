@@ -15,17 +15,14 @@ export const symbols = defineModule(descriptor, (context, descriptor) => {
   const cells = context.system(stage).element(context.references["cells"]);
   const show = cells ? symbolsOn(cells) : () => {};
   const draw = () =>
-    show(
-      context.model.read(field),
-      context.model.read("lifecycle") === "loading",
-    );
+    show(context.model.read(field), context.model.read("lifecycle") === "idle");
   draw();
   context.model.subscribe([field, "lifecycle"], draw);
   return createRunning(descriptor, () => ({ triggers: {}, snap: draw }));
 });
 
 /** Attaches to each reel what shows its symbols, and returns how to show a grid. */
-function symbolsOn(area: StageElement): (grid: Json, loading: boolean) => void {
+function symbolsOn(area: StageElement): (grid: Json, isIdle: boolean) => void {
   const { opening, rows, cells, symbols, rest } = area.grid;
   const strips = cells.map((own, column) => {
     const part = area.reel(column);
@@ -34,9 +31,9 @@ function symbolsOn(area: StageElement): (grid: Json, loading: boolean) => void {
       ...own.map((cell) => ({ ...cell, y: cell.y - opening.height })),
       ...own,
     ];
-    const drawing = part.attachDrawing();
     const cellsOnReel = boxes.map((cell) => ({
       cell,
+      drawing: part.attachDrawing(),
       picture: part.attachSymbol({
         x: cell.x + cell.width / 2,
         y: cell.y + cell.height / 2,
@@ -49,26 +46,28 @@ function symbolsOn(area: StageElement): (grid: Json, loading: boolean) => void {
     }));
     return (ids: Reel) => {
       const idAt = (place: number) => ids[place % rows];
-      const shapes = [];
-      for (const [place, { cell, picture, word }] of cellsOnReel.entries()) {
+      for (const [
+        place,
+        { cell, drawing, picture, word },
+      ] of cellsOnReel.entries()) {
         const id = idAt(place);
         if (id && symbols.has(id)) {
+          drawing.draw([]);
           picture.show(id);
           word.write("");
         } else {
           picture.show(undefined);
+          drawing.draw([id ? symbolShape(id, cell) : emptyShape(cell)]);
           word.write(id ?? "");
-          shapes.push(id ? symbolShape(id, cell) : emptyShape(cell));
         }
       }
-      drawing.draw(shapes);
     };
   });
 
-  return (grid, loading) => {
+  return (grid, isIdle) => {
     const { reels, problem } = readGrid(grid, strips.length, rows);
     const shown =
-      reels.length === 0 && !loading && rest.length === strips.length
+      !problem && reels.length === 0 && isIdle && rest.length === strips.length
         ? rest
         : reels;
     for (const [column, show] of strips.entries()) show(shown[column] ?? []);

@@ -199,7 +199,7 @@ it("mixes pictured and unpictured symbols in one grid, attaches top down, and us
     ["cherry", "lemon", "cherry"],
     ["lemon", "cherry", "lemon"],
   ];
-  const { model, words, shapes, pictures } = show(
+  const { model, words, shapes, pictures, attached } = show(
     [],
     { cells: area },
     {
@@ -208,13 +208,24 @@ it("mixes pictured and unpictured symbols in one grid, attaches top down, and us
       lifecycle: "loading",
     },
   );
-  // While loading, shows empty cells rather than the rest grid.
+  // While loading or waiting for an unresolved round, shows empty cells rather than the rest grid.
   expect(words(0)).toEqual({});
   expect(pictures(0).every(({ symbol }) => symbol === undefined)).toBe(true);
   expect(shapes(0)).toHaveLength(6);
 
-  // When a session starts without a prior round, shows the rest grid.
+  model.write("lifecycle", "waiting");
+  expect(words(0)).toEqual({});
+  expect(pictures(0).every(({ symbol }) => symbol === undefined)).toBe(true);
+  expect(shapes(0)).toHaveLength(6);
+
+  // A grid with a problem never shows the rest grid before throwing.
   model.write("lifecycle", "idle");
+  expect(() => model.write("shown.grid", [["bad"]])).toThrow("1 reel");
+  expect(words(0)).toEqual({});
+  expect(pictures(0).every(({ symbol }) => symbol === undefined)).toBe(true);
+  model.write("shown.grid", []);
+
+  // When a session starts without a prior round (idle with empty grid), shows the rest grid.
   expect(pictures(0)).toEqual([
     { y: -320, symbol: "cherry" },
     { y: -240, symbol: undefined },
@@ -225,6 +236,14 @@ it("mixes pictured and unpictured symbols in one grid, attaches top down, and us
   ]);
   expect(words(0)).toEqual({ [-2]: "lemon", 1: "lemon" });
   expect(shapes(0)).toHaveLength(2);
+
+  // Each cell's drawing sits beside its own picture and word from top down.
+  const order = attached(0).map((one) =>
+    "shapes" in one ? "drawing" : "symbol" in one ? "symbol" : "text",
+  );
+  expect(order).toEqual(
+    Array.from({ length: 6 }, () => ["drawing", "symbol", "text"]).flat(),
+  );
 
   // When a round's grid arrives, replaces the rest grid cell by cell.
   model.write("shown.grid", [

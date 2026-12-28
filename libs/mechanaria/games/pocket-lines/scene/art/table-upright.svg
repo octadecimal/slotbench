@@ -4,6 +4,6 @@
   <ellipse cx="720" cy="840" rx="680" ry="580" fill="#245b52" />
   <rect x="240" y="412" width="960" height="576" fill="#141b2b" />
   <path d="M432 412v576M624 412v576M816 412v576M1008 412v576" stroke="#232d44" stroke-width="2" />
-  <rect x="195" y="1350" width="1050" height="700" rx="36" fill="#0e2425" />
-  <rect x="197" y="1352" width="1046" height="696" rx="34" fill="none" stroke="#3d7568" stroke-width="4" />
+  <rect x="210" y="1280" width="1020" height="780" rx="36" fill="#0e2425" />
+  <rect x="212" y="1282" width="1016" height="776" rx="34" fill="none" stroke="#3d7568" stroke-width="4" />
 </svg>
