@@ -11,6 +11,7 @@ signups in a Cloudflare D1 database.
 | `scripts/one-picture.ts` | The content for `/blog/one-picture-one-slot-game` and its entry on `/blog`. |
 | `site/blog.js` | The two pictures in that post that come apart. Each one stays a still without it. |
 | `scripts/breed.ts` | The content for `/blog/how-to-breed-a-slot-game` and its entry on `/blog`. |
+| `site/breed.js`, `site/breed-games.js` | The breeding post’s interactive figures and the two games used in the race. |
 | `src/` | The Worker. `signup.ts` handles `POST /api/signup`. |
 | `migrations/` | The database schema. |
 | `cloudflare.config.ts`, `database.ts` | The Worker's settings, and the database id they use. |

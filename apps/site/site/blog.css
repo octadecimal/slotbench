@@ -98,14 +98,6 @@
 .waffle p.got::before { background: var(--t); }
 .waffle b { font-weight: 600; font-size: 22px; color: var(--cream); }
 
-.lands { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px 28px; }
-.lands .hill { fill: #22222b; }
-.lands .ridge { fill: none; stroke: #6d6a70; stroke-width: 2; }
-.lands .flag { fill: var(--cream); stroke: var(--cream); stroke-width: 2; stroke-linejoin: round; }
-.lands .lamp { fill: rgb(230 122 34 / .16); }
-.lands h3 { margin-bottom: 4px; }
-.lands figcaption { grid-column: 1 / -1; margin-top: 0; }
-
 .steps { list-style: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px 30px; }
 .steps li:not(.again) { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 2px 18px; align-content: start; }
 .steps svg { grid-row: 1 / 3; }
@@ -173,7 +165,7 @@
 
 @media (min-width: 700px) {
   .areas { --side: 280px; }
-  .lands { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
   .ideas ul { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .ideas li { grid-template-columns: minmax(0, 1fr); }
   .ideas svg { grid-row: auto; margin-bottom: 12px; }
@@ -186,3 +178,55 @@
   .family table { font-size: 16px; }
   .family .child span { display: block; width: auto; margin: 2px 0 0; padding: 0; border: 0; text-align: right; font-size: 14px; }
 }
+
+.post > .toy { --t: #2fae94; --o: #e67a22; max-width: 860px; margin: 30px auto 36px; }
+.post .toy .view { position: relative; overflow: hidden; border: 1px solid var(--line); border-radius: 18px; background: #16161c; -webkit-user-select: none; user-select: none; }
+.post .toy canvas { display: block; width: 100%; touch-action: pan-y; }
+.post .toy figcaption { display: flex; align-items: center; gap: 14px; margin: 12px 2px 0; font-size: 15px; line-height: 1.4; color: var(--soft); }
+.post .toy .again { flex: none; margin-left: auto; height: 40px; padding: 0 14px; border: 1px solid rgb(255 244 230 / .2); border-radius: 9px; background: none; color: var(--cream); font: 500 14px/1 Outfit, sans-serif; cursor: pointer; }
+.post .toy .again[hidden] { display: none; }
+#hills { max-width: 1024px; } #hills canvas { cursor: ew-resize; }
+#hills .hud { position: absolute; left: 18px; top: 14px; margin: 0; font-variant-numeric: tabular-nums; pointer-events: none; } #hills .hud b, #pets .bar b { font-weight: 600; }
+
+#pets .bar { display: flex; justify-content: space-between; gap: 12px; padding: 14px 18px 0; font-variant-numeric: tabular-nums; } #pets .bar b { white-space: nowrap; } #pets .mood { display: grid; text-align: right; line-height: 1.3; color: var(--soft); font-size: 15px; }
+#pets .mood > span { grid-area: 1 / 1; }
+#pets .mood > [aria-hidden] { visibility: hidden; }
+#pets .litter { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; padding: 6px 10px 4px; }
+#pets .litter button { position: relative; padding: 0; border: 0; border-radius: 14px; background: none; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+#pets .litter svg { display: block; width: 100%; height: auto; overflow: visible; transition: transform .18s; }
+#pets .litter button:hover { background: rgb(255 244 230 / .05); } @media (prefers-reduced-motion: no-preference) { #pets .litter button:hover svg { transform: translateY(-6px) scale(1.05); } }
+#pets .litter .fav::after { content: "♥"; position: absolute; left: 50%; bottom: -2px; translate: -50% 0; font-size: 14px; line-height: 1; color: var(--o); }
+#pets .pet { animation: breed-bob 1.5s ease-in-out infinite alternate; transform-origin: 60px 140px; } #pets .pet .eye { animation: breed-blink 4.2s infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes breed-bob { to { transform: translateY(-3px) rotate(1.4deg); } } @keyframes breed-blink { 0%, 94%, 100% { transform: none; } 97% { transform: scaleY(.1); } }
+#pets .album { display: flex; align-items: center; gap: 12px; min-height: 74px; margin-top: 6px; padding: 6px 18px; border-top: 1px solid var(--line); } #pets .album > span { flex: none; font-size: 14px; color: var(--faint); } #pets .album > div { display: flex; flex: 1; min-width: 0; gap: 2px; overflow: hidden; } #pets .album svg { flex: none; width: 46px; } #pets .album .pet, #pets .album .eye { animation: none; }
+
+#race .games { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(12px, 4vw, 40px); padding: clamp(12px, 2.4vw, 22px); }
+#race .games h3 { margin: 0 0 8px; font-size: 18px; } #race .games h3::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 8px; border-radius: 3px; background: var(--o); } #race .games .after h3::before { background: var(--t); }
+#race .board { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: clamp(3px, .6vw, 6px); transition: opacity .4s; } #race .board i { aspect-ratio: 1; border-radius: clamp(5px, 1vw, 10px); background: rgb(19 25 35) url(/blog/breed/play-symbols.webp) 0 50% / 600% auto no-repeat; box-shadow: inset 0 0 0 1px rgb(255 244 230 / .07); } #race .board i.win { box-shadow: inset 0 0 0 2px var(--cream); }
+#race .games p { margin: 10px 0 0; line-height: 1.25; } #race .games p b { font-size: clamp(22px, 3.4vw, 30px); font-weight: 600; font-variant-numeric: tabular-nums; } #race .games p span { color: var(--soft); font-size: 15px; } #race .games .out .board { opacity: .3; }
+#race canvas { cursor: pointer; border-top: 1px solid var(--line); }
+@media (max-width: 699.98px) { #pets .litter { grid-template-columns: repeat(3, minmax(0, 1fr)); } #pets .album svg { width: 38px; } #race .games p span { display: block; min-height: 19px; } }
+@media (prefers-reduced-motion: reduce) {
+  #pets .pet, #pets .pet .eye { animation: none; }
+  #race .board { transition: none; }
+}
+.post .toy .touch { display: none; } @media (hover: none) { .post .toy .mouse { display: none; } .post .toy .touch { display: inline; } }
+
+.breed-2017 { max-width: 768px; margin: 26px auto 40px; }
+.breed-2017 a { position: relative; display: block; overflow: hidden; border: 1px solid var(--line); border-radius: 18px; background: #000; }
+.breed-2017 img { display: block; width: 100%; height: auto; transition: opacity .2s; } .breed-2017 a:hover img { opacity: .75; }
+.breed-2017 a span { position: absolute; right: 14px; bottom: 14px; display: flex; align-items: center; gap: 9px; height: 44px; padding: 0 16px; border-radius: 9px; background: var(--cream, #fff4e6); color: #17171c; font: 600 16px/1 Outfit, sans-serif; } .breed-2017 a span::before { content: ""; border: solid transparent; border-width: 6px 0 6px 10px; border-left-color: currentColor; }
+.breed-2017 figcaption { margin: 12px 2px 0; font-size: 15px; line-height: 1.4; color: var(--soft); }
+#wait { max-width: 680px; } #wait .view { display: grid; gap: 16px; padding: 22px; }
+#wait .row { display: grid; grid-template-columns: 56px 1fr 52px; align-items: center; gap: 12px; font-variant-numeric: tabular-nums; } #wait .row b { font-weight: 600; } #wait .row span { text-align: right; color: var(--soft); }
+#wait .row i { height: 16px; overflow: hidden; border-radius: 4px; background: rgb(255 244 230 / .08); } #wait .row u { display: block; height: 100%; border-radius: 4px; background: var(--o); transform-origin: 0 50%; } #wait .now u { background: var(--t); } #wait .done span { color: var(--cream); font-weight: 600; }
+
+html:not(.js) :is(#hills, #pets, #race, .breed-interactive) { display: none; }
+html.js .post .toy .pause[hidden] { visibility: hidden; }
+html:not(.js) #wait .pause[hidden] { display: none; }
+#hills .view, #race .view { container-type: inline-size; }
+#hills canvas { height: clamp(250px, calc(round(down, 100cqw, 1px) * .42), 400px); }
+#race canvas { height: clamp(170px, calc(round(down, 100cqw, 1px) * .3), 240px); }
+#pets .litter > span { aspect-ratio: 120 / 140; }
+#pets:not(.playing) :is(.pet, .eye) { animation-play-state: paused; }
+#wait .now u { transform: scaleX(.055); }

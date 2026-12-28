@@ -326,3 +326,158 @@ test("a paused fairground stays as it is, and starts again on request", async ({
   await page.keyboard.press("Enter");
   await expect.poll(async () => (await place(stage, "fair-tent")).bottom, { timeout: 14_000 }).toBeCloseTo(570 / 672, 2);
 });
+
+test.describe("breeding figures", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => {
+      let seed = 1943;
+      Math.random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32);
+    });
+    await page.clock.install();
+    await page.goto(breed);
+  });
+
+  test("the hills play, pause, and move the light with a pointer or arrow key", async ({ page }) => {
+    const hills = page.locator("#hills");
+    const canvas = hills.locator("canvas");
+    const generation = hills.locator("[data-gen]");
+    await canvas.scrollIntoViewIfNeeded();
+    const pause = hills.getByRole("button", { name: "Pause the hills" });
+    await expect(pause).toBeVisible();
+    await page.clock.runFor(1200);
+    await expect(generation).not.toHaveText("Generation 0");
+    await page.locator("h1").scrollIntoViewIfNeeded();
+    await expect(hills.getByRole("button", { name: "Play the hills" })).toBeAttached();
+    const offscreenAt = await generation.textContent();
+    await page.clock.runFor(1200);
+    await expect(generation).toHaveText(offscreenAt ?? "");
+    await canvas.scrollIntoViewIfNeeded();
+    await pause.press("Enter");
+    const pausedAt = await generation.textContent();
+    await page.clock.runFor(1200);
+    await expect(generation).toHaveText(pausedAt ?? "");
+
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    // Read the position of the pale teal lamp in the actual canvas drawing.
+    const lamp = () => canvas.evaluate((element: HTMLCanvasElement) => {
+      const pixels = element.getContext("2d")?.getImageData(0, 0, element.width, element.height).data;
+      if (!pixels) throw new Error("Missing hills drawing");
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (pixels[i] === 185 && pixels[i + 1] === 255 && pixels[i + 2] === 240) {
+          return ((i / 4) % element.width) / element.width;
+        }
+      }
+      throw new Error("Missing lamp");
+    });
+    await canvas.click({ position: { x: 140, y: 100 } });
+    expect(await lamp()).toBeLessThan(0.3);
+    const previous = await lamp();
+    await canvas.press("ArrowRight");
+    expect(await lamp()).toBeCloseTo(previous + 0.12, 2);
+  });
+
+  test("a picked machine stays through the next generation and keeps focus", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const pets = page.locator("#pets");
+    const choice = pets.getByRole("button", { name: /^Machine 3:/ });
+    const cabinet = await choice.locator(".pet > rect").first().getAttribute("fill");
+    await choice.press("Enter");
+    const favorite = pets.getByRole("button", { name: "Your favorite, kept" });
+    await expect(favorite).toBeFocused();
+    await expect(favorite.locator(".pet > rect").first()).toHaveAttribute("fill", cabinet ?? "");
+    await expect(pets.locator("[data-gen]")).toHaveText("Generation 1");
+    await expect(pets.locator(".litter button")).toHaveCount(6);
+    await pets.getByRole("button", { name: "Start over" }).press("Enter");
+    await expect(pets.locator("[data-gen]")).toHaveText("Generation 0");
+
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await pets.locator(".view").scrollIntoViewIfNeeded();
+    const pause = pets.getByRole("button", { name: "Pause the pets" });
+    await expect(pause).toBeVisible();
+    await pause.focus();
+    await page.clock.runFor(2800);
+    await expect(pets.locator("[data-gen]")).toHaveText("Generation 1");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.clock.runFor(3000);
+    await expect(pets.getByRole("button", { name: "Play the pets" })).toBeVisible();
+    await expect(pets.locator("[data-gen]")).toHaveText("Generation 1");
+  });
+
+  test("the race runs to a result and another $100 starts a new run", async ({ page }) => {
+    const race = page.locator("#race");
+    await race.locator(".view").scrollIntoViewIfNeeded();
+    await race.getByRole("button", { name: "Pause the race" }).press("Enter");
+    await page.clock.runFor(1000);
+    await expect(race.locator("[data-cash]")).toHaveText(["$100", "$100"]);
+    await race.getByRole("button", { name: "Play the race" }).press("Enter");
+    await point(page, race.locator(".view"), 0.5, 0.3);
+    await page.clock.runFor(4200);
+    await expect(race.locator(".before [data-note]")).toHaveText(/gone after \d+ spins/);
+    await expect(race.locator(".after [data-note]")).toHaveText(/(?:gone|left) after \d+ spins/);
+    await race.getByRole("button", { name: "Another $100" }).press("Enter");
+    await expect(race.locator("[data-cash]")).toHaveText(["$100", "$100"]);
+    await expect(race.locator("[data-note]")).toHaveText(["", ""]);
+  });
+
+  test("the real-time timer counts off screen and excludes time paused", async ({ page }) => {
+    const wait = page.locator("#wait");
+    const pause = wait.getByRole("button", { name: "Pause the timer" });
+    await wait.locator(".view").scrollIntoViewIfNeeded();
+    await expect(pause).toBeVisible();
+    await page.clock.fastForward(5200);
+    await expect(wait.locator(".row span")).toHaveText(["0:05", "0:05"]);
+    await pause.press("Enter");
+    await page.clock.fastForward(20_000);
+    await expect(wait.locator(".row span")).toHaveText(["0:05", "0:05"]);
+    await wait.getByRole("button", { name: "Play the timer" }).press("Enter");
+    await page.locator("h1").scrollIntoViewIfNeeded();
+    await page.clock.fastForward(6100);
+    await expect(wait.locator(".row span")).toHaveText(["0:11", "Done"]);
+    await page.clock.fastForward(190_000);
+    await expect(wait.locator(".row span")).toHaveText(["Done", "Done"]);
+    await expect(pause).toBeHidden();
+    await expect(wait.locator("figcaption")).toBeFocused();
+    await expect(page.getByRole("link", { name: /Watch on YouTube/ })).toHaveAttribute("href", "https://www.youtube.com/watch?v=KQTBsJkGVkc");
+  });
+});
+
+test.describe("breeding figures without JavaScript", () => {
+  test.use({ javaScriptEnabled: false });
+
+  test("interactive figures are hidden and the two times remain to scale", async ({ page }) => {
+    await page.goto(breed);
+    for (const selector of ["#hills", "#pets", "#race"]) {
+      await expect(page.locator(selector)).toBeAttached();
+      await expect(page.locator(selector)).toBeHidden();
+    }
+    await expect(page.getByText("Or yours. Here, you be the taste:")).toBeHidden();
+    await expect(page.getByText("Don’t take our word for it.", { exact: false })).toBeHidden();
+    await expect(page.locator("#wait .row span")).toHaveText(["3:20", "0:11"]);
+    const then = await page.locator("#wait .then u").boundingBox();
+    const now = await page.locator("#wait .now u").boundingBox();
+    expect((now?.width ?? 0) / (then?.width ?? 1)).toBeCloseTo(11 / 200, 3);
+  });
+});
+
+test("the breeding figures reserve their height before their script loads", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 884 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const load = Promise.withResolvers<void>();
+  await page.route("**/breed.js", async (route) => {
+    await load.promise;
+    await route.continue();
+  });
+  try {
+    await page.goto(breed, { waitUntil: "commit" });
+    const figures = page.locator(".toy");
+    await expect(figures).toHaveCount(4);
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    const heights = () => figures.evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().height));
+    const before = await heights();
+    load.resolve();
+    await expect(page.locator("#pets .litter button")).toHaveCount(6);
+    expect(await heights()).toEqual(before);
+  } finally {
+    load.resolve();
+  }
+});

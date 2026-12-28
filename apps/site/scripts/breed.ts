@@ -49,15 +49,6 @@ const done = (title: string, was: number, now: number, label: string) => `<div c
         <p class="got"><b>${now}</b> now</p>
       </div>`;
 
-const width = 480;
-const height = 250;
-const hill = (x: number) => 206 - 62 * Math.exp(-(((x - 112) / 50) ** 2)) - 150 * Math.exp(-(((x - 366) / 62) ** 2)) - 22 * Math.exp(-(((x - 236) / 28) ** 2));
-const curve = Array.from({ length: 97 }, (_, i) => `${i * 5},${hill(i * 5).toFixed(1)}`).join(" ");
-const dot = (x: number, r = 6, c = "t") => `<circle class="${c}" cx="${x}" cy="${(hill(x) - r - 1).toFixed(1)}" r="${r}"/>`;
-const land = (inside: string, label: string) => `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${label}"><polygon class="hill" points="0,${height} ${curve} ${width},${height}"/><polyline class="ridge" points="${curve}"/><path class="flag" d="M366 ${hill(366).toFixed(1)}v-30l18 7-18 7"/>${inside}</svg>`;
-const walker = land(`<circle class="lamp" cx="112" cy="${(hill(112) - 10).toFixed(1)}" r="34"/>${dot(112, 8, "o")}`, "One walker standing on top of a small hill. Every way is down. The flag is on a taller hill far away.");
-const crowd = land([26, 74, 112, 146, 190, 236, 262, 300, 318, 331, 343, 392, 412, 456].map((x) => dot(x)).join(""), "Many walkers spread over the same land. Several are already climbing the tall hill with the flag.");
-
 const mini = (body: string) => `<svg viewBox="0 0 160 84" aria-hidden="true">${body}</svg>`;
 const circle = (x: number, y: number, k = "t", r = 7) => `<circle class="${k}" cx="${x}" cy="${y}" r="${r}"/>`;
 const steps = [
@@ -125,11 +116,8 @@ export function breed(emotionaCard: string) {
   </div>
   <p>Its best idea: pay a bit more for three cherries.</p>
   <p>Small steps have a deeper problem too. You can end up on a small hill, where every step leads down, and never learn there’s a mountain next door.</p>
-  <figure class="graphic lands">
-    <div><h3>One walker</h3>${walker}</div>
-    <div><h3>A crowd</h3>${crowd}</div>
-    <figcaption>Illustration. Higher is better, and nobody can see the flag.</figcaption>
-  </figure>
+  <figure class="toy" id="hills"><div class="view"><canvas tabindex="0" role="img" aria-label="A crowd of little slot machines looks for the light on the tallest hill. A lone orange one is stuck on a small hill."></canvas><p class="hud"><b data-gen>Generation 0</b></p></div>
+<figcaption><button class="pause" type="button" aria-label="Play the hills" hidden></button><span><span class="mouse">Point anywhere to move the mountain.</span><span class="touch">Tap anywhere to move the mountain.</span> The crowd finds it again. The lone orange one only climbs the hill it’s on.</span></figcaption></figure>
   <p>And you can’t try everything. With just ten choices per setting, the number of possible games is a 1 with 48 zeros.</p>
 
   <h2>So we borrowed from nature</h2>
@@ -197,7 +185,10 @@ export function breed(emotionaCard: string) {
     <figure>${image("reels-after", "The winner’s reels in Emotiona. The last reel is marked: no Seven", 1040, 460, 600)}<figcaption>But look at the last reel: “no Seven”. Nobody can ever win it.</figcaption></figure>
   </div>
   <p>It hit both numbers, so it was happy. It has no taste. That part is our job.</p>
-  <p>So we locked the sevens, which means it can’t touch them, and ran it again. It found the diamonds instead.</p>
+  <p class="breed-interactive">Or yours. Here, you be the taste:</p>
+  <figure class="toy" id="pets"><div class="view"><div class="bar"><b data-gen>Generation 0</b><span class="mood"><span aria-hidden="true">Left alone, it picks the one with the most eyes</span><span data-mood></span></span></div><div class="litter">${"<span></span>".repeat(6)}</div><div class="album"><span>Family album</span><div></div></div></div>
+<figcaption><button class="pause" type="button" aria-label="Play the pets" hidden></button><span><span class="mouse">Click the one you like.</span><span class="touch">Tap the one you like.</span> It stays, and has five children.</span><button class="again" type="button" hidden>Start over</button></figcaption></figure>
+  <p>Back to our game. We locked the sevens, which means it can’t touch them, and ran it again. It found the diamonds instead.</p>
   <div class="shots s1 mid">
     <figure>${image("diamonds", "New diamond prizes: three go from 1 to 1845.8 times the bet, four from 5 to 3020.2, five from 25 to 3094.8", 882, 270, 600, "(max-width: 720px) calc(100vw - 40px), 680px")}<figcaption>Guess how many diamonds are left on the second reel. (None.)</figcaption></figure>
   </div>
@@ -226,6 +217,23 @@ export function breed(emotionaCard: string) {
     <figure>${image("reels-win", "The winning game’s reels in Emotiona, with every symbol on every reel", 1040, 460, 600)}<figcaption>Every symbol on every reel, so every prize can be won.</figcaption></figure>
   </div>
 
+  <p class="breed-interactive">Don’t take our word for it. Give each game $100 and see how long it lasts:</p>
+  <figure class="toy" id="race"><div class="view"><div class="games"><section class="before"><h3>Before</h3><div class="board" aria-hidden="true">${"<i></i>".repeat(15)}</div><p><b data-cash>$100</b> <span data-note></span></p></section><section class="after"><h3>After</h3><div class="board" aria-hidden="true">${"<i></i>".repeat(15)}</div><p><b data-cash>$100</b> <span data-note></span></p></section></div><canvas role="img" aria-label="Money left in each game, spin by spin. The game from before runs out quickly. The bred one usually lasts all 500 spins."></canvas></div>
+<figcaption><button class="pause" type="button" aria-label="Play the race" hidden></button><span>Real reels, real prizes, pretend money. At $1 a spin, the new game lasts all 500 spins about four times in five.</span><button class="again" type="button">Another $100</button></figcaption></figure>
+
+  <h2>Nine years ago, in Notepad</h2>
+  <p>This isn’t our first litter. In 2017 we bred slot math with a homemade program in C#. One of its first games paid back almost four times every bet.</p>
+  <p>We asked for 95% and 45%. It got to 94.6% and 46.6% in under five minutes, and we were very impressed with ourselves.</p>
+  <figure class="breed-2017">
+    <a href="https://www.youtube.com/watch?v=KQTBsJkGVkc"><img src="/blog/breed/breeder-2017.webp" alt="A black text window full of numbers from the 2017 program. On top of it, a small Notepad window says: win rate" width="768" height="432" loading="lazy" decoding="async"><span>Watch on YouTube</span></a>
+    <figcaption>The real thing, filmed in October 2017. The commentary is typed into Notepad.</figcaption>
+  </figure>
+  <p>Now it takes about ten seconds. Here are both searches, in real time:</p>
+  <figure class="toy" id="wait"><div class="view" role="img" aria-label="The 2017 search took about 3 minutes and 20 seconds. Today’s took 11 seconds."><div class="row then"><b>2017</b><i><u></u></i><span>3:20</span></div><div class="row now"><b>Today</b><i><u></u></i><span>0:11</span></div></div>
+    <figcaption tabindex="-1"><button class="pause" type="button" aria-label="Play the timer" hidden></button><span>Different games, different computers, same idea. You don’t have to wait for 2017.</span></figcaption>
+  </figure>
+
+
   <h2>The short version</h2>
   <p>Keep a crowd. Keep the best. Mix, nudge, repeat. Then test the winner on spins it has never seen.</p>
   <p>You bring the taste. It brings the 16,246 tries.</p>
@@ -247,5 +255,6 @@ export function breed(emotionaCard: string) {
   <figure class="finale">${image("hill-found", "The same little slot machines gathered happily around a glowing teal light on a hill, with one still standing in the pond", 1728, 910, 864, "(max-width: 1192px) calc(100vw - 40px), 1152px")}<figcaption>Nearly everyone made it. The one in the pond is fine.</figcaption></figure>
   <p class="about">Emotiona is a hobby project in early development. The numbers here come from real runs on a demo game. The hills are made up.</p>
 </article>
-</main>`;
+</main>
+<script src="/breed.js" type="module"></script>`;
 }
