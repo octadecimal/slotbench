@@ -1,6 +1,5 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
-import sharp from "sharp";
 import { BuiltScene, clipCoverage, drawScene } from "@slotbench/scene";
 import wholeGame from "@slotbench/scene/fixtures/whole-game.json" with { type: "json" };
 import wholeGamePictures from "@slotbench/scene/fixtures/whole-game-images.json" with { type: "json" };
@@ -181,37 +180,51 @@ test("spinning the whole game with nine windows keeps symbols and shadows inside
 test("a large picture of scale 3 does not cover the drawn stand-in of the cell below it", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 320, height: 180 });
-  const scaled = structuredClone(wholeGame);
-  scaled.symbols = scaled.symbols.map((s, i) =>
-    i === 0 ? { ...s, scale: 3 } : s,
-  );
-  scaled.grid.symbols = [
-    scaled.symbols[0]!.id,
-    scaled.symbols[0]!.id,
-    scaled.symbols[0]!.id,
-    "sun",
-    "sun",
-    "sun",
-    "sun",
-    "sun",
-    "sun",
-  ];
-  await page.route("**/fixtures/whole-game.json*", (r) =>
-    r.fulfill({
+  await page.setViewportSize(wholeGame.layouts.landscape.size);
+  const large = wholeGame.symbols[0]!.id;
+  let scale = 1;
+  await page.route("**/fixtures/whole-game.json*", (route) => {
+    const scene = structuredClone(wholeGame);
+    const { columns, symbols } = scene.grid;
+    scene.grid.symbols = symbols.map((_, i) => (i < columns ? large : "sun"));
+    const symbolsOfScene = scene.symbols.map((symbol) =>
+      symbol.id === large ? { ...symbol, scale } : symbol,
+    );
+    return route.fulfill({
       contentType: "text/javascript",
-      body: `export default ${JSON.stringify(scaled)};`,
-    }),
+      body: `export default ${JSON.stringify({ ...scene, symbols: symbolsOfScene })};`,
+    });
+  });
+  const { opening, columns, rows } = wholeGame.grid;
+  const width = opening.width / columns;
+  const height = opening.height / rows;
+  // The middle of the center cell lies on its stand-in. Beside the cut corner of that
+  // octagon, what is behind it shows.
+  const left = opening.x + width;
+  const top = opening.y + height;
+  const middle = {
+    x: left + width / 4,
+    y: top + height / 4,
+    width: width / 2,
+    height: height / 2,
+  };
+  const corner = { x: left + width / 10, y: top + 7, width: 5, height: 3 };
+  const show = async () => {
+    await page.goto("/e2e/pages/whole-game-spin.html");
+    await expect(page).toHaveTitle("Ready");
+    return {
+      middle: await page.screenshot({ clip: middle }),
+      corner: await page.screenshot({ clip: corner }),
+    };
+  };
+  const small = await show();
+  scale = 3;
+  const big = await show();
+  const none = { x: 0, y: 0, width: 0, height: 0 };
+  expect(
+    (await compare(page, big.corner, small.corner, none)).different,
+  ).toBeGreaterThan(8);
+  expect((await compare(page, big.middle, small.middle, none)).different).toBe(
+    0,
   );
-  await page.goto("/e2e/pages/whole-game-spin.html");
-  await expect(page).toHaveTitle("Ready");
-  const shot = await page.locator("canvas").screenshot();
-  const { data, info } = await sharp(shot)
-    .ensureAlpha()
-    .raw()
-    .toBuffer({ resolveWithObject: true });
-  const idx = (88 * info.width + 139) * info.channels;
-  const pixel = [data[idx]!, data[idx + 1]!, data[idx + 2]!, data[idx + 3]!];
-  expect(pixel[3]).toBe(255);
-  expect(Math.max(pixel[0]!, pixel[1]!, pixel[2]!)).toBeGreaterThan(80);
 });

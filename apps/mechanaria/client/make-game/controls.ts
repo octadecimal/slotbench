@@ -4,7 +4,7 @@ import type { LayoutName } from "./reel-pictures.ts";
 
 export const readouts = ["balance", "bet", "win"] as const;
 export const readoutHeight = { landscape: 40, portrait: 38 } as const;
-export const readoutWidths = {
+const readoutWidths = {
   landscape: [98, 47, 47],
   portrait: [116, 60, 60],
 } as const;
@@ -24,6 +24,8 @@ export function placeControls(
   original: BuiltScene,
   warn: (message: string) => void = console.warn,
   size: Size = safe,
+  amounts?: { bet: string; win: string },
+  frame: readonly Obstacle[] = [],
 ) {
   const portrait = name === "portrait";
   const view = portrait
@@ -53,7 +55,7 @@ export function placeControls(
   const entries = portrait
     ? row
     : [...row, ["spin-button", spin, spin / width("spin-1")] as const];
-  const rowWidth = entries.reduce(
+  const minimumWidth = entries.reduce(
     (sum, [, width]) => sum + width,
     gap * (entries.length - 1),
   );
@@ -77,7 +79,7 @@ export function placeControls(
       `${name}/controls/${id}: needs ${(missing * fit).toFixed(2)} more CSS px (limit 0px outside the safe area or over the opening).`,
     );
   };
-  if (rowWidth > safe.width) fail("readouts", rowWidth - safe.width);
+  if (minimumWidth > safe.width) fail("readouts", minimumWidth - safe.width);
   if (last < first) fail("spin-button", first - last);
 
   const blocked: Obstacle[] = pieces
@@ -92,10 +94,10 @@ export function placeControls(
     .filter(({ width, height }) => width > 0 && height > 0);
   const center = safe.x + safe.width / 2;
   const right = safe.x + safe.width;
-  const bands = (y: number, height: number) => {
+  const bands = (y: number, height: number, obstacles = blocked) => {
     const top = y - clearance;
     const bottom = y + height + clearance;
-    return blocked
+    return obstacles
       .flatMap((piece) => {
         if (piece.y >= bottom || piece.y + piece.height <= top) return [];
         const span = piece.across ? piece.across(top, bottom) : piece;
@@ -103,36 +105,87 @@ export function placeControls(
       })
       .sort((a, b) => a.x - b.x);
   };
-  function freeCenter(top: number, height: number, needed: number) {
+  function freeBand(
+    top: number,
+    height: number,
+    needed: number,
+    obstacles = blocked,
+  ) {
     let left = safe.x;
-    let best: number | undefined;
-    let bestWidth = 0;
-    for (const piece of bands(top, height)) {
-      if (piece.x - clearance >= right) break;
-      const end = piece.x - clearance;
-      if (end - left >= needed && end - left > bestWidth) {
-        bestWidth = end - left;
-        best = (left + end) / 2;
+    let best: { center: number; width: number } | undefined;
+    for (const piece of [
+      ...bands(top, height, obstacles),
+      { x: right + clearance, width: 0 },
+    ]) {
+      const end = Math.min(right, piece.x - clearance);
+      if (end - left + 1e-8 >= needed && end - left > (best?.width ?? 0)) {
+        best = { center: (left + end) / 2, width: end - left };
       }
+      if (end === right) break;
       left = Math.max(left, piece.x + piece.width + clearance);
     }
-    return right - left >= needed && right - left > bestWidth
-      ? (left + right) / 2
-      : best;
+    return best;
   }
   const preferred = portrait ? Math.min(first + clearance, last) : last;
-  const candidates = portrait
-    ? [
-        preferred,
-        first,
-        ...blocked.map((piece) => piece.y + piece.height + clearance),
-      ].filter((top) => top >= first && top <= last)
-    : [preferred];
-  const rowSpot = candidates
-    .map((y) => ({ y, center: freeCenter(y, rowHeight, rowWidth) }))
-    .find(({ center }) => center !== undefined);
+  const findRow = (obstacles: Obstacle[], underFrame = false) => {
+    const candidates = underFrame
+      ? Array.from(
+          { length: Math.floor((last - preferred) * fit) + 1 },
+          (_, step) => preferred + step / fit,
+        ).concat(last)
+      : portrait
+        ? [
+            preferred,
+            first,
+            ...obstacles.map((piece) => piece.y + piece.height + clearance),
+          ].filter((top) => top >= first && top <= last)
+        : [preferred];
+    for (const y of candidates) {
+      const band = freeBand(y, rowHeight, minimumWidth, obstacles);
+      if (band) return { y, ...band };
+    }
+  };
+  const rowSpot =
+    (portrait && frame.length
+      ? findRow([...blocked, ...frame], true)
+      : undefined) ?? findRow(blocked);
   const rowTop = rowSpot?.y ?? preferred;
   const rowCenter = rowSpot?.center ?? center;
+  const widths: [number, number, number] = [...readoutWidths[name]];
+  if (amounts) {
+    // At 17 CSS px, allow 10px for each digit and the euro sign, 5px for punctuation, and 4px of room.
+    const needed = (amount: string) =>
+      4 +
+      [...amount].reduce(
+        (sum, glyph) => sum + (glyph === "." || glyph === "," ? 5 : 10),
+        0,
+      );
+    const betNeeds = Math.max(0, needed(amounts.bet) - widths[1]);
+    const winNeeds = Math.max(0, needed(amounts.win) - widths[2]);
+    const spare = Math.max(
+      0,
+      Math.floor(((rowSpot?.width ?? 0) - minimumWidth) * fit + 1e-8),
+    );
+    const betExtra = Math.min(
+      betNeeds,
+      Math.max(Math.ceil(spare / 2), spare - winNeeds),
+    );
+    const winExtra = Math.min(winNeeds, spare - betExtra);
+    widths[1] += betExtra;
+    widths[2] += winExtra;
+    const small = [
+      ...(betExtra < betNeeds ? [`bet ${amounts.bet}`] : []),
+      ...(winExtra < winNeeds ? [`win ${amounts.win}`] : []),
+    ];
+    if (small.length)
+      warn(
+        `${name}/controls: too little room for ${small.join(" and ")} at full size.`,
+      );
+  }
+  const rowWidth =
+    minimumWidth +
+    (widths[1] + widths[2] - readoutWidths[name][1] - readoutWidths[name][2]) /
+      fit;
   const warnCoverage = (
     top: number,
     height: number,
@@ -152,14 +205,20 @@ export function placeControls(
   };
   if (!rowSpot) warnCoverage(rowTop, rowHeight, rowCenter, rowWidth);
   let x = rowCenter - rowWidth / 2;
-  for (const [id, width, scale] of entries) {
+  for (const [id, minimum, scale] of entries) {
+    const width =
+      id === "bet-readout"
+        ? widths[1] / fit
+        : id === "win-readout"
+          ? widths[2] / fit
+          : minimum;
     put(id, x + width / 2, rowTop + rowHeight / 2, scale);
     x += width + gap;
   }
   if (portrait) {
     if (spin > safe.width) fail("spin-button", spin - safe.width);
     const top = yBottom - spin;
-    const uprightCenter = freeCenter(top, spin, spin);
+    const uprightCenter = freeBand(top, spin, spin)?.center;
     if (uprightCenter === undefined) warnCoverage(top, spin, center, spin);
     put(
       "spin-button",
@@ -178,17 +237,5 @@ export function placeControls(
       };
     }
   }
-  for (const id of readouts) {
-    for (const [part, y] of [
-      ["plate", 0],
-      ["label", -18],
-      ["value", 18],
-    ] as const) {
-      result[id + "-" + part] = {
-        ...base[id + "-label"]!,
-        position: { x: 0, y },
-      };
-    }
-  }
-  return result;
+  return { placements: result, widths };
 }

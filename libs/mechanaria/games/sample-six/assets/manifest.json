@@ -7,6 +7,19 @@
     "arrow-mask": { "levels": [{ "file": "images/arrow-mask.png" }] },
     "clear-mask": { "levels": [{ "file": "images/clear.png" }] },
     "reel-mask": { "levels": [{ "file": "images/reel-mask.png" }] },
+    "bet-minus-hit": { "levels": [{ "file": "images/clear.png" }] },
+    "bet-plus-hit": { "levels": [{ "file": "images/clear.png" }] },
+    "game-background-1": {
+      "levels": [{ "file": "images/pictures/landscape-background.png" }]
+    },
+    "game-background-2": {
+      "levels": [{ "file": "images/pictures/portrait-background.png" }]
+    },
+    "piece-plant-1": { "levels": [{ "file": "images/pictures/plant.png" }] },
+    "reel-board-1": { "levels": [{ "file": "images/pictures/board.png" }] },
+    "reel-overlay-1": {
+      "levels": [{ "file": "images/pictures/frame-shadow.png" }]
+    },
     "balance-label-landscape": { "levels": [{ "file": "images/clear.png" }] },
     "balance-label-portrait": { "levels": [{ "file": "images/clear.png" }] },
     "balance-value-landscape": { "levels": [{ "file": "images/clear.png" }] },
@@ -36,19 +49,6 @@
     },
     "win-plate-portrait": {
       "levels": [{ "file": "images/win-plate-portrait.png" }]
-    },
-    "bet-minus-hit": { "levels": [{ "file": "images/clear.png" }] },
-    "bet-plus-hit": { "levels": [{ "file": "images/clear.png" }] },
-    "game-background-1": {
-      "levels": [{ "file": "images/pictures/landscape-background.png" }]
-    },
-    "game-background-2": {
-      "levels": [{ "file": "images/pictures/portrait-background.png" }]
-    },
-    "piece-plant-1": { "levels": [{ "file": "images/pictures/plant.png" }] },
-    "reel-board-1": { "levels": [{ "file": "images/pictures/board.png" }] },
-    "reel-overlay-1": {
-      "levels": [{ "file": "images/pictures/frame-shadow.png" }]
     },
     "reel-frame-1": { "levels": [{ "file": "images/pictures/frame.png" }] },
     "piece-gardener-1": {

@@ -24,6 +24,13 @@ import {
 import { UstarReader } from "@emotiona/consumer";
 import { mustPass } from "mechanaria-engine-core/contract";
 import { checkGame } from "mechanaria-engine-core/document";
+import { createModel } from "mechanaria-engine-core/model";
+import { stepsOf } from "mechanaria-engine-core/orchestration";
+import { createStandInClock } from "mechanaria-engine-core/systems/clock";
+import {
+  createStandInStage,
+  stage,
+} from "mechanaria-engine-core/systems/frontend/stage";
 import { gameCheck } from "mechanaria-engine-core/game-check";
 import sharp from "sharp";
 import { expect, it, vi } from "vitest";
@@ -199,6 +206,16 @@ it("makes a deterministic game and refuses an unowned file before replacing it",
       height: 429,
     });
     expect(sceneWarnings(scene)).toEqual([]);
+    const upright = scene.layouts.portrait!;
+    const readout = upright.placements["balance-readout"]!;
+    const plate = scene.variants.find(
+      ({ id }) => id === "balance-plate-portrait",
+    )!;
+    const rowTop =
+      upright.safeArea.y +
+      readout.position.y -
+      (readout.scaleY * plate.crop.output.height) / 2;
+    expect(rowTop).toBeGreaterThanOrEqual(360);
     expect(scene.grid.opening).toEqual({
       x: 150,
       y: 100,
@@ -906,10 +923,14 @@ it("fits the landscape controls in a 350-pixel opening between pieces and shadow
     ],
     pocket,
   );
-  expect(controls["balance-readout"]!.position.x).toBeGreaterThanOrEqual(202);
-  expect(controls["spin-button"]!.position.x).toBeLessThanOrEqual(467);
+  expect(
+    controls.placements["balance-readout"]!.position.x,
+  ).toBeGreaterThanOrEqual(202);
+  expect(controls.placements["spin-button"]!.position.x).toBeLessThanOrEqual(
+    467,
+  );
   for (const id of ["balance-readout", "bet-readout", "win-readout"]) {
-    const at = controls[id]!;
+    const at = controls.placements[id]!;
     expect(at.scaleX).toBe(at.scaleY);
   }
 });
@@ -935,7 +956,7 @@ it("uses the 39 pixels below the upright opening and above a taller cheering pos
     pocket,
     (message) => warnings.push(message),
   );
-  const at = controls["balance-readout"]!.position.y;
+  const at = controls.placements["balance-readout"]!.position.y;
   expect(at - 19).toBeGreaterThanOrEqual(451);
   expect(at + 19).toBeLessThanOrEqual(490);
   expect(warnings).toEqual([]);
@@ -1013,10 +1034,88 @@ it("measures a raised arm only if it reaches the controls", async () => {
     await makeGame(root, join(root, "game"), (message: string) =>
       warnings.push(message),
     );
-    expect(warnings).toEqual([]);
+    expect(warnings).toEqual([
+      "landscape/controls: too little room for bet €10.00 and win €100.00 at full size.",
+    ]);
+    warnings.length = 0;
+    list.landscape.winPose.y = 398;
+    await writeFile(join(root, "pictures.json"), JSON.stringify(list));
+    await makeGame(root, join(root, "game"), (message: string) =>
+      warnings.push(message),
+    );
+    expect(warnings).toContain(
+      'landscape/controls: too little room beside piece "figure".',
+    );
+
+    warnings.length = 0;
+    for (const layout of [list.landscape, list.portrait]) {
+      layout.pieces = [];
+      delete layout.winPose;
+    }
+    list.landscape.logo = {
+      picture: "right.png",
+      x: 310,
+      y: 370,
+      width: 180,
+      height: 80,
+    };
+    await writeFile(join(root, "pictures.json"), JSON.stringify(list));
+    await makeGame(root, join(root, "game"), (message: string) =>
+      warnings.push(message),
+    );
+    expect(warnings).toContain(
+      'landscape/controls: too little room beside piece "logo".',
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+it("names the pieces covered by the upright row and spin button", async () => {
+  const original = BuiltScene.parse(
+    JSON.parse(
+      await readFile(join(sample, "../pocket-lines/scene/scene.json"), "utf8"),
+    ),
+  );
+  const safe = { x: 0, y: 0, width: 390, height: 664 };
+  const warn = vi.fn();
+  placeControls(
+    "portrait",
+    safe,
+    { x: 15, y: 20, width: 360, height: 200 },
+    [
+      { id: "row-piece", x: 0, y: 220, width: 390, height: 355 },
+      { id: "spin-piece", x: 0, y: 596, width: 390, height: 68 },
+    ],
+    original,
+    warn,
+  );
+  expect(warn.mock.calls).toEqual([
+    ['portrait/controls: too little room beside piece "row-piece".'],
+    ['portrait/controls: too little room beside piece "spin-piece".'],
+  ]);
+});
+
+it("announces an accepted feature but ignores a lower award", async () => {
+  const game = mustPass(
+    "Sample Six",
+    checkGame(JSON.parse(await readFile(join(sample, "game.json"), "utf8"))),
+  );
+  const clock = createStandInClock();
+  const table = createStandInStage(clock.system, {});
+  const scope = {
+    orchestrations: game.frontend.orchestrations,
+    targets: { stage: { offer: stage.descriptor, running: table.running } },
+  };
+  const first = (disposition: string) =>
+    stepsOf("announceFeature", scope, createModel({}), {
+      event: { payload: { candidates: [{ ruleId: "feature", disposition }] } },
+    }).next();
+  expect(first("accepted").value).toMatchObject({
+    do: "call",
+    trigger: "show",
+  });
+  expect(first("lower-award").done).toBe(true);
 });
 
 it("retries a busy rename when installing the new folder", async () => {
@@ -1136,7 +1235,7 @@ it("refuses wide readouts and separates the upright controls from each other and
     [{ ...art, id: "plant", shadow: { ...art, y: 630 } }],
     pocket,
   );
-  expect(controls["spin-button"]?.position.x).toBe(210.5);
+  expect(controls.placements["spin-button"]?.position.x).toBe(210.5);
 });
 
 it.each([
@@ -1191,12 +1290,12 @@ it.each([
         ],
         pocket,
       );
-      const minus = controls["bet-minus"]!;
-      const bet = controls["bet-readout"]!;
-      const plus = controls["bet-plus"]!;
-      const balance = controls["balance-readout"]!;
-      const go = controls["spin-button"]!;
-      const win = controls["win-readout"]!;
+      const minus = controls.placements["bet-minus"]!;
+      const bet = controls.placements["bet-readout"]!;
+      const plus = controls.placements["bet-plus"]!;
+      const balance = controls.placements["balance-readout"]!;
+      const go = controls.placements["spin-button"]!;
+      const win = controls.placements["win-readout"]!;
       expect(go.scaleX * 160).toBeCloseTo(spin);
       expect(minus.scaleY * 72).toBeCloseTo(arrow);
       expect(plus.scaleY * 72).toBeCloseTo(arrow);
@@ -1706,3 +1805,86 @@ it("keeps no unused picture variants from Pocket Lines and matches its own scene
     await rm(folder, { recursive: true, force: true });
   }
 });
+it("grows the bet and win plates only as far as the amounts need", async () => {
+  const original = BuiltScene.parse(
+    JSON.parse(
+      await readFile(join(sample, "../pocket-lines/scene/scene.json"), "utf8"),
+    ),
+  );
+  const wide = { x: 0, y: 0, width: 640, height: 360 };
+  const opening = { x: 120, y: 70, width: 400, height: 145 };
+  const warn = vi.fn();
+  const amounts = { bet: "€10.00", win: "€100.00" };
+  const ample = placeControls(
+    "landscape",
+    wide,
+    opening,
+    [],
+    original,
+    warn,
+    wide,
+    amounts,
+  );
+  expect(ample.widths).toEqual([98, 59, 69]);
+  const narrow = placeControls(
+    "landscape",
+    wide,
+    opening,
+    [
+      { id: "left", x: 0, y: 300, width: 145, height: 60 },
+      { id: "right", x: 495, y: 300, width: 145, height: 60 },
+    ],
+    original,
+    warn,
+    wide,
+    amounts,
+  );
+  expect(narrow.widths).toEqual([98, 49, 49]);
+  expect(warn).toHaveBeenCalledExactlyOnceWith(
+    expect.stringMatching(/landscape.*bet.*€10\.00.*win.*€100\.00/),
+  );
+});
+
+it.each([
+  ["plain frame", [{ id: "frame", x: 0, y: 410, width: 390, height: 67 }], 483],
+  [
+    "posts",
+    [
+      { id: "left", x: 0, y: 410, width: 10, height: 240 },
+      { id: "right", x: 380, y: 410, width: 10, height: 240 },
+    ],
+    426,
+  ],
+  [
+    "only the original position",
+    [{ id: "frame", x: 0, y: 410, width: 390, height: 240 }],
+    426,
+  ],
+] as const)(
+  "places the upright row below %s when it can",
+  async (_, frame, top) => {
+    const original = BuiltScene.parse(
+      JSON.parse(
+        await readFile(
+          join(sample, "../pocket-lines/scene/scene.json"),
+          "utf8",
+        ),
+      ),
+    );
+    const safe = { x: 0, y: 0, width: 390, height: 664 };
+    const warn = vi.fn();
+    const controls = placeControls(
+      "portrait",
+      safe,
+      { x: 20, y: 300, width: 350, height: 120 },
+      [],
+      original,
+      warn,
+      safe,
+      undefined,
+      frame,
+    );
+    expect(controls.placements["balance-readout"]!.position.y - 19).toBe(top);
+    expect(warn).not.toHaveBeenCalled();
+  },
+);

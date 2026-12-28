@@ -326,7 +326,10 @@
       "operator": {
         "library": "mechanaria-play-money-operator-backend",
         "version": "0.1.0",
-        "settings": { "startBalance": "100000" }
+        "settings": {
+          "startBalance": "100000",
+          "betLevels": "100 200 500 1000"
+        }
       }
     }
   }
