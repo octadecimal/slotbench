@@ -6,4 +6,5 @@ mod inspect_cli;
 mod orchard_free_spins;
 mod parallel_replay;
 mod pocket_lines_demo;
+mod sample_six;
 mod sdk_golden_fixtures;

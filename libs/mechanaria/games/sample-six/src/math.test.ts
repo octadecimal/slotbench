@@ -1,0 +1,93 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { entry } from "./archive.test-support.ts";
+
+const math = join(import.meta.dirname, "../math");
+
+function readJson(path: string): unknown {
+  return JSON.parse(readFileSync(join(math, path), "utf8"));
+}
+
+interface Candidate {
+  readonly id: string;
+  readonly ruleId: string;
+  readonly symbolId: string;
+  readonly positions: readonly (readonly [number, number])[];
+}
+
+interface RoundEvent {
+  readonly payload: {
+    readonly kind: string;
+    readonly id?: string;
+    readonly candidates?: readonly Candidate[];
+  };
+}
+
+function appliedCandidates(round: unknown): Candidate[] {
+  const { events } = round as { events: readonly RoundEvent[] };
+  const candidates = events.flatMap(({ payload }) => payload.candidates ?? []);
+  return events
+    .filter(({ payload }) => payload.kind === "award-applied")
+    .map(({ payload }) => {
+      const match = candidates.find(({ id }) => id === payload.id);
+      if (!match) {
+        throw new Error(`Missing candidate for award ${payload.id}`);
+      }
+      return match;
+    });
+}
+
+const archive = readFileSync(join(math, "sample-six.tar"));
+const rounds: unknown[] = entry(archive, "events.ndjson")
+  .trimEnd()
+  .split("\n")
+  .map((line): unknown => JSON.parse(line));
+
+describe("the committed math package", () => {
+  it("has the identities written beside it", () => {
+    const manifest: unknown = JSON.parse(entry(archive, "manifest.json"));
+
+    expect(readJson("identity.json")).toEqual({
+      archive: "sample-six.tar",
+      sha256: createHash("sha256").update(archive).digest("hex"),
+      mathHash: expect.any(String) as unknown,
+    });
+    expect(manifest).toHaveProperty(
+      "mathHash",
+      (readJson("identity.json") as { mathHash: unknown }).mathHash,
+    );
+  });
+
+  it("records the losing sample round with no awards", () => {
+    const loss = readJson("rounds/loss.json");
+
+    expect(rounds).toContainEqual(loss);
+    expect(loss).toHaveProperty("total", "0");
+    expect(appliedCandidates(loss)).toEqual([]);
+  });
+
+  it("records the line-win sample round without feature", () => {
+    const lineWin = readJson("rounds/line-win.json");
+
+    expect(rounds).toContainEqual(lineWin);
+    const wins = appliedCandidates(lineWin);
+    expect(wins.some((win) => win.ruleId === "line")).toBe(true);
+    expect(wins.some((win) => win.ruleId === "feature")).toBe(false);
+  });
+
+  it("records the feature sample round with its cells", () => {
+    const feature = readJson("rounds/feature.json");
+
+    expect(rounds).toContainEqual(feature);
+    const featureWins = appliedCandidates(feature).filter(
+      (win) => win.ruleId === "feature",
+    );
+    expect(featureWins.length).toBeGreaterThanOrEqual(1);
+    for (const win of featureWins) {
+      expect(win.symbolId).toBe("top");
+      expect(win.positions.length).toBeGreaterThanOrEqual(3);
+    }
+  });
+});
