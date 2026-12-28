@@ -44,6 +44,7 @@ const react =
 const browser = "Editing uses no browser API";
 const typeImport = "Name a type with `import type`";
 const appServer = "The page does not import the app's server";
+const makeGame = "The page does not import the game maker";
 const reference = "triple slash reference";
 
 const uses = (name: string) => `import { part } from "${name}"; part();`;
@@ -403,6 +404,22 @@ const forbidden: Record<string, Import & { readonly why: string }> = {
     file: "server.test.ts",
     code: uses("../server/helper.ts"),
     why: appServer,
+  },
+  "the client page imports the game maker": {
+    from: client,
+    code: uses("../make-game/helper.ts"),
+    why: makeGame,
+  },
+  "the client page loads the game maker later": {
+    from: client,
+    code: 'export const later = () => import("../make-game/helper.ts");',
+    why: makeGame,
+  },
+  "a test of the client page imports the game maker": {
+    from: client,
+    file: "maker.test.ts",
+    code: uses("../make-game/helper.ts"),
+    why: makeGame,
   },
   "editing asks for the browser's types": {
     from: editing,

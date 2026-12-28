@@ -103,6 +103,10 @@ const appServer = banImport(
   "/\\.\\.\\/(.*\\/)?server(\\/|$)/",
   "The page does not import the app's server.",
 );
+const makeGame = banImport(
+  "/\\.\\.\\/(.*\\/)?make-game(\\/|$)/",
+  "The page does not import the game maker.",
+);
 
 /** The lint settings of the library in this folder. Pass `import.meta.dirname`. */
 export function libraryLint(folder: string) {
@@ -169,6 +173,7 @@ export function libraryLint(folder: string) {
     },
     ...bans("", []),
     ...(library.type === "studio" ? bans("src/", [appServer]) : []),
+    ...(library.name === "mechanaria-client" ? bans("src/", [makeGame]) : []),
     ...(library.type === "editing" ? [browserLimit] : []),
     {
       files: typescript,

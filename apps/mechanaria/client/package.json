@@ -21,7 +21,8 @@
     "mechanaria-reels-frontend": "workspace:*",
     "mechanaria-symbols-frontend": "workspace:*",
     "mechanaria-win-highlight-frontend": "workspace:*",
-    "mechanaria-win-presentation-frontend": "workspace:*"
+    "mechanaria-win-presentation-frontend": "workspace:*",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@emotiona/consumer": "workspace:*",
