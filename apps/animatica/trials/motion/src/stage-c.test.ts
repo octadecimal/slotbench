@@ -1173,4 +1173,54 @@ describe("Stage C report and judging page", () => {
       });
     }
   });
+
+  it("ignores cold batches whose caseId is not in the fixed set", () => {
+    const dir = mkdtempSync(join(tmpdir(), "f10-cold-nonfixed-"));
+    try {
+      const fixedDir = join(dir, "fixed");
+      const modelId = "Qwen4-35B-A3B";
+      const coldNonFixedDir = join(fixedDir, modelId, "cold-nonfixed");
+      mkdirSync(coldNonFixedDir, { recursive: true });
+      writeFileSync(
+        join(coldNonFixedDir, "cold-benchmark.json"),
+        JSON.stringify({ llamaColdMs: 50000, comfyColdMs: 8000 }),
+        "utf8",
+      );
+      const recs = [0, 1, 2, 3].map((v) => ({
+        taskId: `generate-${modelId}-nonfixed-moves-v${v}`,
+        taskKind: "generate",
+        modelId,
+        caseId: "warmup-mascot-nonfixed",
+        way: "moves",
+        versionIndex: v,
+        rawResponse: '{"moves":[]}',
+        prompt: "p",
+        valid: true,
+        repairCount: 0,
+        elapsedMs: 1000,
+        timestamp: new Date().toISOString(),
+        freezeHash: "h",
+        modelSettings: {},
+      }));
+      writeFileSync(
+        join(coldNonFixedDir, "results.jsonl"),
+        recs.map((r) => JSON.stringify(r)).join("\n") + "\n",
+        "utf8",
+      );
+      const report = buildFixedReport({ fixedDir });
+      const row = report.modelWays.find(
+        (m) => m.modelId === modelId && m.way === "moves",
+      );
+      expect(row).toBeDefined();
+      expect(row!.coldMeasurements).toEqual([]);
+      expect(row!.coldBatchCount).toBe(0);
+    } finally {
+      rmSync(dir, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 50,
+      });
+    }
+  });
 });

@@ -215,6 +215,7 @@ export function buildFixedReport(options: {
       moves: [],
     };
     if (existsSync(modelDir)) {
+      const fixedCaseIds = new Set(FIXED_CASES.map((c) => c.id));
       const coldDirs = readdirSync(modelDir, { withFileTypes: true })
         .filter((d) => d.isDirectory() && d.name.startsWith("cold-"))
         .map((d) => d.name)
@@ -238,6 +239,7 @@ export function buildFixedReport(options: {
         const way0 = gen4[0]!.way!;
         const distinctVersions = new Set(gen4.map((r) => r.versionIndex!));
         if (
+          !fixedCaseIds.has(caseId0) ||
           distinctVersions.size !== 4 ||
           !gen4.every((r) => r.caseId === caseId0 && r.way === way0)
         ) {

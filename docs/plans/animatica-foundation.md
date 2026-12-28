@@ -186,14 +186,16 @@ No trial has done this. Every clip in the trial was written by hand, and its joi
 
 Both write the same stored clip, so the rest of the product does not care which one wins. It is an early slice because the editor's Make and chat slices wait for its result.
 
+**Result, Dec 28, 2026.** [Slice 10](#slice-10-prove-motion-from-words) measured three models. Qwen4-35B-A3B with known moves passed every question. The owner found a version worth keeping for 22 of 24 requests ([results](evidence/animatica-foundation/motion-trial/RESULTS.md)). It is the best choice so far and not a final one. *"Yes, build motion from the ready-made moves. Let's just make sure we don't jump to any conclusions too soon, we're still in experimental phase, we may make some new discoveries along the way!"* Two requests had nothing worth keeping: the scarab's heavy landing on the reel, and the fox wizard's wave. These would make us look again: a better model that runs on the owner's machine, a request that no known move fits, or a finding from the game trials. What is stored is always plain keyframes. So new moves, or a second way to make a motion, never change saved work. Nothing extra is built for that now.
+
 ## Not proven yet
 
 Each has a slice that measures it. None is assumed.
 
 | Open point | Where it is settled |
 | --- | --- |
-| Making a motion from words. This is the largest gap | [Slice 10](#slice-10-prove-motion-from-words) |
-| Saying in words what a redraw changed, which the mockup shows as a list | [Slice 10](#slice-10-prove-motion-from-words). If it fails, the list is left out and the two pictures stand alone |
+| Making a motion from words. Known moves work well enough to build on. Writing keyframes directly failed in this trial | [Slice 10](#slice-10-prove-motion-from-words). [Words to motion](#words-to-motion) says what would make us look again |
+| Saying in words what a redraw changed, which the mockup shows as a list. No model was good enough in [Slice 10](#slice-10-prove-motion-from-words) | The list is left out, and the two pictures stand alone |
 | Finding parts without help | [Slice 11](#slice-11-prove-parts-and-joints). The editor always asks for a check, whatever it finds |
 | The same named joints on two versions of one character | [Slice 11](#slice-11-prove-parts-and-joints), before the editor refits by itself |
 | Speed on real phones. The trial measured only software drawing on a PC | [Slice 14](#slice-14-measure-on-real-phones) |

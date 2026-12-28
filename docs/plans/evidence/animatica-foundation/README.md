@@ -24,6 +24,7 @@ A feasibility trial on Dec 26, 2026. The [foundation plan](../../animatica-found
 | [pictures-paint-fox.webp](pictures-paint-fox.webp) | Paint in behind a cut: before, mask and after |
 | [pictures-burst.webp](pictures-burst.webp) | The 16 frames of a burst |
 | [pictures-coin.webp](pictures-coin.webp) | The 12 frames of a turning coin |
+| [motion-trial/RESULTS.md](motion-trial/RESULTS.md) | Slice 10 motion trial: models, settings, automatic scores, cold handoffs, and owner judgment |
 
 The pictures are smaller WebP copies. The record is unchanged, so its links to `evidence/` and `site/` do not work here. They point into the trial's own folder.
 
