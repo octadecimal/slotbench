@@ -5,7 +5,7 @@
 **Follows:** [Mechanaria engine](mechanaria-engine.md)
 **Affects:** Emotiona
 
-Proposed on Dec 28, 2026. Its slices are released with the merge of this plan (Decision 1). They run beside Slices 5 to 8 of [the shared scene format](shared-scene-format.md), called the format plan here, and join them at the end. No slice deploys a live site, changes a server, costs money or changes a stored scene.
+Proposed on Dec 28, 2026. Its slices are released with the merge of this plan (Decision 1). They run between Slices 5a to 8 of [the shared scene format](shared-scene-format.md), called the format plan here, so that the first real game is played as soon as it can be. No slice deploys a live site, changes a server, costs money or changes a stored scene.
 
 [Planning index](../plans.md) · [Decisions](#decisions) · [Design](#design) · [What can start together](#what-can-start-together) · [Slices](#slices) · [Later](#later) · [Risks](#risks)
 
@@ -19,7 +19,7 @@ A trial made finished pictures for more than ten games. They move only in demo p
 | --- | --- |
 | The demo game's math has the right grid, 5 by 3, but only two symbols | 1 |
 | The page and the server know one game, Pocket Lines, by name | 2 |
-| Nothing turns a folder of finished pictures into a scene that Mechanaria reads. Scenaria's export reads only its own projects | 3 |
+| Nothing turns a folder of finished pictures into a scene that Mechanaria reads. Scenaria's export reads only its own projects | 3 and 3a |
 | Those pictures have no spin button, no bet and no display for a win | 3 |
 
 ## Decisions
@@ -33,7 +33,7 @@ A trial made finished pictures for more than ten games. They move only in demo p
 - **The upright version keeps the three rows** of the math.
 - **Plain buttons first,** the ones that Pocket Lines has. Displays in the game's own style come [later](#later).
 - **The first game is chosen** (Dec 28, 2026), of the trial's two leading ones. Its reels are evenly spaced, and its figure is the only one that also exists in movable parts, for later. The brief of Slice 4 names it.
-- **The special moment of the math is a short change of look,** and not free spins. Mechanaria cannot play free spins yet.
+- **The special moment of the math is a short change of look,** and not free spins. Mechanaria cannot play free spins yet. **The first play comes before that change of look,** and has a clear announcement in its place. The second look follows as the very next step, with [Slice 7 of the format plan](shared-scene-format.md#slice-7-switch-to-the-bonus-look).
 
 ## Design
 
@@ -58,13 +58,17 @@ A folder holds everything about one game, in the form that Pocket Lines has: `ga
 - **A symbol fills 90% of its strip's width or 84% of its row's height,** whichever comes first, with its own proportions. The list can make one larger or smaller. Taller ones touched each other in the trial.
 - **Shadows keep the pieces on the ground.** A piece and the pose for a win can each bring a shadow picture. The command draws a soft one under each symbol.
 - **The buttons and readouts** are Pocket Lines' own plain pictures. In landscape they stand in one row under the reels, and in upright in two rows under the board, inside the safe area. Places for them in the list can come later.
-- **On a win** the figure changes to its cheering pose if the list has one, and back. **On `feature`** the scene goes to its second look and back at the end of the round. The second look is another background if the list names one, or else a tint.
+- **On a win** the figure changes to its cheering pose if the list has one, and back. **On `feature`** a large label over the reels says that it is a special win, with a sound of its own, until the count ends. From [Slice 7 of the format plan](shared-scene-format.md#slice-7-switch-to-the-bonus-look) on, the scene also goes to its second look and back at the end of the round. The second look is another background if the list names one, or else a tint.
+- **Before the first round** the reels show the scene's grid at rest, never an empty board. The command writes a grid without a win, with each of the six symbols at least once.
 
 ## What can start together
 
 - **At once:** Slice 1. **After [Slice 11a of Animatica's foundation](animatica-foundation.md#slice-11a-give-pocket-lines-a-scene-of-its-own) and Slice 5a of the format plan:** Slice 2. The first gives Pocket Lines its scene in its own folder, and the second changes the same client.
-- **After Slices 1 and 2, and Slice 7 of the format plan,** which brings the second look and follows the symbols as pictures: Slice 3. Its first commit, the form of the list, waits for nothing, so that the trial can write its list early.
-- **Last:** Slice 4, after Slice 8 of the format plan.
+- **After Slice 1:** Slice 3, which makes the folder and needs nothing of the engine. The form of the list is merged (#854).
+- **After Slices 2 and 3, and Slice 6 of the format plan,** which brings the symbols as pictures: Slice 3a, which plays the folder.
+- **Then the first play:** Slice 4. It waits neither for the second look nor for the symbols that go by in a spin.
+- **Right after it:** Slices 7 and 8 of the format plan. The real game gets each of them when its preview starts again.
+- **In a row, with one builder:** Slice 5a of the format plan, Slice 3, Slice 6 of the format plan, Slices 2, 3a and 4, then Slices 7 and 8 of the format plan.
 - Slices 6 to 8 of the format plan change little in the same client. The later one rebases.
 
 ## Slices
@@ -102,31 +106,48 @@ A folder holds everything about one game, in the form that Pocket Lines has: `ga
 
 **Verify** A copy of Pocket Lines under another name and with another title, in a temporary folder with a space in its path, plays a round to its end in the browser. Each of these stops the start with a clear message: no folder, a missing picture, a damaged package, facts of other math, a scene of another revision. The page answers no request for a file beside the game's own ones, for a path with `..` or for a link that leads out. A page and a server with different games, and with two games of the same math. A journal of other math. A game without recorded rounds. A build from outside leaves nothing in the repository. Every existing test passes with Pocket Lines.
 
-### Slice 3: Make a game from finished pictures
+### Slice 3: Make a game's folder from finished pictures
 
 - **Status:** authorized on Dec 28, 2026
 - **Merge:** on green
-- **Depends on:** Slice 1, Slice 2, shared-scene-format/7
+- **Depends on:** Slice 1
 - **Touches:** `apps/mechanaria/client/**`, `libs/mechanaria/games/sample-six/**`, `libs/mechanaria/tools/**`, `apps/mechanaria/README.md`, `libs/mechanaria/AGENTS.md`, `pnpm-lock.yaml`
 
-**Outcome** One command turns [a list of pictures](#from-pictures-to-a-scene) into a game's folder that plays. **Changes for members** None. A second game, Sample Six, is in the repository.
+**Outcome** One command turns [a list of pictures](#from-pictures-to-a-scene) into a game's folder. **Changes for members** None. A second game, Sample Six, is in the repository.
 
-- **The first commit is the form of `pictures.json`** with its check and one example, so that the trial can write its list. It may go ahead as a pull request of its own.
-- The command stands in the client's app, because it ends with the client's own check of a game. It gets a folder of its own for code that runs in Node, as the studio has, which the workspace's layout check must learn. It uses the shared scene library, and nothing of Scenaria.
+- **The form of `pictures.json`** with its check and one example is merged (#854), so the trial could write its list.
+- **The second look is written into the scene here,** and nothing switches to it yet. [Slice 7 of the format plan](shared-scene-format.md#slice-7-switch-to-the-bonus-look) does.
+- **The hole in the frame's picture must be the opening.** Where the two differ by more than a soft edge, the command stops and names the place. In the first real folder an older cut had stayed in the frame.
+- The command stands in the client's app, because from Slice 3a on it ends with the client's own check of a game. It gets a folder of its own for code that runs in Node, as the studio has, which the workspace's layout check must learn. It uses the shared scene library, and nothing of Scenaria.
 - **Sample Six is made with this same command** from simple pictures drawn by code: two layouts, an uneven carved frame, two side pieces, a pose for a win, a logo, six symbols and a second background. So every part of the way is tested without a private picture.
 
-**Verify** The same list gives the same folder, byte for byte. The scene passes the shared format, and in the browser its background, frame and pieces at rest match the pictures in their places. The four measures of the reels' edge hold in both layouts, and fail for a list whose opening is a rectangle over the carved edge. These are refused by name: a missing picture, a symbol without a picture, an opening that the frame does not cover, a board of the wrong proportions, a piece over the reels, a list with a path out of its folder, a target folder with other files in it, and one inside a repository, a worktree or behind a link into one. Buttons and readouts are inside the safe area, cover no reel, and can be pressed at 390 pixels wide. A loss, a line win with the cheering pose and back, and a `feature` with the second look and back play in the browser, in both layouts.
+**Verify** The same list gives the same folder, byte for byte. The scene passes the shared format, and in the shared drawing its background, frame and pieces at rest match the pictures in their places. The four measures of the reels' edge hold in both layouts, and fail for a list whose opening is a rectangle over the carved edge. These are refused by name: a missing picture, a symbol without a picture, an opening that the frame does not cover, a board of the wrong proportions, a piece over the reels, a list with a path out of its folder, a target folder with other files in it, and one inside a repository, a worktree or behind a link into one. Buttons and readouts are inside the safe area, cover no reel, and can be pressed at 390 pixels wide. A frame with another hole than the opening is refused as well. By the math's own rules, the grid at rest holds no win.
+
+### Slice 3a: Play the made folder
+
+- **Status:** authorized on Dec 28, 2026
+- **Merge:** on green
+- **Depends on:** Slice 2, Slice 3, shared-scene-format/6
+- **Touches:** `apps/mechanaria/client/**`, `libs/mechanaria/games/sample-six/**`, `apps/mechanaria/README.md`
+
+**Outcome** The folder that the command makes plays from its first start to the end of a round. **Changes for members** None.
+
+- The command ends with the client's own check of a game, the one that the page runs at its start. A folder that fails it is not left behind as if it were finished.
+- Sample Six is started from its folder in the way of Slice 2, and what does not play is mended in the command and not by hand in the folder.
+
+**Verify** In the browser, Sample Six's background, frame, pieces and grid at rest match the pictures in their places before the first round. The four measures hold at rest and at ten moments of a spin. A loss, a line win with the cheering pose and back, and a `feature` with its announcement play to their end, all in both layouts. Buttons and readouts can be pressed at 390 pixels wide. A folder that the client's check refuses stops the command with the place named.
 
 ### Slice 4: Play one of the trial's games
 
 - **Status:** authorized on Dec 28, 2026
 - **Merge:** on green
-- **Depends on:** Slice 3, shared-scene-format/8
+- **Depends on:** Slice 3a
 - **Gates:** the trial has the chosen game's pictures ready, with mended reel edges, both layouts and the list, and their checksums; someone who did not write the trial's rule has marked the inner edge of the frame
 - **Touches:** `apps/mechanaria/**`, `libs/mechanaria/games/sample-six/**`, `docs/plans/mechanaria-play-a-game.md`
 
 **Outcome** The owner plays one of the trial's games with play money, on a computer and on a phone. **Changes for members** None in the repository but mended faults, and what this plan learned.
 
+- **The first play already looks like the game,** with its own frame, symbols, figure, logo and background in both layouts, and its special moment is announced so that nobody misses it. While a reel spins, the same few symbols go by again and again until Slice 8 of the format plan. The report says so.
 - The command makes the game's folder outside the repository, on the machine that serves the preview. The brief names the pictures' place and checksums. The page is reached only over the owner's own network.
 - What looks or feels wrong is mended here if it is small, first in Sample Six so that a test holds it. Anything larger becomes a line in this plan or in the plan that it belongs to.
 - **The pull request shows only Sample Six.** Captures and a clip of the real game go to the owner outside the repository.
