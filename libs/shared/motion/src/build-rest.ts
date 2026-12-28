@@ -196,10 +196,10 @@ export function renderRigRest(
       const i0 = indices[i]!;
       const i1 = indices[i + 1]!;
       const i2 = indices[i + 2]!;
-      let a = points[i0]!;
+      const a = points[i0]!;
       let b = points[i1]!;
       let c = points[i2]!;
-      let [tx0, ty0] = texCoords[i0]!;
+      const [tx0, ty0] = texCoords[i0]!;
       let [tx1, ty1] = texCoords[i1]!;
       let [tx2, ty2] = texCoords[i2]!;
       let area = edge(a[0], a[1], b[0], b[1], c[0], c[1]);

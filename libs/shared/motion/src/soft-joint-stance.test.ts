@@ -1422,7 +1422,7 @@ describe("stance, transform order, refit and rest drawing (animatica-foundation/
     const bigSize = { width: 2048, height: 2048 };
     const bigPic: PixelPicture = {
       ...bigSize,
-      data: new Uint8Array(2048 * 2048 * 4),
+      data: new Uint8Array(2048 * 2048 * 4).fill(255),
     };
     expect(() =>
       buildRig({
