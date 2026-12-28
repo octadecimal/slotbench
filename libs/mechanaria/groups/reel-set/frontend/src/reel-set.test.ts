@@ -52,6 +52,7 @@ const root = { scene: "table", element: "reel-area" };
 const scenes = {
   table: {
     grid: { columns: 5, rows: 3 },
+    symbols: new Set(),
     elements: [
       {
         id: "reel-area",
@@ -233,6 +234,7 @@ it("passes the game check, but for the look that code draws", () => {
   expect(found.warnings.map(({ rule, at }) => [rule, at])).toEqual([
     [30, "frontend/children/reelSet/references/reels.spinLoop"],
     [30, "frontend/children/reelSet/references/reels.stopSound"],
+    [54, "frontend/children/reelSet"],
     [54, "frontend/children/reelSet"],
   ]);
 });

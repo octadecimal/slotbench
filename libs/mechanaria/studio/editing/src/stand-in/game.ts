@@ -186,6 +186,7 @@ export const standInScenes: Readonly<Record<string, StudioScene>> = {
     id: "main",
     revision: "1",
     grid: { columns: 3, rows: 3 },
+    symbols: [],
     elements: [
       element("lamp", "lamp", [element("lamp-glow", "glow")]),
       element("counter", "counter", [element("counter-value", "value")]),

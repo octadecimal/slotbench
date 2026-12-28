@@ -226,9 +226,15 @@ async function writeGame(
 
   const images: typeof originalAssets.images = {};
   const files = new Set<string>();
-  const variants = original.variants.filter(
-    ({ assetId }) => assetId !== "table" && assetId !== "reel-frame",
+  const elements = original.hierarchy.elements.filter(
+    ({ id }) => id !== "table" && id !== "reel-frame",
   );
+  const bound = new Set(
+    elements.flatMap((element) =>
+      "variantId" in element && element.variantId ? [element.variantId] : [],
+    ),
+  );
+  const variants = original.variants.filter(({ id }) => bound.has(id));
   for (const id of [
     ...variants.map((v) => v.id),
     ...variants.flatMap((v) =>
@@ -297,9 +303,6 @@ async function writeGame(
     pictures: {} as Record<string, string>,
   };
   const sceneLayouts = { landscape, portrait };
-  const elements = original.hierarchy.elements.filter(
-    ({ id }) => id !== "table" && id !== "reel-frame",
-  );
   for (const { id } of elements) {
     landscape.placements[id] = original.layouts.landscape.placements[id]!;
     portrait.placements[id] = original.layouts.landscape.placements[id]!;
@@ -618,6 +621,7 @@ async function writeGame(
   const game = {
     ...pocketGame,
     title: list.title,
+    scenes: { [sceneId]: { revision: scene.revisionId } },
     math: { identity: loss.snapshotId },
     frontend: {
       ...pocketGame.frontend,

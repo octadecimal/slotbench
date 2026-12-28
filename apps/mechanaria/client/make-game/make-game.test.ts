@@ -1327,3 +1327,46 @@ function measureScene(
   }
   return undefined;
 }
+
+it("keeps no unused picture variants from Pocket Lines and matches its own scene revision", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "make-game-variants-"));
+  try {
+    const list = await pictures(folder);
+    await writeFile(join(folder, "pictures.json"), JSON.stringify(list));
+    const out = join(folder, "out");
+    await makeGame(folder, out);
+    const scene = JSON.parse(
+      await readFile(join(out, "scene", "scene.json"), "utf8"),
+    ) as BuiltScene;
+    const game = JSON.parse(await readFile(join(out, "game.json"), "utf8")) as {
+      scenes: Record<string, { revision: string }>;
+    };
+    const usedVariants = new Set<string>();
+    for (const el of scene.hierarchy.elements) {
+      if ("variantId" in el && el.variantId) usedVariants.add(el.variantId);
+    }
+    for (const sym of scene.symbols ?? []) {
+      usedVariants.add(sym.variantId);
+      if (sym.shadow) usedVariants.add(sym.shadow.variantId);
+    }
+    for (const pic of Object.values(scene.layouts.portrait?.pictures ?? {})) {
+      usedVariants.add(pic);
+    }
+    for (const look of scene.looks ?? []) {
+      for (const pic of Object.values(look.pictures ?? {})) {
+        usedVariants.add(pic);
+      }
+      for (const pic of Object.values(look.portraitPictures ?? {})) {
+        usedVariants.add(pic);
+      }
+      for (const sym of look.symbols ?? []) {
+        if (sym.variantId) usedVariants.add(sym.variantId);
+        if (sym.shadowVariantId) usedVariants.add(sym.shadowVariantId);
+      }
+    }
+    expect(scene.variants.every((v) => usedVariants.has(v.id))).toBe(true);
+    expect(game.scenes[scene.sceneId]?.revision).toBe(scene.revisionId);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});

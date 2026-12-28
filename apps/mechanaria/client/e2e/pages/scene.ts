@@ -19,6 +19,7 @@ declare global {
 async function showScene(
   source: unknown,
   pictures: Readonly<Record<string, string>>,
+  withSymbols = false,
 ) {
   const canvas = document.querySelector("canvas");
   if (!canvas) throw new Error("The page has no canvas.");
@@ -38,18 +39,55 @@ async function showScene(
   );
   const assets = createAssets(manifest, folder.href);
   await assets.load();
-  return await createStage({
+  const stage = await createStage({
     canvas,
     clock: createClock().system,
     assets: assets.system,
     scenes: { [scene.id]: scene },
     onStage: [scene.id],
   });
+  if (withSymbols) {
+    const findReels = (
+      elements: readonly (typeof scene.elements)[number][],
+    ): (typeof scene.elements)[number] | undefined => {
+      for (const el of elements) {
+        if (el.kind === "reels") return el;
+        const inside = findReels(el.children);
+        if (inside) return inside;
+      }
+      return undefined;
+    };
+    const reelsElement = findReels(scene.elements);
+    if (reelsElement) {
+      const area = stage.system.element({
+        scene: scene.id,
+        element: reelsElement.id,
+      });
+      const { cells, rest } = area.grid;
+      for (const [col, columnCells] of cells.entries()) {
+        const part = area.reel(col);
+        for (const [row, cell] of columnCells.entries()) {
+          const id = rest[col]?.[row];
+          if (id && area.grid.symbols.has(id)) {
+            part
+              .attachSymbol({
+                x: cell.x + cell.width / 2,
+                y: cell.y + cell.height / 2,
+              })
+              .show(id);
+          }
+        }
+      }
+      stage.draw();
+    }
+  }
+  return stage;
 }
 
 try {
-  window.fixtureStage = new URL(location.href).searchParams.has("whole-game")
-    ? await showScene(wholeGame, wholeGamePictures)
+  const params = new URL(location.href).searchParams;
+  window.fixtureStage = params.has("whole-game")
+    ? await showScene(wholeGame, wholeGamePictures, params.has("symbols"))
     : await showScene(fixture, pictures);
   document.querySelector("progress")?.remove();
   document.title = "Ready";

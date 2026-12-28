@@ -17,7 +17,7 @@ import {
   type Game,
   type World,
 } from "mechanaria-engine-core/document";
-import { gameCheck } from "mechanaria-engine-core/game-check";
+import { drawnLooks, gameCheck } from "mechanaria-engine-core/game-check";
 import {
   resolveGraph,
   type ResolvedGroup,
@@ -62,6 +62,7 @@ export function read({ game, world, math, scenes }: ReadParts): Reading {
     math,
     scenes,
   });
+  const looks = drawnLooks(top, math.symbols, scenes);
   const views: Views = {
     is: top,
     standard: resolveGraph(withoutSettings(game), "frontend", world, scenes)
@@ -69,12 +70,13 @@ export function read({ game, world, math, scenes }: ReadParts): Reading {
     linked: resolveGraph(game, "frontend", world, {}).top,
   };
   return {
-    top: nodeOf(views, { kind: "game", title: game.title }, game, world),
+    top: nodeOf(views, { kind: "game", title: game.title }, game, world, looks),
     systems: world.systems,
     fields: { ...world.engineFields, ...fields },
     graph: top,
     world,
     math,
+    scenes,
     errors,
     warnings,
   };
@@ -162,6 +164,7 @@ function nodeOf(
   heading: Heading,
   game: Game,
   world: World,
+  looks: ReturnType<typeof drawnLooks>,
 ): ModuleNode {
   const { is } = views;
   const { place } = is;
@@ -173,7 +176,9 @@ function nodeOf(
     return {
       ...node,
       face: { ...descriptor, children: {} },
-      drawnByCode: descriptor.drawnByCode,
+      drawnByCode: looks
+        .filter(({ paths }) => paths.includes(place.path))
+        .map(({ what, until }) => ({ what, until })),
       settings: moduleSettings(views, descriptor, game, world),
       references: moduleReferences(views, descriptor, game),
       orchestrations: [],
@@ -188,7 +193,13 @@ function nodeOf(
         ? [
             {
               name,
-              node: nodeOf(found, headingOf(name, child, world), game, world),
+              node: nodeOf(
+                found,
+                headingOf(name, child, world),
+                game,
+                world,
+                looks,
+              ),
             },
           ]
         : [];

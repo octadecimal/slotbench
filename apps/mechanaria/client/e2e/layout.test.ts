@@ -30,8 +30,9 @@ test("the stage decodes the scene images and shared reel mask once across both l
   });
   await page.goto(fixturePage);
   await expect(page).toHaveTitle("Ready");
-  // Ten landscape pictures, the reel mask, and two portrait replacements.
-  await expect(page.locator("html")).toHaveAttribute("data-decodes", "13");
+  // Ten landscape pictures, the reel mask, two portrait replacements, and eight pictures of
+  // symbols and their shadows.
+  await expect(page.locator("html")).toHaveAttribute("data-decodes", "21");
 });
 
 test("a canvas that turns tall during startup opens portrait and turns back on resize", async ({

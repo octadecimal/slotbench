@@ -17,7 +17,8 @@ export interface RestBox {
 /** Measures every element of a scene, by id, from `drawScene`'s transforms and sprites. */
 export function restBoxes(scene: SceneLayout): ReadonlyMap<string, RestBox> {
   const measured = new Map<string, { own: Box; toScene: Matrix }>();
-  const { columns, rows } = scene.grid;
+  const { columns, rows, rest } = scene.grid;
+  const symbols = new Set(scene.symbols.keys());
 
   let reelsToScene: Matrix | undefined;
   let reels: ReelGrid | undefined;
@@ -38,7 +39,14 @@ export function restBoxes(scene: SceneLayout): ReadonlyMap<string, RestBox> {
         );
       }
     }
-    return { opening: around(cells.flat()), columns, rows, cells };
+    return {
+      opening: around(cells.flat()),
+      columns,
+      rows,
+      cells,
+      symbols,
+      rest,
+    };
   };
 
   const measure = (element: SceneElement, parent: Matrix): Box | undefined => {

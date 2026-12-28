@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { test as base } from "@playwright/test";
 
 const program = fileURLToPath(
   new URL("../../server/src/played.test-support.ts", import.meta.url),
@@ -133,3 +134,14 @@ export function createServer() {
     },
   };
 }
+
+/** Playwright test with an isolated server fixture per test. */
+export const test = base.extend<{ server: ReturnType<typeof createServer> }>({
+  // Playwright wants the first one to be taken apart.
+  // eslint-disable-next-line no-empty-pattern
+  server: async ({}, use) => {
+    const server = createServer();
+    await use(server);
+    await server.end();
+  },
+});

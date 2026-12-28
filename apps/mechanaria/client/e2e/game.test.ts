@@ -54,7 +54,7 @@ test("the scene without its game looks as Scenaria draws it", async ({
 });
 
 test("the scene fits a narrow window whole", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/e2e/pages/scene.html");
   await expect(page.getByRole("progressbar")).toHaveCount(0);
   await page.setViewportSize({ width: 400, height: 800 });
   // The scene is 400 by 225 now, in the middle, with the page above and below it.

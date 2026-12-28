@@ -17,39 +17,40 @@ test("Pocket Lines lists its warnings, and a cleared root until undo", async ({
   ).toBeVisible();
   await expect(inspector.getByText("Every sound is used.")).toBeVisible();
 
-  await expect(issues).toHaveAccessibleName("Issues 3");
+  await expect(issues).toHaveAccessibleName("Issues 2");
   await issues.click();
-  await expect(list.getByRole("listitem")).toHaveCount(3);
+  await expect(list.getByRole("listitem")).toHaveCount(2);
   await expect(list.getByRole("img", { name: "error" })).toHaveCount(0);
   await expect(list.getByRole("listitem")).toContainText([
-    "Symbols draws in code",
     "Win highlight draws in code",
     "Counter, Balance, Bet and Win draw in code",
   ]);
 
   // By keyboard, to the module. The focus goes along to the tab that shows it.
   await list
-    .getByRole("button", { name: "Show the module: Symbols draws in code" })
+    .getByRole("button", {
+      name: "Show the module: Win highlight draws in code",
+    })
     .press("Enter");
   await expect(own).toHaveAttribute("aria-selected", "true");
   await expect(own).toBeFocused();
   await expect(
-    inspector.getByRole("heading", { name: "Symbols" }),
+    inspector.getByRole("heading", { name: "Win highlight" }),
   ).toBeVisible();
 
   // So does a press on what is selected already, which keeps the focus.
   await issues.click();
-  const symbols = rail.getByRole("treeitem", { name: /^Symbols/ });
-  await rail.getByText("Symbols", { exact: true }).click();
+  const highlight = rail.getByRole("treeitem", { name: /^Win highlight/ });
+  await rail.getByText("Win highlight", { exact: true }).click();
   await expect(own).toHaveAttribute("aria-selected", "true");
-  await expect(symbols).toBeFocused();
+  await expect(highlight).toBeFocused();
 
   // Opening the list from the top bar keeps what is selected.
   await page.getByRole("button", { name: "No errors" }).click();
   await expect(issues).toHaveAttribute("aria-selected", "true");
   await own.click();
   await expect(
-    inspector.getByRole("heading", { name: "Symbols" }),
+    inspector.getByRole("heading", { name: "Win highlight" }),
   ).toBeVisible();
 
   // Choosing in the rail shows the inspector again, over the list.
@@ -63,13 +64,13 @@ test("Pocket Lines lists its warnings, and a cleared root until undo", async ({
     .getByRole("button", { name: /^Clear/ })
     .first()
     .click();
-  await expect(issues).toHaveAccessibleName("Issues 4");
+  await expect(issues).toHaveAccessibleName("Issues 3");
   await issues.click();
   await expect(list).toContainText("Reels · root is not set");
 
   await page.getByRole("button", { name: "Undo" }).click();
-  await expect(issues).toHaveAccessibleName("Issues 3");
-  await expect(list.getByRole("listitem")).toHaveCount(3);
+  await expect(issues).toHaveAccessibleName("Issues 2");
+  await expect(list.getByRole("listitem")).toHaveCount(2);
 });
 
 /** A sound's name with nowhere to break. */

@@ -203,6 +203,11 @@
             "type": "string",
             "minLength": 1,
             "description": "The Scenaria addition that ends it."
+          },
+          "forEachSymbol": {
+            "description": "Element reference whose scene is checked for each symbol of the math.",
+            "type": "string",
+            "minLength": 1
           }
         },
         "required": ["what", "until"],

@@ -121,12 +121,13 @@ export function createPreview(options: PreviewOptions): PagePreview {
 export function readScenes(documents: SceneDocuments): Studio["scenes"] {
   const scenes = Object.fromEntries(
     Object.entries(read(documents)).map(
-      ([id, { revision, grid, elements }]) => [
+      ([id, { revision, grid, symbols, elements }]) => [
         id,
         {
           id,
           revision,
           grid: { columns: grid.columns, rows: grid.rows },
+          symbols: [...symbols.keys()],
           elements: elements.map(asElement),
         },
       ],

@@ -332,13 +332,49 @@ it("refuses to write to a node that was removed", () => {
   const element = system.element(button);
   const text = element.attachText({ size: 20, color: "#ffffff" });
   const drawing = element.attachDrawing();
+  const symbol = element.attachSymbol({ x: 0, y: 0 });
   text.remove();
   drawing.remove();
+  symbol.remove();
   expect(() => text.write("Spin")).toThrow("The text was removed.");
   expect(() => drawing.draw([])).toThrow("The drawing was removed.");
+  expect(() => symbol.show(undefined)).toThrow("The symbol was removed.");
   expect(standIn.attached(element)).toEqual([]);
   text.remove();
   drawing.remove();
+  symbol.remove();
+});
+
+it("attaches symbols from the scene's listed ids and refuses unlisted ones", () => {
+  const clock = createStandInClock();
+  const standIn = createStandInStage(clock.system, {
+    table: {
+      elements: { cells: { x: 0, y: 0, width: 200, height: 100 } },
+      reels: {
+        element: "cells",
+        opening: { x: 0, y: 0, width: 200, height: 100 },
+        columns: 2,
+        rows: 1,
+        symbols: ["cherry", "wild.2x"],
+        rest: [["cherry"], ["wild.2x"]],
+      },
+    },
+  });
+  const area = standIn.system.element(cells);
+  expect([...area.grid.symbols]).toEqual(["cherry", "wild.2x"]);
+  expect(area.grid.rest).toEqual([["cherry"], ["wild.2x"]]);
+  const node = area.reel(0).attachSymbol({ x: -50, y: 0 });
+  node.show("wild.2x");
+  expect(standIn.attached(area.reel(0))).toEqual([
+    { center: { x: -50, y: 0 }, symbol: "wild.2x" },
+  ]);
+  node.show(undefined);
+  expect(standIn.attached(area.reel(0))).toEqual([
+    { center: { x: -50, y: 0 }, symbol: undefined },
+  ]);
+  expect(() => node.show("lemon")).toThrow("lemon");
+  node.remove();
+  expect(standIn.attached(area.reel(0))).toEqual([]);
 });
 
 it("tells a follower of its scenes at once, now and at each change, until it leaves", () => {

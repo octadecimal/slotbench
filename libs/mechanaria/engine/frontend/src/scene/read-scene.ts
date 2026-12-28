@@ -1,6 +1,7 @@
 import {
   BuiltScene,
   drawScene,
+  gridSprites,
   type Clip,
   type DrawnCell,
   type Element,
@@ -27,6 +28,21 @@ export interface SceneImage {
   readonly tint: string;
 }
 
+export interface SceneSymbolImage {
+  readonly id: string;
+  readonly width: number;
+  readonly height: number;
+  readonly tint: string;
+  /** From the cell's center to the image's top-left, in landscape scene pixels. */
+  readonly transform: Matrix;
+}
+
+export interface SceneSymbolLook {
+  readonly id: string;
+  readonly symbol: SceneSymbolImage;
+  readonly shadow?: SceneSymbolImage;
+}
+
 export interface SceneElement {
   readonly id: string;
   readonly name: string;
@@ -50,7 +66,11 @@ export interface SceneLayout {
     readonly opening: Box;
     readonly columns: number;
     readonly rows: number;
+    /** The scene's grid at rest: a list for each reel, from the top. Empty when the scene lists no symbols. */
+    readonly rest: readonly (readonly string[])[];
   };
+  /** Listed symbol pictures and their shadows, by symbol id. */
+  readonly symbols: ReadonlyMap<string, SceneSymbolLook>;
   /** Front first. */
   readonly elements: readonly SceneElement[];
   /** World transforms, opacity and visibility from `drawScene`. */
@@ -82,16 +102,71 @@ export function readScene(json: unknown): Scene {
       `Mechanaria cannot draw scene light ${lights.map((e) => `"${e.id}"`).join(", ")}`,
     );
   const { landscape: wide, portrait: upright } = document.layouts;
-  const landscape = readLayout(document, "landscape", wide);
+  const symbols = readSymbols(document);
+  const landscape = readLayout(document, "landscape", wide, symbols);
   return upright
-    ? { ...landscape, portrait: readLayout(document, "portrait", upright) }
+    ? {
+        ...landscape,
+        portrait: readLayout(document, "portrait", upright, symbols),
+      }
     : landscape;
+}
+
+function readSymbols(
+  document: BuiltScene,
+): ReadonlyMap<string, SceneSymbolLook> {
+  const { hierarchy, layouts, grid, variants, symbols } = document;
+  if (!symbols || symbols.length === 0) return new Map();
+  const reelsElement = hierarchy.elements.find((e) => e.kind === "reels");
+  if (!reelsElement) return new Map();
+  const cellWidth = grid.opening.width / grid.columns;
+  const cellHeight = grid.opening.height / grid.rows;
+  const cx = grid.opening.x + cellWidth / 2;
+  const cy = grid.opening.y + cellHeight / 2;
+  const fromCenter = (sprite: Sprite): SceneSymbolImage => ({
+    id: sprite.imageId,
+    width: sprite.size.width,
+    height: sprite.size.height,
+    tint: sprite.tint,
+    transform: {
+      ...sprite.transform,
+      tx: sprite.transform.tx - cx,
+      ty: sprite.transform.ty - cy,
+    },
+  });
+  const result = new Map<string, SceneSymbolLook>();
+  for (const sym of symbols) {
+    const sprites = gridSprites(
+      {
+        ...grid,
+        symbols: Array.from({ length: grid.columns * grid.rows }, () => sym.id),
+      },
+      layouts.landscape.size,
+      reelsElement.id,
+      0,
+      { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+      1,
+      { symbols, variants },
+    );
+    const symbolSprite = sprites.find((s) => s.kind === "reels" && !s.extra);
+    if (!symbolSprite) continue;
+    const shadowSprite = sprites.find(
+      (s) => s.kind === "symbolShadow" && !s.extra,
+    );
+    result.set(sym.id, {
+      id: sym.id,
+      symbol: fromCenter(symbolSprite),
+      ...(shadowSprite && { shadow: fromCenter(shadowSprite) }),
+    });
+  }
+  return result;
 }
 
 function readLayout(
   document: BuiltScene,
   name: "landscape" | "portrait",
   layout: BuiltScene["layouts"]["landscape"],
+  symbols: ReadonlyMap<string, SceneSymbolLook>,
 ): SceneLayout {
   const { hierarchy, layouts, grid } = document;
   const { size, safeArea, placements } = layout;
@@ -189,6 +264,15 @@ function readLayout(
   };
 
   const reelClip = reelSprites[0]?.clip;
+  const rest =
+    symbols.size > 0
+      ? Array.from({ length: grid.columns }, (_, column) =>
+          Array.from(
+            { length: grid.rows },
+            (_, row) => grid.symbols[row * grid.columns + column]!,
+          ),
+        )
+      : [];
 
   return {
     id: document.sceneId,
@@ -196,7 +280,13 @@ function readLayout(
     size,
     origin: { x: safeArea.x, y: safeArea.y },
     safeArea,
-    grid: { opening: grid.opening, columns: grid.columns, rows: grid.rows },
+    grid: {
+      opening: grid.opening,
+      columns: grid.columns,
+      rows: grid.rows,
+      rest,
+    },
+    symbols,
     elements: hierarchy.roots.map(read),
     nodes: drawn.nodes,
     sprites: drawn.sprites,

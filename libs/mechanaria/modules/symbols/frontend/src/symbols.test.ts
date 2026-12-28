@@ -28,15 +28,30 @@ const grid = [
 function show(
   start: Json = [],
   references: Record<string, typeof area> = { cells: area },
+  options?: {
+    readonly symbols?: readonly string[];
+    readonly rest?: readonly (readonly string[])[];
+    readonly lifecycle?: string;
+  },
 ) {
   const clock = createStandInClock();
   const stage = createStandInStage(clock.system, {
     table: {
       elements: { reels: opening },
-      reels: { element: "reels", opening, columns: 2, rows: 3 },
+      reels: {
+        element: "reels",
+        opening,
+        columns: 2,
+        rows: 3,
+        ...(options?.symbols && { symbols: options.symbols }),
+        ...(options?.rest && { rest: options.rest }),
+      },
     },
   });
-  const model = createModel({ "shown.grid": { type: "data", start } });
+  const model = createModel({
+    "shown.grid": { type: "data", start },
+    lifecycle: { type: "text", start: options?.lifecycle ?? "idle" },
+  });
   const running = symbols.create({
     settings: { grid: "shown.grid" },
     references,
@@ -59,7 +74,11 @@ function show(
     );
   const shapes = (column: number) =>
     attached(column).flatMap((one) => ("shapes" in one ? one.shapes : []));
-  return { model, running, stage, attached, words, shapes };
+  const pictures = (column: number) =>
+    attached(column).flatMap((one) =>
+      "symbol" in one ? [{ y: one.center.y, symbol: one.symbol }] : [],
+    );
+  return { model, running, stage, attached, words, shapes, pictures };
 }
 
 it("is described as its sample in the core says", () => {
@@ -173,4 +192,86 @@ it("works without its cells", () => {
   const { model, running } = show([], {});
   model.write("shown.grid", grid);
   running.snap();
+});
+
+it("mixes pictured and unpictured symbols in one grid, attaches top down, and uses the rest grid only after loading", () => {
+  const rest = [
+    ["cherry", "lemon", "cherry"],
+    ["lemon", "cherry", "lemon"],
+  ];
+  const { model, running, words, shapes, pictures, attached } = show(
+    [],
+    { cells: area },
+    {
+      symbols: ["cherry"],
+      rest,
+      lifecycle: "loading",
+    },
+  );
+  // While loading or waiting for an unresolved round, shows empty cells rather than the rest grid.
+  expect(words(0)).toEqual({});
+  expect(pictures(0).every(({ symbol }) => symbol === undefined)).toBe(true);
+  expect(shapes(0)).toHaveLength(6);
+
+  model.write("lifecycle", "waiting");
+  expect(words(0)).toEqual({});
+  expect(pictures(0).every(({ symbol }) => symbol === undefined)).toBe(true);
+  expect(shapes(0)).toHaveLength(6);
+
+  // A grid with a problem never shows the rest grid before throwing.
+  model.write("lifecycle", "idle");
+  expect(() => model.write("shown.grid", [["bad"]])).toThrow("1 reel");
+  expect(words(0)).toEqual({});
+  expect(pictures(0).every(({ symbol }) => symbol === undefined)).toBe(true);
+  model.write("shown.grid", []);
+
+  // When a session starts without a prior round (idle with empty grid), shows the rest grid.
+  expect(pictures(0)).toEqual([
+    { y: -320, symbol: "cherry" },
+    { y: -240, symbol: undefined },
+    { y: -160, symbol: "cherry" },
+    { y: -80, symbol: "cherry" },
+    { y: 0, symbol: undefined },
+    { y: 80, symbol: "cherry" },
+  ]);
+  expect(words(0)).toEqual({ [-2]: "lemon", 1: "lemon" });
+  expect(shapes(0)).toHaveLength(2);
+
+  // Each cell's drawing sits beside its own picture and word from top down.
+  const order = attached(0).map((one) =>
+    "shapes" in one ? "drawing" : "symbol" in one ? "symbol" : "text",
+  );
+  expect(order).toEqual(
+    Array.from({ length: 6 }, () => ["drawing", "symbol", "text"]).flat(),
+  );
+
+  // The first round keeps the rest grid until its own grid is known.
+  const resting = pictures(0);
+  for (const lifecycle of ["waiting", "presenting"]) {
+    model.write("lifecycle", lifecycle);
+    expect(pictures(0)).toEqual(resting);
+    expect(words(0)).toEqual({ [-2]: "lemon", 1: "lemon" });
+  }
+
+  // A round that is taken up again is idle for a moment, and is then drawn afresh.
+  running.snap();
+  expect(pictures(0).every(({ symbol }) => symbol === undefined)).toBe(true);
+  model.write("lifecycle", "idle");
+  expect(pictures(0)).toEqual(resting);
+
+  // When a round's grid arrives, replaces the rest grid cell by cell.
+  model.write("shown.grid", [
+    ["cherry", null, "bell"],
+    ["lemon", "cherry", "lemon"],
+  ]);
+  expect(pictures(0).map(({ symbol }) => symbol)).toEqual([
+    "cherry",
+    undefined,
+    undefined,
+    "cherry",
+    undefined,
+    undefined,
+  ]);
+  expect(words(0)).toEqual({ [-1]: "bell", 2: "bell" });
+  expect(shapes(0)).toHaveLength(4);
 });

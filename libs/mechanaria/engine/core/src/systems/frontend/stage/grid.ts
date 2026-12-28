@@ -5,6 +5,8 @@ export function reelGrid(
   opening: Box,
   columns: number,
   rows: number,
+  symbols: ReadonlySet<string> = new Set(),
+  rest: readonly (readonly string[])[] = [],
 ): ReelGrid {
   const width = opening.width / columns;
   const height = opening.height / rows;
@@ -20,6 +22,8 @@ export function reelGrid(
         height,
       })),
     ),
+    symbols,
+    rest,
   };
 }
 
