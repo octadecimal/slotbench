@@ -42,7 +42,7 @@ export interface SubscriptionTrace {
   inputSha256?: string;
 }
 
-const agentInstructions = `---
+export const agentInstructions = `---
 name: scenaria-plan
 description: Propose structured artwork fields for a slot game.
 excludeDefaultComponents: true

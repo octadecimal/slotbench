@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { hash } from '@node-rs/argon2';
 import { z } from 'zod';
 import { GamePlan } from '../../../libs/scenaria/contracts/tries.ts';
-import { ideaData, IdeaRequest, readProposal } from '../../../libs/scenaria/planning/idea.ts';
+import { ideaData, IdeaRequest, readProposal, rules } from '../../../libs/scenaria/planning/idea.ts';
 import { openRouterPlanSource } from '../../../libs/scenaria/planning/openrouter.ts';
 import { ideaPlanner, type PlanSources } from '../../../libs/scenaria/planning/service.ts';
 import { subscriptionPlanSource, type SubscriptionTrace } from '../../../libs/scenaria/planning/subscription.ts';
@@ -99,9 +99,16 @@ function standIns(ask: PlanSources['subscription']['ask']): PlanSources {
 void test('invalid proposals retry once, retain user fields, and keep plan input out of the command', async () => {
   let attempts = 0;
   const planner = ideaPlanner(standIns(data => {
-    assert.equal(z.object({ idea: z.string() }).parse(JSON.parse(data)).idea, idea);
+    const request = z.object({ idea: z.string(), feedback: z.array(z.string()).optional() }).parse(JSON.parse(data));
+    assert.equal(request.idea, idea);
     attempts++;
-    return Promise.resolve(attempts === 1 ? '{}' : JSON.stringify(proposal));
+    assert.deepEqual(request.feedback, attempts === 1 ? undefined : [
+      'colors: expected one text string naming three colors.',
+      'host: expected a nonblank text string of at most 240 characters.',
+    ]);
+    return Promise.resolve(attempts === 1
+      ? JSON.stringify({ ...proposal, colors: ['Red', 'Blue', 'Yellow'], host: null })
+      : JSON.stringify(proposal));
   }));
   const original = await planner.plan(IdeaRequest.parse(initial), signal);
   assert.equal(attempts, 2);
@@ -139,12 +146,26 @@ void test('one complete JSON fence is accepted and surrounding prose or extra fe
   const json = JSON.stringify(proposal);
   const fence = '```';
   const wrapped = fence + 'json\r\n' + json + '\r\n' + fence;
-  assert.equal(readProposal(input, wrapped)?.plan.title, 'Ocean');
-  assert.equal(readProposal(input, fence + '\n' + json + '\n' + fence)?.plan.title, 'Ocean');
+  for (const accepted of [wrapped, fence + '\n' + json + '\n' + fence]) {
+    const result = readProposal(input, accepted);
+    assert.ok(!Array.isArray(result));
+    assert.equal(result.plan.title, 'Ocean');
+  }
   for (const bad of ['Here is the reply:\n' + wrapped, wrapped + '\nEnjoy', wrapped + '\n' + wrapped,
     wrapped.slice(0, -1), fence + 'json\n{}\n' + fence]) {
-    assert.equal(readProposal(input, bad), undefined);
+    assert.ok(Array.isArray(readProposal(input, bad)));
   }
+});
+
+void test('the model-facing example satisfies the strict proposal contract', () => {
+  const example = /Example reply for "([^"]+)":\n(\{[\s\S]+\})$/.exec(rules);
+  assert.ok(example?.[1] && example[2]);
+  const result = readProposal(IdeaRequest.parse({ ...initial, idea: example[1] }), example[2]);
+  assert.ok(!Array.isArray(result));
+  assert.equal(result.plan.colors, 'Cobalt, coral and spring green');
+  assert.equal(result.plan.symbols.length, 10);
+  assert.equal(result.plan.conceptSymbols?.length, 6);
+  assert.equal(result.changes[0]?.original, 'on a floating pincushion');
 });
 
 void test('OpenRouter stand-in observes only explicit calls and returns fixed failure codes', async t => {
@@ -247,7 +268,7 @@ void test('a killed allowance probe reports a timeout and safe process diagnosti
     report: (entry: SubscriptionTrace) => { trace.push(entry); },
   };
   const source = subscriptionPlanSource(settings);
-  const data = ideaData(IdeaRequest.parse(initial), false);
+  const data = ideaData(IdeaRequest.parse(initial));
   await writeFile(join(directory, 'reply'), JSON.stringify(proposal));
   for (const [marker, message, phase, ended, exitCode] of [
     ['slow-probe', 'timeout', 'allowance', 'killed', null],

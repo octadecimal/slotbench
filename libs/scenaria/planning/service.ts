@@ -46,12 +46,14 @@ export function ideaPlanner(sources?: PlanSources, stop?: AbortSignal) {
       const signal = AbortSignal.any([disconnect, AbortSignal.timeout(60_000), ...(stop ? [stop] : [])]);
       busy = true;
       try {
-        for (const retry of [false, true]) {
+        let feedback: string[] | undefined;
+        for (let attempt = 0; attempt < 2; attempt++) {
           signal.throwIfAborted();
-          const response = await provider.ask(ideaData(input, retry), signal);
+          const response = await provider.ask(ideaData(input, feedback), signal);
           signal.throwIfAborted();
           const result = readProposal(input, response);
-          if (result) return result;
+          if (!Array.isArray(result)) return result;
+          feedback = result;
         }
         throw new PlanningError('bad_reply');
       } catch (error) {
