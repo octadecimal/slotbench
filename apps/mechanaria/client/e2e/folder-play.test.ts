@@ -290,10 +290,16 @@ for (const layout of ["landscape", "portrait"] as const) {
 }
 
 test.describe("spin captures", () => {
-  for (const [game, layout, size, film] of [
-    ["pocket-lines", "landscape", { width: 960, height: 540 }, true],
-    ["sample-six", "landscape", { width: 1200, height: 675 }, false],
-    ["sample-six", "portrait", { width: 480, height: 800 }, true],
+  for (const [game, layout, size, round, film] of [
+    ["pocket-lines", "portrait", { width: 480, height: 800 }, "win", true],
+    [
+      "sample-six",
+      "landscape",
+      { width: 1200, height: 675 },
+      "line-win",
+      false,
+    ],
+    ["sample-six", "portrait", { width: 480, height: 800 }, "line-win", true],
   ] as const) {
     test(`${game} reuses decoded art while spinning in ${layout}`, async ({
       browser,
@@ -327,8 +333,7 @@ test.describe("spin captures", () => {
             },
           );
         });
-        await server.start({ game: folder, rounds: "loss" });
-        await page.clock.install();
+        await server.start({ game: folder, rounds: round });
         const ready = session(page);
         await page.goto(address);
         await ready;
@@ -336,20 +341,23 @@ test.describe("spin captures", () => {
         await expect(up).toBeEnabled();
         const decodes = await page.locator("html").getAttribute("data-decodes");
         expect(Number(decodes)).toBeGreaterThan(0);
-        await holdTime(page);
+        // Record a moment of rest before the spin, and leave the browser clock running.
+        if (film) await page.waitForTimeout(400);
         const answer = page.waitForResponse(
           (response) => new URL(response.url()).pathname === "/api/spin",
         );
         await page.keyboard.press("Space");
         await answer;
         await expect(up).toBeDisabled();
-        await page.clock.runFor(225);
+        await page.waitForTimeout(225);
         await page
           .locator("canvas")
           .screenshot({ path: info.outputPath(`${game}-${layout}.png`) });
-        for (let frame = 0; frame < 45; frame++) await page.clock.runFor(25);
-        await page.clock.runFor(16_000);
         await expect(up).toBeEnabled();
+        await expect
+          .poll(() => Number(server.closed()[0]?.total))
+          .toBeGreaterThan(0);
+        if (film) await page.waitForTimeout(700);
         await expect(page.locator("html")).toHaveAttribute(
           "data-decodes",
           decodes ?? "",

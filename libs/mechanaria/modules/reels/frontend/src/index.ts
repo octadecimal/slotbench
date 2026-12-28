@@ -43,7 +43,8 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
   const bounce = setting("bounce");
   const listed = (cells?.grid.symbols.size ?? 0) > 0;
   const travel = { ...strip, length: Infinity };
-  const overhang = (cells?.grid.stripPadding?.above ?? 1) - 1;
+  const padding = cells?.grid.stripPadding;
+  const overhang = Math.max((padding?.above ?? 1) - 1, padding?.below ?? 0);
 
   return createRunning(descriptor, (announce) => {
     let spin: Spin | undefined;
@@ -84,17 +85,25 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
         const { from, distance } = landing;
         const ms = now - landing.since;
         const offset = stopping(strip, { from, landsIn, bounce }, ms);
-        if (listed && offset !== undefined) {
+        if (listed) {
           // Leave enough room for the whole result to enter from above the mask.
           const landsAt = Math.max(
             Math.ceil(distance + strip.length + overhang),
             Math.round(distance + strip.speed * landsIn),
           );
-          const traveled =
-            ms < landsIn
-              ? distance + ((landsAt - distance) * ms) / landsIn
-              : landsAt + offset;
-          part.place(offset, { distance: traveled, landsAt });
+          if (offset === undefined) {
+            part.place(undefined, {
+              distance: landsAt,
+              landsAt,
+              settled: true,
+            });
+          } else {
+            const traveled =
+              ms < landsIn
+                ? distance + ((landsAt - distance) * ms) / landsIn
+                : landsAt + offset;
+            part.place(offset, { distance: traveled, landsAt });
+          }
         } else part.place(offset);
         if (!part.isAtRest()) continue;
         stopSound?.play();
@@ -118,7 +127,7 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
       const moving = [...parts.entries()].filter(
         ([, part]) => !part.isAtRest(),
       );
-      for (const [, part] of moving) part.place(undefined);
+      for (const [, part] of moving) part.stop();
       try {
         for (const [reel] of moving) {
           announce("reelStopped", { reel });
@@ -180,17 +189,24 @@ function reelsOf(area: StageElement) {
   return cells.map((_, column) => {
     const part = area.reel(column);
     let atRest = true;
+    let distance = 0;
+    const place = (cells: number | undefined, frame?: ReelFrame) => {
+      atRest = cells === undefined;
+      if (symbols.size === 0) part.move(0, (cells ?? 0) * height);
+      else if (atRest) {
+        part.roll(0, frame);
+        distance = 0;
+      } else if (frame) {
+        distance = frame.distance;
+        part.roll((distance % 1) * height, frame);
+      }
+    };
     return {
       isAtRest: () => atRest,
       /** Undefined puts it at rest. */
-      place(cells: number | undefined, frame?: ReelFrame) {
-        atRest = cells === undefined;
-        if (symbols.size === 0) part.move(0, (cells ?? 0) * height);
-        else if (atRest) part.roll(0);
-        else if (frame) {
-          part.roll((frame.distance % 1) * height, frame);
-        }
-      },
+      place,
+      stop: () =>
+        place(undefined, { distance: Math.floor(distance), settled: true }),
     };
   });
 }

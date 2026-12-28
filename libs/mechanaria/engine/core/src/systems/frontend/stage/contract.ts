@@ -62,6 +62,8 @@ export interface ReelFrame {
   readonly distance: number;
   /** The distance at which the result is aligned with the grid. */
   readonly landsAt?: number;
+  /** The reel finished landing at this distance. */
+  readonly settled?: true;
 }
 
 export interface ReelPart extends StagePart {

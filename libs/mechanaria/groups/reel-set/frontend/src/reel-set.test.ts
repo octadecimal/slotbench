@@ -10,6 +10,7 @@ import { createStandInAudio } from "mechanaria-engine-core/systems/frontend/audi
 import {
   createStandInStage,
   type Box,
+  type ReelGrid,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { createEngine } from "mechanaria-engine-core/walk";
 import {
@@ -104,6 +105,7 @@ function play(
   ids: readonly string[] = [],
   upright = false,
   stopAtOnce = false,
+  stripPadding?: ReelGrid["stripPadding"],
 ) {
   const clock = createStandInClock();
   const stage = createStandInStage(clock.system, {
@@ -118,6 +120,7 @@ function play(
         columns: 5,
         rows: 3,
         symbols: ids,
+        stripPadding,
       },
     },
   });
@@ -154,7 +157,7 @@ function play(
   const area = stage.system.element({ scene: "table", element: "reel-cells" });
   stage.turn(upright);
   const parts = [0, 1, 2, 3, 4].map((column) => area.reel(column));
-  const visible = () =>
+  const strip = () =>
     parts.map((part) =>
       stage.attached(part).flatMap((node) => {
         const symbol =
@@ -172,9 +175,11 @@ function play(
                 (node.look.within as Box).height / 2
               : 0;
         const row = (center + part.pose.y - area.grid.opening.y) / 160;
-        return row > -0.4 && row < 3.4 ? [{ symbol, row }] : [];
+        return [{ symbol, row }];
       }),
     );
+  const visible = () =>
+    strip().map((reel) => reel.filter(({ row }) => row > -0.4 && row < 3.4));
   const nodes = () => parts.map((part) => stage.attached(part).length);
   /** The symbols that a player sees when the reels are at rest, from the top. */
   const seen = () =>
@@ -225,6 +230,8 @@ function play(
     until,
     isMoving: () => parts.some(({ pose }) => pose.y !== 0),
     visible,
+    strip,
+    parts,
     nodes,
     turn: (upright: boolean) => stage.turn(upright),
   };
@@ -427,6 +434,76 @@ const idsOn = (visible: ReturnType<ReturnType<typeof play>["visible"]>) =>
   visible.map((reel) =>
     reel.filter(({ row }) => row > 0 && row < 3).map(({ symbol }) => symbol),
   );
+
+it("ordinary pixel moves carry one repeated grid above a pictured reel", () => {
+  const { graph, parts, visible } = play(pictureIds(6));
+  graph.model.write("shown.grid", oldGrid);
+  const first = parts[0]!;
+  first.move(0, 320);
+  expect(idsOn(visible())[0]).toEqual(["old-1", "old-2", "old-0"]);
+  first.move(0, -160);
+  expect(idsOn(visible())[0]).toEqual(["old-1", "old-2"]);
+  first.move(0, 640);
+  expect(idsOn(visible())[0]).toEqual(["old-0", "old-1"]);
+});
+
+it.each([
+  [0, 9],
+  [18, 11],
+] as const)(
+  "keeps the padded strip after landing (stop requested after %i frames)",
+  async (stopAfter, target) => {
+    const { graph, running, frame, until, heard, parts, strip } = play(
+      pictureIds(12),
+      false,
+      true,
+      { above: 3, below: 2 },
+    );
+    graph.model.write("shown.grid", oldGrid);
+    const reel = parts[0]!;
+    let aimedAt: number | undefined;
+    reel.onRoll((motion) => {
+      if (motion && motion !== "move") aimedAt ??= motion.landsAt;
+    });
+    void running.call("spin");
+    for (let step = 0; step < stopAfter; step++) await frame();
+    graph.model.write("shown.grid", gridOf("win"));
+    void running.call("stop");
+    await until(() => heard.includes("reelStopped"));
+    expect(aimedAt).toBe(target);
+    const edge = () =>
+      strip()[0]!
+        .filter(({ row }) => row < 0 || row > 3)
+        .map(({ symbol }) => symbol);
+    const outside =
+      target === 9
+        ? ["art-11", "art-10", "art-9", "art-5", "art-4"]
+        : ["art-1", "art-0", "art-11", "art-7", "art-6"];
+    expect(edge()).toEqual(outside);
+    await until(() => heard.includes("stopped"));
+    void running.call("spin");
+    await frame();
+    expect(edge()).toEqual(outside);
+    await running.call("stopAtOnce");
+    expect(edge()).toEqual(outside);
+    graph.snap();
+    expect(edge()).toEqual(["art-2", "art-1", "art-0"]);
+  },
+);
+
+it("applies a late grid write at rest while the landing keeps its first result", async () => {
+  const { graph, running, frame, until, heard, visible } = play(pictureIds(12));
+  graph.model.write("shown.grid", gridOf("win"));
+  void running.call("spin");
+  void running.call("stop");
+  for (let step = 0; step < 26; step++) await frame();
+  expect(idsOn(visible())[0]).toEqual(gridOf("win")[0]);
+  graph.model.write("shown.grid", gridOf("loss"));
+  await frame();
+  expect(idsOn(visible())[0]).toEqual(gridOf("win")[0]);
+  await until(() => heard.includes("reelStopped"));
+  expect(idsOn(visible())[0]).toEqual(gridOf("loss")[0]);
+});
 
 it("jumps from a moving strip to the round's grid immediately", async () => {
   const { engine, answer, frame, visible, clock } = playRound(

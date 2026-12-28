@@ -105,7 +105,11 @@ function symbolsOn(
     let lastTarget: number | undefined;
     let lastResult: Reel | undefined;
     let moved = false;
-    const fromList = (cell: number) => list[(column - cell - 1) % list.length];
+    let phase: number | undefined;
+    const fromList = (cell: number) => {
+      const index = (column + (phase ?? 0) - cell - 1) % list.length;
+      return list[index < 0 ? index + list.length : index];
+    };
     const atRest = () => {
       for (const [i, draw] of slots.entries()) {
         const row = i - above;
@@ -114,7 +118,10 @@ function symbolsOn(
             ? row >= -rows && row < rows
               ? (current[(row + rows) % rows] ?? null)
               : undefined
-            : row < 0 && rollingAbove > 1 && row >= -rollingAbove
+            : (row < 0 &&
+                  row >= -rollingAbove &&
+                  (rollingAbove > 1 || phase !== undefined)) ||
+                (row >= rows && phase !== undefined)
               ? fromList(row)
               : row >= 0 && row < rows
                 ? (current[row] ?? null)
@@ -123,8 +130,12 @@ function symbolsOn(
       }
     };
     part.onRoll((frame) => {
-      if (!frame || frame === "move") {
+      if (!frame || frame === "move" || frame.settled) {
         moved = frame === "move";
+        if (frame !== "move")
+          phase = frame
+            ? ((phase ?? 0) + frame.distance) % list.length
+            : undefined;
         start = landing = undefined;
         lastCell = -1;
         atRest();
@@ -161,9 +172,8 @@ function symbolsOn(
         const result = cell + (landsAt ?? 0);
         if (resultGrid && result >= 0 && result < rows)
           draw(resultGrid[result] ?? null);
-        else if (cell >= 0)
-          draw(cell < rows ? (start[cell] ?? null) : undefined);
-        else draw(fromList(cell));
+        else if (cell >= 0 && cell < rows) draw(start[cell] ?? null);
+        else draw(cell < 0 || phase !== undefined ? fromList(cell) : undefined);
       }
     });
     return (ids: Reel) => {

@@ -32,6 +32,7 @@ export interface StandInScene {
     readonly rows: number;
     readonly symbols?: readonly string[];
     readonly rest?: readonly (readonly string[])[];
+    readonly stripPadding?: ReelGrid["stripPadding"];
   };
 }
 
@@ -279,16 +280,19 @@ function measure(
   return {
     visible,
     rest: { x: -width / 2, y: -height / 2, width, height },
-    grid: reelGrid(
-      {
-        ...opening,
-        x: opening.x - x - width / 2,
-        y: opening.y - y - height / 2,
-      },
-      columns,
-      rows,
-      new Set(symbols),
-      rest,
-    ),
+    grid: {
+      ...reelGrid(
+        {
+          ...opening,
+          x: opening.x - x - width / 2,
+          y: opening.y - y - height / 2,
+        },
+        columns,
+        rows,
+        new Set(symbols),
+        rest,
+      ),
+      ...(reels?.stripPadding && { stripPadding: reels.stripPadding }),
+    },
   };
 }
