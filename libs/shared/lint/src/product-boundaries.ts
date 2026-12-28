@@ -9,15 +9,18 @@ const motionDrawing: Rule.RuleModule = {
     schema: [],
     messages: {
       entry:
-        "Only apps/animatica/src/live-picture may import @slotbench/motion/pixi.",
+        "Only apps/animatica/src/live-picture and apps/animatica/trials/motion/src/player-mount may import @slotbench/motion/pixi.",
     },
   },
   create(context) {
-    const allowed = resolve(
-      workspaceRoot,
-      "apps/animatica/src/live-picture.ts",
-    );
-    if (resolve(context.filename) === allowed) return {};
+    const allowed = new Set([
+      resolve(workspaceRoot, "apps/animatica/src/live-picture.ts"),
+      resolve(
+        workspaceRoot,
+        "apps/animatica/trials/motion/src/player-mount.ts",
+      ),
+    ]);
+    if (allowed.has(resolve(context.filename))) return {};
     const motion = resolve(workspaceRoot, "libs/shared/motion");
     const report = (node: Rule.Node) =>
       context.report({ node, messageId: "entry" });
