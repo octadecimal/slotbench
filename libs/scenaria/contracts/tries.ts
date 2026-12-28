@@ -109,6 +109,18 @@ export const TryPick = z.strictObject({
 });
 export type TryPick = z.infer<typeof TryPick>;
 
+export const PickTryInput = z.strictObject({
+  requestId: Id.max(128),
+  choice: PickChoice,
+  replaces: PickChoice.nullable(),
+});
+export type PickTryInput = z.infer<typeof PickTryInput>;
+
+export const MoreTriesInput = z.strictObject({
+  requestId: Id.max(128),
+});
+export type MoreTriesInput = z.infer<typeof MoreTriesInput>;
+
 export const TriesResult = z.strictObject({
   kind: z.literal('tries'),
   step: stepName,

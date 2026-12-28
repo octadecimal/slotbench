@@ -1,0 +1,54 @@
+import { Controller, Get, HttpCode, NotFoundException, Param, Post, Req } from '@nestjs/common';
+import type { FastifyRequest } from 'fastify';
+import { Id, MoreTriesInput, PickTryInput } from '../../../libs/scenaria/contracts/index.ts';
+import type { openDatabase, Snapshot } from '../../../libs/scenaria/persistence/src/index.ts';
+import { ownedProject } from '../../../libs/scenaria/projects/index.ts';
+import { listSteps, pickStepTry, requestMoreTries } from '../../../libs/scenaria/tries/steps.ts';
+import { command, parse } from './jobs.ts';
+
+export function triesController(
+  db: ReturnType<typeof openDatabase>,
+  requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string },
+  wholeGame = false,
+) {
+  function authorize(tx: Snapshot, req: FastifyRequest, project: string) {
+    const owner = requireAccount(tx, req);
+    if (!Id.safeParse(project).success || !ownedProject(tx, owner.id, project)) throw new NotFoundException();
+    return owner.id;
+  }
+
+  @Controller('projects/:project/tries')
+  class TriesController {
+    @Get()
+    list(@Req() req: FastifyRequest, @Param('project') project: string) {
+      return command(() => db.read(tx => {
+        authorize(tx, req, project);
+        return listSteps(tx, project, { wholeGame });
+      }));
+    }
+
+    @Post(':jobId/pick')
+    @HttpCode(200)
+    pick(@Req() req: FastifyRequest, @Param('project') project: string, @Param('jobId') jobId: string) {
+      db.read(tx => authorize(tx, req, project));
+      if (!Id.safeParse(jobId).success) throw new NotFoundException();
+      const input = parse(PickTryInput, req.body);
+      return command(() => db.write(tx => {
+        authorize(tx, req, project);
+        return pickStepTry(tx, project, jobId, input, { wholeGame });
+      }));
+    }
+
+    @Post(':jobId/more')
+    more(@Req() req: FastifyRequest, @Param('project') project: string, @Param('jobId') jobId: string) {
+      db.read(tx => authorize(tx, req, project));
+      if (!Id.safeParse(jobId).success) throw new NotFoundException();
+      const input = parse(MoreTriesInput, req.body);
+      return command(() => db.write(tx => {
+        authorize(tx, req, project);
+        return requestMoreTries(tx, project, jobId, input, { wholeGame });
+      }));
+    }
+  }
+  return TriesController;
+}
