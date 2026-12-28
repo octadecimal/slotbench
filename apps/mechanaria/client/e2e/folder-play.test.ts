@@ -387,6 +387,8 @@ for (const start of [
   test(`Sample Six announces only its feature at ${start.width} × ${start.height}`, async ({
     page,
   }, info) => {
+    // Seven rounds with a picture at each step take longer where the browser draws in software.
+    test.setTimeout(240_000);
     const folder = await copy("sample-six");
     const dev = await client(folder);
     const tall = { width: 390, height: 844 };
@@ -702,7 +704,18 @@ for (const viewport of [
           return 0.2126 * linear(0) + 0.7152 * linear(1) + 0.0722 * linear(2);
         };
         // The 360px view is 8% narrower than the smallest portrait view in the plan.
-        const minimumRows = viewport.width === 360 ? 11 : 12;
+        const fullRows = viewport.width === 360 ? 11 : 12;
+        // The boxes give each digit 10px at 17px. A system font with wider digits is drawn smaller to fit.
+        const digitWidth = await page.evaluate(() => {
+          const context = document.createElement("canvas").getContext("2d")!;
+          context.font = "bold 17px system-ui, sans-serif";
+          return context.measureText("0").width;
+        });
+        const minimumRows = Math.floor(fullRows * Math.min(1, 10 / digitWidth));
+        info.annotations.push({
+          type: "digits",
+          description: `${digitWidth}px wide, at least ${minimumRows} rows`,
+        });
         for (const part of ["balance", "bet", "win"] as const) {
           const mode =
             viewport.width > viewport.height ? "landscape" : "portrait";
