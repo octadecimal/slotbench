@@ -235,9 +235,16 @@ describe("Stage C report and judging page", () => {
       expect(keyHttp.status).toBe(404);
 
       const parsed = z
-        .object({ items: z.array(z.object({ itemId: z.string() })) })
+        .object({
+          rounds: z.array(
+            z.object({
+              roundIndex: z.number(),
+              items: z.array(z.object({ itemId: z.string() })),
+            }),
+          ),
+        })
         .parse(JSON.parse(casesText));
-      const firstId = parsed.items[0]!.itemId;
+      const firstId = parsed.rounds[0]!.items[0]!.itemId;
 
       const saveRes = await fetch(`${url}/api/judge`, {
         method: "POST",

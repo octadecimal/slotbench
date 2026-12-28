@@ -21,9 +21,13 @@ type SavedAnswer = {
   updatedAt: string;
 };
 
-type CasesResponse = {
-  notice: string | null;
+type JudgeRound = {
+  roundIndex: number;
   items: JudgeCase[];
+};
+
+type CasesResponse = {
+  rounds: JudgeRound[];
   answers: Record<string, SavedAnswer>;
 };
 
@@ -46,6 +50,7 @@ import { z } from "zod";
 import type { Movement, Rig } from "@slotbench/motion";
 
 let casesData: CasesResponse | null = null;
+let currentRoundIndex = 0;
 let currentIndex = 0;
 let playing = true;
 let clockStartMs = performance.now();
@@ -128,15 +133,82 @@ async function saveJudgment(
   }
 }
 
+function currentRoundItems(): JudgeCase[] {
+  return casesData?.rounds[currentRoundIndex]?.items ?? [];
+}
+
+function showPanel(which: "start" | "judge" | "done" | "optional") {
+  const start = document.getElementById("panel-start");
+  const judge = document.getElementById("panel-judge");
+  const done = document.getElementById("panel-done");
+  const opt = document.getElementById("panel-optional");
+  if (start) start.style.display = which === "start" ? "block" : "none";
+  if (judge) judge.style.display = which === "judge" ? "block" : "none";
+  if (done) done.style.display = which === "done" ? "block" : "none";
+  if (opt) opt.style.display = which === "optional" ? "block" : "none";
+}
+
+function updateOptionalTabVisibility() {
+  if (!casesData) return;
+  const items = currentRoundItems();
+  const allJudged =
+    items.length > 0 &&
+    items.every((it) => Boolean(casesData?.answers[it.itemId]));
+  const tabBtn = document.getElementById("tab-optional");
+  if (tabBtn) {
+    tabBtn.style.display = allJudged ? "inline-block" : "none";
+  }
+}
+
+function renderDoneScreen() {
+  if (!casesData) return;
+  destroyActivePlayers();
+  updateOptionalTabVisibility();
+  showPanel("done");
+  const anotherBtn = document.getElementById("btn-another-round");
+  if (anotherBtn) {
+    anotherBtn.style.display =
+      currentRoundIndex + 1 < casesData.rounds.length ? "block" : "none";
+  }
+  const list = document.getElementById("done-list");
+  if (!list) return;
+  list.innerHTML = "";
+  const items = currentRoundItems();
+  items.forEach((it, idx) => {
+    const ans = casesData?.answers[it.itemId];
+    const summary = !ans
+      ? "Not judged"
+      : ans.none
+        ? "None"
+        : ans.keptSlots.length > 0
+          ? `Kept ${ans.keptSlots.join(", ")}`
+          : "Not judged";
+    const li = el("li", "done-row");
+    const left = el("div");
+    left.appendChild(el("strong", undefined, `${it.subjectName}: `));
+    left.appendChild(document.createTextNode(it.request));
+    li.appendChild(left);
+    li.appendChild(el("span", undefined, summary));
+    li.addEventListener("click", () => {
+      showPanel("judge");
+      void renderCase(idx);
+    });
+    list.appendChild(li);
+  });
+}
+
 function renderCurrentCaseControls() {
   if (!casesData) return;
-  const item = casesData.items[currentIndex];
+  const items = currentRoundItems();
+  const item = items[currentIndex];
   if (!item) return;
   const ans = casesData.answers[item.itemId];
-  const answeredCount = Object.keys(casesData.answers).length;
+  const answeredCount = items.filter((it) =>
+    Boolean(casesData?.answers[it.itemId]),
+  ).length;
   const progressEl = document.getElementById("progress-line");
   if (progressEl) {
-    progressEl.textContent = `${currentIndex + 1} of ${casesData.items.length} (${answeredCount} judged)`;
+    progressEl.textContent = `${currentIndex + 1} of ${items.length} (${answeredCount} judged)`;
   }
   for (const v of item.versions) {
     const btn = document.querySelector<HTMLButtonElement>(
@@ -150,18 +222,26 @@ function renderCurrentCaseControls() {
       btn.setAttribute("aria-pressed", String(active));
     }
   }
+  const nextBtn = document.getElementById("btn-next");
+  if (nextBtn) {
+    nextBtn.style.display =
+      ans && !ans.none && ans.keptSlots.length > 0 ? "block" : "none";
+  }
   const noneBtn = document.getElementById("btn-none");
   if (noneBtn) {
     const active = Boolean(ans?.none);
     noneBtn.classList.toggle("selected", active);
     noneBtn.setAttribute("aria-pressed", String(active));
   }
+  updateOptionalTabVisibility();
 }
 
 async function renderCase(index: number) {
-  if (!casesData || casesData.items.length === 0) return;
-  currentIndex = Math.max(0, Math.min(index, casesData.items.length - 1));
-  const item = casesData.items[currentIndex]!;
+  const items = currentRoundItems();
+  if (!casesData || items.length === 0) return;
+  showPanel("judge");
+  currentIndex = Math.max(0, Math.min(index, items.length - 1));
+  const item = items[currentIndex]!;
   destroyActivePlayers();
 
   const titleEl = document.getElementById("case-subject");
@@ -357,21 +437,18 @@ async function init() {
   const res = await fetch("/api/cases");
   casesData = z
     .object({
-      notice: z.string().nullable(),
-      items: z.array(z.custom<JudgeCase>()),
+      rounds: z.array(z.custom<JudgeRound>()),
       answers: z.record(z.string(), z.custom<SavedAnswer>()),
     })
     .parse(await res.json());
 
-  const noticeEl = document.getElementById("notice-banner");
-  if (noticeEl) {
-    if (casesData.notice) {
-      noticeEl.textContent = casesData.notice;
-      noticeEl.style.display = "block";
-    } else {
-      noticeEl.style.display = "none";
-    }
-  }
+  const firstPendingRound = casesData.rounds.findIndex((r) =>
+    r.items.some((it) => !casesData?.answers[it.itemId]),
+  );
+  currentRoundIndex =
+    firstPendingRound >= 0
+      ? firstPendingRound
+      : Math.max(0, casesData.rounds.length - 1);
 
   document.getElementById("btn-play-pause")?.addEventListener("click", () => {
     const btn = document.getElementById("btn-play-pause");
@@ -399,10 +476,21 @@ async function init() {
     startAnimationLoop();
   });
 
+  const advanceOrDone = () => {
+    const items = currentRoundItems();
+    if (currentIndex + 1 < items.length) {
+      void renderCase(currentIndex + 1);
+    } else {
+      renderDoneScreen();
+    }
+  };
+
   document.getElementById("btn-none")?.addEventListener("click", () => {
-    const item = casesData?.items[currentIndex];
+    const item = currentRoundItems()[currentIndex];
     if (!item) return;
-    void saveJudgment(item.itemId, [], true);
+    void saveJudgment(item.itemId, [], true).then(() => {
+      advanceOrDone();
+    });
   });
 
   document.getElementById("btn-prev")?.addEventListener("click", () => {
@@ -410,34 +498,68 @@ async function init() {
   });
 
   document.getElementById("btn-next")?.addEventListener("click", () => {
-    void renderCase(currentIndex + 1);
+    advanceOrDone();
   });
+
+  document.getElementById("btn-start")?.addEventListener("click", () => {
+    void renderCase(0);
+  });
+
+  document
+    .getElementById("btn-another-round")
+    ?.addEventListener("click", () => {
+      if (casesData && currentRoundIndex + 1 < casesData.rounds.length) {
+        currentRoundIndex++;
+        void renderCase(0);
+      }
+    });
 
   const tab1Btn = document.getElementById("tab-judge");
   const tab2Btn = document.getElementById("tab-optional");
-  const tab1Panel = document.getElementById("panel-judge");
-  const tab2Panel = document.getElementById("panel-optional");
 
   tab1Btn?.addEventListener("click", () => {
     tab1Btn.classList.add("active");
     tab2Btn?.classList.remove("active");
-    if (tab1Panel) tab1Panel.style.display = "block";
-    if (tab2Panel) tab2Panel.style.display = "none";
+    const items = currentRoundItems();
+    const allDone =
+      items.length > 0 &&
+      items.every((it) => Boolean(casesData?.answers[it.itemId]));
+    if (allDone) {
+      renderDoneScreen();
+    } else {
+      void renderCase(currentIndex);
+    }
   });
 
   tab2Btn?.addEventListener("click", () => {
     tab2Btn.classList.add("active");
     tab1Btn?.classList.remove("active");
-    if (tab1Panel) tab1Panel.style.display = "none";
-    if (tab2Panel) tab2Panel.style.display = "block";
+    destroyActivePlayers();
+    showPanel("optional");
     void loadTab2();
   });
 
-  // Start on first unjudged item if any
-  const firstUnjudged = casesData.items.findIndex(
-    (it) => !casesData?.answers[it.itemId],
-  );
-  await renderCase(firstUnjudged >= 0 ? firstUnjudged : 0);
+  updateOptionalTabVisibility();
+  const items = currentRoundItems();
+  const answeredInRound = items.filter((it) =>
+    Boolean(casesData?.answers[it.itemId]),
+  ).length;
+  const estMins = Math.max(1, Math.round((items.length * 15) / 60));
+  const estEl = document.getElementById("start-estimate");
+  if (estEl) {
+    estEl.textContent = `About ${estMins} minutes (${items.length} items).`;
+  }
+
+  if (answeredInRound === 0) {
+    showPanel("start");
+  } else if (answeredInRound >= items.length) {
+    renderDoneScreen();
+  } else {
+    const firstUnjudged = items.findIndex(
+      (it) => !casesData?.answers[it.itemId],
+    );
+    await renderCase(firstUnjudged >= 0 ? firstUnjudged : 0);
+  }
 }
 
 void init();

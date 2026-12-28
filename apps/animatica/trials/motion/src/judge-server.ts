@@ -29,12 +29,18 @@ export type PublicJudgeItem = {
 };
 
 export type JudgeKeyEntry = {
+  roundIndex: number;
   itemId: string;
   sourceKind: "model" | "hand-written";
   modelId?: string;
   way?: GenerationWay;
   caseId?: string;
   slots: Record<string, { versionIndex: number; taskId?: string }>;
+};
+
+export type PublicJudgeRound = {
+  roundIndex: number;
+  items: PublicJudgeItem[];
 };
 
 export type SavedAnswer = {
@@ -192,8 +198,7 @@ export async function prepareJudgeData(options: {
   warmupDir?: string;
   stateDir: string;
 }): Promise<{
-  notice: string | null;
-  items: PublicJudgeItem[];
+  rounds: PublicJudgeRound[];
   keyEntries: JudgeKeyEntry[];
 }> {
   mkdirSync(options.stateDir, { recursive: true });
@@ -202,8 +207,7 @@ export async function prepareJudgeData(options: {
   if (existsSync(itemsPath) && existsSync(keyPath)) {
     const cached = z
       .object({
-        notice: z.string().nullable(),
-        items: z.array(z.custom<PublicJudgeItem>()),
+        rounds: z.array(z.custom<PublicJudgeRound>()),
       })
       .parse(JSON.parse(readFileSync(itemsPath, "utf8")));
     const keyEntries = z
@@ -224,11 +228,10 @@ export async function prepareJudgeData(options: {
     clips: { clip: Movement; versionIndex: number; taskId?: string }[];
   };
 
-  const groups: RawGroup[] = [];
-  let notice: string | null = null;
+  const rawRounds: RawGroup[][] = [];
 
   if (options.mode === "warmup") {
-    notice = "Stand-in preview using warm-up answers (fixed runs in progress).";
+    const groups: RawGroup[] = [];
     const mascot = await buildMascotRig();
     const warmupRoot =
       options.warmupDir ?? join(HERE, "..", "runs", "warmup-2");
@@ -310,23 +313,54 @@ export async function prepareJudgeData(options: {
     const hwClips = makeHandWrittenMascotVersions(mascot.rig);
     groups.push({
       subjectName: mascot.subjectName,
-      request: "Happy bounce with wand wave, looping",
+      request: "looping idle breathing and gentle tail sway",
       rig: mascot.rig,
       imageUrls: mascot.imageUrls,
       sourceKind: "hand-written",
       clips: hwClips.map((clip, i) => ({ clip, versionIndex: i })),
     });
+    rawRounds.push(groups);
   } else {
     const fixedRoot = options.fixedDir ?? join(HERE, "..", "runs", "fixed");
     const report = buildFixedReport({
       fixedDir: fixedRoot,
       ...(options.warmupDir ? { warmupDir: options.warmupDir } : {}),
     });
-    if (report.usedFallbackBest) {
-      notice =
-        "Showing the best set from the automatic checks (none passed all checks yet).";
+
+    const hwGroups: RawGroup[] = [];
+    for (const trialSubjId of [
+      "emerald-crown",
+      "clockwork-owl",
+      "coral-knight",
+      "treasure-chest",
+    ] as const) {
+      const subj = getSubject(trialSubjId);
+      const matchingChgs = CHANGE_REQUESTS.filter(
+        (c) => c.subjectId === trialSubjId && c.kind === "movement",
+      );
+      const baseClip = matchingChgs[0]?.baseDocument.clips.find(
+        (c): c is Movement => c.kind === "movement",
+      );
+      if (!baseClip) continue;
+      const hwVersions: Movement[] = [0.8, 1.0, 1.25, 1.4].map((s, idx) => ({
+        ...baseClip,
+        id: `hw-${trialSubjId}-${idx}`,
+        strength: Number((baseClip.strength * s).toFixed(2)),
+      }));
+      hwGroups.push({
+        subjectName: subj.name,
+        request:
+          FIXED_CASES.find((c) => c.subjectId === trialSubjId)?.request ??
+          "Subtle idle motion",
+        rig: subj.rig,
+        imageUrls: subjectImageUrls(subj.id),
+        sourceKind: "hand-written",
+        clips: hwVersions.map((clip, i) => ({ clip, versionIndex: i })),
+      });
     }
+
     for (const pair of report.selectedPairs) {
+      const roundGroups: RawGroup[] = [];
       const genPath = join(
         fixedRoot,
         pair.modelId,
@@ -380,7 +414,7 @@ export async function prepareJudgeData(options: {
           }
         }
         if (clips.length === 4) {
-          groups.push({
+          roundGroups.push({
             subjectName: subj.name,
             request: reqFromPrompt || fc.request,
             rig: subj.rig,
@@ -393,80 +427,56 @@ export async function prepareJudgeData(options: {
           });
         }
       }
-    }
-
-    // Mix in hand-written clips from the 4 trial subjects
-    for (const trialSubjId of [
-      "emerald-crown",
-      "clockwork-owl",
-      "coral-knight",
-      "treasure-chest",
-    ] as const) {
-      const subj = getSubject(trialSubjId);
-      const matchingChgs = CHANGE_REQUESTS.filter(
-        (c) => c.subjectId === trialSubjId && c.kind === "movement",
-      );
-      const baseClip = matchingChgs[0]?.baseDocument.clips.find(
-        (c): c is Movement => c.kind === "movement",
-      );
-      if (!baseClip) continue;
-      const hwVersions: Movement[] = [0.8, 1.0, 1.25, 1.4].map((s, idx) => ({
-        ...baseClip,
-        id: `hw-${trialSubjId}-${idx}`,
-        strength: Number((baseClip.strength * s).toFixed(2)),
-      }));
-      groups.push({
-        subjectName: subj.name,
-        request:
-          FIXED_CASES.find((c) => c.subjectId === trialSubjId)?.request ??
-          "Subtle idle motion",
-        rig: subj.rig,
-        imageUrls: subjectImageUrls(subj.id),
-        sourceKind: "hand-written",
-        clips: hwVersions.map((clip, i) => ({ clip, versionIndex: i })),
-      });
+      if (roundGroups.length > 0) {
+        rawRounds.push([...roundGroups, ...hwGroups]);
+      }
     }
   }
 
-  const shuffledGroups = shuffle(groups);
-  const items: PublicJudgeItem[] = [];
+  const rounds: PublicJudgeRound[] = [];
   const keyEntries: JudgeKeyEntry[] = [];
 
-  shuffledGroups.forEach((g, idx) => {
-    const itemId = `item-${String(idx + 1).padStart(2, "0")}`;
-    const shuffledClips = shuffle(g.clips);
-    const versions: { slotId: string; clip: Movement }[] = [];
-    const slotMap: Record<string, { versionIndex: number; taskId?: string }> =
-      {};
-    shuffledClips.forEach((entry, sIdx) => {
-      const slotId = SLOTS[sIdx]!;
-      versions.push({ slotId, clip: entry.clip });
-      slotMap[slotId] = {
-        versionIndex: entry.versionIndex,
-        ...(entry.taskId ? { taskId: entry.taskId } : {}),
-      };
+  rawRounds.forEach((roundGroups, roundIndex) => {
+    const shuffledGroups = shuffle(roundGroups);
+    const items: PublicJudgeItem[] = [];
+    shuffledGroups.forEach((g, idx) => {
+      const itemId = `r${roundIndex + 1}-item-${String(idx + 1).padStart(2, "0")}`;
+      const shuffledClips = shuffle(g.clips);
+      const versions: { slotId: string; clip: Movement }[] = [];
+      const slotMap: Record<string, { versionIndex: number; taskId?: string }> =
+        {};
+      shuffledClips.forEach((entry, sIdx) => {
+        const slotId = SLOTS[sIdx]!;
+        versions.push({ slotId, clip: entry.clip });
+        slotMap[slotId] = {
+          versionIndex: entry.versionIndex,
+          ...(entry.taskId ? { taskId: entry.taskId } : {}),
+        };
+      });
+      items.push({
+        itemId,
+        subjectName: g.subjectName,
+        request: g.request,
+        rig: g.rig,
+        imageUrls: g.imageUrls,
+        versions,
+      });
+      keyEntries.push({
+        roundIndex,
+        itemId,
+        sourceKind: g.sourceKind,
+        ...(g.modelId ? { modelId: g.modelId } : {}),
+        ...(g.way ? { way: g.way } : {}),
+        ...(g.caseId ? { caseId: g.caseId } : {}),
+        slots: slotMap,
+      });
     });
-    items.push({
-      itemId,
-      subjectName: g.subjectName,
-      request: g.request,
-      rig: g.rig,
-      imageUrls: g.imageUrls,
-      versions,
-    });
-    keyEntries.push({
-      itemId,
-      sourceKind: g.sourceKind,
-      ...(g.modelId ? { modelId: g.modelId } : {}),
-      ...(g.way ? { way: g.way } : {}),
-      ...(g.caseId ? { caseId: g.caseId } : {}),
-      slots: slotMap,
-    });
+    rounds.push({ roundIndex, items });
   });
 
-  writeFileSync(itemsPath, JSON.stringify({ notice, items }, null, 2), "utf8");
+  writeFileSync(itemsPath, JSON.stringify({ rounds }, null, 2), "utf8");
   writeFileSync(keyPath, JSON.stringify(keyEntries, null, 2), "utf8");
-  return { notice, items, keyEntries };
+  return { rounds, keyEntries };
 }
 
 const INDEX_HTML = `<!doctype html>
@@ -630,12 +640,22 @@ const INDEX_HTML = `<!doctype html>
   }
   .bottom-actions {
     display: flex;
-    justify-content: space-between;
-    align-items: center;
+    flex-direction: column;
     gap: 10px;
-    flex-wrap: wrap;
+  }
+  .next-full-btn {
+    width: 100%;
+    min-height: 48px;
+    border: none;
+    background: var(--accent);
+    color: #fff;
+    border-radius: 10px;
+    font-size: 16px;
+    font-weight: 700;
+    cursor: pointer;
   }
   .none-btn {
+    width: 100%;
     min-height: 44px;
     padding: 8px 18px;
     border: 2px solid var(--border);
@@ -650,6 +670,34 @@ const INDEX_HTML = `<!doctype html>
     border-color: #b42318;
     background: #fef3f2;
     color: #b42318;
+  }
+  .judge-hint {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--muted);
+    margin: 0 0 10px;
+  }
+  .start-card, .done-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px;
+    max-width: 600px;
+    margin: 16px auto;
+  }
+  .start-card h1, .done-card h1 { margin: 0 0 10px; font-size: 22px; }
+  .start-card p { margin: 0 0 12px; font-size: 15px; line-height: 1.5; color: var(--text); }
+  .done-list { list-style: none; padding: 0; margin: 14px 0 0; display: flex; flex-direction: column; gap: 8px; }
+  .done-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    cursor: pointer;
+    background: #fafbfc;
   }
   .tab2-heading { font-size: 18px; margin: 16px 0 10px; }
   .tab2-grid {
@@ -698,18 +746,24 @@ const INDEX_HTML = `<!doctype html>
   <div class="wrap">
     <div class="tabs">
       <button id="tab-judge" class="tab-btn active" type="button">Judge Motions</button>
-      <button id="tab-optional" class="tab-btn" type="button">Correct Joints &amp; Changes (Optional)</button>
+      <button id="tab-optional" class="tab-btn" type="button" style="display:none">Correct Joints &amp; Changes (Optional)</button>
     </div>
 
-    <div id="panel-judge">
-      <div id="notice-banner" class="notice" style="display:none"></div>
+    <div id="panel-start" class="start-card" style="display:none">
+      <h1>Motion check</h1>
+      <p>Judge the movement, not the drawing. Bends are normal because the figures aren't cut into parts yet.</p>
+      <p id="start-estimate"></p>
+      <p>Every tap is saved right away, and you can stop at any time.</p>
+      <button id="btn-start" class="next-full-btn" type="button">Start</button>
+    </div>
+
+    <div id="panel-judge" style="display:none">
       <div class="topbar">
         <div id="progress-line" class="progress">Loading...</div>
         <div class="controls">
           <button id="btn-play-pause" class="nav-btn" type="button">Pause</button>
           <button id="btn-replay" class="nav-btn" type="button">Replay</button>
           <button id="btn-prev" class="nav-btn" type="button">Prev</button>
-          <button id="btn-next" class="nav-btn" type="button">Next</button>
         </div>
       </div>
 
@@ -718,11 +772,20 @@ const INDEX_HTML = `<!doctype html>
         <div id="case-request" class="request-text"></div>
       </div>
 
+      <p class="judge-hint">Which would you keep after a small adjustment? Tap all that fit.</p>
+
       <div id="versions-grid" class="versions-grid"></div>
 
       <div class="bottom-actions">
+        <button id="btn-next" class="next-full-btn" type="button" style="display:none">Next</button>
         <button id="btn-none" class="none-btn" type="button">None worth keeping</button>
       </div>
+    </div>
+
+    <div id="panel-done" class="done-card" style="display:none">
+      <h1>Done, thank you</h1>
+      <button id="btn-another-round" class="next-full-btn" type="button" style="display:none">Another round?</button>
+      <ul id="done-list" class="done-list"></ul>
     </div>
 
     <div id="panel-optional" style="display:none">
@@ -740,7 +803,7 @@ export async function startJudgeServer(options: {
   warmupDir?: string;
   stateDir: string;
 }): Promise<{ server: Server; url: string }> {
-  const { notice, items } = await prepareJudgeData({
+  const { rounds } = await prepareJudgeData({
     mode: options.mode,
     ...(options.fixedDir ? { fixedDir: options.fixedDir } : {}),
     ...(options.warmupDir ? { warmupDir: options.warmupDir } : {}),
@@ -812,8 +875,7 @@ export async function startJudgeServer(options: {
       res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
       res.end(
         JSON.stringify({
-          notice,
-          items,
+          rounds,
           answers: loadAnswers(),
         }),
       );
