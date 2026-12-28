@@ -1366,4 +1366,111 @@ describe("stance, transform order, refit and rest drawing (animatica-foundation/
     )!;
     expect(m.parts[0]!.points[0]!.every(Number.isFinite)).toBe(true);
   });
+
+  it("pads stance atlases to powers of two and refuses oversized atlases", () => {
+    const cutSize = { width: 141, height: 408 };
+    const pic: PixelPicture = {
+      ...cutSize,
+      data: new Uint8Array(141 * 408 * 4).fill(255),
+    };
+    const partPic: PixelPicture = {
+      width: 121,
+      height: 388,
+      data: new Uint8Array(121 * 388 * 4).fill(255),
+    };
+    const elemSize = { width: 100, height: 200 };
+    const { rig, packed } = buildRig({
+      target,
+      variant: {
+        id: "pot-v",
+        assetId: "pot-a",
+        sourceId: "pot-s",
+        crop: {
+          source: elemSize,
+          region: { x: 0, y: 0, ...elemSize },
+          output: elemSize,
+        },
+        pivot: { x: 50, y: 180 },
+      },
+      picture: pic,
+      bones: [
+        {
+          id: "body",
+          name: "Body",
+          joint: { x: 70, y: 380 },
+          tip: { x: 70, y: 20 },
+        },
+      ],
+      stance: { size: cutSize, offset: { x: 0, y: 0 }, scale: 0.5, turns: {} },
+      cuts: {
+        pictureId: "atlas",
+        parts: [
+          {
+            id: "body",
+            region: { x: 10, y: 10, width: 121, height: 388 },
+            picture: partPic,
+            boneIds: ["body"],
+          },
+        ],
+      },
+    });
+    expect(packed!.picture.width).toBe(256);
+    expect(packed!.picture.height).toBe(512);
+    expect(rig.parts[0]!.packed!.size).toEqual({ width: 256, height: 512 });
+
+    // Oversized stance atlas (> 4096) throws.
+    const bigSize = { width: 2048, height: 2048 };
+    const bigPic: PixelPicture = {
+      ...bigSize,
+      data: new Uint8Array(2048 * 2048 * 4),
+    };
+    expect(() =>
+      buildRig({
+        target,
+        variant: {
+          id: "big-v",
+          assetId: "big-a",
+          sourceId: "big-s",
+          crop: {
+            source: elemSize,
+            region: { x: 0, y: 0, ...elemSize },
+            output: elemSize,
+          },
+          pivot: { x: 50, y: 180 },
+        },
+        picture: bigPic,
+        bones: [
+          {
+            id: "body",
+            name: "Body",
+            joint: { x: 1000, y: 1000 },
+            tip: { x: 1000, y: 100 },
+          },
+        ],
+        stance: {
+          size: bigSize,
+          offset: { x: 0, y: 0 },
+          scale: 0.25,
+          turns: {},
+        },
+        cuts: {
+          pictureId: "atlas",
+          parts: [
+            {
+              id: "p1",
+              region: { x: 0, y: 0, width: 2048, height: 2048 },
+              picture: bigPic,
+              boneIds: ["body"],
+            },
+            {
+              id: "p2",
+              region: { x: 0, y: 0, width: 2048, height: 2048 },
+              picture: bigPic,
+              boneIds: ["body"],
+            },
+          ],
+        },
+      }),
+    ).toThrow(/4096x4096/);
+  });
 });

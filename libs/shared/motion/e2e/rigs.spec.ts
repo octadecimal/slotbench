@@ -132,15 +132,24 @@ test("player rest drawing of a stance rig agrees with renderRigRest within the t
     ["raccoon60", raccoon60],
     ["frogLarge", frogLarge],
   ] as const) {
-    expect(res.qualifiedPixels, label).toBeGreaterThan(
-      res.visiblePixels * 0.65,
-    );
+    expect(res.excludedPixels, label).toBeLessThan(res.visiblePixels * 0.02);
     expect(
       res.maxInterior,
       `${label} ${JSON.stringify(res.maxAt)}`,
-    ).toBeLessThanOrEqual(24);
+    ).toBeLessThanOrEqual(8);
     expect(res.meanAll, label).toBeLessThanOrEqual(1);
   }
+});
+
+test("folded two-color mesh and odd-sized stance atlas agree within limits", async ({
+  page,
+}) => {
+  const res = await page.evaluate(() =>
+    window.motionProbe.foldedTwoColorOddAtlas(),
+  );
+  expect(res.excludedPixels).toBeLessThan(res.visiblePixels * 0.02);
+  expect(res.maxInterior, JSON.stringify(res.maxAt)).toBeLessThanOrEqual(8);
+  expect(res.meanAll).toBeLessThanOrEqual(1);
 });
 
 test("stance packed atlases isolate contrasting neighbors at low scales", async ({

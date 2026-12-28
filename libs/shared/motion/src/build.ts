@@ -207,7 +207,11 @@ export function placeJoints(input: RigPictureInput): Bone[] {
   return jointsFor(createParts(input, input.stance?.size ?? output));
 }
 
-function pack(cuts: NonNullable<RigPictureInput["cuts"]>, margin = 1) {
+function pack(
+  cuts: NonNullable<RigPictureInput["cuts"]>,
+  margin = 1,
+  powerOfTwo = false,
+) {
   const step = margin * 2;
   let width = 0;
   let height = 0;
@@ -238,6 +242,15 @@ function pack(cuts: NonNullable<RigPictureInput["cuts"]>, margin = 1) {
       return region;
     },
   );
+  if (powerOfTwo) {
+    width = 2 ** Math.ceil(Math.log2(width));
+    height = 2 ** Math.ceil(Math.log2(height));
+    if (width > 4096 || height > 4096) {
+      throw new RangeError(
+        `Stance atlas ${width}x${height} exceeds the 4096x4096 texture limit`,
+      );
+    }
+  }
   const size = { width, height };
   const atlas = (
     source: (part: CutPart) => PixelPicture | undefined,
@@ -341,7 +354,7 @@ export function buildRig(input: RigBuildInput): RigBuild {
       ? Math.max(2, Math.ceil(4 / input.stance.scale))
       : 2
     : 1;
-  const packed = input.cuts && pack(input.cuts, margin);
+  const packed = input.cuts && pack(input.cuts, margin, Boolean(input.stance));
   const rigidMeshes = parts.map(({ region, silhouette, coverage }, index) => {
     const eligible = eligibility[index]!.map(({ id }) => fittedById.get(id)!);
     return {

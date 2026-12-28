@@ -31,6 +31,7 @@ function buildPyramid(picture: PixelPicture): MipLevel[] {
       const y0 = y * 2;
       const y1 = Math.min(prev.height - 1, y0 + 1);
       const y2 = Math.min(prev.height - 1, y0 + 2);
+      // Odd-size polyphase halving for non-stance rigs whose texture shrinks.
       const oddH = prev.height > 1 && prev.height % 2 === 1;
       const wy0 = prev.height === 1 ? 1 : oddH ? (h - y) / prev.height : 0.5;
       const wy1 = prev.height === 1 ? 0 : oddH ? h / prev.height : 0.5;
@@ -140,6 +141,9 @@ function sampleTrilinear(
   return sample0;
 }
 
+const isTopLeft = (ax: number, ay: number, bx: number, by: number): boolean =>
+  by < ay || (by === ay && bx > ax);
+
 const edge = (
   ax: number,
   ay: number,
@@ -177,7 +181,6 @@ export function renderRigRest(
     const points = moment.parts[partIndex]!.points;
     const { region, packed, mesh } = part;
     const { vertices, indices } = mesh;
-    const hit = new Uint8Array(width * height);
     const texCoords = vertices.map(([vx, vy]): [number, number] => {
       const u = (vx - region.x) / region.width;
       const v = (vy - region.y) / region.height;
@@ -193,14 +196,19 @@ export function renderRigRest(
       const i0 = indices[i]!;
       const i1 = indices[i + 1]!;
       const i2 = indices[i + 2]!;
-      const a = points[i0]!;
-      const b = points[i1]!;
-      const c = points[i2]!;
-      const area = edge(a[0], a[1], b[0], b[1], c[0], c[1]);
+      let a = points[i0]!;
+      let b = points[i1]!;
+      let c = points[i2]!;
+      let [tx0, ty0] = texCoords[i0]!;
+      let [tx1, ty1] = texCoords[i1]!;
+      let [tx2, ty2] = texCoords[i2]!;
+      let area = edge(a[0], a[1], b[0], b[1], c[0], c[1]);
       if (Math.abs(area) < 1e-9) continue;
-      const [tx0, ty0] = texCoords[i0]!;
-      const [tx1, ty1] = texCoords[i1]!;
-      const [tx2, ty2] = texCoords[i2]!;
+      if (area < 0) {
+        [b, c] = [c, b];
+        [tx1, ty1, tx2, ty2] = [tx2, ty2, tx1, ty1];
+        area = -area;
+      }
       const dtxDx =
         ((tx1 - tx0) * (c[1] - a[1]) - (tx2 - tx0) * (b[1] - a[1])) / area;
       const dtxDy =
@@ -212,6 +220,10 @@ export function renderRigRest(
       const rho = Math.max(Math.hypot(dtxDx, dtyDx), Math.hypot(dtxDy, dtyDy));
       const lod = rho > 0 ? Math.max(0, Math.log2(rho)) : 0;
 
+      const tl0 = isTopLeft(b[0], b[1], c[0], c[1]);
+      const tl1 = isTopLeft(c[0], c[1], a[0], a[1]);
+      const tl2 = isTopLeft(a[0], a[1], b[0], b[1]);
+
       const left = Math.max(0, Math.floor(Math.min(a[0], b[0], c[0])));
       const right = Math.min(width, Math.ceil(Math.max(a[0], b[0], c[0])));
       const top = Math.max(0, Math.floor(Math.min(a[1], b[1], c[1])));
@@ -220,14 +232,16 @@ export function renderRigRest(
       for (let y = top; y < bottom; y++) {
         const py = y + 0.5;
         for (let x = left; x < right; x++) {
-          const pixel = y * width + x;
-          if (hit[pixel]) continue;
           const px = x + 0.5;
-          const w0 = edge(b[0], b[1], c[0], c[1], px, py) / area;
-          const w1 = edge(c[0], c[1], a[0], a[1], px, py) / area;
-          const w2 = 1 - w0 - w1;
-          if (Math.min(w0, w1, w2) < -1e-8) continue;
-          hit[pixel] = 1;
+          const e0 = edge(b[0], b[1], c[0], c[1], px, py);
+          if (tl0 ? e0 < 0 : e0 <= 0) continue;
+          const e1 = edge(c[0], c[1], a[0], a[1], px, py);
+          if (tl1 ? e1 < 0 : e1 <= 0) continue;
+          const e2 = edge(a[0], a[1], b[0], b[1], px, py);
+          if (tl2 ? e2 < 0 : e2 <= 0) continue;
+          const w0 = e0 / area;
+          const w1 = e1 / area;
+          const w2 = e2 / area;
           const rgba = sampleTrilinear(
             levels,
             w0 * tx0 + w1 * tx1 + w2 * tx2,
@@ -238,7 +252,7 @@ export function renderRigRest(
           );
           const srcA = rgba[3];
           if (srcA <= 0) continue;
-          const dst = pixel * 4;
+          const dst = (y * width + x) * 4;
           const invA = 1 - srcA;
           out[dst] = rgba[0] + out[dst]! * invA;
           out[dst + 1] = rgba[1] + out[dst + 1]! * invA;

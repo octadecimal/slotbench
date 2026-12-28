@@ -394,37 +394,100 @@ async function compareStanceRest(
     elemSize.height,
   ).data;
 
-  const partRenders = rig.parts.map(
-    (part) =>
-      renderRigRest({ ...rig, parts: [part] }, new Map([["atlas", atlasPic]]))
-        .data,
-  );
+  const moment = momentAt(
+    { schemaVersion: 1, rigs: [rig], clips: [] },
+    idle,
+    0,
+  )!;
+  const edgeSegments: { a: [number, number]; b: [number, number] }[] = [];
+  rig.parts.forEach((part, pi) => {
+    const pts = moment.parts[pi]!.points;
+    const ix = part.mesh.indices;
+    const verts = part.mesh.vertices;
+    const isSoftBand = (vIdx: number) =>
+      part.softJoint !== undefined &&
+      (rig.stance?.turns[part.softJoint] ?? 0) !== 0 &&
+      verts[vIdx]![2].length > 1;
+    const counts = new Map<
+      string,
+      { a: number; b: number; count: number; foldSeam: boolean }
+    >();
+    for (let k = 0; k < ix.length; k += 3) {
+      const i0 = ix[k]!;
+      const i1 = ix[k + 1]!;
+      const i2 = ix[k + 2]!;
+      const p0 = pts[i0]!;
+      const p1 = pts[i1]!;
+      const p2 = pts[i2]!;
+      const area =
+        (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p1[1] - p0[1]) * (p2[0] - p0[0]);
+      const isFolded = area < 0;
+      for (const [u, v] of [
+        [i0, i1],
+        [i1, i2],
+        [i2, i0],
+      ] as const) {
+        const key = `${Math.min(u, v)}-${Math.max(u, v)}`;
+        const entry = counts.get(key) ?? {
+          a: u,
+          b: v,
+          count: 0,
+          foldSeam: false,
+        };
+        entry.count++;
+        if (isFolded || isSoftBand(u) || isSoftBand(v)) entry.foldSeam = true;
+        counts.set(key, entry);
+      }
+    }
+    for (const { a, b, count, foldSeam } of counts.values()) {
+      if (count === 1 || foldSeam) {
+        edgeSegments.push({ a: pts[a]!, b: pts[b]! });
+      }
+    }
+  });
+  const segDist = (
+    px: number,
+    py: number,
+    a: [number, number],
+    b: [number, number],
+  ) => {
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const lenSq = dx * dx + dy * dy;
+    const t =
+      lenSq > 0
+        ? Math.max(
+            0,
+            Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / lenSq),
+          )
+        : 0;
+    return Math.hypot(px - a[0] - t * dx, py - a[1] - t * dy);
+  };
+
   const { width, height, data: restData } = restPixels;
   let maxInterior = 0;
   let sumAll = 0;
   let visiblePixels = 0;
-  let qualifiedPixels = 0;
+  let excludedPixels = 0;
   let maxAt:
     { x: number; y: number; pixi: number[]; rest: number[] } | undefined;
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const i = (y * width + x) * 4;
-      if (restData[i + 3]! > 0) visiblePixels++;
-      let interior = x > 0 && x + 1 < width && y > 0 && y + 1 < height;
-      for (const pData of partRenders) {
-        if (!interior) break;
-        let allInside = true;
-        let allOutside = true;
-        for (let dy = -1; dy <= 1; dy++) {
-          for (let dx = -1; dx <= 1; dx++) {
-            const a = pData[((y + dy) * width + (x + dx)) * 4 + 3]!;
-            if (a < 128) allInside = false;
-            if (a >= 128) allOutside = false;
+      const isVisible = restData[i + 3]! > 0 || pixiData[i + 3]! > 0;
+      if (isVisible) visiblePixels++;
+      let nearEdge = false;
+      if (isVisible) {
+        const px = x + 0.5;
+        const py = y + 0.5;
+        for (const { a, b } of edgeSegments) {
+          if (segDist(px, py, a, b) <= 1 / 16) {
+            nearEdge = true;
+            break;
           }
         }
-        if (!allInside && !allOutside) interior = false;
+        if (nearEdge) excludedPixels++;
       }
-      if (interior && restData[i + 3]! > 0) qualifiedPixels++;
       const pA = pixiData[i + 3]! / 255;
       const rA = restData[i + 3]! / 255;
       for (let c = 0; c < 4; c++) {
@@ -432,7 +495,7 @@ async function compareStanceRest(
         const rVal = c < 3 ? restData[i + c]! * rA : restData[i + 3]!;
         const diff = Math.abs(pVal - rVal);
         sumAll += diff;
-        if (interior && diff > maxInterior) {
+        if (!nearEdge && diff > maxInterior) {
           maxInterior = diff;
           maxAt = {
             x,
@@ -452,7 +515,7 @@ async function compareStanceRest(
     maxInterior,
     meanAll,
     visiblePixels,
-    qualifiedPixels,
+    excludedPixels,
     maxAt,
     pixiData: Array.from(pixiData),
     restData: Array.from(restData),
@@ -524,7 +587,7 @@ export async function restDrawingAgreement() {
       maxInterior: res.maxInterior,
       meanAll: res.meanAll,
       visiblePixels: res.visiblePixels,
-      qualifiedPixels: res.qualifiedPixels,
+      excludedPixels: res.excludedPixels,
       maxAt: res.maxAt,
     };
   };
@@ -625,6 +688,90 @@ export async function packedNeighborLeakage() {
   return results;
 }
 
+export async function foldedTwoColorOddAtlas() {
+  // Odd-sized cut part (51x51) whose unpadded atlas would be odd, plus a mesh
+  // where a blue triangle folds over a red triangle at stance rest.
+  const w = 51;
+  const h = 51;
+  const picData = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      if (x < 25) picData.set([220, 40, 40, 255], i);
+      else picData.set([40, 40, 220, 255], i);
+    }
+  }
+  const elemSize = { width: 40, height: 40 };
+  const rig: Parameters<typeof renderRigRest>[0] = {
+    target: { kind: "element", id: "fold" },
+    variant: {
+      id: "fold-v",
+      assetId: "fold-a",
+      sourceId: "fold-s",
+      crop: {
+        source: elemSize,
+        region: { x: 0, y: 0, ...elemSize },
+        output: elemSize,
+      },
+      pivot: { x: 20, y: 20 },
+    },
+    bones: [
+      { id: "root", name: "Root", joint: { x: 25, y: 25 } },
+      { id: "fold", name: "Fold", parentId: "root", joint: { x: 25, y: 25 } },
+    ],
+    stance: {
+      size: { width: w, height: h },
+      offset: { x: 0, y: 0 },
+      scale: 0.6,
+      turns: { fold: Math.PI },
+    },
+    parts: [
+      {
+        id: "folded",
+        pictureId: "atlas",
+        region: { x: 0, y: 0, width: w, height: h },
+        packed: {
+          size: { width: 128, height: 128 },
+          region: { x: 16, y: 16, width: w, height: h },
+        },
+        mesh: {
+          vertices: [
+            [2, 2, [["root", 1]]],
+            [24, 2, [["root", 1]]],
+            [24, 48, [["root", 1]]],
+            [2, 48, [["root", 1]]],
+            [26, 2, [["fold", 1]]],
+            [48, 2, [["fold", 1]]],
+            [48, 48, [["fold", 1]]],
+            [26, 48, [["fold", 1]]],
+          ],
+          // First quad (red, root) stays; second quad (blue, fold) rotates 180° onto it.
+          indices: [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7],
+        },
+      },
+    ],
+  };
+  const atlasData = new Uint8Array(128 * 128 * 4);
+  for (let y = 0; y < h; y++) {
+    atlasData.set(
+      picData.subarray(y * w * 4, (y + 1) * w * 4),
+      ((16 + y) * 128 + 16) * 4,
+    );
+  }
+  const res = await compareStanceRest(rig, {
+    width: 128,
+    height: 128,
+    data: atlasData,
+  });
+  return {
+    maxInterior: res.maxInterior,
+    meanAll: res.meanAll,
+    excludedPixels: res.excludedPixels,
+    visiblePixels: res.visiblePixels,
+    maxAt: res.maxAt,
+  };
+}
+
 const motionProbe = {
   sheet,
   restDifference,
@@ -648,6 +795,7 @@ const motionProbe = {
   translucentGlow,
   restDrawingAgreement,
   packedNeighborLeakage,
+  foldedTwoColorOddAtlas,
   stanceShadowAndGlow,
 };
 declare global {
