@@ -1,6 +1,6 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { JobSnapshot } from '../../../../libs/scenaria/contracts/index.ts';
-import { Button } from '../../../../libs/scenaria/ui/index.tsx';
+import { ErrorState } from '../../../../libs/scenaria/ui/index.tsx';
 import type { Pictures } from '../home/Artwork.tsx';
 import { OpenScene } from '../home/Editor.tsx';
 import { denied, type Concepts } from '../home/http.ts';
@@ -13,9 +13,11 @@ import './live.css';
 
 type Props = Access & {
   offline: boolean; refresh: () => Promise<void>; sceneUpdates: SceneUpdates;
-  snapshot: JobSnapshot; current: Concepts['current']; status: ReactNode; chat: ReactNode;
+  snapshot: JobSnapshot; current: Concepts['current']; status: ReactNode;
+  tours?: ReactNode; accountControls?: ReactNode | { bar: ReactNode; menu: ReactNode }; chat: ReactNode;
   projectInfo: (action: ReactNode, includeComparisons?: boolean) => ReactNode; editPlan: ReactNode;
   loadMethods: LiveSceneProps['loadMethods'];
+  onNewProject?: LiveSceneProps['onNewProject'];
   pictures: Pictures;
 };
 
@@ -75,5 +77,5 @@ export function Live(props: Props) {
     info={projectInfo(editPlan, false)} conceptId={current?.frozen.approval.conceptId} />;
 
   return <BuildProgress {...{ snapshot, current, status, projectInfo, editPlan, chat, pictures }}
-    notice={error && <p role="alert">Scene unavailable. <Button onClick={() => retry(attempt + 1)}>Try again</Button></p>} />;
+    notice={error && <ErrorState title="Scene unavailable." onRetry={() => retry(attempt + 1)} retryLabel="Try again" />} />;
 }

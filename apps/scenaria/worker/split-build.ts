@@ -12,8 +12,8 @@ import type { openDatabase } from '../../../libs/scenaria/persistence/src/index.
 import { ProviderError } from '../../../libs/scenaria/provider/index.ts';
 import { InvalidLayerArtwork } from '../../../libs/scenaria/provider/layers.ts';
 import type { Decision, Job } from '../../../libs/scenaria/queue/index.ts';
-import { initialize, openScene } from '../../../libs/scenaria/revisions/index.ts';
-import { provisionalSymbols } from '../../../libs/scenaria/scene/index.ts';
+import { editScene, initialize, openScene } from '../../../libs/scenaria/revisions/index.ts';
+import { checkGridFit, provisionalSymbols } from '../../../libs/scenaria/scene/index.ts';
 import {
   isSplitPlan, pictureFiles, readState, saveSplit, saveState, splitMethodText, SplitProgress, splitStageText, stagePictures, type SavedSplit,
 } from '../../../libs/scenaria/splits/index.ts';
@@ -134,7 +134,7 @@ async function saveLayers(store: Store, job: Job, plan: ApprovedBreakdown, progr
   const { concept, state, files } = await before(store, job.projectId, plan, progress);
   const { input, layers } = assembleLayers(state, concept.pixels, plan.source);
   const split: SavedSplit = saveSplit(progress.method, plan.conceptId, input, layers, files);
-  return { split, ...await layerRecords(store, job.projectId, split, layers, files, name => layerElement(plan, name)) };
+  return { split, mask: input.reelMask.pixels, ...await layerRecords(store, job.projectId, split, layers, files, name => layerElement(plan, name)) };
 }
 
 const unchanged = 'The scene hasn’t changed.';
@@ -142,7 +142,7 @@ const unseparated = (plan: ApprovedBreakdown) => ({ elementId: layerElement(plan
   text: 'The frame couldn’t be separated, so it stays in the background. The reels still play inside it.' });
 const again = 'Try another way to split the picture, or edit the plan. Finished steps are saved.';
 
-/** Splits the concept with the chosen method, for a first scene or again for a finished one. `allowed` is the local app's grant. */
+/** Splits the concept with the chosen method, for a first scene or again for a finished one. `allowed` is the worker's split grant. */
 export function splitHandler(db: Database, root: string, guard: Guard, allowed: boolean): Handler {
   const store = artworkStore(db, root);
   const stop = (message?: string): { local(): Promise<Decision> } =>
@@ -152,7 +152,7 @@ export function splitHandler(db: Database, root: string, guard: Guard, allowed: 
     if (!db.read(tx => authorized(tx, job, guard))) return { kind: 'blocked' };
     const saved = await savedPictures(() => saveLayers(store, job, plan, progress));
     if (!saved) return damaged;
-    const { split, variants, publish } = saved;
+    const { split, mask, variants, publish } = saved;
     if (Task.parse(job.payload).kind === 'splitAgain') return advance(progress, 1, (tx, { projectId, id }) => {
       for (const insert of publish) insert(tx);
       publishResult(tx, projectId, id, { kind: 'split', split });
@@ -160,12 +160,21 @@ export function splitHandler(db: Database, root: string, guard: Guard, allowed: 
       appendChat(tx, projectId, id, { kind: 'summary',
         text: `The split with ${splitMethodText[split.method].name} is ready. ${unchanged} Compare the splits to use this one.` });
     });
+    const fit = checkGridFit(plan.grid, plan.source, mask);
+    const fittedOpening = fit.kind === 'misfit' && fit.opening ? fit.opening : undefined;
+    const reelsId = plan.elements.find(e => e.kind === 'reels')?.id;
     return advance(progress, 0.9, (tx, { projectId, id }) => {
       for (const insert of publish) insert(tx);
-      const { scene } = initialize(tx, scope(tx, projectId), plan, {
+      const { scene: initial } = initialize(tx, scope(tx, projectId), plan, {
         type: 'InitializeScene', commandId: randomUUID(), planRevision: plan.planRevision, approvalId: plan.approvalId,
         document: assembleSplitScene(plan, variants, split.input.reelMask),
       }, id);
+      const { scene } = fittedOpening && reelsId
+        ? editScene(tx, scope(tx, projectId), {
+            commandId: randomUUID(), expectedRevision: initial.revisionId,
+            target: reelsId, edit: { type: 'SetGridOpening', opening: fittedOpening },
+          }, { actor: 'director', promptId: id })
+        : { scene: initial };
       publishResult(tx, projectId, id, { kind: 'build', revisionId: scene.revisionId, previews: variants.map(v => v.id), split });
     });
   }
@@ -184,7 +193,7 @@ export function splitHandler(db: Database, root: string, guard: Guard, allowed: 
   return {
     input(job) {
       const { approval, method } = Task.parse(job.payload);
-      if (!allowed) return stop('Splitting a concept works only in the local app, and this worker isn’t set up for it.');
+      if (!allowed) return stop('Splitting a concept isn’t enabled on this worker.');
       const checkpoint = SplitProgress.safeParse(job.checkpoint);
       if (!checkpoint.success || checkpoint.data.method !== method || !canSplit(approval)) return stop();
       const progress = checkpoint.data;

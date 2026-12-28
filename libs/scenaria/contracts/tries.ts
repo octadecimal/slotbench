@@ -1,0 +1,137 @@
+import { z } from 'zod';
+import { contains, Dimensions, Id, Region, SymbolId } from '@slotbench/scene';
+import { OperationInput, validOperation, Workflow } from './operations.ts';
+
+const nonEmptyText = z.string().trim().min(1).max(8192);
+const stepName = z.string().trim().min(1).max(128);
+
+export const GamePlanSymbol = z.strictObject({
+  id: SymbolId,
+  name: nonEmptyText,
+});
+export type GamePlanSymbol = z.infer<typeof GamePlanSymbol>;
+
+export const GamePlan = z.strictObject({
+  placeAndMood: nonEmptyText,
+  artStyle: nonEmptyText.optional(),
+  colors: nonEmptyText.optional(),
+  title: nonEmptyText,
+  host: nonEmptyText.optional(),
+  sidePiece: nonEmptyText.optional(),
+  frame: nonEmptyText.optional(),
+  grid: z.strictObject({
+    columns: z.int().min(1).max(12),
+    rows: z.int().min(1).max(12),
+  }),
+  windows: z.enum(['single', 'cells']),
+  bonusLook: z.boolean(),
+  symbols: z.array(GamePlanSymbol).min(1).max(64),
+  conceptSymbols: z.array(SymbolId).min(1).max(6).optional(),
+}).refine(
+  ({ symbols }) => new Set(symbols.map(s => s.id)).size === symbols.length,
+  'Symbol ids must be unique',
+).refine(
+  ({ symbols, conceptSymbols }) => {
+    if (!conceptSymbols) return true;
+    if (new Set(conceptSymbols).size !== conceptSymbols.length) return false;
+    const known = new Set(symbols.map(s => s.id));
+    return conceptSymbols.every(id => known.has(id));
+  },
+  'Concept symbols must be unique ids from symbols',
+);
+export type GamePlan = z.infer<typeof GamePlan>;
+
+export const StepArea = z.strictObject({
+  id: Id,
+  name: nonEmptyText,
+  kind: z.string().trim().min(1).max(64).optional(),
+  region: Region,
+});
+export type StepArea = z.infer<typeof StepArea>;
+
+export const StepJob = z.strictObject({
+  kind: z.literal('step'),
+  step: stepName,
+  firstJobId: Id.optional(),
+  workflow: Workflow,
+  operation: OperationInput.shape.operation,
+  count: z.literal(3).default(3),
+  plan: GamePlan.optional(),
+  areas: z.array(StepArea).min(1).optional(),
+}).refine(({ operation }) => validOperation(operation), 'Operation lies outside the source')
+  .refine(({ operation, areas }) => !areas || !('dimensions' in operation)
+    || areas.every(area => contains(operation.dimensions, area.region)),
+  'Area lies outside the source');
+export type StepJob = z.infer<typeof StepJob>;
+
+export const TryMeasures = z.strictObject({
+  outsideChange: z.number().min(0).optional(),
+  hardlyChanged: z.boolean().optional(),
+  gridDistance: z.number().min(0).optional(),
+  openingSize: Dimensions.optional(),
+  windowOpenShare: z.strictObject({
+    width: z.number().min(0).max(1),
+    height: z.number().min(0).max(1),
+  }).optional(),
+});
+export type TryMeasures = z.infer<typeof TryMeasures>;
+
+export const TryEntry = z.discriminatedUnion('status', [
+  z.strictObject({
+    index: z.int().min(1),
+    status: z.literal('ready'),
+    variantId: Id,
+    seed: z.int().nonnegative(),
+    measures: TryMeasures,
+    remadeReason: z.string().trim().min(1).optional(),
+  }),
+  z.strictObject({
+    index: z.int().min(1),
+    status: z.literal('failed'),
+    seed: z.int().nonnegative(),
+    reason: z.string().trim().min(1),
+    remadeReason: z.string().trim().min(1).optional(),
+  }),
+]);
+export type TryEntry = z.infer<typeof TryEntry>;
+
+export const PickChoice = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('try'), jobId: Id, variantId: Id }),
+  z.strictObject({ kind: z.literal('keep') }),
+]);
+export type PickChoice = z.infer<typeof PickChoice>;
+
+export const TryPick = z.strictObject({
+  requestId: Id.max(128),
+  choice: PickChoice,
+  replaces: PickChoice.nullable(),
+  pickedAt: z.iso.datetime(),
+});
+export type TryPick = z.infer<typeof TryPick>;
+
+export const TriesResult = z.strictObject({
+  kind: z.literal('tries'),
+  step: stepName,
+  firstJobId: Id,
+  tries: z.array(TryEntry),
+  pick: TryPick.optional(),
+});
+export type TriesResult = z.infer<typeof TriesResult>;
+
+export const PieceEffectSource = z.strictObject({
+  elementId: Id,
+  variantId: Id,
+  stepJobId: Id.optional(),
+});
+export type PieceEffectSource = z.infer<typeof PieceEffectSource>;
+
+export const PieceSource = z.strictObject({
+  elementId: Id,
+  variantId: Id,
+  stepJobId: Id,
+  shadow: PieceEffectSource.optional(),
+  light: PieceEffectSource.optional(),
+});
+export type PieceSource = z.infer<typeof PieceSource>;
+
+export class WholeGameDisabled extends Error {}

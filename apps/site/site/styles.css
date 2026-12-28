@@ -135,7 +135,8 @@ h2 { font-size: clamp(28px, 4vw, 44px); line-height: 1.08; letter-spacing: -.03e
 .card { display: flex; flex-direction: column; padding: 14px; border-radius: 28px; border: 1px solid var(--line); background: linear-gradient(var(--tile), var(--ground)); }
 .card:hover { border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
 .card:focus-visible { border-radius: 28px; }
-.card .pic { display: block; width: 100%; height: auto; border-radius: 16px; background: var(--ground); }
+.card picture { display: contents; }
+.card .pic { display: block; width: 100%; height: auto; aspect-ratio: 1100 / 472; object-fit: cover; border-radius: 16px; background: var(--ground); }
 .card .who { display: flex; align-items: center; gap: 14px; margin: 20px 10px 12px; }
 .card .mark { width: 52px; height: 52px; }
 .card h3 { width: fit-content; font-size: 26px; letter-spacing: -.02em; font-weight: 600; margin: 0; line-height: 1.1; }
@@ -183,8 +184,10 @@ h2 { font-size: clamp(28px, 4vw, 44px); line-height: 1.08; letter-spacing: -.03e
 .chip { padding: 3px 8px; border-radius: 6px; background: rgb(255 244 230 / .08); font-size: 12px; font-weight: 600; }
 .chip:empty { display: none; }
 .player .screen { position: relative; width: calc(100% - 32px); margin: 0 16px; }
-.screen video { display: block; width: 100%; height: auto; aspect-ratio: 1100 / 472; border-radius: 10px; background: var(--ground); object-fit: cover; }
-.screen:has(video[src]:not(.painted))::after { content: ""; position: absolute; inset: 0; border-radius: 10px; background: var(--ground) var(--poster) center / cover; pointer-events: none; }
+.screen .poster { position: absolute; inset: 0; border-radius: 10px; overflow: hidden; background: var(--ground); pointer-events: none; }
+.screen .poster img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.screen video { position: relative; display: block; width: 100%; height: auto; aspect-ratio: 1100 / 472; border-radius: 10px; object-fit: cover; }
+.screen video:not(.painted) { opacity: 0; }
 .cap { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 16px; }
 .cap p { margin: 0; }
 .cap strong { display: block; font-size: 17px; }

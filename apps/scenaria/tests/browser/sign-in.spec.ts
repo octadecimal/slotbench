@@ -98,6 +98,36 @@ test('sign-in page names the product and closes with the copyright line', async 
   await expect(page.getByText('Open your projects or start a new scene.')).toBeVisible();
 });
 
+test('carousel rows keep their text on one line and apart in the shipped typeface', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open(page);
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  expect(await page.evaluate(() => [...document.fonts].some(font =>
+    font.family.includes('Inter') && font.status === 'loaded'))).toBe(true);
+  for (const width of [390, 768, 961, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const [index, slide] of slides.entries()) {
+      await tab(page, index).click();
+      const faults = await page.locator('.car-slide.on :is(.scn-field, .scn-layers li, .scn-button, .scn-pill)')
+        .evaluateAll(rows => rows.filter(row => row.checkVisibility()).flatMap(row => {
+          const box = row.getBoundingClientRect();
+          const parts = [...row.childNodes].flatMap(node => {
+            if (!node.textContent?.trim()) return [];
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            return [range.getBoundingClientRect()];
+          }).sort((a, b) => a.left - b.left);
+          const fits = parts.every((part, at) => part.height < 20 && part.left >= box.left && part.right <= box.right
+            && part.left - (parts[at - 1]?.right ?? -Infinity) >= 3);
+          return fits ? [] : [row.textContent];
+        }));
+      expect(faults, `${slide.tab} at ${width}px`).toEqual([]);
+      // Two layers and three measurements. Phones hide this column.
+      if (slide.tab === 'Arrange' && width > 640) await expect(page.locator('.car-slide.on .scn-field')).toHaveCount(5);
+    }
+  }
+});
+
 test('sign-in page never scrolls sideways and stays reachable on small screens', async ({ page }) => {
   await open(page, 320, 568);
   const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);

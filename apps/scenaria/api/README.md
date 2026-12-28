@@ -102,7 +102,7 @@ Pass `{ actor: 'director', promptId }` for an automatic edit. Keep provider
 work outside the transaction. A competing artwork choice must stay a
 candidate for review. Never retry it by changing its expected revision.
 
-In `apps/scenaria`, run `npm run build:scene` and
+In `apps/scenaria`, run `npm run build:libs` and
 `node --test tests/private-projects.test.ts tests/revisions.test.ts tests/revision-api.test.ts` for disposable database,
 CLI and HTTP checks. The test loads the decorator compiler for Nest only.
 
@@ -196,23 +196,32 @@ The following routes start with `/projects/:projectId/concepts`.
   of an approval saved while disabled. An opening without room for all four
   frame rails returns 400 before a build is queued. Reuse the same request ID.
   A plan of Foreground, Reels and Background needs a `method`, the way to split
-  the concept, and any other plan refuses one. See
-  [splitting a concept](#splitting-a-concept).
+  the concept, and any other plan refuses one (and where splitting is on,
+  confirms nothing without a method). See [splitting a concept](#splitting-a-concept).
 - POST `/edit` with `{ approvalId }` only when `current.canEdit` is true.
   Before initialization, reopen an approval that has no job or a blocked,
   cancelled or failed build. Correct the draft, save and confirm with a
   new request ID. Previous attempts retain their results. After initialization
   use element retries.
+- POST `/project` with `ConceptProject` (`{ requestId, conceptId }`) when
+  concept splitting is enabled, creating a new project in the same account
+  with a validated copy of the concept picture, its prompt, a three-layer
+  plan and a completed concept job without generating artwork. Reuse the same
+  `requestId` for the same source project and concept to recover the created
+  project; reusing it for another concept or project returns 409. Missing or
+  damaged source artwork or disabled splitting returns 400.
 
 ### Splitting a concept
 
-Only the local app splits a concept. The program that starts it passes
-`checkModels`, the worker's check of a workflow's models, to `createApi`, which
-then requires a loopback origin and adds `splitMethods: true` to the session.
-Without it the app offers no methods and `/confirm` refuses one with 400.
+In the local app, the launcher passes `checkModels`, the worker's check of a
+workflow's models, to `createApi`, which requires a loopback origin and adds
+`splitMethods: true` to the session. In hosted private-dev, `splitConcepts: true`
+enables splitting for the configured generation account only without `checkModels`.
+Without either grant, the app offers no methods and `/confirm` refuses one with 400.
 
 GET `/concepts/methods` answers `MethodStatuses`: each method is `ready`,
-`missing` with a `reason` to show, or `unknown` because ComfyUI doesn't answer.
+`missing` with a `reason` to show, or `unknown` (with `checked: false` when
+`checkModels` is absent, or because ComfyUI doesn't answer).
 Read it each time the choice opens. `/confirm` checks the chosen method again.
 If a model is missing it returns 409 with the reason in `message` and the method
 in `missing`, and the editor then asks again. A repeated confirmation that starts
@@ -253,9 +262,9 @@ In the build handler call [currentApproval](../../../libs/scenaria/concepts/inde
 with the running job in the publication transaction. An absent approval
 means the claim or snapshot is stale. Never initialize twice.
 
-Run `npm run build:scene` and `node --test tests/concepts.test.ts` for synthetic coverage. Outside CI,
+Run `npm run build:libs` and `node --test tests/concepts.test.ts` for synthetic coverage. Outside CI,
 with an authorized, idle loopback ComfyUI origin in `SCENARIA_COMFY_ORIGIN`,
-run `npm run build:scene` and `node tools/check-concept-recovery.mjs` to submit one public tea-garden prompt,
+run `npm run build:libs` and `node tools/check-concept-recovery.mjs` to submit one public tea-garden prompt,
 close the API during generation, then verify the same job, direction and
 original bytes on restart. It uses a disposable database and artwork root.
 ComfyUI retains its normal output and history.
@@ -289,7 +298,7 @@ belongs to slice 20. See the [HTTP and worker examples](../tests/refinements.tes
   Both exclude the single-family harness. The API requires loopback outside
   private dev. The worker requires a loopback provider. Neither packaged server
   enables comparisons. To test without models or private data, run
-  `npm run build:scene` and `node --test --test-name-pattern="comparison " tests/refinements.test.ts`.
+  `npm run build:libs` and `node --test --test-name-pattern="comparison " tests/refinements.test.ts`.
   After `npm run build`, run `npm run test:browser -- redesign.spec.ts -g "paired API"`
   to exercise the packaged route and reconnect with the synthetic provider.
   For an interactive synthetic API, after `npm run build`, use

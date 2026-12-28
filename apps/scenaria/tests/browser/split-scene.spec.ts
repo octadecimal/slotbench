@@ -315,3 +315,48 @@ test('a three-layer plan can’t be confirmed in an app that doesn’t split, wh
     await stack.close();
   }
 });
+
+test('unchecked hosted models say when they are checked, and an old prop plan can’t be confirmed when splitting is on', async ({ page }) => {
+  const stack = await journeyPreview(0, undefined, { split: {} });
+  try {
+    await page.route('**/concepts/methods', route => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        methods: [
+          { method: 'combined', status: 'unknown' },
+          { method: 'one-pass', status: 'unknown' },
+          { method: 'step-by-step', status: 'unknown' },
+        ],
+        checked: false,
+      }),
+    }));
+    await concept(page, stack);
+    await button(page, 'Build Scene').first().click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('status')).toHaveText('Models are checked when the build starts.');
+    await expect(button(page, 'Confirm build')).toBeEnabled();
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});
+
+test('an old prop plan is refused in confirmation when splitting is on', async ({ page }) => {
+  const stack = await journeyPreview(0);
+  try {
+    await page.route('**/session', async route => {
+      const response = await route.fetch();
+      if (route.request().method() === 'DELETE') return route.fulfill({ response });
+      await route.fulfill({ response, json: { ...z.looseObject({}).parse(await response.json()), splitMethods: true } });
+    });
+    await concept(page, stack);
+    await button(page, 'Build Scene').first().click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Explore variations to get a concept that splits.');
+    await expect(button(page, 'Confirm build')).toBeDisabled();
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});

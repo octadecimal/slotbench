@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Button } from '../../../../libs/scenaria/ui/index.tsx';
+import '../../studio/workspace.css';
+import '../../studio/home/home.css';
 import '../../studio/live/live.css';
 import { LiveScene } from '../../studio/live/LiveScene.tsx';
 import { openProject } from '../../studio/live/session.ts';

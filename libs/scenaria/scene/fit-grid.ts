@@ -1,4 +1,5 @@
-import type { Dimensions, Grid } from '../contracts/index.ts';
+import type { Dimensions, Grid, Region } from '../contracts/index.ts';
+import { checkReels } from './reels.ts';
 
 /** The mask's box, with its emptiest side moved in until seven tenths of every side lie inside. */
 export function fitGrid(mask: Uint8Array, { width }: Dimensions, placement: Grid): Grid {
@@ -22,4 +23,20 @@ export function fitGrid(mask: Uint8Array, { width }: Dimensions, placement: Grid
     if (side === 0) y0++; else if (side === 1) y1--; else if (side === 2) x0++; else x1--;
   }
   return { ...placement, opening: { x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1 } };
+}
+
+export type GridFitResult = { kind: 'fits' } | { kind: 'misfit'; opening: Region | null };
+
+/** Checks whether `grid` fits `mask` at rest and mid-spin, proposing a conservative `fitGrid` opening if not. */
+export function checkGridFit(grid: Grid, size: Dimensions, mask: Uint8Array): GridFitResult {
+  function accepted(placement: Grid) {
+    const rest = checkReels({ grid: placement, size, mask });
+    const mid = checkReels({ grid: placement, size, mask, offset: 0.5 });
+    return rest.fits && rest.passes && mid.passes;
+  }
+  if (accepted(grid)) return { kind: 'fits' };
+  const proposed = fitGrid(mask, size, grid);
+  const { opening } = proposed;
+  const usable = opening.width >= grid.columns && opening.height >= grid.rows && accepted(proposed);
+  return { kind: 'misfit', opening: usable ? opening : null };
 }

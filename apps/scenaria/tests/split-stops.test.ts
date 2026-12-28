@@ -171,7 +171,7 @@ void test('a worker without the local app’s grant refuses a method in plain wo
   const f = await splitSetup(t);
   await f.turn(creativeWorker(f.db, f.root));
   assert.equal(f.job().state, 'blocked');
-  assert.match(f.said()!, /works only in the local app/);
+  assert.match(f.said()!, /isn’t enabled on this worker/);
   assert.deepEqual(f.stages(), []);
 });
 

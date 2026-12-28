@@ -237,129 +237,366 @@ test("a different origin with a product path does not count as returning", async
   await expect(page.locator("html")).not.toHaveClass(/returned/);
 });
 
-test("home and reduced motion defer clips, then every tab seeks from one full response", async ({ page, browserName }) => {
-  if (browserName === "webkit" && process.platform === "win32") {
-    await page.addInitScript(() => document.addEventListener("error", (event) => {
-      if (event.target instanceof HTMLVideoElement && event.target.error) {
-        event.target.dataset.mediaError = String(event.target.error.code);
-      }
-    }, { capture: true }));
-  }
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  const before = site.clips.length;
-  await page.goto(site.url);
-  expect(site.clips.slice(before)).toEqual([]);
-  await page.locator(".card").first().click();
-  await expect(page).toHaveURL(site.url + "/emotiona");
-  const video = page.locator("video");
-  await expect(video).not.toHaveAttribute("src");
-  expect(site.clips.slice(before)).toEqual([]);
-
-  const tabs = page.getByRole("tab");
-  const response = page.waitForResponse((item) => item.url().endsWith(CLIP));
-  await tabs.nth(1).click();
-  await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
-  await expect(page.locator(".cap strong")).toHaveText("Live payout targets");
-  expect((await response).status()).toBe(200);
-  if (browserName === "webkit" && process.platform === "win32") {
-    await expect.poll(() => video.evaluate((element) => element instanceof HTMLVideoElement &&
-      (element.classList.contains("painted") || element.dataset.mediaError === "4"),
-    )).toBe(true);
-    if (await video.getAttribute("data-media-error") === "4") {
-      const limitation = "Windows WebKit rejected the MP4 blob URL with MEDIA_ERR_SRC_NOT_SUPPORTED.";
-      test.info().annotations.push({ type: "media", description: limitation });
-      console.log(limitation);
-      await expect(page.getByRole("button", { name: "Play" })).toBeVisible();
-      await expect(page.locator(".screen")).toHaveCSS("--poster", /\/posters\/emotiona\.jpg/);
-      expect(site.clips.slice(before)).toEqual([CLIP]);
-      return;
+for (const size of [
+  { name: "wide", viewport: { width: 1440, height: 900 }, clip: "/clips/emotiona.mp4", poster: "/posters/emotiona.jpg" },
+  { name: "phone", viewport: { width: 390, height: 844 }, clip: "/clips/emotiona-phone.mp4", poster: "/posters/emotiona-phone.jpg" },
+] as const) {
+  test(`home and reduced motion defer clips, then every tab seeks from one full response (${size.name})`, async ({ page, browserName }) => {
+    await page.setViewportSize(size.viewport);
+    if (browserName === "webkit" && process.platform === "win32") {
+      await page.addInitScript(() => document.addEventListener("error", (event) => {
+        if (event.target instanceof HTMLVideoElement && event.target.error) {
+          event.target.dataset.mediaError = String(event.target.error.code);
+        }
+      }, { capture: true }));
     }
-  }
-  await expect(video).toHaveAttribute("src", /^blob:/);
-  await expect(video).toHaveClass("painted");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const before = site.clips.length;
+    await page.goto(site.url);
+    expect(site.clips.slice(before)).toEqual([]);
+    await page.locator(".card").first().click();
+    await expect(page).toHaveURL(site.url + "/emotiona");
+    const video = page.locator("video");
+    await expect(video).not.toHaveAttribute("src");
+    expect(site.clips.slice(before)).toEqual([]);
 
-  for (let index = 0; index < await tabs.count(); index += 1) {
-    await tabs.nth(index).click();
-    await expect(tabs.nth(index)).toHaveAttribute("aria-selected", "true");
-    await expect.poll(() => video.evaluate((element) => element instanceof HTMLVideoElement && !element.seeking ? element.currentTime : -1))
-      .toBeCloseTo(index * 5.2 + 4.6, 1);
-    await expect(video).toHaveJSProperty("paused", true);
-  }
-  await tabs.last().press("ArrowRight");
-  await expect(tabs.first()).toBeFocused();
-  await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
-  await page.getByRole("button", { name: "Play" }).click();
-  await expect(video).toHaveJSProperty("paused", false);
-  expect(site.clips.slice(before)).toEqual([CLIP]);
-});
+    const tabs = page.getByRole("tab");
+    const response = page.waitForResponse((item) => item.url().endsWith(size.clip));
+    await tabs.nth(1).click();
+    await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator(".cap strong")).toHaveText("Live payout targets");
+    expect((await response).status()).toBe(200);
+    if (browserName === "webkit" && process.platform === "win32") {
+      await expect.poll(() => video.evaluate((element) => element instanceof HTMLVideoElement &&
+        (element.classList.contains("painted") || element.dataset.mediaError === "4"),
+      )).toBe(true);
+      if (await video.getAttribute("data-media-error") === "4") {
+        const limitation = "Windows WebKit rejected the MP4 blob URL with MEDIA_ERR_SRC_NOT_SUPPORTED.";
+        test.info().annotations.push({ type: "media", description: limitation });
+        console.log(limitation);
+        await expect(page.getByRole("button", { name: "Play" })).toBeVisible();
+        await expect(page.locator(".screen .poster img")).toHaveJSProperty("currentSrc", site.url + size.poster);
+        expect(site.clips.slice(before)).toEqual([size.clip]);
+        return;
+      }
+    }
+    await expect(video).toHaveAttribute("src", /^blob:/);
+    await expect(video).toHaveClass("painted");
 
-test("playback starts on the poster frame and stops on scroll, hidden tab and preference change", async ({ page, browserName }) => {
-  test.skip(browserName !== "chromium", "Chromium exercises frame paint and visibility instrumentation.");
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.addInitScript(() => {
-    const requestFrame = window.requestAnimationFrame.bind(window);
-    let requests = 0;
-    window.requestAnimationFrame = (callback) => {
-      requests += 1;
-      return requestFrame(callback);
-    };
-    document.addEventListener("sample-frames", () => {
-      const before = requests;
-      requestFrame(() => requestFrame(() => {
-        document.documentElement.dataset.sampledFrames = String(requests - before);
-      }));
-    });
-    addEventListener("DOMContentLoaded", () => {
-      const video = document.querySelector("video");
-      video?.addEventListener("playing", () => {
-        document.documentElement.dataset.firstTime ??= String(video.currentTime);
+    for (let index = 0; index < await tabs.count(); index += 1) {
+      await tabs.nth(index).click();
+      await expect(tabs.nth(index)).toHaveAttribute("aria-selected", "true");
+      await expect.poll(() => video.evaluate((element) => element instanceof HTMLVideoElement && !element.seeking ? element.currentTime : -1))
+        .toBeCloseTo(index * 5.2 + 4.6, 1);
+      await expect(video).toHaveJSProperty("paused", true);
+    }
+    await tabs.last().press("ArrowRight");
+    await expect(tabs.first()).toBeFocused();
+    await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
+    await page.getByRole("button", { name: "Play" }).click();
+    await expect(video).toHaveJSProperty("paused", false);
+    expect(site.clips.slice(before)).toEqual([size.clip]);
+  });
+
+  test(`playback starts on the poster frame and stops on scroll, hidden tab and preference change (${size.name})`, async ({ page, browserName }) => {
+    test.skip(browserName !== "chromium", "Chromium exercises frame paint and visibility instrumentation.");
+    await page.setViewportSize(size.viewport);
+    await page.addInitScript(() => {
+      const requestFrame = window.requestAnimationFrame.bind(window);
+      let requests = 0;
+      window.requestAnimationFrame = (callback) => {
+        requests += 1;
+        return requestFrame(callback);
+      };
+      document.addEventListener("sample-frames", () => {
+        const before = requests;
+        requestFrame(() => requestFrame(() => {
+          document.documentElement.dataset.sampledFrames = String(requests - before);
+        }));
+      });
+      const descriptor = Object.getOwnPropertyDescriptor(MediaQueryList.prototype, "matches");
+      if (descriptor?.get) {
+        let reads = 0;
+        Object.defineProperty(MediaQueryList.prototype, "matches", {
+          configurable: true,
+          get(this: MediaQueryList) {
+            if (this.media.includes("prefers-reduced-motion")) {
+              reads += 1;
+              document.documentElement.dataset.motionReads = String(reads);
+            }
+            return Boolean(descriptor.get?.call(this));
+          },
+        });
+      }
+      addEventListener("DOMContentLoaded", () => {
+        const video = document.querySelector("video");
+        video?.addEventListener("playing", () => {
+          document.documentElement.dataset.firstTime ??= String(video.currentTime);
+        });
       });
     });
+    await page.goto(site.url + "/emotiona");
+    const video = page.locator("video");
+    const sampleFrames = async () => {
+      await page.evaluate(() => {
+        delete document.documentElement.dataset.sampledFrames;
+        document.dispatchEvent(new Event("sample-frames"));
+      });
+      const root = page.locator("html");
+      await expect(root).toHaveAttribute("data-sampled-frames", /^\d+$/);
+      return Number(await root.getAttribute("data-sampled-frames"));
+    };
+    await expect(video).toHaveClass("painted");
+    await expect(video).toHaveJSProperty("paused", false);
+    expect(await sampleFrames()).toBeGreaterThan(0);
+    const start = Number(await page.locator("html").getAttribute("data-first-time"));
+    expect(start).toBeGreaterThanOrEqual(3);
+    expect(start).toBeLessThan(3.2);
+
+    await page.locator("#access").scrollIntoViewIfNeeded();
+    await expect(video).toHaveJSProperty("paused", true);
+    expect(await sampleFrames()).toBe(0);
+    await video.scrollIntoViewIfNeeded();
+    await expect(video).toHaveJSProperty("paused", false);
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expect(video).toHaveJSProperty("paused", true);
+    expect(await sampleFrames()).toBe(0);
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, value: false });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expect(video).toHaveJSProperty("paused", false);
+    const resumedAt = await video.evaluate((element) => element instanceof HTMLVideoElement ? element.currentTime : 0);
+    await expect.poll(() => video.evaluate((element) => element instanceof HTMLVideoElement ? element.currentTime : 0))
+      .toBeGreaterThanOrEqual(resumedAt + 0.3);
+    // Chromium can drop the change event when the setting is read on every frame.
+    const readsBefore = await page.locator("html").getAttribute("data-motion-reads");
+    expect(readsBefore).not.toBeNull();
+    expect(await sampleFrames()).toBeGreaterThan(0);
+    expect(await page.locator("html").getAttribute("data-motion-reads")).toBe(readsBefore);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(video).toHaveJSProperty("paused", true);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await expect(video).toHaveJSProperty("paused", false);
+    await page.getByRole("button", { name: "Pause" }).click();
+    await expect(video).toHaveJSProperty("paused", true);
+    expect(await sampleFrames()).toBe(0);
+    await page.locator("#access").scrollIntoViewIfNeeded();
+    await video.scrollIntoViewIfNeeded();
+    await expect(video).toHaveJSProperty("paused", true);
+  });
+
+  test(`pagehide aborts an in-flight load and ignores stale bytes before restoration (${size.name})`, async ({ page, browserName }) => {
+    test.skip(browserName !== "chromium", "Chromium exercises lifecycle events with an injected stale response.");
+    await page.setViewportSize(size.viewport);
+    await page.addInitScript(() => {
+      const fetchClip = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        if (typeof input !== "string" || !input.endsWith(".mp4")) return fetchClip(input, init);
+        const root = document.documentElement;
+        const count = Number(root.dataset.clipFetches ?? 0) + 1;
+        root.dataset.clipFetches = String(count);
+        init?.signal?.addEventListener("abort", () => { root.dataset.clipAborted = "true"; });
+        // Deliberately ignore cancellation to exercise a late response.
+        return fetchClip(input);
+      };
+    });
+    let release = () => {};
+    const held = new Promise<void>((ready) => { release = ready; });
+    let first = true;
+    await page.route("**" + size.clip, async (route) => {
+      if (first) {
+        first = false;
+        await held;
+      }
+      await route.continue();
+    });
+    await page.goto(site.url + "/emotiona");
+    await expect(page.locator("html")).toHaveAttribute("data-clip-fetches", "1");
+    const old = page.waitForResponse((item) => item.url().endsWith(size.clip));
+    await page.evaluate(() => { dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })); });
+    await expect(page.locator("html")).toHaveAttribute("data-clip-aborted", "true");
+    release();
+    await (await old).finished();
+    await expect(page.locator("video")).not.toHaveAttribute("src");
+
+    await page.evaluate(() => { dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })); });
+    await expect(page.locator("html")).toHaveAttribute("data-clip-fetches", "2");
+    await expect(page.locator("video")).toHaveJSProperty("paused", false);
+    const url = await page.locator("video").getAttribute("src");
+    await page.evaluate(() => { dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })); });
+    await expect(page.locator("video")).not.toHaveAttribute("src");
+    expect(await page.evaluate(async (blob) => {
+      if (!blob) throw new Error("Missing object URL");
+      try {
+        await fetch(blob);
+        return false;
+      } catch {
+        return true;
+      }
+    }, url)).toBe(true);
+  });
+}
+
+test("phone requests only phone assets, wide requests only wide assets, and rotating fetches no second clip", async ({ page, browserName }) => {
+  test.skip(browserName === "webkit" && process.platform === "win32", "Windows WebKit cannot play MP4 blob URLs.");
+  for (const scenario of [
+    {
+      name: "phone",
+      initial: { width: 390, height: 844 },
+      rotated: { width: 844, height: 390 },
+      expectedClip: "/clips/emotiona-phone.mp4",
+      expectedPoster: "/posters/emotiona-phone.jpg",
+      unexpectedClip: "/clips/emotiona.mp4",
+      unexpectedPoster: "/posters/emotiona.jpg",
+    },
+    {
+      name: "wide",
+      initial: { width: 1440, height: 900 },
+      rotated: { width: 390, height: 844 },
+      expectedClip: "/clips/emotiona.mp4",
+      expectedPoster: "/posters/emotiona.jpg",
+      unexpectedClip: "/clips/emotiona-phone.mp4",
+      unexpectedPoster: "/posters/emotiona-phone.jpg",
+    },
+  ] as const) {
+    const mediaRequests: string[] = [];
+    const onRequest = (request: import("@playwright/test").Request) => {
+      const pathname = new URL(request.url()).pathname;
+      if (pathname.endsWith(".mp4") || pathname.endsWith(".jpg")) mediaRequests.push(pathname);
+    };
+    page.on("request", onRequest);
+    await page.setViewportSize(scenario.initial);
+    await page.goto(site.url + "/emotiona");
+    await expect(page.locator("video")).toHaveClass("painted");
+    expect(mediaRequests, `${scenario.name} initial requests`).toContain(scenario.expectedPoster);
+    expect(mediaRequests, `${scenario.name} initial requests`).toContain(scenario.expectedClip);
+    expect(mediaRequests, `${scenario.name} initial requests`).not.toContain(scenario.unexpectedPoster);
+    expect(mediaRequests, `${scenario.name} initial requests`).not.toContain(scenario.unexpectedClip);
+
+    const clipRequestsBeforeTurn = mediaRequests.filter((item) => item.endsWith(".mp4")).length;
+    expect(clipRequestsBeforeTurn).toBe(1);
+
+    await page.setViewportSize(scenario.rotated);
+    await page.getByRole("tab").nth(2).click();
+    await expect(page.locator(".cap strong")).toHaveText("Genetic math search");
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    const clipRequestsAfterTurn = mediaRequests.filter((item) => item.endsWith(".mp4"));
+    expect(clipRequestsAfterTurn).toEqual([scenario.expectedClip]);
+    page.off("request", onRequest);
+  }
+});
+
+test("home page cards request phone posters at 390 and wide posters at 1440", async ({ page }) => {
+  for (const [width, suffix] of [[390, "-phone.jpg"], [1440, ".jpg"]] as const) {
+    const posters: string[] = [];
+    const onRequest = (request: import("@playwright/test").Request) => {
+      const pathname = new URL(request.url()).pathname;
+      if (pathname.startsWith("/posters/")) posters.push(pathname);
+    };
+    await page.goto("about:blank");
+    await page.setViewportSize({ width, height: 900 });
+    page.on("request", onRequest);
+    await page.goto(site.url + "/");
+    await expect(page.locator(".card .pic")).toHaveCount(4);
+    await page.evaluate(() => Promise.all([...document.images].map((img) => img.decode())));
+    page.off("request", onRequest);
+    expect(posters.sort()).toEqual(
+      ["animatica", "emotiona", "mechanaria", "scenaria"].map((id) => `/posters/${id}${suffix}`),
+    );
+  }
+});
+
+test("turning before first load picks the new size; turning after keeps the choice across retry and restore, and poster stays visible", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "Chromium exercises media, poster visibility, and lifecycle cases.");
+
+  // 1. Turning before the clip is first needed picks the size at that moment.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const beforeTurnClips: string[] = [];
+  page.on("request", (request) => {
+    const pathname = new URL(request.url()).pathname;
+    if (pathname.endsWith(".mp4")) beforeTurnClips.push(pathname);
   });
   await page.goto(site.url + "/emotiona");
-  const video = page.locator("video");
-  const sampleFrames = async () => {
-    await page.evaluate(() => {
-      delete document.documentElement.dataset.sampledFrames;
-      document.dispatchEvent(new Event("sample-frames"));
-    });
-    const root = page.locator("html");
-    await expect(root).toHaveAttribute("data-sampled-frames", /^\d+$/);
-    return Number(await root.getAttribute("data-sampled-frames"));
-  };
-  await expect(video).toHaveClass("painted");
-  await expect(video).toHaveJSProperty("paused", false);
-  expect(await sampleFrames()).toBeGreaterThan(0);
-  const start = Number(await page.locator("html").getAttribute("data-first-time"));
-  expect(start).toBeGreaterThanOrEqual(3);
-  expect(start).toBeLessThan(3.2);
+  expect(beforeTurnClips).toEqual([]);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole("button", { name: "Play" }).click();
+  await expect(page.locator("video")).toHaveClass("painted");
+  expect(beforeTurnClips).toEqual(["/clips/emotiona.mp4"]);
 
-  await page.locator("#access").scrollIntoViewIfNeeded();
-  await expect(video).toHaveJSProperty("paused", true);
-  expect(await sampleFrames()).toBe(0);
-  await video.scrollIntoViewIfNeeded();
-  await expect(video).toHaveJSProperty("paused", false);
-  await page.evaluate(() => {
-    Object.defineProperty(document, "hidden", { configurable: true, value: true });
-    document.dispatchEvent(new Event("visibilitychange"));
-  });
-  await expect(video).toHaveJSProperty("paused", true);
-  expect(await sampleFrames()).toBe(0);
-  await page.evaluate(() => {
-    Object.defineProperty(document, "hidden", { configurable: true, value: false });
-    document.dispatchEvent(new Event("visibilitychange"));
-  });
-  await expect(video).toHaveJSProperty("paused", false);
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await expect(video).toHaveJSProperty("paused", true);
+  // 2. Boundary widths: 699 gets phone, 700 gets wide.
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await expect(video).toHaveJSProperty("paused", false);
-  await page.getByRole("button", { name: "Pause" }).click();
-  await expect(video).toHaveJSProperty("paused", true);
-  expect(await sampleFrames()).toBe(0);
-  await page.locator("#access").scrollIntoViewIfNeeded();
-  await video.scrollIntoViewIfNeeded();
-  await expect(video).toHaveJSProperty("paused", true);
+  for (const [width, expectedClip] of [[699, "/clips/emotiona-phone.mp4"], [700, "/clips/emotiona.mp4"]] as const) {
+    const seen: string[] = [];
+    const listener = (request: import("@playwright/test").Request) => {
+      const pathname = new URL(request.url()).pathname;
+      if (pathname.endsWith(".mp4")) seen.push(pathname);
+    };
+    await page.setViewportSize({ width, height: 900 });
+    page.on("request", listener);
+    await page.goto(site.url + "/emotiona");
+    await expect(page.locator("video")).toHaveClass("painted");
+    page.off("request", listener);
+    expect(seen, `width ${width}`).toEqual([expectedClip]);
+  }
+
+  // 3. After first choice, turning + failed load retry + page restore still ask for the same file,
+  //    and the poster remains visibly rendered while loading and after failure.
+  let mode: "hold" | "abort" | "allow" = "hold";
+  let releaseHold = () => {};
+  const held = new Promise<void>((resolve) => { releaseHold = resolve; });
+  const clipRequests: string[] = [];
+  await page.route("**/clips/*.mp4", async (route) => {
+    clipRequests.push(new URL(route.request().url()).pathname);
+    if (mode === "hold") {
+      await held;
+      await route.abort();
+    } else if (mode === "abort") {
+      await route.abort();
+    } else {
+      await route.continue();
+    }
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(site.url + "/emotiona");
+
+  const poster = page.locator(".screen .poster img");
+  const video = page.locator("video");
+  await expect(poster).toBeVisible();
+  expect(await poster.evaluate((img) => img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0)).toBe(true);
+  await expect(video).toHaveCSS("opacity", "0");
+  const screenWhileLoading = await page.locator(".screen").screenshot();
+  expect(screenWhileLoading.byteLength).toBeGreaterThan(1000);
+
+  // Let the load fail and verify the poster remains visibly rendered.
+  mode = "abort";
+  releaseHold();
+  await expect(page.getByRole("button", { name: "Play" })).toBeVisible();
+  await expect(video).toHaveCSS("opacity", "0");
+  await expect(poster).toBeVisible();
+  const screenAfterFail = await page.locator(".screen").screenshot();
+  expect(screenAfterFail.equals(screenWhileLoading)).toBe(true);
+
+  // Turn to wide after the phone clip was chosen, then retry: still asks for the phone clip.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  mode = "allow";
+  await page.getByRole("button", { name: "Play" }).click();
+  await expect(video).toHaveClass("painted");
+  await expect(video).toHaveCSS("opacity", "1");
+
+  // Page restore (pagehide -> pageshow) still asks for the phone clip.
+  await page.evaluate(() => { dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })); });
+  await page.evaluate(() => { dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })); });
+  await expect(video).toHaveClass("painted");
+  expect(clipRequests).toEqual([
+    "/clips/emotiona-phone.mp4",
+    "/clips/emotiona-phone.mp4",
+    "/clips/emotiona-phone.mp4",
+  ]);
 });
 
 test("selections made during loading survive, fetch retries and play retries reuse the clip", async ({ page, browserName }) => {
@@ -413,55 +650,6 @@ test("selections made during loading survive, fetch retries and play retries reu
   expect(site.clips.slice(before)).toEqual([CLIP]);
 });
 
-test("pagehide aborts an in-flight load and ignores stale bytes before restoration", async ({ page, browserName }) => {
-  test.skip(browserName !== "chromium", "Chromium exercises lifecycle events with an injected stale response.");
-  await page.addInitScript(() => {
-    const fetchClip = window.fetch.bind(window);
-    window.fetch = async (input, init) => {
-      if (typeof input !== "string" || !input.endsWith(".mp4")) return fetchClip(input, init);
-      const root = document.documentElement;
-      const count = Number(root.dataset.clipFetches ?? 0) + 1;
-      root.dataset.clipFetches = String(count);
-      init?.signal?.addEventListener("abort", () => { root.dataset.clipAborted = "true"; });
-      // Deliberately ignore cancellation to exercise a late response.
-      return fetchClip(input);
-    };
-  });
-  let release = () => {};
-  const held = new Promise<void>((ready) => { release = ready; });
-  let first = true;
-  await page.route("**" + CLIP, async (route) => {
-    if (first) {
-      first = false;
-      await held;
-    }
-    await route.continue();
-  });
-  await page.goto(site.url + "/emotiona");
-  await expect(page.locator("html")).toHaveAttribute("data-clip-fetches", "1");
-  const old = page.waitForResponse((item) => item.url().endsWith(CLIP));
-  await page.evaluate(() => { dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })); });
-  await expect(page.locator("html")).toHaveAttribute("data-clip-aborted", "true");
-  release();
-  await (await old).finished();
-  await expect(page.locator("video")).not.toHaveAttribute("src");
-
-  await page.evaluate(() => { dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })); });
-  await expect(page.locator("html")).toHaveAttribute("data-clip-fetches", "2");
-  await expect(page.locator("video")).toHaveJSProperty("paused", false);
-  const url = await page.locator("video").getAttribute("src");
-  await page.evaluate(() => { dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })); });
-  await expect(page.locator("video")).not.toHaveAttribute("src");
-  expect(await page.evaluate(async (blob) => {
-    if (!blob) throw new Error("Missing object URL");
-    try {
-      await fetch(blob);
-      return false;
-    } catch {
-      return true;
-    }
-  }, url)).toBe(true);
-});
 
 test("probe WebKit plain video with a full-file response", async ({ page, browserName }) => {
   test.skip(browserName !== "webkit", "WebKit range behavior is checked locally.");

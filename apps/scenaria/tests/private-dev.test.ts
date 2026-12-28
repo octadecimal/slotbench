@@ -6,11 +6,14 @@ import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { hash } from '@node-rs/argon2';
 import { publishDirection } from '../../../libs/scenaria/concepts/index.ts';
-import { JobSnapshot, JobView, ConceptApproval, StartedConcept } from '../../../libs/scenaria/contracts/index.ts';
+import { BuiltScene, ConceptApproval, ConceptState, JobSnapshot, JobView, StartedConcept } from '../../../libs/scenaria/contracts/index.ts';
 import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { insertAccount } from '../../../libs/scenaria/projects/index.ts';
-import { claimNext, settle } from '../../../libs/scenaria/queue/index.ts';
+import { claimNext, getJob, settle } from '../../../libs/scenaria/queue/index.ts';
+import { creativeWorker } from '../worker/creative.ts';
+import { runTurn } from '../worker/runner.ts';
 import { seedArtwork } from './revision-fixture.ts';
+import { splitModel } from './split-model.ts';
 import 'tsx/esm';
 import { Session } from '../studio/home/http.ts';
 import { z } from 'zod';
@@ -248,6 +251,123 @@ void test('private dev rejects local trials even when generation has a configure
   await assert.rejects(createApi({ ...options, localControl: true }), /Design tests require a local API/);
 });
 
+void test('private dev split opt-in defaults off and grants split only to the configured account', async t => {
+  const options = { ...fixture(t), privateDevGenerationUser: 'ada' };
+  const password = await hash('test');
+  const seedAccounts = (db: ReturnType<typeof openDatabase>) => db.write(tx => {
+    insertAccount(tx, 'ada', password);
+    insertAccount(tx, 'other', password);
+  });
+  const signIn = async (app: Awaited<ReturnType<typeof createApi>>, username: string) => {
+    const guest = await app.inject('/session');
+    const res = await app.inject({
+      method: 'POST', url: '/session', payload: { username, password: 'test' },
+      headers: session(guest),
+    });
+    return {
+      res,
+      headers: session(res),
+    };
+  };
+
+  // Default OFF: no splitMethods, /concepts/methods returns 404, split routes refuse.
+  const offApp = await createApi(options);
+  seedAccounts(options.db);
+  try {
+    const ada = await signIn(offApp, 'ada');
+    const parsed = z.object({ splitMethods: z.boolean().optional(), localMaterialRouting: z.boolean().optional() }).loose().parse(ada.res.json());
+    assert.equal(parsed.splitMethods, undefined);
+    assert.equal(parsed.localMaterialRouting, undefined);
+    assert.equal((await offApp.inject({ url: '/concepts/methods', headers: ada.headers })).statusCode, 404);
+  } finally {
+    await offApp.close();
+  }
+
+  // Opt-in ON: only ada sees splitMethods, gets unknown+checked:false, and can enqueue splits; guest and second account are refused.
+  const onApp = await createApi({ ...options, artworkRoot: options.privateDevRoot, splitConcepts: true });
+  try {
+    const guestSession = await onApp.inject('/session');
+    assert.equal(z.object({ splitMethods: z.boolean().optional() }).loose().parse(guestSession.json()).splitMethods, undefined);
+    assert.equal((await onApp.inject('/concepts/methods')).statusCode, 401);
+
+    const ada = await signIn(onApp, 'ada');
+    const adaSession = z.object({ splitMethods: z.literal(true), localMaterialRouting: z.boolean().optional() }).loose().parse(ada.res.json());
+    assert.equal(adaSession.splitMethods, true);
+    assert.equal(adaSession.localMaterialRouting, undefined);
+    const methodsRes = await onApp.inject({ url: '/concepts/methods', headers: ada.headers });
+    assert.equal(methodsRes.statusCode, 200);
+    assert.deepEqual(methodsRes.json(), {
+      methods: [
+        { method: 'combined', status: 'unknown' },
+        { method: 'one-pass', status: 'unknown' },
+        { method: 'step-by-step', status: 'unknown' },
+      ],
+      checked: false,
+    });
+
+    // Enqueue a concept, run it with the split-enabled worker, confirm with a method, build the scene,
+    // and verify ada can enqueue splitAgain, edge repair, and fill repair without checkModels.
+    const start = await onApp.inject({
+      method: 'POST', url: '/concepts', headers: ada.headers,
+      payload: { requestId: 'c1', payload: { kind: 'concept', prompt: 'A pond', dimensions: { width: 576, height: 336 }, references: [] } },
+    });
+    assert.equal(start.statusCode, 201);
+    const { project } = StartedConcept.parse(start.json());
+    const splitWorker = creativeWorker(options.db, options.privateDevRoot, { splitConcepts: true });
+    const { provider } = splitModel(options.db, splitWorker.resolve);
+    assert.ok(await runTurn(options.db, provider, splitWorker.handler));
+    const draft = ConceptState.parse((await onApp.inject({ url: `/projects/${project.projectId}/concepts`, headers: ada.headers })).json()).directions[0]!;
+    const confirmRes = await onApp.inject({
+      method: 'POST', url: `/projects/${project.projectId}/concepts/confirm`, headers: ada.headers,
+      payload: { requestId: 'b1', conceptId: draft.plan.conceptId, planRevision: draft.plan.planRevision, source: draft.plan.source, method: 'combined' },
+    });
+    assert.equal(confirmRes.statusCode, 201);
+    const buildId = ConceptApproval.parse(confirmRes.json()).job!.id;
+    while (options.db.read(tx => getJob(tx, project.projectId, buildId))!.state !== 'completed') {
+      assert.ok(await runTurn(options.db, provider, splitWorker.handler));
+    }
+    const { scene: { revisionId } } = z.object({ scene: BuiltScene }).parse(
+      (await onApp.inject({ url: `/projects/${project.projectId}/scene`, headers: ada.headers })).json());
+
+    assert.equal((await onApp.inject({
+      method: 'POST', url: `/projects/${project.projectId}/splits`, headers: ada.headers,
+      payload: { requestId: 'ada-split-again', method: 'one-pass' },
+    })).statusCode, 201);
+    assert.equal((await onApp.inject({
+      method: 'POST', url: `/projects/${project.projectId}/splits/repairs`, headers: ada.headers,
+      payload: { requestId: 'ada-edge', revisionId, layer: 'foreground',
+        marks: [{ mode: 'remove', radius: 5, points: [{ x: 60, y: 200 }, { x: 80, y: 200 }] }] },
+    })).statusCode, 201);
+    assert.equal((await onApp.inject({
+      method: 'POST', url: `/projects/${project.projectId}/splits/repairs`, headers: ada.headers,
+      payload: { requestId: 'ada-fill', revisionId, layer: 'frame', fill: true,
+        marks: [{ mode: 'keep', radius: 5, points: [{ x: 122, y: 200 }, { x: 122, y: 240 }] }] },
+    })).statusCode, 201);
+
+    const other = await signIn(onApp, 'other');
+    const otherSession = z.object({ generationDisabled: z.literal(true), splitMethods: z.boolean().optional() }).loose().parse(other.res.json());
+    assert.equal(otherSession.splitMethods, undefined);
+    assert.equal((await onApp.inject({ url: '/concepts/methods', headers: other.headers })).statusCode, 404);
+    assert.equal((await onApp.inject({
+      method: 'POST', url: `/projects/${project.projectId}/splits`,
+      payload: { requestId: 'r1', method: 'combined' },
+      headers: other.headers,
+    })).statusCode, 503);
+    assert.equal((await onApp.inject({
+      method: 'POST', url: `/projects/${project.projectId}/splits/repairs`,
+      payload: { requestId: 'r2', revisionId: 'rev', layer: 'foreground', marks: [] },
+      headers: other.headers,
+    })).statusCode, 503);
+    assert.equal((await onApp.inject({
+      method: 'POST', url: `/projects/${project.projectId}/splits`,
+      payload: { requestId: 'r1', method: 'combined' },
+      headers: session(guestSession),
+    })).statusCode, 401);
+  } finally {
+    await onApp.close();
+  }
+});
+
 void test('only hosted loopback sign-ins use one valid Cloudflare address, never X-Forwarded-For', async t => {
   const { privateDevRoot, ...options } = fixture(t);
   for (const hosted of [true, false]) {
@@ -310,11 +430,19 @@ void test('the private dev socket is the only host listener and the service has 
   assert.match(service, /^WorkingDirectory=\/opt\/scenaria-dev\/current$/m);
   assert.match(service, /^EnvironmentFile=\/etc\/scenaria-dev\/api.env$/m);
   assert.match(service, /^ExecStart=\/opt\/scenaria-dev\/node\/bin\/node dist\/node\/apps\/hosted\/dev\/server.js$/m);
+  assert.match(service, /^TimeoutStopSec=30s$/m);
+  assert.match(service, /^ReadOnlyPaths=\/run$/m);
+  assert.match(service, /^PrivateTmp=yes$/m);
+  assert.match(service, /^InaccessiblePaths=-\/dev\/shm -\/dev\/mqueue -\/run\/lock -\/run\/shm$/m);
+  assert.match(service, /^PrivateIPC=yes$/m);
   assert.match(service, /^ReadWritePaths=\/var\/lib\/scenaria-dev$/m);
   assert.match(service, /^PrivateNetwork=yes$/m);
   assert.match(service, /^SystemCallArchitectures=native$/m);
   assert.match(service, /^RestrictAddressFamilies=AF_INET$/m);
-  assert.match(service, /^SystemCallFilter=~connect$/m);
+  assert.match(
+    service,
+    /^SystemCallFilter=~bind connect sendto sendmsg sendmmsg flock io_uring_setup io_uring_enter io_uring_register$/m,
+  );
   assert.doesNotMatch(service, /policy\.js|iptables|worker|provider\.env/);
   assert.doesNotMatch(service, oldOwnedNames);
 

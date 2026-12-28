@@ -6,7 +6,7 @@ R2 access need separate authorization.
 
 ## Rehearse with synthetic data
 
-1. On Node 24.10+ with dependencies installed, run `npm run build:scene` and
+1. On Node 24.10+ with dependencies installed, run `npm run build:libs` and
    `node --test tests/hosted.test.ts tests/hosting-policy.test.ts tests/recovery-*.test.ts`
    in `apps/scenaria`. A worker
    connection publishes a scene and job result. An in-memory private object
@@ -214,3 +214,19 @@ these unmarked jobs without inventing inputs. Inspect them before resuming.
 To copy a stopped old-layout state directory into an empty private target with
 `scenaria.sqlite`, or to restore and translate an older recovery point without
 modifying the stored point, follow [the old-state carry guide](carry-state.md).
+
+### Whole-game scene format rollout
+
+Before anything writes a scene with the new shared-scene parts (`layouts.portrait`,
+`grid.symbolScale`, `symbols`, `looks`, `animation`, `overlay`, own-picture
+`shadow`/`glow`, or a `prop` without a plain shadow and glow) or stores any
+whole-game job, try, pick, chat action, or piece initialization record (`step`
+jobs with `GamePlan` (including `artStyle`, `colors`, and `conceptSymbols`) and areas, `tries` results with measures and `pick`,
+`step` and `pickTry` chat actions, and `InitializeFromPieces` receipts), all of
+the following must run the release that includes Slices 1 to 4 of the shared
+scene format and Slices 4 to 8 of the whole-game plan (or a later one):
+
+- the hosted app;
+- the hosted worker, which runs from its own copy that no deployment replaces
+  (updating it is a server step that requires the owner's approval);
+- each local Scenaria installation and its worker.

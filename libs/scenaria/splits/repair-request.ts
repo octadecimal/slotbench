@@ -1,7 +1,7 @@
 // Asks for a corrected edge on the split that a scene shows, and finds that split again for the worker.
 import type { z } from 'zod';
 import { DamagedFile, UnknownFile, type artworkStore } from '../artwork/index.ts';
-import type { RepairSplit, SubmitRepair } from '../contracts/index.ts';
+import type { BuiltScene, RepairSplit, SubmitRepair } from '../contracts/index.ts';
 import { savedRepairs, savedSplits, submitJob } from '../jobs/index.ts';
 import type { openDatabase, Snapshot, Transaction } from '../persistence/src/index.ts';
 import { jobByRequest } from '../queue/index.ts';
@@ -21,11 +21,23 @@ export const nothingHidden = 'Nothing hidden is marked. Mark a part of the layer
 
 type Scope = { ownerId: string; projectId: string };
 
+const splitNotKept = 'This scene has parts made for the layers on screen, so its layers can’t be corrected.';
+const notASplit = 'This scene wasn’t made by splitting its concept.';
+
+function hasUnkeptSplitParts(scene: BuiltScene): boolean {
+  return scene.layouts.portrait !== undefined
+    || Boolean(scene.looks?.length)
+    || scene.hierarchy.elements.some(e =>
+      e.kind === 'overlay' || ((e.kind === 'shadow' || e.kind === 'glow') && 'variantId' in e));
+}
+
 /** The split that a revision belongs to, the layers it shows, and its scene. */
 export function markedLayers(tx: Snapshot, scope: Scope, { revisionId, layer }: Pick<RepairSplit, 'revisionId' | 'layer'>) {
   const scene = openRevision(tx, scope, revisionId);
   const found = shownSplit(scene, {}) && shownLayers(scene.grid.maskId, savedSplits(tx, scope.projectId), savedRepairs(tx, scope.projectId));
-  if (!found) throw new RepairRefused('This scene wasn’t made by splitting its concept.');
+  if (!found) {
+    throw new RepairRefused(scene.grid.maskId && hasUnkeptSplitParts(scene) ? splitNotKept : notASplit);
+  }
   if ((layer === 'frame' || layer === 'panel') && !found.shown.layers[layer]) throw new RepairRefused(`This split has no ${layer} of its own.`);
   return { ...found, scene };
 }
@@ -35,6 +47,9 @@ function openLayers(tx: Snapshot, scope: Scope, asked: Pick<RepairSplit, 'revisi
   const { scene } = openScene(tx, scope);
   if (scene.state !== 'built') throw new RevisionMissing();
   if (scene.grid.maskId !== openRevision(tx, scope, asked.revisionId).grid.maskId) throw new RevisionConflict(scene);
+  if (!shownSplit(scene, {})) {
+    throw new RepairRefused(scene.grid.maskId && hasUnkeptSplitParts(scene) ? splitNotKept : notASplit);
+  }
   return markedLayers(tx, scope, asked);
 }
 
@@ -53,7 +68,7 @@ export function repairSplit(tx: Transaction, scope: Scope, { requestId, ...asked
  * pictures, so it comes before the write.
  */
 export async function checkFill(db: ReturnType<typeof openDatabase>, store: ReturnType<typeof artworkStore>, scope: Scope,
-  { requestId, layer, marks, revisionId }: z.infer<typeof SubmitRepair>, checkModels: CheckModels) {
+  { requestId, layer, marks, revisionId }: z.infer<typeof SubmitRepair>, checkModels?: CheckModels) {
   const found = db.read(tx => jobByRequest(tx, scope.projectId, requestId) ? undefined : openLayers(tx, scope, { revisionId, layer }));
   if (!found || !isFillLayer(layer)) return;
   const { shown: { layers, input }, scene: { layouts: { landscape: { size } } } } = found;
@@ -67,6 +82,7 @@ export async function checkFill(db: ReturnType<typeof openDatabase>, store: Retu
     if (error instanceof DamagedFile || error instanceof UnknownFile) throw new RepairRefused('A saved picture is missing or damaged.');
     throw error;
   }
+  if (!checkModels) return;
   const models = await checkWorkflows([selectFillWorkflow(layer === 'frame')], checkModels);
   if (models.status === 'missing') throw new RepairRefused(models.reason);
 }

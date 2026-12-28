@@ -1,0 +1,475 @@
+[
+  {
+    "key": "flux-concept/v1",
+    "workflow": {
+      "id": "flux-concept",
+      "version": "v1"
+    },
+    "operationKind": "concept",
+    "upload": null,
+    "promptRequest": {
+      "method": "POST",
+      "pathname": "/prompt",
+      "contentType": "application/json",
+      "bodyUtf8": "{\"client_id\":\"00000000-0000-4000-8000-000000000000\",\"prompt\":{\"1\":{\"class_type\":\"CheckpointLoaderSimple\",\"inputs\":{\"ckpt_name\":\"flux1-dev-fp8.safetensors\"}},\"2\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"1\",1],\"text\":\"Lantern lit harbor at twilight\\nWide view with central frame\"}},\"3\":{\"class_type\":\"FluxGuidance\",\"inputs\":{\"conditioning\":[\"2\",0],\"guidance\":3.5}},\"4\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"1\",1],\"text\":\"\"}},\"5\":{\"class_type\":\"EmptySD3LatentImage\",\"inputs\":{\"width\":128,\"height\":96,\"batch_size\":1}},\"6\":{\"class_type\":\"KSampler\",\"inputs\":{\"model\":[\"1\",0],\"positive\":[\"3\",0],\"negative\":[\"4\",0],\"latent_image\":[\"5\",0],\"seed\":101,\"steps\":20,\"cfg\":1,\"sampler_name\":\"euler\",\"scheduler\":\"simple\",\"denoise\":1}},\"7\":{\"class_type\":\"VAEDecode\",\"inputs\":{\"samples\":[\"6\",0],\"vae\":[\"1\",2]}},\"8\":{\"class_type\":\"SaveImage\",\"inputs\":{\"images\":[\"7\",0],\"filename_prefix\":\"scenaria_00000000-0000-4000-8000-000000000000\"}}}}"
+    },
+    "viewQueries": [
+      "?type=output&subfolder=&filename=scenaria_00000000-0000-4000-8000-000000000000_00001_.png"
+    ]
+  },
+  {
+    "key": "flux-scenery/v1",
+    "workflow": {
+      "id": "flux-scenery",
+      "version": "v1"
+    },
+    "operationKind": "inpaint",
+    "upload": null,
+    "promptRequest": {
+      "method": "POST",
+      "pathname": "/prompt",
+      "contentType": "application/json",
+      "bodyUtf8": "{\"client_id\":\"00000000-0000-4000-8000-000000000000\",\"prompt\":{\"1\":{\"class_type\":\"CheckpointLoaderSimple\",\"inputs\":{\"ckpt_name\":\"flux1-dev-fp8.safetensors\"}},\"2\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"1\",1],\"text\":\"Empty harbor boardwalk\"}},\"3\":{\"class_type\":\"FluxGuidance\",\"inputs\":{\"conditioning\":[\"2\",0],\"guidance\":3.5}},\"4\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"1\",1],\"text\":\"\"}},\"5\":{\"class_type\":\"EmptySD3LatentImage\",\"inputs\":{\"width\":128,\"height\":96,\"batch_size\":1}},\"6\":{\"class_type\":\"KSampler\",\"inputs\":{\"model\":[\"1\",0],\"positive\":[\"3\",0],\"negative\":[\"4\",0],\"latent_image\":[\"5\",0],\"seed\":102,\"steps\":20,\"cfg\":1,\"sampler_name\":\"euler\",\"scheduler\":\"simple\",\"denoise\":1}},\"7\":{\"class_type\":\"VAEDecode\",\"inputs\":{\"samples\":[\"6\",0],\"vae\":[\"1\",2]}},\"8\":{\"class_type\":\"SaveImage\",\"inputs\":{\"images\":[\"7\",0],\"filename_prefix\":\"scenaria_00000000-0000-4000-8000-000000000000\"}}}}"
+    },
+    "viewQueries": [
+      "?type=output&subfolder=&filename=scenaria_00000000-0000-4000-8000-000000000000_00001_.png"
+    ]
+  },
+  {
+    "key": "flux-reel-area/v1",
+    "workflow": {
+      "id": "flux-reel-area",
+      "version": "v1"
+    },
+    "operationKind": "reelArea",
+    "upload": {
+      "filename": "scenaria_00000000-0000-4000-8000-000000000000.png",
+      "contentType": "image/png",
+      "isPng": true,
+      "width": 128,
+      "height": 96,
+      "channels": 4,
+      "pixelSha256": "10a71f0cbccfc9baf1849a9a253f48a4a5ca6aa924ac08f7b3fd47990a3fc6d4"
+    },
+    "promptRequest": {
+      "method": "POST",
+      "pathname": "/prompt",
+      "contentType": "application/json",
+      "bodyUtf8": "{\"client_id\":\"00000000-0000-4000-8000-000000000000\",\"prompt\":{\"1\":{\"class_type\":\"CheckpointLoaderSimple\",\"inputs\":{\"ckpt_name\":\"flux1-dev-fp8.safetensors\"}},\"2\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"1\",1],\"text\":\"Fill the whole area inside the frame in the middle of the picture, where the reels of a slot machine would show, with one flat solid bright green color, right up to the inner edge of the frame on every side. Keep the frame itself and everything outside it exactly as it is, in the same place and at the same size, with the same colors, lighting and painted style.\"}},\"3\":{\"class_type\":\"FluxGuidance\",\"inputs\":{\"conditioning\":[\"2\",0],\"guidance\":2.5}},\"4\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"1\",1],\"text\":\"\"}},\"5\":{\"class_type\":\"EmptySD3LatentImage\",\"inputs\":{\"width\":128,\"height\":96,\"batch_size\":1}},\"6\":{\"class_type\":\"KSampler\",\"inputs\":{\"model\":[\"13\",0],\"positive\":[\"15\",0],\"negative\":[\"4\",0],\"latent_image\":[\"5\",0],\"seed\":103,\"steps\":20,\"cfg\":1,\"sampler_name\":\"euler\",\"scheduler\":\"simple\",\"denoise\":1}},\"7\":{\"class_type\":\"VAEDecode\",\"inputs\":{\"samples\":[\"6\",0],\"vae\":[\"1\",2]}},\"8\":{\"class_type\":\"SaveImage\",\"inputs\":{\"images\":[\"7\",0],\"filename_prefix\":\"scenaria_00000000-0000-4000-8000-000000000000\"}},\"9\":{\"class_type\":\"LoadImage\",\"inputs\":{\"image\":\"scenaria_00000000-0000-4000-8000-000000000000.png\"}},\"13\":{\"class_type\":\"UNETLoader\",\"inputs\":{\"unet_name\":\"flux1-dev-kontext_fp8_scaled.safetensors\",\"weight_dtype\":\"default\"}},\"14\":{\"class_type\":\"VAEEncode\",\"inputs\":{\"pixels\":[\"9\",0],\"vae\":[\"1\",2]}},\"15\":{\"class_type\":\"ReferenceLatent\",\"inputs\":{\"conditioning\":[\"3\",0],\"latent\":[\"14\",0]}}}}"
+    },
+    "viewQueries": [
+      "?type=output&subfolder=&filename=scenaria_00000000-0000-4000-8000-000000000000_00001_.png"
+    ]
+  },
+  {
+    "key": "flux-artwork/v2",
+    "workflow": {
+      "id": "flux-artwork",
+      "version": "v2"
+    },
+    "operationKind": "regenerate",
+    "upload": null,
+    "promptRequest": {
+      "method": "POST",
+      "pathname": "/prompt",
+      "contentType": "application/json",
+      "bodyUtf8": "{\"client_id\":\"00000000-0000-4000-8000-000000000000\",\"prompt\":{\"1\":{\"class_type\":\"CheckpointLoaderSimple\",\"inputs\":{\"ckpt_name\":\"flux1-dev-fp8.safetensors\"}},\"2\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"1\",1],\"text\":\"Isolated brass lantern on plain gray\"}},\"3\":{\"class_type\":\"FluxGuidance\",\"inputs\":{\"conditioning\":[\"2\",0],\"guidance\":3.5}},\"4\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"1\",1],\"text\":\"\"}},\"5\":{\"class_type\":\"EmptySD3LatentImage\",\"inputs\":{\"width\":768,\"height\":576,\"batch_size\":1}},\"6\":{\"class_type\":\"KSampler\",\"inputs\":{\"model\":[\"1\",0],\"positive\":[\"3\",0],\"negative\":[\"4\",0],\"latent_image\":[\"5\",0],\"seed\":104,\"steps\":20,\"cfg\":1,\"sampler_name\":\"euler\",\"scheduler\":\"simple\",\"denoise\":1}},\"7\":{\"class_type\":\"VAEDecode\",\"inputs\":{\"samples\":[\"6\",0],\"vae\":[\"1\",2]}},\"8\":{\"class_type\":\"SaveImage\",\"inputs\":{\"images\":[\"12\",0],\"filename_prefix\":\"scenaria_00000000-0000-4000-8000-000000000000\"}},\"10\":{\"class_type\":\"BiRefNetRMBG\",\"inputs\":{\"image\":[\"7\",0],\"model\":\"BiRefNet-general\",\"mask_blur\":0,\"mask_offset\":0,\"invert_output\":false,\"refine_foreground\":false,\"background\":\"Alpha\"}},\"11\":{\"class_type\":\"InvertMask\",\"inputs\":{\"mask\":[\"10\",1]}},\"12\":{\"class_type\":\"JoinImageWithAlpha\",\"inputs\":{\"image\":[\"7\",0],\"alpha\":[\"11\",0]}}}}"
+    },
+    "viewQueries": [
+      "?type=output&subfolder=&filename=scenaria_00000000-0000-4000-8000-000000000000_00001_.png"
+    ]
+  },
+  {
+    "key": "flux-plate/v6",
+    "workflow": {
+      "id": "flux-plate",
+      "version": "v6"
+    },
+    "operationKind": "inpaint",
+    "upload": {
+      "filename": "scenaria_00000000-0000-4000-8000-000000000000.png",
+      "contentType": "image/png",
+      "isPng": true,
+      "width": 128,
+      "height": 96,
+      "channels": 4,
+      "pixelSha256": "e0e58c082a396619c2511045954c1a3c3f44d1d010a4055de3a17ead54c42c78"
+    },
+    "promptRequest": {
+      "method": "POST",
+      "pathname": "/prompt",
+      "contentType": "application/json",
+      "bodyUtf8": "{\"client_id\":\"00000000-0000-4000-8000-000000000000\",\"prompt\":{\"1\":{\"class_type\":\"CheckpointLoaderSimple\",\"inputs\":{\"ckpt_name\":\"flux1-dev-fp8.safetensors\"}},\"2\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"1\",1],\"text\":\"Continuous empty background scenery. Extend the surrounding surfaces, lighting, horizon and fine texture. Calm moonlit sea\"}},\"3\":{\"class_type\":\"FluxGuidance\",\"inputs\":{\"conditioning\":[\"2\",0],\"guidance\":3.5}},\"4\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"1\",1],\"text\":\"\"}},\"5\":{\"class_type\":\"VAEEncode\",\"inputs\":{\"pixels\":[\"9\",0],\"vae\":[\"1\",2]}},\"6\":{\"class_type\":\"KSampler\",\"inputs\":{\"model\":[\"1\",0],\"positive\":[\"3\",0],\"negative\":[\"4\",0],\"latent_image\":[\"10\",0],\"seed\":105,\"steps\":20,\"cfg\":1,\"sampler_name\":\"euler\",\"scheduler\":\"simple\",\"denoise\":0.48}},\"7\":{\"class_type\":\"VAEDecode\",\"inputs\":{\"samples\":[\"6\",0],\"vae\":[\"1\",2]}},\"8\":{\"class_type\":\"SaveImage\",\"inputs\":{\"images\":[\"7\",0],\"filename_prefix\":\"scenaria_00000000-0000-4000-8000-000000000000\"}},\"9\":{\"class_type\":\"LoadImage\",\"inputs\":{\"image\":\"scenaria_00000000-0000-4000-8000-000000000000.png\"}},\"10\":{\"class_type\":\"SetLatentNoiseMask\",\"inputs\":{\"samples\":[\"5\",0],\"mask\":[\"9\",1]}}}}"
+    },
+    "viewQueries": [
+      "?type=output&subfolder=&filename=scenaria_00000000-0000-4000-8000-000000000000_00001_.png"
+    ]
+  },
+  {
+    "key": "flux-layer-fill/v1",
+    "workflow": {
+      "id": "flux-layer-fill",
+      "version": "v1"
+    },
+    "operationKind": "inpaint",
+    "upload": {
+      "filename": "scenaria_00000000-0000-4000-8000-000000000000.png",
+      "contentType": "image/png",
+      "isPng": true,
+      "width": 128,
+      "height": 96,
+      "channels": 4,
+      "pixelSha256": "e0e58c082a396619c2511045954c1a3c3f44d1d010a4055de3a17ead54c42c78"
+    },
+    "promptRequest": {
+      "method": "POST",
+      "pathname": "/prompt",
+      "contentType": "application/json",
+      "bodyUtf8": "{\"client_id\":\"00000000-0000-4000-8000-000000000000\",\"prompt\":{\"1\":{\"class_type\":\"CheckpointLoaderSimple\",\"inputs\":{\"ckpt_name\":\"flux1-dev-fp8.safetensors\"}},\"2\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"1\",1],\"text\":\"Continue stone terrace\"}},\"3\":{\"class_type\":\"FluxGuidance\",\"inputs\":{\"conditioning\":[\"2\",0],\"guidance\":3.5}},\"4\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"1\",1],\"text\":\"\"}},\"5\":{\"class_type\":\"VAEEncode\",\"inputs\":{\"pixels\":[\"9\",0],\"vae\":[\"1\",2]}},\"6\":{\"class_type\":\"KSampler\",\"inputs\":{\"model\":[\"1\",0],\"positive\":[\"3\",0],\"negative\":[\"4\",0],\"latent_image\":[\"10\",0],\"seed\":106,\"steps\":20,\"cfg\":1,\"sampler_name\":\"euler\",\"scheduler\":\"simple\",\"denoise\":0.48}},\"7\":{\"class_type\":\"VAEDecode\",\"inputs\":{\"samples\":[\"6\",0],\"vae\":[\"1\",2]}},\"8\":{\"class_type\":\"SaveImage\",\"inputs\":{\"images\":[\"7\",0],\"filename_prefix\":\"scenaria_00000000-0000-4000-8000-000000000000\"}},\"9\":{\"class_type\":\"LoadImage\",\"inputs\":{\"image\":\"scenaria_00000000-0000-4000-8000-000000000000.png\"}},\"10\":{\"class_type\":\"SetLatentNoiseMask\",\"inputs\":{\"samples\":[\"5\",0],\"mask\":[\"9\",1]}}}}"
+    },
+    "viewQueries": [
+      "?type=output&subfolder=&filename=scenaria_00000000-0000-4000-8000-000000000000_00001_.png"
+    ]
+  },
+  {
+    "key": "flux-frame-fill/v1",
+    "workflow": {
+      "id": "flux-frame-fill",
+      "version": "v1"
+    },
+    "operationKind": "inpaint",
+    "upload": {
+      "filename": "scenaria_00000000-0000-4000-8000-000000000000.png",
+      "contentType": "image/png",
+      "isPng": true,
+      "width": 128,
+      "height": 96,
+      "channels": 4,
+      "pixelSha256": "10a71f0cbccfc9baf1849a9a253f48a4a5ca6aa924ac08f7b3fd47990a3fc6d4"
+    },
+    "promptRequest": {
+      "method": "POST",
+      "pathname": "/prompt",
+      "contentType": "application/json",
+      "bodyUtf8": "{\"client_id\":\"00000000-0000-4000-8000-000000000000\",\"prompt\":{\"1\":{\"class_type\":\"CheckpointLoaderSimple\",\"inputs\":{\"ckpt_name\":\"flux1-dev-fp8.safetensors\"}},\"2\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"1\",1],\"text\":\"Complete brass rail\"}},\"3\":{\"class_type\":\"FluxGuidance\",\"inputs\":{\"conditioning\":[\"2\",0],\"guidance\":2.5}},\"4\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"1\",1],\"text\":\"\"}},\"5\":{\"class_type\":\"EmptySD3LatentImage\",\"inputs\":{\"width\":128,\"height\":96,\"batch_size\":1}},\"6\":{\"class_type\":\"KSampler\",\"inputs\":{\"model\":[\"13\",0],\"positive\":[\"15\",0],\"negative\":[\"4\",0],\"latent_image\":[\"5\",0],\"seed\":107,\"steps\":20,\"cfg\":1,\"sampler_name\":\"euler\",\"scheduler\":\"simple\",\"denoise\":1}},\"7\":{\"class_type\":\"VAEDecode\",\"inputs\":{\"samples\":[\"6\",0],\"vae\":[\"1\",2]}},\"8\":{\"class_type\":\"SaveImage\",\"inputs\":{\"images\":[\"7\",0],\"filename_prefix\":\"scenaria_00000000-0000-4000-8000-000000000000\"}},\"9\":{\"class_type\":\"LoadImage\",\"inputs\":{\"image\":\"scenaria_00000000-0000-4000-8000-000000000000.png\"}},\"13\":{\"class_type\":\"UNETLoader\",\"inputs\":{\"unet_name\":\"flux1-dev-kontext_fp8_scaled.safetensors\",\"weight_dtype\":\"default\"}},\"14\":{\"class_type\":\"VAEEncode\",\"inputs\":{\"pixels\":[\"9\",0],\"vae\":[\"1\",2]}},\"15\":{\"class_type\":\"ReferenceLatent\",\"inputs\":{\"conditioning\":[\"3\",0],\"latent\":[\"14\",0]}}}}"
+    },
+    "viewQueries": [
+      "?type=output&subfolder=&filename=scenaria_00000000-0000-4000-8000-000000000000_00001_.png"
+    ]
+  },
+  {
+    "key": "flux-empty/v2",
+    "workflow": {
+      "id": "flux-empty",
+      "version": "v2"
+    },
+    "operationKind": "inpaint",
+    "upload": {
+      "filename": "scenaria_00000000-0000-4000-8000-000000000000.png",
+      "contentType": "image/png",
+      "isPng": true,
+      "width": 128,
+      "height": 96,
+      "channels": 4,
+      "pixelSha256": "877ffc4baf5f68181817385ac1daf9fcc382dea9dfbd8611c02864783be412ab"
+    },
+    "promptRequest": {
+      "method": "POST",
+      "pathname": "/prompt",
+      "contentType": "application/json",
+      "bodyUtf8": "{\"client_id\":\"00000000-0000-4000-8000-000000000000\",\"prompt\":{\"1\":{\"class_type\":\"CheckpointLoaderSimple\",\"inputs\":{\"ckpt_name\":\"flux1-dev-fp8.safetensors\"}},\"2\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"1\",1],\"text\":\"Empty twilight pier\"}},\"3\":{\"class_type\":\"FluxGuidance\",\"inputs\":{\"conditioning\":[\"2\",0],\"guidance\":3.5}},\"4\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"1\",1],\"text\":\"\"}},\"5\":{\"class_type\":\"VAEEncode\",\"inputs\":{\"pixels\":[\"9\",0],\"vae\":[\"1\",2]}},\"6\":{\"class_type\":\"KSampler\",\"inputs\":{\"model\":[\"1\",0],\"positive\":[\"3\",0],\"negative\":[\"4\",0],\"latent_image\":[\"5\",0],\"seed\":108,\"steps\":20,\"cfg\":1,\"sampler_name\":\"euler\",\"scheduler\":\"simple\",\"denoise\":0.78}},\"7\":{\"class_type\":\"VAEDecode\",\"inputs\":{\"samples\":[\"6\",0],\"vae\":[\"1\",2]}},\"8\":{\"class_type\":\"SaveImage\",\"inputs\":{\"images\":[\"7\",0],\"filename_prefix\":\"scenaria_00000000-0000-4000-8000-000000000000\"}},\"9\":{\"class_type\":\"LoadImage\",\"inputs\":{\"image\":\"scenaria_00000000-0000-4000-8000-000000000000.png\"}}}}"
+    },
+    "viewQueries": [
+      "?type=output&subfolder=&filename=scenaria_00000000-0000-4000-8000-000000000000_00001_.png"
+    ]
+  },
+  {
+    "key": "biref-cut/v4",
+    "workflow": {
+      "id": "biref-cut",
+      "version": "v4"
+    },
+    "operationKind": "extract",
+    "upload": {
+      "filename": "scenaria_00000000-0000-4000-8000-000000000000.png",
+      "contentType": "image/png",
+      "isPng": true,
+      "width": 64,
+      "height": 48,
+      "channels": 4,
+      "pixelSha256": "7ac12fb53eba38098331064c6765810a6e1026d56e5fc6281ce99f41d0582162"
+    },
+    "promptRequest": {
+      "method": "POST",
+      "pathname": "/prompt",
+      "contentType": "application/json",
+      "bodyUtf8": "{\"client_id\":\"00000000-0000-4000-8000-000000000000\",\"prompt\":{\"1\":{\"class_type\":\"LoadImage\",\"inputs\":{\"image\":\"scenaria_00000000-0000-4000-8000-000000000000.png\"}},\"2\":{\"class_type\":\"BiRefNetRMBG\",\"inputs\":{\"image\":[\"1\",0],\"model\":\"BiRefNet-general\",\"mask_blur\":0,\"mask_offset\":0,\"invert_output\":false,\"refine_foreground\":false,\"background\":\"Alpha\"}},\"7\":{\"class_type\":\"MaskToImage\",\"inputs\":{\"mask\":[\"2\",1]}},\"8\":{\"class_type\":\"SaveImage\",\"inputs\":{\"images\":[\"7\",0],\"filename_prefix\":\"scenaria_00000000-0000-4000-8000-000000000000\"}}}}"
+    },
+    "viewQueries": [
+      "?type=output&subfolder=&filename=scenaria_00000000-0000-4000-8000-000000000000_00001_.png"
+    ]
+  },
+  {
+    "key": "guided-mask/v2",
+    "workflow": {
+      "id": "guided-mask",
+      "version": "v2"
+    },
+    "operationKind": "refine",
+    "upload": {
+      "filename": "scenaria_00000000-0000-4000-8000-000000000000.png",
+      "contentType": "image/png",
+      "isPng": true,
+      "width": 64,
+      "height": 48,
+      "channels": 3,
+      "pixelSha256": "bfc6eae6db13cfa5c85a2b7c396f5057006f937d0008cc920d3a2415280b526c"
+    },
+    "promptRequest": {
+      "method": "POST",
+      "pathname": "/prompt",
+      "contentType": "application/json",
+      "bodyUtf8": "{\"client_id\":\"00000000-0000-4000-8000-000000000000\",\"prompt\":{\"1\":{\"class_type\":\"LoadImage\",\"inputs\":{\"image\":\"scenaria_00000000-0000-4000-8000-000000000000.png\"}},\"2\":{\"class_type\":\"ImageToMask\",\"inputs\":{\"image\":[\"1\",0],\"channel\":\"red\"}},\"3\":{\"class_type\":\"ImageToMask\",\"inputs\":{\"image\":[\"1\",0],\"channel\":\"green\"}},\"4\":{\"class_type\":\"ImageToMask\",\"inputs\":{\"image\":[\"1\",0],\"channel\":\"blue\"}},\"5\":{\"class_type\":\"MaskComposite\",\"inputs\":{\"operation\":\"add\",\"destination\":[\"2\",0],\"source\":[\"3\",0],\"x\":0,\"y\":0}},\"6\":{\"class_type\":\"MaskComposite\",\"inputs\":{\"operation\":\"subtract\",\"destination\":[\"5\",0],\"source\":[\"4\",0],\"x\":0,\"y\":0}},\"7\":{\"class_type\":\"MaskToImage\",\"inputs\":{\"mask\":[\"6\",0]}},\"8\":{\"class_type\":\"SaveImage\",\"inputs\":{\"images\":[\"7\",0],\"filename_prefix\":\"scenaria_00000000-0000-4000-8000-000000000000\"}}}}"
+    },
+    "viewQueries": [
+      "?type=output&subfolder=&filename=scenaria_00000000-0000-4000-8000-000000000000_00001_.png"
+    ]
+  },
+  {
+    "key": "flux-variant/v1",
+    "workflow": {
+      "id": "flux-variant",
+      "version": "v1"
+    },
+    "operationKind": "regenerate",
+    "upload": {
+      "filename": "scenaria_00000000-0000-4000-8000-000000000000.png",
+      "contentType": "image/png",
+      "isPng": true,
+      "width": 512,
+      "height": 384,
+      "channels": 4,
+      "pixelSha256": "b52d107f0ec9c1c921cd77e36bfbda5e0077a8215883570734c16ed5de0f1652"
+    },
+    "promptRequest": {
+      "method": "POST",
+      "pathname": "/prompt",
+      "contentType": "application/json",
+      "bodyUtf8": "{\"client_id\":\"00000000-0000-4000-8000-000000000000\",\"prompt\":{\"1\":{\"class_type\":\"CheckpointLoaderSimple\",\"inputs\":{\"ckpt_name\":\"flux1-dev-fp8.safetensors\"}},\"2\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"1\",1],\"text\":\"Brass lantern with amber glass\"}},\"3\":{\"class_type\":\"FluxGuidance\",\"inputs\":{\"conditioning\":[\"2\",0],\"guidance\":3.5}},\"4\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"1\",1],\"text\":\"\"}},\"5\":{\"class_type\":\"VAEEncode\",\"inputs\":{\"pixels\":[\"9\",0],\"vae\":[\"1\",2]}},\"6\":{\"class_type\":\"KSampler\",\"inputs\":{\"model\":[\"1\",0],\"positive\":[\"3\",0],\"negative\":[\"4\",0],\"latent_image\":[\"5\",0],\"seed\":111,\"steps\":20,\"cfg\":1,\"sampler_name\":\"euler\",\"scheduler\":\"simple\",\"denoise\":0.68}},\"7\":{\"class_type\":\"VAEDecode\",\"inputs\":{\"samples\":[\"6\",0],\"vae\":[\"1\",2]}},\"8\":{\"class_type\":\"SaveImage\",\"inputs\":{\"images\":[\"12\",0],\"filename_prefix\":\"scenaria_00000000-0000-4000-8000-000000000000\"}},\"9\":{\"class_type\":\"LoadImage\",\"inputs\":{\"image\":\"scenaria_00000000-0000-4000-8000-000000000000.png\"}},\"10\":{\"class_type\":\"BiRefNetRMBG\",\"inputs\":{\"image\":[\"7\",0],\"model\":\"BiRefNet-general\",\"mask_blur\":0,\"mask_offset\":0,\"invert_output\":false,\"refine_foreground\":false,\"background\":\"Alpha\"}},\"11\":{\"class_type\":\"InvertMask\",\"inputs\":{\"mask\":[\"10\",1]}},\"12\":{\"class_type\":\"JoinImageWithAlpha\",\"inputs\":{\"image\":[\"7\",0],\"alpha\":[\"11\",0]}}}}"
+    },
+    "viewQueries": [
+      "?type=output&subfolder=&filename=scenaria_00000000-0000-4000-8000-000000000000_00001_.png"
+    ]
+  },
+  {
+    "key": "flux-variant/v2",
+    "workflow": {
+      "id": "flux-variant",
+      "version": "v2"
+    },
+    "operationKind": "regenerate",
+    "upload": {
+      "filename": "scenaria_00000000-0000-4000-8000-000000000000.png",
+      "contentType": "image/png",
+      "isPng": true,
+      "width": 512,
+      "height": 384,
+      "channels": 4,
+      "pixelSha256": "c17d1d56726651cc9e5a5ad0854ac28afbfe31d293386e282704d88a1727a9de"
+    },
+    "promptRequest": {
+      "method": "POST",
+      "pathname": "/prompt",
+      "contentType": "application/json",
+      "bodyUtf8": "{\"client_id\":\"00000000-0000-4000-8000-000000000000\",\"prompt\":{\"1\":{\"class_type\":\"CheckpointLoaderSimple\",\"inputs\":{\"ckpt_name\":\"flux1-dev-fp8.safetensors\"}},\"2\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"1\",1],\"text\":\"Copper lantern with patina\"}},\"3\":{\"class_type\":\"FluxGuidance\",\"inputs\":{\"conditioning\":[\"2\",0],\"guidance\":4}},\"4\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"1\",1],\"text\":\"\"}},\"5\":{\"class_type\":\"VAEEncode\",\"inputs\":{\"pixels\":[\"9\",0],\"vae\":[\"1\",2]}},\"6\":{\"class_type\":\"KSampler\",\"inputs\":{\"model\":[\"1\",0],\"positive\":[\"3\",0],\"negative\":[\"4\",0],\"latent_image\":[\"5\",0],\"seed\":112,\"steps\":20,\"cfg\":1,\"sampler_name\":\"euler\",\"scheduler\":\"simple\",\"denoise\":0.74}},\"7\":{\"class_type\":\"VAEDecode\",\"inputs\":{\"samples\":[\"6\",0],\"vae\":[\"1\",2]}},\"8\":{\"class_type\":\"SaveImage\",\"inputs\":{\"images\":[\"12\",0],\"filename_prefix\":\"scenaria_00000000-0000-4000-8000-000000000000\"}},\"9\":{\"class_type\":\"LoadImage\",\"inputs\":{\"image\":\"scenaria_00000000-0000-4000-8000-000000000000.png\"}},\"10\":{\"class_type\":\"BiRefNetRMBG\",\"inputs\":{\"image\":[\"7\",0],\"model\":\"BiRefNet-general\",\"mask_blur\":0,\"mask_offset\":0,\"invert_output\":false,\"refine_foreground\":false,\"background\":\"Alpha\"}},\"11\":{\"class_type\":\"InvertMask\",\"inputs\":{\"mask\":[\"10\",1]}},\"12\":{\"class_type\":\"JoinImageWithAlpha\",\"inputs\":{\"image\":[\"7\",0],\"alpha\":[\"11\",0]}}}}"
+    },
+    "viewQueries": [
+      "?type=output&subfolder=&filename=scenaria_00000000-0000-4000-8000-000000000000_00001_.png"
+    ]
+  },
+  {
+    "key": "flux-variant/v4",
+    "workflow": {
+      "id": "flux-variant",
+      "version": "v4"
+    },
+    "operationKind": "regenerate",
+    "upload": {
+      "filename": "scenaria_00000000-0000-4000-8000-000000000000.png",
+      "contentType": "image/png",
+      "isPng": true,
+      "width": 768,
+      "height": 576,
+      "channels": 4,
+      "pixelSha256": "f390faae0bfee8c4f62cf202af179cd21d404bf50f4b0bf058644b751f7a511a"
+    },
+    "promptRequest": {
+      "method": "POST",
+      "pathname": "/prompt",
+      "contentType": "application/json",
+      "bodyUtf8": "{\"client_id\":\"00000000-0000-4000-8000-000000000000\",\"prompt\":{\"1\":{\"class_type\":\"CheckpointLoaderSimple\",\"inputs\":{\"ckpt_name\":\"flux1-dev-fp8.safetensors\"}},\"2\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"1\",1],\"text\":\"Carved wooden lantern\\nShow one complete isolated object on a plain neutral background. Make the requested details distinct and clearly visible. Keep the reference viewing angle, tilt, relative size and full base at the same ground contact unless the request changes them.\"}},\"3\":{\"class_type\":\"FluxGuidance\",\"inputs\":{\"conditioning\":[\"2\",0],\"guidance\":4}},\"4\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"1\",1],\"text\":\"\"}},\"5\":{\"class_type\":\"VAEEncode\",\"inputs\":{\"pixels\":[\"9\",0],\"vae\":[\"1\",2]}},\"6\":{\"class_type\":\"KSampler\",\"inputs\":{\"model\":[\"1\",0],\"positive\":[\"3\",0],\"negative\":[\"4\",0],\"latent_image\":[\"5\",0],\"seed\":113,\"steps\":20,\"cfg\":1,\"sampler_name\":\"euler\",\"scheduler\":\"simple\",\"denoise\":0.74}},\"7\":{\"class_type\":\"VAEDecode\",\"inputs\":{\"samples\":[\"6\",0],\"vae\":[\"1\",2]}},\"8\":{\"class_type\":\"SaveImage\",\"inputs\":{\"images\":[\"12\",0],\"filename_prefix\":\"scenaria_00000000-0000-4000-8000-000000000000\"}},\"9\":{\"class_type\":\"LoadImage\",\"inputs\":{\"image\":\"scenaria_00000000-0000-4000-8000-000000000000.png\"}},\"10\":{\"class_type\":\"BiRefNetRMBG\",\"inputs\":{\"image\":[\"7\",0],\"model\":\"BiRefNet-general\",\"mask_blur\":0,\"mask_offset\":0,\"invert_output\":false,\"refine_foreground\":false,\"background\":\"Alpha\"}},\"11\":{\"class_type\":\"InvertMask\",\"inputs\":{\"mask\":[\"10\",1]}},\"12\":{\"class_type\":\"JoinImageWithAlpha\",\"inputs\":{\"image\":[\"7\",0],\"alpha\":[\"11\",0]}}}}"
+    },
+    "viewQueries": [
+      "?type=output&subfolder=&filename=scenaria_00000000-0000-4000-8000-000000000000_00001_.png"
+    ]
+  },
+  {
+    "key": "flux-control/v1",
+    "workflow": {
+      "id": "flux-control",
+      "version": "v1"
+    },
+    "operationKind": "regenerate",
+    "upload": {
+      "filename": "scenaria_00000000-0000-4000-8000-000000000000.png",
+      "contentType": "image/png",
+      "isPng": true,
+      "width": 768,
+      "height": 576,
+      "channels": 4,
+      "pixelSha256": "f390faae0bfee8c4f62cf202af179cd21d404bf50f4b0bf058644b751f7a511a"
+    },
+    "promptRequest": {
+      "method": "POST",
+      "pathname": "/prompt",
+      "contentType": "application/json",
+      "bodyUtf8": "{\"client_id\":\"00000000-0000-4000-8000-000000000000\",\"prompt\":{\"1\":{\"class_type\":\"CheckpointLoaderSimple\",\"inputs\":{\"ckpt_name\":\"flux1-dev-fp8.safetensors\"}},\"2\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"1\",1],\"text\":\"Iron lantern with lattice\\nShow one complete isolated object on a plain neutral background. Make the requested details distinct and clearly visible. Keep the reference viewing angle, tilt, relative size and full base at the same ground contact unless the request changes them.\"}},\"3\":{\"class_type\":\"FluxGuidance\",\"inputs\":{\"conditioning\":[\"2\",0],\"guidance\":4}},\"4\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"1\",1],\"text\":\"\"}},\"5\":{\"class_type\":\"EmptySD3LatentImage\",\"inputs\":{\"width\":768,\"height\":576,\"batch_size\":1}},\"6\":{\"class_type\":\"KSampler\",\"inputs\":{\"model\":[\"1\",0],\"positive\":[\"15\",0],\"negative\":[\"15\",1],\"latent_image\":[\"5\",0],\"seed\":114,\"steps\":20,\"cfg\":1,\"sampler_name\":\"euler\",\"scheduler\":\"simple\",\"denoise\":1}},\"7\":{\"class_type\":\"VAEDecode\",\"inputs\":{\"samples\":[\"6\",0],\"vae\":[\"1\",2]}},\"8\":{\"class_type\":\"SaveImage\",\"inputs\":{\"images\":[\"12\",0],\"filename_prefix\":\"scenaria_00000000-0000-4000-8000-000000000000\"}},\"9\":{\"class_type\":\"LoadImage\",\"inputs\":{\"image\":\"scenaria_00000000-0000-4000-8000-000000000000.png\"}},\"10\":{\"class_type\":\"BiRefNetRMBG\",\"inputs\":{\"image\":[\"7\",0],\"model\":\"BiRefNet-general\",\"mask_blur\":0,\"mask_offset\":0,\"invert_output\":false,\"refine_foreground\":false,\"background\":\"Alpha\"}},\"11\":{\"class_type\":\"InvertMask\",\"inputs\":{\"mask\":[\"10\",1]}},\"12\":{\"class_type\":\"JoinImageWithAlpha\",\"inputs\":{\"image\":[\"7\",0],\"alpha\":[\"11\",0]}},\"13\":{\"class_type\":\"ControlNetLoader\",\"inputs\":{\"control_net_name\":\"flux1-dev-controlnet-union-pro-2.0.safetensors\"}},\"14\":{\"class_type\":\"Canny\",\"inputs\":{\"image\":[\"9\",0],\"low_threshold\":0.1,\"high_threshold\":0.3}},\"15\":{\"class_type\":\"ControlNetApplyAdvanced\",\"inputs\":{\"positive\":[\"3\",0],\"negative\":[\"4\",0],\"control_net\":[\"13\",0],\"image\":[\"14\",0],\"vae\":[\"1\",2],\"strength\":0.7,\"start_percent\":0,\"end_percent\":0.8}}}}"
+    },
+    "viewQueries": [
+      "?type=output&subfolder=&filename=scenaria_00000000-0000-4000-8000-000000000000_00001_.png"
+    ]
+  },
+  {
+    "key": "flux-outline/v1",
+    "workflow": {
+      "id": "flux-outline",
+      "version": "v1"
+    },
+    "operationKind": "regenerate",
+    "upload": {
+      "filename": "scenaria_00000000-0000-4000-8000-000000000000.png",
+      "contentType": "image/png",
+      "isPng": true,
+      "width": 768,
+      "height": 576,
+      "channels": 4,
+      "pixelSha256": "f771685023b496354804f770e13272b5eac0ebb24607495bf9e05de3f2a6f018"
+    },
+    "promptRequest": {
+      "method": "POST",
+      "pathname": "/prompt",
+      "contentType": "application/json",
+      "bodyUtf8": "{\"client_id\":\"00000000-0000-4000-8000-000000000000\",\"prompt\":{\"1\":{\"class_type\":\"CheckpointLoaderSimple\",\"inputs\":{\"ckpt_name\":\"flux1-dev-fp8.safetensors\"}},\"2\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"1\",1],\"text\":\"Wider lantern cap\\nShow one complete isolated object on a plain neutral background. Make the requested details distinct and clearly visible. Keep the reference viewing angle, tilt, relative size and full base at the same ground contact unless the request changes them.\"}},\"3\":{\"class_type\":\"FluxGuidance\",\"inputs\":{\"conditioning\":[\"2\",0],\"guidance\":4}},\"4\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"1\",1],\"text\":\"\"}},\"5\":{\"class_type\":\"VAEEncode\",\"inputs\":{\"pixels\":[\"9\",0],\"vae\":[\"1\",2]}},\"6\":{\"class_type\":\"KSampler\",\"inputs\":{\"model\":[\"1\",0],\"positive\":[\"15\",0],\"negative\":[\"15\",1],\"latent_image\":[\"5\",0],\"seed\":115,\"steps\":20,\"cfg\":1,\"sampler_name\":\"euler\",\"scheduler\":\"simple\",\"denoise\":0.8}},\"7\":{\"class_type\":\"VAEDecode\",\"inputs\":{\"samples\":[\"6\",0],\"vae\":[\"1\",2]}},\"8\":{\"class_type\":\"SaveImage\",\"inputs\":{\"images\":[\"12\",0],\"filename_prefix\":\"scenaria_00000000-0000-4000-8000-000000000000\"}},\"9\":{\"class_type\":\"LoadImage\",\"inputs\":{\"image\":\"scenaria_00000000-0000-4000-8000-000000000000.png\"}},\"10\":{\"class_type\":\"BiRefNetRMBG\",\"inputs\":{\"image\":[\"7\",0],\"model\":\"BiRefNet-general\",\"mask_blur\":0,\"mask_offset\":0,\"invert_output\":false,\"refine_foreground\":false,\"background\":\"Alpha\"}},\"11\":{\"class_type\":\"InvertMask\",\"inputs\":{\"mask\":[\"10\",1]}},\"12\":{\"class_type\":\"JoinImageWithAlpha\",\"inputs\":{\"image\":[\"7\",0],\"alpha\":[\"11\",0]}},\"13\":{\"class_type\":\"ControlNetLoader\",\"inputs\":{\"control_net_name\":\"flux1-dev-controlnet-union-pro-2.0.safetensors\"}},\"14\":{\"class_type\":\"Canny\",\"inputs\":{\"image\":[\"9\",0],\"low_threshold\":0.1,\"high_threshold\":0.3}},\"15\":{\"class_type\":\"ControlNetApplyAdvanced\",\"inputs\":{\"positive\":[\"3\",0],\"negative\":[\"4\",0],\"control_net\":[\"13\",0],\"image\":[\"14\",0],\"vae\":[\"1\",2],\"strength\":0.7,\"start_percent\":0,\"end_percent\":0.8}}}}"
+    },
+    "viewQueries": [
+      "?type=output&subfolder=&filename=scenaria_00000000-0000-4000-8000-000000000000_00001_.png"
+    ]
+  },
+  {
+    "key": "flux-kontext/v1",
+    "workflow": {
+      "id": "flux-kontext",
+      "version": "v1"
+    },
+    "operationKind": "regenerate",
+    "upload": {
+      "filename": "scenaria_00000000-0000-4000-8000-000000000000.png",
+      "contentType": "image/png",
+      "isPng": true,
+      "width": 768,
+      "height": 576,
+      "channels": 4,
+      "pixelSha256": "f390faae0bfee8c4f62cf202af179cd21d404bf50f4b0bf058644b751f7a511a"
+    },
+    "promptRequest": {
+      "method": "POST",
+      "pathname": "/prompt",
+      "contentType": "application/json",
+      "bodyUtf8": "{\"client_id\":\"00000000-0000-4000-8000-000000000000\",\"prompt\":{\"1\":{\"class_type\":\"CheckpointLoaderSimple\",\"inputs\":{\"ckpt_name\":\"flux1-dev-fp8.safetensors\"}},\"2\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"1\",1],\"text\":\"Silver filigree lantern\\nShow one complete isolated object on a plain neutral background. Make the requested details distinct and clearly visible. Keep the reference viewing angle, tilt, relative size and full base at the same ground contact unless the request changes them.\"}},\"3\":{\"class_type\":\"FluxGuidance\",\"inputs\":{\"conditioning\":[\"2\",0],\"guidance\":2.5}},\"4\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"1\",1],\"text\":\"\"}},\"5\":{\"class_type\":\"EmptySD3LatentImage\",\"inputs\":{\"width\":768,\"height\":576,\"batch_size\":1}},\"6\":{\"class_type\":\"KSampler\",\"inputs\":{\"model\":[\"13\",0],\"positive\":[\"15\",0],\"negative\":[\"4\",0],\"latent_image\":[\"5\",0],\"seed\":116,\"steps\":20,\"cfg\":1,\"sampler_name\":\"euler\",\"scheduler\":\"simple\",\"denoise\":1}},\"7\":{\"class_type\":\"VAEDecode\",\"inputs\":{\"samples\":[\"6\",0],\"vae\":[\"1\",2]}},\"8\":{\"class_type\":\"SaveImage\",\"inputs\":{\"images\":[\"12\",0],\"filename_prefix\":\"scenaria_00000000-0000-4000-8000-000000000000\"}},\"9\":{\"class_type\":\"LoadImage\",\"inputs\":{\"image\":\"scenaria_00000000-0000-4000-8000-000000000000.png\"}},\"10\":{\"class_type\":\"BiRefNetRMBG\",\"inputs\":{\"image\":[\"7\",0],\"model\":\"BiRefNet-general\",\"mask_blur\":0,\"mask_offset\":0,\"invert_output\":false,\"refine_foreground\":false,\"background\":\"Alpha\"}},\"11\":{\"class_type\":\"InvertMask\",\"inputs\":{\"mask\":[\"10\",1]}},\"12\":{\"class_type\":\"JoinImageWithAlpha\",\"inputs\":{\"image\":[\"7\",0],\"alpha\":[\"11\",0]}},\"13\":{\"class_type\":\"UNETLoader\",\"inputs\":{\"unet_name\":\"flux1-dev-kontext_fp8_scaled.safetensors\",\"weight_dtype\":\"default\"}},\"14\":{\"class_type\":\"VAEEncode\",\"inputs\":{\"pixels\":[\"9\",0],\"vae\":[\"1\",2]}},\"15\":{\"class_type\":\"ReferenceLatent\",\"inputs\":{\"conditioning\":[\"3\",0],\"latent\":[\"14\",0]}}}}"
+    },
+    "viewQueries": [
+      "?type=output&subfolder=&filename=scenaria_00000000-0000-4000-8000-000000000000_00001_.png"
+    ]
+  },
+  {
+    "key": "flux-remove-foreground/v1",
+    "workflow": {
+      "id": "flux-remove-foreground",
+      "version": "v1"
+    },
+    "operationKind": "removeForeground",
+    "upload": {
+      "filename": "scenaria_00000000-0000-4000-8000-000000000000.png",
+      "contentType": "image/png",
+      "isPng": true,
+      "width": 128,
+      "height": 96,
+      "channels": 4,
+      "pixelSha256": "10a71f0cbccfc9baf1849a9a253f48a4a5ca6aa924ac08f7b3fd47990a3fc6d4"
+    },
+    "promptRequest": {
+      "method": "POST",
+      "pathname": "/prompt",
+      "contentType": "application/json",
+      "bodyUtf8": "{\"client_id\":\"00000000-0000-4000-8000-000000000000\",\"prompt\":{\"1\":{\"class_type\":\"CheckpointLoaderSimple\",\"inputs\":{\"ckpt_name\":\"flux1-dev-fp8.safetensors\"}},\"2\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"1\",1],\"text\":\"Remove the foreground objects\"}},\"3\":{\"class_type\":\"FluxGuidance\",\"inputs\":{\"conditioning\":[\"2\",0],\"guidance\":2.5}},\"4\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"1\",1],\"text\":\"\"}},\"5\":{\"class_type\":\"EmptySD3LatentImage\",\"inputs\":{\"width\":128,\"height\":96,\"batch_size\":1}},\"6\":{\"class_type\":\"KSampler\",\"inputs\":{\"model\":[\"13\",0],\"positive\":[\"15\",0],\"negative\":[\"4\",0],\"latent_image\":[\"5\",0],\"seed\":117,\"steps\":20,\"cfg\":1,\"sampler_name\":\"euler\",\"scheduler\":\"simple\",\"denoise\":1}},\"7\":{\"class_type\":\"VAEDecode\",\"inputs\":{\"samples\":[\"6\",0],\"vae\":[\"1\",2]}},\"8\":{\"class_type\":\"SaveImage\",\"inputs\":{\"images\":[\"7\",0],\"filename_prefix\":\"scenaria_00000000-0000-4000-8000-000000000000\"}},\"9\":{\"class_type\":\"LoadImage\",\"inputs\":{\"image\":\"scenaria_00000000-0000-4000-8000-000000000000.png\"}},\"13\":{\"class_type\":\"UNETLoader\",\"inputs\":{\"unet_name\":\"flux1-dev-kontext_fp8_scaled.safetensors\",\"weight_dtype\":\"default\"}},\"14\":{\"class_type\":\"VAEEncode\",\"inputs\":{\"pixels\":[\"9\",0],\"vae\":[\"1\",2]}},\"15\":{\"class_type\":\"ReferenceLatent\",\"inputs\":{\"conditioning\":[\"3\",0],\"latent\":[\"14\",0]}}}}"
+    },
+    "viewQueries": [
+      "?type=output&subfolder=&filename=scenaria_00000000-0000-4000-8000-000000000000_00001_.png"
+    ]
+  },
+  {
+    "key": "flux-remove-frame/v1",
+    "workflow": {
+      "id": "flux-remove-frame",
+      "version": "v1"
+    },
+    "operationKind": "removeFrame",
+    "upload": {
+      "filename": "scenaria_00000000-0000-4000-8000-000000000000.png",
+      "contentType": "image/png",
+      "isPng": true,
+      "width": 128,
+      "height": 96,
+      "channels": 4,
+      "pixelSha256": "10a71f0cbccfc9baf1849a9a253f48a4a5ca6aa924ac08f7b3fd47990a3fc6d4"
+    },
+    "promptRequest": {
+      "method": "POST",
+      "pathname": "/prompt",
+      "contentType": "application/json",
+      "bodyUtf8": "{\"client_id\":\"00000000-0000-4000-8000-000000000000\",\"prompt\":{\"1\":{\"class_type\":\"CheckpointLoaderSimple\",\"inputs\":{\"ckpt_name\":\"flux1-dev-fp8.safetensors\"}},\"2\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"1\",1],\"text\":\"Remove the frame\"}},\"3\":{\"class_type\":\"FluxGuidance\",\"inputs\":{\"conditioning\":[\"2\",0],\"guidance\":2.5}},\"4\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"1\",1],\"text\":\"\"}},\"5\":{\"class_type\":\"EmptySD3LatentImage\",\"inputs\":{\"width\":128,\"height\":96,\"batch_size\":1}},\"6\":{\"class_type\":\"KSampler\",\"inputs\":{\"model\":[\"13\",0],\"positive\":[\"15\",0],\"negative\":[\"4\",0],\"latent_image\":[\"5\",0],\"seed\":118,\"steps\":20,\"cfg\":1,\"sampler_name\":\"euler\",\"scheduler\":\"simple\",\"denoise\":1}},\"7\":{\"class_type\":\"VAEDecode\",\"inputs\":{\"samples\":[\"6\",0],\"vae\":[\"1\",2]}},\"8\":{\"class_type\":\"SaveImage\",\"inputs\":{\"images\":[\"7\",0],\"filename_prefix\":\"scenaria_00000000-0000-4000-8000-000000000000\"}},\"9\":{\"class_type\":\"LoadImage\",\"inputs\":{\"image\":\"scenaria_00000000-0000-4000-8000-000000000000.png\"}},\"13\":{\"class_type\":\"UNETLoader\",\"inputs\":{\"unet_name\":\"flux1-dev-kontext_fp8_scaled.safetensors\",\"weight_dtype\":\"default\"}},\"14\":{\"class_type\":\"VAEEncode\",\"inputs\":{\"pixels\":[\"9\",0],\"vae\":[\"1\",2]}},\"15\":{\"class_type\":\"ReferenceLatent\",\"inputs\":{\"conditioning\":[\"3\",0],\"latent\":[\"14\",0]}}}}"
+    },
+    "viewQueries": [
+      "?type=output&subfolder=&filename=scenaria_00000000-0000-4000-8000-000000000000_00001_.png"
+    ]
+  },
+  {
+    "key": "qwen-image-layered/v1",
+    "workflow": {
+      "id": "qwen-image-layered",
+      "version": "v1"
+    },
+    "operationKind": "splitImage",
+    "upload": {
+      "filename": "scenaria_00000000-0000-4000-8000-000000000000.png",
+      "contentType": "image/png",
+      "isPng": true,
+      "width": 768,
+      "height": 448,
+      "channels": 3,
+      "pixelSha256": "dd8f27f9f8de609ea43f917c8b6197ed44a89902f5e80af9ce8454ecb4012601"
+    },
+    "promptRequest": {
+      "method": "POST",
+      "pathname": "/prompt",
+      "contentType": "application/json",
+      "bodyUtf8": "{\"client_id\":\"00000000-0000-4000-8000-000000000000\",\"prompt\":{\"1\":{\"class_type\":\"UNETLoader\",\"inputs\":{\"unet_name\":\"qwen_image_layered_fp8mixed.safetensors\",\"weight_dtype\":\"default\"}},\"2\":{\"class_type\":\"CLIPLoader\",\"inputs\":{\"clip_name\":\"qwen_2.5_vl_7b_fp8_scaled.safetensors\",\"type\":\"qwen_image\",\"device\":\"default\"}},\"3\":{\"class_type\":\"VAELoader\",\"inputs\":{\"vae_name\":\"qwen_image_layered_vae.safetensors\"}},\"4\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"2\",0],\"text\":\"Lantern lit harbor at twilight\"}},\"5\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"2\",0],\"text\":\"\"}},\"6\":{\"class_type\":\"KSampler\",\"inputs\":{\"model\":[\"13\",0],\"positive\":[\"11\",0],\"negative\":[\"12\",0],\"latent_image\":[\"14\",0],\"seed\":119,\"steps\":20,\"cfg\":2.5,\"sampler_name\":\"euler\",\"scheduler\":\"simple\",\"denoise\":1}},\"7\":{\"class_type\":\"VAEDecode\",\"inputs\":{\"samples\":[\"15\",0],\"vae\":[\"3\",0]}},\"8\":{\"class_type\":\"SaveImage\",\"inputs\":{\"images\":[\"7\",0],\"filename_prefix\":\"scenaria_00000000-0000-4000-8000-000000000000\"}},\"9\":{\"class_type\":\"LoadImage\",\"inputs\":{\"image\":\"scenaria_00000000-0000-4000-8000-000000000000.png\"}},\"10\":{\"class_type\":\"VAEEncode\",\"inputs\":{\"pixels\":[\"9\",0],\"vae\":[\"3\",0]}},\"11\":{\"class_type\":\"ReferenceLatent\",\"inputs\":{\"conditioning\":[\"4\",0],\"latent\":[\"10\",0]}},\"12\":{\"class_type\":\"ReferenceLatent\",\"inputs\":{\"conditioning\":[\"5\",0],\"latent\":[\"10\",0]}},\"13\":{\"class_type\":\"ModelSamplingAuraFlow\",\"inputs\":{\"model\":[\"1\",0],\"shift\":1}},\"14\":{\"class_type\":\"EmptyQwenImageLayeredLatentImage\",\"inputs\":{\"width\":768,\"height\":448,\"layers\":3,\"batch_size\":1}},\"15\":{\"class_type\":\"LatentCutToBatch\",\"inputs\":{\"samples\":[\"6\",0],\"dim\":\"t\",\"slice_size\":1}}}}"
+    },
+    "viewQueries": [
+      "?type=output&subfolder=&filename=scenaria_00000000-0000-4000-8000-000000000000_00001_.png",
+      "?type=output&subfolder=&filename=scenaria_00000000-0000-4000-8000-000000000000_00002_.png",
+      "?type=output&subfolder=&filename=scenaria_00000000-0000-4000-8000-000000000000_00003_.png",
+      "?type=output&subfolder=&filename=scenaria_00000000-0000-4000-8000-000000000000_00004_.png"
+    ]
+  }
+]

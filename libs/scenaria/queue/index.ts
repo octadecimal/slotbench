@@ -85,6 +85,20 @@ export function enqueue(tx: Transaction, projectId: string, requestId: string, p
   });
 }
 
+export function enqueueCompleted(tx: Transaction, projectId: string, requestId: string, payload: Job['payload'],
+  checkpoint: Job['checkpoint'] = null) {
+  const existing = jobByRequest(tx, projectId, requestId);
+  if (existing) {
+    if (!isDeepStrictEqual(existing.payload, payload)) throw new Error('Request ID reused with different payload');
+    return existing;
+  }
+  return save(tx, {
+    id: randomUUID(), projectId, requestId, payload, state: 'completed', progress: 1, checkpoint,
+    attempt: 1, claim: null, reservedUntil: 0, pauseRequested: false,
+    retries: 0, stepRetries: 0, probes: 0, readyAt: 0,
+  });
+}
+
 export const retryWarning = 'Previous work may still be running. Retrying can run the operation again.';
 export type Control =
   | { kind: 'cancel' | 'pause' | 'resume' | 'dismiss' }
@@ -177,6 +191,7 @@ export type Decision = Advance | { kind: 'reject'; retryContext?: Job['checkpoin
 export type Outcome = Decision | { kind: 'offline' | 'interrupted' | 'yield' };
 export interface Publisher {
   stopped?(tx: Transaction, job: Job, now: number, reason?: z.infer<typeof BlockReason>, message?: string): 'blocked' | void;
+  maxStepRetries?(job: Job): number;
   // Optional work may be skipped after rejection. Its checkpoint still
   // requires normal publication authority and retains the job retry count.
   exhausted?(job: Job): Advance | undefined;
@@ -216,7 +231,7 @@ export function settle(
         ...(outcome.kind === 'blocked' && outcome.reason && { blockedReason: outcome.reason }) });
     case 'reject':
       if (outcome.retryContext !== undefined) released.retryContext = outcome.retryContext;
-      if (job.stepRetries >= 2 || job.retries >= 6) {
+      if (job.stepRetries >= (publisher.maxStepRetries?.(job) ?? 2) || job.retries >= 6) {
         const step = publisher.exhausted?.(job);
         if (step) return advance(step);
         const state = publisher.stopped?.(tx, job, now, 'rejected_output') === 'blocked' ? 'blocked' : 'failed';

@@ -409,10 +409,12 @@ test('a scroll by touch, or a release the page never sees, does not hold a tour 
 
 /** Each control in the bar is whole and uncovered at every width, and the menu says why no tour can start. */
 async function fits(page: Page, ...panels: RegExp[]) {
-  for (const width of [1440, 1100, 1099, 800, 760, 759, 720, 520, 519, 412, 390, 320]) {
+  for (const width of [1440, 1100, 1099, 800, 760, 759, 720, 641, 640, 520, 519, 412, 390, 320]) {
     await test.step(width + ' px', async () => {
       await page.setViewportSize({ width, height: 720 });
-      for (const name of ['Tours', 'Sign out', ...panels]) {
+      const phoneScene = panels.length > 0 && width <= 640;
+      const barControls = phoneScene ? ['Tours', ...panels] : ['Tours', 'Sign out', ...panels];
+      for (const name of barControls) {
         const control = page.locator('.app-bar').getByRole('button', { name, exact: true });
         await expect(control).toBeInViewport({ ratio: 1 });
         // Nothing covers either end of it.
@@ -420,6 +422,17 @@ async function fits(page: Page, ...panels: RegExp[]) {
           const { left, right, top, height } = node.getBoundingClientRect();
           return [left + 3, right - 3].map(x => node.contains(document.elementFromPoint(x, top + height / 2)));
         }), String(name)).toEqual([true, true]);
+      }
+      if (phoneScene) {
+        await page.locator('.workbench-tools summary').click();
+        const signOut = page.locator('.workbench-tool-menu').getByRole('button', { name: 'Sign out', exact: true });
+        await expect(signOut).toBeVisible();
+        await expect(signOut).toBeInViewport({ ratio: 1 });
+        expect(await signOut.evaluate(node => {
+          const { left, right, top, height } = node.getBoundingClientRect();
+          return [left + 3, right - 3].map(x => node.contains(document.elementFromPoint(x, top + height / 2)));
+        })).toEqual([true, true]);
+        await page.keyboard.press('Escape');
       }
       if (width >= 1100) return;
       await button(page, 'Tours').press('Enter');
@@ -455,6 +468,214 @@ test('in a project, Tours stays in reach at every width, and never at the cost o
     await expect(page.getByText('Offline · unsaved')).toBeVisible();
     await fits(page, ...panels);
     page.once('dialog', dialog => dialog.accept());
+  });
+});
+
+test('phone bar stays one row at 390 and 360 px, moves Sign out at 640 px, and keeps focus across the boundary', async ({ page }) => {
+  await withLantern(page, async () => {
+    const bar = page.locator('.workbench-bar');
+    const tools = page.locator('.workbench-tools summary');
+    const menuSignOut = page.locator('.workbench-tool-menu').getByRole('button', { name: 'Sign out', exact: true });
+    const barSignOut = bar.locator('> .workbench-account').getByRole('button', { name: 'Sign out', exact: true });
+
+    // 641 vs 640 boundary and focus handoff in both directions.
+    await page.setViewportSize({ width: 641, height: 720 });
+    await expect(barSignOut).toBeVisible();
+    await expect(menuSignOut).toHaveCount(0);
+    await barSignOut.focus();
+    await page.setViewportSize({ width: 640, height: 720 });
+    await expect(tools).toBeFocused();
+    await expect(barSignOut).toHaveCount(0);
+
+    await tools.click();
+    await expect(menuSignOut).toBeVisible();
+    await menuSignOut.focus();
+    await page.setViewportSize({ width: 641, height: 720 });
+    await expect(barSignOut).toBeFocused();
+
+    // Fast resize straight from 1440 px to 640 / 390 / 320 px and back to 1440 px keeps focus.
+    for (const smallWidth of [640, 390, 320]) {
+      await page.setViewportSize({ width: 1440, height: 720 });
+      await expect(barSignOut).toBeVisible();
+      await barSignOut.focus();
+      await page.setViewportSize({ width: smallWidth, height: 720 });
+      await expect(tools).toBeFocused();
+    }
+    await page.setViewportSize({ width: 390, height: 720 });
+    await tools.click();
+    await expect(menuSignOut).toBeVisible();
+    await menuSignOut.focus();
+    await page.setViewportSize({ width: 1440, height: 720 });
+    await expect(barSignOut).toBeFocused();
+
+    // 76-character project name and 64-character username at 1440..641 px, plus short-phone scrolling and 64-char menu wrap.
+    const longName = 'Very long project name '.padEnd(76, 'x');
+    const longUser = 'a'.repeat(64);
+    await page.route('**/session', async route => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const response = await route.fetch();
+      const session = Session.parse(await response.json());
+      if (!session.account) return route.fulfill({ response, json: session });
+      await route.fulfill({ response, json: { ...session, generationDisabled: true,
+        account: { ...session.account, username: longUser } } });
+    });
+    await page.route('**/projects/*', async route => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const response = await route.fetch();
+      const data: unknown = await response.json();
+      if (typeof data === 'object' && data !== null && 'name' in data) {
+        Object.assign(data, { name: longName });
+      }
+      await route.fulfill({ response, json: data });
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.reload();
+    await expect(bar.locator('.app-location')).toHaveText(longName);
+    await expect(bar.locator('.workbench-account')).toContainText(longUser);
+
+    // Saved to Tours gap is 28px (within 1px) at 1440 and 768px.
+    for (const width of [1440, 768]) {
+      await page.setViewportSize({ width, height: 900 });
+      if (width < 1100) await expect(tools).toBeVisible();
+      const statusBox = (await bar.locator('> .app-status').boundingBox())!;
+      const toursBox = (await bar.locator('.tour-entry').boundingBox())!;
+      expect(Math.abs(toursBox.x - (statusBox.x + statusBox.width) - 28), `Saved to Tours gap at ${width}px`).toBeLessThanOrEqual(1);
+    }
+
+    for (const width of [1440, 1300, 1299, 1279, 1100, 1099, 768, 641]) {
+      await page.setViewportSize({ width, height: 900 });
+      const controls = width >= 1100
+        ? ['Undo', 'Redo', 'Solo', 'Spin', 'History', 'Compare concept', 'Tours', 'Sign out', /(Hide|Show) Chat/, /(Hide|Show) Inspector/]
+        : ['Tools', 'Tours', 'Sign out', /(Hide|Show) Chat/, /(Hide|Show) Inspector/];
+      for (const name of controls) {
+        const control = name === 'Tools' ? tools : bar.getByRole('button', { name, exact: true });
+        await expect(control, `${String(name)} at ${width}px`).toBeInViewport({ ratio: 1 });
+        if (await control.isEnabled()) {
+          expect(await control.evaluate(node => {
+            const { left, right, top, height } = node.getBoundingClientRect();
+            const mid = (left + right) / 2;
+            return [left + 3, mid, right - 3].map(x => node.contains(document.elementFromPoint(x, top + height / 2)));
+          }), `${String(name)} uncovered at ${width}px`).toEqual([true, true, true]);
+        }
+      }
+      // When no letters fit in project name, its divider must be hidden.
+      const locState = await bar.locator('.app-location').evaluate(n => {
+        const s = getComputedStyle(n);
+        return { width: n.getBoundingClientRect().width, pad: parseFloat(s.paddingLeft), border: s.borderLeftColor };
+      });
+      if (locState.width <= locState.pad + 4) {
+        expect(locState.border, `hidden divider at ${width}px`).toBe('rgba(0, 0, 0, 0)');
+      }
+    }
+
+    // Short phone (640x360, 390x400) and 768x400: menu stays inside viewport and scrolls to Sign out.
+    for (const [w, h] of [[640, 360], [390, 400], [768, 400]] as const) {
+      await page.setViewportSize({ width: w, height: h });
+      await tools.click();
+      const menu = page.locator('.workbench-tool-menu');
+      await expect(menu).toBeVisible();
+      const box = (await menu.boundingBox())!;
+      expect(box.y + box.height, `menu fits in ${w}x${h}`).toBeLessThanOrEqual(h);
+      expect(box.x + box.width, `menu width fits in ${w}x${h}`).toBeLessThanOrEqual(w);
+      if (w <= 640) {
+        await menuSignOut.scrollIntoViewIfNeeded();
+        await expect(menuSignOut).toBeInViewport({ ratio: 1 });
+      }
+      await page.keyboard.press('Escape');
+    }
+
+    // Offline unsaved edit: 390 stays 1 row with Retry (even with wider text); 360 with Retry and 320 wrap to 2 rows; Cancel returns focus to Tools.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await button(page, 'Left lantern').click();
+    await page.route('**/scene/commands', route => route.abort());
+    await button(page, 'Hide').click();
+    await expect(page.getByText('Offline · unsaved')).toBeVisible();
+    await page.addStyleTag({ content: '.workbench-bar, .workbench-pane-header { letter-spacing: .6px; }' });
+    await page.setViewportSize({ width: 390, height: 720 });
+    await expect(tools).toBeVisible();
+    await expect(barSignOut).toHaveCount(0);
+    expect(await bar.evaluate(n => n.getBoundingClientRect().height), '1 row with Retry at 390px').toBeLessThanOrEqual(48);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+    for (const width of [360, 320]) {
+      await page.setViewportSize({ width, height: 720 });
+      const h = await bar.evaluate(n => n.getBoundingClientRect().height);
+      expect(h, `2 rows at ${width}px`).toBeGreaterThan(48);
+      expect(h, `at most 2 rows at ${width}px`).toBeLessThanOrEqual(95);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+    }
+
+    // Narrowing a running tour to 390px with Retry keeps the bar within 2 rows (<= 95px) without sideways overflow.
+    await page.setViewportSize({ width: 1100, height: 900 });
+    await page.context().setOffline(false);
+    await page.unroute('**/scene/commands');
+    await bar.getByRole('button', { name: 'Retry', exact: true }).click();
+    await saved(page);
+    await choose(page);
+    await covered(page);
+    await page.setViewportSize({ width: 390, height: 720 });
+    await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+    const tourBar = page.locator('.workbench-bar:has(.tour-bar)');
+    await expect(tourBar.getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
+    const tourBarHeight = await tourBar.evaluate(n => n.getBoundingClientRect().height);
+    expect(tourBarHeight).toBeLessThanOrEqual(95);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+    await button(page, 'Exit').click();
+    await expect(card(page)).toHaveCount(0);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.route('**/scene/commands', route => route.abort());
+    await button(page, 'Show').click();
+    await expect(page.getByText('Offline · unsaved')).toBeVisible();
+
+    // At 260px Chat with wider text and a long entry count, Collapse Chat stays inside the panel.
+    await page.setViewportSize({ width: 1100, height: 900 });
+    const pane = page.locator('[aria-label="Chat"]');
+    await expect(pane).toBeVisible();
+    const resizer = page.getByRole('separator', { name: 'Resize Chat' });
+    await resizer.focus();
+    await resizer.press('Home');
+    await page.evaluate(() => {
+      const p = document.querySelector<HTMLElement>('[aria-label="Chat"]')!;
+      const count = p.querySelector('.workbench-pane-header .conversation-count')!;
+      count.textContent = '46 loaded entries · 4 comparisons';
+    });
+    const collapse = page.getByRole('button', { name: 'Collapse Chat' });
+    const paneBox = (await pane.boundingBox())!;
+    const collapseBox = (await collapse.boundingBox())!;
+    expect(collapseBox.x + collapseBox.width).toBeLessThanOrEqual(paneBox.x + paneBox.width);
+    expect(await collapse.evaluate(node => {
+      const r = node.getBoundingClientRect();
+      return node.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+    })).toBe(true);
+
+    await page.setViewportSize({ width: 360, height: 720 });
+    await tools.click();
+    await expect(menuSignOut).toBeVisible();
+    page.once('dialog', dialog => dialog.dismiss());
+    await menuSignOut.click();
+    await expect(tools).toBeFocused();
+
+    // Sign out with unsaved changes accepted.
+    await tools.click();
+    page.once('dialog', dialog => dialog.accept());
+    await menuSignOut.click();
+    await expect(page.getByLabel('Username')).toBeVisible();
+  });
+});
+
+test('phone bar is one row at 390 and 360 px without Retry, and Sign out from Tools works without unsaved changes', async ({ page }) => {
+  await withLantern(page, async () => {
+    const bar = page.locator('.workbench-bar');
+    const tools = page.locator('.workbench-tools summary');
+    const menuSignOut = page.locator('.workbench-tool-menu').getByRole('button', { name: 'Sign out', exact: true });
+    for (const width of [390, 360]) {
+      await page.setViewportSize({ width, height: 720 });
+      expect(await bar.evaluate(n => n.getBoundingClientRect().height)).toBeLessThanOrEqual(48);
+      expect(await bar.evaluate(n => n.scrollWidth - n.clientWidth)).toBe(0);
+    }
+    await tools.click();
+    await menuSignOut.click();
+    await expect(page.getByLabel('Username')).toBeVisible();
   });
 });
 

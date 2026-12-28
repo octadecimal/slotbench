@@ -66,6 +66,7 @@ const workspace = {
   'mechanaria-tools': { root: 'libs/mechanaria/tools', tags: ['product:mechanaria'], dependents: [] },
   'scenaria-libs': { root: 'libs/scenaria', tags: ['product:scenaria'], dependents: ['scenaria'] },
   scenaria: { root: 'apps/scenaria', tags: ['product:scenaria'], dependents: [] },
+  'shared-image-host': { root: 'libs/shared/image-host', tags: ['product:shared'], dependents: ['scenaria-libs', 'scenaria'] },
   'shared-scene': { root: 'libs/shared/scene', tags: ['product:shared'], dependents: ['scenaria-libs', 'scenaria', 'mechanaria-tools'] },
   'shared-ui': { root: 'libs/shared/ui', tags: ['product:shared'], dependents: ['emotiona-studio', 'mechanaria-tools', 'scenaria-libs', 'scenaria'] },
   site: { root: 'apps/site', tags: ['product:site'], dependents: [], inputs: ['pnpm-lock.yaml'] },
@@ -316,6 +317,8 @@ test('only a push that changes Scenaria beyond its documents ships it', async (t
   const [ships, checks, nothing] = [[true, true, true], [true, false, false], [false, false, false]];
   assert.deepEqual(await push({ 'apps/scenaria/api/http.ts': 'two\n' }), ships);
   assert.deepEqual(await push({ 'libs/scenaria/scene/index.ts': 'two\n' }), ships);
+  assert.deepEqual(await push({ 'libs/shared/image-host/src/client.ts': 'two\n' }), ships);
+  assert.deepEqual(await push({ 'libs/shared/image-host/README.md': '# Image host\n' }), nothing);
   assert.deepEqual(await push({ 'libs/shared/scene/src/drawing.ts': 'two\n' }), ships);
   assert.deepEqual(await push({ 'libs/shared/scene/README.md': '# Scene\n' }), nothing);
   assert.deepEqual(await push({ 'libs/shared/ui/src/base.css': 'two\n' }), ships);

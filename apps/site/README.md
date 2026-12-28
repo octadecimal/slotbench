@@ -63,6 +63,17 @@ After editing the shared markup or product list, regenerate the committed HTML
 with `corepack pnpm exec nx run site:pages`. The site tests fail if any generated
 page differs from its committed version.
 
+## Recording clips
+
+To re-record the carousel clips and posters from the public product sign-in
+pages (requires `ffmpeg` on `PATH` or `FFMPEG` set to its path):
+
+```sh
+corepack pnpm exec nx run site:record -- --size phone --out site
+```
+
+Use `--product <id>` to record one product and `--size wide` for the wide set.
+
 ## Deploying
 
 Merging does not deploy, and CI has no Cloudflare credentials. The agent who

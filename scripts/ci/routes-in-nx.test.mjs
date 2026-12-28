@@ -245,6 +245,15 @@ const cases = {
     changes: { 'libs/emotiona/export/tests/fixtures/new.json': '{}\n' }, runs: [...rust, 'mechanaria', 'other_projects'],
     checks: { other_projects: 'emotiona-consumer' }, rust: true,
   },
+  'the shared image-host library': {
+    changes: { 'libs/shared/image-host/src/client.ts': edit },
+    runs: [...scenaria, 'other_projects'],
+    checks: {
+      scenaria: 'scenaria,scenaria-libs',
+      other_projects: 'shared-image-host',
+    },
+    rust: false,
+  },
   'the shared scene library': {
     changes: { 'libs/shared/scene/src/drawing.ts': edit },
     runs: ['mechanaria', ...scenaria, 'other_projects'],
@@ -257,7 +266,7 @@ const cases = {
   },
   'the shared lint rule': {
     changes: { 'libs/shared/lint/src/product-boundaries.ts': edit }, runs: ['site', 'mechanaria', ...scenaria, ...studio, 'other_projects'],
-    checks: { site: 'site', scenaria: 'scenaria,scenaria-libs', workspace: 'emotiona-studio', other_projects: 'animatica-motion-trial,emotiona-consumer,hosted-app,login-pages,shared-lint,shared-motion,shared-scene,shared-ui' }, rust: false,
+    checks: { site: 'site', scenaria: 'scenaria,scenaria-libs', workspace: 'emotiona-studio', other_projects: 'animatica-motion-trial,emotiona-consumer,hosted-app,login-pages,shared-image-host,shared-lint,shared-motion,shared-scene,shared-ui' }, rust: false,
   },
   'a crate': {
     changes: { 'libs/emotiona/core/src/lib.rs': edit },
@@ -456,6 +465,13 @@ const cases = {
   },
   'a push of Scenaria': { event: 'push', changes: { 'apps/scenaria/api/http.ts': edit }, version: 'uncounted', runs: scenaria, ships: true },
   'a push of a Scenaria library': { event: 'push', changes: { 'libs/scenaria/scene/index.ts': edit }, version: 'uncounted', runs: scenaria, ships: true },
+  'a push of the shared image-host library': {
+    event: 'push', changes: { 'libs/shared/image-host/src/client.ts': edit }, version: 'uncounted',
+    runs: [...scenaria, 'other_projects'], checks: { scenaria: 'scenaria,scenaria-libs', other_projects: 'shared-image-host' }, ships: true,
+  },
+  "a push of the shared image-host library's documents": {
+    event: 'push', changes: { 'libs/shared/image-host/README.md': edit }, version: 'uncounted', runs: [], ships: false,
+  },
   'a push of the shared scene library': {
     event: 'push', changes: { 'libs/shared/scene/src/drawing.ts': edit }, version: 'uncounted',
     runs: ['mechanaria', ...scenaria, 'other_projects'], ships: true,

@@ -1,9 +1,9 @@
 # Slotbench landing page: a page for each product
 
-**Status:** active
+**Status:** complete
 **Area:** Shared
 
-Proposed on Dec 26, 2026 from a prototype the owner approved. Merging this plan authorizes Slice 1. Slice 2 is a later improvement and is not authorized.
+Proposed on Dec 26, 2026 from a prototype the owner approved. Merging this plan authorized Slice 1. The owner authorized Slice 2 on Dec 27, 2026.
 
 [Planning index](../plans.md)
 
@@ -18,6 +18,7 @@ The landing page describes the four products in one long page and shows none of 
 1. Build direction B: *"Let's do B, I think it's the least obtrusive, even though the others are quite cool."* (user, Dec 26, 2026)
 2. The approved look and moves are revision 4, about 0.93 s to open a card, 0.58 s back and 0.52 s between products: *"Absolutely perfect :) Approved for merge and deploy!"* (user, Dec 26, 2026)
 3. The owner tried revision 4 at phone size and wants it live quickly: *"I tried it on emulated phone too, it looked good. Let's get this live ASAP"* (user, Dec 26, 2026). So the first release uses the clips they saw, and phone-sized clips come later.
+4. Slice 2 may be built and merged on green, without waiting for the owner to look first: *"Yes, please make sure everything keeps going. Everything is approved to be merged on green. If a question pops up, have you or it come up with the best answer, do not wait for me."* (user, Dec 27, 2026). If the phone clips don't clearly look better on a phone, the pull request stays a draft with the pictures.
 
 ## Slices
 
@@ -37,13 +38,18 @@ Rules:
 
 ### Slice 2: Phone-sized clips and a recording script
 
-- **Status:** proposed
-- **Merge:** after testing
+- **Status:** merged in #768
+- **Merge:** on green
 - **Depends on:** Slice 1
+- **Touches:** `apps/site/**`
 
-**Outcome** The carousel text is readable on a phone, and the clips can be made again when a product's carousel changes.
+Screens narrower than 700 px load a phone-sized poster and clip for each product, recorded at a 444 px viewport. `site:record` makes the clips frame by frame from the public sign-in pages, without counting as a visit. The slice also fixed a player bug from the first release: in Chromium, turning on reduced motion while a clip played didn't stop it.
 
-A script records each product's public sign-in page, without signing in, at a wide and a phone size. The page serves the phone set to narrow screens. The first release's clips are recordings of the wide carousels, whose text is small at 390 px. The owner looks at the phone set before it merges, because it is new to them.
+Rules:
+
+- Serve phone-sized clips (`<id>-phone.mp4`) and posters (`<id>-phone.jpg`) at `max-width: 699.98px`, and choose the clip size once per page visit when first needed.
+- Don't read the reduced-motion setting while a clip plays. Chromium then drops its change event.
+- Keep the approved wide clips (`<id>.mp4`) untouched and exclude only the 390 px picture rectangles in `site:compare`.
 
 ## Considered and set aside
 

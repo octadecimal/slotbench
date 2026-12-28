@@ -459,7 +459,7 @@ void test('only the local app worker grants it, not the packaged worker or a tes
     assert.equal(await probe(options), 'unknown_workflow');
   }
   assert.deepEqual(requests, []);
-  assert.equal(await probe({ localMaterialRouting: true }), 'ready');
+  assert.equal(await probe({ localMaterialRouting: true, splitConcepts: true }), 'ready');
 });
 
 void test('each missing model or node is reported', async t => {
