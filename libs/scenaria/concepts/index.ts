@@ -40,16 +40,16 @@ export const conceptMigrations: readonly Migration[] = [{
 
 export function submitConcept(tx: Transaction, project: string, input: z.infer<typeof SubmitJob>, initial = false, guided = false) {
   const { requestId, payload } = input;
-  if (guided && (payload.dimensions.width !== conceptGuideSpec.width || payload.dimensions.height !== conceptGuideSpec.height)) {
+  if (tx.get('SELECT 1 FROM concept_approvals WHERE project = ? AND request = ?', project, requestId)) {
+    throw new InvalidTransition();
+  }
+  const prior = jobByRequest(tx, project, requestId);
+  if (!prior && guided && (payload.dimensions.width !== conceptGuideSpec.width || payload.dimensions.height !== conceptGuideSpec.height)) {
     throw new z.ZodError([{
       code: 'custom', path: ['payload', 'dimensions'],
       message: `Guided concepts require ${conceptGuideSpec.width}x${conceptGuideSpec.height} dimensions`,
     }]);
   }
-  if (tx.get('SELECT 1 FROM concept_approvals WHERE project = ? AND request = ?', project, requestId)) {
-    throw new InvalidTransition();
-  }
-  const prior = jobByRequest(tx, project, requestId);
   const job = submitJob(tx, project, requestId, payload);
   if (!prior) tx.run('INSERT INTO concept_requests VALUES (?, ?, ?)',
     job.id, JSON.stringify(guided ? guidedConceptWorkflow : selectConceptWorkflow()), initial ? project : null);
