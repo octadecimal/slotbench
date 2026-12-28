@@ -145,6 +145,7 @@ const todayElements = z.discriminatedUnion("kind", [
     kind: z.literal("prop"),
     ...binding,
     children,
+    lit: z.literal(true).optional(),
   }),
   z.strictObject({ ...instance, kind: z.literal("artwork") }),
   z.strictObject({
@@ -162,7 +163,15 @@ const ownPictureEffect = z.strictObject({
   castBy: Id.optional(),
 });
 
-export const Element = z.union([todayElements, ownPictureEffect]);
+const light = z.strictObject({
+  ...instance,
+  kind: z.literal("light"),
+  tint: Color,
+  reach: z.number().positive(),
+  height: z.number().positive(),
+});
+
+export const Element = z.union([todayElements, ownPictureEffect, light]);
 export type Element = z.infer<typeof Element>;
 
 export const Hierarchy = z
@@ -194,7 +203,7 @@ export const Hierarchy = z
         } else if (child.kind === "glow") {
           glows++;
           if (!("variantId" in child)) plainGlows++;
-        } else {
+        } else if (child.kind !== "light") {
           return false;
         }
       }
@@ -214,6 +223,25 @@ export const Hierarchy = z
     for (const e of elements) {
       if (e.kind === "prop") {
         for (const childId of e.children) propChildren.add(childId);
+      }
+    }
+    const lights = elements.filter((e) => e.kind === "light");
+    if (lights.length > 1) {
+      ctx.addIssue({
+        code: "custom",
+        message: `Expected one light at most: ${lights.map((l) => l.id).join(", ")}`,
+      });
+    }
+    for (const e of elements) {
+      if (
+        e.kind === "prop" &&
+        e.lit &&
+        lights.some((l) => e.children.includes(l.id))
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          message: `Lit prop ${e.id} cannot carry a light`,
+        });
       }
     }
     const castableKinds = new Set([
@@ -256,15 +284,33 @@ const layoutBase = z.strictObject({
 const safeAreaFits = (layout: z.infer<typeof layoutBase>) =>
   contains(layout.size, layout.safeArea);
 
-export const Layout = layoutBase.refine(
-  safeAreaFits,
-  "Safe area exceeds layout",
-);
+const ground = z
+  .strictObject({
+    top: z.number().min(0),
+    depth: z.number().min(0.1).max(1),
+  })
+  .optional();
+const groundFits = (layout: {
+  size: Dimensions;
+  ground?: z.infer<typeof ground>;
+}) => layout.ground === undefined || layout.ground.top <= layout.size.height;
+
+export const Layout = layoutBase
+  .extend({ ground })
+  .refine(safeAreaFits, "Safe area exceeds layout")
+  .refine(groundFits, {
+    path: ["ground", "top"],
+    message: "Ground top exceeds layout height",
+  });
 export type Layout = z.infer<typeof Layout>;
 
 export const PortraitLayout = layoutBase
-  .extend({ pictures: Pictures.optional() })
-  .refine(safeAreaFits, "Safe area exceeds layout");
+  .extend({ pictures: Pictures.optional(), ground })
+  .refine(safeAreaFits, "Safe area exceeds layout")
+  .refine(groundFits, {
+    path: ["ground", "top"],
+    message: "Ground top exceeds layout height",
+  });
 export type PortraitLayout = z.infer<typeof PortraitLayout>;
 
 export const SceneSymbol = z.strictObject({
@@ -291,6 +337,16 @@ export const Look = z.strictObject({
         shadowVariantId: Id.optional(),
         tint: Color.optional(),
       }),
+    )
+    .optional(),
+  light: z
+    .strictObject({
+      strength: z.number().min(0).max(1).optional(),
+      tint: Color.optional(),
+    })
+    .refine(
+      (l) => l.strength !== undefined || l.tint !== undefined,
+      "Expected light strength or tint",
     )
     .optional(),
 });
@@ -479,6 +535,12 @@ export const BuiltScene = SceneIdentity.extend({
             continue;
           }
           lookIds.add(look.id);
+          if (
+            look.light &&
+            !hierarchy.elements.some((e) => e.kind === "light")
+          ) {
+            fail(`Look ${look.id} needs a scene light`);
+          }
           checkPictures(look.pictures, `Look ${look.id} picture`);
           checkPictures(
             look.portraitPictures,

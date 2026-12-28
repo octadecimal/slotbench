@@ -20,6 +20,7 @@ import { compareRevision, editScene, openScene, restore, RevisionConflict, valid
 import { restorable, restoreScene, sameJson } from '../../../libs/scenaria/revisions/changes.ts';
 import { SceneConflict, type Edit } from '../../../libs/scenaria/scene/index.ts';
 import { approval as legacyApproval, layerScene } from '../../../libs/scenaria/testing/index.ts';
+import { syntheticScene } from '../tools/scene-light/synthetic.ts';
 import { backupPoint, restorePoint, validateInventory, type PrivateStore } from '../hosted/recovery.ts';
 
 function wholeGameFixture(): BuiltScene {
@@ -45,7 +46,7 @@ function memoryStore(): PrivateStore {
   };
 }
 
-async function seedWholeGameDb(t: TestContext) {
+async function seedWholeGameDb(t: TestContext, scene = wholeGameFixture()) {
   const dir = mkdtempSync(join(tmpdir(), 'whole-game-storage-'));
   const db = openDatabase(join(dir, 'scenaria.sqlite'));
   db.migrate(projectMigrations);
@@ -57,10 +58,9 @@ async function seedWholeGameDb(t: TestContext) {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  const scene = wholeGameFixture();
   scene.projectId = projectId;
   scene.sceneId = sceneId;
-  scene.animation = { ...scene.animation!, pictures: ['does-not-exist-in-art'] };
+  if (scene.animation) scene.animation = { ...scene.animation, pictures: ['does-not-exist-in-art'] };
 
   const store = artworkStore(db, join(dir, 'art'));
   const seenFiles = new Set<string>();
@@ -418,6 +418,18 @@ void test('Row 4: schema field coverage — every field of BuiltScene is driven 
     'looks[].symbols[].tint': { kind: 'restored', mutate: t => { t.looks![0]!.symbols![1]!.tint = '#112233'; } },
 
     animation: { kind: 'kept-animation', mutate: t => { delete t.animation; } },
+    'hierarchy.elements[].lit': { kind: 'covered-by-parent' },
+    'hierarchy.elements[].reach': { kind: 'covered-by-parent' },
+    'hierarchy.elements[].height': { kind: 'covered-by-parent' },
+    'layouts.landscape.ground': { kind: 'covered-by-parent' },
+    'layouts.landscape.ground.top': { kind: 'covered-by-parent' },
+    'layouts.landscape.ground.depth': { kind: 'covered-by-parent' },
+    'layouts.portrait.ground': { kind: 'covered-by-parent' },
+    'layouts.portrait.ground.top': { kind: 'covered-by-parent' },
+    'layouts.portrait.ground.depth': { kind: 'covered-by-parent' },
+    'looks[].light': { kind: 'covered-by-parent' },
+    'looks[].light.strength': { kind: 'covered-by-parent' },
+    'looks[].light.tint': { kind: 'covered-by-parent' },
     'animation.motion': { kind: 'kept-animation', mutate: t => { t.animation!.motion = 'c'.repeat(64); } },
     'animation.pictures': { kind: 'kept-animation', mutate: t => { t.animation!.pictures.push('p2'); } },
     'animation.fitted': { kind: 'kept-animation', mutate: t => { t.animation!.fitted = []; } },
@@ -870,4 +882,80 @@ void test('restore refuses orphan portrait pictures and removes them before drop
   assert.deepEqual(restored.scene, { ...target, revisionId: restored.scene.revisionId });
   assert.ok(restored.changes.findIndex(c => c.edit.type === 'RemoveLook')
     < restored.changes.findIndex(c => c.edit.type === 'RemovePortraitLayout'));
+});
+
+void test('scene light survives move, restore, prop removal and undo, backup and recovery', async t => {
+  const { db, dir, scope, initial } = await seedWholeGameDb(t, syntheticScene());
+  const run = (commandId: string, expectedRevision: string, target: string, edit: Edit, wholeGame = true) =>
+    db.write(tx => editScene(tx, scope, { commandId, expectedRevision, target, edit }, { actor: 'artist' }, { wholeGame }));
+  const move: Edit = { type: 'MoveElement', position: { x: 11, y: 18 } };
+  assert.throws(() => run('off', initial.revisionId, 'lamp', move, false), /wholeGame.*light/);
+  assert.throws(() => run('carrier-off', initial.revisionId, 'piece-3', move, false), /wholeGame.*light/);
+  const layout = { ...initial.layouts.portrait!, ground: { top: 0, depth: 0.5 } };
+  assert.throws(() => run('new-ground', initial.revisionId, 'plate', { type: 'SetPortraitLayout', layout }), /ground/);
+  const moved = run('move-light', initial.revisionId, 'lamp', move).scene;
+  const original = db.write(tx => restore(tx, scope, {
+    commandId: 'restore-light', expectedRevision: moved.revisionId, revisionId: initial.revisionId,
+  }, { wholeGame: true })).scene;
+  assert.deepEqual(original, { ...initial, revisionId: original.revisionId });
+
+  const removed = run('remove-carrier', original.revisionId, 'piece-3', { type: 'SetProp', nodes: null });
+  assert.ok(!removed.scene.hierarchy.elements.some(e => e.kind === 'light'));
+  assert.equal(removed.scene.looks![0]!.light, undefined);
+  assert.ok(removed.inverse);
+  const restored = db.write(tx => editScene(tx, scope, {
+    ...removed.inverse!, commandId: 'undo-remove-carrier', expectedRevision: removed.scene.revisionId,
+  }, { actor: 'artist' }, { wholeGame: true })).scene;
+  assert.deepEqual(restored.looks, initial.looks);
+  assert.deepEqual(restored.hierarchy.elements.find(e => e.kind === 'light'), initial.hierarchy.elements.find(e => e.kind === 'light'));
+  assert.deepEqual(restored.layouts.landscape.placements.lamp, initial.layouts.landscape.placements.lamp);
+  const remote = memoryStore();
+  const point = await backupPoint(dir, remote);
+  const recovered = mkdtempSync(join(tmpdir(), 'light-recovered-'));
+  t.after(() => rmSync(recovered, { recursive: true, force: true }));
+  await restorePoint(point, recovered, remote);
+  const recoveredDb = openDatabase(join(recovered, 'scenaria.sqlite'));
+  try {
+    assert.deepEqual(recoveredDb.read(tx => openScene(tx, scope)).scene, restored);
+  } finally {
+    recoveredDb.close();
+  }
+});
+
+void test('restores of changed light fields are refused by name with wholeGame on and off', async t => {
+  const { db, scope, project, initial } = await seedWholeGameDb(t, syntheticScene());
+  const cases: { field: string; change: (scene: BuiltScene) => void }[] = [
+    { field: 'reach', change: s => { s.hierarchy.elements.find(e => e.kind === 'light')!.reach++; } },
+    { field: 'height', change: s => { s.hierarchy.elements.find(e => e.kind === 'light')!.height++; } },
+    { field: 'lit', change: s => {
+      const prop = s.hierarchy.elements.find(e => e.kind === 'prop' && e.lit)!;
+      if (prop.kind === 'prop') delete prop.lit;
+    } },
+    { field: 'ground', change: s => { s.layouts.landscape.ground!.top++; } },
+    { field: 'ground', change: s => { s.layouts.portrait!.ground!.depth = 0.6; } },
+    { field: 'light in look', change: s => { s.looks![0]!.light = { strength: 0 }; } },
+  ];
+  db.write(tx => {
+    for (const [i, { change }] of cases.entries()) {
+      const doc = structuredClone(initial);
+      doc.revisionId = 'changed-' + i;
+      change(doc);
+      tx.run('INSERT INTO scene_revisions(scene, id, document) VALUES (?, ?, ?)',
+        project.sceneId, doc.revisionId, JSON.stringify(BuiltScene.parse(doc)));
+    }
+    tx.run('INSERT INTO scene_revisions(scene, id, document) VALUES (?, ?, ?)',
+      project.sceneId, 'head', JSON.stringify({ ...initial, revisionId: 'head' }));
+  });
+  const before = dbState(db, project.projectId, project.sceneId);
+  for (const [i, { field }] of cases.entries()) {
+    for (const wholeGame of [true, false]) {
+      assert.throws(() => db.write(tx => restore(tx, scope, {
+        commandId: 'restore-' + i, expectedRevision: 'head', revisionId: 'changed-' + i,
+      }, { wholeGame })), new RegExp(field));
+      assertUnchanged(db, project.projectId, project.sceneId, before, field);
+    }
+  }
+  assert.throws(() => db.write(tx => restore(tx, scope, {
+    commandId: 'restore-matching-off', expectedRevision: 'head', revisionId: initial.revisionId,
+  })), /wholeGame is disabled/);
 });

@@ -64,9 +64,9 @@ export function shownSplit(scene: BuiltScene, without: { [Name in AddedName]?: u
   const { maskId } = scene.grid;
   const variant = (layer: Bound) => scene.variants.find(v => v.id === layer.variantId)!;
   if (!maskId || !rest.group || !background || !foreground
-    || scene.layouts.portrait !== undefined || Boolean(scene.looks?.length)
+    || scene.layouts.landscape.ground !== undefined || scene.layouts.portrait !== undefined || Boolean(scene.looks?.length)
     || scene.hierarchy.elements.some(e =>
-      e.kind === 'prop' || e.kind === 'overlay' || ((e.kind === 'shadow' || e.kind === 'glow') && 'variantId' in e))) {
+      e.kind === 'light' || e.kind === 'prop' || e.kind === 'overlay' || ((e.kind === 'shadow' || e.kind === 'glow') && 'variantId' in e))) {
     return;
   }
   const optional = (name: AddedName) => {

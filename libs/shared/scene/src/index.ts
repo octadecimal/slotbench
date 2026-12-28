@@ -7,6 +7,7 @@ export {
   gridCells,
   gridSprites,
   pixelAt,
+  prepareSceneDrawing,
   propPivot,
   reelLength,
   ReelMaskError,
@@ -52,4 +53,9 @@ export {
   UnbuiltScene,
   VariantRef,
 } from "./scene.js";
+export {
+  lightEffectPixels,
+  lightEffectSource,
+  prepareLightPictures,
+} from "./light.js";
 export { provisionalSymbols, symbolImage, symbolSize } from "./symbols.js";

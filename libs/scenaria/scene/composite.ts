@@ -1,3 +1,4 @@
+import { lightEffectPixels } from '@slotbench/scene';
 import { Dimensions } from '../contracts/index.ts';
 import { clipCoverage, pixelAt, transformPoint, type Clip, type Matrix, type Sprite } from './drawing.ts';
 import { symbolImage } from './symbols.ts';
@@ -134,7 +135,8 @@ export function composite(size: Dimensions, sprites: readonly Sprite[], images: 
   }
   for (const sprite of sprites) {
     const { imageId, transform: m, size: source } = sprite;
-    const pixels = sprite.kind === 'reels' && !sprite.stored ? getProvisional(imageId) : images.get(imageId);
+    const pixels = sprite.kind === 'reels' && !sprite.stored ? getProvisional(imageId)
+      : sprite.kind === 'lightEffect' ? lightEffectPixels(sprite, images) : images.get(imageId);
     if (!pixels || pixels.length !== source.width * source.height * 4) {
       throw new RangeError('Missing or incorrectly sized RGBA image ' + imageId);
     }
@@ -206,7 +208,9 @@ export function composite(size: Dimensions, sprites: readonly Sprite[], images: 
         if (!alpha) continue;
         const dst = (y * width + x) * 4;
         for (let i = 0; i < 3; i++) {
-          target[dst + i] = s0[i]! * tint[i]! * cov + target[dst + i]! * (1 - alpha);
+          const src = s0[i]! * tint[i]! * cov;
+          const dest = target[dst + i]!;
+          target[dst + i] = src + dest * (1 - (sprite.blend === 'screen' ? src / 255 : alpha));
         }
         target[dst + 3] = alpha + target[dst + 3]! * (1 - alpha);
       }

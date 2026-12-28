@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Color, Element, Id, Placement, VariantRef, type BuiltScene, type Look } from '../contracts/index.ts';
+import { Color, Element, Id, Placement, VariantRef, type BuiltScene, Look } from '../contracts/index.ts';
 import { SceneConflict } from './conflict.ts';
 
 const PictureLook = z.strictObject({
@@ -22,7 +22,7 @@ const PropNode = z.strictObject({
   landscape: Placement,
   portrait: Placement.optional(),
   portraitPicture: Id.optional(),
-  looks: z.array(PictureLook.extend({ tint: Color.optional() })).optional(),
+  looks: z.array(PictureLook.extend({ tint: Color.optional(), light: Look.shape.light })).optional(),
 });
 type PropNode = z.infer<typeof PropNode>;
 
@@ -199,11 +199,13 @@ export function snapshotNodes(scene: BuiltScene, ids: string[]): PropNode[] {
       const picture = pictureEntry(look, 'pictures', member);
       const upright = pictureEntry(look, 'portraitPictures', member);
       const tint = pictureEntry(look, 'tints', member);
-      return picture === undefined && upright === undefined && tint === undefined ? [] : [{
+      const light = element.kind === 'light' ? look.light : undefined;
+      return picture === undefined && upright === undefined && tint === undefined && light === undefined ? [] : [{
         lookId: look.id,
         ...(picture !== undefined && { picture }),
         ...(upright !== undefined && { portraitPicture: upright }),
         ...(tint !== undefined && { tint }),
+        ...(light !== undefined && { light }),
       }];
     }).sort((a, b) => a.lookId.localeCompare(b.lookId));
     return {
@@ -229,6 +231,9 @@ export function writeProp(scene: BuiltScene, id: string, edit: SetProp, guarded:
         throw new SceneConflict('A prop cannot remove artwork of another piece');
       }
       scene.variants = scene.variants.filter(v => !drop.has(v.id));
+    }
+    if (scene.hierarchy.elements.some(e => e.kind === 'light' && ids.has(e.id))) {
+      for (const look of scene.looks ?? []) delete look.light;
     }
     removeNodes(scene, ids);
     return;
@@ -262,6 +267,10 @@ export function writeProp(scene: BuiltScene, id: string, edit: SetProp, guarded:
     for (const entry of looks ?? []) {
       const look = writeLookPictures(scene, key, entry);
       writeEntry(look, 'tints', key, entry.tint);
+      if (entry.light) {
+        if (element.kind !== 'light') throw new SceneConflict('Look light must belong to a light: ' + key);
+        look.light = entry.light;
+      }
     }
   }
   for (const { element, parent, index } of edit.nodes) {

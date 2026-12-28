@@ -264,6 +264,30 @@ function stagePieces(from: BuiltScene, target: BuiltScene) {
   return { scene: current, changes };
 }
 
+export function checkLightRestore(from: BuiltScene, target: BuiltScene, equal: (a: unknown, b: unknown) => boolean) {
+  if (!equal(from.layouts.landscape.ground, target.layouts.landscape.ground)
+    || !equal(from.layouts.portrait?.ground, target.layouts.portrait?.ground)) {
+    throw new SceneConflict('Cannot restore different ground');
+  }
+  const oldElements = new Map(from.hierarchy.elements.map(e => [e.id, e]));
+  const newElements = new Map(target.hierarchy.elements.map(e => [e.id, e]));
+  for (const id of new Set([...oldElements.keys(), ...newElements.keys()])) {
+    const old = oldElements.get(id);
+    const next = newElements.get(id);
+    const dimensions = (e: typeof old) => e?.kind === 'light' ? [e.reach, e.height] : undefined;
+    const lit = (e: typeof old) => e?.kind === 'prop' && e.lit === true;
+    if (!equal(dimensions(old), dimensions(next))) {
+      throw new SceneConflict(`Cannot restore different reach or height on light ${id}`);
+    }
+    if (lit(old) !== lit(next)) throw new SceneConflict(`Cannot restore different lit setting on ${id}`);
+  }
+  const oldLooks = new Map((from.looks ?? []).map(l => [l.id, l.light]));
+  const newLooks = new Map((target.looks ?? []).map(l => [l.id, l.light]));
+  for (const id of new Set([...oldLooks.keys(), ...newLooks.keys()])) {
+    if (!equal(oldLooks.get(id), newLooks.get(id))) throw new SceneConflict(`Cannot restore different light in look ${id}`);
+  }
+}
+
 // Comparison and restore preserve the artist's current locks. Only an
 // explicit SetLock command can change them. applyEdit checks each edit.
 export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: unknown, b: unknown) => boolean,
@@ -274,6 +298,7 @@ export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: 
   if (!target.layouts.portrait && target.looks?.some(l => Object.keys(l.portraitPictures ?? {}).length)) {
     throw new SceneConflict('Look pictures need a portrait layout');
   }
+  checkLightRestore(from, target, equal);
   const swap = splitChange(from, target);
   const base = swap?.scene ?? from;
   const staged = allowPieceEdits ? stagePieces(base, target) : { scene: base, changes: [] };

@@ -231,3 +231,16 @@ scene format and Slices 4 to 8, 8a and 13 of the whole-game plan (or a later one
 - the hosted worker, which runs from its own copy that no deployment replaces
   (updating it is a server step that requires the owner's approval);
 - each local Scenaria installation and its worker.
+
+A stored scene with a scene light, a prop marked lit, or a ground setting
+requires both shared scene format Slice 9 and Scenaria whole-game Slice 6a
+on the hosted app, the separately installed worker, and every local app and
+worker that reads it. This is also the rollback floor for backups containing
+those records. Use the measurement page before clearing the phone check in
+Slice 6a. From the repository root, run
+the following and open <http://127.0.0.1:4319/>. The server uses synthetic pictures.
+
+```sh
+corepack pnpm --filter scenaria exec vite build tools/scene-light --outDir ../../dist/scene-light
+corepack pnpm --filter scenaria exec vite preview tools/scene-light --outDir ../../dist/scene-light --host 127.0.0.1 --port 4319 --strictPort
+```
