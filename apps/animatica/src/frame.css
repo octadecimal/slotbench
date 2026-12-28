@@ -89,6 +89,21 @@ body {
   white-space: nowrap;
 }
 
+.name-tip {
+  position: fixed;
+  z-index: 30;
+  max-width: calc(100vw - 16px);
+  padding: 5px 8px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-control);
+  background: var(--color-raised);
+  color: var(--color-foreground);
+  box-shadow: 0 8px 24px var(--color-shadow);
+  font: 550 12px/16px var(--font-sans);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
 .spacer {
   flex: 1 1 0;
   min-width: 0;

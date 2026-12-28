@@ -2,6 +2,7 @@ import { Button, IconButton } from "@slotbench/ui/button";
 import { Chip } from "@slotbench/ui/chip";
 import { useState } from "react";
 import mark from "./brand/mark-small.svg";
+import { TruncatedName } from "./truncated-name.tsx";
 import { views } from "./views.ts";
 import type { ViewRegion, ViewRegistry } from "./views.ts";
 
@@ -36,9 +37,7 @@ function TopBar({ registry }: { readonly registry: ViewRegistry }) {
       <span className="crumb" aria-hidden="true">
         /
       </span>
-      <h1 className="game-name" title={name}>
-        {name}
-      </h1>
+      <TruncatedName as="h1" className="game-name" name={name} />
       <Chip className="saved">Saved</Chip>
       <span className="spacer" />
       <span
@@ -47,7 +46,7 @@ function TopBar({ registry }: { readonly registry: ViewRegistry }) {
       >
         <span className="scene-dot" aria-hidden="true" />
         <span>Scene</span>
-        <b title={name}>{name}</b>
+        <TruncatedName as="b" name={name} />
         <span className="revision">rev {revision.toString()}</span>
       </span>
       <span className="spacer" />

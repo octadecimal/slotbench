@@ -172,20 +172,24 @@ test("breakpoints, fonts, titles, touch-action, rail scroll, time strip, header 
     }
   }
 
+  // When "Honey Hollow" fits at 1440px, names are not focusable and show no tip.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(page.locator(".game-name")).not.toHaveAttribute("tabindex", "0");
+  await expect(page.locator(".scene-chip b")).not.toHaveAttribute(
+    "tabindex",
+    "0",
+  );
+  await page.locator(".game-name").hover();
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
+
   // Header controls stay inside the viewport for both "Honey Hollow" and a 60-char name.
   const longName = "A".repeat(60);
   for (const name of ["Honey Hollow", longName]) {
     await page.evaluate((nextName) => {
       const h1 = document.querySelector(".game-name");
       const sceneName = document.querySelector(".scene-chip b");
-      if (h1) {
-        h1.textContent = nextName;
-        h1.setAttribute("title", nextName);
-      }
-      if (sceneName) {
-        sceneName.textContent = nextName;
-        sceneName.setAttribute("title", nextName);
-      }
+      if (h1) h1.textContent = nextName;
+      if (sceneName) sceneName.textContent = nextName;
     }, name);
 
     for (const [width, height] of [
@@ -219,6 +223,37 @@ test("breakpoints, fonts, titles, touch-action, rail scroll, time strip, header 
       }
     }
   }
+
+  // When the 60-char name is cut at 761px, it is reachable by Tab, shows full tip on focus and hover, and stays inside on resize.
+  await page.setViewportSize({ width: 761, height: 768 });
+  const gameName = page.locator(".game-name");
+  await expect(gameName).toHaveAttribute("tabindex", "0");
+  await page.keyboard.press("Tab");
+  await expect(gameName).toBeFocused();
+  const tip = page.getByRole("tooltip");
+  await expect(tip).toBeVisible();
+  await expect(tip).toHaveText(longName);
+  const tipBox761 = await tip.boundingBox();
+  expect(tipBox761).not.toBeNull();
+  expect(tipBox761?.x ?? -1).toBeGreaterThanOrEqual(0);
+  expect((tipBox761?.x ?? 0) + (tipBox761?.width ?? 0)).toBeLessThanOrEqual(
+    761,
+  );
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(tip).toBeVisible();
+  const tipBox390 = await tip.boundingBox();
+  expect(tipBox390).not.toBeNull();
+  expect(tipBox390?.x ?? -1).toBeGreaterThanOrEqual(0);
+  expect((tipBox390?.x ?? 0) + (tipBox390?.width ?? 0)).toBeLessThanOrEqual(
+    390,
+  );
+
+  await page.keyboard.press("Escape");
+  await expect(tip).toHaveCount(0);
+  await gameName.hover();
+  await expect(tip).toBeVisible();
+  await expect(tip).toHaveText(longName);
 
   // Rail scroll: heading stays fixed while list scrolls.
   await page.setViewportSize({ width: 1024, height: 768 });
