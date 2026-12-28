@@ -22,6 +22,8 @@ import {
   transformPoint,
 } from "@slotbench/scene";
 import { UstarReader } from "@emotiona/consumer";
+import { mustPass } from "mechanaria-engine-core/contract";
+import { checkGame } from "mechanaria-engine-core/document";
 import { gameCheck } from "mechanaria-engine-core/game-check";
 import sharp from "sharp";
 import { expect, it, vi } from "vitest";
@@ -320,6 +322,54 @@ it("refuses graph errors and a grid missing one of the six symbols", async () =>
       "The losing grid must show all six symbols.",
     );
     expect(await readdir(root)).not.toContain("game");
+  } finally {
+    vi.mocked(readFile).mockReset();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("checks the staged game with the client before replacing the old folder", async () => {
+  const root = await mkdtemp(join(tmpdir(), "client-refusal-"));
+  const actual = await vi.importActual<typeof FsPromises>("node:fs/promises");
+  try {
+    const list = await pictures(root);
+    await writeFile(join(root, "pictures.json"), JSON.stringify(list));
+    const target = join(root, "game");
+    await makeGame(root, target);
+    const snapshot = async () =>
+      Promise.all(
+        (await filesIn(target)).map(async (file) => [
+          file,
+          await readFile(join(target, file)),
+        ]),
+      );
+    const before = await snapshot();
+    vi.mocked(readFile).mockImplementation(
+      async (...args: Parameters<typeof readFile>) => {
+        const data = await actual.readFile(...args);
+        if (
+          !Buffer.isBuffer(data) ||
+          typeof args[0] !== "string" ||
+          !args[0].endsWith(join("next", "game.json"))
+        )
+          return data;
+        const staged = mustPass(
+          "Staged game",
+          checkGame(JSON.parse(data.toString())),
+        );
+        expect(
+          Reflect.deleteProperty(staged.frontend.orchestrations, "drawn"),
+        ).toBe(true);
+        return Buffer.from(JSON.stringify(staged));
+      },
+    );
+    await expect(makeGame(root, target)).rejects.toThrow(
+      /game\.json frontend\/orchestrations:.*drawn/,
+    );
+    expect(await snapshot()).toEqual(before);
+    expect(
+      (await readdir(root)).filter((name) => name.startsWith(".make-game-")),
+    ).toEqual([]);
   } finally {
     vi.mocked(readFile).mockReset();
     await rm(root, { recursive: true, force: true });

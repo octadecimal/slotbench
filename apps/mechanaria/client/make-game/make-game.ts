@@ -4,6 +4,7 @@ import {
   mkdir,
   readFile,
   realpath,
+  rm,
   writeFile,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -17,25 +18,13 @@ import {
   type VariantRef,
 } from "@slotbench/scene";
 import { mustPass } from "mechanaria-engine-core/contract";
-import { checkGame } from "mechanaria-engine-core/document";
-import { engineFields } from "mechanaria-engine-core/engine";
-import { gameCheck } from "mechanaria-engine-core/game-check";
-import { checkMathFacts } from "mechanaria-engine-core/math";
-import { clock } from "mechanaria-engine-core/systems/clock";
-import {
-  assets,
-  assetManifestSchema,
-} from "mechanaria-engine-core/systems/frontend/assets";
-import { audio } from "mechanaria-engine-core/systems/frontend/audio";
-import { input as inputSystem } from "mechanaria-engine-core/systems/frontend/input";
-import { network } from "mechanaria-engine-core/systems/frontend/network";
-import { stage } from "mechanaria-engine-core/systems/frontend/stage";
+import { assetManifestSchema } from "mechanaria-engine-core/systems/frontend/assets";
 import { checkRecordedRound } from "mechanaria-engine-core/wire";
-import { readScene } from "mechanaria-engine-frontend/scene";
+import { readGameFolder } from "mechanaria-game-folder";
 import pocketGame from "mechanaria-pocket-lines/game.json" with { type: "json" };
 import { format } from "prettier";
 import sharp from "sharp";
-import { registry } from "../src/registry.ts";
+import { checkFrontend } from "../src/check-frontend.ts";
 import { checkPicturesFolder } from "./check-pictures.ts";
 import {
   symbolIds,
@@ -982,26 +971,6 @@ async function writeGame(
       },
     },
   };
-  const checked = gameCheck({
-    game: mustPass("Made game", checkGame(game)),
-    side: "frontend",
-    world: {
-      libraries: registry,
-      systems: [stage, assets, audio, inputSystem, network, clock].map(
-        ({ descriptor }) => descriptor,
-      ),
-      engineFields,
-    },
-    math: mustPass(
-      "Sample Six math",
-      checkMathFacts(await readJson(join(sample, "math/facts.json"))),
-    ),
-    scenes: { [sceneId]: readScene(scene) },
-  });
-  if (checked.errors.length)
-    throw new Error(
-      checked.errors.map(({ at, message }) => `${at}: ${message}`).join("\n"),
-    );
   const manifest = {
     images,
     sounds: {
@@ -1013,8 +982,14 @@ async function writeGame(
   await writeJson(join(folder, "scene/scene.json"), scene);
   await writeJson(join(folder, "game.json"), game);
   await writeJson(join(folder, "assets/manifest.json"), manifest);
-  if (!inSample)
-    await cp(join(sample, "math"), join(folder, "math"), { recursive: true });
+  const stagedMath = join(folder, "math");
+  await cp(join(sample, "math"), stagedMath, { recursive: true });
+  const { errors } = checkFrontend(await readGameFolder(folder));
+  if (errors.length)
+    throw new Error(
+      errors.map(({ at, message }) => `game.json ${at}: ${message}`).join("\n"),
+    );
+  if (inSample) await rm(stagedMath, { recursive: true });
   await writeJson(join(folder, "made.json"), {
     files: [...(await filesIn(folder)), "made.json"].sort(),
   });
