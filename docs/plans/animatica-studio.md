@@ -21,7 +21,7 @@ Two things in the study did not work for its first user. The owner could not fin
 
 ## Decisions
 
-The foundation plan's 23 decisions hold here. This plan calls them "foundation Decision 7" and so on.
+The foundation plan's 24 decisions hold here. This plan calls them "foundation Decision 7" and so on.
 
 1. The planner and every builder must have the approved mockups, know about them, and know that they follow them. *"Just want to make sure it's imperative that the planner and future builder have access to our mockups. And know abotu them and that they know they should follow them. We've had issues with this in the past."* (user, Dec 26, 2026)
 2. A large mockup file does not have to be in the repository, but it must be on the machine where the work happens, and be named by its path. *"I don't mind if it doesn't get committed to the plan if it's very high in filesize, but I want to make sure they are available and referenced locally when planning + building"* (user, Dec 26, 2026)

@@ -42,7 +42,7 @@ Only the first two rows compare like with like. The Spine character in the trial
 
 ## Decisions
 
-All were made by the owner on Dec 26, 2026. The editor's plan calls them "foundation Decision 7" and so on.
+All but the last were made by the owner on Dec 26, 2026. The editor's plan calls them "foundation Decision 7" and so on.
 
 1. Animatica makes animations itself, and its own document is the source of truth. Importing from Spine is only a possible later path. *"I still anticipate Animatica being the source of truth, so if spine compatiblity ends up itnroducing too much complexity, I'd rather throw it out."* *"I don't want to shape my workflow around spine. I want us to shape our workflow around what makes most sense for us."*
 2. Four kinds of subject are first-class: reel symbols, characters and props, celebrations and effects, and background life. *"All of the above. All are equally important, and I want to shape our workflow, foundation, and tooling around those."*
@@ -73,6 +73,10 @@ The owner then approved the mockup study's fourth revision and the open recommen
 The owner added this at the end of the discussion:
 
 23. The local video model and the part finder are part of the app, and their files stay on Desktop. *"I assume we'll continue to use the video model and part finder as part of the app, so of course keep those."*
+
+The owner added this on Dec 28, 2026:
+
+24. Characters are taken apart, and what was hidden is painted in behind. *"Do you think it's time to start exploring more complex symbol and character animation? Especially for the latter, extracting body parts and painting behind, just like we do with backgrounds. And then start looking at more complex animations?"* This is read as adding to Decision 5 and not replacing it: a symbol or prop still bends as one picture until a motion needs more.
 
 The answer *"All are approved"* is read here as also covering five more recommendations. This reading is an inference, and the owner can correct it before approving the plan:
 
@@ -137,6 +141,31 @@ Scenaria's local app now builds a scene from its concept as [three layers](conce
 
 A character painted into a layer is therefore not an element of its own. [For the owner to settle](#for-the-owner-to-settle) has the question that this raises.
 
+### Characters in parts
+
+*Added on Dec 28, 2026.* The owner asked for it (Decision 24), and a second trial that day showed a way that works on two characters of three. Its [frozen record](#evidence) has every step.
+
+The older trial cut a finished picture, and asked the part finder for each limb by name. That failed: limbs were missing, doubled or swapped. The new way starts one step earlier:
+
+1. **A picture made for cutting.** One edit changes only the pose: standing straight, the arms held away from the body.
+2. **The arms by shape.** They are what sticks out of the outline, to the left and to the right. Nothing is named, so nothing can be swapped. The joint is the middle of where the arm meets the body. Only the head is found by name.
+3. **What was hidden is painted.** One edit removes the head and paints the empty collar. A number shows without a person's help whether that edit left the body in place. Another edit keeps only the head and paints its chin and neck. It draws the head in another size and place, so a rule puts it back. No number checks that edit.
+4. **The arm reaches a little into the body.** Its inner end is copied from the picture, only as tall as the sleeve where it joins. The body needs no extra piece there, because the joint is soft.
+
+[The frog in parts](evidence/animatica-foundation/character-frog-parts.webp), its [first movements](evidence/animatica-foundation/character-frog-moving.webp), and [both characters turned](evidence/animatica-foundation/character-soft-joint.webp), each with a hard joint above and a soft one below. It took two and a half to four minutes on the graphics card for each. [The parrot failed](evidence/animatica-foundation/character-parrot-fails.webp): its wings are as wide as its body where they join, and an edit moved the body.
+
+The motion library needs three things for this:
+
+- **A soft joint.** The inner end of an arm stays with the body, and goes over to the arm's own bone along the sleeve. The body itself does not bend. With a hard joint, a stub stands out at the shoulder.
+- **A stance.** The pictures show the arms held out, but at rest the character lets them hang. So a rig can hold the turn of each bone at rest. Clips are counted from there. Parts, joints and meshes stay in the pixels of the picture made for cutting, and an offset and a scale place that picture on the element's own. It may be wider than the element's picture. The parts are still bent from the picture they were cut from, which keeps the bends small.
+- **Another picture of the same part,** for what a turn cannot show, such as closed eyes. A lid drawn over the eyes looked wrong on both characters. A second picture of the head looked right.
+
+At rest, a rig still equals the scene's own drawing. For a rig with a stance, that works the other way round: the element's picture is drawn from the parts at rest and stored in the scene. So a reader that knows nothing about animation shows the same character. Its shadow and glow have [pictures of their own](shared-scene-format.md#pieces-shadows-and-glows), and follow the movement of the whole piece.
+
+These fields are optional. No game has a motion document yet, so the format's version stays 1.
+
+What this way does not do yet: legs and hands that move alone, a tail as its own part, a prop in a hand, and birds. Asking in words for arms halfway down gave level arms again. The light of the picture made for cutting stays on a part when it turns. In a painted scene the parts also need the color of the scene's own character, or they look pasted in. [Slice 11](#slice-11-prove-parts-and-joints) measures how often it works. [Slice 11b](#slice-11b-joints-that-bend-and-a-stance) and [Slice 11c](#slice-11c-show-another-picture-of-a-part) add the three things.
+
 ### Playing any moment
 
 `momentAt(motion, clip, time, options)` is a pure function. It has no memory of earlier frames, so scrubbing backward, repeating a round and a slow phone all give the same picture. The options are the seed, the position for "where the game picks", and up to three earlier clips with their start times, to blend from. Whoever plays the clips keeps those start times. If a fourth would be needed, the oldest is dropped.
@@ -196,7 +225,7 @@ Each has a slice that measures it. None is assumed.
 | --- | --- |
 | Making a motion from words. Known moves work well enough to build on. Writing keyframes directly failed in this trial | [Slice 10](#slice-10-prove-motion-from-words). [Words to motion](#words-to-motion) says what would make us look again |
 | Saying in words what a redraw changed, which the mockup shows as a list. No model was good enough in [Slice 10](#slice-10-prove-motion-from-words) | The list is left out, and the two pictures stand alone |
-| Finding parts without help | [Slice 11](#slice-11-prove-parts-and-joints). The editor always asks for a check, whatever it finds |
+| Finding parts without help. A second trial did it for two upright characters and failed on a bird | [Slice 11](#slice-11-prove-parts-and-joints). The editor always asks for a check, whatever it finds |
 | The same named joints on two versions of one character | [Slice 11](#slice-11-prove-parts-and-joints), before the editor refits by itself |
 | Speed on real phones. The trial measured only software drawing on a PC | [Slice 14](#slice-14-measure-on-real-phones) |
 | Blending between clips, which Spine's runtime gave for free | [Slice 1](#slice-1-rigs-and-movements), drawn in Slice 4 |
@@ -220,6 +249,7 @@ None blocks merging this plan. The owner answered questions 3 and 4 on Dec 26, 2
 - **Slice 8** starts when Scenaria's open work on building from the concept is merged, because both change the provider.
 - **Slices 10 and 11** are measurements. They run on Desktop, one at a time, because they share its graphics card.
 - **Slice 7a** needs the first two slices of [the shared scene format](shared-scene-format.md).
+- **Slices 11b and 11c** follow Slice 7a, one after the other, because all three change the motion library. They do not wait for Slice 11's measurements.
 - **Slices 11a, 12 and 13** change Mechanaria. The last two follow the player and Slice 7a. They also follow the Mechanaria slices of the shared scene format, which change the same stage.
 
 ## Slices
@@ -463,18 +493,41 @@ If nothing passes for motion, the slice still merges with its result. The editor
 - **Depends on:** Slice 3a, Slice 9, Slice 10
 - **Touches:** `apps/animatica/trials/parts/**`, `docs/plans/evidence/animatica-foundation/**`
 
-**Outcome** The owner knows how much hand correction a cut needs, and when a changed picture can refit by itself. This slice ships no product code.
+**Outcome** The owner knows which kinds of character can be put into parts without a person's help, how much correction the others need, and when a changed picture can refit by itself. This slice ships no product code.
+
+**First step:** open the folder `C:\code\animatica-character-parts` and compare its checksum with the one in [Evidence](#evidence). It holds the method, its scripts, both successes and the failure. If it is missing or does not match, stop and report the path and the machine.
 
 The slice covers:
 
-- Twelve characters in four styles, nine of them new, each with two redraws. Parts and joints are first marked by hand.
-- Joints by the method that Slice 10 chose, and parts from Slice 9 with those joints as points.
-- For each: parts missed, left and right swapped, pixels on the wrong part, how many corrections it took, and how far each joint is from the hand-marked one, as a share of the character's height.
-- The same joints on two versions of one character, by name.
+- The method in [Characters in parts](#characters-in-parts), written down as fixed rules before the first measured picture. The frog, the raccoon and the parrot were used to find the rules, so they do not count. Two rules were found after the folder was frozen and belong to the method: the arm's inner end is never taller than the sleeve where it joins, and half-clear edge pixels take the color of the nearest solid pixel of the same part.
+- Twelve other characters in four styles: the trial's three and nine new ones. Eight stand upright and have arms, two are birds and two go on four legs. At least two hold a prop in one hand, and at least three have a tail.
+- The parts that must be found: head, body and both arms, or both wings. A prop in a hand moves with that arm. A tail may stay with the body. A tail or a leg as its own part is measured and reported, and does not decide whether a picture passes.
+- Two pictures made for cutting for each character, with the prompt of the second trial (`scripts/rigrun.mjs`) and not the one of Slice 9. Their seeds are fixed in advance, and nobody picks the better one.
+- Parts and joints marked by hand on each picture before the method runs on it, and the joints on each changed artwork.
+- Slice 9's way of finding parts on the same pictures, by name and with the joints of Slice 10's method as points. The better of the two is chosen for each kind of character. Both are drawn with the trial's soft joint, `play-parts/soft-joint.mjs`, whether or not Slice 11b is merged.
+- For each picture: the measurements below, how many corrections it took, how far each joint is from the marked one as a share of the character's height, and the time on the graphics card. The joints of Slice 10's method are measured beside them.
+- The same joints on the two pictures of one character, by name.
+- Changed artwork, as Scenaria makes it: for each character's finished picture, from before the pose was changed for cutting, one edit that changes a color or a detail, and one that changes the pose or the shape.
 
-The results set two rules. A picture refits by itself only within a limit at which no bad refit occurred in this set. If no such limit exists, every artwork change needs a look. The editor always asks for a check of a cut, even with perfect results.
+A picture passes when all of these hold with nothing corrected. A pixel is visible when its alpha is above 24 of 255. Two pixels differ when a color multiplied by its alpha, or the alpha, is more than 24 of 255 apart. Shares are of the character's visible pixels, not of the whole picture.
 
-**Verify** The evidence has every character's marks, results and corrections, and the proposed limit with the cases on both sides of it. The owner approves the limit.
+| Question | Passes when |
+| --- | --- |
+| Do the parts, put together, look like the picture? | Less than 2% differ |
+| Does every pixel belong to a part? | Less than 2% belong to none |
+| Are the parts right? | None of the parts that must be found is missing or swapped. No pixel of a neighbor moves with the wrong part, and nothing painted is out of place, where a person can see it |
+| Did the edit that removes the head leave the body in place? | The mean difference on the inside of the body, away from the head and the outline, is less than 5 of 255, after a shift of at most 6 pixels. `rigbuild.mjs` has the rule |
+| Is there a gap at a joint? | No hole that the character surrounds, of more than 4 pixels, in steps of 5 degrees: arms and wings from 75 degrees down to 60 up, counted from the picture made for cutting, and the head up to 20 both ways. Arms hang at 62 to 72 degrees down in the trial. An open notch at the edge is counted apart and judged by eye |
+
+The results set three rules:
+
+- **A kind of character is put into parts by itself** when at least three quarters of its pictures pass. For upright characters that is 12 of 16. Two characters are too few for a rule, so birds and animals on four legs only get a finding: what works, what fails, and what to try next.
+- **A picture refits by itself** only below a limit. The limit is on one number that needs no person: of the pixels visible in the old or the new picture, the share that is visible in only one. A refit is bad when a joint is further from its mark than 5% of the character's height, when left and right are swapped, or when a hole appears in the table's last test. Two ways to place the new joints are measured: the old ones moved with the outline's rectangle, and new ones by Slice 10's method. The limit lies below the lowest number of any bad refit among the 24 pairs of changed artwork and the 12 pairs of pictures made for cutting. If that leaves no good refit, every artwork change needs a look.
+- **The editor always asks for a check of a cut,** even with perfect results.
+
+The work on the graphics card is about two hours: 24 pictures at up to 4 minutes each, and 24 short edits. It takes turns with Scenaria's work there.
+
+**Verify** The evidence has every character's marks, pictures, results and corrections, including the failures, and the proposed limit with the cases on both sides of it. A page shows each character turning at its joints. The owner looks at it and approves the limit.
 
 ### Slice 11a: Give Pocket Lines a scene of its own
 
@@ -494,6 +547,51 @@ The slice covers:
 - The game's README, which now says that the scene lives in the shared library.
 
 **Verify** Every existing Mechanaria test passes, with no picture changed. A test edits the game's scene and shows that the fixture test does not notice. A CI routing test shows that a change to the game's scene does not deploy Scenaria.
+
+### Slice 11b: Joints that bend, and a stance
+
+- **Status:** authorized on Dec 28, 2026
+- **Merge:** on green
+- **Depends on:** Slice 3a, Slice 7a
+- **Touches:** `libs/shared/motion/**`
+
+**Outcome** A character in parts turns its arms and head without a seam, and stands naturally although its pictures were made with the arms held out.
+
+**First step:** open the folder `C:\code\animatica-character-parts` and compare its checksum with the one in [Evidence](#evidence). The slice needs `rig/frog-soft`, `rig/raccoon-soft`, `soft-joint` and `play-parts/soft-joint.mjs`. If it is missing or does not match, stop and report the path and the machine.
+
+The slice covers:
+
+- **A soft joint as a choice for each cut part** in `@slotbench/motion/build`. Only the part that turns changes: along its bone, its weight goes gradually from the parent's bone to its own, so its inner end stays with the parent. The parent part keeps its weights. Otherwise a moving arm would drag the robe. How far the change reaches comes from the width of the part at the joint and not from a number of pixels. `play-parts/soft-joint.mjs` has the trial's rule.
+- The rig records the choice, so that a refit makes the same joint again and does not mistake the part for one with two bones. Without the choice, everything is built as today.
+- **A stance in the rig,** as in [Characters in parts](#characters-in-parts): the turn of each bone at rest, and the offset and scale that place the picture made for cutting on the element's picture. In such a rig the regions, joints and mesh are in the pixels of the picture made for cutting. A region must fit into that picture, and may lie outside the element's rectangle. The movement of the whole still turns around the element's pivot. A rig without a stance stays exactly as it is.
+- The stance comes before the clip and is part of no clip. A clip with no movement, a strength of zero and a blend to rest all end in the stance.
+- A function that draws a rig at rest to plain pixels, so that whoever stores the character's picture gets it from the parts.
+- Refitting to another picture made for cutting keeps the turns by bone, and takes a new offset and scale. Refitting to a picture that already stands at rest drops the stance, or the arms would turn twice. The caller says which of the two it is.
+- `problems(scene, motion)` names a stance for a bone that the rig does not have, and a rig with a stance whose shadow or glow would have to be cut.
+
+**Verify** Tests use the frog and the raccoon at a reduced size, and the trial's fox. In steps of 5 degrees, counted from the picture made for cutting, no hole that the character surrounds appears at an arm between 75 degrees down and 60 degrees up, or at the head up to 20 degrees. The parent part does not move when only the arm or the head turns. A round trip through a refit gives the same rig, with a soft joint and with a stance. A stance is dropped when the new picture stands at rest. The player's drawing at rest and the picture from the new function agree within the [limit for two drawings](shared-scene-format.md#drawing). Pixels within one pixel of a part's edge are left out of its first number. Every existing test passes, and rigs that do not ask for a soft joint keep the same weights. The pull request has pictures of both characters, hard joint beside soft joint, at rest and at the ends of each turn.
+
+### Slice 11c: Show another picture of a part
+
+- **Status:** authorized on Dec 28, 2026
+- **Merge:** on green
+- **Depends on:** Slice 11b
+- **Touches:** `libs/shared/motion/**`
+
+**Outcome** A movement can show another picture of a part for a moment, such as a head with its eyes closed. That gives a blink, and later an open mouth.
+
+**First step:** as in Slice 11b. The slice needs `parts-head-closed.png` in `rig/frog-soft` and `rig/raccoon-soft`.
+
+The slice covers:
+
+- Named pictures of a part in the rig, beside its own. Each has the size and place of the part, and uses its mesh, weights and joints. The mesh covers the visible pixels of all of them.
+- In a movement, the times at which a part shows one of them and goes back. Like keyframes, they are shares of the clip's length, so they stay in place when the length changes. They follow the clip's loop and not its easing. The change is immediate and is not a fade.
+- The result depends on the time alone, like everything else in `momentAt`. A clip that is held at its end keeps the picture that it shows there, as it keeps its pose. Once the clip is no longer active, and at a strength of zero, the part shows its own picture. During a blend, the clip that is being blended to decides, also when that is an older one that goes on.
+- A clip that names a picture that this rig does not have leaves it out and still moves. `problems(scene, motion)` reports it.
+- The player draws it, for packed and separate pictures. A plain shadow or glow of the part keeps its own shape and place while the picture changes.
+- All pictures of a rig are packed and loaded together, so a blink never waits for a download.
+
+**Verify** Tests jump forward and backward across a change, repeat it in a loop, change the clip's length, hold it at its end, blend out of it to a newer clip and back to an older one, and play it in a sequence and with a strength of zero. A rig without that picture still moves. Browser tests of the player compare the drawn part with the right picture before, during and after a change, packed and separate, and a plain shadow and glow stay as they were. The pull request has the frog blinking while its head turns, as pictures in order, and the size that the second head adds in WebP and AVIF.
 
 ### Slice 12: Mechanaria plays animations
 
@@ -563,6 +661,8 @@ The slice covers:
 
 None of these is authorized.
 
+- **Making a character's parts as a picture job,** and ready moves for a character, such as breathe, blink, look around, gather and cheer. Slice 11 decides first which steps are good enough. Storing such a character also needs Scenaria to replace the picture of a prop whose shadow or glow has its own picture, which it refuses today. Planned after Slice 11, together with what [animatica-studio Slices 15 and 16](animatica-studio.md#slice-15-propose-a-cut) then need to change.
+
 - **Spine export.** Our rigs map onto Spine's format, and its runtime played them in the trial. Opening them in Spine's editor, its binary form, and what its license asks of an exporter are untested.
 - **Importing Spine animations** (Decision 1).
 - **Smaller pictures by quality level.** Mechanaria's asset format already reserves a place, and its publish step has no plan yet.
@@ -571,6 +671,8 @@ None of these is authorized.
 
 ## Considered and set aside
 
+- **Turning the parts' picture coordinates into the rest pose instead of a stance.** Then the player would need no new step. But in the trial's cheer an arm turns 100 degrees from its rest, and at most 62 from the picture made for cutting. The further a soft joint turns, the more it narrows.
+- **A blink as a drawn lid.** It had the wrong color on one character and covered the ears of the other.
 - **A tool that imports and binds Spine's exports.** Decision 1. Spine would shape the workflow.
 - **A full editor for bones and keyframes, or words only.** Decision 3. The first is slow to learn, and the second gives no precise control.
 - **A loose animation package beside the scene.** Decision 4. Two files could disagree about one element. The scene therefore names its motion document by checksum.
@@ -605,8 +707,9 @@ These are the materials that this plan refers to. [The stop rule](#animatica-fou
 | The trial's record | [results.md](evidence/animatica-foundation/results.md), and `C:\code\animatica-trial\results.md` on both machines | `1a2699c3890b8a43c85ff2f072e46fc620fec97483ad0896b5e1367c8fe264d6` |
 | The pictures and source cited here | [The evidence folder](evidence/animatica-foundation/README.md) | Kept by Git |
 | Everything else from the trial, 1,163 files with the record | `C:\code\animatica-trial\` on both machines, not in the repository | [How to check a folder](evidence/animatica-foundation/README.md#the-whole-trial) |
+| The second trial: characters in parts. The method, its scripts, three characters with every step, and the tool that plays and measures parts. 273 files | `C:\code\animatica-character-parts\` on both machines, not in the repository. Pictures from it are in [the evidence folder](evidence/animatica-foundation/README.md) | `07d8001e6811b4fe84b038d5433fa4bfc78de7c59e082394393069485bf0260a`, for [the whole folder](evidence/animatica-foundation/README.md#characters-in-parts) |
 | The editor's mockup | [Its list](animatica-studio.md#the-approved-mockup) | There |
 
-- **The machines are the laptop (Strix) and Desktop.** Both held identical files on Dec 26, 2026. Every path above was opened on both.
+- **The machines are the laptop (Strix) and Desktop.** Both held identical files on Dec 26, 2026, and those of the second trial on Dec 28, 2026. Every path above was opened on both.
 - **The copies are a snapshot.** Nothing synchronizes them. A slice that adds evidence commits it here. If some of it is too large, the slice's owner copies it to the same path on the other machine and records its checksum here, in the same pull request.
-- **The trial folder is read-only.** Corrections to the record go in this plan, or the checksums stop matching.
+- **Both trials' folders are read-only.** Corrections to the record go in this plan, or the checksums stop matching.
