@@ -167,6 +167,18 @@ the saved PNG checksums. It reports a stopping point if a required output is mis
 or a later model input differs. The capture records images returned by the image
 host client. An execution or transport failure can leave no image to capture.
 
+## New concepts in the local app
+
+`tools/local.ts` makes new concepts with `flux-concept/v5`, whose guide has five
+reel strips. It needs `flux1-dev-controlnet-union-pro-2.0.safetensors` in
+ComfyUI's `controlnet` folder, and Chat names the file when it is missing. Set
+`SCENARIA_GUIDED_CONCEPTS=0` for version 1. A saved concept or job keeps its own
+version.
+
+For a version 5 concept, **Step by step** is chosen first when the picture is
+split, and **One pass** warns that it may leave a side piece behind. **Split
+again** starts with the way of the split in use.
+
 ## Shared boundaries
 
 - [Contracts](../../libs/scenaria/contracts/index.ts) exports Zod values and inferred types

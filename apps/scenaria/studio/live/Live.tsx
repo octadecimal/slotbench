@@ -18,6 +18,7 @@ type Props = Access & {
   projectInfo: (action: ReactNode, includeComparisons?: boolean, scene?: BuiltScene) => ReactNode; editPlan: ReactNode;
   loadMethods: LiveSceneProps['loadMethods'];
   onNewProject?: LiveSceneProps['onNewProject'];
+  localV5: LiveSceneProps['localV5'];
   pictures: Pictures;
 };
 

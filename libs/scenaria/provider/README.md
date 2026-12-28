@@ -44,7 +44,13 @@ guidance 3.5, CFG 1 and full denoise. It remains the default concept
 workflow everywhere until comparison results authorize a default change.
 A new graph or settings change needs a new version and a trusted run.
 
-[`flux-concept/v2`](workflows.ts) is the opt-in guided concept workflow.
+[`flux-concept/v5`](workflows.ts) is what the local app gives a new concept. It
+has the model and settings of v2, a guide with five reel strips and no rows, and
+words that ask for an ornate surround. v3 and v4 were compared with it and are
+not chosen by any setting.
+
+[`flux-concept/v2`](workflows.ts) is the guided concept workflow that the hosted
+switch chooses.
 It uses the same FLUX.1 dev FP8 checkpoint together with
 `flux1-dev-controlnet-union-pro-2.0.safetensors` in `controlnet`, Canny
 edge detection (`0.1`/`0.3`), guidance 4, ControlNet strength `0.45` from

@@ -11,7 +11,12 @@ export type Splits = {
   last?: SplitMethod | undefined;
   /** The way a finished scene was split, when it is split again. It is chosen first. */
   again?: SplitMethod | undefined;
+  /** The local app made this concept with version 5 of the concept workflow. */
+  localV5?: boolean | undefined;
 };
+
+/** The way a first build starts with. */
+const firstMethod = (splits: Splits | undefined): SplitMethod => splits?.localV5 ? 'step-by-step' : 'combined';
 
 /** Which way is chosen: the artist's, or the first one that can run. Nothing is until the check is done. */
 export function useSplitChoice(splits: Splits | undefined) {
@@ -34,14 +39,15 @@ export function useSplitChoice(splits: Splits | undefined) {
     return () => { active = false; };
   }, [load, checks]);
   const missing = (method: SplitMethod) => methods?.find(found => found.method === method && found.status === 'missing');
-  const method = splits?.fixed ?? picked ?? (methods && [...splits?.again ? [splits.again] : [], ...SplitMethod.options].find(option => !missing(option)));
+  const method = splits?.fixed ?? picked ?? (methods && [splits?.again ?? firstMethod(splits), ...SplitMethod.options].find(option => !missing(option)));
   return { methods, checked, missing, method, pick, check: () => recheck(checks + 1), ready: !!methods && !!method && !missing(method) };
 }
 
-export function SplitChoice({ splits: { fixed, last, again }, choice: { methods, checked, missing, method, pick } }: {
+export function SplitChoice({ splits, choice: { methods, checked, missing, method, pick } }: {
   splits: Splits; choice: ReturnType<typeof useSplitChoice>;
 }) {
-  const [work, first] = again ? ['split', again] as const : ['build', 'combined'] as const;
+  const { fixed, last, again, localV5 } = splits;
+  const [work, first] = again ? ['split', again] as const : ['build', firstMethod(splits)] as const;
   const prefix = useId();
   const note = !methods ? 'Checking which models are installed…'
     : !method || missing(method) ? `The ${work} can’t start until what’s missing is installed. Then open this again.`
@@ -72,6 +78,7 @@ export function SplitChoice({ splits: { fixed, last, again }, choice: { methods,
         <strong id={`${prefix}-${option}`}>{name}</strong>
         <span id={`${prefix}-${option}-about`}>
           {description}{option === last && ' Used in the last build.'}{option === again && ' In use now.'}
+          {localV5 && option === 'one-pass' && <em>May leave a side piece in the scenery or on the frame.</em>}
           {found?.status === 'missing' && <em>{found.reason}</em>}
         </span>
       </label>;

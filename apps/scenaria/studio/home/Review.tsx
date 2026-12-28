@@ -221,6 +221,7 @@ function ProjectReview({ session, signal, expire, status, tours, account, state,
     (!directions.length && !snapshot.jobs.length)) {
     return <Live account={session} {...{ project, snapshot, sceneUpdates, current, client, signal, expire,
       status, tours, accountControls: account, projectInfo, editPlan, chat, refresh, offline, pictures }}
+      localV5={!!current && concepts.localV5?.includes(current.frozen.approval.conceptId)}
       loadMethods={session.splitMethods && loadMethods}
       onNewProject={session.splitMethods ? newProjectFromConcept : undefined} />;
   }
@@ -282,6 +283,7 @@ function ProjectReview({ session, signal, expire, status, tours, account, state,
     project={info} prompt={original} chat={chat} status={status} busy={busy || !!session.generationDisabled} frozen={!!current}
     newBuild={!current || current.job === null} canReconfirm={current?.job === null}
     splits={session.splitMethods && { load: loadMethods, fixed: lastMethod, last: rechoosing?.last }} confirming={!!rechoosing}
+    localV5={concepts.localV5}
     onNewProject={session.splitMethods ? newProjectFromConcept : undefined}
     onExplore={explore} onChange={plan => {
       const saved = directions.find(item => item.plan.conceptId === plan.conceptId)!;

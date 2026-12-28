@@ -13,13 +13,14 @@ import 'tsx/esm';
 const { createApi } = await import('../api/http.ts');
 
 /** With `checkModels`, the app offers the ways to split a concept, as the local one does. */
-export async function conceptFixture(buildEnabled = true, checkModels?: CheckModels) {
+export async function conceptFixture(buildEnabled = true, checkModels?: CheckModels,
+  options: Pick<Parameters<typeof createApi>[0], 'localConceptDefault' | 'localConceptWorkflow' | 'guidedConcepts'> = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'scenaria-concepts-'));
   const path = join(dir, 'db.sqlite');
   const artworkRoot = join(dir, 'artwork');
   const worker = openDatabase(path);
   const origin = checkModels ? 'http://127.0.0.1:4000' : 'https://studio.example';
-  const config = { key: randomBytes(32), origin, artworkRoot, buildEnabled, ...(checkModels && { checkModels }) };
+  const config = { key: randomBytes(32), origin, artworkRoot, buildEnabled, ...(checkModels && { checkModels }), ...options };
   let db = openDatabase(path);
   let api = await createApi({ db, ...config });
   const password = 'test';
