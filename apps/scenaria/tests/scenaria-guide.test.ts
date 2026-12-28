@@ -124,6 +124,7 @@ void test('local API submits the fixed guide matrix once across restart, then ru
     if (host.state.graphs.length === stopAfterPicture) writeFileSync(stopFile, '');
     return perfect(graph, input);
   }, inventory);
+  const graphCount = () => host.state.graphs.length;
   let loseReply = false;
   let offlineOnce = false;
   t.mock.method(globalThis, 'fetch', async (url: string | URL | Request, init?: RequestInit) => {
@@ -213,7 +214,7 @@ void test('local API submits the fixed guide matrix once across restart, then ru
   await assert.rejects(runGuide(raw, out.path, host.origin, selection), /Scenaria needs recovery/);
   assert.equal(host.state.graphs.length, beforeRecovery);
   await runGuide(raw, out.path, host.origin, selection, { recovery });
-  const after = host.state.graphs.length;
+  const after = graphCount();
   assert.ok(after > 36);
   assert.equal(fail, false);
   const first = await readFile(join(out.path, 'amber-v3-2-combined-0', 'result.json'), 'utf8');
@@ -298,6 +299,7 @@ void test('local API submits the fixed guide matrix once across restart, then ru
   const prior = ['manifest.sha256', 'amber-v3-2/result.json', 'amber-v3-2/stage-00/evidence.json',
     'amber-v3-2/stage-00/0.png', 'amber-v3-2/concept.png'];
   const baseline = await Promise.all(prior.map(file => readFile(join(out.path, file))));
+  inventory.controlnet = [controlNet];
   stopAfterPicture = after + 1;
   assert.equal((await runGuide(raw, out.path, host.origin, undefined, { extendV5: true })).stopped, true);
   assert.equal(host.state.graphs.length, after + 1);
