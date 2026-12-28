@@ -2178,11 +2178,12 @@ it.each([
 );
 
 it.each([
-  ["lower, where whole amounts fit", 480, 486, 69],
-  ["in the narrow place when there is no other", 650, 426, 62],
+  ["lower, where a whole win fits", 480, 486, "€10.00", "€100.00", 60, 69],
+  ["lower, where a whole bet fits", 480, 486, "€100.00", "€10.00", 69, 60],
+  ["in the only, narrow place", 650, 426, "€10.00", "€100.00", 60, 62],
 ] as const)(
   "places the upright row between posts %s",
-  async (_, postEnd, top, win) => {
+  async (_, postEnd, top, bet, win, betWidth, winWidth) => {
     const original = BuiltScene.parse(
       JSON.parse(
         await readFile(
@@ -2202,15 +2203,15 @@ it.each([
       original,
       warn,
       safe,
-      { bet: "�10.00", win: "�100.00" },
+      { bet, win },
       [
         { ...post, id: "left", x: 0 },
         { ...post, id: "right", x: 380 },
       ],
     );
     expect(controls.placements["balance-readout"]!.position.y - 19).toBe(top);
-    expect(controls.widths).toEqual([116, 60, win]);
-    expect(warn).toHaveBeenCalledTimes(win === 69 ? 0 : 1);
+    expect(controls.widths).toEqual([116, betWidth, winWidth]);
+    expect(warn).toHaveBeenCalledTimes(postEnd === 480 ? 0 : 1);
   },
 );
 
