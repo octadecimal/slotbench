@@ -23,6 +23,7 @@ export type ModelWayReport = {
   validCount: number;
   validRate: number;
   repairCount: number;
+  repairedHelpedCount: number;
   rawOutOfRangeCount: number;
   stillCount: number;
   loopMismatchCount: number;
@@ -405,6 +406,9 @@ export function buildFixedReport(options: {
       const validRate =
         wayRecs.length > 0 ? validRecs.length / wayRecs.length : 0;
       const repairCount = wayRecs.filter((r) => r.repairCount > 0).length;
+      const repairedHelpedCount = wayRecs.filter(
+        (r) => r.repairCount > 0 && r.valid,
+      ).length;
       const rawOutOfRangeCount = wayRecs.filter(
         (r) => (r.rawOutOfRange?.length ?? 0) > 0,
       ).length;
@@ -539,6 +543,7 @@ export function buildFixedReport(options: {
         validCount: validRecs.length,
         validRate,
         repairCount,
+        repairedHelpedCount,
         rawOutOfRangeCount,
         stillCount,
         loopMismatchCount,
@@ -599,7 +604,7 @@ export function buildFixedReport(options: {
     rawAnswersBaselineCommit: "82e2a12f39ad928415c97d4abd23eacfa72fb6dc",
     scoringUpdatedAfterRun: true,
     scoringChangesNote:
-      "Raw answers were generated at 82e2a12f; scoring.ts was updated afterwards for change-request loop:null normalization and distinct listed-change pair recall without invalidating the raw runs.",
+      "Raw answers were generated at 82e2a12f; scoring.ts was updated afterwards without invalidating the raw runs: (1) change-request loop:null normalization was decided after reading the 8B change results (chg-10 failed there) and before 35B results were known; (2) distinct listed-change pair recall was decided after all runs ended and before any pair verdict was known.",
     models: modelStandalones,
     modelWays,
     passingPairs,
@@ -614,7 +619,7 @@ export function formatFixedReportMarkdown(report: FixedReport): string {
     "",
     `> Raw answers baseline: \`${report.rawAnswersBaselineCommit}\`. ${report.scoringChangesNote}`,
     "",
-    "| Model | Way | Valid | Repaired | Still | Loop Mismatch | Differ | Change (as run / corr) | Warm med (max, over) | Cold med (max, over) | Auto Pass |",
+    "| Model | Way | Valid | Repaired (tried / helped) | Still | Loop Mismatch | Differ | Change (as run / corr) | Warm med (max, over) | Cold med (max, over) | Auto Pass |",
     "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
   ];
   for (const mw of report.modelWays) {
@@ -628,7 +633,7 @@ export function formatFixedReportMarkdown(report: FixedReport): string {
         ? `${(mw.coldMedianMs / 1000).toFixed(1)}s (${(mw.coldMaxMs! / 1000).toFixed(1)}s, ${mw.coldOverCount}/${mw.coldBatchCount})`
         : "n/a";
     lines.push(
-      `| ${mw.modelId} | ${mw.way} | ${pct} | ${mw.repairCount} | ${mw.stillCount} | ${mw.loopMismatchCount} | ${mw.differCasesPass}/${mw.differCasesTotal} | ${mw.changePassAsRun}/${mw.changeTotal} -> ${mw.changePassCorrected}/${mw.changeTotal} | ${warm} | ${cold} | ${mw.passesAutomatic ? "YES" : "NO"} |`,
+      `| ${mw.modelId} | ${mw.way} | ${pct} | ${mw.repairCount} / ${mw.repairedHelpedCount} | ${mw.stillCount} | ${mw.loopMismatchCount} | ${mw.differCasesPass}/${mw.differCasesTotal} | ${mw.changePassAsRun}/${mw.changeTotal} -> ${mw.changePassCorrected}/${mw.changeTotal} | ${warm} | ${cold} | ${mw.passesAutomatic ? "YES" : "NO"} |`,
     );
   }
   lines.push("", "## Standalone Tasks (Joints & Picture Pairs)", "");
