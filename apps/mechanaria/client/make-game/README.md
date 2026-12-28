@@ -5,6 +5,22 @@ A folder of finished pictures is described by `pictures.json` in that folder. Bu
 ```sh
 corepack pnpm exec nx run shared-scene:build
 node apps/mechanaria/client/make-game/check-pictures.ts <folder>
+node apps/mechanaria/client/make-game/make-game.ts <pictures-folder> <game-folder>
+```
+
+The maker checks the opening against the frame, fits the reels and controls in
+both layouts, and writes the scene, game document, assets and Sample Six math.
+Use an empty folder outside Git. Rerunning the command replaces the output
+listed in that folder's `made.json`. The Sample Six folder in this checkout is
+the one in-repository destination. Its existing math and library files stay in
+place.
+
+To regenerate Sample Six from the repository root:
+
+```sh
+node apps/mechanaria/client/make-game/sample-pictures.ts libs/mechanaria/games/sample-six/pictures
+node apps/mechanaria/client/make-game/make-game.ts libs/mechanaria/games/sample-six/pictures libs/mechanaria/games/sample-six
+node apps/mechanaria/client/make-game/capture.ts libs/mechanaria/games/sample-six <captures-folder>
 ```
 
 ## Example

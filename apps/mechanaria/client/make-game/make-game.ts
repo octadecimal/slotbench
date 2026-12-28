@@ -1,0 +1,708 @@
+import {
+  copyFile,
+  cp,
+  mkdir,
+  readFile,
+  realpath,
+  writeFile,
+} from "node:fs/promises";
+import { dirname, join } from "node:path";
+import {
+  BuiltScene,
+  sceneWarnings,
+  type Element,
+  type Look,
+  type Placement,
+  type SceneSymbol,
+  type VariantRef,
+} from "@slotbench/scene";
+import { mustPass } from "mechanaria-engine-core/contract";
+import { checkGame } from "mechanaria-engine-core/document";
+import { engineFields } from "mechanaria-engine-core/engine";
+import { gameCheck } from "mechanaria-engine-core/game-check";
+import { checkMathFacts } from "mechanaria-engine-core/math";
+import { clock } from "mechanaria-engine-core/systems/clock";
+import {
+  assets,
+  assetManifestSchema,
+} from "mechanaria-engine-core/systems/frontend/assets";
+import { audio } from "mechanaria-engine-core/systems/frontend/audio";
+import { input as inputSystem } from "mechanaria-engine-core/systems/frontend/input";
+import { network } from "mechanaria-engine-core/systems/frontend/network";
+import { stage } from "mechanaria-engine-core/systems/frontend/stage";
+import { checkRecordedRound } from "mechanaria-engine-core/wire";
+import { readScene } from "mechanaria-engine-frontend/scene";
+import pocketGame from "mechanaria-pocket-lines/game.json" with { type: "json" };
+import { format } from "prettier";
+import sharp from "sharp";
+import { registry } from "../src/registry.ts";
+import { checkPicturesFolder } from "./check-pictures.ts";
+import {
+  symbolIds,
+  type Box,
+  type PictureBox,
+  type PicturesList,
+  type Size,
+} from "./pictures.ts";
+import {
+  checkRest,
+  makeMask,
+  measureLayout,
+  png,
+  raster,
+  reelTransform,
+  roundCells,
+  type LayoutName,
+} from "./reel-pictures.ts";
+import { filesIn, replaceTarget } from "./target.ts";
+import { placeControls } from "./controls.ts";
+
+const games = join(import.meta.dirname, "../../../../libs/mechanaria/games");
+const sample = join(games, "sample-six");
+const pocket = join(games, "pocket-lines");
+const sceneId = "pocket-table";
+const maskId = "reel-mask";
+const readJson = async (path: string): Promise<unknown> =>
+  JSON.parse(await readFile(path, "utf8"));
+const writeJson = async (path: string, data: unknown) =>
+  writeFile(path, await format(JSON.stringify(data), { parser: "json" }));
+const placement = (
+  x = 0,
+  y = 0,
+  scaleX = 1,
+  scaleY = scaleX,
+  visible = true,
+): Placement => ({
+  position: { x, y },
+  scaleX,
+  scaleY,
+  visible,
+  opacity: 1,
+  rotation: 0,
+});
+
+function variant(
+  id: string,
+  assetId: string,
+  { width, height }: Size,
+  x = 0,
+  y = 0,
+): VariantRef {
+  const size = { width, height };
+  return {
+    id,
+    assetId,
+    sourceId: id,
+    crop: { source: size, region: { ...size, x: 0, y: 0 }, output: size },
+    pivot: { x, y },
+  };
+}
+
+async function shadow(
+  image: Awaited<ReturnType<typeof raster>>,
+  scale: number,
+) {
+  const sigma = Math.max(0.3, 4 / scale);
+  const drop = Math.round(4 / scale);
+  const edge = Math.ceil(4 * sigma) + drop;
+  const width = image.width + edge * 2;
+  const height = image.height + edge * 2;
+  const alpha = Buffer.alloc(width * height);
+  for (let y = 0; y < image.height; y++) {
+    for (let x = 0; x < image.width; x++) {
+      alpha[(y + edge + drop) * width + x + edge] = Math.round(
+        image.data[(y * image.width + x) * 4 + 3]! * 0.55,
+      );
+    }
+  }
+  const softened = await sharp(alpha, { raw: { width, height, channels: 1 } })
+    .blur(sigma)
+    .greyscale()
+    .raw()
+    .toBuffer();
+  const rgba = Buffer.alloc(width * height * 4);
+  for (const [i, value] of softened.entries()) rgba[i * 4 + 3] = value;
+  return {
+    edge,
+    width,
+    height,
+    bytes: await sharp(rgba, { raw: { width, height, channels: 4 } })
+      .png(png)
+      .toBuffer(),
+  };
+}
+
+function combinedPieces(list: PicturesList, stands: "behind" | "in front") {
+  const land = list.landscape.pieces.filter((p) => p.stands === stands);
+  const port = list.portrait.pieces.filter((p) => p.stands === stands);
+  const ids: string[] = [];
+  let position = 0;
+  for (const piece of port) {
+    const index = land.findIndex(({ id }) => id === piece.id);
+    if (index < 0) ids.push(piece.id);
+    else {
+      ids.push(...land.slice(position, index + 1).map(({ id }) => id));
+      position = index + 1;
+    }
+  }
+  ids.push(...land.slice(position).map(({ id }) => id));
+  return ids.map(
+    (id) =>
+      [
+        land.find((piece) => piece.id === id),
+        port.find((piece) => piece.id === id),
+      ] as const,
+  );
+}
+
+async function writeGame(
+  input: string,
+  folder: string,
+  list: PicturesList,
+  inSample: boolean,
+  warn: (message: string) => void,
+) {
+  const original = BuiltScene.parse(
+    await readJson(join(pocket, "scene/scene.json")),
+  );
+  const originalAssets = assetManifestSchema.parse(
+    await readJson(join(pocket, "assets/manifest.json")),
+  );
+  const loss = mustPass(
+    "Sample Six loss",
+    checkRecordedRound(await readJson(join(sample, "math/rounds/loss.json"))),
+  );
+  const revealed = loss.events.find(
+    ({ payload }) => payload.kind === "grid-revealed",
+  )?.payload;
+  if (revealed?.kind !== "grid-revealed" || loss.total !== "0")
+    throw new Error("Sample Six has no recorded losing grid.");
+  const symbolsAtRest = [0, 1, 2].flatMap((row) =>
+    revealed.columns.map((column) => column[row]!),
+  );
+  if (!symbolIds.every((id) => symbolsAtRest.includes(id)))
+    throw new Error("The losing grid must show all six symbols.");
+  const grid = { ...roundCells(list.landscape.reels.cells) };
+  const land = reelTransform(grid, list.landscape, 1);
+  const port = reelTransform(
+    grid,
+    list.portrait,
+    list.portrait.reels.cells.width / grid.width,
+  );
+  const decoded = new Map<string, ReturnType<typeof raster>>();
+  const read = (path: string) => {
+    let image = decoded.get(path);
+    if (!image) {
+      image = raster(join(input, path));
+      decoded.set(path, image);
+    }
+    return image;
+  };
+  const measured = {
+    landscape: await measureLayout(
+      "landscape",
+      list.landscape,
+      grid,
+      land,
+      read,
+      warn,
+    ),
+    portrait: await measureLayout(
+      "portrait",
+      list.portrait,
+      grid,
+      port,
+      read,
+      warn,
+    ),
+  };
+  const mask = await makeMask(list.landscape.size, measured, {
+    landscape: land,
+    portrait: port,
+  });
+  await mkdir(join(folder, "assets/images"), { recursive: true });
+  await mkdir(join(folder, "assets/sounds"), { recursive: true });
+  await mkdir(join(folder, "scene"));
+
+  const images: typeof originalAssets.images = {};
+  const files = new Set<string>();
+  const variants = original.variants.filter(
+    ({ assetId }) => assetId !== "table" && assetId !== "reel-frame",
+  );
+  for (const id of [
+    ...variants.map((v) => v.id),
+    ...variants.flatMap((v) =>
+      v.effects ? [v.effects.shadow, v.effects.glow] : [],
+    ),
+  ]) {
+    const image = originalAssets.images[id];
+    if (!image) throw new Error("Missing Pocket Lines picture " + id);
+    images[id] = image;
+    for (const { file } of image.levels) files.add(file);
+  }
+  for (const sound of Object.values(originalAssets.sounds)) {
+    for (const { file } of sound.levels) files.add(file);
+  }
+  for (const file of files)
+    await copyFile(join(pocket, "assets", file), join(folder, "assets", file));
+  images[maskId] = { levels: [{ file: "images/reel-mask.png" }] };
+  await writeFile(join(folder, "assets/images/reel-mask.png"), mask);
+  const copied = new Map<string, string>();
+  async function picture(
+    path: string,
+    id: string,
+    assetId: string,
+    centered = false,
+  ) {
+    const size = await read(path);
+    let file = copied.get(path);
+    if (!file) {
+      const portable = path
+        .split("/")
+        .map((segment) =>
+          /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(segment)
+            ? segment
+            : Buffer.from(segment).toString("hex"),
+        )
+        .join("/");
+      file = "images/pictures/" + portable;
+      if (files.has(file.toLowerCase())) file = `images/imported/${id}.png`;
+      files.add(file.toLowerCase());
+      copied.set(path, file);
+      await mkdir(dirname(join(folder, "assets", file)), { recursive: true });
+      await copyFile(join(input, path), join(folder, "assets", file));
+    }
+    images[id] = { levels: [{ file }] };
+    const made = variant(
+      id,
+      assetId,
+      size,
+      centered ? size.width / 2 : 0,
+      centered ? size.height / 2 : 0,
+    );
+    variants.push(made);
+    return made;
+  }
+
+  const landscape = {
+    size: list.landscape.size,
+    safeArea: measured.landscape.area,
+    placements: {} as Record<string, Placement>,
+  };
+  const portrait = {
+    size: list.portrait.size,
+    safeArea: measured.portrait.area,
+    placements: {} as Record<string, Placement>,
+    pictures: {} as Record<string, string>,
+  };
+  const sceneLayouts = { landscape, portrait };
+  const elements = original.hierarchy.elements.filter(
+    ({ id }) => id !== "table" && id !== "reel-frame",
+  );
+  for (const { id } of elements) {
+    landscape.placements[id] = original.layouts.landscape.placements[id]!;
+    portrait.placements[id] = original.layouts.landscape.placements[id]!;
+  }
+  const add = (element: Element, l: Placement, p: Placement) => {
+    elements.push(element);
+    landscape.placements[element.id] = l;
+    portrait.placements[element.id] = p;
+  };
+  async function bind(
+    id: string,
+    l: PictureBox | undefined,
+    p: PictureBox | undefined,
+  ) {
+    const defaultBox = l ?? p;
+    if (!defaultBox) throw new Error("Missing picture for " + id);
+    const main = await picture(defaultBox.picture, id + "-1", id);
+    const upright =
+      p && p.picture !== defaultBox.picture
+        ? await picture(p.picture, id + "-2", id)
+        : main;
+    if (main !== upright) portrait.pictures[id] = upright.id;
+    return { main, upright, binding: { assetId: id, variantId: main.id } };
+  }
+  const place = (
+    name: LayoutName,
+    box: Box | undefined,
+    v: VariantRef,
+    visible = true,
+  ) => {
+    if (!box) return placement(0, 0, 1, 1, false);
+    const { safeArea } = sceneLayouts[name];
+    return placement(
+      box.x - safeArea.x,
+      box.y - safeArea.y,
+      box.width / v.crop.output.width,
+      box.height / v.crop.output.height,
+      visible,
+    );
+  };
+  async function flat(
+    kind: "background" | "frame" | "overlay",
+    id: string,
+    l: PictureBox | undefined,
+    p: PictureBox | undefined,
+  ) {
+    const { binding, main, upright } = await bind(id, l, p);
+    add(
+      { id, name: id, kind, ...binding },
+      place("landscape", l, main),
+      place("portrait", p, upright),
+    );
+    return id;
+  }
+  async function prop(
+    id: string,
+    l: (PictureBox & { shadow?: PictureBox | undefined }) | undefined,
+    p: (PictureBox & { shadow?: PictureBox | undefined }) | undefined,
+    visible = true,
+  ) {
+    const { binding, main, upright } = await bind(id, l, p);
+    const art = id + "-art";
+    const children = [art];
+    add(
+      { kind: "artwork", name: "artwork", id: art },
+      placement(),
+      placement(),
+    );
+    if (l?.shadow || p?.shadow) {
+      const sid = id + "-shadow";
+      const s = await bind(sid, l?.shadow, p?.shadow);
+      const shadowPlacement = (
+        box: typeof l,
+        base: VariantRef,
+        variant: VariantRef,
+      ) => {
+        const sh = box?.shadow;
+        if (!box || !sh) return placement(0, 0, 1, 1, false);
+        const sx = box.width / base.crop.output.width;
+        const sy = box.height / base.crop.output.height;
+        return placement(
+          (sh.x - box.x) / sx,
+          (sh.y - box.y) / sy,
+          sh.width / variant.crop.output.width / sx,
+          sh.height / variant.crop.output.height / sy,
+        );
+      };
+      add(
+        {
+          kind: "shadow",
+          id: sid,
+          name: "shadow",
+          tint: "#ffffff",
+          ...s.binding,
+        },
+        shadowPlacement(l, main, s.main),
+        shadowPlacement(p, upright, s.upright),
+      );
+      children.push(sid);
+    }
+    add(
+      { kind: "prop", id, name: id, ...binding, children },
+      place("landscape", l, main, visible),
+      place("portrait", p, upright, visible),
+    );
+    return id;
+  }
+  const back = [];
+  const front = [];
+  const full = (name: LayoutName, picture: string): PictureBox => ({
+    ...list[name].size,
+    x: 0,
+    y: 0,
+    picture,
+  });
+  back.push(
+    await flat(
+      "background",
+      "game-background",
+      full("landscape", list.landscape.background),
+      full("portrait", list.portrait.background),
+    ),
+  );
+  for (const [l, p] of combinedPieces(list, "behind"))
+    back.push(await prop("piece-" + (l ?? p)!.id, l, p));
+  back.push(
+    await prop(
+      "reel-board",
+      list.landscape.reels.board,
+      list.portrait.reels.board,
+    ),
+  );
+  const overlay =
+    list.landscape.reels.shadow || list.portrait.reels.shadow
+      ? await flat(
+          "overlay",
+          "reel-overlay",
+          list.landscape.reels.shadow,
+          list.portrait.reels.shadow,
+        )
+      : undefined;
+  const reelArea = elements.find((element) => element.id === "reel-area");
+  if (overlay && reelArea?.kind === "group")
+    reelArea.children = [overlay, ...reelArea.children];
+  back.push("reel-area");
+  for (const [name, t] of [
+    ["landscape", land],
+    ["portrait", port],
+  ] as const) {
+    const { safeArea: area, placements } = sceneLayouts[name];
+    placements["reel-area"] = placement(
+      t.x + landscape.safeArea.x * t.scale - area.x,
+      t.y + landscape.safeArea.y * t.scale - area.y,
+      t.scale,
+    );
+    if (overlay) {
+      const child = placements[overlay]!;
+      const parent = placements["reel-area"];
+      placements[overlay] = placement(
+        (child.position.x - parent.position.x) / t.scale,
+        (child.position.y - parent.position.y) / t.scale,
+        child.scaleX / t.scale,
+        child.scaleY / t.scale,
+        child.visible,
+      );
+    }
+    placements["win-outlines"] = placement(
+      t.x + (grid.x + grid.width / 2) * t.scale - area.x,
+      t.y + (grid.y + grid.height / 2) * t.scale - area.y,
+      t.scale,
+    );
+    Object.assign(
+      placements,
+      placeControls(
+        name,
+        area,
+        measured[name].bounds,
+        list[name].pieces,
+        original,
+      ),
+    );
+  }
+  back.push(
+    await flat(
+      "frame",
+      "reel-frame",
+      list.landscape.reels.frame,
+      list.portrait.reels.frame,
+    ),
+  );
+  for (const [l, p] of combinedPieces(list, "in front"))
+    front.push(await prop("piece-" + (l ?? p)!.id, l, p));
+  if (list.landscape.logo || list.portrait.logo)
+    front.push(
+      await prop("game-logo", list.landscape.logo, list.portrait.logo),
+    );
+  if (list.landscape.winPose)
+    front.push(
+      await prop(
+        "win-pose",
+        list.landscape.winPose,
+        list.portrait.winPose,
+        false,
+      ),
+    );
+  const look: Look = { id: "second", name: "Second" };
+  if (list.landscape.secondBackground && list.portrait.secondBackground) {
+    const main = variants.find(({ id }) => id === "game-background-1")!;
+    const upright =
+      variants.find(({ id }) => id === portrait.pictures["game-background"]) ??
+      main;
+    const l = await picture(
+      list.landscape.secondBackground,
+      "game-background-second",
+      "game-background",
+    );
+    const p = await picture(
+      list.portrait.secondBackground,
+      "game-background-second-upright",
+      "game-background",
+    );
+    l.crop = { ...main.crop, output: l.crop.output };
+    p.crop = { ...upright.crop, output: p.crop.output };
+    look.pictures = { "game-background": l.id };
+    look.portraitPictures = { "game-background": p.id };
+  } else look.tints = { "game-background": "#879acb", "reel-board": "#a4b5df" };
+  const symbols: SceneSymbol[] = [];
+  const strip = Math.min(
+    ...measured.landscape.strips.map(({ width }) => width),
+    ...measured.portrait.strips.map(({ width }) => width / port.scale),
+  );
+  for (const id of symbolIds) {
+    const spec = list.symbols[id];
+    const v = await picture(spec.picture, "symbol-" + id, "symbol-" + id, true);
+    const { width, height } = v.crop.output;
+    const fitted = Math.min(grid.width / 5 / width, grid.height / 3 / height);
+    const scale =
+      Math.min((strip * 0.9) / width, ((grid.height / 3) * 0.84) / height) *
+      (spec.scale ?? 1);
+    const s = await shadow(await read(spec.picture), scale);
+    const sid = "symbol-shadow-" + id;
+    variants.push(
+      variant(sid, sid, s, width / 2 + s.edge, height / 2 + s.edge),
+    );
+    const file = `images/${sid}.png`;
+    images[sid] = { levels: [{ file }] };
+    await writeFile(join(folder, "assets", file), s.bytes);
+    symbols.push({
+      id,
+      name: id,
+      assetId: v.assetId,
+      variantId: v.id,
+      scale: scale / fitted,
+      shadow: { assetId: sid, variantId: sid },
+    });
+  }
+
+  const scene = BuiltScene.parse({
+    projectId: "made-game",
+    sceneId,
+    state: "built",
+    schemaVersion: 1,
+    revisionId: "1",
+    hierarchy: {
+      roots: [...back, "win-outlines", ...front, "hud"].reverse(),
+      elements,
+    },
+    layouts: sceneLayouts,
+    grid: {
+      opening: grid,
+      columns: 5,
+      rows: 3,
+      symbols: symbolsAtRest,
+      maskId,
+    },
+    variants,
+    symbols,
+    looks: [look],
+  });
+  const warnings = sceneWarnings(scene);
+  if (warnings.length)
+    throw new Error(warnings.map(({ message }) => message).join("\n"));
+  const paths = new Map<string, string>(
+    symbolIds.map((id) => [id, list.symbols[id].picture]),
+  );
+  await checkRest(scene, measured, mask, (id) => read(paths.get(id)!));
+  const pose = list.landscape.winPose;
+  const call = (trigger: string, element: string) => ({
+    block: "call",
+    target: "stage",
+    trigger,
+    with: { element: { value: { scene: sceneId, element } } },
+  });
+  const poseShown = (value: boolean) => ({
+    block: "set",
+    field: "pose.shown",
+    to: { value },
+  });
+  const orchestrations = pose
+    ? {
+        poseOnWin: {
+          title: "Show the winning pose",
+          on: { round: "award-applied" },
+          phase: "before",
+          do: [
+            {
+              block: "if",
+              condition: {
+                left: { from: "pose.shown" },
+                is: "equal",
+                right: { value: false },
+              },
+              then: [
+                call("hide", "piece-" + pose.insteadOf),
+                call("show", "win-pose"),
+                poseShown(true),
+              ],
+            },
+          ],
+        },
+        poseAtStart: {
+          title: "Restore the figure",
+          on: { round: "round-started" },
+          phase: "before",
+          do: [
+            call("hide", "win-pose"),
+            call("show", "piece-" + pose.insteadOf),
+            poseShown(false),
+          ],
+        },
+      }
+    : {};
+  const game = {
+    ...pocketGame,
+    title: list.title,
+    math: { identity: loss.snapshotId },
+    frontend: {
+      ...pocketGame.frontend,
+      ...(pose
+        ? { fields: { "pose.shown": { type: "boolean", start: false } } }
+        : {}),
+      orchestrations: {
+        ...pocketGame.frontend.orchestrations,
+        ...orchestrations,
+      },
+    },
+  };
+  const checked = gameCheck({
+    game: mustPass("Made game", checkGame(game)),
+    side: "frontend",
+    world: {
+      libraries: registry,
+      systems: [stage, assets, audio, inputSystem, network, clock].map(
+        ({ descriptor }) => descriptor,
+      ),
+      engineFields,
+    },
+    math: mustPass(
+      "Sample Six math",
+      checkMathFacts(await readJson(join(sample, "math/facts.json"))),
+    ),
+    scenes: { [sceneId]: readScene(scene) },
+  });
+  if (checked.errors.length)
+    throw new Error(
+      checked.errors.map(({ at, message }) => `${at}: ${message}`).join("\n"),
+    );
+  const manifest = { images, sounds: originalAssets.sounds };
+  assetManifestSchema.parse(manifest);
+  await writeJson(join(folder, "scene/scene.json"), scene);
+  await writeJson(join(folder, "game.json"), game);
+  await writeJson(join(folder, "assets/manifest.json"), manifest);
+  if (!inSample)
+    await cp(join(sample, "math"), join(folder, "math"), { recursive: true });
+  await writeJson(join(folder, "made.json"), {
+    files: [...(await filesIn(folder)), "made.json"].sort(),
+  });
+}
+
+export async function makeGame(
+  input: string,
+  target: string,
+  warn = console.warn,
+) {
+  const list = mustPass("Pictures", await checkPicturesFolder(input));
+  const source = await realpath(input);
+  await replaceTarget(target, sample, (folder, inSample) =>
+    writeGame(source, folder, list, inSample, warn),
+  );
+}
+
+if (import.meta.main) {
+  const [input, target, ...extra] = process.argv.slice(2);
+  if (!input || !target || extra.length) {
+    console.error(
+      "Usage: node apps/mechanaria/client/make-game/make-game.ts <pictures folder> <game folder>",
+    );
+    process.exitCode = 1;
+  } else {
+    try {
+      await makeGame(input, target);
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : error);
+      process.exitCode = 1;
+    }
+  }
+}

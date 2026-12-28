@@ -1,0 +1,91 @@
+{
+  "images": {
+    "spin-1": { "levels": [{ "file": "images/spin.png" }] },
+    "arrow-1": { "levels": [{ "file": "images/arrow.png" }] },
+    "plate-1": { "levels": [{ "file": "images/plate.png" }] },
+    "label-slot-1": { "levels": [{ "file": "images/clear.png" }] },
+    "outline-slot-1": { "levels": [{ "file": "images/clear.png" }] },
+    "spin-mask": { "levels": [{ "file": "images/spin-mask.png" }] },
+    "arrow-mask": { "levels": [{ "file": "images/arrow-mask.png" }] },
+    "plate-mask": { "levels": [{ "file": "images/plate-mask.png" }] },
+    "clear-mask": { "levels": [{ "file": "images/clear.png" }] },
+    "reel-mask": { "levels": [{ "file": "images/reel-mask.png" }] },
+    "game-background-1": {
+      "levels": [{ "file": "images/pictures/landscape-background.png" }]
+    },
+    "game-background-2": {
+      "levels": [{ "file": "images/pictures/portrait-background.png" }]
+    },
+    "piece-plant-1": { "levels": [{ "file": "images/pictures/plant.png" }] },
+    "reel-board-1": { "levels": [{ "file": "images/pictures/board.png" }] },
+    "reel-overlay-1": {
+      "levels": [{ "file": "images/pictures/frame-shadow.png" }]
+    },
+    "reel-frame-1": { "levels": [{ "file": "images/pictures/frame.png" }] },
+    "piece-gardener-1": {
+      "levels": [{ "file": "images/pictures/gardener.png" }]
+    },
+    "piece-gardener-shadow-1": {
+      "levels": [{ "file": "images/pictures/ground-shadow.png" }]
+    },
+    "game-logo-1": { "levels": [{ "file": "images/pictures/logo.png" }] },
+    "win-pose-1": {
+      "levels": [{ "file": "images/pictures/gardener-cheers.png" }]
+    },
+    "win-pose-shadow-1": {
+      "levels": [{ "file": "images/pictures/ground-shadow.png" }]
+    },
+    "game-background-second": {
+      "levels": [{ "file": "images/pictures/landscape-evening.png" }]
+    },
+    "game-background-second-upright": {
+      "levels": [{ "file": "images/pictures/portrait-evening.png" }]
+    },
+    "symbol-low-1": { "levels": [{ "file": "images/pictures/low-1.png" }] },
+    "symbol-shadow-low-1": {
+      "levels": [{ "file": "images/symbol-shadow-low-1.png" }]
+    },
+    "symbol-low-2": { "levels": [{ "file": "images/pictures/low-2.png" }] },
+    "symbol-shadow-low-2": {
+      "levels": [{ "file": "images/symbol-shadow-low-2.png" }]
+    },
+    "symbol-low-3": { "levels": [{ "file": "images/pictures/low-3.png" }] },
+    "symbol-shadow-low-3": {
+      "levels": [{ "file": "images/symbol-shadow-low-3.png" }]
+    },
+    "symbol-high-1": { "levels": [{ "file": "images/pictures/high-1.png" }] },
+    "symbol-shadow-high-1": {
+      "levels": [{ "file": "images/symbol-shadow-high-1.png" }]
+    },
+    "symbol-high-2": { "levels": [{ "file": "images/pictures/high-2.png" }] },
+    "symbol-shadow-high-2": {
+      "levels": [{ "file": "images/symbol-shadow-high-2.png" }]
+    },
+    "symbol-top": { "levels": [{ "file": "images/pictures/top.png" }] },
+    "symbol-shadow-top": {
+      "levels": [{ "file": "images/symbol-shadow-top.png" }]
+    }
+  },
+  "sounds": {
+    "reel-spin": {
+      "levels": [{ "file": "sounds/reel-spin.wav" }],
+      "seconds": 0.06
+    },
+    "reel-stop": {
+      "levels": [{ "file": "sounds/reel-stop.wav" }],
+      "seconds": 0.15
+    },
+    "line-win": {
+      "levels": [{ "file": "sounds/line-win.wav" }],
+      "seconds": 0.4
+    },
+    "count-up-tick": {
+      "levels": [{ "file": "sounds/count-up-tick.wav" }],
+      "seconds": 0.08
+    },
+    "button-click": {
+      "levels": [{ "file": "sounds/button-click.wav" }],
+      "seconds": 0.05
+    }
+  }
+}
