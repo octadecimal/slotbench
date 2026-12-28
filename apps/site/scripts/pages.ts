@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
+import { breed, breedEntry, breedMetadata } from "./breed.ts";
 import { onePicture, onePictureEntry, onePictureMetadata } from "./one-picture.ts";
+
+type PostMetadata = {
+  path: string;
+  title: string;
+  description: string;
+  image: string;
+  imageAlt: string;
+};
 
 type Product = {
   id: string;
@@ -158,7 +167,8 @@ function card(product: Product) {
 
 function access(product?: Product) {
   const label = product ? product.signin ? "Ask for a place" : "Tell me when it opens" : "Get early access";
-  const heading = product ? product.signin ? `Want ${product.name} when it opens up?` : `Want to hear when ${product.name} opens?` : "Pull up a seat at the bench.";
+  const heading = product?.id === "emotiona" ? "Ask for an invite to Emotiona"
+    : product ? product.signin ? `Want ${product.name} when it opens up?` : `Want to hear when ${product.name} opens?` : "Pull up a seat at the bench.";
   const description = product && !product.signin
     ? "It’s still being built. Leave your email and we’ll write when it opens."
     : "Early access opens in stages. Leave your email and we’ll save you a place.";
@@ -234,6 +244,7 @@ function blog() {
     <h1>Notes from the bench</h1>
     <p class="lede">${blogDescription}</p>
     ${onePictureEntry()}
+    ${breedEntry()}
   </div>
   ${access()}
 </main>`;
@@ -241,7 +252,7 @@ function blog() {
 
 function page(main: string, { product, post, blogIndex = false }: {
   product?: Product;
-  post?: typeof onePictureMetadata;
+  post?: PostMetadata;
   blogIndex?: boolean;
 } = {}) {
   const title = post?.title ?? product?.title ?? (blogIndex ? "Blog | Slotbench" : "Slotbench: the workbench for next-generation slot games");
@@ -310,11 +321,14 @@ ${main}
 
 const scenaria = products.find(({ id }) => id === "scenaria");
 assert.ok(scenaria);
+const emotiona = products.find(({ id }) => id === "emotiona");
+assert.ok(emotiona);
 const pages: [string, string][] = [
   ["index", page(home())],
   ...products.map((product, index): [string, string] => [product.id, page(productPage(product, index), { product })]),
   ["blog", page(blog(), { blogIndex: true })],
   [onePictureMetadata.path, page(onePicture(card(scenaria)), { post: onePictureMetadata })],
+  [breedMetadata.path, page(breed(card(emotiona)), { post: breedMetadata })],
 ];
 for (const [name, html] of pages) {
   const file = new URL(`../site/${name}.html`, import.meta.url);

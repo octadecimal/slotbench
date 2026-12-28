@@ -10,6 +10,7 @@ signups in a Cloudflare D1 database.
 | `scripts/pages.ts` | The shared markup and product list used to generate the HTML pages. |
 | `scripts/one-picture.ts` | The content for `/blog/one-picture-one-slot-game` and its entry on `/blog`. |
 | `site/blog.js` | The two pictures in that post that come apart. Each one stays a still without it. |
+| `scripts/breed.ts` | The content for `/blog/how-to-breed-a-slot-game` and its entry on `/blog`. |
 | `src/` | The Worker. `signup.ts` handles `POST /api/signup`. |
 | `migrations/` | The database schema. |
 | `cloudflare.config.ts`, `database.ts` | The Worker's settings, and the database id they use. |

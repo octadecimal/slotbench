@@ -400,10 +400,145 @@ function player(box, id) {
   afterMove();
 }
 
+/** @param {HTMLElement} box */
+function timelapse(box) {
+  const video = required(box.querySelector('video'));
+  const control = box.querySelector('button.pause');
+  const source = video.src;
+  if (!(control instanceof HTMLButtonElement) || !control.hidden || !source || typeof IntersectionObserver !== 'function') return;
+  const button = control;
+  const still = matchMedia('(prefers-reduced-motion: reduce)');
+  const poster = video.getAttribute('poster') ?? '';
+  const listeners = new AbortController();
+  const options = { signal: listeners.signal };
+  /** @type {boolean | undefined} */
+  let wanted;
+  /** @type {AbortController | string | undefined} */
+  let clip;
+  let active = true;
+  let near = false;
+  let onScreen = false;
+  let automaticPauses = 0;
+
+  /** @param {boolean} playing */
+  function label(playing) {
+    button.classList.toggle('on', playing);
+    button.setAttribute('aria-label', playing ? 'Pause the timelapse' : 'Play the timelapse');
+  }
+
+  function updatePoster() {
+    if (!video.played.length) video.poster = still.matches ? video.dataset.end ?? poster : poster;
+  }
+
+  function fallback() {
+    listeners.abort();
+    proximity.disconnect();
+    visibility.disconnect();
+    if (typeof clip === 'string') URL.revokeObjectURL(clip);
+    clip = undefined;
+    video.src = source;
+    video.controls = true;
+    button.hidden = true;
+  }
+
+  async function loadClip() {
+    const request = new AbortController();
+    clip = request;
+    try {
+      const response = await fetch(source, { signal: request.signal });
+      if (!response.ok) throw new Error('Timelapse request failed');
+      const bytes = await response.arrayBuffer();
+      if (clip !== request) return;
+      // A local blob can seek even when the host serves no byte ranges.
+      clip = URL.createObjectURL(new Blob([bytes], { type: 'video/mp4' }));
+      video.src = clip;
+    } catch {
+      if (clip === request) fallback();
+      return;
+    }
+    sync();
+  }
+
+  function sync() {
+    if (listeners.signal.aborted) return;
+    const play = wanted ?? !still.matches;
+    if (active && play && near && !clip) void loadClip();
+    if (!active || !play || !onScreen || document.hidden) {
+      if (!video.paused) {
+        automaticPauses += 1;
+        video.pause();
+      }
+    } else if (typeof clip === 'string' && video.paused) {
+      void video.play().catch((error) => {
+        if (!active || listeners.signal.aborted || !video.paused ||
+          (error instanceof DOMException && error.name === 'AbortError')) return;
+        wanted = false;
+        label(false);
+      });
+    }
+  }
+
+  const proximity = new IntersectionObserver((entries) => {
+    near = entries.at(-1)?.isIntersecting ?? false;
+    sync();
+  }, { rootMargin: '200px' });
+  const visibility = new IntersectionObserver((entries) => {
+    onScreen = (entries.at(-1)?.intersectionRatio ?? 0) >= 0.4;
+    sync();
+  }, { threshold: 0.4 });
+
+  video.removeAttribute('src');
+  video.load();
+  video.controls = false;
+  button.hidden = false;
+  updatePoster();
+  proximity.observe(video);
+  visibility.observe(video);
+
+  const playing = () => label(!video.paused);
+  video.addEventListener('play', playing, options);
+  video.addEventListener('playing', playing, options);
+  video.addEventListener('pause', () => {
+    label(false);
+    if (automaticPauses) automaticPauses -= 1;
+    else if (onScreen) wanted = false;
+  }, options);
+  video.addEventListener('error', () => {
+    if (typeof clip === 'string') fallback();
+  }, options);
+  button.addEventListener('click', () => {
+    wanted = !button.classList.contains('on');
+    if (wanted && !onScreen) video.scrollIntoView({ block: 'center' });
+    sync();
+  }, options);
+  still.addEventListener('change', () => {
+    if (still.matches && wanted) wanted = undefined;
+    updatePoster();
+    sync();
+  }, options);
+  document.addEventListener('visibilitychange', sync, options);
+  addEventListener('pagehide', () => {
+    active = false;
+    if (clip instanceof AbortController) {
+      const request = clip;
+      clip = undefined;
+      request.abort();
+    }
+    sync();
+  }, options);
+  addEventListener('pageshow', (event) => {
+    if (!event.persisted) return;
+    active = true;
+    sync();
+  }, options);
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   setupSignup();
   const box = document.querySelector('.player');
   if (box instanceof HTMLElement && product) player(box, product);
+  const lapse = document.querySelector('.lapse');
+  if (lapse instanceof HTMLElement) timelapse(lapse);
 
   document.querySelectorAll('a[href="/"]').forEach((link) => {
     if (link instanceof HTMLAnchorElement) link.addEventListener('click', goHome);
