@@ -25,6 +25,7 @@ import { splitController } from './splits.ts';
 import type { LocalDesign } from '../../../libs/scenaria/refinements/index.ts';
 import type { CheckModels } from '../../../libs/scenaria/splits/models.ts';
 import { refinementController } from './refinements.ts';
+import { triesController } from './tries.ts';
 import { hostedSignInKey, privateDevGenerationWrites, privateDevWrites, servePrivateDev } from './private-dev.ts';
 
 declare module '@fastify/secure-session' {
@@ -260,6 +261,7 @@ export async function createApi({
     conceptController(db, privateDev ? generationUser !== undefined : buildEnabled, requireCreativeAccount, checkModels, splits, canSplit, artworkRoot, guidedConcepts),
     splitController(db, artworkRoot, requireCreativeAccount, checkModels, splits),
     refinementController(db, requireCreativeAccount, localDesign, trial, localMaterialRouting),
+    ...(wholeGame ? [triesController(db, requireCreativeAccount, wholeGame)] : []),
   ] })
   class ApiModule {}
 
