@@ -1,3 +1,4 @@
+import { isLamp, isSun } from '@slotbench/scene';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -20,7 +21,7 @@ import { compareRevision, editScene, openScene, restore, RevisionConflict, valid
 import { restorable, restoreScene, sameJson } from '../../../libs/scenaria/revisions/changes.ts';
 import { SceneConflict, type Edit } from '../../../libs/scenaria/scene/index.ts';
 import { approval as legacyApproval, layerScene } from '../../../libs/scenaria/testing/index.ts';
-import { syntheticScene } from '../tools/scene-light/synthetic.ts';
+import { syntheticScene, withDaylight } from '../tools/scene-light/synthetic.ts';
 import { backupPoint, restorePoint, validateInventory, type PrivateStore } from '../hosted/recovery.ts';
 
 function wholeGameFixture(): BuiltScene {
@@ -419,8 +420,16 @@ void test('Row 4: schema field coverage — every field of BuiltScene is driven 
 
     animation: { kind: 'kept-animation', mutate: t => { delete t.animation; } },
     'hierarchy.elements[].lit': { kind: 'covered-by-parent' },
+    'hierarchy.elements[].lit.amount': { kind: 'covered-by-parent' },
+    'hierarchy.elements[].lit.feet': { kind: 'covered-by-parent' },
+    'hierarchy.elements[].lit.feet.*': { kind: 'covered-by-parent' },
+    'hierarchy.elements[].lit.feet.*.x': { kind: 'covered-by-parent' },
+    'hierarchy.elements[].lit.feet.*.y': { kind: 'covered-by-parent' },
     'hierarchy.elements[].reach': { kind: 'covered-by-parent' },
     'hierarchy.elements[].height': { kind: 'covered-by-parent' },
+    'hierarchy.elements[].sun': { kind: 'covered-by-parent' },
+    'hierarchy.elements[].sun.direction': { kind: 'covered-by-parent' },
+    'hierarchy.elements[].sun.rise': { kind: 'covered-by-parent' },
     'layouts.landscape.ground': { kind: 'covered-by-parent' },
     'layouts.landscape.ground.top': { kind: 'covered-by-parent' },
     'layouts.landscape.ground.depth': { kind: 'covered-by-parent' },
@@ -430,6 +439,8 @@ void test('Row 4: schema field coverage — every field of BuiltScene is driven 
     'looks[].light': { kind: 'covered-by-parent' },
     'looks[].light.strength': { kind: 'covered-by-parent' },
     'looks[].light.tint': { kind: 'covered-by-parent' },
+    'looks[].sun': { kind: 'covered-by-parent' },
+    'looks[].sun.strength': { kind: 'covered-by-parent' },
     'animation.motion': { kind: 'kept-animation', mutate: t => { t.animation!.motion = 'c'.repeat(64); } },
     'animation.pictures': { kind: 'kept-animation', mutate: t => { t.animation!.pictures.push('p2'); } },
     'animation.fitted': { kind: 'kept-animation', mutate: t => { t.animation!.fitted = []; } },
@@ -885,7 +896,7 @@ void test('restore refuses orphan portrait pictures and removes them before drop
 });
 
 void test('scene light survives move, restore, prop removal and undo, backup and recovery', async t => {
-  const { db, dir, scope, initial } = await seedWholeGameDb(t, syntheticScene());
+  const { db, dir, scope, initial } = await seedWholeGameDb(t, withDaylight(syntheticScene(), 1, true));
   const run = (commandId: string, expectedRevision: string, target: string, edit: Edit, wholeGame = true) =>
     db.write(tx => editScene(tx, scope, { commandId, expectedRevision, target, edit }, { actor: 'artist' }, { wholeGame }));
   assert.throws(() => run('reorder-off', initial.revisionId, 'piece-3-art', {
@@ -893,24 +904,31 @@ void test('scene light survives move, restore, prop removal and undo, backup and
   }, false), /wholeGame.*light/);
   const move: Edit = { type: 'MoveElement', position: { x: 11, y: 18 } };
   assert.throws(() => run('off', initial.revisionId, 'lamp', move, false), /wholeGame.*light/);
+  assert.throws(() => run('sun-off', initial.revisionId, 'sun', move, false), /wholeGame.*light/);
   assert.throws(() => run('carrier-off', initial.revisionId, 'piece-3', move, false), /wholeGame.*light/);
   const layout = { ...initial.layouts.portrait!, ground: { top: 0, depth: 0.5 } };
   assert.throws(() => run('new-ground', initial.revisionId, 'plate', { type: 'SetPortraitLayout', layout }), /ground/);
+  assert.throws(() => run('sun-color', initial.revisionId, 'sun', { type: 'AdjustEffect', tint: '#ff0000' }), /sun.*color/i);
+  assert.throws(() => run('sun-strength-off', initial.revisionId, 'sun', { type: 'AdjustEffect', opacity: 0.25 }, false), /wholeGame.*light/);
   const moved = run('move-light', initial.revisionId, 'lamp', move).scene;
+  const dimmed = run('dim-sun', moved.revisionId, 'sun', { type: 'AdjustEffect', opacity: 0.25 }).scene;
+  assert.equal(dimmed.layouts.landscape.placements.sun!.opacity, 0.25);
   const original = db.write(tx => restore(tx, scope, {
-    commandId: 'restore-light', expectedRevision: moved.revisionId, revisionId: initial.revisionId,
+    commandId: 'restore-light', expectedRevision: dimmed.revisionId, revisionId: initial.revisionId,
   }, { wholeGame: true })).scene;
   assert.deepEqual(original, { ...initial, revisionId: original.revisionId });
 
   const removed = run('remove-carrier', original.revisionId, 'piece-3', { type: 'SetProp', nodes: null });
-  assert.ok(!removed.scene.hierarchy.elements.some(e => e.kind === 'light'));
+  assert.ok(!removed.scene.hierarchy.elements.some(isLamp));
+  assert.deepEqual(removed.scene.hierarchy.elements.find(isSun), initial.hierarchy.elements.find(isSun));
+  assert.deepEqual(removed.scene.looks!.map(look => look.sun), initial.looks!.map(look => look.sun));
   assert.equal(removed.scene.looks![0]!.light, undefined);
   assert.ok(removed.inverse);
   const restored = db.write(tx => editScene(tx, scope, {
     ...removed.inverse!, commandId: 'undo-remove-carrier', expectedRevision: removed.scene.revisionId,
   }, { actor: 'artist' }, { wholeGame: true })).scene;
   assert.deepEqual(restored.looks, initial.looks);
-  assert.deepEqual(restored.hierarchy.elements.find(e => e.kind === 'light'), initial.hierarchy.elements.find(e => e.kind === 'light'));
+  assert.deepEqual(restored.hierarchy.elements.find(isLamp), initial.hierarchy.elements.find(isLamp));
   assert.deepEqual(restored.layouts.landscape.placements.lamp, initial.layouts.landscape.placements.lamp);
   const remote = memoryStore();
   const point = await backupPoint(dir, remote);
@@ -926,10 +944,10 @@ void test('scene light survives move, restore, prop removal and undo, backup and
 });
 
 void test('restores of changed light fields are refused by name with wholeGame on and off', async t => {
-  const { db, scope, project, initial } = await seedWholeGameDb(t, syntheticScene());
+  const { db, scope, project, initial } = await seedWholeGameDb(t, withDaylight(syntheticScene(), 1, true));
   const cases: { field: string; change: (scene: BuiltScene) => void }[] = [
-    { field: 'reach', change: s => { s.hierarchy.elements.find(e => e.kind === 'light')!.reach++; } },
-    { field: 'height', change: s => { s.hierarchy.elements.find(e => e.kind === 'light')!.height++; } },
+    { field: 'reach', change: s => { s.hierarchy.elements.find(isLamp)!.reach++; } },
+    { field: 'height', change: s => { s.hierarchy.elements.find(isLamp)!.height++; } },
     { field: 'lit', change: s => {
       const prop = s.hierarchy.elements.find(e => e.kind === 'prop' && e.lit)!;
       if (prop.kind === 'prop') delete prop.lit;
@@ -937,6 +955,13 @@ void test('restores of changed light fields are refused by name with wholeGame o
     { field: 'ground', change: s => { s.layouts.landscape.ground!.top++; } },
     { field: 'ground', change: s => { s.layouts.portrait!.ground!.depth = 0.6; } },
     { field: 'light in look', change: s => { s.looks![0]!.light = { strength: 0 }; } },
+    { field: 'direction or rise on sun', change: s => { s.hierarchy.elements.find(isSun)!.sun.direction++; } },
+    { field: 'direction or rise on sun', change: s => { s.hierarchy.elements.find(isSun)!.sun.rise++; } },
+    { field: 'sun in look', change: s => { s.looks![0]!.sun = { strength: 0 }; } },
+    { field: 'lit setting on gate', change: s => {
+      const frame = s.hierarchy.elements.find(e => e.kind === 'frame')!;
+      frame.lit!.feet['gate-1']!.y--;
+    } },
   ];
   db.write(tx => {
     for (const [i, { change }] of cases.entries()) {

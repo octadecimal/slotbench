@@ -532,23 +532,27 @@ export function openRevision(tx: Snapshot, scope: Scope, revisionId: string) {
 }
 
 function rejectNewLight(scene: BuiltScene) {
-  const light = scene.hierarchy.elements.find(e => e.kind === 'light');
-  if (light) throw new WholeGameDisabled(`Cannot initialize scene light ${light.id}`);
-  if (scene.hierarchy.elements.some(e => e.kind === 'prop' && e.lit)) throw new WholeGameDisabled('Cannot initialize a lit prop');
+  const lights = scene.hierarchy.elements.filter(e => e.kind === 'light');
+  if (lights.length) throw new WholeGameDisabled(`Cannot initialize scene light ${lights.map(e => e.id).join(', ')}`);
+  if (scene.hierarchy.elements.some(e => (e.kind === 'prop' || e.kind === 'frame') && e.lit)) {
+    throw new WholeGameDisabled('Cannot initialize a lit piece');
+  }
   if (scene.layouts.landscape.ground || scene.layouts.portrait?.ground) throw new WholeGameDisabled('Cannot initialize ground');
 }
 
 function affectsLight(scene: BuiltScene, target: string, edit: Edit) {
   const elements = scene.hierarchy.elements;
-  const light = elements.find(e => e.kind === 'light');
-  if (!light || light.id === target) return light !== undefined;
-  if (edit.type === 'ReorderElement') return edit.siblings.includes(light.id);
-  if (edit.type !== 'MoveElement' && edit.type !== 'ResizeElement' && edit.type !== 'SetVisibility' && edit.type !== 'SetLock') return false;
   const parent = (id: string) => elements.find(e => 'children' in e && e.children.includes(id));
-  for (let node = parent(light.id); node; node = parent(node.id)) {
-    if (node.id === target) return true;
-  }
-  return false;
+  return elements.some(light => {
+    if (light.kind !== 'light') return false;
+    if (light.id === target) return true;
+    if (edit.type === 'ReorderElement') return edit.siblings.includes(light.id);
+    if (edit.type !== 'MoveElement' && edit.type !== 'ResizeElement' && edit.type !== 'SetVisibility' && edit.type !== 'SetLock') return false;
+    for (let node = parent(light.id); node; node = parent(node.id)) {
+      if (node.id === target) return true;
+    }
+    return false;
+  });
 }
 
 function hasWholeGameParts(scene: BuiltScene) {
@@ -560,6 +564,7 @@ function hasWholeGameParts(scene: BuiltScene) {
     || scene.grid.symbolScale !== undefined
     || scene.hierarchy.elements.some(e => {
       if (e.kind === 'light' || e.kind === 'overlay' || ((e.kind === 'shadow' || e.kind === 'glow') && 'variantId' in e)) return true;
+      if (e.kind === 'frame') return Boolean(e.lit);
       if (e.kind !== 'prop') return false;
       const plain = scene.hierarchy.elements.filter(child => e.children.includes(child.id) && !('variantId' in child));
       return e.lit || !plain.some(child => child.kind === 'shadow') || !plain.some(child => child.kind === 'glow');

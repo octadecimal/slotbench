@@ -39,6 +39,8 @@ export {
   Color,
   Element,
   Hierarchy,
+  isLamp,
+  isSun,
   Layout,
   Lock,
   Look,

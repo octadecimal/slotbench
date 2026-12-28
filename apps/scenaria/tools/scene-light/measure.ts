@@ -1,13 +1,14 @@
 import { shadowPictureSprites, prepareSceneDrawing } from '@slotbench/scene';
 import { createSceneRenderer } from '../../../../libs/scenaria/renderer/index.ts';
-import { benchmarkLightPosition, syntheticLightImages, syntheticScene } from './synthetic.ts';
+import { benchmarkLightPosition, syntheticLightImages, syntheticScene, withDaylight } from './synthetic.ts';
 
+const daylight = new URLSearchParams(location.search).has('sun');
 const canvas = document.querySelector('canvas')!;
 const toggle = document.querySelector<HTMLButtonElement>('#toggle')!;
 const show = (id: string, value: number) => { document.getElementById(id)!.textContent = value.toFixed(2) + ' ms'; };
 
 async function measure() {
-  const scene = syntheticScene(true);
+  const scene = daylight ? withDaylight(syntheticScene(true)) : syntheticScene(true);
   const images = syntheticLightImages(scene);
   const draw = prepareSceneDrawing(scene);
   const renderer = await createSceneRenderer(canvas);
@@ -19,7 +20,7 @@ async function measure() {
   gl.finish();
   const start = performance.now();
   const first = draw();
-  const shadowPictures = first.sprites.flatMap(sprite => sprite.kind === 'artwork' ? shadowPictureSprites(sprite) : []);
+  const shadowPictures = daylight ? [] : first.sprites.flatMap(sprite => sprite.kind === 'artwork' ? shadowPictureSprites(sprite) : []);
   // Render the atlas pictures once to include upload and mipmaps in preparation.
   renderer.render({ ...first, sprites: [...first.sprites, ...shadowPictures], size, parents }, images);
   gl.finish();
@@ -44,10 +45,11 @@ async function measure() {
   let warmup = 12;
   let litFirst = true;
   function frame(time: number) {
-    const positions = new Map([['lamp', benchmarkLightPosition(time)]]);
+    const positions = daylight ? undefined : new Map([['lamp', benchmarkLightPosition(time)]]);
+    const options = daylight ? { sun: { direction: (time / 28) % 360, rise: 45 } } : undefined;
     const renderUnlit = () => renderer.render({ ...draw(0, { lighting: false }, positions), size, parents }, images);
     if (lightOn) {
-      const renderLight = () => renderer.render({ ...draw(0, undefined, positions), size, parents }, images);
+      const renderLight = () => renderer.render({ ...draw(0, options, positions), size, parents }, images);
       const lit = litFirst ? timed(renderLight) : undefined;
       const unlit = timed(renderUnlit);
       const litTime = lit ?? timed(renderLight);

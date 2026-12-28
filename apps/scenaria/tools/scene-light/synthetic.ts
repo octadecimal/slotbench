@@ -44,7 +44,7 @@ export function syntheticScene(benchmark = false): BuiltScene {
     const carried = !benchmark && i === 3;
     elements.push({
       kind: 'prop', id, name: carried ? 'Lantern' : 'Piece ' + (i + 1), assetId: id, variantId: id + '-1',
-      children: carried ? [picture, 'lamp'] : [picture], ...(!carried && { lit: true }),
+      children: carried ? [picture, 'lamp'] : [picture], ...(!carried && { lit: { amount: 1 } }),
     }, { kind: 'artwork', id: picture, name: 'Artwork' });
     variants.push(variant(id, art, { x: art.width / 2, y: art.height - 8 }));
     children.unshift(id);
@@ -78,6 +78,7 @@ export function syntheticScene(benchmark = false): BuiltScene {
 const colors = [[207, 141, 86], [89, 155, 168], [187, 122, 144], [225, 171, 87], [123, 143, 196], [154, 164, 108]];
 
 export function syntheticLightImages(scene: BuiltScene) {
+  const daylight = scene.hierarchy.elements.some(e => e.kind === 'light' && 'sun' in e);
   return new Map(scene.variants.map(({ assetId, id, crop: { output: { width, height } } }) => {
     const bytes = new Uint8Array(width * height * 4);
     const [r, g, b] = colors[Number(assetId.slice(-1))] ?? colors[0]!;
@@ -88,7 +89,12 @@ export function syntheticLightImages(scene: BuiltScene) {
         const i = (y * width + x) * 4;
         if (assetId === 'plate') {
           const tile = v > 0.37 ? Math.floor(u * 12 + (Math.floor(v * 12) % 2) * 0.5) % 2 : 0;
-          bytes.set([49 + 39 * v + 7 * tile, 54 + 36 * v + 7 * tile, 74 + 28 * v + 7 * tile, 255], i);
+          const contrast = daylight ? 45 : 7;
+          bytes.set([49 + 39 * v + contrast * tile, 54 + 36 * v + contrast * tile, 74 + 28 * v + contrast * tile, 255], i);
+        } else if (assetId === 'gate') {
+          const window = u > 0.20 && u < 0.80 && v > 0.17 && v < 0.54;
+          const legs = u > 0.24 && u < 0.76 && v > 0.70;
+          bytes.set([177, 148, 96, window || legs ? 0 : 255], i);
         } else if (assetId === 'painted') {
           bytes.set([255, 255, 255, 115 * Math.max(0, 1 - Math.hypot((u - 0.5) / 0.46, (v - 0.5) / 0.38))], i);
         } else {
@@ -102,6 +108,41 @@ export function syntheticLightImages(scene: BuiltScene) {
     }
     return [id, bytes] as const;
   }));
+}
+
+export function withDaylight(input: BuiltScene, amount = 1, lampOn = false): BuiltScene {
+  const scene = structuredClone(input);
+  const landscape = scene.layouts.landscape;
+  const large = landscape.size.width > 300;
+  const size = large ? { width: 600, height: 450 } : { width: 88, height: 64 };
+  const foot = { x: size.width / 2, y: size.height };
+  scene.hierarchy.elements.push(
+    { kind: 'light', id: 'sun', name: 'Daylight', sun: { direction: 45, rise: 45 } },
+    { kind: 'frame', id: 'gate', name: 'Gate', assetId: 'gate', variantId: 'gate-1',
+      lit: { amount, feet: { 'gate-1': foot } } },
+  );
+  scene.hierarchy.roots.unshift('sun', 'gate');
+  scene.variants.push({
+    id: 'gate-1', assetId: 'gate', sourceId: 'gate-1', pivot: { x: 0, y: 0 },
+    crop: { source: size, region: { x: 0, y: 0, ...size }, output: size },
+  });
+  landscape.placements.gate = placement(large ? 800 : 100, large ? 470 : 34);
+  for (const layout of [landscape, scene.layouts.portrait]) {
+    if (!layout) continue;
+    layout.placements.sun = placement(0, 0);
+    layout.placements.lamp!.visible = lampOn;
+    layout.placements.gate ??= placement(35, 84);
+  }
+  for (const piece of scene.hierarchy.elements) {
+    if (piece.kind === 'prop' && piece.lit) piece.lit.amount = amount;
+  }
+  if (!large) {
+    scene.looks?.push(
+      { id: 'sun-only', name: 'Daylight', sun: { strength: 1 }, light: { strength: 0 } },
+      { id: 'lamp-only', name: 'Lantern', sun: { strength: 0 }, light: { strength: 1 } },
+    );
+  }
+  return BuiltScene.parse(scene);
 }
 
 export function benchmarkLightPosition(time: number): Point {

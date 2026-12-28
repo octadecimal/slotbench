@@ -1,4 +1,4 @@
-import { drawLight, sceneLight } from "./light.js";
+import { drawLight, sceneLight, sceneSun } from "./light.js";
 import { propContact } from "./contact.js";
 import {
   Grid,
@@ -9,6 +9,8 @@ import {
 } from "./geometry.js";
 import {
   BuiltScene,
+  isLamp,
+  isSun,
   type Element,
   type Look,
   type Placement,
@@ -37,7 +39,7 @@ export type Sprite = {
   opacity: number;
   tint: string;
   clip?: Clip;
-  blend?: "screen";
+  blend?: "screen" | "multiply";
   /** A symbol above or below the reel's cells. */
   extra?: true;
   /** A symbol drawn from a stored picture rather than a provisional shape. */
@@ -51,6 +53,7 @@ export type DrawSceneOptions = {
   layout?: "landscape" | "portrait" | undefined;
   look?: string | undefined;
   lighting?: false;
+  sun?: { direction: number; rise: number };
 };
 
 export type DrawnCell = {
@@ -627,12 +630,12 @@ function drawValidatedScene(
       throw new RangeError(`Unknown look "${options.look}"`);
     }
   }
-  const lamp = hierarchy.elements.find((e) => e.kind === "light");
+  const hasLight = hierarchy.elements.some((e) => e.kind === "light");
   const smooth =
     layouts.portrait !== undefined ||
     symbols !== undefined ||
     looks !== undefined ||
-    lamp !== undefined;
+    hasLight;
 
   const { placements, safeArea } = layout;
   const portraitPictures =
@@ -643,9 +646,16 @@ function drawValidatedScene(
   const artwork = new Map(variants.map((v) => [v.id, v]));
   const nodes = new Map<string, SceneNode>();
   const sprites: Sprite[] = [];
-  const litPieces: { sprite: Sprite; foot: Point; elementId: string }[] = [];
+  const litPieces: {
+    sprite: Sprite;
+    foot: Point;
+    elementId: string;
+    amount: number;
+  }[] = [];
+  const litFrames = new Set<string>();
   const shadowOwners = new Map<Sprite, Element | undefined>();
   let lighting: ReturnType<typeof sceneLight>;
+  let daylight: ReturnType<typeof sceneSun>;
   const cells: DrawnCell[] = [];
   const root = {
     world: translation(safeArea.x, safeArea.y),
@@ -683,8 +693,20 @@ function drawValidatedScene(
       continue;
     }
     if (element.kind === "light") {
-      if (options?.lighting !== false)
-        lighting = sceneLight(element, node, layout, look, parent, placement);
+      if (options?.lighting !== false) {
+        if (isLamp(element))
+          lighting = sceneLight(element, node, layout, look, parent, placement);
+        if (isSun(element))
+          daylight = sceneSun(
+            element,
+            node,
+            layout,
+            look,
+            parent,
+            placement,
+            options?.sun,
+          );
+      }
       continue;
     }
     if (element.kind === "reels") {
@@ -764,11 +786,29 @@ function drawValidatedScene(
       tint,
     };
     sprites.push(sprite);
-    if (lamp && prop?.lit && element.kind === "artwork" && opacity > 0) {
+    if (hasLight && prop?.lit && element.kind === "artwork" && opacity > 0) {
       const { tx: x, ty: y } = world;
-      litPieces.push({ sprite, foot: { x, y }, elementId: prop.id });
+      litPieces.push({
+        sprite,
+        foot: { x, y },
+        elementId: prop.id,
+        amount: prop.lit.amount,
+      });
     }
-    if (lamp && element.kind === "shadow") {
+    if (hasLight && element.kind === "frame" && element.lit) {
+      const foot = own(element.lit.feet, variant.id);
+      if (foot) {
+        litFrames.add(id);
+        if (opacity > 0)
+          litPieces.push({
+            sprite,
+            foot: transformPoint(sprite.transform, foot),
+            elementId: id,
+            amount: element.lit.amount,
+          });
+      }
+    }
+    if (hasLight && element.kind === "shadow") {
       shadowOwners.set(
         sprite,
         prop ??
@@ -778,18 +818,22 @@ function drawValidatedScene(
       );
     }
   }
-  if (!lighting) return { nodes, sprites, cells, smooth };
-  const effects = drawLight(lighting, litPieces);
+  if (!lighting && !daylight) return { nodes, sprites, cells, smooth };
+  const effects = drawLight(lighting, litPieces, daylight);
   const drawn: Sprite[] = [];
   if (!sprites.some((s) => s.kind === "background"))
     drawn.push(...effects.ground);
   for (const sprite of sprites) {
     const owner = shadowOwners.get(sprite);
-    if (owner?.kind === "prop" && owner.lit) continue;
+    if (
+      (owner?.kind === "prop" && owner.lit) ||
+      (owner && litFrames.has(owner.id))
+    )
+      continue;
     drawn.push(sprite);
     if (sprite.kind === "background") drawn.push(...effects.ground);
   }
-  drawn.push(effects.halo);
+  if (effects.halo) drawn.push(effects.halo);
   return { nodes, sprites: drawn, cells, smooth };
 }
 

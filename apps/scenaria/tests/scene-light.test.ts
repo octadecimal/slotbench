@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import sharp from 'sharp';
-import { BuiltScene, drawScene, lightEffectPixels, prepareSceneDrawing, transformPoint } from '@slotbench/scene';
+import { BuiltScene, drawScene, isLamp, isSun, lightEffectPixels, prepareSceneDrawing, transformPoint } from '@slotbench/scene';
 import { splitAgain } from '../../../libs/scenaria/concepts/index.ts';
 import { markedLayers } from '../../../libs/scenaria/splits/repair-request.ts';
 import { builtScene, splitSetup } from './split-setup.ts';
@@ -12,24 +12,26 @@ import { sceneView } from '../../../libs/scenaria/renderer/index.ts';
 import { applyEdit, LockError, type Edit } from '../../../libs/scenaria/scene/commands.ts';
 import { renderBuild } from '../worker/build-art.ts';
 import { lightCases, lightFixturePose } from '../tools/scene-light/cases.ts';
-import { benchmarkLightPosition, placement, syntheticLightImages, syntheticScene } from '../tools/scene-light/synthetic.ts';
+import { benchmarkLightPosition, placement, syntheticLightImages, syntheticScene, withDaylight } from '../tools/scene-light/synthetic.ts';
 
 const fixture = (path: string) => new URL(import.meta.resolve('@slotbench/scene/fixtures/' + path));
 
 void test('worker draws each synthetic light reference from stored artwork only', async () => {
   const doc = BuiltScene.parse(JSON.parse(await readFile(fixture('scene-light.json'), 'utf8')));
   assert.deepEqual(doc, syntheticScene());
-  const images = syntheticLightImages(doc);
-  const files = new Map(await Promise.all(doc.variants.map(async ({ id, crop: { output } }) => {
+  const files = await Promise.all([doc, withDaylight(doc)].map(async scene => {
+    const images = syntheticLightImages(scene);
+    return new Map(await Promise.all(scene.variants.map(async ({ id, crop: { output } }) => {
     const rgba = images.get(id);
     assert.ok(rgba);
     const bytes = await sharp(rgba, { raw: { ...output, channels: 4 } }).png().toBuffer();
     return [id, { ...output, bytes, format: 'png', sha256: createHash('sha256').update(bytes).digest('hex') }] as const;
-  })));
+    })));
+  }));
   for (const c of lightCases) {
     const { scene, options } = lightFixturePose(doc, c);
     const result = await renderBuild({ read(_project, id) {
-      const image = files.get(id);
+      const image = files[c.amount === undefined ? 0 : 1]!.get(id);
       assert.ok(image, 'expected stored artwork: ' + id);
       return Promise.resolve(image);
     } }, scene, 0, options);
@@ -64,7 +66,7 @@ void test('a carried light inherits motion and opacity and off restores painted 
 
 function oneCaster() {
   const scene = syntheticScene();
-  const lamp = scene.hierarchy.elements.find(e => e.kind === 'light')!;
+  const lamp = scene.hierarchy.elements.find(isLamp)!;
   lamp.reach = 75;
   lamp.height = 18;
   const carrier = scene.hierarchy.elements.find(e => e.id === 'piece-3')!;
@@ -138,7 +140,7 @@ void test('successive steps over the foot, at equal depth, and across each softn
 
 void test('scene light strength and look overrides honor layout and artwork locks, including ancestor locks', () => {
   const scene = syntheticScene();
-  const lamp = scene.hierarchy.elements.find(e => e.kind === 'light')!;
+  const lamp = scene.hierarchy.elements.find(isLamp)!;
   const carrier = scene.hierarchy.elements.find(e => e.id === 'piece-3')!;
   const edit = (target: string, edit: Edit) => applyEdit(scene, {
     target, edit, commandId: 'change', expectedRevision: scene.revisionId,
@@ -184,7 +186,7 @@ void test('Split again and split corrections refuse an existing scene light by n
 
 void test('soft shadows leave painted artwork unchanged and honor the pool, shadow and halo order', () => {
   const scene = syntheticScene();
-  for (const pose of lightCases.filter(c => !c.off)) {
+  for (const pose of lightCases.filter(c => !c.off && c.amount === undefined)) {
     const { scene: posed, size, options } = lightFixturePose(scene, pose);
     const active = drawScene(posed, 0, options).sprites;
     const inactive = drawScene(posed, 0, { ...options, lighting: false }).sprites;
@@ -202,10 +204,151 @@ void test('soft shadows leave painted artwork unchanged and honor the pool, shad
   }
 });
 
+void test('daylight takes the cast while the lamp keeps only its pool and halo', () => {
+  const scene = withDaylight(syntheticScene(), 1, true);
+  const effects = (look?: string) => drawScene(scene, 0, { look }).sprites.filter(s => s.kind === 'lightEffect');
+  const day = effects('sun-only');
+  assert.ok(day.length && day.every(s => s.blend === 'multiply' && s.opacity === 1));
+  assert.deepEqual(effects().filter(s => s.blend === 'multiply'), day);
+  assert.equal(effects().filter(s => s.blend === 'screen').length, 2);
+  assert.ok(effects('lamp-only').every(s => s.blend !== 'multiply'));
+  assert.ok(effects('lamp-only').some(s => s.elementId === 'gate'));
+
+  const zero = withDaylight(syntheticScene(), 0);
+  assert.ok(!drawScene(zero).sprites.some(s => s.elementId === 'painted' || s.kind === 'lightEffect'));
+  zero.layouts.landscape.placements.sun!.visible = false;
+  assert.ok(drawScene(zero).sprites.some(s => s.elementId === 'painted'));
+});
+
+void test('the format refuses a second sun, a carried sun, sun color, legacy lit, and out-of-range values', () => {
+  const original = withDaylight(syntheticScene());
+  for (const [label, change] of [
+    [/sun.*sun-extra/, (scene: BuiltScene) => {
+      scene.hierarchy.elements.push({ ...scene.hierarchy.elements.find(isSun)!, id: 'sun-extra' });
+      scene.hierarchy.roots.unshift('sun-extra');
+      scene.layouts.landscape.placements['sun-extra'] = placement(0, 0);
+      scene.layouts.portrait!.placements['sun-extra'] = placement(0, 0);
+    }],
+    [/Sun sun.*prop/, (scene: BuiltScene) => {
+      scene.hierarchy.roots = scene.hierarchy.roots.filter(id => id !== 'sun');
+      scene.hierarchy.elements.find(e => e.kind === 'prop')!.children.push('sun');
+    }],
+    [/tint/, (scene: BuiltScene) => { Object.assign(scene.hierarchy.elements.find(isSun)!, { tint: '#ffffff' }); }],
+    [/direction/, (scene: BuiltScene) => { scene.hierarchy.elements.find(isSun)!.sun.direction = 360; }],
+    [/rise/, (scene: BuiltScene) => { scene.hierarchy.elements.find(isSun)!.sun.rise = 14; }],
+    [/gate.*outside.*gate-1/, (scene: BuiltScene) => {
+      scene.hierarchy.elements.find(e => e.kind === 'frame')!.lit!.feet['gate-1']!.x = -1;
+    }],
+    [/amount/, (scene: BuiltScene) => {
+      scene.hierarchy.elements.find(e => e.kind === 'frame')!.lit!.amount = 1.1;
+    }],
+    [/lit/, (scene: BuiltScene) => { Object.assign(scene.hierarchy.elements.find(e => e.kind === 'prop')!, { lit: true }); }],
+  ] as const) {
+    const scene = structuredClone(original);
+    change(scene);
+    assert.throws(() => BuiltScene.parse(scene), label);
+  }
+  const lampOnly = syntheticScene();
+  lampOnly.looks![0]!.sun = { strength: 1 };
+  assert.throws(() => BuiltScene.parse(lampOnly), /evening.*sun/);
+});
+
+void test('sideways casts multiply a striped backing and keep the power split within the edge limit', () => {
+  const scene = withDaylight(oneCaster());
+  scene.layouts.landscape.ground!.top = 0;
+  const sprites = drawScene(scene, 0, { sun: { direction: 0, rise: 45 } }).sprites;
+  const casts = sprites.filter(s => s.elementId === 'piece-0' && /^:light:[0-3]:/.test(s.imageId));
+  assert.equal(casts.length, 2);
+  const stripe = Uint8Array.of(255, 255, 255, 255, 110, 110, 110, 255, 255, 255, 255, 255, 110, 110, 110, 255);
+  const size = { width: 4, height: 1 };
+  const part = { ...casts[0]!, size, transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 } };
+  const backing = { ...part, kind: 'background' as const, imageId: 'striped', tint: '#ffffff' };
+  delete backing.blend;
+  const cover = Uint8Array.of(255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 128, 255, 255, 255, 128);
+  // Use the projected casts' actual tints to compare coincident samples at controlled coverage.
+  const image = { ...part, kind: 'artwork' as const, imageId: 'cover' };
+  const textures = new Map([['striped', stripe], ['cover', cover]]);
+  const full = composite(size, [backing, { ...image, tint: '#7a9cc4' }], textures, true);
+  const mixed = composite(size, [backing, ...casts.map(cast => ({ ...image, tint: cast.tint }))], textures, true);
+  assert.ok(Math.abs(full[0]! - mixed[0]!) <= 1);
+  assert.ok(mixed[0]! - mixed[4]! > 60, 'the stripes keep their contrast');
+  assert.ok(full[8]! - mixed[8]! >= 0 && full[8]! - mixed[8]! <= 7);
+});
+
+void test('a quarter-size frame outline fills enclosed holes and leaves the gap between legs open', () => {
+  const scene = withDaylight(syntheticScene());
+  const { sprites } = drawScene(scene, 0, { sun: { direction: 90, rise: 45 } });
+  const cast = sprites.find(s => s.kind === 'lightEffect' && s.elementId === 'gate')!;
+  const data = lightEffectPixels(cast, syntheticLightImages(scene))!;
+  const pad = (cast.size.width - 22) / 2;
+  assert.equal(pad, 12);
+  assert.equal(cast.size.height, 16 + 2 * pad);
+  const alpha = (x: number, y: number) => data[((y + pad) * cast.size.width + x + pad) * 4 + 3];
+  assert.equal(alpha(11, 5), 255, 'filled reel opening');
+  assert.equal(alpha(11, 14), 0, 'open between the legs');
+  assert.ok(!sprites.some(s => s.elementId === 'gate' && s.imageId === ':light:spot'));
+});
+
+void test('frame variants without their own contact keep their painted shadows in upright and looks', () => {
+  const scene = withDaylight(syntheticScene());
+  const painted = scene.hierarchy.elements.find(e => e.id === 'painted')!;
+  if (painted.kind !== 'shadow' || !('castBy' in painted)) throw new Error('Expected a painted shadow');
+  painted.castBy = 'gate';
+  const base = scene.variants.find(v => v.id === 'gate-1')!;
+  scene.variants.push({ ...base, id: 'gate-next' });
+  scene.layouts.portrait!.pictures = { gate: 'gate-next' };
+  scene.looks!.push({ id: 'new-frame', name: 'New frame', pictures: { gate: 'gate-next' } });
+  assert.ok(!drawScene(scene).sprites.some(s => s.elementId === 'painted'));
+  for (const options of [{ layout: 'portrait' }, { look: 'new-frame' }] as const) {
+    const { sprites } = drawScene(scene, 0, options);
+    assert.ok(sprites.some(s => s.elementId === 'painted'));
+    assert.ok(!sprites.some(s => s.elementId === 'gate' && s.kind === 'lightEffect'));
+  }
+});
+
+void test('sun angles can turn through a full circle without revalidating the scene or pulsing', () => {
+  const scene = withDaylight(oneCaster());
+  const { size } = scene.layouts.landscape;
+  const images = syntheticLightImages(scene);
+  const draw = prepareSceneDrawing(scene);
+  const pixels = (direction: number) => composite(size, draw(0, { sun: { direction, rise: 45 } }).sprites, images, true);
+  let previous = pixels(0);
+  for (let direction = 0.25; direction <= 360; direction += 0.25) {
+    const current = pixels(direction % 360);
+    let max = 0;
+    for (let i = 0; i < current.length; i++) max = Math.max(max, Math.abs(current[i]! - previous[i]!));
+    assert.ok(max <= 14, `sun at ${direction} degrees: max change ${max}/255`);
+    previous = current;
+  }
+  assert.deepEqual(previous, pixels(0));
+});
+
+void test('sun shadow amount increases in small steps without changing opacity or shape', () => {
+  let previous = 255;
+  let transform;
+  for (let step = 0; step <= 100; step++) {
+    const scene = withDaylight(oneCaster(), step / 100);
+    const { sprites } = drawScene(scene, 0, { sun: { direction: 90, rise: 45 } });
+    const cast = sprites.find(s => s.elementId === 'piece-0' && /^:light:[0-3]:/.test(s.imageId));
+    if (step === 0) {
+      assert.equal(cast, undefined);
+      continue;
+    }
+    assert.ok(cast);
+    assert.equal(cast.opacity, 1);
+    transform ??= cast.transform;
+    assert.deepEqual(cast.transform, transform);
+    const red = Number.parseInt(cast.tint.slice(1, 3), 16);
+    assert.ok(previous - red >= 0 && previous - red <= 2);
+    previous = red;
+  }
+  assert.equal(previous, 122);
+});
+
 void test('the synthetic examples use the tuned light dimensions and contact opacity', () => {
   for (const [benchmark, scale] of [[false, 0.25], [true, 2]] as const) {
     const scene = syntheticScene(benchmark);
-    const lamp = scene.hierarchy.elements.find(e => e.kind === 'light')!;
+    const lamp = scene.hierarchy.elements.find(isLamp)!;
     assert.equal(lamp.reach, 260 * scale);
     assert.equal(lamp.height, 230 * scale);
     const spot = drawScene(scene).sprites.find(s => s.imageId === ':light:spot' && s.tint === '#000000');
@@ -216,7 +359,7 @@ void test('the synthetic examples use the tuned light dimensions and contact opa
 
 void test('cast shadow opacity has the 0.92 ceiling even at full power', () => {
   const scene = oneCaster();
-  const lamp = scene.hierarchy.elements.find(e => e.kind === 'light')!;
+  const lamp = scene.hierarchy.elements.find(isLamp)!;
   lamp.reach = 1e6;
   scene.layouts.landscape.placements.lamp = placement(140, 76);
   const casts = drawScene(scene).sprites.filter(s => /^:light:[0-3]:/.test(s.imageId));

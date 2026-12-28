@@ -1,3 +1,4 @@
+import { isLamp, isSun } from '@slotbench/scene';
 import type { BuiltScene } from '../contracts/index.ts';
 import {
   applyEdit, canChangePicture, isWholeGameEdit, lookVariantIds, overlayVariantIds, portraitVariantIds, referencedVariants,
@@ -274,17 +275,26 @@ export function checkLightRestore(from: BuiltScene, target: BuiltScene, equal: (
   for (const id of new Set([...oldElements.keys(), ...newElements.keys()])) {
     const old = oldElements.get(id);
     const next = newElements.get(id);
-    const dimensions = (e: typeof old) => e?.kind === 'light' ? [e.reach, e.height] : undefined;
-    const lit = (e: typeof old) => e?.kind === 'prop' && e.lit === true;
+    const dimensions = (e: typeof old) => e && isLamp(e) ? [e.reach, e.height] : undefined;
+    const angles = (e: typeof old) => e && isSun(e) ? e.sun : undefined;
+    const lit = (e: typeof old) => e?.kind === 'prop' || e?.kind === 'frame' ? e.lit : undefined;
+    if (!equal(angles(old), angles(next))) {
+      throw new SceneConflict(`Cannot restore different direction or rise on sun ${id}`);
+    }
     if (!equal(dimensions(old), dimensions(next))) {
       throw new SceneConflict(`Cannot restore different reach or height on light ${id}`);
     }
-    if (lit(old) !== lit(next)) throw new SceneConflict(`Cannot restore different lit setting on ${id}`);
+    if (!equal(lit(old), lit(next))) throw new SceneConflict(`Cannot restore different lit setting on ${id}`);
   }
   const oldLooks = new Map((from.looks ?? []).map(l => [l.id, l.light]));
   const newLooks = new Map((target.looks ?? []).map(l => [l.id, l.light]));
   for (const id of new Set([...oldLooks.keys(), ...newLooks.keys()])) {
     if (!equal(oldLooks.get(id), newLooks.get(id))) throw new SceneConflict(`Cannot restore different light in look ${id}`);
+  }
+  const oldSun = new Map((from.looks ?? []).map(l => [l.id, l.sun]));
+  const newSun = new Map((target.looks ?? []).map(l => [l.id, l.sun]));
+  for (const id of new Set([...oldSun.keys(), ...newSun.keys()])) {
+    if (!equal(oldSun.get(id), newSun.get(id))) throw new SceneConflict(`Cannot restore different sun in look ${id}`);
   }
 }
 
@@ -536,8 +546,10 @@ export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: 
         ...(a.scaleY !== b.scaleY && { scaleY: b.scaleY }) });
     }
     if (a.visible !== b.visible) add({ type: 'SetVisibility', visible: b.visible });
-    if ('tint' in old && 'tint' in next) {
-      if (old.tint !== next.tint) add({ type: 'AdjustEffect', tint: next.tint });
+    if ('tint' in old && 'tint' in next && old.tint !== next.tint) {
+      add({ type: 'AdjustEffect', tint: next.tint });
+    }
+    if (('tint' in old && 'tint' in next) || (isSun(old) && isSun(next))) {
       if (a.opacity !== b.opacity) add({ type: 'AdjustEffect', opacity: b.opacity });
     } else if (a.opacity !== b.opacity) incompatible();
     if (('variantId' in old) !== ('variantId' in next)) incompatible();

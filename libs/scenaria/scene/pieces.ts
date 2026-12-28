@@ -1,3 +1,4 @@
+import { isLamp } from '@slotbench/scene';
 import { z } from 'zod';
 import { Color, Element, Id, Placement, VariantRef, type BuiltScene, Look } from '../contracts/index.ts';
 import { SceneConflict } from './conflict.ts';
@@ -199,7 +200,7 @@ export function snapshotNodes(scene: BuiltScene, ids: string[]): PropNode[] {
       const picture = pictureEntry(look, 'pictures', member);
       const upright = pictureEntry(look, 'portraitPictures', member);
       const tint = pictureEntry(look, 'tints', member);
-      const light = element.kind === 'light' ? look.light : undefined;
+      const light = isLamp(element) ? look.light : undefined;
       return picture === undefined && upright === undefined && tint === undefined && light === undefined ? [] : [{
         lookId: look.id,
         ...(picture !== undefined && { picture }),
@@ -232,7 +233,7 @@ export function writeProp(scene: BuiltScene, id: string, edit: SetProp, guarded:
       }
       scene.variants = scene.variants.filter(v => !drop.has(v.id));
     }
-    if (scene.hierarchy.elements.some(e => e.kind === 'light' && ids.has(e.id))) {
+    if (scene.hierarchy.elements.some(e => isLamp(e) && ids.has(e.id))) {
       for (const look of scene.looks ?? []) delete look.light;
     }
     removeNodes(scene, ids);
@@ -268,7 +269,7 @@ export function writeProp(scene: BuiltScene, id: string, edit: SetProp, guarded:
       const look = writeLookPictures(scene, key, entry);
       writeEntry(look, 'tints', key, entry.tint);
       if (entry.light) {
-        if (element.kind !== 'light') throw new SceneConflict('Look light must belong to a light: ' + key);
+        if (!isLamp(element)) throw new SceneConflict('Look light must belong to a lamp: ' + key);
         look.light = entry.light;
       }
     }

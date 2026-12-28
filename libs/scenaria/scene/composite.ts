@@ -210,7 +210,9 @@ export function composite(size: Dimensions, sprites: readonly Sprite[], images: 
         for (let i = 0; i < 3; i++) {
           const src = s0[i]! * tint[i]! * cov;
           const dest = target[dst + i]!;
-          target[dst + i] = src + dest * (1 - (sprite.blend === 'screen' ? src / 255 : alpha));
+          target[dst + i] = sprite.blend === 'multiply'
+            ? dest * (1 - alpha + src / 255)
+            : src + dest * (1 - (sprite.blend === 'screen' ? src / 255 : alpha));
         }
         target[dst + 3] = alpha + target[dst + 3]! * (1 - alpha);
       }
